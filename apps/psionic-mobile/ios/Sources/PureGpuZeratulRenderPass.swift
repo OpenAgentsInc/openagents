@@ -333,9 +333,14 @@ extension PureGpuZeratulViewController {
         if nodeCap == 0 && approvals.isEmpty {
             let cy = scrollClip.y + scrollVisH * 0.44
             pushSlab(x: vw * 0.5 - 16, y: cy - 36, w: 32, h: 32, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (isBusyBoot ? 3.5 : 0.8), ringProg: isBusyBoot ? 0.58 : 0.99)
-            let msg = isBusyBoot ? "Connecting..." : "Speak, and Zeratul shall act."
+            let msg = isBusyBoot ? "Connecting..." : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
             let mw = atlas.measureWidth(msg, style: .sansBody)
-            pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cMuted, clip: scrollClip)
+            pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cInk, clip: scrollClip)
+            if !isBusyBoot && isStandaloneMode {
+                let sub = "Runs locally on iOS · Pair a Mac in ••• to upgrade"
+                let sw = atlas.measureWidth(sub, style: .sansSmall)
+                pushText(sub, x: (vw - sw) * 0.5, baselineY: cy + 38, style: .sansSmall, color: cMuted, clip: scrollClip)
+            }
         } else {
             let firstVis1 = nodeCap > 0
                 ? cui3d_bridge_zeratul_fenwick_first_visible(
@@ -673,7 +678,7 @@ extension PureGpuZeratulViewController {
         pushSlab(x: 0, y: headerBottom - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09), accent: cAccent, radius: 0, kind: 6, border: 0)
 
         let hdrY = topSafe + 25
-        let hostConnected = hosts.first(where: { $0.hostId == activeHostId })?.reachability == "connected"
+        let hostConnected = isStandaloneMode || hosts.first(where: { $0.hostId == activeHostId })?.reachability == "connected"
         let hdrRingCol = isVoiceDictating ? cAccent : (sessionStatus == "running" ? cAccent : (sessionStatus == "waiting_approval" ? cWarn : (hostConnected ? cOk : cMuted)))
         let hdrSpin = (sessionStatus == "running" || isVoiceDictating)
         pushSlab(x: 14, y: hdrY - 12, w: 24, h: 24, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 1), accent: cAccent, radius: 6.5, kind: 10, border: 0.42)
@@ -685,7 +690,10 @@ extension PureGpuZeratulViewController {
         let menuX = vw - 50
 
         let idleCloudLabel: String = {
-            guard activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee" else { return "" }
+            if isStandaloneMode {
+                return KeychainHostVault.shared.loadCloudVault() != nil ? "Cloud PQ4A" : "On-Device"
+            }
+            guard activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee" else { return "Mac" }
             return (computeTarget == "tee" || activeCloudModelId == Self.cloudPq4aModelId) ? "Cloud TEE" : "Cloud PQ4A"
         }()
         let hdrStatus = isVoiceDictating
@@ -961,10 +969,13 @@ extension PureGpuZeratulViewController {
 
             my += 44
             let curHost = hosts.first(where: { $0.hostId == activeHostId }) ?? hosts.first
-            pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: cAccent, radius: 12, kind: 1, border: 0.28)
-            pushText(truncatedText(curHost?.name ?? "No Mac paired", style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
-            let hStat = curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "unpaired"
-            pushText(hStat, x: mx + 12, baselineY: my + 42, style: .monoStat, color: cAccent, clip: fullClip)
+            pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: isStandaloneMode ? cOk : cAccent, radius: 12, kind: 1, border: 0.28)
+            let hostTitle = isStandaloneMode ? "Standalone iOS · Ready" : (curHost?.name ?? "Standalone iOS")
+            pushText(truncatedText(hostTitle, style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
+            let hStat = isStandaloneMode
+                ? (curHost != nil ? "On-device active · \(curHost!.name) paired" : "Local sandbox · Pair Mac to upgrade")
+                : (curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "standalone")
+            pushText(truncatedText(hStat, style: .monoStat, maxWidth: mw - 24), x: mx + 12, baselineY: my + 42, style: .monoStat, color: isStandaloneMode ? cOk : cAccent, clip: fullClip)
 
             let hbY = my + 58
             let hbW = (mw - 32) / 3

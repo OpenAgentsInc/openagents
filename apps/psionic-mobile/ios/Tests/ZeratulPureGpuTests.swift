@@ -196,4 +196,71 @@ final class ZeratulPureGpuTests: XCTestCase {
         XCTAssertEqual(vc.composerText, "Show the last 5 commits on main")
         XCTAssertTrue(vc.composerSuggestion.isEmpty)
     }
+
+    @MainActor
+    func testStandaloneIosModeWithoutPairedMacRunsToolsPersistsThreadAndSuggestsFollowUp() async {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-standalone-test-\(UUID().uuidString)", isDirectory: true)
+        let store = ZeratulLocalThreadStore(rootDirectory: tmpDir.appendingPathComponent("threads", isDirectory: true))
+        let tools = ZeratulMobileToolRuntime(workspaceRoot: tmpDir.appendingPathComponent("ws", isDirectory: true))
+        let host = ZeratulLocalDaemonHost(threadStore: store, toolRuntime: tools)
+
+        // 1. Real sandboxed tools: list_dir, js_eval, write (diff), read, device_status (GFM table)
+        let lsRes = await tools.execute(name: "list_dir", arguments: ["path": "."], pairedHostCount: 0, zealotLoaded: false, activeS2Label: "zeratul-ios")
+        XCTAssertTrue(lsRes.ok)
+        XCTAssertTrue(lsRes.content.contains("README.md"))
+
+        let jsRes = await tools.execute(name: "js_eval", arguments: ["code": "6 * 7"], pairedHostCount: 0, zealotLoaded: false, activeS2Label: "zeratul-ios")
+        XCTAssertTrue(jsRes.ok)
+        XCTAssertEqual(jsRes.content, "42")
+
+        let writeRes = await tools.execute(name: "write", arguments: ["path": "hello.txt", "content": "Hello standalone iOS\n"], pairedHostCount: 0, zealotLoaded: false, activeS2Label: "zeratul-ios")
+        XCTAssertTrue(writeRes.ok)
+        XCTAssertTrue(writeRes.preview.contains("+Hello standalone iOS"))
+
+        let stRes = await tools.execute(name: "device_status", arguments: [:], pairedHostCount: 0, zealotLoaded: false, activeS2Label: "zeratul-ios")
+        XCTAssertTrue(stRes.ok)
+        XCTAssertTrue(stRes.content.contains("| Metric | Value |"))
+
+        // 2. Real in-process Zeratul turn + persistence into ZeratulLocalThreadStore
+        let thread = store.createThread(title: "Standalone Test", workspacePath: tools.workspaceRoot.path)
+        let vc = PureGpuZeratulViewController()
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        vc.view.layoutIfNeeded()
+        vc.isStandaloneMode = true
+        vc.activeSessionId = thread.id
+
+        let exp = expectation(description: "Standalone iOS turn completes")
+        host.runTurn(
+            threadId: thread.id,
+            prompt: "Show device status",
+            computeTarget: "local",
+            pairedHostCount: 0,
+            zealotLoaded: false,
+            scrubPrompt: { $0 },
+            emit: { entry in
+                vc.applyLogEntries([entry], isInitialHydration: false)
+                if (entry["type"] as? String) == "turn_complete" {
+                    exp.fulfill()
+                }
+            }
+        )
+        await fulfillment(of: [exp], timeout: 5.0)
+
+        XCTAssertEqual(vc.sessionStatus, "idle")
+        XCTAssertEqual(vc.nodes.last?.kind, .assistant)
+        XCTAssertTrue(vc.nodes.last?.text.contains("Standalone Zeratul") ?? false)
+        XCTAssertGreaterThanOrEqual(store.loadEvents(threadId: thread.id).count, 4)
+
+        let nextPrompt = await host.suggestNextPrompt(
+            lastUserPrompt: "Show device status",
+            lastAssistantResponse: vc.nodes.last?.text ?? "",
+            toolNames: ["device_status"]
+        )
+        XCTAssertNotNil(nextPrompt)
+        XCTAssertFalse(nextPrompt?.isEmpty ?? true)
+
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
 }

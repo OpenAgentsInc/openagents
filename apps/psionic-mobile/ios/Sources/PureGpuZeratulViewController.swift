@@ -258,6 +258,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     static let computeTargetDefaultsKey = "psionic.zeratul.computeTarget"
 
     let serverLink: ServerLinkManager
+    let localDaemonHost = ZeratulLocalDaemonHost()
     let voiceHost = PsionicVoiceHost()
     let duplexHost = AudioDuplexHost()
     let liveActivityCoordinator = LiveActivityCoordinator()
@@ -329,6 +330,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     var hosts: [HostRow] = []
     var activeHostId: String?
+    var isStandaloneMode: Bool = false
     var activeSessionId: String?
     var activeSessionTitle: String = "Zeratul"
     var sessionStatus: String = "idle"

@@ -434,11 +434,13 @@ final class PsionicRootContainerViewController: UIViewController {
             return
         }
 
-        if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
+        if forcePureGpuPair {
             showPureGpuPair()
-        } else if hasDeepLink || (hasCloudVault && !hasExistingHost) {
+        } else if hasDeepLink {
             showWebWorkbench(animated: false)
         } else {
+            // Standalone iOS Zeratul boots immediately with zero pairing required;
+            // pairing a Mac (PureGpuPairViewController) is an optional 1-tap upgrade.
             showPureGpuZeratul(animated: false)
         }
     }

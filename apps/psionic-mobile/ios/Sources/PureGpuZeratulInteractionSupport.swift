@@ -227,9 +227,13 @@ extension PureGpuZeratulViewController {
         case .menuSelectSession(let idx):
             menuOpen = false
             updateComposerFrame()
-            if idx < recentSessions.count, let hid = activeHostId {
+            if idx < recentSessions.count {
                 let s = recentSessions[idx]
-                Task { @MainActor in await self.openSession(hostId: hid, sessionId: s.sessionId) }
+                if s.sessionId.hasPrefix("ios_") || isStandaloneMode {
+                    openLocalStandaloneThread(threadId: s.sessionId)
+                } else if let hid = activeHostId {
+                    Task { @MainActor in await self.openSession(hostId: hid, sessionId: s.sessionId) }
+                }
             }
         case .menuOpenVoiceCall:
             startZeratulVoiceCall(trigger: "menu_voice_call", heldMs: 700)

@@ -31,16 +31,87 @@ extension PureGpuZeratulViewController {
         }
     }
 
+    func enterStandaloneIosMode(preserveCurrent: Bool = false) {
+        isStandaloneMode = true
+        activeActivity = ""
+        isBusyBoot = false
+        let localThreads = localDaemonHost.threadStore.listThreads(limit: 12)
+        recentSessions = localThreads.map { t in
+            SessionSummary(sessionId: t.id, title: t.title, status: t.status, updatedMs: t.updatedAtMs)
+        }
+        if !preserveCurrent {
+            if let latest = localThreads.first {
+                openLocalStandaloneThread(threadId: latest.id)
+            } else {
+                activeSessionId = nil
+                activeSessionTitle = "On-Device"
+                nodes = []
+                approvals = []
+                resetFenwickIndex()
+                lastSeq = 0
+                sessionStatus = "idle"
+            }
+        }
+        #if DEBUG
+        if let autoPrompt = ProcessInfo.processInfo.environment["PSIONIC_SIM_AUTOSEND_PROMPT"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !autoPrompt.isEmpty,
+           nodes.isEmpty
+        {
+            Task { @MainActor [weak self] in
+                await self?.sendPromptToActiveSession(autoPrompt)
+            }
+        }
+        #endif
+        wakeRenderLoop()
+    }
+
+    func openLocalStandaloneThread(threadId: String) {
+        if let old = activeStreamId {
+            serverLink.closeSseStream(streamId: old)
+            activeStreamId = nil
+        }
+        isStandaloneMode = true
+        activeSessionId = threadId
+        clearComposerSuggestion()
+        lastSuggestedNodeId = ""
+        let rec = localDaemonHost.threadStore.thread(id: threadId)
+        activeSessionTitle = rec?.title ?? "On-Device"
+        nodes = []
+        approvals = []
+        resetFenwickIndex()
+        lastSeq = 0
+        sessionStatus = "idle"
+        activeActivity = ""
+        let events = localDaemonHost.threadStore.loadEvents(threadId: threadId, afterSeq: 0)
+        if !events.isEmpty {
+            applyLogEntries(events, isInitialHydration: true)
+        }
+        isFollowingTail = true
+        scrollToBottomActive = true
+        wakeRenderLoop()
+    }
+
     func raceAndSync() async {
+        reloadHostsFromVault()
+        if hosts.isEmpty {
+            enterStandaloneIosMode(preserveCurrent: false)
+            return
+        }
         activeActivity = "Connecting..."
         _ = await serverLink.raceHosts(targetHostId: nil)
         reloadHostsFromVault()
         if hosts.isEmpty {
-            if !voiceCallOpen && !isVoiceDictating {
-                onRequirePairRoot?()
-            }
+            enterStandaloneIosMode(preserveCurrent: false)
             return
         }
+        let anyReachable = hosts.contains(where: { $0.reachability == "connected" })
+        if !anyReachable {
+            // Paired Mac is asleep/offline — stay usable immediately on-device!
+            enterStandaloneIosMode(preserveCurrent: false)
+            return
+        }
+        isStandaloneMode = false
         await refreshHostsAndSessions(preserveCurrent: false)
     }
 
@@ -963,6 +1034,53 @@ extension PureGpuZeratulViewController {
         lastUserPrompt = trimmed
         didAutoFallbackCurrentTurn = false
 
+        // Standalone iOS Zeratul execution (zero Macs paired OR user opted into On-Device mode)
+        if isStandaloneMode || activeHostId == nil {
+            isStandaloneMode = true
+            let sid: String
+            if let existing = activeSessionId, existing.hasPrefix("ios_") {
+                sid = existing
+            } else {
+                let title = String(trimmed.prefix(36))
+                let created = localDaemonHost.threadStore.createThread(
+                    title: title,
+                    targetMode: computeTarget == "cloud" ? "cloud" : "on-device",
+                    model: localDaemonHost.activeS2BackendLabel,
+                    workspacePath: localDaemonHost.toolRuntime.workspaceRoot.path
+                )
+                sid = created.id
+                activeSessionId = sid
+                activeSessionTitle = created.title
+            }
+            sessionStatus = "running"
+            turnStartedAt = CACurrentMediaTime()
+            activeActivity = "Thinking · On-Device..."
+            isFollowingTail = true
+            scrollToBottomActive = true
+            wakeRenderLoop()
+
+            localDaemonHost.runTurn(
+                threadId: sid,
+                prompt: trimmed,
+                computeTarget: computeTarget,
+                pairedHostCount: hosts.count,
+                zealotLoaded: pmc_zealot_is_loaded(),
+                scrubPrompt: { [weak self] raw in
+                    guard let self else { return raw }
+                    return await self.scrubPromptViaZealot(raw)
+                },
+                emit: { [weak self] entry in
+                    guard let self, self.activeSessionId == sid else { return }
+                    self.applyLogEntries([entry], isInitialHydration: false)
+                }
+            )
+            let localThreads = localDaemonHost.threadStore.listThreads(limit: 12)
+            recentSessions = localThreads.map { t in
+                SessionSummary(sessionId: t.id, title: t.title, status: t.status, updatedMs: t.updatedAtMs)
+            }
+            return
+        }
+
         if activeSessionId == nil, let inFlight = idleSessionPrewarmTask {
             await inFlight.value
         }
@@ -1074,7 +1192,6 @@ extension PureGpuZeratulViewController {
 
     func requestNextPromptSuggestionForActiveSession() {
         guard composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let hostId = activeHostId,
               let sid = activeSessionId,
               let lastAssistant = nodes.last(where: { $0.kind == .assistant && !$0.text.isEmpty }),
               lastAssistant.id != lastSuggestedNodeId
@@ -1083,18 +1200,41 @@ extension PureGpuZeratulViewController {
         lastSuggestedNodeId = lastAssistant.id
         let lastUser = nodes.last(where: { $0.kind == .user })?.text ?? lastUserPrompt
         let recentTools = nodes.suffix(6).compactMap { $0.kind == .tool && !$0.toolName.isEmpty ? $0.toolName : nil }
-        let provider = activeSessionUsingCloud ? "openagents" : "psionic-local"
-        let model = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
         let replyText = lastAssistant.text
 
-        var payload: [String: Any] = [
+        if isStandaloneMode || activeHostId == nil {
+            suggestionTask?.cancel()
+            suggestionTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let suggestion = await self.localDaemonHost.suggestNextPrompt(
+                    lastUserPrompt: lastUser,
+                    lastAssistantResponse: replyText,
+                    toolNames: recentTools
+                ) else { return }
+                guard !Task.isCancelled,
+                      self.activeSessionId == sid,
+                      self.sessionStatus != "running",
+                      self.composerText.isEmpty,
+                      !suggestion.isEmpty
+                else { return }
+                self.composerSuggestion = suggestion
+                self.updateComposerFrame()
+                self.wakeRenderLoop()
+            }
+            return
+        }
+
+        guard let hostId = activeHostId else { return }
+        let provider = activeSessionUsingCloud ? "openagents" : "psionic-local"
+        let model = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
+
+        let payload: [String: Any] = [
             "lastUserPrompt": lastUser,
             "lastAssistantResponse": replyText,
             "toolNames": recentTools,
             "provider": provider,
             "model": model
         ]
-        if payload["toolNames"] == nil { payload["toolNames"] = [] }
         guard let bodyData = try? JSONSerialization.data(withJSONObject: payload),
               let bodyStr = String(data: bodyData, encoding: .utf8)
         else { return }
@@ -1131,6 +1271,14 @@ extension PureGpuZeratulViewController {
     }
 
     func abortActiveTurn() async {
+        if isStandaloneMode || activeHostId == nil {
+            localDaemonHost.abortCurrentTurn()
+            sessionStatus = "idle"
+            turnStartedAt = nil
+            activeActivity = ""
+            wakeRenderLoop()
+            return
+        }
         guard let hostId = activeHostId, let sessionId = activeSessionId else { return }
         activeActivity = "Stopping..."
         _ = try? await serverLink.performAuthenticatedRequest(
@@ -1194,7 +1342,8 @@ extension PureGpuZeratulViewController {
 
     func unpairActiveHost() {
         guard let hostId = activeHostId else {
-            onRequirePairRoot?()
+            menuOpen = false
+            enterStandaloneIosMode(preserveCurrent: true)
             return
         }
         if let sid = activeStreamId {
@@ -1205,7 +1354,7 @@ extension PureGpuZeratulViewController {
         reloadHostsFromVault()
         menuOpen = false
         if hosts.isEmpty {
-            onRequirePairRoot?()
+            enterStandaloneIosMode(preserveCurrent: false)
         } else {
             Task { @MainActor in
                 await self.refreshHostsAndSessions(preserveCurrent: false)
@@ -1223,6 +1372,7 @@ extension PureGpuZeratulViewController {
                 if let newId = hostDict?["hostId"] as? String {
                     self.activeHostId = newId
                 }
+                self.isStandaloneMode = false
                 Task { @MainActor in
                     await self.raceAndSync()
                 }
