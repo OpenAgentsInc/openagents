@@ -29,6 +29,7 @@ interface SelfTestReceipt {
   readonly composerCursorTrackingVerified: boolean
   readonly zeratulReducerAndBurstCoalesceVerified: boolean
   readonly onboardingChecklistVerified: boolean
+  readonly minimalChatShowcaseVerified: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -98,6 +99,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         const arcadePng = join(outDir, "arcade.png")
         const onboardingPng = join(outDir, "onboarding.png")
         const onboardingDonePng = join(outDir, "onboarding-done.png")
+        const minimalChatPng = join(outDir, "minimal-chat.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -114,6 +116,8 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
             onboardingPng,
             "--out-onboarding-done-png",
             onboardingDonePng,
+            "--out-minimal-chat-png",
+            minimalChatPng,
             "--out-json",
             receiptJson,
           ],
@@ -136,6 +140,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.composerCursorTrackingVerified).toBe(true)
         expect(receipt.zeratulReducerAndBurstCoalesceVerified).toBe(true)
         expect(receipt.onboardingChecklistVerified).toBe(true)
+        expect(receipt.minimalChatShowcaseVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -148,7 +153,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(5000)
         expect(receipt.accentPixels).toBeGreaterThan(5000)
 
-        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng]) {
+        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng, minimalChatPng]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
           const dims = readPngDimensions(bytes)

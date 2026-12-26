@@ -86,6 +86,8 @@ final class PureGpuDesktopEngine {
         case onboardingModeToggle
         case onboardingEnterWorkbench
         case onboardingRow(Int)
+        case minimalChatReplay
+        case minimalChatCopyCode(Int)
 
         var a11yId: String {
             switch self {
@@ -130,6 +132,8 @@ final class PureGpuDesktopEngine {
             case .onboardingModeToggle: return "onboardingModeToggle"
             case .onboardingEnterWorkbench: return "onboardingEnterWorkbench"
             case .onboardingRow(let i): return "onboardingRow_\(i)"
+            case .minimalChatReplay: return "minimalChatReplay"
+            case .minimalChatCopyCode(let i): return "minimalChatCopyCode_\(i)"
             }
         }
     }
@@ -257,6 +261,7 @@ final class PureGpuDesktopEngine {
     var launchConfig = DesktopLaunchConfig()
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
+    let minimalChat = PureGpuMinimalChatState()
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
     var theme: DesktopTheme = .psionic
@@ -299,8 +304,8 @@ final class PureGpuDesktopEngine {
     }
     private(set) var composerScrollX: Float = 0
     private var lastCaretActivityAt: Double = 0
-    private(set) var hitComposerInputRect: CGRect = .zero
-    private(set) var hitComposerTextInnerRect: CGRect = .zero
+    var hitComposerInputRect: CGRect = .zero
+    var hitComposerTextInnerRect: CGRect = .zero
     private(set) var lastComposerCaretRectPt: CGRect = .zero
 
     func syncComposerState(text: String, selection: NSRange, focused: Bool) {
@@ -786,6 +791,10 @@ final class PureGpuDesktopEngine {
             exitOnboardingToWorkbench()
         case .onboardingRow(let idx):
             handleOnboardingRowClick(idx)
+        case .minimalChatReplay:
+            replayFullOnboardingToMinimalChat()
+        case .minimalChatCopyCode(let idx):
+            copyMinimalChatCodeBlock(messageIndex: idx)
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -852,7 +861,12 @@ final class PureGpuDesktopEngine {
             scrollToBottomActive = true
         case .sendButton:
             let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if liveZeratulEnabled {
+            if activeScreen == .minimalChat {
+                if !trimmed.isEmpty {
+                    composerText = ""
+                    submitMinimalChatPrompt(trimmed)
+                }
+            } else if liveZeratulEnabled {
                 if !trimmed.isEmpty {
                     composerText = ""
                     submitPrompt(trimmed)
@@ -874,6 +888,16 @@ final class PureGpuDesktopEngine {
     }
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
+        if activeScreen == .minimalChat {
+            let next = minimalChat.scrollY - deltaYPt
+            minimalChat.scrollY = max(0, min(minimalChat.maxScrollY, next))
+            if deltaYPt > 2.0 {
+                minimalChat.isFollowingTail = false
+            } else if minimalChat.maxScrollY - minimalChat.scrollY < 16.0 {
+                minimalChat.isFollowingTail = true
+            }
+            return
+        }
         let twoCol = viewportWidthPt >= 940 && (!liveZeratulEnabled || showRightSidebar)
         let splitFrac: Float = liveZeratulEnabled ? 0.66 : 0.54
         let leftMaxX = twoCol ? viewportWidthPt * splitFrac : viewportWidthPt
@@ -1257,6 +1281,81 @@ final class PureGpuDesktopEngine {
             }
 
             // Pass 3: Crisp Psionic Sans & Psionic Mono text quads
+            if gCount > 0 {
+                enc.setRenderPipelineState(glyphPipeline)
+                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
+                enc.setFragmentTexture(atlas.texture, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
+            }
+
+            enc.endEncoding()
+            return
+        }
+
+        if activeScreen == .minimalChat {
+            tickMinimalChat(dt: rawDt)
+            renderMinimalChatScreen(
+                vw: vw,
+                vh: vh,
+                dpr: dpr,
+                fullClip: fullClip,
+                cAccent: cAccent,
+                cIce: cIce,
+                cInk: cInk,
+                cMuted: cMuted,
+                cOk: cOk,
+                cWarn: cWarn,
+                cWell: cWell,
+                cBtn: cBtn,
+                cBtnPrim: cBtnPrim,
+                pushSlab: { x, y, w, h, clip, fill, accent, radius, bevel, press, kind, morph, sheen, border, ringProg in
+                    pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: accent, radius: radius, bevel: bevel, press: press, kind: kind, morph: morph, sheen: sheen, border: border, ringProg: ringProg)
+                },
+                pushText: { text, x, baselineY, style, color, clip, yShiftPt in
+                    pushText(text, x: x, baselineY: baselineY, style: style, color: color, clip: clip, yShiftPt: yShiftPt)
+                },
+                registerHit: { target, x, y, w, h, role, label in
+                    registerHit(target, x: x, y: y, w: w, h: h, role: role, label: label)
+                }
+            )
+
+            lastSlabCount = sCount
+            lastGlyphCount = gCount
+
+            var uniforms = Uniforms(
+                viewportPt: SIMD2<Float>(vw, vh),
+                time: Float(simClock),
+                reducedMotion: reducedMotion ? 1.0 : 0.0,
+                accentR: cAccent.x,
+                accentG: cAccent.y,
+                accentB: cAccent.z,
+                voiceEnergy: 0.06,
+                groundR: cGround.x,
+                groundG: cGround.y,
+                groundB: cGround.z,
+                themeCode: 0.0, // Darklit quiet obsidian ground for minimal chat
+                voiceBars0: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars1: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars2: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars3: SIMD4<Float>(-1, -1, -1, -1)
+            )
+
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
+            enc.label = "PsionicDesktopMinimalChat3PassEncoder"
+
+            enc.setRenderPipelineState(bgPipeline)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+            if sCount > 0 {
+                enc.setRenderPipelineState(slabPipeline)
+                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
+                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
+            }
+
             if gCount > 0 {
                 enc.setRenderPipelineState(glyphPipeline)
                 enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)

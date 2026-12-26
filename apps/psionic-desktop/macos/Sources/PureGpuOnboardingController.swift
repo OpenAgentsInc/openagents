@@ -10,6 +10,7 @@ import Metal
 enum DesktopScreen: String, Codable, CaseIterable {
     case workbench = "workbench"
     case onboarding = "onboarding"
+    case minimalChat = "chat"
 }
 
 enum DesktopRunMode: String, Codable, CaseIterable {
@@ -27,7 +28,7 @@ struct DesktopLaunchConfig: Equatable {
         var cfg = DesktopLaunchConfig()
 
         if let rawScreen = env["PSIONIC_DESKTOP_SCREEN"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           let parsed = DesktopScreen(rawValue: rawScreen)
+           let parsed = parseScreen(rawScreen)
         {
             cfg.screen = parsed
         }
@@ -51,6 +52,8 @@ struct DesktopLaunchConfig: Equatable {
             switch arg {
             case "--onboarding":
                 cfg.screen = .onboarding
+            case "--chat", "--minimal":
+                cfg.screen = .minimalChat
             case "--workbench":
                 cfg.screen = .workbench
             case "--demo":
@@ -61,7 +64,7 @@ struct DesktopLaunchConfig: Equatable {
                 cfg.onboardingAutoAdvance = false
             case "--screen":
                 if i + 1 < args.count {
-                    if let parsed = DesktopScreen(rawValue: args[i + 1].lowercased()) {
+                    if let parsed = parseScreen(args[i + 1].lowercased()) {
                         cfg.screen = parsed
                     }
                     i += 1
@@ -81,7 +84,7 @@ struct DesktopLaunchConfig: Equatable {
             default:
                 if arg.hasPrefix("--screen=") {
                     let val = String(arg.dropFirst("--screen=".count)).lowercased()
-                    if let parsed = DesktopScreen(rawValue: val) { cfg.screen = parsed }
+                    if let parsed = parseScreen(val) { cfg.screen = parsed }
                 } else if arg.hasPrefix("--mode=") {
                     let val = String(arg.dropFirst("--mode=".count)).lowercased()
                     if let parsed = DesktopRunMode(rawValue: val) { cfg.mode = parsed }
@@ -93,6 +96,15 @@ struct DesktopLaunchConfig: Equatable {
             i += 1
         }
         return cfg
+    }
+
+    private static func parseScreen(_ raw: String) -> DesktopScreen? {
+        switch raw {
+        case "onboarding": return .onboarding
+        case "chat", "minimal", "minimal-chat", "minimalchat": return .minimalChat
+        case "workbench": return .workbench
+        default: return nil
+        }
     }
 
     private static func parseTheme(_ raw: String) -> PureGpuDesktopEngine.DesktopTheme? {
@@ -150,6 +162,10 @@ final class PureGpuOnboardingState {
     var selectedRow: Int = -1
     var liveProbeTask: Task<Void, Never>? = nil
     var statusBanner: String = ""
+    var allDoneAt: Double = -1
+    var autoTransitionDelaySec: Double = 0.65
+    var transitionOutStartAt: Double = -1
+    var transitionOutProgress: Float = 0.0
 
     var completedCount: Int {
         phases.filter { $0.status == .done || $0.status == .fallback }.count
@@ -230,6 +246,9 @@ final class PureGpuOnboardingState {
         self.phaseEnteredAt = now
         self.selectedRow = -1
         self.statusBanner = ""
+        self.allDoneAt = -1
+        self.transitionOutStartAt = -1
+        self.transitionOutProgress = 0.0
     }
 }
 
@@ -299,10 +318,15 @@ extension PureGpuDesktopEngine {
             theme = th
         }
         activeScreen = cfg.screen
-        if cfg.screen == .onboarding {
+        switch cfg.screen {
+        case .onboarding:
             startOnboarding(mode: cfg.mode, autoAdvance: cfg.onboardingAutoAdvance)
-        } else if cfg.mode == .live {
-            enableLiveZeratul()
+        case .minimalChat:
+            enterMinimalChat(mode: cfg.mode, startDemoScript: cfg.mode == .demo)
+        case .workbench:
+            if cfg.mode == .live {
+                enableLiveZeratul()
+            }
         }
     }
 
@@ -393,12 +417,7 @@ extension PureGpuDesktopEngine {
     }
 
     func exitOnboardingToWorkbench() {
-        onboarding.liveProbeTask?.cancel()
-        onboarding.liveProbeTask = nil
-        activeScreen = .workbench
-        if !liveZeratulEnabled {
-            enableLiveZeratul()
-        }
+        enterMinimalChat(mode: onboarding.mode, startDemoScript: onboarding.mode == .demo)
     }
 
     private func beginOnboardingPhase(at idx: Int) {
@@ -455,8 +474,29 @@ extension PureGpuDesktopEngine {
             }
         }
 
+        // Record the exact moment all 6 phases complete, then automatically fade out into Minimal Chat!
+        if onboarding.allDone {
+            if onboarding.allDoneAt < 0 {
+                onboarding.allDoneAt = simClock
+            }
+            if onboarding.autoAdvance {
+                if onboarding.transitionOutStartAt < 0 && (simClock - onboarding.allDoneAt) >= onboarding.autoTransitionDelaySec {
+                    onboarding.transitionOutStartAt = simClock
+                }
+                if onboarding.transitionOutStartAt >= 0 {
+                    let t = Float(max(0, simClock - onboarding.transitionOutStartAt)) / 0.50
+                    let clamped = min(1.0, t)
+                    onboarding.transitionOutProgress = 1.0 - pow(1.0 - clamped, 3.0)
+                    if clamped >= 1.0 {
+                        enterMinimalChat(mode: onboarding.mode, startDemoScript: onboarding.mode == .demo)
+                    }
+                }
+            }
+            return
+        }
+
         // Demo auto-stepper: empty boxes -> phase 0 spin -> check -> phase 1 spin -> check ...
-        guard onboarding.mode == .demo, onboarding.autoAdvance, !onboarding.allDone else { return }
+        guard onboarding.mode == .demo, onboarding.autoAdvance else { return }
 
         if let loadingIdx = onboarding.phases.firstIndex(where: { $0.status == .loading }) {
             let elapsed = simClock - onboarding.phases[loadingIdx].startedAt
@@ -589,7 +629,21 @@ extension PureGpuDesktopEngine {
         pushText: (String, Float, Float, Cui3dGlyphAtlas.Style, SIMD4<Float>, SIMD4<Float>) -> Void,
         registerHit: (HitTarget, Float, Float, Float, Float, NSAccessibility.Role, String) -> Void
     ) {
-        // Minimal floating top-left Psionic Code brand mark (clears macOS traffic lights)
+        let fadeOut: Float = 1.0 - onboarding.transitionOutProgress
+        let liftOut: Float = -onboarding.transitionOutProgress * 18.0
+        let cIceF = SIMD4<Float>(cIce.x, cIce.y, cIce.z, cIce.w * fadeOut)
+        let cInkF = SIMD4<Float>(cInk.x, cInk.y, cInk.z, cInk.w * fadeOut)
+        let cMutedF = SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, cMuted.w * fadeOut)
+        let cAccentF = SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, cAccent.w * fadeOut)
+        let cOkF = SIMD4<Float>(cOk.x, cOk.y, cOk.z, cOk.w * fadeOut)
+        let cWarnF = SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, cWarn.w * fadeOut)
+
+        // Smooth black veil over the Zeratul backdrop during the fade-out into Minimal Chat
+        if onboarding.transitionOutProgress > 0.001 {
+            pushSlab(0, 0, vw, vh, fullClip, SIMD4<Float>(0, 0, 0, onboarding.transitionOutProgress * 0.96), cAccent, 0, 0, 0, 6, 0, 0, 0)
+        }
+
+        // Minimal floating top-left Psionic Code brand mark (clears macOS traffic lights — stays anchored across transition!)
         let brandX: Float = windowTrafficLightsInsetPt + 14
         pushSlab(brandX, 16, 24, 24, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 6, 0.6, 0, 9, 0, 0, 0.35)
         pushText("Psionic Code", brandX + 34, 33.5, .sansTitle, cIce, fullClip)
@@ -604,11 +658,11 @@ extension PureGpuDesktopEngine {
         let cardH: Float = headerH + progressH + tableH + footerH
 
         let cardX: Float = floor((vw - cardW) * 0.5)
-        let cardY: Float = floor(max(62, (vh - cardH) * 0.5 + 8))
+        let cardY: Float = floor(max(62, (vh - cardH) * 0.5 + 8)) + liftOut
 
-        let cardFill = SIMD4<Float>(0.031, 0.035, 0.046, 0.82)
-        let cardBorder: Float = onboarding.allDone ? 0.66 : 0.48
-        let cardAccent = onboarding.allDone ? cOk : cAccent
+        let cardFill = SIMD4<Float>(0.031, 0.035, 0.046, 0.82 * fadeOut)
+        let cardBorder: Float = (onboarding.allDone ? 0.66 : 0.48) * fadeOut
+        let cardAccent = onboarding.allDone ? cOkF : cAccentF
 
         // Outer glass slab
         pushSlab(cardX, cardY, cardW, cardH, fullClip, cardFill, cardAccent, 16, 0.90, 0, 0, 0, 0, cardBorder)
@@ -616,34 +670,34 @@ extension PureGpuDesktopEngine {
         // --- Header (single line, zero subheadline) ---
         let iconBoxX = cardX + 20
         let iconBoxY = cardY + (headerH - 26) * 0.5
-        pushSlab(iconBoxX, iconBoxY, 26, 26, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 7, 0.6, 0, 9, 0, 0, 0.40)
+        pushSlab(iconBoxX, iconBoxY, 26, 26, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, fadeOut), cAccentF, 7, 0.6, 0, 9, 0, 0, 0.40 * fadeOut)
 
         let titleStr = onboarding.allDone ? "Ready" : "Zeratul"
-        pushText(titleStr, iconBoxX + 36, cardY + 34, .sansTitle, cIce, fullClip)
+        pushText(titleStr, iconBoxX + 36, cardY + 34, .sansTitle, cIceF, fullClip)
 
         // Header right controls: [Demo / Live] pill + [N/6] counter
         let countStr = "\(onboarding.completedCount)/\(onboarding.phases.count)"
         let countW = atlas.measureWidth(countStr, style: .monoBold) + 16
         let countX = cardX + cardW - 20 - countW
         let countY = cardY + (headerH - 24) * 0.5
-        let countCol = onboarding.allDone ? cOk : cAccent
-        pushSlab(countX, countY, countW, 24, fullClip, SIMD4<Float>(0.04, 0.05, 0.07, 0.90), countCol, 7, 0.4, 0, 6, 0, 0, 0.34)
-        pushText(countStr, countX + 8, countY + 16, .monoBold, onboarding.allDone ? cOk : cIce, fullClip)
+        let countCol = onboarding.allDone ? cOkF : cAccentF
+        pushSlab(countX, countY, countW, 24, fullClip, SIMD4<Float>(0.04, 0.05, 0.07, 0.90 * fadeOut), countCol, 7, 0.4, 0, 6, 0, 0, 0.34 * fadeOut)
+        pushText(countStr, countX + 8, countY + 16, .monoBold, onboarding.allDone ? cOkF : cIceF, fullClip)
 
         let modeStr = onboarding.mode == .demo ? "Demo" : "Live"
         let modeW = atlas.measureWidth(modeStr, style: .sansSmall) + 18
         let modeX = countX - 8 - modeW
         let modeHov: Float = currentHoveredHit == .onboardingModeToggle ? 0.30 : 0.0
-        pushSlab(modeX, countY, modeW, 24, fullClip, cBtn, cAccent, 7, 0.55, modeHov, 2, 0, 0, 0.40)
-        pushText(modeStr, modeX + 9, countY + 16, .sansSmall, cIce, fullClip)
+        pushSlab(modeX, countY, modeW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, cBtn.w * fadeOut), cAccentF, 7, 0.55, modeHov, 2, 0, 0, 0.40 * fadeOut)
+        pushText(modeStr, modeX + 9, countY + 16, .sansSmall, cIceF, fullClip)
         registerHit(.onboardingModeToggle, modeX, countY, modeW, 24, .button, "Switch mode")
 
         // --- Animated Progress Rail ---
         let progY = cardY + headerH
-        pushSlab(cardX + 1, progY, cardW - 2, progressH, fullClip, SIMD4<Float>(0.10, 0.12, 0.16, 0.72), cAccent, 0, 0, 0, 6, 0, 0, 0)
+        pushSlab(cardX + 1, progY, cardW - 2, progressH, fullClip, SIMD4<Float>(0.10, 0.12, 0.16, 0.72 * fadeOut), cAccentF, 0, 0, 0, 6, 0, 0, 0)
         let fillW = max(0, (cardW - 2) * onboarding.progressFraction)
         if fillW > 1 {
-            let barCol = onboarding.allDone ? cOk : cAccent
+            let barCol = onboarding.allDone ? cOkF : cAccentF
             pushSlab(cardX + 1, progY, fillW, progressH, fullClip, barCol, barCol, 0, 0, 0, 6, 0, 0, 0)
         }
 
@@ -661,25 +715,25 @@ extension PureGpuDesktopEngine {
             let isFallback = (phase.status == .fallback)
 
             // Subtle zebra tint + active/hover row highlight
-            let baseAlpha: Float = (idx % 2 == 1) ? 0.26 : 0.10
+            let baseAlpha: Float = ((idx % 2 == 1) ? 0.26 : 0.10) * fadeOut
             var rowFill = SIMD4<Float>(0.055, 0.062, 0.078, baseAlpha)
             if isLoading {
-                rowFill = SIMD4<Float>(cAccent.x * 0.16, cAccent.y * 0.16, cAccent.z * 0.16, 0.56)
+                rowFill = SIMD4<Float>(cAccent.x * 0.16, cAccent.y * 0.16, cAccent.z * 0.16, 0.56 * fadeOut)
             } else if isRowHovered {
-                rowFill = SIMD4<Float>(0.085, 0.095, 0.118, 0.50)
+                rowFill = SIMD4<Float>(0.085, 0.095, 0.118, 0.50 * fadeOut)
             } else if isDone {
-                rowFill = SIMD4<Float>(0.032, 0.065, 0.048, 0.22)
+                rowFill = SIMD4<Float>(0.032, 0.065, 0.048, 0.22 * fadeOut)
             }
-            pushSlab(cardX + 1, rowY, cardW - 2, rowH, fullClip, rowFill, isLoading ? cAccent : cOk, 0, 0, 0, 6, 0, 0, 0)
+            pushSlab(cardX + 1, rowY, cardW - 2, rowH, fullClip, rowFill, isLoading ? cAccentF : cOkF, 0, 0, 0, 6, 0, 0, 0)
 
             // Left accent indicator bar on currently loading row
             if isLoading {
-                pushSlab(cardX + 1, rowY + 6, 3, rowH - 12, fullClip, cAccent, cAccent, 1.5, 0, 0, 6, 0, 0, 0)
+                pushSlab(cardX + 1, rowY + 6, 3, rowH - 12, fullClip, cAccentF, cAccentF, 1.5, 0, 0, 6, 0, 0, 0)
             }
 
             // Row divider hairline
             if idx + 1 < onboarding.phases.count {
-                pushSlab(cardX + 16, rowY + rowH - 1, cardW - 32, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.065), cAccent, 0, 0, 0, 6, 0, 0, 0)
+                pushSlab(cardX + 16, rowY + rowH - 1, cardW - 32, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.065 * fadeOut), cAccentF, 0, 0, 0, 6, 0, 0, 0)
             }
 
             // Left-hand Loading Indicator (Kind 10): Empty Box -> Loadspinner -> Green Check
@@ -689,23 +743,23 @@ extension PureGpuDesktopEngine {
             let indAccent: SIMD4<Float>
             switch phase.status {
             case .pending:
-                indFill = SIMD4<Float>(0.025, 0.028, 0.038, 0.85)
-                indAccent = SIMD4<Float>(0.42, 0.48, 0.58, 1.0)
+                indFill = SIMD4<Float>(0.025, 0.028, 0.038, 0.85 * fadeOut)
+                indAccent = SIMD4<Float>(0.42, 0.48, 0.58, fadeOut)
             case .loading:
-                indFill = SIMD4<Float>(0.08, 0.14, 0.20, 0.90)
-                indAccent = cAccent
+                indFill = SIMD4<Float>(0.08, 0.14, 0.20, 0.90 * fadeOut)
+                indAccent = cAccentF
             case .done:
-                indFill = SIMD4<Float>(0.03, 0.12, 0.07, 0.95)
-                indAccent = SIMD4<Float>(0.18, 0.84, 0.44, 1.0) // Vivid emerald green check
+                indFill = SIMD4<Float>(0.03, 0.12, 0.07, 0.95 * fadeOut)
+                indAccent = SIMD4<Float>(0.18, 0.84, 0.44, fadeOut)
             case .fallback:
-                indFill = SIMD4<Float>(0.14, 0.10, 0.03, 0.95)
-                indAccent = cWarn
+                indFill = SIMD4<Float>(0.14, 0.10, 0.03, 0.95 * fadeOut)
+                indAccent = cWarnF
             }
             pushSlab(
                 statusColX, indY, indSize, indSize,
                 fullClip, indFill, indAccent,
                 5, 0, 0,
-                10, // Kind 10: OnboardingStatusIndicator
+                10,
                 Float(phase.status.rawValue),
                 phase.checkPopAnim,
                 0
@@ -714,20 +768,20 @@ extension PureGpuDesktopEngine {
             // Crisp Analytic SDF Subsystem Icon (Kind 11)
             let iconSize: Float = 19
             let iconY = rowY + (rowH - iconSize) * 0.5
-            let iconColor: SIMD4<Float> = isLoading ? cAccent : (isDone ? cIce : (isFallback ? cWarn : cMuted))
+            let iconColor: SIMD4<Float> = isLoading ? cAccentF : (isDone ? cIceF : (isFallback ? cWarnF : cMutedF))
             let iconAnim: Float = (isLoading || isDone) ? 1.0 : 0.0
             pushSlab(
                 iconColX, iconY, iconSize, iconSize,
-                fullClip, SIMD4<Float>(0.18, 0.22, 0.28, 1.0), iconColor,
+                fullClip, SIMD4<Float>(0.18, 0.22, 0.28, fadeOut), iconColor,
                 0, 0, 0,
-                11, // Kind 11: OnboardingPhaseIcon
+                11,
                 phase.iconIndex,
                 iconAnim,
                 0
             )
 
             // Single-line centered Phase Title (Psionic Sans)
-            let titleCol: SIMD4<Float> = (phase.status == .pending) ? SIMD4<Float>(cInk.x, cInk.y, cInk.z, 0.68) : cIce
+            let titleCol: SIMD4<Float> = (phase.status == .pending) ? SIMD4<Float>(cInkF.x, cInkF.y, cInkF.z, 0.68 * fadeOut) : cIceF
             pushText(phase.title, textColX, rowY + 28.0, .sansBold, titleCol, fullClip)
 
             // Right-aligned compact metric pill (hidden when pending for zero noise)
@@ -735,16 +789,16 @@ extension PureGpuDesktopEngine {
             if !telText.isEmpty {
                 let telW = atlas.measureWidth(telText, style: .monoStat)
                 let telCol: SIMD4<Float> = isDone
-                    ? SIMD4<Float>(0.34, 0.88, 0.54, 1.0)
-                    : (isLoading ? cAccent : (isFallback ? cWarn : cMuted))
+                    ? SIMD4<Float>(0.34, 0.88, 0.54, fadeOut)
+                    : (isLoading ? cAccentF : (isFallback ? cWarnF : cMutedF))
                 let pillPadX: Float = 8
                 let pillW = telW + pillPadX * 2
                 let pillX = rightEdgeX - pillW
                 let pillY = rowY + (rowH - 21) * 0.5
                 let pillBg: SIMD4<Float> = isDone
-                    ? SIMD4<Float>(0.04, 0.14, 0.08, 0.72)
-                    : (isLoading ? SIMD4<Float>(0.04, 0.11, 0.16, 0.76) : SIMD4<Float>(0.03, 0.035, 0.048, 0.65))
-                pushSlab(pillX, pillY, pillW, 21, fullClip, pillBg, telCol, 6, 0, 0, 6, 0, 0, 0.34)
+                    ? SIMD4<Float>(0.04, 0.14, 0.08, 0.72 * fadeOut)
+                    : (isLoading ? SIMD4<Float>(0.04, 0.11, 0.16, 0.76 * fadeOut) : SIMD4<Float>(0.03, 0.035, 0.048, 0.65 * fadeOut))
+                pushSlab(pillX, pillY, pillW, 21, fullClip, pillBg, telCol, 6, 0, 0, 6, 0, 0, 0.34 * fadeOut)
                 pushText(telText, pillX + pillPadX, pillY + 14.0, .monoStat, telCol, fullClip)
             }
 
@@ -753,7 +807,7 @@ extension PureGpuDesktopEngine {
         }
 
         // --- Footer Action Bar ---
-        pushSlab(cardX + 1, rowY, cardW - 2, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.09), cAccent, 0, 0, 0, 6, 0, 0, 0)
+        pushSlab(cardX + 1, rowY, cardW - 2, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.09 * fadeOut), cAccentF, 0, 0, 0, 6, 0, 0, 0)
         let btnY = rowY + 12
         let btnH: Float = 32
         var lx = cardX + 20
@@ -762,16 +816,16 @@ extension PureGpuDesktopEngine {
             let stepLbl = "Step"
             let stepW = atlas.measureWidth(stepLbl, style: .sansButton) + 22
             let hovStep: Float = currentHoveredHit == .onboardingStep ? 0.32 : 0.0
-            pushSlab(lx, btnY, stepW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovStep, 2, 0, 0, 0.45)
-            pushText(stepLbl, lx + 11, btnY + 20.5, .sansButton, cIce, fullClip)
+            pushSlab(lx, btnY, stepW, btnH, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, cBtn.w * fadeOut), cAccentF, 9, 0.6, hovStep, 2, 0, 0, 0.45 * fadeOut)
+            pushText(stepLbl, lx + 11, btnY + 20.5, .sansButton, cIceF, fullClip)
             registerHit(.onboardingStep, lx, btnY, stepW, btnH, .button, "Step")
             lx += stepW + 8
 
             let autoLbl = onboarding.autoAdvance ? "Pause" : "Auto"
             let autoW = atlas.measureWidth(autoLbl, style: .sansButton) + 22
             let hovAuto: Float = currentHoveredHit == .onboardingAutoToggle ? 0.32 : 0.0
-            pushSlab(lx, btnY, autoW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovAuto, 2, 0, 0, 0.34)
-            pushText(autoLbl, lx + 11, btnY + 20.5, .sansButton, cMuted, fullClip)
+            pushSlab(lx, btnY, autoW, btnH, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, cBtn.w * fadeOut), cAccentF, 9, 0.6, hovAuto, 2, 0, 0, 0.34 * fadeOut)
+            pushText(autoLbl, lx + 11, btnY + 20.5, .sansButton, cMutedF, fullClip)
             registerHit(.onboardingAutoToggle, lx, btnY, autoW, btnH, .button, autoLbl)
             lx += autoW + 8
         }
@@ -779,19 +833,20 @@ extension PureGpuDesktopEngine {
         let replayLbl = "Replay"
         let replayW = atlas.measureWidth(replayLbl, style: .sansButton) + 22
         let hovReplay: Float = currentHoveredHit == .onboardingReplay ? 0.32 : 0.0
-        pushSlab(lx, btnY, replayW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovReplay, 2, 0, 0, 0.34)
-        pushText(replayLbl, lx + 11, btnY + 20.5, .sansButton, cMuted, fullClip)
+        pushSlab(lx, btnY, replayW, btnH, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, cBtn.w * fadeOut), cAccentF, 9, 0.6, hovReplay, 2, 0, 0, 0.34 * fadeOut)
+        pushText(replayLbl, lx + 11, btnY + 20.5, .sansButton, cMutedF, fullClip)
         registerHit(.onboardingReplay, lx, btnY, replayW, btnH, .button, "Replay")
 
-        // Right primary CTA: Skip -> Enter Psionic Code
-        let ctaLbl = onboarding.allDone ? "Enter Psionic Code" : "Skip"
+        // Right CTA: Skip while loading, or subtle "Opening…" when auto-transitioning (or manual "Enter Psionic Code" under --manual)
+        let ctaLbl = onboarding.allDone ? (onboarding.autoAdvance ? "Opening…" : "Enter Psionic Code") : "Skip"
         let ctaW = atlas.measureWidth(ctaLbl, style: .sansButton) + 26
         let ctaX = cardX + cardW - 20 - ctaW
         let hovCta: Float = currentHoveredHit == .onboardingEnterWorkbench ? 0.35 : 0.0
-        let ctaFill = onboarding.allDone ? cBtnPrim : cBtn
-        let ctaAccent = onboarding.allDone ? cAccent : SIMD4<Float>(0.50, 0.56, 0.66, 1.0)
-        pushSlab(ctaX, btnY, ctaW, btnH, fullClip, ctaFill, ctaAccent, 9, 0.72, hovCta, 2, 0, 0, onboarding.allDone ? 0.78 : 0.36)
-        pushText(ctaLbl, ctaX + 13, btnY + 20.5, .sansButton, onboarding.allDone ? cIce : cMuted, fullClip)
+        let ctaFillBase = onboarding.allDone ? cBtnPrim : cBtn
+        let ctaFill = SIMD4<Float>(ctaFillBase.x, ctaFillBase.y, ctaFillBase.z, ctaFillBase.w * fadeOut)
+        let ctaAccent = onboarding.allDone ? cAccentF : SIMD4<Float>(0.50, 0.56, 0.66, fadeOut)
+        pushSlab(ctaX, btnY, ctaW, btnH, fullClip, ctaFill, ctaAccent, 9, 0.72, hovCta, 2, 0, 0, (onboarding.allDone ? 0.78 : 0.36) * fadeOut)
+        pushText(ctaLbl, ctaX + 13, btnY + 20.5, .sansButton, onboarding.allDone ? cIceF : cMutedF, fullClip)
         registerHit(.onboardingEnterWorkbench, ctaX, btnY, ctaW, btnH, .button, ctaLbl)
     }
 }

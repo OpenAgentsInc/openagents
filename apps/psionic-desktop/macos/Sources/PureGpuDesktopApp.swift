@@ -203,6 +203,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     private func pullEditorStateIntoEngine() {
+        // While the minimal chat demo is simulating typing, never clobber composerText with an empty NSTextField
+        if engine.activeScreen == .minimalChat && !engine.minimalChat.userTookOver {
+            return
+        }
         if let editor = composerField.currentEditor() as? NSTextView,
            window?.firstResponder === editor
         {
@@ -256,6 +260,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let hit = engine.handleMouseDown(at: pt)
         updateCursor(for: hit)
         if hit == .composerInput {
+            if engine.activeScreen == .minimalChat {
+                engine.takeOverMinimalChatFromDemo()
+                composerField.stringValue = engine.composerText
+            }
             window?.makeFirstResponder(composerField)
             if let editor = composerField.currentEditor() as? NSTextView {
                 let inner = engine.hitComposerTextInnerRect
@@ -489,7 +497,11 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
                 textView.setSelectedRange(NSRange(location: 0, length: 0))
                 composerField.stringValue = ""
                 engine.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
-                engine.submitPrompt(trimmed)
+                if engine.activeScreen == .minimalChat {
+                    engine.submitMinimalChatPrompt(trimmed)
+                } else {
+                    engine.submitPrompt(trimmed)
+                }
             }
             return true
         }
@@ -676,6 +688,7 @@ struct SelfTestReceipt: Codable {
     let composerCursorTrackingVerified: Bool
     let zeratulReducerAndBurstCoalesceVerified: Bool
     let onboardingChecklistVerified: Bool
+    let minimalChatShowcaseVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -803,6 +816,7 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outArcadePng = ""
     var outOnboardingPng = ""
     var outOnboardingDonePng = ""
+    var outMinimalChatPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -817,6 +831,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outOnboardingPng = args[idx + 1]; idx += 1 }
         case "--out-onboarding-done-png":
             if idx + 1 < args.count { outOnboardingDonePng = args[idx + 1]; idx += 1 }
+        case "--out-minimal-chat-png":
+            if idx + 1 < args.count { outMinimalChatPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1203,18 +1219,59 @@ private func runSelfTest(args: [String]) -> Int32 {
             try? writeBGRA8ToPNG(rawBGRA: doneRender.rawBGRA, widthPx: doneRender.widthPx, heightPx: doneRender.heightPx, outPath: outOnboardingDonePng)
         }
 
-        // Click "Enter Zeratul ->" button and confirm transition to workbench
+        // Click "Enter Psionic Code" button under manual mode and confirm transition to Minimal Chat
         let enterR = obEng.rect(for: .onboardingEnterWorkbench)
-        var enteredWorkbench = false
+        var enteredMinimalChat = false
         if !enterR.isEmpty {
             let pt = CGPoint(x: enterR.midX, y: enterR.midY)
             obEng.handleMouseDown(at: pt)
             obEng.handleMouseUp(at: pt)
-            enteredWorkbench = (obEng.activeScreen == .workbench)
+            enteredMinimalChat = (obEng.activeScreen == .minimalChat)
             obEng.shutdownLiveZeratul()
         }
 
-        onboardingOk = flagParseOk && hasBgTex && initialAllPending && p0Loading && p0DoneP1Loading && midStateOk && (midRender != nil) && allSixDone && (doneRender != nil) && enteredWorkbench
+        onboardingOk = flagParseOk && hasBgTex && initialAllPending && p0Loading && p0DoneP1Loading && midStateOk && (midRender != nil) && allSixDone && (doneRender != nil) && enteredMinimalChat
+    }
+
+    // 3d. Verify automatic onboarding -> minimal chat transition + Zeratul intro -> simulated typing -> syntax-highlighted code block
+    var minimalChatOk = false
+    if let mcEng = PureGpuDesktopEngine(dpr: dpr) {
+        mcEng.windowTrafficLightsInsetPt = 68
+        let autoCfg = DesktopLaunchConfig.parse(args: ["--screen", "onboarding", "--mode", "demo"], env: [:])
+        mcEng.configureLaunch(autoCfg)
+        // Step 60 Hz clock (~14s = 840 ticks) so onboarding completes AND auto-transitions into minimalChat with zero click!
+        var autoTransitioned = false
+        var sawSimTyping = false
+        let dtStep: Float = 1.0 / 60.0
+        for _ in 0..<900 {
+            mcEng.simClock += Double(dtStep)
+            if mcEng.activeScreen == .onboarding {
+                mcEng.tickOnboarding(dt: dtStep)
+            } else if mcEng.activeScreen == .minimalChat {
+                autoTransitioned = true
+                mcEng.tickMinimalChat(dt: dtStep)
+                if mcEng.minimalChat.demoStage == .simTyping && !mcEng.composerText.isEmpty {
+                    sawSimTyping = true
+                }
+                if mcEng.minimalChat.demoStage == .complete {
+                    break
+                }
+            }
+        }
+        // Finish streaming any remaining frames for crisp PNG capture
+        if mcEng.minimalChat.demoStage != .complete {
+            mcEng.fastForwardMinimalChatDemoForSnapshot()
+        }
+        let mcRender = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 15)
+        if !outMinimalChatPng.isEmpty, let mcRender {
+            try? writeBGRA8ToPNG(rawBGRA: mcRender.rawBGRA, widthPx: mcRender.widthPx, heightPx: mcRender.heightPx, outPath: outMinimalChatPng)
+        }
+        let hasThreeTurns = mcEng.minimalChat.messages.count == 3
+        let hasCodeBlock = mcEng.minimalChat.messages.last?.blocks.contains(where: {
+            if case .code(let name, _, let lines) = $0 { return name == "ring-buffer.ts" && lines.count >= 16 }
+            return false
+        }) == true
+        minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500
     }
 
     // 4. Compute pixel statistics on the real rendered Metal texture
@@ -1299,7 +1356,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         airlockMirrorOk &&
         cursorTrackingOk &&
         zeratulReducerOk &&
-        onboardingOk
+        onboardingOk &&
+        minimalChatOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -1320,6 +1378,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         composerCursorTrackingVerified: cursorTrackingOk,
         zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
         onboardingChecklistVerified: onboardingOk,
+        minimalChatShowcaseVerified: minimalChatOk,
         telemetry: snap
     )
 

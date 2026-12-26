@@ -157,6 +157,7 @@ swiftc -O \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
+  "$macos_dir/Sources/PureGpuMinimalChatController.swift" \
   "$macos_dir/Sources/PureGpuOnboardingController.swift" \
   "$macos_dir/Sources/PureGpuZeratulController.swift" \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
