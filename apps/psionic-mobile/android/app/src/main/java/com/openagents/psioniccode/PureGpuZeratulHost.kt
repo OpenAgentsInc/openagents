@@ -129,6 +129,11 @@ class PureGpuZeratulHost {
         var keyboardInsetPt: Float = 0f
         var menuOpen: Boolean = false
         var zealotGymOpen: Boolean = false
+        var voiceCallOpen: Boolean = false
+        var voiceCallPhase: String = "listening"
+        var voiceCallMuted: Boolean = false
+        var voiceCallCaption: String = ""
+        var voiceCallVisualConsentKind: String? = null
         var voiceModeOpen: Boolean = false
         var isVoiceListening: Boolean = false
         var gymStage: Int = 0
@@ -626,7 +631,7 @@ class PureGpuZeratulHost {
             val reserveRight = if (hasDraft && sessionStatus != "running") 126f else 82f
             val inpWPt = max(120f, vwPt - reserveRight)
             val compTopPt = vhPt - keyboardInsetPt - 14f - compHPt
-            val hidden = menuOpen || zealotGymOpen || isVoiceListening
+            val hidden = menuOpen || zealotGymOpen || voiceCallOpen || isVoiceListening
             composerAirlock.visibility = if (hidden) View.GONE else View.VISIBLE
             if (!hidden) {
                 val lp = (composerAirlock.layoutParams as? LayoutParams)
@@ -706,6 +711,7 @@ class PureGpuZeratulHost {
                 sessionStatus != "running" &&
                 !isVoiceListening &&
                 !voiceModeOpen &&
+                !voiceCallOpen &&
                 !isDraggingScroll
             if (isIdle) {
                 if (staticAllowance > 0) {
@@ -751,7 +757,7 @@ class PureGpuZeratulHost {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!menuOpen && !zealotGymOpen && abs(event.y - touchDownY) > 12f * density) {
+                    if (!menuOpen && !zealotGymOpen && !voiceCallOpen && abs(event.y - touchDownY) > 12f * density) {
                         isDraggingScroll = true
                         val dyPt = (touchDownY - event.y) / density
                         scrollYPt = (touchStartScrollY + dyPt).coerceIn(0f, maxScrollYPt)
@@ -1276,6 +1282,15 @@ class PureGpuZeratulHost {
                         onUserAction?.invoke("unpair")
                     }
 
+                    val vcallY = vhPt - 196f
+                    drawSlab(canvas, mx, vcallY, mw, 38f, 10f, cBtnPrim, cAccent)
+                    drawText(canvas, "Voice call", mx + mw * 0.5f, vcallY + 10f, false, 13.5f, 600, cIce, true)
+                    addA11y(4009, "Voice call", mx, vcallY, mw, 38f) {
+                        menuOpen = false
+                        syncComposerLayout()
+                        onUserAction?.invoke("start_voice_call")
+                    }
+
                     val gymY = vhPt - 150f
                     drawSlab(canvas, mx, gymY, mw, 38f, 10f, cBtnPrim, cOk)
                     drawText(canvas, "Zealot Gym", mx + mw * 0.5f, gymY + 10f, false, 13.5f, 600, cOk, true)
@@ -1335,6 +1350,80 @@ class PureGpuZeratulHost {
                         onUserAction?.invoke("run_gym_bench")
                     }
                 }
+
+                // 7. Wave V4 (#15076) Full-Screen 120 Hz Pure-OLED `#000000` `voice_orb` Zeratul Voice Call (<= 35 words, 0 ALL-CAPS)
+                if (voiceCallOpen) {
+                    a11yEntries.clear()
+                    activeInstCount = 0
+                    activeGlyphCount = 0
+                    drawSlab(canvas, 0f, 0f, vwPt, vhPt, 0f, Color.BLACK, 0)
+                    val phaseLbl = when {
+                        voiceCallMuted -> "Muted"
+                        voiceCallPhase == "speaking" -> "Speaking"
+                        voiceCallPhase == "thinking" -> "Thinking"
+                        else -> "Listening"
+                    }
+                    val orbCol = when {
+                        voiceCallMuted -> cMuted
+                        voiceCallPhase == "speaking" -> cOk
+                        voiceCallPhase == "thinking" -> cWarn
+                        else -> cAccent
+                    }
+                    drawRing(canvas, 24f, 28f, 6f, orbCol)
+                    drawText(canvas, "Zeratul", 40f, 16f, false, 19f, 600, cInk)
+                    addA11y(6001, "Zeratul", 16f, 12f, 120f, 30f, heading = true)
+                    drawText(canvas, phaseLbl, vwPt - 24f, 19f, false, 13f, 550, orbCol, true)
+                    addA11y(6002, phaseLbl, vwPt - 104f, 12f, 88f, 28f)
+
+                    val orbDiam = min(vwPt * 0.60f, 240f)
+                    val orbX = (vwPt - orbDiam) * 0.5f
+                    val orbY = max(72f, (vhPt - orbDiam) * 0.38f)
+                    drawSlab(canvas, orbX, orbY, orbDiam, orbDiam, orbDiam * 0.5f, cBtnPrim, orbCol)
+                    if (voiceCallCaption.isNotEmpty()) {
+                        drawText(canvas, voiceCallCaption.takeLast(48), vwPt * 0.5f, orbY + orbDiam + 18f, false, 14f, 500, cIce, true)
+                    }
+
+                    val vKind = voiceCallVisualConsentKind
+                    if (vKind != null) {
+                        val cw = min(vwPt - 36f, 320f)
+                        val ch = 96f
+                        val cx = (vwPt - cw) * 0.5f
+                        val cy = vhPt - 190f
+                        drawSlab(canvas, cx, cy, cw, ch, 16f, cCard, cAccent)
+                        val cTitle = if (vKind == "camera") "Share camera once?" else "Share screen once?"
+                        drawText(canvas, cTitle, cx + 18f, cy + 14f, false, 14.5f, 600, cInk)
+                        val bw = (cw - 44f) * 0.5f
+                        val by = cy + 46f
+                        drawSlab(canvas, cx + 16f, by, bw, 36f, 10f, cBtnPrim, cOk)
+                        drawText(canvas, "Share once", cx + 16f + bw * 0.5f, by + 10f, false, 13f, 600, cOk, true)
+                        addA11y(6010, "Share once", cx + 16f, by, bw, 36f) { onUserAction?.invoke("call_share_once") }
+                        val dx = cx + 28f + bw
+                        drawSlab(canvas, dx, by, bw, 36f, 10f, cBtn, cMuted)
+                        drawText(canvas, "Decline", dx + bw * 0.5f, by + 10f, false, 13f, 550, cInk, true)
+                        addA11y(6011, "Decline", dx, by, bw, 36f) { onUserAction?.invoke("call_decline") }
+                    }
+
+                    val barY = vhPt - 74f
+                    val gapX = 10f
+                    val muteW = 88f
+                    val endW = 84f
+                    val visW = max(118f, min(168f, vwPt - 36f - muteW - endW - gapX * 2f))
+                    val startX = (vwPt - (muteW + visW + endW + gapX * 2f)) * 0.5f
+                    val muteLbl = if (voiceCallMuted) "Unmute" else "Mute"
+                    drawSlab(canvas, startX, barY, muteW, 46f, 23f, if (voiceCallMuted) cBtnPrim else cBtn, if (voiceCallMuted) cWarn else cAccent)
+                    drawText(canvas, muteLbl, startX + muteW * 0.5f, barY + 14f, false, 13.5f, 600, if (voiceCallMuted) cWarn else cInk, true)
+                    addA11y(6020, muteLbl, startX, barY, muteW, 46f) { onUserAction?.invoke("toggle_call_mute") }
+
+                    val visX = startX + muteW + gapX
+                    drawSlab(canvas, visX, barY, visW, 46f, 23f, cBtn, cAccent)
+                    drawText(canvas, "Camera · Screen", visX + visW * 0.5f, barY + 14f, false, 12.5f, 550, cIce, true)
+                    addA11y(6021, "Camera · Screen", visX, barY, visW, 46f) { onUserAction?.invoke("request_call_visual") }
+
+                    val endX = visX + visW + gapX
+                    drawSlab(canvas, endX, barY, endW, 46f, 23f, cBtnDanger, cAlert)
+                    drawText(canvas, "End", endX + endW * 0.5f, barY + 14f, false, 13.5f, 600, cAlert, true)
+                    addA11y(6022, "End", endX, barY, endW, 46f) { onUserAction?.invoke("end_voice_call") }
+                }
             }
         }
     }
@@ -1355,6 +1444,12 @@ class PureGpuZeratulHost {
             appContext = activity.applicationContext,
             isDebugBuild = BuildConfig.DEBUG
         )
+        val duplexHost = AudioDuplexHost(context = activity.applicationContext)
+        val turnProgressNotifier = TurnProgressNotifier(context = activity.applicationContext)
+        internal var voiceCallEpoch: Long = 0L
+        internal var voiceCallApprovedConsumed: Boolean = false
+        internal var lastLiveActivityMs: Long = -1L
+        internal var lastLiveActivityPhase: String = ""
         internal var activeHostId: String? = null
         internal var activeSessionId: String? = null
         internal var activeStreamId: String? = null
@@ -1392,6 +1487,7 @@ class PureGpuZeratulHost {
         fun onStart() = workbenchView.onStartHost()
         fun onStop(): Double {
             voiceHost.handleAppBackgrounded()
+            duplexHost.stopDuplex()
             return workbenchView.onStopHost()
         }
 
@@ -1403,6 +1499,7 @@ class PureGpuZeratulHost {
             voiceJob?.cancel()
             voiceHost.onVoiceEvent = null
             voiceHost.shutdown()
+            duplexHost.stopDuplex()
             activeStreamId?.let { serverLink.closeSseStream(it) }
             workbenchView.shutdown()
         }

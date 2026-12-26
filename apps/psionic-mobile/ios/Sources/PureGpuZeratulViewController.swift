@@ -163,11 +163,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case menuVoiceSendOnRelease
         case menuSelectSession(Int)
         case menuOpenZealotGym
+        case menuOpenVoiceCall
         case menuOpenLab
         case menuOpenClassicWeb
         case gymSheetClose
         case gymSheetRunBench
         case gymSheetBackdrop
+        case voiceCallMuteBtn
+        case voiceCallVisualBtn
+        case voiceCallEndBtn
+        case voiceCallConsentShareOnce
+        case voiceCallConsentDecline
     }
 
     let cCard      = SIMD4<Float>(0.031, 0.063, 0.118, 0.86)
@@ -193,6 +199,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     let serverLink: ServerLinkManager
     let voiceHost = PsionicVoiceHost()
+    let duplexHost = AudioDuplexHost()
+    let liveActivityCoordinator = LiveActivityCoordinator()
     var onRequirePairRoot: (() -> Void)?
     var onOpenClassicWeb: (() -> Void)?
 
@@ -358,6 +366,30 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitMenuVoiceModelRect: CGRect = .zero
     var hitMenuVoiceStyleRect: CGRect = .zero
     var hitMenuVoiceSendRect: CGRect = .zero
+    var hitMenuVoiceCallRect: CGRect = .zero
+
+    // Wave V4 (#15076) Full-Screen 120 Hz Pure-OLED `#000000` Zeratul Voice Call State
+    var voiceCallOpen = false
+    var voiceCallAnim: Float = 0, voiceCallVel: Float = 0
+    var voiceCallPhase: String = "listening" // listening | thinking | speaking
+    var voiceCallMuted = false
+    var voiceCallEpoch: Int64 = 0
+    var voiceCallTurnEpoch: Int64 = 0
+    var voiceCallUserCaption: String = ""
+    var voiceCallAssistantCaption: String = ""
+    var voiceCallSpecWords: Int = 0
+    var voiceCallBargeCount: Int = 0
+    var voiceCallVisualConsentKind: String?
+    var voiceCallApprovedOnceEpoch: Int64 = 0
+    var voiceCallApprovedConsumed = false
+    var voiceCallLastLiveActivityMs: Int64 = -1
+    var voiceCallLastLiveActivityPhase: String = ""
+    var voiceCallLongPressTimer: DispatchSourceTimer?
+    var hitCallMuteRect: CGRect = .zero
+    var hitCallVisualRect: CGRect = .zero
+    var hitCallEndRect: CGRect = .zero
+    var hitCallShareOnceRect: CGRect = .zero
+    var hitCallDeclineRect: CGRect = .zero
     var hitMenuSessionRects: [(idx: Int, rect: CGRect)] = []
     var hitMenuLabRect: CGRect = .zero
     var hitMenuClassicRect: CGRect = .zero
@@ -511,6 +543,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 self?.handleVoiceEvent(ev)
             }
         }
+        duplexHost.onVoiceEvent = { [weak self] ev in
+            Task { @MainActor in
+                self?.handleDuplexVoiceCallEvent(ev)
+            }
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             let status = await self.voiceHost.getStatus()
@@ -551,6 +588,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_GYM_SHEET"] == "1" {
             zealotGymSheetOpen = true
             gymAnim = 1.0
+        }
+        if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_VOICE_CALL"] == "1" {
+            voiceCallOpen = true
+            voiceCallAnim = 1.0
+            voiceCallEpoch = 1
+            voiceCallTurnEpoch = 1
+            voiceCallPhase = ProcessInfo.processInfo.environment["PSIONIC_VOICE_CALL_PHASE"] ?? "listening"
+            voiceCallUserCaption = ProcessInfo.processInfo.environment["PSIONIC_VOICE_CALL_CAPTION"] ?? "Explain Fenwick virtual list layout"
+            if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_VISUAL_CONSENT"] == "1" {
+                voiceCallVisualConsentKind = "screen"
+            }
         }
         if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_MD_BASH"] == "1" {
             let now = CACurrentMediaTime() - 10
@@ -646,6 +694,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             && env["PSIONIC_PREVIEW_MD_BASH"] != "1"
             && env["PSIONIC_PREVIEW_THINKING_TRACE"] != "1"
             && env["PSIONIC_ZERATUL_DEMO_WORKBENCH"] != "1"
+            && env["PSIONIC_FORCE_ZERATUL_PREVIEW"] != "1"
+            && env["PSIONIC_OPEN_ZERATUL_VOICE_CALL"] != "1"
         {
             bootstrapHostAndSessions()
         }
@@ -679,6 +729,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     @objc func handleWillResignActive() {
         isAppActive = false
+        cancelMicLongPressTimer()
         if isVoiceDictating {
             cancelDictation(reason: "resign_active")
         }
@@ -911,12 +962,191 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         loadViewIfNeeded()
         if menuOpen { menuOpen = false }
         if zealotGymSheetOpen { zealotGymSheetOpen = false }
-        if voiceState == "idle" {
+        if callMode {
+            startZeratulVoiceCall(trigger: "quick_url", heldMs: 700)
+            return
+        }
+        if voiceState == "idle" && !voiceCallOpen {
             beginDictationSession(initialGesture: "tap")
         }
     }
 
+    func armMicLongPressForVoiceCall() {
+        cancelMicLongPressTimer()
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + .milliseconds(650))
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.cancelMicLongPressTimer()
+            guard self.activeHit == .micBtn, !self.voiceSlideCancelled, !self.voiceCallOpen else { return }
+            self.activeHit = .none
+            self.pressMicT = 0
+            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            self.cancelDictation(reason: "promoted_to_voice_call")
+            self.startZeratulVoiceCall(trigger: "long_press_mic", heldMs: 650)
+        }
+        voiceCallLongPressTimer = t
+        t.resume()
+    }
+
+    func cancelMicLongPressTimer() {
+        voiceCallLongPressTimer?.cancel()
+        voiceCallLongPressTimer = nil
+    }
+
+    func startZeratulVoiceCall(trigger: String, heldMs: Int64 = 650) {
+        if trigger == "long_press_mic" && !pmc_voice_admit_long_press_call_ms(heldMs) {
+            return
+        }
+        composerTextView.resignFirstResponder()
+        menuOpen = false
+        zealotGymSheetOpen = false
+        voiceCallOpen = true
+        voiceCallEpoch &+= 1
+        voiceCallTurnEpoch &+= 1
+        voiceCallPhase = "listening"
+        voiceCallMuted = false
+        voiceCallSpecWords = 0
+        voiceCallVisualConsentKind = nil
+        voiceCallApprovedOnceEpoch = 0
+        voiceCallApprovedConsumed = false
+        if voiceCallUserCaption.isEmpty {
+            voiceCallUserCaption = ""
+            voiceCallAssistantCaption = ""
+        }
+        metalView?.preferredFramesPerSecond = reducedMotion ? 30 : 120
+        updateComposerFrame()
+        wakeRenderLoop()
+        syncVoiceCallLiveActivity(phase: "running", stepLabel: "Voice call · Listening")
+
+        let pairedUrls = KeychainHostVault.shared.loadHosts().flatMap { $0.candidateUrls.map { $0.url } }
+        Task { @MainActor [weak self] in
+            guard let self, self.voiceCallOpen else { return }
+            _ = try? await self.duplexHost.startDuplex(
+                gatewayUrl: AudioDuplexHost.defaultGatewayUrl,
+                pairedCandidateUrls: pairedUrls,
+                authToken: nil,
+                echoTailMs: 180,
+                noiseFloorRms: 492
+            )
+        }
+    }
+
+    func endZeratulVoiceCall() {
+        cancelMicLongPressTimer()
+        guard voiceCallOpen else { return }
+        voiceCallOpen = false
+        voiceCallTurnEpoch &+= 1
+        voiceCallMuted = false
+        voiceCallSpecWords = 0
+        voiceCallVisualConsentKind = nil
+        voiceCallApprovedOnceEpoch = 0
+        voiceCallApprovedConsumed = false
+        voiceEnergyLive = 0
+        voiceBarsTarget = Array(repeating: 0, count: 16)
+        duplexHost.stopDuplex()
+        syncVoiceCallLiveActivity(phase: "dismiss", stepLabel: nil)
+        updateComposerFrame()
+        wakeRenderLoop()
+    }
+
+    func toggleZeratulVoiceCallMute() {
+        guard voiceCallOpen else { return }
+        voiceCallMuted.toggle()
+        if voiceCallMuted {
+            voiceEnergyLive = 0
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        wakeRenderLoop()
+    }
+
+    func requestZeratulVisualConsent(kind: String = "screen") {
+        guard voiceCallOpen else { return }
+        voiceCallVisualConsentKind = kind
+        voiceCallApprovedOnceEpoch = 0
+        voiceCallApprovedConsumed = false
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        wakeRenderLoop()
+    }
+
+    func respondZeratulVisualConsent(shareOnce: Bool) {
+        let pendingKind = voiceCallVisualConsentKind
+        voiceCallVisualConsentKind = nil
+        if shareOnce, pendingKind != nil, voiceCallOpen {
+            voiceCallApprovedOnceEpoch = voiceCallEpoch
+            voiceCallApprovedConsumed = false
+            if pmc_voice_admit_visual_share_once(true, voiceCallApprovedConsumed, voiceCallApprovedOnceEpoch, voiceCallEpoch) {
+                voiceCallApprovedConsumed = true
+                voiceCallUserCaption = pendingKind == "camera" ? "Shared camera frame once" : "Shared screen once"
+            }
+        } else {
+            voiceCallApprovedOnceEpoch = 0
+            voiceCallApprovedConsumed = false
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        wakeRenderLoop()
+    }
+
+    private func handleDuplexVoiceCallEvent(_ ev: [String: Any]) {
+        guard voiceCallOpen else { return }
+        let type = (ev["type"] as? String) ?? ""
+        if type == "vad" {
+            if !voiceCallMuted, let rms = (ev["micRms"] as? NSNumber)?.intValue {
+                voiceEnergyLive = min(max(Float(rms) / 8192.0, 0), 1)
+                wakeRenderLoop()
+            }
+        } else if type == "barge_in" {
+            if pmc_voice_barge_cutoff_admit(120, 2, true) {
+                voiceCallBargeCount += 1
+                voiceCallTurnEpoch &+= 1
+                voiceCallPhase = "listening"
+                voiceCallAssistantCaption = ""
+                Task { @MainActor in await self.abortActiveTurn() }
+                syncVoiceCallLiveActivity(phase: "running", stepLabel: "Voice call · Listening")
+                wakeRenderLoop()
+            }
+        } else if type == "partial_transcript", let txt = ev["text"] as? String {
+            voiceCallUserCaption = txt
+            let words = txt.split(whereSeparator: { $0.isWhitespace }).count
+            var allowTools = false
+            var wasted: Int32 = 0
+            let act = pmc_voice_speculative_prefill_decide(360, Int32(words), true, false, Int32(voiceCallSpecWords), false, &allowTools, &wasted)
+            if act == 1 {
+                voiceCallSpecWords = words
+            } else if act == 3 {
+                voiceCallSpecWords = 0
+                voiceCallTurnEpoch &+= 1
+            }
+            wakeRenderLoop()
+        }
+    }
+
+    private func syncVoiceCallLiveActivity(phase: String, stepLabel: String?) {
+        let nowMs = Int64((ProcessInfo.processInfo.systemUptime * 1000.0).rounded())
+        let phaseChanged = phase != voiceCallLastLiveActivityPhase
+        guard pmc_voice_live_activity_should_emit(voiceCallLastLiveActivityMs, nowMs, phaseChanged) else {
+            return
+        }
+        voiceCallLastLiveActivityMs = nowMs
+        voiceCallLastLiveActivityPhase = phase
+        let sid = activeSessionId ?? "zeratul-voice-call"
+        let hid = activeHostId
+        Task { @MainActor in
+            _ = await self.liveActivityCoordinator.update(
+                sessionID: sid,
+                hostId: hid,
+                title: "Zeratul Voice Call",
+                phase: phase,
+                stepLabel: stepLabel,
+                stepNumber: 1,
+                totalSteps: 1,
+                deepLinkUrl: "psionic://voice?mode=call"
+            )
+        }
+    }
+
     func beginDictationPress() {
+        armMicLongPressForVoiceCall()
         beginDictationSession(initialGesture: "hold")
     }
 

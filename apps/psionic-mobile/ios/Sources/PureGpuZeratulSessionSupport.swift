@@ -36,7 +36,9 @@ extension PureGpuZeratulViewController {
         _ = await serverLink.raceHosts(targetHostId: nil)
         reloadHostsFromVault()
         if hosts.isEmpty {
-            onRequirePairRoot?()
+            if !voiceCallOpen && !isVoiceDictating {
+                onRequirePairRoot?()
+            }
             return
         }
         await refreshHostsAndSessions(preserveCurrent: false)

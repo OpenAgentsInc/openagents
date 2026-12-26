@@ -118,6 +118,7 @@ extension PureGpuZeratulViewController {
         let showVoiceCard = (voiceModePinned || isVoiceDictating)
         stepSpring(&menuAnim, &menuVel, target: menuOpen ? 1 : 0, k: 280, c: 28, dt: dt)
         stepSpring(&gymAnim, &gymVel, target: zealotGymSheetOpen ? 1 : 0, k: 290, c: 28, dt: dt)
+        stepSpring(&voiceCallAnim, &voiceCallVel, target: voiceCallOpen ? 1 : 0, k: 300, c: 30, dt: dt)
         stepSpring(&voiceCardAnim, &voiceCardVel, target: showVoiceCard ? 1 : 0, k: 300, c: 28, dt: dt)
         stepSpring(&pressVoiceModeHdr, &pressVoiceModeHdrV, target: pressVoiceModeHdrT, dt: dt)
         stepSpring(&pressNew, &pressNewV, target: pressNewT, dt: dt)
@@ -921,13 +922,14 @@ extension PureGpuZeratulViewController {
             pushText(sendLbl, x: sendXMenu + (autoW - atlas.measureWidth(sendLbl, style: .monoStat)) * 0.5, baselineY: vbY + 18.5, style: .monoStat, color: voiceSendOnRelease ? cOk : cInk, clip: fullClip)
             hitMenuVoiceSendRect = CGRect(x: CGFloat(sendXMenu), y: CGFloat(vbY), width: CGFloat(autoW), height: 29)
 
+            let vcallY = vh - bottomSafe - 184
             let gymY = vh - bottomSafe - 140
             let labY = vh - bottomSafe - 96
             my += 80
-            if my + 58 < gymY {
+            if my + 58 < vcallY {
                 pushText("Recent chats", x: mx, baselineY: my + 12, style: .sansSmall, color: cMuted, clip: fullClip)
                 my += 20
-                let maxSessions = max(0, min(4, Int((gymY - my - 6) / 39)))
+                let maxSessions = max(0, min(4, Int((vcallY - my - 6) / 39)))
                 for (si, s) in recentSessions.prefix(maxSessions).enumerated() {
                     let isSel = s.sessionId == activeSessionId
                     pushSlab(x: mx, y: my, w: mw, h: 34, clip: fullClip, fill: isSel ? cBtnPrim : cWell, accent: isSel ? cAccent : cMuted, radius: 9, kind: 1, border: isSel ? 0.55 : 0.16)
@@ -936,6 +938,10 @@ extension PureGpuZeratulViewController {
                     my += 39
                 }
             }
+
+            pushSlab(x: mx, y: vcallY, w: mw, h: 38, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.66)
+            pushText("Voice call", x: mx + (mw - atlas.measureWidth("Voice call", style: .sansButton)) * 0.5, baselineY: vcallY + 23.5, style: .sansButton, color: cIce, clip: fullClip)
+            hitMenuVoiceCallRect = CGRect(x: CGFloat(mx), y: CGFloat(vcallY), width: CGFloat(mw), height: 38)
 
             pushSlab(x: mx, y: gymY, w: mw, h: 38, clip: fullClip, fill: cBtnPrim, accent: cOk, radius: 10, kind: 2, border: 0.62)
             pushText("Zealot Gym", x: mx + (mw - atlas.measureWidth("Zealot Gym", style: .sansButton)) * 0.5, baselineY: gymY + 23.5, style: .sansButton, color: cOk, clip: fullClip)
@@ -985,6 +991,91 @@ extension PureGpuZeratulViewController {
             pushSlab(x: gx + 14, y: gy + gh - 44, w: gw - 28, h: 32, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 9, kind: 2, border: 0.62)
             pushText(runLbl, x: gx + 14 + (gw - 28 - atlas.measureWidth(runLbl, style: .sansButton)) * 0.5, baselineY: gy + gh - 23, style: .sansButton, color: cIce, clip: fullClip)
             hitGymRunRect = CGRect(x: CGFloat(gx + 14), y: CGFloat(gy + gh - 44), width: CGFloat(gw - 28), height: 32)
+        }
+
+        // Layer 4: Wave V4 (#15076) Full-Screen 120 Hz Pure-OLED `#000000` `voice_orb` Zeratul Voice Call (<= 35 words, 0 ALL-CAPS)
+        if voiceCallAnim > 0.01 {
+            // Pure-OLED `#000000` ground
+            pushSlab(x: 0, y: 0, w: vw, h: vh, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, min(1.0, voiceCallAnim * 1.04)), accent: cAccent, radius: 0, kind: 6, border: 0)
+
+            let phaseLbl = voiceCallMuted ? "Muted" : (voiceCallPhase == "speaking" ? "Speaking" : (voiceCallPhase == "thinking" ? "Thinking" : "Listening"))
+            let orbCol = voiceCallMuted ? cMuted : (voiceCallPhase == "speaking" ? cOk : (voiceCallPhase == "thinking" ? cWarn : cAccent))
+            let ringProg: Float = (voiceCallPhase == "thinking" && !reducedMotion) ? 0.68 : 1.0
+            let hdrY = topSafe + 8
+            pushSlab(x: 20, y: hdrY + 5, w: 14, h: 14, clip: fullClip, fill: cWell, accent: orbCol, kind: 3, morph: elapsed * 3.4, ringProg: ringProg)
+            pushText("Zeratul", x: 42, baselineY: hdrY + 18, style: .sansTitle, color: cInk, clip: fullClip)
+            let pw = atlas.measureWidth(phaseLbl, style: .sansSmall)
+            pushText(phaseLbl, x: vw - 22 - pw, baselineY: hdrY + 17.5, style: .sansSmall, color: orbCol, clip: fullClip)
+
+            // Central 120 Hz 3D `voice_orb` (Kind 9)
+            let orbDiam = min(vw * 0.62, 248)
+            let orbX = (vw - orbDiam) * 0.5
+            let orbY = max(hdrY + 46, (vh - orbDiam) * 0.40)
+            let liveEn: Float = voiceCallMuted ? 0.04 : max(0.18, min(0.95, 0.22 + voiceEnergyLive * 0.75))
+            pushSlab(x: orbX, y: orbY, w: orbDiam, h: orbDiam, clip: fullClip, fill: cWell, accent: orbCol, radius: orbDiam * 0.5, kind: 9, morph: liveEn, sheen: voiceCallPhase == "speaking" ? 2 : (voiceCallPhase == "thinking" ? 1 : 0))
+
+            // Live streaming caption line
+            let activeCaption = !voiceCallAssistantCaption.isEmpty ? voiceCallAssistantCaption : voiceCallUserCaption
+            if !activeCaption.isEmpty {
+                let clippedCap = String(activeCaption.suffix(52))
+                let cw = atlas.measureWidth(clippedCap, style: .sansBody)
+                let capY = orbY + orbDiam + 28
+                pushText(clippedCap, x: max(20, (vw - cw) * 0.5), baselineY: capY, style: .sansBody, color: cIce, clip: SIMD4<Float>(16, capY - 22, vw - 16, capY + 10))
+            }
+
+            // Optional one-time `Share once / Decline` visual consent card
+            if let vKind = voiceCallVisualConsentKind {
+                let cardW = min(vw - 36, 320)
+                let cardH: Float = 96
+                let cardX = (vw - cardW) * 0.5
+                let cardY = vh - bottomSafe - 178
+                pushSlab(x: cardX, y: cardY, w: cardW, h: cardH, clip: fullClip, fill: cCard, accent: cAccent, radius: 16, bevel: 0.85, kind: 0, border: 0.58)
+                let titleTxt = vKind == "camera" ? "Share camera once?" : "Share screen once?"
+                pushText(titleTxt, x: cardX + 18, baselineY: cardY + 28, style: .sansBold, color: cInk, clip: fullClip)
+                let bW = (cardW - 44) * 0.5
+                let bY = cardY + 46
+                pushSlab(x: cardX + 16, y: bY, w: bW, h: 36, clip: fullClip, fill: cBtnPrim, accent: cOk, radius: 10, kind: 2, border: 0.65)
+                pushText("Share once", x: cardX + 16 + (bW - atlas.measureWidth("Share once", style: .sansButton)) * 0.5, baselineY: bY + 23, style: .sansButton, color: cOk, clip: fullClip)
+                hitCallShareOnceRect = CGRect(x: CGFloat(cardX + 16), y: CGFloat(bY), width: CGFloat(bW), height: 36)
+
+                let decX = cardX + 28 + bW
+                pushSlab(x: decX, y: bY, w: bW, h: 36, clip: fullClip, fill: cBtn, accent: cMuted, radius: 10, kind: 2, border: 0.34)
+                pushText("Decline", x: decX + (bW - atlas.measureWidth("Decline", style: .sansButton)) * 0.5, baselineY: bY + 23, style: .sansButton, color: cInk, clip: fullClip)
+                hitCallDeclineRect = CGRect(x: CGFloat(decX), y: CGFloat(bY), width: CGFloat(bW), height: 36)
+            } else {
+                hitCallShareOnceRect = .zero
+                hitCallDeclineRect = .zero
+            }
+
+            // Bottom 3 Darklit v2 controls: `Mute` / `Unmute`, `Camera · Screen`, `End`
+            let barY = vh - bottomSafe - 62
+            let gapX: Float = 10
+            let muteW: Float = 88
+            let endW: Float = 84
+            let visW = max(118, min(168, vw - 36 - muteW - endW - gapX * 2))
+            let totalBarW = muteW + visW + endW + gapX * 2
+            let startX = (vw - totalBarW) * 0.5
+
+            let muteLbl = voiceCallMuted ? "Unmute" : "Mute"
+            pushSlab(x: startX, y: barY, w: muteW, h: 46, clip: fullClip, fill: voiceCallMuted ? cBtnPrim : cBtn, accent: voiceCallMuted ? cWarn : cAccent, radius: 23, kind: 2, border: 0.52)
+            pushText(muteLbl, x: startX + (muteW - atlas.measureWidth(muteLbl, style: .sansButton)) * 0.5, baselineY: barY + 28, style: .sansButton, color: voiceCallMuted ? cWarn : cInk, clip: fullClip)
+            hitCallMuteRect = CGRect(x: CGFloat(startX), y: CGFloat(barY), width: CGFloat(muteW), height: 46)
+
+            let visX = startX + muteW + gapX
+            pushSlab(x: visX, y: barY, w: visW, h: 46, clip: fullClip, fill: cBtn, accent: cAccent, radius: 23, kind: 2, border: 0.46)
+            pushText("Camera · Screen", x: visX + (visW - atlas.measureWidth("Camera · Screen", style: .sansSmall)) * 0.5, baselineY: barY + 27.5, style: .sansSmall, color: cIce, clip: fullClip)
+            hitCallVisualRect = CGRect(x: CGFloat(visX), y: CGFloat(barY), width: CGFloat(visW), height: 46)
+
+            let endX = visX + visW + gapX
+            pushSlab(x: endX, y: barY, w: endW, h: 46, clip: fullClip, fill: cBtnDanger, accent: cAlert, radius: 23, kind: 2, border: 0.72)
+            pushText("End", x: endX + (endW - atlas.measureWidth("End", style: .sansButton)) * 0.5, baselineY: barY + 28, style: .sansButton, color: cAlert, clip: fullClip)
+            hitCallEndRect = CGRect(x: CGFloat(endX), y: CGFloat(barY), width: CGFloat(endW), height: 46)
+        } else {
+            hitCallMuteRect = .zero
+            hitCallVisualRect = .zero
+            hitCallEndRect = .zero
+            hitCallShareOnceRect = .zero
+            hitCallDeclineRect = .zero
         }
 
         let uniformVoiceEnergy: Float = isVoiceDictating
@@ -1056,6 +1147,7 @@ extension PureGpuZeratulViewController {
 
         let springsSettled = abs(menuAnim - (menuOpen ? 1 : 0)) < 0.005
             && abs(gymAnim - (zealotGymSheetOpen ? 1 : 0)) < 0.005
+            && abs(voiceCallAnim - (voiceCallOpen ? 1 : 0)) < 0.005
             && abs(voiceCardAnim - (showVoiceCard ? 1 : 0)) < 0.005
         let isIdleFrame = springsSettled
             && !isDraggingScroll
@@ -1064,6 +1156,7 @@ extension PureGpuZeratulViewController {
             && sessionStatus != "running"
             && !isVoiceDictating
             && !voiceModePinned
+            && (!voiceCallOpen || reducedMotion)
             && !isBusyBoot
             && !isComposerFocused
         if isIdleFrame && cui3d_bridge_zeratul_is_static(&zeratulState) {
@@ -1081,7 +1174,7 @@ extension PureGpuZeratulViewController {
         let hasUndo = (undoSnapshot != nil && !menuOpen && !zealotGymSheetOpen && !isVoiceDictating)
         let lastNodeText = nodes.last?.text ?? ""
         let expandedCount = nodes.reduce(0) { $0 + ($1.expanded ? 1 : 0) }
-        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(zealotGymSheetOpen)|\(Int((menuAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
+        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(zealotGymSheetOpen)|\(voiceCallOpen)|\(voiceCallPhase)|\(voiceCallMuted)|\(voiceCallVisualConsentKind ?? "")|\(Int((menuAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
         guard sig != lastA11ySignature else { return }
         lastA11ySignature = sig
 
@@ -1094,6 +1187,23 @@ extension PureGpuZeratulViewController {
             el.accessibilityFrameInContainerSpace = rect
             el.accessibilityValue = value
             return el
+        }
+
+        if voiceCallOpen {
+            let phaseLbl = voiceCallMuted ? "Muted" : (voiceCallPhase == "speaking" ? "Speaking" : (voiceCallPhase == "thinking" ? "Thinking" : "Listening"))
+            els.append(makeEl(label: "Zeratul", id: "zeratul-call-heading", rect: CGRect(x: 20, y: 48, width: 120, height: 28), traits: [.header, .staticText]))
+            els.append(makeEl(label: phaseLbl, id: "zeratul-call-phase", rect: CGRect(x: CGFloat(vw - 110), y: 48, width: 90, height: 28), traits: .staticText))
+            if let vKind = voiceCallVisualConsentKind {
+                let titleTxt = vKind == "camera" ? "Share camera once?" : "Share screen once?"
+                els.append(makeEl(label: titleTxt, id: "zeratul-call-consent-title", rect: CGRect(x: 32, y: CGFloat(vh - 230), width: 220, height: 28), traits: .staticText))
+                els.append(makeEl(label: "Share once", id: "zeratul-call-share-once", rect: hitCallShareOnceRect))
+                els.append(makeEl(label: "Decline", id: "zeratul-call-decline", rect: hitCallDeclineRect))
+            }
+            els.append(makeEl(label: voiceCallMuted ? "Unmute" : "Mute", id: "zeratul-call-mute", rect: hitCallMuteRect))
+            els.append(makeEl(label: "Camera · Screen", id: "zeratul-call-visual", rect: hitCallVisualRect))
+            els.append(makeEl(label: "End", id: "zeratul-call-end", rect: hitCallEndRect))
+            view.accessibilityElements = els
+            return
         }
 
         if zealotGymSheetOpen {
@@ -1122,6 +1232,7 @@ extension PureGpuZeratulViewController {
             els.append(makeEl(label: "Reconnect", id: "zeratul-menu-reconnect", rect: hitMenuReconnectRect))
             els.append(makeEl(label: "Pair new Mac", id: "zeratul-menu-pair", rect: hitMenuPairNewRect))
             els.append(makeEl(label: "Unpair", id: "zeratul-menu-unpair", rect: hitMenuUnpairRect))
+            els.append(makeEl(label: "Voice call", id: "zeratul-menu-voice-call", rect: hitMenuVoiceCallRect))
             els.append(makeEl(label: "Zealot Gym", id: "zeratul-menu-zealot-gym", rect: hitMenuZealotGymRect))
             els.append(makeEl(label: "3D UI Lab", id: "zeratul-menu-lab", rect: hitMenuLabRect))
             els.append(makeEl(label: "Open classic web", id: "zeratul-menu-classic-web", rect: hitMenuClassicRect))

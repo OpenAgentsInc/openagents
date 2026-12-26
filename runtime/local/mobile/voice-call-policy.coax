@@ -1,0 +1,367 @@
+#authority;
+#run_steps 250000000;
+#load "@psionic/voice-steer.coax";
+
+// Wave V4 (#15076) #authority Zeratul Full-Screen 120 Hz Voice Call Policy:
+// 1. Long-press Mic call trigger (>= 650 ms .. <= 60,000 ms).
+// 2. Realtime duplex gateway allowlist: strictly wss://openagents.com/api/v1/realtime
+//    (or staging) or authenticated paired_host /api/voice/{realtime,tts}; zero direct
+//    Google/OpenAI/ElevenLabs/Deepgram endpoints.
+// 3. Speculative quiet-partial prefill & epoch-cancel controller powered by
+//    @psionic/voice-pipeline.coax (vp-pipeline-v1) & @psionic/voice-steer.coax (vs-steer-v1),
+//    with hard zero-side-effect tool lock until end-of-turn (EOT) confirmation.
+// 4. < 250 ms hardware-AEC barge-in cutoff gate + one-shot Share once visual consent gate
+//    + 1,500 ms Live Activity / Foreground Service throttle + 160 ms Nemotron chunk budget.
+
+VCP_LONG_PRESS_CALL_MIN_MS    :: 650;
+VCP_BARGE_MAX_CUTOFF_MS       :: 250;
+VCP_LIVE_ACTIVITY_THROTTLE_MS :: 1500;
+VCP_SPEC_MIN_QUIET_MS         :: 320;
+VCP_SPEC_FORCE_QUIET_MS       :: 480;
+VCP_SPEC_MIN_WORDS            :: 4;
+VCP_NEMOTRON_CHUNK_SAMPLES    :: 2560; // 160 ms @ 16 kHz
+VCP_NEMOTRON_MAX_CHUNK_MS     :: 45;
+VCP_NEMOTRON_MIN_HEADROOM     :: 1200000000; // 1.2 GB
+
+VCP_PREFILL_WAIT           :: 0;
+VCP_PREFILL_START_SPEC     :: 1;
+VCP_PREFILL_HOLD_SPEC      :: 2;
+VCP_PREFILL_CANCEL_RESTART :: 3;
+VCP_PREFILL_COMMIT_HIT     :: 4;
+VCP_PREFILL_FINAL_START    :: 5;
+
+VcpPrefillDecision :: struct {
+  action: int;
+  allow_side_effect_tools: bool;
+  wasted_words: int;
+}
+
+vcp_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+vcp_url_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count <= 0 || s.count > 512 { return false; } // mutant: equivalent // Coax string slices have count >= 0; <= 0 guards raw C callers
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+vcp_admit_long_press_call_ms :: (held_ms: int) -> bool #export_c #pure {
+  return held_ms >= VCP_LONG_PRESS_CALL_MIN_MS && held_ms <= 60000;
+}
+
+vcp_admit_realtime_gateway_url :: (
+  url: string,
+  paired_host_origin: string
+) -> bool #export_c #effects(reads, traps) {
+  if !vcp_url_safe(url) { return false; }
+  if url == "wss://openagents.com/api/v1/realtime"
+    || url == "wss://staging.openagents.com/api/v1/realtime"
+    || url == "https://openagents.com/api/v1/realtime"
+    || url == "https://staging.openagents.com/api/v1/realtime"
+  {
+    return true;
+  }
+
+  if !vcp_url_safe(paired_host_origin) { return false; }
+  org_len := paired_host_origin.count;
+  if paired_host_origin[org_len - 1] == '/' {
+    org_len -= 1;
+  }
+  if org_len < 9 || org_len > 256 { return false; }
+  origin := paired_host_origin[0..<org_len];
+
+  scheme_len := ifx vcp_starts_with(origin, "wss://") then 6
+    else ifx vcp_starts_with(origin, "ws://") then 5
+    else ifx vcp_starts_with(origin, "https://") then 8
+    else ifx vcp_starts_with(origin, "http://") then 7
+    else 0;
+  if scheme_len == 0 { return false; }
+  // Note: org_len >= 9 > 8 >= scheme_len, so authority slice is always non-empty.
+  for i: scheme_len..<org_len {
+    ch := origin[i];
+    if ch == '/' || ch == '?' || ch == '#' { return false; }
+  }
+
+  if !vcp_starts_with(url, origin) { return false; }
+  tail := url[org_len..<url.count];
+  return tail == "/api/voice/realtime" || tail == "/api/voice/tts";
+}
+
+// Speculative quiet-partial prefill & epoch-cancel state transition powered by
+// @psionic/voice-steer.coax (`vs_config`, `vs_turn_p`, `vs_start_act`) and
+// @psionic/voice-pipeline.coax (`vp-pipeline-v1` quiet partial confirmation semantics).
+vcp_speculative_prefill_decide :: (
+  quiet_ms: int,
+  partial_words: int,
+  complete_syntax: bool,
+  falling_pitch: bool,
+  already_spec_words: int,
+  turn_ended: bool
+) -> VcpPrefillDecision #export_c #effects(all) {
+  wait_zero := VcpPrefillDecision.{action = VCP_PREFILL_WAIT, allow_side_effect_tools = false, wasted_words = 0};
+  if partial_words < 0 || partial_words > 256 || already_spec_words < 0 || already_spec_words > 256 || quiet_ms < 0 {
+    return wait_zero;
+  }
+
+  if turn_ended {
+    if partial_words == 0 {
+      return VcpPrefillDecision.{
+        action = VCP_PREFILL_WAIT,
+        allow_side_effect_tools = false,
+        wasted_words = already_spec_words
+      };
+    }
+    if already_spec_words == partial_words {
+      return VcpPrefillDecision.{
+        action = VCP_PREFILL_COMMIT_HIT,
+        allow_side_effect_tools = true,
+        wasted_words = 0
+      };
+    }
+    return VcpPrefillDecision.{
+      action = VCP_PREFILL_FINAL_START,
+      allow_side_effect_tools = true,
+      wasted_words = already_spec_words
+    };
+  }
+
+  // Speech is still in progress: side-effecting tools are strictly forbidden!
+  if already_spec_words > 0 {
+    if partial_words != already_spec_words {
+      return VcpPrefillDecision.{
+        action = VCP_PREFILL_CANCEL_RESTART,
+        allow_side_effect_tools = false,
+        wasted_words = already_spec_words
+      };
+    }
+    return VcpPrefillDecision.{
+      action = VCP_PREFILL_HOLD_SPEC,
+      allow_side_effect_tools = false,
+      wasted_words = 0
+    };
+  }
+
+  if partial_words < VCP_SPEC_MIN_WORDS || quiet_ms < VCP_SPEC_MIN_QUIET_MS {
+    return wait_zero;
+  }
+
+  cfg := vs_config();
+  p := vs_turn_p(complete_syntax, falling_pitch);
+  if vs_start_act(cfg, p) || quiet_ms >= VCP_SPEC_FORCE_QUIET_MS {
+    return VcpPrefillDecision.{
+      action = VCP_PREFILL_START_SPEC,
+      allow_side_effect_tools = false,
+      wasted_words = 0
+    };
+  }
+  return wait_zero;
+}
+
+vcp_barge_cutoff_admit :: (
+  cutoff_elapsed_ms: int,
+  consecutive_speech_frames: int,
+  echo_admitted: bool
+) -> bool #export_c #pure {
+  if !echo_admitted { return false; }
+  if consecutive_speech_frames < 2 { return false; }
+  if cutoff_elapsed_ms < 0 || cutoff_elapsed_ms >= VCP_BARGE_MAX_CUTOFF_MS { return false; }
+  return true;
+}
+
+vcp_admit_visual_share_once :: (
+  consent_granted: bool,
+  consumed_already: bool,
+  consent_epoch: int,
+  active_call_epoch: int
+) -> bool #export_c #pure {
+  if !consent_granted || consumed_already { return false; }
+  if active_call_epoch <= 0 || consent_epoch != active_call_epoch { return false; }
+  return true;
+}
+
+vcp_live_activity_should_emit :: (
+  prev_emit_ms: int,
+  now_ms: int,
+  phase_changed: bool
+) -> bool #export_c #effects(traps) {
+  if now_ms < 0 { return false; }
+  if phase_changed || prev_emit_ms < 0 { return true; }
+  if now_ms < prev_emit_ms { return false; } // mutant: equivalent // when now_ms == prev_emit_ms, 0 >= 1500 on the next line is also false
+  return now_ms - prev_emit_ms >= VCP_LIVE_ACTIVITY_THROTTLE_MS;
+}
+
+vcp_admit_nemotron_chunk_budget :: (
+  chunk_samples_16k: int,
+  decode_ms: int,
+  avail_headroom_bytes: int
+) -> bool #export_c #pure {
+  if chunk_samples_16k != VCP_NEMOTRON_CHUNK_SAMPLES { return false; }
+  if decode_ms < 0 || decode_ms >= VCP_NEMOTRON_MAX_CHUNK_MS { return false; }
+  if avail_headroom_bytes < VCP_NEMOTRON_MIN_HEADROOM { return false; }
+  return true;
+}
+
+#test "vcp_starts_with, vcp_url_safe & vcp_admit_long_press_call_ms exact boundary checks" {
+  #assert vcp_starts_with("ws://", "ws://");
+  #assert !vcp_starts_with("ws:/", "ws://");
+  #assert !vcp_starts_with("wx://", "ws://");
+
+  #assert !vcp_url_safe("");
+  #assert vcp_url_safe("!A]~");
+  #assert !vcp_url_safe(" a");
+  #assert !vcp_url_safe("a\\b");
+  #assert !vcp_url_safe("a@b");
+  #assert !vcp_url_safe("..ab");
+  #assert !vcp_url_safe("ab..");
+  #assert vcp_url_safe("a.b.c");
+  b127 := [2] u8.['a', 127];
+  #assert !vcp_url_safe(cast(string) b127[..]);
+  b128 := [2] u8.['a', 128];
+  #assert !vcp_url_safe(cast(string) b128[..]);
+
+  #assert !vcp_admit_long_press_call_ms(-1);
+  #assert !vcp_admit_long_press_call_ms(649);
+  #assert vcp_admit_long_press_call_ms(650);
+  #assert vcp_admit_long_press_call_ms(60000);
+  #assert !vcp_admit_long_press_call_ms(60001);
+}
+
+#test "vcp_admit_realtime_gateway_url enforces OpenAgents Cloud & paired_host allowlist" {
+  #assert vcp_admit_realtime_gateway_url("wss://openagents.com/api/v1/realtime", "");
+  #assert vcp_admit_realtime_gateway_url("wss://staging.openagents.com/api/v1/realtime", "");
+  #assert vcp_admit_realtime_gateway_url("https://openagents.com/api/v1/realtime", "");
+  #assert vcp_admit_realtime_gateway_url("https://staging.openagents.com/api/v1/realtime", "");
+
+  #assert vcp_admit_realtime_gateway_url("wss://mac.tailnet.ts.net:8788/api/voice/realtime", "wss://mac.tailnet.ts.net:8788");
+  #assert vcp_admit_realtime_gateway_url("ws://192.168.1.20:8788/api/voice/realtime", "ws://192.168.1.20:8788/");
+  #assert vcp_admit_realtime_gateway_url("https://mac.tailnet.ts.net:8788/api/voice/tts", "https://mac.tailnet.ts.net:8788");
+  #assert vcp_admit_realtime_gateway_url("http://192.168.1.20:8788/api/voice/tts", "http://192.168.1.20:8788");
+  #assert vcp_admit_realtime_gateway_url("ws://abcd/api/voice/realtime", "ws://abcd");
+  #assert vcp_admit_realtime_gateway_url("wss://host~1/api/voice/realtime", "wss://host~1");
+
+  // Reject third-party direct endpoints, spoofed origins, unsafe paired_host_origin, & scheme slash right at scheme_len
+  #assert !vcp_admit_realtime_gateway_url("", "");
+  #assert !vcp_admit_realtime_gateway_url("wss://generativelanguage.googleapis.com/ws", "wss://mac.tailnet.ts.net");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.openai.com/v1/realtime", "wss://mac.tailnet.ts.net");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.elevenlabs.io/v1/text-to-speech", "wss://mac.tailnet.ts.net");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.deepgram.com/v1/listen", "wss://mac.tailnet.ts.net");
+  #assert !vcp_admit_realtime_gateway_url("wss://evil.com/api/voice/realtime", "wss://mac.tailnet.ts.net:8788");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac.tailnet.ts.net:8788/api/voice/other", "wss://mac.tailnet.ts.net:8788");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac@ts.net/api/voice/realtime", "wss://mac@ts.net");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net/api/voice/realtime", "wss://mac@ts.net");
+  #assert !vcp_admit_realtime_gateway_url("ws://abc/api/voice/realtime", "ws://abc");
+  #assert !vcp_admit_realtime_gateway_url("ftp://abcd/api/voice/realtime", "ftp://abcd");
+  #assert !vcp_admit_realtime_gateway_url("ftpx:abcde/api/voice/realtime", "ftpx:abcde");
+  #assert !vcp_admit_realtime_gateway_url("wss:///abcd/api/voice/realtime", "wss:///abcd");
+  #assert !vcp_admit_realtime_gateway_url("ws:///abcde/api/voice/realtime", "ws:///abcde");
+  #assert !vcp_admit_realtime_gateway_url("https:///ab/api/voice/tts", "https:///ab");
+  #assert !vcp_admit_realtime_gateway_url("http:///abc/api/voice/tts", "http:///abc");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net/sub/api/voice/realtime", "wss://mac.ts.net/sub");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net?x/api/voice/realtime", "wss://mac.ts.net?x");
+  #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net#x/api/voice/realtime", "wss://mac.ts.net#x");
+
+  long513: [513] u8;
+  for i: 0..<513 { long513[i] = 'a'; }
+  #assert !vcp_admit_realtime_gateway_url(cast(string) long513[..], "");
+
+  org257: [257] u8;
+  org257[0] = 'w'; org257[1] = 's'; org257[2] = 's'; org257[3] = ':'; org257[4] = '/'; org257[5] = '/';
+  for i: 6..<257 { org257[i] = 'h'; }
+  url276: [276] u8;
+  for i: 0..<257 { url276[i] = org257[i]; }
+  suf := "/api/voice/realtime";
+  for i: 0..<19 { url276[257 + i] = suf[i]; }
+  #assert !vcp_admit_realtime_gateway_url(cast(string) url276[..], cast(string) org257[..]);
+
+  org256 := cast(string) org257[0..<256];
+  url275: [275] u8;
+  for i: 0..<256 { url275[i] = org256[i]; }
+  for i: 0..<19 { url275[256 + i] = suf[i]; }
+  #assert vcp_admit_realtime_gateway_url(cast(string) url275[..], org256);
+}
+
+#test "vcp_speculative_prefill_decide enforces quiet-partial prefill, epoch cancel, and EOT tool lock" {
+  // Invalid bounds
+  wbad := vcp_speculative_prefill_decide(-1, 5, true, true, 0, false);
+  #assert wbad.action == VCP_PREFILL_WAIT && !wbad.allow_side_effect_tools && wbad.wasted_words == 0;
+  #assert vcp_speculative_prefill_decide(400, -1, true, true, 0, false).action == VCP_PREFILL_WAIT;
+  #assert vcp_speculative_prefill_decide(400, 257, true, true, 0, false).action == VCP_PREFILL_WAIT;
+  #assert vcp_speculative_prefill_decide(400, 5, true, true, -1, false).action == VCP_PREFILL_WAIT;
+  #assert vcp_speculative_prefill_decide(400, 5, true, true, 257, false).action == VCP_PREFILL_WAIT;
+
+  // Partial words < 4 or quiet < 320 ms -> wait
+  wshort := vcp_speculative_prefill_decide(500, 3, true, true, 0, false);
+  #assert wshort.action == VCP_PREFILL_WAIT && !wshort.allow_side_effect_tools && wshort.wasted_words == 0;
+  #assert vcp_speculative_prefill_decide(319, 4, true, true, 0, false).action == VCP_PREFILL_WAIT;
+
+  // Complete syntax starts at 320 ms, tools locked!
+  d1 := vcp_speculative_prefill_decide(320, 4, true, false, 0, false);
+  #assert d1.action == VCP_PREFILL_START_SPEC && !d1.allow_side_effect_tools && d1.wasted_words == 0;
+  #assert vcp_speculative_prefill_decide(320, 256, true, true, 0, false).action == VCP_PREFILL_START_SPEC;
+
+  // Incomplete hesitation waits at 479 ms, forces at 480 ms
+  whes := vcp_speculative_prefill_decide(479, 5, false, false, 0, false);
+  #assert whes.action == VCP_PREFILL_WAIT && !whes.allow_side_effect_tools && whes.wasted_words == 0;
+  d2 := vcp_speculative_prefill_decide(480, 5, false, false, 0, false);
+  #assert d2.action == VCP_PREFILL_START_SPEC && !d2.allow_side_effect_tools;
+
+  // Holding unchanged speculative partial (including already_spec_words == 1) vs cancelling when user keeps speaking
+  dh1 := vcp_speculative_prefill_decide(100, 1, false, false, 1, false);
+  #assert dh1.action == VCP_PREFILL_HOLD_SPEC && !dh1.allow_side_effect_tools && dh1.wasted_words == 0;
+  dc := vcp_speculative_prefill_decide(50, 7, false, false, 5, false);
+  #assert dc.action == VCP_PREFILL_CANCEL_RESTART && !dc.allow_side_effect_tools && dc.wasted_words == 5;
+  #assert vcp_speculative_prefill_decide(0, 256, false, false, 256, false).action == VCP_PREFILL_HOLD_SPEC;
+
+  // Turn ended: commit hit (including 1 word, 0 wasted), mismatch restart (wasted counted), empty wait
+  de0 := vcp_speculative_prefill_decide(0, 0, true, true, 3, true);
+  #assert de0.action == VCP_PREFILL_WAIT && !de0.allow_side_effect_tools && de0.wasted_words == 3;
+  dhit := vcp_speculative_prefill_decide(0, 1, true, true, 1, true);
+  #assert dhit.action == VCP_PREFILL_COMMIT_HIT && dhit.allow_side_effect_tools && dhit.wasted_words == 0;
+  dfin := vcp_speculative_prefill_decide(0, 8, true, true, 6, true);
+  #assert dfin.action == VCP_PREFILL_FINAL_START && dfin.allow_side_effect_tools && dfin.wasted_words == 6;
+  dfresh := vcp_speculative_prefill_decide(0, 4, true, true, 0, true);
+  #assert dfresh.action == VCP_PREFILL_FINAL_START && dfresh.allow_side_effect_tools && dfresh.wasted_words == 0;
+}
+
+#test "barge cutoff <250ms, one-shot Share once consent, 1.5s Live Activity throttle & 160ms Nemotron budget" {
+  #assert !vcp_barge_cutoff_admit(120, 2, false);
+  #assert !vcp_barge_cutoff_admit(120, 1, true);
+  #assert !vcp_barge_cutoff_admit(-1, 2, true);
+  #assert vcp_barge_cutoff_admit(0, 2, true);
+  #assert vcp_barge_cutoff_admit(249, 2, true);
+  #assert !vcp_barge_cutoff_admit(250, 2, true);
+
+  #assert !vcp_admit_visual_share_once(false, false, 7, 7);
+  #assert !vcp_admit_visual_share_once(true, true, 7, 7);
+  #assert !vcp_admit_visual_share_once(true, false, 0, 0);
+  #assert !vcp_admit_visual_share_once(true, false, -1, -1);
+  #assert !vcp_admit_visual_share_once(true, false, 6, 7);
+  #assert vcp_admit_visual_share_once(true, false, 7, 7);
+  #assert vcp_admit_visual_share_once(true, false, 1, 1);
+
+  #assert !vcp_live_activity_should_emit(-1, -1, true);
+  #assert vcp_live_activity_should_emit(-1, 0, false);
+  #assert !vcp_live_activity_should_emit(0, 0, false);
+  #assert !vcp_live_activity_should_emit(0, 1499, false);
+  #assert vcp_live_activity_should_emit(0, 1500, false);
+  #assert vcp_live_activity_should_emit(1000, 1200, true);
+  #assert !vcp_live_activity_should_emit(1000, 999, false);
+  #assert !vcp_live_activity_should_emit(1000, 1000, false);
+  #assert !vcp_live_activity_should_emit(1000, 2499, false);
+  #assert vcp_live_activity_should_emit(1000, 2500, false);
+
+  #assert !vcp_admit_nemotron_chunk_budget(2559, 20, 1200000000);
+  #assert !vcp_admit_nemotron_chunk_budget(2561, 20, 1200000000);
+  #assert !vcp_admit_nemotron_chunk_budget(2560, -1, 1200000000);
+  #assert vcp_admit_nemotron_chunk_budget(2560, 0, 1200000000);
+  #assert vcp_admit_nemotron_chunk_budget(2560, 44, 1200000000);
+  #assert !vcp_admit_nemotron_chunk_budget(2560, 45, 1200000000);
+  #assert !vcp_admit_nemotron_chunk_budget(2560, 20, 1199999999);
+}

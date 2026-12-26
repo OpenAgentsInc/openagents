@@ -10,6 +10,7 @@
 
 #include "pmc_voice.h"
 #include "voice_whisper_bundle.h"
+#include "voice_call_policy.h"
 #include "parakeet-pq8.h"
 #include "psionic-incremental.h"
 #if defined(__APPLE__) && defined(PSIONIC_PARAKEET_METAL)
@@ -677,6 +678,54 @@ bool pmc_voice_admit_learner_promotion(
         (int64_t)spoken_len,
         (int64_t)corrected_len
     ) ? true : false;
+}
+
+bool pmc_voice_admit_long_press_call_ms(int64_t held_ms) {
+    return vcp_admit_long_press_call_ms(held_ms) ? true : false;
+}
+
+bool pmc_voice_admit_realtime_gateway_url(const char *url, const char *paired_host_origin) {
+    if (!url) return false;
+    return vcp_admit_realtime_gateway_url(pv_str(url), pv_str(paired_host_origin)) ? true : false;
+}
+
+int pmc_voice_speculative_prefill_decide(
+    int64_t quiet_ms,
+    int partial_words,
+    bool complete_syntax,
+    bool falling_pitch,
+    int already_spec_words,
+    bool turn_ended,
+    bool *out_allow_side_effect_tools,
+    int *out_wasted_words
+) {
+    coax_t_VcpPrefillDecision d = vcp_speculative_prefill_decide(
+        quiet_ms,
+        (int64_t)partial_words,
+        complete_syntax,
+        falling_pitch,
+        (int64_t)already_spec_words,
+        turn_ended
+    );
+    if (out_allow_side_effect_tools) *out_allow_side_effect_tools = d.allow_side_effect_tools ? true : false;
+    if (out_wasted_words) *out_wasted_words = (int)d.wasted_words;
+    return (int)d.action;
+}
+
+bool pmc_voice_barge_cutoff_admit(int64_t cutoff_elapsed_ms, int consecutive_speech_frames, bool echo_admitted) {
+    return vcp_barge_cutoff_admit(cutoff_elapsed_ms, (int64_t)consecutive_speech_frames, echo_admitted) ? true : false;
+}
+
+bool pmc_voice_admit_visual_share_once(bool consent_granted, bool consumed_already, int64_t consent_epoch, int64_t active_call_epoch) {
+    return vcp_admit_visual_share_once(consent_granted, consumed_already, consent_epoch, active_call_epoch) ? true : false;
+}
+
+bool pmc_voice_live_activity_should_emit(int64_t prev_emit_ms, int64_t now_ms, bool phase_changed) {
+    return vcp_live_activity_should_emit(prev_emit_ms, now_ms, phase_changed) ? true : false;
+}
+
+bool pmc_voice_admit_nemotron_chunk_budget(int chunk_samples_16k, int decode_ms, int64_t avail_headroom_bytes) {
+    return vcp_admit_nemotron_chunk_budget((int64_t)chunk_samples_16k, (int64_t)decode_ms, avail_headroom_bytes) ? true : false;
 }
 
 typedef struct {

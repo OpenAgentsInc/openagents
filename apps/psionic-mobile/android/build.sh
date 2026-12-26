@@ -43,6 +43,10 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.h" \
   > "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/voice-call-policy.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/voice_call_policy.h" \
+  > "$android_dir/app/src/main/cpp/Generated/voice_call_policy.c"
 (
   cd "$repo_dir/vendor/psionic"
   "$coax_bin" c psionic/lib/parakeet/rescore.coax \

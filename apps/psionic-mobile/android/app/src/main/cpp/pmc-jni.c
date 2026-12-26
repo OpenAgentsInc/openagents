@@ -1254,6 +1254,85 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitLearnerPromotion
   ) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitLongPressCallMs(
+    JNIEnv *env, jobject thiz, jlong heldMs
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_admit_long_press_call_ms((int64_t)heldMs) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitRealtimeGatewayUrl(
+    JNIEnv *env, jobject thiz, jbyteArray urlUtf8, jbyteArray pairedHostOriginUtf8
+) {
+  (void)thiz;
+  bool urlNul = false, orgNul = false;
+  char *url = pmc_dup_nul_utf8_checked(env, urlUtf8, &urlNul);
+  char *org = pmc_dup_nul_utf8_checked(env, pairedHostOriginUtf8, &orgNul);
+  bool ok = (!urlNul && !orgNul) && pmc_voice_admit_realtime_gateway_url(
+      url != NULL ? url : "",
+      org != NULL ? org : ""
+  );
+  free(url);
+  free(org);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceBargeCutoffAdmit(
+    JNIEnv *env, jobject thiz, jlong cutoffElapsedMs, jint consecutiveSpeechFrames, jboolean echoAdmitted
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_barge_cutoff_admit(
+      (int64_t)cutoffElapsedMs,
+      (int)consecutiveSpeechFrames,
+      echoAdmitted == JNI_TRUE
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitVisualShareOnce(
+    JNIEnv *env, jobject thiz, jboolean consentGranted, jboolean consumedAlready, jlong consentEpoch, jlong activeCallEpoch
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_admit_visual_share_once(
+      consentGranted == JNI_TRUE,
+      consumedAlready == JNI_TRUE,
+      (int64_t)consentEpoch,
+      (int64_t)activeCallEpoch
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceLiveActivityShouldEmit(
+    JNIEnv *env, jobject thiz, jlong prevEmitMs, jlong nowMs, jboolean phaseChanged
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_live_activity_should_emit(
+      (int64_t)prevEmitMs,
+      (int64_t)nowMs,
+      phaseChanged == JNI_TRUE
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitNemotronChunkBudget(
+    JNIEnv *env, jobject thiz, jint chunkSamples16k, jint decodeMs, jlong availHeadroomBytes
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_admit_nemotron_chunk_budget(
+      (int)chunkSamples16k,
+      (int)decodeMs,
+      (int64_t)availHeadroomBytes
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jbyteArray JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceCleanText(
     JNIEnv *env, jobject thiz, jbyteArray rawUtf8, jint styleMode, jbyteArray workspacePathsNlUtf8

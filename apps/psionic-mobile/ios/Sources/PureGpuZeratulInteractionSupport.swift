@@ -8,7 +8,7 @@ import UIKit
 extension PureGpuZeratulViewController {
 
     @objc func handlePan(_ g: UIPanGestureRecognizer) {
-        if menuOpen || zealotGymSheetOpen || activeHit == .micBtn || isVoiceDictating { return }
+        if voiceCallOpen || menuOpen || zealotGymSheetOpen || activeHit == .micBtn || isVoiceDictating { return }
         let vel = g.velocity(in: view)
         let tr = g.translation(in: view)
         wakeRenderLoop()
@@ -36,6 +36,14 @@ extension PureGpuZeratulViewController {
     }
 
     func hitTest(_ pt: CGPoint) -> HitTarget {
+        if voiceCallOpen {
+            if !hitCallShareOnceRect.isEmpty && hitCallShareOnceRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallConsentShareOnce }
+            if !hitCallDeclineRect.isEmpty && hitCallDeclineRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallConsentDecline }
+            if hitCallMuteRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallMuteBtn }
+            if hitCallVisualRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallVisualBtn }
+            if hitCallEndRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallEndBtn }
+            return .none
+        }
         if zealotGymSheetOpen {
             if hitGymCloseRect.insetBy(dx: -8, dy: -8).contains(pt) { return .gymSheetClose }
             if hitGymRunRect.insetBy(dx: -6, dy: -6).contains(pt) { return .gymSheetRunBench }
@@ -54,6 +62,7 @@ extension PureGpuZeratulViewController {
             if hitMenuVoiceModelRect.contains(pt) { return .menuVoiceModel }
             if hitMenuVoiceStyleRect.contains(pt) { return .menuVoiceStyle }
             if hitMenuVoiceSendRect.contains(pt) { return .menuVoiceSendOnRelease }
+            if hitMenuVoiceCallRect.contains(pt) { return .menuOpenVoiceCall }
             if hitMenuZealotGymRect.contains(pt) { return .menuOpenZealotGym }
             if hitMenuLabRect.contains(pt) { return .menuOpenLab }
             if hitMenuClassicRect.contains(pt) { return .menuOpenClassicWeb }
@@ -124,6 +133,7 @@ extension PureGpuZeratulViewController {
     func handleTouchesMoved(_ touches: Set<UITouch>) {
         guard activeHit == .micBtn, !voiceSlideCancelled, let pt = touches.first?.location(in: view) else { return }
         if pt.x < hitMicRect.minX - 60 {
+            cancelMicLongPressTimer()
             voiceSlideCancelled = true
             pressMicT = 0
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -214,6 +224,8 @@ extension PureGpuZeratulViewController {
                 let s = recentSessions[idx]
                 Task { @MainActor in await self.openSession(hostId: hid, sessionId: s.sessionId) }
             }
+        case .menuOpenVoiceCall:
+            startZeratulVoiceCall(trigger: "menu_voice_call", heldMs: 700)
         case .menuOpenZealotGym:
             menuOpen = false
             setZealotGymSheetOpen(true)
@@ -227,7 +239,18 @@ extension PureGpuZeratulViewController {
             setZealotGymSheetOpen(false)
         case .gymSheetRunBench:
             startRealZealotGymBenchmark()
+        case .voiceCallMuteBtn:
+            toggleZeratulVoiceCallMute()
+        case .voiceCallVisualBtn:
+            requestZeratulVisualConsent(kind: "screen")
+        case .voiceCallEndBtn:
+            endZeratulVoiceCall()
+        case .voiceCallConsentShareOnce:
+            respondZeratulVisualConsent(shareOnce: true)
+        case .voiceCallConsentDecline:
+            respondZeratulVisualConsent(shareOnce: false)
         case .micBtn:
+            cancelMicLongPressTimer()
             if !voiceSlideCancelled {
                 let downAt = voicePressDownAt ?? CACurrentMediaTime()
                 let heldMs = max(1, Int64(((CACurrentMediaTime() - downAt) * 1000.0).rounded()))
@@ -322,6 +345,7 @@ extension PureGpuZeratulViewController {
     }
 
     func handleTouchesCancelled(_ touches: Set<UITouch>) {
+        cancelMicLongPressTimer()
         wakeRenderLoop()
         let wasMic = (activeHit == .micBtn)
         activeHit = .none
@@ -493,7 +517,7 @@ extension PureGpuZeratulViewController {
         let compH = CGFloat(cui3d_bridge_zeratul_composer_height_pt(lines))
         hitComposerRect = CGRect(x: 16, y: barBottom - compH, width: inpW, height: compH)
         composerTextView.frame = hitComposerRect
-        let shouldHide = menuOpen || zealotGymSheetOpen || isVoiceDictating
+        let shouldHide = menuOpen || zealotGymSheetOpen || isVoiceDictating || voiceCallOpen
         composerTextView.isHidden = shouldHide
         if hasLegacyVoiceFixtureEnv {
             legacyVoiceTestField.frame = hitComposerRect

@@ -30,6 +30,7 @@ import { computeComposerTextareaHeightPx } from "./workspaceControls.ts"
 
 export * from "./voiceModelStore.ts"
 export * from "./voiceRemoteAndLearner.ts"
+export * from "./zeratulVoiceCall.ts"
 
 export const VOICE_SETTINGS_STORAGE_KEY = "oa.mobile.voice.v1" as const
 export const VOICE_SLIDE_CANCEL_PX = 48

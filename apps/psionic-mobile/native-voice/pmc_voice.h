@@ -84,6 +84,24 @@ bool    pmc_voice_admit_learner_promotion(
     int corrected_len
 );
 
+/* Wave V4 (#15076) #authority voice-call-policy.coax (vp-pipeline-v1 + vs-steer-v1) wrappers */
+bool    pmc_voice_admit_long_press_call_ms(int64_t held_ms);
+bool    pmc_voice_admit_realtime_gateway_url(const char *url, const char *paired_host_origin);
+int     pmc_voice_speculative_prefill_decide(
+    int64_t quiet_ms,
+    int partial_words,
+    bool complete_syntax,
+    bool falling_pitch,
+    int already_spec_words,
+    bool turn_ended,
+    bool *out_allow_side_effect_tools,
+    int *out_wasted_words
+);
+bool    pmc_voice_barge_cutoff_admit(int64_t cutoff_elapsed_ms, int consecutive_speech_frames, bool echo_admitted);
+bool    pmc_voice_admit_visual_share_once(bool consent_granted, bool consumed_already, int64_t consent_epoch, int64_t active_call_epoch);
+bool    pmc_voice_live_activity_should_emit(int64_t prev_emit_ms, int64_t now_ms, bool phase_changed);
+bool    pmc_voice_admit_nemotron_chunk_budget(int chunk_samples_16k, int decode_ms, int64_t avail_headroom_bytes);
+
 /* Standalone deterministic #authority dictation cleanup (usable by Parakeet, Whisper, Nemotron & Apple Speech).
    Caller frees *out_utf8 with pmc_voice_free_string(). Returns 0 on success. */
 int  pmc_voice_clean_text(

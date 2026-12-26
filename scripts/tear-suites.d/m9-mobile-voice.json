@@ -1,6 +1,7 @@
 {
   "model": [
     "apps/psionic-mobile/tests/voiceModelStore.tear.ts",
-    "apps/psionic-mobile/tests/voiceRemoteRouting.tear.ts"
+    "apps/psionic-mobile/tests/voiceRemoteRouting.tear.ts",
+    "apps/psionic-mobile/tests/zeratulVoiceCall.tear.ts"
   ]
 }

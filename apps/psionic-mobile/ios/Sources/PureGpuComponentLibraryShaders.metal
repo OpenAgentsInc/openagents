@@ -415,6 +415,49 @@ fragment float4 cui3dSlabFragment(
         return float4(in.accentColor.rgb, a * in.accentColor.a);
     }
 
+    // Kind 9: 120 Hz Pure-OLED 3D `voice_orb` (extra.x = energy 0..1, extra.y = phase 0=listening,1=thinking,2=speaking)
+    if (kind > 8.5 && kind < 9.5) {
+        float minHalf = max(min(halfSz.x, halfSz.y), 1.0);
+        float2 np = lp / minHalf;
+        float r = length(np);
+        if (r > 1.35) discard_fragment();
+
+        float t = (u.reducedMotion > 0.5) ? 0.0 : u.time;
+        float energy = clamp(in.extra.x + u.voiceEnergy * 0.45, 0.08, 1.0);
+        float ang = atan2(np.y, np.x);
+
+        float harmonic = 0.0;
+        if (u.reducedMotion < 0.5) {
+            harmonic = 0.045 * energy * sin(ang * 3.0 + t * 3.8)
+                     + 0.032 * energy * cos(ang * 5.0 - t * 5.1)
+                     + 0.020 * energy * sin(ang * 7.0 + t * 7.3);
+        }
+        float orbR = 0.56 + 0.08 * energy + harmonic;
+        float dOrb = r - orbR;
+
+        // Concentric acoustic ripple rings
+        float ring1 = smoothstep(0.018, 0.0, abs(r - (orbR + 0.16 + 0.04 * sin(t * 2.6)))) * (0.28 + 0.35 * energy);
+        float ring2 = smoothstep(0.014, 0.0, abs(r - (orbR + 0.32 + 0.05 * cos(t * 2.1)))) * (0.16 + 0.24 * energy);
+
+        float coreA = smoothstep(0.022, -0.022, dOrb);
+        float haloA = exp(-max(dOrb, 0.0) * 5.8) * (0.36 + 0.38 * energy);
+        float z = sqrt(max(0.0, 1.0 - min(1.0, (r * r) / max(orbR * orbR, 0.04))));
+        float3 n3 = normalize(float3(np.x, -np.y, z + 0.001));
+        float fresnel = pow(1.0 - max(n3.z, 0.0), 2.4);
+        float spec = pow(max(dot(n3, normalize(float3(-0.32, 0.52, 0.79))), 0.0), 22.0);
+
+        float3 ice = float3(0.76, 0.92, 0.99);
+        float3 deepCore = in.fillColor.rgb * 0.42;
+        float3 sphereRgb = mix(deepCore, in.accentColor.rgb, clamp(0.32 + 0.68 * fresnel, 0.0, 1.0));
+        sphereRgb += ice * (spec * 0.48 + fresnel * 0.28 * energy);
+
+        float outA = clamp(coreA + haloA + ring1 + ring2, 0.0, 1.0) * in.accentColor.a;
+        if (outA < 0.004) discard_fragment();
+        float3 outRgb = mix(in.accentColor.rgb * (0.72 + 0.28 * energy), sphereRgb, coreA)
+                      + ice * (ring1 * 0.55 + ring2 * 0.35);
+        return float4(outRgb, outA);
+    }
+
     // Standard 3D Beveled Slabs:
     //   0 = glassCard, 1 = recessedWell, 2 = bevelButton
     float fillA = smoothstep(aa, -aa, d);

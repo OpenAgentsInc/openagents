@@ -114,12 +114,18 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val zealotC = File(zealotDir, "pmc_zealot.c")
     val voiceDir = file("../../native-voice")
     val voiceC = File(voiceDir, "pmc_voice.c")
+    val psionicPlatformDir = file("../../../../vendor/psionic/psionic/platform")
+    val parakeetPq8C = File(psionicPlatformDir, "parakeet-pq8.c")
+    val incrementalNativeC = File(psionicPlatformDir, "incremental-native.c")
     val generatedC = File(cppDir, "Generated/psionic_mobile_core.c")
     val generatedCoalesceC = File(cppDir, "Generated/coalesce_core.c")
     val generatedEdgeC = File(cppDir, "Generated/edge_decoder_policy.c")
     val generatedUi3dC = File(cppDir, "Generated/coalesce_ui3d_demo.c")
     val generatedZealotC = File(cppDir, "Generated/zealot_gym_bundle.c")
     val generatedVoiceC = File(cppDir, "Generated/voice_whisper_bundle.c")
+    val generatedVoiceCallC = File(cppDir, "Generated/voice_call_policy.c")
+    val generatedParakeetC = File(cppDir, "Generated/parakeet_rescore_gen.c")
+    val generatedIncrementalC = File(cppDir, "Generated/incremental_runtime_gen.c")
     val javaHome = System.getProperty("java.home")
     val isMac = System.getProperty("os.name").lowercase().contains("mac")
     val libName = if (isMac) "libpsionic_mobile_core.dylib" else "libpsionic_mobile_core.so"
@@ -128,6 +134,9 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val outLib = File(outDirFile, libName)
     val zealotBundleObj = File(outDirFile, "zealot_gym_bundle.o")
     val voiceBundleObj = File(outDirFile, "voice_whisper_bundle.o")
+    val voiceCallObj = File(outDirFile, "voice_call_policy.o")
+    val parakeetObj = File(outDirFile, "parakeet_rescore_gen.o")
+    val incrementalObj = File(outDirFile, "incremental_runtime_gen.o")
     val coalesceCoreObj = File(outDirFile, "coalesce_core.o")
     val edgePolicyObj = File(outDirFile, "edge_decoder_policy.o")
     val ui3dDemoObj = File(outDirFile, "coalesce_ui3d_demo.o")
@@ -139,10 +148,13 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
             generatedUi3dC.isFile &&
             generatedZealotC.isFile &&
             generatedVoiceC.isFile &&
+            generatedVoiceCallC.isFile &&
+            generatedParakeetC.isFile &&
+            generatedIncrementalC.isFile &&
             voiceC.isFile
     }
 
-    inputs.files(jniC, ui3dJniC, underlayJniC, edgeJniC, zstdC, zealotC)
+    inputs.files(jniC, ui3dJniC, underlayJniC, edgeJniC, zstdC, zealotC, parakeetPq8C, incrementalNativeC)
     if (voiceC.isFile) inputs.file(voiceC)
     if (generatedC.isFile) inputs.file(generatedC)
     if (generatedCoalesceC.isFile) inputs.file(generatedCoalesceC)
@@ -150,6 +162,9 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     if (generatedUi3dC.isFile) inputs.file(generatedUi3dC)
     if (generatedZealotC.isFile) inputs.file(generatedZealotC)
     if (generatedVoiceC.isFile) inputs.file(generatedVoiceC)
+    if (generatedVoiceCallC.isFile) inputs.file(generatedVoiceCallC)
+    if (generatedParakeetC.isFile) inputs.file(generatedParakeetC)
+    if (generatedIncrementalC.isFile) inputs.file(generatedIncrementalC)
     outputs.file(outLib)
 
     doFirst {
@@ -180,18 +195,50 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
         " -Dpsionic_ops_admit=edp_psionic_ops_admit -Dpsionic_ops_checked=edp_psionic_ops_checked -Dpsionic_ops_plan=edp_psionic_ops_plan -Dpsionic_tensor_copy_checked=edp_psionic_tensor_copy_checked -Dpsionic_tensor_index=edp_psionic_tensor_index -Dpsionic_tensor_layout=edp_psionic_tensor_layout"
     val vwbDefines = prefixFlags("vwb") +
         " -Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout"
-    val coaxCommonFlags = "-std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+    val vcpDefines =
+        "-Dpsionic_ops_admit=vcp_psionic_ops_admit -Dpsionic_ops_checked=vcp_psionic_ops_checked -Dpsionic_ops_plan=vcp_psionic_ops_plan -Dpsionic_tensor_copy_checked=vcp_psionic_tensor_copy_checked -Dpsionic_tensor_index=vcp_psionic_tensor_index -Dpsionic_tensor_layout=vcp_psionic_tensor_layout"
+    val pkrDefines = listOf(
+        "S_hash", "S_hex", "coax_default_t_ToRequest",
+        "psionic_ops_admit", "psionic_ops_checked", "psionic_ops_plan",
+        "psionic_tensor_copy_checked", "psionic_tensor_index", "psionic_tensor_layout",
+        "to_arity", "to_differentiable", "to_forward_checked", "to_known_tag", "to_name", "to_plan",
+        "tv_alias", "tv_broadcast", "tv_contiguous", "tv_elements", "tv_gather_checked",
+        "tv_index", "tv_layout", "tv_owner", "tv_retire", "tv_save", "tv_saved_status",
+        "tv_scatter_checked", "tv_slice", "tv_transpose",
+        "sha224", "sha256", "sha256_bip340", "sha256_final", "sha256_hash",
+        "sha256_info", "sha256_init", "sha256_state_size", "sha256_tagged", "sha256_update", "sha256_update_limit"
+    ).joinToString(" ") { "-D$it=pkr_$it" }
+    val iasDefines = listOf(
+        "S_hash", "S_hex", "coax_default_t_ToRequest",
+        "pq8_admit_header", "pq8_admit_vocab_table", "pq8_align_page", "pq8_arch_matches", "pq8_arch_of",
+        "pq8_chunk_count", "pq8_chunk_end", "pq8_chunk_match", "pq8_counts",
+        "pq8_dot_row_w8a32", "pq8_dot_row_w8a8", "pq8_f16_to_f32", "pq8_f16_valid", "pq8_f32_to_f16",
+        "pq8_parakeet_dec_at", "pq8_parakeet_layer_at", "pq8_parakeet_sub_at", "pq8_plan_file",
+        "pq8_quantize_act_blocks", "pq8_quantize_blocks", "pq8_sdot4", "pq8_validate_blocks", "pq8_write_header",
+        "psionic_ops_admit", "psionic_ops_checked", "psionic_ops_plan",
+        "psionic_tensor_copy_checked", "psionic_tensor_index", "psionic_tensor_layout",
+        "to_arity", "to_differentiable", "to_forward_checked", "to_known_tag", "to_name", "to_plan",
+        "tv_alias", "tv_broadcast", "tv_contiguous", "tv_elements", "tv_gather_checked",
+        "tv_index", "tv_layout", "tv_owner", "tv_retire", "tv_save", "tv_saved_status",
+        "tv_scatter_checked", "tv_slice", "tv_transpose",
+        "sha224", "sha256", "sha256_bip340", "sha256_final", "sha256_hash",
+        "sha256_info", "sha256_init", "sha256_state_size", "sha256_tagged", "sha256_update", "sha256_update_limit"
+    ).joinToString(" ") { "-D$it=ias_$it" }
+    val coaxCommonFlags = "-std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math"
     commandLine(
         "sh",
         "-c",
         "$cc $coaxCommonFlags -Wframe-larger-than=1048576 -Werror=frame-larger-than $zgbDefines -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $vwbDefines -c '${generatedVoiceC.absolutePath}' -o '${voiceBundleObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $vcpDefines -c '${generatedVoiceCallC.absolutePath}' -o '${voiceCallObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $pkrDefines -c '${generatedParakeetC.absolutePath}' -o '${parakeetObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $iasDefines -c '${generatedIncrementalC.absolutePath}' -o '${incrementalObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $ccDefines -c '${generatedCoalesceC.absolutePath}' -o '${coalesceCoreObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $edpDefines -c '${generatedEdgeC.absolutePath}' -o '${edgePolicyObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than -c '${generatedUi3dC.absolutePath}' -o '${ui3dDemoObj.absolutePath}' && " +
-            "$cc $sharedFlag -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than " +
-            "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' -I '${voiceDir.absolutePath}' " +
-            "'${jniC.absolutePath}' '${ui3dJniC.absolutePath}' '${underlayJniC.absolutePath}' '${edgeJniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${generatedC.absolutePath}' '${coalesceCoreObj.absolutePath}' '${edgePolicyObj.absolutePath}' '${ui3dDemoObj.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
+            "$cc $sharedFlag -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than " +
+            "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' -I '${voiceDir.absolutePath}' -I '${psionicPlatformDir.absolutePath}' " +
+            "'${jniC.absolutePath}' '${ui3dJniC.absolutePath}' '${underlayJniC.absolutePath}' '${edgeJniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${parakeetPq8C.absolutePath}' '${incrementalNativeC.absolutePath}' '${generatedC.absolutePath}' '${coalesceCoreObj.absolutePath}' '${edgePolicyObj.absolutePath}' '${ui3dDemoObj.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' '${voiceCallObj.absolutePath}' '${parakeetObj.absolutePath}' '${incrementalObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
     )
 }
 

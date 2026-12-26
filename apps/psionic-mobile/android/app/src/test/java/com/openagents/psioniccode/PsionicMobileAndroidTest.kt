@@ -1844,4 +1844,41 @@ class PsionicMobileAndroidTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun waveV3AndV4VoiceCommandsRemoteAllowlistLearnerQuickTileAndVoiceCallPolicy() {
+        val split = PmcNativeBridge.voiceSplitRewriteThis(
+            "Ship the quantized parakeet runtime rewrite this as a concise release note"
+        )
+        assertTrue(split.matched)
+        assertEquals("Ship the quantized parakeet runtime", split.text)
+        assertEquals("as a concise release note", split.instruction)
+        assertFalse(PmcNativeBridge.voiceSplitRewriteThis("rewrite this").matched)
+
+        assertTrue(PmcNativeBridge.voiceAdmitRemoteAsrUrl(true, "https://openagents.com/api/v1/audio/transcriptions"))
+        assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(false, "https://openagents.com/api/v1/audio/transcriptions"))
+        assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(true, "https://api.openai.com/v1/audio/transcriptions"))
+        assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(true, "https://api.deepgram.com/v1/listen"))
+
+        assertFalse(PmcNativeBridge.voiceAdmitLearnerPromotion(true, true, 5_000L, 2, 8, 8))
+        assertFalse(PmcNativeBridge.voiceAdmitLearnerPromotion(true, false, 5_000L, 1, 8, 8))
+        assertTrue(PmcNativeBridge.voiceAdmitLearnerPromotion(true, false, 5_000L, 2, 8, 8))
+
+        val quick = VoiceQuickTileService.parseVoiceUri("psionic://voice?autostart=1")
+        assertTrue(quick.isVoice && quick.autostart && !quick.callMode)
+        val callUri = VoiceQuickTileService.parseVoiceUri("psionic://voice?mode=call")
+        assertTrue(callUri.isVoice && callUri.autostart && callUri.callMode)
+
+        assertFalse(PmcNativeBridge.voiceAdmitLongPressCallMs(649L))
+        assertTrue(PmcNativeBridge.voiceAdmitLongPressCallMs(650L))
+        assertTrue(PmcNativeBridge.voiceAdmitRealtimeGatewayUrl("wss://openagents.com/api/v1/realtime"))
+        assertFalse(PmcNativeBridge.voiceAdmitRealtimeGatewayUrl("wss://generativelanguage.googleapis.com/ws"))
+        assertTrue(PmcNativeBridge.voiceBargeCutoffAdmit(140L, 2, true))
+        assertFalse(PmcNativeBridge.voiceBargeCutoffAdmit(250L, 2, true))
+        assertTrue(PmcNativeBridge.voiceAdmitVisualShareOnce(true, false, 5L, 5L))
+        assertFalse(PmcNativeBridge.voiceAdmitVisualShareOnce(true, true, 5L, 5L))
+        assertTrue(PmcNativeBridge.voiceLiveActivityShouldEmit(1000L, 2500L, false))
+        assertFalse(PmcNativeBridge.voiceLiveActivityShouldEmit(1000L, 2499L, false))
+        assertTrue(PmcNativeBridge.voiceAdmitNemotronChunkBudget(2560, 24, 1_500_000_000L))
+    }
 }

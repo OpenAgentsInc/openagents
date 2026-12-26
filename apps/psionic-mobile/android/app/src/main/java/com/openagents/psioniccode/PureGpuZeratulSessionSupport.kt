@@ -108,7 +108,11 @@ internal fun PureGpuZeratulHost.SessionController.handleVoiceEvent(ev: JSONObjec
 
 fun PureGpuZeratulHost.SessionController.triggerVoiceAutostart(callMode: Boolean = false) {
     if (closed) return
-    if (!workbenchView.isVoiceListening) {
+    if (callMode) {
+        handleUserAction("start_voice_call")
+        return
+    }
+    if (!workbenchView.isVoiceListening && !workbenchView.voiceCallOpen) {
         handleUserAction("dictate")
     }
 }
@@ -298,6 +302,93 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
                     serverLink.performAuthenticatedRequest(hid, "POST", "/api/session/$sid/abort", null, "{}", 6000)
                 }
             }
+        }
+        action == "start_voice_call" -> {
+            if (!PmcNativeBridge.voiceAdmitLongPressCallMs(650L)) return
+            workbenchView.menuOpen = false
+            workbenchView.zealotGymOpen = false
+            workbenchView.voiceCallOpen = true
+            workbenchView.voiceCallPhase = "listening"
+            workbenchView.voiceCallMuted = false
+            workbenchView.voiceCallVisualConsentKind = null
+            voiceCallEpoch += 1L
+            voiceCallApprovedConsumed = false
+            workbenchView.zeratulSession.ingestVoicePcm(1600, ByteArray(16) { 72 }, CoalesceUi3dNative.ZVOICE_LISTENING, true)
+            workbenchView.syncComposerLayout()
+            workbenchView.wakeRenderLoop()
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (PmcNativeBridge.voiceLiveActivityShouldEmit(lastLiveActivityMs, nowMs, lastLiveActivityPhase != "running")) {
+                lastLiveActivityMs = nowMs
+                lastLiveActivityPhase = "running"
+                turnProgressNotifier.update(
+                    sessionID = activeSessionId ?: "zeratul-voice-call",
+                    hostId = activeHostId,
+                    title = "Zeratul Voice Call",
+                    phase = "running",
+                    stepLabel = "Voice call · Listening",
+                    stepNumber = 1,
+                    totalSteps = 1,
+                    deepLinkUrl = "psionic://voice?mode=call",
+                    nowUptimeMs = nowMs
+                )
+            }
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    duplexHost.startDuplex(
+                        gatewayUrl = null,
+                        pairedCandidateUrls = emptyList()
+                    )
+                }
+            }
+        }
+        action == "end_voice_call" -> {
+            workbenchView.voiceCallOpen = false
+            workbenchView.voiceCallMuted = false
+            workbenchView.voiceCallVisualConsentKind = null
+            workbenchView.zeratulSession.ingestVoicePcm(0, ByteArray(16), CoalesceUi3dNative.ZVOICE_IDLE, false)
+            duplexHost.stopDuplex()
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            lastLiveActivityMs = nowMs
+            lastLiveActivityPhase = "dismiss"
+            turnProgressNotifier.update(
+                sessionID = activeSessionId ?: "zeratul-voice-call",
+                hostId = activeHostId,
+                title = "Zeratul Voice Call",
+                phase = "dismiss",
+                stepLabel = null,
+                stepNumber = 1,
+                totalSteps = 1,
+                deepLinkUrl = null,
+                nowUptimeMs = nowMs
+            )
+            workbenchView.syncComposerLayout()
+            workbenchView.wakeRenderLoop()
+        }
+        action == "toggle_call_mute" -> {
+            if (!workbenchView.voiceCallOpen) return
+            workbenchView.voiceCallMuted = !workbenchView.voiceCallMuted
+            workbenchView.wakeRenderLoop()
+        }
+        action == "request_call_visual" -> {
+            if (!workbenchView.voiceCallOpen) return
+            workbenchView.voiceCallVisualConsentKind = "screen"
+            voiceCallApprovedConsumed = false
+            workbenchView.wakeRenderLoop()
+        }
+        action == "call_share_once" -> {
+            val pending = workbenchView.voiceCallVisualConsentKind
+            workbenchView.voiceCallVisualConsentKind = null
+            if (pending != null &&
+                PmcNativeBridge.voiceAdmitVisualShareOnce(true, voiceCallApprovedConsumed, voiceCallEpoch, voiceCallEpoch)
+            ) {
+                voiceCallApprovedConsumed = true
+                workbenchView.voiceCallCaption = if (pending == "camera") "Shared camera frame once" else "Shared screen once"
+            }
+            workbenchView.wakeRenderLoop()
+        }
+        action == "call_decline" -> {
+            workbenchView.voiceCallVisualConsentKind = null
+            workbenchView.wakeRenderLoop()
         }
         action == "dictate" || action == "toggle_voice" -> {
             val toggleSheet = (action == "toggle_voice")

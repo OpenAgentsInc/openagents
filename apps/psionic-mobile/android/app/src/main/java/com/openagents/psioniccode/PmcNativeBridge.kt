@@ -278,6 +278,32 @@ object PmcNativeBridge {
         spokenLen: Int,
         correctedLen: Int
     ): Boolean
+    private external fun nativeVoiceAdmitLongPressCallMs(heldMs: Long): Boolean
+    private external fun nativeVoiceAdmitRealtimeGatewayUrl(
+        urlUtf8: ByteArray,
+        pairedHostOriginUtf8: ByteArray
+    ): Boolean
+    private external fun nativeVoiceBargeCutoffAdmit(
+        cutoffElapsedMs: Long,
+        consecutiveSpeechFrames: Int,
+        echoAdmitted: Boolean
+    ): Boolean
+    private external fun nativeVoiceAdmitVisualShareOnce(
+        consentGranted: Boolean,
+        consumedAlready: Boolean,
+        consentEpoch: Long,
+        activeCallEpoch: Long
+    ): Boolean
+    private external fun nativeVoiceLiveActivityShouldEmit(
+        prevEmitMs: Long,
+        nowMs: Long,
+        phaseChanged: Boolean
+    ): Boolean
+    private external fun nativeVoiceAdmitNemotronChunkBudget(
+        chunkSamples16k: Int,
+        decodeMs: Int,
+        availHeadroomBytes: Long
+    ): Boolean
     private external fun nativeVoiceCleanText(
         rawUtf8: ByteArray,
         styleMode: Int,
@@ -1162,6 +1188,57 @@ object PmcNativeBridge {
             correctedLen
         )
     }
+
+    fun voiceAdmitLongPressCallMs(heldMs: Long): Boolean =
+        if (nativeLoaded) nativeVoiceAdmitLongPressCallMs(heldMs) else heldMs in 650L..60_000L
+
+    fun voiceAdmitRealtimeGatewayUrl(url: String, pairedHostOrigin: String = ""): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceAdmitRealtimeGatewayUrl(
+                url.toByteArray(Charsets.UTF_8),
+                pairedHostOrigin.toByteArray(Charsets.UTF_8)
+            )
+        } else {
+            url == "wss://openagents.com/api/v1/realtime" ||
+                url == "wss://staging.openagents.com/api/v1/realtime" ||
+                url == "https://openagents.com/api/v1/realtime" ||
+                url == "https://staging.openagents.com/api/v1/realtime" ||
+                (pairedHostOrigin.trimEnd('/').length in 9..256 &&
+                    (url == "${pairedHostOrigin.trimEnd('/')}/api/voice/realtime" ||
+                        url == "${pairedHostOrigin.trimEnd('/')}/api/voice/tts"))
+        }
+
+    fun voiceBargeCutoffAdmit(cutoffElapsedMs: Long, consecutiveSpeechFrames: Int, echoAdmitted: Boolean): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceBargeCutoffAdmit(cutoffElapsedMs, consecutiveSpeechFrames, echoAdmitted)
+        } else {
+            echoAdmitted && consecutiveSpeechFrames >= 2 && cutoffElapsedMs in 0L until 250L
+        }
+
+    fun voiceAdmitVisualShareOnce(
+        consentGranted: Boolean,
+        consumedAlready: Boolean,
+        consentEpoch: Long,
+        activeCallEpoch: Long
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceAdmitVisualShareOnce(consentGranted, consumedAlready, consentEpoch, activeCallEpoch)
+    } else {
+        consentGranted && !consumedAlready && activeCallEpoch > 0L && consentEpoch == activeCallEpoch
+    }
+
+    fun voiceLiveActivityShouldEmit(prevEmitMs: Long, nowMs: Long, phaseChanged: Boolean): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceLiveActivityShouldEmit(prevEmitMs, nowMs, phaseChanged)
+        } else {
+            nowMs >= 0L && (phaseChanged || prevEmitMs < 0L || (nowMs >= prevEmitMs && nowMs - prevEmitMs >= 1_500L))
+        }
+
+    fun voiceAdmitNemotronChunkBudget(chunkSamples16k: Int, decodeMs: Int, availHeadroomBytes: Long): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceAdmitNemotronChunkBudget(chunkSamples16k, decodeMs, availHeadroomBytes)
+        } else {
+            chunkSamples16k == 2_560 && decodeMs in 0 until 45 && availHeadroomBytes >= 1_200_000_000L
+        }
 
     fun voiceCleanText(
         rawText: String,
