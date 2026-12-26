@@ -235,6 +235,10 @@
           ]
         },
         {
+          "kind": "playground",
+          "widget": "parabolic-hull"
+        },
+        {
           "kind": "p",
           "segments": [
             { "kind": "strong", "text": "An honest caveat from our master spec: " },
@@ -380,6 +384,10 @@
           "kind": "code",
           "caption": "Inline --enable-exec-vm decode loop (psionic/platform/psionic-exec-call.c): model emits bytecode, server executes under fuel/memory caps and injects a loss_mask = 0 span with a Ch. 234 SHA-256 commitment.",
           "code": "Model emits:\n  <exec_call>push 12; push 30; add; out; ret</exec_call>\n\nServer pauses requesting slot only, runs exec-vm-v1, injects into KV state:\n  <exec_result status=\"ok\" fuel=\"5\" exit_code=\"0\">42</exec_result>\n\nCh. 234 span receipt (loss_mask = 0):\n  span_sha256 = SHA-256(bytecode || stdin || stdout || exit_code || fuel_used)"
+        },
+        {
+          "kind": "playground",
+          "widget": "exec-vm"
         },
         {
           "kind": "p",
@@ -654,6 +662,10 @@
           "kind": "code",
           "caption": "Typed oa.ui.cmd.v1 action program emitted by Dragoon-UI-300M against a compact live scene snapshot and verified by #authority ui-cmd-policy.coax before execution (#15092).",
           "code": "{\n  \"schema\": \"oa.ui.cmd.v1\",\n  \"surface\": \"desktop_3d\",\n  \"ops\": [\n    { \"op\": \"config.set\", \"key\": \"theme.accent\", \"value\": \"pink\" },\n    { \"op\": \"config.set\", \"key\": \"input.hand_tracking\", \"value\": true },\n    {\n      \"op\": \"pane.batch\",\n      \"select\": { \"every_nth\": 3, \"offset\": 0 },\n      \"actions\": [\n        { \"op\": \"pane.move\", \"zone\": \"left\" },\n        { \"op\": \"pane.minimize\", \"style\": { \"mode\": \"icon\" } }\n      ]\n    },\n    {\n      \"op\": \"pane.minimize\",\n      \"target\": \"p_browser_1\",\n      \"style\": { \"mode\": \"floor_3d_object\", \"mesh_id\": \"dog.glb\" }\n    }\n  ]\n}"
+        },
+        {
+          "kind": "playground",
+          "widget": "coalesce-3d"
         }
       ]
     },

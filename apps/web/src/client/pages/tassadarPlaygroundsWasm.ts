@@ -1,0 +1,78 @@
+// Real #authority Coax kernel compiled via:
+//   coax c tassadar_playgrounds.coax --release --freestanding --library
+//   clang --target=wasm32 -O3 -nostdlib -fno-builtin
+//   wasm-ld --no-entry --strip-all
+// Binary size: 3,063 bytes · 0 external imports.
+
+export const TASSADAR_COAX_WASM_BYTES = 3063
+
+export const TASSADAR_COAX_WASM_B64 = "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ASAFbEEBdCIGIAUgBWwgASABbGoiBUcNACAAIAdHDQAgAiADa0EBaiIFt5lEAAAA8P//70djRQ0CAkAgBCAFsruiIgSZRAAAAPD//+9HZkUNACAEIAShRAAAAAAAAAAAYQ0DCyAEtrsPCwJAIAYgBWu3RAAAAAAAAHBAoiAAIAdrt6BEAAAAAAAAUECiIgiZRAAAAPD//+9HYw0AIAggCKFEAAAAAAAAAABhDQILAkAgBCAItruiIgSZRAAAAPD//+9HZkUNACAEIAShRAAAAAAAAAAAYQ0CCyAEtrsPCyADrEIBfCAArCIJIAGsfkIBhiAJIAl+fX4gAqx8uSEIAkAgBUEDRw0AIAQgCKIPCyAImUQAAADw///vR2YNACAItiEKAkAgBUEBRg0AIAq8IgEgAUEQdkEBcWpB//8BakGAgHxxviEKCwJAIAQgCruiIgSZRAAAAPD//+9HZkUNACAEIAShRAAAAAAAAAAAYQ0BCyAEtiEKAkAgBUEBRg0AIAq8IgUgBUEQdkEBcWpB//8BakGAgHxxviEKCyAKuw8LAAuzAQIBfwF+QQBBADYCoICEgABBsICEgAAhAULAASECA0AgAUIANwMAIAFBOGpCADcDACABQTBqQgA3AwAgAUEoakIANwMAIAFBIGpCADcDACABQRhqQgA3AwAgAUEQakIANwMAIAFBCGpCADcDACABQcAAaiEBIAJCeHwiAkIAUg0AC0EAQn83A+CAhIAAQQBCADcD+ICEgABBACAAQYACIABBf2pBgCBJG603A9CAhIAAQQALWQECf0F/IQICQEEAKAKggISAACIDQf8BSw0AIANBA3QiAiABNgK0jISAACACIAA2ArCMhIAAQQAgA0EBaiICNgKggISAAEEAIAKtNwP4gISAACADIQILIAILaQECfyOAgICAAEEgayIAJICAgIAAIABBACkDiICEgAA3AxggAEEAKQOAgISAADcDECAAQQApA5CAhIAANwMAIABBACkDmICEgAA3AwggAEEQaiAAEICAgIAAIQEgAEEgaiSAgICAACABC6UBAgF/AX4jgICAgABBIGsiACSAgICAAAJAQQApA9iAhIAAIgFCAFINAANAIABBACkDiICEgAA3AxggAEEAKQOAgISAADcDECAAQQApA5CAhIAANwMAIABBACkDmICEgAA3AwggAEEQaiAAEICAgIAAGkEAKQPYgISAACIBUA0ACwsCQCABQoCAgIB4fEL/////b1YNAAALIABBIGokgICAgAAgAacLIwEBf0EAIQECQCAAQb8BSw0AIABBA3QoArCAhIAAIQELIAELFAAgACABIAIgAyAEIAUQgYCAgAALbwEBf0EAQwAAAAAgASAAIAKTIAOMlCABIASUk0NvEoM6QwIrBz0gBSAFQwIrBz1eGyAFQ28SgzpdGyIElJIiBSAFi0NvEgM6XSAAIAQgBZSSIgUgApOLQ28SAzpdcSIGGzgCsJyEgAAgAiAFIAYbCwsAQQAqArCchIAAC0wBAX9BACEFAkACQAJAAkACQCAADgUAAQIDAgQLIAJBAEcPC0EEQQAgA0G/f2pBQEkbDwtBAkEAIAFBAkYbDwtBAEEDIAQbIQULIAULCygBAEGAgAQLIDAAAQAAAAAAwAAAAAAAAAAwBgEAAAAAAAACAAAAAAAA"
+
+export interface TassadarWasmExports {
+  readonly memory: WebAssembly.Memory
+  readonly ev_reset: (fuelMax: number) => number
+  readonly ev_push: (code: number, arg: number) => number
+  readonly ev_step: () => number
+  readonly ev_run: () => number
+  readonly ev_get: (slot: number) => number
+  readonly ch233_logit: (
+    k: number,
+    q: number,
+    t: number,
+    traceLen: number,
+    beta: number,
+    fmt: number
+  ) => number
+  readonly spring_step: (
+    pos: number,
+    vel: number,
+    target: number,
+    stiffness: number,
+    damping: number,
+    dt: number
+  ) => number
+  readonly spring_vel: () => number
+  readonly ui_cmd_admit: (
+    opKind: number,
+    surface: number,
+    keyLocked: number,
+    everyNth: number,
+    confirmed: number
+  ) => number
+}
+
+let cachedPromise: Promise<TassadarWasmExports> | null = null
+
+const decodeBase64 = (str: string): Uint8Array<ArrayBuffer> => {
+  const bin = atob(str)
+  const buf = new ArrayBuffer(bin.length)
+  const out = new Uint8Array(buf)
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i)
+  }
+  return out
+}
+
+export const loadTassadarWasm = (): Promise<TassadarWasmExports> => {
+  if (cachedPromise !== null) return cachedPromise
+  cachedPromise = WebAssembly.instantiate(decodeBase64(TASSADAR_COAX_WASM_B64), {}).then(
+    ({ instance }) => instance.exports as unknown as TassadarWasmExports
+  )
+  return cachedPromise
+}
+
+export const sha256Hex = async (input: string): Promise<string> => {
+  const bytes = new TextEncoder().encode(input)
+  if (typeof crypto !== "undefined" && crypto.subtle !== undefined) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes)
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+  }
+  let h = 0x811c9dc5
+  for (let i = 0; i < bytes.length; i += 1) {
+    h ^= bytes[i] ?? 0
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(16).padStart(8, "0")
+}

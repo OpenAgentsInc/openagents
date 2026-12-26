@@ -1,6 +1,12 @@
+import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { BlogFigure, BlogTable } from "@openagentsinc/ui"
 import tassadarCoalescePost from "../content/blog/frozen-exact-core-tassadar-zeratul-coalesce-3d.json" with { type: "json" }
+import {
+  AttachCoalesce3dPlayground,
+  AttachExecVmPlayground,
+  AttachParabolicPlayground
+} from "./tassadarPlaygrounds.ts"
 
 export { tassadarCoalescePost }
 
@@ -404,6 +410,19 @@ export const renderTassadarCoalesceBody = <Msg>(h: Html.H<Msg>) =>
                 "testId" in block && typeof block.testId === "string" ? block.testId : undefined
             })
           )
+      }
+      if (block.kind === "playground" && "widget" in block && typeof block.widget === "string") {
+        const mount =
+          block.widget === "parabolic-hull"
+            ? AttachParabolicPlayground({})
+            : block.widget === "exec-vm"
+              ? AttachExecVmPlayground({})
+              : AttachCoalesce3dPlayground({})
+        return h.div
+          .key(`${key}-pg-${block.widget}`)
+          .class("oa-pg-host")
+          .attrs({ "data-testid": `blog-playground-${block.widget}` })
+          .onMount(mount.pipe(Mount.map((never): Msg => never)))
       }
       return null
     })
