@@ -172,11 +172,24 @@ interface ParsedStepRecord {
   readonly stragglerSkewExplicit: number | null
 }
 
+const NONFINITE_SENTINEL = "__ZEALOT_NONFINITE__"
+const RAW_NONFINITE_JSON_VALUE_RE =
+  /([:,\[])\s*[+-]?(?:NaN|nan|Infinity|inf)(?=\s*[,}\]])/g
+const ANY_RAW_NONFINITE_TOKEN_RE = /(?:^|[:,\[])\s*[+-]?(?:NaN|nan|Infinity|inf)\b/
+
 function readJsonIfExists<T>(filePath: string): T | null {
   if (!fs.existsSync(filePath)) return null
   const text = fs.readFileSync(filePath, "utf8").trim()
   if (text.length === 0) return null
-  return JSON.parse(text) as T
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null
+    }
+    return parsed as T
+  } catch {
+    return null
+  }
 }
 
 function loadLatestConfig(runDir: string): ZealotRunLatestConfig {
@@ -238,6 +251,39 @@ function parseTimestampMs(raw: unknown): number | null {
 function numOrNull(v: unknown): number | null {
   if (typeof v === "number") return v
   return null
+}
+
+function metricNumOrNull(v: unknown): number | null {
+  if (typeof v === "number") return v
+  if (typeof v === "string") {
+    const s = v.trim()
+    if (s === NONFINITE_SENTINEL || /^[+-]?(?:nan|infinity|inf)$/i.test(s)) {
+      return Number.NaN
+    }
+    if (s.length > 0) {
+      const parsed = Number(s)
+      if (!Number.isNaN(parsed)) return parsed
+    }
+  }
+  return null
+}
+
+function finiteOrNull(v: number | null): number | null {
+  return v !== null && Number.isFinite(v) ? v : null
+}
+
+export function isForbiddenPollingCliArg(arg: string): boolean {
+  const lower = arg.trim().toLowerCase()
+  return (
+    lower === "--watch" ||
+    lower.startsWith("--watch=") ||
+    lower === "--loop" ||
+    lower.startsWith("--loop=") ||
+    lower === "--poll" ||
+    lower.startsWith("--poll=") ||
+    lower === "--interval" ||
+    lower.startsWith("--interval=")
+  )
 }
 
 /**
@@ -357,6 +403,8 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
   let spotPreemptedFromMetrics = false
   let gcsSyncedAtMsFromMetrics: number | null = null
   let gcsSyncedStepFromMetrics: number | null = null
+  let sawNonFiniteMetricToken = false
+  let malformedMetricLines = 0
 
   if (fs.existsSync(metricsPath)) {
     const lines = fs
@@ -366,20 +414,35 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
       .filter((l) => l.length > 0)
 
     for (const line of lines) {
-      let row: Record<string, unknown>
+      if (ANY_RAW_NONFINITE_TOKEN_RE.test(line)) {
+        sawNonFiniteMetricToken = true
+      }
+      const sanitizedLine = line.replace(
+        RAW_NONFINITE_JSON_VALUE_RE,
+        `$1"${NONFINITE_SENTINEL}"`
+      )
+      let parsedRow: unknown
       try {
-        row = JSON.parse(line) as Record<string, unknown>
+        parsedRow = JSON.parse(sanitizedLine)
       } catch {
+        malformedMetricLines += 1
         continue
       }
+      if (typeof parsedRow !== "object" || parsedRow === null || Array.isArray(parsedRow)) {
+        malformedMetricLines += 1
+        continue
+      }
+      const row = parsedRow as Record<string, unknown>
 
       const ev = row["event"]
-      if (typeof row["step0Loss"] === "number") {
-        step0LossFromMetrics = row["step0Loss"]
+      const parsedStep0Loss = metricNumOrNull(row["step0Loss"])
+      if (parsedStep0Loss !== null) {
+        if (!Number.isFinite(parsedStep0Loss)) sawNonFiniteMetricToken = true
+        else step0LossFromMetrics = parsedStep0Loss
       }
-      if (typeof row["exitCode"] === "number") {
+      if (typeof row["exitCode"] === "number" && Number.isFinite(row["exitCode"])) {
         exitCodeFromMetrics = row["exitCode"]
-      } else if (typeof row["exit_code"] === "number") {
+      } else if (typeof row["exit_code"] === "number" && Number.isFinite(row["exit_code"])) {
         exitCodeFromMetrics = row["exit_code"]
       }
       if (
@@ -394,51 +457,69 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
       const gcsTs = parseTimestampMs(row["gcsSyncedAt"] ?? row["gcs_synced_at"])
       if (gcsTs !== null) {
         gcsSyncedAtMsFromMetrics = gcsTs
-        if (typeof row["step"] === "number") gcsSyncedStepFromMetrics = row["step"]
+        if (typeof row["step"] === "number" && Number.isFinite(row["step"])) {
+          gcsSyncedStepFromMetrics = row["step"]
+        }
       }
       if (ev === "checkpoint_sync") {
         const syncTs = parseTimestampMs(row["timestamp"] ?? row["ts"])
         if (syncTs !== null) gcsSyncedAtMsFromMetrics = syncTs
-        if (typeof row["step"] === "number") gcsSyncedStepFromMetrics = row["step"]
+        if (typeof row["step"] === "number" && Number.isFinite(row["step"])) {
+          gcsSyncedStepFromMetrics = row["step"]
+        }
         continue
       }
       if (ev === "exit" || ev === "spot_preemption") {
         continue
       }
       if (ev === "eval") {
-        if (typeof row["rawBpb"] === "number") evalRawBpb = row["rawBpb"]
-        else if (typeof row["rawCode1kNll"] === "number") {
-          evalRawBpb = row["rawCode1kNll"] * natsToBpb
-        } else if (typeof row["code1kBpc"] === "number") {
-          evalRawBpb = row["code1kBpc"]
-        } else if (typeof row["code1kNll"] === "number") {
-          evalRawBpb = row["code1kNll"] * natsToBpb
-        }
+        const rBpb = metricNumOrNull(row["rawBpb"])
+        const rNll = metricNumOrNull(row["rawCode1kNll"])
+        const rBpc = metricNumOrNull(row["code1kBpc"])
+        const cNll = metricNumOrNull(row["code1kNll"])
+        const eBpb = metricNumOrNull(row["emaBpb"])
+        const eNll = metricNumOrNull(row["emaCode1kNll"])
 
-        if (typeof row["emaBpb"] === "number") evalEmaBpb = row["emaBpb"]
-        else if (typeof row["emaCode1kNll"] === "number") {
-          evalEmaBpb = row["emaCode1kNll"] * natsToBpb
+        const chosenRaw =
+          rBpb ??
+          (rNll !== null ? rNll * natsToBpb : null) ??
+          rBpc ??
+          (cNll !== null ? cNll * natsToBpb : null)
+        const chosenEma = eBpb ?? (eNll !== null ? eNll * natsToBpb : null)
+
+        if (chosenRaw !== null) {
+          if (!Number.isFinite(chosenRaw)) sawNonFiniteMetricToken = true
+          else evalRawBpb = chosenRaw
+        }
+        if (chosenEma !== null) {
+          if (!Number.isFinite(chosenEma)) sawNonFiniteMetricToken = true
+          else evalEmaBpb = chosenEma
         }
         continue
       }
 
-      if (typeof row["step"] !== "number") continue
+      if (typeof row["step"] !== "number" || !Number.isFinite(row["step"])) continue
 
-      const rawLoss = numOrNull(row["loss"] ?? row["rawLoss"] ?? row["raw_loss"])
-      const emaLoss = numOrNull(row["emaLoss"] ?? row["ema_loss"])
-      const rawBpbDirect = numOrNull(row["rawBpb"] ?? row["raw_bpb"])
-      const emaBpbDirect = numOrNull(row["emaBpb"] ?? row["ema_bpb"])
+      const rawLoss = metricNumOrNull(row["loss"] ?? row["rawLoss"] ?? row["raw_loss"])
+      const emaLoss = metricNumOrNull(row["emaLoss"] ?? row["ema_loss"])
+      const rawBpbDirect = metricNumOrNull(row["rawBpb"] ?? row["raw_bpb"])
+      const emaBpbDirect = metricNumOrNull(row["emaBpb"] ?? row["ema_bpb"])
 
       const rawBpb =
         rawBpbDirect ?? (rawLoss !== null ? rawLoss * natsToBpb : null)
       const emaBpb =
         emaBpbDirect ?? (emaLoss !== null ? emaLoss * natsToBpb : null)
 
-      if (row["step"] === 0 && rawLoss !== null && step0LossFromMetrics === null) {
+      if (
+        row["step"] === 0 &&
+        rawLoss !== null &&
+        Number.isFinite(rawLoss) &&
+        step0LossFromMetrics === null
+      ) {
         step0LossFromMetrics = rawLoss
       }
 
-      const gradNorm = numOrNull(row["gradNorm"] ?? row["grad_norm"])
+      const gradNorm = metricNumOrNull(row["gradNorm"] ?? row["grad_norm"])
       const stepMs = numOrNull(row["stepMs"] ?? row["step_ms"])
       const tokensPerSec = numOrNull(row["tokensPerSec"] ?? row["tokens_per_sec"])
       const skippedVal = row["skippedSteps"] ?? row["skipped_steps"]
@@ -495,6 +576,9 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
     downCodes.add("missing_or_empty_metrics")
     notesParts.push("metrics.jsonl missing or contains 0 step records")
   }
+  if (malformedMetricLines > 0) {
+    notesParts.push(`${malformedMetricLines} malformed or non-object JSONL line(s) skipped`)
+  }
 
   const latest = stepRecords.length > 0 ? stepRecords[stepRecords.length - 1]! : null
   const first = stepRecords.length > 0 ? stepRecords[0]! : null
@@ -505,22 +589,26 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
   const tokensProcessedBillion =
     latest?.tokensBillion ?? (latestStep * tokensPerStep) * 1e-9
 
-  const rawBpb = evalRawBpb ?? latest?.rawBpb ?? null
-  const emaBpb = evalEmaBpb ?? latest?.emaBpb ?? null
-  const rawEmaDeltaBpb =
-    rawBpb !== null && emaBpb !== null ? rawBpb - emaBpb : null
-
-  // Non-finite loss / gradNorm check
-  const hasNonFinite = stepRecords.some(
-    (r) =>
-      (r.rawLoss !== null && !Number.isFinite(r.rawLoss)) ||
-      (r.emaLoss !== null && !Number.isFinite(r.emaLoss)) ||
-      (r.gradNorm !== null && !Number.isFinite(r.gradNorm))
-  )
+  // Non-finite loss / gradNorm check (covers both disk raw/quoted NaN/Inf and in-memory numbers)
+  const hasNonFinite =
+    sawNonFiniteMetricToken ||
+    stepRecords.some(
+      (r) =>
+        (r.rawLoss !== null && !Number.isFinite(r.rawLoss)) ||
+        (r.emaLoss !== null && !Number.isFinite(r.emaLoss)) ||
+        (r.rawBpb !== null && !Number.isFinite(r.rawBpb)) ||
+        (r.emaBpb !== null && !Number.isFinite(r.emaBpb)) ||
+        (r.gradNorm !== null && !Number.isFinite(r.gradNorm))
+    )
   if (hasNonFinite) {
     downCodes.add("non_finite_loss_or_grad")
     notesParts.push("Non-finite NaN/Inf loss or grad_norm detected")
   }
+
+  const rawBpb = finiteOrNull(evalRawBpb ?? latest?.rawBpb ?? null)
+  const emaBpb = finiteOrNull(evalEmaBpb ?? latest?.emaBpb ?? null)
+  const rawEmaDeltaBpb =
+    rawBpb !== null && emaBpb !== null ? rawBpb - emaBpb : null
 
   // Exit code & Spot preemption check
   const runFinishedCleanly =
@@ -650,7 +738,7 @@ export function monitorZealotRun(options: MonitorZealotRunOptions): MonitorZealo
     .map((r) => r.gradNorm)
     .filter((g): g is number => g !== null)
   const maxGradNormZScore = computeMaxSequentialGradNormZScore(gradNormSeries)
-  const latestGradNorm = latest?.gradNorm ?? null
+  const latestGradNorm = finiteOrNull(latest?.gradNorm ?? null)
 
   if (maxGradNormZScore >= gradSpikeZThreshold) {
     degradedCodes.add("grad_norm_spike")
@@ -908,7 +996,7 @@ if (isDirectExecution) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
-    if (arg === "--watch" || arg === "--loop" || arg === "--poll" || arg === "--interval") {
+    if (isForbiddenPollingCliArg(arg)) {
       process.stderr.write(
         "ERROR: monitor-zealot-run.ts is strictly one-shot (zero polling loops). Invoke periodically via /schedule.\n"
       )

@@ -25,6 +25,7 @@ import {
   sha256HexJcs
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { scanSecretBytesWithCoaxWasm } from "@openagentsinc/shared/security/coaxSecretScrub.ts"
+import { checkCh247Blindness } from "../systemone/stackQuarantineGate.ts"
 import { computeCanonicalFaultSignature } from "./bugSlice.ts"
 import {
   getSharedEarnApprovalVault,
@@ -213,6 +214,7 @@ export interface IssueTriageSubmissionResult {
     | "lane_not_opted_in"
     | "approval_rejected"
     | "invalid_base_commit"
+    | "ch247_blindness_blocked"
     | "secret_tripwire_blocked"
     | "duplicate_stack_hash"
     | "clean_worktree_repro_failed"
@@ -257,6 +259,7 @@ export interface SettleBountyMergeResult {
     | "earn_mode_disabled"
     | "lane_not_opted_in"
     | "approval_rejected"
+    | "ch247_blindness_blocked"
     | "pr_not_merged"
     | "held_out_verification_failed"
     | "bounty_already_settled"
@@ -315,8 +318,15 @@ export class GitHubBountyMarketplaceCoordinator {
       return fail(400, "invalid_base_commit", "baseCommitSha must be an exact 40-hex git commit SHA.")
     }
 
-    // Mandatory Coax Wasm `secret-scrub.coax` + ATIF secret tripwires (`422` fail-closed!)
+    // Mandatory Ch. 247 blindness + Coax Wasm `secret-scrub.coax` + ATIF secret tripwires (`422` fail-closed!)
     const serialized = JSON.stringify(options.bundle)
+    if (!checkCh247Blindness(serialized).clean) {
+      return fail(
+        422,
+        "ch247_blindness_blocked",
+        "Fail-closed (422): triage bundle references forbidden Ch. 247 confirm/vault evaluation split."
+      )
+    }
     const wasmScan = scanSecretBytesWithCoaxWasm(new TextEncoder().encode(serialized))
     const tsScan = scanAtifForSecrets(serialized)
     if (!wasmScan.clean || !tsScan.ok) {
@@ -449,6 +459,12 @@ export class GitHubBountyMarketplaceCoordinator {
     if (!state.enabled) return fail("earn_mode_disabled", "Earn Mode is paused in earn.json.")
     if (!state.lanes.githubIssues.optInWhenLive) {
       return fail("lane_not_opted_in", "GitHub Issues lane optInWhenLive is false in earn.json.")
+    }
+    if (!checkCh247Blindness(JSON.stringify({ bounty: options.bounty, mergeCommitSha: options.mergeCommitSha })).clean) {
+      return fail(
+        "ch247_blindness_blocked",
+        "Fail-closed (422): bounty settlement metadata references forbidden Ch. 247 confirm/vault split."
+      )
     }
 
     const mergeDigest = sha256HexJcs({

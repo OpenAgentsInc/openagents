@@ -388,19 +388,39 @@ function auditArmTrials(
       )
     }
 
+    const invalidOptionalMetric =
+      (t.rawFinalValBpb !== undefined &&
+        (typeof t.rawFinalValBpb !== "number" ||
+          !Number.isFinite(t.rawFinalValBpb) ||
+          t.rawFinalValBpb <= 0)) ||
+      (t.emaFinalValBpb !== undefined &&
+        (typeof t.emaFinalValBpb !== "number" ||
+          !Number.isFinite(t.emaFinalValBpb) ||
+          t.emaFinalValBpb <= 0)) ||
+      (t.step0Loss !== undefined &&
+        (typeof t.step0Loss !== "number" ||
+          !Number.isFinite(t.step0Loss) ||
+          t.step0Loss <= 0)) ||
+      (t.skippedSteps !== undefined &&
+        (typeof t.skippedSteps !== "number" ||
+          !Number.isFinite(t.skippedSteps) ||
+          !Number.isInteger(t.skippedSteps) ||
+          t.skippedSteps < 0))
+
     if (
       typeof t.finalValBpb !== "number" ||
       !Number.isFinite(t.finalValBpb) ||
       t.finalValBpb <= 0 ||
       typeof t.meanStepMs !== "number" ||
       !Number.isFinite(t.meanStepMs) ||
-      t.meanStepMs <= 0
+      t.meanStepMs <= 0 ||
+      invalidOptionalMetric
     ) {
       addRejection(
         codes,
         diagnostics,
         "non_finite_metrics",
-        `${label} trialIndex=${String(t.trialIndex)} has invalid finalValBpb=${String(t.finalValBpb)} or meanStepMs=${String(t.meanStepMs)}`
+        `${label} trialIndex=${String(t.trialIndex)} has non-finite or non-positive trial metrics (finalValBpb=${String(t.finalValBpb)}, meanStepMs=${String(t.meanStepMs)}, rawFinalValBpb=${String(t.rawFinalValBpb)}, emaFinalValBpb=${String(t.emaFinalValBpb)}, step0Loss=${String(t.step0Loss)})`
       )
     }
   }
@@ -528,18 +548,22 @@ export function verifyPretrainPromotionRecord(input: unknown): PretrainVerificat
     const bpbImprovement = controlMeanBpb - candidateMeanBpb
     const controlSigmaBpb = computeSampleStd(ctlBpbs)
     const candidateSigmaBpb = computeSampleStd(candBpbs)
-    const controlStandardErrorBpb = controlSigmaBpb / Math.sqrt(FROZEN_STAGE_C_TRIAL_COUNT)
+    const validPositiveControlSigma =
+      Number.isFinite(controlSigmaBpb) &&
+      controlSigmaBpb > 0 &&
+      Number.isFinite(candidateSigmaBpb)
+    const controlStandardErrorBpb = validPositiveControlSigma
+      ? controlSigmaBpb / Math.sqrt(FROZEN_STAGE_C_TRIAL_COUNT)
+      : 0
     const requiredMinBpbImprovement = FROZEN_ONE_SIDED_P001_Z * controlStandardErrorBpb
     const requiredMaxCandidateMeanBpb = controlMeanBpb - requiredMinBpbImprovement
-    const zScore =
-      controlStandardErrorBpb > 0
-        ? bpbImprovement / controlStandardErrorBpb
-        : bpbImprovement > 0
-          ? Number.POSITIVE_INFINITY
-          : bpbImprovement < 0
-            ? Number.NEGATIVE_INFINITY
-            : 0
-    const oneSidedPValue = normalOneSidedUpperTailPValue(zScore)
+    const rawZScore =
+      controlStandardErrorBpb > 0 ? bpbImprovement / controlStandardErrorBpb : 0
+    const zScore = Number.isFinite(rawZScore) ? rawZScore : 0
+    const oneSidedPValue =
+      controlStandardErrorBpb > 0 && Number.isFinite(rawZScore)
+        ? normalOneSidedUpperTailPValue(zScore)
+        : 1
     const controlMeanStepMs = computeMean(ctlStepMs)
     const candidateMeanStepMs = computeMean(candStepMs)
     const stepMsDelta = candidateMeanStepMs - controlMeanStepMs
@@ -548,8 +572,8 @@ export function verifyPretrainPromotionRecord(input: unknown): PretrainVerificat
       controlMeanBpb,
       candidateMeanBpb,
       bpbImprovement,
-      controlSigmaBpb,
-      candidateSigmaBpb,
+      controlSigmaBpb: Number.isFinite(controlSigmaBpb) ? controlSigmaBpb : 0,
+      candidateSigmaBpb: Number.isFinite(candidateSigmaBpb) ? candidateSigmaBpb : 0,
       controlStandardErrorBpb,
       requiredMaxCandidateMeanBpb,
       requiredMinBpbImprovement,
@@ -560,7 +584,20 @@ export function verifyPretrainPromotionRecord(input: unknown): PretrainVerificat
       stepMsDelta
     }
 
-    if (!(candidateMeanBpb < requiredMaxCandidateMeanBpb)) {
+    if (!validPositiveControlSigma || controlStandardErrorBpb <= 0 || !Number.isFinite(rawZScore)) {
+      addRejection(
+        codes,
+        diagnostics,
+        "non_finite_metrics",
+        `Degenerate or non-finite control variance sigma_ctl=${String(controlSigmaBpb)} (SE=${String(controlStandardErrorBpb)}): finite SE and zScore require sigma_ctl > 0 across all 8 fixed seeds`
+      )
+      addRejection(
+        codes,
+        diagnostics,
+        "insufficient_bpb_improvement",
+        `Cannot verify p < 0.001 promotion bar when control variance sigma_ctl=${String(controlSigmaBpb)} <= 0`
+      )
+    } else if (!(candidateMeanBpb < requiredMaxCandidateMeanBpb) || !(zScore > FROZEN_ONE_SIDED_P001_Z)) {
       addRejection(
         codes,
         diagnostics,

@@ -207,6 +207,12 @@ export interface AuthorPayoutSettlementDriver {
     | AuthorPayoutDriverResult
 }
 
+export interface AuthorPayoutAsyncSettlementDriver {
+  readonly settleAuthorPayout: (
+    request: AuthorPayoutDriverRequest
+  ) => Promise<AuthorPayoutDriverResult> | AuthorPayoutDriverResult
+}
+
 export interface SweepSettledRoyaltiesOptions {
   readonly network?: CapabilityPayoutNetwork | undefined
   readonly periodId?: string | undefined
@@ -219,6 +225,11 @@ export interface SweepSettledRoyaltiesOptions {
         readonly authorPubkey: string
       }>
     | undefined
+}
+
+export interface SweepSettledRoyaltiesAsyncOptions
+  extends Omit<SweepSettledRoyaltiesOptions, "settlementDriver"> {
+  readonly settlementDriver?: AuthorPayoutAsyncSettlementDriver | undefined
 }
 
 export interface SettledAuthorSweepEntry {
@@ -1203,9 +1214,16 @@ export class AuthorRoyaltySweeper {
 
   /**
    * Promise-native sweep companion for non-Effect CLI/tool boundaries (`0` `Effect.run*`).
+   * Rejects Effect-returning drivers fail-closed without deducting `accruedMsat` or caching settlement.
    */
+  sweepSettledRoyaltiesAsync(
+    options?: SweepSettledRoyaltiesAsyncOptions
+  ): Promise<SweepSettledRoyaltiesResult>
+  sweepSettledRoyaltiesAsync(
+    options: SweepSettledRoyaltiesOptions
+  ): Promise<SweepSettledRoyaltiesResult>
   async sweepSettledRoyaltiesAsync(
-    options: SweepSettledRoyaltiesOptions = {}
+    options: SweepSettledRoyaltiesAsyncOptions | SweepSettledRoyaltiesOptions = {}
   ): Promise<SweepSettledRoyaltiesResult> {
     const network: CapabilityPayoutNetwork = options.network ?? "regtest"
     const verdictDigest = (options.verdictDigest ?? DEFAULT_VERDICT_DIGEST).trim().toLowerCase()
@@ -1241,13 +1259,37 @@ export class AuthorRoyaltySweeper {
 
       const payoutId = buildPayoutId(receiptsDigest, authorPubkey)
       const periodId = options.periodId ?? formatUtcPeriodIdFromSeconds(bucket.latestSettledAt)
+      const toSweeperDriverError = (err: unknown): AuthorRoyaltySweeperError =>
+        err instanceof AuthorRoyaltySweeperError
+          ? err
+          : new AuthorRoyaltySweeperError({
+              code: "settlement_driver_failed",
+              authorPubkey,
+              message: err instanceof Error ? err.message : String(err)
+            })
       let ok = false
       try {
         let driverResult: AuthorPayoutDriverResult = { realBitcoinMoved: false, settledAt: 0, settlementCommitment: "" }
         const drv = options.settlementDriver ?? this.defaultSettlementDriver
         if (drv) {
-          const out = drv.settleAuthorPayout({ payoutId, authorPubkey, amountSat, heldAfterMsat, receiptsDigest, network })
-          driverResult = out instanceof Promise ? await out : Effect.isEffect(out) ? { realBitcoinMoved: false, settledAt: 0, settlementCommitment: "" } : out
+          let out: ReturnType<AuthorPayoutSettlementDriver["settleAuthorPayout"]>
+          try {
+            out = drv.settleAuthorPayout({ payoutId, authorPubkey, amountSat, heldAfterMsat, receiptsDigest, network })
+          } catch (err) {
+            throw toSweeperDriverError(err)
+          }
+          if (Effect.isEffect(out)) {
+            throw new AuthorRoyaltySweeperError({
+              code: "settlement_driver_failed",
+              authorPubkey,
+              message: "Effect driver requires sweepSettledRoyaltiesEffect; async sweeper requires Promise driver"
+            })
+          }
+          try {
+            driverResult = out instanceof Promise ? await out : out
+          } catch (err) {
+            throw toSweeperDriverError(err)
+          }
         }
         assertTruthfulSettlementOutcome(driverResult, authorPubkey)
         const cleanCommitment = driverResult.realBitcoinMoved ? driverResult.settlementCommitment.trim().toLowerCase() : ""
@@ -1267,7 +1309,7 @@ export class AuthorRoyaltySweeper {
         else this.inFlightReservedMsatByAuthor.set(authorPubkey, nextReserved)
         if (!ok) {
           bucket.accruedMsat += reservedMsat
-          bucket.pendingReceiptDigests.delete(receiptsDigest)
+          bucket.pendingReceiptDigests.clear()
           for (const d of snapshotDigests) bucket.pendingReceiptDigests.add(d)
         }
       }

@@ -108,6 +108,19 @@ const EMAIL_PII_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
 const LINE_COL_SUFFIX_RE = /:\d+(?::\d+)?(?=\)?$)/
 const HEX_ADDR_RE = /\b0x[0-9a-fA-F]{6,}\b/g
 
+function scrubPiiOnly(raw: string): { readonly text: string; readonly count: number } {
+  let count = 0
+  const afterEmails = raw.replace(EMAIL_PII_RE, () => {
+    count += 1
+    return "[REDACTED_EMAIL]"
+  })
+  const afterPaths = afterEmails.replace(EPHEMERAL_PATH_RE, () => {
+    count += 1
+    return "<workspace>"
+  })
+  return { text: afterPaths, count }
+}
+
 function scrubStringPiiAndSecrets(raw: string): { readonly text: string; readonly count: number } {
   const base = redactAtifContentWithCount(raw)
   let count = base.count
@@ -191,9 +204,13 @@ export function computeCanonicalFaultSignature(input: {
 
 function parseStepsFromInput(
   raw: string | ReadonlyArray<Record<string, unknown>>
-): { readonly trajectoryId: string; readonly steps: ReadonlyArray<Record<string, unknown>> } {
+): {
+  readonly trajectoryId: string
+  readonly envelopeLines: ReadonlyArray<string>
+  readonly steps: ReadonlyArray<Record<string, unknown>>
+} {
   if (typeof raw !== "string") {
-    return { trajectoryId: "traj_local_bug", steps: raw }
+    return { trajectoryId: "traj_local_bug", envelopeLines: [], steps: raw }
   }
   const lines = raw
     .split("\n")
@@ -201,19 +218,27 @@ function parseStepsFromInput(
     .filter((l: string) => l.length > 0)
 
   let trajectoryId = "traj_local_bug"
+  const envelopeLines: Array<string> = []
   const steps: Array<Record<string, unknown>> = []
   for (const line of lines) {
-    const parsed = JSON.parse(line) as Record<string, unknown>
-    if (typeof parsed["trajectory_id"] === "string" && parsed["trajectory_id"].trim()) {
-      trajectoryId = parsed["trajectory_id"].trim()
+    const parsed: unknown = JSON.parse(line)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("ATIF JSONL line must be a JSON object.")
     }
-    if (parsed["type"] === "step" && typeof parsed["step"] === "object" && parsed["step"] !== null) {
-      steps.push(parsed["step"] as Record<string, unknown>)
-    } else if (parsed["type"] === undefined && parsed["step_id"] !== undefined) {
-      steps.push(parsed)
+    const obj = parsed as Record<string, unknown>
+    if (typeof obj["trajectory_id"] === "string" && obj["trajectory_id"].trim()) {
+      trajectoryId = obj["trajectory_id"].trim()
+      envelopeLines.push(obj["trajectory_id"].trim())
+    }
+    if (obj["type"] === "step" && typeof obj["step"] === "object" && obj["step"] !== null && !Array.isArray(obj["step"])) {
+      steps.push(obj["step"] as Record<string, unknown>)
+    } else if (obj["type"] === undefined && obj["step_id"] !== undefined) {
+      steps.push(obj)
+    } else {
+      envelopeLines.push(line)
     }
   }
-  return { trajectoryId, steps }
+  return { trajectoryId, envelopeLines, steps }
 }
 
 function detectFaultStepIndex(steps: ReadonlyArray<Record<string, unknown>>): number {
@@ -245,7 +270,11 @@ export function extractScrubbedAtifBugSlice(
     }
   }
 
-  let parsedSteps: { readonly trajectoryId: string; readonly steps: ReadonlyArray<Record<string, unknown>> }
+  let parsedSteps: {
+    readonly trajectoryId: string
+    readonly envelopeLines: ReadonlyArray<string>
+    readonly steps: ReadonlyArray<Record<string, unknown>>
+  }
   try {
     parsedSteps = parseStepsFromInput(input.rawAtifJsonlOrSteps)
   } catch (err) {
@@ -323,14 +352,93 @@ export function extractScrubbedAtifBugSlice(
     subsystem: input.subsystem
   })
 
-  const candidatePayloadText = JSON.stringify({
+  const rawTrajectoryId = (input.trajectoryId ?? parsedSteps.trajectoryId).trim() || "traj_local_bug"
+  const rawPsionicCodeVersion = (input.psionicCodeVersion ?? PSIONIC_CODE_VERSION).trim() || PSIONIC_CODE_VERSION
+  const rawBuildProfile = (input.buildProfile ?? "cloud").trim() || "cloud"
+  const rawOsGpuFingerprint =
+    (input.osGpuFingerprint ?? `${process.platform}-${process.arch}`).trim() ||
+    `${process.platform}-${process.arch}`
+  const rawCreatedAt = (input.nowIso ?? new Date().toISOString()).trim()
+
+  // Fail-closed envelope metadata tripwire: secrets or Ch. 247 references in trajectory_id /
+  // envelope headers / version / buildProfile / osGpuFingerprint / errorCode / subsystem
+  // are never auto-masked — they fail closed (422) with 0 egress.
+  const rawEnvelopeMetadataText = JSON.stringify({
+    trajectoryId: rawTrajectoryId,
+    envelopeLines: parsedSteps.envelopeLines,
+    psionicCodeVersion: rawPsionicCodeVersion,
+    buildProfile: rawBuildProfile,
+    osGpuFingerprint: rawOsGpuFingerprint,
+    createdAt: rawCreatedAt,
+    errorCode: input.errorCode,
+    subsystem: input.subsystem
+  })
+  if (!checkCh247Blindness(rawEnvelopeMetadataText).clean) {
+    return {
+      ok: false,
+      httpStatus: 422,
+      code: "ch247_blindness_blocked",
+      error: "Ch. 247 confirm/vault split reference forbidden inside bug slice envelope metadata."
+    }
+  }
+  const envWasmScan = scanSecretBytesWithCoaxWasm(new TextEncoder().encode(rawEnvelopeMetadataText))
+  const envAtifScan = scanAtifForSecrets(rawEnvelopeMetadataText)
+  if (!envWasmScan.clean || !envAtifScan.ok) {
+    const reason = !envWasmScan.clean ? `coax_wasm:${envWasmScan.firstKind}` : "atif:secret_tripwire"
+    return {
+      ok: false,
+      httpStatus: 422,
+      code: "secret_tripwire_blocked",
+      error: `Fail-closed secret tripwire (422) blocked bug slice envelope metadata: ${reason}.`
+    }
+  }
+
+  const scrubbedTrajRes = autoRedact ? scrubPiiOnly(rawTrajectoryId) : { text: rawTrajectoryId, count: 0 }
+  const scrubbedVerRes = autoRedact ? scrubPiiOnly(rawPsionicCodeVersion) : { text: rawPsionicCodeVersion, count: 0 }
+  const scrubbedProfRes = autoRedact ? scrubPiiOnly(rawBuildProfile) : { text: rawBuildProfile, count: 0 }
+  const scrubbedGpuRes = autoRedact ? scrubPiiOnly(rawOsGpuFingerprint) : { text: rawOsGpuFingerprint, count: 0 }
+  redactionsApplied +=
+    scrubbedTrajRes.count + scrubbedVerRes.count + scrubbedProfRes.count + scrubbedGpuRes.count
+
+  let scrubbedSo09Frame = input.so09Frame
+  if (input.so09Frame !== undefined && autoRedact) {
+    const so09Res = scrubJsonValuePii(input.so09Frame)
+    redactionsApplied += so09Res.count
+    scrubbedSo09Frame = so09Res.value as Record<string, unknown>
+  }
+
+  const stepsDigest = computeAtifStepsDigest(scrubbedSteps)
+  const scrubReceiptSha256 = computeSha256Hex(`zp-bug-scrub-v1:${stepsDigest}:${faultSignature.signatureSha256}`)
+  const reportId = `bug_${faultSignature.signatureSha256.slice(0, 16)}_${stepsDigest.slice(0, 8)}`
+
+  const bundle: BugReportBundleV1 = {
+    schemaVersion: BUG_REPORT_V1_SCHEMA_ID,
+    reportId,
+    createdAt: rawCreatedAt,
+    psionicCodeVersion: scrubbedVerRes.text,
+    buildProfile: scrubbedProfRes.text,
+    osGpuFingerprint: scrubbedGpuRes.text,
     reproCommand: scrubbedCommandRes.text,
     faultSignature,
-    steps: scrubbedSteps,
-    so09Frame: input.so09Frame ?? null
-  })
+    atifSlice: {
+      trajectoryId: scrubbedTrajRes.text,
+      faultStepIndex: clampedFaultIdx,
+      windowStartIndex,
+      windowEndIndex,
+      steps: scrubbedSteps,
+      stepsDigest
+    },
+    ...(scrubbedSo09Frame !== undefined ? { so09Frame: scrubbedSo09Frame } : {}),
+    scrubReceiptSha256,
+    coaxWasmSecretScrubClean: true,
+    atifSecretTripwireClean: true,
+    redactionsApplied,
+    securityEscalation: input.securityEscalation === true
+  }
 
-  if (!checkCh247Blindness(candidatePayloadText).clean) {
+  // Mandatory fail-closed verification on the FINAL serialized `BugReportBundleV1` (`422` on ANY leak!)
+  const finalBundleJson = JSON.stringify(bundle)
+  if (!checkCh247Blindness(finalBundleJson).clean) {
     return {
       ok: false,
       httpStatus: 422,
@@ -338,10 +446,8 @@ export function extractScrubbedAtifBugSlice(
       error: "Ch. 247 confirm/vault split reference forbidden inside exported bug slice."
     }
   }
-
-  // Mandatory dual fail-closed secret tripwires (`422` on ANY surviving secret!)
-  const wasmScan = scanSecretBytesWithCoaxWasm(new TextEncoder().encode(candidatePayloadText))
-  const atifScan = scanAtifForSecrets(candidatePayloadText)
+  const wasmScan = scanSecretBytesWithCoaxWasm(new TextEncoder().encode(finalBundleJson))
+  const atifScan = scanAtifForSecrets(finalBundleJson)
   if (!wasmScan.clean || !atifScan.ok) {
     const reason = !wasmScan.clean ? `coax_wasm:${wasmScan.firstKind}` : "atif:secret_tripwire"
     return {
@@ -350,36 +456,6 @@ export function extractScrubbedAtifBugSlice(
       code: "secret_tripwire_blocked",
       error: `Fail-closed secret tripwire (422) blocked bug slice export: ${reason}.`
     }
-  }
-
-  const stepsDigest = computeAtifStepsDigest(scrubbedSteps)
-  const scrubReceiptSha256 = computeSha256Hex(`zp-bug-scrub-v1:${stepsDigest}:${faultSignature.signatureSha256}`)
-  const trajectoryId = (input.trajectoryId ?? parsedSteps.trajectoryId).trim() || "traj_local_bug"
-  const reportId = `bug_${faultSignature.signatureSha256.slice(0, 16)}_${stepsDigest.slice(0, 8)}`
-
-  const bundle: BugReportBundleV1 = {
-    schemaVersion: BUG_REPORT_V1_SCHEMA_ID,
-    reportId,
-    createdAt: input.nowIso ?? new Date().toISOString(),
-    psionicCodeVersion: input.psionicCodeVersion ?? PSIONIC_CODE_VERSION,
-    buildProfile: input.buildProfile ?? "cloud",
-    osGpuFingerprint: input.osGpuFingerprint ?? `${process.platform}-${process.arch}`,
-    reproCommand: scrubbedCommandRes.text,
-    faultSignature,
-    atifSlice: {
-      trajectoryId,
-      faultStepIndex: clampedFaultIdx,
-      windowStartIndex,
-      windowEndIndex,
-      steps: scrubbedSteps,
-      stepsDigest
-    },
-    ...(input.so09Frame !== undefined ? { so09Frame: input.so09Frame } : {}),
-    scrubReceiptSha256,
-    coaxWasmSecretScrubClean: true,
-    atifSecretTripwireClean: true,
-    redactionsApplied,
-    securityEscalation: input.securityEscalation === true
   }
 
   return {
@@ -427,6 +503,7 @@ export interface BugSliceSubmissionOutcome {
     | "earn_mode_disabled"
     | "lane_not_opted_in"
     | "approval_rejected"
+    | "ch247_blindness_blocked"
     | "secret_tripwire_blocked"
     | "duplicate_fault_signature"
     | "sandbox_reproduction_failed"
@@ -487,10 +564,17 @@ export class BugReportDedupeAndReproRegistry {
       return reject("lane_not_opted_in", "Bug Reports lane optInWhenLive is false in earn.json.")
     }
 
-    // Re-verify secret-scrub tripwire on wire bundle before any external submission
-    const bundleBytes = new TextEncoder().encode(JSON.stringify(options.bundle))
+    // Re-verify Ch. 247 blindness & secret-scrub tripwire on wire bundle before any external submission
+    const serializedBundle = JSON.stringify(options.bundle)
+    if (!checkCh247Blindness(serializedBundle).clean) {
+      return reject(
+        "ch247_blindness_blocked",
+        "Fail-closed (422): bundle contains forbidden Ch. 247 confirm/vault split reference."
+      )
+    }
+    const bundleBytes = new TextEncoder().encode(serializedBundle)
     const wasmScan = scanSecretBytesWithCoaxWasm(bundleBytes)
-    const tsScan = scanAtifForSecrets(JSON.stringify(options.bundle))
+    const tsScan = scanAtifForSecrets(serializedBundle)
     if (!wasmScan.clean || !tsScan.ok) {
       return reject("secret_tripwire_blocked", "Fail-closed (422): bundle failed secret-scrub re-check.")
     }

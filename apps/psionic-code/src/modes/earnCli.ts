@@ -942,8 +942,11 @@ export async function runEarnCli(
         reproCommand: reproCmd
       })
       if (!extracted.ok) {
-        if (parsed.json) err(`${JSON.stringify(extracted, null, 2)}\n`)
-        else err(`Bug slice rejected (${extracted.httpStatus} ${extracted.code}): ${extracted.error}\n`)
+        if (parsed.json) {
+          out(`${JSON.stringify(extracted, null, 2)}\n`)
+        } else {
+          err(`Bug slice rejected (${extracted.httpStatus} ${extracted.code}): ${extracted.error}\n`)
+        }
         return 1
       }
       if (parsed.json) {

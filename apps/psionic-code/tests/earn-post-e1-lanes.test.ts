@@ -22,12 +22,16 @@ import os from "node:os"
 import path from "node:path"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
-import { AuthorRoyaltySweeper } from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
+import {
+  AuthorRoyaltySweeper,
+  AuthorRoyaltySweeperError
+} from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
 import {
   buildSingleChunkBep52Proof,
   OACI_PQ2_SUITE_ID
 } from "@openagentsinc/agent/earn/computeGovernor.ts"
 import { accrueRsiOptimizationBounty } from "@openagentsinc/agent/earn/rsiRoyaltyBridge.ts"
+import * as Effect from "effect/Effect"
 import {
   BUG_REPORT_V1_SCHEMA_ID,
   defaultEarnModeState,
@@ -754,4 +758,295 @@ describe("Lane 5 (E4 /rsi Optimization) &EarnToolController: PLG-06 70/20/10 Con
       }
     )
   )
+})
+
+describe("Gate 2 Regressions (#14985): Async Sweeper Conservation, Envelope/Ch.247 Secret Gates & NaN Vault TTL", () => {
+  it("D1: sweepSettledRoyaltiesAsync rejects Effect-based and throwing drivers with AuthorRoyaltySweeperError while preserving 100% accruedMsat", async () => {
+    const authorPub = "9".repeat(64)
+    const sweeper = new AuthorRoyaltySweeper()
+    const accrued = accrueRsiOptimizationBounty(sweeper, {
+      optimizationId: "rsi_d1_conservation",
+      releaseDigest: "a".repeat(64),
+      authorPubkey: authorPub,
+      paymentHash: "b".repeat(64),
+      priceMsat: 50_000,
+      settledAt: 1_766_000_000,
+      evidence: {
+        kind: "interleaved_kernel",
+        ctlBeforeTokensPerSec: 1_000,
+        candTokensPerSec: 1_120,
+        ctlAfterTokensPerSec: 1_005,
+        losslessFourLevelPassed: true,
+        maxKlNats: 0.001,
+        toolCallParityPassed: true
+      }
+    })
+    expect(accrued.verdict.verified).toBe(true)
+    expect(sweeper.getHeldMsatForAuthor(authorPub)).toBe(45_000)
+
+    // 1. Effect.succeed driver passed at runtime -> MUST fail closed with 0 conservation loss!
+    await expect(
+      sweeper.sweepSettledRoyaltiesAsync({
+        settlementDriver: {
+          settleAuthorPayout: () =>
+            Effect.succeed({
+              realBitcoinMoved: true,
+              settledAt: 1_766_000_050,
+              settlementCommitment: "c".repeat(64)
+            })
+        } as unknown as never
+      })
+    ).rejects.toThrow(AuthorRoyaltySweeperError)
+    expect(sweeper.getHeldMsatForAuthor(authorPub)).toBe(45_000)
+    expect(sweeper.getCapabilityPayoutRecords()).toHaveLength(0)
+
+    // 2. Effect.fail driver passed at runtime -> MUST fail closed with 0 conservation loss!
+    await expect(
+      sweeper.sweepSettledRoyaltiesAsync({
+        settlementDriver: {
+          settleAuthorPayout: () =>
+            Effect.fail(
+              new AuthorRoyaltySweeperError({
+                code: "settlement_driver_failed",
+                message: "spark offline"
+              })
+            )
+        } as unknown as never
+      })
+    ).rejects.toMatchObject({ code: "settlement_driver_failed" })
+    expect(sweeper.getHeldMsatForAuthor(authorPub)).toBe(45_000)
+
+    // 3. Rejected / thrown plain Error in Promise driver -> wrapped in AuthorRoyaltySweeperError + 0 conservation loss!
+    await expect(
+      sweeper.sweepSettledRoyaltiesAsync({
+        settlementDriver: {
+          settleAuthorPayout: async () => {
+            throw new Error("transient rpc timeout")
+          }
+        }
+      })
+    ).rejects.toThrow(AuthorRoyaltySweeperError)
+    expect(sweeper.getHeldMsatForAuthor(authorPub)).toBe(45_000)
+    expect(sweeper.getCapabilityPayoutRecords()).toHaveLength(0)
+
+    // 4. Subsequent valid Promise driver settles the intact 45 sats cleanly!
+    const settled = await sweeper.sweepSettledRoyaltiesAsync({
+      settlementDriver: {
+        settleAuthorPayout: async () => ({
+          realBitcoinMoved: true,
+          settledAt: 1_766_000_200,
+          settlementCommitment: "d".repeat(64)
+        })
+      }
+    })
+    expect(settled.entries).toHaveLength(1)
+    expect(settled.entries[0]?.amountSat).toBe(45)
+    expect(settled.entries[0]?.capabilityPayout.real_bitcoin_moved).toBe(true)
+    expect(sweeper.getHeldMsatForAuthor(authorPub)).toBe(0)
+  })
+
+  it("BUG 2: fails closed (422, exit 1) on secrets or Ch.247 paths in trajectory_id / envelope metadata & GitHub issue triage", async () => {
+    const homeDir = makeTempHome()
+    updateEarnModeStateSync(
+      { enabled: true, bugReportsOptInWhenLive: true, githubIssuesOptInWhenLive: true },
+      homeDir
+    )
+
+    const hostilePayloads: ReadonlyArray<{
+      readonly label: string
+      readonly trajId: string
+      readonly expectedCode: "secret_tripwire_blocked" | "ch247_blindness_blocked"
+    }> = [
+      {
+        label: "sk-proj key",
+        trajId: `${"sk-proj-"}${"AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdef"}`,
+        expectedCode: "secret_tripwire_blocked"
+      },
+      {
+        label: "AWS AKIA key",
+        trajId: `${"AKIA"}${"IOSFODNN7EXAMPLE"}`,
+        expectedCode: "secret_tripwire_blocked"
+      },
+      {
+        label: "GitHub PAT",
+        trajId: `${"ghp_"}${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"}`,
+        expectedCode: "secret_tripwire_blocked"
+      },
+      {
+        label: "tb41_confirm split",
+        trajId: "evals/terminal-bench/tb41_confirm/task_01",
+        expectedCode: "ch247_blindness_blocked"
+      },
+      {
+        label: "tb41_vault split",
+        trajId: "evals/terminal-bench/tb41_vault/task_02",
+        expectedCode: "ch247_blindness_blocked"
+      }
+    ]
+
+    for (const item of hostilePayloads) {
+      const jsonl = [
+        JSON.stringify({ type: "trajectory", trajectory_id: item.trajId }),
+        JSON.stringify({ type: "step", step: { step_id: 1, source: "tool", is_error: true, text: "boom" } })
+      ].join("\n")
+
+      const direct = extractScrubbedAtifBugSlice({
+        rawAtifJsonlOrSteps: jsonl,
+        errorCode: "ERR",
+        stackLines: [],
+        subsystem: "test",
+        reproCommand: "bun test"
+      })
+      expect(direct.ok, item.label).toBe(false)
+      if (!direct.ok) {
+        expect(direct.httpStatus).toBe(422)
+        expect(direct.code).toBe(item.expectedCode)
+      }
+
+      // Also verify CLI `psi earn bug --json` exits 1 with ok: false
+      const atifPath = path.join(homeDir, `hostile-${item.expectedCode}-${Math.random().toString(16).slice(2)}.jsonl`)
+      fs.writeFileSync(atifPath, `${jsonl}\n`, "utf8")
+      let stdout = ""
+      let stderr = ""
+      const exitCode = await runEarnCli(
+        ["bug", "--atif", atifPath, "--repro", "bun test", "--json"],
+        {
+          homeDir,
+          writeStdout: (s: string) => {
+            stdout += s
+          },
+          writeStderr: (s: string) => {
+            stderr += s
+          }
+        }
+      )
+      expect(exitCode, `CLI exit for ${item.label}`).toBe(1)
+      const parsedOut = JSON.parse(stdout || stderr) as Record<string, unknown>
+      expect(parsedOut["ok"]).toBe(false)
+      expect(parsedOut["httpStatus"]).toBe(422)
+      expect(parsedOut["code"]).toBe(item.expectedCode)
+    }
+
+    // Envelope metadata fields (`psionicCodeVersion`, `buildProfile`, `osGpuFingerprint`) also fail closed on secrets/Ch.247
+    const versionLeak = extractScrubbedAtifBugSlice({
+      rawAtifJsonlOrSteps: makeSampleEightStepAtif(),
+      errorCode: "ERR",
+      stackLines: [],
+      subsystem: "test",
+      reproCommand: "bun test",
+      osGpuFingerprint: `darwin: ${"sk-live-"}${"a9F2kL8mN3pQ7rS5tV1wX4yZ6bC0dE".slice(0, 28)}`
+    })
+    expect(versionLeak.ok).toBe(false)
+    if (!versionLeak.ok) expect(versionLeak.httpStatus).toBe(422)
+
+    const profileVaultLeak = extractScrubbedAtifBugSlice({
+      rawAtifJsonlOrSteps: makeSampleEightStepAtif(),
+      errorCode: "ERR",
+      stackLines: [],
+      subsystem: "test",
+      reproCommand: "bun test",
+      buildProfile: "tb41_vault"
+    })
+    expect(profileVaultLeak.ok).toBe(false)
+    if (!profileVaultLeak.ok) {
+      expect(profileVaultLeak.httpStatus).toBe(422)
+      expect(profileVaultLeak.code).toBe("ch247_blindness_blocked")
+    }
+
+    // PII in envelope metadata (`osGpuFingerprint: "/Users/alice/gpu"`) is scrubbed cleanly
+    const piiEnv = extractScrubbedAtifBugSlice({
+      rawAtifJsonlOrSteps: makeSampleEightStepAtif(),
+      errorCode: "ERR",
+      stackLines: [],
+      subsystem: "test",
+      reproCommand: "bun test",
+      osGpuFingerprint: "/Users/alice/gpu-m4"
+    })
+    expect(piiEnv.ok).toBe(true)
+    if (piiEnv.ok) {
+      expect(JSON.stringify(piiEnv.bundle)).not.toContain("/Users/alice")
+      expect(piiEnv.bundle.osGpuFingerprint).toContain("<workspace>")
+    }
+
+    // GitHub Issue Triage (`submitIssueTriage`) fails closed (422) on Ch. 247 confirm/vault paths
+    const market = new GitHubBountyMarketplaceCoordinator()
+    const vault = new EarnApprovalTokenVault("chal-bug2-salt")
+    const sig = computeCanonicalFaultSignature({
+      errorCode: "E_TRIAGE",
+      stackLines: ["at run (packages/agent/src/index.ts:10:2)"],
+      subsystem: "OpenAgentsInc/openagents"
+    })
+    const tok = vault.mintActionApprovalToken(
+      {
+        lane: "github_issues",
+        actionId: "triage_ch247_leak",
+        targetDigest: sig.signatureSha256,
+        expectedPayoutSats: 100
+      },
+      1_000
+    )
+    const triageRes = await market.submitIssueTriage({
+      bundle: {
+        triageId: "triage_ch247_leak",
+        repoUrl: "OpenAgentsInc/openagents",
+        baseCommitSha: "a".repeat(40),
+        errorCode: "E_TRIAGE",
+        stackLines: ["at run (packages/agent/src/index.ts:10:2)"],
+        failingTestDiff: "+// repro evals/terminal-bench/tb41_confirm/task_01/oracle.sh",
+        reproCommand: "bun test",
+        assertionTranscript: "failed on base",
+        rewardSats: 100
+      },
+      homeDir,
+      approvalVault: vault,
+      userApprovalToken: tok,
+      nowMs: 1_500,
+      cleanWorktreeReproducer: () => ({
+        cleanWorktreeVerified: true,
+        failedDeterministicallyOnBase: true,
+        detail: "reproduced"
+      })
+    })
+    expect(triageRes.ok).toBe(false)
+    expect(triageRes.httpStatus).toBe(422)
+    expect(triageRes.code).toBe("ch247_blindness_blocked")
+    expect(triageRes.eligiblePayoutSats).toBe(0)
+  })
+
+  it("BUG 4b: EarnApprovalTokenVault rejects NaN, Infinity, and <= 0 ttlMs or non-finite nowMs on mint and consume", () => {
+    const vault = new EarnApprovalTokenVault("nan-ttl-guard")
+    const actionBinding = {
+      lane: "bug_reports" as const,
+      actionId: "act_1",
+      targetDigest: "a".repeat(64),
+      expectedPayoutSats: 150
+    }
+    const offerBinding = {
+      quoteId: "quote_1",
+      totalPayoutSats: 200,
+      visibility: "private" as const,
+      termsSha256: "b".repeat(64)
+    }
+
+    for (const badTtl of [Number.NaN, 0, -1, -5_000, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => vault.mintActionApprovalToken(actionBinding, 1_000, badTtl)).toThrow(RangeError)
+      expect(() => vault.mintApprovalToken(offerBinding, 1_000, badTtl)).toThrow(RangeError)
+    }
+
+    for (const badNow of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => vault.mintActionApprovalToken(actionBinding, badNow, 5_000)).toThrow(RangeError)
+      expect(() => vault.mintApprovalToken(offerBinding, badNow, 5_000)).toThrow(RangeError)
+    }
+
+    const validActTok = vault.mintActionApprovalToken(actionBinding, 1_000, 5_000)
+    const validOffTok = vault.mintApprovalToken(offerBinding, 1_000, 5_000)
+
+    const nanActConsume = vault.consumeActionApprovalToken(validActTok, actionBinding, Number.NaN)
+    expect(nanActConsume.ok).toBe(false)
+    if (!nanActConsume.ok) expect(nanActConsume.code).toBe("expired_token")
+
+    const nanOffConsume = vault.consumeApprovalToken(validOffTok, offerBinding, Number.NaN)
+    expect(nanOffConsume.ok).toBe(false)
+    if (!nanOffConsume.ok) expect(nanOffConsume.code).toBe("expired_token")
+  })
 })

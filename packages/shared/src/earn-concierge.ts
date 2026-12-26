@@ -342,6 +342,15 @@ export class EarnApprovalTokenVault {
     nowMs: number,
     ttlMs: number = DEFAULT_EARN_APPROVAL_TTL_MS
   ): string {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+      throw new RangeError(
+        `EarnApprovalTokenVault: nowMs (${String(nowMs)}) and ttlMs (${String(ttlMs)}) must be finite with ttlMs > 0.`
+      )
+    }
+    const expiresAtMs = nowMs + Math.max(1_000, ttlMs)
+    if (!Number.isFinite(expiresAtMs)) {
+      throw new RangeError("EarnApprovalTokenVault: computed expiresAtMs overflowed finite range.")
+    }
     this.seq += 1
     const material = `${this.secretSalt}:act:${this.seq}:${binding.lane}:${binding.actionId}:${binding.targetDigest}:${binding.expectedPayoutSats}:${nowMs}`
     const digest = bytesToHex(sha256Bytes(utf8Encode(material))).slice(0, 32)
@@ -350,7 +359,7 @@ export class EarnApprovalTokenVault {
       ...binding,
       token,
       issuedAtMs: nowMs,
-      expiresAtMs: nowMs + Math.max(1_000, ttlMs),
+      expiresAtMs,
       consumed: false
     })
     return token
@@ -384,7 +393,7 @@ export class EarnApprovalTokenVault {
         message: "userApprovalToken was already consumed and cannot be replayed."
       }
     }
-    if (nowMs > entry.expiresAtMs) {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(entry.expiresAtMs) || !(nowMs <= entry.expiresAtMs)) {
       return {
         ok: false,
         code: "expired_token",
@@ -412,6 +421,15 @@ export class EarnApprovalTokenVault {
     nowMs: number,
     ttlMs: number = DEFAULT_EARN_APPROVAL_TTL_MS
   ): string {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+      throw new RangeError(
+        `EarnApprovalTokenVault: nowMs (${String(nowMs)}) and ttlMs (${String(ttlMs)}) must be finite with ttlMs > 0.`
+      )
+    }
+    const expiresAtMs = nowMs + Math.max(1_000, ttlMs)
+    if (!Number.isFinite(expiresAtMs)) {
+      throw new RangeError("EarnApprovalTokenVault: computed expiresAtMs overflowed finite range.")
+    }
     this.seq += 1
     const material = `${this.secretSalt}:${this.seq}:${binding.quoteId}:${binding.totalPayoutSats}:${binding.visibility}:${binding.termsSha256}:${nowMs}`
     const digest = bytesToHex(sha256Bytes(utf8Encode(material))).slice(0, 32)
@@ -420,7 +438,7 @@ export class EarnApprovalTokenVault {
       ...binding,
       token,
       issuedAtMs: nowMs,
-      expiresAtMs: nowMs + Math.max(1_000, ttlMs),
+      expiresAtMs,
       consumed: false
     })
     return token
@@ -454,7 +472,7 @@ export class EarnApprovalTokenVault {
         message: "userApprovalToken was already consumed and cannot be replayed."
       }
     }
-    if (nowMs > entry.expiresAtMs) {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(entry.expiresAtMs) || !(nowMs <= entry.expiresAtMs)) {
       return {
         ok: false,
         code: "expired_token",

@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   DEFAULT_TARGET_GOODPUT_RATIO,
   computeMaxSequentialGradNormZScore,
+  isForbiddenPollingCliArg,
   monitorZealotRun
 } from "../../../evals/zealot-gate/monitor-zealot-run.ts"
 import {
@@ -273,9 +274,9 @@ describe("ZP-04 (#15029): Frozen Statistical Promotion Verifier (verify-pretrain
       gen.int({ min: 0, max: 7 }),
       gen.int({ min: 1, max: SCHEDULE.totalSteps - 1 }),
       (jitterUnits, targetSlot, seedOffset, prefixLen, earlySteps) => {
-        // Ensure non-zero control variance so sigma_ctl > 0
+        // Ensure strictly positive control variance across all 8 distinct seeds (cannot cancel to 0)
         const ctlBpbs = jitterUnits.map((u, idx) =>
-          Number((0.75 + u * 0.0001 + (idx % 2 === 0 ? 0.0005 : -0.0005)).toFixed(6))
+          Number((0.75 + u * 0.0001 + (idx + 1) * 0.00073).toFixed(6))
         )
         const ctlMean = computeMean(ctlBpbs)
         const ctlSigma = computeSampleStd(ctlBpbs)
@@ -777,4 +778,108 @@ describe("ZP-04 (#15029): Non-Polling One-Shot Monitor & Append-Only STATUS.md (
       }
     )
   )
+})
+
+describe("Gate 2 Regressions (#15029 ZP-04): Zero-Variance sigma_ctl, Optional Trial Finite Checks & Disk NaN/Null/Polling Guards", () => {
+  it("BUG 3a: verify-pretrain-record rejects sigma_ctl == 0 false promotions (with finite zScore) and non-finite optional trial fields", () => {
+    const dir = makeTempDir("zp04-sigma0-")
+    const recordPath = path.join(dir, "sigma-zero.json")
+
+    // Exact Challenger 2 repro: 7 of 8 candidate trials regressed while control has 0 variance
+    const zeroSigmaRec = makeValidStageCRecord({
+      ctlBpbs: Array.from({ length: 8 }, () => 0.75),
+      candBpbs: [0.76, 0.76, 0.76, 0.76, 0.76, 0.76, 0.76, 0.679999]
+    })
+    const verdict = verifyPretrainPromotionRecord(zeroSigmaRec)
+    expect(verdict.promoted).toBe(false)
+    expect(verdict.rejectionCodes).toContain("non_finite_metrics")
+    expect(verdict.rejectionCodes).toContain("insufficient_bpb_improvement")
+    expect(Number.isFinite(verdict.statistics?.zScore)).toBe(true)
+    expect(verdict.statistics?.zScore).toBe(0)
+    expect(verdict.statistics?.oneSidedPValue).toBe(1)
+
+    // CLI invocation must exit 1 and serialize finite zScore (never `"zScore": null`)
+    fs.writeFileSync(recordPath, `${JSON.stringify(zeroSigmaRec, null, 2)}\n`, "utf8")
+    const cli = spawnSync("bun", [VERIFIER_SCRIPT, "--record", recordPath], {
+      encoding: "utf8",
+      timeout: 20_000
+    })
+    expect(cli.status).toBe(1)
+    const cliJson = JSON.parse(cli.stdout) as {
+      readonly promoted: boolean
+      readonly statistics: { readonly zScore: unknown }
+    }
+    expect(cliJson.promoted).toBe(false)
+    expect(typeof cliJson.statistics.zScore).toBe("number")
+    expect(cliJson.statistics.zScore).not.toBeNull()
+
+    // Non-finite or <= 0 optional trial fields (`rawFinalValBpb`, `emaFinalValBpb`, `step0Loss`, `skippedSteps`) rejected
+    const baseValid = makeValidStageCRecord()
+    const badOptionalCases: ReadonlyArray<Partial<PretrainTrialResult>> = [
+      { rawFinalValBpb: Number.NaN },
+      { emaFinalValBpb: Number.POSITIVE_INFINITY },
+      { step0Loss: -0.5 },
+      { step0Loss: Number.NaN },
+      { skippedSteps: -1 },
+      { skippedSteps: 1.5 }
+    ]
+    for (const patch of badOptionalCases) {
+      const patched: PretrainPromotionRecordV1 = {
+        ...baseValid,
+        candidate: {
+          ...baseValid.candidate,
+          trials: baseValid.candidate.trials.map((t, i) => (i === 0 ? { ...t, ...patch } : t))
+        }
+      }
+      const res = verifyPretrainPromotionRecord(patched)
+      expect(res.promoted).toBe(false)
+      expect(res.rejectionCodes).toContain("non_finite_metrics")
+    }
+  })
+
+  it("BUG 3b: monitor-zealot-run survives 'null'/primitive JSONL lines, catches unquoted & string NaN/Infinity on disk, and rejects --watch=N", () => {
+    // 1. `"null"`, `"123"`, `"[1,2]"` in metrics.jsonl never throw TypeError
+    const nullDir = makeTempDir("zp04-mon-null-")
+    fs.writeFileSync(path.join(nullDir, "metrics.jsonl"), "null\n123\n[1,2]\n", "utf8")
+    const nullReport = monitorZealotRun({ runDir: nullDir, nowMs: 1_700_000_000_000 })
+    expect(nullReport.health).toBe("Down")
+    expect(nullReport.anomalyCodes).toContain("missing_or_empty_metrics")
+    expect(nullReport.statusEntryMarkdown).toContain("malformed or non-object JSONL line(s) skipped")
+
+    // 2. Unquoted C/Python `NaN`/`Infinity` on disk triggers `non_finite_loss_or_grad`
+    const rawNanDir = makeTempDir("zp04-mon-rawnan-")
+    fs.writeFileSync(
+      path.join(rawNanDir, "metrics.jsonl"),
+      [
+        JSON.stringify({ step: 1, loss: 2.1, emaLoss: 2.1, gradNorm: 1.0, stepMs: 40 }),
+        '{"step":20,"loss":NaN,"gradNorm":Infinity,"stepMs":40}'
+      ].join("\n") + "\n",
+      "utf8"
+    )
+    const rawNanReport = monitorZealotRun({ runDir: rawNanDir, nowMs: 1_700_000_000_000 })
+    expect(rawNanReport.health).toBe("Down")
+    expect(rawNanReport.anomalyCodes).toContain("non_finite_loss_or_grad")
+    expect(rawNanReport.latestStep).toBe(20)
+
+    // 3. String `"NaN"` / `"Infinity"` on disk triggers `non_finite_loss_or_grad`
+    const strNanDir = makeTempDir("zp04-mon-strnan-")
+    fs.writeFileSync(
+      path.join(strNanDir, "metrics.jsonl"),
+      `${JSON.stringify({ step: 21, loss: "NaN", gradNorm: "Infinity", stepMs: 40 })}\n`,
+      "utf8"
+    )
+    const strNanReport = monitorZealotRun({ runDir: strNanDir, nowMs: 1_700_000_000_000 })
+    expect(strNanReport.health).toBe("Down")
+    expect(strNanReport.anomalyCodes).toContain("non_finite_loss_or_grad")
+
+    // 4. `--watch=5`, `--interval=30`, `--poll=10`, `--loop=1` rejected with exit code 2
+    for (const badFlag of ["--watch=5", "--interval=30", "--poll=10", "--loop=1"]) {
+      expect(isForbiddenPollingCliArg(badFlag)).toBe(true)
+      const pollCli = spawnSync("bun", [MONITOR_SCRIPT, "--run-dir", strNanDir, badFlag], {
+        encoding: "utf8",
+        timeout: 15_000
+      })
+      expect(pollCli.status).toBe(2)
+    }
+  })
 })
