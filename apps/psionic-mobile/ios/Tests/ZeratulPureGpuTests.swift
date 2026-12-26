@@ -281,6 +281,36 @@ final class ZeratulPureGpuTests: XCTestCase {
         vc.appendErrorNode("My MacBook Pro is offline.")
         XCTAssertFalse(vc.nodes.contains(where: { $0.kind == .error }), "Host-unreachable errors must never appear under local responses")
 
+        // 4. Real bundled on-device Qwen3-0.6B-Q8_0 Metal inference (zero "not bundled" message!)
+        XCTAssertTrue(OnDeviceQwen3Host.shared.isBundledModelPresent, "zeratul-edge.gguf must be bundled inside PsionicMobile.app")
+        let llmExp = expectation(description: "Bundled Qwen3-0.6B Metal generates coherent response")
+        let llmThread = store.createThread(title: "Bundled Qwen3 Test", workspacePath: tools.workspaceRoot.path)
+        vc.nodes = []
+        vc.lastSeq = 0
+        vc.resetFenwickIndex()
+        vc.activeSessionId = llmThread.id
+        host.runTurn(
+            threadId: llmThread.id,
+            prompt: "Identify yourself in one short sentence.",
+            computeTarget: "local",
+            pairedHostCount: 0,
+            zealotLoaded: false,
+            scrubPrompt: { $0 },
+            emit: { entry in
+                vc.applyLogEntries([entry], isInitialHydration: false)
+                if (entry["type"] as? String) == "turn_complete" {
+                    llmExp.fulfill()
+                }
+            }
+        )
+        await fulfillment(of: [llmExp], timeout: 25.0)
+        XCTAssertEqual(vc.sessionStatus, "idle")
+        let reply = vc.nodes.last?.text ?? ""
+        XCTAssertFalse(reply.isEmpty, "Bundled Qwen3 must emit a real assistant reply")
+        XCTAssertFalse(reply.lowercased().contains("not bundled"), "Must never say weights are not bundled")
+        XCTAssertFalse(reply.lowercased().contains("apple intelligence"), "Must never impersonate Apple Intelligence")
+        XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)
+
         try? FileManager.default.removeItem(at: tmpDir)
     }
 }

@@ -398,12 +398,15 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         @unknown default: thermalStr = "unknown"
         }
         let hasCloudAuth = !(KeychainHostVault.shared.loadCloudVault()?.accessToken.isEmpty ?? true)
+        let q3Info = OnDeviceQwen3Host.shared.info
+        let onDeviceS2 = q3Info.map { "\($0.modelName) (\($0.deviceName))" }
+            ?? (OnDeviceQwen3Host.shared.isBundledModelPresent ? "Qwen3-0.6B-Q8_0 (610 MB bundled)" : "not bundled")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
         let summary = """
         | Metric | Value |
         |---|---|
         | Mode | Standalone iOS |
-        | S2 Engine | \(activeS2Label) |
+        | On-Device S2 | \(onDeviceS2) |
         | Cloud PQ4A | \(hasCloudAuth ? "logged in" : "log in via •••") |
         | S1 Zealot 96M | \(zealotLoaded ? "loaded (Metal)" : "not downloaded") |
         | Jetsam / RAM | \(jetsamMb) MB / \(totalRamMb) MB |

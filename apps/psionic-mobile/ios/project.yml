@@ -7,7 +7,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "29"
+    CURRENT_PROJECT_VERSION: "30"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
@@ -73,6 +73,12 @@ targets:
         compilerFlags: "-fobjc-arc -IGenerated -I../../../vendor/psionic/psionic/platform"
       - path: ../native-voice/pmc_voice.c
         compilerFlags: "-DPSIONIC_PARAKEET_METAL -DPSIONIC_INCREMENTAL_METAL -IGenerated -I../native-voice -I../../../vendor/psionic/psionic/platform"
+      - path: ../native-qwen3/pmc_qwen3.c
+        compilerFlags: "-I../native-qwen3"
+      - path: ../native-qwen3/pmc_qwen3_metal.m
+        compilerFlags: "-fobjc-arc -I../native-qwen3"
+      - path: Generated/Models/zeratul-edge.gguf
+        buildPhase: resources
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
@@ -110,7 +116,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -219,7 +225,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

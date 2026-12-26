@@ -152,6 +152,11 @@ extension PureGpuZeratulViewController {
             }
         }
         #endif
+        localDaemonHost.warmOnDeviceModelIfNeeded { [weak self] status in
+            guard let self, self.isStandaloneMode, self.sessionStatus != "running" else { return }
+            self.activeActivity = status
+            self.wakeRenderLoop()
+        }
         wakeRenderLoop()
     }
 

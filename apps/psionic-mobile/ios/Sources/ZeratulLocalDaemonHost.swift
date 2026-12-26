@@ -2,48 +2,52 @@ import Foundation
 
 /// In-process Standalone iOS Zeratul Agent Runtime (`ZeratulLocalDaemonHost`).
 ///
-/// Runs natively on iPhone/iPad with zero Mac paired, emitting the exact same
+/// Runs 100% natively on iPhone/iPad with zero Mac paired, emitting the exact same
 /// daemon log entry stream (`turn_start`, `ReasoningDelta`, `ToolCallStart`, `ToolCallResult`,
 /// `Delta`, `Done` with TTFT/tok/s/usage, `turn_complete`) into `PureGpuZeratulViewController`
 /// and persisting threads in `ZeratulLocalThreadStore`.
 ///
-/// S2 Execution Priority (100% honest provenance — NEVER impersonates Apple Intelligence):
+/// S2 Execution Priority (zero fake stubs, zero Apple Intelligence impersonation):
 ///   1. Cloud `openagents/pq4a` via `https://openagents.com/api/v1` with full multi-turn thread
-///      history + on-device iOS sandbox tools (`list_dir`, `read`, `glob`, `grep`, `write`, `edit`,
-///      `js_eval`, `device_status`, `web_fetch`) when logged into OpenAgents Cloud.
-///   2. Direct on-device deterministic sandbox tool execution (works 100% offline with zero
-///      Mac and zero login) + transparent Cloud Login / Mac Pair instructions for open-ended chat.
+///      history + on-device iOS sandbox tools when logged into OpenAgents Cloud & compute != "local".
+///   2. Explicit on-device sandbox workspace commands (`device status`, `list files`, `read`, `grep`,
+///      `write`, `edit`, `js:`) executed directly in `Documents/Workspaces/default`.
+///   3. Bundled on-device `Qwen3-0.6B-Q8_0` Metal GPU engine (`OnDeviceQwen3Host`, 610 MiB GGUF
+///      read-only mmap + zero-copy Metal Q8_0 compute shaders) with full multi-turn history and
+///      live token-by-token streaming (works 100% offline / airplane mode!).
 @MainActor
 final class ZeratulLocalDaemonHost {
     let threadStore: ZeratulLocalThreadStore
     let toolRuntime: ZeratulMobileToolRuntime
+    let onDeviceModel: OnDeviceQwen3Host
     private var activeTask: Task<Void, Never>?
+    private var warmTask: Task<Void, Never>?
 
     init(
         threadStore: ZeratulLocalThreadStore = ZeratulLocalThreadStore(),
-        toolRuntime: ZeratulMobileToolRuntime = ZeratulMobileToolRuntime()
+        toolRuntime: ZeratulMobileToolRuntime = ZeratulMobileToolRuntime(),
+        onDeviceModel: OnDeviceQwen3Host = .shared
     ) {
         self.threadStore = threadStore
         self.toolRuntime = toolRuntime
+        self.onDeviceModel = onDeviceModel
     }
 
     static func isExplicitLocalToolPrompt(_ prompt: String) -> Bool {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return lower.hasPrefix("js:")
             || lower.hasPrefix("eval ")
-            || lower.contains("calculate ")
-            || lower.contains("read ")
+            || lower.hasPrefix("read ")
             || lower.hasPrefix("cat ")
-            || lower.contains("grep ")
-            || lower.contains("search ")
-            || lower.contains("create ")
-            || lower.contains("write ")
-            || lower.contains("edit ")
-            || lower.contains("list")
-            || lower.contains("files")
-            || lower.contains("workspace")
+            || lower.hasPrefix("grep ")
+            || lower.hasPrefix("search ")
+            || lower.hasPrefix("list files")
+            || lower == "list"
+            || lower == "ls"
             || lower.contains("device status")
             || lower == "status"
+            || lower.hasPrefix("write a scratch")
+            || lower.hasPrefix("write scratch")
     }
 
     var isCloudLoggedIn: Bool {
@@ -57,10 +61,27 @@ final class ZeratulLocalDaemonHost {
         if isCloudLoggedIn {
             return "openagents/pq4a (Cloud)"
         }
-        return "Local Tools"
+        return "Qwen3-0.6B (Metal)"
+    }
+
+    func warmOnDeviceModelIfNeeded(onStatus: @escaping @MainActor (String) -> Void) {
+        guard onDeviceModel.isBundledModelPresent, !onDeviceModel.isLoaded, warmTask == nil else {
+            return
+        }
+        warmTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.warmTask = nil }
+            _ = await self.onDeviceModel.ensureLoaded { stage, pct in
+                Task { @MainActor in
+                    onStatus(pct < 100 ? "\(stage) (\(pct)%)" : "")
+                }
+            }
+            onStatus("")
+        }
     }
 
     func abortCurrentTurn() {
+        onDeviceModel.requestAbort()
         activeTask?.cancel()
         activeTask = nil
     }
@@ -86,11 +107,12 @@ final class ZeratulLocalDaemonHost {
         scrubPrompt: @escaping (String) async -> String,
         emit: @escaping ([String: Any]) -> Void
     ) {
+        onDeviceModel.requestAbort()
         activeTask?.cancel()
         let startMs = Date().timeIntervalSince1970 * 1000.0
         threadStore.updateThread(id: threadId, status: "running")
 
-        // Snapshot prior turns BEFORE appending the current turn_start so Cloud PQ4A gets exact multi-turn history.
+        // Snapshot prior turns BEFORE appending the current turn_start so multi-turn memory is exact.
         let priorHistory = Self.buildConversationHistory(from: threadStore.loadEvents(threadId: threadId, afterSeq: 0))
 
         let startEntry = threadStore.appendEvent(threadId: threadId, entry: [
@@ -134,23 +156,26 @@ final class ZeratulLocalDaemonHost {
                 if outcome == .completed || Task.isCancelled {
                     return
                 }
-                if case let .authExpired(code) = outcome {
-                    self.emitHonestReply(
-                        threadId: threadId,
-                        text: "Your OpenAgents Cloud session expired (HTTP \(code)). Tap **••• → Log in** to reconnect **Cloud PQ4A**, or run local tools (`list files`, `read README.md`, `device status`).",
-                        model: "zeratul-ios-local",
-                        startMs: startMs,
-                        prompt: scrubbed,
-                        emit: emit
-                    )
-                    return
-                }
             }
 
-            // 2. Direct On-Device Deterministic Sandbox Execution (100% offline, never fakes an LLM!)
-            await self.runDeterministicOnDeviceToolTurn(
+            // 2. Direct On-Device Sandbox Tool Commands (instant deterministic tool cards & diffs)
+            if Self.isExplicitLocalToolPrompt(scrubbed) {
+                await self.runDeterministicOnDeviceToolTurn(
+                    threadId: threadId,
+                    prompt: scrubbed,
+                    pairedHostCount: pairedHostCount,
+                    zealotLoaded: zealotLoaded,
+                    startMs: startMs,
+                    emit: emit
+                )
+                return
+            }
+
+            // 3. Bundled On-Device Qwen3-0.6B-Q8_0 Metal GPU Engine (100% offline, full multi-turn streaming!)
+            await self.runBundledOnDeviceQwen3Turn(
                 threadId: threadId,
                 prompt: scrubbed,
+                priorHistory: priorHistory,
                 pairedHostCount: pairedHostCount,
                 zealotLoaded: zealotLoaded,
                 startMs: startMs,
@@ -165,21 +190,21 @@ final class ZeratulLocalDaemonHost {
         case unavailable
     }
 
-    private static func buildConversationHistory(from events: [[String: Any]]) -> [[String: Any]] {
-        var turns: [[String: Any]] = []
+    private static func buildConversationHistory(from events: [[String: Any]]) -> [(role: String, content: String)] {
+        var turns: [(role: String, content: String)] = []
         for entry in events {
             let type = (entry["type"] as? String) ?? ""
             if type == "turn_start", let p = (entry["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
-                turns.append(["role": "user", "content": p])
+                turns.append((role: "user", content: p))
             } else if type == "turn_event", let ev = entry["event"] as? [String: Any] {
                 let tag = (ev["_tag"] as? String) ?? ""
                 if tag == "Done", let t = (ev["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
-                    turns.append(["role": "assistant", "content": String(t.prefix(3_000))])
+                    turns.append((role: "assistant", content: String(t.prefix(2_400))))
                 }
             }
         }
-        if turns.count > 16 {
-            turns = Array(turns.suffix(16))
+        if turns.count > 12 {
+            turns = Array(turns.suffix(12))
         }
         return turns
     }
@@ -189,7 +214,7 @@ final class ZeratulLocalDaemonHost {
     private func runCloudPq4aToolLoop(
         threadId: String,
         prompt: String,
-        priorHistory: [[String: Any]],
+        priorHistory: [(role: String, content: String)],
         cloudVault: StoredCloudVault,
         model: String,
         pairedHostCount: Int,
@@ -208,10 +233,11 @@ final class ZeratulLocalDaemonHost {
         You are Zeratul (Psionic Code), running standalone on iOS powered by \(model) via OpenAgents Cloud with native on-device iOS sandbox tools.
         Available on-device tools operate on `Documents/Workspaces/default`: `list_dir`, `read`, `glob`, `grep`, `write`, `edit`, `js_eval`, `device_status`, `web_fetch`.
         Be direct, accurate, and concise. Use Markdown tables when summarizing structured data.
-        If the user asks for host bash commands, private SSH git operations, or local macOS builds, let them know they can pair a Mac anytime from `••• → Pair`.
         """
         var messages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
-        messages.append(contentsOf: priorHistory)
+        for h in priorHistory {
+            messages.append(["role": h.role, "content": h.content])
+        }
         messages.append(["role": "user", "content": prompt])
 
         var firstTokenMs: Double?
@@ -347,7 +373,94 @@ final class ZeratulLocalDaemonHost {
         return .unavailable
     }
 
-    // MARK: - Backend 2: Deterministic On-Device Sandbox Execution (100% Honest, Zero Fake LLM)
+    // MARK: - Backend 2: Bundled On-Device Qwen3-0.6B-Q8_0 Metal GPU Engine (100% Offline)
+
+    private func runBundledOnDeviceQwen3Turn(
+        threadId: String,
+        prompt: String,
+        priorHistory: [(role: String, content: String)],
+        pairedHostCount: Int,
+        zealotLoaded: Bool,
+        startMs: Double,
+        emit: @escaping ([String: Any]) -> Void
+    ) async {
+        let wsFiles = await toolRuntime.execute(
+            name: "list_dir",
+            arguments: ["path": "."],
+            pairedHostCount: pairedHostCount,
+            zealotLoaded: zealotLoaded,
+            activeS2Label: "Qwen3-0.6B (Metal)"
+        ).content
+        let systemPrompt = """
+        You are Zeratul, Psionic Code's on-device AI coding assistant running locally on iOS Metal GPU (Qwen3-0.6B-Q8_0).
+        Local sandbox workspace (`Documents/Workspaces/default`) files: \(wsFiles.replacingOccurrences(of: "\n", with: ", ")).
+        Be direct, clear, and concise. Use Markdown formatting when helpful.
+        """
+
+        emitTransientStatus(
+            onDeviceModel.isLoaded ? "Qwen3-0.6B Metal · Prefilling..." : "Loading Qwen3-0.6B (610 MB)...",
+            emit: emit
+        )
+
+        let genRes = await onDeviceModel.generateTurn(
+            systemPrompt: systemPrompt,
+            history: priorHistory,
+            userPrompt: prompt,
+            enableThinking: false,
+            maxTokens: 384,
+            temperature: 0.6,
+            onLoadProgress: { stage, pct in
+                Task { @MainActor in
+                    self.emitTransientStatus("\(stage) (\(pct)%)", emit: emit)
+                }
+            },
+            onToken: { piece, isThinking in
+                Task { @MainActor in
+                    guard !piece.isEmpty else { return }
+                    let tag = isThinking ? "ReasoningDelta" : "Delta"
+                    emit([
+                        "seq": 0,
+                        "type": "turn_event",
+                        "event": ["_tag": tag, "text": piece]
+                    ])
+                }
+            }
+        )
+
+        switch genRes {
+        case .success(let res):
+            if res.aborted {
+                emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
+                return
+            }
+            let finalText = res.text.isEmpty ? "(No output generated)" : res.text
+            emit(threadStore.appendEvent(threadId: threadId, entry: [
+                "type": "turn_event",
+                "event": [
+                    "_tag": "Done",
+                    "text": finalText,
+                    "model": "Qwen3-0.6B-Q8_0 (Metal)",
+                    "ttftMs": res.ttftMs,
+                    "tokensPerSecond": res.tokensPerSecond,
+                    "inputTokens": res.promptTokens,
+                    "outputTokens": res.generatedTokens,
+                    "elapsedMs": res.totalMs
+                ]
+            ]))
+            emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_complete"]))
+        case .failure(let err):
+            emitHonestReply(
+                threadId: threadId,
+                text: "On-device Qwen3 Metal runtime error: `\(err.localizedDescription)`.",
+                model: "Qwen3-0.6B-Q8_0 (Metal)",
+                startMs: startMs,
+                prompt: prompt,
+                emit: emit
+            )
+        }
+    }
+
+    // MARK: - Backend 3: Direct Deterministic On-Device Sandbox Tool Commands
 
     private func runDeterministicOnDeviceToolTurn(
         threadId: String,
@@ -359,25 +472,6 @@ final class ZeratulLocalDaemonHost {
     ) async {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        if !Self.isExplicitLocalToolPrompt(prompt) {
-            let reply = """
-            Standalone iOS local tools are ready, and on-device S2 model weights aren't bundled yet.
-
-            - Tap **••• → Log in** to run **Cloud PQ4A** (`openagents/pq4a`) directly on iOS with zero Mac required.
-            - Tap **••• → Pair** to connect a Mac for 35B Metal & remote bash.
-            - Or run local sandbox commands right now: **device status**, **list files**, **read README.md**, **grep Zeratul**, **js: 6 * 7**, or **write a scratch note**.
-            """
-            emitHonestReply(
-                threadId: threadId,
-                text: reply,
-                model: "zeratul-ios-local",
-                startMs: startMs,
-                prompt: prompt,
-                emit: emit
-            )
-            return
-        }
-
         let routeReason = "On-device S1 route: executing natively inside iOS sandbox (`Documents/Workspaces/default`, 0 Mac required)."
         emit(threadStore.appendEvent(threadId: threadId, entry: [
             "type": "turn_event",
@@ -386,10 +480,10 @@ final class ZeratulLocalDaemonHost {
 
         var finalReply = ""
 
-        if lower.hasPrefix("js:") || lower.hasPrefix("eval ") || lower.contains("calculate ") {
+        if lower.hasPrefix("js:") || lower.hasPrefix("eval ") {
             let expr = lower.hasPrefix("js:")
                 ? String(prompt.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                : (lower.hasPrefix("eval ") ? String(prompt.dropFirst(5)).trimmingCharacters(in: .whitespaces) : prompt)
+                : String(prompt.dropFirst(5)).trimmingCharacters(in: .whitespaces)
             let res = await runAndEmitTool(
                 threadId: threadId, name: "js_eval", args: ["code": expr],
                 pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
@@ -397,7 +491,7 @@ final class ZeratulLocalDaemonHost {
             finalReply = res.ok
                 ? "Evaluated on-device in `JavaScriptCore`:\n\n`\(res.content)`"
                 : "JavaScriptCore evaluation error: `\(res.content)`"
-        } else if lower.contains("read ") || lower.hasPrefix("cat ") {
+        } else if lower.hasPrefix("read ") || lower.hasPrefix("cat ") {
             let target = prompt.components(separatedBy: .whitespaces).last ?? "README.md"
             let res = await runAndEmitTool(
                 threadId: threadId, name: "read", args: ["path": target],
@@ -406,14 +500,14 @@ final class ZeratulLocalDaemonHost {
             finalReply = res.ok
                 ? "Read `\(target)` from your on-device iOS workspace:\n\n```\n\(res.content)\n```"
                 : res.content
-        } else if lower.contains("grep ") || lower.contains("search ") {
+        } else if lower.hasPrefix("grep ") || lower.hasPrefix("search ") {
             let term = prompt.components(separatedBy: .whitespaces).last ?? "Zeratul"
             let res = await runAndEmitTool(
                 threadId: threadId, name: "grep", args: ["pattern": term],
                 pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
             )
             finalReply = "Search results for `\(term)` in `Documents/Workspaces/default`:\n\n```\n\(res.content)\n```"
-        } else if lower.contains("create ") || lower.contains("write ") || lower.contains("edit ") {
+        } else if lower.hasPrefix("write ") {
             let fileName = "scratch-note.md"
             let body = "# On-Device Note\n\nPrompt: \(prompt)\n\nSaved locally on iOS at `\(ISO8601DateFormatter().string(from: Date()))`.\n"
             let res = await runAndEmitTool(
@@ -423,7 +517,7 @@ final class ZeratulLocalDaemonHost {
             finalReply = res.ok
                 ? "Updated `\(fileName)` directly inside your local iOS workspace (`Documents/Workspaces/default`)."
                 : res.content
-        } else if lower.contains("list") || lower.contains("files") || lower.contains("workspace") {
+        } else if lower.hasPrefix("list") || lower == "ls" {
             let res = await runAndEmitTool(
                 threadId: threadId, name: "list_dir", args: ["path": "."],
                 pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
@@ -445,7 +539,7 @@ final class ZeratulLocalDaemonHost {
 
             Local workspace: \(ls.content.replacingOccurrences(of: "\n", with: ", ")).
 
-            Try **list files**, **read README.md**, **grep Zeratul**, **js: 6 * 7**, or **write a scratch note**. Tap **••• → Log in** for Cloud PQ4A or **••• → Pair** for a Mac.
+            Ask anything directly on-device with **Qwen3-0.6B Metal**, or run local tools (**list files**, **read README.md**, **js: 6 * 7**).
             """
         }
 
@@ -532,7 +626,7 @@ final class ZeratulLocalDaemonHost {
     }
 
     /// Generates a follow-up prompt suggestion for Standalone iOS mode (Cloud PQ4A if logged in,
-    /// or context-aware next local workspace command — never Apple Intelligence).
+    /// or context-aware next workspace/coding follow-up).
     func suggestNextPrompt(
         lastUserPrompt: String,
         lastAssistantResponse: String,
