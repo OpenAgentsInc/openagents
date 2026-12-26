@@ -335,3 +335,37 @@ Generated reproducibly via [`evals/terminal-bench/export-ironwood-v34-envelopes.
 
 - **Shipped Controller Out-of-Canary Aggregate (`3806bfb2...`):** **`Pass@1 = 25.0%` (`1/4` binary solve), `229/265 = 86.4%` passed verifier sub-criteria, `73.61%` `:8093` prefix-cache hit rate, `0` `$0.00` timeout leaks (`$3.6187` Google GA list USD), `L(pi) = 857,688`** — confirming strong out-of-sample transfer beyond `tb41_dev_canary8`.
 - **Next Staged Wave-7 LoRA Ready on Disk:** `psionic-surgical-lora-octasoup-v46` landed in `~/.openagents/models/qwen4-35b-a3b/` after Phase 11 began and is ready for the next `Core-12` / `TB 4.1` A/B against promoted `PQ4A v45-QuadSoup`.
+
+---
+
+## 12. Phase 13: Dragoon-300M (`DQ8V0001`) CPU Sidecar (`:8095`), BF16 Quantizer Fix, & Paired 3-Arm A/B on Thelio Mira (`LAW-TB-025`, `DEAD-TB-020`..`021`)
+
+### 12.1 Phase 1 Runtime & Weight Integrity (`OpenAgentsInc/psionic@224d6229`)
+
+1. **Native `#authority` Coax + C11 CPU-Only Sidecar (`psionic-dragoon-serve` on `:8095`):**
+   - Shipped `psionic/lib/dragoon-dq8.coax` (`#authority`, `4/4` `#test`/`#forall`, **`230/231` mutants killed, `0` survived, `1` equivalent**), `psionic/platform/dragoon-coax.coax` (`53/53` Coax checks), `dragoon-model.h` (zero-copy `mmap` `DQ8V0001` + SHA-256 verification + transposed `.dq8t` cache splitting `w_d` into contiguous `[1024, 1408]` lo/hi MatFormer slices + `madvise(MADV_DONTNEED)` RSS eviction + `AVX-VNNI`/`AVX2` OpenMP & `ARM64 NEON` GCD kernels), `dragoon-prompt.h` (exact BPE framing + `640 B` high-signal log window + deterministic verbatim-error anti-hallucination filter), and `dragoon-serve.c` (`GET /health`, `POST /v1/dragoon/compact`, `POST /v1/dragoon/apply`, `--self-test`).
+2. **Critical Offline `DQ8V0001` Quantizer Bug Discovered & Fixed (`uint16` BF16 Bit-Pattern Bug):**
+   - Originally staged `.dq8` binaries (`b94eeae1...` / `9fdab54e...`) quantized raw `uint16` BF16 bit-patterns as floats (`scales ≈ 382.5`, codes `36..127`), producing garbage text. Re-exporting from GCS `.bf16.npz` checkpoints with true `((uint32)u16 << 16) -> fp32` decoding restored full model fidelity:
+     - `oa.dragoon.compact-300m.v3.q8.dq8` (`305,292,864 B`, `maxRelL2Err = 0.019701`): `sha256: b26ae8ceb4103893818bb5c287adf9dd0f89f0046c737e3b416a42ad07843981`
+     - `oa.dragoon.apply-300m.v2.q8.dq8` (`305,292,864 B`, `maxRelL2Err = 0.011658`): `sha256: ac8aec40a53dcef619d7294ca765455246c52f474927288a55ea9e0b7c72366c`
+     - `zealot-bpe-32k.zbpe`: `sha256: ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99`
+3. **Standalone & Concurrency Micro-Benchmarks on Thelio Mira (`i7-14700K` AVX-VNNI + RTX 4080 16 GB, `--threads 8`):**
+   - **Self-test & RSS:** Compact `w=1408` **`149–196 tok/s`** (`257 MB` RSS) vs `w=2816` `109–140 tok/s` (`352 MB`); Apply `w=1408` **`178–209 tok/s`** (`259 MB` RSS) vs `w=2816` `111 tok/s` (`354 MB`) — **`1.45–1.60×` MatFormer speedup** at `< 350 MB` active RSS (`226.2 MB` warm idle).
+   - **Held-out Apply (`20` multi-hunk edits across Python/C/C++/TS/Coax):** `w=1408` **`p50 = 153.6 tok/s`** (`p50Lat = 2,198 ms`, `exact = 7/20`, `syntaxValid = 10/20`) vs `w=2816` `101.2 tok/s` (`p50Lat = 2,899 ms`, `exact = 7/20`, `syntaxValid = 9/20`).
+   - **Held-out Compact (`10` `4–10 KB` noisy logs, `640 B` window, `maxTokens = 48`):** **`p50Lat = 331.5 ms`** (`< 350 ms` gate), `10/10` verbatim error retention, `10` memorized hallucinations stripped cleanly.
+   - **Zero `:8093` GPU Contention:** RTX 4080 `:8093` `PQ4A` alone = `135.8 tok/s` (`160 tok / 1.178 s`) vs concurrent `:8093` + `:8095` hammering AVX-VNNI = **`137.3 tok/s` (`+1.1%`, `0%` regression)**.
+
+### 12.2 Paired 3-Arm E2E A/B on Thelio Mira (`tb2_zeratul_core12` & `tb41_dev_canary8`)
+
+All 6 runs (`60` trials, `0` infra faults) executed on Thelio Mira (`stock Qwen4-35B-A3B-UD-IQ2_XS + DFlash2 :8093` + `Zealot-Gate v3.4c-active8 :8094` + `Dragoon-300M :8095` + `google/gemini-4-neon` low escalation at published Google GA list rates `$3.00 / $0.15 / $15.00`, `--concurrency 2 --timeout-sec 210`).
+
+| Suite & Arm | Receipt (`SHA-256`) | Pass@1 (`Criteria`) | Mean Turns (`Serial Sec`) | Prompt (`Cache %`) | Decode Tok | Google GA List USD | Loss `L(pi)` | `:8095` Dragoon Telemetry |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`Core-12` Arm 0 (Control)** | `05000627` | **`91.7%` (`11/12` · `44/47`)** | `10.42` (`1,339.7s`) | `711,546` (`57.4%`) | `35,403` | `$0.7084` | `94,818` | `off` (`0` calls) |
+| **`Core-12` Arm 1 (`+Compact v3`)** | `f9c158c0` | `83.3%` (`10/12` · `43/47`) | `11.33` (`1,442.3s`) | `795,945` (`61.2%`) | `31,988` | `$0.7223` | `178,695` | `compactCalls=0, fallbacks=1` |
+| **`Core-12` Arm 2 (`+Compact v3 + Apply v2`)** | `2b2e4430` | **`91.7%` (`11/12` · `46/47`)** | **`9.58`** (`1,344.0s`) | **`655,786`** (`64.0%`) | `34,235` | **`$0.6135`** | **`94,045`** | `compactCalls=0, applyCalls=0, fallbacks=0` |
+| **`canary8` Arm 0 (Control)** | `507ecd49` | `0.0%` (`0/8` · `8/66`) | `13.25` (`1,691.7s`) | `630,098` (`57.0%`) | `35,663` | `$0.8342` | `1,021,000` | `off` (`0` calls) |
+| **`canary8` Arm 1 (`+Compact v3`)** | `1f6a3333` | `0.0%` (`0/8` · **`16/66`**) | **`11.25`** (`1,691.9s`) | **`542,390`** (`55.3%`) | **`24,350`** | **`$0.7440`** | **`1,019,875`** | **`compactCalls=2` (`p50=290.6ms`, `7,693` tok saved), `fallbacks=11`** |
+| **`canary8` Arm 2 (`+Compact v3 + Apply v2`)** | `c636b99e` | `0.0%` (`0/8` · `8/66`) | `12.25` (`1,675.6s`) | `589,978` (`58.3%`) | `41,127` | `$1.1864` | `1,025,302` | **`compactCalls=5` (`p50=283.1ms`, `20,713` tok saved), `applyCalls=0`, `fallbacks=11`** |
+
+- **Honest Promotion Verdict (`OPT-IN`, Not Default-On):** Per the Promotion Rule, Dragoon hooks remain **opt-in** (`--dragoon-url http://127.0.0.1:8095` / `OA_DRAGOON_BASE_URL`, disabled by default). The runtime (`:8095`, `226–259 MB` RSS, `0%` GPU contention) and deterministic safety gates (`6/6` Tear PBTs, `0` crashes, `100%` anti-hallucination fallback) are production-ready (`LAW-TB-025`), while `Compact v3` requires retraining beyond `13` synthetic OpenAgents commands to lift grounded acceptance from `15–31%` to `>= 90%` (`DEAD-TB-020`) and `Apply v2` requires higher exact-identifier fidelity beyond `7/20` (`35%`) (`DEAD-TB-021`).

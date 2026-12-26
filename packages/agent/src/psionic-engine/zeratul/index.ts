@@ -96,6 +96,33 @@ export {
 } from "./contextCompiler.ts"
 
 export {
+  DEFAULT_DRAGOON_BASE_URL,
+  DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS,
+  DEFAULT_DRAGOON_APPLY_TIMEOUT_MS,
+  DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS,
+  DRAGOON_SPILL_MIN_BYTES,
+  DRAGOON_SPILL_MIN_LINES,
+  resetDragoonTelemetry,
+  resetDragoonHealthCache,
+  getDragoonTelemetrySnapshot,
+  resolveDragoonConfig,
+  probeDragoonHealth,
+  extractCriticalTailErrors,
+  verifyCompactedPreservesCriticalErrors,
+  compactToolOutputWithDragoon,
+  checkBalancedDelimiters,
+  validateMergedCodeSyntax,
+  buildUnifiedSketchFromReplacement,
+  applyEditSketchWithDragoon,
+  type DragoonConfig,
+  type DragoonHealthStatus,
+  type DragoonTelemetrySnapshot,
+  type CompactVerificationResult,
+  type DragoonCompactResult,
+  type DragoonApplyResult
+} from "./dragoonClient.ts"
+
+export {
   ZERATUL_TRACE_SCHEMA_ID,
   ZeratulLatencyBreakdown,
   ZeratulTelemetryOutcome,

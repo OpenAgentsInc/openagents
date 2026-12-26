@@ -9,6 +9,11 @@ import {
   type SessionContainerBinding
 } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import {
+  applyEditSketchWithDragoon,
+  buildUnifiedSketchFromReplacement,
+  resolveDragoonConfig
+} from "@openagentsinc/agent/psionic-engine/zeratul/dragoonClient.ts"
+import {
   applyHashlineEdits,
   type HashlineEditInput
 } from "@openagentsinc/agent/tools/workspace/hashline.ts"
@@ -41,13 +46,23 @@ export async function runContainerEdit(
         ? args["new_string"]
         : undefined
   const replaceAll = args["replaceAll"] === true || args["replace_all"] === true
+  const rawSketch =
+    typeof args["sketch"] === "string"
+      ? args["sketch"]
+      : typeof args["editSketch"] === "string"
+        ? args["editSketch"]
+        : ""
+  const hasSketch = rawSketch.trim().length > 0
   const hasHashlineEdits = rawHashlineEdits !== undefined && rawHashlineEdits.length > 0
-  if (!rawPath || (!hasHashlineEdits && (oldString.length === 0 || newString === undefined))) {
+  if (
+    !rawPath ||
+    (!hasHashlineEdits && !hasSketch && (oldString.length === 0 || newString === undefined))
+  ) {
     return {
       ok: false,
       preview: "invalid arguments",
       content:
-        "edit requires `path` (or `filePath`) and either `edits` (hashline hunks) or non-empty `oldString` + `newString`."
+        "edit requires `path` (or `filePath`) and either `edits` (hashline hunks), `sketch` (fast-apply), or non-empty `oldString` + `newString`."
     }
   }
   const target = resolveContainerPosixPath(rawPath, binding)
@@ -83,6 +98,7 @@ export async function runContainerEdit(
   const original = readRes.stdout.toString("utf8")
   let updated: string
   let occurrences = 1
+  let usedDragoonApply = false
   if (hasHashlineEdits) {
     const parsedHunks: Array<HashlineEditInput> = []
     for (const item of rawHashlineEdits!) {
@@ -106,27 +122,84 @@ export async function runContainerEdit(
     }
     updated = applied.content
     occurrences = applied.appliedCount
+  } else if (hasSketch) {
+    const dragoonCfg = resolveDragoonConfig()
+    const applyRes = await applyEditSketchWithDragoon({
+      filePath: target,
+      originalFile: original,
+      editSketch: rawSketch,
+      config: dragoonCfg
+    })
+    if (!applyRes.ok || applyRes.merged === undefined) {
+      return {
+        ok: false,
+        preview: "fast-apply fallback",
+        content: `Dragoon fast-apply could not merge sketch into ${target} (${applyRes.fallbackReason ?? "unavailable"}). Provide exact oldString/newString or hashline edits.`
+      }
+    }
+    updated = applyRes.merged
+    usedDragoonApply = true
   } else {
     if (!original.includes(oldString)) {
-      return {
-        ok: false,
-        preview: "no match",
-        content: `oldString was not found in ${target}. Read the file first to verify exact text.`
+      const dragoonCfg = resolveDragoonConfig()
+      if (dragoonCfg.applyEnabled && original.split(/\r?\n/).length >= 8) {
+        const sketch = buildUnifiedSketchFromReplacement(oldString, newString!)
+        const applyRes = await applyEditSketchWithDragoon({
+          filePath: target,
+          originalFile: original,
+          editSketch: sketch,
+          config: dragoonCfg
+        })
+        if (applyRes.ok && applyRes.merged !== undefined && applyRes.merged !== original) {
+          updated = applyRes.merged
+          usedDragoonApply = true
+        } else {
+          return {
+            ok: false,
+            preview: "no match",
+            content: `oldString was not found in ${target}. Read the file first to verify exact text.`
+          }
+        }
+      } else {
+        return {
+          ok: false,
+          preview: "no match",
+          content: `oldString was not found in ${target}. Read the file first to verify exact text.`
+        }
       }
-    }
-    occurrences = original.split(oldString).length - 1
-    if (!replaceAll && occurrences > 1) {
-      return {
-        ok: false,
-        preview: `${occurrences} matches`,
-        content: `oldString matched ${occurrences} times in ${target}. Provide more surrounding context or pass replaceAll: true.`
+    } else {
+      occurrences = original.split(oldString).length - 1
+      if (!replaceAll && occurrences > 1) {
+        return {
+          ok: false,
+          preview: `${occurrences} matches`,
+          content: `oldString matched ${occurrences} times in ${target}. Provide more surrounding context or pass replaceAll: true.`
+        }
       }
+      updated = replaceAll
+        ? original.split(oldString).join(newString!)
+        : original.replace(oldString, () => newString!)
     }
-    updated = replaceAll
-      ? original.split(oldString).join(newString!)
-      : original.replace(oldString, () => newString!)
   }
   const buf = Buffer.from(updated, "utf8")
+  if (usedDragoonApply && (target.endsWith(".py") || target.endsWith(".js") || target.endsWith(".mjs"))) {
+    const checkScript = target.endsWith(".py")
+      ? 'tmp=$(mktemp /tmp/oa-dg-XXXXXX.py); cat > "$tmp"; python3 -m py_compile "$tmp"; rc=$?; rm -f "$tmp"; exit $rc'
+      : 'tmp=$(mktemp /tmp/oa-dg-XXXXXX.mjs); cat > "$tmp"; node --check "$tmp"; rc=$?; rm -f "$tmp"; exit $rc'
+    const syntaxRes = await execFn({
+      binding,
+      args: ["exec", "-i", binding.containerName, "/bin/sh", "-c", checkScript],
+      stdinBuffer: buf,
+      timeoutMs: 5_000
+    })
+    if (syntaxRes.exitCode !== 0 || syntaxRes.timedOut) {
+      return {
+        ok: false,
+        preview: "syntax check failed",
+        content: `Dragoon fast-apply rejected for ${target}: merged code failed container syntax check. Read the file and apply exact oldString/newString.`
+      }
+    }
+  }
   const writeRes = await execFn({
     binding,
     args: [

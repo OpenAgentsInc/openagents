@@ -246,6 +246,8 @@ const parseArgs = (argv) => {
     compare: "",
     zealotEndpoint: process.env["OA_SYSTEMONE_BASE_URL"]?.trim() || "http://127.0.0.1:8094",
     zealotAblateHead: "",
+    dragoonUrl: process.env["OA_DRAGOON_BASE_URL"]?.trim() ?? "",
+    dragoonMode: process.env["OA_DRAGOON_MODE"]?.trim().toLowerCase() || "both",
     allowCloudEscalation: false,
     escalationModel: "google/gemini-4-neon",
     escalationEffort: "low",
@@ -327,6 +329,10 @@ const parseArgs = (argv) => {
     else if (a.startsWith("--compare=")) opts.compare = a.slice("--compare=".length).trim().toLowerCase()
     else if (a === "--zealot-endpoint") opts.zealotEndpoint = next().trim() || opts.zealotEndpoint
     else if (a === "--zealot-ablate-head") opts.zealotAblateHead = next().trim().toLowerCase()
+    else if (a === "--dragoon-url") opts.dragoonUrl = next().trim()
+    else if (a.startsWith("--dragoon-url=")) opts.dragoonUrl = a.slice("--dragoon-url=".length).trim()
+    else if (a === "--dragoon-mode") opts.dragoonMode = next().trim().toLowerCase() || "both"
+    else if (a.startsWith("--dragoon-mode=")) opts.dragoonMode = a.slice("--dragoon-mode=".length).trim().toLowerCase() || "both"
     else if (a === "--allow-cloud-escalation") opts.allowCloudEscalation = true
     else if (a === "--escalation-model") opts.escalationModel = next().trim() || opts.escalationModel
     else if (a === "--escalation-effort") opts.escalationEffort = next().trim() || opts.escalationEffort
@@ -1372,6 +1378,7 @@ async function main() {
           : "openai-compatible"
 
   if (
+    process.env["OA_SKIP_LOCAL_SERVER_PREFLIGHT"] !== "1" &&
     opts.mode !== "plan" &&
     opts.mode !== "calibrate-null" &&
     opts.mode !== "calibrate-oracle" &&
@@ -1586,6 +1593,14 @@ async function main() {
     const lockPath = path.join(os.homedir(), ".openagents", "tbench", "scheduler", "gpu-eval.lock")
     releaseGpuLock = acquireGpuLock(lockPath, opts.expId, opts.hardwareTier, "gpu-0")
   }
+
+  const { resetDragoonTelemetry, resetDragoonHealthCache } = await import(
+    "../../packages/agent/src/psionic-engine/zeratul/dragoonClient.ts"
+  )
+  process.env["OA_DRAGOON_BASE_URL"] = opts.dragoonUrl || ""
+  process.env["OA_DRAGOON_MODE"] = opts.dragoonUrl ? opts.dragoonMode : "off"
+  resetDragoonTelemetry()
+  resetDragoonHealthCache()
 
   const allRecords = []
   const sprt =
@@ -1847,8 +1862,17 @@ async function main() {
           (passLiftPp >= 0 && (tokenSavingsPct >= 15.0 || wallTimeSavingsPct >= 15.0)))
     }
   }
+  const { getDragoonTelemetrySnapshot } = await import(
+    "../../packages/agent/src/psionic-engine/zeratul/dragoonClient.ts"
+  )
+  const dragoonTelemetry = getDragoonTelemetrySnapshot()
   const summary = {
     ...baseSummary,
+    dragoonConfig: {
+      url: opts.dragoonUrl || "",
+      mode: opts.dragoonUrl ? opts.dragoonMode : "off"
+    },
+    dragoonTelemetry,
     ...(opts.harness !== "psionic"
       ? {
           harness: opts.harness,

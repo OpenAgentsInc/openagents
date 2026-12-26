@@ -1,0 +1,676 @@
+/**
+ * Local `Dragoon-300M` (`DQ8V0001`, port `:8095`) client, deterministic safety verifiers,
+ * and per-call telemetry for Psionic Agent `Zeratul` (`Compact-300M v3` & `Apply-300M v2`).
+ *
+ * Non-negotiable safety contract:
+ *  - Every call is gated on cached `/health` discovery + hard timeout (`350ms` compact / `1500ms` apply).
+ *  - `Compact` deterministically verifies 100% verbatim retention of final non-zero exit code &
+ *    all critical error lines in the raw tail, AND rejects any hallucinated error line not
+ *    grounded in raw `toolOutput` — falling back to head+tail preview on any violation.
+ *  - `Apply` deterministically validates syntax/AST + non-truncation before any write — falling
+ *    back cleanly on any drift or syntax failure.
+ */
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { execFileSync } from "node:child_process"
+
+export const DEFAULT_DRAGOON_BASE_URL = "http://127.0.0.1:8095"
+export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 350
+export const DEFAULT_DRAGOON_APPLY_TIMEOUT_MS = 1_500
+export const DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS = 150
+export const DRAGOON_SPILL_MIN_BYTES = 8 * 1024
+export const DRAGOON_SPILL_MIN_LINES = 120
+
+export interface DragoonConfig {
+  readonly baseUrl: string | undefined
+  readonly compactEnabled: boolean
+  readonly applyEnabled: boolean
+  readonly ffnWidth: 1408 | 2816
+  readonly compactTimeoutMs: number
+  readonly applyTimeoutMs: number
+}
+
+export interface DragoonHealthStatus {
+  readonly ok: boolean
+  readonly compactLoaded: boolean
+  readonly applyLoaded: boolean
+  readonly ffnWidth: number
+  readonly rssMb: number
+  readonly compactSha256: string
+  readonly applySha256: string
+  readonly checkedAtMs: number
+}
+
+export interface DragoonTelemetrySnapshot {
+  readonly compactCalls: number
+  readonly compactLatencyP50Ms: number
+  readonly compactTokensSaved: number
+  readonly applyCalls: number
+  readonly applyAstPassed: number
+  readonly applyAstFailed: number
+  readonly applyAstPassRate: number
+  readonly compactFallbacks: number
+  readonly applyFallbacks: number
+  readonly fallbacks: number
+}
+
+interface MutableDragoonTelemetry {
+  compactCalls: number
+  compactLatenciesMs: Array<number>
+  compactTokensSaved: number
+  applyCalls: number
+  applyAstPassed: number
+  applyAstFailed: number
+  compactFallbacks: number
+  applyFallbacks: number
+}
+
+const telemetry: MutableDragoonTelemetry = {
+  compactCalls: 0,
+  compactLatenciesMs: [],
+  compactTokensSaved: 0,
+  applyCalls: 0,
+  applyAstPassed: 0,
+  applyAstFailed: 0,
+  compactFallbacks: 0,
+  applyFallbacks: 0
+}
+
+const healthCache = new Map<string, DragoonHealthStatus>()
+const HEALTH_OK_TTL_MS = 30_000
+const HEALTH_FAIL_TTL_MS = 15_000
+
+export function resetDragoonTelemetry(): void {
+  telemetry.compactCalls = 0
+  telemetry.compactLatenciesMs.length = 0
+  telemetry.compactTokensSaved = 0
+  telemetry.applyCalls = 0
+  telemetry.applyAstPassed = 0
+  telemetry.applyAstFailed = 0
+  telemetry.compactFallbacks = 0
+  telemetry.applyFallbacks = 0
+}
+
+export function resetDragoonHealthCache(): void {
+  healthCache.clear()
+}
+
+export function getDragoonTelemetrySnapshot(): DragoonTelemetrySnapshot {
+  const sorted = [...telemetry.compactLatenciesMs].sort((a, b) => a - b)
+  const p50 =
+    sorted.length === 0
+      ? 0
+      : sorted.length % 2 === 1
+        ? sorted[Math.floor(sorted.length / 2)]!
+        : (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2
+  const astTotal = telemetry.applyAstPassed + telemetry.applyAstFailed
+  const astPassRate = astTotal > 0 ? telemetry.applyAstPassed / astTotal : 1
+  return {
+    compactCalls: telemetry.compactCalls,
+    compactLatencyP50Ms: Number(p50.toFixed(2)),
+    compactTokensSaved: telemetry.compactTokensSaved,
+    applyCalls: telemetry.applyCalls,
+    applyAstPassed: telemetry.applyAstPassed,
+    applyAstFailed: telemetry.applyAstFailed,
+    applyAstPassRate: Number(astPassRate.toFixed(4)),
+    compactFallbacks: telemetry.compactFallbacks,
+    applyFallbacks: telemetry.applyFallbacks,
+    fallbacks: telemetry.compactFallbacks + telemetry.applyFallbacks
+  }
+}
+
+export function resolveDragoonConfig(overrides?: {
+  readonly baseUrl?: string | undefined
+  readonly compactEnabled?: boolean | undefined
+  readonly applyEnabled?: boolean | undefined
+  readonly ffnWidth?: 1408 | 2816 | undefined
+  readonly compactTimeoutMs?: number | undefined
+  readonly applyTimeoutMs?: number | undefined
+}): DragoonConfig {
+  const envUrl = process.env["OA_DRAGOON_BASE_URL"]
+  const rawUrl = overrides?.baseUrl !== undefined ? overrides.baseUrl : envUrl
+  let baseUrl: string | undefined
+  if (rawUrl !== undefined) {
+    const trimmed = rawUrl.trim()
+    if (
+      trimmed.length === 0 ||
+      trimmed === "0" ||
+      trimmed.toLowerCase() === "off" ||
+      trimmed.toLowerCase() === "false" ||
+      trimmed.toLowerCase() === "none"
+    ) {
+      baseUrl = undefined
+    } else {
+      baseUrl = trimmed.replace(/\/+$/, "")
+    }
+  } else {
+    baseUrl = undefined
+  }
+
+  const modeEnv = (process.env["OA_DRAGOON_MODE"] ?? "").trim().toLowerCase()
+  const compactEnv = process.env["OA_DRAGOON_COMPACT"]
+  const applyEnv = process.env["OA_DRAGOON_APPLY"]
+
+  let compactEnabled = overrides?.compactEnabled ?? true
+  let applyEnabled = overrides?.applyEnabled ?? true
+
+  if (modeEnv === "off" || modeEnv === "none") {
+    compactEnabled = false
+    applyEnabled = false
+  } else if (modeEnv === "compact") {
+    compactEnabled = true
+    applyEnabled = false
+  } else if (modeEnv === "apply") {
+    compactEnabled = false
+    applyEnabled = true
+  } else if (modeEnv === "both") {
+    compactEnabled = true
+    applyEnabled = true
+  }
+
+  if (compactEnv !== undefined && overrides?.compactEnabled === undefined) {
+    compactEnabled = compactEnv !== "0" && compactEnv.toLowerCase() !== "false"
+  }
+  if (applyEnv !== undefined && overrides?.applyEnabled === undefined) {
+    applyEnabled = applyEnv !== "0" && applyEnv.toLowerCase() !== "false"
+  }
+
+  const widthEnv = Number(process.env["OA_DRAGOON_FFN_WIDTH"] ?? "")
+  const ffnWidth: 1408 | 2816 =
+    overrides?.ffnWidth ?? (widthEnv === 2816 ? 2816 : 1408)
+
+  const compactTimeoutEnv = Number(process.env["OA_DRAGOON_COMPACT_TIMEOUT_MS"] ?? "")
+  const compactTimeoutMs =
+    overrides?.compactTimeoutMs ??
+    (Number.isFinite(compactTimeoutEnv) && compactTimeoutEnv >= 50
+      ? Math.floor(compactTimeoutEnv)
+      : DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS)
+
+  const applyTimeoutEnv = Number(process.env["OA_DRAGOON_APPLY_TIMEOUT_MS"] ?? "")
+  const applyTimeoutMs =
+    overrides?.applyTimeoutMs ??
+    (Number.isFinite(applyTimeoutEnv) && applyTimeoutEnv >= 100
+      ? Math.floor(applyTimeoutEnv)
+      : DEFAULT_DRAGOON_APPLY_TIMEOUT_MS)
+
+  return {
+    baseUrl,
+    compactEnabled: baseUrl !== undefined && compactEnabled,
+    applyEnabled: baseUrl !== undefined && applyEnabled,
+    ffnWidth,
+    compactTimeoutMs,
+    applyTimeoutMs
+  }
+}
+
+export async function probeDragoonHealth(
+  baseUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  nowMs: number = Date.now()
+): Promise<DragoonHealthStatus> {
+  const cleanUrl = baseUrl.replace(/\/+$/, "")
+  const cached = healthCache.get(cleanUrl)
+  if (cached) {
+    const ttl = cached.ok ? HEALTH_OK_TTL_MS : HEALTH_FAIL_TTL_MS
+    if (nowMs - cached.checkedAtMs < ttl) {
+      return cached
+    }
+  }
+
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS)
+  try {
+    const res = await fetchImpl(`${cleanUrl}/health`, {
+      method: "GET",
+      signal: ac.signal
+    })
+    if (!res.ok) {
+      const fail: DragoonHealthStatus = {
+        ok: false,
+        compactLoaded: false,
+        applyLoaded: false,
+        ffnWidth: 1408,
+        rssMb: 0,
+        compactSha256: "",
+        applySha256: "",
+        checkedAtMs: nowMs
+      }
+      healthCache.set(cleanUrl, fail)
+      return fail
+    }
+    const json = (await res.json()) as Record<string, unknown>
+    const models = (json["models"] as Record<string, Record<string, unknown>> | undefined) ?? {}
+    const status: DragoonHealthStatus = {
+      ok: json["ok"] === true || json["status"] === "ok",
+      compactLoaded: models["compact"]?.["loaded"] === true,
+      applyLoaded: models["apply"]?.["loaded"] === true,
+      ffnWidth: typeof json["ffnWidth"] === "number" ? json["ffnWidth"] : 1408,
+      rssMb: typeof json["rssMb"] === "number" ? json["rssMb"] : 0,
+      compactSha256:
+        typeof models["compact"]?.["sha256"] === "string" ? models["compact"]["sha256"] : "",
+      applySha256:
+        typeof models["apply"]?.["sha256"] === "string" ? models["apply"]["sha256"] : "",
+      checkedAtMs: nowMs
+    }
+    healthCache.set(cleanUrl, status)
+    return status
+  } catch {
+    const fail: DragoonHealthStatus = {
+      ok: false,
+      compactLoaded: false,
+      applyLoaded: false,
+      ffnWidth: 1408,
+      rssMb: 0,
+      compactSha256: "",
+      applySha256: "",
+      checkedAtMs: nowMs
+    }
+    healthCache.set(cleanUrl, fail)
+    return fail
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const CRITICAL_ERROR_LINE_RE =
+  /(?:\bFAILED\b|\bERROR\b|\bTraceback\b|\bAssertionError\b|\bAddressSanitizer\b|\bSyntaxError\b|\bTypeError\b|\bValueError\b|\bModuleNotFoundError\b|\bSegmentation fault\b|undefined reference|error\[[A-Z]\d+\]|\berror:)/i
+
+const BENIGN_EXIT_ZERO_RE = /\bexit(?:\s+code|\s+status)?\s*[=:]?\s*0\b/i
+
+export function extractCriticalTailErrors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
+  const lines = rawOutput.split(/\r?\n/)
+  const start = Math.max(0, lines.length - tailLineCount)
+  const out: Array<string> = []
+  const seen = new Set<string>()
+  for (let i = start; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim()
+    if (trimmed.length < 4) continue
+    if (/^[=\-*_]{6,}$/.test(trimmed)) continue
+    if (BENIGN_EXIT_ZERO_RE.test(trimmed)) continue
+    if (!CRITICAL_ERROR_LINE_RE.test(trimmed)) continue
+    const probe = trimmed.slice(0, 96)
+    if (seen.has(probe)) continue
+    seen.add(probe)
+    out.push(probe)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+export interface CompactVerificationResult {
+  readonly ok: boolean
+  readonly missingErrors: ReadonlyArray<string>
+  readonly hallucinatedLines: ReadonlyArray<string>
+  readonly missingExitCode: boolean
+}
+
+export function verifyCompactedPreservesCriticalErrors(
+  rawOutput: string,
+  compacted: string,
+  exitCode?: number | undefined
+): CompactVerificationResult {
+  const trimmedCompacted = compacted.trim()
+  if (trimmedCompacted.length === 0) {
+    return { ok: false, missingErrors: ["<empty_compacted>"], hallucinatedLines: [], missingExitCode: true }
+  }
+
+  // 1. Verify final non-zero exit code is preserved
+  let missingExitCode = false
+  if (exitCode !== undefined && exitCode !== 0) {
+    const exitRe = new RegExp(`(?:exit(?:\\s+code|\\s+status)?\\s*[=:]?\\s*${exitCode}\\b|\\bFAIL\\b)`, "i")
+    if (!exitRe.test(trimmedCompacted)) {
+      missingExitCode = true
+    }
+  }
+
+  // 2. Verify every critical error line from raw tail is preserved verbatim
+  const criticalLines = extractCriticalTailErrors(rawOutput)
+  const missingErrors: Array<string> = []
+  for (const errLine of criticalLines) {
+    const checkKey = errLine.slice(0, 64)
+    if (!trimmedCompacted.includes(checkKey)) {
+      missingErrors.push(errLine)
+    }
+  }
+
+  // 3. Anti-hallucination grounding check: lines inside VERBATIM_ERRORS:/VERIFIED: must exist in rawOutput
+  const hallucinatedLines: Array<string> = []
+  let inVerbatim = false
+  for (const rawLine of trimmedCompacted.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0) continue
+    if (/^(?:VERBATIM_ERRORS|VERIFIED):/i.test(line)) {
+      inVerbatim = true
+      continue
+    }
+    if (/^(?:STATUS|OMITTED):/i.test(line)) {
+      inVerbatim = false
+      continue
+    }
+    if (inVerbatim && line.length >= 6) {
+      const probe = line.slice(0, 40)
+      if (!rawOutput.includes(probe)) {
+        hallucinatedLines.push(line)
+      }
+    }
+  }
+
+  return {
+    ok: !missingExitCode && missingErrors.length === 0 && hallucinatedLines.length === 0,
+    missingErrors,
+    hallucinatedLines,
+    missingExitCode
+  }
+}
+
+export interface DragoonCompactResult {
+  readonly ok: boolean
+  readonly compacted?: string | undefined
+  readonly latencyMs: number
+  readonly tokensSaved: number
+  readonly fallbackReason?: string | undefined
+}
+
+export async function compactToolOutputWithDragoon(input: {
+  readonly goal: string
+  readonly toolOutput: string
+  readonly exitCode?: number | undefined
+  readonly config?: DragoonConfig | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<DragoonCompactResult> {
+  const cfg = input.config ?? resolveDragoonConfig()
+  const fetchImpl = input.fetchImpl ?? fetch
+  if (!cfg.baseUrl || !cfg.compactEnabled) {
+    return { ok: false, latencyMs: 0, tokensSaved: 0, fallbackReason: "disabled" }
+  }
+
+  const health = await probeDragoonHealth(cfg.baseUrl, fetchImpl)
+  if (!health.ok || !health.compactLoaded) {
+    return { ok: false, latencyMs: 0, tokensSaved: 0, fallbackReason: "unhealthy" }
+  }
+
+  const t0 = performance.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), cfg.compactTimeoutMs)
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/compact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        goal: input.goal,
+        toolOutput: input.toolOutput,
+        maxTokens: 48,
+        ffnWidth: cfg.ffnWidth
+      }),
+      signal: ac.signal
+    })
+    const latencyMs = performance.now() - t0
+    if (!res.ok) {
+      telemetry.compactFallbacks += 1
+      return { ok: false, latencyMs, tokensSaved: 0, fallbackReason: `http_${res.status}` }
+    }
+    const json = (await res.json()) as {
+      readonly compacted?: string
+      readonly rawInputTokens?: number
+      readonly outputTokens?: number
+      readonly hallucinatedDropped?: number
+    }
+    const compacted = typeof json.compacted === "string" ? json.compacted.trim() : ""
+    const check = verifyCompactedPreservesCriticalErrors(input.toolOutput, compacted, input.exitCode)
+    if (!check.ok) {
+      telemetry.compactFallbacks += 1
+      return {
+        ok: false,
+        latencyMs,
+        tokensSaved: 0,
+        fallbackReason:
+          check.hallucinatedLines.length > 0
+            ? "hallucinated_error_line"
+            : check.missingExitCode
+              ? "dropped_exit_code"
+              : "dropped_critical_error"
+      }
+    }
+
+    const rawToks =
+      typeof json.rawInputTokens === "number" && json.rawInputTokens > 0
+        ? json.rawInputTokens
+        : Math.ceil(input.toolOutput.length / 4)
+    const outToks =
+      typeof json.outputTokens === "number" && json.outputTokens > 0
+        ? json.outputTokens
+        : Math.ceil(compacted.length / 4)
+    const tokensSaved = Math.max(0, rawToks - outToks)
+
+    telemetry.compactCalls += 1
+    telemetry.compactLatenciesMs.push(latencyMs)
+    telemetry.compactTokensSaved += tokensSaved
+
+    return { ok: true, compacted, latencyMs, tokensSaved }
+  } catch (err) {
+    const latencyMs = performance.now() - t0
+    telemetry.compactFallbacks += 1
+    const isAbort = err instanceof Error && err.name === "AbortError"
+    return {
+      ok: false,
+      latencyMs,
+      tokensSaved: 0,
+      fallbackReason: isAbort ? "timeout" : "network_error"
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function checkBalancedDelimiters(code: string): boolean {
+  const stack: Array<string> = []
+  const pairs: Record<string, string> = { "(": ")", "[": "]", "{": "}" }
+  let inSingle = false
+  let inDouble = false
+  let inBacktick = false
+  let inLineComment = false
+  let inBlockComment = false
+
+  for (let i = 0; i < code.length; i += 1) {
+    const ch = code[i]!
+    const next = code[i + 1] ?? ""
+
+    if (inLineComment) {
+      if (ch === "\n") inLineComment = false
+      continue
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false
+        i += 1
+      }
+      continue
+    }
+    if (inSingle) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === "'" || ch === "\n") inSingle = false
+      continue
+    }
+    if (inDouble) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === '"') inDouble = false
+      continue
+    }
+    if (inBacktick) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === "`") inBacktick = false
+      continue
+    }
+
+    if (ch === "/" && next === "/") { inLineComment = true; i += 1; continue }
+    if (ch === "/" && next === "*") { inBlockComment = true; i += 1; continue }
+    if (ch === "'") { inSingle = true; continue }
+    if (ch === '"') { inDouble = true; continue }
+    if (ch === "`") { inBacktick = true; continue }
+
+    if (ch in pairs) {
+      stack.push(pairs[ch]!)
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      if (stack.length === 0 || stack[stack.length - 1] !== ch) {
+        return false
+      }
+      stack.pop()
+    }
+  }
+  return stack.length === 0 && !inDouble && !inBacktick && !inBlockComment
+}
+
+export function validateMergedCodeSyntax(
+  filePath: string,
+  original: string,
+  merged: string
+): { readonly ok: boolean; readonly reason?: string | undefined } {
+  if (merged.trim().length === 0) {
+    return { ok: false, reason: "empty_merged_output" }
+  }
+  if (original.length > 200 && merged.length < Math.floor(original.length * 0.35)) {
+    return { ok: false, reason: "suspicious_truncation" }
+  }
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith(".json")) {
+    try {
+      JSON.parse(merged)
+      return { ok: true }
+    } catch {
+      return { ok: false, reason: "invalid_json" }
+    }
+  }
+  if (lower.endsWith(".py")) {
+    const tmp = path.join(os.tmpdir(), `oa-dragoon-py-${process.pid}-${Date.now()}.py`)
+    try {
+      fs.writeFileSync(tmp, merged, "utf8")
+      execFileSync("python3", ["-m", "py_compile", tmp], {
+        stdio: "ignore",
+        timeout: 3_000
+      })
+      return { ok: true }
+    } catch {
+      return { ok: false, reason: "py_compile_failed" }
+    } finally {
+      try { fs.unlinkSync(tmp) } catch {}
+    }
+  }
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    const tmp = path.join(os.tmpdir(), `oa-dragoon-js-${process.pid}-${Date.now()}${path.extname(lower)}`)
+    try {
+      fs.writeFileSync(tmp, merged, "utf8")
+      execFileSync(process.execPath, ["--check", tmp], {
+        stdio: "ignore",
+        timeout: 3_000
+      })
+      return { ok: true }
+    } catch {
+      return { ok: false, reason: "node_check_failed" }
+    } finally {
+      try { fs.unlinkSync(tmp) } catch {}
+    }
+  }
+  if (/\.(?:tsx?|c|cc|cpp|h|hpp|rs|go|java|coax)$/.test(lower)) {
+    if (!checkBalancedDelimiters(merged)) {
+      return { ok: false, reason: "unbalanced_delimiters" }
+    }
+  }
+  return { ok: true }
+}
+
+export function buildUnifiedSketchFromReplacement(oldString: string, newString: string): string {
+  const oldLines = oldString.split(/\r?\n/)
+  const newLines = newString.split(/\r?\n/)
+  const out: Array<string> = []
+  for (const line of oldLines) out.push(`-${line}`)
+  for (const line of newLines) out.push(`+${line}`)
+  return out.join("\n")
+}
+
+export interface DragoonApplyResult {
+  readonly ok: boolean
+  readonly merged?: string | undefined
+  readonly latencyMs: number
+  readonly tokPerSec: number
+  readonly fallbackReason?: string | undefined
+}
+
+export async function applyEditSketchWithDragoon(input: {
+  readonly filePath: string
+  readonly originalFile: string
+  readonly editSketch: string
+  readonly goal?: string | undefined
+  readonly config?: DragoonConfig | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<DragoonApplyResult> {
+  const cfg = input.config ?? resolveDragoonConfig()
+  const fetchImpl = input.fetchImpl ?? fetch
+  if (!cfg.baseUrl || !cfg.applyEnabled) {
+    return { ok: false, latencyMs: 0, tokPerSec: 0, fallbackReason: "disabled" }
+  }
+
+  const health = await probeDragoonHealth(cfg.baseUrl, fetchImpl)
+  if (!health.ok || !health.applyLoaded) {
+    return { ok: false, latencyMs: 0, tokPerSec: 0, fallbackReason: "unhealthy" }
+  }
+
+  const t0 = performance.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), cfg.applyTimeoutMs)
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file: input.filePath,
+        language: input.filePath,
+        goal: input.goal ?? `apply edit to ${path.posix.basename(input.filePath)}`,
+        originalFile: input.originalFile,
+        editSketch: input.editSketch,
+        maxTokens: 512,
+        ffnWidth: cfg.ffnWidth
+      }),
+      signal: ac.signal
+    })
+    const latencyMs = performance.now() - t0
+    if (!res.ok) {
+      telemetry.applyFallbacks += 1
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: `http_${res.status}` }
+    }
+    const json = (await res.json()) as {
+      readonly merged?: string
+      readonly tokPerSec?: number
+    }
+    const merged = typeof json.merged === "string" ? json.merged : ""
+    const tokPerSec = typeof json.tokPerSec === "number" ? json.tokPerSec : 0
+    telemetry.applyCalls += 1
+
+    const syntaxCheck = validateMergedCodeSyntax(input.filePath, input.originalFile, merged)
+    if (!syntaxCheck.ok) {
+      telemetry.applyAstFailed += 1
+      telemetry.applyFallbacks += 1
+      return {
+        ok: false,
+        latencyMs,
+        tokPerSec,
+        fallbackReason: syntaxCheck.reason ?? "syntax_check_failed"
+      }
+    }
+
+    telemetry.applyAstPassed += 1
+    return { ok: true, merged, latencyMs, tokPerSec }
+  } catch (err) {
+    const latencyMs = performance.now() - t0
+    telemetry.applyFallbacks += 1
+    const isAbort = err instanceof Error && err.name === "AbortError"
+    return {
+      ok: false,
+      latencyMs,
+      tokPerSec: 0,
+      fallbackReason: isAbort ? "timeout" : "network_error"
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}

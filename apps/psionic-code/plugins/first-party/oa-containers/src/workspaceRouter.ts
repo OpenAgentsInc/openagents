@@ -16,6 +16,12 @@ import type {
   WorkspaceToolContext,
   WorkspaceToolOutput
 } from "../../../../src/tools/workspaceTools.ts"
+import {
+  DRAGOON_SPILL_MIN_BYTES,
+  DRAGOON_SPILL_MIN_LINES,
+  compactToolOutputWithDragoon,
+  resolveDragoonConfig
+} from "@openagentsinc/agent/psionic-engine/zeratul/dragoonClient.ts"
 import { runContainerEdit } from "./containerEdit.ts"
 export { runContainerEdit } from "./containerEdit.ts"
 import {
@@ -559,8 +565,14 @@ export async function runContainerBash(
       ? `[container ${binding.containerName} @ ${containerCwd}] command timed out after ${timeoutMs}ms (terminated inside container)`
       : `[container ${binding.containerName} @ ${containerCwd}] exit ${res.exitCode}`
 
+  const dragoonCfg = resolveDragoonConfig()
+  const shouldCompactWithDragoon =
+    dragoonCfg.compactEnabled &&
+    (rawBytes > DRAGOON_SPILL_MIN_BYTES || lines > DRAGOON_SPILL_MIN_LINES)
   const shouldSpill =
-    rawBytes > CONTAINER_BASH_SPILL_MAX_BYTES || lines > CONTAINER_BASH_SPILL_MAX_LINES
+    rawBytes > CONTAINER_BASH_SPILL_MAX_BYTES ||
+    lines > CONTAINER_BASH_SPILL_MAX_LINES ||
+    shouldCompactWithDragoon
   let bodyContent = combined
   if (shouldSpill) {
     const spillPath = allocateContainerBashSpillPath(binding.containerName)
@@ -585,10 +597,33 @@ export async function runContainerBash(
     } catch {
       spillSaved = false
     }
-    const spillPreview = buildContainerBashSpillPreview(combined, spillPath, rawBytes, lines, {
-      spillSaved
-    })
-    bodyContent = spillPreview.previewBody
+
+    let usedDragoonDigest = false
+    if (shouldCompactWithDragoon) {
+      const compactRes = await compactToolOutputWithDragoon({
+        goal: command,
+        toolOutput: combined,
+        exitCode: res.exitCode,
+        config: dragoonCfg
+      })
+      if (compactRes.ok && compactRes.compacted) {
+        const sizeKb = (rawBytes / 1024).toFixed(1)
+        const notice = spillSaved
+          ? `[Dragoon-Compact digest (${Math.round(compactRes.latencyMs)}ms, saved ~${compactRes.tokensSaved} tok); full ${sizeKb} KB / ${lines} lines saved to ${spillPath}]`
+          : `[Dragoon-Compact digest (${Math.round(compactRes.latencyMs)}ms, saved ~${compactRes.tokensSaved} tok); ${sizeKb} KB / ${lines} lines]`
+        bodyContent = `${compactRes.compacted}\n${notice}`
+        usedDragoonDigest = true
+      }
+    }
+
+    if (!usedDragoonDigest) {
+      if (rawBytes > CONTAINER_BASH_SPILL_MAX_BYTES || lines > CONTAINER_BASH_SPILL_MAX_LINES) {
+        const spillPreview = buildContainerBashSpillPreview(combined, spillPath, rawBytes, lines, {
+          spillSaved
+        })
+        bodyContent = spillPreview.previewBody
+      }
+    }
   }
 
   return {
