@@ -86,15 +86,22 @@ final class AirlockTextFieldCell: NSTextFieldCell {
     }
 }
 
-// MARK: - Flipped AppKit Container + MTKView + Native NSTextField InputAirlock
+// MARK: - Flipped AppKit Container + Passthrough MTKView + Native NSTextField InputAirlock
+
+@MainActor
+final class PassthroughMTKView: MTKView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 
 @MainActor
 final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     let engine: PureGpuDesktopEngine
-    let metalView: MTKView
+    let metalView: PassthroughMTKView
     let composerField = NSTextField()
     let airlockEditor = AirlockFieldEditor(frame: .zero)
     private var lastFrameTimestamp: CFTimeInterval = CACurrentMediaTime()
@@ -103,7 +110,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     init?(frame frameRect: NSRect, dpr: CGFloat) {
         guard let eng = PureGpuDesktopEngine(dpr: dpr) else { return nil }
         self.engine = eng
-        self.metalView = MTKView(frame: NSRect(origin: .zero, size: frameRect.size), device: eng.device)
+        self.metalView = PassthroughMTKView(frame: NSRect(origin: .zero, size: frameRect.size), device: eng.device)
         super.init(frame: frameRect)
 
         wantsLayer = true
@@ -166,7 +173,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -213,7 +220,24 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
 
     // MARK: - Mouse, Hover, Trackpad Scroll, & Keyboard
 
+    private func updateCursor(for hit: PureGpuDesktopEngine.HitTarget) {
+        switch hit {
+        case .none:
+            NSCursor.arrow.set()
+        case .composerInput:
+            NSCursor.iBeam.set()
+        default:
+            NSCursor.pointingHand.set()
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        engine.handleMouseMoved(at: pt)
+        updateCursor(for: engine.currentHoveredHit)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         engine.handleMouseMoved(at: pt)
     }
@@ -221,6 +245,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let hit = engine.handleMouseDown(at: pt)
+        updateCursor(for: hit)
         if hit == .composerInput {
             window?.makeFirstResponder(composerField)
             if let editor = composerField.currentEditor() as? NSTextView {
@@ -243,6 +268,8 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let pt = convert(event.locationInWindow, from: nil)
         let prevComposer = engine.composerText
         let hit = engine.handleMouseUp(at: pt)
+        engine.handleMouseMoved(at: pt)
+        updateCursor(for: engine.currentHoveredHit)
         if hit == .sendButton && prevComposer != engine.composerText {
             composerField.stringValue = engine.composerText
             if let editor = composerField.currentEditor() as? NSTextView {
@@ -815,7 +842,33 @@ private func runSelfTest(args: [String]) -> Int32 {
                 (hostView.engine.composerSelectionUtf16.location == 8)
         }
         let childrenCount = hostView.accessibilityChildren()?.count ?? 0
-        airlockMirrorOk = !hostView.composerField.frame.isEmpty && childrenCount >= 8
+        // Also verify real AppKit hitTest -> mouseDown -> mouseUp delivery on Info button through PassthroughMTKView
+        hostView.engine.liveZeratulEnabled = true
+        hostView.engine.ingestDaemonEventBatch([
+            #"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Ping"}"#,
+            #"{"seq":2,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"Pong"}}"#,
+            #"{"seq":3,"timestamp":"2026-12-26T14:51:36.900Z","type":"turn_event","event":{"_tag":"Done","text":"Pong","metrics":{"tokensPerSecond":88.0,"outputTokens":20,"elapsedMs":400,"ttftMs":500}}}"#
+        ], isHydration: false)
+        if let cmd3 = hostView.engine.commandQueue.makeCommandBuffer() {
+            hostView.engine.encodeFrame(into: rpd, commandBuffer: cmd3, viewportPt: viewport, dt: 1.0 / 60.0)
+            cmd3.commit()
+            cmd3.waitUntilCompleted()
+        }
+        var appKitInfoClickOk = false
+        if let aIdx = hostView.engine.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
+            let infoR = hostView.engine.rect(for: .zeratulInfo(aIdx))
+            let ptInView = CGPoint(x: infoR.midX, y: infoR.midY)
+            let ptInWin = hostView.convert(ptInView, to: nil)
+            let resolvedHit = hostView.hitTest(ptInWin)
+            if let downEv = NSEvent.mouseEvent(with: .leftMouseDown, location: ptInWin, modifierFlags: [], timestamp: 0, windowNumber: offscreenWin.windowNumber, context: nil, eventNumber: 10, clickCount: 1, pressure: 1),
+               let upEv = NSEvent.mouseEvent(with: .leftMouseUp, location: ptInWin, modifierFlags: [], timestamp: 0.05, windowNumber: offscreenWin.windowNumber, context: nil, eventNumber: 11, clickCount: 1, pressure: 0)
+            {
+                resolvedHit?.mouseDown(with: downEv)
+                resolvedHit?.mouseUp(with: upEv)
+                appKitInfoClickOk = (resolvedHit === hostView) && hostView.engine.zeratulItems[aIdx].infoExpanded
+            }
+        }
+        airlockMirrorOk = !hostView.composerField.frame.isEmpty && childrenCount >= 8 && appKitInfoClickOk
         offscreenWin.close()
     }
     let cursorTrackingOk = caretGeomOk && editorCursorSyncOk

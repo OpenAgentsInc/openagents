@@ -347,6 +347,7 @@ final class PureGpuDesktopEngine {
     // Button press springs
     private var activeHit: HitTarget = .none
     private var hoveredHit: HitTarget = .none
+    var currentHoveredHit: HitTarget { hoveredHit }
     private var pressReplay: Float = 0, pressReplayV: Float = 0, pressReplayT: Float = 0
     private var pressPause: Float = 0, pressPauseV: Float = 0, pressPauseT: Float = 0
     private var pressDemo: Float = 0, pressDemoV: Float = 0, pressDemoT: Float = 0
@@ -648,7 +649,12 @@ final class PureGpuDesktopEngine {
     @discardableResult
     func handleMouseUp(at pt: CGPoint) -> HitTarget {
         let releasedOn = hitTest(pt)
-        let hit = (releasedOn == activeHit) ? activeHit : .none
+        let hit: HitTarget
+        if activeHit != .none && (releasedOn == activeHit || rect(for: activeHit).insetBy(dx: -14, dy: -14).contains(pt)) {
+            hit = activeHit
+        } else {
+            hit = .none
+        }
         activeHit = .none
         pressReplayT = 0; pressPauseT = 0; pressDemoT = 0; pressCopyT = 0
         pressAllowT = 0; pressDenyT = 0; pressSendT = 0; pressLatestT = 0
@@ -736,6 +742,9 @@ final class PureGpuDesktopEngine {
         case .zeratulInfo(let idx):
             if idx >= 0 && idx < zeratulItems.count {
                 zeratulItems[idx].infoExpanded.toggle()
+                if zeratulItems[idx].infoExpanded && (idx == zeratulItems.count - 1 || isFollowingTail) {
+                    scrollToBottomActive = true
+                }
             }
         case .liveApprove(let idx):
             settleLiveZeratulApproval(index: idx, decision: "allow")
@@ -970,6 +979,7 @@ final class PureGpuDesktopEngine {
         // Step Coax damped springs (critically damped k=260, c=32.5 -> smooth zero-overshoot expand/collapse)
         stepSpring(&diffExpandAnim, &diffExpandVel, target: diffExpanded ? 1.0 : 0.0, k: 260, c: 32.5, dt: rawDt)
         diffExpandAnim = min(1.0, max(0.0, diffExpandAnim))
+        var anyZeratulSpringAnimating = false
         if liveZeratulEnabled {
             for i in zeratulItems.indices {
                 let isCollapsible = (zeratulItems[i].kind == .thinking || zeratulItems[i].kind == .tool || zeratulItems[i].kind == .diff)
@@ -981,6 +991,7 @@ final class PureGpuDesktopEngine {
                     let sr = cui3d_bridge_spring_step(zeratulItems[i].expandAnim, zeratulItems[i].expandVel, target, 260, 32.5, rawDt)
                     zeratulItems[i].expandAnim = min(1.0, max(0.0, sr.pos))
                     zeratulItems[i].expandVel = sr.vel
+                    anyZeratulSpringAnimating = true
                 } else {
                     zeratulItems[i].expandAnim = target
                     zeratulItems[i].expandVel = 0
@@ -994,6 +1005,7 @@ final class PureGpuDesktopEngine {
                         let isr = cui3d_bridge_spring_step(zeratulItems[i].infoExpandAnim, zeratulItems[i].infoExpandVel, infoTarget, 260, 32.5, rawDt)
                         zeratulItems[i].infoExpandAnim = min(1.0, max(0.0, isr.pos))
                         zeratulItems[i].infoExpandVel = isr.vel
+                        anyZeratulSpringAnimating = true
                     } else {
                         zeratulItems[i].infoExpandAnim = infoTarget
                         zeratulItems[i].infoExpandVel = 0
@@ -1166,7 +1178,9 @@ final class PureGpuDesktopEngine {
                     let diff = maxScrollY - scrollY
                     if abs(diff) < 0.5 {
                         scrollY = maxScrollY
-                        scrollToBottomActive = false
+                        if !anyZeratulSpringAnimating {
+                            scrollToBottomActive = false
+                        }
                     } else {
                         scrollY += diff * min(rawDt * 14.0, 1.0)
                     }
@@ -1416,36 +1430,38 @@ final class PureGpuDesktopEngine {
                     let cLabel = copiedRecently ? "Copied" : "Copy"
                     let cw: Float = 56
                     let cx = leftColX + leftColW - 12 - cw
-                    let hovC: Float = hoveredHit == .zeratulCopy(idx) ? 0.25 : 0
-                    pushSlab(x: cx, y: cardTop + 8, w: cw, h: 22, clip: leftClip, fill: cBtn, accent: copiedRecently ? cOk : cAccent, radius: 6, press: hovC, kind: 2, border: copiedRecently ? 0.65 : 0.34)
-                    pushText(cLabel, x: cx + (cw - atlas.measureWidth(cLabel, style: .monoStat)) * 0.5, baselineY: cardTop + 22, style: .monoStat, color: copiedRecently ? cOk : cMuted, clip: leftClip)
-                    registerHit(.zeratulCopy(idx), x: cx, y: cardTop + 8, w: cw, h: 22, role: .button, label: "Copy assistant response")
 
-                    // Collapsible per-message Info toggle (hidden by default; reveals TTFT, tok/s, tokens, model)
-                    let infoW: Float = 48
-                    let infoX = cx - 6 - infoW
-                    let hovI: Float = hoveredHit == .zeratulInfo(idx) ? 0.25 : 0
+                    // Collapsible per-message Info toggle (hidden by default; click Info pill or assistant header bar)
+                    let infoW: Float = 52
+                    let infoX = cx - 8 - infoW
+                    let hovI: Float = (activeHit == .zeratulInfo(idx)) ? 0.55 : (hoveredHit == .zeratulInfo(idx) ? 0.28 : 0)
                     let infoOpen = item.infoExpanded
                     pushSlab(
-                        x: infoX, y: cardTop + 8, w: infoW, h: 22,
+                        x: infoX, y: cardTop + 7, w: infoW, h: 24,
                         clip: leftClip,
                         fill: infoOpen ? cBtnPrim : cBtn,
                         accent: cAccent,
                         radius: 6,
-                        press: infoOpen ? 0.30 : hovI,
+                        press: max(infoOpen ? 0.30 : 0, hovI),
                         kind: 2,
-                        border: infoOpen ? 0.68 : 0.30
+                        border: infoOpen ? 0.72 : (hovI > 0 ? 0.55 : 0.32)
                     )
                     let infoLbl = "Info"
                     pushText(
                         infoLbl,
                         x: infoX + (infoW - atlas.measureWidth(infoLbl, style: .monoStat)) * 0.5,
-                        baselineY: cardTop + 22,
+                        baselineY: cardTop + 22.5,
                         style: .monoStat,
-                        color: infoOpen ? cIce : cMuted,
+                        color: (infoOpen || hovI > 0) ? cIce : cMuted,
                         clip: leftClip
                     )
-                    registerHit(.zeratulInfo(idx), x: infoX, y: cardTop + 8, w: infoW, h: 22, role: .button, label: "Toggle message info metadata")
+                    // Register full header bar (left of Copy) + Info pill as Info toggle, then Copy on top!
+                    registerHit(.zeratulInfo(idx), x: leftColX, y: cardTop, w: max(infoW, cx - leftColX - 4), h: 36, role: .button, label: "Toggle message info metadata")
+
+                    let hovC: Float = (activeHit == .zeratulCopy(idx)) ? 0.55 : (hoveredHit == .zeratulCopy(idx) ? 0.25 : 0)
+                    pushSlab(x: cx, y: cardTop + 7, w: cw, h: 24, clip: leftClip, fill: cBtn, accent: copiedRecently ? cOk : cAccent, radius: 6, press: hovC, kind: 2, border: copiedRecently ? 0.65 : 0.34)
+                    pushText(cLabel, x: cx + (cw - atlas.measureWidth(cLabel, style: .monoStat)) * 0.5, baselineY: cardTop + 22.5, style: .monoStat, color: copiedRecently ? cOk : cMuted, clip: leftClip)
+                    registerHit(.zeratulCopy(idx), x: cx, y: cardTop + 7, w: cw, h: 24, role: .button, label: "Copy assistant response")
                 }
 
                 // Body content (spring-clipped & opacity-faded for collapsible Reasoning/Tool/Diff cards)
