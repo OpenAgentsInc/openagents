@@ -36,6 +36,40 @@ class ZealotGymHost(
         const val ZBPE_EXPECTED_BYTES = 129_944L
         const val TOTAL_EXPECTED_BYTES =
             ZQ8_EXPECTED_BYTES + CONFIG_EXPECTED_BYTES + ZBPE_EXPECTED_BYTES
+
+        data class CartridgeSpec(
+            val id: String,
+            val fileName: String,
+            val expectedBytes: Long,
+            val expectedSha256: String
+        )
+
+        val CARTRIDGE_SPECS: List<CartridgeSpec> = listOf(
+            CartridgeSpec(
+                id = "oa.zealot.redact.v2",
+                fileName = "oa.zealot.redact.v2.zct1",
+                expectedBytes = 1_751_832L,
+                expectedSha256 = "f3478863f57bc14fb306458732a7d9d4347a939e48a349228cb6f45e1326c8df"
+            ),
+            CartridgeSpec(
+                id = "oa.zealot.verify.v2",
+                fileName = "oa.zealot.verify.v2.zct1",
+                expectedBytes = 1_750_264L,
+                expectedSha256 = "882ffcf4e7ebdeb7d48606ce4097d4066211a5c8972fa8fcf24b690c8850f778"
+            ),
+            CartridgeSpec(
+                id = "oa.zealot.evidence.v2",
+                fileName = "oa.zealot.evidence.v2.zct1",
+                expectedBytes = 1_748_712L,
+                expectedSha256 = "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2"
+            ),
+            CartridgeSpec(
+                id = "oa.zealot.dictation-clean.v1",
+                fileName = "oa.zealot.dictation-clean.v1.zct1",
+                expectedBytes = 1_766_560L,
+                expectedSha256 = "04daed9f31b28f22c8545120b5c0ab76d208e077e25f084757e28a470345baad"
+            )
+        )
     }
 
     private data class ArtifactSpec(
@@ -476,6 +510,15 @@ class ZealotGymHost(
             availJetsamBytes = avail,
             preferredBackend = prefCode
         )
+        for (spec in CARTRIDGE_SPECS) {
+            val zctFile = File(modelDir, spec.fileName)
+            if (zctFile.isFile && zctFile.length() == spec.expectedBytes) {
+                val (sha, len) = sha256Hex(zctFile)
+                if (len == spec.expectedBytes && sha.equals(spec.expectedSha256, ignoreCase = true)) {
+                    runCatching { PmcNativeBridge.zealotMountCartridgeFile(zctFile.absolutePath) }
+                }
+            }
+        }
         synchronized(lock) {
             loadMs = elapsedMs
             lifecycleState = "loaded"

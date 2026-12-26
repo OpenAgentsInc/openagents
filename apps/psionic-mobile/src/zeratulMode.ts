@@ -37,6 +37,9 @@ import {
   formatDictationTimerMmSs,
   formatVoiceActivePackShortTag,
   type PersistedVoiceSettings,
+  VOICE_MODEL_NEMOTRON_STREAMING_ID,
+  VOICE_MODEL_PARAKEET_06B_V3_ID,
+  VOICE_MODEL_PARAKEET_110M_ID,
   type VoiceDictationViewSnapshot,
   type VoiceLanguageCode,
   ZERO_WAVEFORM_BARS_Q8
@@ -793,9 +796,11 @@ export interface ZeratulVoiceSheetOptions<Msg> {
   readonly voiceStatus?: MobileVoiceStatus | undefined
   readonly preparingModelId?: string | undefined
   readonly prepareProgressPct?: number | undefined
+  readonly canRecoverRemoteOnDevice?: boolean | undefined
   readonly onClose: Msg
   readonly onSelectModel: (modelId: string) => Msg
-  readonly onPrepareModel: (modelId: string) => Msg
+  readonly onPrepareModel: (modelId: string, allowCellular?: boolean) => Msg
+  readonly onRecoverRemoteOnDevice?: Msg | undefined
   readonly onSelectLanguage: (language: VoiceLanguageCode) => Msg
   readonly onSelectStyle: (style: MobileVoiceStyle) => Msg
   readonly onToggleSendOnRelease: Msg
@@ -806,6 +811,9 @@ const VOICE_DOWNLOAD_ROWS: ReadonlyArray<{
   readonly name: string
   readonly size: string
 }> = [
+  { modelId: VOICE_MODEL_PARAKEET_110M_ID, name: "Parakeet 110M", size: "117 MB" },
+  { modelId: VOICE_MODEL_PARAKEET_06B_V3_ID, name: "Parakeet 0.6B", size: "639 MB" },
+  { modelId: VOICE_MODEL_NEMOTRON_STREAMING_ID, name: "Nemotron Stream", size: "628 MB" },
   { modelId: VOICE_MODEL_WHISPER_TINY_ID, name: "Whisper Tiny", size: "31 MB" },
   { modelId: VOICE_MODEL_WHISPER_BASE_ID, name: "Whisper Base", size: "57 MB" },
   { modelId: VOICE_MODEL_WHISPER_SMALL_ID, name: "Whisper Small", size: "181 MB" }
@@ -849,6 +857,11 @@ export function renderZeratulVoiceSheet<Msg>(
   const autoSelected = opts.settings.modelId === VOICE_MODEL_AUTO_ID
   const autoBadge =
     opts.voiceStatus?.appleSpeechOnDeviceAvailable === false ? "Ready" : "On-device"
+  const downgradeRec =
+    (opts.voiceStatus as { readonly modelChoiceDowngradeRecommended?: boolean } | undefined)
+      ?.modelChoiceDowngradeRecommended === true
+  const meteredNet =
+    (opts.voiceStatus as { readonly meteredNetwork?: boolean } | undefined)?.meteredNetwork === true
 
   return Drawer(h, {
     key: "zeratul-voice-sheet",
@@ -859,6 +872,47 @@ export function renderZeratulVoiceSheet<Msg>(
     className: "pm-diff-drawer",
     testId: "zeratul-voice-sheet",
     children: h.div.class("pm-zmode-drawer-stack").children(
+      downgradeRec
+        ? h.button
+            .class("pm-zmode-voice-pack-dl")
+            .attrs({
+              type: "button",
+              "data-testid": "zeratul-voice-downgrade-110m",
+              "data-variant": "ghost"
+            })
+            .on("click", opts.onPrepareModel(VOICE_MODEL_PARAKEET_110M_ID, false))
+            .children("Switch to Parakeet 110M")
+        : null,
+      meteredNet
+        ? h.button
+            .class("pm-zmode-voice-pack-dl")
+            .attrs({
+              type: "button",
+              "data-testid": "zeratul-voice-allow-cellular",
+              "data-variant": "ghost"
+            })
+            .on(
+              "click",
+              opts.onPrepareModel(
+                opts.settings.modelId === VOICE_MODEL_AUTO_ID
+                  ? VOICE_MODEL_PARAKEET_110M_ID
+                  : opts.settings.modelId,
+                true
+              )
+            )
+            .children("Use mobile data")
+        : null,
+      opts.canRecoverRemoteOnDevice && opts.onRecoverRemoteOnDevice !== undefined
+        ? h.button
+            .class("pm-zmode-voice-pack-dl")
+            .attrs({
+              type: "button",
+              "data-testid": "zeratul-voice-recover-on-device",
+              "data-variant": "ghost"
+            })
+            .on("click", opts.onRecoverRemoteOnDevice)
+            .children("Transcribe on device")
+        : null,
       h.div.class("pm-zmode-drawer-section").children(
         h.div.class("pm-zmode-section-label").children("Model"),
         h.div.class("pm-zmode-voice-pack-list").children(
@@ -915,7 +969,7 @@ export function renderZeratulVoiceSheet<Msg>(
                     "click",
                     isReady
                       ? opts.onSelectModel(row.modelId)
-                      : opts.onPrepareModel(row.modelId)
+                      : opts.onPrepareModel(row.modelId, false)
                   )
                   .children(
                     h.span.class("pm-zmode-voice-pack-name").children(row.name),
@@ -938,7 +992,7 @@ export function renderZeratulVoiceSheet<Msg>(
                           "data-testid": `zeratul-voice-download-${row.modelId}`,
                           "data-variant": "ghost"
                         })
-                        .on("click", opts.onPrepareModel(row.modelId))
+                        .on("click", opts.onPrepareModel(row.modelId, false))
                         .children("Download")
               )
           })

@@ -947,6 +947,61 @@ static void pmc_zg_eval_cartridge_json(
     free(xn); free(toks); free(docs); free(cnds); free(pos);
 }
 
+static inline int zg_crf15_legal_step(int prev_tag, int next_tag) {
+    if (prev_tag < -1 || prev_tag > 14) return 0;
+    if (next_tag < 0 || next_tag > 14) return 0;
+    if (next_tag >= 2 && (next_tag % 2) == 0) {
+        return (prev_tag == next_tag - 1 || prev_tag == next_tag) ? 1 : 0;
+    }
+    if (prev_tag == 7 || prev_tag == 8) return next_tag == 9 ? 1 : 0;
+    if (next_tag == 9) return (prev_tag == 5 || prev_tag == 6) ? 1 : 0;
+    if (next_tag == 1) return (prev_tag == -1 || prev_tag == 3 || prev_tag == 4) ? 1 : 0;
+    return 1;
+}
+
+static inline int zg_crf15_legal_end(int last_tag) {
+    return (last_tag >= 0 && last_tag <= 14 && last_tag != 7 && last_tag != 8) ? 1 : 0;
+}
+
+static int zg_sum_legal_non_keep_span_q15(
+    const int *post15_q15,
+    int span_len,
+    int prev_before,
+    int next_after
+) {
+    if (!post15_q15 || span_len <= 0 || span_len > 12) return 0;
+    int64_t dp[15] = {0};
+    for (int s = 1; s < 15; s++) {
+        int p = post15_q15[s];
+        if (p < 0) p = 0;
+        if (p > 32768) p = 32768;
+        dp[s] = zg_crf15_legal_step(prev_before, s) ? p : 0;
+    }
+    for (int t = 1; t < span_len; t++) {
+        int64_t nxt[15] = {0};
+        const int *row = post15_q15 + t * 15;
+        for (int ns = 1; ns < 15; ns++) {
+            int64_t sum_prev = 0;
+            for (int ps = 1; ps < 15; ps++) {
+                if (zg_crf15_legal_step(ps, ns)) sum_prev += dp[ps];
+            }
+            int p = row[ns];
+            if (p < 0) p = 0;
+            if (p > 32768) p = 32768;
+            nxt[ns] = (sum_prev * (int64_t)p) / 32768LL;
+        }
+        memcpy(dp, nxt, sizeof(dp));
+    }
+    int64_t total = 0;
+    for (int s = 1; s < 15; s++) {
+        int ok = next_after < 0 ? zg_crf15_legal_end(s) : zg_crf15_legal_step(s, next_after);
+        if (ok) total += dp[s];
+    }
+    if (total < 0) return 0;
+    if (total > 32768) return 32768;
+    return (int)total;
+}
+
 static int pmc_zg_score_dictation_words_impl(
     const ZgMobileModel *m,
     const PmcZgCartridgeBank *bank,
@@ -1022,49 +1077,115 @@ static int pmc_zg_score_dictation_words_impl(
     }
     if (rc == 0) {
         double inv_t = 1.0 / (cart->t_cal > 0.05 ? cart->t_cal : 1.0);
-        for (int wi = 0; wi < n_words; wi++) {
-            const float *h = xn + (size_t)slot_pos[wi] * 768;
-            double logits[24];
-            for (int r = 0; r < 24; r++) {
-                const float *wr = cart->w_head + (size_t)r * 768;
-                double s = (double)cart->b_head[r];
-                for (int d = 0; d < 768; d++) s += (double)h[d] * (double)wr[d];
-                logits[r] = s;
+        int *post15_q15 = (int *)calloc((size_t)n_words * 15ULL, sizeof(int));
+        double *logp15 = (double *)malloc((size_t)n_words * 15ULL * sizeof(double));
+        int *backptr = (int *)calloc((size_t)n_words * 15ULL, sizeof(int));
+        if (!post15_q15 || !logp15 || !backptr) {
+            free(post15_q15); free(logp15); free(backptr);
+            rc = -1;
+        } else {
+            for (int wi = 0; wi < n_words; wi++) {
+                const float *h = xn + (size_t)slot_pos[wi] * 768;
+                double logits[24];
+                for (int r = 0; r < 24; r++) {
+                    const float *wr = cart->w_head + (size_t)r * 768;
+                    double s = (double)cart->b_head[r];
+                    for (int d = 0; d < 768; d++) s += (double)h[d] * (double)wr[d];
+                    logits[r] = s;
+                }
+                double mx15 = logits[0];
+                for (int k = 1; k < 15; k++) {
+                    if (logits[k] > mx15) mx15 = logits[k];
+                }
+                double sum15 = 0.0;
+                double pr15[15];
+                for (int k = 0; k < 15; k++) {
+                    pr15[k] = exp((logits[k] - mx15) * inv_t);
+                    sum15 += pr15[k];
+                }
+                double log_z = mx15 * inv_t + log(sum15 > 1e-30 ? sum15 : 1e-30);
+                for (int k = 0; k < 15; k++) {
+                    double pk = sum15 > 0.0 ? (pr15[k] / sum15) : 0.0;
+                    int q15 = (int)(pk * 32768.0 + 0.5);
+                    if (q15 < 0) q15 = 0;
+                    if (q15 > 32768) q15 = 32768;
+                    post15_q15[wi * 15 + k] = q15;
+                    logp15[wi * 15 + k] = logits[k] * inv_t - log_z;
+                }
+                int best_pnc = 0;
+                double mx_pnc = logits[15];
+                for (int k = 1; k < 5; k++) {
+                    if (logits[15 + k] > mx_pnc) { mx_pnc = logits[15 + k]; best_pnc = k; }
+                }
+                if (out_punct_cls) out_punct_cls[wi] = best_pnc;
+                int best_cs = 0;
+                double mx_cs = logits[20];
+                for (int k = 1; k < 4; k++) {
+                    if (logits[20 + k] > mx_cs) { mx_cs = logits[20 + k]; best_cs = k; }
+                }
+                if (out_case_cls) out_case_cls[wi] = best_cs;
             }
-            /* Rows 0..14: 15-state CRF action posteriors */
-            double mx15 = logits[0];
-            int best15 = 0;
-            for (int k = 1; k < 15; k++) {
-                if (logits[k] > mx15) { mx15 = logits[k]; best15 = k; }
+            /* 15-state Hard-CRF Viterbi decode enforcing legal transitions & EOS */
+            double vit[15];
+            for (int s = 0; s < 15; s++) {
+                vit[s] = zg_crf15_legal_step(-1, s) ? logp15[s] : -1e30;
+                backptr[s] = -1;
             }
-            double sum15 = 0.0;
-            double pr15[15];
-            for (int k = 0; k < 15; k++) {
-                pr15[k] = exp((logits[k] - mx15) * inv_t);
-                sum15 += pr15[k];
+            for (int wi = 1; wi < n_words; wi++) {
+                double nxt_vit[15];
+                for (int ns = 0; ns < 15; ns++) {
+                    double best_sc = -1e30;
+                    int best_ps = 0;
+                    for (int ps = 0; ps < 15; ps++) {
+                        if (zg_crf15_legal_step(ps, ns) && vit[ps] > -1e29) {
+                            double sc = vit[ps] + logp15[wi * 15 + ns];
+                            if (sc > best_sc) { best_sc = sc; best_ps = ps; }
+                        }
+                    }
+                    nxt_vit[ns] = best_sc;
+                    backptr[wi * 15 + ns] = best_ps;
+                }
+                memcpy(vit, nxt_vit, sizeof(vit));
             }
-            double best_p = sum15 > 0.0 ? (pr15[best15] / sum15) : 0.0;
-            int q15 = (int)(best_p * 32768.0 + 0.5);
-            if (q15 < 0) q15 = 0;
-            if (q15 > 32768) q15 = 32768;
-            if (out_tags) out_tags[wi] = (uint8_t)best15;
-            if (out_probs_q15) out_probs_q15[wi] = q15;
-
-            /* Rows 15..19: 5-class survivor punctuation */
-            int best_pnc = 0;
-            double mx_pnc = logits[15];
-            for (int k = 1; k < 5; k++) {
-                if (logits[15 + k] > mx_pnc) { mx_pnc = logits[15 + k]; best_pnc = k; }
+            int best_end = 0;
+            double best_end_sc = -1e30;
+            for (int s = 0; s < 15; s++) {
+                if (zg_crf15_legal_end(s) && vit[s] > best_end_sc) {
+                    best_end_sc = vit[s];
+                    best_end = s;
+                }
             }
-            if (out_punct_cls) out_punct_cls[wi] = best_pnc;
-
-            /* Rows 20..23: 4-class survivor casing */
-            int best_cs = 0;
-            double mx_cs = logits[20];
-            for (int k = 1; k < 4; k++) {
-                if (logits[20 + k] > mx_cs) { mx_cs = logits[20 + k]; best_cs = k; }
+            uint8_t local_tags[PMC_ZG_MAX_SLOTS];
+            int cur_s = best_end;
+            for (int wi = n_words - 1; wi >= 0; wi--) {
+                local_tags[wi] = (uint8_t)cur_s;
+                if (out_tags) out_tags[wi] = (uint8_t)cur_s;
+                cur_s = backptr[wi * 15 + cur_s];
+                if (cur_s < 0) cur_s = 0;
             }
-            if (out_case_cls) out_case_cls[wi] = best_cs;
+            /* Sum legal non-KEEP CRF paths across each contiguous candidate span */
+            if (out_probs_q15) {
+                int idx = 0;
+                while (idx < n_words) {
+                    if (local_tags[idx] != 0) {
+                        int sp_start = idx;
+                        idx++;
+                        while (idx < n_words && local_tags[idx] != 0) idx++;
+                        int span_len = idx - sp_start;
+                        int prev_b = sp_start > 0 ? (int)local_tags[sp_start - 1] : -1;
+                        int next_a = idx < n_words ? (int)local_tags[idx] : -1;
+                        int span_q15 = span_len <= 12
+                            ? zg_sum_legal_non_keep_span_q15(post15_q15 + sp_start * 15, span_len, prev_b, next_a)
+                            : 0;
+                        out_probs_q15[sp_start] = span_q15;
+                        for (int k = sp_start + 1; k < idx; k++) out_probs_q15[k] = 32768;
+                    } else {
+                        out_probs_q15[idx] = post15_q15[idx * 15];
+                        idx++;
+                    }
+                }
+            }
+            free(post15_q15); free(logp15); free(backptr);
         }
     }
     double dt = zg_now_ms() - t0;

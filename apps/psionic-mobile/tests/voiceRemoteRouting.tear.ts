@@ -192,6 +192,32 @@ class VoiceRemoteRoutingHarness {
                 "https://evil.example.com/api/voice/transcribe",
                 paired
               )
+              const badHashInject = admitRemoteAsrUrl(
+                true,
+                "https://api.openai.com/v1/audio/transcriptions#/api/voice/transcribe",
+                "https://api.openai.com/v1/audio/transcriptions#"
+              )
+              const badQueryInject = admitRemoteAsrUrl(
+                true,
+                "https://macbook.tailnet.ts.net?x=/api/voice/transcribe",
+                "https://macbook.tailnet.ts.net?x="
+              )
+              const badForbiddenPaired =
+                admitRemoteAsrUrl(
+                  true,
+                  "https://generativelanguage.googleapis.com/api/voice/transcribe",
+                  "https://generativelanguage.googleapis.com"
+                ) ||
+                admitRemoteAsrUrl(
+                  true,
+                  "https://api.anthropic.com/api/voice/transcribe",
+                  "https://api.anthropic.com"
+                ) ||
+                admitRemoteAsrUrl(
+                  true,
+                  "https://vertexai.google.com/api/voice/transcribe",
+                  "https://vertexai.google.com"
+                )
               if (
                 !okCloud ||
                 !okStaging ||
@@ -201,7 +227,10 @@ class VoiceRemoteRoutingHarness {
                 badGoogle ||
                 badDeepgram ||
                 badEleven ||
-                badSpoofPaired
+                badSpoofPaired ||
+                badHashInject ||
+                badQueryInject ||
+                badForbiddenPaired
               ) {
                 self.originAllowlistViolations += 1
               }

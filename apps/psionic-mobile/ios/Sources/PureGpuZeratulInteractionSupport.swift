@@ -60,6 +60,7 @@ extension PureGpuZeratulViewController {
             if hitMenuComputeCloudRect.contains(pt) { return .menuComputeCloud }
             if hitMenuComputeTeeRect.contains(pt) { return .menuComputeTee }
             if hitMenuVoiceModelRect.contains(pt) { return .menuVoiceModel }
+            if !hitMenuVoiceSecondaryChipRect.isEmpty && hitMenuVoiceSecondaryChipRect.contains(pt) { return .menuVoiceSecondaryChip }
             if hitMenuVoiceStyleRect.contains(pt) { return .menuVoiceStyle }
             if hitMenuVoiceSendRect.contains(pt) { return .menuVoiceSendOnRelease }
             if hitMenuVoiceCallRect.contains(pt) { return .menuOpenVoiceCall }
@@ -213,6 +214,8 @@ extension PureGpuZeratulViewController {
             setComputeTarget("tee")
         case .menuVoiceModel:
             switchOrPrepareVoiceModel()
+        case .menuVoiceSecondaryChip:
+            handleVoiceSecondaryMenuAction()
         case .menuVoiceStyle:
             cycleVoiceStyle()
         case .menuVoiceSendOnRelease:

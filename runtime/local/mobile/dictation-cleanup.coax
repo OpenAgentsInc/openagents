@@ -596,13 +596,61 @@ dcl_is_delete_tag :: (tag: int) -> bool #export_c #pure {
   return tag >= DCL_CRF_B_OPENER && tag <= DCL_CRF_I_REPEAT;
 }
 
-// Evaluates proposed 15-state CRF tags + per-token Q15 probabilities `[0..32768]`
+dcl_clamp_q15 :: (p: int) -> int #pure {
+  return ifx p <= 0 then 0 else ifx p >= 32768 then 32768 else p; // mutant: equivalent // p == 0 and p == 32768 evaluate identically in both branches
+}
+
+// Sums posterior probability mass in Q15 (`[0..32768]`) across ALL legal 15-state CRF
+// non-`KEEP` paths (`1..14`: OPENER, FILLER, RESTART, REPAR+EDIT, REPEAT, CUE) over a
+// contiguous span of `1..12` tokens bounded by `prev_before` (`-1` at BOS) and
+// `next_after` (`-1` at EOS).
+dcl_sum_legal_non_keep_span_q15 :: (
+  post15_q15: [] const int,
+  span_len: int,
+  prev_before: int,
+  next_after: int
+) -> int #export_c #effects(reads, writes, traps) {
+  if span_len <= 0 || span_len > 12 || post15_q15.count < span_len * 15 {
+    return 0;
+  }
+  dp: [15] int;
+  for s: 1..<15 {
+    dp[s] = ifx dcl_crf15_legal_step(prev_before, s) then dcl_clamp_q15(post15_q15[s]) else 0;
+  }
+  for t: 1..<span_len {
+    nxt: [15] int;
+    base := t * 15;
+    for ns: 1..<15 {
+      sum_prev := 0;
+      for ps: 1..<15 {
+        p_val := dp[ps];
+        if dcl_crf15_legal_step(ps, ns) {
+          sum_prev += p_val;
+        }
+      }
+      nxt[ns] = (sum_prev * dcl_clamp_q15(post15_q15[base + ns])) / 32768;
+    }
+    dp = nxt;
+  }
+  total := 0;
+  for s: 1..<15 {
+    val_s := dp[s];
+    exit_ok := ifx next_after < 0 then dcl_crf15_legal_end(s) else dcl_crf15_legal_step(s, next_after); // mutant: equivalent // next_after is either -1 or >= 0 (KEEP..I_CUE)
+    if exit_ok {
+      total += val_s;
+    }
+  }
+  return dcl_clamp_q15(total);
+}
+
+// Evaluates proposed 15-state CRF tags + per-token Q15 posteriors (`[n]` or full `[n * 15]`)
 // and Layer-1 `locked_flags` (`!= 0` => surface_locked):
-// 1. Any illegal CRF transition or illegal final state resets the offending span to KEEP.
-// 2. Any contiguous deletion span (`1..12`) containing a `surface_locked` token OR whose
-//    joint legal-path posterior `prod_q15 < DCL_MIN_SPAN_PROB_Q15` (`16384` == `0.50`)
-//    is vetoed in full back to `DCL_CRF_KEEP (0)`.
-// 3. All-delete restoration: if 0 tokens survive (`KEEP` or `CUE`), restores all tokens to `KEEP`.
+// 1. Any contiguous proposed non-`KEEP` span (`> 12` tokens OR containing ANY `surface_locked`
+//    token) is vetoed in full back to `DCL_CRF_KEEP (0)` BEFORE transition repair.
+// 2. Any illegal CRF transition or illegal final state resets the offending span to `KEEP`.
+// 3. Any contiguous non-`KEEP` span (`1..12`) whose summed posterior across all legal CRF
+//    non-`KEEP` paths `< DCL_MIN_SPAN_PROB_Q15` (`16384` == `0.50`) is vetoed to `KEEP`.
+// 4. All-delete restoration: if 0 tokens survive (`KEEP` or `CUE`), restores all tokens to `KEEP`.
 // Returns surviving token count, or `-1` on invalid slice bounds.
 dcl_gate_crf15_spans :: (
   proposed_tags: [] const u8,
@@ -611,13 +659,42 @@ dcl_gate_crf15_spans :: (
   out_tags: [] u8
 ) -> int #export_c #effects(reads, writes, traps) {
   n := proposed_tags.count;
-  if probs_q15.count != n || locked_flags.count != n || out_tags.count < n {
+  if locked_flags.count != n || out_tags.count < n {
     return -1;
   }
-  if n == 0 { return 0; }
+  if n == 0 {
+    return ifx probs_q15.count == 0 then 0 else -1;
+  }
+  full15 := probs_q15.count == n * 15;
+  if !full15 && probs_q15.count != n {
+    return -1;
+  }
 
   for i: 0..<n {
-    out_tags[i] = ifx locked_flags[i] != 0 then DCL_CRF_KEEP else proposed_tags[i];
+    out_tags[i] = proposed_tags[i];
+  }
+
+  // Full-span `surface_locked` and `> 12` span-length veto across contiguous proposed spans
+  s0 := 0;
+  while s0 < n {
+    if out_tags[s0] != DCL_CRF_KEEP {
+      s1 := s0 + 1;
+      has_lock := locked_flags[s0] != 0;
+      while s1 < n && out_tags[s1] != DCL_CRF_KEEP {
+        if locked_flags[s1] != 0 {
+          has_lock = true;
+        }
+        s1 += 1;
+      }
+      if has_lock || (s1 - s0) > 12 {
+        for k: s0..<s1 {
+          out_tags[k] = DCL_CRF_KEEP;
+        }
+      }
+      s0 = s1;
+    } else {
+      s0 += 1;
+    }
   }
 
   prev := -1;
@@ -649,21 +726,28 @@ dcl_gate_crf15_spans :: (
     }
   }
 
-  // Joint span-posterior gate (`min_span_prob = 0.50` == `16384` in Q15)
+  // Joint legal-path span-posterior gate (`min_span_prob = 0.50` == `16384` in Q15)
   idx := 0;
   while idx < n {
-    if dcl_is_delete_tag(cast(int) out_tags[idx]) {
+    if out_tags[idx] != DCL_CRF_KEEP {
       sp_start := idx;
-      p0 := probs_q15[idx];
-      joint_q15 := ifx p0 <= 0 then 0 else ifx p0 >= 32768 then 32768 else p0; // mutant: equivalent // p0 == 0 and p0 == 32768 evaluate identically in both branches
-      idx += 1;
-      while idx < n && dcl_is_delete_tag(cast(int) out_tags[idx]) {
-        p := probs_q15[idx];
-        pc := ifx p <= 0 then 0 else ifx p >= 32768 then 32768 else p; // mutant: equivalent // p == 0 and p == 32768 evaluate identically in both branches
-        joint_q15 = (joint_q15 * pc) / 32768;
+      while idx < n && out_tags[idx] != DCL_CRF_KEEP {
         idx += 1;
       }
-      if joint_q15 < DCL_MIN_SPAN_PROB_Q15 {
+      span_len := idx - sp_start;
+      prev_b := ifx sp_start > 0 then cast(int) out_tags[sp_start - 1] else -1; // mutant: equivalent // sp_start >= 0
+      next_a := ifx idx < n then cast(int) out_tags[idx] else -1; // mutant: equivalent // idx <= n
+      local_p15: [180] int;
+      if !full15 {
+        for t: 0..<span_len {
+          tag_t := cast(int) out_tags[sp_start + t];
+          local_p15[t * 15 + tag_t] = probs_q15[sp_start + t];
+        }
+      }
+      span_q15 := ifx full15
+        then dcl_sum_legal_non_keep_span_q15(probs_q15[sp_start * 15..<idx * 15], span_len, prev_b, next_a)
+        else dcl_sum_legal_non_keep_span_q15(local_p15[0..<span_len * 15], span_len, prev_b, next_a);
+      if span_q15 < DCL_MIN_SPAN_PROB_Q15 {
         for k: sp_start..<idx {
           out_tags[k] = DCL_CRF_KEEP;
         }
@@ -1077,6 +1161,129 @@ dcl_apply_survivor_punct_case :: (
   #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[0..<3], out4[..]) == -1;
   #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[..], out4[0..<3]) == -1;
   #assert dcl_gate_crf15_spans(t4[0..<0], p_hi[0..<0], lk0[0..<0], out4[0..<0]) == 0;
+  #assert dcl_gate_crf15_spans(t4[0..<0], p_hi[0..<1], lk0[0..<0], out4[0..<0]) == -1;
+
+  // Challenger 2 Bug 4a regression: trailing/interior surface_locked token vetoes ENTIRE contiguous span!
+  t_git3 := [3] u8.[DCL_CRF_B_OPENER, DCL_CRF_I_OPENER, DCL_CRF_I_OPENER];
+  p3_30k := [3] int.[30000, 30000, 30000];
+  p3_32k := [3] int.[32768, 32768, 32768];
+  lk_tail := [3] u8.[0, 0, 1]; // ["git", "push", "--no-verify"]
+  #assert dcl_gate_crf15_spans(t_git3[..], p3_30k[..], lk_tail[..], out4[0..<3]) == 3
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_rm3 := [3] u8.[DCL_CRF_B_FILLER, DCL_CRF_I_FILLER, DCL_CRF_I_FILLER];
+  #assert dcl_gate_crf15_spans(t_rm3[..], p3_32k[..], lk_tail[..], out4[0..<3]) == 3
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  // With trailing KEEP ("origin") so Step 4 all-delete cannot mask missing interior lock veto!
+  t_git4 := [4] u8.[DCL_CRF_B_OPENER, DCL_CRF_I_OPENER, DCL_CRF_I_OPENER, DCL_CRF_KEEP];
+  p4_32k := [4] int.[32768, 32768, 32768, 32768];
+  lk_git4 := [4] u8.[0, 0, 1, 0];
+  #assert dcl_gate_crf15_spans(t_git4[..], p4_32k[..], lk_git4[..], out4[..]) == 4
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_mid_lk := [4] u8.[DCL_CRF_KEEP, DCL_CRF_B_FILLER, DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+  lk_mid4 := [4] u8.[0, 1, 0, 0];
+  #assert dcl_gate_crf15_spans(t_mid_lk[..], p4_32k[..], lk_mid4[..], out4[..]) == 4
+    && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_tag15_keep := [2] u8.[15, DCL_CRF_KEEP];
+  p2_32k := [2] int.[32768, 32768];
+  #assert dcl_gate_crf15_spans(t_tag15_keep[..], p2_32k[..], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
+
+  // Step 2 REPAR rollback while preserving legal preceding B_FILLER at index 0!
+  t_fill_repar2 := [4] u8.[DCL_CRF_B_FILLER, DCL_CRF_B_REPAR, DCL_CRF_I_REPAR, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_fill_repar2[..], p4_32k[..], lk0[..], out4[..]) == 3
+    && out4[0] == DCL_CRF_B_FILLER && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP && out4[3] == DCL_CRF_KEEP;
+  t_fill_repar1 := [3] u8.[DCL_CRF_B_FILLER, DCL_CRF_B_REPAR, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_fill_repar1[..], p3_32k[..], lk0[0..<3], out4[0..<3]) == 2
+    && out4[0] == DCL_CRF_B_FILLER && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_fill_irepar_only := [4] u8.[DCL_CRF_B_FILLER, DCL_CRF_B_REPAR, DCL_CRF_I_REPAR, DCL_CRF_I_OPENER];
+  #assert dcl_gate_crf15_spans(t_fill_irepar_only[..], p4_32k[..], lk0[..], out4[..]) == 3
+    && out4[0] == DCL_CRF_B_FILLER && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP && out4[3] == DCL_CRF_KEEP;
+  t_fill_repar_eos := [3] u8.[DCL_CRF_B_FILLER, DCL_CRF_B_REPAR, DCL_CRF_I_REPAR];
+  #assert dcl_gate_crf15_spans(t_fill_repar_eos[..], p3_32k[..], lk0[0..<3], out4[0..<3]) == 2
+    && out4[0] == DCL_CRF_B_FILLER && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_repar0_eos := [2] u8.[DCL_CRF_B_REPAR, DCL_CRF_B_CUE];
+  #assert dcl_gate_crf15_spans(t_repar0_eos[..], p2_32k[..], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_B_CUE;
+
+  // Span length boundary: 12-token delete span at offset 1 admitted; 13-token delete span (> 12) vetoed in full!
+  t13: [14] u8;
+  p14: [14] int;
+  lk14: [14] u8;
+  out14: [14] u8;
+  t13[0] = DCL_CRF_B_FILLER;
+  for i: 1..<13 { t13[i] = DCL_CRF_I_FILLER; }
+  t13[13] = DCL_CRF_KEEP;
+  for i: 0..<14 { p14[i] = 32768; lk14[i] = 0; }
+  #assert dcl_gate_crf15_spans(t13[..], p14[..], lk14[..], out14[..]) == 14
+    && out14[0] == DCL_CRF_KEEP && out14[12] == DCL_CRF_KEEP;
+  t14_off1: [14] u8;
+  t14_off1[0] = DCL_CRF_KEEP;
+  t14_off1[1] = DCL_CRF_B_FILLER;
+  for i: 2..<13 { t14_off1[i] = DCL_CRF_I_FILLER; }
+  t14_off1[13] = DCL_CRF_KEEP;
+  #assert dcl_gate_crf15_spans(t14_off1[..], p14[..], lk14[..], out14[..]) == 2
+    && out14[1] == DCL_CRF_B_FILLER && out14[12] == DCL_CRF_I_FILLER;
+
+  post195: [195] int;
+  post195[DCL_CRF_B_FILLER] = 32768;
+  for t: 1..<13 { post195[t * 15 + DCL_CRF_I_FILLER] = 32768; }
+  #assert dcl_sum_legal_non_keep_span_q15(post195[..], 13, -1, 0) == 0;
+  #assert dcl_sum_legal_non_keep_span_q15(post195[0..<180], 12, -1, 0) == 32768;
+
+  // B_FILLER -> B_OPENER (ns == 1 at t == 1) and sp_start == 1..3 full15 slice boundaries!
+  post_fb: [45] int;
+  post_fb[DCL_CRF_KEEP] = 32768;
+  post_fb[15 + DCL_CRF_B_FILLER] = 32768;
+  post_fb[30 + DCL_CRF_B_OPENER] = 32768;
+  #assert dcl_sum_legal_non_keep_span_q15(post_fb[15..<45], 2, -1, 0) == 32768;
+  t_k_fo := [3] u8.[DCL_CRF_KEEP, DCL_CRF_B_FILLER, DCL_CRF_I_FILLER];
+  post_fb[30 + DCL_CRF_B_OPENER] = 0;
+  post_fb[30 + DCL_CRF_I_FILLER] = 32768;
+  #assert dcl_gate_crf15_spans(t_k_fo[..], post_fb[..], lk0[0..<3], out4[0..<3]) == 1
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_B_FILLER && out4[2] == DCL_CRF_I_FILLER;
+
+  // Full15 transition-repair & EOS REPAR rollback checks (where B_FILLER=32768 in post60 would pass Step 3 if Step 2 didn't reset to KEEP!)
+  post60: [60] int;
+  for t: 0..<4 { post60[t * 15 + DCL_CRF_B_FILLER] = 32768; }
+  t_ill_f15 := [2] u8.[DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_ill_f15[..], post60[0..<30], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP;
+  t_repar_ill_f15 := [4] u8.[DCL_CRF_KEEP, DCL_CRF_B_REPAR, DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_repar_ill_f15[..], post60[..], lk0[..], out4[..]) == 4
+    && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_eos1_f15 := [2] u8.[DCL_CRF_KEEP, DCL_CRF_B_REPAR];
+  #assert dcl_gate_crf15_spans(t_eos1_f15[..], post60[0..<30], lk0[0..<2], out4[0..<2]) == 2
+    && out4[1] == DCL_CRF_KEEP;
+  t_eos0_f15 := [2] u8.[DCL_CRF_B_REPAR, DCL_CRF_I_REPAR];
+  #assert dcl_gate_crf15_spans(t_eos0_f15[..], post60[0..<30], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
+
+  // Legal non-KEEP CRF path posterior sum (`dcl_sum_legal_non_keep_span_q15` + full `[n * 15]` `dcl_gate_crf15_spans`):
+  // P0(B_OPENER=0.60, B_FILLER=0.40), P1(I_OPENER=0.55, I_FILLER=0.45):
+  //   - greedy argmax marginal product = 0.60 * 0.55 = 0.33 (< 0.50)
+  //   - illegal cross path B_OPENER -> I_FILLER excluded
+  //   - legal path sum = P(B_OPENER->I_OPENER) + P(B_FILLER->I_FILLER) = 0.33 + 0.18 = 0.51 >= 0.50!
+  post3: [45] int;
+  post3[DCL_CRF_B_OPENER] = 19661;
+  post3[DCL_CRF_B_FILLER] = 13107;
+  post3[15 + DCL_CRF_I_OPENER] = 18022;
+  post3[15 + DCL_CRF_I_FILLER] = 14746;
+  post3[30 + DCL_CRF_KEEP] = 32768;
+  #assert dcl_sum_legal_non_keep_span_q15(post3[..], 0, -1, 0) == 0;
+  #assert dcl_sum_legal_non_keep_span_q15(post3[..], 13, -1, 0) == 0;
+  #assert dcl_sum_legal_non_keep_span_q15(post3[0..<29], 2, -1, 0) == 0;
+  sum2 := dcl_sum_legal_non_keep_span_q15(post3[0..<30], 2, -1, DCL_CRF_KEEP);
+  #assert sum2 == 16711 && sum2 >= DCL_MIN_SPAN_PROB_Q15;
+  t_multi := [3] u8.[DCL_CRF_B_OPENER, DCL_CRF_I_OPENER, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_multi[..], post3[..], lk0[0..<3], out4[0..<3]) == 1
+    && out4[0] == DCL_CRF_B_OPENER && out4[1] == DCL_CRF_I_OPENER && out4[2] == DCL_CRF_KEEP;
+
+  // Lower I_OPENER=0.10 -> legal sum = 0.60*0.10 + 0.40*0.45 = 0.24 < 0.50 (even though non-KEEP token sums are 1.0 and 0.55!) -> vetoed to KEEP!
+  post3[15 + DCL_CRF_I_OPENER] = 3277;
+  sum2_lo := dcl_sum_legal_non_keep_span_q15(post3[0..<30], 2, -1, DCL_CRF_KEEP);
+  #assert sum2_lo < DCL_MIN_SPAN_PROB_Q15;
+  #assert dcl_gate_crf15_spans(t_multi[..], post3[..], lk0[0..<3], out4[0..<3]) == 3
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
 
   #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[..], out4[..]) == 1;
   #assert out4[0] == DCL_CRF_B_REPAR && out4[2] == DCL_CRF_B_EDIT && out4[3] == DCL_CRF_KEEP;

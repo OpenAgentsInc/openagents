@@ -365,11 +365,20 @@ export function median5Permille(samples: ReadonlyArray<number>): number {
   return Math.trunc(sorted[2]!)
 }
 
+const DOWNGRADE_110M_ELIGIBLE_MODELS = new Set<string>([
+  VOICE_MODEL_PARAKEET_06B_V3_ID,
+  VOICE_MODEL_WHISPER_SMALL_Q5_ID,
+  "psionic-whisper-base-q5_1",
+  VOICE_MODEL_WHISPER_TINY_Q5_ID,
+  "apple-speech-ondevice",
+  "android-speech-ondevice"
+])
+
 export function recommendModelChoiceDowngrade110m(
   activeModelId: string,
   rtfPermilleSamples: ReadonlyArray<number>
 ): boolean {
-  if (activeModelId !== VOICE_MODEL_PARAKEET_06B_V3_ID) return false
+  if (!DOWNGRADE_110M_ELIGIBLE_MODELS.has(activeModelId)) return false
   const med = median5Permille(rtfPermilleSamples)
   return med >= VOICE_RTF_DOWNGRADE_PERMILLE
 }

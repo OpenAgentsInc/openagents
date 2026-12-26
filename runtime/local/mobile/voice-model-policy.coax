@@ -248,6 +248,21 @@ vmp_median5_permille :: (r0: int, r1: int, r2: int, r3: int, r4: int) -> int #ex
   return a[2];
 }
 
+vmp_is_downgrade_eligible_model :: (active_model_id: string) -> bool #effects(reads, traps) {
+  eligible := [6] string.[
+    "psionic-parakeet-tdt-0.6b-v3-q8",
+    "psionic-whisper-small-q5_1",
+    "psionic-whisper-base-q5_1",
+    "psionic-whisper-tiny-q5_1",
+    "apple-speech-ondevice",
+    "android-speech-ondevice"
+  ];
+  for m: eligible {
+    if active_model_id == m { return true; }
+  }
+  return false;
+}
+
 vmp_recommend_downgrade_110m :: (
   active_model_id: string,
   r0: int,
@@ -256,7 +271,7 @@ vmp_recommend_downgrade_110m :: (
   r3: int,
   r4: int
 ) -> bool #export_c #effects(reads, writes, traps) {
-  if active_model_id != "psionic-parakeet-tdt-0.6b-v3-q8" { return false; }
+  if !vmp_is_downgrade_eligible_model(active_model_id) { return false; }
   return vmp_median5_permille(r0, r1, r2, r3, r4) >= VMP_RTF_DOWNGRADE_PERMILLE;
 }
 
@@ -455,6 +470,14 @@ vmp_recommend_downgrade_110m :: (
   #assert vmp_median5_permille(900, 120, 500, 800, 300) == 500;
   #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 900, 120, 499, 800, 300);
   #assert vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 900, 120, 500, 800, 300);
+  #assert vmp_recommend_downgrade_110m("psionic-whisper-small-q5_1", 600, 520, 500, 700, 610);
+  #assert vmp_recommend_downgrade_110m("psionic-whisper-base-q5_1", 600, 520, 500, 700, 610);
+  #assert vmp_recommend_downgrade_110m("psionic-whisper-tiny-q5_1", 600, 520, 500, 700, 610);
+  #assert vmp_recommend_downgrade_110m("apple-speech-ondevice", 600, 520, 500, 700, 610);
+  #assert vmp_recommend_downgrade_110m("android-speech-ondevice", 600, 520, 500, 700, 610);
+  #assert !vmp_recommend_downgrade_110m("psionic-whisper-tiny-q5_1", 499, 400, 499, 500, 500);
   #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-110m-q8", 900, 900, 900, 900, 900);
+  #assert !vmp_recommend_downgrade_110m("psionic-nemotron-streaming-en-q8", 900, 900, 900, 900, 900);
+  #assert !vmp_recommend_downgrade_110m("", 900, 900, 900, 900, 900);
   #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 0, 900, 900, 900, 900);
 }

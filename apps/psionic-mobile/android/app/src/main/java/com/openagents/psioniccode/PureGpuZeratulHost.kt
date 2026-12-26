@@ -136,6 +136,12 @@ class PureGpuZeratulHost {
         var voiceCallVisualConsentKind: String? = null
         var voiceModeOpen: Boolean = false
         var isVoiceListening: Boolean = false
+        var voicePartialPreview: String = ""
+        var voiceActiveModelId: String = PsionicVoiceHost.RECOMMENDED_PARAKEET_MODEL_ID
+        var voiceActiveModelShort: String = "Parakeet 110M"
+        var voiceDowngradeRecommended: Boolean = false
+        var voiceWaitingCellularModelId: String? = null
+        var voiceQuickTileEnabled: Boolean = false
         var gymStage: Int = 0
         var gymProgressPct: Int = 0
         var gymStatusLine: String = "Stage 0/4 · Ready"
@@ -488,6 +494,23 @@ class PureGpuZeratulHost {
 
         fun hasActiveDictationUndo(nowMs: Long = SystemClock.uptimeMillis()): Boolean =
             zeratulSession.hasDictationUndo(nowMs)
+
+        fun captureScreenSnapshotPng(): ByteArray {
+            val w = width.coerceAtLeast(360).coerceAtMost(1440)
+            val h = height.coerceAtLeast(640).coerceAtMost(2880)
+            return runCatching {
+                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                canvas.drawColor(Color.BLACK)
+                if (width > 0 && height > 0) {
+                    draw(canvas)
+                }
+                val bos = java.io.ByteArrayOutputStream()
+                val ok = bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, bos)
+                bmp.recycle()
+                if (ok) bos.toByteArray() else ByteArray(0)
+            }.getOrDefault(ByteArray(0))
+        }
 
         fun feedVoicePcmDirect(rmsQ15: Int, barsQ8: ByteArray, orbState: Int, isOpen: Boolean) {
             zeratulSession.ingestVoicePcm(rmsQ15, barsQ8, orbState, isOpen)
@@ -1282,6 +1305,35 @@ class PureGpuZeratulHost {
                         onUserAction?.invoke("unpair")
                     }
 
+                    val voiceCardY = 250f
+                    val secChipLbl = when {
+                        voiceWaitingCellularModelId != null -> "Use mobile data"
+                        voiceDowngradeRecommended -> "Use 110M"
+                        else -> null
+                    }
+                    val vCardH = if (secChipLbl != null) 104f else 72f
+                    drawSlab(canvas, mx, voiceCardY, mw, vCardH, 12f, cWell, cAccent)
+                    drawText(canvas, "Voice", mx + 12f, voiceCardY + 10f, false, 14f, 600, cInk)
+                    val modelW = mw * 0.54f
+                    drawSlab(canvas, mx + mw - modelW - 8f, voiceCardY + 6f, modelW, 24f, 6f, cBtn, cAccent)
+                    drawText(canvas, voiceActiveModelShort, mx + mw - modelW * 0.5f - 8f, voiceCardY + 11f, true, 10.5f, 500, cAccent, true)
+                    addA11y(4014, "Voice model $voiceActiveModelShort", mx + mw - modelW - 8f, voiceCardY + 6f, modelW, 24f) {
+                        onUserAction?.invoke("cycle_voice_model")
+                    }
+                    val tileLbl = if (voiceQuickTileEnabled) "Quick tile · On" else "Quick tile"
+                    drawSlab(canvas, mx + 8f, voiceCardY + 36f, mw - 16f, 28f, 8f, if (voiceQuickTileEnabled) cBtnPrim else cBtn, if (voiceQuickTileEnabled) cOk else cMuted)
+                    drawText(canvas, tileLbl, mx + mw * 0.5f, voiceCardY + 43f, true, 11f, 500, if (voiceQuickTileEnabled) cOk else cInk, true)
+                    addA11y(4015, tileLbl, mx + 8f, voiceCardY + 36f, mw - 16f, 28f) {
+                        onUserAction?.invoke("toggle_quick_tile")
+                    }
+                    if (secChipLbl != null) {
+                        drawSlab(canvas, mx + 8f, voiceCardY + 70f, mw - 16f, 28f, 8f, cBtnPrim, cAccent)
+                        drawText(canvas, secChipLbl, mx + mw * 0.5f, voiceCardY + 77f, true, 11f, 550, cIce, true)
+                        addA11y(4016, secChipLbl, mx + 8f, voiceCardY + 70f, mw - 16f, 28f) {
+                            onUserAction?.invoke("voice_secondary_chip")
+                        }
+                    }
+
                     val vcallY = vhPt - 196f
                     drawSlab(canvas, mx, vcallY, mw, 38f, 10f, cBtnPrim, cAccent)
                     drawText(canvas, "Voice call", mx + mw * 0.5f, vcallY + 10f, false, 13.5f, 600, cIce, true)
@@ -1444,9 +1496,48 @@ class PureGpuZeratulHost {
             appContext = activity.applicationContext,
             isDebugBuild = BuildConfig.DEBUG
         )
+        class NativeMcpVisualConsentCoordinator {
+            var approvedEpoch: Long = 0L
+                private set
+            var consumed: Boolean = false
+                private set
+            var lastCapturedPngBytes: Int = 0
+                private set
+            var lastCapturedBase64: String? = null
+                private set
+
+            fun resetForCall() {
+                approvedEpoch = 0L
+                consumed = false
+                lastCapturedPngBytes = 0
+                lastCapturedBase64 = null
+            }
+
+            fun approveShareOnce(callEpoch: Long, pngBytes: ByteArray): Boolean {
+                if (pngBytes.isEmpty()) return false
+                if (!PmcNativeBridge.voiceAdmitVisualShareOnce(true, consumed, callEpoch, callEpoch)) {
+                    return false
+                }
+                approvedEpoch = callEpoch
+                consumed = true
+                lastCapturedPngBytes = pngBytes.size
+                lastCapturedBase64 = java.util.Base64.getEncoder().encodeToString(pngBytes)
+                return true
+            }
+
+            fun decline() {
+                approvedEpoch = 0L
+                consumed = false
+            }
+        }
+
         val duplexHost = AudioDuplexHost(context = activity.applicationContext)
         val turnProgressNotifier = TurnProgressNotifier(context = activity.applicationContext)
+        val mcpConsentCoordinator = NativeMcpVisualConsentCoordinator()
         internal var voiceCallEpoch: Long = 0L
+        internal var voiceCallTurnEpoch: Long = 0L
+        internal var voiceCallSpecWords: Int = 0
+        internal var voiceCallSpecJob: Job? = null
         internal var voiceCallApprovedConsumed: Boolean = false
         internal var lastLiveActivityMs: Long = -1L
         internal var lastLiveActivityPhase: String = ""
@@ -1461,11 +1552,28 @@ class PureGpuZeratulHost {
         internal var lastInsertedDictationEpoch: Long = -1L
 
         init {
+            workbenchView.voiceQuickTileEnabled = runCatching {
+                VoiceQuickTileService.isTileEnabled(activity.applicationContext)
+            }.getOrDefault(false)
             workbenchView.onUserAction = { act -> handleUserAction(act) }
             voiceHost.onVoiceEvent = { ev ->
                 activity.runOnUiThread {
                     if (closed) return@runOnUiThread
                     handleVoiceEvent(ev)
+                }
+            }
+            duplexHost.onVoiceEvent = { ev ->
+                activity.runOnUiThread {
+                    if (closed) return@runOnUiThread
+                    handleDuplexVoiceCallEvent(ev)
+                }
+            }
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                val st = runCatching { voiceHost.getStatus() }.getOrNull()
+                if (st != null) {
+                    activity.runOnUiThread {
+                        if (!closed) applyAndroidVoiceStatus(st)
+                    }
                 }
             }
             serverLink.onSseFrame = { frame ->
@@ -1497,7 +1605,9 @@ class PureGpuZeratulHost {
             syncJob?.cancel()
             gymJob?.cancel()
             voiceJob?.cancel()
+            voiceCallSpecJob?.cancel()
             voiceHost.onVoiceEvent = null
+            duplexHost.onVoiceEvent = null
             voiceHost.shutdown()
             duplexHost.stopDuplex()
             activeStreamId?.let { serverLink.closeSseStream(it) }

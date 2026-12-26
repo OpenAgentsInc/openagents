@@ -43,6 +43,15 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         XCTAssertTrue(pmc_voice_is_parakeet_25_lang("de"))
         XCTAssertFalse(pmc_voice_is_parakeet_25_lang("ja"))
         XCTAssertTrue(pmc_voice_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 510, 520, 530, 490, 550))
+        XCTAssertTrue(pmc_voice_recommend_downgrade_110m("psionic-whisper-small-q5_1", 510, 520, 530, 490, 550))
+        XCTAssertTrue(pmc_voice_recommend_downgrade_110m("apple-speech-ondevice", 510, 520, 530, 490, 550))
+        XCTAssertFalse(pmc_voice_recommend_downgrade_110m("psionic-parakeet-tdt-110m-q8", 900, 900, 900, 900, 900))
+        let cycle = PureGpuZeratulViewController.voiceModelCycleOrder(appleSpeechAvailable: true)
+        XCTAssertEqual(cycle.count, 6)
+        XCTAssertTrue(cycle.contains("psionic-parakeet-tdt-110m-q8"))
+        XCTAssertTrue(cycle.contains("psionic-parakeet-tdt-0.6b-v3-q8"))
+        XCTAssertTrue(cycle.contains("psionic-whisper-small-q5_1"))
+        XCTAssertTrue(cycle.contains("psionic-nemotron-streaming-en-q8"))
     }
 
     func testWaveV3RewriteSplitRemoteOriginGateLearnerAndQuickEntryUrl() {
@@ -60,6 +69,27 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         XCTAssertTrue(pmc_voice_admit_remote_asr_url(true, "https://openagents.com/api/v1/audio/transcriptions", ""))
         XCTAssertFalse(pmc_voice_admit_remote_asr_url(false, "https://openagents.com/api/v1/audio/transcriptions", ""))
         XCTAssertFalse(pmc_voice_admit_remote_asr_url(true, "https://api.openai.com/v1/audio/transcriptions", ""))
+        XCTAssertFalse(
+            PsionicVoiceHost.admitRemoteAsrEndpoint(
+                optedIn: true,
+                url: "https://api.openai.com/v1/audio/transcriptions#/api/voice/transcribe",
+                pairedHostOrigin: "https://api.openai.com/v1/audio/transcriptions#"
+            )
+        )
+        XCTAssertFalse(
+            PsionicVoiceHost.admitRemoteAsrEndpoint(
+                optedIn: true,
+                url: "https://generativelanguage.googleapis.com/api/voice/transcribe",
+                pairedHostOrigin: "https://generativelanguage.googleapis.com"
+            )
+        )
+        XCTAssertFalse(
+            PsionicVoiceHost.admitRemoteAsrEndpoint(
+                optedIn: true,
+                url: "https://api.anthropic.com/api/voice/transcribe",
+                pairedHostOrigin: "https://api.anthropic.com"
+            )
+        )
         XCTAssertFalse(pmc_voice_admit_learner_promotion(true, true, 5_000, 2, 8, 8))
         XCTAssertFalse(pmc_voice_admit_learner_promotion(true, false, 5_000, 1, 8, 8))
         XCTAssertTrue(pmc_voice_admit_learner_promotion(true, false, 5_000, 2, 8, 8))
@@ -76,6 +106,18 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         XCTAssertTrue(pmc_voice_admit_long_press_call_ms(650))
         XCTAssertTrue(pmc_voice_admit_realtime_gateway_url("wss://openagents.com/api/v1/realtime", ""))
         XCTAssertFalse(pmc_voice_admit_realtime_gateway_url("wss://generativelanguage.googleapis.com/ws", ""))
+        XCTAssertFalse(
+            pmc_voice_admit_realtime_gateway_url(
+                "wss://generativelanguage.googleapis.com/api/voice/realtime",
+                "wss://generativelanguage.googleapis.com"
+            )
+        )
+        XCTAssertThrowsError(
+            try AudioDuplexHost.admitVoiceEndpoint(
+                rawUrl: "https://api.anthropic.com/api/voice/realtime",
+                pairedCandidateUrls: ["https://api.anthropic.com"]
+            )
+        )
 
         var allowTools = true
         var wasted: Int32 = 0
@@ -100,6 +142,8 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         vc.respondZeratulVisualConsent(shareOnce: true)
         XCTAssertNil(vc.voiceCallVisualConsentKind)
         XCTAssertTrue(vc.voiceCallApprovedConsumed)
+        XCTAssertGreaterThan(vc.voiceCallLastVisualPngBytes, 64)
+        XCTAssertEqual(vc.voiceCallUserCaption, "Shared screen once")
         vc.endZeratulVoiceCall()
         XCTAssertFalse(vc.voiceCallOpen)
     }

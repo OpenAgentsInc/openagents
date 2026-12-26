@@ -1859,6 +1859,54 @@ class PsionicMobileAndroidTest {
         assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(false, "https://openagents.com/api/v1/audio/transcriptions"))
         assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(true, "https://api.openai.com/v1/audio/transcriptions"))
         assertFalse(PmcNativeBridge.voiceAdmitRemoteAsrUrl(true, "https://api.deepgram.com/v1/listen"))
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRemoteAsrUrl(
+                true,
+                "https://api.openai.com/v1/audio/transcriptions#/api/voice/transcribe",
+                "https://api.openai.com/v1/audio/transcriptions#"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRemoteAsrUrl(
+                true,
+                "https://generativelanguage.googleapis.com/api/voice/transcribe",
+                "https://generativelanguage.googleapis.com"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRemoteAsrUrl(
+                true,
+                "https://api.anthropic.com/api/voice/transcribe",
+                "https://api.anthropic.com"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRemoteAsrUrl(
+                true,
+                "https://vertexai.google.com/api/voice/transcribe",
+                "https://vertexai.google.com"
+            )
+        )
+
+        assertTrue(
+            PmcNativeBridge.voiceRecommendDowngrade110m(
+                "psionic-whisper-small-q5_1",
+                520, 510, 500, 600, 580
+            )
+        )
+        assertTrue(
+            PmcNativeBridge.voiceRecommendDowngrade110m(
+                "android-speech-ondevice",
+                520, 510, 500, 600, 580
+            )
+        )
+        assertTrue(
+            ZealotGymHost.CARTRIDGE_SPECS.any {
+                it.id == "oa.zealot.dictation-clean.v1" &&
+                    it.fileName == "oa.zealot.dictation-clean.v1.zct1" &&
+                    it.expectedBytes == 1_766_560L
+            }
+        )
 
         assertFalse(PmcNativeBridge.voiceAdmitLearnerPromotion(true, true, 5_000L, 2, 8, 8))
         assertFalse(PmcNativeBridge.voiceAdmitLearnerPromotion(true, false, 5_000L, 1, 8, 8))
@@ -1873,6 +1921,20 @@ class PsionicMobileAndroidTest {
         assertTrue(PmcNativeBridge.voiceAdmitLongPressCallMs(650L))
         assertTrue(PmcNativeBridge.voiceAdmitRealtimeGatewayUrl("wss://openagents.com/api/v1/realtime"))
         assertFalse(PmcNativeBridge.voiceAdmitRealtimeGatewayUrl("wss://generativelanguage.googleapis.com/ws"))
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRealtimeGatewayUrl(
+                "wss://generativelanguage.googleapis.com/api/voice/realtime",
+                "wss://generativelanguage.googleapis.com"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.voiceAdmitRealtimeGatewayUrl(
+                "wss://api.openai.com/api/voice/realtime",
+                "wss://api.openai.com"
+            )
+        )
+        assertEquals(1, PmcNativeBridge.voiceSpeculativePrefillDecide(360L, 5, true, true, 0, false))
+        assertEquals(3, PmcNativeBridge.voiceSpeculativePrefillDecide(360L, 7, true, true, 5, false))
         assertTrue(PmcNativeBridge.voiceBargeCutoffAdmit(140L, 2, true))
         assertFalse(PmcNativeBridge.voiceBargeCutoffAdmit(250L, 2, true))
         assertTrue(PmcNativeBridge.voiceAdmitVisualShareOnce(true, false, 5L, 5L))

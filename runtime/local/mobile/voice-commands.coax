@@ -161,6 +161,42 @@ vcmd_url_chars_safe :: (s: string) -> bool #effects(reads, traps) {
   return true;
 }
 
+vcmd_eq_ci_low :: (s: string, low: string) -> bool #effects(reads, traps) {
+  if s.count != low.count { return false; }
+  for i: 0..<s.count {
+    if vcmd_ascii_lower(s[i]) != low[i] { return false; }
+  }
+  return true;
+}
+
+vcmd_host_in_domain_ci :: (host: string, dom: string) -> bool #effects(reads, traps) {
+  if vcmd_eq_ci_low(host, dom) { return true; }
+  if host.count > dom.count
+    && host[host.count - dom.count - 1] == '.'
+    && vcmd_eq_ci_low(host[host.count - dom.count..<host.count], dom)
+  {
+    return true;
+  }
+  return false;
+}
+
+vcmd_is_forbidden_cloud_host :: (host: string) -> bool #effects(reads, traps) {
+  doms := [5] string.[
+    "googleapis.com",
+    "openai.com",
+    "deepgram.com",
+    "elevenlabs.io",
+    "anthropic.com"
+  ];
+  for d: doms {
+    if vcmd_host_in_domain_ci(host, d) { return true; }
+  }
+  if host.count >= 10 && vcmd_eq_ci_low(host[0..<9], "vertexai.") {
+    return true;
+  }
+  return false;
+}
+
 vcmd_admit_remote_asr_url :: (
   opted_in: bool,
   url: string,
@@ -172,16 +208,33 @@ vcmd_admit_remote_asr_url :: (
   {
     return true;
   }
-  if paired_host_origin.count >= 10
-    && vcmd_url_chars_safe(paired_host_origin)
-    && (vcmd_starts_with(paired_host_origin, "https://") || vcmd_starts_with(paired_host_origin, "http://"))
-    && url.count == paired_host_origin.count + 21
-    && vcmd_starts_with(url, paired_host_origin)
-    && vcmd_ends_with(url, "/api/voice/transcribe")
-  {
-    return true;
+  if !vcmd_url_chars_safe(paired_host_origin) { return false; }
+  org_len := paired_host_origin.count;
+  if paired_host_origin[org_len - 1] == '/' {
+    org_len -= 1;
   }
-  return false;
+  if org_len < 10 || org_len > 256 { return false; }
+  origin := paired_host_origin[0..<org_len];
+  scheme_len := 7;
+  if vcmd_starts_with(origin, "https://") {
+    scheme_len = 8;
+  } else if !vcmd_starts_with(origin, "http://") {
+    return false;
+  }
+  for i: scheme_len..<org_len {
+    ch := origin[i];
+    if ch == '/' || ch == '?' || ch == '#' { return false; }
+  }
+  host_end := scheme_len;
+  while host_end < org_len && origin[host_end] != ':' {
+    host_end += 1;
+  }
+  if host_end <= scheme_len { return false; }
+  host := origin[scheme_len..<host_end];
+  if vcmd_is_forbidden_cloud_host(host) { return false; }
+  return url.count == org_len + 21
+    && vcmd_starts_with(url, origin)
+    && vcmd_ends_with(url, "/api/voice/transcribe");
 }
 
 vcmd_remote_connect_timeout_ms :: () -> int #export_c #pure {
@@ -306,15 +359,48 @@ vcmd_admit_learner_promotion :: (
   #assert vcmd_admit_remote_asr_url(true, "https://openagents.com/api/v1/audio/transcriptions", "");
   #assert vcmd_admit_remote_asr_url(true, "https://staging.openagents.com/api/v1/audio/transcriptions", "");
   #assert vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe", "http://192.168.1.42:49375");
+  #assert vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe", "http://192.168.1.42:49375/");
+  #assert vcmd_admit_remote_asr_url(true, "http://[::1]:49375/api/voice/transcribe", "http://[::1]:49375");
+  #assert !vcmd_admit_remote_asr_url(true, "http://:49375/api/voice/transcribe", "http://:49375");
   #assert vcmd_admit_remote_asr_url(true, "https://mac.tailnet.ts.net/api/voice/transcribe", "https://mac.tailnet.ts.net");
+  #assert vcmd_admit_remote_asr_url(true, "https://xpenai.com/api/voice/transcribe", "https://xpenai.com");
+  #assert vcmd_admit_remote_asr_url(true, "https://notopenai.com/api/voice/transcribe", "https://notopenai.com");
+  #assert vcmd_admit_remote_asr_url(true, "https://vertexai/api/voice/transcribe", "https://vertexai");
+  #assert vcmd_admit_remote_asr_url(true, "https://vertexai_x/api/voice/transcribe", "https://vertexai_x");
   #assert vcmd_admit_remote_asr_url(true, "http://a.b/api/voice/transcribe", "http://a.b");
   #assert !vcmd_admit_remote_asr_url(true, "http://ab/api/voice/transcribe", "http://ab");
 
-  // Direct third-party STT endpoints and mismatched paths/origins strictly rejected
+  // Direct third-party STT endpoints, `#`/`?`/`/` authority injection, and forbidden cloud pairedHostOrigins strictly rejected
   #assert !vcmd_admit_remote_asr_url(true, "https://api.openai.com/v1/audio/transcriptions", "");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.openai.com/v1/audio/transcriptions#/api/voice/transcribe", "https://api.openai.com/v1/audio/transcriptions#");
+  #assert !vcmd_admit_remote_asr_url(true, "https://mac.tailnet.ts.net#/api/voice/transcribe", "https://mac.tailnet.ts.net#");
+  #assert !vcmd_admit_remote_asr_url(true, "https://mac.tailnet.ts.net?x=/api/voice/transcribe", "https://mac.tailnet.ts.net?x=");
+  #assert !vcmd_admit_remote_asr_url(true, "https://mac.tailnet.ts.net/v1/api/voice/transcribe", "https://mac.tailnet.ts.net/v1");
+  #assert !vcmd_admit_remote_asr_url(true, "https://googleapis.com/api/voice/transcribe", "https://googleapis.com");
+  #assert !vcmd_admit_remote_asr_url(true, "https://generativelanguage.googleapis.com/api/voice/transcribe", "https://generativelanguage.googleapis.com");
+  #assert !vcmd_admit_remote_asr_url(true, "https://openai.com/api/voice/transcribe", "https://openai.com");
+  #assert !vcmd_admit_remote_asr_url(true, "https://API.OPENAI.COM:443/api/voice/transcribe", "https://API.OPENAI.COM:443");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.deepgram.com/api/voice/transcribe", "https://api.deepgram.com");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.elevenlabs.io/api/voice/transcribe", "https://api.elevenlabs.io");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.anthropic.com/api/voice/transcribe", "https://api.anthropic.com");
+  #assert !vcmd_admit_remote_asr_url(true, "https://vertexai.a/api/voice/transcribe", "https://vertexai.a");
   #assert !vcmd_admit_remote_asr_url(true, "https://generativelanguage.googleapis.com/v1beta/models", "");
   #assert !vcmd_admit_remote_asr_url(true, "https://api.deepgram.com/v1/listen", "");
   #assert !vcmd_admit_remote_asr_url(true, "https://api.elevenlabs.io/v1/speech-to-text", "");
+
+  org257: [257] u8;
+  org257[0] = 'h'; org257[1] = 't'; org257[2] = 't'; org257[3] = 'p'; org257[4] = ':'; org257[5] = '/'; org257[6] = '/';
+  for i: 7..<257 { org257[i] = 'h'; }
+  url278: [278] u8;
+  for i: 0..<257 { url278[i] = org257[i]; }
+  suf21 := "/api/voice/transcribe";
+  for i: 0..<21 { url278[257 + i] = suf21[i]; }
+  #assert !vcmd_admit_remote_asr_url(true, cast(string) url278[..], cast(string) org257[..]);
+  org256 := cast(string) org257[0..<256];
+  url277: [277] u8;
+  for i: 0..<256 { url277[i] = org256[i]; }
+  for i: 0..<21 { url277[256 + i] = suf21[i]; }
+  #assert vcmd_admit_remote_asr_url(true, cast(string) url277[..], org256);
   #assert !vcmd_admit_remote_asr_url(true, "ws://192.168.1.42:49375/api/voice/transcribe", "ws://192.168.1.42:49375");
   #assert !vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe/extra", "http://192.168.1.42:49375");
   #assert !vcmd_admit_remote_asr_url(true, "http://evil.example:49375/api/voice/transcribe", "http://192.168.1.42:49375");

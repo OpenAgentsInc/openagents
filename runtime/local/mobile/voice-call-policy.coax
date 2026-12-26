@@ -56,6 +56,47 @@ vcp_admit_long_press_call_ms :: (held_ms: int) -> bool #export_c #pure {
   return held_ms >= VCP_LONG_PRESS_CALL_MIN_MS && held_ms <= 60000;
 }
 
+vcp_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+vcp_eq_ci_low :: (s: string, low: string) -> bool #effects(reads, traps) {
+  if s.count != low.count { return false; }
+  for i: 0..<s.count {
+    if vcp_ascii_lower(s[i]) != low[i] { return false; }
+  }
+  return true;
+}
+
+vcp_host_in_domain_ci :: (host: string, dom: string) -> bool #effects(reads, traps) {
+  if vcp_eq_ci_low(host, dom) { return true; }
+  if host.count > dom.count
+    && host[host.count - dom.count - 1] == '.'
+    && vcp_eq_ci_low(host[host.count - dom.count..<host.count], dom)
+  {
+    return true;
+  }
+  return false;
+}
+
+vcp_is_forbidden_cloud_host :: (host: string) -> bool #effects(reads, traps) {
+  doms := [5] string.[
+    "googleapis.com",
+    "openai.com",
+    "deepgram.com",
+    "elevenlabs.io",
+    "anthropic.com"
+  ];
+  for d: doms {
+    if vcp_host_in_domain_ci(host, d) { return true; }
+  }
+  if host.count >= 10 && vcp_eq_ci_low(host[0..<9], "vertexai.") {
+    return true;
+  }
+  return false;
+}
+
 vcp_admit_realtime_gateway_url :: (
   url: string,
   paired_host_origin: string
@@ -88,6 +129,13 @@ vcp_admit_realtime_gateway_url :: (
     ch := origin[i];
     if ch == '/' || ch == '?' || ch == '#' { return false; }
   }
+  host_end := scheme_len;
+  while host_end < org_len && origin[host_end] != ':' {
+    host_end += 1;
+  }
+  if host_end <= scheme_len { return false; }
+  host := origin[scheme_len..<host_end];
+  if vcp_is_forbidden_cloud_host(host) { return false; }
 
   if !vcp_starts_with(url, origin) { return false; }
   tail := url[org_len..<url.count];
@@ -263,6 +311,21 @@ vcp_admit_nemotron_chunk_budget :: (
   #assert !vcp_admit_realtime_gateway_url("ws:///abcde/api/voice/realtime", "ws:///abcde");
   #assert !vcp_admit_realtime_gateway_url("https:///ab/api/voice/tts", "https:///ab");
   #assert !vcp_admit_realtime_gateway_url("http:///abc/api/voice/tts", "http:///abc");
+  #assert vcp_ascii_lower('@') == '@' && vcp_ascii_lower('A') == 'a' && vcp_ascii_lower('Z') == 'z' && vcp_ascii_lower('[') == '[';
+  #assert vcp_admit_realtime_gateway_url("ws://[::1]:8788/api/voice/realtime", "ws://[::1]:8788");
+  #assert !vcp_admit_realtime_gateway_url("ws://:8788/api/voice/realtime", "ws://:8788");
+  #assert vcp_admit_realtime_gateway_url("wss://xpenai.com/api/voice/realtime", "wss://xpenai.com");
+  #assert vcp_admit_realtime_gateway_url("wss://notopenai.com/api/voice/realtime", "wss://notopenai.com");
+  #assert vcp_admit_realtime_gateway_url("wss://vertexai/api/voice/realtime", "wss://vertexai");
+  #assert vcp_admit_realtime_gateway_url("wss://vertexai_x/api/voice/realtime", "wss://vertexai_x");
+  #assert !vcp_admit_realtime_gateway_url("wss://googleapis.com/api/voice/realtime", "wss://googleapis.com");
+  #assert !vcp_admit_realtime_gateway_url("wss://generativelanguage.googleapis.com/api/voice/realtime", "wss://generativelanguage.googleapis.com");
+  #assert !vcp_admit_realtime_gateway_url("wss://openai.com/api/voice/realtime", "wss://openai.com");
+  #assert !vcp_admit_realtime_gateway_url("wss://API.OPENAI.COM:443/api/voice/realtime", "wss://API.OPENAI.COM:443");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.deepgram.com/api/voice/realtime", "wss://api.deepgram.com");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.elevenlabs.io/api/voice/realtime", "wss://api.elevenlabs.io");
+  #assert !vcp_admit_realtime_gateway_url("wss://api.anthropic.com/api/voice/realtime", "wss://api.anthropic.com");
+  #assert !vcp_admit_realtime_gateway_url("wss://vertexai.a/api/voice/realtime", "wss://vertexai.a");
   #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net/sub/api/voice/realtime", "wss://mac.ts.net/sub");
   #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net?x/api/voice/realtime", "wss://mac.ts.net?x");
   #assert !vcp_admit_realtime_gateway_url("wss://mac.ts.net#x/api/voice/realtime", "wss://mac.ts.net#x");

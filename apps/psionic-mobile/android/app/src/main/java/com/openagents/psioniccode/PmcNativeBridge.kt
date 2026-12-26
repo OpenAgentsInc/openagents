@@ -279,6 +279,14 @@ object PmcNativeBridge {
         correctedLen: Int
     ): Boolean
     private external fun nativeVoiceAdmitLongPressCallMs(heldMs: Long): Boolean
+    private external fun nativeVoiceSpeculativePrefillDecide(
+        quietMs: Long,
+        partialWords: Int,
+        completeSyntax: Boolean,
+        fallingPitch: Boolean,
+        alreadySpecWords: Int,
+        turnEnded: Boolean
+    ): Int
     private external fun nativeVoiceAdmitRealtimeGatewayUrl(
         urlUtf8: ByteArray,
         pairedHostOriginUtf8: ByteArray
@@ -1192,6 +1200,37 @@ object PmcNativeBridge {
     fun voiceAdmitLongPressCallMs(heldMs: Long): Boolean =
         if (nativeLoaded) nativeVoiceAdmitLongPressCallMs(heldMs) else heldMs in 650L..60_000L
 
+    fun voiceSpeculativePrefillDecide(
+        quietMs: Long,
+        partialWords: Int,
+        completeSyntax: Boolean,
+        fallingPitch: Boolean,
+        alreadySpecWords: Int,
+        turnEnded: Boolean
+    ): Int = if (nativeLoaded) {
+        nativeVoiceSpeculativePrefillDecide(
+            quietMs,
+            partialWords,
+            completeSyntax,
+            fallingPitch,
+            alreadySpecWords,
+            turnEnded
+        )
+    } else {
+        when {
+            partialWords !in 0..256 || alreadySpecWords !in 0..256 || quietMs < 0L -> 0
+            turnEnded -> when {
+                partialWords == 0 -> 0
+                alreadySpecWords == partialWords -> 4
+                else -> 5
+            }
+            alreadySpecWords > 0 -> if (partialWords != alreadySpecWords) 3 else 2
+            partialWords < 4 || quietMs < 320L -> 0
+            completeSyntax || fallingPitch || quietMs >= 480L -> 1
+            else -> 0
+        }
+    }
+
     fun voiceAdmitRealtimeGatewayUrl(url: String, pairedHostOrigin: String = ""): Boolean =
         if (nativeLoaded) {
             nativeVoiceAdmitRealtimeGatewayUrl(
@@ -1199,13 +1238,7 @@ object PmcNativeBridge {
                 pairedHostOrigin.toByteArray(Charsets.UTF_8)
             )
         } else {
-            url == "wss://openagents.com/api/v1/realtime" ||
-                url == "wss://staging.openagents.com/api/v1/realtime" ||
-                url == "https://openagents.com/api/v1/realtime" ||
-                url == "https://staging.openagents.com/api/v1/realtime" ||
-                (pairedHostOrigin.trimEnd('/').length in 9..256 &&
-                    (url == "${pairedHostOrigin.trimEnd('/')}/api/voice/realtime" ||
-                        url == "${pairedHostOrigin.trimEnd('/')}/api/voice/tts"))
+            JvmVoiceFallback.admitRealtimeGatewayUrl(url, pairedHostOrigin)
         }
 
     fun voiceBargeCutoffAdmit(cutoffElapsedMs: Long, consecutiveSpeechFrames: Int, echoAdmitted: Boolean): Boolean =
@@ -2002,8 +2035,17 @@ object PmcNativeBridge {
 
         fun isParakeet25Lang(langCode: String): Boolean = langCode in PARAKEET_25_LANGS
 
+        private val DOWNGRADE_ELIGIBLE_MODELS = setOf(
+            "psionic-parakeet-tdt-0.6b-v3-q8",
+            "psionic-whisper-small-q5_1",
+            "psionic-whisper-base-q5_1",
+            "psionic-whisper-tiny-q5_1",
+            "apple-speech-ondevice",
+            "android-speech-ondevice"
+        )
+
         fun recommendDowngrade110m(activeModelId: String, r0: Int, r1: Int, r2: Int, r3: Int, r4: Int): Boolean {
-            if (activeModelId != "psionic-parakeet-tdt-0.6b-v3-q8") return false
+            if (activeModelId !in DOWNGRADE_ELIGIBLE_MODELS) return false
             if (r0 <= 0 || r1 <= 0 || r2 <= 0 || r3 <= 0 || r4 <= 0) return false
             val sorted = intArrayOf(r0, r1, r2, r3, r4).sortedArray()
             return sorted[2] >= 500
@@ -2573,23 +2615,85 @@ object PmcNativeBridge {
             return RewriteThisSplit(false, u.trim(), "")
         }
 
-        fun admitRemoteAsrUrl(optedIn: Boolean, url: String, pairedHostOrigin: String): Boolean {
-            if (!optedIn || url.isEmpty() || url.length > 512 || url.any { it.code < 33 || it.code > 126 }) {
-                return false
+        private val FORBIDDEN_CLOUD_DOMAINS = listOf(
+            "googleapis.com",
+            "openai.com",
+            "deepgram.com",
+            "elevenlabs.io",
+            "anthropic.com"
+        )
+
+        private fun isSafeAsciiUrl(s: String): Boolean {
+            if (s.isEmpty() || s.length > 512) return false
+            if (s.any { it.code <= 32 || it.code >= 127 || it == '\\' || it == '@' }) return false
+            return !s.contains("..")
+        }
+
+        private fun isForbiddenCloudHost(rawHost: String): Boolean {
+            val host = rawHost.lowercase()
+            for (dom in FORBIDDEN_CLOUD_DOMAINS) {
+                if (host == dom || host.endsWith(".$dom")) return true
             }
+            return host.length >= 10 && host.startsWith("vertexai.")
+        }
+
+        private fun extractValidatedOriginHost(origin: String, schemeLen: Int): String? {
+            if (origin.length <= schemeLen) return null
+            val auth = origin.substring(schemeLen)
+            if (auth.isEmpty() || auth.contains('/') || auth.contains('?') || auth.contains('#')) return null
+            val host = if (auth.startsWith("[")) {
+                val close = auth.indexOf(']')
+                if (close <= 1) return null
+                auth.substring(0, close + 1)
+            } else {
+                auth.substringBefore(':')
+            }
+            if (host.isEmpty() || isForbiddenCloudHost(host)) return null
+            return host
+        }
+
+        fun admitRemoteAsrUrl(optedIn: Boolean, url: String, pairedHostOrigin: String): Boolean {
+            if (!optedIn || !isSafeAsciiUrl(url)) return false
             if (url == "https://openagents.com/api/v1/audio/transcriptions" ||
                 url == "https://staging.openagents.com/api/v1/audio/transcriptions"
             ) {
                 return true
             }
-            val trimmedOrigin = pairedHostOrigin.trimEnd('/')
-            if (trimmedOrigin.length < 10 || trimmedOrigin.length > 256) return false
-            if (!trimmedOrigin.startsWith("https://") && !trimmedOrigin.startsWith("http://")) return false
-            val hostPart = trimmedOrigin.substringAfter("://")
-            if (hostPart.isEmpty() || hostPart.contains('/') || hostPart.contains('?') || hostPart.contains('#') || hostPart.contains('@')) {
-                return false
+            if (!isSafeAsciiUrl(pairedHostOrigin)) return false
+            val origin = if (pairedHostOrigin.endsWith("/")) pairedHostOrigin.dropLast(1) else pairedHostOrigin
+            if (origin.length !in 10..256) return false
+            val schemeLen = when {
+                origin.startsWith("https://") -> 8
+                origin.startsWith("http://") -> 7
+                else -> return false
             }
-            return url == "$trimmedOrigin/api/voice/transcribe"
+            if (extractValidatedOriginHost(origin, schemeLen) == null) return false
+            return url == "$origin/api/voice/transcribe"
+        }
+
+        fun admitRealtimeGatewayUrl(url: String, pairedHostOrigin: String): Boolean {
+            if (!isSafeAsciiUrl(url)) return false
+            if (url == "wss://openagents.com/api/v1/realtime" ||
+                url == "wss://staging.openagents.com/api/v1/realtime" ||
+                url == "https://openagents.com/api/v1/realtime" ||
+                url == "https://staging.openagents.com/api/v1/realtime"
+            ) {
+                return true
+            }
+            if (!isSafeAsciiUrl(pairedHostOrigin)) return false
+            val origin = if (pairedHostOrigin.endsWith("/")) pairedHostOrigin.dropLast(1) else pairedHostOrigin
+            if (origin.length !in 9..256) return false
+            val schemeLen = when {
+                origin.startsWith("wss://") -> 6
+                origin.startsWith("ws://") -> 5
+                origin.startsWith("https://") -> 8
+                origin.startsWith("http://") -> 7
+                else -> return false
+            }
+            if (extractValidatedOriginHost(origin, schemeLen) == null) return false
+            if (!url.startsWith(origin)) return false
+            val tail = url.substring(origin.length)
+            return tail == "/api/voice/realtime" || tail == "/api/voice/tts"
         }
 
         fun admitLearnerPromotion(

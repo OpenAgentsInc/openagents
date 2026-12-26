@@ -898,9 +898,13 @@ extension PureGpuZeratulViewController {
             }
 
             my += 76
-            pushSlab(x: mx, y: my, w: mw, h: 72, clip: fullClip, fill: cWell, accent: cAccent, radius: 12, kind: 1, border: 0.28)
+            let secondaryChipLbl: String? = (voiceWaitingCellularModelId != nil)
+                ? "Use mobile data"
+                : (voiceDowngradeRecommended ? "Use 110M" : nil)
+            let voiceCardH: Float = secondaryChipLbl != nil ? 104 : 72
+            pushSlab(x: mx, y: my, w: mw, h: voiceCardH, clip: fullClip, fill: cWell, accent: cAccent, radius: 12, kind: 1, border: 0.28)
             pushText("Voice", x: mx + 12, baselineY: my + 21, style: .sansBold, color: cInk, clip: fullClip)
-            let mBadgeLbl = voiceDownloadPct.map { "Whisper \($0)%" } ?? voiceActiveModelShort
+            let mBadgeLbl = voiceDownloadPct.map { "Pack \($0)%" } ?? voiceActiveModelShort
             let modelBadgeW = atlas.measureWidth(mBadgeLbl, style: .monoStat)
             let mPillW = modelBadgeW + 14
             let mPillX = mx + mw - 8 - mPillW
@@ -922,10 +926,19 @@ extension PureGpuZeratulViewController {
             pushText(sendLbl, x: sendXMenu + (autoW - atlas.measureWidth(sendLbl, style: .monoStat)) * 0.5, baselineY: vbY + 18.5, style: .monoStat, color: voiceSendOnRelease ? cOk : cInk, clip: fullClip)
             hitMenuVoiceSendRect = CGRect(x: CGFloat(sendXMenu), y: CGFloat(vbY), width: CGFloat(autoW), height: 29)
 
+            if let secLbl = secondaryChipLbl {
+                let secY = vbY + 35
+                pushSlab(x: mx + 8, y: secY, w: mw - 16, h: 28, clip: fullClip, fill: cBtnPrim, accent: cWarn, radius: 8, kind: 2, border: 0.52)
+                pushText(secLbl, x: mx + 8 + ((mw - 16) - atlas.measureWidth(secLbl, style: .monoStat)) * 0.5, baselineY: secY + 18, style: .monoStat, color: cIce, clip: fullClip)
+                hitMenuVoiceSecondaryChipRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(secY), width: CGFloat(mw - 16), height: 28)
+            } else {
+                hitMenuVoiceSecondaryChipRect = .zero
+            }
+
             let vcallY = vh - bottomSafe - 184
             let gymY = vh - bottomSafe - 140
             let labY = vh - bottomSafe - 96
-            my += 80
+            my += voiceCardH + 8
             if my + 58 < vcallY {
                 pushText("Recent chats", x: mx, baselineY: my + 12, style: .sansSmall, color: cMuted, clip: fullClip)
                 my += 20

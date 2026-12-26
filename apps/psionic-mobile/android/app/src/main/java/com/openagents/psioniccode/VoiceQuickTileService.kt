@@ -1,7 +1,10 @@
 package com.openagents.psioniccode
 
 import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -20,6 +23,22 @@ class VoiceQuickTileService : TileService() {
 
     companion object {
         const val AUTOSTART_DEEP_LINK = "psionic://voice?autostart=1"
+
+        fun isTileEnabled(context: Context): Boolean {
+            val cn = ComponentName(context, VoiceQuickTileService::class.java)
+            return context.packageManager.getComponentEnabledSetting(cn) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }
+
+        fun setTileEnabled(context: Context, enabled: Boolean) {
+            val cn = ComponentName(context, VoiceQuickTileService::class.java)
+            context.packageManager.setComponentEnabledSetting(
+                cn,
+                if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
 
         fun parseVoiceUri(raw: String?): ParsedVoiceUri {
             val trimmed = raw?.trim().orEmpty()

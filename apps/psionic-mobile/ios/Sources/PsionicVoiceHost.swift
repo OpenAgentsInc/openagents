@@ -52,6 +52,18 @@ final class PsionicVoiceHost: @unchecked Sendable {
     static let nemotronStreamingModelId = "psionic-nemotron-streaming-en-q8"
     static let defaultWhisperFallbackModelId = "psionic-whisper-tiny-q5_1"
 
+    static func admitRemoteAsrEndpoint(
+        optedIn: Bool,
+        url: String,
+        pairedHostOrigin: String = ""
+    ) -> Bool {
+        url.withCString { urlC in
+            pairedHostOrigin.withCString { origC in
+                pmc_voice_admit_remote_asr_url(optedIn, urlC, origC)
+            }
+        }
+    }
+
     static let whisperCatalog: [WhisperPackSpec] = [
         WhisperPackSpec(
             modelId: "psionic-parakeet-tdt-110m-q8",

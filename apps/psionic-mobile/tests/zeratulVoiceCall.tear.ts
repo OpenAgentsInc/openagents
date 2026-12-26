@@ -215,11 +215,36 @@ class ZeratulVoiceCallHarness {
               "wss://macbook.tailnet.ts.net:8788/api/voice/realtime",
               "wss://macbook.tailnet.ts.net:8788"
             )
+            const badForbiddenPaired =
+              admitRealtimeVoiceGatewayUrl(
+                "wss://generativelanguage.googleapis.com/api/voice/realtime",
+                "wss://generativelanguage.googleapis.com"
+              ) ||
+              admitRealtimeVoiceGatewayUrl(
+                "wss://api.openai.com/api/voice/realtime",
+                "wss://api.openai.com"
+              ) ||
+              admitRealtimeVoiceGatewayUrl(
+                "wss://api.anthropic.com/api/voice/realtime",
+                "wss://api.anthropic.com"
+              ) ||
+              admitRealtimeVoiceGatewayUrl(
+                "wss://vertexai.google.com/api/voice/realtime",
+                "wss://vertexai.google.com"
+              )
+            isolated.configureEnvironment({ pairedHostOrigin: "wss://generativelanguage.googleapis.com" })
+            const badCtrlStart = isolated.startCall({
+              workbenchMode: "zeratul",
+              trigger: "menu_voice_call",
+              nowMs: 1_200
+            })
             if (
               badMode.ok ||
               badGoogle.ok ||
+              badCtrlStart.ok ||
               badOpenAi ||
               badEleven ||
+              badForbiddenPaired ||
               !okCloud ||
               !okStaging ||
               !okPaired

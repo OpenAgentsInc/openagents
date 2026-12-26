@@ -45,6 +45,22 @@ export function admitVoiceCallLongPressMs(heldMs: number): boolean {
   return heldMs >= VOICE_CALL_LONG_PRESS_MIN_MS && heldMs <= 60_000
 }
 
+const FORBIDDEN_REALTIME_CLOUD_DOMAINS = [
+  "googleapis.com",
+  "openai.com",
+  "deepgram.com",
+  "elevenlabs.io",
+  "anthropic.com"
+] as const
+
+function isForbiddenRealtimeCloudHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase()
+  for (const dom of FORBIDDEN_REALTIME_CLOUD_DOMAINS) {
+    if (host === dom || host.endsWith(`.${dom}`)) return true
+  }
+  return host.length >= 10 && host.startsWith("vertexai.")
+}
+
 export function admitRealtimeVoiceGatewayUrl(
   url: string,
   pairedHostOrigin: string = ""
@@ -76,6 +92,18 @@ export function admitRealtimeVoiceGatewayUrl(
     hostAuthority.includes("?") ||
     hostAuthority.includes("#")
   ) {
+    return false
+  }
+  let host = hostAuthority
+  if (hostAuthority.startsWith("[")) {
+    const closeIdx = hostAuthority.indexOf("]")
+    if (closeIdx <= 1) return false
+    host = hostAuthority.slice(0, closeIdx + 1)
+  } else {
+    const colonIdx = hostAuthority.indexOf(":")
+    host = colonIdx >= 0 ? hostAuthority.slice(0, colonIdx) : hostAuthority
+  }
+  if (host.length === 0 || isForbiddenRealtimeCloudHost(host)) {
     return false
   }
   if (!url.startsWith(origin)) return false

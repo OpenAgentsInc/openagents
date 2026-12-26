@@ -348,9 +348,12 @@ import {
 } from "./zeratulMode.ts"
 import {
   collectVoiceWorkspaceVocabulary,
+  type DictationCorrectionLearner,
   VoiceDictationController,
   type VoiceDictationViewSnapshot,
-  type VoiceLanguageCode
+  type VoiceLanguageCode,
+  type VoiceRemoteAsrRouter,
+  type ZeratulVoiceCallController
 } from "./voiceDictationController.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
@@ -645,7 +648,11 @@ export const MobileMsg = UiSchema.TaggedEnum({
   OpenZeratulVoiceSheetRequested: {},
   CloseZeratulVoiceSheetRequested: {},
   ZeratulSelectVoiceModel: { modelId: Schema.String },
-  ZeratulPrepareVoiceModelRequested: { modelId: Schema.String },
+  ZeratulPrepareVoiceModelRequested: {
+    modelId: Schema.String,
+    allowCellular: Schema.optional(Schema.Boolean)
+  },
+  ZeratulRecoverRemoteVoiceRequested: {},
   ZeratulSelectVoiceLanguage: { language: Schema.String },
   ZeratulSelectVoiceStyle: { style: Schema.Literals(["code", "prose", "verbatim"]) },
   ZeratulToggleSendOnRelease: {},
@@ -1178,6 +1185,12 @@ const voiceController = new MobileVoiceDuplexController()
 const zeratulDictationController = new VoiceDictationController()
 export const getZeratulVoiceDictationController = (): VoiceDictationController =>
   zeratulDictationController
+export const getZeratulDictationLearner = (): DictationCorrectionLearner =>
+  zeratulDictationController.learner
+export const getZeratulRemoteAsrRouter = (): VoiceRemoteAsrRouter =>
+  zeratulDictationController.remoteRouter
+export const getZeratulVoiceCallController = (): ZeratulVoiceCallController =>
+  zeratulDictationController.voiceCall
 const liveActivityController = new LiveActivityThrottleController()
 const clientMcpCoordinator = new MobileClientMcpConsentCoordinator({
   capturePhoto: async () => {
@@ -3075,9 +3088,20 @@ const ZeratulRefreshVoiceStatusCommand = Command.make(
 
 const ZeratulPrepareVoiceModelCommand = Command.make(
   "psionic-mobile/ZeratulPrepareVoiceModel",
-  { args: { modelId: Schema.String }, mode: "switch" },
-  ({ modelId }) =>
-    Effect.tryPromise(() => mobileBridge.prepareVoiceModel({ modelId })).pipe(
+  {
+    args: {
+      modelId: Schema.String,
+      allowCellular: Schema.optional(Schema.Boolean)
+    },
+    mode: "switch"
+  },
+  ({ modelId, allowCellular }) =>
+    Effect.tryPromise(() =>
+      mobileBridge.prepareVoiceModel({
+        modelId,
+        allowCellular: allowCellular === true
+      })
+    ).pipe(
       Effect.match({
         onSuccess: (status) =>
           MobileMsg.ZeratulVoiceStatusSynced({ status, errorNotice: undefined }),
@@ -8841,9 +8865,9 @@ export const PsionicMobileApp = Html.component({
       return $.set({
         ...$.model,
         zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
-      }).run(ZeratulPrepareVoiceModelCommand.make({ modelId }))
+      }).run(ZeratulPrepareVoiceModelCommand.make({ modelId, allowCellular: false }))
     },
-    ZeratulPrepareVoiceModelRequested: ($, { modelId }) => {
+    ZeratulPrepareVoiceModelRequested: ($, { modelId, allowCellular }) => {
       triggerMobileHaptic("medium")
       zeratulDictationController.markPreparingModel(modelId)
       zeratulDictationController.updateSettings({ modelId })
@@ -8851,7 +8875,24 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
         errorNotice: undefined
-      }).run(ZeratulPrepareVoiceModelCommand.make({ modelId }))
+      }).run(
+        ZeratulPrepareVoiceModelCommand.make({
+          modelId,
+          allowCellular: allowCellular === true
+        })
+      )
+    },
+    ZeratulRecoverRemoteVoiceRequested: ($) => {
+      triggerMobileHaptic("light")
+      const rec = zeratulDictationController.recoverRemoteDictationOnDevice({
+        fallbackDraft: readLiveComposerDraft($.model.composerDraft)
+      })
+      return $.set({
+        ...$.model,
+        ...(rec.nextDraft !== undefined ? { composerDraft: rec.nextDraft } : {}),
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+        errorNotice: undefined
+      })
     },
     ZeratulSelectVoiceLanguage: ($, { language }) => {
       zeratulDictationController.updateSettings({ language: language as VoiceLanguageCode })
@@ -9979,6 +10020,10 @@ export const PsionicMobileApp = Html.component({
       // while the turn is in flight is NEVER wiped when PromptQueued resolves asynchronously.
       if (rawLiveDraft.length > 0) {
         writeLiveComposerDraft("")
+      }
+      const learned = zeratulDictationController.observeSubmittedComposerDraft(rawLiveDraft)
+      if (learned.promotedCount > 0 && learned.vocabularyTsv.length > 0) {
+        void mobileBridge.setVoiceVocabulary(learned.vocabularyTsv).catch(() => undefined)
       }
       zeratulDictationController.invalidateUndoOnManualEdit()
       triggerMobileHaptic("medium")
@@ -16990,10 +17035,14 @@ export const PsionicMobileApp = Html.component({
                 prepareProgressPct: (
                   model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined
                 )?.prepareProgressPct,
+                canRecoverRemoteOnDevice: (
+                  model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined
+                )?.canRecoverRemoteOnDevice,
                 onClose: MobileMsg.CloseZeratulVoiceSheetRequested(),
                 onSelectModel: (modelId) => MobileMsg.ZeratulSelectVoiceModel({ modelId }),
-                onPrepareModel: (modelId) =>
-                  MobileMsg.ZeratulPrepareVoiceModelRequested({ modelId }),
+                onPrepareModel: (modelId, allowCellular) =>
+                  MobileMsg.ZeratulPrepareVoiceModelRequested({ modelId, allowCellular }),
+                onRecoverRemoteOnDevice: MobileMsg.ZeratulRecoverRemoteVoiceRequested(),
                 onSelectLanguage: (language) =>
                   MobileMsg.ZeratulSelectVoiceLanguage({ language }),
                 onSelectStyle: (style) => MobileMsg.ZeratulSelectVoiceStyle({ style }),

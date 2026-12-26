@@ -24,13 +24,22 @@ enum AudioDuplexError: LocalizedError {
 final class AudioDuplexHost {
     static let defaultGatewayUrl = "https://openagents.com/api/v1"
     private static let forbiddenHosts: Set<String> = [
-        "generativelanguage.googleapis.com",
-        "aiplatform.googleapis.com",
         "googleapis.com",
-        "api.openai.com",
-        "api.elevenlabs.io",
-        "api.deepgram.com"
+        "openai.com",
+        "elevenlabs.io",
+        "deepgram.com",
+        "anthropic.com"
     ]
+
+    private static func isForbiddenCloudHost(_ rawHost: String) -> Bool {
+        let host = rawHost.lowercased()
+        for forbidden in forbiddenHosts {
+            if host == forbidden || host.hasSuffix(".\(forbidden)") {
+                return true
+            }
+        }
+        return host.count >= 10 && host.hasPrefix("vertexai.")
+    }
 
     var onVoiceEvent: (([String: Any]) -> Void)?
 
@@ -64,34 +73,45 @@ final class AudioDuplexHost {
         let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
+              let rawScheme = url.scheme,
               let host = url.host?.lowercased()
         else {
             throw AudioDuplexError.forbiddenEndpoint("Malformed voice gateway URL")
         }
 
-        for forbidden in forbiddenHosts {
-            if host == forbidden || host.hasSuffix(".\(forbidden)") {
-                throw AudioDuplexError.forbiddenEndpoint(
-                    "Direct upstream host '\(host)' is forbidden; route via https://openagents.com/api/v1"
-                )
-            }
+        let scheme = rawScheme.lowercased()
+        guard scheme == "https" || scheme == "http" || scheme == "wss" || scheme == "ws" else {
+            throw AudioDuplexError.forbiddenEndpoint("Malformed voice gateway URL")
         }
 
-        if scheme == "https",
+        if isForbiddenCloudHost(host) {
+            throw AudioDuplexError.forbiddenEndpoint(
+                "Direct upstream host '\(host)' is forbidden; route via https://openagents.com/api/v1"
+            )
+        }
+
+        if (scheme == "https" || scheme == "wss"),
            host == "openagents.com" || host == "staging.openagents.com",
            url.path == "/api/v1" || url.path.hasPrefix("/api/v1/")
         {
             return url
         }
 
-        let targetOrigin = "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+        let normScheme = (scheme == "wss") ? "https" : (scheme == "ws" ? "http" : scheme)
+        let targetOrigin = "\(normScheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
         for candidate in pairedCandidateUrls {
-            if let candUrl = URL(string: candidate),
-               let candScheme = candUrl.scheme?.lowercased(),
-               let candHost = candUrl.host?.lowercased()
+            let trimmedCand = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedCand.contains("#") || trimmedCand.contains("?") || trimmedCand.contains("@") || trimmedCand.contains("\\") {
+                continue
+            }
+            if let candUrl = URL(string: trimmedCand),
+               let candSchemeRaw = candUrl.scheme?.lowercased(),
+               let candHost = candUrl.host?.lowercased(),
+               !isForbiddenCloudHost(candHost)
             {
+                let candPath = candUrl.path
+                if !candPath.isEmpty && candPath != "/" { continue }
+                let candScheme = (candSchemeRaw == "wss") ? "https" : (candSchemeRaw == "ws" ? "http" : candSchemeRaw)
                 let candOrigin = "\(candScheme)://\(candHost)\(candUrl.port.map { ":\($0)" } ?? "")"
                 if candOrigin == targetOrigin {
                     return url
@@ -233,6 +253,35 @@ final class AudioDuplexHost {
         if wasRunning {
             emitEvent(["kind": "state", "state": "idle"])
         }
+    }
+
+    @discardableResult
+    func sendVisualFrameOnce(kind: String, pngData: Data, callEpoch: Int64) -> Bool {
+        guard !pngData.isEmpty else { return false }
+        let payload: [String: Any] = [
+            "type": "visual_frame_once",
+            "kind": kind,
+            "mimeType": "image/png",
+            "byteLength": pngData.count,
+            "callEpoch": callEpoch,
+            "dataBase64": pngData.base64EncodedString()
+        ]
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: jsonData, encoding: .utf8)
+        else {
+            return false
+        }
+        stateLock.lock()
+        let ws = webSocketTask
+        stateLock.unlock()
+        ws?.send(.string(jsonStr)) { _ in }
+        emitEvent([
+            "kind": "visual_frame_sent",
+            "sourceKind": kind,
+            "byteLength": pngData.count,
+            "callEpoch": callEpoch
+        ])
+        return true
     }
 
     func recordSpeakerPlaybackRmsQ15(_ rmsQ15: Int64, nowUptimeMs: Int64 = AudioDuplexHost.uptimeMs()) {

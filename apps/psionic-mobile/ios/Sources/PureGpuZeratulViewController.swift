@@ -159,6 +159,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case menuComputeCloud
         case menuComputeTee
         case menuVoiceModel
+        case menuVoiceSecondaryChip
         case menuVoiceStyle
         case menuVoiceSendOnRelease
         case menuSelectSession(Int)
@@ -321,7 +322,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var voiceListeningStartedAt: CFTimeInterval = 0
     var voiceLastSpeechAt: CFTimeInterval = 0
     var voiceHeardSpeechInEpoch = false
+    var voiceActiveModelId: String = "apple-speech-ondevice"
     var voiceActiveModelShort: String = "On-device"
+    var voiceDowngradeRecommended: Bool = false
+    var voiceWaitingCellularModelId: String?
     var voiceLastDecodeMs: Int = 0
     var voiceDownloadPct: Int?
     var voicePartialPreview: String = ""
@@ -364,11 +368,46 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitMenuComputeCloudRect: CGRect = .zero
     var hitMenuComputeTeeRect: CGRect = .zero
     var hitMenuVoiceModelRect: CGRect = .zero
+    var hitMenuVoiceSecondaryChipRect: CGRect = .zero
     var hitMenuVoiceStyleRect: CGRect = .zero
     var hitMenuVoiceSendRect: CGRect = .zero
     var hitMenuVoiceCallRect: CGRect = .zero
 
     // Wave V4 (#15076) Full-Screen 120 Hz Pure-OLED `#000000` Zeratul Voice Call State
+    final class NativeMcpVisualConsentCoordinator {
+        private(set) var approvedEpoch: Int64 = 0
+        private(set) var consumed: Bool = false
+        private(set) var lastCapturedPngBytes: Int = 0
+        private(set) var lastCapturedBase64: String?
+
+        func resetForCall(epoch: Int64) {
+            approvedEpoch = 0
+            consumed = false
+            lastCapturedPngBytes = 0
+            lastCapturedBase64 = nil
+            _ = epoch
+        }
+
+        func approveShareOnce(kind: String, callEpoch: Int64, pngData: Data) -> Bool {
+            guard !pngData.isEmpty else { return false }
+            guard pmc_voice_admit_visual_share_once(true, consumed, callEpoch, callEpoch) else {
+                return false
+            }
+            approvedEpoch = callEpoch
+            consumed = true
+            lastCapturedPngBytes = pngData.count
+            lastCapturedBase64 = pngData.base64EncodedString()
+            _ = kind
+            return true
+        }
+
+        func decline() {
+            approvedEpoch = 0
+            consumed = false
+        }
+    }
+
+    let mcpConsentCoordinator = NativeMcpVisualConsentCoordinator()
     var voiceCallOpen = false
     var voiceCallAnim: Float = 0, voiceCallVel: Float = 0
     var voiceCallPhase: String = "listening" // listening | thinking | speaking
@@ -378,6 +417,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var voiceCallUserCaption: String = ""
     var voiceCallAssistantCaption: String = ""
     var voiceCallSpecWords: Int = 0
+    var voiceCallSpecText: String = ""
+    var voiceCallSpecPrefillTask: Task<Void, Never>?
+    var voiceCallLastVisualPngBytes: Int = 0
     var voiceCallBargeCount: Int = 0
     var voiceCallVisualConsentKind: String?
     var voiceCallApprovedOnceEpoch: Int64 = 0
@@ -764,6 +806,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     func applyVoiceStatusModelBadge(_ status: [String: Any]) {
         let mid = (status["activeModelId"] as? String) ?? ""
+        if !mid.isEmpty {
+            voiceActiveModelId = mid
+        }
+        voiceDowngradeRecommended = (status["modelChoiceDowngradeRecommended"] as? Bool) ?? false
         switch mid {
         case "psionic-parakeet-tdt-110m-q8": voiceActiveModelShort = "Parakeet 110M"
         case "psionic-parakeet-tdt-0.6b-v3-q8": voiceActiveModelShort = "Parakeet 0.6B"
@@ -940,21 +986,59 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
-    func switchOrPrepareVoiceModel() {
-        let targetId = (voiceActiveModelShort == "Apple Speech")
-            ? PsionicVoiceHost.defaultWhisperFallbackModelId
-            : (AppleOnDeviceSpeechBootstrap.isAvailable() ? PsionicVoiceHost.appleSpeechModelId : PsionicVoiceHost.defaultWhisperFallbackModelId)
+    nonisolated static func voiceModelCycleOrder(appleSpeechAvailable: Bool) -> [String] {
+        var ids = [
+            PsionicVoiceHost.recommendedParakeetModelId,
+            PsionicVoiceHost.proParakeetModelId,
+            "psionic-whisper-small-q5_1",
+            PsionicVoiceHost.nemotronStreamingModelId,
+            PsionicVoiceHost.defaultWhisperFallbackModelId
+        ]
+        if appleSpeechAvailable {
+            ids.append(PsionicVoiceHost.appleSpeechModelId)
+        }
+        return ids
+    }
+
+    func switchOrPrepareVoiceModel(allowCellularOverride: Bool = false, explicitTargetId: String? = nil) {
+        let cycle = Self.voiceModelCycleOrder(appleSpeechAvailable: AppleOnDeviceSpeechBootstrap.isAvailable())
+        let targetId: String
+        if let exp = explicitTargetId, !exp.isEmpty {
+            targetId = exp
+        } else if let idx = cycle.firstIndex(of: voiceActiveModelId) {
+            targetId = cycle[(idx + 1) % cycle.count]
+        } else {
+            targetId = cycle[0]
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let status = try? await self.voiceHost.prepareModel(
-                modelId: targetId,
-                preferredBackendOverride: nil,
-                seedLocalPath: nil,
-                baseUrlOverride: nil,
-                allowCellular: true
-            ) {
+            do {
+                let status = try await self.voiceHost.prepareModel(
+                    modelId: targetId,
+                    preferredBackendOverride: nil,
+                    seedLocalPath: nil,
+                    baseUrlOverride: nil,
+                    allowCellular: allowCellularOverride
+                )
+                self.voiceWaitingCellularModelId = nil
                 self.applyVoiceStatusModelBadge(status)
+                self.wakeRenderLoop()
+            } catch {
+                let status = await self.voiceHost.getStatus()
+                if ((status["meteredNetwork"] as? Bool) ?? false) && !allowCellularOverride {
+                    self.voiceWaitingCellularModelId = targetId
+                }
+                self.applyVoiceStatusModelBadge(status)
+                self.wakeRenderLoop()
             }
+        }
+    }
+
+    func handleVoiceSecondaryMenuAction() {
+        if let blockedModel = voiceWaitingCellularModelId {
+            switchOrPrepareVoiceModel(allowCellularOverride: true, explicitTargetId: blockedModel)
+        } else if voiceDowngradeRecommended {
+            switchOrPrepareVoiceModel(allowCellularOverride: false, explicitTargetId: PsionicVoiceHost.recommendedParakeetModelId)
         }
     }
 
@@ -1007,9 +1091,14 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         voiceCallPhase = "listening"
         voiceCallMuted = false
         voiceCallSpecWords = 0
+        voiceCallSpecText = ""
+        voiceCallSpecPrefillTask?.cancel()
+        voiceCallSpecPrefillTask = nil
+        voiceCallLastVisualPngBytes = 0
         voiceCallVisualConsentKind = nil
         voiceCallApprovedOnceEpoch = 0
         voiceCallApprovedConsumed = false
+        mcpConsentCoordinator.resetForCall(epoch: voiceCallEpoch)
         if voiceCallUserCaption.isEmpty {
             voiceCallUserCaption = ""
             voiceCallAssistantCaption = ""
@@ -1019,13 +1108,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         wakeRenderLoop()
         syncVoiceCallLiveActivity(phase: "running", stepLabel: "Voice call · Listening")
 
-        let pairedUrls = KeychainHostVault.shared.loadHosts().flatMap { $0.candidateUrls.map { $0.url } }
+        let storedHosts = KeychainHostVault.shared.loadHosts()
+        let pairedUrls = storedHosts.flatMap { $0.candidateUrls.map { $0.url } }
+        let cloudToken = KeychainHostVault.shared.loadCloudVault()?.accessToken
+        let pairedToken = (storedHosts.first(where: { $0.hostId == activeHostId }) ?? storedHosts.first)?.sessionToken
+        let resolvedAuthToken = (cloudToken?.isEmpty == false ? cloudToken : pairedToken)
         Task { @MainActor [weak self] in
             guard let self, self.voiceCallOpen else { return }
             _ = try? await self.duplexHost.startDuplex(
                 gatewayUrl: AudioDuplexHost.defaultGatewayUrl,
                 pairedCandidateUrls: pairedUrls,
-                authToken: nil,
+                authToken: resolvedAuthToken,
                 echoTailMs: 180,
                 noiseFloorRms: 492
             )
@@ -1039,9 +1132,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         voiceCallTurnEpoch &+= 1
         voiceCallMuted = false
         voiceCallSpecWords = 0
+        voiceCallSpecText = ""
+        voiceCallSpecPrefillTask?.cancel()
+        voiceCallSpecPrefillTask = nil
         voiceCallVisualConsentKind = nil
         voiceCallApprovedOnceEpoch = 0
         voiceCallApprovedConsumed = false
+        mcpConsentCoordinator.decline()
         voiceEnergyLive = 0
         voiceBarsTarget = Array(repeating: 0, count: 16)
         duplexHost.stopDuplex()
@@ -1069,27 +1166,106 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         wakeRenderLoop()
     }
 
+    func captureCurrentScreenSnapshotPng() -> Data {
+        loadViewIfNeeded()
+        let rawBounds = view.bounds
+        let captureRect = (rawBounds.width >= 16 && rawBounds.height >= 16)
+            ? rawBounds
+            : CGRect(x: 0, y: 0, width: 390, height: 844)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: captureRect, format: format)
+        return renderer.pngData { ctx in
+            UIColor.black.setFill()
+            ctx.fill(captureRect)
+            if view.window != nil {
+                _ = view.drawHierarchy(in: captureRect, afterScreenUpdates: false)
+            } else {
+                view.layer.render(in: ctx.cgContext)
+            }
+        }
+    }
+
     func respondZeratulVisualConsent(shareOnce: Bool) {
         let pendingKind = voiceCallVisualConsentKind
         voiceCallVisualConsentKind = nil
-        if shareOnce, pendingKind != nil, voiceCallOpen {
-            voiceCallApprovedOnceEpoch = voiceCallEpoch
-            voiceCallApprovedConsumed = false
-            if pmc_voice_admit_visual_share_once(true, voiceCallApprovedConsumed, voiceCallApprovedOnceEpoch, voiceCallEpoch) {
+        if shareOnce, let kind = pendingKind, voiceCallOpen {
+            let pngData = captureCurrentScreenSnapshotPng()
+            if !pngData.isEmpty,
+               mcpConsentCoordinator.approveShareOnce(kind: kind, callEpoch: voiceCallEpoch, pngData: pngData),
+               duplexHost.sendVisualFrameOnce(kind: kind, pngData: pngData, callEpoch: voiceCallEpoch)
+            {
+                voiceCallApprovedOnceEpoch = voiceCallEpoch
                 voiceCallApprovedConsumed = true
-                voiceCallUserCaption = pendingKind == "camera" ? "Shared camera frame once" : "Shared screen once"
+                voiceCallLastVisualPngBytes = pngData.count
+                voiceCallUserCaption = kind == "camera" ? "Shared camera frame once" : "Shared screen once"
+            } else {
+                voiceCallApprovedOnceEpoch = 0
+                voiceCallApprovedConsumed = false
+                voiceCallLastVisualPngBytes = 0
+                mcpConsentCoordinator.decline()
+                voiceCallUserCaption = "Capture unavailable"
             }
         } else {
             voiceCallApprovedOnceEpoch = 0
             voiceCallApprovedConsumed = false
+            voiceCallLastVisualPngBytes = 0
+            mcpConsentCoordinator.decline()
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         wakeRenderLoop()
     }
 
-    private func handleDuplexVoiceCallEvent(_ ev: [String: Any]) {
+    private func startOrCancelSpeculativePrefill(action: Int32, text: String, turnEpoch: Int64) {
+        if action == 1 {
+            voiceCallSpecPrefillTask?.cancel()
+            guard let hostId = activeHostId, let sessionId = activeSessionId else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            voiceCallSpecPrefillTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let safe = await self.scrubPromptViaZealot(trimmed)
+                guard !Task.isCancelled, self.voiceCallOpen, self.voiceCallTurnEpoch == turnEpoch else { return }
+                let bodyObj: [String: Any] = [
+                    "prompt": safe,
+                    "speculative": true,
+                    "allowSideEffectTools": false,
+                    "turnEpoch": turnEpoch
+                ]
+                guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj),
+                      let bodyStr = String(data: bodyData, encoding: .utf8)
+                else { return }
+                _ = try? await self.serverLink.performAuthenticatedRequest(
+                    hostId: hostId,
+                    method: "POST",
+                    path: "/api/session/\(sessionId)/prefill",
+                    query: nil,
+                    body: bodyStr,
+                    timeoutMs: 4000
+                )
+            }
+        } else if action == 3 {
+            voiceCallSpecPrefillTask?.cancel()
+            voiceCallSpecPrefillTask = nil
+            if let hostId = activeHostId, let sessionId = activeSessionId {
+                Task { @MainActor [weak self] in
+                    _ = try? await self?.serverLink.performAuthenticatedRequest(
+                        hostId: hostId,
+                        method: "POST",
+                        path: "/api/session/\(sessionId)/prefill/cancel",
+                        query: nil,
+                        body: "{}",
+                        timeoutMs: 2500
+                    )
+                }
+            }
+        }
+    }
+
+    func handleDuplexVoiceCallEvent(_ ev: [String: Any]) {
         guard voiceCallOpen else { return }
-        let type = (ev["type"] as? String) ?? ""
+        let type = (ev["type"] as? String) ?? (ev["kind"] as? String) ?? ""
         if type == "vad" {
             if !voiceCallMuted, let rms = (ev["micRms"] as? NSNumber)?.intValue {
                 voiceEnergyLive = min(max(Float(rms) / 8192.0, 0), 1)
@@ -1099,6 +1275,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if pmc_voice_barge_cutoff_admit(120, 2, true) {
                 voiceCallBargeCount += 1
                 voiceCallTurnEpoch &+= 1
+                voiceCallSpecWords = 0
+                voiceCallSpecText = ""
+                startOrCancelSpeculativePrefill(action: 3, text: "", turnEpoch: voiceCallTurnEpoch)
                 voiceCallPhase = "listening"
                 voiceCallAssistantCaption = ""
                 Task { @MainActor in await self.abortActiveTurn() }
@@ -1113,9 +1292,30 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             let act = pmc_voice_speculative_prefill_decide(360, Int32(words), true, false, Int32(voiceCallSpecWords), false, &allowTools, &wasted)
             if act == 1 {
                 voiceCallSpecWords = words
+                voiceCallSpecText = txt
+                startOrCancelSpeculativePrefill(action: 1, text: txt, turnEpoch: voiceCallTurnEpoch)
             } else if act == 3 {
                 voiceCallSpecWords = 0
+                voiceCallSpecText = ""
                 voiceCallTurnEpoch &+= 1
+                startOrCancelSpeculativePrefill(action: 3, text: "", turnEpoch: voiceCallTurnEpoch)
+            }
+            wakeRenderLoop()
+        } else if type == "final_transcript", let txt = ev["text"] as? String {
+            let trimmed = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            voiceCallUserCaption = trimmed
+            let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
+            var allowTools = false
+            var wasted: Int32 = 0
+            let act = pmc_voice_speculative_prefill_decide(480, Int32(words), true, true, Int32(voiceCallSpecWords), true, &allowTools, &wasted)
+            voiceCallSpecPrefillTask?.cancel()
+            voiceCallSpecPrefillTask = nil
+            voiceCallSpecWords = 0
+            voiceCallSpecText = ""
+            if act == 4 || act == 5 {
+                voiceCallPhase = "thinking"
+                Task { @MainActor in await self.sendPromptToActiveSession(trimmed) }
             }
             wakeRenderLoop()
         }

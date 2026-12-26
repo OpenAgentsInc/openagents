@@ -138,6 +138,50 @@ function isUrlSafe(url: string): boolean {
   return !url.includes("..")
 }
 
+const FORBIDDEN_CLOUD_ASR_DOMAINS = [
+  "googleapis.com",
+  "openai.com",
+  "deepgram.com",
+  "elevenlabs.io",
+  "anthropic.com"
+] as const
+
+function isForbiddenCloudHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase()
+  for (const dom of FORBIDDEN_CLOUD_ASR_DOMAINS) {
+    if (host === dom || host.endsWith(`.${dom}`)) return true
+  }
+  return host.length >= 10 && host.startsWith("vertexai.")
+}
+
+function parseAdmittedPairedHttpOrigin(rawOrigin: string): string | null {
+  if (!isUrlSafe(rawOrigin)) return null
+  const origin = rawOrigin.endsWith("/") ? rawOrigin.slice(0, -1) : rawOrigin
+  if (origin.length < 10 || origin.length > 256) return null
+  const schemeLen = origin.startsWith("https://") ? 8 : origin.startsWith("http://") ? 7 : 0
+  if (schemeLen === 0) return null
+  const authority = origin.slice(schemeLen)
+  if (
+    authority.length === 0 ||
+    authority.includes("/") ||
+    authority.includes("?") ||
+    authority.includes("#")
+  ) {
+    return null
+  }
+  let host = authority
+  if (authority.startsWith("[")) {
+    const closeIdx = authority.indexOf("]")
+    if (closeIdx <= 1) return null
+    host = authority.slice(0, closeIdx + 1)
+  } else {
+    const colonIdx = authority.indexOf(":")
+    host = colonIdx >= 0 ? authority.slice(0, colonIdx) : authority
+  }
+  if (host.length === 0 || isForbiddenCloudHost(host)) return null
+  return origin
+}
+
 export function admitRemoteAsrUrl(
   optedIn: boolean,
   url: string,
@@ -147,15 +191,9 @@ export function admitRemoteAsrUrl(
   if (url === OPENAGENTS_CLOUD_ASR_URL || url === OPENAGENTS_STAGING_ASR_URL) {
     return true
   }
-  if (
-    pairedHostOrigin.length >= 10 &&
-    isUrlSafe(pairedHostOrigin) &&
-    (pairedHostOrigin.startsWith("https://") || pairedHostOrigin.startsWith("http://")) &&
-    url === `${pairedHostOrigin}/api/voice/transcribe`
-  ) {
-    return true
-  }
-  return false
+  const origin = parseAdmittedPairedHttpOrigin(pairedHostOrigin)
+  if (!origin) return false
+  return url === `${origin}/api/voice/transcribe`
 }
 
 export function admitLearnerPromotion(options: {
@@ -298,6 +336,60 @@ export class VoiceCorrectionLearner {
     }
   }
 
+  observeComposerSubmitDiff(options: {
+    readonly submittedText: string
+    readonly nowMs: number
+    readonly isSensitiveField?: boolean | undefined
+  }): { readonly promotedCount: number; readonly vocabularyTsv: string } {
+    if (!this.enabled || options.isSensitiveField || !this.lastInserted) {
+      return { promotedCount: this.promoted.size, vocabularyTsv: this.exportVocabularyTsv() }
+    }
+    const elapsed = options.nowMs - this.lastInserted.insertedAtMs
+    if (elapsed < 0 || elapsed > VOICE_LEARNER_WINDOW_MS) {
+      this.lastInserted = undefined
+      return { promotedCount: this.promoted.size, vocabularyTsv: this.exportVocabularyTsv() }
+    }
+    const beforeWords = this.lastInserted.text.split(/\s+/).filter((w) => w.length > 0)
+    const afterWords = options.submittedText.trim().split(/\s+/).filter((w) => w.length > 0)
+    if (beforeWords.length > 0 && afterWords.length > 0) {
+      let pre = 0
+      while (
+        pre < beforeWords.length &&
+        pre < afterWords.length &&
+        beforeWords[pre] === afterWords[pre]
+      ) {
+        pre += 1
+      }
+      let suf = 0
+      while (
+        suf < beforeWords.length - pre &&
+        suf < afterWords.length - pre &&
+        beforeWords[beforeWords.length - 1 - suf] === afterWords[afterWords.length - 1 - suf]
+      ) {
+        suf += 1
+      }
+      const spokenSeg = beforeWords.slice(pre, beforeWords.length - suf).join(" ")
+      const corrSeg = afterWords.slice(pre, afterWords.length - suf).join(" ")
+      if (
+        spokenSeg &&
+        corrSeg &&
+        spokenSeg.length <= 48 &&
+        corrSeg.length <= 64 &&
+        afterWords.slice(pre, afterWords.length - suf).length <= 2 &&
+        beforeWords.slice(pre, beforeWords.length - suf).length <= 4
+      ) {
+        this.observeUserCorrection({
+          spokenToken: spokenSeg,
+          correctedToken: corrSeg,
+          nowMs: options.nowMs,
+          isSensitiveField: options.isSensitiveField
+        })
+      }
+    }
+    this.lastInserted = undefined
+    return { promotedCount: this.promoted.size, vocabularyTsv: this.exportVocabularyTsv() }
+  }
+
   eraseAll(): void {
     this.strikes.clear()
     this.promoted.clear()
@@ -330,6 +422,8 @@ export class VoiceCorrectionLearner {
     return this.promoted.size
   }
 }
+
+export { VoiceCorrectionLearner as DictationCorrectionLearner }
 
 export type RemoteVoiceRouteKind = "on_device" | "paired_host" | "openagents_cloud"
 
@@ -384,14 +478,15 @@ export class VoiceRemoteAsrRouter {
       this.redactBeforeSend = options.redactBeforeSend
     }
     if (typeof options.pairedHostOrigin === "string") {
-      this.pairedHostOrigin = options.pairedHostOrigin.trim().replace(/\/+$/, "")
+      const raw = options.pairedHostOrigin.trim()
+      this.pairedHostOrigin = raw.endsWith("/") ? raw.slice(0, -1) : raw
     }
   }
 
   resolveTargetUrl(explicitUrl?: string | undefined): string {
-    if (explicitUrl) return explicitUrl
-    if (this.routeKind === "paired_host" && this.pairedHostOrigin) {
-      return `${this.pairedHostOrigin}/api/voice/transcribe`
+    if (explicitUrl !== undefined) return explicitUrl
+    if (this.routeKind === "paired_host") {
+      return this.pairedHostOrigin ? `${this.pairedHostOrigin}/api/voice/transcribe` : ""
     }
     return OPENAGENTS_CLOUD_ASR_URL
   }
@@ -505,3 +600,5 @@ export class VoiceRemoteAsrRouter {
     }
   }
 }
+
+export { VoiceRemoteAsrRouter as RemoteDictationRouter }

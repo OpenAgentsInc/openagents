@@ -312,6 +312,26 @@ class AudioDuplexHost(
         }
     }
 
+    fun sendVisualFrameOnce(kind: String, pngBytes: ByteArray, callEpoch: Long): Boolean {
+        if (pngBytes.isEmpty()) return false
+        val msg = JSONObject()
+            .put("type", "visual_frame_once")
+            .put("kind", kind)
+            .put("mimeType", "image/png")
+            .put("byteLength", pngBytes.size)
+            .put("callEpoch", callEpoch)
+            .put("dataBase64", Base64.getEncoder().encodeToString(pngBytes))
+        webSocket?.send(msg.toString())
+        emitEvent(
+            JSONObject()
+                .put("kind", "visual_frame_sent")
+                .put("sourceKind", kind)
+                .put("byteLength", pngBytes.size)
+                .put("callEpoch", callEpoch)
+        )
+        return true
+    }
+
     fun playPcm16LeChunk(
         pcmBytes: ByteArray,
         nowUptimeMs: Long = SystemClock.elapsedRealtime()
@@ -505,13 +525,20 @@ class AudioDuplexHost(
         const val FRAME_BYTES = FRAME_SAMPLES * 2
 
         private val FORBIDDEN_HOSTS = setOf(
-            "generativelanguage.googleapis.com",
-            "aiplatform.googleapis.com",
             "googleapis.com",
-            "api.openai.com",
-            "api.elevenlabs.io",
-            "api.deepgram.com"
+            "openai.com",
+            "elevenlabs.io",
+            "deepgram.com",
+            "anthropic.com"
         )
+
+        private fun isForbiddenCloudHost(rawHost: String): Boolean {
+            val host = rawHost.lowercase()
+            for (forbidden in FORBIDDEN_HOSTS) {
+                if (host == forbidden || host.endsWith(".$forbidden")) return true
+            }
+            return host.length >= 10 && host.startsWith("vertexai.")
+        }
 
         private fun defaultWsClient(): OkHttpClient =
             OkHttpClient.Builder()
@@ -533,34 +560,49 @@ class AudioDuplexHost(
             } catch (e: Exception) {
                 throw IllegalArgumentException("Voice endpoint URL is malformed", e)
             }
-            val scheme = uri.scheme?.lowercase() ?: ""
-            if (scheme != "https" && scheme != "http") {
-                throw IllegalArgumentException("Unsupported voice protocol: $scheme")
+            val rawScheme = uri.scheme?.lowercase() ?: ""
+            if (rawScheme != "https" && rawScheme != "http" && rawScheme != "wss" && rawScheme != "ws") {
+                throw IllegalArgumentException("Unsupported voice protocol: $rawScheme")
             }
             val host = uri.host?.lowercase()
                 ?: throw IllegalArgumentException("Voice endpoint URL missing host")
-            for (forbidden in FORBIDDEN_HOSTS) {
-                if (host == forbidden || host.endsWith(".$forbidden")) {
-                    throw IllegalArgumentException(
-                        "Direct upstream host '$host' is forbidden; route via https://openagents.com/api/v1"
-                    )
-                }
+            if (isForbiddenCloudHost(host)) {
+                throw IllegalArgumentException(
+                    "Direct upstream host '$host' is forbidden; route via https://openagents.com/api/v1"
+                )
             }
             val path = uri.path ?: ""
-            if (scheme == "https" &&
+            if ((rawScheme == "https" || rawScheme == "wss") &&
                 (host == "openagents.com" || host == "staging.openagents.com") &&
                 (path == "/api/v1" || path.startsWith("/api/v1/"))
             ) {
                 return trimmed.trimEnd('/')
             }
 
+            val normScheme = when (rawScheme) {
+                "wss" -> "https"
+                "ws" -> "http"
+                else -> rawScheme
+            }
             val portPart = if (uri.port > 0) ":${uri.port}" else ""
-            val targetOrigin = "$scheme://$host$portPart"
+            val targetOrigin = "$normScheme://$host$portPart"
             for (cand in pairedCandidateUrls) {
+                val cleanCand = cand.trim()
+                if (cleanCand.contains('#') || cleanCand.contains('?') || cleanCand.contains('@') || cleanCand.contains('\\')) {
+                    continue
+                }
                 try {
-                    val cUri = URI(cand.trim())
-                    val cScheme = cUri.scheme?.lowercase() ?: continue
+                    val cUri = URI(cleanCand)
+                    val cSchemeRaw = cUri.scheme?.lowercase() ?: continue
                     val cHost = cUri.host?.lowercase() ?: continue
+                    if (isForbiddenCloudHost(cHost)) continue
+                    val cPath = cUri.path ?: ""
+                    if (cPath.isNotEmpty() && cPath != "/") continue
+                    val cScheme = when (cSchemeRaw) {
+                        "wss" -> "https"
+                        "ws" -> "http"
+                        else -> cSchemeRaw
+                    }
                     val cPort = if (cUri.port > 0) ":${cUri.port}" else ""
                     if ("$cScheme://$cHost$cPort" == targetOrigin) {
                         return trimmed.trimEnd('/')

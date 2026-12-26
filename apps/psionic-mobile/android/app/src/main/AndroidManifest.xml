@@ -126,6 +126,7 @@
 
         <service
             android:name=".VoiceQuickTileService"
+            android:enabled="false"
             android:exported="true"
             android:icon="@android:drawable/ic_btn_speak_now"
             android:label="Voice Prompt"

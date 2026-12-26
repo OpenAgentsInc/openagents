@@ -1231,6 +1231,33 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceRemoteStallTimeoutMs(
   return (jlong)pmc_voice_remote_stall_timeout_ms();
 }
 
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceSpeculativePrefillDecide(
+    JNIEnv *env,
+    jobject thiz,
+    jlong quietMs,
+    jint partialWords,
+    jboolean completeSyntax,
+    jboolean fallingPitch,
+    jint alreadySpecWords,
+    jboolean turnEnded
+) {
+  (void)env;
+  (void)thiz;
+  bool allowTools = false;
+  int wasted = 0;
+  return (jint)pmc_voice_speculative_prefill_decide(
+      (int64_t)quietMs,
+      (int)partialWords,
+      completeSyntax == JNI_TRUE,
+      fallingPitch == JNI_TRUE,
+      (int)alreadySpecWords,
+      turnEnded == JNI_TRUE,
+      &allowTools,
+      &wasted
+  );
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitLearnerPromotion(
     JNIEnv *env,

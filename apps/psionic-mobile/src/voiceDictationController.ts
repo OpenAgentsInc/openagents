@@ -26,6 +26,12 @@ import {
   VOICE_MODEL_PARAKEET_06B_V3_ID,
   VOICE_MODEL_PARAKEET_110M_ID
 } from "./voiceModelStore.ts"
+import {
+  DictationCorrectionLearner,
+  splitVoiceRewriteThis,
+  VoiceRemoteAsrRouter
+} from "./voiceRemoteAndLearner.ts"
+import { ZeratulVoiceCallController } from "./zeratulVoiceCall.ts"
 import { computeComposerTextareaHeightPx } from "./workspaceControls.ts"
 
 export * from "./voiceModelStore.ts"
@@ -102,6 +108,10 @@ export interface VoiceDictationViewSnapshot {
   readonly voiceStatus?: MobileVoiceStatus | undefined
   readonly preparingModelId?: string | undefined
   readonly prepareProgressPct?: number | undefined
+  readonly modelChoiceDowngradeRecommended?: boolean | undefined
+  readonly remoteErrorBanner?: string | undefined
+  readonly canRecoverRemoteOnDevice?: boolean | undefined
+  readonly learnedTermCount?: number | undefined
 }
 
 export interface ComposerTextareaTarget {
@@ -461,6 +471,9 @@ export class VoiceDictationController {
   private preparingModelId: string | undefined
   private prepareProgressPct: number | undefined
   private readonly now: () => number
+  readonly learner = new DictationCorrectionLearner()
+  readonly remoteRouter = new VoiceRemoteAsrRouter()
+  readonly voiceCall = new ZeratulVoiceCallController()
 
   constructor(options?: { readonly now?: (() => number) | undefined }) {
     this.now = options?.now ?? (() => Date.now())
@@ -493,6 +506,9 @@ export class VoiceDictationController {
     this.transientPill = undefined
     this.preparingModelId = undefined
     this.prepareProgressPct = undefined
+    this.learner.eraseAll()
+    this.remoteRouter.configure({ useForDictation: false, routeKind: "on_device", pairedHostOrigin: "" })
+    this.voiceCall.endCall(this.now())
   }
 
   isActive(): boolean {
@@ -932,14 +948,45 @@ export class VoiceDictationController {
     const currentVal = ta ? ta.value : (options.fallbackDraft ?? "")
     const selectionUnchanged = currentVal === this.savedPrePressValue
 
+    const routed = this.remoteRouter.transcribeUtterance({
+      epoch: res.epoch,
+      onDeviceTranscript: res.text
+    })
+    if (!routed.ok) {
+      return {
+        accepted: false,
+        insertedText: "",
+        shouldAutoSend: false,
+        silentSkipped: false,
+        cappedAt60s,
+        error: routed.error ?? "Remote voice transcription failed"
+      }
+    }
+
+    const split =
+      this.settings.style === "verbatim"
+        ? { matched: false, text: routed.text, instruction: "" }
+        : splitVoiceRewriteThis(routed.text)
+    const effectiveText =
+      split.matched && split.text.length > 0 && split.instruction.length > 0
+        ? `Rewrite the following text (${split.instruction}):\n\n${split.text}`
+        : routed.text
+
     const record = insertDictatedTextAtSelection({
-      text: res.text,
+      text: effectiveText,
       textarea: ta,
       fallbackDraft: options.fallbackDraft,
       savedSelectionStart: selectionUnchanged ? this.savedSelectionStart : undefined,
       savedSelectionEnd: selectionUnchanged ? this.savedSelectionEnd : undefined,
       nowMs
     })
+    if (record) {
+      this.learner.noteDictationInserted({
+        text: record.insertedText,
+        nowMs,
+        isSensitiveField: false
+      })
+    }
 
     if (cappedAt60s) {
       this.transientPill = {
@@ -970,6 +1017,54 @@ export class VoiceDictationController {
 
   invalidateUndoOnManualEdit(): void {
     this.undoRecord = undefined
+  }
+
+  observeSubmittedComposerDraft(
+    submittedText: string,
+    extraWorkspaceTerms: ReadonlyArray<string> = [],
+    nowMs?: number
+  ): { readonly promotedCount: number; readonly vocabularyTsv: string } {
+    const prevCount = this.learner.promotedCount()
+    this.learner.observeComposerSubmitDiff({
+      submittedText,
+      nowMs: nowMs ?? this.now(),
+      isSensitiveField: false
+    })
+    const nextCount = this.learner.promotedCount()
+    return {
+      promotedCount: Math.max(0, nextCount - prevCount),
+      vocabularyTsv: this.learner.exportVocabularyTsv(extraWorkspaceTerms)
+    }
+  }
+
+  eraseLearnedVocabulary(): void {
+    this.learner.eraseAll()
+  }
+
+  recoverRemoteDictationOnDevice(options?: {
+    readonly textarea?: ComposerTextareaTarget | null | undefined
+    readonly fallbackDraft?: string | undefined
+    readonly nowMs?: number | undefined
+  }): { readonly ok: boolean; readonly nextDraft?: string | undefined; readonly insertedText: string } {
+    const rec = this.remoteRouter.recoverTranscribeOnDevice()
+    if (!rec.ok || !rec.text.trim()) {
+      return { ok: false, insertedText: "" }
+    }
+    const nowMs = options?.nowMs ?? this.now()
+    const record = insertDictatedTextAtSelection({
+      text: rec.text,
+      textarea: options?.textarea,
+      fallbackDraft: options?.fallbackDraft,
+      nowMs
+    })
+    if (record) {
+      this.learner.noteDictationInserted({ text: record.insertedText, nowMs })
+    }
+    return {
+      ok: Boolean(record),
+      insertedText: record?.insertedText ?? "",
+      nextDraft: record?.afterValue
+    }
   }
 
   undoLastInsertion(
@@ -1016,6 +1111,10 @@ export class VoiceDictationController {
     const canUndo = this.undoRecord !== undefined && ts <= this.undoRecord.expiresAtMs
     const activePill =
       this.transientPill && ts <= this.transientPill.expiresAtMs ? this.transientPill : undefined
+    const remoteSnap = this.remoteRouter.snapshot()
+    const downgradeRec =
+      (this.voiceStatus as { readonly modelChoiceDowngradeRecommended?: boolean } | undefined)
+        ?.modelChoiceDowngradeRecommended === true
     return {
       dictationState: this.dictationState,
       dictationMode: this.dictationMode,
@@ -1032,7 +1131,11 @@ export class VoiceDictationController {
       ...(this.preparingModelId ? { preparingModelId: this.preparingModelId } : {}),
       ...(this.prepareProgressPct !== undefined
         ? { prepareProgressPct: this.prepareProgressPct }
-        : {})
+        : {}),
+      ...(downgradeRec ? { modelChoiceDowngradeRecommended: true } : {}),
+      ...(remoteSnap.errorBanner ? { remoteErrorBanner: remoteSnap.errorBanner } : {}),
+      ...(remoteSnap.canRecoverOnDevice ? { canRecoverRemoteOnDevice: true } : {}),
+      learnedTermCount: this.learner.promotedCount()
     }
   }
 }
