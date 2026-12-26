@@ -966,6 +966,31 @@ extension PureGpuDesktopEngine {
         return true
     }
 
+    private func wanixFollowUpSuggestion(forCommand rawCmd: String) -> String {
+        let lower = rawCmd.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let repo = wanixSandbox.summary.repo
+        let shortRepo = repo.split(separator: "/").last.map(String.init) ?? repo
+        if lower.hasPrefix("sync ") {
+            return "Explain the architecture of \(shortRepo) based on the files in this repo, using a markdown table."
+        }
+        if lower == "cow demo" || lower.hasPrefix("cow write ") || lower.hasPrefix("cow edit ") || lower.hasPrefix("cow delete ") {
+            return "export patch"
+        }
+        if lower == "diff" || lower == "git diff" || lower == "repo diff" {
+            return wanixSandbox.hasDirtyOverlay ? "export patch" : "cow demo"
+        }
+        if lower == "commits" || lower.hasPrefix("commits ") || lower.hasPrefix("repo log") {
+            return "map"
+        }
+        if lower == "map" || lower.hasPrefix("map ") || lower.hasPrefix("repo map") {
+            return "cow demo"
+        }
+        if lower == "export patch" || lower == "patch" {
+            return "reset repo"
+        }
+        return "Explain how \(shortRepo) works using a markdown table."
+    }
+
     private func appendWanixAssistantReply(_ markdown: String, elapsedMs: Double, label: String) {
         var metrics = ZeratulMessageMetrics()
         metrics.elapsedMs = elapsedMs
@@ -986,6 +1011,8 @@ extension PureGpuDesktopEngine {
         isFollowingTail = true
         minimalChat.isFollowingTail = true
         scrollToBottomActive = true
+        let lastUserCmd = zeratulItems.last(where: { $0.kind == .user })?.text ?? ""
+        requestNextPromptSuggestionForActiveSession(fallback: wanixFollowUpSuggestion(forCommand: lastUserCmd))
     }
 
     private static func countDiffAddedRemoved(_ patch: String) -> (added: Int, removed: Int) {

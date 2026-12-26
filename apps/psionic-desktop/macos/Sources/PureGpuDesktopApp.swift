@@ -1366,15 +1366,23 @@ private func runSelfTest(args: [String]) -> Int32 {
     // 3e. Verify Wanix OARP1 compressed repo pack, CoW overlay, unified diff, patch export, Code-Mode JS & reset
     var wanixOk = false
     if let wxEng = PureGpuDesktopEngine(dpr: dpr) {
+        let tmpWxRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-desktop-wanix-selftest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpWxRoot) }
+        wxEng.wanixSandbox = DesktopWanixSandbox(
+            workspacesRoot: tmpWxRoot.appendingPathComponent("workspaces", isDirectory: true),
+            cachesRoot: tmpWxRoot.appendingPathComponent("repo-packs", isDirectory: true),
+            patchesRoot: tmpWxRoot.appendingPathComponent("patches", isDirectory: true),
+            autoMountBundledDemo: true
+        )
         wxEng.windowTrafficLightsInsetPt = 68
         wxEng.enterMinimalChat(mode: .live, startDemoScript: false)
-        // Ensure clean baseline before running sandbox assertions
-        _ = wxEng.wanixSandbox.workspace.reset()
         let baseSummary = wxEng.wanixSandbox.summary
         let packMountedOk = baseSummary.fileCount >= 1000 && !baseSummary.shortSha.isEmpty && baseSummary.shortSha != "none"
 
         let commitsHandled = wxEng.tryHandleWanixSandboxCommand("commits 6")
         let cowDemoHandled = wxEng.tryHandleWanixSandboxCommand("cow demo")
+        let suggestionPopulated = !wxEng.composerSuggestion.isEmpty
         let dirtyAfterCow = wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 1
         let hasDiffCard = wxEng.zeratulItems.contains(where: { $0.kind == .diff && $0.diffAdded >= 4 })
 
@@ -1399,6 +1407,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         wanixOk = packMountedOk &&
             commitsHandled &&
             cowDemoHandled &&
+            suggestionPopulated &&
             dirtyAfterCow &&
             hasDiffCard &&
             (wxRender != nil) &&

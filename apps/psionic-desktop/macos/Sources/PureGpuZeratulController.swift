@@ -1134,13 +1134,19 @@ extension PureGpuDesktopEngine {
         composerSuggestion = ""
     }
 
-    func requestNextPromptSuggestionForActiveSession() {
-        guard liveZeratulEnabled,
-              composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let sid = activeSessionId,
+    func requestNextPromptSuggestionForActiveSession(fallback: String? = nil) {
+        guard composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let lastAssistant = zeratulItems.last(where: { $0.kind == .assistant && !$0.text.isEmpty })
         else { return }
 
+        if let fb = fallback?.trimmingCharacters(in: .whitespacesAndNewlines), !fb.isEmpty {
+            composerSuggestion = fb
+        }
+
+        guard liveZeratulEnabled else { return }
+
+        let sidSnapshot = activeSessionId
+        let countSnapshot = zeratulItems.count
         let lastUser = zeratulItems.last(where: { $0.kind == .user })?.text ?? ""
         let recentTools = zeratulItems.suffix(6).compactMap { $0.kind == .tool && !$0.toolName.isEmpty ? $0.toolName : nil }
         let provider = activeSessionProvider
@@ -1158,7 +1164,8 @@ extension PureGpuDesktopEngine {
                 model: model
             )
             guard !Task.isCancelled,
-                  self.activeSessionId == sid,
+                  self.activeSessionId == sidSnapshot,
+                  self.zeratulItems.count == countSnapshot,
                   self.zeratulTurnStatus != "running",
                   self.composerText.isEmpty,
                   let suggested, !suggested.isEmpty

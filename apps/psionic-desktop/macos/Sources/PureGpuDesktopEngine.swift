@@ -268,7 +268,7 @@ final class PureGpuDesktopEngine {
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
-    let wanixSandbox = DesktopWanixSandbox()
+    var wanixSandbox = DesktopWanixSandbox()
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
     var theme: DesktopTheme = .psionic

@@ -577,6 +577,10 @@ extension PureGpuDesktopEngine {
         )
         minimalChat.messages = [msg]
         minimalChat.nextStreamUnitAt = simClock + 0.04
+        if composerSuggestion.isEmpty && composerText.isEmpty {
+            let shortRepo = wanixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
+            composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
+        }
     }
 
     func appendZeratulIntroMessage(streamed: Bool) {
