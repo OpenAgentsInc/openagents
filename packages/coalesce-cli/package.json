@@ -1,0 +1,38 @@
+{
+  "name": "@openagentsinc/coalesce-cli",
+  "version": "0.1.0",
+  "description": "Unified Coalesce CLI (coalesce new, dev, migrate, route:list, workflow:list, bridge:check, ota:sign, docs) with coding-agent single-line JSON mode.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "coalesce": "./bin/coalesce.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "package.json"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "check:tsrs": "effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=4"
+  },
+  "dependencies": {
+    "@openagentsinc/coalesce": "workspace:*",
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
