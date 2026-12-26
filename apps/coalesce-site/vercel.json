@@ -1,9 +1,11 @@
 {
   "framework": "vite",
-  "buildCommand": "vp build",
+  "buildCommand": "vp build && node scripts/prerender.ts",
   "outputDirectory": "dist",
+  "cleanUrls": true,
+  "trailingSlash": false,
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/(.*)", "destination": "/" }
   ],
   "headers": [
     {

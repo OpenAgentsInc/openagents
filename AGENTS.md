@@ -78,6 +78,7 @@ Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-
 <!-- effect-solutions:end -->
 
 - **Effect v4 skill & Traits:** [.agents/skills/effect/SKILL.md](.agents/skills/effect/SKILL.md) (`kitlangton/skills` in `skills-lock.json`) and `.agents/traits/` ([docs/effect/traits.md](docs/effect/traits.md)).
+- **Coalesce framework & skills:** Read `packages/coalesce/docs/` (`node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs`) and `.agents/skills/{writing-coalesce-apps,coalesce-ui-and-gpu,coax-authority-and-shaders,psionic-3tier-ml,database-and-models,validation-and-auth,queues-and-workflows,testing-coalesce-apps,upgrading-coalesce}/SKILL.md` before editing Coalesce code.
 - **Fast lint, `tsrs` & DevTools MCP:** `pnpm lint` (`@effect/tsgo` + `@cloudflare/oxlint-config` + `scripts/oxlint/anti-slop-effect/` on `vite-plus`/`tsrs`), `pnpm check:tsrs:packages`, `pnpm dev:web:devtools` (MCP at `http://127.0.0.1:4774/mcp` in `.mcp.json`).
 
 ## ui-sdk

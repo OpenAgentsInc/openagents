@@ -12,12 +12,20 @@ export interface PillarItem {
 
 export const PILLARS: ReadonlyArray<PillarItem> = [
   {
+    id: "fullstack",
+    name: "Full-Stack Server",
+    owner: "@openagentsinc/coalesce/server",
+    tone: "ok",
+    summary: "CoalesceApp kernel, CoalescePage SSR, Precognition, and 5-table workflows.",
+    bullets: ["Zero-React HTML5 SSR", "Schema Precognition", "Durable SQL workflows"]
+  },
+  {
     id: "ui",
     name: "Effect UI",
     owner: "Effect v4 + @openagentsinc/ui",
     tone: "ok",
     summary: "Reactive DOM chrome, IME, ARIA, and theme-synced WebGPU.",
-    bullets: ["Multi-theme tokens", "Accessible focus and IME", "Signed OTA updates"]
+    bullets: ["Psionic, Darklit, Arcade", "Accessible focus and IME", "Signed OTA updates"]
   },
   {
     id: "coax",
@@ -33,15 +41,7 @@ export const PILLARS: ReadonlyArray<PillarItem> = [
     owner: "3-tier PsionicService",
     tone: "ok",
     summary: "One typed service across device, workstation, and cloud.",
-    bullets: ["On-device FeZealotQ8", "Clean mmap weights", "Thermal and Jetsam caps"]
-  },
-  {
-    id: "host",
-    name: "Native Shells",
-    owner: "Swift 6, Kotlin 2, Desktop",
-    tone: "warn",
-    summary: "Thin hardware wrappers with zero duplicated product UI.",
-    bullets: ["Secure Enclave and StrongBox", "CAMetalLayer and Vulkan", "Hardware-AEC audio"]
+    bullets: ["On-device FeZealotQ8", "Paired workstation OA3E", "OpenAgents /api/v1 cloud"]
   }
 ]
 
@@ -57,21 +57,21 @@ export const GPU_TIERS: ReadonlyArray<GpuTierItem> = [
   {
     id: "tier1",
     name: "In the DOM",
-    mode: "mode: \"webgpu\"",
+    mode: 'mode: "webgpu"',
     summary: "Drop GPU shaders right inside standard HTML layouts, with automatic reduced-motion and 2D fallbacks.",
     where: "Orbs, waveforms, and interactive graphs"
   },
   {
     id: "tier2",
     name: "Native underlay",
-    mode: "mode: \"native-underlay\"",
+    mode: 'mode: "native-underlay"',
     summary: "Layer crisp web controls over Metal or Vulkan surfaces for camera previews and huge node graphs.",
     where: "iOS 18+ and Android 10+ native views"
   },
   {
     id: "tier3",
     name: "Pure-GPU scene",
-    mode: "mode: \"pure-gpu\"",
+    mode: 'mode: "pure-gpu"',
     summary: "Run focused 3D screens without any WebView memory overhead, keeping native text input and accessibility.",
     where: "Mobile pairing, 3D workbench, and terminal"
   }
@@ -88,6 +88,14 @@ export interface UsageItem {
 
 export const USAGE_ITEMS: ReadonlyArray<UsageItem> = [
   {
+    id: "fullstack-web",
+    name: "Full-Stack Web",
+    surface: "CoalescePage SSR · Live",
+    ringState: "semantic",
+    tone: "ok",
+    summary: "Server-rendered HTML5 apps with Effect.Schema Precognition, SQL models, and 5-table durable workflows."
+  },
+  {
     id: "mobile-pair",
     name: "Psionic Mobile",
     surface: "iOS and Android · Live",
@@ -102,14 +110,6 @@ export const USAGE_ITEMS: ReadonlyArray<UsageItem> = [
     ringState: "semantic",
     tone: "ok",
     summary: "Smooth 3D agent workspace built on native Metal and Vulkan from a single scene definition."
-  },
-  {
-    id: "mobile-full",
-    name: "Full Mode",
-    surface: "Hybrid UI · Live",
-    ringState: "semantic",
-    tone: "ok",
-    summary: "Rich diffs, docs, and inspectors paired with encrypted sync and signed over-the-air updates."
   },
   {
     id: "tui",
@@ -180,26 +180,6 @@ export const ROADMAP_ITEMS: ReadonlyArray<RoadmapItem> = [
     summary: "Shipped with thermal caps."
   },
   {
-    id: "c4",
-    wave: "Native graphs",
-    title: "Metal and Vulkan layers",
-    status: "shipped",
-    issue: "#15056",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15056",
-    bullets: ["Zero-copy view underlays", "50k-node GPU graphs", "Screen-reader parity"],
-    summary: "Shipped on iOS and Android."
-  },
-  {
-    id: "c5",
-    wave: "Signed updates",
-    title: "Safe OTA and offline AI",
-    status: "shipped",
-    issue: "#15081",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15081",
-    bullets: ["Signed shader updates", "Automatic rollback", "Compact offline models"],
-    summary: "Shipped with two-strike rollback."
-  },
-  {
     id: "c6",
     wave: "3D & terminal",
     title: "Zero-WebView clients",
@@ -210,34 +190,54 @@ export const ROADMAP_ITEMS: ReadonlyArray<RoadmapItem> = [
     summary: "Shipped across mobile and CLI."
   },
   {
-    id: "c7",
-    wave: "Effect core",
-    title: "Verified language runtime",
+    id: "c8",
+    wave: "Docs & skills",
+    title: "44 offline guides and starter",
     status: "shipped",
-    issue: "#15078",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15078",
-    bullets: ["Simulated clock and GPU", "Scoped resource safety", "Cached pure tests"],
-    summary: "Shipped inside Coax."
+    issue: "#15084",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15084",
+    bullets: ["39 Coalesce guides", "5 UI & GPU guides", "9 starter agent skills"],
+    summary: "Shipped with zero-drift CI gate."
   },
   {
-    id: "voice",
-    wave: "Native voice",
-    title: "On-device speech and orb",
-    status: "active",
-    issue: "#15074–#15077",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15077",
-    bullets: ["Offline dictation models", "Smart text cleanup", "120 Hz voice orb"],
-    summary: "In active development for mobile."
+    id: "c9",
+    wave: "HTTP & Auth",
+    title: "CoalesceApp, SSR, Precognition",
+    status: "shipped",
+    issue: "#15085",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15085",
+    bullets: ["CoalescePage HTML5 SSR", "Regex-free Precognition", "34-field OTel scrubber"],
+    summary: "Shipped with zero React bytes."
   },
   {
-    id: "e2e",
-    wave: "Mobile QA",
-    title: "End-to-end device checks",
+    id: "c10",
+    wave: "SQL & Workflows",
+    title: "Models, queues, 5-table replay",
+    status: "shipped",
+    issue: "#15086",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15086",
+    bullets: ["SQLite, Postgres, MySQL", "5-table durable replay", "HMAC resume tokens"],
+    summary: "Shipped with Tear DST pins."
+  },
+  {
+    id: "c11",
+    wave: "Agents & Realtime",
+    title: "Structured AI loops and SSE/WS",
+    status: "shipped",
+    issue: "#15087",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15087",
+    bullets: ["Truncated tool-call drop", "Workflow tool approvals", "Pre-upgrade WS auth"],
+    summary: "Shipped via OpenAgents /api/v1."
+  },
+  {
+    id: "c12",
+    wave: "CLI & Portal",
+    title: "Scaffolder and live docs site",
     status: "active",
-    issue: "#15058",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15058",
-    bullets: ["Simulator screenshots", "UI state fuzzing", "Live streaming checks"],
-    summary: "Running across iOS and Android."
+    issue: "#15088–#15089",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15090",
+    bullets: ["coalesce new --fullstack", "Prerendered SSR portal", "Live interactive demos"],
+    summary: "Shipping in Wave C12 & C13."
   }
 ]
 
@@ -271,12 +271,12 @@ export interface GraphNodeMeta {
 export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
   ui: {
     id: "ui",
-    name: "Effect UI",
+    name: "CoalescePage & UI",
     xPct: "14.1%",
     yPct: "25.5%",
     tone: "ok",
-    bullets: ["effect/ui/html MVU", "Darklit and Arcade themes", "ARIA and native IME"],
-    summary: "Owns chrome, docs, and OTA."
+    bullets: ["Zero-React HTML5 SSR", "Psionic, Darklit, Arcade", "ARIA and native IME"],
+    summary: "Owns SSR, chrome, docs, and OTA."
   },
   gpu: {
     id: "gpu",
@@ -289,12 +289,12 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
   },
   bridge: {
     id: "bridge",
-    name: "Dual-Plane Bridge",
+    name: "Kernel & Bridge",
     xPct: "49.6%",
     yPct: "48.3%",
     tone: "info",
-    bullets: ["Typed JSON control RPC", "psionic://shm binary slots", "Generation fence checks"],
-    summary: "Splits control RPC from tensor memory."
+    bullets: ["HttpKernel & Precognition", "psionic://shm binary slots", "5-table SQL workflows"],
+    summary: "Unifies HTTP, SQL, and shared memory."
   },
   coax: {
     id: "coax",
@@ -311,8 +311,8 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     xPct: "84.1%",
     yPct: "49.7%",
     tone: "ok",
-    bullets: ["Device, host, and cloud", "FeZealotQ8 96M", "mobile-hw-policy.coax"],
-    summary: "Routes ML under thermal caps."
+    bullets: ["Device, host, and cloud", "FeZealotQ8 96M", "34-field PII scrubber"],
+    summary: "Routes ML via OpenAgents /api/v1."
   },
   native: {
     id: "native",
@@ -324,6 +324,36 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     summary: "Thin OS adapters, bounded stack."
   }
 }
+
+export const QUICKSTART_COMMAND = "npx @openagentsinc/coalesce-cli new my-app --fullstack"
+
+export const SNIPPET_FULLSTACK_QUICKSTART = `# 1. Scaffold a full-stack Coalesce app with offline docs & 9 skills
+npx @openagentsinc/coalesce-cli new my-app --fullstack
+cd my-app
+
+# 2. Run forward-only SQL migrations, typecheck, and start dev server
+pnpm check && pnpm test
+pnpm dev`
+
+export const SNIPPET_FULLSTACK_APP = `import { OPENAGENTS_CLOUD_API_V1_BASE } from "@openagentsinc/coalesce"
+import { CoalesceApp, precognitive } from "@openagentsinc/coalesce/server"
+import { CreateProjectSchema } from "../src/shared/projectSchema.ts"
+import { projectsHandler } from "../src/handlers/projects.ts"
+import { HomePage } from "../src/surfaces/HomePage.ts"
+
+export const app = CoalesceApp.define({
+  name: "my-app",
+  themes: { defaultTheme: "psionic", allowed: ["psionic", "darklit", "arcade"] },
+  psionic: { cloudBaseUrl: OPENAGENTS_CLOUD_API_V1_BASE },
+  surfaces: [HomePage],
+  routes: (router) => {
+    router.health("/up")
+    router.get("/", projectsHandler.index)
+    router.post("/projects", projectsHandler.store, {
+      middleware: ["web", precognitive(CreateProjectSchema)]
+    })
+  }
+})`
 
 export const SNIPPET_GPU_CANVAS = `import { PresenceOrb, ThemeSwitcher, GpuCanvas } from "@openagentsinc/ui"
 import { PRESENCE_ORB_SHADER, packPresenceOrbUniforms } from "@openagentsinc/ui"
@@ -370,7 +400,7 @@ export const SNIPPET_COAX_SHADERS = `# 1. Verify shader math on CPU first
 export const SNIPPET_PURE_GPU = `import { mountPureGpuSceneWebHost } from "../../packages/ui/src/gpu/PureGpuSceneWebHost.ts"
 
 const host = mountPureGpuSceneWebHost(containerEl, {
-  themeId: "darklit",
+  themeId: "psionic",
   onCopyCommand: (cmd) => navigator.clipboard?.writeText(cmd),
   onDiscoverLan: async () => [
     { hostName: "Studio Mac", host: "mac.local", port: 4301, url: "https://mac.local:4301" }

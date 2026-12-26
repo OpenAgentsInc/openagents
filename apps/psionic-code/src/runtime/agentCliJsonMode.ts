@@ -1,0 +1,337 @@
+/**
+ * Pure Local Coding-Agent Environment Detection, Single-Line JSON Receipt Formatting,
+ * and Offline Bundled Documentation Path Resolution (`#15089` / Wave C13).
+ *
+ * Strictly zero cloud URLs, zero external SDKs, and zero interior Effect runtime calls so
+ * `verify:purity` (`local-psionic` bundle) and `check-thin-core` stay 100% clean.
+ */
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import {
+  redactToolDefinitionsForTelemetry,
+  scrubDurableTelemetryText
+} from "@openagentsinc/agent/psionic-engine/DurableTelemetry.ts"
+import type { RegisteredSecretsInput, ScrubTextOptions } from "./secretScrub.ts"
+
+export const CODING_AGENT_ENV_VARS = ["AI_AGENT", "CLAUDECODE", "CODEX", "OPENCODE"] as const
+
+export type CodingAgentEnvVar = (typeof CODING_AGENT_ENV_VARS)[number]
+
+export interface CodingAgentEnvironmentDetection {
+  readonly active: boolean
+  readonly detectedVar: CodingAgentEnvVar | null
+  readonly agentName: string | null
+}
+
+function isTruthyAgentEnvValue(raw: string | undefined): boolean {
+  if (typeof raw !== "string") return false
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return false
+  const lower = trimmed.toLowerCase()
+  return lower !== "0" && lower !== "false" && lower !== "no" && lower !== "off"
+}
+
+/**
+ * Inspects environment variables (`AI_AGENT`, `CLAUDECODE`, `CODEX`, `OPENCODE`) to detect
+ * whether the CLI is running inside an automated coding agent harness.
+ */
+export function detectCodingAgentEnvironment(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): CodingAgentEnvironmentDetection {
+  for (const varName of CODING_AGENT_ENV_VARS) {
+    const raw = env[varName]
+    if (isTruthyAgentEnvValue(raw)) {
+      const trimmed = (raw ?? "").trim()
+      const explicitLabel =
+        trimmed !== "1" && trimmed.toLowerCase() !== "true" ? trimmed : varName.toLowerCase()
+      return {
+        active: true,
+        detectedVar: varName,
+        agentName: explicitLabel
+      }
+    }
+  }
+  return {
+    active: false,
+    detectedVar: null,
+    agentName: null
+  }
+}
+
+/**
+ * Returns `true` when any coding-agent environment marker (`AI_AGENT`, `CLAUDECODE`,
+ * `CODEX`, `OPENCODE`) is enabled.
+ */
+export function isCodingAgentEnvironment(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return detectCodingAgentEnvironment(env).active
+}
+
+export interface AgentJsonModeOptions {
+  readonly jsonFlag?: boolean | undefined
+  readonly humanFlag?: boolean | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+}
+
+/**
+ * Resolves whether CLI commands should emit compact single-line JSON output instead of
+ * ANSI/decorative human prose (`--json` wins, `--human` overrides env auto-detection).
+ */
+export function shouldEmitAgentJsonOutput(options?: AgentJsonModeOptions): boolean {
+  if (options?.jsonFlag === true) return true
+  if (options?.humanFlag === true) return false
+  return isCodingAgentEnvironment(options?.env)
+}
+
+// Matches CSI/OSC terminal ANSI escape codes (`\u001B[...m`, `\u009B...`) without control-regex lint warnings
+const ANSI_ESCAPE_RE = new RegExp(
+  `${String.fromCharCode(27)}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${String.fromCharCode(7)}]*${String.fromCharCode(7)})`,
+  "g"
+)
+
+function stripAnsiCodes(input: string): string {
+  return input.replace(ANSI_ESCAPE_RE, "")
+}
+
+function sanitizeJsonReceiptNode(
+  value: unknown,
+  scrubSecrets: boolean,
+  scrubOpts: ScrubTextOptions | undefined
+): unknown {
+  if (typeof value === "string") {
+    const clean = stripAnsiCodes(value)
+    return scrubSecrets ? scrubDurableTelemetryText(clean, scrubOpts) : clean
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeJsonReceiptNode(item, scrubSecrets, scrubOpts))
+  }
+  if (typeof value === "object" && value !== null) {
+    const base = scrubSecrets
+      ? (redactToolDefinitionsForTelemetry([value], scrubOpts)[0] as Record<string, unknown>)
+      : (value as Record<string, unknown>)
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(base)) {
+      out[k] = sanitizeJsonReceiptNode(v, scrubSecrets, scrubOpts)
+    }
+    return out
+  }
+  return value
+}
+
+export interface FormatAgentJsonReceiptOptions {
+  /** Scrub credentials, tokens, and PII canaries before serializing (default: `true`). */
+  readonly scrubSecrets?: boolean | undefined
+  /** Optional exact secrets to scrub alongside built-in token/PII detectors. */
+  readonly secrets?: RegisteredSecretsInput | undefined
+}
+
+/**
+ * Formats a structured CLI receipt as a guaranteed single-line JSON string (zero ANSI escapes,
+ * zero unescaped newlines, and deterministic secret/PII scrubbing by default).
+ */
+export function formatAgentJsonReceipt<T extends Readonly<Record<string, unknown>>>(
+  receipt: T,
+  options?: FormatAgentJsonReceiptOptions
+): string {
+  const scrubSecrets = options?.scrubSecrets !== false
+  const scrubOpts: ScrubTextOptions | undefined =
+    options?.secrets !== undefined ? { secrets: options.secrets } : undefined
+  const sanitized = sanitizeJsonReceiptNode(receipt, scrubSecrets, scrubOpts)
+  return JSON.stringify(sanitized)
+}
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+function isScanBoundaryDir(dir: string): boolean {
+  const resolved = path.resolve(dir)
+  const parent = path.dirname(resolved)
+  if (parent === resolved) return true
+  if (
+    resolved === "/Users" ||
+    resolved === "/home" ||
+    resolved === "/Volumes" ||
+    resolved === "/tmp" ||
+    resolved === "/private/tmp" ||
+    resolved === "/var/folders"
+  ) {
+    return true
+  }
+  if (parent === "/Users" || parent === "/home" || parent === "/Volumes") {
+    return true
+  }
+  return false
+}
+
+function collectWorkspaceAnchors(startDir: string): ReadonlyArray<string> {
+  const anchors: Array<string> = []
+  let current = path.resolve(startDir)
+  for (let depth = 0; depth < 12; depth += 1) {
+    if (isScanBoundaryDir(current)) break
+    anchors.push(current)
+    if (
+      fs.existsSync(path.join(current, ".git")) ||
+      fs.existsSync(path.join(current, "pnpm-workspace.yaml"))
+    ) {
+      break
+    }
+    const next = path.dirname(current)
+    if (next === current) break
+    current = next
+  }
+  return anchors
+}
+
+function isDirectory(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function candidateDocsDirsForAnchor(anchor: string, isUi: boolean): ReadonlyArray<string> {
+  const pkgName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
+  const monorepoRel = isUi
+    ? path.join("packages", "ui", "docs")
+    : path.join("packages", "coalesce", "docs")
+  const out: Array<string> = []
+
+  const pkgJsonPath = path.join(anchor, "package.json")
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const req = createRequire(pkgJsonPath)
+      const resolvedPkgJson = req.resolve(`${pkgName}/package.json`)
+      out.push(path.join(path.dirname(resolvedPkgJson), "docs"))
+    } catch {
+      // Fall back to direct node_modules and workspace layout checks
+    }
+  }
+
+  out.push(path.join(anchor, "node_modules", ...pkgName.split("/"), "docs"))
+  out.push(path.join(anchor, monorepoRel))
+  return out
+}
+
+export interface ResolveBundledOfflineDocsOptions {
+  readonly topic?: string | undefined
+  readonly packageType?: "coalesce" | "ui" | undefined
+  readonly cwd?: string | undefined
+  readonly rootDir?: string | undefined
+}
+
+export type BundledOfflineDocsResolution =
+  | {
+      readonly ok: true
+      readonly packageName: "@openagentsinc/coalesce" | "@openagentsinc/ui"
+      readonly docsDir: string
+      readonly guidePath: string | null
+    }
+  | {
+      readonly ok: false
+      readonly packageName: "@openagentsinc/coalesce" | "@openagentsinc/ui"
+      readonly error: string
+      readonly searched: ReadonlyArray<string>
+    }
+
+/**
+ * Pure offline documentation path resolver for `@openagentsinc/coalesce/docs` and
+ * `@openagentsinc/ui/docs` — zero network calls, bounded strictly within workspace roots.
+ */
+export function resolveBundledOfflineDocsPath(
+  options?: ResolveBundledOfflineDocsOptions
+): BundledOfflineDocsResolution {
+  const isUi = options?.packageType === "ui"
+  const packageName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
+  const searched: Array<string> = []
+
+  const checkDir = (candidate: string): string | null => {
+    const resolved = path.resolve(candidate)
+    if (!searched.includes(resolved)) searched.push(resolved)
+    return isDirectory(resolved) ? resolved : null
+  }
+
+  let foundDocsDir: string | null = null
+  if (typeof options?.rootDir === "string" && options.rootDir.trim().length > 0) {
+    const explicitRoot = path.resolve(options.rootDir)
+    for (const cand of candidateDocsDirsForAnchor(explicitRoot, isUi)) {
+      const hit = checkDir(cand)
+      if (hit !== null) {
+        foundDocsDir = hit
+        break
+      }
+    }
+    if (
+      foundDocsDir === null &&
+      isDirectory(explicitRoot) &&
+      fs.existsSync(path.join(explicitRoot, "documentation.md"))
+    ) {
+      foundDocsDir = explicitRoot
+    }
+  } else {
+    const startCwd =
+      typeof options?.cwd === "string" && options.cwd.trim().length > 0
+        ? path.resolve(options.cwd)
+        : process.cwd()
+    const anchors = [...collectWorkspaceAnchors(startCwd), ...collectWorkspaceAnchors(MODULE_DIR)]
+    const seen = new Set<string>()
+    outer: for (const anchor of anchors) {
+      if (seen.has(anchor)) continue
+      seen.add(anchor)
+      for (const cand of candidateDocsDirsForAnchor(anchor, isUi)) {
+        const hit = checkDir(cand)
+        if (hit !== null) {
+          foundDocsDir = hit
+          break outer
+        }
+      }
+    }
+  }
+
+  if (foundDocsDir === null) {
+    return {
+      ok: false,
+      packageName,
+      error: `Could not locate offline docs directory for ${packageName}.`,
+      searched
+    }
+  }
+
+  if (options?.topic === undefined || options.topic.trim().length === 0) {
+    return {
+      ok: true,
+      packageName,
+      docsDir: foundDocsDir,
+      guidePath: null
+    }
+  }
+
+  const slug = options.topic.trim().replace(/\.md$/i, "")
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(slug)) {
+    return {
+      ok: false,
+      packageName,
+      error: `Invalid topic slug "${options.topic}". Expected an alphanumeric/kebab-case guide name.`,
+      searched
+    }
+  }
+
+  const guideFile = path.resolve(foundDocsDir, `${slug}.md`)
+  if (!fs.existsSync(guideFile)) {
+    return {
+      ok: false,
+      packageName,
+      error: `Guide "${slug}.md" was not found in ${foundDocsDir}.`,
+      searched
+    }
+  }
+
+  return {
+    ok: true,
+    packageName,
+    docsDir: foundDocsDir,
+    guidePath: guideFile
+  }
+}

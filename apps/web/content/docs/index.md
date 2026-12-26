@@ -23,6 +23,7 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 - **[REST API v1]({{origin}}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference]({{origin}}/docs/mcp)** — Streamable HTTP `/mcp`, Progressive Gateway `/mcp/gateway`, and OAuth 2.1 discovery.
 - **[CLI Overview]({{origin}}/docs/cli)** — `psionic-code` terminal coding agent and standalone `oa-mcp`, `oa-chats`, and `openagents-mcp` tools.
+- **[Coalesce Framework](https://coalesce.openagents.com)** — Full-stack Effect v4 application framework (`@openagentsinc/coalesce`), React-free `CoalescePage` SSR, 5-table durable workflows, and 3-tier `PsionicService` SDK.
 
 ## Quickstart
 
@@ -91,3 +92,4 @@ curl -sS -H "Accept: text/markdown" {{origin}}/docs
 - [AGENTS.md]({{origin}}/AGENTS.md)
 - [Pricing]({{origin}}/pricing)
 - [Docs index]({{origin}}/docs/llms.txt)
+- [Coalesce docs](https://coalesce.openagents.com)

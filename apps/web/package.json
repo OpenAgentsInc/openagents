@@ -60,6 +60,7 @@
     "@effect/ui-devtools": "catalog:effect",
     "@floating-ui/dom": "^1.8.0",
     "@openagentsinc/agent": "workspace:*",
+    "@openagentsinc/coalesce": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",

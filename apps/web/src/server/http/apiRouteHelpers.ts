@@ -4,10 +4,7 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import { buildThemedHtmlDocument } from "@openagentsinc/ui/tokens"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { teamCreditAccountId } from "@openagentsinc/shared/credits.ts"
-import {
-  isTurnActivityStale,
-  TURN_STATE_CANCELLED
-} from "@openagentsinc/shared/turn-recovery.ts"
+import { isTurnActivityStale, TURN_STATE_CANCELLED } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   Auth,
   AuthError,
@@ -16,18 +13,12 @@ import {
   resolvePrincipalSessionId,
   SESSION_COOKIE_NAME
 } from "../Auth.ts"
-import {
-  buildPublicCreditStatus,
-  CreditLedgerService
-} from "../CreditLedgerService.ts"
+import { buildPublicCreditStatus, CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostError, DesktopHostHub } from "../DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "../EnvironmentStore.ts"
 import { GitHubConnectionError, GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import { GitHubPrService } from "../GitHubPrService.ts"
-import {
-  GitHubWebhookStateError,
-  GitHubWebhookStateStore
-} from "../GitHubWebhookService.ts"
+import { GitHubWebhookStateError, GitHubWebhookStateStore } from "../GitHubWebhookService.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "../MemoryLedgerStore.ts"
 import { ProviderAccountService } from "../ProviderAccountService.ts"
 import { AuthRateLimitStore } from "../RateLimitService.ts"
@@ -49,6 +40,17 @@ import { EncryptionKeyService } from "../crypto/EncryptionKeyService.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import { WorkOSError, type WorkOSOAuthProvider, WorkOSService } from "../WorkOSContract.ts"
 import { WorkspaceError } from "../WorkspaceService.ts"
+import {
+  HttpSecurityError,
+  inspectWebJsonPayloadBounds,
+  isTrustedWebRequestHost,
+  MAX_CONTAINER_KEY_COUNT,
+  MAX_CONTAINER_NESTING_DEPTH,
+  resolveSafeWebBackRedirect,
+  sanitizeWebReturnPath,
+  scrubWebProviderError,
+  type WebContainerBoundsOptions
+} from "../coalesceHttpHardening.ts"
 
 const encoder = new TextEncoder()
 
@@ -65,9 +67,7 @@ export interface CachedIdempotentResponse {
 
 const clientOutboxIdempotencyCache = new Map<string, CachedIdempotentResponse>()
 
-export const readIdempotencyKey = (
-  req: HttpServerRequest.HttpServerRequest
-): string | null => {
+export const readIdempotencyKey = (req: HttpServerRequest.HttpServerRequest): string | null => {
   const raw = req.headers["idempotency-key"]
   if (typeof raw !== "string") return null
   const trimmed = raw.trim()
@@ -129,7 +129,7 @@ export const reapStaleConversations = (
   convs: ReadonlyArray<ConversationSummary>,
   nowMs: number
 ): Effect.Effect<void> =>
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const stale = convs
       .filter(
         (c) =>
@@ -243,16 +243,16 @@ export const mapAnyError = (err: unknown) => {
   }
   if (err instanceof TeamProjectStoreError) {
     return err.status >= 500
-      ? Effect.logError(`api.team_project_store_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
+      ? Effect.logError(
+          `api.team_project_store_error status=${err.status} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonError(err.status, err.message)))
       : jsonError(err.status, err.message)
   }
   if (err instanceof GitHubWebhookStateError) {
     return err.status >= 500
-      ? Effect.logError(`api.github_webhook_state_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
+      ? Effect.logError(
+          `api.github_webhook_state_error status=${err.status} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonError(err.status, err.message)))
       : jsonError(err.status, err.message)
   }
   if (err instanceof EventStoreError) {
@@ -277,16 +277,16 @@ export const mapAnyError = (err: unknown) => {
   }
   if (err instanceof WorkOSError) {
     return err.status >= 500
-      ? Effect.logError(`api.workos_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
+      ? Effect.logError(
+          `api.workos_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonError(err.status, err.message)))
       : jsonError(err.status, err.message)
   }
   if (err instanceof SyncTokenError) {
     return err.status >= 500
-      ? Effect.logError(`api.sync_token_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
+      ? Effect.logError(
+          `api.sync_token_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonError(err.status, err.message)))
       : jsonError(err.status, err.message)
   }
   if (err instanceof GitHubConnectionError) {
@@ -308,9 +308,9 @@ export const mapAnyError = (err: unknown) => {
       ...(err.rule !== undefined ? { rule: err.rule } : {})
     }
     return err.status >= 500
-      ? Effect.logError(`api.conversation_import_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonResponse(body, err.status))
-        )
+      ? Effect.logError(
+          `api.conversation_import_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonResponse(body, err.status)))
       : jsonResponse(body, err.status)
   }
   if (err instanceof TraceArchiveStoreError) {
@@ -320,9 +320,9 @@ export const mapAnyError = (err: unknown) => {
       ...(err.rule !== undefined ? { rule: err.rule } : {})
     }
     return err.status >= 500
-      ? Effect.logError(`api.trace_archive_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonResponse(body, err.status))
-        )
+      ? Effect.logError(
+          `api.trace_archive_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonResponse(body, err.status)))
       : jsonResponse(body, err.status)
   }
   if (err instanceof SideEffectBlockedError) {
@@ -342,9 +342,9 @@ export const mapAnyError = (err: unknown) => {
   }
   if (err instanceof DesktopHostError) {
     return err.status >= 500
-      ? Effect.logError(`api.desktop_host_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonResponse({ error: err.message, code: err.code }, err.status))
-        )
+      ? Effect.logError(
+          `api.desktop_host_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonResponse({ error: err.message, code: err.code }, err.status)))
       : jsonResponse({ error: err.message, code: err.code }, err.status)
   }
   if (err instanceof MemoryLedgerStoreError) {
@@ -355,33 +355,41 @@ export const mapAnyError = (err: unknown) => {
       ...(err.field !== undefined ? { field: err.field } : {})
     }
     return err.status >= 500
-      ? Effect.logError(`api.memory_ledger_error status=${err.status} code=${err.code} msg=${err.message}`).pipe(
-          Effect.andThen(jsonResponse(payload, err.status))
-        )
+      ? Effect.logError(
+          `api.memory_ledger_error status=${err.status} code=${err.code} msg=${err.message}`
+        ).pipe(Effect.andThen(jsonResponse(payload, err.status)))
       : jsonResponse(payload, err.status)
   }
-  if (err instanceof WorkspaceError) return jsonResponse({ error: err.message, code: err.code }, err.status)
-  return Effect.logError(`api.unhandled_error err=${String(err)}`).pipe(
+  if (err instanceof WorkspaceError)
+    return jsonResponse({ error: err.message, code: err.code }, err.status)
+  if (err instanceof HttpSecurityError) {
+    return jsonResponse({ error: err.message, code: err.code }, err.status, {
+      "cache-control": "no-store"
+    })
+  }
+  const safeErrLog = scrubWebProviderError(
+    err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+  )
+  return Effect.logError(`api.unhandled_error err=${safeErrLog}`).pipe(
     Effect.andThen(jsonError(500, String(err)))
   )
 }
 
 export const sanitizeReturnTo = (raw: string | null | undefined, fallback = "/chat"): string => {
   const s = (raw ?? "").trim()
-  if (
-    s.startsWith("/") &&
-    !s.startsWith("//") &&
-    !s.includes("\r") &&
-    !s.includes("\n") &&
-    !s.includes("\\") &&
-    !(s === "/login" || s.startsWith("/login?") || (s.startsWith("/login/") && !s.startsWith("/login/device")))
-  ) {
-    return s
-  }
-  return fallback
+  if (!s.startsWith("/")) return fallback
+  return sanitizeWebReturnPath(s, fallback)
 }
 
-export const normalizeOAuthProvider = (raw: string | null | undefined): WorkOSOAuthProvider | null => {
+export const resolveSafeBackPath = (
+  req: HttpServerRequest.HttpServerRequest,
+  fallback = "/chat",
+  appOrigin?: string
+): string => resolveSafeWebBackRedirect(req, fallback, appOrigin ? { appOrigin } : undefined)
+
+export const normalizeOAuthProvider = (
+  raw: string | null | undefined
+): WorkOSOAuthProvider | null => {
   const s = (raw ?? "").trim()
   if (!s) return null
   const lower = s.toLowerCase()
@@ -416,7 +424,8 @@ export const verifySandboxBridgeToken = (req: HttpServerRequest.HttpServerReques
   if (expected.length === 0) return false
   const custom = req.headers["x-oa-sandbox-token"]
   const customVal = typeof custom === "string" ? custom.trim() : ""
-  const authHeader = typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : ""
+  const authHeader =
+    typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : ""
   const bearerVal = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : ""
   const candidate = customVal.length > 0 ? customVal : bearerVal
   if (candidate.length === 0) return false
@@ -442,7 +451,11 @@ export const resolveRequestOrigin = (req: HttpServerRequest.HttpServerRequest): 
       // fall through
     }
   }
-  const host = rawHost && rawHost.trim().length > 0 ? rawHost : "localhost:5173"
+  const candidateHost = rawHost && rawHost.trim().length > 0 ? rawHost.split(",")[0]!.trim() : ""
+  const host =
+    candidateHost.length > 0 && isTrustedWebRequestHost(candidateHost, ["*"])
+      ? candidateHost
+      : "localhost:5173"
   const proto =
     typeof fwdProto === "string" && fwdProto.length > 0
       ? fwdProto.split(",")[0]!.trim()
@@ -454,7 +467,9 @@ export const resolveRequestOrigin = (req: HttpServerRequest.HttpServerRequest): 
   return `${proto}://${host}`
 }
 
-export const resolveSandboxCallbackUrl = (req: HttpServerRequest.HttpServerRequest): string | undefined => {
+export const resolveSandboxCallbackUrl = (
+  req: HttpServerRequest.HttpServerRequest
+): string | undefined => {
   if ((process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim().length === 0) return undefined
   const origin = resolveRequestOrigin(req)
   if (
@@ -565,7 +580,7 @@ export const redirectResponse = (location: string, cookies?: ReadonlyArray<Cooki
     cookies
   )
 
-export const readSessionId = Effect.gen(function*() {
+export const readSessionId = Effect.gen(function* () {
   const params = yield* HttpRouter.params
   const id = (params["id"] ?? "").trim()
   if (id.length === 0 || !/^[a-zA-Z0-9._-]{1,64}$/.test(id)) {
@@ -593,16 +608,34 @@ export const parseCursor = (req: HttpServerRequest.HttpServerRequest): number =>
 
 export const decodeJsonBody = <S extends Schema.Top>(
   schema: S,
-  req: HttpServerRequest.HttpServerRequest
+  req: HttpServerRequest.HttpServerRequest,
+  bounds?: WebContainerBoundsOptions
 ): Effect.Effect<S["Type"], SessionHubError> =>
   req.json.pipe(
     Effect.mapError(() => new SessionHubError("Request body must be valid JSON", 400)),
-    Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(schema as unknown as Schema.Codec<S["Type"]>)(raw).pipe(
-        Effect.mapError((err) => new SessionHubError(`Invalid payload: ${String(err)}`, 400))
-      )
-    )
+    Effect.flatMap((raw) => {
+      const checked = inspectWebJsonPayloadBounds(raw, {
+        maxDepth: bounds?.maxDepth ?? MAX_CONTAINER_NESTING_DEPTH,
+        maxKeys: bounds?.maxKeys ?? 50_000
+      })
+      if (!checked.ok) {
+        return Effect.fail(new SessionHubError(checked.error.message, checked.error.status))
+      }
+      return Schema.decodeUnknownEffect(schema as unknown as Schema.Codec<S["Type"]>)(
+        checked.sanitized
+      ).pipe(Effect.mapError((err) => new SessionHubError(`Invalid payload: ${String(err)}`, 400)))
+    })
   )
+
+export const decodeBoundedJsonBody = <S extends Schema.Top>(
+  schema: S,
+  req: HttpServerRequest.HttpServerRequest,
+  bounds?: WebContainerBoundsOptions
+): Effect.Effect<S["Type"], SessionHubError> =>
+  decodeJsonBody(schema, req, {
+    maxDepth: bounds?.maxDepth ?? MAX_CONTAINER_NESTING_DEPTH,
+    maxKeys: bounds?.maxKeys ?? MAX_CONTAINER_KEY_COUNT
+  })
 
 export const isAllowedNativeGitHubCallback = (raw: string | undefined): string | null => {
   if (!raw) return null
@@ -617,11 +650,7 @@ export const isAllowedNativeGitHubCallback = (raw: string | undefined): string |
 }
 
 const escapeHtmlAttr = (value: string): string =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
+  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
 export const nativeGitHubDoneResponse = (
   nativeTarget: string,
@@ -706,10 +735,14 @@ export interface ApiRouteSharedContextShape {
   readonly creditLedger: Context.Service.Shape<typeof CreditLedgerService>
   readonly workos: Context.Service.Shape<typeof WorkOSService>
   readonly ghPrService: Context.Service.Shape<typeof GitHubPrService>
-  readonly sourceControlRegistryOpt: Option.Option<Context.Service.Shape<typeof SourceControlRegistry>>
+  readonly sourceControlRegistryOpt: Option.Option<
+    Context.Service.Shape<typeof SourceControlRegistry>
+  >
   readonly syncTokens: Context.Service.Shape<typeof SyncTokenService>
   readonly desktopHub: Context.Service.Shape<typeof DesktopHostHub>
-  readonly providerAccountServiceOpt: Option.Option<Context.Service.Shape<typeof ProviderAccountService>>
+  readonly providerAccountServiceOpt: Option.Option<
+    Context.Service.Shape<typeof ProviderAccountService>
+  >
   readonly memoryStore: Context.Service.Shape<typeof MemoryLedgerStore>
   readonly traceStore: Context.Service.Shape<typeof TraceArchiveStore>
   readonly importUploadStore: Context.Service.Shape<typeof ConversationImportUploadStore>
@@ -747,7 +780,7 @@ export class ApiRouteSharedContext extends Context.Service<
 
 export const ApiRouteSharedContextLive = Layer.effect(
   ApiRouteSharedContext,
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const auth = yield* Auth
     const store = yield* SessionEventStore
     const hub = yield* SessionHub
@@ -755,7 +788,9 @@ export const ApiRouteSharedContextLive = Layer.effect(
     const envStore = envStoreOpt._tag === "Some" ? envStoreOpt.value : EnvironmentStore.makeMemory()
     const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
     const teamProjectStore =
-      teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : TeamProjectStore.makeMemory()
+      teamProjectStoreOpt._tag === "Some"
+        ? teamProjectStoreOpt.value
+        : TeamProjectStore.makeMemory()
     const teamEmailOpt = yield* Effect.serviceOption(TeamEmailService)
     const teamEmail =
       teamEmailOpt._tag === "Some" ? teamEmailOpt.value : TeamEmailService.makeFromEnv()
@@ -826,7 +861,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
         readonly organizationId?: string | undefined
       } | null
     ): Effect.Effect<GitHubStatusSummary> =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const disconnected: GitHubStatusSummary = {
           connected: false,
           needsReauth: false,
@@ -862,7 +897,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       })
 
     const resolveVerifiedGitHubIdentity = (principal: PrincipalIdentitySubset) =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         let accessToken = ""
         let existingId = ""
         let existingCreatedAtMs: number | null = null
@@ -927,7 +962,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       principal: PrincipalIdentitySubset,
       teamId?: string | null | undefined
     ) =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const nowMs = Date.now()
         const cleanTeamId = (teamId ?? "").trim()
         if (cleanTeamId.length > 0) {
@@ -936,10 +971,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
             .pipe(Effect.catch(() => Effect.succeed(null)))
           if (teamDetails === null) {
             return yield* Effect.fail(
-              new TeamProjectStoreError(
-                `You do not have access to team ${cleanTeamId}.`,
-                403
-              )
+              new TeamProjectStoreError(`You do not have access to team ${cleanTeamId}.`, 403)
             )
           }
           const summary = yield* creditLedger.getAccountSummary(
@@ -986,7 +1018,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       })
 
     const autoClaimStarterForNative = (principal: PrincipalIdentitySubset) =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const identity = yield* resolveVerifiedGitHubIdentity(principal).pipe(
           Effect.catch(() => Effect.succeed(null))
         )
