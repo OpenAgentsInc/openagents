@@ -482,6 +482,9 @@ export function inspectZeratulZealotStackOnDisk(opts: {
   const extendedCandidates: ReadonlyArray<readonly [string, string]> = [
     ["zealot-large-350m-q8-v4", path.join(modelsRootDir, "zealot-large-350m-q8-v4", "zealot-large-350m-gate-q8-v4.zq8")],
     ["zealot-large-350m-q8-v3", path.join(modelsRootDir, "zealot-large-350m-q8-v3", "zealot-large-350m-gate-q8-v3.zq8")],
+    ["zealot-prm-350m-q8-v3.3-lupi", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.3-lupi", "zealot-prm-350m-v33-lupi-q8.zq8")],
+    ["zealot-prm-350m-q8-v3.2-onpolicy", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.2-onpolicy", "zealot-prm-350m-v32-onpolicy-q8.zq8")],
+    ["zealot-prm-350m-q8-v3.1-execverifier", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.1-execverifier", "zealot-prm-350m-v31-execverifier-q8.zq8")],
     ["zealot-prm-350m-q8-v2.4", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.4", "zealot-prm-350m-v24-q8.zq8")],
     ["zealot-prm-350m-q8-v2.3", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.3", "zealot-prm-350m-v23-q8.zq8")],
     ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],

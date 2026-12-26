@@ -940,6 +940,13 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
+/** Staged Ironwood PQ4A 1225 Octa-Soup (`octa_b_quad_v46s30`, `126/200` = `63.0%` & `103/160` = `64.4%` = `2.51× v37` offline #1) surgical LoRA metadata. */
+export const QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH =
+  "psionic-surgical-lora-octasoup-v46/adapter_model.safetensors";
+export const QWEN4_PQ4A_OCTASOUP_V46_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_OCTASOUP_V46_LORA_SHA256 =
+  "a8df7a1b54bfd7723689ea4b092c5db7e2e861492515b982369a64a7e53482bf";
+
 /** Promoted Ironwood PQ4A 1225 v45-QuadSoup (`101/160` = `63.1%` #1 on 16-domain suite, `52/80` = `65.0%` all-time TB-4.1 `r3_80` record, `12/12` `Core-12` `L(pi)=12,908` & `72.7%` prefix cache) preferred on disk when staged. */
 export const QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH =
   "psionic-surgical-lora-v45-quadsoup/adapter_model.safetensors";
