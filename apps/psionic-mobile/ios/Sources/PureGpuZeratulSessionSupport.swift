@@ -1,3 +1,5 @@
+import AuthenticationServices
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -10,10 +12,38 @@ extension PureGpuZeratulViewController {
 
     func bootstrapHostAndSessions() {
         reloadHostsFromVault()
-        isBusyBoot = true
-        Task { @MainActor in
-            await self.raceAndSync()
-            self.isBusyBoot = false
+        // Boot straight into Standalone iOS on frame 1 (0ms wait — never block startup probing an offline Mac).
+        enterStandaloneIosMode(preserveCurrent: false)
+        if !hosts.isEmpty {
+            Task { @MainActor in
+                await self.probePairedMacsInBackground()
+            }
+        }
+    }
+
+    func probePairedMacsInBackground() async {
+        let hostName = hosts.first?.name ?? "Mac"
+        let probeLabel = "Checking \(hostName)..."
+        if sessionStatus != "running" && activeActivity.isEmpty {
+            activeActivity = probeLabel
+            wakeRenderLoop()
+        }
+        _ = await serverLink.raceHosts(targetHostId: nil)
+        reloadHostsFromVault()
+        if activeActivity == probeLabel {
+            activeActivity = ""
+        }
+        let anyReachable = hosts.contains(where: { $0.reachability == "connected" })
+        guard anyReachable else {
+            // Paired Mac is asleep/offline — stay cleanly in Standalone iOS with zero error cards.
+            wakeRenderLoop()
+            return
+        }
+        if sessionStatus != "running" && nodes.isEmpty {
+            isStandaloneMode = false
+            await refreshHostsAndSessions(preserveCurrent: false)
+        } else {
+            wakeRenderLoop()
         }
     }
 
@@ -31,10 +61,69 @@ extension PureGpuZeratulViewController {
         }
     }
 
+    static func isHostUnreachableMessage(_ msg: String) -> Bool {
+        let lower = msg.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let markers = [
+            "is offline",
+            "could not connect",
+            "cannot connect",
+            "unable to connect",
+            "cannot find",
+            "timed out",
+            "timeout",
+            "connection was lost",
+            "not connected to the internet",
+            "unknown paired computer",
+            "no mac paired",
+            "could not reach computer",
+            "connection refused",
+            "econnrefused",
+            "could not start thread",
+            "host is down",
+            "no route to host"
+        ]
+        return markers.contains(where: { lower.contains($0) })
+    }
+
+    static func isHostUnreachableError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == "PsionicTransport" || ns.domain == "PsionicPreview" {
+            if ns.code == 503 || ns.code == 404 {
+                return true
+            }
+        }
+        if ns.domain == NSURLErrorDomain {
+            let networkCodes: Set<Int> = [
+                NSURLErrorCannotConnectToHost,
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorNetworkConnectionLost,
+                NSURLErrorNotConnectedToInternet,
+                NSURLErrorDNSLookupFailed,
+                NSURLErrorSecureConnectionFailed,
+                NSURLErrorCannotLoadFromNetwork,
+                NSURLErrorInternationalRoamingOff,
+                NSURLErrorDataNotAllowed
+            ]
+            if networkCodes.contains(ns.code) {
+                return true
+            }
+        }
+        return isHostUnreachableMessage(ns.localizedDescription)
+    }
+
     func enterStandaloneIosMode(preserveCurrent: Bool = false) {
+        idleSessionPrewarmTask?.cancel()
+        idleSessionPrewarmTask = nil
+        if let old = activeStreamId {
+            serverLink.closeSseStream(streamId: old)
+            activeStreamId = nil
+        }
         isStandaloneMode = true
         activeActivity = ""
         isBusyBoot = false
+        nodes.removeAll { $0.kind == .error && Self.isHostUnreachableMessage($0.text) }
         let localThreads = localDaemonHost.threadStore.listThreads(limit: 12)
         recentSessions = localThreads.map { t in
             SessionSummary(sessionId: t.id, title: t.title, status: t.status, updatedMs: t.updatedAtMs)
@@ -98,17 +187,23 @@ extension PureGpuZeratulViewController {
             enterStandaloneIosMode(preserveCurrent: false)
             return
         }
-        activeActivity = "Connecting..."
+        let hostName = hosts.first?.name ?? "Mac"
+        activeActivity = "Probing \(hostName)..."
         _ = await serverLink.raceHosts(targetHostId: nil)
         reloadHostsFromVault()
         if hosts.isEmpty {
-            enterStandaloneIosMode(preserveCurrent: false)
+            enterStandaloneIosMode(preserveCurrent: !nodes.isEmpty)
             return
         }
         let anyReachable = hosts.contains(where: { $0.reachability == "connected" })
         if !anyReachable {
             // Paired Mac is asleep/offline — stay usable immediately on-device!
-            enterStandaloneIosMode(preserveCurrent: false)
+            enterStandaloneIosMode(preserveCurrent: !nodes.isEmpty)
+            return
+        }
+        if isStandaloneMode && !nodes.isEmpty {
+            // User already started an on-device turn while raceHosts was running; don't interrupt it.
+            activeActivity = ""
             return
         }
         isStandaloneMode = false
@@ -202,14 +297,19 @@ extension PureGpuZeratulViewController {
             wakeRenderLoop()
         } catch {
             activeActivity = ""
-            appendErrorNode(error.localizedDescription)
+            if isStandaloneMode || Self.isHostUnreachableError(error) {
+                enterStandaloneIosMode(preserveCurrent: !nodes.isEmpty)
+            } else {
+                appendErrorNode(error.localizedDescription)
+            }
         }
     }
 
     func ensureIdleSessionPrewarmed() {
-        guard activeSessionId == nil,
+        guard !isStandaloneMode,
+              activeSessionId == nil,
               idleSessionPrewarmTask == nil,
-              !hosts.isEmpty
+              hosts.contains(where: { $0.reachability == "connected" })
         else { return }
         let env = ProcessInfo.processInfo.environment
         if env["PSIONIC_PREVIEW_LOCAL_ERROR"] == "1"
@@ -605,7 +705,11 @@ extension PureGpuZeratulViewController {
             scrollToBottomActive = true
         } catch {
             activeActivity = ""
-            appendErrorNode(error.localizedDescription)
+            if isStandaloneMode || Self.isHostUnreachableError(error) {
+                enterStandaloneIosMode(preserveCurrent: !nodes.isEmpty)
+            } else {
+                appendErrorNode(error.localizedDescription)
+            }
         }
     }
 
@@ -732,7 +836,7 @@ extension PureGpuZeratulViewController {
         } else if next == "local" {
             activeSessionUsingCloud = false
         }
-        if let hid = activeHostId, let sid = activeSessionId {
+        if !isStandaloneMode, let hid = activeHostId, let sid = activeSessionId {
             let wantCloud = (next == "cloud" || next == "tee")
             let targetCloudModel = (next == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
             Task { @MainActor in
@@ -846,18 +950,31 @@ extension PureGpuZeratulViewController {
     }
 
     func startNewSessionAndOptionallySend(_ prompt: String?) async {
+        if isStandaloneMode {
+            if let p = prompt, !p.isEmpty {
+                await dispatchSinglePromptSerial(p)
+            }
+            return
+        }
         reloadHostsFromVault()
         guard let hostId = activeHostId ?? hosts.first?.hostId else {
-            sessionStatus = "error"
-            turnStartedAt = nil
-            activeActivity = ""
-            appendErrorNode("No Mac paired. Open Menu -> Pair to connect.")
+            enterStandaloneIosMode(preserveCurrent: prompt != nil && !nodes.isEmpty)
+            if let p = prompt, !p.isEmpty {
+                await dispatchSinglePromptSerial(p)
+            }
             return
         }
         if hosts.first(where: { $0.hostId == hostId })?.reachability != "connected" {
             activeActivity = "Connecting..."
             _ = await serverLink.raceHosts(targetHostId: hostId)
             reloadHostsFromVault()
+            if hosts.first(where: { $0.hostId == hostId })?.reachability != "connected" {
+                enterStandaloneIosMode(preserveCurrent: prompt != nil && !nodes.isEmpty)
+                if let p = prompt, !p.isEmpty {
+                    await dispatchSinglePromptSerial(p)
+                }
+                return
+            }
         }
         if prompt == nil {
             if let old = activeStreamId {
@@ -963,6 +1080,13 @@ extension PureGpuZeratulViewController {
                 }
             }
             if finalRes == nil {
+                if isStandaloneMode || Self.isHostUnreachableError(error) {
+                    enterStandaloneIosMode(preserveCurrent: prompt != nil && !nodes.isEmpty)
+                    if let p = prompt, !p.isEmpty {
+                        await dispatchSinglePromptSerial(p)
+                    }
+                    return
+                }
                 sessionStatus = "idle"
                 turnStartedAt = nil
                 activeActivity = ""
@@ -1034,9 +1158,13 @@ extension PureGpuZeratulViewController {
         lastUserPrompt = trimmed
         didAutoFallbackCurrentTurn = false
 
-        // Standalone iOS Zeratul execution (zero Macs paired OR user opted into On-Device mode)
-        if isStandaloneMode || activeHostId == nil {
+        // Standalone iOS Zeratul execution (zero Macs paired, paired Mac offline, or user in On-Device mode)
+        let activeMacConnected = activeHostId.flatMap { hid in
+            hosts.first(where: { $0.hostId == hid })?.reachability == "connected"
+        } ?? false
+        if isStandaloneMode || activeHostId == nil || !activeMacConnected {
             isStandaloneMode = true
+            nodes.removeAll { $0.kind == .error && Self.isHostUnreachableMessage($0.text) }
             let sid: String
             if let existing = activeSessionId, existing.hasPrefix("ios_") {
                 sid = existing
@@ -1054,7 +1182,7 @@ extension PureGpuZeratulViewController {
             }
             sessionStatus = "running"
             turnStartedAt = CACurrentMediaTime()
-            activeActivity = "Thinking · On-Device..."
+            activeActivity = "\(localDaemonHost.activeS2BackendLabel) · Starting..."
             isFollowingTail = true
             scrollToBottomActive = true
             wakeRenderLoop()
@@ -1182,6 +1310,14 @@ extension PureGpuZeratulViewController {
                     activeActivity = "Thinking · Cloud PQ4A..."
                     return
                 }
+            }
+            if isStandaloneMode || Self.isHostUnreachableError(error) {
+                if nodes.last?.kind == .user && nodes.last?.text == trimmed {
+                    nodes.removeLast()
+                }
+                enterStandaloneIosMode(preserveCurrent: !nodes.isEmpty)
+                await dispatchSinglePromptSerial(trimmed)
+                return
             }
             sessionStatus = "error"
             turnStartedAt = nil
@@ -1382,6 +1518,160 @@ extension PureGpuZeratulViewController {
             pairVC?.dismiss(animated: true)
         }
         present(pairVC, animated: true)
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            self.view.window ?? UIWindow()
+        }
+    }
+
+    private static func pkceRandomBase64Url(byteCount: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        _ = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
+        return Data(bytes)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    func startOrToggleCloudLogin() {
+        if let existing = KeychainHostVault.shared.loadCloudVault(), !existing.accessToken.isEmpty {
+            KeychainHostVault.shared.clearCloudVault()
+            wakeRenderLoop()
+            return
+        }
+        menuOpen = false
+        updateComposerFrame()
+        activeActivity = "Logging in to OpenAgents..."
+        wakeRenderLoop()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeActivity == "Logging in to OpenAgents..." {
+                    self.activeActivity = ""
+                }
+                self.wakeRenderLoop()
+            }
+            let origin = "https://openagents.com"
+            let callbackScheme = "psioniccode"
+            guard let cfgUrl = URL(string: "\(origin)/api/auth/workos/config") else { return }
+            do {
+                let (cfgData, cfgResp) = try await URLSession.shared.data(from: cfgUrl)
+                guard (cfgResp as? HTTPURLResponse)?.statusCode == 200,
+                      let cfgObj = try? JSONSerialization.jsonObject(with: cfgData) as? [String: Any],
+                      (cfgObj["enabled"] as? Bool) == true,
+                      let clientId = cfgObj["client_id"] as? String,
+                      !clientId.isEmpty
+                else {
+                    return
+                }
+
+                let codeVerifier = Self.pkceRandomBase64Url(byteCount: 32)
+                let challengeDigest = SHA256.hash(data: Data(codeVerifier.utf8))
+                let codeChallenge = Data(challengeDigest)
+                    .base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-")
+                    .replacingOccurrences(of: "/", with: "_")
+                    .replacingOccurrences(of: "=", with: "")
+                let expectedState = "oa_mobile:\(callbackScheme):\(Self.pkceRandomBase64Url(byteCount: 24))"
+
+                var comps = URLComponents(string: "https://api.workos.com/user_management/authorize")!
+                comps.queryItems = [
+                    URLQueryItem(name: "client_id", value: clientId),
+                    URLQueryItem(name: "redirect_uri", value: "\(origin)/api/auth/workos/callback"),
+                    URLQueryItem(name: "response_type", value: "code"),
+                    URLQueryItem(name: "provider", value: "authkit"),
+                    URLQueryItem(name: "state", value: expectedState),
+                    URLQueryItem(name: "code_challenge", value: codeChallenge),
+                    URLQueryItem(name: "code_challenge_method", value: "S256")
+                ]
+                guard let authUrl = comps.url else { return }
+
+                let callbackUrl: URL = try await withCheckedThrowingContinuation { cont in
+                    let session = ASWebAuthenticationSession(
+                        url: authUrl,
+                        callbackURLScheme: callbackScheme
+                    ) { [weak self] url, err in
+                        Task { @MainActor in
+                            self?.activeCloudAuthSession = nil
+                            if let url {
+                                cont.resume(returning: url)
+                            } else {
+                                cont.resume(throwing: err ?? NSError(domain: "PsionicAuth", code: 1, userInfo: [NSLocalizedDescriptionKey: "Login canceled"]))
+                            }
+                        }
+                    }
+                    session.presentationContextProvider = self
+                    session.prefersEphemeralWebBrowserSession = false
+                    self.activeCloudAuthSession = session
+                    session.start()
+                }
+
+                guard let cbComps = URLComponents(url: callbackUrl, resolvingAgainstBaseURL: false) else { return }
+                let returnedState = cbComps.queryItems?.first(where: { $0.name == "state" })?.value ?? ""
+                let code = cbComps.queryItems?.first(where: { $0.name == "code" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard returnedState == expectedState, !code.isEmpty else { return }
+
+                var exReq = URLRequest(url: URL(string: "\(origin)/api/auth/workos/exchange")!, timeoutInterval: 15)
+                exReq.httpMethod = "POST"
+                exReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                exReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                exReq.httpBody = try JSONSerialization.data(withJSONObject: [
+                    "code": code,
+                    "code_verifier": codeVerifier
+                ])
+                let (exData, exResp) = try await URLSession.shared.data(for: exReq)
+                guard (exResp as? HTTPURLResponse)?.statusCode == 200,
+                      let exObj = try? JSONSerialization.jsonObject(with: exData) as? [String: Any],
+                      let accessToken = exObj["access_token"] as? String,
+                      !accessToken.isEmpty
+                else {
+                    return
+                }
+                let refreshToken = exObj["refresh_token"] as? String
+                let expiresAtMs: Double? = (exObj["expires_in"] as? NSNumber).map {
+                    Date().timeIntervalSince1970 * 1000.0 + $0.doubleValue * 1000.0
+                }
+
+                var meReq = URLRequest(url: URL(string: "\(origin)/api/auth/me")!, timeoutInterval: 12)
+                meReq.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                meReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                let (meData, _) = try await URLSession.shared.data(for: meReq)
+                let meObj = (try? JSONSerialization.jsonObject(with: meData) as? [String: Any]) ?? [:]
+                let principal = (meObj["principal"] as? [String: Any]) ?? [:]
+                let accountId = (meObj["accountId"] as? String)
+                    ?? (meObj["account_id"] as? String)
+                    ?? (principal["accountId"] as? String)
+                    ?? (principal["id"] as? String)
+                    ?? "openagents-user"
+                let email = (meObj["email"] as? String) ?? (principal["email"] as? String) ?? ""
+                let label = (meObj["label"] as? String) ?? (principal["label"] as? String) ?? (email.isEmpty ? accountId : email)
+                let credits = (meObj["credits"] as? [String: Any]) ?? [:]
+                let balance = (credits["balanceUsdMicros"] as? NSNumber)?.doubleValue
+                    ?? (meObj["usd_credits_micros"] as? NSNumber)?.doubleValue
+
+                let vault = StoredCloudVault(
+                    accountId: accountId,
+                    email: email,
+                    label: label,
+                    origin: origin,
+                    accessToken: accessToken,
+                    refreshToken: refreshToken,
+                    expiresAtMs: expiresAtMs,
+                    mirrorKeyBase64Url: nil,
+                    clientSyncSecretBase64Url: nil,
+                    keyEpoch: nil,
+                    balanceUsdMicros: balance
+                )
+                KeychainHostVault.shared.saveCloudVault(vault)
+                self.wakeRenderLoop()
+            } catch {
+                // User canceled or transient auth error — remain cleanly in Standalone Local Tools
+            }
+        }
     }
 
     func openComponentLab() {

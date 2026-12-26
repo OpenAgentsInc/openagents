@@ -52,9 +52,10 @@ extension PureGpuZeratulViewController {
         }
         if menuOpen {
             if hitMenuCloseRect.insetBy(dx: -8, dy: -8).contains(pt) { return .menuClose }
-            if hitMenuReconnectRect.contains(pt) { return .menuReconnect }
+            if !hitMenuCloudLoginRect.isEmpty && hitMenuCloudLoginRect.contains(pt) { return .menuCloudLogin }
+            if !hitMenuReconnectRect.isEmpty && hitMenuReconnectRect.contains(pt) { return .menuReconnect }
             if hitMenuPairNewRect.contains(pt) { return .menuPairNew }
-            if hitMenuUnpairRect.contains(pt) { return .menuUnpair }
+            if !hitMenuUnpairRect.isEmpty && hitMenuUnpairRect.contains(pt) { return .menuUnpair }
             if hitMenuComputeAutoRect.contains(pt) { return .menuComputeAuto }
             if hitMenuComputeLocalRect.contains(pt) { return .menuComputeLocal }
             if hitMenuComputeCloudRect.contains(pt) { return .menuComputeCloud }
@@ -170,7 +171,7 @@ extension PureGpuZeratulViewController {
                 activeStreamId = nil
             }
             activeSessionId = nil
-            activeSessionTitle = "Psionic"
+            activeSessionTitle = isStandaloneMode ? "On-Device" : "Psionic"
             clearComposerSuggestion()
             lastSuggestedNodeId = ""
             activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
@@ -183,23 +184,34 @@ extension PureGpuZeratulViewController {
             scrollVel = 0
             sessionStatus = "idle"
             turnStartedAt = nil
-            ensureIdleSessionPrewarmed()
+            if !isStandaloneMode {
+                ensureIdleSessionPrewarmed()
+            }
         case .menuBtn:
             composerTextView.resignFirstResponder()
             reloadHostsFromVault()
             menuOpen = true
             updateComposerFrame()
-            Task { @MainActor in
-                let cur = self.hosts.first(where: { $0.hostId == self.activeHostId }) ?? self.hosts.first
-                if cur == nil || cur?.reachability != "connected" {
-                    _ = await self.serverLink.raceHosts(targetHostId: nil)
-                    self.reloadHostsFromVault()
+            if isStandaloneMode {
+                let localThreads = localDaemonHost.threadStore.listThreads(limit: 12)
+                recentSessions = localThreads.map { t in
+                    SessionSummary(sessionId: t.id, title: t.title, status: t.status, updatedMs: t.updatedAtMs)
                 }
-                await self.refreshHostsAndSessions(preserveCurrent: true)
+            } else {
+                Task { @MainActor in
+                    let cur = self.hosts.first(where: { $0.hostId == self.activeHostId }) ?? self.hosts.first
+                    if cur == nil || cur?.reachability != "connected" {
+                        _ = await self.serverLink.raceHosts(targetHostId: nil)
+                        self.reloadHostsFromVault()
+                    }
+                    await self.refreshHostsAndSessions(preserveCurrent: true)
+                }
             }
         case .menuBackdrop, .menuClose:
             menuOpen = false
             updateComposerFrame()
+        case .menuCloudLogin:
+            startOrToggleCloudLogin()
         case .menuReconnect:
             menuOpen = false
             updateComposerFrame()
@@ -692,7 +704,9 @@ extension PureGpuZeratulViewController {
                 if turnStartedAt == nil { turnStartedAt = CACurrentMediaTime() }
                 currentTurnStartTsMs = isInitialHydration ? 0 : nowMs
                 currentTurnFirstTokenTsMs = 0
-                activeActivity = "Thinking..."
+                activeActivity = isStandaloneMode
+                    ? "\(localDaemonHost.activeS2BackendLabel) · Starting..."
+                    : "Thinking..."
                 settleStreaming()
                 if let p = entry["prompt"] as? String, !p.isEmpty {
                     lastUserPrompt = p
@@ -796,7 +810,9 @@ extension PureGpuZeratulViewController {
                     let rDelta = (ev["text"] as? String) ?? ""
                     settleStreamingAssistant()
                     sessionStatus = "running"
-                    activeActivity = "Thinking..."
+                    activeActivity = isStandaloneMode
+                    ? "\(localDaemonHost.activeS2BackendLabel) · Starting..."
+                    : "Thinking..."
                     if !isInitialHydration && currentTurnFirstTokenTsMs == 0 {
                         currentTurnFirstTokenTsMs = nowMs
                     }
@@ -1020,6 +1036,9 @@ extension PureGpuZeratulViewController {
     }
 
     func appendErrorNode(_ msg: String) {
+        if isStandaloneMode && Self.isHostUnreachableMessage(msg) {
+            return
+        }
         nodes.append(TranscriptNode(id: "err_\(Int64(Date().timeIntervalSince1970 * 1000))", kind: .error, text: msg))
         scrollToBottomActive = true
         wakeRenderLoop()

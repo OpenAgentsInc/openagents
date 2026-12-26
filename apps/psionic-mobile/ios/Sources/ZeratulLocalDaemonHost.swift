@@ -1,20 +1,18 @@
 import Foundation
-#if canImport(FoundationModels)
-import FoundationModels
-#endif
 
 /// In-process Standalone iOS Zeratul Agent Runtime (`ZeratulLocalDaemonHost`).
 ///
-/// Runs 100% natively on iPhone/iPad with zero Mac paired, emitting the exact same
+/// Runs natively on iPhone/iPad with zero Mac paired, emitting the exact same
 /// daemon log entry stream (`turn_start`, `ReasoningDelta`, `ToolCallStart`, `ToolCallResult`,
 /// `Delta`, `Done` with TTFT/tok/s/usage, `turn_complete`) into `PureGpuZeratulViewController`
 /// and persisting threads in `ZeratulLocalThreadStore`.
 ///
-/// S2 Execution Priority (zero fake stubs, 100% honest provenance):
-///   1. Cloud `openagents/pq4a` via `https://openagents.com/api/v1` when signed in & compute != "local"
-///   2. On-device Apple `FoundationModels` (`SystemLanguageModel.default`, iOS 26+) when available
-///   3. Direct on-device deterministic sandbox tool execution (`list_dir`, `read`, `grep`, `write`,
-///      `edit`, `js_eval`, `device_status`, `web_fetch`) + transparent S2 readiness report
+/// S2 Execution Priority (100% honest provenance — NEVER impersonates Apple Intelligence):
+///   1. Cloud `openagents/pq4a` via `https://openagents.com/api/v1` with full multi-turn thread
+///      history + on-device iOS sandbox tools (`list_dir`, `read`, `glob`, `grep`, `write`, `edit`,
+///      `js_eval`, `device_status`, `web_fetch`) when logged into OpenAgents Cloud.
+///   2. Direct on-device deterministic sandbox tool execution (works 100% offline with zero
+///      Mac and zero login) + transparent Cloud Login / Mac Pair instructions for open-ended chat.
 @MainActor
 final class ZeratulLocalDaemonHost {
     let threadStore: ZeratulLocalThreadStore
@@ -29,15 +27,7 @@ final class ZeratulLocalDaemonHost {
         self.toolRuntime = toolRuntime
     }
 
-    static var isOnDeviceFoundationModelsUsable: Bool {
-        #if targetEnvironment(simulator)
-        return false
-        #else
-        return AppleFmRecapHost().isFoundationModelsAvailable()
-        #endif
-    }
-
-    private static func isExplicitLocalToolPrompt(_ prompt: String) -> Bool {
+    static func isExplicitLocalToolPrompt(_ prompt: String) -> Bool {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return lower.hasPrefix("js:")
             || lower.hasPrefix("eval ")
@@ -56,19 +46,35 @@ final class ZeratulLocalDaemonHost {
             || lower == "status"
     }
 
-    var activeS2BackendLabel: String {
+    var isCloudLoggedIn: Bool {
         if let vault = KeychainHostVault.shared.loadCloudVault(), !vault.accessToken.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    var activeS2BackendLabel: String {
+        if isCloudLoggedIn {
             return "openagents/pq4a (Cloud)"
         }
-        if Self.isOnDeviceFoundationModelsUsable {
-            return "apple-fm (On-Device)"
-        }
-        return "zeratul-ios (On-Device Tools)"
+        return "Local Tools"
     }
 
     func abortCurrentTurn() {
         activeTask?.cancel()
         activeTask = nil
+    }
+
+    private func emitTransientStatus(_ summary: String, emit: @escaping ([String: Any]) -> Void) {
+        emit([
+            "seq": 0,
+            "type": "turn_event",
+            "event": [
+                "_tag": "SystemOneNotice",
+                "component": "zeratul:status",
+                "summary": summary
+            ]
+        ])
     }
 
     func runTurn(
@@ -84,6 +90,9 @@ final class ZeratulLocalDaemonHost {
         let startMs = Date().timeIntervalSince1970 * 1000.0
         threadStore.updateThread(id: threadId, status: "running")
 
+        // Snapshot prior turns BEFORE appending the current turn_start so Cloud PQ4A gets exact multi-turn history.
+        let priorHistory = Self.buildConversationHistory(from: threadStore.loadEvents(threadId: threadId, afterSeq: 0))
+
         let startEntry = threadStore.appendEvent(threadId: threadId, entry: [
             "type": "turn_start",
             "prompt": prompt
@@ -97,9 +106,12 @@ final class ZeratulLocalDaemonHost {
                 self.activeTask = nil
             }
 
+            if zealotLoaded {
+                self.emitTransientStatus("S1 Zealot 96M · Scrubbing prompt...", emit: emit)
+            }
             let scrubbed = await scrubPrompt(prompt)
 
-            // 1. Direct Cloud PQ4A multi-round tool loop via https://openagents.com/api/v1 (if signed in & allowed)
+            // 1. Direct Cloud PQ4A multi-round tool loop via https://openagents.com/api/v1 (if logged in & allowed)
             if computeTarget != "local",
                let cloudVault = KeychainHostVault.shared.loadCloudVault(),
                !cloudVault.accessToken.isEmpty
@@ -107,9 +119,11 @@ final class ZeratulLocalDaemonHost {
                 let cloudModel = (computeTarget == "tee")
                     ? PureGpuZeratulViewController.cloudPq4aModelId
                     : PureGpuZeratulViewController.cloudFastPq4aModelId
-                let ok = await self.runCloudPq4aToolLoop(
+                self.emitTransientStatus("Cloud PQ4A · Generating...", emit: emit)
+                let outcome = await self.runCloudPq4aToolLoop(
                     threadId: threadId,
                     prompt: scrubbed,
+                    priorHistory: priorHistory,
                     cloudVault: cloudVault,
                     model: cloudModel,
                     pairedHostCount: pairedHostCount,
@@ -117,29 +131,23 @@ final class ZeratulLocalDaemonHost {
                     startMs: startMs,
                     emit: emit
                 )
-                if ok || Task.isCancelled {
+                if outcome == .completed || Task.isCancelled {
+                    return
+                }
+                if case let .authExpired(code) = outcome {
+                    self.emitHonestReply(
+                        threadId: threadId,
+                        text: "Your OpenAgents Cloud session expired (HTTP \(code)). Tap **••• → Log in** to reconnect **Cloud PQ4A**, or run local tools (`list files`, `read README.md`, `device status`).",
+                        model: "zeratul-ios-local",
+                        startMs: startMs,
+                        prompt: scrubbed,
+                        emit: emit
+                    )
                     return
                 }
             }
 
-            // 2. On-device Apple FoundationModels (iOS 26+ real hardware, 100% offline)
-            //    for open-ended prompts; explicit local workspace/status commands execute
-            //    real sandbox tools directly below so tool & diff cards always stay grounded.
-            if !Self.isExplicitLocalToolPrompt(scrubbed), Self.isOnDeviceFoundationModelsUsable {
-                let ok = await self.runOnDeviceFoundationModelTurn(
-                    threadId: threadId,
-                    prompt: scrubbed,
-                    pairedHostCount: pairedHostCount,
-                    zealotLoaded: zealotLoaded,
-                    startMs: startMs,
-                    emit: emit
-                )
-                if ok || Task.isCancelled {
-                    return
-                }
-            }
-
-            // 3. Direct On-Device Deterministic Sandbox Execution (100% offline, works on Simulator & every iPhone)
+            // 2. Direct On-Device Deterministic Sandbox Execution (100% offline, never fakes an LLM!)
             await self.runDeterministicOnDeviceToolTurn(
                 threadId: threadId,
                 prompt: scrubbed,
@@ -151,35 +159,60 @@ final class ZeratulLocalDaemonHost {
         }
     }
 
-    // MARK: - Backend 1: Cloud PQ4A via https://openagents.com/api/v1 with On-Device iOS Tools
+    private enum CloudTurnOutcome: Equatable {
+        case completed
+        case authExpired(Int)
+        case unavailable
+    }
+
+    private static func buildConversationHistory(from events: [[String: Any]]) -> [[String: Any]] {
+        var turns: [[String: Any]] = []
+        for entry in events {
+            let type = (entry["type"] as? String) ?? ""
+            if type == "turn_start", let p = (entry["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+                turns.append(["role": "user", "content": p])
+            } else if type == "turn_event", let ev = entry["event"] as? [String: Any] {
+                let tag = (ev["_tag"] as? String) ?? ""
+                if tag == "Done", let t = (ev["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                    turns.append(["role": "assistant", "content": String(t.prefix(3_000))])
+                }
+            }
+        }
+        if turns.count > 16 {
+            turns = Array(turns.suffix(16))
+        }
+        return turns
+    }
+
+    // MARK: - Backend 1: Cloud PQ4A via https://openagents.com/api/v1 with Full History + On-Device iOS Tools
 
     private func runCloudPq4aToolLoop(
         threadId: String,
         prompt: String,
+        priorHistory: [[String: Any]],
         cloudVault: StoredCloudVault,
         model: String,
         pairedHostCount: Int,
         zealotLoaded: Bool,
         startMs: Double,
         emit: @escaping ([String: Any]) -> Void
-    ) async -> Bool {
+    ) async -> CloudTurnOutcome {
         let origin = cloudVault.origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "https://openagents.com"
             : cloudVault.origin.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: "\(origin.hasSuffix("/") ? String(origin.dropLast()) : origin)/api/v1/chat/completions") else {
-            return false
+            return .unavailable
         }
 
         let systemPrompt = """
-        You are Zeratul running standalone inside Psionic Code on iOS.
-        You have direct access to sandboxed on-device tools (`list_dir`, `read`, `grep`, `write`, `edit`, `js_eval`, `device_status`, `web_fetch`) operating on the local iOS workspace (`Documents/Workspaces/default`).
-        Be concise, crisp, and accurate. Use Markdown tables when summarizing structured data.
-        If the user asks to run host shell commands, git push to private SSH repos, or native macOS builds, explain that pairing a Mac (`Menu -> Pair`) upgrades this thread with remote bash & 35B Metal.
+        You are Zeratul (Psionic Code), running standalone on iOS powered by \(model) via OpenAgents Cloud with native on-device iOS sandbox tools.
+        Available on-device tools operate on `Documents/Workspaces/default`: `list_dir`, `read`, `glob`, `grep`, `write`, `edit`, `js_eval`, `device_status`, `web_fetch`.
+        Be direct, accurate, and concise. Use Markdown tables when summarizing structured data.
+        If the user asks for host bash commands, private SSH git operations, or local macOS builds, let them know they can pair a Mac anytime from `••• → Pair`.
         """
-        var messages: [[String: Any]] = [
-            ["role": "system", "content": systemPrompt],
-            ["role": "user", "content": prompt]
-        ]
+        var messages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
+        messages.append(contentsOf: priorHistory)
+        messages.append(["role": "user", "content": prompt])
 
         var firstTokenMs: Double?
         var totalIn = 0
@@ -188,7 +221,7 @@ final class ZeratulLocalDaemonHost {
         for round in 0..<6 {
             if Task.isCancelled {
                 emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
-                return true
+                return .completed
             }
             let payload: [String: Any] = [
                 "model": model,
@@ -197,7 +230,7 @@ final class ZeratulLocalDaemonHost {
                 "tool_choice": "auto",
                 "stream": false
             ]
-            guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return .unavailable }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -207,12 +240,15 @@ final class ZeratulLocalDaemonHost {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 401 || code == 403 {
+                    return .authExpired(code)
+                }
                 guard code >= 200 && code < 300,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let choices = obj["choices"] as? [[String: Any]],
                       let msg = choices.first?["message"] as? [String: Any]
                 else {
-                    return false
+                    return .unavailable
                 }
                 let nowMs = Date().timeIntervalSince1970 * 1000.0
                 if firstTokenMs == nil { firstTokenMs = max(1, nowMs - startMs) }
@@ -242,7 +278,6 @@ final class ZeratulLocalDaemonHost {
                         "event": [
                             "_tag": "Done",
                             "text": content,
-                            "reasoning": reasoning,
                             "model": model,
                             "ttftMs": firstTokenMs ?? elapsedMs,
                             "tokensPerSecond": tps,
@@ -252,10 +287,9 @@ final class ZeratulLocalDaemonHost {
                         ]
                     ]))
                     emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_complete"]))
-                    return true
+                    return .completed
                 }
 
-                // Append assistant tool-call turn and execute real on-device tools
                 messages.append(msg)
                 for (ti, tc) in toolCalls.enumerated() {
                     let tcId = (tc["id"] as? String) ?? "ios_tc_\(round)_\(ti)"
@@ -264,6 +298,7 @@ final class ZeratulLocalDaemonHost {
                     let rawArgs = (fn["arguments"] as? String) ?? "{}"
                     let parsedArgs = (rawArgs.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
 
+                    emitTransientStatus("Cloud PQ4A · Running \(name)...", emit: emit)
                     emit(threadStore.appendEvent(threadId: threadId, entry: [
                         "type": "turn_event",
                         "event": [
@@ -304,88 +339,15 @@ final class ZeratulLocalDaemonHost {
                         "content": toolRes.content
                     ])
                 }
+                emitTransientStatus("Cloud PQ4A · Synthesizing...", emit: emit)
             } catch {
-                return false
+                return .unavailable
             }
         }
-        return false
+        return .unavailable
     }
 
-    // MARK: - Backend 2: On-Device Apple FoundationModels (iOS 26+ 100% Offline)
-
-    private func runOnDeviceFoundationModelTurn(
-        threadId: String,
-        prompt: String,
-        pairedHostCount: Int,
-        zealotLoaded: Bool,
-        startMs: Double,
-        emit: @escaping ([String: Any]) -> Void
-    ) async -> Bool {
-        #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
-            do {
-                let workspaceFiles = await toolRuntime.execute(
-                    name: "list_dir",
-                    arguments: ["path": "."],
-                    pairedHostCount: pairedHostCount,
-                    zealotLoaded: zealotLoaded,
-                    activeS2Label: "apple-fm (On-Device)"
-                ).content
-                let instructions = """
-                You are Zeratul running 100% on-device on iOS.
-                Active local sandbox workspace (`Documents/Workspaces/default`) files:
-                \(workspaceFiles)
-                Be concise, technical, and helpful. Use Markdown tables when summarizing structured items.
-                """
-                let session = LanguageModelSession(instructions: instructions)
-                let stream = session.streamResponse(to: prompt)
-                var accumulated = ""
-                var ttftMs: Double?
-                for try await partial in stream {
-                    if Task.isCancelled {
-                        emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
-                        return true
-                    }
-                    let latest = partial.content
-                    if latest.count > accumulated.count {
-                        let delta = String(latest.dropFirst(accumulated.count))
-                        accumulated = latest
-                        if ttftMs == nil {
-                            ttftMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
-                        }
-                        emit(threadStore.appendEvent(threadId: threadId, entry: [
-                            "type": "turn_event",
-                            "event": ["_tag": "Delta", "text": delta]
-                        ]))
-                    }
-                }
-                let elapsedMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
-                let outTok = max(1, accumulated.count / 4)
-                let tps = Double(outTok) / max(0.05, elapsedMs / 1000.0)
-                emit(threadStore.appendEvent(threadId: threadId, entry: [
-                    "type": "turn_event",
-                    "event": [
-                        "_tag": "Done",
-                        "text": accumulated,
-                        "model": "apple-fm-ondevice",
-                        "ttftMs": ttftMs ?? elapsedMs,
-                        "tokensPerSecond": tps,
-                        "inputTokens": max(1, (prompt.count + workspaceFiles.count) / 4),
-                        "outputTokens": outTok,
-                        "elapsedMs": elapsedMs
-                    ]
-                ]))
-                emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_complete"]))
-                return true
-            } catch {
-                return false
-            }
-        }
-        #endif
-        return false
-    }
-
-    // MARK: - Backend 3: Deterministic On-Device Sandbox Execution (Works Offline Everywhere)
+    // MARK: - Backend 2: Deterministic On-Device Sandbox Execution (100% Honest, Zero Fake LLM)
 
     private func runDeterministicOnDeviceToolTurn(
         threadId: String,
@@ -396,9 +358,26 @@ final class ZeratulLocalDaemonHost {
         emit: @escaping ([String: Any]) -> Void
     ) async {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let firstTokenMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
 
-        // Emit crisp S1 reasoning trace showing real on-device routing
+        if !Self.isExplicitLocalToolPrompt(prompt) {
+            let reply = """
+            Standalone iOS local tools are ready, and on-device S2 model weights aren't bundled yet.
+
+            - Tap **••• → Log in** to run **Cloud PQ4A** (`openagents/pq4a`) directly on iOS with zero Mac required.
+            - Tap **••• → Pair** to connect a Mac for 35B Metal & remote bash.
+            - Or run local sandbox commands right now: **device status**, **list files**, **read README.md**, **grep Zeratul**, **js: 6 * 7**, or **write a scratch note**.
+            """
+            emitHonestReply(
+                threadId: threadId,
+                text: reply,
+                model: "zeratul-ios-local",
+                startMs: startMs,
+                prompt: prompt,
+                emit: emit
+            )
+            return
+        }
+
         let routeReason = "On-device S1 route: executing natively inside iOS sandbox (`Documents/Workspaces/default`, 0 Mac required)."
         emit(threadStore.appendEvent(threadId: threadId, entry: [
             "type": "turn_event",
@@ -466,21 +445,38 @@ final class ZeratulLocalDaemonHost {
 
             Local workspace: \(ls.content.replacingOccurrences(of: "\n", with: ", ")).
 
-            Try **list files**, **read README.md**, **grep Zeratul**, **js: 2 ** 16**, or **write a scratch note**. Pair a Mac anytime from `•••` → **Pair** for 35B Metal & remote bash.
+            Try **list files**, **read README.md**, **grep Zeratul**, **js: 6 * 7**, or **write a scratch note**. Tap **••• → Log in** for Cloud PQ4A or **••• → Pair** for a Mac.
             """
         }
 
-        let elapsedMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
-        let outTok = max(1, finalReply.count / 4)
-        let tps = Double(outTok) / max(0.05, elapsedMs / 1000.0)
+        emitHonestReply(
+            threadId: threadId,
+            text: finalReply,
+            model: "zeratul-ios-local",
+            startMs: startMs,
+            prompt: prompt,
+            emit: emit
+        )
+    }
 
+    private func emitHonestReply(
+        threadId: String,
+        text: String,
+        model: String,
+        startMs: Double,
+        prompt: String,
+        emit: @escaping ([String: Any]) -> Void
+    ) {
+        let elapsedMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
+        let outTok = max(1, text.count / 4)
+        let tps = Double(outTok) / max(0.05, elapsedMs / 1000.0)
         emit(threadStore.appendEvent(threadId: threadId, entry: [
             "type": "turn_event",
             "event": [
                 "_tag": "Done",
-                "text": finalReply,
-                "model": "zeratul-ios-local",
-                "ttftMs": firstTokenMs,
+                "text": text,
+                "model": model,
+                "ttftMs": elapsedMs,
                 "tokensPerSecond": tps,
                 "inputTokens": max(1, prompt.count / 4),
                 "outputTokens": outTok,
@@ -500,6 +496,7 @@ final class ZeratulLocalDaemonHost {
     ) async -> ZeratulMobileToolRuntime.ToolResult {
         let tcId = "ios_tc_\(UUID().uuidString.prefix(8))"
         let rawArgs = (try? JSONSerialization.data(withJSONObject: args)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        emitTransientStatus("On-Device Tools · Running \(name)...", emit: emit)
         emit(threadStore.appendEvent(threadId: threadId, entry: [
             "type": "turn_event",
             "event": [
@@ -535,7 +532,7 @@ final class ZeratulLocalDaemonHost {
     }
 
     /// Generates a follow-up prompt suggestion for Standalone iOS mode (Cloud PQ4A if logged in,
-    /// on-device FoundationModels if available, or context-aware next local workspace action).
+    /// or context-aware next local workspace command — never Apple Intelligence).
     func suggestNextPrompt(
         lastUserPrompt: String,
         lastAssistantResponse: String,
@@ -584,21 +581,6 @@ final class ZeratulLocalDaemonHost {
             }
         }
 
-        #if canImport(FoundationModels) && !targetEnvironment(simulator)
-        if #available(iOS 26.0, *), Self.isOnDeviceFoundationModelsUsable {
-            let session = LanguageModelSession(
-                instructions: "Suggest ONE short next user message (5-12 words, plain text, no quotes) to continue this coding conversation."
-            )
-            if let res = try? await session.respond(
-                to: "User: \(lastUserPrompt.prefix(240))\nAssistant: \(lastAssistantResponse.prefix(500))",
-                options: GenerationOptions(maximumResponseTokens: 40)
-            ), let cleaned = Self.sanitizeSuggestion(res.content, lastUserPrompt: lastUserPrompt) {
-                return cleaned
-            }
-        }
-        #endif
-
-        // Context-aware deterministic follow-up based on the last executed local tool
         let lastTool = toolNames.last?.lowercased() ?? ""
         if lastTool == "device_status" || lastTool == "list_dir" {
             return "read README.md"
@@ -609,7 +591,7 @@ final class ZeratulLocalDaemonHost {
         } else if lastTool == "js_eval" {
             return "list files in workspace"
         }
-        return "Show live device status and workspace files"
+        return "Show device status"
     }
 
     private static func sanitizeSuggestion(_ raw: String, lastUserPrompt: String) -> String? {

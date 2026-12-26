@@ -64,6 +64,9 @@ final class ZeratulPureGpuTests: XCTestCase {
     func testCollapsibleToolBurstInlineDiffAndSingleWinnerApprovalBroker() {
         let vc = PureGpuZeratulViewController()
         vc.loadViewIfNeeded()
+        vc.nodes = []
+        vc.lastSeq = 0
+        vc.resetFenwickIndex()
         vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
 
         vc.ingestExploratoryToolStep(id: "t1", name: "Read", summary: "fenwick.coax", output: "ok")
@@ -153,6 +156,9 @@ final class ZeratulPureGpuTests: XCTestCase {
     func testMessageInfoDrawerTabSuggestionAndTailSettlingParity() {
         let vc = PureGpuZeratulViewController()
         vc.loadViewIfNeeded()
+        vc.nodes = []
+        vc.lastSeq = 0
+        vc.resetFenwickIndex()
         vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         vc.view.layoutIfNeeded()
 
@@ -226,6 +232,10 @@ final class ZeratulPureGpuTests: XCTestCase {
         let thread = store.createThread(title: "Standalone Test", workspacePath: tools.workspaceRoot.path)
         let vc = PureGpuZeratulViewController()
         vc.loadViewIfNeeded()
+        XCTAssertFalse(vc.isBusyBoot, "App must boot straight into Standalone iOS without a blocking Connecting... screen")
+        vc.nodes = []
+        vc.lastSeq = 0
+        vc.resetFenwickIndex()
         vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         vc.view.layoutIfNeeded()
         vc.isStandaloneMode = true
@@ -260,6 +270,16 @@ final class ZeratulPureGpuTests: XCTestCase {
         )
         XCTAssertNotNil(nextPrompt)
         XCTAssertFalse(nextPrompt?.isEmpty ?? true)
+
+        // 3. Offline paired Mac MUST NEVER append a "Could not connect" / "is offline" error card
+        vc.hosts = [PureGpuZeratulViewController.HostRow(hostId: "offline-mac", name: "My MacBook Pro", reachability: "offline", rttMs: nil)]
+        vc.activeHostId = "offline-mac"
+        vc.isStandaloneMode = true
+        vc.ensureIdleSessionPrewarmed()
+        XCTAssertNil(vc.idleSessionPrewarmTask, "Must not prewarm offline Mac session in Standalone mode")
+        vc.appendErrorNode("Could not connect to the server.")
+        vc.appendErrorNode("My MacBook Pro is offline.")
+        XCTAssertFalse(vc.nodes.contains(where: { $0.kind == .error }), "Host-unreachable errors must never appear under local responses")
 
         try? FileManager.default.removeItem(at: tmpDir)
     }

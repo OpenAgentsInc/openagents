@@ -333,11 +333,14 @@ extension PureGpuZeratulViewController {
         if nodeCap == 0 && approvals.isEmpty {
             let cy = scrollClip.y + scrollVisH * 0.44
             pushSlab(x: vw * 0.5 - 16, y: cy - 36, w: 32, h: 32, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (isBusyBoot ? 3.5 : 0.8), ringProg: isBusyBoot ? 0.58 : 0.99)
-            let msg = isBusyBoot ? "Connecting..." : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
+            let msg = isBusyBoot ? (!activeActivity.isEmpty ? activeActivity : "Loading on-device stack...") : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
             let mw = atlas.measureWidth(msg, style: .sansBody)
             pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cInk, clip: scrollClip)
             if !isBusyBoot && isStandaloneMode {
-                let sub = "Runs locally on iOS · Pair a Mac in ••• to upgrade"
+                let subText = localDaemonHost.isCloudLoggedIn
+                    ? "S2: openagents/pq4a (Cloud) · On-Device Tools"
+                    : "Local Tools ready · Log in in ••• for Cloud PQ4A"
+                let sub = truncatedText(subText, style: .sansSmall, maxWidth: vw - 36)
                 let sw = atlas.measureWidth(sub, style: .sansSmall)
                 pushText(sub, x: (vw - sw) * 0.5, baselineY: cy + 38, style: .sansSmall, color: cMuted, clip: scrollClip)
             }
@@ -691,7 +694,10 @@ extension PureGpuZeratulViewController {
 
         let idleCloudLabel: String = {
             if isStandaloneMode {
-                return KeychainHostVault.shared.loadCloudVault() != nil ? "Cloud PQ4A" : "On-Device"
+                if computeTarget != "local", localDaemonHost.isCloudLoggedIn {
+                    return "Cloud PQ4A"
+                }
+                return "Local Tools"
             }
             guard activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee" else { return "Mac" }
             return (computeTarget == "tee" || activeCloudModelId == Self.cloudPq4aModelId) ? "Cloud TEE" : "Cloud PQ4A"
@@ -969,27 +975,61 @@ extension PureGpuZeratulViewController {
 
             my += 44
             let curHost = hosts.first(where: { $0.hostId == activeHostId }) ?? hosts.first
+            let cloudVault = KeychainHostVault.shared.loadCloudVault()
+            let hasCloud = !(cloudVault?.accessToken.isEmpty ?? true)
             pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: isStandaloneMode ? cOk : cAccent, radius: 12, kind: 1, border: 0.28)
-            let hostTitle = isStandaloneMode ? "Standalone iOS · Ready" : (curHost?.name ?? "Standalone iOS")
+            let hostTitle = isStandaloneMode
+                ? (hasCloud ? "Standalone iOS · Cloud PQ4A" : "Standalone iOS · Local Tools")
+                : (curHost?.name ?? "Standalone iOS")
             pushText(truncatedText(hostTitle, style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
-            let hStat = isStandaloneMode
-                ? (curHost != nil ? "On-device active · \(curHost!.name) paired" : "Local sandbox · Pair Mac to upgrade")
-                : (curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "standalone")
+            let hStat: String = {
+                if isStandaloneMode {
+                    if let email = cloudVault?.email, !email.isEmpty {
+                        return "\(email) · openagents/pq4a"
+                    }
+                    return curHost != nil ? "Log in for Cloud PQ4A · \(curHost!.name) offline" : "Log in for Cloud PQ4A or Pair a Mac"
+                }
+                return curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "standalone"
+            }()
             pushText(truncatedText(hStat, style: .monoStat, maxWidth: mw - 24), x: mx + 12, baselineY: my + 42, style: .monoStat, color: isStandaloneMode ? cOk : cAccent, clip: fullClip)
 
             let hbY = my + 58
             let hbW = (mw - 32) / 3
-            pushSlab(x: mx + 8, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtn, accent: cAccent, radius: 8, kind: 2, border: 0.38)
-            pushText("Retry", x: mx + 8 + (hbW - atlas.measureWidth("Retry", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cInk, clip: fullClip)
-            hitMenuReconnectRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+            if isStandaloneMode {
+                let loginLbl = hasCloud ? "Log out" : "Log in"
+                let loginFill = hasCloud ? cBtn : cBtnPrim
+                let loginAcc = hasCloud ? cMuted : cOk
+                pushSlab(x: mx + 8, y: hbY, w: hbW, h: 32, clip: fullClip, fill: loginFill, accent: loginAcc, radius: 8, kind: 2, border: hasCloud ? 0.36 : 0.62)
+                pushText(loginLbl, x: mx + 8 + (hbW - atlas.measureWidth(loginLbl, style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: hasCloud ? cInk : cOk, clip: fullClip)
+                hitMenuCloudLoginRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
 
-            pushSlab(x: mx + 16 + hbW, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 8, kind: 2, border: 0.52)
-            pushText("Pair", x: mx + 16 + hbW + (hbW - atlas.measureWidth("Pair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cIce, clip: fullClip)
-            hitMenuPairNewRect = CGRect(x: CGFloat(mx + 16 + hbW), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+                pushSlab(x: mx + 16 + hbW, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 8, kind: 2, border: 0.52)
+                pushText("Pair", x: mx + 16 + hbW + (hbW - atlas.measureWidth("Pair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cIce, clip: fullClip)
+                hitMenuPairNewRect = CGRect(x: CGFloat(mx + 16 + hbW), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
 
-            pushSlab(x: mx + 24 + hbW * 2, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtnDanger, accent: cAlert, radius: 8, kind: 2, border: 0.45)
-            pushText("Unpair", x: mx + 24 + hbW * 2 + (hbW - atlas.measureWidth("Unpair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cAlert, clip: fullClip)
-            hitMenuUnpairRect = CGRect(x: CGFloat(mx + 24 + hbW * 2), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+                if curHost != nil {
+                    pushSlab(x: mx + 24 + hbW * 2, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtn, accent: cAccent, radius: 8, kind: 2, border: 0.38)
+                    pushText("Retry Mac", x: mx + 24 + hbW * 2 + (hbW - atlas.measureWidth("Retry Mac", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cInk, clip: fullClip)
+                    hitMenuReconnectRect = CGRect(x: CGFloat(mx + 24 + hbW * 2), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+                    hitMenuUnpairRect = .zero
+                } else {
+                    hitMenuReconnectRect = .zero
+                    hitMenuUnpairRect = .zero
+                }
+            } else {
+                hitMenuCloudLoginRect = .zero
+                pushSlab(x: mx + 8, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtn, accent: cAccent, radius: 8, kind: 2, border: 0.38)
+                pushText("Retry", x: mx + 8 + (hbW - atlas.measureWidth("Retry", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cInk, clip: fullClip)
+                hitMenuReconnectRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+
+                pushSlab(x: mx + 16 + hbW, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 8, kind: 2, border: 0.52)
+                pushText("Pair", x: mx + 16 + hbW + (hbW - atlas.measureWidth("Pair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cIce, clip: fullClip)
+                hitMenuPairNewRect = CGRect(x: CGFloat(mx + 16 + hbW), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+
+                pushSlab(x: mx + 24 + hbW * 2, y: hbY, w: hbW, h: 32, clip: fullClip, fill: cBtnDanger, accent: cAlert, radius: 8, kind: 2, border: 0.45)
+                pushText("Unpair", x: mx + 24 + hbW * 2 + (hbW - atlas.measureWidth("Unpair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cAlert, clip: fullClip)
+                hitMenuUnpairRect = CGRect(x: CGFloat(mx + 24 + hbW * 2), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
+            }
 
             my += 114
             // Inference compute target card: Auto | Local | Cloud (fast TPU) | TEE (H100 CC)

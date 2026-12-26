@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Metal
 import MetalKit
@@ -12,7 +13,7 @@ import UIKit
 /// `zeratul_scene.coax` (`cui3d_bridge_zeratul_*`), wired straight to real
 /// `ServerLinkManager` daemon RPCs, live SSE streaming, and in-process `pmc_voice`.
 @MainActor
-final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UITextViewDelegate, UITextFieldDelegate {
+final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UITextViewDelegate, UITextFieldDelegate, ASWebAuthenticationPresentationContextProviding {
     struct Uniforms {
         var viewportPt: SIMD2<Float>
         var time: Float
@@ -210,6 +211,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case voiceUndoPill
         case menuBackdrop
         case menuClose
+        case menuCloudLogin
         case menuReconnect
         case menuPairNew
         case menuUnpair
@@ -428,7 +430,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitAllowRects: [(idx: Int, rect: CGRect)] = []
     var hitDenyRects: [(idx: Int, rect: CGRect)] = []
     var hitMenuCloseRect: CGRect = .zero
+    var hitMenuCloudLoginRect: CGRect = .zero
     var hitMenuReconnectRect: CGRect = .zero
+    var activeCloudAuthSession: ASWebAuthenticationSession?
     var hitMenuPairNewRect: CGRect = .zero
     var hitMenuUnpairRect: CGRect = .zero
     var hitMenuComputeAutoRect: CGRect = .zero
@@ -851,8 +855,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         isAppActive = true
         sceneHost?.drainGate.resumeSubmissions()
         wakeRenderLoop()
-        Task { @MainActor in
-            await self.refreshHostsAndSessions(preserveCurrent: true)
+        if !isStandaloneMode {
+            Task { @MainActor in
+                await self.refreshHostsAndSessions(preserveCurrent: true)
+            }
         }
     }
 

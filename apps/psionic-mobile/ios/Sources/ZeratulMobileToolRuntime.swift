@@ -397,19 +397,15 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         case .critical: thermalStr = "critical"
         @unknown default: thermalStr = "unknown"
         }
-        #if targetEnvironment(simulator)
-        let fmStatus = "simulator (bypassed)"
-        #else
-        let fmStatus = AppleFmRecapHost().isFoundationModelsAvailable() ? "available (on-device)" : "unavailable"
-        #endif
+        let hasCloudAuth = !(KeychainHostVault.shared.loadCloudVault()?.accessToken.isEmpty ?? true)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
         let summary = """
         | Metric | Value |
         |---|---|
         | Mode | Standalone iOS |
         | S2 Engine | \(activeS2Label) |
+        | Cloud PQ4A | \(hasCloudAuth ? "logged in" : "log in via •••") |
         | S1 Zealot 96M | \(zealotLoaded ? "loaded (Metal)" : "not downloaded") |
-        | Apple FM | \(fmStatus) |
         | Jetsam / RAM | \(jetsamMb) MB / \(totalRamMb) MB |
         | Thermal State | \(thermalStr) |
         | Workspace | \(files.count) files (default) |
