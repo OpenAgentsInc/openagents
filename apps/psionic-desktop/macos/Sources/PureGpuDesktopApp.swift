@@ -1045,12 +1045,39 @@ private func runSelfTest(args: [String]) -> Int32 {
             zEng.lockConflictPrompt == nil &&
             zEng.waitingForLocalMetal
 
+        // Verify GFM Markdown table parsing, alignment, inline code pills, and GPU table decor layout
+        var mdTableItem = ZeratulTranscriptItem(
+            id: "md_table_test",
+            kind: .assistant,
+            title: "Zeratul · Cloud PQ4A",
+            text: """
+            Fast-forwarded 2 commits:
+
+            | Hash | Files | Message |
+            |:-----|------:|---------|
+            | `19c4d9a` | 7 | feat(psionic-desktop): PQ4A Tab-to-accept follow-up suggestions |
+            | `da8bf8b` | 2 | fix(psionic-desktop): route clicks via **PassthroughMTKView** |
+
+            All checks green.
+            """,
+            expanded: true,
+            expandAnim: 1.0
+        )
+        zEng.ensureZeratulItemLayout(&mdTableItem, maxWidth: 740)
+        let hasOuterBox = mdTableItem.tableDecorRects.contains(where: { $0.kind == .outerBox })
+        let hasHeaderBand = mdTableItem.tableDecorRects.contains(where: { $0.kind == .headerBand })
+        let hasHeaderDiv = mdTableItem.tableDecorRects.contains(where: { $0.kind == .headerDivider })
+        let hasColDiv = mdTableItem.tableDecorRects.filter({ $0.kind == .colDivider }).count == 2
+        let hasCodePills = mdTableItem.pillRects.count >= 2
+        let markdownTableOk = hasOuterBox && hasHeaderBand && hasHeaderDiv && hasColDiv && hasCodePills && mdTableItem.contentHeight > 140
+
         zeratulReducerOk =
             zRenderOk &&
             thinkingAnimOk &&
             msgInfoOk &&
             finalTailIsAssistant &&
             lockPromptOk &&
+            markdownTableOk &&
             zEng.zeratulTurnStatus == "idle" &&
             (burstItem?.burstCount == 2) &&
             zEng.lastSlabCount >= 18 &&

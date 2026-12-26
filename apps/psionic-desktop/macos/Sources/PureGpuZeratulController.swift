@@ -78,6 +78,39 @@ struct ZeratulLiveApproval {
     var broker: cui3d_zeratul_approval_broker_t
 }
 
+enum GpuTableAlign {
+    case left
+    case center
+    case right
+}
+
+struct GpuMarkdownTable {
+    let headers: [[PureGpuDesktopEngine.StyledToken]]
+    let alignments: [GpuTableAlign]
+    let rows: [[[PureGpuDesktopEngine.StyledToken]]]
+    let firstTokenIndex: Int
+}
+
+enum GpuMarkdownBlock {
+    case tokens([PureGpuDesktopEngine.StyledToken], startTokenIndex: Int)
+    case table(GpuMarkdownTable)
+}
+
+enum TableDecorKind {
+    case outerBox
+    case headerBand
+    case zebraRow
+    case headerDivider
+    case rowDivider
+    case colDivider
+}
+
+struct TableDecorRect {
+    let rect: SIMD4<Float>
+    let kind: TableDecorKind
+    let tokenIndex: Int
+}
+
 struct ZeratulTranscriptItem {
     let id: String
     let kind: ZeratulNodeKind
@@ -109,6 +142,7 @@ struct ZeratulTranscriptItem {
     var deltaChunkCount: Int = 0
 
     // Cached layout for Metal Pass 2 & Pass 3
+    var cachedBlocks: [GpuMarkdownBlock] = []
     var cachedTokens: [PureGpuDesktopEngine.StyledToken] = []
     var cachedSourceLen: Int = -1
     var cachedExpanded: Bool = false
@@ -116,6 +150,7 @@ struct ZeratulTranscriptItem {
     var layoutWidth: Float = 0
     var placed: [PureGpuDesktopEngine.PlacedGlyph] = []
     var pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+    var tableDecorRects: [TableDecorRect] = []
     var expandedContentHeight: Float = 72
     var contentHeight: Float = 72
 }
@@ -1182,46 +1217,239 @@ extension PureGpuDesktopEngine {
         return nil
     }
 
-    // MARK: - Markdown / Code Tokenizer for Live Zeratul Stream Cards
+    // MARK: - Markdown / Code / Table Parser for Live Zeratul Stream Cards
 
-    static func tokenizeMarkdownForGpu(_ raw: String, kind: ZeratulNodeKind) -> [StyledToken] {
-        if raw.isEmpty { return [] }
+    private static func appendStyledWords(
+        _ segment: String,
+        style: Cui3dGlyphAtlas.Style,
+        color: TokenColorKind,
+        pill: Bool = false,
+        into out: inout [StyledToken]
+    ) {
+        let parts = segment.split(separator: " ", omittingEmptySubsequences: false)
+        for (idx, p) in parts.enumerated() {
+            if !p.isEmpty {
+                out.append(StyledToken(text: String(p), style: style, colorKind: color, isPill: pill, isNewline: false))
+            }
+            if idx + 1 < parts.count {
+                out.append(StyledToken(text: " ", style: style, colorKind: color, isPill: pill, isNewline: false))
+            }
+        }
+    }
+
+    static func tokenizeInlineMarkdown(
+        _ line: String,
+        defaultStyle: Cui3dGlyphAtlas.Style = .sansBody,
+        defaultColor: TokenColorKind = .ink
+    ) -> [StyledToken] {
         var out: [StyledToken] = []
-        let lines = raw.components(separatedBy: "\n")
-        var inCodeFence = false
-
-        func appendWords(_ segment: String, style: Cui3dGlyphAtlas.Style, color: TokenColorKind, pill: Bool = false) {
-            let parts = segment.split(separator: " ", omittingEmptySubsequences: false)
-            for (idx, p) in parts.enumerated() {
-                if !p.isEmpty {
-                    out.append(StyledToken(text: String(p), style: style, colorKind: color, isPill: pill, isNewline: false))
+        let backtickParts = line.components(separatedBy: "`")
+        for (bi, bPart) in backtickParts.enumerated() {
+            if bi % 2 == 1 {
+                if !bPart.isEmpty {
+                    out.append(StyledToken(text: bPart, style: .monoCode, colorKind: .accent, isPill: true, isNewline: false))
                 }
-                if idx + 1 < parts.count {
-                    out.append(StyledToken(text: " ", style: style, colorKind: color, isPill: pill, isNewline: false))
+            } else {
+                let boldParts = bPart.components(separatedBy: "**")
+                for (boi, boPart) in boldParts.enumerated() {
+                    if boPart.isEmpty { continue }
+                    if boi % 2 == 1 {
+                        appendStyledWords(boPart, style: .sansBold, color: .ice, pill: false, into: &out)
+                    } else {
+                        appendStyledWords(boPart, style: defaultStyle, color: defaultColor, pill: false, into: &out)
+                    }
                 }
             }
         }
+        return out
+    }
 
-        for (li, rawLine) in lines.enumerated() {
+    /// Splits a GFM pipe-table row into trimmed cell strings, honoring escaped `\|` and inline `` `...` ``.
+    static func splitGfmTableRow(_ rawLine: String) -> [String]? {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("|") else { return nil }
+        var body = trimmed
+        if body.hasPrefix("|") { body.removeFirst() }
+        if body.hasSuffix("|") && !body.hasSuffix("\\|") { body.removeLast() }
+
+        var cells: [String] = []
+        var cur = ""
+        var inCode = false
+        var escaped = false
+        for ch in body {
+            if escaped {
+                cur.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "`" {
+                inCode.toggle()
+                cur.append(ch)
+                continue
+            }
+            if ch == "|" && !inCode {
+                cells.append(cur.trimmingCharacters(in: .whitespaces))
+                cur = ""
+                continue
+            }
+            cur.append(ch)
+        }
+        if escaped { cur.append("\\") }
+        cells.append(cur.trimmingCharacters(in: .whitespaces))
+        return cells.count >= 2 ? cells : nil
+    }
+
+    /// Returns column alignments if `rawLine` is a valid GFM table separator row (e.g. `|---|:---:|---:|`).
+    static func parseGfmTableAlignments(_ rawLine: String) -> [GpuTableAlign]? {
+        guard let cells = splitGfmTableRow(rawLine), !cells.isEmpty else { return nil }
+        var aligns: [GpuTableAlign] = []
+        aligns.reserveCapacity(cells.count)
+        for cell in cells {
+            let s = cell.trimmingCharacters(in: .whitespaces)
+            guard !s.isEmpty else { return nil }
+            let startsColon = s.hasPrefix(":")
+            let endsColon = s.hasSuffix(":")
+            var inner = s
+            if startsColon { inner.removeFirst() }
+            if endsColon && !inner.isEmpty { inner.removeLast() }
+            guard !inner.isEmpty, inner.allSatisfy({ $0 == "-" }) else { return nil }
+            if startsColon && endsColon {
+                aligns.append(.center)
+            } else if endsColon {
+                aligns.append(.right)
+            } else {
+                aligns.append(.left)
+            }
+        }
+        return aligns
+    }
+
+    static func parseMarkdownBlocksForGpu(
+        _ raw: String,
+        kind: ZeratulNodeKind
+    ) -> (blocks: [GpuMarkdownBlock], totalTokenCount: Int) {
+        if raw.isEmpty { return ([], 0) }
+        var blocks: [GpuMarkdownBlock] = []
+        var pendingTokens: [StyledToken] = []
+        var pendingStartIdx = 0
+        var totalTokens = 0
+
+        func flushPending(trimTrailingNewlines: Bool = false) {
+            if trimTrailingNewlines {
+                while pendingTokens.last?.isNewline == true {
+                    pendingTokens.removeLast()
+                }
+            }
+            if !pendingTokens.isEmpty {
+                blocks.append(.tokens(pendingTokens, startTokenIndex: pendingStartIdx))
+                totalTokens += pendingTokens.count
+                pendingTokens.removeAll(keepingCapacity: true)
+            }
+            pendingStartIdx = totalTokens
+        }
+
+        let lines = raw.components(separatedBy: "\n")
+        var inCodeFence = false
+        var li = 0
+        var justClosedTable = false
+
+        while li < lines.count {
+            let rawLine = lines[li]
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
             if trimmed.hasPrefix("```") {
+                justClosedTable = false
                 inCodeFence.toggle()
                 if inCodeFence {
                     let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                     if !lang.isEmpty {
-                        out.append(StyledToken(text: lang, style: .monoStat, colorKind: .muted, isPill: true, isNewline: false))
-                        out.append(StyledToken(text: "", style: .monoCode, colorKind: .ice, isPill: false, isNewline: true))
+                        pendingTokens.append(StyledToken(text: lang, style: .monoStat, colorKind: .muted, isPill: true, isNewline: false))
+                        pendingTokens.append(StyledToken(text: "", style: .monoCode, colorKind: .ice, isPill: false, isNewline: true))
                     }
                 }
+                li += 1
                 continue
             }
 
+            // Detect GFM Markdown table outside code fences for assistant / user blocks
+            if !inCodeFence && kind != .thinking && kind != .error && li + 1 < lines.count,
+               let headerCells = splitGfmTableRow(rawLine),
+               let aligns = parseGfmTableAlignments(lines[li + 1])
+            {
+                flushPending(trimTrailingNewlines: true)
+                let colCount = max(headerCells.count, aligns.count)
+                var normAligns = aligns
+                while normAligns.count < colCount { normAligns.append(.left) }
+                if normAligns.count > colCount { normAligns = Array(normAligns.prefix(colCount)) }
+
+                let tableStartToken = totalTokens
+                var headerTokens: [[StyledToken]] = []
+                headerTokens.reserveCapacity(colCount)
+                for c in 0..<colCount {
+                    let cellText = c < headerCells.count ? headerCells[c] : ""
+                    let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBold, defaultColor: .ice)
+                    headerTokens.append(toks)
+                    totalTokens += max(toks.count, 1)
+                }
+
+                var rowTokens: [[[StyledToken]]] = []
+                var rIdx = li + 2
+                while rIdx < lines.count {
+                    let rTrim = lines[rIdx].trimmingCharacters(in: .whitespaces)
+                    if rTrim.isEmpty || rTrim.hasPrefix("```") || !rTrim.contains("|") {
+                        break
+                    }
+                    guard let cells = splitGfmTableRow(lines[rIdx]) else { break }
+                    var normalized: [[StyledToken]] = []
+                    normalized.reserveCapacity(colCount)
+                    for c in 0..<colCount {
+                        let cellText: String
+                        if c < cells.count {
+                            if c == colCount - 1 && cells.count > colCount {
+                                cellText = cells[c...].joined(separator: " | ")
+                            } else {
+                                cellText = cells[c]
+                            }
+                        } else {
+                            cellText = ""
+                        }
+                        let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBody, defaultColor: .ink)
+                        normalized.append(toks)
+                        totalTokens += max(toks.count, 1)
+                    }
+                    rowTokens.append(normalized)
+                    rIdx += 1
+                }
+
+                blocks.append(.table(GpuMarkdownTable(
+                    headers: headerTokens,
+                    alignments: normAligns,
+                    rows: rowTokens,
+                    firstTokenIndex: tableStartToken
+                )))
+                pendingStartIdx = totalTokens
+                li = rIdx
+                justClosedTable = true
+                continue
+            }
+
+            // Skip leading blank lines right after a table so post-table spacing stays uniform
+            if justClosedTable && trimmed.isEmpty {
+                li += 1
+                continue
+            }
+            justClosedTable = false
+
             if inCodeFence {
-                appendWords(rawLine, style: .monoCode, color: .ice, pill: false)
+                appendStyledWords(rawLine, style: .monoCode, color: .ice, pill: false, into: &pendingTokens)
             } else if kind == .thinking {
-                appendWords(rawLine, style: .sansSmall, color: .muted, pill: false)
+                appendStyledWords(rawLine, style: .sansSmall, color: .muted, pill: false, into: &pendingTokens)
             } else if kind == .error {
-                appendWords(rawLine, style: .sansBody, color: .warn, pill: false)
+                appendStyledWords(rawLine, style: .sansBody, color: .warn, pill: false, into: &pendingTokens)
             } else {
                 var line = rawLine
                 var lineStyle: Cui3dGlyphAtlas.Style = .sansBody
@@ -1240,39 +1468,35 @@ extension PureGpuDesktopEngine {
                     lineStyle = .sansTitle
                     lineColor = .ice
                 } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                    out.append(StyledToken(text: "• ", style: .sansBold, colorKind: .accent, isPill: false, isNewline: false))
+                    pendingTokens.append(StyledToken(text: "• ", style: .sansBold, colorKind: .accent, isPill: false, isNewline: false))
                     line = String(line.dropFirst(2))
                 }
 
-                // Parse inline `code` and **bold** spans
-                let backtickParts = line.components(separatedBy: "`")
-                for (bi, bPart) in backtickParts.enumerated() {
-                    if bi % 2 == 1 {
-                        if !bPart.isEmpty {
-                            out.append(StyledToken(text: bPart, style: .monoCode, colorKind: .accent, isPill: true, isNewline: false))
-                        }
-                    } else {
-                        let boldParts = bPart.components(separatedBy: "**")
-                        for (boi, boPart) in boldParts.enumerated() {
-                            if boPart.isEmpty { continue }
-                            if boi % 2 == 1 {
-                                appendWords(boPart, style: .sansBold, color: .ice, pill: false)
-                            } else {
-                                appendWords(boPart, style: lineStyle, color: lineColor, pill: false)
-                            }
-                        }
-                    }
-                }
+                pendingTokens.append(contentsOf: tokenizeInlineMarkdown(line, defaultStyle: lineStyle, defaultColor: lineColor))
             }
 
             if li + 1 < lines.count {
-                out.append(StyledToken(text: "", style: .sansBody, colorKind: .ink, isPill: false, isNewline: true))
+                pendingTokens.append(StyledToken(text: "", style: .sansBody, colorKind: .ink, isPill: false, isNewline: true))
+            }
+            li += 1
+        }
+
+        flushPending(trimTrailingNewlines: false)
+        return (blocks, totalTokens)
+    }
+
+    static func tokenizeMarkdownForGpu(_ raw: String, kind: ZeratulNodeKind) -> [StyledToken] {
+        let parsed = parseMarkdownBlocksForGpu(raw, kind: kind)
+        var out: [StyledToken] = []
+        for b in parsed.blocks {
+            if case let .tokens(toks, _) = b {
+                out.append(contentsOf: toks)
             }
         }
         return out
     }
 
-    // MARK: - Word-Wrap Layout Cache for Live Zeratul Transcript Cards
+    // MARK: - Word-Wrap & Table Layout Cache for Live Zeratul Transcript Cards
 
     func ensureZeratulItemLayout(_ item: inout ZeratulTranscriptItem, maxWidth: Float) {
         let isCollapsible = (item.kind == .thinking || item.kind == .tool || item.kind == .diff)
@@ -1311,70 +1535,423 @@ extension PureGpuDesktopEngine {
 
         let sourceLen = bodySource.utf8.count
         if item.cachedSourceLen != sourceLen {
-            let nextTokens = Self.tokenizeMarkdownForGpu(bodySource, kind: item.kind)
-            if nextTokens.count > item.tokenArrivalTimes.count {
+            let parsed = Self.parseMarkdownBlocksForGpu(bodySource, kind: item.kind)
+            if parsed.totalTokenCount > item.tokenArrivalTimes.count {
                 let stamp = item.isStreaming ? simClock : max(0, item.startedAt)
                 item.tokenArrivalTimes.append(
-                    contentsOf: repeatElement(stamp, count: nextTokens.count - item.tokenArrivalTimes.count)
+                    contentsOf: repeatElement(stamp, count: parsed.totalTokenCount - item.tokenArrivalTimes.count)
                 )
-            } else if nextTokens.count < item.tokenArrivalTimes.count {
-                item.tokenArrivalTimes.removeLast(item.tokenArrivalTimes.count - nextTokens.count)
+            } else if parsed.totalTokenCount < item.tokenArrivalTimes.count {
+                item.tokenArrivalTimes.removeLast(item.tokenArrivalTimes.count - parsed.totalTokenCount)
             }
-            item.cachedTokens = nextTokens
+            item.cachedBlocks = parsed.blocks
             item.cachedSourceLen = sourceLen
             item.layoutWidth = 0
         }
 
-        if abs(item.layoutWidth - usable) >= 0.5 || (item.placed.isEmpty && !item.cachedTokens.isEmpty) {
+        if abs(item.layoutWidth - usable) >= 0.5 || (item.placed.isEmpty && !item.cachedBlocks.isEmpty) {
             item.layoutWidth = usable
             item.placed.removeAll(keepingCapacity: true)
             item.pillRects.removeAll(keepingCapacity: true)
+            item.tableDecorRects.removeAll(keepingCapacity: true)
 
-            var x: Float = originX
             var y: Float = (item.kind == .thinking || item.kind == .tool) ? 50 : 44
             let lineH: Float = item.kind == .thinking ? 18.0 : 20.0
 
-            for (ti, tok) in item.cachedTokens.enumerated() {
-                if tok.isNewline {
-                    x = originX
-                    y += lineH
-                    continue
-                }
-                let tw = atlas.measureWidth(tok.text, style: tok.style)
-                let padX: Float = tok.isPill ? 4.5 : 0.0
-                let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-                if !isSpace && x > originX && (x + tw + padX * 2) > (originX + usable) {
-                    x = originX
-                    y += lineH
-                }
-                if isSpace && x == originX { continue }
-                if tok.isPill && !isSpace {
-                    x += padX
-                    item.pillRects.append((
-                        rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
-                        tokenIndex: ti
-                    ))
-                }
-                var cx = x
-                for sc in tok.text.unicodeScalars {
-                    let entry = atlas.entry(for: sc, style: tok.style)
-                    if cx + entry.advancePt > originX + usable + 4 && !isSpace && cx > originX {
-                        cx = originX
-                        y += lineH
-                    }
-                    item.placed.append(PlacedGlyph(
-                        scalar: sc,
-                        style: tok.style,
-                        colorKind: tok.colorKind,
-                        x: cx,
-                        y: y,
-                        tokenIndex: ti
-                    ))
-                    cx += entry.advancePt
-                }
-                x = cx + (tok.isPill && !isSpace ? padX : 0)
+            struct WrappedCellLine {
+                var glyphs: [PlacedGlyph] = []
+                var pills: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+                var width: Float = 0
             }
-            item.expandedContentHeight = max(66, y + 18)
+
+            func measureSingleLineCellWidth(_ toks: [StyledToken]) -> Float {
+                var w: Float = 0
+                for tok in toks {
+                    if tok.isNewline { continue }
+                    let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                    let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
+                    w += atlas.measureWidth(tok.text, style: tok.style) + padX * 2
+                }
+                return w
+            }
+
+            func wrapCellTokens(
+                _ toks: [StyledToken],
+                maxCellW: Float,
+                baseTokenIndex: Int
+            ) -> [WrappedCellLine] {
+                var lines: [WrappedCellLine] = [WrappedCellLine()]
+                var x: Float = 0
+                var lineIdx = 0
+
+                for (localTi, tok) in toks.enumerated() {
+                    let ti = baseTokenIndex + localTi
+                    if tok.isNewline {
+                        lines[lineIdx].width = x
+                        lines.append(WrappedCellLine())
+                        lineIdx += 1
+                        x = 0
+                        continue
+                    }
+                    let tw = atlas.measureWidth(tok.text, style: tok.style)
+                    let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                    let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
+                    if !isSpace && x > 0 && (x + tw + padX * 2) > maxCellW {
+                        lines[lineIdx].width = x
+                        lines.append(WrappedCellLine())
+                        lineIdx += 1
+                        x = 0
+                    }
+                    if isSpace && x == 0 { continue }
+                    let isPill = tok.isPill && !isSpace
+                    if isPill { x += padX }
+                    var segStartX = x
+                    var cx = x
+                    for sc in tok.text.unicodeScalars {
+                        let entry = atlas.entry(for: sc, style: tok.style)
+                        if cx + entry.advancePt > (maxCellW - (isPill ? padX : 0)) && !isSpace && cx > (isPill ? padX : 0) {
+                            if isPill && cx > segStartX {
+                                lines[lineIdx].pills.append((
+                                    rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
+                                    tokenIndex: ti
+                                ))
+                            }
+                            lines[lineIdx].width = cx + (isPill ? padX : 0)
+                            lines.append(WrappedCellLine())
+                            lineIdx += 1
+                            cx = isPill ? padX : 0
+                            segStartX = cx
+                        }
+                        lines[lineIdx].glyphs.append(PlacedGlyph(
+                            scalar: sc,
+                            style: tok.style,
+                            colorKind: tok.colorKind,
+                            x: cx,
+                            y: 0,
+                            tokenIndex: ti
+                        ))
+                        cx += entry.advancePt
+                    }
+                    if isPill && cx > segStartX {
+                        lines[lineIdx].pills.append((
+                            rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
+                            tokenIndex: ti
+                        ))
+                    }
+                    x = cx + (isPill ? padX : 0)
+                }
+                lines[lineIdx].width = x
+                return lines
+            }
+
+            for (blockIdx, block) in item.cachedBlocks.enumerated() {
+                switch block {
+                case let .tokens(toks, startTokenIndex):
+                    if blockIdx > 0 {
+                        // Comfortable vertical breathing room after a preceding table
+                        y += 8
+                    }
+                    var x: Float = originX
+                    for (localTi, tok) in toks.enumerated() {
+                        let ti = startTokenIndex + localTi
+                        if tok.isNewline {
+                            x = originX
+                            y += lineH
+                            continue
+                        }
+                        let tw = atlas.measureWidth(tok.text, style: tok.style)
+                        let padX: Float = tok.isPill ? 4.5 : 0.0
+                        let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                        if !isSpace && x > originX && (x + tw + padX * 2) > (originX + usable) {
+                            x = originX
+                            y += lineH
+                        }
+                        if isSpace && x == originX { continue }
+                        if tok.isPill && !isSpace {
+                            x += padX
+                            item.pillRects.append((
+                                rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
+                                tokenIndex: ti
+                            ))
+                        }
+                        var cx = x
+                        for sc in tok.text.unicodeScalars {
+                            let entry = atlas.entry(for: sc, style: tok.style)
+                            if cx + entry.advancePt > originX + usable + 4 && !isSpace && cx > originX {
+                                cx = originX
+                                y += lineH
+                            }
+                            item.placed.append(PlacedGlyph(
+                                scalar: sc,
+                                style: tok.style,
+                                colorKind: tok.colorKind,
+                                x: cx,
+                                y: y,
+                                tokenIndex: ti
+                            ))
+                            cx += entry.advancePt
+                        }
+                        x = cx + (tok.isPill && !isSpace ? padX : 0)
+                    }
+                    y += lineH
+
+                case let .table(table):
+                    let colCount = max(table.headers.count, 1)
+                    let cellPadX: Float = 10.0
+                    let cellPadY: Float = 6.5
+                    let cellLineH: Float = 18.5
+                    let tableX = originX
+                    let tableW = usable
+                    let tableTop: Float = (blockIdx == 0) ? (y - 3) : (y - 2)
+
+                    // 1. Measure natural single-line width & longest-word floor per column
+                    var natW = [Float](repeating: 52.0, count: colCount)
+                    var minWordW = [Float](repeating: 52.0, count: colCount)
+                    let maxWordFloor = min(Float(164.0), tableW * 0.28)
+                    func scanCellForWidths(_ toks: [StyledToken], col: Int) {
+                        let full = measureSingleLineCellWidth(toks) + cellPadX * 2 + 4
+                        natW[col] = max(natW[col], full)
+                        for tok in toks where !tok.isNewline {
+                            let isSp = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                            if isSp { continue }
+                            let pad: Float = tok.isPill ? 9.0 : 0.0
+                            let ww = atlas.measureWidth(tok.text, style: tok.style) + pad + cellPadX * 2 + 4
+                            if ww <= maxWordFloor {
+                                minWordW[col] = max(minWordW[col], ww)
+                            }
+                        }
+                    }
+                    for c in 0..<colCount {
+                        scanCellForWidths(table.headers[c], col: c)
+                    }
+                    for row in table.rows {
+                        for c in 0..<min(colCount, row.count) {
+                            scanCellForWidths(row[c], col: c)
+                        }
+                    }
+
+                    // 2. Content-proportional column sizing: keep compact columns & short identifiers unwrapped
+                    var colW = [Float](repeating: tableW / Float(colCount), count: colCount)
+                    let totalNat = natW.reduce(0, +)
+                    if totalNat <= tableW {
+                        let extra = tableW - totalNat
+                        let weights = natW.map { powf(max($0 - 24, 12), 1.35) }
+                        let wSum = max(weights.reduce(0, +), 1)
+                        for c in 0..<colCount {
+                            colW[c] = natW[c] + extra * (weights[c] / wSum)
+                        }
+                    } else {
+                        let compactCap = min(Float(168.0), tableW * 0.28)
+                        var fixed = [Bool](repeating: false, count: colCount)
+                        var fixedSum: Float = 0
+                        var flexCount = colCount
+                        for c in 0..<colCount {
+                            if natW[c] <= compactCap && flexCount > 1 {
+                                let candidateRem = tableW - (fixedSum + natW[c])
+                                if candidateRem >= Float(flexCount - 1) * 72.0 {
+                                    fixed[c] = true
+                                    fixedSum += natW[c]
+                                    flexCount -= 1
+                                }
+                            }
+                        }
+                        let remW = max(tableW - fixedSum, Float(max(flexCount, 1)) * 56.0)
+                        var flexNatSum: Float = 0
+                        for c in 0..<colCount where !fixed[c] { flexNatSum += natW[c] }
+                        flexNatSum = max(flexNatSum, 1)
+                        for c in 0..<colCount {
+                            if fixed[c] {
+                                colW[c] = natW[c]
+                            } else {
+                                colW[c] = max(minWordW[c], remW * (natW[c] / flexNatSum))
+                            }
+                        }
+                        // Normalize strictly to tableW, trimming surplus from wide columns first so word floors stay intact
+                        let sumW = colW.reduce(0, +)
+                        if sumW > tableW + 0.5 {
+                            let excess = sumW - tableW
+                            var slackSum: Float = 0
+                            for c in 0..<colCount where !fixed[c] {
+                                slackSum += max(0, colW[c] - minWordW[c])
+                            }
+                            if slackSum >= excess && slackSum > 0.5 {
+                                for c in 0..<colCount where !fixed[c] {
+                                    let slack = max(0, colW[c] - minWordW[c])
+                                    colW[c] -= excess * (slack / slackSum)
+                                }
+                            } else if sumW > 1 {
+                                let scale = tableW / sumW
+                                for c in 0..<colCount { colW[c] *= scale }
+                            }
+                        } else if sumW < tableW - 0.5 && sumW > 1 {
+                            let scale = tableW / sumW
+                            for c in 0..<colCount { colW[c] *= scale }
+                        }
+                    }
+
+                    var colOffsets = [Float](repeating: tableX, count: colCount)
+                    for c in 1..<colCount {
+                        colOffsets[c] = colOffsets[c - 1] + colW[c - 1]
+                    }
+
+                    // 3. Layout header row + body rows
+                    var curY = tableTop
+                    var runningTokIdx = table.firstTokenIndex
+
+                    // Header row
+                    var headerWrapped: [[WrappedCellLine]] = []
+                    headerWrapped.reserveCapacity(colCount)
+                    var headerMaxLines = 1
+                    var headerTokStarts: [Int] = []
+                    for c in 0..<colCount {
+                        let toks = table.headers[c]
+                        headerTokStarts.append(runningTokIdx)
+                        let innerW = max(24.0, colW[c] - cellPadX * 2)
+                        let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
+                        headerWrapped.append(wrapped)
+                        headerMaxLines = max(headerMaxLines, wrapped.count)
+                        runningTokIdx += max(toks.count, 1)
+                    }
+                    let headerH = Float(headerMaxLines) * cellLineH + (cellPadY + 1.5) * 2
+
+                    // Placeholder index for outerBox so it renders behind bands & dividers
+                    let outerBoxIndex = item.tableDecorRects.count
+                    item.tableDecorRects.append(TableDecorRect(
+                        rect: SIMD4<Float>(tableX, tableTop, tableW, headerH),
+                        kind: .outerBox,
+                        tokenIndex: table.firstTokenIndex
+                    ))
+                    item.tableDecorRects.append(TableDecorRect(
+                        rect: SIMD4<Float>(tableX + 1, tableTop + 1, tableW - 2, max(1, headerH - 1)),
+                        kind: .headerBand,
+                        tokenIndex: table.firstTokenIndex
+                    ))
+
+                    for c in 0..<colCount {
+                        let innerW = max(24.0, colW[c] - cellPadX * 2)
+                        let align = c < table.alignments.count ? table.alignments[c] : .left
+                        for (lineI, line) in headerWrapped[c].enumerated() {
+                            let alignDx: Float
+                            switch align {
+                            case .left: alignDx = 0
+                            case .center: alignDx = max(0, (innerW - line.width) * 0.5)
+                            case .right: alignDx = max(0, innerW - line.width)
+                            }
+                            let cellOriginX = colOffsets[c] + cellPadX + alignDx
+                            let baselineY = curY + (cellPadY + 1.5) + 13.0 + Float(lineI) * cellLineH
+                            for pr in line.pills {
+                                item.pillRects.append((
+                                    rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
+                                    tokenIndex: pr.tokenIndex
+                                ))
+                            }
+                            for g in line.glyphs {
+                                item.placed.append(PlacedGlyph(
+                                    scalar: g.scalar,
+                                    style: g.style,
+                                    colorKind: g.colorKind,
+                                    x: cellOriginX + g.x,
+                                    y: baselineY,
+                                    tokenIndex: g.tokenIndex
+                                ))
+                            }
+                        }
+                    }
+
+                    curY += headerH
+                    if !table.rows.isEmpty {
+                        item.tableDecorRects.append(TableDecorRect(
+                            rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
+                            kind: .headerDivider,
+                            tokenIndex: table.firstTokenIndex
+                        ))
+                    }
+
+                    // Body rows
+                    for (rIdx, row) in table.rows.enumerated() {
+                        let rowFirstTok = runningTokIdx
+                        var rowWrapped: [[WrappedCellLine]] = []
+                        rowWrapped.reserveCapacity(colCount)
+                        var rowMaxLines = 1
+                        for c in 0..<colCount {
+                            let toks = c < row.count ? row[c] : []
+                            let innerW = max(24.0, colW[c] - cellPadX * 2)
+                            let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
+                            rowWrapped.append(wrapped)
+                            rowMaxLines = max(rowMaxLines, wrapped.count)
+                            runningTokIdx += max(toks.count, 1)
+                        }
+                        let rowH = Float(rowMaxLines) * cellLineH + cellPadY * 2
+
+                        if rIdx % 2 == 1 {
+                            item.tableDecorRects.append(TableDecorRect(
+                                rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, rowH),
+                                kind: .zebraRow,
+                                tokenIndex: rowFirstTok
+                            ))
+                        }
+                        if rIdx > 0 {
+                            item.tableDecorRects.append(TableDecorRect(
+                                rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
+                                kind: .rowDivider,
+                                tokenIndex: rowFirstTok
+                            ))
+                        }
+
+                        for c in 0..<colCount {
+                            let innerW = max(24.0, colW[c] - cellPadX * 2)
+                            let align = c < table.alignments.count ? table.alignments[c] : .left
+                            for (lineI, line) in rowWrapped[c].enumerated() {
+                                let alignDx: Float
+                                switch align {
+                                case .left: alignDx = 0
+                                case .center: alignDx = max(0, (innerW - line.width) * 0.5)
+                                case .right: alignDx = max(0, innerW - line.width)
+                                }
+                                let cellOriginX = colOffsets[c] + cellPadX + alignDx
+                                let baselineY = curY + cellPadY + 13.0 + Float(lineI) * cellLineH
+                                for pr in line.pills {
+                                    item.pillRects.append((
+                                        rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
+                                        tokenIndex: pr.tokenIndex
+                                    ))
+                                }
+                                for g in line.glyphs {
+                                    item.placed.append(PlacedGlyph(
+                                        scalar: g.scalar,
+                                        style: g.style,
+                                        colorKind: g.colorKind,
+                                        x: cellOriginX + g.x,
+                                        y: baselineY,
+                                        tokenIndex: g.tokenIndex
+                                    ))
+                                }
+                            }
+                        }
+
+                        curY += rowH
+                    }
+
+                    let totalTableH = max(headerH, curY - tableTop)
+                    item.tableDecorRects[outerBoxIndex] = TableDecorRect(
+                        rect: SIMD4<Float>(tableX, tableTop, tableW, totalTableH),
+                        kind: .outerBox,
+                        tokenIndex: table.firstTokenIndex
+                    )
+
+                    // Vertical column dividers spanning header + body inside the table box
+                    for c in 1..<colCount {
+                        item.tableDecorRects.append(TableDecorRect(
+                            rect: SIMD4<Float>(colOffsets[c], tableTop + 1, 1.0, max(1, totalTableH - 2)),
+                            kind: .colDivider,
+                            tokenIndex: table.firstTokenIndex
+                        ))
+                    }
+
+                    y = tableTop + totalTableH + 16
+                }
+            }
+            item.expandedContentHeight = max(66, y)
         }
 
         if isCollapsible {

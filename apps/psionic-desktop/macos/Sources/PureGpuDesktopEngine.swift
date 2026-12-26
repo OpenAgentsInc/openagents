@@ -1532,6 +1532,64 @@ final class PureGpuDesktopEngine {
                             )
                         }
 
+                        for td in item.tableDecorRects {
+                            let arr = td.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[td.tokenIndex] : 0
+                            let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                            let a = cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
+                            let rx = leftColX + td.rect.x
+                            let ry = cardTop + td.rect.y + slideY
+                            let rw = td.rect.z
+                            let rh = td.rect.w
+                            switch td.kind {
+                            case .outerBox:
+                                pushSlab(
+                                    x: rx, y: ry, w: rw, h: rh,
+                                    clip: bodyClip,
+                                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.88 * a),
+                                    accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
+                                    radius: 9, kind: 1, border: 0.30 * a
+                                )
+                            case .headerBand:
+                                let hFill = SIMD4<Float>(
+                                    cBtn.x * 0.72 + cAccent.x * 0.14,
+                                    cBtn.y * 0.72 + cAccent.y * 0.14,
+                                    cBtn.z * 0.72 + cAccent.z * 0.14,
+                                    0.86 * a
+                                )
+                                pushSlab(
+                                    x: rx, y: ry, w: rw, h: rh,
+                                    clip: bodyClip,
+                                    fill: hFill,
+                                    accent: cAccent,
+                                    radius: 8, kind: 6, border: 0
+                                )
+                            case .zebraRow:
+                                pushSlab(
+                                    x: rx, y: ry, w: rw, h: rh,
+                                    clip: bodyClip,
+                                    fill: SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.032 * a),
+                                    accent: cAccent,
+                                    radius: 0, kind: 6, border: 0
+                                )
+                            case .headerDivider:
+                                pushSlab(
+                                    x: rx, y: ry, w: rw, h: rh,
+                                    clip: bodyClip,
+                                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.38 * a),
+                                    accent: cAccent,
+                                    radius: 0, kind: 6, border: 0
+                                )
+                            case .rowDivider, .colDivider:
+                                pushSlab(
+                                    x: rx, y: ry, w: rw, h: rh,
+                                    clip: bodyClip,
+                                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.15 * a),
+                                    accent: cAccent,
+                                    radius: 0, kind: 6, border: 0
+                                )
+                            }
+                        }
+
                         for pr in item.pillRects {
                             let arr = pr.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pr.tokenIndex] : 0
                             let arrMs = Float(max(0, (simClock - arr) * 1000.0))
