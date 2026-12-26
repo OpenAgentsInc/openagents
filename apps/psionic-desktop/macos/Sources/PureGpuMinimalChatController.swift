@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Metal
 
-// MARK: - Minimal Single-Column Pure-GPU Chat UI (Zero Sidebar, Auto-Start, Syntax Code Blocks)
+// MARK: - Minimal Single-Column Pure-GPU Chat UI (Live Local Zeratul + Demo Showcase)
 
 enum MinimalCodeColor {
     case plain
@@ -27,7 +27,7 @@ struct MinimalCodeLine {
 
 enum MinimalChatBlock {
     case prose([PureGpuDesktopEngine.StyledToken])
-    case code(filename: String, rawCode: String, lines: [MinimalCodeLine])
+    case code(id: String, filename: String, rawCode: String, lines: [MinimalCodeLine])
 }
 
 struct MinimalChatMessage {
@@ -40,11 +40,6 @@ struct MinimalChatMessage {
     var isStreaming: Bool
     var streamStart: Double
     var copiedAt: Double? = nil
-
-    // Cached layout metrics
-    var layoutWidth: Float = 0
-    var computedHeight: Float = 64
-    var proseLines: [[(text: String, style: Cui3dGlyphAtlas.Style, color: PureGpuDesktopEngine.TokenColorKind, isPill: Bool, x: Float, y: Float, unitIndex: Int)]] = []
 }
 
 enum MinimalChatDemoStage: Int {
@@ -61,7 +56,7 @@ enum MinimalChatDemoStage: Int {
 
 @MainActor
 final class PureGpuMinimalChatState {
-    var mode: DesktopRunMode = .demo
+    var mode: DesktopRunMode = .live
     var messages: [MinimalChatMessage] = []
     var revealAnim: Float = 0.0
     var revealStartAt: Double = 0.0
@@ -76,7 +71,14 @@ final class PureGpuMinimalChatState {
     var simPromptText: String = "Test your code abilities — write a lock-free ring buffer in TypeScript with backpressure."
     var sendFlashAnim: Float = 0.0
     var userTookOver: Bool = false
-    var activeLiveTurn: Bool = false
+    var needsInitialFocus: Bool = false
+
+    // Live-mode code block copy registry & raw text cache per copy button index
+    var liveCopyPayloads: [Int: (codeId: String, rawCode: String)] = [:]
+    var copiedCodeAt: [String: Double] = [:]
+
+    // Cached markdown -> MinimalChatBlock parses keyed by ZeratulTranscriptItem.id + text length
+    var parsedLiveCache: [String: (len: Int, blocks: [MinimalChatBlock])] = [:]
 
     func reset(now: Double, mode: DesktopRunMode, startDemoScript: Bool) {
         self.mode = mode
@@ -89,27 +91,33 @@ final class PureGpuMinimalChatState {
         self.simTypedChars = 0
         self.sendFlashAnim = 0.0
         self.userTookOver = !startDemoScript
-        self.activeLiveTurn = false
+        self.needsInitialFocus = (mode == .live)
         self.stageEnteredAt = now
-        self.nextStreamUnitAt = now + 0.35
+        self.nextStreamUnitAt = now + 0.30
         self.nextSimKeyAt = now
         self.demoStage = startDemoScript ? .fadeIn : .complete
+        self.liveCopyPayloads.removeAll(keepingCapacity: true)
+        self.parsedLiveCache.removeAll(keepingCapacity: true)
     }
 }
 
-// MARK: - TypeScript / Code Syntax Tokenizer (Pure Swift, Zero Dependencies)
+// MARK: - Multi-Language Syntax Tokenizer (Pure Swift, Zero Dependencies)
 
 enum MinimalSyntaxHighlighter {
     private static let keywords: Set<String> = [
         "export", "import", "from", "class", "interface", "type", "struct", "enum", "func", "fn",
-        "private", "public", "protected", "readonly", "static", "async", "await", "function",
-        "const", "let", "var", "return", "if", "else", "while", "for", "of", "in", "new",
-        "throw", "try", "catch", "get", "set", "this", "true", "false", "null", "constructor"
+        "private", "public", "protected", "internal", "readonly", "static", "async", "await", "function",
+        "const", "let", "var", "mut", "return", "if", "else", "elif", "while", "for", "of", "in", "new",
+        "throw", "throws", "try", "catch", "guard", "switch", "case", "default", "break", "continue",
+        "get", "set", "this", "self", "Self", "true", "false", "null", "nil", "None", "True", "False",
+        "constructor", "def", "pass", "yield", "match", "pub", "impl", "trait", "use", "mod", "where"
     ]
 
     private static let typeNames: Set<String> = [
-        "RingBuffer", "Promise", "Array", "Error", "Float32Array", "Uint8Array",
-        "number", "string", "boolean", "void", "undefined", "T", "K", "V", "Result"
+        "RingBuffer", "Promise", "Array", "Error", "Float32Array", "Uint8Array", "String", "Int",
+        "Float", "Double", "Bool", "Data", "URL", "Task", "Result", "Option", "Vec", "Box",
+        "number", "string", "boolean", "void", "undefined", "any", "unknown", "never",
+        "u8", "u16", "u32", "u64", "i32", "i64", "f32", "f64", "usize", "T", "K", "V"
     ]
 
     static func highlight(_ source: String) -> [MinimalCodeLine] {
@@ -130,7 +138,7 @@ enum MinimalSyntaxHighlighter {
         var i = 0
 
         func isIdentStart(_ c: Character) -> Bool {
-            c.isLetter || c == "_" || c == "$"
+            c.isLetter || c == "_" || c == "$" || c == "#"
         }
         func isIdentCont(_ c: Character) -> Bool {
             c.isLetter || c.isNumber || c == "_" || c == "$"
@@ -139,8 +147,12 @@ enum MinimalSyntaxHighlighter {
         while i < n {
             let c = chars[i]
 
-            // Line comment
+            // Line comment (// or # at start of token for python/bash, except #authority)
             if c == "/" && i + 1 < n && chars[i + 1] == "/" {
+                tokens.append(MinimalCodeToken(text: String(chars[i..<n]), color: .comment))
+                break
+            }
+            if c == "#" && (i + 1 >= n || chars[i + 1] == " ") {
                 tokens.append(MinimalCodeToken(text: String(chars[i..<n]), color: .comment))
                 break
             }
@@ -185,7 +197,7 @@ enum MinimalSyntaxHighlighter {
                 let word = String(chars[i..<j])
                 let nextNonSpace = j < n ? chars[j] : Character(" ")
                 let color: MinimalCodeColor
-                if keywords.contains(word) {
+                if keywords.contains(word) || word.hasPrefix("#") {
                     color = .keyword
                 } else if typeNames.contains(word) || (word.first?.isUppercase == true) {
                     color = .typeName
@@ -254,21 +266,17 @@ extension PureGpuDesktopEngine {
         activeScreen = .minimalChat
         composerText = ""
         composerSuggestion = ""
-        isComposerFocused = false
-        minimalChat.reset(now: simClock, mode: mode, startDemoScript: startDemoScript)
+        isComposerFocused = (mode == .live)
+        minimalChat.reset(now: simClock, mode: mode, startDemoScript: (mode == .demo && startDemoScript))
 
-        if !startDemoScript {
-            // Immediate Zeratul greeting when jumping in manually
-            appendZeratulIntroMessage(streamed: true)
-            if mode == .live && !liveZeratulEnabled {
+        if mode == .live {
+            // Live Local Zeratul mode: stream real stack-aware greeting at top & ensure live daemon session is ready
+            appendLiveZeratulGreeting(streamed: true)
+            if !liveZeratulEnabled {
                 enableLiveZeratul()
             }
-        } else if mode == .live && !liveZeratulEnabled {
-            // Live mode still streams Zeratul's intro at top immediately, without simulated user typing
-            minimalChat.userTookOver = true
-            minimalChat.demoStage = .streamingIntro
+        } else if !startDemoScript {
             appendZeratulIntroMessage(streamed: true)
-            enableLiveZeratul()
         }
     }
 
@@ -276,6 +284,23 @@ extension PureGpuDesktopEngine {
         composerText = ""
         composerSuggestion = ""
         startOnboarding(mode: minimalChat.mode, autoAdvance: true)
+    }
+
+    func startNewLiveMinimalChatSession() {
+        guard minimalChat.mode == .live else {
+            replayFullOnboardingToMinimalChat()
+            return
+        }
+        composerText = ""
+        composerSuggestion = ""
+        minimalChat.messages.removeAll(keepingCapacity: true)
+        minimalChat.parsedLiveCache.removeAll(keepingCapacity: true)
+        minimalChat.scrollY = 0
+        minimalChat.isFollowingTail = true
+        appendLiveZeratulGreeting(streamed: false)
+        Task { @MainActor [weak self] in
+            await self?.createFreshZeratulSession(andSendPrompt: nil)
+        }
     }
 
     func takeOverMinimalChatFromDemo() {
@@ -295,28 +320,25 @@ extension PureGpuDesktopEngine {
         minimalChat.sendFlashAnim = 1.0
         minimalChat.isFollowingTail = true
 
-        appendMinimalUserMessage(trimmed)
-
-        if minimalChat.mode == .live && liveZeratulEnabled {
-            // Stream real live reply if connected; fallback cleanly to code response if daemon offline
-            if stackStatus.daemonConnected {
-                minimalChat.activeLiveTurn = true
-                Task { @MainActor [weak self] in
-                    await self?.sendPromptToZeratul(trimmed)
-                }
-                return
+        if minimalChat.mode == .live {
+            if !liveZeratulEnabled {
+                enableLiveZeratul()
             }
+            Task { @MainActor [weak self] in
+                await self?.sendPromptToZeratul(trimmed)
+            }
+            return
         }
 
-        // Demo / offline reply with crisp syntax-highlighted code block
+        // Demo showcase mode: append user turn and stream syntax-highlighted reply
+        appendMinimalUserMessage(trimmed)
         appendZeratulCodeShowcaseReply(forPrompt: trimmed)
         minimalChat.demoStage = .streamingCodeReply
         minimalChat.nextStreamUnitAt = simClock + 0.14
     }
 
-    private func makeProseTokens(_ text: String) -> [PureGpuDesktopEngine.StyledToken] {
+    func makeProseTokens(_ text: String) -> [PureGpuDesktopEngine.StyledToken] {
         var out: [PureGpuDesktopEngine.StyledToken] = []
-        // Simple lightweight inline **bold** and `code` parser
         var bold = false
         var code = false
         var buf = ""
@@ -349,32 +371,114 @@ extension PureGpuDesktopEngine {
             buf = ""
         }
 
-        let chars = Array(text)
-        var i = 0
-        while i < chars.count {
-            if !code && chars[i] == "*" && i + 1 < chars.count && chars[i + 1] == "*" {
-                flushWords()
-                bold.toggle()
-                i += 2
-                continue
+        // Normalize leading markdown headings (e.g. "### Title") into bold lines cleanly
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        for (li, rawLine) in lines.enumerated() {
+            var line = rawLine
+            var forceBoldLine = false
+            if line.hasPrefix("### ") {
+                line = String(line.dropFirst(4))
+                forceBoldLine = true
+            } else if line.hasPrefix("## ") {
+                line = String(line.dropFirst(3))
+                forceBoldLine = true
+            } else if line.hasPrefix("# ") {
+                line = String(line.dropFirst(2))
+                forceBoldLine = true
+            } else if line.hasPrefix("- ") {
+                line = "• " + String(line.dropFirst(2))
             }
-            if chars[i] == "`" {
-                flushWords()
-                code.toggle()
+
+            if forceBoldLine { bold = true }
+            let chars = Array(line)
+            var i = 0
+            while i < chars.count {
+                if !code && chars[i] == "*" && i + 1 < chars.count && chars[i + 1] == "*" {
+                    flushWords()
+                    bold.toggle()
+                    i += 2
+                    continue
+                }
+                if chars[i] == "`" {
+                    flushWords()
+                    code.toggle()
+                    i += 1
+                    continue
+                }
+                buf.append(chars[i])
                 i += 1
-                continue
             }
-            if chars[i] == "\n" {
-                flushWords()
+            flushWords()
+            if forceBoldLine { bold = false }
+            code = false
+            if li + 1 < lines.count {
                 out.append(PureGpuDesktopEngine.StyledToken(text: "", style: .sansBody, colorKind: .ink, isPill: false, isNewline: true))
-                i += 1
-                continue
             }
-            buf.append(chars[i])
-            i += 1
         }
-        flushWords()
         return out
+    }
+
+    /// Parses live streaming markdown from real local Zeratul into prose + syntax-highlighted fenced code blocks.
+    func parseLiveMarkdownIntoMinimalBlocks(itemId: String, text: String) -> [MinimalChatBlock] {
+        let len = text.utf8.count
+        if let cached = minimalChat.parsedLiveCache[itemId], cached.len == len {
+            return cached.blocks
+        }
+
+        var blocks: [MinimalChatBlock] = []
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var proseBuf: [String] = []
+        var codeBuf: [String] = []
+        var inCode = false
+        var codeLang = "code"
+        var codeIdx = 0
+
+        func flushProse() {
+            let joined = proseBuf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                blocks.append(.prose(makeProseTokens(joined)))
+            }
+            proseBuf.removeAll(keepingCapacity: true)
+        }
+
+        func flushCode() {
+            let raw = codeBuf.joined(separator: "\n")
+            if !raw.isEmpty || inCode {
+                let label = codeLang.isEmpty ? "code" : codeLang
+                let cid = "\(itemId)_c\(codeIdx)"
+                codeIdx += 1
+                blocks.append(.code(id: cid, filename: label, rawCode: raw, lines: MinimalSyntaxHighlighter.highlight(raw)))
+            }
+            codeBuf.removeAll(keepingCapacity: true)
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if inCode {
+                    flushCode()
+                    inCode = false
+                    codeLang = "code"
+                } else {
+                    flushProse()
+                    inCode = true
+                    let rest = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    codeLang = rest.isEmpty ? "code" : rest
+                }
+            } else if inCode {
+                codeBuf.append(line)
+            } else {
+                proseBuf.append(line)
+            }
+        }
+        if inCode {
+            flushCode()
+        } else {
+            flushProse()
+        }
+
+        minimalChat.parsedLiveCache[itemId] = (len: len, blocks: blocks)
+        return blocks
     }
 
     private func countBlockUnits(_ blocks: [MinimalChatBlock]) -> Int {
@@ -383,13 +487,39 @@ extension PureGpuDesktopEngine {
             switch b {
             case .prose(let toks):
                 total += toks.count
-            case .code(_, _, let lines):
+            case .code(_, _, _, let lines):
                 for line in lines {
                     total += max(line.tokens.count, 1)
                 }
             }
         }
         return total
+    }
+
+    private func appendLiveZeratulGreeting(streamed: Bool) {
+        let greeting: String
+        if stackStatus.qwen4WarmOn8093 && !stackStatus.qwen4Contested {
+            greeting = "I'm **Zeratul** — local Metal stack online. What are we building?"
+        } else if stackStatus.daemonConnected {
+            greeting = "I'm **Zeratul** — Cloud PQ4A with local Zealot & Dragoon online. What are we building?"
+        } else {
+            greeting = "I'm **Zeratul** — local stack ready. What are we building?"
+        }
+        let introToks = makeProseTokens(greeting)
+        let blocks: [MinimalChatBlock] = [.prose(introToks)]
+        let total = countBlockUnits(blocks)
+        let msg = MinimalChatMessage(
+            id: "mc_live_intro",
+            isUser: false,
+            blocks: blocks,
+            revealedUnits: streamed ? 0 : total,
+            unitTimes: streamed ? [] : Array(repeating: max(0, simClock - 1.0), count: total),
+            totalUnits: total,
+            isStreaming: streamed,
+            streamStart: simClock
+        )
+        minimalChat.messages = [msg]
+        minimalChat.nextStreamUnitAt = simClock + 0.04
     }
 
     func appendZeratulIntroMessage(streamed: Bool) {
@@ -433,7 +563,7 @@ extension PureGpuDesktopEngine {
         let tail = makeProseTokens("`O(1)` push and pop, bitmask wrap-around, zero GC churn under load.")
         let blocks: [MinimalChatBlock] = [
             .prose(lead),
-            .code(filename: "ring-buffer.ts", rawCode: Self.demoRingBufferCode, lines: highlighted),
+            .code(id: "demo_ring_buf_\(minimalChat.messages.count)", filename: "ring-buffer.ts", rawCode: Self.demoRingBufferCode, lines: highlighted),
             .prose(tail)
         ]
         let total = countBlockUnits(blocks)
@@ -450,13 +580,20 @@ extension PureGpuDesktopEngine {
         minimalChat.messages.append(msg)
     }
 
-    func copyMinimalChatCodeBlock(messageIndex: Int) {
-        guard messageIndex >= 0 && messageIndex < minimalChat.messages.count else { return }
-        for block in minimalChat.messages[messageIndex].blocks {
-            if case .code(_, let rawCode, _) = block {
+    func copyMinimalChatCodeBlock(copyIndex: Int) {
+        if let entry = minimalChat.liveCopyPayloads[copyIndex] {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.rawCode, forType: .string)
+            minimalChat.copiedCodeAt[entry.codeId] = simClock
+            return
+        }
+        guard copyIndex >= 0 && copyIndex < minimalChat.messages.count else { return }
+        for block in minimalChat.messages[copyIndex].blocks {
+            if case .code(let cid, _, let rawCode, _) = block {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(rawCode, forType: .string)
-                minimalChat.messages[messageIndex].copiedAt = simClock
+                minimalChat.copiedCodeAt[cid] = simClock
+                minimalChat.messages[copyIndex].copiedAt = simClock
                 break
             }
         }
@@ -498,14 +635,14 @@ extension PureGpuDesktopEngine {
             minimalChat.sendFlashAnim = max(0, minimalChat.sendFlashAnim - dt * 4.5)
         }
 
-        // Advance any active streaming message in minimalChat
+        // Advance any active greeting / demo streaming message
         var anyMessageStreaming = false
         for i in minimalChat.messages.indices where minimalChat.messages[i].isStreaming {
             anyMessageStreaming = true
             while simClock >= minimalChat.nextStreamUnitAt && minimalChat.messages[i].revealedUnits < minimalChat.messages[i].totalUnits {
                 minimalChat.messages[i].revealedUnits += 1
                 minimalChat.messages[i].unitTimes.append(simClock)
-                let step: Double = (minimalChat.messages[i].totalUnits > 60) ? 0.014 : 0.036
+                let step: Double = (minimalChat.messages[i].totalUnits > 60) ? 0.014 : 0.032
                 minimalChat.nextStreamUnitAt += step
             }
             if minimalChat.messages[i].revealedUnits >= minimalChat.messages[i].totalUnits {
@@ -513,10 +650,9 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        guard !minimalChat.userTookOver else { return }
+        guard minimalChat.mode == .demo, !minimalChat.userTookOver else { return }
 
-        // Choreographed demo state machine:
-        // fadeIn -> streamingIntro -> waitBeforeTyping -> simTyping -> pauseBeforeSend -> waitingBeforeCodeReply -> streamingCodeReply -> complete
+        // Choreographed demo state machine (only active in --mode demo)
         switch minimalChat.demoStage {
         case .fadeIn:
             if simClock - minimalChat.stageEnteredAt >= 0.32 {
@@ -554,7 +690,6 @@ extension PureGpuDesktopEngine {
             }
         case .pauseBeforeSend:
             if simClock - minimalChat.stageEnteredAt >= 0.42 {
-                // Simulated Enter key press!
                 minimalChat.sendFlashAnim = 1.0
                 let sent = minimalChat.simPromptText
                 composerText = ""
@@ -594,6 +729,7 @@ extension PureGpuDesktopEngine {
         cMuted: SIMD4<Float>,
         cOk: SIMD4<Float>,
         cWarn: SIMD4<Float>,
+        cAlert: SIMD4<Float>,
         cWell: SIMD4<Float>,
         cBtn: SIMD4<Float>,
         cBtnPrim: SIMD4<Float>,
@@ -603,20 +739,32 @@ extension PureGpuDesktopEngine {
     ) {
         let reveal = minimalChat.revealAnim
         let fadeA = reveal
+        minimalChat.liveCopyPayloads.removeAll(keepingCapacity: true)
+        var nextCopySlot = 0
 
-        // ---- Ultra-Minimal Top Chrome (brand left, subtle Replay right, ZERO sidebar) ----
+        // ---- Ultra-Minimal Top Chrome (brand left, subtle + New / Replay right, ZERO sidebar) ----
         let topH: Float = 52
         let brandX: Float = windowTrafficLightsInsetPt + 14
         pushSlab(brandX, 15, 22, 22, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 6, 0.6, 0, 9, 0, 0, 0.35, 0)
         pushText("Psionic Code", brandX + 32, 31.5, .sansTitle, SIMD4<Float>(cIce.x, cIce.y, cIce.z, fadeA), fullClip, 0)
 
-        let repLbl = "Replay"
-        let repW = atlas.measureWidth(repLbl, style: .sansSmall) + 20
-        let repX = vw - 20 - repW
-        let repHov: Float = currentHoveredHit == .minimalChatReplay ? 0.30 : 0.0
-        pushSlab(repX, 14, repW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.65 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, repHov, 2, 0, 0, 0.28, 0)
-        pushText(repLbl, repX + 10, 30.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
-        registerHit(.minimalChatReplay, repX, 14, repW, 24, .button, "Replay onboarding and chat demo")
+        if minimalChat.mode == .live {
+            let newLbl = "+ New"
+            let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 20
+            let newX = vw - 20 - newW
+            let newHov: Float = currentHoveredHit == .newSessionButton ? 0.30 : 0.0
+            pushSlab(newX, 14, newW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.65 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, newHov, 2, 0, 0, 0.28, 0)
+            pushText(newLbl, newX + 10, 30.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            registerHit(.newSessionButton, newX, 14, newW, 24, .button, "New Zeratul session")
+        } else {
+            let repLbl = "Replay"
+            let repW = atlas.measureWidth(repLbl, style: .sansSmall) + 20
+            let repX = vw - 20 - repW
+            let repHov: Float = currentHoveredHit == .minimalChatReplay ? 0.30 : 0.0
+            pushSlab(repX, 14, repW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.65 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, repHov, 2, 0, 0, 0.28, 0)
+            pushText(repLbl, repX + 10, 30.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            registerHit(.minimalChatReplay, repX, 14, repW, 24, .button, "Replay onboarding and chat demo")
+        }
 
         // ---- Centered Single Column Geometry (NO sidebar!) ----
         let colW: Float = min(740, max(vw - 80, 360))
@@ -629,14 +777,14 @@ extension PureGpuDesktopEngine {
 
         func syntaxColor(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
             switch c {
-            case .keyword:      return SIMD4<Float>(0.30, 0.78, 0.99, alpha) // electric cyan
-            case .typeName:     return SIMD4<Float>(0.68, 0.74, 0.99, alpha) // cool lavender-ice
-            case .functionName: return SIMD4<Float>(0.72, 0.91, 0.99, alpha) // bright ice
-            case .stringLit:    return SIMD4<Float>(0.34, 0.88, 0.54, alpha) // emerald green
-            case .numberLit:    return SIMD4<Float>(0.98, 0.76, 0.30, alpha) // warm amber
-            case .comment:      return SIMD4<Float>(0.44, 0.50, 0.58, alpha) // muted slate
-            case .punct:        return SIMD4<Float>(0.62, 0.68, 0.78, alpha) // crisp steel
-            case .plain:        return SIMD4<Float>(0.91, 0.94, 0.98, alpha) // off-white
+            case .keyword:      return SIMD4<Float>(0.30, 0.78, 0.99, alpha)
+            case .typeName:     return SIMD4<Float>(0.68, 0.74, 0.99, alpha)
+            case .functionName: return SIMD4<Float>(0.72, 0.91, 0.99, alpha)
+            case .stringLit:    return SIMD4<Float>(0.34, 0.88, 0.54, alpha)
+            case .numberLit:    return SIMD4<Float>(0.98, 0.76, 0.30, alpha)
+            case .comment:      return SIMD4<Float>(0.44, 0.50, 0.58, alpha)
+            case .punct:        return SIMD4<Float>(0.62, 0.68, 0.78, alpha)
+            case .plain:        return SIMD4<Float>(0.91, 0.94, 0.98, alpha)
             }
         }
 
@@ -651,7 +799,6 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        // Helper: measure height of each message at current revealedUnits
         func layoutProse(_ tokens: [StyledToken], maxW: Float, revealedLimit: Int, startUnit: Int) -> (lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]], height: Float) {
             var lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]] = [[]]
             var x: Float = 0
@@ -683,55 +830,152 @@ extension PureGpuDesktopEngine {
             return (lines, y + 6)
         }
 
-        // Pass A: compute total content height so tail-following scroll stays rock-solid
-        var totalContentH: Float = 8
-        let msgGap: Float = 22
-        var measuredHeights: [Float] = []
-        measuredHeights.reserveCapacity(minimalChat.messages.count)
+        // Build unified render nodes:
+        // - In .demo mode: minimalChat.messages
+        // - In .live mode: greeting + live zeratulItems (user bubbles, assistant prose+code blocks, compact inline tool/thinking pills, errors)
+        enum RenderNode {
+            case userBubble(tokens: [StyledToken])
+            case assistantTurn(id: String, blocks: [MinimalChatBlock], revealedUnits: Int, unitTimes: [Double], streamStart: Double, isStreaming: Bool, statSuffix: String)
+            case activityPill(text: String, isWorking: Bool, isOk: Bool)
+            case errorLine(text: String)
+            case lockPrompt(ZeratulLockConflictPrompt)
+            case approvalCard(index: Int, approval: ZeratulLiveApproval)
+        }
 
-        for msg in minimalChat.messages {
-            if msg.isUser {
-                let maxBubbleW = floor(colW * 0.76) - 32
-                var h: Float = 24
-                if case .prose(let toks) = msg.blocks.first {
-                    let res = layoutProse(toks, maxW: maxBubbleW, revealedLimit: msg.revealedUnits, startUnit: 0)
-                    h = res.height + 20
+        var nodes: [RenderNode] = []
+        if minimalChat.mode == .demo {
+            for msg in minimalChat.messages {
+                if msg.isUser, case .prose(let toks) = msg.blocks.first {
+                    nodes.append(.userBubble(tokens: toks))
+                } else {
+                    nodes.append(.assistantTurn(
+                        id: msg.id,
+                        blocks: msg.blocks,
+                        revealedUnits: msg.revealedUnits,
+                        unitTimes: msg.unitTimes,
+                        streamStart: msg.streamStart,
+                        isStreaming: msg.isStreaming,
+                        statSuffix: ""
+                    ))
                 }
+            }
+        } else {
+            // Live Local Zeratul mode!
+            if let intro = minimalChat.messages.first {
+                nodes.append(.assistantTurn(
+                    id: intro.id,
+                    blocks: intro.blocks,
+                    revealedUnits: intro.revealedUnits,
+                    unitTimes: intro.unitTimes,
+                    streamStart: intro.streamStart,
+                    isStreaming: intro.isStreaming,
+                    statSuffix: ""
+                ))
+            }
+            if let lp = lockConflictPrompt {
+                nodes.append(.lockPrompt(lp))
+            }
+            for item in zeratulItems {
+                switch item.kind {
+                case .user:
+                    nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
+                case .assistant:
+                    let blocks = parseLiveMarkdownIntoMinimalBlocks(itemId: item.id, text: item.text)
+                    let total = countBlockUnits(blocks)
+                    let stat = (!item.isStreaming && item.metrics.tokensPerSec > 0)
+                        ? String(format: "%.0f tok/s", item.metrics.tokensPerSec)
+                        : ""
+                    nodes.append(.assistantTurn(
+                        id: item.id,
+                        blocks: blocks,
+                        revealedUnits: total,
+                        unitTimes: [],
+                        streamStart: item.startedAt,
+                        isStreaming: item.isStreaming,
+                        statSuffix: stat
+                    ))
+                case .thinking:
+                    let lbl = item.isStreaming ? "Reasoning…" : "Reasoned"
+                    nodes.append(.activityPill(text: lbl, isWorking: item.isStreaming, isOk: !item.isStreaming))
+                case .tool:
+                    let summary = item.toolSummary.isEmpty ? item.toolName : "\(item.toolName) · \(item.toolSummary)"
+                    let clipped = summary.count > 72 ? String(summary.prefix(71)) + "…" : summary
+                    nodes.append(.activityPill(text: clipped, isWorking: item.isStreaming, isOk: item.toolStatus == "ok"))
+                case .diff:
+                    let fname = (item.diffFilePath as NSString).lastPathComponent
+                    let lbl = "Edited \(fname)  +\(item.diffAdded) -\(item.diffRemoved)"
+                    nodes.append(.activityPill(text: lbl, isWorking: false, isOk: true))
+                case .error:
+                    nodes.append(.errorLine(text: item.text))
+                }
+            }
+            for (ai, appr) in liveApprovals.enumerated() {
+                nodes.append(.approvalCard(index: ai, approval: appr))
+            }
+        }
+
+        // Measure total height for smooth tail-following scroll
+        var totalContentH: Float = 8
+        let msgGap: Float = 20
+        var measuredHeights: [Float] = []
+        measuredHeights.reserveCapacity(nodes.count)
+
+        for node in nodes {
+            switch node {
+            case .userBubble(let toks):
+                let maxInnerW = floor(colW * 0.76) - 32
+                let res = layoutProse(toks, maxW: maxInnerW, revealedLimit: toks.count, startUnit: 0)
+                let h = res.height + 20
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
-            } else {
-                var h: Float = 24 // header ("Zeratul" + RingGlyph)
+            case .assistantTurn(_, let blocks, let revealedUnits, _, _, _, _):
+                var h: Float = 24
                 var unitCursor = 0
-                for block in msg.blocks {
-                    if unitCursor >= msg.revealedUnits { break }
+                for block in blocks {
+                    if unitCursor >= revealedUnits { break }
                     switch block {
                     case .prose(let toks):
-                        let res = layoutProse(toks, maxW: colW - 8, revealedLimit: msg.revealedUnits, startUnit: unitCursor)
+                        let res = layoutProse(toks, maxW: colW - 8, revealedLimit: revealedUnits, startUnit: unitCursor)
                         h += res.height + 6
                         unitCursor += toks.count
-                    case .code(_, _, let lines):
+                    case .code(_, _, _, let lines):
                         var visibleLines = 0
                         var cursor = unitCursor
                         for line in lines {
-                            if cursor >= msg.revealedUnits { break }
+                            if cursor >= revealedUnits { break }
                             visibleLines += 1
                             cursor += max(line.tokens.count, 1)
                         }
                         if visibleLines > 0 {
-                            let codeH: Float = 36 + Float(visibleLines) * 19.0 + 18
-                            h += codeH + 12
+                            h += (34 + Float(visibleLines) * 19.0 + 18) + 12
                         }
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                     }
                 }
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
+            case .activityPill:
+                measuredHeights.append(28)
+                totalContentH += 28 + 10
+            case .errorLine(let txt):
+                let toks = makeProseTokens(txt)
+                let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
+                let h = res.height + 16
+                measuredHeights.append(h)
+                totalContentH += h + 14
+            case .lockPrompt:
+                measuredHeights.append(108)
+                totalContentH += 108 + msgGap
+            case .approvalCard:
+                measuredHeights.append(106)
+                totalContentH += 106 + msgGap
             }
         }
 
-        // Include small pulsing "Thinking" indicator height while waiting for Zeratul's code reply
-        let showThinkingPulse = (minimalChat.demoStage == .waitingBeforeCodeReply)
-        if showThinkingPulse {
+        let showLiveWorkingPulse =
+            (minimalChat.mode == .demo && minimalChat.demoStage == .waitingBeforeCodeReply) ||
+            (minimalChat.mode == .live && zeratulTurnStatus == "running" && zeratulItems.last?.isStreaming != true)
+        if showLiveWorkingPulse {
             totalContentH += 34
         }
 
@@ -745,92 +989,85 @@ extension PureGpuDesktopEngine {
             minimalChat.scrollY = max(0, min(minimalChat.maxScrollY, minimalChat.scrollY))
         }
 
-        // Pass B: render messages in centered column
+        // Render every node in the centered column
         var curY: Float = streamTop + 8 - minimalChat.scrollY + (1.0 - reveal) * 14.0
-        for (mi, msg) in minimalChat.messages.enumerated() {
-            let msgH = measuredHeights[mi]
-            if curY + msgH < streamTop - 60 || curY > streamBottom + 60 {
-                curY += msgH + msgGap
+        for (ni, node) in nodes.enumerated() {
+            let nodeH = measuredHeights[ni]
+            let stepGap: Float
+            switch node {
+            case .activityPill: stepGap = 10
+            case .errorLine: stepGap = 14
+            default: stepGap = msgGap
+            }
+
+            if curY + nodeH < streamTop - 60 || curY > streamBottom + 60 {
+                curY += nodeH + stepGap
                 continue
             }
 
-            if msg.isUser {
-                // Right-aligned elevated graphite user bubble
-                if case .prose(let toks) = msg.blocks.first {
-                    let maxInnerW = floor(colW * 0.76) - 32
-                    let res = layoutProse(toks, maxW: maxInnerW, revealedLimit: msg.revealedUnits, startUnit: 0)
-                    var actualMaxLineW: Float = 0
-                    for line in res.lines {
-                        if let last = line.last {
-                            let w = last.x + atlas.measureWidth(last.tok.text, style: last.tok.style)
-                            actualMaxLineW = max(actualMaxLineW, w)
-                        }
-                    }
-                    let bubbleW = min(floor(colW * 0.76), max(actualMaxLineW + 32, 88))
-                    let bubbleX = colX + colW - bubbleW
-                    let bubbleFill = SIMD4<Float>(0.070, 0.075, 0.090, 0.94 * fadeA)
-                    pushSlab(bubbleX, curY, bubbleW, msgH, streamClip, bubbleFill, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 14, 0.65, 0, 0, 0, 0, 0.28, 0)
-
-                    for line in res.lines {
-                        for item in line {
-                            pushText(
-                                item.tok.text,
-                                bubbleX + 16 + item.x,
-                                curY + 12 + item.y,
-                                item.tok.style,
-                                proseColor(item.tok.colorKind, alpha: fadeA),
-                                streamClip,
-                                0
-                            )
-                        }
+            switch node {
+            case .userBubble(let toks):
+                let maxInnerW = floor(colW * 0.76) - 32
+                let res = layoutProse(toks, maxW: maxInnerW, revealedLimit: toks.count, startUnit: 0)
+                var actualMaxLineW: Float = 0
+                for line in res.lines {
+                    if let last = line.last {
+                        let w = last.x + atlas.measureWidth(last.tok.text, style: last.tok.style)
+                        actualMaxLineW = max(actualMaxLineW, w)
                     }
                 }
-            } else {
-                // Clean open Zeratul turn (no outer box noise)
-                let ringPhase: Float = msg.isStreaming ? Float(simClock) * 5.2 : 0.0
-                let ringProg: Float = msg.isStreaming ? 0.68 : 1.0
-                let ringCol = msg.isStreaming ? cAccent : SIMD4<Float>(0.24, 0.78, 0.96, 0.85)
+                let bubbleW = min(floor(colW * 0.76), max(actualMaxLineW + 32, 84))
+                let bubbleX = colX + colW - bubbleW
+                let bubbleFill = SIMD4<Float>(0.070, 0.075, 0.090, 0.94 * fadeA)
+                pushSlab(bubbleX, curY, bubbleW, nodeH, streamClip, bubbleFill, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 14, 0.65, 0, 0, 0, 0, 0.28, 0)
+                for line in res.lines {
+                    for item in line {
+                        pushText(item.tok.text, bubbleX + 16 + item.x, curY + 12 + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: fadeA), streamClip, 0)
+                    }
+                }
+
+            case .assistantTurn(_, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let statSuffix):
+                let ringPhase: Float = isStreaming ? Float(simClock) * 5.2 : 0.0
+                let ringProg: Float = isStreaming ? 0.68 : 1.0
+                let ringCol = isStreaming ? cAccent : SIMD4<Float>(0.24, 0.78, 0.96, 0.85)
                 pushSlab(colX, curY + 2, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(ringCol.x, ringCol.y, ringCol.z, fadeA), 0, 0, 0, 3, ringPhase, 0, 0, ringProg)
                 pushText("Zeratul", colX + 22, curY + 13.5, .sansBold, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                if !statSuffix.isEmpty {
+                    let sw = atlas.measureWidth(statSuffix, style: .monoStat)
+                    pushText(statSuffix, colX + colW - sw, curY + 13.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.62 * fadeA), streamClip, 0)
+                }
 
                 var blockY = curY + 24
                 var unitCursor = 0
 
-                for block in msg.blocks {
-                    if unitCursor >= msg.revealedUnits { break }
+                for block in blocks {
+                    if unitCursor >= revealedUnits { break }
                     switch block {
                     case .prose(let toks):
-                        let res = layoutProse(toks, maxW: colW - 8, revealedLimit: msg.revealedUnits, startUnit: unitCursor)
+                        let res = layoutProse(toks, maxW: colW - 8, revealedLimit: revealedUnits, startUnit: unitCursor)
                         for line in res.lines {
                             for item in line {
-                                let arrival = item.unitIdx < msg.unitTimes.count ? msg.unitTimes[item.unitIdx] : msg.streamStart
+                                let hasStamp = item.unitIdx < unitTimes.count
+                                let arrival = hasStamp ? unitTimes[item.unitIdx] : max(0, simClock - 1.0)
                                 let ageMs = Float(max(0, (simClock - arrival) * 1000.0))
-                                let tokA = reducedMotion ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)
-                                let lift = reducedMotion ? 0.0 : cui3d_bridge_stream_token_lift_pt(ageMs, dpr)
+                                let tokA = (reducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)
+                                let lift = (reducedMotion || !hasStamp) ? 0.0 : cui3d_bridge_stream_token_lift_pt(ageMs, dpr)
                                 let alpha = tokA * fadeA
                                 if item.tok.isPill {
                                     let pw = atlas.measureWidth(item.tok.text, style: item.tok.style) + 10
                                     pushSlab(colX + item.x - 5, blockY + item.y - 13.5 + lift, pw, 18.5, streamClip, SIMD4<Float>(0.05, 0.08, 0.12, 0.88 * alpha), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, alpha), 5, 0, 0, 6, 0, 0, 0.28, 0)
                                 }
-                                pushText(
-                                    item.tok.text,
-                                    colX + item.x,
-                                    blockY + item.y,
-                                    item.tok.style,
-                                    proseColor(item.tok.colorKind, alpha: alpha),
-                                    streamClip,
-                                    lift
-                                )
+                                pushText(item.tok.text, colX + item.x, blockY + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: alpha), streamClip, lift)
                             }
                         }
                         blockY += res.height + 6
                         unitCursor += toks.count
 
-                    case .code(let filename, _, let lines):
+                    case .code(let codeId, let filename, let rawCode, let lines):
                         var visibleLines = 0
                         var cursor = unitCursor
                         for line in lines {
-                            if cursor >= msg.revealedUnits { break }
+                            if cursor >= revealedUnits { break }
                             visibleLines += 1
                             cursor += max(line.tokens.count, 1)
                         }
@@ -844,33 +1081,32 @@ extension PureGpuDesktopEngine {
                         let codeH: Float = headerStripH + Float(visibleLines) * lineH + 18
                         let codeY = blockY + 4
 
-                        // Recessed deep obsidian code well with crisp specular rim
                         pushSlab(colX, codeY, colW, codeH, streamClip, SIMD4<Float>(0.024, 0.028, 0.038, 0.96 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 12, 0.72, 0, 1, 0, 0, 0.36, 0)
-                        // Header strip fill & hairline
                         pushSlab(colX + 1, codeY + 1, colW - 2, headerStripH, streamClip, SIMD4<Float>(0.042, 0.048, 0.062, 0.88 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
                         pushSlab(colX + 1, codeY + headerStripH, colW - 2, 1, streamClip, SIMD4<Float>(1, 1, 1, 0.08 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
 
-                        // Filename label
                         pushText(filename, colX + 14, codeY + 21.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
 
-                        // Copy button with SDF morph
-                        let copiedRecent = (msg.copiedAt != nil && (simClock - (msg.copiedAt ?? 0)) < 1.8)
+                        let copySlot = nextCopySlot
+                        nextCopySlot += 1
+                        minimalChat.liveCopyPayloads[copySlot] = (codeId: codeId, rawCode: rawCode)
+
+                        let copiedAt = minimalChat.copiedCodeAt[codeId]
+                        let copiedRecent = (copiedAt != nil && (simClock - (copiedAt ?? 0)) < 1.8)
                         let copyLbl = copiedRecent ? "Copied" : "Copy"
                         let copyW: Float = copiedRecent ? 74 : 64
                         let copyX = colX + colW - copyW - 10
                         let copyY = codeY + 6
-                        let copyHov: Float = currentHoveredHit == .minimalChatCopyCode(mi) ? 0.32 : 0.0
+                        let copyHov: Float = currentHoveredHit == .minimalChatCopyCode(copySlot) ? 0.32 : 0.0
                         let copyAccent = copiedRecent ? cOk : cAccent
                         pushSlab(copyX, copyY, copyW, 22, streamClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.92 * fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 6, 0.45, copyHov, 2, 0, 0, copiedRecent ? 0.62 : 0.28, 0)
                         pushSlab(copyX + 7, copyY + 4, 14, 14, streamClip, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 0, 0, 0, 4, copiedRecent ? 1.0 : 0.0, 0, 0, 0)
                         pushText(copyLbl, copyX + 24, copyY + 15.0, .sansSmall, SIMD4<Float>(copiedRecent ? cOk.x : cIce.x, copiedRecent ? cOk.y : cIce.y, copiedRecent ? cOk.z : cIce.z, fadeA), streamClip, 0)
-                        registerHit(.minimalChatCopyCode(mi), copyX, copyY, copyW, 22, .button, "Copy \(filename)")
+                        registerHit(.minimalChatCopyCode(copySlot), copyX, copyY, copyW, 22, .button, "Copy \(filename)")
 
-                        // Gutter vertical hairline
                         let gutterW: Float = 38
                         pushSlab(colX + gutterW, codeY + headerStripH + 1, 1, codeH - headerStripH - 2, streamClip, SIMD4<Float>(1, 1, 1, 0.055 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
 
-                        // Syntax-highlighted lines streaming smoothly
                         var lineUnitCursor = unitCursor
                         let codeClip = SIMD4<Float>(colX + 4, max(streamClip.y, codeY + headerStripH + 2), colX + colW - 8, min(streamClip.w, codeY + codeH - 4))
                         for li in 0..<visibleLines {
@@ -885,10 +1121,11 @@ extension PureGpuDesktopEngine {
                                 lineUnitCursor += 1
                             } else {
                                 for tok in line.tokens {
-                                    if lineUnitCursor >= msg.revealedUnits { break }
-                                    let arrival = lineUnitCursor < msg.unitTimes.count ? msg.unitTimes[lineUnitCursor] : msg.streamStart
+                                    if lineUnitCursor >= revealedUnits { break }
+                                    let hasStamp = lineUnitCursor < unitTimes.count
+                                    let arrival = hasStamp ? unitTimes[lineUnitCursor] : streamStart
                                     let ageMs = Float(max(0, (simClock - arrival) * 1000.0))
-                                    let tokA = (reducedMotion ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)) * fadeA
+                                    let tokA = ((reducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)) * fadeA
                                     pushText(tok.text, cx, ly, .monoCode, syntaxColor(tok.color, alpha: tokA), codeClip, 0)
                                     cx += atlas.measureWidth(tok.text, style: .monoCode)
                                     lineUnitCursor += 1
@@ -900,15 +1137,68 @@ extension PureGpuDesktopEngine {
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                     }
                 }
+
+            case .activityPill(let txt, let isWorking, let isOk):
+                let pillW = min(colW, atlas.measureWidth(txt, style: .monoStat) + 38)
+                let col = isWorking ? cAccent : (isOk ? cOk : cWarn)
+                pushSlab(colX, curY, pillW, 26, streamClip, SIMD4<Float>(0.04, 0.045, 0.058, 0.86 * fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 8, 0, 0, 6, 0, 0, 0.24, 0)
+                pushSlab(colX + 8, curY + 7, 12, 12, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 0, 0, 0, 3, isWorking ? Float(simClock) * 5.2 : 0, 0, 0, isWorking ? 0.65 : 1.0)
+                pushText(txt, colX + 26, curY + 17.0, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+
+            case .errorLine(let txt):
+                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.16, 0.04, 0.05, 0.86 * fadeA), SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), 10, 0, 0, 6, 0, 0, 0.45, 0)
+                let toks = makeProseTokens(txt)
+                let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
+                for line in res.lines {
+                    for item in line {
+                        pushText(item.tok.text, colX + 14 + item.x, curY + 8 + item.y, item.tok.style, SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), streamClip, 0)
+                    }
+                }
+
+            case .lockPrompt(let lp):
+                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.07, 0.06, 0.03, 0.92 * fadeA), SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), 12, 0.7, 0, 0, 0, 0, 0.56, 0)
+                let title = "Local Metal GPU Busy (pid \(lp.holderPid))"
+                pushText(title, colX + 16, curY + 24, .sansBold, SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), streamClip, 0)
+                pushText(lp.reason, colX + 16, curY + 44, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                let bw = floor((colW - 48) / 3.0)
+                let by = curY + 62
+                pushSlab(colX + 16, by, bw, 30, streamClip, cBtnPrim, cAccent, 8, 0.6, currentHoveredHit == .lockUseCloud ? 0.3 : 0, 2, 0, 0, 0.62, 0)
+                pushText("Use Cloud PQ4A", colX + 16 + (bw - atlas.measureWidth("Use Cloud PQ4A", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cIce, streamClip, 0)
+                registerHit(.lockUseCloud, colX + 16, by, bw, 30, .button, "Use Cloud PQ4A")
+
+                let wx = colX + 24 + bw
+                pushSlab(wx, by, bw, 30, streamClip, cBtn, cOk, 8, 0.6, currentHoveredHit == .lockWaitLocal ? 0.3 : 0, 2, 0, 0, 0.42, 0)
+                pushText("Wait", wx + (bw - atlas.measureWidth("Wait", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cIce, streamClip, 0)
+                registerHit(.lockWaitLocal, wx, by, bw, 30, .button, "Wait for local Metal")
+
+                let tx = wx + bw + 8
+                pushSlab(tx, by, bw, 30, streamClip, SIMD4<Float>(0.18, 0.05, 0.06, 0.92), cAlert, 8, 0.6, currentHoveredHit == .lockTakeOver ? 0.3 : 0, 2, 0, 0, 0.48, 0)
+                pushText("Take Over", tx + (bw - atlas.measureWidth("Take Over", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cAlert, streamClip, 0)
+                registerHit(.lockTakeOver, tx, by, bw, 30, .button, "Take over local Metal lock")
+
+            case .approvalCard(let ai, let appr):
+                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.07, 0.06, 0.03, 0.92 * fadeA), SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), 12, 0.7, 0, 0, 0, 0, 0.56, 0)
+                pushText("Allow \(appr.toolName)?", colX + 16, curY + 24, .sansBold, cWarn, streamClip, 0)
+                pushText(appr.summary, colX + 16, curY + 44, .monoStat, cMuted, streamClip, 0)
+                let bw = floor((colW - 40) * 0.5)
+                let by = curY + 60
+                pushSlab(colX + 16, by, bw, 30, streamClip, cBtnPrim, cOk, 8, 0.6, 0, 2, 0, 0, 0.62, 0)
+                pushText("Allow", colX + 16 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, by + 19.5, .sansButton, cOk, streamClip, 0)
+                registerHit(.liveApprove(ai), colX + 16, by, bw, 30, .button, "Allow \(appr.toolName)")
+                let dx = colX + 24 + bw
+                pushSlab(dx, by, bw, 30, streamClip, SIMD4<Float>(0.18, 0.05, 0.06, 0.92), cAlert, 8, 0.6, 0, 2, 0, 0, 0.52, 0)
+                pushText("Deny", dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, by + 19.5, .sansButton, cAlert, streamClip, 0)
+                registerHit(.liveDeny(ai), dx, by, bw, 30, .button, "Deny \(appr.toolName)")
             }
-            curY += msgH + msgGap
+
+            curY += nodeH + stepGap
         }
 
-        // Subtle thinking pulse between user submit and Zeratul code stream
-        if showThinkingPulse {
+        if showLiveWorkingPulse {
             let phase = Float(simClock) * 5.6
             pushSlab(colX, curY + 2, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 0, 0, 0, 3, phase, 0, 0, 0.65)
-            pushText("Zeratul", colX + 22, curY + 13.5, .sansBold, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+            let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Zeratul"
+            pushText(actLbl, colX + 22, curY + 13.5, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
         }
 
         // ---- Centered Floating Minimal Composer Text Box (glides up smoothly on reveal!) ----
@@ -930,7 +1220,6 @@ extension PureGpuDesktopEngine {
         let caretH: Float = ((bodyMetrics.ascent + bodyMetrics.descent + 2.0) * dpr).rounded() / dpr
         let caretY: Float = ((composerBaselineY - bodyMetrics.ascent - 1.0) * dpr).rounded() / dpr
 
-        // Elevated frosted obsidian floating text box
         let boxBorder: Float = isComposerFocused ? 0.72 : 0.34
         pushSlab(
             inputX, inputY, inputW, inputH,
@@ -950,15 +1239,27 @@ extension PureGpuDesktopEngine {
 
         let scrollOffset: Float = max(0, totalDraftW - (usableTextW - 6))
         if composerText.isEmpty {
+            let hasGhost = (minimalChat.mode == .live && !composerSuggestion.isEmpty)
+            let ghostText = hasGhost ? composerSuggestion : "Ask Zeratul…"
+            let tabBadgeW: Float = hasGhost ? 46 : 0
+            let ghostClip = hasGhost
+                ? SIMD4<Float>(textClip.x, textClip.y, max(textClip.x + 20, sendX - tabBadgeW - 14), textClip.w)
+                : textClip
             pushText(
-                "Ask Zeratul…",
+                ghostText,
                 textOriginX,
                 composerBaselineY,
                 .sansBody,
-                SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.72 * fadeA),
-                textClip,
+                SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, (hasGhost ? 0.78 : 0.68) * fadeA),
+                ghostClip,
                 0
             )
+            if hasGhost {
+                let bx = sendX - tabBadgeW - 8
+                let by = inputY + (inputH - 22) * 0.5
+                pushSlab(bx, by, tabBadgeW, 22, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, fadeA), SIMD4<Float>(0.50, 0.54, 0.62, fadeA), 6, 0, 0, 6, 0, 0, 0.24, 0)
+                pushText("Tab ⇥", bx + (tabBadgeW - atlas.measureWidth("Tab ⇥", style: .monoStat)) * 0.5, by + 14.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            }
         } else {
             pushText(
                 composerText,
@@ -971,7 +1272,6 @@ extension PureGpuDesktopEngine {
             )
         }
 
-        // Pixel-snapped cyan caret inside text box
         if isComposerFocused && selLen == 0 {
             let caretX = min(max(((textOriginX + caretAdvancePt - scrollOffset) * dpr).rounded() / dpr, textOriginX), sendX - 10)
             let blinkVisible = reducedMotion || (sin(Float(simClock) * 6.0) >= -0.20)
@@ -980,32 +1280,35 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        // Integrated Send button inside right side of text box
+        // Integrated Send / Stop button inside right side of text box
         let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showStop = (minimalChat.mode == .live && zeratulTurnStatus == "running" && !hasText)
         let sendHov: Float = currentHoveredHit == .sendButton ? 0.30 : 0.0
         let sendPress = max(minimalChat.sendFlashAnim, sendHov)
-        let sendFill = (hasText || minimalChat.sendFlashAnim > 0.1) ? cBtnPrim : cBtn
+        let sendFill = showStop
+            ? SIMD4<Float>(0.22, 0.05, 0.06, 0.96)
+            : ((hasText || minimalChat.sendFlashAnim > 0.1) ? cBtnPrim : cBtn)
+        let sendAccent = showStop ? cAlert : cAccent
         pushSlab(
             sendX, sendY, sendSize, sendSize,
             fullClip,
             SIMD4<Float>(sendFill.x, sendFill.y, sendFill.z, fadeA),
-            SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA),
-            9, 0.65, sendPress, 2, 0, 0, (hasText || minimalChat.sendFlashAnim > 0.1) ? 0.72 : 0.28, 0
+            SIMD4<Float>(sendAccent.x, sendAccent.y, sendAccent.z, fadeA),
+            9, 0.65, sendPress, 2, 0, 0, (showStop || hasText || minimalChat.sendFlashAnim > 0.1) ? 0.72 : 0.28, 0
         )
-        let arrowStr = "↑"
+        let btnGlyph = showStop ? "■" : "↑"
         pushText(
-            arrowStr,
-            sendX + (sendSize - atlas.measureWidth(arrowStr, style: .sansBold)) * 0.5,
+            btnGlyph,
+            sendX + (sendSize - atlas.measureWidth(btnGlyph, style: .sansBold)) * 0.5,
             sendY + 22.0,
             .sansBold,
-            SIMD4<Float>(hasText ? cIce.x : cMuted.x, hasText ? cIce.y : cMuted.y, hasText ? cIce.z : cMuted.z, fadeA),
+            SIMD4<Float>(showStop ? cAlert.x : (hasText ? cIce.x : cMuted.x), showStop ? cAlert.y : (hasText ? cIce.y : cMuted.y), showStop ? cAlert.z : (hasText ? cIce.z : cMuted.z), fadeA),
             fullClip,
             0
         )
 
-        // Register hit targets & native AppKit InputAirlock geometry
         registerHit(.composerInput, inputX, inputY, sendX - inputX - 4, inputH, .textField, "Ask Zeratul")
-        registerHit(.sendButton, sendX, sendY, sendSize, sendSize, .button, "Send")
+        registerHit(.sendButton, sendX, sendY, sendSize, sendSize, .button, showStop ? "Stop" : "Send")
         hitComposerInputRect = CGRect(x: CGFloat(inputX), y: CGFloat(inputY), width: CGFloat(sendX - inputX - 4), height: CGFloat(inputH))
         let editorHeight: Float = max(ceil(bodyMetrics.ascent + bodyMetrics.descent + 4.0), 20.0)
         let editorY: Float = inputY + (inputH - editorHeight) * 0.5

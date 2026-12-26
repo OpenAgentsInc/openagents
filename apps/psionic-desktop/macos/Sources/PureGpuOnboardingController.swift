@@ -19,7 +19,7 @@ enum DesktopRunMode: String, Codable, CaseIterable {
 }
 
 struct DesktopLaunchConfig: Equatable {
-    var screen: DesktopScreen = .workbench
+    var screen: DesktopScreen = .onboarding
     var mode: DesktopRunMode = .live
     var themeOverride: PureGpuDesktopEngine.DesktopTheme? = nil
     var onboardingAutoAdvance: Bool = true
@@ -498,7 +498,7 @@ extension PureGpuDesktopEngine {
         onboarding.liveProbeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            // Phase 0: Daemon
+            // Phase 0: Daemon (+ pre-warm real local Zeratul session in background so Minimal Chat is instant!)
             self.beginOnboardingPhase(at: 0)
             let t0 = Date()
             var daemonReady = false
@@ -507,6 +507,9 @@ extension PureGpuDesktopEngine {
                 let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000.0))
                 self.completeOnboardingPhase(at: 0, status: .done, telemetry: "\(ms)ms")
                 daemonReady = true
+                if !self.liveZeratulEnabled {
+                    self.enableLiveZeratul()
+                }
             } catch {
                 self.completeOnboardingPhase(at: 0, status: .fallback, telemetry: "Offline")
             }

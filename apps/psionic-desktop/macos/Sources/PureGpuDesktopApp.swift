@@ -200,6 +200,11 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         if !r.isEmpty && composerField.frame != r {
             composerField.frame = r
         }
+        if engine.activeScreen == .minimalChat && engine.minimalChat.needsInitialFocus {
+            engine.minimalChat.needsInitialFocus = false
+            window?.makeFirstResponder(composerField)
+            engine.isComposerFocused = true
+        }
     }
 
     private func pullEditorStateIntoEngine() {
@@ -409,6 +414,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         }
         switch chars {
         case "n":
+            if engine.activeScreen == .minimalChat {
+                engine.startNewLiveMinimalChatSession()
+                return true
+            }
             if engine.liveZeratulEnabled {
                 Task { @MainActor [weak self] in
                     await self?.engine.createFreshZeratulSession(andSendPrompt: nil)
@@ -622,6 +631,8 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
         win.contentView = gpuView
         win.makeKeyAndOrderFront(nil)
         if launchCfg.screen == .onboarding {
+            win.makeFirstResponder(gpuView)
+        } else if launchCfg.screen == .minimalChat && launchCfg.mode == .demo {
             win.makeFirstResponder(gpuView)
         } else {
             win.makeFirstResponder(gpuView.composerField)
@@ -1268,10 +1279,30 @@ private func runSelfTest(args: [String]) -> Int32 {
         }
         let hasThreeTurns = mcEng.minimalChat.messages.count == 3
         let hasCodeBlock = mcEng.minimalChat.messages.last?.blocks.contains(where: {
-            if case .code(let name, _, let lines) = $0 { return name == "ring-buffer.ts" && lines.count >= 16 }
+            if case .code(_, let name, _, let lines) = $0 { return name == "ring-buffer.ts" && lines.count >= 16 }
             return false
         }) == true
-        minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500
+        // Also verify live-mode minimal chat parses real SSE fenced code blocks + tool pills cleanly
+        var liveMinimalOk = false
+        if let liveMc = PureGpuDesktopEngine(dpr: dpr) {
+            liveMc.windowTrafficLightsInsetPt = 68
+            liveMc.liveZeratulEnabled = true
+            liveMc.enterMinimalChat(mode: .live, startDemoScript: false)
+            liveMc.ingestDaemonEventBatch([
+                #"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Write a tiny factorial in TypeScript"}"#,
+                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.200Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#,
+                #"{"seq":3,"timestamp":"2026-12-26T14:51:36.300Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"ok"}}"#,
+                #"{"seq":4,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean."}}"#,
+                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean.","metrics":{"tokensPerSecond":96.2,"outputTokens":32,"elapsedMs":330,"ttftMs":220}}}"#,
+                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
+            ], isHydration: false)
+            let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 20)
+            liveMinimalOk = (liveRender != nil) &&
+                !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
+                liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
+        }
+
+        minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk
     }
 
     // 4. Compute pixel statistics on the real rendered Metal texture
@@ -1431,7 +1462,11 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
     }
     engine.windowTrafficLightsInsetPt = 68
     let start = Date()
-    engine.enableLiveZeratul()
+    if args.contains("--minimal-chat") {
+        engine.enterMinimalChat(mode: .live, startDemoScript: false)
+    } else {
+        engine.enableLiveZeratul()
+    }
     if let boot = engine.bootstrapTask {
         await boot.value
     }
@@ -1505,11 +1540,12 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
     engine.shutdownLiveZeratul()
 
     let elapsedMs = Int(Date().timeIntervalSince(start) * 1000.0)
+    let minNonBlack = args.contains("--minimal-chat") ? 0.02 : 0.20
     let ok = engine.stackStatus.daemonConnected &&
         !sessionId.isEmpty &&
         turnCompleted &&
         !assistantText.isEmpty &&
-        nonBlackRatio > 0.20
+        nonBlackRatio > minNonBlack
 
     let receipt = LiveZeratulCheckReceipt(
         ok: ok,

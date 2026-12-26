@@ -731,7 +731,9 @@ final class PureGpuDesktopEngine {
         case .sidebarToggle:
             showRightSidebar.toggle()
         case .newSessionButton:
-            if liveZeratulEnabled {
+            if activeScreen == .minimalChat {
+                startNewLiveMinimalChatSession()
+            } else if liveZeratulEnabled {
                 Task { @MainActor [weak self] in
                     await self?.createFreshZeratulSession(andSendPrompt: nil)
                 }
@@ -790,7 +792,7 @@ final class PureGpuDesktopEngine {
         case .minimalChatReplay:
             replayFullOnboardingToMinimalChat()
         case .minimalChatCopyCode(let idx):
-            copyMinimalChatCodeBlock(messageIndex: idx)
+            copyMinimalChatCodeBlock(copyIndex: idx)
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -861,6 +863,8 @@ final class PureGpuDesktopEngine {
                 if !trimmed.isEmpty {
                     composerText = ""
                     submitMinimalChatPrompt(trimmed)
+                } else if minimalChat.mode == .live && zeratulTurnStatus == "running" {
+                    abortLiveZeratulTurn()
                 }
             } else if liveZeratulEnabled {
                 if !trimmed.isEmpty {
@@ -1302,6 +1306,7 @@ final class PureGpuDesktopEngine {
                 cMuted: cMuted,
                 cOk: cOk,
                 cWarn: cWarn,
+                cAlert: cAlert,
                 cWell: cWell,
                 cBtn: cBtn,
                 cBtnPrim: cBtnPrim,
