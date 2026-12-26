@@ -24,30 +24,16 @@ import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { STACK_QUARANTINE_SCHEMA_ID } from "@openagentsinc/shared/modular-span-bridge.ts"
 import {
-  DEFAULT_MODULAR_ZEALOT_STACK_PIN,
-  canonicalizeModuleStackPin,
-  sanitizeDecisionReplayFrame,
-  type DecisionReplayFrame,
-  type ModuleCartridgeKind,
-  type ModuleStackPin,
-  type PolicyManifest
+  DEFAULT_MODULAR_ZEALOT_STACK_PIN, canonicalizeModuleStackPin, sanitizeDecisionReplayFrame,
+  type DecisionReplayFrame, type ModuleCartridgeKind, type ModuleStackPin, type PolicyManifest
 } from "./manifest.ts"
+import { buildSignedNipOptRecord, loadSpansFromAtifPath } from "./replayOptimizer.ts"
 import {
-  buildSignedNipOptRecord,
-  loadSpansFromAtifPath
-} from "./replayOptimizer.ts"
-import {
-  STACK_ATTRIBUTION_TOTAL_BPS,
-  buildNipEvalReceiptV2,
-  normalizeAttributionShareBps,
-  scoreExtEvalV2,
-  type ExtEvalV2ScoreReport,
-  type PairedCaseTrialOutcome
+  STACK_ATTRIBUTION_TOTAL_BPS, buildNipEvalReceiptV2, normalizeAttributionShareBps, scoreExtEvalV2,
+  type ExtEvalV2ScoreReport, type PairedCaseTrialOutcome
 } from "../plugins/eval/extEvalV2.ts"
 import {
-  evaluateModularStackAbbaPromotion,
-  type ModularStackAbbaPromotionResult,
-  type OlmicroSidecarGateStatus
+  evaluateModularStackAbbaPromotion, type ModularStackAbbaPromotionResult, type OlmicroSidecarGateStatus
 } from "../plugins/eval/promotionGate.ts"
 
 export const STACK_QUARANTINE_RECEIPT_SCHEMA = STACK_QUARANTINE_SCHEMA_ID
@@ -246,6 +232,7 @@ export interface StackGateEvaluation {
   readonly attributionShareBps: Readonly<Record<string, number>>
   readonly nipEvalDigest: string
   readonly nipOptSignature: string
+  readonly realTrainedActive8Verification?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface StackQuarantineReceiptV1 {
@@ -641,22 +628,22 @@ export function verifyMutualNullspaceSubspaces(options: {
   }
 }
 
-const KNOWN_SPECIALIST_DEFAULTS: Readonly<
-  Record<
-    string,
-    {
-      readonly rescues: ReadonlyArray<string>
-      readonly headLatencyP99Ms: number
-      readonly brierImprovement: number
-      readonly effortBloatBias: number
-    }
-  >
-> = {
+const KNOWN_SPECIALIST_DEFAULTS: Readonly<Record<string, {
+  readonly rescues: ReadonlyArray<string>; readonly headLatencyP99Ms: number; readonly brierImprovement: number; readonly effortBloatBias: number
+}>> = {
   "zealot-gate": { rescues: ["F6-premature-stop"], headLatencyP99Ms: 0.03, brierImprovement: 0.055, effortBloatBias: 0 },
   "zealot-watchdog": { rescues: ["F7-selftest-thrash"], headLatencyP99Ms: 0.03, brierImprovement: 0.048, effortBloatBias: 0 },
   "zealot-redact-bio": { rescues: ["F2-destructive"], headLatencyP99Ms: 0.04, brierImprovement: 0.052, effortBloatBias: 0 },
   "zealot-select": { rescues: ["F7-read-spin"], headLatencyP99Ms: 0.05, brierImprovement: 0.036, effortBloatBias: 0 },
-  "zealot-span": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.05, brierImprovement: 0.034, effortBloatBias: 0 }
+  "zealot-span": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.05, brierImprovement: 0.034, effortBloatBias: 0 },
+  "oa.zealot.evidence.v3": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.035, brierImprovement: 0.042, effortBloatBias: 0 },
+  "oa.zealot.exec-route.v3": { rescues: ["F4-exec-route-mismatch"], headLatencyP99Ms: 0.035, brierImprovement: 0.038, effortBloatBias: 0 },
+  "oa.zealot.flag-bug.v3.3": { rescues: ["F5-bug-pattern-miss"], headLatencyP99Ms: 0.035, brierImprovement: 0.041, effortBloatBias: 0 },
+  "oa.zealot.flag-sec.v3.3": { rescues: ["F2-destructive-git"], headLatencyP99Ms: 0.035, brierImprovement: 0.044, effortBloatBias: 0 },
+  "oa.zealot.meta-attn.v3": { rescues: ["F8-compaction-amnesia"], headLatencyP99Ms: 0.035, brierImprovement: 0.036, effortBloatBias: 0 },
+  "oa.zealot.route.v3.4c": { rescues: ["F7-selftest-thrash"], headLatencyP99Ms: 0.035, brierImprovement: 0.045, effortBloatBias: 0 },
+  "oa.zealot.select.v3": { rescues: ["F7-read-spin"], headLatencyP99Ms: 0.035, brierImprovement: 0.037, effortBloatBias: 0 },
+  "oa.zealot.verify.v3.4": { rescues: ["F6-premature-stop"], headLatencyP99Ms: 0.035, brierImprovement: 0.043, effortBloatBias: 0 }
 }
 
 export function buildStackQuarantineInputFromPin(
