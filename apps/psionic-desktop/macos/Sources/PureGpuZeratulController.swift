@@ -78,11 +78,7 @@ struct ZeratulLiveApproval {
     var broker: cui3d_zeratul_approval_broker_t
 }
 
-enum GpuTableAlign {
-    case left
-    case center
-    case right
-}
+typealias GpuTableAlign = PureGpuTableAlign
 
 struct GpuMarkdownTable {
     let headers: [[PureGpuDesktopEngine.StyledToken]]
@@ -96,19 +92,19 @@ enum GpuMarkdownBlock {
     case table(GpuMarkdownTable)
 }
 
-enum TableDecorKind {
-    case outerBox
-    case headerBand
-    case zebraRow
-    case headerDivider
-    case rowDivider
-    case colDivider
-}
+typealias TableDecorKind = PureGpuTableDecorKind
 
 struct TableDecorRect {
     let rect: SIMD4<Float>
     let kind: TableDecorKind
     let tokenIndex: Int
+}
+
+struct LaidOutGpuMarkdownTable {
+    let placed: [PureGpuDesktopEngine.PlacedGlyph]
+    let pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)]
+    let decorRects: [TableDecorRect]
+    let height: Float
 }
 
 struct ZeratulTranscriptItem {
@@ -1264,68 +1260,50 @@ extension PureGpuDesktopEngine {
         return out
     }
 
-    /// Splits a GFM pipe-table row into trimmed cell strings, honoring escaped `\|` and inline `` `...` ``.
+    /// Splits a GFM pipe-table row into trimmed cell strings via canonical `PureGpuMarkdownTableCore`.
     static func splitGfmTableRow(_ rawLine: String) -> [String]? {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-        guard trimmed.contains("|") else { return nil }
-        var body = trimmed
-        if body.hasPrefix("|") { body.removeFirst() }
-        if body.hasSuffix("|") && !body.hasSuffix("\\|") { body.removeLast() }
-
-        var cells: [String] = []
-        var cur = ""
-        var inCode = false
-        var escaped = false
-        for ch in body {
-            if escaped {
-                cur.append(ch)
-                escaped = false
-                continue
-            }
-            if ch == "\\" {
-                escaped = true
-                continue
-            }
-            if ch == "`" {
-                inCode.toggle()
-                cur.append(ch)
-                continue
-            }
-            if ch == "|" && !inCode {
-                cells.append(cur.trimmingCharacters(in: .whitespaces))
-                cur = ""
-                continue
-            }
-            cur.append(ch)
-        }
-        if escaped { cur.append("\\") }
-        cells.append(cur.trimmingCharacters(in: .whitespaces))
-        return cells.count >= 2 ? cells : nil
+        PureGpuMarkdownTableCore.splitRow(rawLine)
     }
 
-    /// Returns column alignments if `rawLine` is a valid GFM table separator row (e.g. `|---|:---:|---:|`).
+    /// Returns column alignments via canonical `PureGpuMarkdownTableCore`.
     static func parseGfmTableAlignments(_ rawLine: String) -> [GpuTableAlign]? {
-        guard let cells = splitGfmTableRow(rawLine), !cells.isEmpty else { return nil }
-        var aligns: [GpuTableAlign] = []
-        aligns.reserveCapacity(cells.count)
-        for cell in cells {
-            let s = cell.trimmingCharacters(in: .whitespaces)
-            guard !s.isEmpty else { return nil }
-            let startsColon = s.hasPrefix(":")
-            let endsColon = s.hasSuffix(":")
-            var inner = s
-            if startsColon { inner.removeFirst() }
-            if endsColon && !inner.isEmpty { inner.removeLast() }
-            guard !inner.isEmpty, inner.allSatisfy({ $0 == "-" }) else { return nil }
-            if startsColon && endsColon {
-                aligns.append(.center)
-            } else if endsColon {
-                aligns.append(.right)
-            } else {
-                aligns.append(.left)
-            }
+        PureGpuMarkdownTableCore.parseAlignments(rawLine)
+    }
+
+    /// Converts a canonical `PureGpuParsedTable` into styled GPU tokens for both Workbench and Minimal Chat.
+    static func makeGpuMarkdownTable(
+        from parsed: PureGpuParsedTable,
+        firstTokenIndex: Int
+    ) -> (table: GpuMarkdownTable, tokenCount: Int) {
+        var total = 0
+        var headerTokens: [[StyledToken]] = []
+        headerTokens.reserveCapacity(parsed.headers.count)
+        for cellText in parsed.headers {
+            let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBold, defaultColor: .ice)
+            headerTokens.append(toks)
+            total += max(toks.count, 1)
         }
-        return aligns
+        var rowTokens: [[[StyledToken]]] = []
+        rowTokens.reserveCapacity(parsed.rows.count)
+        for row in parsed.rows {
+            var norm: [[StyledToken]] = []
+            norm.reserveCapacity(parsed.headers.count)
+            for cellText in row {
+                let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBody, defaultColor: .ink)
+                norm.append(toks)
+                total += max(toks.count, 1)
+            }
+            rowTokens.append(norm)
+        }
+        return (
+            GpuMarkdownTable(
+                headers: headerTokens,
+                alignments: parsed.alignments,
+                rows: rowTokens,
+                firstTokenIndex: firstTokenIndex
+            ),
+            total
+        )
     }
 
     static func parseMarkdownBlocksForGpu(
@@ -1375,64 +1353,16 @@ extension PureGpuDesktopEngine {
                 continue
             }
 
-            // Detect GFM Markdown table outside code fences for assistant / user blocks
-            if !inCodeFence && kind != .thinking && kind != .error && li + 1 < lines.count,
-               let headerCells = splitGfmTableRow(rawLine),
-               let aligns = parseGfmTableAlignments(lines[li + 1])
+            // Detect GFM Markdown table outside code fences via shared PureGpuMarkdownTableCore
+            if !inCodeFence && kind != .thinking && kind != .error,
+               let parsedTable = PureGpuMarkdownTableCore.parseTable(lines: lines, startIndex: li)
             {
                 flushPending(trimTrailingNewlines: true)
-                let colCount = max(headerCells.count, aligns.count)
-                var normAligns = aligns
-                while normAligns.count < colCount { normAligns.append(.left) }
-                if normAligns.count > colCount { normAligns = Array(normAligns.prefix(colCount)) }
-
-                let tableStartToken = totalTokens
-                var headerTokens: [[StyledToken]] = []
-                headerTokens.reserveCapacity(colCount)
-                for c in 0..<colCount {
-                    let cellText = c < headerCells.count ? headerCells[c] : ""
-                    let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBold, defaultColor: .ice)
-                    headerTokens.append(toks)
-                    totalTokens += max(toks.count, 1)
-                }
-
-                var rowTokens: [[[StyledToken]]] = []
-                var rIdx = li + 2
-                while rIdx < lines.count {
-                    let rTrim = lines[rIdx].trimmingCharacters(in: .whitespaces)
-                    if rTrim.isEmpty || rTrim.hasPrefix("```") || !rTrim.contains("|") {
-                        break
-                    }
-                    guard let cells = splitGfmTableRow(lines[rIdx]) else { break }
-                    var normalized: [[StyledToken]] = []
-                    normalized.reserveCapacity(colCount)
-                    for c in 0..<colCount {
-                        let cellText: String
-                        if c < cells.count {
-                            if c == colCount - 1 && cells.count > colCount {
-                                cellText = cells[c...].joined(separator: " | ")
-                            } else {
-                                cellText = cells[c]
-                            }
-                        } else {
-                            cellText = ""
-                        }
-                        let toks = tokenizeInlineMarkdown(cellText, defaultStyle: .sansBody, defaultColor: .ink)
-                        normalized.append(toks)
-                        totalTokens += max(toks.count, 1)
-                    }
-                    rowTokens.append(normalized)
-                    rIdx += 1
-                }
-
-                blocks.append(.table(GpuMarkdownTable(
-                    headers: headerTokens,
-                    alignments: normAligns,
-                    rows: rowTokens,
-                    firstTokenIndex: tableStartToken
-                )))
+                let built = makeGpuMarkdownTable(from: parsedTable, firstTokenIndex: totalTokens)
+                totalTokens += built.tokenCount
+                blocks.append(.table(built.table))
                 pendingStartIdx = totalTokens
-                li = rIdx
+                li += parsedTable.consumedLineCount
                 justClosedTable = true
                 continue
             }
@@ -1494,6 +1424,328 @@ extension PureGpuDesktopEngine {
             }
         }
         return out
+    }
+
+    // MARK: - Shared Pure-GPU Markdown Table Layout & Metal Slab Emitter (Workbench + Minimal Chat)
+
+    func layoutGpuMarkdownTable(
+        _ table: GpuMarkdownTable,
+        originX: Float,
+        tableTop: Float,
+        tableWidth: Float
+    ) -> LaidOutGpuMarkdownTable {
+        struct WrappedCellLine {
+            var glyphs: [PlacedGlyph] = []
+            var pills: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+            var width: Float = 0
+        }
+
+        func measureSingleLineCellWidth(_ toks: [StyledToken]) -> Float {
+            var w: Float = 0
+            for tok in toks where !tok.isNewline {
+                let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
+                w += atlas.measureWidth(tok.text, style: tok.style) + padX * 2
+            }
+            return w
+        }
+
+        func wrapCellTokens(
+            _ toks: [StyledToken],
+            maxCellW: Float,
+            baseTokenIndex: Int
+        ) -> [WrappedCellLine] {
+            var lines: [WrappedCellLine] = [WrappedCellLine()]
+            var x: Float = 0
+            var lineIdx = 0
+
+            for (localTi, tok) in toks.enumerated() {
+                let ti = baseTokenIndex + localTi
+                if tok.isNewline {
+                    lines[lineIdx].width = x
+                    lines.append(WrappedCellLine())
+                    lineIdx += 1
+                    x = 0
+                    continue
+                }
+                let tw = atlas.measureWidth(tok.text, style: tok.style)
+                let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
+                if !isSpace && x > 0 && (x + tw + padX * 2) > maxCellW {
+                    lines[lineIdx].width = x
+                    lines.append(WrappedCellLine())
+                    lineIdx += 1
+                    x = 0
+                }
+                if isSpace && x == 0 { continue }
+                let isPill = tok.isPill && !isSpace
+                if isPill { x += padX }
+                var segStartX = x
+                var cx = x
+                for sc in tok.text.unicodeScalars {
+                    let entry = atlas.entry(for: sc, style: tok.style)
+                    if cx + entry.advancePt > (maxCellW - (isPill ? padX : 0)) && !isSpace && cx > (isPill ? padX : 0) {
+                        if isPill && cx > segStartX {
+                            lines[lineIdx].pills.append((
+                                rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
+                                tokenIndex: ti
+                            ))
+                        }
+                        lines[lineIdx].width = cx + (isPill ? padX : 0)
+                        lines.append(WrappedCellLine())
+                        lineIdx += 1
+                        cx = isPill ? padX : 0
+                        segStartX = cx
+                    }
+                    lines[lineIdx].glyphs.append(PlacedGlyph(
+                        scalar: sc,
+                        style: tok.style,
+                        colorKind: tok.colorKind,
+                        x: cx,
+                        y: 0,
+                        tokenIndex: ti
+                    ))
+                    cx += entry.advancePt
+                }
+                if isPill && cx > segStartX {
+                    lines[lineIdx].pills.append((
+                        rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
+                        tokenIndex: ti
+                    ))
+                }
+                x = cx + (isPill ? padX : 0)
+            }
+            lines[lineIdx].width = x
+            return lines
+        }
+
+        let colCount = max(table.headers.count, 1)
+        let cellPadX: Float = 10.0
+        let cellPadY: Float = 6.5
+        let cellLineH: Float = 18.5
+        let tableX = originX
+        let tableW = tableWidth
+
+        var natW = [Float](repeating: 52.0, count: colCount)
+        var minWordW = [Float](repeating: 52.0, count: colCount)
+        let maxWordFloor = min(Float(164.0), tableW * 0.28)
+        func scanCellForWidths(_ toks: [StyledToken], col: Int) {
+            let full = measureSingleLineCellWidth(toks) + cellPadX * 2 + 4
+            natW[col] = max(natW[col], full)
+            for tok in toks where !tok.isNewline {
+                let isSp = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                if isSp { continue }
+                let pad: Float = tok.isPill ? 9.0 : 0.0
+                let ww = atlas.measureWidth(tok.text, style: tok.style) + pad + cellPadX * 2 + 4
+                if ww <= maxWordFloor {
+                    minWordW[col] = max(minWordW[col], ww)
+                }
+            }
+        }
+        for c in 0..<colCount {
+            scanCellForWidths(table.headers[c], col: c)
+        }
+        for row in table.rows {
+            for c in 0..<min(colCount, row.count) {
+                scanCellForWidths(row[c], col: c)
+            }
+        }
+
+        let colW = PureGpuMarkdownTableCore.computeColumnWidths(
+            naturalWidths: natW,
+            minWordWidths: minWordW,
+            tableWidth: tableW
+        )
+
+        var colOffsets = [Float](repeating: tableX, count: colCount)
+        for c in 1..<colCount {
+            colOffsets[c] = colOffsets[c - 1] + colW[c - 1]
+        }
+
+        var placed: [PlacedGlyph] = []
+        var pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+        var decorRects: [TableDecorRect] = []
+        var curY = tableTop
+        var runningTokIdx = table.firstTokenIndex
+
+        // Header row
+        var headerWrapped: [[WrappedCellLine]] = []
+        headerWrapped.reserveCapacity(colCount)
+        var headerMaxLines = 1
+        for c in 0..<colCount {
+            let toks = table.headers[c]
+            let innerW = max(24.0, colW[c] - cellPadX * 2)
+            let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
+            headerWrapped.append(wrapped)
+            headerMaxLines = max(headerMaxLines, wrapped.count)
+            runningTokIdx += max(toks.count, 1)
+        }
+        let headerH = Float(headerMaxLines) * cellLineH + (cellPadY + 1.5) * 2
+
+        let outerBoxIndex = decorRects.count
+        decorRects.append(TableDecorRect(
+            rect: SIMD4<Float>(tableX, tableTop, tableW, headerH),
+            kind: .outerBox,
+            tokenIndex: table.firstTokenIndex
+        ))
+        decorRects.append(TableDecorRect(
+            rect: SIMD4<Float>(tableX + 1, tableTop + 1, tableW - 2, max(1, headerH - 1)),
+            kind: .headerBand,
+            tokenIndex: table.firstTokenIndex
+        ))
+
+        for c in 0..<colCount {
+            let innerW = max(24.0, colW[c] - cellPadX * 2)
+            let align = c < table.alignments.count ? table.alignments[c] : .left
+            for (lineI, line) in headerWrapped[c].enumerated() {
+                let alignDx = PureGpuMarkdownTableCore.alignmentOffset(align: align, innerWidth: innerW, lineWidth: line.width)
+                let cellOriginX = colOffsets[c] + cellPadX + alignDx
+                let baselineY = curY + (cellPadY + 1.5) + 13.0 + Float(lineI) * cellLineH
+                for pr in line.pills {
+                    pillRects.append((
+                        rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
+                        tokenIndex: pr.tokenIndex
+                    ))
+                }
+                for g in line.glyphs {
+                    placed.append(PlacedGlyph(
+                        scalar: g.scalar,
+                        style: g.style,
+                        colorKind: g.colorKind,
+                        x: cellOriginX + g.x,
+                        y: baselineY,
+                        tokenIndex: g.tokenIndex
+                    ))
+                }
+            }
+        }
+
+        curY += headerH
+        if !table.rows.isEmpty {
+            decorRects.append(TableDecorRect(
+                rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
+                kind: .headerDivider,
+                tokenIndex: table.firstTokenIndex
+            ))
+        }
+
+        // Body rows
+        for (rIdx, row) in table.rows.enumerated() {
+            let rowFirstTok = runningTokIdx
+            var rowWrapped: [[WrappedCellLine]] = []
+            rowWrapped.reserveCapacity(colCount)
+            var rowMaxLines = 1
+            for c in 0..<colCount {
+                let toks = c < row.count ? row[c] : []
+                let innerW = max(24.0, colW[c] - cellPadX * 2)
+                let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
+                rowWrapped.append(wrapped)
+                rowMaxLines = max(rowMaxLines, wrapped.count)
+                runningTokIdx += max(toks.count, 1)
+            }
+            let rowH = Float(rowMaxLines) * cellLineH + cellPadY * 2
+
+            if rIdx % 2 == 1 {
+                decorRects.append(TableDecorRect(
+                    rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, rowH),
+                    kind: .zebraRow,
+                    tokenIndex: rowFirstTok
+                ))
+            }
+            if rIdx > 0 {
+                decorRects.append(TableDecorRect(
+                    rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
+                    kind: .rowDivider,
+                    tokenIndex: rowFirstTok
+                ))
+            }
+
+            for c in 0..<colCount {
+                let innerW = max(24.0, colW[c] - cellPadX * 2)
+                let align = c < table.alignments.count ? table.alignments[c] : .left
+                for (lineI, line) in rowWrapped[c].enumerated() {
+                    let alignDx = PureGpuMarkdownTableCore.alignmentOffset(align: align, innerWidth: innerW, lineWidth: line.width)
+                    let cellOriginX = colOffsets[c] + cellPadX + alignDx
+                    let baselineY = curY + cellPadY + 13.0 + Float(lineI) * cellLineH
+                    for pr in line.pills {
+                        pillRects.append((
+                            rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
+                            tokenIndex: pr.tokenIndex
+                        ))
+                    }
+                    for g in line.glyphs {
+                        placed.append(PlacedGlyph(
+                            scalar: g.scalar,
+                            style: g.style,
+                            colorKind: g.colorKind,
+                            x: cellOriginX + g.x,
+                            y: baselineY,
+                            tokenIndex: g.tokenIndex
+                        ))
+                    }
+                }
+            }
+            curY += rowH
+        }
+
+        let totalTableH = max(headerH, curY - tableTop)
+        decorRects[outerBoxIndex] = TableDecorRect(
+            rect: SIMD4<Float>(tableX, tableTop, tableW, totalTableH),
+            kind: .outerBox,
+            tokenIndex: table.firstTokenIndex
+        )
+
+        for c in 1..<colCount {
+            decorRects.append(TableDecorRect(
+                rect: SIMD4<Float>(colOffsets[c], tableTop + 1, 1.0, max(1, totalTableH - 2)),
+                kind: .colDivider,
+                tokenIndex: table.firstTokenIndex
+            ))
+        }
+
+        return LaidOutGpuMarkdownTable(
+            placed: placed,
+            pillRects: pillRects,
+            decorRects: decorRects,
+            height: totalTableH
+        )
+    }
+
+    func emitGpuMarkdownTableSlabs(
+        _ decorRects: [TableDecorRect],
+        offsetX: Float,
+        offsetY: Float,
+        clip: SIMD4<Float>,
+        cAccent: SIMD4<Float>,
+        alphaForToken: (Int) -> Float,
+        pushSlab: (Float, Float, Float, Float, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, Float, Float, Float, Float, Float, Float, Float, Float) -> Void
+    ) {
+        for td in decorRects {
+            let a = alphaForToken(td.tokenIndex)
+            guard a > 0.004 else { continue }
+            let rx = offsetX + td.rect.x
+            let ry = offsetY + td.rect.y
+            let rw = td.rect.z
+            let rh = td.rect.w
+            switch td.kind {
+            case .outerBox:
+                let f = PureGpuTableTheme.outerBoxFill
+                let acc = PureGpuTableTheme.outerBoxAccent
+                pushSlab(rx, ry, rw, rh, clip, SIMD4<Float>(f.x, f.y, f.z, f.w * a), SIMD4<Float>(acc.x, acc.y, acc.z, a), PureGpuTableTheme.outerBoxRadius, 0, 0, 1, 0, 0, PureGpuTableTheme.outerBoxBorder * a, 0)
+            case .headerBand:
+                let f = PureGpuTableTheme.headerBandFill
+                pushSlab(rx, ry, rw, rh, clip, SIMD4<Float>(f.x, f.y, f.z, f.w * a), cAccent, PureGpuTableTheme.headerBandRadius, 0, 0, 6, 0, 0, 0, 0)
+            case .zebraRow:
+                let f = PureGpuTableTheme.zebraRowFill
+                pushSlab(rx, ry, rw, rh, clip, SIMD4<Float>(f.x, f.y, f.z, f.w * a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+            case .headerDivider:
+                let f = PureGpuTableTheme.headerDividerFill
+                pushSlab(rx, ry, rw, rh, clip, SIMD4<Float>(f.x, f.y, f.z, f.w * a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+            case .rowDivider, .colDivider:
+                let f = PureGpuTableTheme.rowDividerFill
+                pushSlab(rx, ry, rw, rh, clip, SIMD4<Float>(f.x, f.y, f.z, f.w * a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+            }
+        }
     }
 
     // MARK: - Word-Wrap & Table Layout Cache for Live Zeratul Transcript Cards
@@ -1558,92 +1810,6 @@ extension PureGpuDesktopEngine {
             var y: Float = (item.kind == .thinking || item.kind == .tool) ? 50 : 44
             let lineH: Float = item.kind == .thinking ? 18.0 : 20.0
 
-            struct WrappedCellLine {
-                var glyphs: [PlacedGlyph] = []
-                var pills: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
-                var width: Float = 0
-            }
-
-            func measureSingleLineCellWidth(_ toks: [StyledToken]) -> Float {
-                var w: Float = 0
-                for tok in toks {
-                    if tok.isNewline { continue }
-                    let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-                    let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
-                    w += atlas.measureWidth(tok.text, style: tok.style) + padX * 2
-                }
-                return w
-            }
-
-            func wrapCellTokens(
-                _ toks: [StyledToken],
-                maxCellW: Float,
-                baseTokenIndex: Int
-            ) -> [WrappedCellLine] {
-                var lines: [WrappedCellLine] = [WrappedCellLine()]
-                var x: Float = 0
-                var lineIdx = 0
-
-                for (localTi, tok) in toks.enumerated() {
-                    let ti = baseTokenIndex + localTi
-                    if tok.isNewline {
-                        lines[lineIdx].width = x
-                        lines.append(WrappedCellLine())
-                        lineIdx += 1
-                        x = 0
-                        continue
-                    }
-                    let tw = atlas.measureWidth(tok.text, style: tok.style)
-                    let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-                    let padX: Float = (tok.isPill && !isSpace) ? 4.5 : 0.0
-                    if !isSpace && x > 0 && (x + tw + padX * 2) > maxCellW {
-                        lines[lineIdx].width = x
-                        lines.append(WrappedCellLine())
-                        lineIdx += 1
-                        x = 0
-                    }
-                    if isSpace && x == 0 { continue }
-                    let isPill = tok.isPill && !isSpace
-                    if isPill { x += padX }
-                    var segStartX = x
-                    var cx = x
-                    for sc in tok.text.unicodeScalars {
-                        let entry = atlas.entry(for: sc, style: tok.style)
-                        if cx + entry.advancePt > (maxCellW - (isPill ? padX : 0)) && !isSpace && cx > (isPill ? padX : 0) {
-                            if isPill && cx > segStartX {
-                                lines[lineIdx].pills.append((
-                                    rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
-                                    tokenIndex: ti
-                                ))
-                            }
-                            lines[lineIdx].width = cx + (isPill ? padX : 0)
-                            lines.append(WrappedCellLine())
-                            lineIdx += 1
-                            cx = isPill ? padX : 0
-                            segStartX = cx
-                        }
-                        lines[lineIdx].glyphs.append(PlacedGlyph(
-                            scalar: sc,
-                            style: tok.style,
-                            colorKind: tok.colorKind,
-                            x: cx,
-                            y: 0,
-                            tokenIndex: ti
-                        ))
-                        cx += entry.advancePt
-                    }
-                    if isPill && cx > segStartX {
-                        lines[lineIdx].pills.append((
-                            rect: SIMD4<Float>(segStartX - padX, -13.0, (cx - segStartX) + padX * 2, 17.5),
-                            tokenIndex: ti
-                        ))
-                    }
-                    x = cx + (isPill ? padX : 0)
-                }
-                lines[lineIdx].width = x
-                return lines
-            }
-
             for (blockIdx, block) in item.cachedBlocks.enumerated() {
                 switch block {
                 case let .tokens(toks, startTokenIndex):
@@ -1696,259 +1862,12 @@ extension PureGpuDesktopEngine {
                     y += lineH
 
                 case let .table(table):
-                    let colCount = max(table.headers.count, 1)
-                    let cellPadX: Float = 10.0
-                    let cellPadY: Float = 6.5
-                    let cellLineH: Float = 18.5
-                    let tableX = originX
-                    let tableW = usable
                     let tableTop: Float = (blockIdx == 0) ? (y - 3) : (y - 2)
-
-                    // 1. Measure natural single-line width & longest-word floor per column
-                    var natW = [Float](repeating: 52.0, count: colCount)
-                    var minWordW = [Float](repeating: 52.0, count: colCount)
-                    let maxWordFloor = min(Float(164.0), tableW * 0.28)
-                    func scanCellForWidths(_ toks: [StyledToken], col: Int) {
-                        let full = measureSingleLineCellWidth(toks) + cellPadX * 2 + 4
-                        natW[col] = max(natW[col], full)
-                        for tok in toks where !tok.isNewline {
-                            let isSp = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-                            if isSp { continue }
-                            let pad: Float = tok.isPill ? 9.0 : 0.0
-                            let ww = atlas.measureWidth(tok.text, style: tok.style) + pad + cellPadX * 2 + 4
-                            if ww <= maxWordFloor {
-                                minWordW[col] = max(minWordW[col], ww)
-                            }
-                        }
-                    }
-                    for c in 0..<colCount {
-                        scanCellForWidths(table.headers[c], col: c)
-                    }
-                    for row in table.rows {
-                        for c in 0..<min(colCount, row.count) {
-                            scanCellForWidths(row[c], col: c)
-                        }
-                    }
-
-                    // 2. Content-proportional column sizing: keep compact columns & short identifiers unwrapped
-                    var colW = [Float](repeating: tableW / Float(colCount), count: colCount)
-                    let totalNat = natW.reduce(0, +)
-                    if totalNat <= tableW {
-                        let extra = tableW - totalNat
-                        let weights = natW.map { powf(max($0 - 24, 12), 1.35) }
-                        let wSum = max(weights.reduce(0, +), 1)
-                        for c in 0..<colCount {
-                            colW[c] = natW[c] + extra * (weights[c] / wSum)
-                        }
-                    } else {
-                        let compactCap = min(Float(168.0), tableW * 0.28)
-                        var fixed = [Bool](repeating: false, count: colCount)
-                        var fixedSum: Float = 0
-                        var flexCount = colCount
-                        for c in 0..<colCount {
-                            if natW[c] <= compactCap && flexCount > 1 {
-                                let candidateRem = tableW - (fixedSum + natW[c])
-                                if candidateRem >= Float(flexCount - 1) * 72.0 {
-                                    fixed[c] = true
-                                    fixedSum += natW[c]
-                                    flexCount -= 1
-                                }
-                            }
-                        }
-                        let remW = max(tableW - fixedSum, Float(max(flexCount, 1)) * 56.0)
-                        var flexNatSum: Float = 0
-                        for c in 0..<colCount where !fixed[c] { flexNatSum += natW[c] }
-                        flexNatSum = max(flexNatSum, 1)
-                        for c in 0..<colCount {
-                            if fixed[c] {
-                                colW[c] = natW[c]
-                            } else {
-                                colW[c] = max(minWordW[c], remW * (natW[c] / flexNatSum))
-                            }
-                        }
-                        // Normalize strictly to tableW, trimming surplus from wide columns first so word floors stay intact
-                        let sumW = colW.reduce(0, +)
-                        if sumW > tableW + 0.5 {
-                            let excess = sumW - tableW
-                            var slackSum: Float = 0
-                            for c in 0..<colCount where !fixed[c] {
-                                slackSum += max(0, colW[c] - minWordW[c])
-                            }
-                            if slackSum >= excess && slackSum > 0.5 {
-                                for c in 0..<colCount where !fixed[c] {
-                                    let slack = max(0, colW[c] - minWordW[c])
-                                    colW[c] -= excess * (slack / slackSum)
-                                }
-                            } else if sumW > 1 {
-                                let scale = tableW / sumW
-                                for c in 0..<colCount { colW[c] *= scale }
-                            }
-                        } else if sumW < tableW - 0.5 && sumW > 1 {
-                            let scale = tableW / sumW
-                            for c in 0..<colCount { colW[c] *= scale }
-                        }
-                    }
-
-                    var colOffsets = [Float](repeating: tableX, count: colCount)
-                    for c in 1..<colCount {
-                        colOffsets[c] = colOffsets[c - 1] + colW[c - 1]
-                    }
-
-                    // 3. Layout header row + body rows
-                    var curY = tableTop
-                    var runningTokIdx = table.firstTokenIndex
-
-                    // Header row
-                    var headerWrapped: [[WrappedCellLine]] = []
-                    headerWrapped.reserveCapacity(colCount)
-                    var headerMaxLines = 1
-                    var headerTokStarts: [Int] = []
-                    for c in 0..<colCount {
-                        let toks = table.headers[c]
-                        headerTokStarts.append(runningTokIdx)
-                        let innerW = max(24.0, colW[c] - cellPadX * 2)
-                        let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
-                        headerWrapped.append(wrapped)
-                        headerMaxLines = max(headerMaxLines, wrapped.count)
-                        runningTokIdx += max(toks.count, 1)
-                    }
-                    let headerH = Float(headerMaxLines) * cellLineH + (cellPadY + 1.5) * 2
-
-                    // Placeholder index for outerBox so it renders behind bands & dividers
-                    let outerBoxIndex = item.tableDecorRects.count
-                    item.tableDecorRects.append(TableDecorRect(
-                        rect: SIMD4<Float>(tableX, tableTop, tableW, headerH),
-                        kind: .outerBox,
-                        tokenIndex: table.firstTokenIndex
-                    ))
-                    item.tableDecorRects.append(TableDecorRect(
-                        rect: SIMD4<Float>(tableX + 1, tableTop + 1, tableW - 2, max(1, headerH - 1)),
-                        kind: .headerBand,
-                        tokenIndex: table.firstTokenIndex
-                    ))
-
-                    for c in 0..<colCount {
-                        let innerW = max(24.0, colW[c] - cellPadX * 2)
-                        let align = c < table.alignments.count ? table.alignments[c] : .left
-                        for (lineI, line) in headerWrapped[c].enumerated() {
-                            let alignDx: Float
-                            switch align {
-                            case .left: alignDx = 0
-                            case .center: alignDx = max(0, (innerW - line.width) * 0.5)
-                            case .right: alignDx = max(0, innerW - line.width)
-                            }
-                            let cellOriginX = colOffsets[c] + cellPadX + alignDx
-                            let baselineY = curY + (cellPadY + 1.5) + 13.0 + Float(lineI) * cellLineH
-                            for pr in line.pills {
-                                item.pillRects.append((
-                                    rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
-                                    tokenIndex: pr.tokenIndex
-                                ))
-                            }
-                            for g in line.glyphs {
-                                item.placed.append(PlacedGlyph(
-                                    scalar: g.scalar,
-                                    style: g.style,
-                                    colorKind: g.colorKind,
-                                    x: cellOriginX + g.x,
-                                    y: baselineY,
-                                    tokenIndex: g.tokenIndex
-                                ))
-                            }
-                        }
-                    }
-
-                    curY += headerH
-                    if !table.rows.isEmpty {
-                        item.tableDecorRects.append(TableDecorRect(
-                            rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
-                            kind: .headerDivider,
-                            tokenIndex: table.firstTokenIndex
-                        ))
-                    }
-
-                    // Body rows
-                    for (rIdx, row) in table.rows.enumerated() {
-                        let rowFirstTok = runningTokIdx
-                        var rowWrapped: [[WrappedCellLine]] = []
-                        rowWrapped.reserveCapacity(colCount)
-                        var rowMaxLines = 1
-                        for c in 0..<colCount {
-                            let toks = c < row.count ? row[c] : []
-                            let innerW = max(24.0, colW[c] - cellPadX * 2)
-                            let wrapped = wrapCellTokens(toks, maxCellW: innerW, baseTokenIndex: runningTokIdx)
-                            rowWrapped.append(wrapped)
-                            rowMaxLines = max(rowMaxLines, wrapped.count)
-                            runningTokIdx += max(toks.count, 1)
-                        }
-                        let rowH = Float(rowMaxLines) * cellLineH + cellPadY * 2
-
-                        if rIdx % 2 == 1 {
-                            item.tableDecorRects.append(TableDecorRect(
-                                rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, rowH),
-                                kind: .zebraRow,
-                                tokenIndex: rowFirstTok
-                            ))
-                        }
-                        if rIdx > 0 {
-                            item.tableDecorRects.append(TableDecorRect(
-                                rect: SIMD4<Float>(tableX + 1, curY, tableW - 2, 1.0),
-                                kind: .rowDivider,
-                                tokenIndex: rowFirstTok
-                            ))
-                        }
-
-                        for c in 0..<colCount {
-                            let innerW = max(24.0, colW[c] - cellPadX * 2)
-                            let align = c < table.alignments.count ? table.alignments[c] : .left
-                            for (lineI, line) in rowWrapped[c].enumerated() {
-                                let alignDx: Float
-                                switch align {
-                                case .left: alignDx = 0
-                                case .center: alignDx = max(0, (innerW - line.width) * 0.5)
-                                case .right: alignDx = max(0, innerW - line.width)
-                                }
-                                let cellOriginX = colOffsets[c] + cellPadX + alignDx
-                                let baselineY = curY + cellPadY + 13.0 + Float(lineI) * cellLineH
-                                for pr in line.pills {
-                                    item.pillRects.append((
-                                        rect: SIMD4<Float>(cellOriginX + pr.rect.x, baselineY + pr.rect.y, pr.rect.z, pr.rect.w),
-                                        tokenIndex: pr.tokenIndex
-                                    ))
-                                }
-                                for g in line.glyphs {
-                                    item.placed.append(PlacedGlyph(
-                                        scalar: g.scalar,
-                                        style: g.style,
-                                        colorKind: g.colorKind,
-                                        x: cellOriginX + g.x,
-                                        y: baselineY,
-                                        tokenIndex: g.tokenIndex
-                                    ))
-                                }
-                            }
-                        }
-
-                        curY += rowH
-                    }
-
-                    let totalTableH = max(headerH, curY - tableTop)
-                    item.tableDecorRects[outerBoxIndex] = TableDecorRect(
-                        rect: SIMD4<Float>(tableX, tableTop, tableW, totalTableH),
-                        kind: .outerBox,
-                        tokenIndex: table.firstTokenIndex
-                    )
-
-                    // Vertical column dividers spanning header + body inside the table box
-                    for c in 1..<colCount {
-                        item.tableDecorRects.append(TableDecorRect(
-                            rect: SIMD4<Float>(colOffsets[c], tableTop + 1, 1.0, max(1, totalTableH - 2)),
-                            kind: .colDivider,
-                            tokenIndex: table.firstTokenIndex
-                        ))
-                    }
-
-                    y = tableTop + totalTableH + 16
+                    let laid = layoutGpuMarkdownTable(table, originX: originX, tableTop: tableTop, tableWidth: usable)
+                    item.tableDecorRects.append(contentsOf: laid.decorRects)
+                    item.pillRects.append(contentsOf: laid.pillRects)
+                    item.placed.append(contentsOf: laid.placed)
+                    y = tableTop + laid.height + 16
                 }
             }
             item.expandedContentHeight = max(66, y)

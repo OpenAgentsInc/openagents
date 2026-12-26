@@ -581,9 +581,73 @@ class PureGpuZeratulHost {
             return max(newlines, wrapped).coerceIn(1, 5)
         }
 
+        private fun estimateTextWidthPt(text: String, isMono: Boolean, sizePt: Float): Float {
+            val avgFactor = if (isMono) 0.60f else 0.54f
+            return text.length * sizePt * avgFactor
+        }
+
+        private fun measureAssistantCardHeightPt(text: String, cardWPt: Float): Float {
+            val usableW = max(160f, cardWPt - 28f)
+            val blocks = PureGpuMarkdownTable.parseBlocks(text)
+            if (blocks.isEmpty()) return 48f
+            var y = 14f
+            for (b in blocks) {
+                when (b) {
+                    is PureGpuMarkdownTable.MarkdownBlock.ProseLine -> {
+                        val plain = PureGpuMarkdownTable.parseInlineSpans(b.text).joinToString("") { it.text }
+                        val lines = PureGpuMarkdownTable.wrapText(plain, usableW) { estimateTextWidthPt(it, false, 14f) }
+                        y += max(1, lines.size) * 20f
+                    }
+                    is PureGpuMarkdownTable.MarkdownBlock.CodeLine -> {
+                        val lines = PureGpuMarkdownTable.wrapText(b.text, usableW - 12f) { estimateTextWidthPt(it, true, 12f) }
+                        y += max(1, lines.size) * 16.5f
+                    }
+                    is PureGpuMarkdownTable.MarkdownBlock.Table -> {
+                        val tbl = b.table
+                        val colCount = max(1, tbl.headers.size)
+                        val padX = 8f
+                        val natW = FloatArray(colCount) { 48f }
+                        val minW = FloatArray(colCount) { 48f }
+                        for (c in 0 until colCount) {
+                            val hp = PureGpuMarkdownTable.parseInlineSpans(tbl.headers[c]).joinToString("") { it.text }
+                            natW[c] = max(natW[c], estimateTextWidthPt(hp, false, 12.5f) + padX * 2f + 4f)
+                        }
+                        for (row in tbl.rows) {
+                            for (c in 0 until min(colCount, row.size)) {
+                                val rp = PureGpuMarkdownTable.parseInlineSpans(row[c]).joinToString("") { it.text }
+                                natW[c] = max(natW[c], estimateTextWidthPt(rp, false, 12.5f) + padX * 2f + 4f)
+                            }
+                        }
+                        val colW = PureGpuMarkdownTable.computeColumnWidths(natW, minW, usableW)
+                        var tblH = 0f
+                        var hdrLines = 1
+                        for (c in 0 until colCount) {
+                            val hp = PureGpuMarkdownTable.parseInlineSpans(tbl.headers[c]).joinToString("") { it.text }
+                            val wrapped = PureGpuMarkdownTable.wrapText(hp, max(24f, colW[c] - padX * 2f)) { estimateTextWidthPt(it, false, 12.5f) }
+                            hdrLines = max(hdrLines, wrapped.size)
+                        }
+                        tblH += hdrLines * 17.5f + 15f
+                        for (row in tbl.rows) {
+                            var rowLines = 1
+                            for (c in 0 until colCount) {
+                                val cell = if (c < row.size) row[c] else ""
+                                val rp = PureGpuMarkdownTable.parseInlineSpans(cell).joinToString("") { it.text }
+                                val wrapped = PureGpuMarkdownTable.wrapText(rp, max(24f, colW[c] - padX * 2f)) { estimateTextWidthPt(it, false, 12.5f) }
+                                rowLines = max(rowLines, wrapped.size)
+                            }
+                            tblH += rowLines * 17.5f + 13f
+                        }
+                        y += tblH + 14f
+                    }
+                }
+            }
+            return (y + 14f).coerceAtLeast(48f)
+        }
+
         fun syncFenwickAndScroll(): Float {
             val vwPt = (width.takeIf { it > 0 } ?: 1080) / density
             val vhPt = (height.takeIf { it > 0 } ?: 2200) / density
+            val fullW = max(220f, vwPt - 28f)
             val gapPt = 10f
             val nodeCap = min(nodes.size, 16_300)
             val totalItems = nodeCap + approvals.size
@@ -595,10 +659,11 @@ class PureGpuZeratulHost {
                         val lineCnt = n.text.split('\n').size.coerceIn(1, if (n.expanded) 12 else 5)
                         52f + lineCnt * 16f
                     }
-                    else -> {
-                        val lineCnt = max(n.text.count { it == '\n' } + 1, ceil(n.text.length / 38.0).toInt().coerceAtLeast(1))
+                    CoalesceUi3dNative.ZTURN_USER -> {
+                        val lineCnt = max(n.text.count { it == '\n' } + 1, ceil(n.text.length / 32.0).toInt().coerceAtLeast(1))
                         (30f + lineCnt * 20f).coerceAtLeast(48f)
                     }
+                    else -> measureAssistantCardHeightPt(n.text, fullW)
                 }
                 n.heightPt = hPt
                 zeratulSession.upsertTurn(
@@ -1123,10 +1188,128 @@ class PureGpuZeratulHost {
                             }
                             else -> {
                                 drawSlab(canvas, cardX, top, fullW, h, 14f, cCard, Color.argb(90, 107, 195, 216))
+                                val usableW = max(160f, fullW - 28f)
+                                val blocks = PureGpuMarkdownTable.parseBlocks(n.text)
                                 var ly = top + 14f
-                                for (ln in n.text.split('\n').take(5)) {
-                                    drawText(canvas, ln.take(48), cardX + 14f, ly, false, 14f, 450, cInk)
-                                    ly += 20f
+                                for (blk in blocks) {
+                                    when (blk) {
+                                        is PureGpuMarkdownTable.MarkdownBlock.ProseLine -> {
+                                            val spans = PureGpuMarkdownTable.parseInlineSpans(blk.text)
+                                            val plain = spans.joinToString("") { it.text }
+                                            val hasBold = blk.isHeading || spans.any { it.isBold }
+                                            val hasOnlyCode = spans.size == 1 && spans[0].isCode
+                                            val wrapped = PureGpuMarkdownTable.wrapText(plain, usableW) { estimateTextWidthPt(it, hasOnlyCode, 14f) }
+                                            for (wl in wrapped) {
+                                                if (ly > top + h - 8f) break
+                                                drawText(canvas, wl, cardX + 14f, ly, hasOnlyCode, 14f, if (hasBold) 600 else 450, if (blk.isHeading) cIce else cInk)
+                                                ly += 20f
+                                            }
+                                        }
+                                        is PureGpuMarkdownTable.MarkdownBlock.CodeLine -> {
+                                            val wrapped = PureGpuMarkdownTable.wrapText(blk.text, usableW - 12f) { estimateTextWidthPt(it, true, 12f) }
+                                            for (wl in wrapped) {
+                                                if (ly > top + h - 8f) break
+                                                drawText(canvas, wl, cardX + 18f, ly, true, 12f, 450, cIce)
+                                                ly += 16.5f
+                                            }
+                                        }
+                                        is PureGpuMarkdownTable.MarkdownBlock.Table -> {
+                                            val tbl = blk.table
+                                            val colCount = max(1, tbl.headers.size)
+                                            val padX = 8f
+                                            val tblX = cardX + 14f
+                                            val tblTop = ly + 2f
+                                            val natW = FloatArray(colCount) { 48f }
+                                            val minW = FloatArray(colCount) { 48f }
+                                            for (c in 0 until colCount) {
+                                                val hp = PureGpuMarkdownTable.parseInlineSpans(tbl.headers[c]).joinToString("") { it.text }
+                                                natW[c] = max(natW[c], estimateTextWidthPt(hp, false, 12.5f) + padX * 2f + 4f)
+                                            }
+                                            for (row in tbl.rows) {
+                                                for (c in 0 until min(colCount, row.size)) {
+                                                    val rp = PureGpuMarkdownTable.parseInlineSpans(row[c]).joinToString("") { it.text }
+                                                    natW[c] = max(natW[c], estimateTextWidthPt(rp, false, 12.5f) + padX * 2f + 4f)
+                                                }
+                                            }
+                                            val colW = PureGpuMarkdownTable.computeColumnWidths(natW, minW, usableW)
+                                            val colX = FloatArray(colCount)
+                                            var accX = tblX
+                                            for (c in 0 until colCount) {
+                                                colX[c] = accX
+                                                accX += colW[c]
+                                            }
+
+                                            // Pre-wrap header & body rows so outerBox renders behind bands & dividers
+                                            val hdrWrapped = List(colCount) { c ->
+                                                val hp = PureGpuMarkdownTable.parseInlineSpans(tbl.headers[c]).joinToString("") { it.text }
+                                                PureGpuMarkdownTable.wrapText(hp, max(24f, colW[c] - padX * 2f)) { estimateTextWidthPt(it, false, 12.5f) }
+                                            }
+                                            val hdrH = max(1, hdrWrapped.maxOf { it.size }) * 17.5f + 15f
+                                            val bodyWrapped = tbl.rows.map { row ->
+                                                List(colCount) { c ->
+                                                    val cell = if (c < row.size) row[c] else ""
+                                                    val rp = PureGpuMarkdownTable.parseInlineSpans(cell).joinToString("") { it.text }
+                                                    PureGpuMarkdownTable.wrapText(rp, max(24f, colW[c] - padX * 2f)) { estimateTextWidthPt(it, false, 12.5f) }
+                                                }
+                                            }
+                                            val rowHeights = bodyWrapped.map { rw -> max(1, rw.maxOf { it.size }) * 17.5f + 13f }
+                                            val totalTblH = hdrH + rowHeights.sum()
+
+                                            // Canonical Darklit v2 Table slabs (matching macOS & iOS PureGpuTableTheme)
+                                            drawSlab(canvas, tblX, tblTop, usableW, totalTblH, PureGpuMarkdownTable.Theme.outerRadiusPt, PureGpuMarkdownTable.Theme.outerBoxFill, PureGpuMarkdownTable.Theme.outerBoxBorder)
+                                            drawSlab(canvas, tblX + 1f, tblTop + 1f, usableW - 2f, max(1f, hdrH - 1f), PureGpuMarkdownTable.Theme.headerRadiusPt, PureGpuMarkdownTable.Theme.headerBandFill, 0)
+                                            if (tbl.rows.isNotEmpty()) {
+                                                drawSlab(canvas, tblX + 1f, tblTop + hdrH, usableW - 2f, 1f, 0f, PureGpuMarkdownTable.Theme.headerDividerFill, 0)
+                                            }
+
+                                            // Header cells
+                                            for (c in 0 until colCount) {
+                                                val innerW = max(24f, colW[c] - padX * 2f)
+                                                val align = if (c < tbl.alignments.size) tbl.alignments[c] else PureGpuMarkdownTable.Align.LEFT
+                                                hdrWrapped[c].forEachIndexed { lineI, lineTxt ->
+                                                    val lw = estimateTextWidthPt(lineTxt, false, 12.5f)
+                                                    val dx = PureGpuMarkdownTable.alignmentOffset(align, innerW, lw)
+                                                    drawText(canvas, lineTxt, colX[c] + padX + dx, tblTop + 7.5f + lineI * 17.5f, false, 12.5f, 600, cIce)
+                                                }
+                                            }
+
+                                            // Body rows
+                                            var curRowY = tblTop + hdrH
+                                            bodyWrapped.forEachIndexed { ri, rowCells ->
+                                                val rH = rowHeights[ri]
+                                                if (ri % 2 == 1) {
+                                                    drawSlab(canvas, tblX + 1f, curRowY, usableW - 2f, rH, 0f, PureGpuMarkdownTable.Theme.zebraRowFill, 0)
+                                                }
+                                                if (ri > 0) {
+                                                    drawSlab(canvas, tblX + 1f, curRowY, usableW - 2f, 1f, 0f, PureGpuMarkdownTable.Theme.rowDividerFill, 0)
+                                                }
+                                                for (c in 0 until colCount) {
+                                                    val innerW = max(24f, colW[c] - padX * 2f)
+                                                    val align = if (c < tbl.alignments.size) tbl.alignments[c] else PureGpuMarkdownTable.Align.LEFT
+                                                    val rawCell = if (c < tbl.rows[ri].size) tbl.rows[ri][c] else ""
+                                                    val spans = PureGpuMarkdownTable.parseInlineSpans(rawCell)
+                                                    val isPureCode = spans.size == 1 && spans[0].isCode
+                                                    rowCells[c].forEachIndexed { lineI, lineTxt ->
+                                                        val lw = estimateTextWidthPt(lineTxt, isPureCode, 12.5f)
+                                                        val dx = PureGpuMarkdownTable.alignmentOffset(align, innerW, lw)
+                                                        val tx = colX[c] + padX + dx
+                                                        val ty = curRowY + 6.5f + lineI * 17.5f
+                                                        if (isPureCode && lineTxt.isNotEmpty()) {
+                                                            drawSlab(canvas, tx - 3f, ty - 2f, min(innerW, lw + 6f), 16.5f, PureGpuMarkdownTable.Theme.codePillRadiusPt, PureGpuMarkdownTable.Theme.codePillFill, PureGpuMarkdownTable.Theme.codePillBorder)
+                                                        }
+                                                        drawText(canvas, lineTxt, tx, ty, isPureCode, 12.5f, 450, if (isPureCode) cAccent else cInk)
+                                                    }
+                                                }
+                                                curRowY += rH
+                                            }
+
+                                            // Vertical column dividers
+                                            for (c in 1 until colCount) {
+                                                drawSlab(canvas, colX[c], tblTop + 1f, 1f, max(1f, totalTblH - 2f), 0f, PureGpuMarkdownTable.Theme.colDividerFill, 0)
+                                            }
+                                            ly = tblTop + totalTblH + 12f
+                                        }
+                                    }
                                 }
                                 if (!menuOpen && !zealotGymOpen && i == nodeCap - 1) {
                                     addA11y(1999, n.text, cardX, top, fullW, h)

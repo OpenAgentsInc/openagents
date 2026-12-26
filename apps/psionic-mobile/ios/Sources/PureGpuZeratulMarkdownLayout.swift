@@ -46,110 +46,19 @@ extension PureGpuZeratulViewController {
     }
 
     static func parseInlineMarkdownSpans(_ line: String) -> [(text: String, isCode: Bool, isBold: Bool)] {
-        var out: [(text: String, isCode: Bool, isBold: Bool)] = []
-        let chars = Array(line)
-        var i = 0
-        var buf = ""
-        var inCode = false
-        var inBold = false
-
-        func flush() {
-            if !buf.isEmpty {
-                out.append((buf, inCode, inBold))
-                buf = ""
-            }
-        }
-
-        while i < chars.count {
-            if chars[i] == "`" {
-                flush()
-                inCode.toggle()
-                i += 1
-                continue
-            }
-            if !inCode && i + 1 < chars.count && chars[i] == "*" && chars[i + 1] == "*" {
-                flush()
-                if inBold {
-                    inBold = false
-                    i += 2
-                    continue
-                }
-                var hasClose = false
-                var j = i + 2
-                while j + 1 < chars.count {
-                    if chars[j] == "`" { break }
-                    if chars[j] == "*" && chars[j + 1] == "*" {
-                        hasClose = true
-                        break
-                    }
-                    j += 1
-                }
-                if hasClose {
-                    inBold = true
-                    i += 2
-                    continue
-                }
-            }
-            buf.append(chars[i])
-            i += 1
-        }
-        flush()
-        return out
+        PureGpuMarkdownTableCore.parseInlineSpans(line).map { ($0.text, $0.isCode, $0.isBold) }
     }
 
     static func parseMarkdownTableCells(_ line: String) -> [String] {
-        var s = line.trimmingCharacters(in: .whitespaces)
-        if s.hasPrefix("|") { s.removeFirst() }
-        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s.removeLast() }
-        var cells: [String] = []
-        var buf = ""
-        var inCode = false
-        var escaped = false
-        for ch in s {
-            if escaped {
-                buf.append(ch)
-                escaped = false
-                continue
-            }
-            if ch == "\\" {
-                escaped = true
-                continue
-            }
-            if ch == "`" {
-                inCode.toggle()
-                buf.append(ch)
-                continue
-            }
-            if ch == "|" && !inCode {
-                cells.append(buf.trimmingCharacters(in: .whitespaces))
-                buf = ""
-                continue
-            }
-            buf.append(ch)
-        }
-        cells.append(buf.trimmingCharacters(in: .whitespaces))
-        return cells
+        PureGpuMarkdownTableCore.splitRow(line) ?? [line.trimmingCharacters(in: .whitespaces)]
     }
 
     static func parseMarkdownTableSeparator(_ line: String, expectedCols: Int) -> [Int]? {
-        guard line.contains("|") else { return nil }
-        let cells = parseMarkdownTableCells(line)
-        guard cells.count >= 2, cells.count == expectedCols else { return nil }
-        var aligns: [Int] = []
-        for c in cells {
-            let t = c.trimmingCharacters(in: .whitespaces)
-            guard !t.isEmpty else { return nil }
-            let leftColon = t.hasPrefix(":")
-            let rightColon = t.hasSuffix(":")
-            var core = t
-            if leftColon { core.removeFirst() }
-            if rightColon && !core.isEmpty { core.removeLast() }
-            guard !core.isEmpty && core.allSatisfy({ $0 == "-" }) else { return nil }
-            if leftColon && rightColon { aligns.append(1) }
-            else if rightColon { aligns.append(2) }
-            else { aligns.append(0) }
-        }
-        return aligns
+        guard let aligns = PureGpuMarkdownTableCore.parseAlignments(line),
+              aligns.count >= 2,
+              aligns.count == expectedCols
+        else { return nil }
+        return aligns.map(\.rawValue)
     }
 
     static func measureRichLineWidth(
@@ -495,77 +404,43 @@ extension PureGpuZeratulViewController {
             }
 
             if node.kind == .assistant,
-               line.contains("|"),
-               lineIdx + 1 < lines.count,
-               case let headerCells = Self.parseMarkdownTableCells(line),
-               headerCells.count >= 2,
-               let _ = Self.parseMarkdownTableSeparator(lines[lineIdx + 1], expectedCols: headerCells.count)
+               let parsedTable = PureGpuMarkdownTableCore.parseTable(lines: lines, startIndex: lineIdx)
             {
+                let headerCells = parsedTable.headers
+                let alignments = parsedTable.alignments
+                let bodyRows = parsedTable.rows
                 let colCount = headerCells.count
-                var bodyRows: [[String]] = []
-                var scan = lineIdx + 2
-                while scan < lines.count {
-                    let rl = lines[scan]
-                    let tr = rl.trimmingCharacters(in: .whitespaces)
-                    if tr.isEmpty || !tr.contains("|") { break }
-                    var cells = Self.parseMarkdownTableCells(rl)
-                    while cells.count < colCount { cells.append("") }
-                    if cells.count > colCount { cells = Array(cells.prefix(colCount)) }
-                    bodyRows.append(cells)
-                    scan += 1
-                }
 
                 let padX: Float = 8
                 let tblW = usable
                 var natW = Array(repeating: Float(0), count: colCount)
-                for c in 0..<colCount {
-                    natW[c] = max(natW[c], Self.measureRichLineWidth(headerCells[c], atlas: atlas, defaultBold: true) + padX * 2)
-                }
-                for row in bodyRows {
-                    for c in 0..<colCount {
-                        natW[c] = max(natW[c], Self.measureRichLineWidth(row[c], atlas: atlas, defaultBold: false) + padX * 2)
-                    }
-                }
-                let sumNat = natW.reduce(0, +)
-                var colW = Array(repeating: Float(0), count: colCount)
-                if sumNat <= tblW {
-                    let extra = (tblW - sumNat) / Float(colCount)
-                    for c in 0..<colCount { colW[c] = natW[c] + extra }
-                } else {
-                    let minW = min(Float(64), tblW / Float(colCount))
-                    let equalShare = tblW / Float(colCount)
-                    var locked = Array(repeating: false, count: colCount)
-                    var remW = tblW
-                    for c in 0..<colCount {
-                        let capW = min(equalShare * 0.92, tblW * 0.42)
-                        if natW[c] <= capW {
-                            colW[c] = max(minW, natW[c])
-                            locked[c] = true
-                            remW -= colW[c]
-                        }
-                    }
-                    let openIdx = (0..<colCount).filter { !locked[$0] }
-                    if openIdx.isEmpty {
-                        let scale = tblW / max(colW.reduce(0, +), 1)
-                        for c in 0..<colCount { colW[c] *= scale }
-                    } else {
-                        let openNatSum = openIdx.reduce(Float(0)) { $0 + max(natW[$1], minW) }
-                        for c in openIdx {
-                            let share = (max(natW[c], minW) / max(openNatSum, 1)) * remW
-                            colW[c] = max(minW, share)
-                        }
-                        let totalNow = colW.reduce(0, +)
-                        if totalNow > tblW {
-                            let excess = totalNow - tblW
-                            let wideSum = openIdx.reduce(Float(0)) { $0 + max(colW[$1] - minW, 0) }
-                            if wideSum > 0 {
-                                for c in openIdx {
-                                    colW[c] -= excess * (max(colW[c] - minW, 0) / wideSum)
-                                }
+                var minWordW = Array(repeating: Float(48), count: colCount)
+                let maxWordFloor = min(Float(164), tblW * 0.28)
+                func scanCell(_ text: String, col: Int, defaultBold: Bool) {
+                    natW[col] = max(natW[col], Self.measureRichLineWidth(text, atlas: atlas, defaultBold: defaultBold) + padX * 2)
+                    for span in PureGpuMarkdownTableCore.parseInlineSpans(text) {
+                        let style: Cui3dGlyphAtlas.Style = span.isCode ? .monoStat : ((span.isBold || defaultBold) ? .sansBold : .sansBody)
+                        for part in span.text.split(separator: " ", omittingEmptySubsequences: true) {
+                            let ww = atlas.measureWidth(String(part), style: style) + (span.isCode ? 7.0 : 0.0) + padX * 2
+                            if ww <= maxWordFloor {
+                                minWordW[col] = max(minWordW[col], ww)
                             }
                         }
                     }
                 }
+                for c in 0..<colCount {
+                    scanCell(headerCells[c], col: c, defaultBold: true)
+                }
+                for row in bodyRows {
+                    for c in 0..<colCount {
+                        scanCell(row[c], col: c, defaultBold: false)
+                    }
+                }
+                let colW = PureGpuMarkdownTableCore.computeColumnWidths(
+                    naturalWidths: natW,
+                    minWordWidths: minWordW,
+                    tableWidth: tblW
+                )
 
                 var colX = Array(repeating: Float(0), count: colCount)
                 var accX: Float = 14
@@ -583,11 +458,15 @@ extension PureGpuZeratulViewController {
                 let hdrStartY = rowY
                 var hdrEndY = hdrStartY + 18
                 for c in 0..<colCount {
+                    let innerW = max(colW[c] - padX * 2, 24)
+                    let cellW = Self.measureRichLineWidth(headerCells[c], atlas: atlas, defaultBold: true)
+                    let align = c < alignments.count ? alignments[c] : .left
+                    let alignDx = cellW <= innerW ? PureGpuMarkdownTableCore.alignmentOffset(align: align, innerWidth: innerW, lineWidth: cellW) : 0
                     let nextY = layoutWrappedRichText(
                         headerCells[c],
-                        leftX: colX[c] + padX,
+                        leftX: colX[c] + padX + alignDx,
                         startBaselineY: hdrStartY + rowPadTop + 11.5,
-                        maxW: max(colW[c] - padX * 2, 24),
+                        maxW: innerW,
                         lineStep: tblLineH,
                         forceHeading: false,
                         defaultBold: true,
@@ -598,12 +477,12 @@ extension PureGpuZeratulViewController {
                 let hdrH = max(30, hdrEndY - hdrStartY)
                 node.tableSlabs.append(TableSlab(
                     rect: SIMD4<Float>(15, hdrStartY + 1, tblW - 2, hdrH - 1),
-                    fill: SIMD4<Float>(0.076, 0.080, 0.092, 0.92),
-                    accent: cAccent, radius: 6, border: 0, arrivedAt: textArr
+                    fill: PureGpuTableTheme.headerBandFill,
+                    accent: cAccent, radius: PureGpuTableTheme.headerBandRadius, border: 0, arrivedAt: textArr
                 ))
                 node.tableSlabs.append(TableSlab(
                     rect: SIMD4<Float>(15, hdrStartY + hdrH - 1, tblW - 2, 1),
-                    fill: SIMD4<Float>(0.72, 0.78, 0.86, 0.20),
+                    fill: PureGpuTableTheme.headerDividerFill,
                     accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                 ))
                 rowY = hdrStartY + hdrH
@@ -612,11 +491,15 @@ extension PureGpuZeratulViewController {
                     let rStart = rowY
                     var rEnd = rStart + 18
                     for c in 0..<colCount {
+                        let innerW = max(colW[c] - padX * 2, 24)
+                        let cellW = Self.measureRichLineWidth(row[c], atlas: atlas, defaultBold: false)
+                        let align = c < alignments.count ? alignments[c] : .left
+                        let alignDx = cellW <= innerW ? PureGpuMarkdownTableCore.alignmentOffset(align: align, innerWidth: innerW, lineWidth: cellW) : 0
                         let nextY = layoutWrappedRichText(
                             row[c],
-                            leftX: colX[c] + padX,
+                            leftX: colX[c] + padX + alignDx,
                             startBaselineY: rStart + rowPadTop + 11.5,
-                            maxW: max(colW[c] - padX * 2, 24),
+                            maxW: innerW,
                             lineStep: tblLineH,
                             forceHeading: false,
                             defaultBold: false,
@@ -628,14 +511,14 @@ extension PureGpuZeratulViewController {
                     if ri % 2 == 1 {
                         node.tableSlabs.append(TableSlab(
                             rect: SIMD4<Float>(15, rStart, tblW - 2, rH - (ri + 1 == bodyRows.count ? 1 : 0)),
-                            fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.024),
+                            fill: PureGpuTableTheme.zebraRowFill,
                             accent: cAccent, radius: (ri + 1 == bodyRows.count ? 5 : 0), border: 0, arrivedAt: textArr
                         ))
                     }
                     if ri + 1 < bodyRows.count {
                         node.tableSlabs.append(TableSlab(
                             rect: SIMD4<Float>(15, rStart + rH - 0.75, tblW - 2, 0.75),
-                            fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075),
+                            fill: PureGpuTableTheme.rowDividerFill,
                             accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                         ))
                     }
@@ -645,20 +528,23 @@ extension PureGpuZeratulViewController {
                 let tblH = rowY - tblTop
                 node.tableSlabs.insert(TableSlab(
                     rect: SIMD4<Float>(14, tblTop, tblW, tblH),
-                    fill: SIMD4<Float>(0.018, 0.020, 0.024, 0.96),
-                    accent: SIMD4<Float>(0.42, 0.45, 0.52, 1.0), radius: 8, border: 0.28, arrivedAt: textArr
+                    fill: PureGpuTableTheme.outerBoxFill,
+                    accent: PureGpuTableTheme.outerBoxAccent,
+                    radius: PureGpuTableTheme.outerBoxRadius,
+                    border: PureGpuTableTheme.outerBoxBorder,
+                    arrivedAt: textArr
                 ), at: 0)
                 for c in 1..<colCount {
                     node.tableSlabs.append(TableSlab(
                         rect: SIMD4<Float>(colX[c], tblTop + 1, 0.75, max(0, tblH - 2)),
-                        fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075),
+                        fill: PureGpuTableTheme.colDividerFill,
                         accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                     ))
                 }
 
                 x = 14
                 y = tblTop + tblH + 22
-                lineIdx = scan
+                lineIdx += parsedTable.consumedLineCount
                 continue
             }
 

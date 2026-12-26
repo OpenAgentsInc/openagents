@@ -28,6 +28,7 @@ struct MinimalCodeLine {
 enum MinimalChatBlock {
     case prose([PureGpuDesktopEngine.StyledToken])
     case code(id: String, filename: String, rawCode: String, lines: [MinimalCodeLine])
+    case table(GpuMarkdownTable, tokenCount: Int)
 }
 
 struct MinimalChatMessage {
@@ -80,6 +81,9 @@ final class PureGpuMinimalChatState {
     // Cached markdown -> MinimalChatBlock parses keyed by ZeratulTranscriptItem.id + text length
     var parsedLiveCache: [String: (len: Int, blocks: [MinimalChatBlock])] = [:]
 
+    // Cached laid-out GFM markdown tables keyed by (msgId, blockIndex, widthPx)
+    var tableLayoutCache: [String: (width: Float, layout: LaidOutGpuMarkdownTable)] = [:]
+
     func reset(now: Double, mode: DesktopRunMode, startDemoScript: Bool) {
         self.mode = mode
         self.messages.removeAll(keepingCapacity: true)
@@ -98,6 +102,7 @@ final class PureGpuMinimalChatState {
         self.demoStage = startDemoScript ? .fadeIn : .complete
         self.liveCopyPayloads.removeAll(keepingCapacity: true)
         self.parsedLiveCache.removeAll(keepingCapacity: true)
+        self.tableLayoutCache.removeAll(keepingCapacity: true)
     }
 }
 
@@ -418,7 +423,8 @@ extension PureGpuDesktopEngine {
         return out
     }
 
-    /// Parses live streaming markdown from real local Zeratul into prose + syntax-highlighted fenced code blocks.
+    /// Parses live streaming markdown from real local Zeratul into prose, GFM tables (via shared
+    /// `PureGpuMarkdownTableCore`), and syntax-highlighted fenced code blocks.
     func parseLiveMarkdownIntoMinimalBlocks(itemId: String, text: String) -> [MinimalChatBlock] {
         let len = text.utf8.count
         if let cached = minimalChat.parsedLiveCache[itemId], cached.len == len {
@@ -432,11 +438,14 @@ extension PureGpuDesktopEngine {
         var inCode = false
         var codeLang = "code"
         var codeIdx = 0
+        var totalUnits = 0
 
         func flushProse() {
             let joined = proseBuf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if !joined.isEmpty {
-                blocks.append(.prose(makeProseTokens(joined)))
+                let toks = makeProseTokens(joined)
+                blocks.append(.prose(toks))
+                totalUnits += toks.count
             }
             proseBuf.removeAll(keepingCapacity: true)
         }
@@ -447,14 +456,20 @@ extension PureGpuDesktopEngine {
                 let label = codeLang.isEmpty ? "code" : codeLang
                 let cid = "\(itemId)_c\(codeIdx)"
                 codeIdx += 1
-                blocks.append(.code(id: cid, filename: label, rawCode: raw, lines: MinimalSyntaxHighlighter.highlight(raw)))
+                let highlighted = MinimalSyntaxHighlighter.highlight(raw)
+                blocks.append(.code(id: cid, filename: label, rawCode: raw, lines: highlighted))
+                for l in highlighted { totalUnits += max(l.tokens.count, 1) }
             }
             codeBuf.removeAll(keepingCapacity: true)
         }
 
-        for line in lines {
+        var li = 0
+        var justClosedTable = false
+        while li < lines.count {
+            let line = lines[li]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
+                justClosedTable = false
                 if inCode {
                     flushCode()
                     inCode = false
@@ -465,11 +480,30 @@ extension PureGpuDesktopEngine {
                     let rest = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                     codeLang = rest.isEmpty ? "code" : rest
                 }
-            } else if inCode {
-                codeBuf.append(line)
-            } else {
-                proseBuf.append(line)
+                li += 1
+                continue
             }
+            if inCode {
+                codeBuf.append(line)
+                li += 1
+                continue
+            }
+            if let parsedTable = PureGpuMarkdownTableCore.parseTable(lines: lines, startIndex: li) {
+                flushProse()
+                let built = Self.makeGpuMarkdownTable(from: parsedTable, firstTokenIndex: totalUnits)
+                blocks.append(.table(built.table, tokenCount: built.tokenCount))
+                totalUnits += built.tokenCount
+                li += parsedTable.consumedLineCount
+                justClosedTable = true
+                continue
+            }
+            if justClosedTable && trimmed.isEmpty {
+                li += 1
+                continue
+            }
+            justClosedTable = false
+            proseBuf.append(line)
+            li += 1
         }
         if inCode {
             flushCode()
@@ -477,8 +511,26 @@ extension PureGpuDesktopEngine {
             flushProse()
         }
 
+        // Invalidate cached table layouts for this item when its text changed
+        let prefix = "\(itemId)#"
+        minimalChat.tableLayoutCache = minimalChat.tableLayoutCache.filter { !$0.key.hasPrefix(prefix) }
         minimalChat.parsedLiveCache[itemId] = (len: len, blocks: blocks)
         return blocks
+    }
+
+    private func cachedMinimalTableLayout(
+        msgId: String,
+        blockIdx: Int,
+        table: GpuMarkdownTable,
+        width: Float
+    ) -> LaidOutGpuMarkdownTable {
+        let key = "\(msgId)#t\(blockIdx)"
+        if let entry = minimalChat.tableLayoutCache[key], abs(entry.width - width) < 0.5 {
+            return entry.layout
+        }
+        let laid = layoutGpuMarkdownTable(table, originX: 0, tableTop: 0, tableWidth: width)
+        minimalChat.tableLayoutCache[key] = (width: width, layout: laid)
+        return laid
     }
 
     private func countBlockUnits(_ blocks: [MinimalChatBlock]) -> Int {
@@ -491,6 +543,8 @@ extension PureGpuDesktopEngine {
                 for line in lines {
                     total += max(line.tokens.count, 1)
                 }
+            case .table(_, let tokenCount):
+                total += tokenCount
             }
         }
         return total
@@ -1052,10 +1106,10 @@ extension PureGpuDesktopEngine {
                 let h = res.height + 20
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
-            case .assistantTurn(_, _, let blocks, let revealedUnits, _, _, _, _, let infoExpandAnim, _, _):
+            case .assistantTurn(let msgId, _, let blocks, let revealedUnits, _, _, _, _, let infoExpandAnim, _, _):
                 var h: Float = 26
                 var unitCursor = 0
-                for block in blocks {
+                for (bi, block) in blocks.enumerated() {
                     if unitCursor >= revealedUnits { break }
                     switch block {
                     case .prose(let toks):
@@ -1074,6 +1128,10 @@ extension PureGpuDesktopEngine {
                             h += (34 + Float(visibleLines) * 19.0 + 18) + 12
                         }
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
+                    case .table(let table, let tokenCount):
+                        let laid = cachedMinimalTableLayout(msgId: msgId, blockIdx: bi, table: table, width: colW)
+                        h += laid.height + 16
+                        unitCursor += tokenCount
                     }
                 }
                 if infoExpandAnim > 0.005 {
@@ -1156,7 +1214,7 @@ extension PureGpuDesktopEngine {
                     }
                 }
 
-            case .assistantTurn(_, let itemIndex, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let infoExpanded, let infoExpandAnim, let metricsSummary, let copiedAt):
+            case .assistantTurn(let msgId, let itemIndex, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let infoExpanded, let infoExpandAnim, let metricsSummary, let copiedAt):
                 let ringPhase: Float = isStreaming ? Float(simClock) * 5.2 : 0.0
                 let ringProg: Float = isStreaming ? 0.68 : 1.0
                 let ringCol = isStreaming ? cAccent : SIMD4<Float>(0.24, 0.78, 0.96, 0.85)
@@ -1187,7 +1245,7 @@ extension PureGpuDesktopEngine {
                 var blockY = curY + 26
                 var unitCursor = 0
 
-                for block in blocks {
+                for (bi, block) in blocks.enumerated() {
                     if unitCursor >= revealedUnits { break }
                     switch block {
                     case .prose(let toks):
@@ -1282,6 +1340,48 @@ extension PureGpuDesktopEngine {
 
                         blockY = codeY + codeH + 8
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
+
+                    case .table(let table, let tokenCount):
+                        let laid = cachedMinimalTableLayout(msgId: msgId, blockIdx: bi, table: table, width: colW)
+                        let tableY = blockY + 6
+                        let nowClock = simClock
+                        let isReducedMotion = reducedMotion
+                        let alphaForTok: (Int) -> Float = { tokIdx in
+                            let hasStamp = tokIdx < unitTimes.count
+                            let arrival = hasStamp ? unitTimes[tokIdx] : max(0, nowClock - 1.0)
+                            let ageMs = Float(max(0, (nowClock - arrival) * 1000.0))
+                            let tokA = (isReducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)
+                            return tokA * fadeA
+                        }
+                        emitGpuMarkdownTableSlabs(
+                            laid.decorRects,
+                            offsetX: colX,
+                            offsetY: tableY,
+                            clip: streamClip,
+                            cAccent: cAccent,
+                            alphaForToken: alphaForTok,
+                            pushSlab: pushSlab
+                        )
+                        for pr in laid.pillRects {
+                            let a = alphaForTok(pr.tokenIndex)
+                            guard a > 0.004 else { continue }
+                            let pf = PureGpuTableTheme.codePillFill
+                            let pa = PureGpuTableTheme.codePillAccent
+                            pushSlab(
+                                colX + pr.rect.x, tableY + pr.rect.y, pr.rect.z, pr.rect.w,
+                                streamClip,
+                                SIMD4<Float>(pf.x, pf.y, pf.z, pf.w * a),
+                                SIMD4<Float>(pa.x, pa.y, pa.z, a),
+                                PureGpuTableTheme.codePillRadius, 0, 0, 6, 0, 0, PureGpuTableTheme.codePillBorder * a, 0
+                            )
+                        }
+                        for g in laid.placed {
+                            let a = alphaForTok(g.tokenIndex)
+                            guard a > 0.004 else { continue }
+                            pushText(String(g.scalar), colX + g.x, tableY + g.y, g.style, proseColor(g.colorKind, alpha: a), streamClip, 0)
+                        }
+                        blockY = tableY + laid.height + 10
+                        unitCursor += tokenCount
                     }
                 }
 

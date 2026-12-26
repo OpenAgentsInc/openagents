@@ -1794,74 +1794,34 @@ final class PureGpuDesktopEngine {
                             )
                         }
 
-                        for td in item.tableDecorRects {
-                            let arr = td.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[td.tokenIndex] : 0
-                            let arrMs = Float(max(0, (simClock - arr) * 1000.0))
-                            let a = cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
-                            let rx = leftColX + td.rect.x
-                            let ry = cardTop + td.rect.y + slideY
-                            let rw = td.rect.z
-                            let rh = td.rect.w
-                            switch td.kind {
-                            case .outerBox:
-                                pushSlab(
-                                    x: rx, y: ry, w: rw, h: rh,
-                                    clip: bodyClip,
-                                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.92 * a),
-                                    accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
-                                    radius: 9, kind: 1, border: 0.28 * a
-                                )
-                            case .headerBand:
-                                let hFill = SIMD4<Float>(
-                                    cBtn.x * 0.92 + cAccent.x * 0.03,
-                                    cBtn.y * 0.92 + cAccent.y * 0.03,
-                                    cBtn.z * 0.92 + cAccent.z * 0.03,
-                                    0.92 * a
-                                )
-                                pushSlab(
-                                    x: rx, y: ry, w: rw, h: rh,
-                                    clip: bodyClip,
-                                    fill: hFill,
-                                    accent: cAccent,
-                                    radius: 8, kind: 6, border: 0
-                                )
-                            case .zebraRow:
-                                pushSlab(
-                                    x: rx, y: ry, w: rw, h: rh,
-                                    clip: bodyClip,
-                                    fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.024 * a),
-                                    accent: cAccent,
-                                    radius: 0, kind: 6, border: 0
-                                )
-                            case .headerDivider:
-                                pushSlab(
-                                    x: rx, y: ry, w: rw, h: rh,
-                                    clip: bodyClip,
-                                    fill: SIMD4<Float>(0.72, 0.78, 0.86, 0.20 * a),
-                                    accent: cAccent,
-                                    radius: 0, kind: 6, border: 0
-                                )
-                            case .rowDivider, .colDivider:
-                                pushSlab(
-                                    x: rx, y: ry, w: rw, h: rh,
-                                    clip: bodyClip,
-                                    fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075 * a),
-                                    accent: cAccent,
-                                    radius: 0, kind: 6, border: 0
-                                )
+                        emitGpuMarkdownTableSlabs(
+                            item.tableDecorRects,
+                            offsetX: leftColX,
+                            offsetY: cardTop + slideY,
+                            clip: bodyClip,
+                            cAccent: cAccent,
+                            alphaForToken: { tokIdx in
+                                let arr = tokIdx < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[tokIdx] : 0
+                                let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                                return cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
+                            },
+                            pushSlab: { x, y, w, h, clip, fill, accent, radius, bevel, press, kind, morph, sheen, border, ringProg in
+                                pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: accent, radius: radius, bevel: bevel, press: press, kind: kind, morph: morph, sheen: sheen, border: border, ringProg: ringProg)
                             }
-                        }
+                        )
 
                         for pr in item.pillRects {
                             let arr = pr.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pr.tokenIndex] : 0
                             let arrMs = Float(max(0, (simClock - arr) * 1000.0))
                             let a = cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
+                            let pf = PureGpuTableTheme.codePillFill
+                            let pa = PureGpuTableTheme.codePillAccent
                             pushSlab(
                                 x: leftColX + pr.rect.x, y: cardTop + pr.rect.y + slideY, w: pr.rect.z, h: pr.rect.w,
                                 clip: bodyClip,
-                                fill: SIMD4<Float>(0.072, 0.076, 0.088, 0.94 * a),
-                                accent: SIMD4<Float>(0.55, 0.62, 0.72, a),
-                                radius: 5, kind: 6, border: 0.24 * a
+                                fill: SIMD4<Float>(pf.x, pf.y, pf.z, pf.w * a),
+                                accent: SIMD4<Float>(pa.x, pa.y, pa.z, a),
+                                radius: PureGpuTableTheme.codePillRadius, kind: 6, border: PureGpuTableTheme.codePillBorder * a
                             )
                         }
                         var cursorX: Float = leftColX + 14

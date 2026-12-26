@@ -105,4 +105,52 @@ class ZeratulPureGpuTest {
             assertTrue(z.instanceCount > 0)
         }
     }
+
+    @Test
+    fun verifiesSharedGfmMarkdownTableParsingAlignmentAndColumnSizing() {
+        val md = """
+            **psionic-mobile — Build 33 (v0.7.0)**
+
+            | Check | Status | Count |
+            |:------|:------:|------:|
+            | TypeScript | Clean (`tsc --noEmit` exit 0) | 0 |
+            | Tests | 27 files \| 122 tests — all passing | 122 |
+            | Latest commit | `6e3bc89072` — OARP1 repo pack | 1 |
+
+            Status: Green.
+        """.trimIndent()
+
+        val blocks = PureGpuMarkdownTable.parseBlocks(md)
+        val tableBlock = blocks.filterIsInstance<PureGpuMarkdownTable.MarkdownBlock.Table>().firstOrNull()
+        assertTrue(tableBlock != null)
+        val tbl = tableBlock!!.table
+        assertEquals(listOf("Check", "Status", "Count"), tbl.headers)
+        assertEquals(
+            listOf(
+                PureGpuMarkdownTable.Align.LEFT,
+                PureGpuMarkdownTable.Align.CENTER,
+                PureGpuMarkdownTable.Align.RIGHT
+            ),
+            tbl.alignments
+        )
+        assertEquals(3, tbl.rows.size)
+        assertEquals("27 files | 122 tests — all passing", tbl.rows[1][1])
+
+        val spans = PureGpuMarkdownTable.parseInlineSpans("Clean (`tsc --noEmit` exit 0)")
+        assertEquals(3, spans.size)
+        assertTrue(spans[1].isCode)
+        assertEquals("tsc --noEmit", spans[1].text)
+
+        val widths = PureGpuMarkdownTable.computeColumnWidths(
+            naturalWidths = floatArrayOf(110f, 480f, 68f),
+            minWordWidths = floatArrayOf(96f, 110f, 60f),
+            tableWidth = 360f
+        )
+        assertEquals(3, widths.size)
+        assertTrue(kotlin.math.abs(widths.sum() - 360f) < 1.5f)
+        assertTrue(widths[1] > widths[0] && widths[1] > widths[2])
+        assertEquals(0f, PureGpuMarkdownTable.alignmentOffset(PureGpuMarkdownTable.Align.LEFT, 100f, 40f), 0.01f)
+        assertEquals(30f, PureGpuMarkdownTable.alignmentOffset(PureGpuMarkdownTable.Align.CENTER, 100f, 40f), 0.01f)
+        assertEquals(60f, PureGpuMarkdownTable.alignmentOffset(PureGpuMarkdownTable.Align.RIGHT, 100f, 40f), 0.01f)
+    }
 }

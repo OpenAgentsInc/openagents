@@ -29,6 +29,7 @@ targets:
     platform: iOS
     sources:
       - Sources
+      - path: ../../../packages/ui/native/PureGpuMarkdownTableCore.swift
       - path: Generated/psionic_mobile_core.c
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
       - path: Generated/coalesce_core.c

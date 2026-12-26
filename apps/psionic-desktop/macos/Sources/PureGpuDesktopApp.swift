@@ -837,6 +837,7 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outOnboardingPng = ""
     var outOnboardingDonePng = ""
     var outMinimalChatPng = ""
+    var outLiveMinimalPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -853,6 +854,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outOnboardingDonePng = args[idx + 1]; idx += 1 }
         case "--out-minimal-chat-png":
             if idx + 1 < args.count { outMinimalChatPng = args[idx + 1]; idx += 1 }
+        case "--out-live-minimal-png":
+            if idx + 1 < args.count { outLiveMinimalPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1302,8 +1305,8 @@ private func runSelfTest(args: [String]) -> Int32 {
                 #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking edge case n <= 1 and writing a concise TypeScript arrow function."}}"#,
                 #"{"seq":3,"timestamp":"2026-12-26T14:51:36.200Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#,
                 ###"{"seq":4,"timestamp":"2026-12-26T14:51:36.300Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"## main...origin/main"}}"###,
-                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean."}}"#,
-                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean.","usage":{"inputTokens":1840,"outputTokens":32},"metrics":{"tokensPerSecond":96.2,"outputTokens":32,"elapsedMs":330,"ttftMs":220}}}"#,
+                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green."}}"#,
+                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green.","usage":{"inputTokens":1840,"outputTokens":88},"metrics":{"tokensPerSecond":96.2,"outputTokens":88,"elapsedMs":910,"ttftMs":220}}}"#,
                 #"{"seq":7,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
             ], isHydration: false)
             _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 20)
@@ -1333,9 +1336,22 @@ private func runSelfTest(args: [String]) -> Int32 {
             }
 
             let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
+            if !outLiveMinimalPng.isEmpty, let liveRender {
+                try? writeBGRA8ToPNG(rawBGRA: liveRender.rawBGRA, widthPx: liveRender.widthPx, heightPx: liveRender.heightPx, outPath: outLiveMinimalPng)
+            }
+            let liveTableParsedOk = liveMc.minimalChat.tableLayoutCache.values.contains { entry in
+                let d = entry.layout.decorRects
+                return d.contains(where: { $0.kind == .outerBox }) &&
+                    d.contains(where: { $0.kind == .headerBand }) &&
+                    d.contains(where: { $0.kind == .headerDivider }) &&
+                    d.contains(where: { $0.kind == .colDivider }) &&
+                    entry.layout.pillRects.count >= 2 &&
+                    entry.layout.height > 120
+            }
             liveMinimalOk = (liveRender != nil) &&
                 reasoningExpandedOk &&
                 infoExpandedOk &&
+                liveTableParsedOk &&
                 !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
                 liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
         }

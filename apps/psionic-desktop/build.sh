@@ -153,6 +153,7 @@ swiftc -O \
   -I "$macos_dir" \
   -I "$repo_dir/apps/psionic-mobile/ios" \
   -I "$gen_dir" \
+  "$repo_dir/packages/ui/native/PureGpuMarkdownTableCore.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
