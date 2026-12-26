@@ -19,6 +19,8 @@ struct ZeratulSessionSummary: Sendable, Equatable {
     let permissionMode: String
     let updatedAt: String
     let turns: Int
+    let latestSeq: Int
+    let lastError: String?
 }
 
 struct ZeratulStackStatus: Sendable, Equatable {
@@ -43,14 +45,14 @@ private final class ZeratulSseDelegate: NSObject, URLSessionDataDelegate, @unche
     private var currentEvent = "message"
     private var currentId = ""
     private var currentDataLines: [String] = []
-    private let onEventJson: @Sendable (String) -> Void
+    private let onEventBatch: @Sendable ([String]) -> Void
     private let onDisconnect: @Sendable (Error?) -> Void
 
     init(
-        onEventJson: @escaping @Sendable (String) -> Void,
+        onEventBatch: @escaping @Sendable ([String]) -> Void,
         onDisconnect: @escaping @Sendable (Error?) -> Void
     ) {
-        self.onEventJson = onEventJson
+        self.onEventBatch = onEventBatch
         self.onDisconnect = onDisconnect
         super.init()
     }
@@ -99,12 +101,31 @@ private final class ZeratulSseDelegate: NSObject, URLSessionDataDelegate, @unche
         }
         lock.unlock()
 
-        for payload in payloads {
-            onEventJson(payload)
+        if !payloads.isEmpty {
+            onEventBatch(payloads)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        var trailing: [String] = []
+        lock.lock()
+        if !lineBuffer.isEmpty, let rem = String(data: lineBuffer, encoding: .utf8) {
+            let line = rem.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
+            if line.hasPrefix("data:") {
+                var val = String(line.dropFirst(5))
+                if val.hasPrefix(" ") { val.removeFirst() }
+                currentDataLines.append(val)
+            }
+            lineBuffer.removeAll()
+        }
+        if !currentDataLines.isEmpty {
+            trailing.append(currentDataLines.joined(separator: "\n"))
+            currentDataLines.removeAll()
+        }
+        lock.unlock()
+        if !trailing.isEmpty {
+            onEventBatch(trailing)
+        }
         onDisconnect(error)
     }
 }
@@ -408,7 +429,9 @@ actor ZeratulDaemonClient {
                 cwd: (s["cwd"] as? String) ?? "",
                 permissionMode: (s["permissionMode"] as? String) ?? "bypassPermissions",
                 updatedAt: (s["updatedAt"] as? String) ?? (s["createdAt"] as? String) ?? "",
-                turns: (s["turns"] as? Int) ?? 0
+                turns: (s["turns"] as? Int) ?? 0,
+                latestSeq: (s["latestSeq"] as? Int) ?? 0,
+                lastError: (s["lastError"] as? String)
             )
         }
         .sorted { $0.updatedAt > $1.updatedAt }
@@ -448,7 +471,9 @@ actor ZeratulDaemonClient {
             cwd: (obj["cwd"] as? String) ?? cwd,
             permissionMode: (obj["permissionMode"] as? String) ?? permissionMode,
             updatedAt: (obj["updatedAt"] as? String) ?? "",
-            turns: (obj["turns"] as? Int) ?? 0
+            turns: (obj["turns"] as? Int) ?? 0,
+            latestSeq: (obj["latestSeq"] as? Int) ?? 0,
+            lastError: (obj["lastError"] as? String)
         )
     }
 
@@ -545,7 +570,7 @@ actor ZeratulDaemonClient {
     func openLiveLogStream(
         sessionId: String,
         afterSeq: Int,
-        onEventJson: @escaping @Sendable (String) -> Void,
+        onEventBatch: @escaping @Sendable ([String]) -> Void,
         onDisconnect: @escaping @Sendable (Error?) -> Void
     ) async throws -> ZeratulSseConnection {
         let reg = try await ensureConnected(allowAutostart: true)
@@ -565,7 +590,7 @@ actor ZeratulDaemonClient {
         req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
-        let delegate = ZeratulSseDelegate(onEventJson: onEventJson, onDisconnect: onDisconnect)
+        let delegate = ZeratulSseDelegate(onEventBatch: onEventBatch, onDisconnect: onDisconnect)
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 3600
         cfg.timeoutIntervalForResource = 86400

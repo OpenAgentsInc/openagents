@@ -93,6 +93,16 @@ extension PureGpuDesktopEngine {
                 self.stackStatus = next
                 if next.daemonConnected, let sessions = try? await self.daemonClient.listSessions(limit: 6) {
                     self.recentSessions = sessions
+                    if let sid = self.activeSessionId,
+                       let activeSummary = sessions.first(where: { $0.id == sid })
+                    {
+                        await self.catchUpActiveSessionIfNeeded(
+                            sessionId: sid,
+                            latestSeq: activeSummary.latestSeq,
+                            daemonStatus: activeSummary.status,
+                            lastError: activeSummary.lastError
+                        )
+                    }
                 }
             }
         }
@@ -217,11 +227,19 @@ extension PureGpuDesktopEngine {
             }
             if st != "running" {
                 settleAllZeratulStreaming()
+                if st == "error",
+                   let errText = (detail["lastError"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !errText.isEmpty,
+                   zeratulItems.last?.kind != .error
+                {
+                    appendZeratulError(errText)
+                }
                 if liveApprovals.isEmpty {
                     zeratulTurnStatus = st
                     zeratulActivity = ""
                 }
             }
+            if isFollowingTail { scrollToBottomActive = true }
             await attachLiveSseStream(sessionId: sessionId, afterSeq: lastDaemonSeq)
         } catch {
             zeratulActivity = ""
@@ -236,23 +254,82 @@ extension PureGpuDesktopEngine {
             let conn = try await daemonClient.openLiveLogStream(
                 sessionId: sessionId,
                 afterSeq: afterSeq,
-                onEventJson: { [weak self] jsonStr in
-                    Task { @MainActor [weak self] in
-                        self?.ingestDaemonEventJson(jsonStr, isHydration: false)
+                onEventBatch: { [weak self] batch in
+                    // Strict FIFO serial delivery on main queue — never reorder seq bursts via unstructured Tasks!
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.activeSessionId == sessionId else { return }
+                            self.ingestDaemonEventBatch(batch, isHydration: false)
+                        }
                     }
                 },
                 onDisconnect: { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.liveZeratulEnabled, self.activeSessionId == sessionId else { return }
-                        try? await Task.sleep(nanoseconds: 800_000_000)
-                        guard self.activeSessionId == sessionId else { return }
-                        await self.attachLiveSseStream(sessionId: sessionId, afterSeq: self.lastDaemonSeq)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.liveZeratulEnabled, self.activeSessionId == sessionId else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self else { return }
+                                try? await Task.sleep(nanoseconds: 800_000_000)
+                                guard self.liveZeratulEnabled, self.activeSessionId == sessionId else { return }
+                                if let detail = try? await self.daemonClient.getSessionDetail(sessionId: sessionId) {
+                                    let latestSeq = (detail["latestSeq"] as? Int) ?? 0
+                                    let st = (detail["status"] as? String) ?? "idle"
+                                    let err = detail["lastError"] as? String
+                                    await self.catchUpActiveSessionIfNeeded(
+                                        sessionId: sessionId,
+                                        latestSeq: latestSeq,
+                                        daemonStatus: st,
+                                        lastError: err
+                                    )
+                                }
+                                guard self.liveZeratulEnabled, self.activeSessionId == sessionId else { return }
+                                await self.attachLiveSseStream(sessionId: sessionId, afterSeq: self.lastDaemonSeq)
+                            }
+                        }
                     }
                 }
             )
             activeSseConnection = conn
         } catch {
             appendZeratulError("SSE stream error: \(error.localizedDescription)")
+        }
+    }
+
+    func catchUpActiveSessionIfNeeded(
+        sessionId: String,
+        latestSeq: Int,
+        daemonStatus: String,
+        lastError: String?
+    ) async {
+        guard activeSessionId == sessionId else { return }
+        if latestSeq > lastDaemonSeq {
+            if let missed = try? await daemonClient.fetchLogEntries(sessionId: sessionId, afterSeq: lastDaemonSeq),
+               !missed.isEmpty,
+               activeSessionId == sessionId
+            {
+                ingestDaemonEventBatch(missed, isHydration: false)
+            }
+        }
+        guard activeSessionId == sessionId else { return }
+        if daemonStatus != "running" && zeratulTurnStatus == "running" {
+            settleAllZeratulStreaming()
+            if liveApprovals.isEmpty {
+                zeratulTurnStatus = daemonStatus
+                zeratulActivity = ""
+            }
+        }
+        if daemonStatus == "error",
+           let err = lastError?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !err.isEmpty,
+           zeratulItems.last?.kind != .error
+        {
+            appendZeratulError(err)
+        }
+    }
+
+    func ingestDaemonEventBatch(_ batch: [String], isHydration: Bool) {
+        for raw in batch {
+            ingestDaemonEventJson(raw, isHydration: isHydration)
         }
     }
 
@@ -441,19 +518,17 @@ extension PureGpuDesktopEngine {
 
         case "ReasoningDelta":
             let delta = (ev["text"] as? String) ?? ""
+            settleStreamingAssistantNodes()
             zeratulTurnStatus = "running"
             if zeratulActivity.isEmpty || zeratulActivity.hasPrefix("Routing") {
                 zeratulActivity = "Reasoning · Local Zeratul..."
             }
             guard !delta.isEmpty else { return }
-            let boundary = zeratulItems.indices.reversed().first(where: {
-                zeratulItems[$0].kind == .user || zeratulItems[$0].kind == .tool || zeratulItems[$0].kind == .diff
-            }) ?? -1
-            if let idx = zeratulItems.indices.reversed().first(where: {
-                $0 > boundary && zeratulItems[$0].kind == .thinking && zeratulItems[$0].isStreaming
-            }) {
-                zeratulItems[idx].text += delta
-                zeratulItems[idx].layoutWidth = 0
+            if let lastIdx = zeratulItems.indices.last,
+               zeratulItems[lastIdx].kind == .thinking && zeratulItems[lastIdx].isStreaming
+            {
+                zeratulItems[lastIdx].text += delta
+                zeratulItems[lastIdx].layoutWidth = 0
             } else {
                 zeratulItems.append(ZeratulTranscriptItem(
                     id: "th_\(seq)",
@@ -475,11 +550,13 @@ extension PureGpuDesktopEngine {
             settleStreamingThinkingNodes()
             zeratulTurnStatus = "running"
             zeratulActivity = "Streaming · Zeratul..."
-            if let idx = zeratulItems.indices.reversed().first(where: {
-                zeratulItems[$0].kind == .assistant && zeratulItems[$0].isStreaming
-            }) {
-                zeratulItems[idx].text += delta
-                zeratulItems[idx].layoutWidth = 0
+            // Strictly append ONLY to an active streaming assistant card at the tail of the transcript
+            // so intermediate assistant text before a tool call / reasoning block is NEVER mutated off-screen!
+            if let lastIdx = zeratulItems.indices.last,
+               zeratulItems[lastIdx].kind == .assistant && zeratulItems[lastIdx].isStreaming
+            {
+                zeratulItems[lastIdx].text += delta
+                zeratulItems[lastIdx].layoutWidth = 0
             } else {
                 zeratulItems.append(ZeratulTranscriptItem(
                     id: "a_\(seq)",
@@ -498,15 +575,18 @@ extension PureGpuDesktopEngine {
         case "Done":
             settleStreamingThinkingNodes()
             let fullText = (ev["text"] as? String) ?? ""
-            if let idx = zeratulItems.indices.reversed().first(where: {
-                zeratulItems[$0].kind == .assistant && zeratulItems[$0].isStreaming
-            }) {
-                if !fullText.isEmpty && fullText.count >= zeratulItems[idx].text.count {
-                    zeratulItems[idx].text = fullText
+            if let lastIdx = zeratulItems.indices.last,
+               zeratulItems[lastIdx].kind == .assistant
+            {
+                if zeratulItems[lastIdx].isStreaming {
+                    if !fullText.isEmpty && fullText.count >= zeratulItems[lastIdx].text.count {
+                        zeratulItems[lastIdx].text = fullText
+                    }
+                    zeratulItems[lastIdx].isStreaming = false
+                    zeratulItems[lastIdx].layoutWidth = 0
                 }
-                zeratulItems[idx].isStreaming = false
-                zeratulItems[idx].layoutWidth = 0
             } else if !fullText.isEmpty {
+                settleStreamingAssistantNodes()
                 zeratulItems.append(ZeratulTranscriptItem(
                     id: "a_done_\(seq)",
                     kind: .assistant,
@@ -517,6 +597,7 @@ extension PureGpuDesktopEngine {
                     isStreaming: false,
                     startedAt: stamp
                 ))
+                if isFollowingTail { scrollToBottomActive = true }
             }
             if liveApprovals.isEmpty {
                 zeratulTurnStatus = "idle"
@@ -524,7 +605,7 @@ extension PureGpuDesktopEngine {
             }
 
         case "ToolCallStart":
-            settleStreamingThinkingNodes()
+            settleAllZeratulStreaming()
             let cid = (ev["id"] as? String) ?? "tc_\(seq)"
             let name = (ev["name"] as? String) ?? "tool"
             let rawArgs = ev["rawArgs"] as? String
@@ -699,8 +780,16 @@ extension PureGpuDesktopEngine {
         }
     }
 
+    private func settleStreamingAssistantNodes() {
+        for i in zeratulItems.indices where zeratulItems[i].kind == .assistant && zeratulItems[i].isStreaming {
+            zeratulItems[i].isStreaming = false
+            zeratulItems[i].layoutWidth = 0
+        }
+    }
+
     func settleAllZeratulStreaming() {
         settleStreamingThinkingNodes()
+        settleStreamingAssistantNodes()
         for i in zeratulItems.indices where zeratulItems[i].isStreaming {
             zeratulItems[i].isStreaming = false
             zeratulItems[i].layoutWidth = 0

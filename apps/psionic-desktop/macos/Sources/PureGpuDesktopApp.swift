@@ -822,15 +822,28 @@ private func runSelfTest(args: [String]) -> Int32 {
         zEng.ingestDaemonEventJson(#"{"seq":6,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc2","name":"grep","rawArgs":"{\"pattern\":\"zeratul\"}"}}"#, isHydration: false)
         zEng.ingestDaemonEventJson(#"{"seq":7,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc2","name":"grep","ok":true,"preview":"matched"}}"#, isHydration: false)
         zEng.ingestDaemonEventJson(#"{"seq":8,"type":"turn_event","event":{"_tag":"Delta","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":9,"type":"turn_event","event":{"_tag":"Done","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":10,"type":"turn_complete"}"#, isHydration: false)
+        // Regression test for multi-step turns (ses_432ffde569a2): intermediate Delta -> Tool -> Reasoning -> final Delta burst + Done
+        // must NEVER mutate the earlier assistant card off-screen or leave the bottom without the final assistant response!
+        zEng.ingestDaemonEventJson(#"{"seq":9,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc3","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(###"{"seq":10,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc3","name":"bash","ok":true,"preview":"## main...origin/main"}}"###, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":11,"type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Working tree is clean now. Ready to output the final summary."}}"#, isHydration: false)
+        zEng.ingestDaemonEventBatch([
+            #"{"seq":12,"type":"turn_event","event":{"_tag":"Delta","text":"**Why it was dirty:** "}}"#,
+            #"{"seq":13,"type":"turn_event","event":{"_tag":"Delta","text":"uncommitted local work stashed cleanly."}}"#,
+            #"{"seq":14,"type":"turn_event","event":{"_tag":"Done","text":"**Why it was dirty:** uncommitted local work stashed cleanly."}}"#,
+            #"{"seq":15,"type":"turn_complete"}"#
+        ], isHydration: false)
         let zRenderOk = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35) != nil
         let burstItem = zEng.zeratulItems.first(where: { $0.kind == .tool })
-        let assistantItem = zEng.zeratulItems.first(where: { $0.kind == .assistant })
+        let assistantItems = zEng.zeratulItems.filter { $0.kind == .assistant }
+        let finalTailIsAssistant = (zEng.zeratulItems.last?.kind == .assistant) &&
+            (zEng.zeratulItems.last?.text.contains("uncommitted local work") == true) &&
+            (assistantItems.count == 2) &&
+            (assistantItems.first?.text == "Local **Zeratul** is ready with `psionic/zeratul`.")
 
-        // Verify smooth Coax spring animation when expanding & contracting Reasoning cards!
+        // Verify smooth Coax spring animation when expanding & contracting Reasoning cards (zero overshoot)!
         var thinkingAnimOk = false
-        if let thIdx = zEng.zeratulItems.firstIndex(where: { $0.kind == .thinking }) {
+        if let thIdx = zEng.zeratulItems.lastIndex(where: { $0.kind == .thinking }) {
             let collapsedAnim = zEng.zeratulItems[thIdx].expandAnim
             let toggleRect = zEng.rect(for: .zeratulToggle(thIdx))
             let toggleCenter = CGPoint(x: toggleRect.midX, y: toggleRect.midY)
@@ -841,7 +854,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35)
             let fullExpandAnim = zEng.zeratulItems[thIdx].expandAnim
 
-            // Contract back down and confirm smooth spring trajectory
+            // Contract back down and confirm smooth zero-bounce spring trajectory
             zEng.handleMouseDown(at: toggleCenter)
             zEng.handleMouseUp(at: toggleCenter)
             _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 5)
@@ -852,17 +865,17 @@ private func runSelfTest(args: [String]) -> Int32 {
             thinkingAnimOk =
                 collapsedAnim < 0.05 &&
                 midExpandAnim > 0.10 && midExpandAnim < 0.95 &&
-                fullExpandAnim > 0.95 &&
+                fullExpandAnim > 0.95 && fullExpandAnim <= 1.0 &&
                 midCollapseAnim > 0.05 && midCollapseAnim < 0.90 &&
-                fullCollapseAnim < 0.05
+                fullCollapseAnim < 0.05 && fullCollapseAnim >= 0.0
         }
 
         zeratulReducerOk =
             zRenderOk &&
             thinkingAnimOk &&
+            finalTailIsAssistant &&
             zEng.zeratulTurnStatus == "idle" &&
             (burstItem?.burstCount == 2) &&
-            (assistantItem?.text.contains("psionic/zeratul") == true) &&
             zEng.lastSlabCount >= 18 &&
             zEng.lastGlyphCount >= 150
     }
@@ -992,6 +1005,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
     NSApplication.shared.setActivationPolicy(.prohibited)
 
     var outPng = ""
+    var resumeSessionId = ""
     var prompt = "Reply in one crisp sentence confirming you are Local Zeratul running on local Metal."
     var idx = 0
     while idx < args.count {
@@ -1000,6 +1014,8 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
             if idx + 1 < args.count { outPng = args[idx + 1]; idx += 1 }
         case "--prompt":
             if idx + 1 < args.count { prompt = args[idx + 1]; idx += 1 }
+        case "--resume":
+            if idx + 1 < args.count { resumeSessionId = args[idx + 1]; idx += 1 }
         default:
             break
         }
@@ -1019,9 +1035,17 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         await boot.value
     }
 
-    let sessionId = engine.activeSessionId ?? ""
+    var sessionId = engine.activeSessionId ?? ""
     var turnCompleted = false
-    if !sessionId.isEmpty {
+    if !resumeSessionId.isEmpty {
+        // Hydrate an existing daemon session without sending a new prompt or deleting it
+        if !sessionId.isEmpty && sessionId != resumeSessionId {
+            await engine.daemonClient.removeSession(sessionId: sessionId)
+        }
+        await engine.openExistingZeratulSession(sessionId: resumeSessionId)
+        sessionId = engine.activeSessionId ?? resumeSessionId
+        turnCompleted = (engine.zeratulTurnStatus != "running")
+    } else if !sessionId.isEmpty {
         await engine.sendPromptToZeratul(prompt)
         let deadline = Date().addingTimeInterval(45.0)
         while Date() < deadline {
@@ -1040,7 +1064,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
     }
 
     var nonBlackRatio = 0.0
-    if let rendered = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 8) {
+    if let rendered = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 40) {
         var nonBlack = 0
         let totalPx = rendered.widthPx * rendered.heightPx
         var p = 0
@@ -1063,7 +1087,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         .trimmingCharacters(in: .whitespacesAndNewlines)
 
     // Clean up temporary probe session so we don't pollute recent daemon sessions
-    if !sessionId.isEmpty {
+    if resumeSessionId.isEmpty && !sessionId.isEmpty {
         await engine.daemonClient.removeSession(sessionId: sessionId)
     }
     engine.shutdownLiveZeratul()

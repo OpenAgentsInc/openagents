@@ -935,8 +935,9 @@ final class PureGpuDesktopEngine {
             }
         }
 
-        // Step Coax damped springs (same k=250, c=26 physical curve as Pure-GPU mobile)
-        stepSpring(&diffExpandAnim, &diffExpandVel, target: diffExpanded ? 1.0 : 0.0, k: 250, c: 26, dt: rawDt)
+        // Step Coax damped springs (critically damped k=260, c=32.5 -> smooth zero-overshoot expand/collapse)
+        stepSpring(&diffExpandAnim, &diffExpandVel, target: diffExpanded ? 1.0 : 0.0, k: 260, c: 32.5, dt: rawDt)
+        diffExpandAnim = min(1.0, max(0.0, diffExpandAnim))
         if liveZeratulEnabled {
             for i in zeratulItems.indices {
                 let isCollapsible = (zeratulItems[i].kind == .thinking || zeratulItems[i].kind == .tool || zeratulItems[i].kind == .diff)
@@ -945,8 +946,8 @@ final class PureGpuDesktopEngine {
                     zeratulItems[i].expandAnim = target
                     zeratulItems[i].expandVel = 0
                 } else if abs(zeratulItems[i].expandAnim - target) > 0.0005 || abs(zeratulItems[i].expandVel) > 0.0005 {
-                    let sr = cui3d_bridge_spring_step(zeratulItems[i].expandAnim, zeratulItems[i].expandVel, target, 250, 26, rawDt)
-                    zeratulItems[i].expandAnim = sr.pos
+                    let sr = cui3d_bridge_spring_step(zeratulItems[i].expandAnim, zeratulItems[i].expandVel, target, 260, 32.5, rawDt)
+                    zeratulItems[i].expandAnim = min(1.0, max(0.0, sr.pos))
                     zeratulItems[i].expandVel = sr.vel
                 } else {
                     zeratulItems[i].expandAnim = target
@@ -1107,12 +1108,17 @@ final class PureGpuDesktopEngine {
             maxScrollY = max(0, Float(totalLeftH) - bodyH)
 
             if scrollToBottomActive || (isFollowingTail && anyStreaming) {
-                let diff = maxScrollY - scrollY
-                if abs(diff) < 0.5 {
+                if scrollY > maxScrollY {
+                    // When a collapsible Reasoning card shrinks maxScrollY, stay firmly anchored to bottom without bouncing
                     scrollY = maxScrollY
-                    scrollToBottomActive = false
                 } else {
-                    scrollY += diff * min(rawDt * 14.0, 1.0)
+                    let diff = maxScrollY - scrollY
+                    if abs(diff) < 0.5 {
+                        scrollY = maxScrollY
+                        scrollToBottomActive = false
+                    } else {
+                        scrollY += diff * min(rawDt * 14.0, 1.0)
+                    }
                 }
             } else {
                 scrollY = max(0, min(maxScrollY, scrollY))
