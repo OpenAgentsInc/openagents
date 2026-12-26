@@ -117,7 +117,7 @@ import {
 import {
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
-  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  OPENAGENTS_PQ4A_MODEL_ID,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
@@ -643,7 +643,8 @@ export function computeSessionRetryOptions(deps: {
     })
     nextFallbacks.push(...discovered)
   }
-  // Automatic runtime Cloud PQ4A failover when local PQ4A (`:8093`) becomes contested or fails mid-session
+  // Automatic runtime Cloud PQ4A (`openagents/pq4a`) failover when local PQ4A (`:8093`) becomes contested or offline.
+  // Insert FIRST so pre-flight contention guard routes immediately to fast Cloud PQ4A (~1s TTFT).
   const isPrimaryLocalPq4a =
     (deps.endpoint.provider === "psionic-local" || deps.endpoint.provider === "psionic-pq4a") &&
     (isSupportedLocalZeratulModel(deps.endpoint.model) || isSupportedLocalPq4aModel(deps.endpoint.model))
@@ -651,13 +652,13 @@ export function computeSessionRetryOptions(deps: {
     const auth = deps.cloudAuth ?? cloudCapabilities.readStoredCloudAuth(deps.homeDir)
     if (auth) {
       const cloudEp: ChatEndpoint = {
-        ...buildOpenAgentsCloudEndpoint(auth, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID),
+        ...buildOpenAgentsCloudEndpoint(auth, OPENAGENTS_PQ4A_MODEL_ID),
         ...(deps.endpoint.executionStrategy !== undefined
           ? { executionStrategy: deps.endpoint.executionStrategy }
           : {})
       }
       if (!nextFallbacks.some((ep) => ep.baseUrl === cloudEp.baseUrl && ep.model === cloudEp.model)) {
-        nextFallbacks.push(cloudEp)
+        nextFallbacks.unshift(cloudEp)
       }
     }
   }

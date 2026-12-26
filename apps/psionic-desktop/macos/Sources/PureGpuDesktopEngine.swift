@@ -72,6 +72,9 @@ final class PureGpuDesktopEngine {
         case zeratulCopy(Int)
         case liveApprove(Int)
         case liveDeny(Int)
+        case lockUseCloud
+        case lockWaitLocal
+        case lockTakeOver
 
         var a11yId: String {
             switch self {
@@ -102,6 +105,9 @@ final class PureGpuDesktopEngine {
             case .zeratulCopy(let i): return "zeratulCopy_\(i)"
             case .liveApprove(let i): return "liveApprove_\(i)"
             case .liveDeny(let i): return "liveDeny_\(i)"
+            case .lockUseCloud: return "lockUseCloud"
+            case .lockWaitLocal: return "lockWaitLocal"
+            case .lockTakeOver: return "lockTakeOver"
             }
         }
     }
@@ -315,6 +321,8 @@ final class PureGpuDesktopEngine {
     var zeratulActivity: String = ""
     var zeratulItems: [ZeratulTranscriptItem] = []
     var liveApprovals: [ZeratulLiveApproval] = []
+    var lockConflictPrompt: ZeratulLockConflictPrompt? = nil
+    var waitingForLocalMetal: Bool = false
     var lastDaemonSeq: Int = 0
     var bootstrapTask: Task<Void, Never>? = nil
     var stackPollTask: Task<Void, Never>? = nil
@@ -672,6 +680,16 @@ final class PureGpuDesktopEngine {
             if liveZeratulEnabled {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    let ensured = await self.daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
+                    if ensured.contested {
+                        self.lockConflictPrompt = ZeratulLockConflictPrompt(
+                            holderPid: ensured.holderPid,
+                            holderCmd: ensured.holderCmd.isEmpty ? "psionic-qwen4-serve" : ensured.holderCmd,
+                            reason: ensured.reason ?? "Local Metal PQ4A is busy with another process"
+                        )
+                    } else {
+                        self.lockConflictPrompt = nil
+                    }
                     let prevS1 = self.stackStatus.lastSystemOneSummary
                     var next = await self.daemonClient.probeStackStatus()
                     if next.lastSystemOneSummary.isEmpty { next.lastSystemOneSummary = prevS1 }
@@ -681,6 +699,12 @@ final class PureGpuDesktopEngine {
                     }
                 }
             }
+        case .lockUseCloud:
+            resolveLockConflictUseCloud()
+        case .lockWaitLocal:
+            resolveLockConflictWaitLocal()
+        case .lockTakeOver:
+            resolveLockConflictTakeOver()
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1078,19 +1102,24 @@ final class PureGpuDesktopEngine {
             // LIVE LOCAL ZERATUL WORKBENCH (Real PsionicDaemonServer + Qwen4 + Zealot)
             // =========================================================================
             let zHeroH: Float = 104
+            let lockCardH: Float = lockConflictPrompt != nil ? 116 : 0
             let starterH: Float = zeratulItems.isEmpty ? 96 : 0
             let approvalCardH: Float = 114
             for i in zeratulItems.indices {
                 ensureZeratulItemLayout(&zeratulItems[i], maxWidth: leftColW)
             }
 
-            let fenwickSlots = max(64, zeratulItems.count + liveApprovals.count + 8)
+            let fenwickSlots = max(64, zeratulItems.count + liveApprovals.count + 10)
             var fenwickTree = [Int64](repeating: 0, count: fenwickSlots)
             var fenwickHeights = [Int64](repeating: 0, count: fenwickSlots)
             cui3d_bridge_zeratul_fenwick_clear(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count)
 
             var fIdx: Int64 = 1
             cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(zHeroH + gap)))
+            if lockCardH > 0 {
+                fIdx += 1
+                cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(lockCardH + gap)))
+            }
             if starterH > 0 {
                 fIdx += 1
                 cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(starterH + gap)))
@@ -1180,7 +1209,7 @@ final class PureGpuDesktopEngine {
                 let qwenLabel: String
                 let qwenCol: SIMD4<Float>
                 if isCloudFallback {
-                    qwenLabel = "Cloud PQ4A (TEE)"
+                    qwenLabel = activeSessionModel.contains("confidential") ? "Cloud PQ4A (TEE)" : "Cloud PQ4A"
                     qwenCol = cAccent
                 } else if stackStatus.qwen4Contested {
                     qwenLabel = "PQ4A :8093 Busy → Cloud"
@@ -1230,6 +1259,47 @@ final class PureGpuDesktopEngine {
                     activityLine = "Ready · Local Metal Zeratul (`psionic/zeratul`)"
                 }
                 pushText(String(activityLine.prefix(96)), x: leftColX + 14, baselineY: zTop + 86, style: .monoStat, color: zeratulTurnStatus == "running" ? cIce : cMuted, clip: leftClip)
+            }
+
+            // 1b. Interactive Metal GPU Lock Conflict Prompt (never interferes with running benchmark without consent)
+            if let conflict = lockConflictPrompt, lockCardH > 0 {
+                let cTop = leftY
+                leftY += lockCardH + gap
+                if cTop + lockCardH >= leftClip.y && cTop <= leftClip.w {
+                    pushSlab(x: leftColX, y: cTop, w: leftColW, h: lockCardH, clip: leftClip, fill: cCard, accent: cWarn, radius: 15, bevel: 0.92, kind: 0, border: 0.62)
+                    pushSlab(x: leftColX + 14, y: cTop + 14, w: 14, h: 14, clip: leftClip, fill: cWell, accent: cWarn, kind: 3, morph: Float(simClock) * 2.4, ringProg: 0.68)
+                    pushText("Another Local Metal Process Is Running", x: leftColX + 34, baselineY: cTop + 25.5, style: .sansBold, color: cInk, clip: leftClip)
+
+                    let holderTag = conflict.holderPid > 0 ? "pid \(conflict.holderPid) (\(conflict.holderCmd))" : conflict.holderCmd
+                    let detailLine = conflict.inProgress
+                        ? conflict.progressLabel
+                        : "\(holderTag) holds Metal GPU (\(conflict.reason)). Keep it untouched or take over:"
+                    pushText(String(detailLine.prefix(96)), x: leftColX + 14, baselineY: cTop + 50, style: .sansSmall, color: cMuted, clip: leftClip)
+
+                    let by = cTop + 68
+                    let btnGap: Float = 10
+                    let bw = (leftColW - 28 - btnGap * 2) / 3.0
+
+                    let hovCloud: Float = hoveredHit == .lockUseCloud ? 0.25 : 0
+                    pushSlab(x: leftColX + 14, y: by, w: bw, h: 32, clip: leftClip, fill: cBtnPrim, accent: cAccent, radius: 9, press: hovCloud, kind: 2, border: 0.64)
+                    let lblCloud = "Use Cloud PQ4A"
+                    pushText(lblCloud, x: leftColX + 14 + (bw - atlas.measureWidth(lblCloud, style: .sansSmall)) * 0.5, baselineY: by + 20.5, style: .sansSmall, color: cIce, clip: leftClip)
+                    registerHit(.lockUseCloud, x: leftColX + 14, y: by, w: bw, h: 32, role: .button, label: "Use Cloud PQ4A without disturbing benchmark")
+
+                    let waitX = leftColX + 14 + bw + btnGap
+                    let hovWait: Float = hoveredHit == .lockWaitLocal ? 0.25 : 0
+                    pushSlab(x: waitX, y: by, w: bw, h: 32, clip: leftClip, fill: cBtn, accent: cOk, radius: 9, press: hovWait, kind: 2, border: 0.46)
+                    let lblWait = "Wait for Local"
+                    pushText(lblWait, x: waitX + (bw - atlas.measureWidth(lblWait, style: .sansSmall)) * 0.5, baselineY: by + 20.5, style: .sansSmall, color: cOk, clip: leftClip)
+                    registerHit(.lockWaitLocal, x: waitX, y: by, w: bw, h: 32, role: .button, label: "Wait for running Metal process to finish")
+
+                    let takeX = waitX + bw + btnGap
+                    let hovTake: Float = hoveredHit == .lockTakeOver ? 0.25 : 0
+                    pushSlab(x: takeX, y: by, w: bw, h: 32, clip: leftClip, fill: cBtnDanger, accent: cAlert, radius: 9, press: hovTake, kind: 2, border: 0.58)
+                    let lblTake = conflict.inProgress ? "Taking over..." : "Take Over Lock"
+                    pushText(lblTake, x: takeX + (bw - atlas.measureWidth(lblTake, style: .sansSmall)) * 0.5, baselineY: by + 20.5, style: .sansSmall, color: cAlert, clip: leftClip)
+                    registerHit(.lockTakeOver, x: takeX, y: by, w: bw, h: 32, role: .button, label: "Stop conflicting Metal process and take over lock")
+                }
             }
 
             // 2. Starter Quick-Prompts Card when transcript is empty
@@ -1537,7 +1607,9 @@ final class PureGpuDesktopEngine {
                     let s2Desc: String
                     let s2Col: SIMD4<Float>
                     if isCloudFallback {
-                        s2Desc = "openagents/pq4a-confidential (TEE)"
+                        s2Desc = activeSessionModel.contains("confidential")
+                            ? "openagents/pq4a-confidential (TEE)"
+                            : "openagents/pq4a (Cloud)"
                         s2Col = cAccent
                     } else if stackStatus.qwen4Contested {
                         s2Desc = ":8093 busy (\(stackStatus.qwen4BusyDetail)) → Cloud"

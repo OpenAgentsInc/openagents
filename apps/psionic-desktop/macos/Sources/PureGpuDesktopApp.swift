@@ -882,10 +882,30 @@ private func runSelfTest(args: [String]) -> Int32 {
                 fullCollapseAnim < 0.05 && fullCollapseAnim >= 0.0
         }
 
+        // Verify Metal GPU lock-conflict prompt card renders & handles Wait/Cloud actions without disturbing running benchmarks
+        zEng.lockConflictPrompt = ZeratulLockConflictPrompt(
+            holderPid: 22127,
+            holderCmd: "psionic-qwen4-serve",
+            reason: "local PQ4A engine is busy with another request"
+        )
+        _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 3)
+        let waitBtnRect = zEng.rect(for: .lockWaitLocal)
+        let cloudBtnRect = zEng.rect(for: .lockUseCloud)
+        let takeBtnRect = zEng.rect(for: .lockTakeOver)
+        zEng.handleMouseDown(at: CGPoint(x: waitBtnRect.midX, y: waitBtnRect.midY))
+        zEng.handleMouseUp(at: CGPoint(x: waitBtnRect.midX, y: waitBtnRect.midY))
+        let lockPromptOk =
+            !waitBtnRect.isEmpty &&
+            !cloudBtnRect.isEmpty &&
+            !takeBtnRect.isEmpty &&
+            zEng.lockConflictPrompt == nil &&
+            zEng.waitingForLocalMetal
+
         zeratulReducerOk =
             zRenderOk &&
             thinkingAnimOk &&
             finalTailIsAssistant &&
+            lockPromptOk &&
             zEng.zeratulTurnStatus == "idle" &&
             (burstItem?.burstCount == 2) &&
             zEng.lastSlabCount >= 18 &&

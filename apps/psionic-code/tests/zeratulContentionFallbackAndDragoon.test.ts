@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { probeDragoonHealth } from "@openagentsinc/agent/sidecars/dragoonStack.ts"
+import * as ModelRetry from "@openagentsinc/agent/providers/modelRetry.ts"
 import { openProviderStreamingResponse } from "@openagentsinc/agent/psionic-engine/providers/providerRetryTransport.ts"
 import {
   isLocalPsionicHealthBodyContested,
@@ -10,7 +11,7 @@ import { unloadIdleUnpinnedLocalPsionicSidecars } from "../src/runtime/localPsio
 import { probeReusableLocalQwen4UrlFromLockError } from "../src/server/sessionDriver.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
-  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  OPENAGENTS_PQ4A_MODEL_ID,
   psionicCodeProviderRuntime,
   type ChatEndpoint
 } from "../src/chat/provider.ts"
@@ -113,14 +114,15 @@ describe("Zeratul PQ4A contention fallback & Zealot/Dragoon loading", () => {
       cloudAuth: fakeCloudAuth
     })
     if (cloudCapabilities.cloudEnabled) {
-      expect(autoOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)).toBe(true)
+      expect(autoOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_MODEL_ID)).toBe(true)
+      expect(autoOpts.fallbackEndpoints?.[0]?.model).toBe(OPENAGENTS_PQ4A_MODEL_ID)
       expect(
-        autoOpts.fallbackEndpoints?.find((e) => e.model === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+        autoOpts.fallbackEndpoints?.find((e) => e.model === OPENAGENTS_PQ4A_MODEL_ID)
           ?.executionStrategy
       ).toBe("zeratul-crafted")
     } else {
       expect(
-        autoOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? false
+        autoOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_MODEL_ID) ?? false
       ).toBe(false)
     }
 
@@ -135,7 +137,7 @@ describe("Zeratul PQ4A contention fallback & Zealot/Dragoon loading", () => {
       cloudAuth: fakeCloudAuth
     })
     expect(
-      localOnlyOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? false
+      localOnlyOpts.fallbackEndpoints?.some((e) => e.model === OPENAGENTS_PQ4A_MODEL_ID) ?? false
     ).toBe(false)
   })
 
@@ -153,7 +155,7 @@ describe("Zeratul PQ4A contention fallback & Zealot/Dragoon loading", () => {
       provider: "openagents",
       protocol: "openai",
       baseUrl: "https://openagents.com/api/v1",
-      model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+      model: OPENAGENTS_PQ4A_MODEL_ID,
       apiKey: "oa_test_token",
       executionStrategy: "zeratul-crafted"
     }
@@ -217,12 +219,28 @@ describe("Zeratul PQ4A contention fallback & Zealot/Dragoon loading", () => {
     expect(calledUrls).toContain("https://openagents.com/api/v1/chat/completions")
     expect(outcome?.completedEarly).toBe(false)
     if (outcome && !outcome.completedEarly) {
-      expect(outcome.endpoint.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(outcome.endpoint.model).toBe(OPENAGENTS_PQ4A_MODEL_ID)
       outcome.clearIdleTimer()
       outcome.clearTtftWatchdog()
     }
-    expect(notices.some((n) => n.includes(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID))).toBe(true)
+    expect(notices.some((n) => n.includes(OPENAGENTS_PQ4A_MODEL_ID))).toBe(true)
     expect(emittedEvents.some((e) => e._tag === "SystemOneNotice")).toBe(true)
+  })
+
+  it("classifies Bun ConnectionRefused / Unable to connect errors as retryable ECONNREFUSED", () => {
+    const bunErr = Object.assign(
+      new Error("Unable to connect. Is the computer able to access the url?"),
+      { code: "ConnectionRefused" }
+    )
+    expect(ModelRetry.extractNetworkErrorCode(bunErr)).toBe("ECONNREFUSED")
+    expect(ModelRetry.isRetryableNetworkError(bunErr)).toBe(true)
+    const cause = ModelRetry.classifyNetworkRetryCause(bunErr)
+    expect(cause.isRetryable).toBe(true)
+    expect(cause.reason._tag).toBe("Network")
+    if (cause.reason._tag === "Network") {
+      expect(cause.reason.code).toBe("ECONNREFUSED")
+      expect(cause.reason.delivery).toBe("not-sent")
+    }
   })
 
   it("recognizes psionic-dragoon-serve on :8095 and protects it from heavy-sidecar idle unloading", async () => {

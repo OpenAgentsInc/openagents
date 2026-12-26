@@ -38,16 +38,21 @@ import {
   type ReasoningEffortProfile
 } from "../chat/preferences.ts"
 import {
+  discoverInstalledLocalPsionicModels,
+  ensureLocalPsionicServer,
   ensureZeratulStackReady,
-  isLocalPsionicHealthBodyContested
+  isLocalPsionicHealthBodyContested,
+  probeLocalPsionicPq4aContention
 } from "../chat/localPsionic.ts"
 import {
+  buildOpenAgentsCloudEndpoint,
   ChatTurnEvent,
   isCloudPq4aModelId,
   isSupportedLocalPq4aModel,
   isSupportedLocalZeratulModel,
   matchCatalogModel,
   OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  OPENAGENTS_PQ4A_MODEL_ID,
   optionToEndpoint,
   resolveCanonicalLocalPsionicEndpoint,
   resolveChatSelection,
@@ -291,6 +296,197 @@ export async function probeReusableLocalQwen4UrlFromLockError(
   }
 }
 
+export interface DaemonStackEnsureResult {
+  readonly ok: boolean
+  readonly s1ZealotReady: boolean
+  readonly s15DragoonReady: boolean
+  readonly s2Mode: "local" | "cloud-fallback" | "offline"
+  readonly s2Model: string
+  readonly s2BaseUrl?: string | undefined
+  readonly contested: boolean
+  readonly holderPid?: number | undefined
+  readonly holderCmd?: string | undefined
+  readonly reason?: string | undefined
+}
+
+const HEAVY_METAL_LOCK_PATH = "/tmp/psionic-metal-heavy.lock"
+
+function readHeavyMetalLockHolder(): { readonly pid: number; readonly cmd: string } | undefined {
+  if (process.platform !== "darwin") return undefined
+  try {
+    if (!fs.existsSync(HEAVY_METAL_LOCK_PATH)) return undefined
+    const raw = fs.readFileSync(HEAVY_METAL_LOCK_PATH, "utf8")
+    const pidMatch = /\bpid=(\d+)\b/.exec(raw)
+    if (!pidMatch) return undefined
+    const pid = Number.parseInt(pidMatch[1]!, 10)
+    if (!Number.isInteger(pid) || pid <= 1) return undefined
+    // Check process liveness via signal 0
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return undefined
+    }
+    const cmdMatch = /\bcmd=(.+)/.exec(raw)
+    const rawCmd = cmdMatch?.[1]?.trim() ?? "metal-process"
+    const cmdBase = path.basename(rawCmd.split(/\s+/)[0] || rawCmd)
+    return { pid, cmd: cmdBase }
+  } catch {
+    return undefined
+  }
+}
+
+async function releaseConflictingHeavyMetalHolder(): Promise<void> {
+  if (process.platform !== "darwin") return
+  const holder = readHeavyMetalLockHolder()
+  if (!holder) {
+    // Clear stale lock file if owner is dead
+    try {
+      if (fs.existsSync(HEAVY_METAL_LOCK_PATH)) fs.unlinkSync(HEAVY_METAL_LOCK_PATH)
+    } catch {
+      // ignore
+    }
+    return
+  }
+  const lowerCmd = holder.cmd.toLowerCase()
+  if (
+    holder.pid === process.pid ||
+    lowerCmd.includes("zealot") ||
+    lowerCmd.includes("dragoon")
+  ) {
+    return
+  }
+  try {
+    process.kill(holder.pid, "SIGTERM")
+  } catch {
+    return
+  }
+  const deadline = Date.now() + 6_000
+  while (Date.now() < deadline) {
+    let alive = false
+    try {
+      process.kill(holder.pid, 0)
+      alive = true
+    } catch {
+      alive = false
+    }
+    if (!alive) break
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  try {
+    process.kill(holder.pid, 0)
+    // Still alive after 6s — leave it untouched rather than SIGKILLing unexpectedly
+  } catch {
+    try {
+      if (fs.existsSync(HEAVY_METAL_LOCK_PATH)) fs.unlinkSync(HEAVY_METAL_LOCK_PATH)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Self-bootstrap the full Zeratul stack owned by the app/daemon:
+ * - Always starts S1 Zealot (`:8094`) + S1.5 Dragoon (`:8095`) (CPU/NEON, never touches heavy Metal lock)
+ * - In default `action: "check"` mode: NEVER interferes with a running benchmark or external Metal lock holder;
+ *   returns `contested: true` + `holderPid` + `holderCmd` so the UI can prompt the user (Use Cloud / Wait / Take Over).
+ * - In explicit `action: "takeover"` mode (user-confirmed): gracefully stops the conflicting holder, secures
+ *   a fresh Metal lock, and starts our own local `psionic-qwen4-serve` on `:8093`.
+ */
+export async function ensureDaemonZeratulStack(options: {
+  readonly homeDir?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly action?: "check" | "takeover" | undefined
+}): Promise<DaemonStackEnsureResult> {
+  const homeDir = options.homeDir
+  const action = options.action ?? "check"
+  const zealotPromise =
+    options.fetchImpl === undefined
+      ? ensureZeratulStackReady({ homeDir, autoDownload: true }).catch(() => undefined)
+      : Promise.resolve(undefined)
+
+  const installed = discoverInstalledLocalPsionicModels(homeDir)
+  const pq4aSpec = installed.find((spec) => spec.kind === "pq4a")
+  const targetPort = pq4aSpec?.port ?? 8093
+
+  if (action === "takeover" && options.fetchImpl === undefined) {
+    await releaseConflictingHeavyMetalHolder()
+  }
+
+  const probe = await probeLocalPsionicPq4aContention(targetPort, {
+    fetchImpl: options.fetchImpl,
+    timeoutMs: 350,
+    checkHeavyLock: options.fetchImpl === undefined
+  })
+  const lockHolder = options.fetchImpl === undefined ? readHeavyMetalLockHolder() : undefined
+
+  const canCloudFallback =
+    cloudCapabilities.cloudEnabled &&
+    options.mode !== "local" &&
+    Boolean(cloudCapabilities.readStoredCloudAuth(homeDir))
+
+  let s2Mode: "local" | "cloud-fallback" | "offline" = "offline"
+  let s2Model = "psionic/zeratul"
+  let s2BaseUrl: string | undefined
+  let reason: string | undefined
+  let contested = probe.contested
+
+  if (probe.reachable && !probe.contested) {
+    s2Mode = "local"
+    s2BaseUrl = `http://127.0.0.1:${targetPort}/v1`
+    contested = false
+  } else if (probe.contested && action !== "takeover") {
+    reason = probe.reason ?? "Local PQ4A is busy with another process"
+    if (canCloudFallback) {
+      s2Mode = "cloud-fallback"
+      s2Model = OPENAGENTS_PQ4A_MODEL_ID
+      s2BaseUrl = "https://openagents.com/api/v1"
+    }
+  } else if (pq4aSpec) {
+    try {
+      const bootedUrl = await ensureLocalPsionicServer(pq4aSpec, {
+        fetchImpl: options.fetchImpl,
+        homeDir
+      })
+      s2Mode = "local"
+      s2BaseUrl = bootedUrl
+      contested = false
+    } catch (err) {
+      reason =
+        (err instanceof Error ? err.message : String(err)).split("\n")[0]?.trim() ||
+        "Local PQ4A failed to start"
+      if (canCloudFallback) {
+        s2Mode = "cloud-fallback"
+        s2Model = OPENAGENTS_PQ4A_MODEL_ID
+        s2BaseUrl = "https://openagents.com/api/v1"
+      }
+    }
+  } else {
+    reason = "Local PQ4A weights not installed"
+    if (canCloudFallback) {
+      s2Mode = "cloud-fallback"
+      s2Model = OPENAGENTS_PQ4A_MODEL_ID
+      s2BaseUrl = "https://openagents.com/api/v1"
+    }
+  }
+
+  const stack = await zealotPromise
+  const s1ZealotReady = stack?.state === "ready" || stack?.state === "zealot-gate-only"
+  const s15DragoonReady = stack?.dragoon?.state === "ready"
+
+  return {
+    ok: s2Mode !== "offline",
+    s1ZealotReady,
+    s15DragoonReady,
+    s2Mode,
+    s2Model,
+    contested,
+    ...(lockHolder ? { holderPid: lockHolder.pid, holderCmd: lockHolder.cmd } : {}),
+    ...(s2BaseUrl ? { s2BaseUrl } : {}),
+    ...(reason ? { reason } : {})
+  }
+}
+
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
   return {
     createSession: (ctx: CreateSessionDriverContext) =>
@@ -468,7 +664,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                         }
                         const cloudFallback = yield* resolveChatSelection({
                           mode: "cloud",
-                          model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                          model: OPENAGENTS_PQ4A_MODEL_ID,
                           executionStrategy:
                             requestedExecutionStrategy ??
                             (requestedModel !== undefined &&
@@ -1374,6 +1570,75 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               }
 
               session.refreshRegisteredTools()
+
+              // Pre-turn self-healing for local Zeratul / PQ4A sessions: if :8093 unloaded while idle
+              // or became contested by another Metal process, wake local stack or switch cleanly to fast Cloud PQ4A.
+              const activeEp = session.getEndpoint()
+              const targetsLocalPq4a =
+                options.fetchImpl === undefined &&
+                (activeEp.provider === "psionic-local" || activeEp.provider === "psionic-pq4a") &&
+                (isSupportedLocalZeratulModel(activeEp.model) || isSupportedLocalPq4aModel(activeEp.model))
+              if (targetsLocalPq4a) {
+                const probePort = (() => {
+                  try {
+                    const parsed = new URL(activeEp.baseUrl)
+                    const p = Number(parsed.port)
+                    return Number.isInteger(p) && p > 0 ? p : 8093
+                  } catch {
+                    return 8093
+                  }
+                })()
+                const preProbe = yield* Effect.promise(() =>
+                  probeLocalPsionicPq4aContention(probePort, {
+                    timeoutMs: 350,
+                    checkHeavyLock: true
+                  })
+                )
+                if (!preProbe.reachable || preProbe.contested) {
+                  yield* turnCtx.emitTurnEvent(
+                    ChatTurnEvent.cases.SystemOneNotice.make({
+                      component: "zeratul:status",
+                      summary: preProbe.contested
+                        ? `${preProbe.reason ?? "Local PQ4A busy"} → switching to Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})…`
+                        : "Starting Local Zeratul stack (PQ4A :8093 + Zealot + Dragoon)…",
+                      latencyMs: 0,
+                      fallback: preProbe.contested
+                    })
+                  )
+                  const ensured = yield* Effect.promise(() =>
+                    ensureDaemonZeratulStack({
+                      homeDir: effectiveHomeDir,
+                      mode: options.mode
+                    })
+                  )
+                  if (ensured.s2Mode === "cloud-fallback") {
+                    const storedAuth =
+                      session.getCloudAuth() ??
+                      cloudCapabilities.readStoredCloudAuth(effectiveHomeDir)
+                    if (storedAuth) {
+                      session.setEndpoint({
+                        ...buildOpenAgentsCloudEndpoint(storedAuth, OPENAGENTS_PQ4A_MODEL_ID),
+                        ...(activeEp.executionStrategy !== undefined
+                          ? { executionStrategy: activeEp.executionStrategy }
+                          : {})
+                      })
+                      yield* turnCtx.emitTurnEvent(
+                        ChatTurnEvent.cases.SystemOneNotice.make({
+                          component: "zeratul:status",
+                          summary: `${ensured.reason ?? "Local PQ4A unavailable"} → Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})`,
+                          latencyMs: 0,
+                          fallback: true
+                        })
+                      )
+                    }
+                  } else if (ensured.s2Mode === "local" && ensured.s2BaseUrl && ensured.s2BaseUrl !== activeEp.baseUrl) {
+                    session.setEndpoint({
+                      ...activeEp,
+                      baseUrl: ensured.s2BaseUrl
+                    })
+                  }
+                }
+              }
 
               const normalizedTurnImages = normalizeTurnImagesToChatAttachments(turnCtx.images)
               const stream = session.streamTurn(turnCtx.prompt, {

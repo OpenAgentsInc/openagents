@@ -23,6 +23,18 @@ struct ZeratulSessionSummary: Sendable, Equatable {
     let lastError: String?
 }
 
+struct ZeratulStackEnsureResult: Sendable, Equatable {
+    let ok: Bool
+    let s1ZealotReady: Bool
+    let s15DragoonReady: Bool
+    let s2Mode: String
+    let s2Model: String
+    let contested: Bool
+    let holderPid: Int
+    let holderCmd: String
+    let reason: String?
+}
+
 struct ZeratulStackStatus: Sendable, Equatable {
     var daemonConnected: Bool = false
     var daemonUrl: String = ""
@@ -228,7 +240,7 @@ actor ZeratulDaemonClient {
         return false
     }
 
-    private func autostartDaemon() async throws {
+    private func runDaemonCli(subcommandArgs: [String]) async throws {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let candidateRepos: [String] = [
@@ -241,7 +253,7 @@ actor ZeratulDaemonClient {
             FileManager.default.fileExists(atPath: "\($0)/apps/psionic-code/src/cli.ts")
         }) else {
             throw NSError(domain: "ZeratulDaemon", code: 404, userInfo: [
-                NSLocalizedDescriptionKey: "Could not locate apps/psionic-code/src/cli.ts to autostart daemon"
+                NSLocalizedDescriptionKey: "Could not locate apps/psionic-code/src/cli.ts to manage daemon"
             ])
         }
 
@@ -282,9 +294,8 @@ actor ZeratulDaemonClient {
                 "--define", "__PSIONIC_FEATURE_OTEL__=true",
                 "--define", "__PSIONIC_FEATURE_UPDATER__=true",
                 "--define", "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false",
-                "apps/psionic-code/src/cli.ts",
-                "daemon", "start", "--json"
-            ] + daemonDirArg
+                "apps/psionic-code/src/cli.ts"
+            ] + subcommandArgs + daemonDirArg
 
             var childEnv = env
             childEnv["SSH_CONNECTION"] = "1"
@@ -302,6 +313,92 @@ actor ZeratulDaemonClient {
                 cont.resume(throwing: error)
             }
         }
+    }
+
+    private func autostartDaemon() async throws {
+        try await runDaemonCli(subcommandArgs: ["daemon", "start", "--json"])
+    }
+
+    func restartDaemon() async throws {
+        cachedReg = nil
+        try? await runDaemonCli(subcommandArgs: ["daemon", "stop"])
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        try await autostartDaemon()
+        for _ in 0..<25 {
+            if let disk = readServiceRegistrationFromDisk(), await checkHealth(reg: disk) {
+                cachedReg = disk
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
+    /// App-owned full stack bootstrapper: ensures Daemon + S1 Zealot (:8094) + S1.5 Dragoon (:8095)
+    /// + S2 PQ4A (:8093). In default `action: "check"` mode, NEVER interferes with a running benchmark
+    /// or external Metal lock holder — reports `contested: true` + `holderPid` so the app prompts the user.
+    func ensureStackReady(
+        action: String = "check",
+        allowDaemonRestart: Bool = true
+    ) async -> ZeratulStackEnsureResult {
+        do {
+            _ = try await ensureConnected(allowAutostart: true)
+            var (status, data) = try await requestJson(
+                method: "POST",
+                path: "/api/stack/ensure",
+                body: ["action": action],
+                timeoutSec: 90
+            )
+            // If a stale older daemon is running without `/api/stack/ensure`, upgrade/restart it automatically.
+            if status == 404 && allowDaemonRestart {
+                try await restartDaemon()
+                (status, data) = try await requestJson(
+                    method: "POST",
+                    path: "/api/stack/ensure",
+                    body: ["action": action],
+                    timeoutSec: 90
+                )
+            }
+            if (200..<300).contains(status),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            {
+                return ZeratulStackEnsureResult(
+                    ok: (obj["ok"] as? Bool) ?? false,
+                    s1ZealotReady: (obj["s1ZealotReady"] as? Bool) ?? false,
+                    s15DragoonReady: (obj["s15DragoonReady"] as? Bool) ?? false,
+                    s2Mode: (obj["s2Mode"] as? String) ?? "offline",
+                    s2Model: (obj["s2Model"] as? String) ?? Self.zeratulModelId,
+                    contested: (obj["contested"] as? Bool) ?? false,
+                    holderPid: (obj["holderPid"] as? Int) ?? 0,
+                    holderCmd: (obj["holderCmd"] as? String) ?? "psionic-qwen4-serve",
+                    reason: obj["reason"] as? String
+                )
+            }
+        } catch {}
+        return ZeratulStackEnsureResult(
+            ok: false,
+            s1ZealotReady: false,
+            s15DragoonReady: false,
+            s2Mode: "offline",
+            s2Model: Self.zeratulModelId,
+            contested: false,
+            holderPid: 0,
+            holderCmd: "",
+            reason: nil
+        )
+    }
+
+    func updateSessionModel(sessionId: String, model: String, provider: String) async {
+        let safe = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        _ = try? await requestJson(
+            method: "POST",
+            path: "/api/session/\(safe)/config",
+            body: [
+                "model": model,
+                "provider": provider,
+                "executionStrategy": "zeratul-crafted"
+            ],
+            timeoutSec: 12
+        )
     }
 
     func probeStackStatus() async -> ZeratulStackStatus {

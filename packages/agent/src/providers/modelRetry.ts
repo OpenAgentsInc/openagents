@@ -136,12 +136,18 @@ export function extractNetworkErrorCode(err: unknown): string | undefined {
   if (typeof err !== "object" || err === null) return undefined
   const rec = err as { readonly code?: unknown; readonly cause?: unknown }
   if (typeof rec.code === "string" && rec.code.trim().length > 0) {
-    return rec.code.trim()
+    const trimmed = rec.code.trim()
+    if (trimmed === "ConnectionRefused") return "ECONNREFUSED"
+    if (trimmed === "ConnectionClosed") return "ECONNRESET"
+    return trimmed
   }
   if (typeof rec.cause === "object" && rec.cause !== null) {
     const inner = (rec.cause as { readonly code?: unknown }).code
     if (typeof inner === "string" && inner.trim().length > 0) {
-      return inner.trim()
+      const trimmed = inner.trim()
+      if (trimmed === "ConnectionRefused") return "ECONNREFUSED"
+      if (trimmed === "ConnectionClosed") return "ECONNRESET"
+      return trimmed
     }
   }
   if (err instanceof Error) {
@@ -150,6 +156,7 @@ export function extractNetworkErrorCode(err: unknown): string | undefined {
         `${err.name} ${err.message}`
       )
     if (codeMatch?.[1]) return codeMatch[1]
+    if (/unable to connect|connection refused/i.test(err.message)) return "ECONNREFUSED"
   }
   return undefined
 }
@@ -166,7 +173,7 @@ export function isRetryableNetworkError(err: unknown): boolean {
       : ""
   const combined = `${err.name} ${err.message} ${code} ${causeMsg}`
   if (isCertificateFailureText(combined)) return false
-  return /ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_SOCKET|fetch failed|network|socket hang up/i.test(
+  return /ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|ConnectionRefused|ConnectionClosed|unable to connect|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_SOCKET|fetch failed|network|socket hang up/i.test(
     combined
   )
 }

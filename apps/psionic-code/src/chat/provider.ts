@@ -1,7 +1,7 @@
 import os from "node:os"
 import * as Effect from "effect/Effect"
 import {
-  ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
+  ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID, OPENAGENTS_PQ4A_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -840,16 +840,18 @@ export const resolveChatSelection = (
         fallbackStrategy: "zeratul-crafted" | "kv-append"
       ): Promise<ResolvedChatSelection | undefined> => {
         if (!cloudCapabilities.cloudEnabled || mode === "local") return undefined
-        const matchedConf = matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+        // Automatic non-ZDR fallback uses fast Cloud PQ4A (`openagents/pq4a`) so turns respond in ~1s
+        // instead of stalling on saturated confidential TEE nodes (explicit `--zdr` / `openagents/pq4a-confidential` remains fail-closed on TEE).
+        const matchedCloudPq4a = matchCatalogModel(catalog, OPENAGENTS_PQ4A_MODEL_ID)
         const hasCloudCreds =
           Boolean(cloudAuth?.accessToken) ||
           Boolean(readEnv(env, "OPENAGENTS_TOKEN")) ||
           Boolean(readEnv(env, "OPENAGENTS_API_KEY"))
-        if (!matchedConf && !hasCloudCreds) {
+        if (!matchedCloudPq4a && !hasCloudCreds) {
           return undefined
         }
         options.onProgress?.(
-          `${reason} — falling back to Cloud PQ4A (${OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID})…`
+          `${reason} — falling back to Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})…`
         )
         if (options.fetchImpl === undefined) {
           void ensureZeratulStackReady({
@@ -859,32 +861,32 @@ export const resolveChatSelection = (
             onProgress: options.onProgress
           }).catch(() => undefined)
         }
-        if (matchedConf) {
+        if (matchedCloudPq4a) {
           return applyRequestedStrategy({
             mode,
             cloudAuth,
             endpoint: {
-              ...optionToEndpoint(matchedConf),
-              model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+              ...optionToEndpoint(matchedCloudPq4a),
+              model: OPENAGENTS_PQ4A_MODEL_ID,
               executionStrategy: fallbackStrategy
             },
             catalog
           })
         }
         try {
-          const explicitConf = cloudCapabilities.resolveExplicitCloudSelection({
-            explicitModel: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+          const explicitCloudPq4a = cloudCapabilities.resolveExplicitCloudSelection({
+            explicitModel: OPENAGENTS_PQ4A_MODEL_ID,
             mode,
             cloudAuth,
             catalog,
             env
           })
-          if (explicitConf) {
+          if (explicitCloudPq4a) {
             return applyRequestedStrategy({
-              ...explicitConf,
+              ...explicitCloudPq4a,
               endpoint: {
-                ...explicitConf.endpoint,
-                model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                ...explicitCloudPq4a.endpoint,
+                model: OPENAGENTS_PQ4A_MODEL_ID,
                 executionStrategy: fallbackStrategy
               }
             })
@@ -899,23 +901,26 @@ export const resolveChatSelection = (
         const isPq4aFamily = isZeratulTarget || matched.id === "local/pq4a" || matched.provider === "psionic-pq4a" || matched.localPsionic?.kind === "pq4a"
         const fallbackStrategy: "zeratul-crafted" | "kv-append" = isZeratulTarget ? "zeratul-crafted" : "kv-append"
         const localSpec = matched.localPsionic ?? (options.fetchImpl === undefined && (isZeratulTarget || matched.provider === "psionic-local" || matched.provider === "psionic-pq4a" || matched.provider === "psionic-nemochonk" || matched.provider === "psionic-glimmer") ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id) : undefined)
-        const needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
+        let needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
         if (isZeratulTarget) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
         const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined
           ? ensureZeratulStackReady({ homeDir, env: env as NodeJS.ProcessEnv, autoDownload: true, onProgress: options.onProgress }).catch(() => undefined)
           : undefined
 
-        // If local PQ4A (:8093) is currently contested (e.g. benchmark/eval using the single slot
-        // or holding `/tmp/psionic-metal-heavy.lock`), fall back automatically to Cloud PQ4A while
-        // STILL booting local Zealot + Dragoon!
-        if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
+        // Always verify live port liveness & contention (never trust a stale `verifiedLocalPsionicPorts`
+        // entry after a local server restarted or idled out!).
+        if (isPq4aFamily) {
           const targetPort = localSpec?.port ?? 8093
           const contention = await probeLocalPsionicPq4aContention(targetPort, {
             fetchImpl,
             timeoutMs: 350,
             checkHeavyLock: options.fetchImpl === undefined
           })
-          if (contention.contested) {
+          if (!contention.reachable && localSpec !== undefined) {
+            verifiedLocalPsionicPorts.delete(localSpec.port)
+            needsVerify = true
+          }
+          if (contention.contested && cloudCapabilities.cloudEnabled && mode !== "local") {
             if (zealotReadyPromise) await zealotReadyPromise
             const cloudHit = await tryResolveCloudPq4aFallback(
               contention.reason ?? "Local PQ4A is busy",
@@ -1040,14 +1045,14 @@ export const resolveChatSelection = (
                   onProgress: options.onProgress
                 }).catch(() => undefined)
               }
-              const confOpt =
-                matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? firstLive
+              const cloudOpt =
+                matchCatalogModel(catalog, OPENAGENTS_PQ4A_MODEL_ID) ?? firstLive
               return applyRequestedStrategy({
                 mode,
                 cloudAuth,
                 endpoint: {
-                  ...optionToEndpoint(confOpt),
-                  model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                  ...optionToEndpoint(cloudOpt),
+                  model: OPENAGENTS_PQ4A_MODEL_ID,
                   executionStrategy: fallbackStrategy
                 },
                 catalog

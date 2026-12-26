@@ -12,6 +12,14 @@ enum ZeratulNodeKind: String, Codable {
     case error
 }
 
+struct ZeratulLockConflictPrompt: Equatable {
+    let holderPid: Int
+    let holderCmd: String
+    let reason: String
+    var inProgress: Bool = false
+    var progressLabel: String = ""
+}
+
 struct ZeratulLiveApproval {
     let approvalId: String
     let numericId: UInt64
@@ -91,6 +99,25 @@ extension PureGpuDesktopEngine {
                     next.lastSystemOneSummary = prevS1
                 }
                 self.stackStatus = next
+                if self.waitingForLocalMetal && !next.qwen4Contested {
+                    self.waitingForLocalMetal = false
+                    self.zeratulActivity = "Local Metal free — securing local PQ4A..."
+                    let secured = await self.daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
+                    self.stackStatus = await self.daemonClient.probeStackStatus()
+                    if secured.s2Mode == "local" {
+                        self.lockConflictPrompt = nil
+                        self.activeSessionProvider = "psionic-local"
+                        self.activeSessionModel = ZeratulDaemonClient.zeratulModelId
+                        if let sid = self.activeSessionId {
+                            await self.daemonClient.updateSessionModel(
+                                sessionId: sid,
+                                model: ZeratulDaemonClient.zeratulModelId,
+                                provider: "psionic-local"
+                            )
+                        }
+                        self.zeratulActivity = "Local Metal PQ4A secured"
+                    }
+                }
                 if next.daemonConnected, let sessions = try? await self.daemonClient.listSessions(limit: 6) {
                     self.recentSessions = sessions
                     if let sid = self.activeSessionId,
@@ -117,9 +144,22 @@ extension PureGpuDesktopEngine {
 
     func connectAndBootstrapZeratul() async {
         do {
+            zeratulActivity = "Setting up Zeratul stack (Daemon + PQ4A + Zealot + Dragoon)..."
             _ = try await daemonClient.ensureConnected(allowAutostart: true)
+            let ensured = await daemonClient.ensureStackReady(action: "check", allowDaemonRestart: true)
             var st = await daemonClient.probeStackStatus()
-            st.lastSystemOneSummary = stackStatus.lastSystemOneSummary
+            if ensured.contested {
+                let reason = ensured.reason ?? "Local Metal PQ4A is busy with another process"
+                st.lastSystemOneSummary = "\(reason) — awaiting choice"
+                lockConflictPrompt = ZeratulLockConflictPrompt(
+                    holderPid: ensured.holderPid,
+                    holderCmd: ensured.holderCmd.isEmpty ? "psionic-qwen4-serve" : ensured.holderCmd,
+                    reason: reason
+                )
+            } else {
+                lockConflictPrompt = nil
+                st.lastSystemOneSummary = stackStatus.lastSystemOneSummary
+            }
             stackStatus = st
 
             let existing = (try? await daemonClient.listSessions(limit: 6)) ?? []
@@ -137,6 +177,64 @@ extension PureGpuDesktopEngine {
             zeratulTurnStatus = "error"
             zeratulActivity = "Daemon offline"
             appendZeratulError(error.localizedDescription)
+        }
+    }
+
+    func resolveLockConflictUseCloud() {
+        lockConflictPrompt = nil
+        waitingForLocalMetal = false
+        activeSessionProvider = "openagents"
+        activeSessionModel = "openagents/pq4a"
+        zeratulActivity = "Using Cloud PQ4A (benchmark untouched)"
+        if let sid = activeSessionId {
+            Task { @MainActor [weak self] in
+                await self?.daemonClient.updateSessionModel(
+                    sessionId: sid,
+                    model: "openagents/pq4a",
+                    provider: "openagents"
+                )
+            }
+        }
+    }
+
+    func resolveLockConflictWaitLocal() {
+        let holderDesc = lockConflictPrompt.map { $0.holderPid > 0 ? "pid \($0.holderPid)" : "active process" } ?? "active process"
+        lockConflictPrompt = nil
+        waitingForLocalMetal = true
+        zeratulActivity = "Waiting for local Metal (\(holderDesc)) — benchmark untouched"
+    }
+
+    func resolveLockConflictTakeOver() {
+        guard var prompt = lockConflictPrompt, !prompt.inProgress else { return }
+        prompt.inProgress = true
+        prompt.progressLabel = "Stopping pid \(prompt.holderPid > 0 ? "\(prompt.holderPid)" : "holder") & securing local Metal lock..."
+        lockConflictPrompt = prompt
+        waitingForLocalMetal = false
+        zeratulActivity = prompt.progressLabel
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let res = await self.daemonClient.ensureStackReady(action: "takeover", allowDaemonRestart: false)
+            self.stackStatus = await self.daemonClient.probeStackStatus()
+            if res.s2Mode == "local" {
+                self.lockConflictPrompt = nil
+                self.activeSessionProvider = "psionic-local"
+                self.activeSessionModel = ZeratulDaemonClient.zeratulModelId
+                self.zeratulActivity = "Secured local Metal PQ4A (:8093)"
+                if let sid = self.activeSessionId {
+                    await self.daemonClient.updateSessionModel(
+                        sessionId: sid,
+                        model: ZeratulDaemonClient.zeratulModelId,
+                        provider: "psionic-local"
+                    )
+                }
+            } else {
+                self.lockConflictPrompt = ZeratulLockConflictPrompt(
+                    holderPid: res.holderPid,
+                    holderCmd: res.holderCmd.isEmpty ? "psionic-qwen4-serve" : res.holderCmd,
+                    reason: res.reason ?? "Could not acquire local Metal lock"
+                )
+                self.zeratulActivity = res.reason ?? "Lock takeover did not succeed"
+            }
         }
     }
 
@@ -366,6 +464,29 @@ extension PureGpuDesktopEngine {
         isFollowingTail = true
         scrollToBottomActive = true
 
+        // App-owned pre-turn stack guard: if any local stack component dropped offline while idle,
+        // automatically bring it back up (or route cleanly to fast Cloud PQ4A) before dispatching.
+        let currentStack = await daemonClient.probeStackStatus()
+        stackStatus = currentStack
+        let needsStackWake =
+            !currentStack.daemonConnected ||
+            !currentStack.zealotGateReadyOn8094 ||
+            !currentStack.dragoonReadyOn8095 ||
+            (activeSessionProvider != "openagents" && !currentStack.qwen4WarmOn8093 && !currentStack.qwen4Contested)
+        if needsStackWake {
+            zeratulActivity = "Setting up Zeratul stack (PQ4A + Zealot + Dragoon)..."
+            let ensured = await daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
+            if ensured.contested && lockConflictPrompt == nil {
+                lockConflictPrompt = ZeratulLockConflictPrompt(
+                    holderPid: ensured.holderPid,
+                    holderCmd: ensured.holderCmd.isEmpty ? "psionic-qwen4-serve" : ensured.holderCmd,
+                    reason: ensured.reason ?? "Local PQ4A is busy with another process"
+                )
+            }
+            stackStatus = await daemonClient.probeStackStatus()
+            zeratulActivity = "Routing via S1 Zealot..."
+        }
+
         do {
             try await daemonClient.sendPrompt(
                 sessionId: sid,
@@ -510,7 +631,9 @@ extension PureGpuDesktopEngine {
                 zeratulActivity = sum
                 if sum.contains("Cloud PQ4A") || sum.contains("openagents/pq4a") {
                     activeSessionProvider = "openagents"
-                    activeSessionModel = "openagents/pq4a-confidential"
+                    activeSessionModel = sum.contains("pq4a-confidential")
+                        ? "openagents/pq4a-confidential"
+                        : "openagents/pq4a"
                 }
             } else if !sum.isEmpty {
                 zeratulActivity = sum

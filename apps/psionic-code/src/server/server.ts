@@ -55,6 +55,7 @@ import { getCuratedBundledSkills, type DiscoveredSkillEntry } from "../skills/di
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  ensureDaemonZeratulStack,
   makeChatSessionDriver,
   type DaemonSessionFactory,
   type DaemonSessionFactoryContext
@@ -467,6 +468,34 @@ export class PsionicDaemonServer {
           driver,
           drivers: self.options.drivers,
           fallbackWebHandler: async (req) => {
+            const reqUrl = new URL(req.url)
+            if (
+              (reqUrl.pathname === "/api/stack/ensure" || reqUrl.pathname === "/stack/ensure") &&
+              req.method === "POST"
+            ) {
+              let action: "check" | "takeover" = "check"
+              try {
+                const body = (await req.json()) as { readonly action?: unknown } | null
+                if (body && body.action === "takeover") {
+                  action = "takeover"
+                }
+              } catch {
+                // empty body defaults to non-destructive "check"
+              }
+              const res = await ensureDaemonZeratulStack({
+                homeDir: self.options.homeDir,
+                mode: self.options.mode,
+                fetchImpl: self.options.fetchImpl,
+                action
+              })
+              return new Response(JSON.stringify(res), {
+                status: 200,
+                headers: {
+                  "content-type": "application/json; charset=utf-8",
+                  "cache-control": "no-store"
+                }
+              })
+            }
             if (
               typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
               __PSIONIC_FEATURE_WALLET__ &&
