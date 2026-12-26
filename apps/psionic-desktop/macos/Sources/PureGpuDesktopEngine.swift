@@ -926,21 +926,21 @@ final class PureGpuDesktopEngine {
 
         switch theme {
         case .psionic:
-            cGround   = SIMD4<Float>(0.016, 0.031, 0.067, 1.00) // UNN #040811
-            cCard     = SIMD4<Float>(0.031, 0.063, 0.118, 0.88)
-            cCardUser = SIMD4<Float>(0.051, 0.098, 0.180, 0.92)
-            cWell     = SIMD4<Float>(0.018, 0.036, 0.072, 0.90)
-            cBtn      = SIMD4<Float>(0.045, 0.090, 0.165, 0.92)
-            cBtnPrim  = SIMD4<Float>(0.055, 0.165, 0.275, 0.95)
-            cIce      = SIMD4<Float>(0.729, 0.902, 0.992, 1.00)
-        case .darklit:
             cGround   = SIMD4<Float>(0.000, 0.000, 0.000, 1.00) // Obsidian #000000
-            cCard     = SIMD4<Float>(0.048, 0.052, 0.062, 0.92)
-            cCardUser = SIMD4<Float>(0.075, 0.082, 0.098, 0.94)
-            cWell     = SIMD4<Float>(0.022, 0.024, 0.030, 0.94)
-            cBtn      = SIMD4<Float>(0.070, 0.076, 0.090, 0.94)
-            cBtnPrim  = SIMD4<Float>(0.105, 0.125, 0.160, 0.96)
-            cIce      = SIMD4<Float>(0.880, 0.910, 0.950, 1.00)
+            cCard     = SIMD4<Float>(0.043, 0.046, 0.054, 0.94) // Darklit #0B0C0E
+            cCardUser = SIMD4<Float>(0.064, 0.068, 0.078, 0.95) // Elevated graphite #101114
+            cWell     = SIMD4<Float>(0.018, 0.020, 0.024, 0.96) // Deep black well #050506
+            cBtn      = SIMD4<Float>(0.066, 0.070, 0.080, 0.95) // Charcoal control #111214
+            cBtnPrim  = SIMD4<Float>(0.046, 0.094, 0.136, 0.96) // Focused cyan-obsidian primary CTA
+            cIce      = SIMD4<Float>(0.915, 0.935, 0.960, 1.00) // Crisp off-white ink
+        case .darklit:
+            cGround   = SIMD4<Float>(0.000, 0.000, 0.000, 1.00) // Pure #000000
+            cCard     = SIMD4<Float>(0.042, 0.044, 0.049, 0.95)
+            cCardUser = SIMD4<Float>(0.062, 0.065, 0.072, 0.96)
+            cWell     = SIMD4<Float>(0.016, 0.017, 0.020, 0.96)
+            cBtn      = SIMD4<Float>(0.062, 0.065, 0.072, 0.95)
+            cBtnPrim  = SIMD4<Float>(0.088, 0.096, 0.112, 0.96)
+            cIce      = SIMD4<Float>(0.930, 0.940, 0.955, 1.00)
         case .arcade:
             cGround   = SIMD4<Float>(0.028, 0.016, 0.058, 1.00)
             cCard     = SIMD4<Float>(0.062, 0.036, 0.118, 0.89)
@@ -1545,16 +1545,16 @@ final class PureGpuDesktopEngine {
                                 pushSlab(
                                     x: rx, y: ry, w: rw, h: rh,
                                     clip: bodyClip,
-                                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.88 * a),
+                                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.92 * a),
                                     accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
-                                    radius: 9, kind: 1, border: 0.30 * a
+                                    radius: 9, kind: 1, border: 0.28 * a
                                 )
                             case .headerBand:
                                 let hFill = SIMD4<Float>(
-                                    cBtn.x * 0.72 + cAccent.x * 0.14,
-                                    cBtn.y * 0.72 + cAccent.y * 0.14,
-                                    cBtn.z * 0.72 + cAccent.z * 0.14,
-                                    0.86 * a
+                                    cBtn.x * 0.92 + cAccent.x * 0.03,
+                                    cBtn.y * 0.92 + cAccent.y * 0.03,
+                                    cBtn.z * 0.92 + cAccent.z * 0.03,
+                                    0.92 * a
                                 )
                                 pushSlab(
                                     x: rx, y: ry, w: rw, h: rh,
@@ -1567,7 +1567,7 @@ final class PureGpuDesktopEngine {
                                 pushSlab(
                                     x: rx, y: ry, w: rw, h: rh,
                                     clip: bodyClip,
-                                    fill: SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.032 * a),
+                                    fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.024 * a),
                                     accent: cAccent,
                                     radius: 0, kind: 6, border: 0
                                 )
@@ -1575,7 +1575,7 @@ final class PureGpuDesktopEngine {
                                 pushSlab(
                                     x: rx, y: ry, w: rw, h: rh,
                                     clip: bodyClip,
-                                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.38 * a),
+                                    fill: SIMD4<Float>(0.72, 0.78, 0.86, 0.20 * a),
                                     accent: cAccent,
                                     radius: 0, kind: 6, border: 0
                                 )
@@ -1583,7 +1583,7 @@ final class PureGpuDesktopEngine {
                                 pushSlab(
                                     x: rx, y: ry, w: rw, h: rh,
                                     clip: bodyClip,
-                                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.15 * a),
+                                    fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075 * a),
                                     accent: cAccent,
                                     radius: 0, kind: 6, border: 0
                                 )
@@ -1597,9 +1597,9 @@ final class PureGpuDesktopEngine {
                             pushSlab(
                                 x: leftColX + pr.rect.x, y: cardTop + pr.rect.y + slideY, w: pr.rect.z, h: pr.rect.w,
                                 clip: bodyClip,
-                                fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.94 * a),
-                                accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
-                                radius: 5, kind: 6, border: 0.40 * a
+                                fill: SIMD4<Float>(0.072, 0.076, 0.088, 0.94 * a),
+                                accent: SIMD4<Float>(0.55, 0.62, 0.72, a),
+                                radius: 5, kind: 6, border: 0.24 * a
                             )
                         }
                         var cursorX: Float = leftColX + 14
@@ -2202,8 +2202,8 @@ final class PureGpuDesktopEngine {
         } // end else (showcase vs live Zeratul)
 
         // ---- STICKY TOP HEADER BAR ----
-        pushSlab(x: 0, y: 0, w: vw, h: headerH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.88), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
-        pushSlab(x: 0, y: headerH - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.24), accent: cAccent, radius: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: 0, w: vw, h: headerH, clip: fullClip, fill: SIMD4<Float>(0.014, 0.015, 0.018, 0.94), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: headerH - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09), accent: cAccent, radius: 0, kind: 6, border: 0)
 
         // App glyph + Title (shifted cleanly past macOS traffic lights when hosted in fullSizeContentView)
         let brandX: Float = 20 + windowTrafficLightsInsetPt
@@ -2222,16 +2222,16 @@ final class PureGpuDesktopEngine {
         let hudStat = "\(Int(min(120, max(1, smoothedFps))))fps · 3p · \(atlas.glyphCount)g"
         let hudW = atlas.measureWidth(hudStat, style: .monoStat) + 16
         var cursorRight = vw - 20 - hudW
-        pushSlab(x: cursorRight, y: 16, w: hudW, h: 24, clip: fullClip, fill: cWell, accent: cAccent, radius: 7, kind: 6, border: 0.34)
-        pushText(hudStat, x: cursorRight + 8, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+        pushSlab(x: cursorRight, y: 16, w: hudW, h: 24, clip: fullClip, fill: cWell, accent: SIMD4<Float>(0.42, 0.45, 0.52, 1.0), radius: 7, kind: 6, border: 0.24)
+        pushText(hudStat, x: cursorRight + 8, baselineY: 31.5, style: .monoStat, color: cMuted, clip: fullClip)
 
         if liveZeratulEnabled {
             let sLabel = showRightSidebar ? "Split" : "Focus"
             let sW = atlas.measureWidth(sLabel, style: .sansSmall) + 20
             cursorRight -= (sW + 8)
             if cursorRight > 340 {
-                pushSlab(x: cursorRight, y: 15, w: sW, h: 26, clip: fullClip, fill: showRightSidebar ? cBtnPrim : cBtn, accent: cAccent, radius: 8, press: hoveredHit == .sidebarToggle ? 0.25 : 0, kind: 2, border: showRightSidebar ? 0.62 : 0.34)
-                pushText(sLabel, x: cursorRight + 10, baselineY: 32, style: .sansSmall, color: showRightSidebar ? cIce : cMuted, clip: fullClip)
+                pushSlab(x: cursorRight, y: 15, w: sW, h: 26, clip: fullClip, fill: cBtn, accent: cAccent, radius: 8, press: hoveredHit == .sidebarToggle ? 0.25 : 0, kind: 2, border: 0.34)
+                pushText(sLabel, x: cursorRight + 10, baselineY: 32, style: .sansSmall, color: showRightSidebar ? cInk : cMuted, clip: fullClip)
                 registerHit(.sidebarToggle, x: cursorRight, y: 15, w: sW, h: 26, role: .button, label: "Toggle sidebar layout")
             }
         }
@@ -2282,8 +2282,8 @@ final class PureGpuDesktopEngine {
         }
 
         // ---- BOTTOM PINNED 3D COMPOSER BAR + INPUT AIRLOCK ----
-        pushSlab(x: 0, y: composerTop, w: vw, h: composerBarH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.92), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
-        pushSlab(x: 0, y: composerTop, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.22), accent: cAccent, radius: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: composerTop, w: vw, h: composerBarH, clip: fullClip, fill: SIMD4<Float>(0.014, 0.015, 0.018, 0.96), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: composerTop, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09), accent: cAccent, radius: 0, kind: 6, border: 0)
 
         let inputX: Float = 20
         let inputY: Float = composerTop + 10
@@ -2365,8 +2365,8 @@ final class PureGpuDesktopEngine {
                     x: badgeX, y: badgeY, w: tabBadgeW, h: 22,
                     clip: fullClip,
                     fill: cBtn,
-                    accent: cAccent,
-                    radius: 6, kind: 6, border: 0.34
+                    accent: SIMD4<Float>(0.50, 0.54, 0.62, 1.0),
+                    radius: 6, kind: 6, border: 0.24
                 )
                 let tabLbl = "Tab ⇥"
                 pushText(
