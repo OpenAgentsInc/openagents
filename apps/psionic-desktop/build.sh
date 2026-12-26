@@ -38,6 +38,22 @@ clang -std=c11 -O2 -Wall -Wextra \
   -c "$macos_dir/coalesce-ui3d-bridge.c" \
   -o "$obj_dir/coalesce-ui3d-bridge.o"
 
+echo "==> [1.5/4] Compiling #authority Coax 3D JARVIS UI kernel (zeratul-workbench-3d.coax -> C11)..."
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zeratul-workbench-3d.coax" \
+  --release --library \
+  --header "$gen_dir/zeratul_workbench_3d.h" \
+  > "$gen_dir/zeratul_workbench_3d.c"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -ffp-contract=off -fno-fast-math \
+  -I"$macos_dir" -I"$gen_dir" \
+  -c "$gen_dir/zeratul_workbench_3d.c" \
+  -o "$obj_dir/zeratul_workbench_3d.o"
+
+clang -std=c11 -O2 -Wall -Wextra \
+  -I"$repo_dir/apps/psionic-mobile/ios" -I"$gen_dir" \
+  -c "$repo_dir/apps/psionic-mobile/ios/zeratul-jarvis-bridge.c" \
+  -o "$obj_dir/zeratul-jarvis-bridge.o"
+
 echo "==> [2/4] Compiling PureGpuDesktopShaders.metal..."
 cp "$macos_dir/Shaders/PureGpuDesktopShaders.metal" "$resources_dir/PureGpuDesktopShaders.metal"
 if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
@@ -132,14 +148,18 @@ swiftc -O \
   -parse-as-library \
   -import-objc-header "$macos_dir/Bridge.h" \
   -I "$macos_dir" \
+  -I "$repo_dir/apps/psionic-mobile/ios" \
   -I "$gen_dir" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
+  "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
   "$macos_dir/Sources/PureGpuZeratulController.swift" \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \
+  "$obj_dir/zeratul_workbench_3d.o" \
+  "$obj_dir/zeratul-jarvis-bridge.o" \
   -framework AppKit \
   -framework Metal \
   -framework MetalKit \

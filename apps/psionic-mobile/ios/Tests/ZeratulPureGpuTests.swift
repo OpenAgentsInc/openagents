@@ -311,6 +311,23 @@ final class ZeratulPureGpuTests: XCTestCase {
         XCTAssertFalse(reply.lowercased().contains("apple intelligence"), "Must never impersonate Apple Intelligence")
         XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)
 
+        // 5. JARVIS UI Navigation enabled by default, zero dock clutter at rest, real pink + 3D dog floor dock & restore
+        XCTAssertEqual(cui3d_bridge_jarvis_snapshot().jarvis_enabled, 1, "JARVIS UI nav must be enabled by default")
+        XCTAssertFalse(vc.shouldShowJarvisFloorDock, "3D floor dock must stay hidden at rest")
+        let handledCoding = await vc.handleJarvisUtteranceIfApplicable("Write a TypeScript function to sum numbers")
+        XCTAssertFalse(handledCoding, "Coding prompts must pass through to Zeratul agent")
+        let handledPink = await vc.handleJarvisUtteranceIfApplicable("Do voice, make it pink")
+        XCTAssertTrue(handledPink)
+        XCTAssertEqual(cui3d_bridge_jarvis_snapshot().accent_code, 1)
+        let handledDog = await vc.handleJarvisUtteranceIfApplicable("Open up a browser pane. Minimize it as a 3D model of a dog on the floor grid")
+        XCTAssertTrue(handledDog)
+        XCTAssertEqual(cui3d_bridge_jarvis_snapshot().floor_count, 1)
+        XCTAssertEqual(cui3d_bridge_jarvis_snapshot().floor_objs.0.mesh_id, 1)
+        XCTAssertTrue(vc.shouldShowJarvisFloorDock)
+        XCTAssertTrue(cui3d_bridge_jarvis_restore_floor_slot(0))
+        XCTAssertEqual(cui3d_bridge_jarvis_snapshot().floor_count, 0)
+        cui3d_bridge_jarvis_reset(true)
+
         try? FileManager.default.removeItem(at: tmpDir)
     }
 }

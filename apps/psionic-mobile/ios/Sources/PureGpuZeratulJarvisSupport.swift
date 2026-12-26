@@ -33,7 +33,8 @@ extension PureGpuZeratulViewController {
     func bootstrapJarvisIfConfigured() {
         let env = ProcessInfo.processInfo.environment
         let flag = (env["OA_UI_JARVIS_ENABLED"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let enabled = flag == "1" || flag == "true" || flag == "on" || env["PSIONIC_JARVIS_BOOT_UTTERANCES"] != nil
+        let disabled = flag == "0" || flag == "false" || flag == "off"
+        let enabled = !disabled || env["PSIONIC_JARVIS_BOOT_UTTERANCES"] != nil
         cui3d_bridge_jarvis_reset(enabled)
 
         #if DEBUG
@@ -65,13 +66,23 @@ extension PureGpuZeratulViewController {
 
     var activeJarvisAccentColor: SIMD4<Float> {
         let snap = cui3d_bridge_jarvis_snapshot()
-        guard snap.jarvis_enabled != 0 else { return cAccent }
+        guard snap.jarvis_enabled != 0 && snap.accent_code != 0 else { return cAccent }
         return SIMD4<Float>(snap.accent_r, snap.accent_g, snap.accent_b, 1.0)
     }
 
-    var currentJarvisDockHeightPt: Float {
+    var shouldShowJarvisFloorDock: Bool {
         let snap = cui3d_bridge_jarvis_snapshot()
-        guard snap.jarvis_enabled != 0 else { return 0 }
+        guard snap.jarvis_enabled != 0 else { return false }
+        return snap.floor_count > 0
+            || snap.has_pending_confirm != 0
+            || snap.can_undo != 0
+            || snap.accent_code != 0
+            || snap.pane_count != 4
+    }
+
+    var currentJarvisDockHeightPt: Float {
+        guard shouldShowJarvisFloorDock else { return 0 }
+        let snap = cui3d_bridge_jarvis_snapshot()
         return snap.has_pending_confirm != 0 ? 156.0 : 118.0
     }
 
@@ -159,6 +170,13 @@ extension PureGpuZeratulViewController {
             appendJarvisSystemNote(ok ? "Undid last workspace action." : "Nothing to undo.")
             return true
         }
+        if (lower.contains("restore browser") || lower.contains("restore dog") || lower.contains("restore pane") || lower == "restore")
+            && snap.floor_count > 0
+        {
+            let ok = cui3d_bridge_jarvis_restore_floor_slot(0)
+            appendJarvisSystemNote(ok ? "Restored pane from 3D floor grid." : "No minimized 3D floor pane to restore.")
+            return true
+        }
 
         if lower.contains("what can i configure") || lower.contains("configurable") || lower.contains("what's locked") {
             appendJarvisSystemNote("Configurable: voice_enabled, theme_accent, reduced_motion · Locked: permission_mode_default (bypassPermissions)")
@@ -193,24 +211,37 @@ extension PureGpuZeratulViewController {
                 $0.key_id = Self.cfgVoice
                 $0.value_code = 1
             }
+        } else if lower.contains("turn off voice") || lower.contains("disable voice") || lower.contains("stop voice") {
+            pushOp {
+                $0.op = Self.uicmdOpConfigSet
+                $0.key_id = Self.cfgVoice
+                $0.value_code = 0
+            }
         }
-        if lower.contains("pink") {
+        let asksTheme = lower.contains("make it ") || lower.contains("turn it ") || lower.contains("theme") || lower.contains("accent") || lower.contains("color") || lower == "pink" || lower == "amber" || lower == "emerald" || lower == "cyan"
+        if asksTheme && lower.contains("pink") {
             pushOp {
                 $0.op = Self.uicmdOpConfigSet
                 $0.key_id = Self.cfgThemeAccent
                 $0.value_code = 1
             }
-        } else if lower.contains("amber") {
+        } else if asksTheme && lower.contains("amber") {
             pushOp {
                 $0.op = Self.uicmdOpConfigSet
                 $0.key_id = Self.cfgThemeAccent
                 $0.value_code = 2
             }
-        } else if lower.contains("emerald") {
+        } else if asksTheme && lower.contains("emerald") {
             pushOp {
                 $0.op = Self.uicmdOpConfigSet
                 $0.key_id = Self.cfgThemeAccent
                 $0.value_code = 3
+            }
+        } else if lower.contains("reset theme") || (asksTheme && (lower.contains("cyan") || lower.contains("default") || lower.contains("blue"))) {
+            pushOp {
+                $0.op = Self.uicmdOpConfigSet
+                $0.key_id = Self.cfgThemeAccent
+                $0.value_code = 0
             }
         }
 
@@ -289,6 +320,8 @@ extension PureGpuZeratulViewController {
         let after = cui3d_bridge_jarvis_snapshot()
         if after.voice_enabled != 0 && !voiceModePinned {
             voiceModePinned = true
+        } else if after.voice_enabled == 0 && lower.contains("voice") {
+            voiceModePinned = false
         }
 
         switch rc {
@@ -321,7 +354,7 @@ extension PureGpuZeratulViewController {
         hitJarvisUndoRect = .zero
 
         let snap = cui3d_bridge_jarvis_snapshot()
-        guard snap.jarvis_enabled != 0 else { return }
+        guard shouldShowJarvisFloorDock else { return }
 
         let accent = SIMD4<Float>(snap.accent_r, snap.accent_g, snap.accent_b, 1.0)
         var curY = dockTop

@@ -76,6 +76,10 @@ final class PureGpuDesktopEngine {
         case lockUseCloud
         case lockWaitLocal
         case lockTakeOver
+        case jarvisFloorSlot(Int)
+        case jarvisConfirmAccept
+        case jarvisConfirmCancel
+        case jarvisUndo
 
         var a11yId: String {
             switch self {
@@ -110,6 +114,10 @@ final class PureGpuDesktopEngine {
             case .lockUseCloud: return "lockUseCloud"
             case .lockWaitLocal: return "lockWaitLocal"
             case .lockTakeOver: return "lockTakeOver"
+            case .jarvisFloorSlot(let i): return "jarvisFloorSlot_\(i)"
+            case .jarvisConfirmAccept: return "jarvisConfirmAccept"
+            case .jarvisConfirmCancel: return "jarvisConfirmCancel"
+            case .jarvisUndo: return "jarvisUndo"
             }
         }
     }
@@ -181,7 +189,7 @@ final class PureGpuDesktopEngine {
         let tokenIndex: Int
     }
 
-    private struct ChatStreamCard {
+    struct ChatStreamCard {
         let isUser: Bool
         let label: String
         let tokens: [StyledToken]
@@ -347,7 +355,7 @@ final class PureGpuDesktopEngine {
     private var copiedAt: Double?
     private var copyMorph: Float = 0.0
 
-    private(set) var voiceSpectrumLive: Bool = false
+    var voiceSpectrumLive: Bool = false
     private var voiceBarsSmooth: [Float] = Array(repeating: 0, count: 16)
 
     // Button press springs
@@ -366,7 +374,7 @@ final class PureGpuDesktopEngine {
     // Stream state
     var streamPaused: Bool = false
     private var nextTokenAt: Double = 0.04
-    private var cards: [ChatStreamCard] = []
+    var cards: [ChatStreamCard] = []
 
     // Dynamic hit map populated every frame (reversed order = topmost painted wins)
     private var hitRects: [HitTarget: CGRect] = [:]
@@ -434,6 +442,7 @@ final class PureGpuDesktopEngine {
         self.approvalBroker = cui3d_bridge_zeratul_approval_init(1001, 4200)
 
         seedInitialStream()
+        bootstrapDesktopJarvis()
     }
 
     private static func configureAlphaBlend(_ att: MTLRenderPipelineColorAttachmentDescriptor, pixelFormat: MTLPixelFormat) {
@@ -570,6 +579,9 @@ final class PureGpuDesktopEngine {
     func submitPrompt(_ rawPrompt: String) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if handleDesktopJarvisUtteranceIfApplicable(trimmed) {
+            return
+        }
         if liveZeratulEnabled {
             Task { @MainActor [weak self] in
                 await self?.sendPromptToZeratul(trimmed)
@@ -668,10 +680,13 @@ final class PureGpuDesktopEngine {
         switch hit {
         case .themePsionic:
             theme = .psionic
+            resetDesktopJarvisAccentToDefault()
         case .themeDarklit:
             theme = .darklit
+            resetDesktopJarvisAccentToDefault()
         case .themeArcade:
             theme = .arcade
+            resetDesktopJarvisAccentToDefault()
         case .permissionChip:
             permissionMode = permissionMode.next()
             if liveZeratulEnabled, let sid = activeSessionId {
@@ -721,6 +736,14 @@ final class PureGpuDesktopEngine {
             resolveLockConflictWaitLocal()
         case .lockTakeOver:
             resolveLockConflictTakeOver()
+        case .jarvisFloorSlot(let idx):
+            handleJarvisFloorSlotClick(idx)
+        case .jarvisConfirmAccept:
+            handleJarvisConfirmAccept()
+        case .jarvisConfirmCancel:
+            handleJarvisConfirmCancel()
+        case .jarvisUndo:
+            handleJarvisUndoClick()
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -918,7 +941,8 @@ final class PureGpuDesktopEngine {
         let cBtnDanger = SIMD4<Float>(0.185, 0.045, 0.058, 0.94)
         let cInk = SIMD4<Float>(tg.ink_primary.x, tg.ink_primary.y, tg.ink_primary.z, 1.0)
         let cMuted = SIMD4<Float>(tg.ink_muted.x, tg.ink_muted.y, tg.ink_muted.z, 1.0)
-        let cAccent = SIMD4<Float>(tg.accent_tint.x, tg.accent_tint.y, tg.accent_tint.z, 1.0)
+        let baseAccent = SIMD4<Float>(tg.accent_tint.x, tg.accent_tint.y, tg.accent_tint.z, 1.0)
+        let cAccent = activeDesktopJarvisAccentColor(base: baseAccent)
         let cIce: SIMD4<Float>
         let cOk = SIMD4<Float>(tg.sem_ok.x, tg.sem_ok.y, tg.sem_ok.z, 1.0)
         let cWarn = SIMD4<Float>(tg.sem_warn.x, tg.sem_warn.y, tg.sem_warn.z, 1.0)
@@ -1120,8 +1144,9 @@ final class PureGpuDesktopEngine {
         let headerH: Float = 56
         let composerBarH: Float = 62
         let composerTop = vh - composerBarH
+        let jarvisDockH = currentDesktopJarvisDockHeightPt
         let bodyTop = headerH + 12
-        let bodyBottom = composerTop - 10
+        let bodyBottom = composerTop - 10 - jarvisDockH
         let bodyH = max(bodyBottom - bodyTop, 160)
 
         let twoCol = vw >= 940 && (!liveZeratulEnabled || showRightSidebar)
@@ -2271,11 +2296,37 @@ final class PureGpuDesktopEngine {
             }
         }
 
+        // Optional Pure-GPU 3D JARVIS Floor Grid Dock right above the composer
+        if jarvisDockH > 0 {
+            renderDesktopJarvisFloorDock(
+                dockX: leftColX,
+                dockTop: bodyBottom + 8,
+                dockW: leftColW,
+                fullClip: fullClip,
+                cCard: cCard,
+                cWell: cWell,
+                cBtn: cBtn,
+                cBtnPrim: cBtnPrim,
+                cInk: cInk,
+                cMuted: cMuted,
+                cWarn: cWarn,
+                pushSlab: { x, y, w, h, clip, fill, accent, radius, bevel, press, kind, morph, border, ringProg in
+                    pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: accent, radius: radius, bevel: bevel, press: press, kind: kind, morph: morph, border: border, ringProg: ringProg)
+                },
+                pushText: { text, x, baselineY, style, color, clip in
+                    pushText(text, x: x, baselineY: baselineY, style: style, color: color, clip: clip)
+                },
+                registerHit: { target, x, y, w, h, role, label in
+                    registerHit(target, x: x, y: y, w: w, h: h, role: role, label: label)
+                }
+            )
+        }
+
         // Optional "↓ Latest" floating pill when scrolled up
         if !isFollowingTail {
             let lw: Float = 94
             let lx = leftColX + (leftColW - lw) * 0.5
-            let ly = composerTop - 38
+            let ly = bodyBottom - 34
             pushSlab(x: lx, y: ly, w: lw, h: 28, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 14, press: pressLatest, kind: 2, border: 0.72)
             pushText("↓ Latest", x: lx + (lw - atlas.measureWidth("↓ Latest", style: .sansSmall)) * 0.5, baselineY: ly + 18.5, style: .sansSmall, color: cIce, clip: fullClip)
             registerHit(.latestPill, x: lx, y: ly, w: lw, h: 28, role: .button, label: "Jump to latest message")
