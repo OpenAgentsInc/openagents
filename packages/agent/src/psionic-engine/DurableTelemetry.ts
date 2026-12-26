@@ -21,7 +21,8 @@ const ALL_ZERO_SPAN_ID = "0".repeat(16)
 
 /**
  * Closed 34-field OpenTelemetry & structured log allowlist shared 1:1 with
- * `@openagentsinc/coalesce/server`, `laravel/rust-framework`, and `laravel/go-framework`.
+ * `@openagentsinc/effuse/server` (and re-exported by `@openagentsinc/coalesce/server`),
+ * `laravel/rust-framework`, and `laravel/go-framework`.
  */
 export const DURABLE_TELEMETRY_EXPORTED_FIELDS = [
   "action",

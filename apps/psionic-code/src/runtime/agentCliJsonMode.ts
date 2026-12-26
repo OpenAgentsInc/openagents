@@ -192,32 +192,199 @@ function isDirectory(candidate: string): boolean {
   }
 }
 
-function candidateDocsDirsForAnchor(anchor: string, isUi: boolean): ReadonlyArray<string> {
-  const pkgName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
-  const monorepoRel = isUi
-    ? path.join("packages", "ui", "docs")
-    : path.join("packages", "coalesce", "docs")
+export type BundledOfflineDocsPackageType = "effuse" | "coalesce" | "ui"
+
+export type BundledOfflineDocsPackageName =
+  | "@openagentsinc/effuse"
+  | "@openagentsinc/coalesce"
+  | "@openagentsinc/ui"
+
+const DOCS_PACKAGE_METADATA: Readonly<
+  Record<
+    BundledOfflineDocsPackageType,
+    {
+      readonly packageName: BundledOfflineDocsPackageName
+      readonly monorepoSubdir: string
+      readonly cliSiblingPackageName: string | null
+      readonly siblingDirName: string
+    }
+  >
+> = {
+  effuse: {
+    packageName: "@openagentsinc/effuse",
+    monorepoSubdir: path.join("packages", "effuse", "docs"),
+    cliSiblingPackageName: "@openagentsinc/effuse-cli",
+    siblingDirName: "effuse"
+  },
+  coalesce: {
+    packageName: "@openagentsinc/coalesce",
+    monorepoSubdir: path.join("packages", "coalesce", "docs"),
+    cliSiblingPackageName: "@openagentsinc/coalesce-cli",
+    siblingDirName: "coalesce"
+  },
+  ui: {
+    packageName: "@openagentsinc/ui",
+    monorepoSubdir: path.join("packages", "ui", "docs"),
+    cliSiblingPackageName: null,
+    siblingDirName: "ui"
+  }
+}
+
+function normalizeDocsPackageTypeToken(raw: string): BundledOfflineDocsPackageType | null {
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === "effuse" || normalized === "@openagentsinc/effuse") return "effuse"
+  if (normalized === "coalesce" || normalized === "@openagentsinc/coalesce") return "coalesce"
+  if (normalized === "ui" || normalized === "@openagentsinc/ui") return "ui"
+  return null
+}
+
+function readAnchorPackageName(anchor: string): string | null {
+  const pkgJsonPath = path.join(anchor, "package.json")
+  try {
+    const parsed = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as {
+      readonly name?: unknown
+    }
+    return typeof parsed.name === "string" ? parsed.name : null
+  } catch {
+    return null
+  }
+}
+
+function candidateDocsDirsForAnchor(
+  anchor: string,
+  packageType: BundledOfflineDocsPackageType
+): ReadonlyArray<string> {
+  const meta = DOCS_PACKAGE_METADATA[packageType]
   const out: Array<string> = []
 
   const pkgJsonPath = path.join(anchor, "package.json")
   if (fs.existsSync(pkgJsonPath)) {
     try {
       const req = createRequire(pkgJsonPath)
-      const resolvedPkgJson = req.resolve(`${pkgName}/package.json`)
+      const resolvedPkgJson = req.resolve(`${meta.packageName}/package.json`)
       out.push(path.join(path.dirname(resolvedPkgJson), "docs"))
     } catch {
       // Fall back to direct node_modules and workspace layout checks
     }
   }
 
-  out.push(path.join(anchor, "node_modules", ...pkgName.split("/"), "docs"))
-  out.push(path.join(anchor, monorepoRel))
+  out.push(path.join(anchor, "node_modules", ...meta.packageName.split("/"), "docs"))
+  out.push(path.join(anchor, meta.monorepoSubdir))
+
+  const anchorPkgName = readAnchorPackageName(anchor)
+  if (anchorPkgName === meta.packageName) {
+    out.push(path.join(anchor, "docs"))
+  } else if (meta.cliSiblingPackageName !== null && anchorPkgName === meta.cliSiblingPackageName) {
+    out.push(path.resolve(anchor, "..", meta.siblingDirName, "docs"))
+  } else if (packageType === "ui" && anchorPkgName === "@openagentsinc/coalesce") {
+    out.push(path.resolve(anchor, "..", "ui", "docs"))
+  }
+
   return out
+}
+
+export type ParsedDocsCliFlags =
+  | {
+      readonly ok: true
+      readonly packageType: BundledOfflineDocsPackageType
+      readonly topic: string | undefined
+      readonly list: boolean
+      readonly help: boolean
+      readonly json: boolean
+      readonly human: boolean
+      readonly rootDir: string | undefined
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+    }
+
+/**
+ * Pure CLI argument parser for offline framework/UI documentation lookup (`--effuse`,
+ * `--coalesce`, `--ui`, `--package <effuse|coalesce|ui>`, `--list`, `--root <dir>`, `[topic]`).
+ */
+export function parseDocsCliFlag(argv: ReadonlyArray<string>): ParsedDocsCliFlags {
+  let packageType: BundledOfflineDocsPackageType = "effuse"
+  let explicitPackageCount = 0
+  let topic: string | undefined
+  let list = false
+  let help = false
+  let json = false
+  let human = false
+  let rootDir: string | undefined
+
+  const assignPackageType = (next: BundledOfflineDocsPackageType): string | null => {
+    if (explicitPackageCount > 0 && packageType !== next) {
+      return "Conflicting package flags: specify at most one of --effuse, --coalesce, or --ui."
+    }
+    packageType = next
+    explicitPackageCount += 1
+    return null
+  }
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? ""
+    if (arg === "--effuse") {
+      const conflict = assignPackageType("effuse")
+      if (conflict !== null) return { ok: false, error: conflict }
+    } else if (arg === "--coalesce") {
+      const conflict = assignPackageType("coalesce")
+      if (conflict !== null) return { ok: false, error: conflict }
+    } else if (arg === "--ui") {
+      const conflict = assignPackageType("ui")
+      if (conflict !== null) return { ok: false, error: conflict }
+    } else if (arg === "--package" || arg.startsWith("--package=")) {
+      const rawVal = arg.startsWith("--package=") ? arg.slice("--package=".length) : argv[++i]
+      if (!rawVal) {
+        return { ok: false, error: "Missing package name after --package (expected effuse, coalesce, or ui)." }
+      }
+      const parsedPkg = normalizeDocsPackageTypeToken(rawVal)
+      if (parsedPkg === null) {
+        return {
+          ok: false,
+          error: `Unknown docs package "${rawVal}". Expected effuse, coalesce, or ui.`
+        }
+      }
+      const conflict = assignPackageType(parsedPkg)
+      if (conflict !== null) return { ok: false, error: conflict }
+    } else if (arg === "--list") {
+      list = true
+    } else if (arg === "--json") {
+      json = true
+    } else if (arg === "--human") {
+      human = true
+    } else if (arg === "--help" || arg === "-h") {
+      help = true
+    } else if (arg === "--root" || arg.startsWith("--root=")) {
+      const rawRoot = arg.startsWith("--root=") ? arg.slice("--root=".length) : argv[++i]
+      if (!rawRoot || rawRoot.trim().length === 0) {
+        return { ok: false, error: "Missing directory argument after --root." }
+      }
+      rootDir = rawRoot
+    } else if (arg.startsWith("-")) {
+      return { ok: false, error: `Unknown flag: ${arg}` }
+    } else if (topic === undefined) {
+      topic = arg
+    } else {
+      return { ok: false, error: `Unexpected extra positional argument: ${arg}` }
+    }
+  }
+
+  return {
+    ok: true,
+    packageType,
+    topic,
+    list,
+    help,
+    json,
+    human,
+    rootDir
+  }
 }
 
 export interface ResolveBundledOfflineDocsOptions {
   readonly topic?: string | undefined
-  readonly packageType?: "coalesce" | "ui" | undefined
+  readonly packageType?: BundledOfflineDocsPackageType | undefined
   readonly cwd?: string | undefined
   readonly rootDir?: string | undefined
 }
@@ -225,26 +392,27 @@ export interface ResolveBundledOfflineDocsOptions {
 export type BundledOfflineDocsResolution =
   | {
       readonly ok: true
-      readonly packageName: "@openagentsinc/coalesce" | "@openagentsinc/ui"
+      readonly packageName: BundledOfflineDocsPackageName
       readonly docsDir: string
       readonly guidePath: string | null
     }
   | {
       readonly ok: false
-      readonly packageName: "@openagentsinc/coalesce" | "@openagentsinc/ui"
+      readonly packageName: BundledOfflineDocsPackageName
       readonly error: string
       readonly searched: ReadonlyArray<string>
     }
 
 /**
- * Pure offline documentation path resolver for `@openagentsinc/coalesce/docs` and
- * `@openagentsinc/ui/docs` — zero network calls, bounded strictly within workspace roots.
+ * Pure offline documentation path resolver for `@openagentsinc/effuse/docs`,
+ * `@openagentsinc/coalesce/docs`, and `@openagentsinc/ui/docs` — zero network calls,
+ * bounded strictly within workspace roots.
  */
 export function resolveBundledOfflineDocsPath(
   options?: ResolveBundledOfflineDocsOptions
 ): BundledOfflineDocsResolution {
-  const isUi = options?.packageType === "ui"
-  const packageName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
+  const packageType: BundledOfflineDocsPackageType = options?.packageType ?? "effuse"
+  const packageName = DOCS_PACKAGE_METADATA[packageType].packageName
   const searched: Array<string> = []
 
   const checkDir = (candidate: string): string | null => {
@@ -256,7 +424,7 @@ export function resolveBundledOfflineDocsPath(
   let foundDocsDir: string | null = null
   if (typeof options?.rootDir === "string" && options.rootDir.trim().length > 0) {
     const explicitRoot = path.resolve(options.rootDir)
-    for (const cand of candidateDocsDirsForAnchor(explicitRoot, isUi)) {
+    for (const cand of candidateDocsDirsForAnchor(explicitRoot, packageType)) {
       const hit = checkDir(cand)
       if (hit !== null) {
         foundDocsDir = hit
@@ -280,7 +448,7 @@ export function resolveBundledOfflineDocsPath(
     outer: for (const anchor of anchors) {
       if (seen.has(anchor)) continue
       seen.add(anchor)
-      for (const cand of candidateDocsDirsForAnchor(anchor, isUi)) {
+      for (const cand of candidateDocsDirsForAnchor(anchor, packageType)) {
         const hit = checkDir(cand)
         if (hit !== null) {
           foundDocsDir = hit

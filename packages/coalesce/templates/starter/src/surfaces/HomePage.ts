@@ -1,5 +1,5 @@
 import { CoalescePage } from "@openagentsinc/coalesce/server"
-import { Button, InspectorCard, Row, RowList } from "@openagentsinc/ui"
+import { Button, InlinePair, RingGlyph, Row, RowList } from "@openagentsinc/ui/primitives"
 import { Schema } from "effect"
 import type { Html } from "effect/ui/html"
 import { ChirpSchema } from "../models/Chirp.ts"
@@ -8,17 +8,12 @@ export const HomePageProps = Schema.Struct({
   chirps: Schema.Array(ChirpSchema),
   nextCursor: Schema.NullOr(Schema.String)
 })
-export type HomePageProps = typeof HomePageProps.Type
+export type HomePageProps = Schema.Schema.Type<typeof HomePageProps>
 
 export type HomePageMsg =
   | { readonly _tag: "DraftChanged"; readonly body: string }
   | { readonly _tag: "Submitted" }
 
-/**
- * React-free `CoalescePage` SSR + SPA surface built on `effect/ui/html` and
- * `@openagentsinc/ui` (`defaultTheme: "psionic"`, `Psionic Sans` chrome,
- * `Psionic Mono` strictly for code/terminals).
- */
 export const HomePage = CoalescePage.define({
   component: "HomePage",
   theme: "psionic",
@@ -29,7 +24,10 @@ export const HomePage = CoalescePage.define({
       .attrs({ "data-color-theme": "psionic" })
       .children(
         h.header.class("flex items-center justify-between").children(
-          h.h1.class("text-xl font-medium").children("Chirps"),
+          h.div.class("flex items-center gap-2").children(
+            RingGlyph(h, { state: "active" }),
+            h.h1.class("text-xl font-medium").children("Chirps")
+          ),
           h.a.class("oa-link text-sm").attrs({ href: "/login" }).children("Log in")
         ),
         h.form
@@ -64,16 +62,9 @@ export const HomePage = CoalescePage.define({
             })
           )
         }),
-        InspectorCard(h, {
-          name: "Coalesce Starter",
-          ring: { state: "active" },
-          bullets: [
-            "Schema Precognition",
-            "5-Table Workflows",
-            "Psionic 3-Tier AI"
-          ],
-          summary: "Full-stack Effect 4.2.0 runtime.",
-          testId: "starter-inspector"
+        InlinePair(h, {
+          primary: "Preset",
+          muted: "fullstack"
         })
       )
 })

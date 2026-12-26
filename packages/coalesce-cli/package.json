@@ -27,6 +27,8 @@
   },
   "dependencies": {
     "@openagentsinc/coalesce": "workspace:*",
+    "@openagentsinc/effuse": "workspace:*",
+    "@openagentsinc/effuse-cli": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "effect": "catalog:effect"
   },

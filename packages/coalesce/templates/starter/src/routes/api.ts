@@ -4,7 +4,7 @@ import { chirpsHandler } from "../handlers/chirps.ts"
 
 export function registerApiRoutes(router: CoalesceRouter): void {
   router.prefix("/api/v1", (v1) => {
-    v1.group({ middleware: ["api", Guard.orSession("pat")] }, (api) => {
+    v1.group({ middleware: ["api", Guard.optional("pat")] }, (api) => {
       api.resource("/chirps", chirpsHandler, {
         only: ["index", "store", "show", "destroy"],
         middleware: {

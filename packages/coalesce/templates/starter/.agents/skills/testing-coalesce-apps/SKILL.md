@@ -8,8 +8,9 @@ description: Test Coalesce HTTP routes, models, queues, durable workflows, 3-tie
 Read the offline testing and telemetry guides before writing tests:
 
 ```sh
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs testing
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs tracing
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs testing-coalesce
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse testing
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse tracing
 ```
 
 ## Subsystem Test Layers (`@openagentsinc/coalesce/testing`)

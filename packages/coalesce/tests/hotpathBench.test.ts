@@ -1,16 +1,15 @@
 /**
- * Chirper + `psionic://shm/` `CSHM` + Tier-3 GPU Slab Hot-Path Benchmark (`#15086`).
+ * `CoalesceApp` (over `@openagentsinc/effuse/server`) + `psionic://shm/` `CSHM` + Tier-3 GPU Slab Hot-Path Benchmark.
  *
- * Seeds 10 authors & 200 chirps (`Chirper` schema matching `laravel-framework-benchmarking-2026`),
- * benchmarks:
- *   1. `GET /api/v1/chirps` (paginated 50 with eager-loaded `author`)
+ * Seeds 10 authors & 200 chirps (`Chirper` schema), benchmarks:
+ *   1. `GET /api/v1/chirps` (paginated 50 with eager-loaded `author` via `CoalesceApp` -> `EffuseApp`)
  *   2. `GET /api/v1/chirps/{id}` (single chirp with eager-loaded `author`)
  *   3. `psionic://shm/` `CSHM` binary slot write/read (`768`-dim `Float32Array`, `0` base64 bytes)
  *   4. Tier-3 GPU Zeratul slab frame encoding (`encodeZeratulSlabHeader` + instance/glyph slab)
  * and asserts p50/p95 latency and per-request heap allocation ceilings.
  */
+import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Effect, Schema } from "effect"
 import {
   CSHM_DTYPE_F32,
   CSHM_FLAG_PAYLOAD_CRC,
@@ -22,13 +21,15 @@ import {
   viewSlotAsFloat32Array
 } from "../src/index.js"
 import {
+  CoalesceApp,
+  CoalesceResponse,
   Db,
   Factory,
   makeDbService,
   Migration,
   Migrations,
   Model
-} from "../src/server/dataWorkflowIndex.js"
+} from "../src/server/index.js"
 
 const createChirperSchema = Migration.define({
   id: "2026_12_25_000001_create_chirper_benchmark_tables",
@@ -184,9 +185,8 @@ function runSyncBench(
   }
 }
 
-describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15086)", () => {
+describe("CoalesceApp over Effuse + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark", () => {
   it("meets p50/p95 latency and per-request heap ceilings across all 4 hot paths", async () => {
-    // Seed 10 authors & 200 chirps inside a shared in-memory SQLite instance
     const seededHandle = await Effect.runPromise(
       Effect.gen(function* () {
         const built = yield* makeDbService({ writeUrl: "sqlite::memory:" })
@@ -207,24 +207,34 @@ describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15
     )
 
     try {
-      // Verify `GET /api/v1/chirps` executes exactly 2 SQL queries (chirps page + batched authors IN (...), zero N+1!)
-      const beforeQueries = seededHandle.dbService.stats().writerQueries
-      const sampleFeedJson = await Effect.runPromise(
-        Effect.gen(function* () {
-          const page = yield* Chirp.query()
-            .with("author")
-            .cursorPaginate({
-              limit: 50,
-              sort: [
-                { column: "createdAt", direction: "desc" },
-                { column: "id", direction: "desc" }
-              ]
+      const benchApp = CoalesceApp.define({
+        name: "coalesce-bench",
+        routes: (router) => {
+          router.get("/api/v1/chirps", () =>
+            Effect.gen(function* () {
+              const page = yield* Chirp.query()
+                .with("author")
+                .cursorPaginate({
+                  limit: 50,
+                  sort: [
+                    { column: "createdAt", direction: "desc" },
+                    { column: "id", direction: "desc" }
+                  ]
+                })
+              return CoalesceResponse.json(page)
             })
-          return JSON.stringify(page)
-        }).pipe(Effect.provideService(Db, seededHandle.dbService))
-      )
+          )
+        }
+      }).withLayer(Layer.succeed(Db, seededHandle.dbService))
+
+      // Verify `GET /api/v1/chirps` via CoalesceApp executes exactly 2 SQL queries (zero N+1!)
+      const beforeQueries = seededHandle.dbService.stats().writerQueries
+      const httpResp = await benchApp.handle(new Request("http://localhost:3000/api/v1/chirps"))
+      expect(httpResp.status).toBe(200)
+      const sampleFeedJson = await httpResp.text()
       const queriesPerFeedRequest = seededHandle.dbService.stats().writerQueries - beforeQueries
       expect(queriesPerFeedRequest).toBe(2)
+
       const parsedSample = JSON.parse(sampleFeedJson) as {
         readonly data: ReadonlyArray<{ readonly id: string; readonly author: { readonly id: string } }>
         readonly meta: { readonly hasMore: boolean; readonly nextCursor: string | null }
@@ -233,7 +243,7 @@ describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15
       expect(parsedSample.data[0]?.author.id).toMatch(/^author_/)
       expect(parsedSample.meta.hasMore).toBe(true)
 
-      // 1. Benchmark GET /api/v1/chirps (paginated 50 + eager-loaded author + JSON response encode)
+      // 1. Benchmark GET /api/v1/chirps (paginated 50 + eager-loaded author)
       const chirpsIndexMetrics = await runAsyncBench("GET /api/v1/chirps (limit=50 + author)", 15, 150, () =>
         Effect.runPromise(
           Effect.gen(function* () {
@@ -251,10 +261,10 @@ describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15
         )
       )
 
-      // 2. Benchmark GET /api/v1/chirps/{id} (single chirp + eager-loaded author + JSON response encode)
+      // 2. Benchmark GET /api/v1/chirps/{id} (single chirp + eager-loaded author)
       let idCursor = 0
       const chirpsShowMetrics = await runAsyncBench("GET /api/v1/chirps/{id} (+ author)", 20, 300, () => {
-        const idNum = ((idCursor++ % 200) + 1)
+        const idNum = (idCursor++ % 200) + 1
         const targetId = `chirp_${String(idNum).padStart(4, "0")}`
         return Effect.runPromise(
           Effect.gen(function* () {
@@ -271,7 +281,6 @@ describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15
         embeddingVec[i] = Math.fround((i % 32) * 0.03125)
       }
 
-      // Verify wire frame contains 0 base64 overhead (exact 32 B header + 3,072 B payload = 3,104 B)
       const framedSample = encodeCoalesceShmFrame({
         dtype: CSHM_DTYPE_F32,
         flags: CSHM_FLAG_PAYLOAD_CRC,
@@ -335,11 +344,8 @@ describe("Chirper + psionic://shm CSHM + Tier-3 GPU Slab Hot-Path Benchmark (#15
         shmPortMetrics,
         gpuSlabMetrics
       ]
-      console.log(
-        `[coalesce-hotpath-bench] ${JSON.stringify(summary)}`
-      )
+      console.log(`[coalesce-hotpath-bench] ${JSON.stringify(summary)}`)
 
-      // Latency & per-request heap allocation ceiling assertions
       expect(chirpsIndexMetrics.p50Ms).toBeLessThan(15)
       expect(chirpsIndexMetrics.p95Ms).toBeLessThan(35)
       expect(chirpsIndexMetrics.heapBytesPerOp).toBeLessThan(512 * 1024)

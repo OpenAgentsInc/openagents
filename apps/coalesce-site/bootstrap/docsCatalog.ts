@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { slugifyMarkdownHeading } from "../src/docs/markdownRenderer.ts"
 import {
   normalizeGuideSlug,
+  resolvePackageDocSlug,
   type DocGuideEntry,
   type DocGuideMeta,
   type DocHeading,
@@ -15,6 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const SITE_ROOT = path.resolve(__dirname, "..")
 export const REPO_ROOT = path.resolve(SITE_ROOT, "..", "..")
 export const COALESCE_DOCS_DIR = path.join(REPO_ROOT, "packages", "coalesce", "docs")
+export const EFFUSE_DOCS_DIR = path.join(REPO_ROOT, "packages", "effuse", "docs")
 export const UI_DOCS_DIR = path.join(REPO_ROOT, "packages", "ui", "docs")
 
 interface GuideOrderSpec {
@@ -23,12 +25,24 @@ interface GuideOrderSpec {
 }
 
 const ORDERED_COALESCE_GUIDES: ReadonlyArray<GuideOrderSpec> = [
-  // 1. Foundation
-  { fileName: "documentation.md", category: "Foundation" },
-  { fileName: "lifecycle.md", category: "Foundation" },
-  { fileName: "structure.md", category: "Foundation" },
-  { fileName: "configuration.md", category: "Foundation" },
-  { fileName: "services.md", category: "Foundation" },
+  { fileName: "documentation.md", category: "Coalesce Layer" },
+  { fileName: "architecture.md", category: "Coalesce Layer" },
+  { fileName: "gpu-and-3d.md", category: "Coalesce Layer" },
+  { fileName: "coax-authority.md", category: "Coalesce Layer" },
+  { fileName: "psionic-ai.md", category: "Coalesce Layer" },
+  { fileName: "native-bridge.md", category: "Coalesce Layer" },
+  { fileName: "ota-pmu1.md", category: "Coalesce Layer" },
+  { fileName: "testing-coalesce.md", category: "Coalesce Layer" },
+  { fileName: "upgrade.md", category: "Coalesce Layer" }
+]
+
+const ORDERED_EFFUSE_GUIDES: ReadonlyArray<GuideOrderSpec> = [
+  // 1. Effuse Foundation
+  { fileName: "documentation.md", category: "Effuse Foundation" },
+  { fileName: "lifecycle.md", category: "Effuse Foundation" },
+  { fileName: "structure.md", category: "Effuse Foundation" },
+  { fileName: "configuration.md", category: "Effuse Foundation" },
+  { fileName: "services.md", category: "Effuse Foundation" },
   // 2. HTTP & Frontend
   { fileName: "routing.md", category: "HTTP & Frontend" },
   { fileName: "handlers.md", category: "HTTP & Frontend" },
@@ -60,22 +74,20 @@ const ORDERED_COALESCE_GUIDES: ReadonlyArray<GuideOrderSpec> = [
   { fileName: "storage.md", category: "Async & Platform" },
   { fileName: "cache.md", category: "Async & Platform" },
   { fileName: "localization.md", category: "Async & Platform" },
-  // 6. AI, GPU & Operations
-  { fileName: "psionic-ai.md", category: "AI, GPU & Operations" },
-  { fileName: "gpu-and-3d.md", category: "AI, GPU & Operations" },
-  { fileName: "native-bridge.md", category: "AI, GPU & Operations" },
-  { fileName: "tracing.md", category: "AI, GPU & Operations" },
-  { fileName: "testing.md", category: "AI, GPU & Operations" },
-  { fileName: "deployment.md", category: "AI, GPU & Operations" },
-  { fileName: "upgrade.md", category: "AI, GPU & Operations" }
+  // 6. AI & Operations
+  { fileName: "ai.md", category: "AI & Operations" },
+  { fileName: "tracing.md", category: "AI & Operations" },
+  { fileName: "testing.md", category: "AI & Operations" },
+  { fileName: "deployment.md", category: "AI & Operations" },
+  { fileName: "upgrade.md", category: "AI & Operations" }
 ]
 
 const ORDERED_UI_GUIDES: ReadonlyArray<GuideOrderSpec> = [
-  { fileName: "documentation.md", category: "UI & GPU Surfaces" },
-  { fileName: "themes.md", category: "UI & GPU Surfaces" },
-  { fileName: "components.md", category: "UI & GPU Surfaces" },
-  { fileName: "gpu-canvas.md", category: "UI & GPU Surfaces" },
-  { fileName: "pure-gpu-3d.md", category: "UI & GPU Surfaces" }
+  { fileName: "documentation.md", category: "UI & GPU" },
+  { fileName: "themes.md", category: "UI & GPU" },
+  { fileName: "components.md", category: "UI & GPU" },
+  { fileName: "gpu-canvas.md", category: "UI & GPU" },
+  { fileName: "pure-gpu-3d.md", category: "UI & GPU" }
 ]
 
 function cleanInlineFormatting(raw: string): string {
@@ -92,14 +104,16 @@ function parseGuideFile(
   fullPath: string,
   fileName: string,
   sourcePackage: DocSourcePackage,
-  category: string
+  category: string,
+  usedSlugs: Set<string>
 ): DocGuideEntry {
   const markdown = fs.readFileSync(fullPath, "utf8")
   const lines = markdown.split(/\r?\n/)
   const seenAnchors = new Map<string, number>()
   const headings: Array<DocHeading> = []
 
-  let title = fileName.replace(/\.md$/i, "")
+  const defaultStem = fileName.replace(/\.md$/i, "")
+  let title = defaultStem
   let summary = ""
   let inFence = false
   let fenceChar = ""
@@ -128,11 +142,12 @@ function parseGuideFile(
       const rawText = hMatch[2]!.trim()
       const id = slugifyMarkdownHeading(rawText, seenAnchors)
       const cleanedText = cleanInlineFormatting(rawText)
-      if (level === 1 && title === fileName.replace(/\.md$/i, "")) {
-        title =
-          sourcePackage === "@openagentsinc/ui" && fileName === "documentation.md"
-            ? "UI Overview"
-            : cleanedText
+      if (level === 1 && title === defaultStem) {
+        if (sourcePackage === "@openagentsinc/ui" && fileName === "documentation.md") {
+          title = "UI Overview"
+        } else {
+          title = cleanedText
+        }
       }
       if (level >= 2 && level <= 3) {
         headings.push({ id, text: cleanedText, level })
@@ -154,8 +169,18 @@ function parseGuideFile(
     }
   }
 
-  const stem = fileName.replace(/\.md$/i, "").toLowerCase()
-  const slug = sourcePackage === "@openagentsinc/ui" ? `ui-${stem}` : stem
+  const baseSlug = resolvePackageDocSlug(sourcePackage, defaultStem)
+  let slug = baseSlug
+  if (usedSlugs.has(slug)) {
+    const pkgPrefix =
+      sourcePackage === "@openagentsinc/coalesce"
+        ? "coalesce"
+        : sourcePackage === "@openagentsinc/effuse"
+          ? "effuse"
+          : "ui"
+    slug = `${pkgPrefix}-${baseSlug}`
+  }
+  usedSlugs.add(slug)
 
   return {
     slug,
@@ -169,6 +194,43 @@ function parseGuideFile(
   }
 }
 
+function appendPackageSuite(params: {
+  readonly docsDir: string
+  readonly sourcePackage: DocSourcePackage
+  readonly orderedSpecs: ReadonlyArray<GuideOrderSpec>
+  readonly fallbackCategory: string
+  readonly guides: Array<DocGuideEntry>
+  readonly usedSlugs: Set<string>
+}): void {
+  const seen = new Set<string>()
+  for (const spec of params.orderedSpecs) {
+    const full = path.join(params.docsDir, spec.fileName)
+    if (fs.existsSync(full)) {
+      seen.add(spec.fileName)
+      params.guides.push(
+        parseGuideFile(full, spec.fileName, params.sourcePackage, spec.category, params.usedSlugs)
+      )
+    }
+  }
+  if (fs.existsSync(params.docsDir)) {
+    const extras = fs
+      .readdirSync(params.docsDir)
+      .filter((f) => f.endsWith(".md") && !seen.has(f))
+      .sort()
+    for (const f of extras) {
+      params.guides.push(
+        parseGuideFile(
+          path.join(params.docsDir, f),
+          f,
+          params.sourcePackage,
+          params.fallbackCategory,
+          params.usedSlugs
+        )
+      )
+    }
+  }
+}
+
 export interface LoadedDocsCatalog {
   readonly guides: ReadonlyArray<DocGuideEntry>
   readonly metas: ReadonlyArray<DocGuideMeta>
@@ -178,56 +240,47 @@ export interface LoadedDocsCatalog {
 
 let cachedCatalog: LoadedDocsCatalog | null = null
 
+export function resetDocsCatalogCache(): void {
+  cachedCatalog = null
+}
+
 export function loadDocsCatalog(): LoadedDocsCatalog {
   if (cachedCatalog !== null) {
     return cachedCatalog
   }
 
   const guides: Array<DocGuideEntry> = []
-  const seenCoalesce = new Set<string>()
-  for (const spec of ORDERED_COALESCE_GUIDES) {
-    const full = path.join(COALESCE_DOCS_DIR, spec.fileName)
-    if (fs.existsSync(full)) {
-      seenCoalesce.add(spec.fileName)
-      guides.push(parseGuideFile(full, spec.fileName, "@openagentsinc/coalesce", spec.category))
-    }
-  }
-  if (fs.existsSync(COALESCE_DOCS_DIR)) {
-    const extras = fs
-      .readdirSync(COALESCE_DOCS_DIR)
-      .filter((f) => f.endsWith(".md") && !seenCoalesce.has(f))
-      .sort()
-    for (const f of extras) {
-      guides.push(
-        parseGuideFile(
-          path.join(COALESCE_DOCS_DIR, f),
-          f,
-          "@openagentsinc/coalesce",
-          "AI, GPU & Operations"
-        )
-      )
-    }
-  }
+  const usedSlugs = new Set<string>()
 
-  const seenUi = new Set<string>()
-  for (const spec of ORDERED_UI_GUIDES) {
-    const full = path.join(UI_DOCS_DIR, spec.fileName)
-    if (fs.existsSync(full)) {
-      seenUi.add(spec.fileName)
-      guides.push(parseGuideFile(full, spec.fileName, "@openagentsinc/ui", spec.category))
-    }
-  }
-  if (fs.existsSync(UI_DOCS_DIR)) {
-    const extras = fs
-      .readdirSync(UI_DOCS_DIR)
-      .filter((f) => f.endsWith(".md") && !seenUi.has(f))
-      .sort()
-    for (const f of extras) {
-      guides.push(
-        parseGuideFile(path.join(UI_DOCS_DIR, f), f, "@openagentsinc/ui", "UI & GPU Surfaces")
-      )
-    }
-  }
+  // 1. Layer 2: @openagentsinc/coalesce (GPU Tiers 1-3, Coax #authority, 3-tier PsionicService, Native Bridge, PMU1 OTA)
+  appendPackageSuite({
+    docsDir: COALESCE_DOCS_DIR,
+    sourcePackage: "@openagentsinc/coalesce",
+    orderedSpecs: ORDERED_COALESCE_GUIDES,
+    fallbackCategory: "Coalesce Layer",
+    guides,
+    usedSlugs
+  })
+
+  // 2. Layer 1: @openagentsinc/effuse (37 full-stack Effect v4 guides)
+  appendPackageSuite({
+    docsDir: EFFUSE_DOCS_DIR,
+    sourcePackage: "@openagentsinc/effuse",
+    orderedSpecs: ORDERED_EFFUSE_GUIDES,
+    fallbackCategory: "AI & Operations",
+    guides,
+    usedSlugs
+  })
+
+  // 3. UI & GPU: @openagentsinc/ui (Themes, Components, GpuCanvas, Pure-GPU 3D)
+  appendPackageSuite({
+    docsDir: UI_DOCS_DIR,
+    sourcePackage: "@openagentsinc/ui",
+    orderedSpecs: ORDERED_UI_GUIDES,
+    fallbackCategory: "UI & GPU",
+    guides,
+    usedSlugs
+  })
 
   const metas: Array<DocGuideMeta> = guides.map((g) => ({
     slug: g.slug,
@@ -244,8 +297,8 @@ export function loadDocsCatalog(): LoadedDocsCatalog {
   }
 
   const payload: DocsIndexPayload = {
-    version: "0.1.0",
-    generatedAt: "2026-12-25T00:00:00.000Z",
+    version: "0.2.0",
+    generatedAt: "2026-12-26T00:00:00.000Z",
     guides
   }
 

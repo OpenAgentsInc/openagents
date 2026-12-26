@@ -1,29 +1,34 @@
 import {
   Policy,
   type RequestContext,
-  Response,
   type ResourceHandler,
+  Response,
+  type RouteHandler,
   validateInput
 } from "@openagentsinc/coalesce/server"
 import { Effect } from "effect"
 import { CreateChirp, CreateChirpInput } from "../actions/CreateChirp.ts"
-import { Chirp } from "../models/Chirp.ts"
+import { Chirp, ChirpPolicy } from "../models/Chirp.ts"
 import { HomePage } from "../surfaces/HomePage.ts"
 
-export const chirpsHandler = {
+export const chirpsHandler: Record<
+  "index" | "store" | "show" | "destroy",
+  RouteHandler<unknown, unknown>
+> &
+  ResourceHandler<unknown, unknown> = {
   index: Effect.fn("chirpsHandler.index")(function* (ctx: RequestContext) {
     const page = yield* Chirp.query()
-      .orderByDesc("created_at")
-      .orderByDesc("id")
+      .orderBy("created_at", "desc")
+      .orderBy("id", "desc")
       .cursorPaginate({ limit: 25, cursor: ctx.query["cursor"] })
 
     if (ctx.wantsJson) {
-      return Response.json({ data: page.items, nextCursor: page.nextCursor })
+      return Response.json({ data: page.data, nextCursor: page.meta.nextCursor })
     }
 
     return yield* HomePage.render(ctx, {
-      chirps: page.items,
-      nextCursor: page.nextCursor
+      chirps: page.data,
+      nextCursor: page.meta.nextCursor
     })
   }),
 
@@ -45,14 +50,14 @@ export const chirpsHandler = {
 
   show: Effect.fn("chirpsHandler.show")(function* (ctx: RequestContext) {
     const chirp = yield* Chirp.findOrFail(ctx.params["chirp"] ?? "")
-    yield* Policy.authorize(ctx, "view", chirp)
+    yield* Policy.authorize(ctx.user, ChirpPolicy, "view", chirp)
     return Response.json({ data: chirp })
   }),
 
   destroy: Effect.fn("chirpsHandler.destroy")(function* (ctx: RequestContext) {
     const chirp = yield* Chirp.findOrFail(ctx.params["chirp"] ?? "")
-    yield* Policy.authorize(ctx, "delete", chirp)
-    yield* Chirp.deleteById(chirp.id)
+    yield* Policy.authorize(ctx.user, ChirpPolicy, "delete", chirp)
+    yield* Chirp.destroy(chirp.id)
 
     if (ctx.wantsJson) {
       return Response.noContent()
@@ -60,4 +65,4 @@ export const chirpsHandler = {
 
     return Response.back("/chirps")
   })
-} satisfies Partial<ResourceHandler>
+}

@@ -7,10 +7,15 @@ export {
   type CliSessionOptions,
   type CliWritableStream,
   createCliSession,
+  createTarGzBuffer,
   type DetectAgentModeOptions,
   detectAgentMode,
-  formatSingleLineJson
-} from "./agentMode.ts"
+  emitAgentJson,
+  type ExtractedTarSummary,
+  extractTarGzBuffer,
+  formatSingleLineJson,
+  stripAnsi
+} from "@openagentsinc/effuse-cli"
 export {
   COALESCE_CLI_VERSION,
   runCli,
@@ -25,6 +30,7 @@ export {
 export {
   type DocsCommandParsed,
   parseDocsArgs,
+  type ResolveCoalesceDocsOptions,
   type ResolvedOfflineDocsDir,
   resolveCoalesceDocsDir,
   type ResolveOfflineDocsOptions,
@@ -73,8 +79,3 @@ export {
   REQUIRED_STARTER_SKILLS,
   runNewCommand
 } from "./scaffold.ts"
-export {
-  createTarGzBuffer,
-  type ExtractedTarSummary,
-  extractTarGzBuffer
-} from "./tarGz.ts"

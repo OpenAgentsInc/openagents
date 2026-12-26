@@ -1,7 +1,7 @@
-import type { ChannelRegistry } from "@openagentsinc/coalesce/server"
+import type { CoalesceAppChannelSurface } from "@openagentsinc/coalesce/server"
 import { Effect } from "effect"
 
-export function registerChannels(channels: ChannelRegistry): void {
+export function registerChannels(channels: CoalesceAppChannelSurface): void {
   channels.public("chirps.public")
 
   channels.private("workspaces.{workspaceId}", (ctx, params) =>
@@ -13,7 +13,7 @@ export function registerChannels(channels: ChannelRegistry): void {
   channels.presence("chirps.room.{roomId}", (ctx) =>
     Effect.succeed(
       ctx.user !== null
-        ? { id: ctx.user.id, handle: ctx.user.handle }
+        ? { id: ctx.user.id, handle: ctx.user.handle ?? "@member" }
         : null
     )
   )

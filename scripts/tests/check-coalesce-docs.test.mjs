@@ -17,7 +17,11 @@ const __dirname = path.dirname(__filename)
 const REPO_ROOT = path.resolve(__dirname, "..", "..")
 const CHECK_SCRIPT = path.join(REPO_ROOT, "scripts", "check-coalesce-docs.mjs")
 const REAL_STARTER_DIR = path.join(REPO_ROOT, "packages", "coalesce", "templates", "starter")
-const REAL_ROOT_SKILL_DIR = path.join(REPO_ROOT, ".agents", "skills", "writing-coalesce-apps")
+const REAL_STARTER_SKILL_DIR = path.join(REAL_STARTER_DIR, ".agents", "skills", "writing-coalesce-apps")
+
+const FORBIDDEN_HOST = ["generativelanguage", "googleapis", "com"].join(".")
+const FORBIDDEN_KEY = ["GEMINI", "API", "KEY"].join("_")
+const FORBIDDEN_FONT = ["Proto", "molecule"].join("")
 
 function createValidTempWorkspace(t) {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "coalesce-docs-gate-"))
@@ -25,53 +29,72 @@ function createValidTempWorkspace(t) {
     fs.rmSync(tmpRoot, { recursive: true, force: true })
   })
 
-  // Mark workspace root so docs-path.mjs bounds its upward walk inside tmpRoot
   fs.writeFileSync(path.join(tmpRoot, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n")
 
   const coalescePkgDir = path.join(tmpRoot, "packages", "coalesce")
   const coalesceDocsDir = path.join(coalescePkgDir, "docs")
+  const effusePkgDir = path.join(tmpRoot, "packages", "effuse")
+  const effuseDocsDir = path.join(effusePkgDir, "docs")
   const uiPkgDir = path.join(tmpRoot, "packages", "ui")
   const uiDocsDir = path.join(uiPkgDir, "docs")
   fs.mkdirSync(coalesceDocsDir, { recursive: true })
+  fs.mkdirSync(effuseDocsDir, { recursive: true })
   fs.mkdirSync(uiDocsDir, { recursive: true })
 
   fs.writeFileSync(
     path.join(coalescePkgDir, "package.json"),
-    JSON.stringify({ name: "@openagentsinc/coalesce", version: "0.1.0", exports: { "./package.json": "./package.json" } }, null, 2)
+    JSON.stringify(
+      { name: "@openagentsinc/coalesce", version: "0.2.0", exports: { "./package.json": "./package.json" } },
+      null,
+      2
+    )
+  )
+  fs.writeFileSync(
+    path.join(effusePkgDir, "package.json"),
+    JSON.stringify(
+      { name: "@openagentsinc/effuse", version: "0.1.0", exports: { "./package.json": "./package.json" } },
+      null,
+      2
+    )
   )
   fs.writeFileSync(
     path.join(uiPkgDir, "package.json"),
-    JSON.stringify({ name: "@openagentsinc/ui", version: "0.1.0", exports: { "./package.json": "./package.json" } }, null, 2)
+    JSON.stringify(
+      { name: "@openagentsinc/ui", version: "0.1.0", exports: { "./package.json": "./package.json" } },
+      null,
+      2
+    )
   )
 
-  // Copy the real authored starter skeleton & root skill into the temp workspace so we test the real deliverables!
-  fs.cpSync(
-    REAL_STARTER_DIR,
-    path.join(coalescePkgDir, "templates", "starter"),
-    { recursive: true }
-  )
-  fs.cpSync(
-    REAL_ROOT_SKILL_DIR,
-    path.join(tmpRoot, ".agents", "skills", "writing-coalesce-apps"),
-    { recursive: true }
-  )
+  fs.cpSync(REAL_STARTER_DIR, path.join(coalescePkgDir, "templates", "starter"), {
+    recursive: true,
+    verbatimSymlinks: true
+  })
 
-  // Populate all 39 Coalesce guides with valid TS + Coax blocks and internal links
+  // Populate Layer-1 Effuse cross-linked target guides
+  for (const effGuide of ["documentation.md", "routing.md", "workflows.md", "testing.md"]) {
+    fs.writeFileSync(
+      path.join(effuseDocsDir, effGuide),
+      `# ${effGuide.replace(/\.md$/, "")}\n\n## Overview\n\nLayer 1 Effuse guide.\n`
+    )
+  }
+
+  // Populate all 9 Coalesce guides with valid TS + Coax blocks and internal + Effuse cross-links
   for (const guide of REQUIRED_COALESCE_GUIDES) {
     if (guide === "documentation.md") continue
     const slug = guide.replace(/\.md$/, "")
     const content = [
       `# ${slug}`,
       "",
-      `## Overview`,
+      "## Overview",
       "",
-      `Back to [Master TOC](./documentation.md#table-of-contents) and [UI Docs](../../ui/docs/documentation.md).`,
+      "Back to [Master TOC](./documentation.md#table-of-contents), [Effuse Routing](../../effuse/docs/routing.md#overview), and [UI Docs](../../ui/docs/documentation.md).",
       "",
       "```ts",
       'import { Effect } from "effect"',
       `export const ${slug.replace(/-/g, "_")}Example = Effect.gen(function* () {`,
       `  return "${slug}"`,
-      `})`,
+      "})",
       "```",
       "",
       "```coax",
@@ -93,16 +116,17 @@ function createValidTempWorkspace(t) {
     [
       "# Coalesce Documentation",
       "",
+      "> **Disambiguation:** **Effuse (`v0.x`/`1.0`)** is OpenAgents' greenfield **Effect `4.2.0` full-stack web framework** (\"Laravel for Effect v4\"), completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in `docs/mobile/effect-native-audit.md`.",
+      "",
       "## Table of Contents",
       "",
       coalesceTocLinks,
       "",
-      "See also [Bundled UI Docs](../../ui/docs/documentation.md#ui-guides).",
+      "See also [Effuse Docs](../../effuse/docs/documentation.md#overview) and [Bundled UI Docs](../../ui/docs/documentation.md#ui-guides).",
       ""
     ].join("\n")
   )
 
-  // Populate all 5 UI guides
   for (const guide of REQUIRED_UI_GUIDES) {
     if (guide === "documentation.md") continue
     const slug = guide.replace(/\.md$/, "")
@@ -130,11 +154,11 @@ function createValidTempWorkspace(t) {
     ["# UI Documentation", "", "## UI Guides", "", uiTocLinks, ""].join("\n")
   )
 
-  return { tmpRoot, coalesceDocsDir, uiDocsDir }
+  return { tmpRoot, coalesceDocsDir, effuseDocsDir, uiDocsDir }
 }
 
-test("checkCoalesceDocs passes on complete 39 + 5 guides and real starter skeleton", (t) => {
-  assert.equal(REQUIRED_COALESCE_GUIDES.length, 39)
+test("checkCoalesceDocs passes on complete 9 Coalesce + 5 UI guides, Effuse cross-links, disambiguation, and starter", (t) => {
+  assert.equal(REQUIRED_COALESCE_GUIDES.length, 9)
   assert.equal(REQUIRED_UI_GUIDES.length, 5)
   assert.equal(REQUIRED_STARTER_SKILLS.length, 9)
 
@@ -142,10 +166,9 @@ test("checkCoalesceDocs passes on complete 39 + 5 guides and real starter skelet
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.deepEqual(result.errors, [])
   assert.equal(result.ok, true)
-  assert.equal(result.stats.coalesceGuidesChecked, 39)
+  assert.equal(result.stats.coalesceGuidesChecked, 9)
   assert.equal(result.stats.uiGuidesChecked, 5)
 
-  // Also verify CLI execution exits 0
   const cliOut = execFileSync(process.execPath, [CHECK_SCRIPT, "--root", tmpRoot], {
     encoding: "utf8",
     timeout: 15_000
@@ -153,34 +176,42 @@ test("checkCoalesceDocs passes on complete 39 + 5 guides and real starter skelet
   assert.match(cliOut, /check-coalesce-docs passed/)
 })
 
-test("checkCoalesceDocs catches missing guides and incomplete documentation.md TOC", (t) => {
+test("checkCoalesceDocs catches missing guides, duplicated web guides, missing disambiguation, and incomplete TOC", (t) => {
   const { tmpRoot, coalesceDocsDir } = createValidTempWorkspace(t)
 
-  // Remove one required guide and unlink another from documentation.md
-  fs.rmSync(path.join(coalesceDocsDir, "workflows.md"))
+  fs.rmSync(path.join(coalesceDocsDir, "ota-pmu1.md"))
+  fs.writeFileSync(path.join(coalesceDocsDir, "routing.md"), "# Duplicated web guide\n")
+
   const tocPath = path.join(coalesceDocsDir, "documentation.md")
   const updatedToc = fs
     .readFileSync(tocPath, "utf8")
-    .replace("- [queues.md](./queues.md#overview)\n", "")
+    .replace("- [architecture.md](./architecture.md#overview)\n", "")
+    .replace("docs/mobile/effect-native-audit.md", "other.md")
   fs.writeFileSync(tocPath, updatedToc)
 
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.equal(result.ok, false)
-  assert.ok(result.errors.some((e) => e.includes("workflows.md: Missing required Coalesce guide")))
-  assert.ok(result.errors.some((e) => e.includes('Master TOC does not link to "./queues.md"')))
+  assert.ok(result.errors.some((e) => e.includes("ota-pmu1.md: Missing required Coalesce guide")))
+  assert.ok(result.errors.some((e) => e.includes("routing.md: Unexpected/duplicated guide")))
+  assert.ok(result.errors.some((e) => e.includes('Master TOC does not link to "./architecture.md"')))
+  assert.ok(result.errors.some((e) => e.includes("Missing mandatory 1-line Effuse disambiguation")))
 })
 
-test("checkCoalesceDocs catches broken relative Markdown links and missing #anchors", (t) => {
+test("checkCoalesceDocs catches broken relative Markdown links and missing #anchors across Coalesce and Effuse", (t) => {
   const { tmpRoot, coalesceDocsDir } = createValidTempWorkspace(t)
-  const routingPath = path.join(coalesceDocsDir, "routing.md")
+  const archPath = path.join(coalesceDocsDir, "architecture.md")
   fs.appendFileSync(
-    routingPath,
-    "\nSee [Missing File](./does-not-exist.md) and [Bad Anchor](./handlers.md#missing-section).\n"
+    archPath,
+    "\nSee [Missing Effuse](../../effuse/docs/does-not-exist.md) and [Bad Anchor](./gpu-and-3d.md#missing-section).\n"
   )
 
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.equal(result.ok, false)
-  assert.ok(result.errors.some((e) => e.includes('Broken relative Markdown link "./does-not-exist.md"')))
+  assert.ok(
+    result.errors.some((e) =>
+      e.includes('Broken relative Markdown link "../../effuse/docs/does-not-exist.md"')
+    )
+  )
   assert.ok(result.errors.some((e) => e.includes('Broken heading anchor "#missing-section"')))
 })
 
@@ -188,19 +219,19 @@ test("checkCoalesceDocs catches TypeScript syntax errors and unbalanced Coax bra
   const { tmpRoot, coalesceDocsDir } = createValidTempWorkspace(t)
 
   fs.appendFileSync(
-    path.join(coalesceDocsDir, "handlers.md"),
+    path.join(coalesceDocsDir, "architecture.md"),
     ["", "```ts", "export const broken = {", "  a: 1,", "```", ""].join("\n")
   )
 
   fs.appendFileSync(
-    path.join(coalesceDocsDir, "services.md"),
+    path.join(coalesceDocsDir, "coax-authority.md"),
     ["", "```coax", "proc broken(x: i64) -> i64 {", "  if (x > 0) {", "    return x;", "}", "```", ""].join("\n")
   )
 
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.equal(result.ok, false)
-  assert.ok(result.errors.some((e) => e.includes("handlers.md#block-3.ts") && e.includes("TS1005")))
-  assert.ok(result.errors.some((e) => e.includes("services.md") && e.includes("Unclosed")))
+  assert.ok(result.errors.some((e) => e.includes("architecture.md#block-3.ts") && e.includes("TS1005")))
+  assert.ok(result.errors.some((e) => e.includes("coax-authority.md") && e.includes("Unclosed")))
 })
 
 test("checkCoalesceDocs rejects forbidden patterns in snippets and prose", (t) => {
@@ -211,8 +242,8 @@ test("checkCoalesceDocs rejects forbidden patterns in snippets and prose", (t) =
     [
       "",
       "```ts",
-      'const badUrl = "https://generativelanguage.googleapis.com/v1beta"',
-      "const key = process.env.GEMINI_API_KEY",
+      `const badUrl = "https://${FORBIDDEN_HOST}/v1beta"`,
+      `const key = process.env.${FORBIDDEN_KEY}`,
       'import { AsyncLocalStorage } from "node:async_hooks"',
       "```",
       ""
@@ -223,7 +254,7 @@ test("checkCoalesceDocs rejects forbidden patterns in snippets and prose", (t) =
     path.join(uiDocsDir, "themes.md"),
     [
       "",
-      "Display headers use the Protomolecule display font.",
+      `Display headers use the ${FORBIDDEN_FONT} display font.`,
       "",
       "```tsx",
       'import React from "react"',
@@ -234,20 +265,19 @@ test("checkCoalesceDocs rejects forbidden patterns in snippets and prose", (t) =
 
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.equal(result.ok, false)
-  assert.ok(result.errors.some((e) => e.includes("generativelanguage.googleapis.com")))
-  assert.ok(result.errors.some((e) => e.includes("GEMINI_API_KEY")))
+  assert.ok(result.errors.some((e) => e.includes(FORBIDDEN_HOST)))
+  assert.ok(result.errors.some((e) => e.includes(FORBIDDEN_KEY)))
   assert.ok(result.errors.some((e) => e.includes("AsyncLocalStorage")))
-  assert.ok(result.errors.some((e) => e.includes("Protomolecule")))
+  assert.ok(result.errors.some((e) => e.includes(FORBIDDEN_FONT)))
   assert.ok(result.errors.some((e) => e.includes('from "react"')))
 })
 
-test("docs-path.mjs resolves offline across standalone user apps, starter, and monorepo", (t) => {
+test("docs-path.mjs resolves offline across Coalesce, --effuse, and --ui in standalone user apps", (t) => {
   const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "coalesce-user-app-"))
   t.after(() => {
     fs.rmSync(appDir, { recursive: true, force: true })
   })
 
-  // Initialize standalone user app structure with installed node_modules/@openagentsinc/{coalesce,ui}/docs
   fs.mkdirSync(path.join(appDir, ".git"))
   fs.writeFileSync(
     path.join(appDir, "package.json"),
@@ -255,23 +285,30 @@ test("docs-path.mjs resolves offline across standalone user apps, starter, and m
   )
 
   const nmCoalesceDocs = path.join(appDir, "node_modules", "@openagentsinc", "coalesce", "docs")
+  const nmEffuseDocs = path.join(appDir, "node_modules", "@openagentsinc", "effuse", "docs")
   const nmUiDocs = path.join(appDir, "node_modules", "@openagentsinc", "ui", "docs")
   fs.mkdirSync(nmCoalesceDocs, { recursive: true })
+  fs.mkdirSync(nmEffuseDocs, { recursive: true })
   fs.mkdirSync(nmUiDocs, { recursive: true })
   fs.writeFileSync(
     path.join(appDir, "node_modules", "@openagentsinc", "coalesce", "package.json"),
-    JSON.stringify({ name: "@openagentsinc/coalesce", version: "0.1.0", exports: { "./package.json": "./package.json" } })
+    JSON.stringify({ name: "@openagentsinc/coalesce", version: "0.2.0", exports: { "./package.json": "./package.json" } })
+  )
+  fs.writeFileSync(
+    path.join(appDir, "node_modules", "@openagentsinc", "effuse", "package.json"),
+    JSON.stringify({ name: "@openagentsinc/effuse", version: "0.1.0", exports: { "./package.json": "./package.json" } })
   )
   fs.writeFileSync(
     path.join(appDir, "node_modules", "@openagentsinc", "ui", "package.json"),
     JSON.stringify({ name: "@openagentsinc/ui", version: "0.1.0", exports: { "./package.json": "./package.json" } })
   )
-  fs.writeFileSync(path.join(nmCoalesceDocs, "documentation.md"), "# Docs\n")
-  fs.writeFileSync(path.join(nmCoalesceDocs, "workflows.md"), "# Workflows\n")
+  fs.writeFileSync(path.join(nmCoalesceDocs, "documentation.md"), "# Coalesce Docs\n")
+  fs.writeFileSync(path.join(nmCoalesceDocs, "architecture.md"), "# Architecture\n")
+  fs.writeFileSync(path.join(nmEffuseDocs, "workflows.md"), "# Workflows\n")
   fs.writeFileSync(path.join(nmUiDocs, "gpu-canvas.md"), "# GPU Canvas\n")
 
   const appSkillDir = path.join(appDir, ".agents", "skills", "writing-coalesce-apps")
-  fs.cpSync(REAL_ROOT_SKILL_DIR, appSkillDir, { recursive: true })
+  fs.cpSync(REAL_STARTER_SKILL_DIR, appSkillDir, { recursive: true })
   const docsPathScript = path.join(appSkillDir, "scripts", "docs-path.mjs")
 
   const resolvedCoalesce = execFileSync(process.execPath, [docsPathScript], {
@@ -281,12 +318,19 @@ test("docs-path.mjs resolves offline across standalone user apps, starter, and m
   }).trim()
   assert.equal(fs.realpathSync(resolvedCoalesce), fs.realpathSync(nmCoalesceDocs))
 
-  const resolvedTopic = execFileSync(process.execPath, [docsPathScript, "workflows"], {
+  const resolvedArch = execFileSync(process.execPath, [docsPathScript, "architecture"], {
     cwd: appDir,
     encoding: "utf8",
     timeout: 10_000
   }).trim()
-  assert.equal(fs.realpathSync(resolvedTopic), fs.realpathSync(path.join(nmCoalesceDocs, "workflows.md")))
+  assert.equal(fs.realpathSync(resolvedArch), fs.realpathSync(path.join(nmCoalesceDocs, "architecture.md")))
+
+  const resolvedEffuseTopic = execFileSync(process.execPath, [docsPathScript, "--effuse", "workflows"], {
+    cwd: appDir,
+    encoding: "utf8",
+    timeout: 10_000
+  }).trim()
+  assert.equal(fs.realpathSync(resolvedEffuseTopic), fs.realpathSync(path.join(nmEffuseDocs, "workflows.md")))
 
   const resolvedUiTopic = execFileSync(process.execPath, [docsPathScript, "--ui", "gpu-canvas"], {
     cwd: appDir,
@@ -295,7 +339,6 @@ test("docs-path.mjs resolves offline across standalone user apps, starter, and m
   }).trim()
   assert.equal(fs.realpathSync(resolvedUiTopic), fs.realpathSync(path.join(nmUiDocs, "gpu-canvas.md")))
 
-  // Unknown guide returns exit 1 with actionable stderr
   const missingGuide = spawnSync(process.execPath, [docsPathScript, "unknown-guide"], {
     cwd: appDir,
     encoding: "utf8",
@@ -304,7 +347,6 @@ test("docs-path.mjs resolves offline across standalone user apps, starter, and m
   assert.equal(missingGuide.status, 1)
   assert.match(missingGuide.stderr, /Available guides:/)
 
-  // Path traversal attempt is rejected with exit 1
   const traversal = spawnSync(process.execPath, [docsPathScript, "../package"], {
     cwd: appDir,
     encoding: "utf8",

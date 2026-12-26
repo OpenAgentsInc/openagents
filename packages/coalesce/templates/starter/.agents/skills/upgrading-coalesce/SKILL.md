@@ -9,8 +9,8 @@ Always inspect the version-matched upgrade and deployment guides bundled inside 
 
 ```sh
 node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs upgrade
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs deployment
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs migrations
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse deployment
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse migrations
 ```
 
 ## Safe Upgrade Checklist

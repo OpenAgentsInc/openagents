@@ -1,8 +1,8 @@
 /**
- * `apps/web` (`openagents.com`) Coalesce Server Primitives Adoption Suite (`#15089` / Wave C13).
+ * `apps/web` (`openagents.com`) Effuse Server Primitives Adoption Suite (`#15089` / Wave C13).
  *
- * Verifies `apps/web/src/server/coalesceHttpHardening.ts` and its production `apiRouteHelpers.ts`
- * seam wiring across:
+ * Verifies `apps/web/src/server/coalesceHttpHardening.ts` (backed by `@openagentsinc/effuse/server`)
+ * and its production `apiRouteHelpers.ts` seam wiring across:
  *   1. `TrustHosts` & `resolveRequestOrigin` host-header poisoning defense.
  *   2. JSON container nesting (`<= 32`), key-count (`<= 1_000`), prototype-pollution stripping,
  *      and URL-encoded query bracket memory-amplification rejection (`decodeBoundedJsonBody`).
@@ -13,6 +13,13 @@
  */
 import http from "node:http"
 import { assert, describe, it } from "@effect/vitest"
+import {
+  EXPORTED_FIELDS as EFFUSE_EXPORTED_FIELDS,
+  exportSafeSpan as effuseExportSafeSpan,
+  scrubProviderHttpError as effuseScrubProviderHttpError,
+  trustHosts as effuseTrustHosts,
+  validateTrustedHostHeader as effuseValidateTrustedHostHeader
+} from "@openagentsinc/effuse/server"
 import { Effect, Result, Schema } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import {
@@ -74,8 +81,10 @@ const makeMockHttpServerRequest = (params: {
         : Effect.fail(new Error("no body"))
   }) as unknown as HttpServerRequest.HttpServerRequest
 
-describe("Coalesce Server Safety & Observability Adoption in apps/web (#15089)", () => {
+describe("Effuse Server Safety & Observability Adoption in apps/web (#15089)", () => {
   it("1. enforces TrustHosts allowlists and blocks poisoned Host / X-Forwarded-Host headers", async () => {
+    assert.strictEqual(TrustHosts, effuseTrustHosts)
+    assert.isTrue(effuseValidateTrustedHostHeader("openagents.com", DEFAULT_OPENAGENTS_TRUSTED_HOSTS))
     const mw = TrustHosts(DEFAULT_OPENAGENTS_TRUSTED_HOSTS)
     assert.strictEqual(mw.name, "trustHosts")
     assert.include(resolveOpenAgentsTrustedHosts(["preview.example.com"]), "preview.example.com")
@@ -237,6 +246,9 @@ describe("Coalesce Server Safety & Observability Adoption in apps/web (#15089)",
   it("4. enforces the 34-field tracingPolicy allowlist and scrubs all 15 PII/secret canaries + live 422 echoingProvider", async () => {
     assert.strictEqual(EXPORTED_FIELDS.length, 34)
     assert.strictEqual(tracingPolicy.EXPORTED_FIELDS.length, 34)
+    assert.deepEqual(EXPORTED_FIELDS, EFFUSE_EXPORTED_FIELDS)
+    assert.strictEqual(tracingPolicy.exportSafeSpan, effuseExportSafeSpan)
+    assert.strictEqual(tracingPolicy.scrubProviderHttpError, effuseScrubProviderHttpError)
 
     const echoingServer = http.createServer((req, res) => {
       const chunks: Array<Buffer> = []

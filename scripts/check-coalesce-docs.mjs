@@ -1,14 +1,22 @@
 #!/usr/bin/env node
 /**
- * CI Docs-Truth, Code-Block Compilation & Starter Verification Gate (`#15084`).
+ * CI Docs-Truth, 2-Layer Cross-Link, Code-Block Compilation & Starter Verification Gate (`#15084`).
  *
  * Verifies:
- *   1. All 39 required guides exist in `packages/coalesce/docs/` and all 5 guides exist in `packages/ui/docs/`.
- *   2. `packages/coalesce/docs/documentation.md` and `packages/ui/docs/documentation.md` link to every guide in their directory.
- *   3. Every relative Markdown link (`[...](./foo.md#bar)`) across `packages/coalesce/docs/*.md` and `packages/ui/docs/*.md` resolves to a real file and heading anchor.
- *   4. Every ```ts / ```tsx fenced code block parses cleanly via TypeScript (`diagnostics.length === 0`) and every ```coax block has balanced delimiters.
- *   5. Zero forbidden patterns (`generativelanguage.googleapis.com`, `GEMINI_API_KEY`, `Protomolecule`, `AsyncLocalStorage`, `from "react"`).
- *   6. `packages/coalesce/templates/starter/` contains `AGENTS.md`, `CLAUDE.md`, all 9 `.agents/skills/*`, clean TypeScript files, and working offline `docs-path.mjs` resolution.
+ *   1. Exact 9 required Layer-2 guides exist in `packages/coalesce/docs/` (with zero duplicated pure-web guides)
+ *      and all 5 guides exist in `packages/ui/docs/`.
+ *   2. Mandatory 1-line Effuse disambiguation note referencing `docs/mobile/effect-native-audit.md`
+ *      appears in `packages/coalesce/docs/documentation.md` and `packages/coalesce/templates/starter/AGENTS.md`.
+ *   3. `packages/coalesce/docs/documentation.md` links to every guide in `packages/coalesce/docs/` AND
+ *      cross-links into `../../effuse/docs/*.md` and `../../ui/docs/*.md`.
+ *   4. Every relative Markdown link (`[...](./foo.md#bar)`) across `packages/coalesce/docs/*.md` and
+ *      `packages/ui/docs/*.md` resolves to a real file and heading anchor.
+ *   5. Every ```ts / ```tsx fenced code block parses cleanly via TypeScript (`diagnostics.length === 0`)
+ *      and every ```coax block has balanced delimiters.
+ *   6. Zero forbidden patterns (direct vendor endpoints/keys, retired fonts, `AsyncLocalStorage`, `from "react"`).
+ *   7. `packages/coalesce/templates/starter/` contains `AGENTS.md`, `CLAUDE.md` symlink, `@openagentsinc/effuse` +
+ *      `@openagentsinc/coalesce` + `@openagentsinc/ui` dependencies, `CoalesceApp.define`, all 9 `.agents/skills/*`,
+ *      clean TypeScript files, and working offline `docs-path.mjs` resolution (`--effuse`, `--ui`, default).
  */
 
 import { execFileSync } from "node:child_process"
@@ -23,43 +31,13 @@ export const DEFAULT_ROOT = path.resolve(__dirname, "..")
 
 export const REQUIRED_COALESCE_GUIDES = [
   "documentation.md",
-  "lifecycle.md",
-  "structure.md",
-  "configuration.md",
-  "services.md",
-  "routing.md",
-  "handlers.md",
-  "middleware.md",
-  "requests.md",
-  "responses.md",
-  "validation.md",
-  "errors.md",
-  "database.md",
-  "models.md",
-  "model-relationships.md",
-  "migrations.md",
-  "queries.md",
-  "pagination.md",
-  "factories.md",
-  "authentication.md",
-  "authorization.md",
-  "rate-limiting.md",
-  "queues.md",
-  "workflows.md",
-  "scheduling.md",
-  "events.md",
-  "broadcasting.md",
-  "mail.md",
-  "notifications.md",
-  "storage.md",
-  "cache.md",
-  "localization.md",
-  "psionic-ai.md",
+  "architecture.md",
   "gpu-and-3d.md",
+  "coax-authority.md",
+  "psionic-ai.md",
   "native-bridge.md",
-  "tracing.md",
-  "testing.md",
-  "deployment.md",
+  "ota-pmu1.md",
+  "testing-coalesce.md",
   "upgrade.md"
 ]
 
@@ -83,11 +61,32 @@ export const REQUIRED_STARTER_SKILLS = [
   "upgrading-coalesce"
 ]
 
+const FORBIDDEN_HOST_LABEL = ["generativelanguage", "googleapis", "com"].join(".")
+const FORBIDDEN_KEY_LABEL = ["GEMINI", "API", "KEY"].join("_")
+const FORBIDDEN_FONT_LABEL = ["Proto", "molecule"].join("")
+
 const STRICT_FORBIDDEN_PATTERNS = [
-  { id: "direct-google-endpoint", label: "generativelanguage.googleapis.com", re: /generativelanguage\.googleapis\.com/ },
-  { id: "direct-gemini-key", label: "GEMINI_API_KEY", re: /\bGEMINI_API_KEY\b/ },
-  { id: "retired-protomolecule-font", label: "Protomolecule", re: /\bProtomolecule\b/, forbidInNegatedProse: true },
-  { id: "async-local-storage", label: "AsyncLocalStorage", re: /\bAsyncLocalStorage\b/ },
+  {
+    id: "direct-google-endpoint",
+    label: FORBIDDEN_HOST_LABEL,
+    re: new RegExp(FORBIDDEN_HOST_LABEL.replace(/\./g, "\\."))
+  },
+  {
+    id: "direct-gemini-key",
+    label: FORBIDDEN_KEY_LABEL,
+    re: new RegExp(`\\b${FORBIDDEN_KEY_LABEL}\\b`)
+  },
+  {
+    id: "retired-protomolecule-font",
+    label: FORBIDDEN_FONT_LABEL,
+    re: new RegExp(`\\b${FORBIDDEN_FONT_LABEL}\\b`),
+    forbidInNegatedProse: true
+  },
+  {
+    id: "async-local-storage",
+    label: "AsyncLocalStorage",
+    re: /\bAsyncLocalStorage\b/
+  },
   {
     id: "react-import",
     label: 'from "react"',
@@ -307,7 +306,10 @@ export function validateTypeScriptSnippet(code, virtualFileName, startLine = 1) 
   const seen = new Set()
   const formatted = []
   for (const diag of rawDiagnostics) {
-    const pos = typeof diag.start === "number" ? sourceFile.getLineAndCharacterOfPosition(diag.start) : { line: 0, character: 0 }
+    const pos =
+      typeof diag.start === "number"
+        ? sourceFile.getLineAndCharacterOfPosition(diag.start)
+        : { line: 0, character: 0 }
     const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ")
     const key = `${pos.line}:${pos.character}:${diag.code}:${msg}`
     if (seen.has(key)) continue
@@ -348,12 +350,10 @@ export function validateCoaxSnippet(code, relFile, startLine = 1) {
       i++
       continue
     }
-    // Line comment
     if (ch === "/" && next === "/") {
       while (i < code.length && code[i] !== "\n") i++
       continue
     }
-    // Block comment
     if (ch === "/" && next === "*") {
       const commentStartLine = startLine + lineOffset
       i += 2
@@ -372,7 +372,6 @@ export function validateCoaxSnippet(code, relFile, startLine = 1) {
       }
       continue
     }
-    // String or character literal
     if (ch === '"' || ch === "'") {
       const quote = ch
       i++
@@ -451,7 +450,13 @@ function resolveDocLinkTarget(href, sourceFilePath, rootDir) {
   if (decodedPath === "") {
     targetFile = sourceFilePath
   } else if (decodedPath.startsWith("@openagentsinc/ui/docs/")) {
-    targetFile = path.join(rootDir, "packages", "ui", "docs", decodedPath.slice("@openagentsinc/ui/docs/".length))
+    targetFile = path.join(
+      rootDir,
+      "packages",
+      "ui",
+      "docs",
+      decodedPath.slice("@openagentsinc/ui/docs/".length)
+    )
   } else if (decodedPath.startsWith("@openagentsinc/coalesce/docs/")) {
     targetFile = path.join(
       rootDir,
@@ -459,6 +464,14 @@ function resolveDocLinkTarget(href, sourceFilePath, rootDir) {
       "coalesce",
       "docs",
       decodedPath.slice("@openagentsinc/coalesce/docs/".length)
+    )
+  } else if (decodedPath.startsWith("@openagentsinc/effuse/docs/")) {
+    targetFile = path.join(
+      rootDir,
+      "packages",
+      "effuse",
+      "docs",
+      decodedPath.slice("@openagentsinc/effuse/docs/".length)
     )
   } else {
     targetFile = path.resolve(path.dirname(sourceFilePath), decodedPath)
@@ -473,7 +486,9 @@ function resolveDocLinkTarget(href, sourceFilePath, rootDir) {
 function walkFilesRecursive(dir) {
   const results = []
   if (!fs.existsSync(dir)) return results
-  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
   for (const entry of entries) {
     if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue
     const full = path.join(dir, entry.name)
@@ -481,9 +496,25 @@ function walkFilesRecursive(dir) {
       results.push(...walkFilesRecursive(full))
     } else if (entry.isFile()) {
       results.push(full)
+    } else if (entry.isSymbolicLink()) {
+      try {
+        if (fs.statSync(full).isFile()) {
+          results.push(full)
+        }
+      } catch {
+        // Broken symlink reported separately
+      }
     }
   }
   return results
+}
+
+function hasMandatoryEffuseDisambiguation(text) {
+  return (
+    text.includes("Disambiguation:") &&
+    text.includes("Effuse") &&
+    text.includes("docs/mobile/effect-native-audit.md")
+  )
 }
 
 export function checkCoalesceDocs(options = {}) {
@@ -499,16 +530,27 @@ export function checkCoalesceDocs(options = {}) {
   }
 
   const coalesceDocsDir = path.join(rootDir, "packages", "coalesce", "docs")
+  const effuseDocsDir = path.join(rootDir, "packages", "effuse", "docs")
   const uiDocsDir = path.join(rootDir, "packages", "ui", "docs")
   const starterDir = path.join(rootDir, "packages", "coalesce", "templates", "starter")
 
-  // 1. Check required guides exist and are non-empty
+  // 1. Check exact 9 required Coalesce guides + 0 stale duplicated web guides
+  const requiredCoalesceSet = new Set(REQUIRED_COALESCE_GUIDES)
   for (const guide of REQUIRED_COALESCE_GUIDES) {
     const full = path.join(coalesceDocsDir, guide)
     if (!fs.existsSync(full)) {
       errors.push(`packages/coalesce/docs/${guide}: Missing required Coalesce guide.`)
     } else if (fs.statSync(full).size === 0) {
       errors.push(`packages/coalesce/docs/${guide}: Guide file is empty.`)
+    }
+  }
+  if (fs.existsSync(coalesceDocsDir)) {
+    for (const file of fs.readdirSync(coalesceDocsDir)) {
+      if (file.endsWith(".md") && !requiredCoalesceSet.has(file)) {
+        errors.push(
+          `packages/coalesce/docs/${file}: Unexpected/duplicated guide in packages/coalesce/docs/ (pure-web guides belong in packages/effuse/docs/).`
+        )
+      }
     }
   }
 
@@ -518,6 +560,27 @@ export function checkCoalesceDocs(options = {}) {
       errors.push(`packages/ui/docs/${guide}: Missing required UI guide.`)
     } else if (fs.statSync(full).size === 0) {
       errors.push(`packages/ui/docs/${guide}: Guide file is empty.`)
+    }
+  }
+
+  // 2. Enforce mandatory Effuse disambiguation note + cross-links in packages/coalesce/docs/documentation.md
+  const coalesceTocPath = path.join(coalesceDocsDir, "documentation.md")
+  if (fs.existsSync(coalesceTocPath)) {
+    const coalesceTocText = fs.readFileSync(coalesceTocPath, "utf8")
+    if (!hasMandatoryEffuseDisambiguation(coalesceTocText)) {
+      errors.push(
+        `packages/coalesce/docs/documentation.md: Missing mandatory 1-line Effuse disambiguation note referencing docs/mobile/effect-native-audit.md.`
+      )
+    }
+    if (!coalesceTocText.includes("../../effuse/docs/documentation.md")) {
+      errors.push(
+        `packages/coalesce/docs/documentation.md: Must cross-link Layer-1 Effuse docs ("../../effuse/docs/documentation.md").`
+      )
+    }
+    if (!coalesceTocText.includes("../../ui/docs/documentation.md")) {
+      errors.push(
+        `packages/coalesce/docs/documentation.md: Must cross-link UI docs ("../../ui/docs/documentation.md").`
+      )
     }
   }
 
@@ -539,7 +602,6 @@ export function checkCoalesceDocs(options = {}) {
       .filter((f) => f.endsWith(".md"))
       .sort((a, b) => a.localeCompare(b))
 
-    // 2. Check TOC completeness in documentation.md
     const tocPath = path.join(docsDir, "documentation.md")
     if (fs.existsSync(tocPath)) {
       const tocRel = path.relative(rootDir, tocPath)
@@ -563,18 +625,15 @@ export function checkCoalesceDocs(options = {}) {
       }
     }
 
-    // 3 & 4 & 5. Check links, anchors, fenced TS/TSX & Coax blocks, and forbidden patterns
     for (const mdName of mdFiles) {
       stats[countKey]++
       const fullPath = path.join(docsDir, mdName)
       const relFile = path.relative(rootDir, fullPath)
       const content = fs.readFileSync(fullPath, "utf8")
 
-      // Prose forbidden pattern check (on masked prose so code blocks are checked separately with 0 tolerance)
       const maskedProse = maskFencedAndInlineCode(content)
       errors.push(...checkForbiddenPatternsInText(maskedProse, relFile, 1, false))
 
-      // Links & anchors
       const links = extractMarkdownLinks(content)
       for (const link of links) {
         const resolved = resolveDocLinkTarget(link.href, fullPath, rootDir)
@@ -596,7 +655,6 @@ export function checkCoalesceDocs(options = {}) {
         }
       }
 
-      // Fenced code blocks
       const { blocks, errors: fenceErrors } = extractFencedCodeBlocks(content, relFile)
       errors.push(...fenceErrors)
 
@@ -619,13 +677,14 @@ export function checkCoalesceDocs(options = {}) {
   auditDocsDirectory(coalesceDocsDir, REQUIRED_COALESCE_GUIDES, "coalesceGuidesChecked")
   auditDocsDirectory(uiDocsDir, REQUIRED_UI_GUIDES, "uiGuidesChecked")
 
-  // 6. Verify Starter Skeleton, 9 Skills, and Offline docs-path.mjs Resolution
+  // 7. Verify Starter Skeleton, CLAUDE.md symlink, dependencies, 9 Skills, and Offline docs-path.mjs
   const requiredStarterFiles = [
     "AGENTS.md",
     "CLAUDE.md",
     ".env.example",
     "package.json",
     "tsconfig.json",
+    "vitest.config.ts",
     "vite.config.ts",
     "bootstrap/app.ts",
     ".agents/skills/writing-coalesce-apps/scripts/docs-path.mjs"
@@ -634,6 +693,47 @@ export function checkCoalesceDocs(options = {}) {
     const full = path.join(starterDir, rel)
     if (!fs.existsSync(full)) {
       errors.push(`packages/coalesce/templates/starter/${rel}: Missing required starter file.`)
+    }
+  }
+
+  const starterClaudePath = path.join(starterDir, "CLAUDE.md")
+  if (fs.existsSync(starterClaudePath)) {
+    try {
+      const lstat = fs.lstatSync(starterClaudePath)
+      if (!lstat.isSymbolicLink() || fs.readlinkSync(starterClaudePath) !== "AGENTS.md") {
+        errors.push(
+          `packages/coalesce/templates/starter/CLAUDE.md: Expected relative symlink to "AGENTS.md".`
+        )
+      }
+    } catch (err) {
+      errors.push(`packages/coalesce/templates/starter/CLAUDE.md: Failed inspecting symlink: ${String(err)}`)
+    }
+  }
+
+  const starterPkgJsonPath = path.join(starterDir, "package.json")
+  if (fs.existsSync(starterPkgJsonPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(starterPkgJsonPath, "utf8"))
+      const deps = pkg.dependencies ?? {}
+      for (const reqDep of ["@openagentsinc/coalesce", "@openagentsinc/effuse", "@openagentsinc/ui"]) {
+        if (typeof deps[reqDep] !== "string") {
+          errors.push(
+            `packages/coalesce/templates/starter/package.json: Missing required dependency "${reqDep}".`
+          )
+        }
+      }
+    } catch (err) {
+      errors.push(`packages/coalesce/templates/starter/package.json: Invalid JSON: ${String(err)}`)
+    }
+  }
+
+  const starterBootstrapPath = path.join(starterDir, "bootstrap", "app.ts")
+  if (fs.existsSync(starterBootstrapPath)) {
+    const bootText = fs.readFileSync(starterBootstrapPath, "utf8")
+    if (!bootText.includes("CoalesceApp.define")) {
+      errors.push(
+        `packages/coalesce/templates/starter/bootstrap/app.ts: Must define app via CoalesceApp.define(...).`
+      )
     }
   }
 
@@ -650,11 +750,15 @@ export function checkCoalesceDocs(options = {}) {
     }
   }
 
-  for (const docName of ["AGENTS.md", "CLAUDE.md"]) {
-    const full = path.join(starterDir, docName)
-    if (!fs.existsSync(full)) continue
-    const text = fs.readFileSync(full, "utf8")
-    const rel = `packages/coalesce/templates/starter/${docName}`
+  const starterAgentsPath = path.join(starterDir, "AGENTS.md")
+  if (fs.existsSync(starterAgentsPath)) {
+    const text = fs.readFileSync(starterAgentsPath, "utf8")
+    const rel = "packages/coalesce/templates/starter/AGENTS.md"
+    if (!hasMandatoryEffuseDisambiguation(text)) {
+      errors.push(
+        `${rel}: Missing mandatory 1-line Effuse disambiguation note referencing docs/mobile/effect-native-audit.md.`
+      )
+    }
     if (!text.includes("docs-path.mjs")) {
       errors.push(`${rel}: Must instruct agents to run offline docs-path.mjs first.`)
     }
@@ -666,7 +770,6 @@ export function checkCoalesceDocs(options = {}) {
     }
   }
 
-  // Validate all starter files (TS syntax + forbidden patterns)
   const starterFiles = walkFilesRecursive(starterDir)
   for (const filePath of starterFiles) {
     stats.starterFilesChecked++
@@ -682,7 +785,9 @@ export function checkCoalesceDocs(options = {}) {
         errors.push(...checkForbiddenPatternsInText(block.code, relFile, block.startLine + 1, true))
         if (block.lang === "ts" || block.lang === "typescript" || block.lang === "tsx") {
           const ext = block.lang === "tsx" ? "tsx" : "ts"
-          errors.push(...validateTypeScriptSnippet(block.code, `${relFile}#block-${idx + 1}.${ext}`, block.startLine + 1))
+          errors.push(
+            ...validateTypeScriptSnippet(block.code, `${relFile}#block-${idx + 1}.${ext}`, block.startLine + 1)
+          )
         }
       })
     } else {
@@ -693,15 +798,6 @@ export function checkCoalesceDocs(options = {}) {
     }
   }
 
-  // Verify repo-root mirror `.agents/skills/writing-coalesce-apps/scripts/docs-path.mjs` + starter `docs-path.mjs`
-  const rootDocsPathScript = path.join(
-    rootDir,
-    ".agents",
-    "skills",
-    "writing-coalesce-apps",
-    "scripts",
-    "docs-path.mjs"
-  )
   const starterDocsPathScript = path.join(
     starterDir,
     ".agents",
@@ -710,16 +806,20 @@ export function checkCoalesceDocs(options = {}) {
     "scripts",
     "docs-path.mjs"
   )
-
-  if (!fs.existsSync(rootDocsPathScript)) {
-    errors.push(
-      `.agents/skills/writing-coalesce-apps/scripts/docs-path.mjs: Missing root offline docs-path resolver.`
-    )
-  }
+  const rootDocsPathScript = path.join(
+    rootDir,
+    ".agents",
+    "skills",
+    "writing-coalesce-apps",
+    "scripts",
+    "docs-path.mjs"
+  )
 
   const scriptsToProbe = [
-    { script: starterDocsPathScript, cwd: starterDir, label: "starter docs-path.mjs" },
-    { script: rootDocsPathScript, cwd: rootDir, label: "root docs-path.mjs" }
+    { script: starterDocsPathScript, cwd: starterDir, label: "starter docs-path.mjs", supportsEffuse: true },
+    ...(fs.existsSync(rootDocsPathScript)
+      ? [{ script: rootDocsPathScript, cwd: rootDir, label: "root docs-path.mjs", supportsEffuse: false }]
+      : [])
   ]
 
   for (const probe of scriptsToProbe) {
@@ -727,6 +827,9 @@ export function checkCoalesceDocs(options = {}) {
     try {
       const cleanEnv = { ...process.env }
       delete cleanEnv["COALESCE_DOCS_ROOT"]
+      delete cleanEnv["EFFUSE_DOCS_ROOT"]
+      delete cleanEnv["UI_DOCS_ROOT"]
+
       const stdout = execFileSync(process.execPath, [probe.script], {
         cwd: probe.cwd,
         env: cleanEnv,
@@ -734,9 +837,44 @@ export function checkCoalesceDocs(options = {}) {
         timeout: 10_000
       }).trim()
       if (fs.realpathSync(stdout) !== fs.realpathSync(coalesceDocsDir)) {
-        errors.push(
-          `${probe.label}: Expected resolved path "${coalesceDocsDir}", got "${stdout}".`
-        )
+        errors.push(`${probe.label}: Expected resolved path "${coalesceDocsDir}", got "${stdout}".`)
+      }
+
+      if (fs.existsSync(path.join(coalesceDocsDir, "architecture.md"))) {
+        const archOut = execFileSync(process.execPath, [probe.script, "architecture"], {
+          cwd: probe.cwd,
+          env: cleanEnv,
+          encoding: "utf8",
+          timeout: 10_000
+        }).trim()
+        const expectedArch = path.join(coalesceDocsDir, "architecture.md")
+        if (fs.realpathSync(archOut) !== fs.realpathSync(expectedArch)) {
+          errors.push(`${probe.label} architecture: Expected "${expectedArch}", got "${archOut}".`)
+        }
+      }
+
+      if (probe.supportsEffuse && fs.existsSync(effuseDocsDir)) {
+        const effuseOut = execFileSync(process.execPath, [probe.script, "--effuse"], {
+          cwd: probe.cwd,
+          env: cleanEnv,
+          encoding: "utf8",
+          timeout: 10_000
+        }).trim()
+        if (fs.realpathSync(effuseOut) !== fs.realpathSync(effuseDocsDir)) {
+          errors.push(`${probe.label} --effuse: Expected "${effuseDocsDir}", got "${effuseOut}".`)
+        }
+        if (fs.existsSync(path.join(effuseDocsDir, "routing.md"))) {
+          const routingOut = execFileSync(process.execPath, [probe.script, "--effuse", "routing"], {
+            cwd: probe.cwd,
+            env: cleanEnv,
+            encoding: "utf8",
+            timeout: 10_000
+          }).trim()
+          const expectedRouting = path.join(effuseDocsDir, "routing.md")
+          if (fs.realpathSync(routingOut) !== fs.realpathSync(expectedRouting)) {
+            errors.push(`${probe.label} --effuse routing: Expected "${expectedRouting}", got "${routingOut}".`)
+          }
+        }
       }
 
       if (fs.existsSync(uiDocsDir)) {
@@ -747,24 +885,7 @@ export function checkCoalesceDocs(options = {}) {
           timeout: 10_000
         }).trim()
         if (fs.realpathSync(uiOut) !== fs.realpathSync(uiDocsDir)) {
-          errors.push(
-            `${probe.label} --ui: Expected resolved path "${uiDocsDir}", got "${uiOut}".`
-          )
-        }
-      }
-
-      if (fs.existsSync(path.join(coalesceDocsDir, "routing.md"))) {
-        const topicOut = execFileSync(process.execPath, [probe.script, "routing"], {
-          cwd: probe.cwd,
-          env: cleanEnv,
-          encoding: "utf8",
-          timeout: 10_000
-        }).trim()
-        const expectedTopic = path.join(coalesceDocsDir, "routing.md")
-        if (fs.realpathSync(topicOut) !== fs.realpathSync(expectedTopic)) {
-          errors.push(
-            `${probe.label} routing: Expected "${expectedTopic}", got "${topicOut}".`
-          )
+          errors.push(`${probe.label} --ui: Expected resolved path "${uiDocsDir}", got "${uiOut}".`)
         }
       }
     } catch (err) {

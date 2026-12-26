@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@openagentsinc/effuse": "workspace:*",
     "@types/node": "catalog:",
     "vitest": "catalog:"
   }

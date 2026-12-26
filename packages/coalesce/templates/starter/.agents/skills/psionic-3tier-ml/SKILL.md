@@ -9,15 +9,16 @@ Consult the offline AI and workflow guides first:
 
 ```sh
 node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs psionic-ai
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs workflows
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs tracing
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse ai
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse workflows
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse tracing
 ```
 
 ## 3 Execution Tiers (`PsionicExecutionTier`)
 
 1. **`LocalOnDevice`**: On-device `FeZealotQ8` (96M) + `ZCT1` specialist cartridges (`Zealot-Redact`, `Zealot-Watchdog`, `Zealot-Select`, `Zealot-Span`) gated by `MobileMemAdmission` (`>= 384 MiB` Jetsam floor, `256 MiB` reserve, thermal admission).
 2. **`PairedHost`**: LAN / Tailscale / Blind-TLS workstation `PsionicDaemonServer` (`Mode 1`).
-3. **`OpenAgentsCloud`**: Cloud frontier models (`google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-3.8-flash`) routed **100% strictly via `https://openagents.com/api/v1`** (`OPENAGENTS_CLOUD_API_V1_BASE`). Never call `generativelanguage.googleapis.com` or `GEMINI_API_KEY` directly; missing OpenAgents Cloud auth fails explicitly with `PsionicServiceError` (`code: "cloud_auth_missing"`).
+3. **`OpenAgentsCloud`**: Cloud frontier models (`google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-3.8-flash`) routed **100% strictly via `https://openagents.com/api/v1`** (`OPENAGENTS_CLOUD_API_V1_BASE`). Never call upstream vendor endpoints or direct vendor API keys; missing OpenAgents Cloud auth fails explicitly with `PsionicServiceError` (`code: "cloud_auth_missing"`).
 
 ## `Agent.define` & `Tool.make` Invariants
 

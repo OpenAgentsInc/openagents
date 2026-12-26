@@ -1,214 +1,114 @@
 /**
- * Offline Coalesce & UI Documentation Resolver (`coalesce docs`, `#15088`).
+ * Offline Coalesce, Effuse & UI Documentation Resolver (`coalesce docs [--effuse | --ui] [topic]`).
  *
- * Pure offline resolution of `@openagentsinc/coalesce/docs` and `@openagentsinc/ui/docs`
- * with zero network calls.
+ * Delegates offline Markdown directory discovery and single-line JSON / human rendering
+ * directly to `@openagentsinc/effuse-cli`.
  */
-import * as fs from "node:fs"
-import { createRequire } from "node:module"
-import * as path from "node:path"
-import { fileURLToPath } from "node:url"
-import type { CliSession } from "./agentMode.ts"
+import {
+  type CliSession,
+  type ResolvedOfflineDocsDir,
+  resolveOfflineDocsDir,
+  runDocsCommand as runEffuseDocsCommand
+} from "@openagentsinc/effuse-cli"
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+export type { ResolvedOfflineDocsDir }
 
-function isBoundaryDirectory(dir: string): boolean {
-  const normalized = path.resolve(dir)
-  const parent = path.dirname(normalized)
-  if (parent === normalized) return true
-  if (
-    normalized === "/Users" ||
-    normalized === "/home" ||
-    normalized === "/Volumes" ||
-    normalized === "/tmp" ||
-    normalized === "/private/tmp" ||
-    normalized === "/var/folders"
-  ) {
-    return true
-  }
-  if (parent === "/Users" || parent === "/home" || parent === "/Volumes") {
-    return true
-  }
-  return false
-}
-
-function collectAnchorDirs(startDir: string): Array<string> {
-  const anchors: Array<string> = []
-  let current = path.resolve(startDir)
-  for (let depth = 0; depth < 12; depth++) {
-    if (isBoundaryDirectory(current)) break
-    anchors.push(current)
-    if (
-      fs.existsSync(path.join(current, ".git")) ||
-      fs.existsSync(path.join(current, "pnpm-workspace.yaml"))
-    ) {
-      break
-    }
-    const next = path.dirname(current)
-    if (next === current) break
-    current = next
-  }
-  return anchors
-}
-
-function isExistingDir(candidate: string): boolean {
-  try {
-    return fs.statSync(candidate).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function readPackageName(dir: string): string | null {
-  const pkgJsonPath = path.join(dir, "package.json")
-  try {
-    const raw = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) as { readonly name?: unknown }
-    return typeof raw.name === "string" ? raw.name : null
-  } catch {
-    return null
-  }
-}
-
-function candidateDirsForAnchor(anchor: string, isUi: boolean): Array<string> {
-  const pkgName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
-  const monorepoSubdir = isUi
-    ? path.join("packages", "ui", "docs")
-    : path.join("packages", "coalesce", "docs")
-  const candidates: Array<string> = []
-
-  const pkgJson = path.join(anchor, "package.json")
-  if (fs.existsSync(pkgJson)) {
-    try {
-      const req = createRequire(pkgJson)
-      const resolvedPkg = req.resolve(`${pkgName}/package.json`)
-      candidates.push(path.join(path.dirname(resolvedPkg), "docs"))
-    } catch {
-      // Fall through to filesystem checks
-    }
-  }
-
-  candidates.push(path.join(anchor, "node_modules", ...pkgName.split("/"), "docs"))
-  candidates.push(path.join(anchor, monorepoSubdir))
-
-  const anchorPkgName = readPackageName(anchor)
-  if (!isUi && anchorPkgName === "@openagentsinc/coalesce") {
-    candidates.push(path.join(anchor, "docs"))
-  } else if (isUi && anchorPkgName === "@openagentsinc/ui") {
-    candidates.push(path.join(anchor, "docs"))
-  } else if (isUi && anchorPkgName === "@openagentsinc/coalesce") {
-    candidates.push(path.resolve(anchor, "..", "ui", "docs"))
-  } else if (anchorPkgName === "@openagentsinc/coalesce-cli") {
-    candidates.push(path.resolve(anchor, "..", isUi ? "ui" : "coalesce", "docs"))
-  }
-
-  return candidates
-}
-
-export interface ResolveOfflineDocsOptions {
+export interface ResolveCoalesceDocsOptions {
   readonly ui?: boolean | undefined
+  readonly effuse?: boolean | undefined
   readonly cwd?: string | undefined
   readonly root?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
-export interface ResolvedOfflineDocsDir {
-  readonly docsDir: string | null
-  readonly searched: ReadonlyArray<string>
-}
+export type ResolveOfflineDocsOptions = ResolveCoalesceDocsOptions
 
 export function resolveCoalesceDocsDir(
-  options: ResolveOfflineDocsOptions = {}
+  options: ResolveCoalesceDocsOptions = {}
 ): ResolvedOfflineDocsDir {
-  const isUi = Boolean(options.ui)
-  const cwd = options.cwd ? path.resolve(options.cwd) : process.cwd()
-  const env = options.env ?? process.env
-  const explicitRoot = options.root
-    ? path.resolve(options.root)
-    : env["COALESCE_DOCS_ROOT"]
-      ? path.resolve(env["COALESCE_DOCS_ROOT"])
-      : null
-
-  const searched: Array<string> = []
-  const pushAndCheck = (candidate: string): string | null => {
-    const resolved = path.resolve(candidate)
-    if (!searched.includes(resolved)) searched.push(resolved)
-    return isExistingDir(resolved) ? resolved : null
-  }
-
-  if (explicitRoot) {
-    for (const candidate of candidateDirsForAnchor(explicitRoot, isUi)) {
-      const hit = pushAndCheck(candidate)
-      if (hit) return { docsDir: hit, searched }
-    }
-    if (isExistingDir(explicitRoot) && fs.existsSync(path.join(explicitRoot, "documentation.md"))) {
-      return { docsDir: explicitRoot, searched }
-    }
-    return { docsDir: null, searched }
-  }
-
-  const anchors = [...collectAnchorDirs(cwd), ...collectAnchorDirs(__dirname)]
-  const seenAnchors = new Set<string>()
-  for (const anchor of anchors) {
-    if (seenAnchors.has(anchor)) continue
-    seenAnchors.add(anchor)
-    for (const candidate of candidateDirsForAnchor(anchor, isUi)) {
-      const hit = pushAndCheck(candidate)
-      if (hit) return { docsDir: hit, searched }
-    }
-  }
-
-  return { docsDir: null, searched }
+  const pkgName = options.ui
+    ? "@openagentsinc/ui"
+    : options.effuse
+      ? "@openagentsinc/effuse"
+      : "@openagentsinc/coalesce"
+  const envVarName = options.ui
+    ? "UI_DOCS_ROOT"
+    : options.effuse
+      ? "EFFUSE_DOCS_ROOT"
+      : "COALESCE_DOCS_ROOT"
+  return resolveOfflineDocsDir({
+    packageName: pkgName,
+    envVarName,
+    cwd: options.cwd,
+    root: options.root,
+    env: options.env
+  })
 }
 
 export interface DocsCommandParsed {
   readonly topic: string | null
   readonly ui: boolean
+  readonly effuse: boolean
   readonly pathOnly: boolean
   readonly list: boolean
   readonly root?: string | undefined
+  readonly forwardedArgv: ReadonlyArray<string>
 }
 
 export function parseDocsArgs(argv: ReadonlyArray<string>): DocsCommandParsed {
   let topic: string | null = null
   let ui = false
+  let effuse = false
   let pathOnly = false
   let list = false
   let root: string | undefined
+  const forwardedArgv: Array<string> = []
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === "--ui") {
       ui = true
+    } else if (arg === "--effuse") {
+      effuse = true
     } else if (arg === "--path") {
       pathOnly = true
+      forwardedArgv.push(arg)
     } else if (arg === "--list") {
       list = true
+      forwardedArgv.push(arg)
     } else if (arg === "--root") {
       const next = argv[++i]
       if (!next) throw new Error("Missing directory argument after --root.")
       root = next
+      forwardedArgv.push("--root", next)
     } else if (
       arg === "--json" ||
       arg === "--agent" ||
       arg === "--no-json" ||
       arg === "--human"
     ) {
-      continue
+      forwardedArgv.push(arg)
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown docs flag: ${arg}`)
     } else if (topic === null) {
       topic = arg
+      forwardedArgv.push(arg)
     } else {
       throw new Error(`Unexpected extra positional argument: ${arg}`)
     }
   }
 
+  if (ui && effuse) {
+    throw new Error("Cannot combine --ui and --effuse in the same docs command.")
+  }
+
   return {
     topic,
     ui,
+    effuse,
     pathOnly,
     list,
+    forwardedArgv,
     ...(root !== undefined ? { root } : {})
   }
 }
@@ -222,82 +122,25 @@ export function runDocsCommand(params: {
   const { argv, cwd, env, session } = params
   try {
     const parsed = parseDocsArgs(argv)
-    const pkgName = parsed.ui ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
-    const { docsDir, searched } = resolveCoalesceDocsDir({
-      ui: parsed.ui,
+    const packageName = parsed.ui
+      ? "@openagentsinc/ui"
+      : parsed.effuse
+        ? "@openagentsinc/effuse"
+        : "@openagentsinc/coalesce"
+    const envVarName = parsed.ui
+      ? "UI_DOCS_ROOT"
+      : parsed.effuse
+        ? "EFFUSE_DOCS_ROOT"
+        : "COALESCE_DOCS_ROOT"
+
+    return runEffuseDocsCommand({
+      argv: parsed.forwardedArgv,
       cwd,
-      root: parsed.root,
-      env
+      env,
+      session,
+      packageName,
+      envVarName
     })
-
-    if (!docsDir) {
-      throw new Error(
-        `Could not locate offline docs directory for ${pkgName}. Searched: ${searched.join(", ")}`
-      )
-    }
-
-    const availableFiles = fs
-      .readdirSync(docsDir)
-      .filter((f) => f.endsWith(".md"))
-      .sort((a, b) => a.localeCompare(b))
-    const topics = availableFiles.map((f) => f.replace(/\.md$/i, ""))
-
-    if (parsed.list) {
-      const files = availableFiles.map((f) => path.resolve(docsDir, f))
-      if (session.jsonOutput) {
-        session.emitSuccess({
-          package: pkgName,
-          docsPath: path.resolve(docsDir),
-          topics,
-          files
-        })
-      } else {
-        session.printHuman(files.join("\n"))
-      }
-      return 0
-    }
-
-    if (parsed.topic !== null) {
-      const slug = parsed.topic.replace(/\.md$/i, "")
-      if (!/^[a-z0-9][a-z0-9-]*$/i.test(slug)) {
-        throw new Error(
-          `Invalid topic slug "${parsed.topic}". Expected an alphanumeric/kebab-case guide name such as "routing" or "psionic-ai".`
-        )
-      }
-      const targetFile = path.resolve(docsDir, `${slug}.md`)
-      if (!fs.existsSync(targetFile)) {
-        throw new Error(
-          `Guide "${slug}.md" not found in ${docsDir}. Available guides: ${topics.join(", ")}`
-        )
-      }
-
-      const content = fs.readFileSync(targetFile, "utf8")
-      if (session.jsonOutput) {
-        session.emitSuccess({
-          package: pkgName,
-          topic: slug,
-          docsPath: targetFile,
-          ...(parsed.pathOnly ? {} : { content })
-        })
-      } else if (parsed.pathOnly) {
-        session.printHuman(targetFile)
-      } else {
-        session.printHuman(content)
-      }
-      return 0
-    }
-
-    const resolvedDir = path.resolve(docsDir)
-    if (session.jsonOutput) {
-      session.emitSuccess({
-        package: pkgName,
-        docsPath: resolvedDir,
-        topics
-      })
-    } else {
-      session.printHuman(resolvedDir)
-    }
-    return 0
   } catch (err) {
     session.emitError(err)
     return 1

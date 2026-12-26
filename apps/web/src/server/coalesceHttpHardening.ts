@@ -1,7 +1,7 @@
 /**
- * Shared Coalesce Server Safety & Observability Adoption Adapter (`#15089` / Wave C13).
+ * Shared Effuse Server Safety & Observability Adoption Adapter (`#15089` / Wave C13).
  *
- * Bridges `@openagentsinc/coalesce/server` security & telemetry primitives into `apps/web`
+ * Bridges `@openagentsinc/effuse/server` security & telemetry primitives into `apps/web`
  * (`openagents.com`) without touching Convex/Confect or creating interior Effect runtime escapes:
  *   1. `TrustHosts` & `validateTrustedHostHeader` host-header poisoning defense.
  *   2. Iterative JSON container nesting (`<= 32`) & key-count (`<= 1_000`) + URL-encoded bracket
@@ -37,7 +37,7 @@ import {
   scrubTelemetrySql,
   trustHosts,
   validateTrustedHostHeader
-} from "@openagentsinc/coalesce/server"
+} from "@openagentsinc/effuse/server"
 
 export {
   backRedirect,

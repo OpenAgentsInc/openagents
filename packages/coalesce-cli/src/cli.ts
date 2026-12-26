@@ -1,10 +1,11 @@
 /**
- * Unified `coalesce` Command Router (`#15088`).
+ * Unified `coalesce` Command Router (`@openagentsinc/coalesce-cli/cli`).
  *
- * Adheres to `DESIGN-BIBLE.md` D5: top-level CLI help is strictly one line per command
- * with zero ALL-CAPS UI headers.
+ * Delegates session/agent JSON mode to `@openagentsinc/effuse-cli` and adheres to
+ * `DESIGN-BIBLE.md` D5: top-level CLI help is strictly one line per command with
+ * zero ALL-CAPS UI headers.
  */
-import { createCliSession, type CliWritableStream } from "./agentMode.ts"
+import { createCliSession, type CliWritableStream } from "@openagentsinc/effuse-cli"
 import { runDevCommand, runInternalServe, runInternalWorker } from "./dev.ts"
 import { runDocsCommand } from "./docsCmd.ts"
 import { runOtaSignCommand } from "./otaSign.ts"
@@ -16,10 +17,10 @@ import {
 } from "./runner.ts"
 import { runNewCommand } from "./scaffold.ts"
 
-export const COALESCE_CLI_VERSION = "0.1.0" as const
+export const COALESCE_CLI_VERSION = "0.2.0" as const
 
 export const TOP_LEVEL_HELP = [
-  `coalesce ${COALESCE_CLI_VERSION} — Full-stack Effect, Coax, and Psionic CLI`,
+  `coalesce ${COALESCE_CLI_VERSION} — Full-stack Effect, Effuse, Coax, and Psionic CLI`,
   "",
   "Usage: coalesce <command> [options]",
   "",
@@ -35,7 +36,7 @@ export const TOP_LEVEL_HELP = [
   "  event:list       List registered events and listeners",
   "  bridge:check     Verify 49 host RPCs and CSHM binary contract",
   "  ota:sign         Sign and verify a PMU1 Ed25519 OTA manifest",
-  "  docs [topic]     Resolve offline Coalesce or UI documentation"
+  "  docs [topic]     Resolve offline Coalesce, Effuse, or UI docs"
 ].join("\n")
 
 export interface RunCliOptions {
@@ -60,7 +61,6 @@ export async function runCli(
 
   const firstArg = argv[0]
 
-  // Internal child-process entrypoints used by `coalesce dev`
   if (firstArg === "__internal:serve") {
     return runInternalServe({ argv: argv.slice(1), cwd, env })
   }
@@ -68,9 +68,11 @@ export async function runCli(
     return runInternalWorker({ cwd, env })
   }
 
-  if (firstArg === "--version" || firstArg === "-v" || firstArg === "version") {
-    const session = createCliSession({
-      command: "version",
+  const makeSession = (commandName: string) =>
+    createCliSession({
+      command: commandName,
+      cliName: "coalesce",
+      forceTtyEnvVar: "COALESCE_FORCE_TTY",
       argv,
       env,
       stdout,
@@ -79,6 +81,9 @@ export async function runCli(
       stdoutIsTTY: options.stdoutIsTTY,
       logDir: options.logDir
     })
+
+  if (firstArg === "--version" || firstArg === "-v" || firstArg === "version") {
+    const session = makeSession("version")
     if (session.jsonOutput && argv.includes("--json")) {
       session.emitSuccess({ version: COALESCE_CLI_VERSION })
     } else {
@@ -93,16 +98,7 @@ export async function runCli(
     firstArg === "-h" ||
     firstArg === "help"
   ) {
-    const session = createCliSession({
-      command: "help",
-      argv,
-      env,
-      stdout,
-      stderr,
-      stdinIsTTY: options.stdinIsTTY,
-      stdoutIsTTY: options.stdoutIsTTY,
-      logDir: options.logDir
-    })
+    const session = makeSession("help")
     if (session.jsonOutput && argv.includes("--json")) {
       session.emitSuccess({
         version: COALESCE_CLI_VERSION,
@@ -129,16 +125,7 @@ export async function runCli(
 
   const command = firstArg
   const restArgs = argv.slice(1)
-  const session = createCliSession({
-    command,
-    argv,
-    env,
-    stdout,
-    stderr,
-    stdinIsTTY: options.stdinIsTTY,
-    stdoutIsTTY: options.stdoutIsTTY,
-    logDir: options.logDir
-  })
+  const session = makeSession(command)
 
   switch (command) {
     case "new":

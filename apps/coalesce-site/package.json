@@ -1,13 +1,13 @@
 {
   "name": "@openagentsinc/coalesce-site",
   "version": "0.1.0",
-  "description": "Full-stack Coalesce framework website and offline-synced documentation portal for coalesce.openagents.com built on CoalesceApp, CoalescePage SSR, Effect v4, @openagentsinc/ui, Tier 1 WebGPU, and Tier 3 PureGpuSceneWebHost.",
+  "description": "Full-stack Coalesce + Effuse framework website and 3-suite offline documentation portal for coalesce.openagents.com built on CoalesceApp, Effuse, Effect v4, @openagentsinc/ui, Tier 1 WebGPU, and Tier 3 PureGpuSceneWebHost.",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vp dev --port 5185 --strictPort",
-    "build": "vp build && node scripts/prerender.ts",
+    "build": "vp build && node scripts/prerender.ts && node scripts/build-vercel.mjs",
     "preview": "vp preview --port 4185 --strictPort",
     "serve": "node scripts/serve.ts",
     "check": "tsc --noEmit -p tsconfig.json",
@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@openagentsinc/coalesce": "workspace:*",
+    "@openagentsinc/effuse": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",
     "@ui-sdk/core": "0.1.0-beta.24",

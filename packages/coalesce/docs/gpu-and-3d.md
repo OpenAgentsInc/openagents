@@ -7,14 +7,14 @@ Coalesce unifies WebGPU browser surfaces, zero-copy native mobile/desktop GPU un
 | Tier | Component / Entrypoint | WebView Cost | When to Use |
 | --- | --- | --- | --- |
 | **Tier 1 (`mode: "webgpu"`)** | `<GpuCanvas>` (`@openagentsinc/ui`) + `GpuDeviceService` | Shared app DOM | `PresenceOrb`, `VoiceWaveformCanvas`, `GpuGraphLayer` (`200`–`50,000` nodes), inline telemetry shaders, and `< 50 ms` `coax wgsl` HMR. |
-| **Tier 2 (`mode: "native-underlay"`)** | `<GpuCanvas mode="native-underlay">` + `CoalesceSurfacePort.setSurface` (`gpu.surface.set`) | Shared app DOM (`transparent` cutout) | Zero-copy native `CAMetalLayer` (`IOSurface`) / Android Vulkan `SurfaceView` (`AHardwareBuffer`) camera QR scanners, live Psionic vision tensors, and `120 Hz` audio underlays behind crisp HTML `InspectorCard` / `SciFiFrame` chrome. |
+| **Tier 2 (`mode: "native-underlay"`)** | `<GpuCanvas mode="native-underlay">` + `CoalesceSurfacePort.setSurface` (`gpu.surface.set`) | Shared app DOM (`transparent` cutout) | Zero-copy native `CAMetalLayer` (`IOSurface`) / Android Vulkan `SurfaceView` (`AHardwareBuffer`) camera QR scanners, live Psionic vision tensors, and `120 Hz` audio underlays behind HTML `InspectorCard` / `SciFiFrame` chrome. |
 | **Tier 3 (`mode: "pure-gpu"`)** | Native `PureGpuPair*` (`pair.openNative`) & `@openagentsinc/ui/gpu/PureGpuSceneWebHost` | **`0` WebView processes on mobile cold boot (`~46 MiB` saved)** | Cold-boot pairing screens, full-screen `120 Hz` voice call HUDs, and Zeratul pure-GPU 3D surfaces paired with `1:1` native text input airlocks. |
 
 For detailed `@openagentsinc/ui` component props, see [Tier 1 & Tier 2 `<GpuCanvas>`](../../ui/docs/gpu-canvas.md) and [Tier 3 Pure-GPU 3D Scenes](../../ui/docs/pure-gpu-3d.md).
 
 ## Single-Source Coax Shaders (`.wgsl`, `.metal`, `.spv`)
 
-Instead of hand-maintaining diverging WGSL, Metal Shading Language, and GLSL/SPIR-V files, author visual and compute shaders once in checked Coax (`#load "@coax/gpu/shader.coax";`):
+Instead of hand-maintaining diverging WGSL, Metal Shading Language, and SPIR-V files, author visual and compute shaders once in checked Coax (`#load "@coax/gpu/shader.coax";`):
 
 1. **CPU `#test` & `#forall` Verification First:** Every shader math function is pure Coax (`#pure`), allowing `./vendor/coax/coax/bin/coax test` to prove finite `[0..1]` premultiplied alpha bounds, zero `NaN` propagation, and `1:1` CPU/GPU camera projection parity (`ui3d/camera.coax`) before emitting GPU code.
 2. **Struct ABI Parity Gate:** Coax rejects `bool` fields in GPU uniform/storage structs (`E0707`) and verifies identical byte size and field offsets for the `192`-byte `ThemeGpuGlobals` (`12 x V4`) across C11, WGSL, MSL, and SPIR-V.
@@ -57,8 +57,8 @@ hud_rim_alpha :: (ndc_r: f32, rim_width: f32) -> f32 #pure {
 ## Controlling Tier 2 Underlays & Tier 3 Scenes via `CoalesceSurfacePort`
 
 ```ts
-import { Effect } from "effect"
 import { CoalesceSurfacePort } from "@openagentsinc/coalesce"
+import { Effect } from "effect"
 
 export const syncNativeVoiceUnderlay = (rect: {
   readonly x: number
@@ -85,7 +85,7 @@ export const syncNativeVoiceUnderlay = (rect: {
 
 ## Background GPU Drain & `PMU1` Bad-Shader Rollback
 
-- **iOS `0xdead10cc` / Background GPU Immunity:** On `willResignActive` / `onStop`, Coalesce closes `gpuSubmissionGate` and drains active Metal/Vulkan work within `MHP_MAX_BG_DRAIN_MS` (`150` ms).
+- **iOS `0xdead10cc` / Background GPU Immunity:** On `willResignActive` / `onStop`, Coalesce closes `gpuSubmissionGate` and drains active Metal/Vulkan work within `MHP_MAX_BG_DRAIN_MS` (`150` ms), enforced at boot via `CoalesceApp.define({ gpu: { maxBgDrainMs: 150 } })`.
 - **`PMU1` Shader Compilation Health Gate:** When an OTA update swaps a `.wgsl` shader, `GpuDeviceService` inspects `shaderModule.getCompilationInfo()` within the `30,000` ms `OTA_HEALTH_WINDOW_MS`. Any WGSL compilation error records a `PMU1` strike and rolls back automatically on the second strike (`OTA_MAX_QUARANTINE_STRIKES = 2`).
 
-See [Native Host Bridge & OTA](./native-bridge.md) for `CSHM` zero-copy binary buffers and `PMU1` supervision.
+See [Native Host Bridge](./native-bridge.md) for `CSHM` zero-copy binary slots and [`PMU1` Signed OTA](./ota-pmu1.md) for shader rollback supervision.

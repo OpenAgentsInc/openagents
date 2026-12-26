@@ -3,7 +3,8 @@ import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import {
   type DocSourcePackage,
-  normalizeGuideSlug
+  normalizeGuideSlug,
+  resolvePackageDocSlug
 } from "../shared/pageSchema.ts"
 
 export function slugifyMarkdownHeading(
@@ -68,6 +69,12 @@ export function resolveDocMarkdownHref(
     targetPkg = "@openagentsinc/ui"
     baseName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
   } else if (
+    normalizedPath.includes("effuse/docs/") ||
+    normalizedPath.startsWith("@openagentsinc/effuse/docs/")
+  ) {
+    targetPkg = "@openagentsinc/effuse"
+    baseName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
+  } else if (
     normalizedPath.includes("coalesce/docs/") ||
     normalizedPath.startsWith("@openagentsinc/coalesce/docs/")
   ) {
@@ -79,9 +86,9 @@ export function resolveDocMarkdownHref(
 
   if (baseName.endsWith(".md")) {
     const stem = baseName.slice(0, -3).toLowerCase()
-    const slug =
-      targetPkg === "@openagentsinc/ui" ? `ui-${stem}` : normalizeGuideSlug(stem)
-    const href = `/docs/${slug}${anchorPart ? `#${anchorPart}` : ""}`
+    const slug = normalizeGuideSlug(resolvePackageDocSlug(targetPkg, stem))
+    const baseHref = slug === "documentation" ? "/docs" : `/docs/${slug}`
+    const href = `${baseHref}${anchorPart ? `#${anchorPart}` : ""}`
     return {
       href,
       internalSlug: slug,

@@ -8,10 +8,10 @@ description: Author #authority policy procedures, Effect-in-Coax (#service / #la
 Consult the offline guides before authoring Coax policy kernels, binary slots, or GPU shaders:
 
 ```sh
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs services
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs coax-authority
 node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs native-bridge
 node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs gpu-and-3d
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs migrations
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs ota-pmu1
 ```
 
 ## Rules

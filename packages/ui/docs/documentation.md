@@ -1,6 +1,6 @@
 # `@openagentsinc/ui` Documentation
 
-`@openagentsinc/ui` is the multi-theme, zero-virtual-DOM design system and GPU graphics library for **Coalesce** and **Effect 4.2.0** (`effect/ui/html` + `effect/ui/kit`). Every component renders identically across server-side HTML (`CoalescePage`), client hydration, Desktop Electron, iOS `WKWebView`, and Android `WebView` with zero `.wasm` and zero rich-text editor bloat in the core bundle.
+`@openagentsinc/ui` is the multi-theme, zero-virtual-DOM design system and GPU graphics library for **Coalesce**, **Effuse**, and **Effect 4.2.0** (`effect/ui/html` + `effect/ui/kit`). Every component renders identically across server-side HTML (`CoalescePage` / `EffusePage`), client hydration, Desktop Electron, iOS `WKWebView`, and Android `WebView` with zero `.wasm` and zero rich-text editor bloat in the core bundle.
 
 ## Guide Index
 
@@ -14,8 +14,9 @@
 
 ## Companion Framework Documentation
 
-- [Coalesce Full-Stack Documentation (`@openagentsinc/coalesce`)](../../coalesce/docs/documentation.md) — Application bootstrap, routing, `CoalescePage` SSR, database models, durable 5-table workflows, 3-tier `PsionicService` AI, native host bridge, and `@anomaly/tear` testing.
+- [Coalesce Layer-2 Documentation (`@openagentsinc/coalesce`)](../../coalesce/docs/documentation.md) — `CoalesceApp.define`, `CoalescePage` SSR, `#authority` Coax, 3-tier `PsionicService` AI, native host bridge (`CSHM`), `PMU1` signed OTA, and `CoalesceTearTestLayer`.
 - [Coalesce GPU & 3D Integration (`gpu-and-3d.md`)](../../coalesce/docs/gpu-and-3d.md) — End-to-end guide connecting backend/bridge streams to Tier 1, Tier 2, and Tier 3 GPU surfaces.
+- [Effuse Layer-1 Web Documentation (`@openagentsinc/effuse`)](../../effuse/docs/documentation.md) — Full-stack HTTP routing, isomorphic `precognitive` validation, SQLite/PostgreSQL/MySQL `Model`, 5-table durable `Workflow`, and 34-field PII-scrubbed `Telemetry`.
 
 ## Core UI Invariants
 

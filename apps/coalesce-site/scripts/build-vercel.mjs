@@ -25,7 +25,10 @@ const overrides = {
 const docsStaticDir = path.join(STATIC_DIR, "docs")
 if (fs.existsSync(path.join(docsStaticDir, "index.html"))) {
   overrides["docs/index.html"] = { path: "docs", contentType: "text/html; charset=utf-8" }
-  for (const entry of fs.readdirSync(docsStaticDir, { withFileTypes: true })) {
+  const docEntries = fs
+    .readdirSync(docsStaticDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of docEntries) {
     if (entry.isDirectory() && fs.existsSync(path.join(docsStaticDir, entry.name, "index.html"))) {
       overrides[`docs/${entry.name}/index.html`] = {
         path: `docs/${entry.name}`,
@@ -42,10 +45,11 @@ fs.writeFileSync(
   "utf8"
 )
 
-const edgeHandlerJs = `const RESERVED = new Set(["@admin", "@root", "@system", "@openagents"]);
+const edgeHandlerJs = `const RESERVED = new Set(["@admin", "@root", "@coalesce", "@effuse", "@system", "@openagents"]);
 const TIERS = new Set(["starter", "pro", "enterprise"]);
 
 function matchWildcard(pattern, field) {
+  if (pattern === "*") return field.length > 0;
   const pParts = pattern.split(".");
   const fParts = field.split(".");
   if (pParts.length !== fParts.length) return false;
@@ -62,12 +66,16 @@ function validatePayload(raw) {
   const slug = typeof obj.projectSlug === "string" ? obj.projectSlug : "";
   const tier = typeof obj.tier === "string" ? obj.tier : "";
 
-  if (!/^@[a-z0-9_]{2,24}$/.test(handle)) {
-    errors.handle = ["Use @ followed by 2–24 lowercase letters, digits, or underscores."];
+  if (!/^@[a-z0-9_]{3,24}$/.test(handle)) {
+    errors.handle = ["Start with @ and use 3–24 lowercase letters, digits, or underscores."];
   } else if (RESERVED.has(handle.toLowerCase())) {
-    errors.handle = ["Handle is reserved by system policy."];
+    errors.handle = [\`Handle \${handle} is reserved.\`];
   }
-  if (!/^[a-z0-9](?:[a-z0-9-]{1,34}[a-z0-9])$/.test(slug) || slug.includes("--")) {
+  if (slug.length < 3) {
+    errors.projectSlug = ["Use at least 3 characters."];
+  } else if (slug.length > 36) {
+    errors.projectSlug = ["Keep slug under 36 characters."];
+  } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
     errors.projectSlug = ["Use 3–36 lowercase letters, digits, and single hyphens."];
   }
   if (!TIERS.has(tier)) {
@@ -101,7 +109,7 @@ export default async function handler(request) {
   const res = validatePayload(body);
 
   let filtered = res.errors;
-  if (isPrecog && onlyPatterns.length > 0) {
+  if (isPrecog && onlyPatterns.length > 0 && !onlyPatterns.includes("*")) {
     filtered = {};
     for (const [k, msgs] of Object.entries(res.errors)) {
       if (onlyPatterns.some((pat) => matchWildcard(pat, k))) {
@@ -155,4 +163,7 @@ const config = {
   ]
 }
 fs.writeFileSync(path.join(OUT_DIR, "config.json"), JSON.stringify(config, null, 2) + "\n", "utf8")
-console.log("[build-vercel] Staged .vercel/output (static + edge /api/demo/precognition)")
+const docRouteCount = Object.keys(overrides).length
+console.log(
+  `[build-vercel] Staged .vercel/output (${docRouteCount} HTML route overrides + edge /api/demo/precognition)`
+)

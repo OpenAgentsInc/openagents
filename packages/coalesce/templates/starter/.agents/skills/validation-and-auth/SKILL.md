@@ -8,11 +8,11 @@ description: Validate requests with isomorphic Effect.Schema + regex-free Precog
 Consult the offline security and validation guides first:
 
 ```sh
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs validation
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs authentication
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs authorization
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs rate-limiting
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs middleware
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse validation
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse authentication
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse authorization
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse rate-limiting
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse middleware
 ```
 
 ## Isomorphic `Effect.Schema` & Precognition

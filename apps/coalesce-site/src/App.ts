@@ -1,4 +1,9 @@
 import {
+  buildPrecognitionHeaders,
+  PRECOGNITION_HEADER,
+  PRECOGNITION_SUCCESS_HEADER
+} from "@openagentsinc/effuse"
+import {
   Advanced,
   CodeBlock,
   InlinePair,
@@ -18,6 +23,8 @@ import { Html } from "effect/ui/html"
 import { SciFiFrame } from "../../../packages/ui/src/SciFiFrame.ts"
 import { GpuGraphLayer } from "../../../packages/ui/src/gpu/GpuGraphLayer.ts"
 import {
+  EFFUSE_DISAMBIGUATION_NOTE,
+  EFFUSE_QUICKSTART_COMMAND,
   GPU_TIERS,
   GRAPH_EDGES,
   GRAPH_NODE_META,
@@ -32,6 +39,7 @@ import {
   SNIPPET_FULLSTACK_QUICKSTART,
   SNIPPET_GPU_CANVAS,
   SNIPPET_PURE_GPU,
+  TWO_LAYER_SPECS,
   USAGE_ITEMS
 } from "./data/coalesceContent.ts"
 import {
@@ -64,13 +72,16 @@ import {
   DOC_CATEGORIES,
   DocGuideEntrySchema,
   DocGuideMetaSchema,
+  DocLayerFilterSchema,
   DocsIndexPayloadSchema,
+  matchesDocLayerFilter,
   normalizeGuideSlug,
   parsePathnameToSiteRoute,
   SiteRouteKindSchema,
   type CoalesceSitePageProps,
   type DocGuideEntry,
   type DocGuideMeta,
+  type DocLayerFilter,
   type SiteRouteKind
 } from "./shared/pageSchema.ts"
 import {
@@ -85,6 +96,7 @@ import {
 
 const PureGpuModeSchema = Schema.Literals(["home", "scanner", "confirm", "lanResults"])
 const OrbModeSchema = Schema.Literals(["idle", "listening", "speaking"])
+const HeroCliLayerSchema = Schema.Literals(["coalesce", "effuse"])
 
 const SlotStateSchema = Schema.Struct({
   slotId: Schema.String,
@@ -110,6 +122,8 @@ export const SiteModelSchema = Schema.Struct({
   guides: Schema.Array(DocGuideMetaSchema),
   fullGuidesBySlug: Schema.Record(Schema.String, DocGuideEntrySchema),
   docsSearch: Schema.String,
+  docsLayerFilter: DocLayerFilterSchema,
+  heroCliLayer: HeroCliLayerSchema,
   copiedSnippetId: Schema.NullOr(Schema.String),
   orbState: OrbModeSchema,
   pureGpuMode: PureGpuModeSchema,
@@ -145,6 +159,8 @@ export const SiteMsgSchema = Schema.Union([
     guides: Schema.Array(DocGuideEntrySchema)
   }),
   Schema.TaggedStruct("SetDocsSearch", { query: Schema.String }),
+  Schema.TaggedStruct("SetDocsLayerFilter", { filter: DocLayerFilterSchema }),
+  Schema.TaggedStruct("SetHeroCliLayer", { layer: HeroCliLayerSchema }),
   Schema.TaggedStruct("CopySnippet", { snippetId: Schema.String, code: Schema.String }),
   Schema.TaggedStruct("SnippetCopied", { snippetId: Schema.String }),
   Schema.TaggedStruct("SetOrbState", { orbState: OrbModeSchema }),
@@ -267,21 +283,22 @@ const ValidatePrecogCmd = Command.make(
     Effect.promise(async (): Promise<SiteMsg> => {
       if (typeof fetch === "function" && typeof window !== "undefined") {
         try {
-          const headers: Record<string, string> = {
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          }
-          if (!isSubmit) {
-            headers["Precognition"] = "true"
-            headers["Precognition-Validate-Only"] = validateOnly
-          }
+          const headers: Record<string, string> = isSubmit
+            ? {
+                "Content-Type": "application/json",
+                Accept: "application/json"
+              }
+            : buildPrecognitionHeaders({
+                validateOnly: [validateOnly],
+                extraHeaders: { "Content-Type": "application/json" }
+              })
           const resp = await fetch("/api/demo/precognition", {
             method: "POST",
             headers,
             body: JSON.stringify(form)
           })
           const isRealPrecogEndpoint =
-            resp.headers.get("precognition") === "true" || resp.status === 201
+            resp.headers.get(PRECOGNITION_HEADER.toLowerCase()) === "true" || resp.status === 201
           if (isRealPrecogEndpoint) {
             if (resp.status === 204) {
               return {
@@ -289,7 +306,8 @@ const ValidatePrecogCmd = Command.make(
                 receipt: {
                   status: 204,
                   precognition: true,
-                  precognitionSuccess: resp.headers.get("precognition-success") === "true",
+                  precognitionSuccess:
+                    resp.headers.get(PRECOGNITION_SUCCESS_HEADER.toLowerCase()) === "true",
                   validateOnly,
                   message: "204 No Content · Precognition-Success: true",
                   errors: {},
@@ -319,7 +337,7 @@ const ValidatePrecogCmd = Command.make(
             }
           }
         } catch {
-          // Fall back cleanly to shared Effect.Schema evaluator on static CDN hosting
+          // Fall back cleanly to shared @openagentsinc/effuse evaluator on static CDN hosting
         }
       }
 
@@ -407,11 +425,13 @@ export function createInitialSiteModel(props: CoalesceSitePageProps): SiteModel 
     guides: [...props.guides],
     fullGuidesBySlug,
     docsSearch: "",
+    docsLayerFilter: "all",
+    heroCliLayer: "coalesce",
     copiedSnippetId: null,
     orbState: "speaking",
     pureGpuMode: "home",
     selectedGraphNodeId: "bridge",
-    selectedRoadmapId: "c9",
+    selectedRoadmapId: "c12",
     effectAdvancedOpen: false,
     exportedFieldsOpen: false,
     slotPhase: 1,
@@ -555,32 +575,66 @@ const renderNav = (h: Html.H<SiteMsg>, model: SiteModel) =>
 
 const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
   const level = model.orbState === "speaking" ? 0.72 : model.orbState === "listening" ? 0.48 : 0
-  const quickstartCopied = model.copiedSnippetId === "hero-quickstart"
+  const activeCliCommand =
+    model.heroCliLayer === "effuse" ? EFFUSE_QUICKSTART_COMMAND : QUICKSTART_COMMAND
+  const activeSnippetId = `hero-quickstart-${model.heroCliLayer}`
+  const quickstartCopied = model.copiedSnippetId === activeSnippetId
+
   return h.section.class("cs-hero").attrs({ id: "top" }).children(
     h.div.class("cs-hero-copy").children(
       h.div.class("cs-hero-mark").children(
         RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
-        h.span("Full-Stack Effect 4.2 + GPU + Psionic AI")
+        h.p
+          .class("cs-hero-eyebrow")
+          .attrs({ "data-testid": "hero-2layer-eyebrow" })
+          .children("Built on Effuse (full-stack Effect v4) + Coax + Psionic")
       ),
-      h.h1.class("cs-hero-title").children("Full-stack and native apps from one codebase."),
+      h.h1.class("cs-hero-title").children("Full-stack and native apps."),
       h.p.class("cs-hero-lead").children(
-        "Server-rendered HTML5, Schema Precognition, 5-table durable workflows, WebGPU scenes, and 3-tier Psionic AI—with zero React bytes."
+        "Effuse full-stack Effect 4.2 SSR, SQL, and 5-table workflows—extended with WebGPU, Coax shaders, and Psionic AI."
       ),
-      h.div.class("cs-quickstart-pill").children(
-        h.code.class("cs-quickstart-code").children(QUICKSTART_COMMAND),
-        h.button
-          .class("cs-copy-btn")
-          .attrs({
-            type: "button",
-            "data-copied": quickstartCopied ? "true" : "false",
-            "data-testid": "hero-quickstart-copy"
+      h.div.class("cs-quickstart-stack").children(
+        h.div.class("cs-quickstart-head").children(
+          InlinePair(h, {
+            primary: "Scaffold",
+            muted:
+              model.heroCliLayer === "effuse"
+                ? "Layer 1 pure Effect v4"
+                : "Layer 2 GPU + native",
+            separator: "·",
+            size: "ui"
+          }),
+          WordSwitcher(h, {
+            key: "hero-cli-layer-switcher",
+            label: "Scaffold layer",
+            value: model.heroCliLayer,
+            words: [
+              { value: "coalesce", word: "Coalesce" },
+              { value: "effuse", word: "Effuse" }
+            ],
+            onSelect: (layer) => ({ _tag: "SetHeroCliLayer", layer }),
+            testId: "hero-cli-switcher"
           })
-          .on("click", {
-            _tag: "CopySnippet",
-            snippetId: "hero-quickstart",
-            code: QUICKSTART_COMMAND
-          })
-          .children(quickstartCopied ? "Copied" : "Copy")
+        ),
+        h.div.class("cs-quickstart-pill").children(
+          h.code
+            .class("cs-quickstart-code")
+            .attrs({ "data-testid": "hero-quickstart-code" })
+            .children(activeCliCommand),
+          h.button
+            .class("cs-copy-btn")
+            .attrs({
+              type: "button",
+              "data-copied": quickstartCopied ? "true" : "false",
+              "data-testid": "hero-quickstart-copy"
+            })
+            .on("click", {
+              _tag: "CopySnippet",
+              snippetId: activeSnippetId,
+              code: activeCliCommand
+            })
+            .children(quickstartCopied ? "Copied" : "Copy")
+        )
       ),
       h.div.class("cs-hero-actions").children(
         h.a
@@ -688,7 +742,7 @@ const renderPrecognitionDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
         )
       ),
       h.p.class("cs-panel-copy").children(
-        "One shared Effect.Schema validates keystrokes via Precognition-Validate-Only with zero regex ReDoS and zero premature handler execution."
+        "Effuse shares one Effect.Schema across client and server via Precognition-Validate-Only with zero regex ReDoS and zero premature handler runs."
       ),
       h.form
         .class("cs-form-grid")
@@ -918,7 +972,7 @@ const renderPsionicCanaryDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
       h.div.class("cs-two-col").children(
         h.div.class("cs-side-stack").children(
           h.p.class("cs-panel-copy").children(
-            "Toggle planted PII, SQL, and upstream 422 echoingProvider canaries. Only the 34 EXPORTED_FIELDS survive, and every allowed value is scrubbed."
+            "Toggle planted PII, SQL, and upstream 422 echoingProvider canaries. Only Effuse's 34 EXPORTED_FIELDS survive, and every value is scrubbed."
           ),
           h.div.class("cs-tab-row").children(
             ...PLANTED_CANARIES.map((c) =>
@@ -996,7 +1050,7 @@ const renderPsionicCanaryDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
           .class("cs-code-card")
           .attrs({ "data-testid": "psionic-exported-span" })
           .children(
-            h.span.class("cs-code-label").children("Exported OTel span (scrubbed)"),
+            h.span.class("cs-code-label").children("Exported OTel span"),
             CodeBlock(h, {
               code: inspection.exportedSpanJson,
               language: "json",
@@ -1013,7 +1067,7 @@ const renderFullStackDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
       h.div.children(
         h.h2.class("cs-section-title").children("Full-stack runtime, live."),
         h.p.class("cs-section-sub").children(
-          "Isomorphic Effect.Schema Precognition, 5-table durable SQL workflows, and 3-tier Psionic AI with closed 34-field PII scrubbing—all shipping inside @openagentsinc/coalesce."
+          "Effuse provides isomorphic Schema Precognition, 5-table durable SQL workflows, and 34-field PII scrubbing—layered with Coalesce's 3-tier PsionicService."
         )
       ),
       h.a
@@ -1093,7 +1147,7 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
       ),
       h.div.class("cs-side-stack").children(
         h.div.class("cs-panel").children(
-          h.h3.class("cs-panel-title").children("Built for speed and clarity"),
+          h.h3.class("cs-panel-title").children("Native GPU clarity"),
           h.p.class("cs-panel-copy").children(
             "A single draw list compiles to Metal on iOS, Vulkan on Android, and WebGPU on the web."
           ),
@@ -1184,12 +1238,67 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
   return h.section.class("cs-section").attrs({ id: "architecture" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("How it fits together."),
+        h.h2.class("cs-section-title").children("Two-layer Effect architecture."),
         h.p.class("cs-section-sub").children(
-          "You don't have to choose between full-stack ergonomics and native GPU speed. Click any node to see what it owns."
+          "Use Effuse standalone for pure Effect 4.2 web and SQL apps, or layer Coalesce on top for GPU rendering, Coax #authority, 3-tier Psionic AI, and native shells."
         )
       )
     ),
+    h.div
+      .class("cs-two-col")
+      .style({ marginBottom: "24px" })
+      .children(
+        ...TWO_LAYER_SPECS.map((spec) => {
+          const snipId = `arch-layer-${spec.id}`
+          const isCopied = model.copiedSnippetId === snipId
+          return h.div
+            .key(snipId)
+            .class("cs-panel")
+            .attrs({ "data-testid": `arch-card-${spec.id}` })
+            .children(
+              h.div.class("cs-demo-card-head").children(
+                h.div.class("cs-meta-row").children(
+                  RingGlyph(h, {
+                    state: "semantic",
+                    tone: spec.tone,
+                    size: 10,
+                    decorative: true
+                  }),
+                  h.h3.class("cs-panel-title").children(spec.heading)
+                ),
+                h.a
+                  .class("cs-inline-link")
+                  .attrs({ href: `/docs/${spec.docSlug}` })
+                  .on(
+                    "click",
+                    (ev) =>
+                      isPlainLeftClick(ev)
+                        ? { _tag: "NavigateDocs", slug: spec.docSlug, anchor: "" }
+                        : undefined,
+                    { preventDefault: true }
+                  )
+                  .children(spec.docCta)
+              ),
+              h.p.class("cs-panel-copy").children(spec.summary),
+              h.div.class("cs-quickstart-pill").children(
+                h.code.class("cs-quickstart-code").children(spec.command),
+                h.button
+                  .class("cs-copy-btn")
+                  .attrs({
+                    type: "button",
+                    "data-copied": isCopied ? "true" : "false",
+                    "data-testid": `copy-${snipId}`
+                  })
+                  .on("click", {
+                    _tag: "CopySnippet",
+                    snippetId: snipId,
+                    code: spec.command
+                  })
+                  .children(isCopied ? "Copied" : "Copy")
+              )
+            )
+        })
+      ),
     h.div.class("cs-arch-grid").children(
       h.div.class("cs-graph-box").children(
         h.div.class("cs-graph-stage").children(
@@ -1245,7 +1354,15 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
         )
       )
     ),
-    h.div.style({ marginTop: "24px" }).children(
+    h.div
+      .class("cs-disambiguation-bar")
+      .style({ marginTop: "24px" })
+      .attrs({ "data-testid": "effuse-disambiguation-note" })
+      .children(
+        RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
+        h.p.class("cs-note").children(EFFUSE_DISAMBIGUATION_NOTE)
+      ),
+    h.div.style({ marginTop: "20px" }).children(
       Advanced(h, {
         key: "effect-in-coax-advanced",
         open: model.effectAdvancedOpen,
@@ -1271,9 +1388,9 @@ const renderUsage = (h: Html.H<SiteMsg>) =>
   h.section.class("cs-section").attrs({ id: "usage" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("What we ship with it."),
+        h.h2.class("cs-section-title").children("What we ship."),
         h.p.class("cs-section-sub").children(
-          "Coalesce powers our full-stack web apps, mobile clients, desktop workspace, and terminal from one shared foundation."
+          "Effuse and Coalesce power our full-stack web apps, standalone Effect services, mobile clients, desktop workspace, and terminal."
         )
       )
     ),
@@ -1305,7 +1422,7 @@ const renderRoadmap = (h: Html.H<SiteMsg>, model: SiteModel) => {
       h.div.children(
         h.h2.class("cs-section-title").children("Roadmap."),
         h.p.class("cs-section-sub").children(
-          "The full-stack server, 44 offline guides, GPU stack, and native clients are live. CLI scaffolding and mobile voice are up next."
+          "Both layers—Effuse full-stack Effect v4 and Coalesce GPU, Coax, and Psionic native clients—are shipped and verified."
         )
       )
     ),
@@ -1349,7 +1466,7 @@ const renderRoadmap = (h: Html.H<SiteMsg>, model: SiteModel) => {
             target: "_blank",
             rel: "noopener noreferrer"
           })
-          .children(`Open ${selected.issue} on GitHub`)
+          .children("Open on GitHub")
       )
     )
   )
@@ -1361,7 +1478,7 @@ const renderStart = (h: Html.H<SiteMsg>) =>
       h.div.children(
         h.h2.class("cs-section-title").children("Start building."),
         h.p.class("cs-section-sub").children(
-          "Scaffold a full-stack Coalesce app with offline version-matched docs and 9 agent skills, or explore the monorepo under MITNC-1.0."
+          "Scaffold standalone Effuse or full-stack Coalesce with version-matched offline docs and 9 agent skills, or explore the monorepo under MITNC-1.0."
         )
       ),
       h.a
@@ -1375,11 +1492,11 @@ const renderStart = (h: Html.H<SiteMsg>) =>
               : undefined,
           { preventDefault: true }
         )
-        .children("Browse 44 guides")
+        .children("Browse all guides")
     ),
     h.div.class("cs-code-grid").children(
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Scaffold a full-stack app"),
+        h.span.class("cs-code-label").children("Scaffold Effuse or Coalesce"),
         CodeBlock(h, {
           code: SNIPPET_FULLSTACK_QUICKSTART,
           language: "sh",
@@ -1387,23 +1504,23 @@ const renderStart = (h: Html.H<SiteMsg>) =>
         })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Define CoalesceApp and Precognition"),
+        h.span.class("cs-code-label").children("Compose Coalesce on Effuse"),
         CodeBlock(h, { code: SNIPPET_FULLSTACK_APP, language: "ts", keyPrefix: "snip-app" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Add a GPU canvas and themes"),
+        h.span.class("cs-code-label").children("Mount WebGPU and themes"),
         CodeBlock(h, { code: SNIPPET_GPU_CANVAS, language: "ts", keyPrefix: "snip-gpu" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Pass binary data safely"),
+        h.span.class("cs-code-label").children("Zero-copy binary slots"),
         CodeBlock(h, { code: SNIPPET_COALESCE_SDK, language: "ts", keyPrefix: "snip-sdk" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Compile shaders once"),
+        h.span.class("cs-code-label").children("Single-source Coax shaders"),
         CodeBlock(h, { code: SNIPPET_COAX_SHADERS, language: "sh", keyPrefix: "snip-coax" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Embed a 3D scene"),
+        h.span.class("cs-code-label").children("Embed pure-GPU 3D"),
         CodeBlock(h, { code: SNIPPET_PURE_GPU, language: "ts", keyPrefix: "snip-pure" })
       )
     )
@@ -1412,15 +1529,29 @@ const renderStart = (h: Html.H<SiteMsg>) =>
 function matchesDocsFilter(
   meta: DocGuideMeta,
   fullEntry: DocGuideEntry | undefined,
-  rawQuery: string
+  rawQuery: string,
+  layerFilter: DocLayerFilter
 ): boolean {
+  if (!matchesDocLayerFilter(meta.sourcePackage, layerFilter)) {
+    return false
+  }
   const q = rawQuery.trim().toLowerCase()
   if (q.length === 0) return true
-  const hayMeta = `${meta.title} ${meta.slug} ${meta.category} ${meta.summary} ${meta.fileName}`.toLowerCase()
+  const hayMeta = `${meta.title} ${meta.slug} ${meta.category} ${meta.summary} ${meta.fileName} ${meta.sourcePackage}`.toLowerCase()
   if (hayMeta.includes(q)) return true
   if (fullEntry && fullEntry.markdown.toLowerCase().includes(q)) return true
   return false
 }
+
+const DOC_LAYER_PILLS: ReadonlyArray<{
+  readonly id: DocLayerFilter
+  readonly label: string
+}> = [
+  { id: "all", label: "All" },
+  { id: "coalesce", label: "Coalesce" },
+  { id: "effuse", label: "Effuse" },
+  { id: "ui", label: "UI & GPU" }
+]
 
 const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
   const activeSlug = normalizeGuideSlug(model.activeGuideSlug)
@@ -1428,7 +1559,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
     model.guides.find((g) => g.slug === activeSlug) ?? model.guides[0]
   const activeFull = model.fullGuidesBySlug[activeSlug]
   const filteredGuides = model.guides.filter((g) =>
-    matchesDocsFilter(g, model.fullGuidesBySlug[g.slug], model.docsSearch)
+    matchesDocsFilter(g, model.fullGuidesBySlug[g.slug], model.docsSearch, model.docsLayerFilter)
   )
 
   const currentIdx = model.guides.findIndex((g) => g.slug === activeSlug)
@@ -1438,7 +1569,12 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
       ? model.guides[currentIdx + 1]
       : undefined
 
-  const quickstartCopied = model.copiedSnippetId === "docs-quickstart"
+  const isEffuseActive =
+    model.docsLayerFilter === "effuse" ||
+    (model.docsLayerFilter === "all" && activeMeta?.sourcePackage === "@openagentsinc/effuse")
+  const docsQuickstartCmd = isEffuseActive ? EFFUSE_QUICKSTART_COMMAND : QUICKSTART_COMMAND
+  const docsQuickstartId = isEffuseActive ? "docs-quickstart-effuse" : "docs-quickstart-coalesce"
+  const quickstartCopied = model.copiedSnippetId === docsQuickstartId
 
   return h.div
     .class("cs-docs-layout")
@@ -1450,12 +1586,33 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
             .class("cs-input")
             .attrs({
               type: "search",
-              placeholder: `Filter ${model.guides.length || 44} guides`,
+              placeholder: `Filter ${filteredGuides.length || model.guides.length} guides`,
               "aria-label": "Filter documentation guides",
               "data-testid": "docs-search-input"
             })
             .value(model.docsSearch)
-            .on("input", (ev) => ({ _tag: "SetDocsSearch", query: ev.value }))
+            .on("input", (ev) => ({ _tag: "SetDocsSearch", query: ev.value })),
+          h.div
+            .class("cs-docs-layer-pills")
+            .attrs({
+              role: "group",
+              "aria-label": "Filter by package layer",
+              "data-testid": "docs-layer-pills"
+            })
+            .children(
+              ...DOC_LAYER_PILLS.map((pill) =>
+                h.button
+                  .key(`doc-layer-${pill.id}`)
+                  .class("cs-chip-btn")
+                  .attrs({
+                    type: "button",
+                    "data-active": model.docsLayerFilter === pill.id ? "true" : "false",
+                    "data-testid": `docs-filter-${pill.id}`
+                  })
+                  .on("click", { _tag: "SetDocsLayerFilter", filter: pill.id })
+                  .children(pill.label)
+              )
+            )
         ),
         h.div.class("cs-docs-groups").children(
           ...DOC_CATEGORIES.map((category) => {
@@ -1501,12 +1658,12 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
       h.div.class("cs-docs-content").children(
         h.div.class("cs-docs-quickstart-bar").children(
           InlinePair(h, {
-            primary: "Quickstart",
-            muted: "9 offline skills bundled",
+            primary: isEffuseActive ? "Effuse CLI" : "Coalesce CLI",
+            muted: isEffuseActive ? "Pure Effect v4 full-stack" : "Effuse + GPU + Psionic",
             separator: "·"
           }),
           h.div.class("cs-quickstart-inline").children(
-            h.code.class("cs-quickstart-code").children(QUICKSTART_COMMAND),
+            h.code.class("cs-quickstart-code").children(docsQuickstartCmd),
             h.button
               .class("cs-copy-btn")
               .attrs({
@@ -1516,12 +1673,21 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
               })
               .on("click", {
                 _tag: "CopySnippet",
-                snippetId: "docs-quickstart",
-                code: QUICKSTART_COMMAND
+                snippetId: docsQuickstartId,
+                code: docsQuickstartCmd
               })
               .children(quickstartCopied ? "Copied" : "Copy")
           )
         ),
+        activeFull?.markdown.includes("effect-native-audit.md")
+          ? null
+          : h.div
+              .class("cs-disambiguation-bar")
+              .attrs({ "data-testid": "docs-disambiguation-note" })
+              .children(
+                RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
+                h.p.class("cs-note").children(EFFUSE_DISAMBIGUATION_NOTE)
+              ),
         activeMeta
           ? h.div.class("cs-docs-meta-header").children(
               InlinePair(h, {
@@ -1551,7 +1717,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
               h.p.class("cs-panel-copy").children(
                 activeMeta
                   ? `Loading ${activeMeta.title}…`
-                  : `Guide "${activeSlug}" was not found in the 44-guide catalog.`
+                  : `Guide "${activeSlug}" was not found in the documentation catalog.`
               )
             ),
         h.nav.class("cs-docs-pager").attrs({ "aria-label": "Guide pagination" }).children(
@@ -1629,12 +1795,8 @@ export function renderCoalesceSiteView(
           copyright: "OpenAgents, Inc. · MITNC-1.0",
           links: [
             { label: "Docs", href: "/docs" },
+            { label: "Effuse", href: "/docs/effuse" },
             { label: "OpenAgents", href: "https://openagents.com", external: true },
-            {
-              label: "Spec",
-              href: "https://github.com/OpenAgentsInc/openagents/blob/main/docs/mobile/coalesce-spec.md",
-              external: true
-            },
             {
               label: "GitHub",
               href: "https://github.com/OpenAgentsInc/openagents",
@@ -1648,7 +1810,12 @@ export function renderCoalesceSiteView(
 
 function guideDocumentTitle(model: SiteModel, slug: string): string {
   const found = model.guides.find((g) => g.slug === slug)
-  return found ? `${found.title} — Coalesce Docs` : "Coalesce Docs"
+  if (!found) return "Coalesce & Effuse Docs"
+  const suiteLabel =
+    found.sourcePackage === "@openagentsinc/effuse"
+      ? "Effuse & Coalesce Docs"
+      : "Coalesce Docs"
+  return `${found.title} — ${suiteLabel}`
 }
 
 export const CoalesceSiteApp = Html.component({
@@ -1667,7 +1834,7 @@ export const CoalesceSiteApp = Html.component({
       return $.evolve({ route: "overview" as SiteRouteKind }).run(
         PushHistoryCmd.make({
           url,
-          title: "Coalesce — Full-stack and native apps from one codebase",
+          title: "Coalesce — Built on Effuse, Coax, and Psionic",
           scrollTargetId: hash
         })
       )
@@ -1716,6 +1883,8 @@ export const CoalesceSiteApp = Html.component({
       })
     },
     SetDocsSearch: ($, msg) => $.evolve({ docsSearch: msg.query }),
+    SetDocsLayerFilter: ($, msg) => $.evolve({ docsLayerFilter: msg.filter }),
+    SetHeroCliLayer: ($, msg) => $.evolve({ heroCliLayer: msg.layer }),
     CopySnippet: ($, msg) =>
       $.run(CopySnippetCmd.make({ snippetId: msg.snippetId, code: msg.code })),
     SnippetCopied: ($, msg) => $.evolve({ copiedSnippetId: msg.snippetId }),

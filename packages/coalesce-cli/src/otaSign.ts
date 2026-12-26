@@ -18,8 +18,8 @@ import {
   CSHM_MAX_SLOT_BYTES,
   CSHM_VERSION
 } from "@openagentsinc/coalesce"
+import type { CliSession } from "@openagentsinc/effuse-cli"
 import { PSIONIC_MOBILE_PMU1_SCHEMA_V1 } from "@openagentsinc/shared/mobile-bridge.ts"
-import type { CliSession } from "./agentMode.ts"
 
 export const PMU1_SCHEMA_ID = PSIONIC_MOBILE_PMU1_SCHEMA_V1
 export const PMU1_FORMAT = "PMU1" as const

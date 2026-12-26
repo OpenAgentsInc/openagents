@@ -8,7 +8,7 @@ import {
 import { Schema } from "effect"
 
 /**
- * Exact 34-field `EXPORTED_FIELDS` telemetry allowlist (1:1 with `@openagentsinc/coalesce/server`
+ * Exact 34-field `EXPORTED_FIELDS` telemetry allowlist (1:1 with `@openagentsinc/effuse/server`
  * `telemetry.ts` — pure client-safe module with `0` `node:*` imports).
  */
 export const EXPORTED_FIELDS_34 = [
@@ -272,17 +272,10 @@ export function evaluatePsionicAndCanaryInspection(params: {
     }
   }
 
-  const exportedSpan = {
+  const cleanSpan = {
     name: "psionic.triage",
-    tier: undefined,
     status: activeSet.has("echoing422") ? "error" : "ok",
     attributes: sanitizedAttrs
-  }
-  // Remove undefined helper keys before serializing
-  const cleanSpan = {
-    name: exportedSpan.name,
-    status: exportedSpan.status,
-    attributes: exportedSpan.attributes
   }
   const exportedSpanJson = JSON.stringify(cleanSpan, null, 2)
 

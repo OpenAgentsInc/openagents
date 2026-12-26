@@ -1,13 +1,26 @@
 /**
  * Closed 34-Field `tracingPolicy` & 15-Canary PII/Secret Leak Immunity Suite (`#15089` / Wave C13).
  *
- * Plants all 15 synthetic PII/secret canaries (plus `ghp_`, `sk-`, `oa_live_`, and `pss1.` tokens)
+ * Mechanically locks 1:1 parity between `DurableTelemetry.ts` / `TurnLoopService.ts` and
+ * `@openagentsinc/effuse/server` (`EXPORTED_FIELDS`, `exportSafeSpan`, `scrubProviderHttpError`) +
+ * `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason`, `filterLengthTruncatedToolCalls`),
+ * and plants all 15 synthetic PII/secret canaries (plus `ghp_`, `sk-`, `oa_live_`, and `pss1.` tokens)
  * across `redactToolDefinitionsForTelemetry`, `scrubSplitEgressText`, simulated OTel/ATIF span
  * attribute exports (`redactSpanAttributesForTelemetry`), and a live local `node:http` `422`
  * `echoingProvider` mock server (`scrubDurableProviderErrorSummary`) — asserting `0` canary bytes leak
  * while JSON Schema `properties` keys (`apiKey`, `password`, `email`, `phone`) stay intact.
  */
 import http from "node:http"
+import {
+  filterLengthTruncatedToolCalls as effuseFilterLengthTruncatedToolCalls,
+  isLengthTruncatedFinishReason as effuseIsLengthTruncatedFinishReason
+} from "@openagentsinc/effuse/ai"
+import {
+  EXPORTED_FIELDS as EFFUSE_EXPORTED_FIELDS,
+  exportSafeSpan as effuseExportSafeSpan,
+  isAllowedTelemetryField as effuseIsAllowedTelemetryField,
+  scrubProviderHttpError as effuseScrubProviderHttpError
+} from "@openagentsinc/effuse/server"
 import { describe, expect, it } from "vitest"
 import { scrubSplitEgressText } from "../../sandbox/secretScrubber.ts"
 import {
@@ -20,6 +33,10 @@ import {
   scrubDurableProviderErrorSummary,
   scrubDurableTelemetryText
 } from "../DurableTelemetry.ts"
+import {
+  filterLengthTruncatedToolCalls,
+  isLengthTruncatedFinishReason
+} from "../TurnLoopService.ts"
 
 const CANARIES = {
   PlantedEmail: "planted-address@example.test",
@@ -62,16 +79,46 @@ function assertZeroCanaryLeaks(serialized: string, contextLabel: string): void {
 }
 
 describe("DurableTelemetry 34-Field Policy & 15-Canary PII/Secret Suite (#15089)", () => {
-  it("1. exports the exact sorted 34-field allowlist shared with Coalesce, Rust, and Go", () => {
+  it("1. exports the exact sorted 34-field allowlist shared 1:1 with @openagentsinc/effuse/server, Rust, and Go", () => {
     expect(DURABLE_TELEMETRY_EXPORTED_FIELDS.length).toBe(34)
+    expect(EFFUSE_EXPORTED_FIELDS.length).toBe(34)
+    expect([...DURABLE_TELEMETRY_EXPORTED_FIELDS]).toEqual([...EFFUSE_EXPORTED_FIELDS])
     const sorted = [...DURABLE_TELEMETRY_EXPORTED_FIELDS].sort((a, b) => a.localeCompare(b))
     expect([...DURABLE_TELEMETRY_EXPORTED_FIELDS]).toEqual(sorted)
+    for (const field of EFFUSE_EXPORTED_FIELDS) {
+      expect(isAllowedDurableTelemetryField(field)).toBe(true)
+      expect(effuseIsAllowedTelemetryField(field)).toBe(true)
+    }
     expect(isAllowedDurableTelemetryField("sql")).toBe(true)
     expect(isAllowedDurableTelemetryField("path")).toBe(true)
     expect(isAllowedDurableTelemetryField("error")).toBe(true)
     expect(isAllowedDurableTelemetryField("email")).toBe(false)
     expect(isAllowedDurableTelemetryField("prompt")).toBe(false)
     expect(isAllowedDurableTelemetryField("authorization")).toBe(false)
+    expect(effuseIsAllowedTelemetryField("email")).toBe(false)
+    expect(effuseIsAllowedTelemetryField("prompt")).toBe(false)
+    expect(effuseIsAllowedTelemetryField("authorization")).toBe(false)
+
+    // Cross-check TurnLoopService finish-reason truncation guard parity with @openagentsinc/effuse/ai
+    for (const reason of [
+      "length",
+      "LENGTH",
+      "max_tokens",
+      "MAX_TOKENS",
+      "model_context_window_exceeded",
+      "stop",
+      "tool_calls",
+      null,
+      undefined
+    ]) {
+      expect(isLengthTruncatedFinishReason(reason)).toBe(
+        effuseIsLengthTruncatedFinishReason(reason)
+      )
+      const sampleCalls = [{ id: "call_1", name: "bash", arguments: "{}" }]
+      expect(filterLengthTruncatedToolCalls(sampleCalls, reason)).toEqual(
+        effuseFilterLengthTruncatedToolCalls(sampleCalls, reason)
+      )
+    }
   })
 
   it("2. redactToolDefinitionsForTelemetry scrubs all 15 canaries + ghp_/sk-/oa_live_/pss1. tokens while preserving JSON Schema properties", () => {
@@ -264,47 +311,70 @@ describe("DurableTelemetry 34-Field Policy & 15-Canary PII/Secret Suite (#15089)
         rawBody: rawEchoedBody,
         headers: upstreamRes.headers
       })
+      const effuseProviderSummary = effuseScrubProviderHttpError({
+        status: upstreamRes.status,
+        provider: "echoing-upstream",
+        method: "POST",
+        url: providerUrl,
+        rawBody: rawEchoedBody,
+        headers: upstreamRes.headers
+      })
+      expect(providerSummary).toBe(effuseProviderSummary)
       assertZeroCanaryLeaks(providerSummary, "scrubDurableProviderErrorSummary(object)")
+      assertZeroCanaryLeaks(effuseProviderSummary, "effuseScrubProviderHttpError(object)")
 
       const traceId = deriveDurableTraceId("sess_c13", "turn_1")
       const spanId = deriveDurableSpanId("sess_c13", "turn_1", "round", 1)
 
+      const rawTelemetryAttrs = {
+        action: "provider.request",
+        method: "POST",
+        path: providerUrl,
+        location: `https://example.test/cb?token=${CANARIES.PlantedQueryValue}`,
+        dialect: "postgres",
+        sql: `SELECT id FROM invoices WHERE note = '${CANARIES.PlantedLiteral}' AND tag = CAST('${CANARIES.PlantedCast}' AS TEXT)`,
+        key: `cache:invoice:${CANARIES.PlantedEmail}:${CANARIES.PlantedPhone}`,
+        sender: CANARIES.PlantedEmail,
+        id: CANARIES.PlantedBearer,
+        status: 422,
+        error: `Upstream HTTP 422: ${rawEchoedBody}`,
+        stack: new Error(`Upstream 422: ${rawEchoedBody}`).stack,
+        // Disallowed PII/secret fields that MUST be dropped unconditionally:
+        email: CANARIES.PlantedEmail,
+        phone: CANARIES.PlantedPhone,
+        subject: CANARIES.PlantedSubject,
+        body: CANARIES.PlantedBody,
+        prompt: CANARIES.PlantedPrompt,
+        sql_bindings: [CANARIES.PlantedSqlBound],
+        redis_arg: CANARIES.PlantedRedisArg,
+        response_body: CANARIES.PlantedResponseBody,
+        cached_value: CANARIES.PlantedCachedValue,
+        authorization: `Bearer ${EXTRA_PROVIDER_TOKENS.Oa3eDeviceToken}`,
+        webhook_secret: CANARIES.PlantedWebhookSecret,
+        apiKey: EXTRA_PROVIDER_TOKENS.OpenAgentsLiveKey
+      }
+
       const exportedOtelSpan = {
         traceId,
         spanId,
-        attributes: redactSpanAttributesForTelemetry({
-          action: "provider.request",
-          method: "POST",
-          path: providerUrl,
-          location: `https://example.test/cb?token=${CANARIES.PlantedQueryValue}`,
-          dialect: "postgres",
-          sql: `SELECT id FROM invoices WHERE note = '${CANARIES.PlantedLiteral}' AND tag = CAST('${CANARIES.PlantedCast}' AS TEXT)`,
-          key: `cache:invoice:${CANARIES.PlantedEmail}:${CANARIES.PlantedPhone}`,
-          sender: CANARIES.PlantedEmail,
-          id: CANARIES.PlantedBearer,
-          status: 422,
-          error: `Upstream HTTP 422: ${rawEchoedBody}`,
-          stack: new Error(`Upstream 422: ${rawEchoedBody}`).stack,
-          // Disallowed PII/secret fields that MUST be dropped unconditionally:
-          email: CANARIES.PlantedEmail,
-          phone: CANARIES.PlantedPhone,
-          subject: CANARIES.PlantedSubject,
-          body: CANARIES.PlantedBody,
-          prompt: CANARIES.PlantedPrompt,
-          sql_bindings: [CANARIES.PlantedSqlBound],
-          redis_arg: CANARIES.PlantedRedisArg,
-          response_body: CANARIES.PlantedResponseBody,
-          cached_value: CANARIES.PlantedCachedValue,
-          authorization: `Bearer ${EXTRA_PROVIDER_TOKENS.Oa3eDeviceToken}`,
-          webhook_secret: CANARIES.PlantedWebhookSecret,
-          apiKey: EXTRA_PROVIDER_TOKENS.OpenAgentsLiveKey
-        })
+        attributes: redactSpanAttributesForTelemetry(rawTelemetryAttrs)
       }
+      const effuseSafeSpan = effuseExportSafeSpan({
+        name: "provider.request",
+        traceId,
+        spanId,
+        status: "error",
+        attributes: rawTelemetryAttrs
+      })
 
       for (const attrKey of Object.keys(exportedOtelSpan.attributes)) {
         expect(isAllowedDurableTelemetryField(attrKey)).toBe(true)
       }
+      for (const attrKey of Object.keys(effuseSafeSpan.attributes)) {
+        expect(isAllowedDurableTelemetryField(attrKey)).toBe(true)
+      }
       assertZeroCanaryLeaks(JSON.stringify(exportedOtelSpan), "OTel/ATIF span export")
+      assertZeroCanaryLeaks(JSON.stringify(effuseSafeSpan), "@openagentsinc/effuse/server exportSafeSpan")
     } finally {
       await new Promise<void>((resolve) => echoingServer.close(() => resolve()))
     }

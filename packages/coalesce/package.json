@@ -34,6 +34,7 @@
     "test": "vitest run --config vitest.config.ts --maxWorkers=4"
   },
   "dependencies": {
+    "@openagentsinc/effuse": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "effect": "catalog:effect"
   },

@@ -2,11 +2,12 @@
  * End-to-End Real-Binary `coalesce` CLI Test Suite (`#15088`).
  *
  * Spawns the real `node packages/coalesce-cli/bin/coalesce.mjs` executable subprocess
- * (zero `tsx` or `bun`), serves a real `.tar.gz` starter archive over `node:http` via
- * `COALESCE_CLI_REPOSITORIES`, verifies both human TTY mode and coding-agent single-line
- * JSON mode (`AI_AGENT=1`), compiles (`tsc --noEmit` exit `0`) and tests (`vitest run` exit `0`)
- * the scaffolded Coalesce app, and exercises `route:list`, `workflow:list`, `event:list`,
- * `migrate`, `migrate:fresh`, `bridge:check`, `ota:sign`, `docs`, and `dev`.
+ * (delegating web/DB/workflow/tar/agent-mode machinery to `@openagentsinc/effuse-cli`),
+ * serves a real `.tar.gz` starter archive over `node:http` via `COALESCE_CLI_REPOSITORIES`,
+ * verifies both human TTY mode and coding-agent single-line JSON mode (`AI_AGENT=1`),
+ * compiles (`tsc --noEmit` exit `0`) and tests (`vitest run` exit `0`) the scaffolded
+ * Coalesce app, and exercises `route:list`, `workflow:list`, `event:list`, `migrate`,
+ * `migrate:fresh`, `bridge:check`, `ota:sign`, `docs` (`--effuse` / `--ui`), and `dev`.
  */
 import { spawn } from "node:child_process"
 import * as fs from "node:fs"
@@ -40,12 +41,15 @@ interface SpawnCliResult {
   readonly stderr: string
 }
 
-function makeHumanBaseEnv(overrides: Readonly<Record<string, string | undefined>> = {}): NodeJS.ProcessEnv {
+function makeHumanBaseEnv(
+  overrides: Readonly<Record<string, string | undefined>> = {}
+): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = { ...process.env }
   for (const agentVar of AGENT_ENV_VARS) {
     delete clean[agentVar]
   }
   delete clean["COALESCE_FORCE_TTY"]
+  delete clean["EFFUSE_FORCE_TTY"]
   delete clean["COALESCE_CLI_REPOSITORIES"]
   for (const [k, v] of Object.entries(overrides)) {
     if (v === undefined) {
@@ -156,7 +160,7 @@ function spawnBinary(
   })
 }
 
-describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
+describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagentsinc/effuse-cli`)", () => {
   let tmpWorkspace = ""
   let fixtureServer: http.Server | null = null
   let starterTarballUrl = ""
@@ -165,7 +169,7 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
   beforeAll(async () => {
     tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "coalesce-cli-e2e-"))
     const tarGzBytes = createTarGzBuffer(STARTER_TEMPLATE_DIR, {
-      wrapperPrefix: "coalesce-starter-0.1.0"
+      wrapperPrefix: "coalesce-starter-0.2.0"
     })
 
     fixtureServer = http.createServer((req, res) => {
@@ -244,16 +248,24 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
       fs.readFileSync(path.join(projectDir, "package.json"), "utf8")
     ) as {
       readonly name: string
-      readonly coalesce: { readonly preset: string; readonly targets: ReadonlyArray<string> }
+      readonly dependencies: Readonly<Record<string, string>>
+      readonly coalesce: {
+        readonly preset: string
+        readonly targets: ReadonlyArray<string>
+        readonly shells: Readonly<Record<string, unknown>>
+      }
     }
     expect(pkgJson.name).toBe("demo-human")
+    expect(pkgJson.dependencies["@openagentsinc/effuse"]).toBeDefined()
+    expect(pkgJson.dependencies["@openagentsinc/coalesce"]).toBeDefined()
+    expect(pkgJson.dependencies["@openagentsinc/ui"]).toBeDefined()
     expect(pkgJson.coalesce.preset).toBe("mobile")
     expect(pkgJson.coalesce.targets).toEqual(["ios", "android"])
+    expect(pkgJson.coalesce.shells["ios"]).toBeDefined()
   })
 
   it("runs `AI_AGENT=1 coalesce new demo-agent --web` with zero stdin hangs and exact single-line JSON stdout", async () => {
     const hitsBefore = tarballRequestCount
-    // Keep stdin open (`keepStdinOpen: true`) to prove agent mode NEVER blocks on stdin!
     const res = await spawnCoalesceBin(["new", "demo-agent", "--web"], {
       cwd: tmpWorkspace,
       env: makeHumanBaseEnv({
@@ -289,7 +301,6 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
     const projectDir = path.join(tmpWorkspace, "demo-agent")
     expect(fs.realpathSync(receipt.path)).toBe(fs.realpathSync(projectDir))
 
-    // Verify cryptographic 32-byte `APP_KEY=base64:...` in `.env`
     const dotEnvRaw = fs.readFileSync(path.join(projectDir, ".env"), "utf8")
     const keyMatch = /^APP_KEY=(base64:[A-Za-z0-9+/=]+)$/m.exec(dotEnvRaw)
     expect(keyMatch).not.toBeNull()
@@ -298,9 +309,8 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
     expect(decodedKey).not.toBeNull()
     expect(decodedKey!.byteLength).toBe(32)
 
-    // Verify `AGENTS.md`, `CLAUDE.md`, all 9 `.agents/skills/*`, and `docs-path.mjs`
     expect(fs.existsSync(path.join(projectDir, "AGENTS.md"))).toBe(true)
-    expect(fs.existsSync(path.join(projectDir, "CLAUDE.md"))).toBe(true)
+    expect(fs.lstatSync(path.join(projectDir, "CLAUDE.md")).isSymbolicLink()).toBe(true)
     for (const skill of REQUIRED_STARTER_SKILLS) {
       expect(
         fs.existsSync(path.join(projectDir, ".agents", "skills", skill, "SKILL.md")),
@@ -317,11 +327,22 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
       "docs-path.mjs"
     )
     expect(fs.existsSync(docsScriptPath)).toBe(true)
-    const docsScriptRun = await spawnBinary(process.execPath, [docsScriptPath, "routing"], projectDir)
-    expect(docsScriptRun.code).toBe(0)
-    expect(docsScriptRun.stdout.trim().endsWith("routing.md")).toBe(true)
+    const coalesceDocRun = await spawnBinary(
+      process.execPath,
+      [docsScriptPath, "architecture"],
+      projectDir
+    )
+    expect(coalesceDocRun.code).toBe(0)
+    expect(coalesceDocRun.stdout.trim().endsWith("architecture.md")).toBe(true)
 
-    // Re-running into non-empty directory without `--force` emits single-line error JSON with `errorTail`
+    const effuseDocRun = await spawnBinary(
+      process.execPath,
+      [docsScriptPath, "--effuse", "routing"],
+      projectDir
+    )
+    expect(effuseDocRun.code).toBe(0)
+    expect(effuseDocRun.stdout.trim().endsWith("routing.md")).toBe(true)
+
     const errRes = await spawnCoalesceBin(["new", "demo-agent", "--web"], {
       cwd: tmpWorkspace,
       env: makeHumanBaseEnv({
@@ -395,8 +416,12 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
     expect(routeData.command).toBe("route:list")
     expect(routeData.count).toBeGreaterThanOrEqual(8)
     expect(routeData.routes.some((r) => r.pattern === "/" && r.method === "GET")).toBe(true)
-    expect(routeData.routes.some((r) => r.pattern === "/chirps/{chirp}" && r.method === "DELETE")).toBe(true)
-    expect(routeData.routes.some((r) => r.pattern === "/api/v1/chirps" && r.method === "POST")).toBe(true)
+    expect(
+      routeData.routes.some((r) => r.pattern === "/chirps/{chirp}" && r.method === "DELETE")
+    ).toBe(true)
+    expect(
+      routeData.routes.some((r) => r.pattern === "/api/v1/chirps" && r.method === "POST")
+    ).toBe(true)
 
     const routeHumanRes = await spawnCoalesceBin(["route:list"], { cwd: appDir })
     expect(routeHumanRes.code).toBe(0)
@@ -554,25 +579,33 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
       })
     ).toBe(false)
 
-    // Forbidden `.wasm` executable inside bundle must be rejected!
     const badBundleDir = path.join(appDir, "dist", "bad-bundle")
     fs.mkdirSync(badBundleDir, { recursive: true })
     fs.writeFileSync(path.join(badBundleDir, "index.html"), "<html></html>\n")
-    fs.writeFileSync(path.join(badBundleDir, "exploit.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d]))
+    fs.writeFileSync(
+      path.join(badBundleDir, "exploit.wasm"),
+      Buffer.from([0x00, 0x61, 0x73, 0x6d])
+    )
     const badOta = await spawnCoalesceBin(
       ["ota:sign", "--bundle", badBundleDir, "--out", "dist/ota-bad/manifest.pmu1.json", "--json"],
       { cwd: appDir }
     )
     expect(badOta.code).toBe(1)
 
-    // 8. `coalesce docs` offline path & content resolution (Coalesce + UI)
-    const docsPathRes = await spawnCoalesceBin(["docs", "routing", "--path"], { cwd: appDir })
+    // 8. `coalesce docs` offline path & content resolution (Coalesce + --effuse + --ui)
+    const docsPathRes = await spawnCoalesceBin(["docs", "architecture", "--path"], { cwd: appDir })
     expect(docsPathRes.code).toBe(0)
-    expect(docsPathRes.stdout.trim().endsWith("packages/coalesce/docs/routing.md")).toBe(true)
+    expect(docsPathRes.stdout.trim().endsWith("packages/coalesce/docs/architecture.md")).toBe(true)
 
-    const docsContentRes = await spawnCoalesceBin(["docs", "routing"], { cwd: appDir })
+    const docsContentRes = await spawnCoalesceBin(["docs", "architecture"], { cwd: appDir })
     expect(docsContentRes.code).toBe(0)
-    expect(docsContentRes.stdout).toContain("# Routing")
+    expect(docsContentRes.stdout).toContain("2-Layer Architecture")
+
+    const effuseDocsRes = await spawnCoalesceBin(["docs", "--effuse", "routing", "--path"], {
+      cwd: appDir
+    })
+    expect(effuseDocsRes.code).toBe(0)
+    expect(effuseDocsRes.stdout.trim().endsWith("packages/effuse/docs/routing.md")).toBe(true)
 
     const uiDocsJsonRes = await spawnCoalesceBin(["docs", "--ui", "gpu-canvas", "--json"], {
       cwd: appDir
@@ -589,7 +622,10 @@ describe("Unified `coalesce` CLI real-binary E2E suite (#15088)", () => {
 
     // 9. `coalesce dev --once --json` live multi-process orchestration + `/up` probe + graceful SIGTERM drain
     const devOnceRes = await spawnCoalesceBin(["dev", "--once", "--json"], { cwd: appDir })
-    expect(devOnceRes.code, `dev --once failed:\n${devOnceRes.stdout}\n${devOnceRes.stderr}`).toBe(0)
+    expect(
+      devOnceRes.code,
+      `dev --once failed:\n${devOnceRes.stdout}\n${devOnceRes.stderr}`
+    ).toBe(0)
     const devOnceData = JSON.parse(devOnceRes.stdout.trim()) as {
       readonly ok: boolean
       readonly healthStatus: number

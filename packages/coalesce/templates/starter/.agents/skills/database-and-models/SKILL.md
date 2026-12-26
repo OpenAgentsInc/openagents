@@ -8,13 +8,13 @@ description: Configure SQLite/PostgreSQL/MySQL connections, forward-only migrati
 Read the offline data guides before writing migrations, models, or queries:
 
 ```sh
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs database
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs migrations
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs models
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs model-relationships
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs queries
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs pagination
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs factories
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse database
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse migrations
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse models
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse model-relationships
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse queries
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse pagination
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse factories
 ```
 
 ## Key Data Layer Rules

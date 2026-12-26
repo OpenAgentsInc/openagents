@@ -5,16 +5,20 @@ import { OPENAGENTS_CLOUD_API_V1_BASE } from "@openagentsinc/coalesce"
 import {
   CoalesceApp,
   CoalescePage,
-  CoalesceResponse,
+  type DefinedCoalesceApp
+} from "@openagentsinc/coalesce/server"
+import {
+  EffuseResponse,
+  EXPORTED_FIELDS,
   precognitive,
   ResourceHandler,
   RouteModelNotFoundError,
   validateInput,
   ValidationError,
   Workflow,
-  type DefinedCoalesceApp,
+  type RequestContext,
   type ViteManifestChunk
-} from "@openagentsinc/coalesce/server"
+} from "@openagentsinc/effuse/server"
 import { Duration, Effect, Schema } from "effect"
 import {
   createInitialSiteModel,
@@ -32,6 +36,8 @@ import {
   type CoalesceSitePageProps
 } from "../src/shared/pageSchema.ts"
 import { findGuideByRawSlug, loadDocsCatalog, SITE_ROOT } from "./docsCatalog.ts"
+
+export { EXPORTED_FIELDS as EFFUSE_EXPORTED_FIELDS }
 
 export const CreditGrantDemoWorkflow = Workflow.define({
   name: "billing.credit-grant",
@@ -73,11 +79,16 @@ export const CoalesceSitePage = CoalescePage.define<
   theme: "psionic",
   title: (props: CoalesceSitePageProps) => {
     if (props.route === "docs") {
-      return props.activeGuide
-        ? `${props.activeGuide.title} — Coalesce Docs`
-        : "Coalesce Documentation"
+      if (props.activeGuide) {
+        const suiteLabel =
+          props.activeGuide.sourcePackage === "@openagentsinc/effuse"
+            ? "Effuse & Coalesce Docs"
+            : "Coalesce Docs"
+        return `${props.activeGuide.title} — ${suiteLabel}`
+      }
+      return "Coalesce & Effuse Documentation"
     }
-    return "Coalesce — Full-stack and native apps from one codebase"
+    return "Coalesce — Built on Effuse, Coax, and Psionic"
   },
   propsSchema: CoalesceSitePagePropsSchema,
   render: (h, props) => renderCoalesceSiteView(h, createInitialSiteModel(props))
@@ -96,7 +107,7 @@ const verifyHandleAvailable = (input: PrecognitionDemoForm) =>
     : Effect.void
 
 const sitePagesHandler = {
-  overview: (ctx: Parameters<typeof CoalesceSitePage.render>[0]) => {
+  overview: (ctx: RequestContext) => {
     const catalog = loadDocsCatalog()
     return ctx.page(CoalesceSitePage, {
       route: "overview",
@@ -105,7 +116,7 @@ const sitePagesHandler = {
       activeGuide: null
     })
   },
-  docsIndex: (ctx: Parameters<typeof CoalesceSitePage.render>[0]) => {
+  docsIndex: (ctx: RequestContext) => {
     const catalog = loadDocsCatalog()
     const entry = catalog.bySlug.get("documentation") ?? catalog.guides[0] ?? null
     return ctx.page(CoalesceSitePage, {
@@ -115,7 +126,7 @@ const sitePagesHandler = {
       activeGuide: entry
     })
   },
-  docsShow: (ctx: Parameters<typeof CoalesceSitePage.render>[0]) =>
+  docsShow: (ctx: RequestContext) =>
     Effect.gen(function* () {
       const rawGuide = ctx.params["guide"] ?? ""
       const entry = findGuideByRawSlug(rawGuide)
@@ -135,7 +146,7 @@ const sitePagesHandler = {
     }),
   docsCatalogJson: () => {
     const catalog = loadDocsCatalog()
-    return CoalesceResponse.json(catalog.payload, {
+    return EffuseResponse.json(catalog.payload, {
       status: 200,
       headers: {
         "Cache-Control": "public, max-age=300"
@@ -158,6 +169,7 @@ const precognitionDemoHandler = ResourceHandler.make({
           projectSlug: input.projectSlug,
           tier: input.tier,
           priceUsd: tierInfo.priceUsd,
+          telemetryAllowlistFields: EXPORTED_FIELDS.length,
           message: `Created ${input.handle}/${input.projectSlug} on ${tierInfo.label} (${tierInfo.priceUsd}).`
         },
         { status: 201 }
@@ -217,7 +229,8 @@ export function createCoalesceSiteApp(
       assetVersion: env["COALESCE_ASSET_VERSION"] ?? "coalesce-site-v1",
       publicDir,
       viteManifest,
-      fontFamily: '"Psionic Sans", sans-serif'
+      fontFamily: "Psionic Sans",
+      fonts: ["Psionic Sans", "Psionic Mono"]
     },
     middleware: {
       global: ["telemetry", "trustProxies", "trustHosts", "securityHeaders", "trimStrings"],

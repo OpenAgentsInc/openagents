@@ -1,26 +1,20 @@
 import { Migration } from "@openagentsinc/coalesce/server"
-import { Effect } from "effect"
 
 /**
  * Forward-only Coalesce migration (`coalesce migrate` + `schema:dump` + `coax compat`).
  */
 export const createChirpsTable = Migration.define({
   id: "0001_create_chirps_table",
-  up: (db) =>
-    Effect.gen(function* () {
-      yield* db.exec(`
-        CREATE TABLE IF NOT EXISTS chirps (
-          id TEXT PRIMARY KEY NOT NULL,
-          author_id TEXT NOT NULL,
-          author_handle TEXT NOT NULL,
-          body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 280),
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-      `)
-      yield* db.exec(`
-        CREATE INDEX IF NOT EXISTS idx_chirps_created_cursor
-          ON chirps (created_at DESC, id DESC);
-      `)
+  up: (schema) =>
+    schema.createTable("chirps", (t) => {
+      t.string("id", 64).primary()
+      t.string("author_id", 64).notNull()
+      t.string("author_handle", 64).notNull()
+      t.string("body", 280).notNull()
+      t.timestampsUtc()
+      t.compositeIndex("idx_chirps_created_cursor", [
+        { column: "created_at", direction: "desc" },
+        { column: "id", direction: "desc" }
+      ])
     })
 })

@@ -120,7 +120,9 @@ export {
 }
 
 /**
- * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`).
+ * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`),
+ * shared 1:1 with `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason` /
+ * `filterLengthTruncatedToolCalls`) while keeping `@openagentsinc/agent` local-psionic-pure.
  * Matches `"length"`, `"max_tokens"`, `"MAX_TOKENS"`, and `"model_context_window_exceeded"`
  * case-insensitively so truncated tool calls never execute or corrupt conversation history.
  */

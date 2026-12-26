@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * Offline Coalesce & UI documentation path resolver (`#15084`).
+ * Offline Coalesce, Effuse & UI documentation path resolver (`#15084`).
  *
  * Pure Node (`node:fs`, `node:path`, `node:module`, `node:url`) with zero
  * third-party dependencies and zero network access.
  *
  * Usage:
  *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs
- *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs routing
+ *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs architecture
+ *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse
+ *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse routing
  *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --ui
  *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --ui gpu-canvas
  *   node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --list
@@ -78,9 +80,30 @@ function readPackageName(dir) {
   }
 }
 
-function candidateDirsForAnchor(anchor, isUi) {
-  const pkgName = isUi ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
-  const monorepoSubdir = isUi ? path.join("packages", "ui", "docs") : path.join("packages", "coalesce", "docs")
+function resolveTargetPackageInfo(options) {
+  if (options.ui) {
+    return {
+      pkgName: "@openagentsinc/ui",
+      shortFolder: "ui",
+      envKey: "UI_DOCS_ROOT"
+    }
+  }
+  if (options.effuse) {
+    return {
+      pkgName: "@openagentsinc/effuse",
+      shortFolder: "effuse",
+      envKey: "EFFUSE_DOCS_ROOT"
+    }
+  }
+  return {
+    pkgName: "@openagentsinc/coalesce",
+    shortFolder: "coalesce",
+    envKey: "COALESCE_DOCS_ROOT"
+  }
+}
+
+function candidateDirsForAnchor(anchor, pkgName, shortFolder) {
+  const monorepoSubdir = path.join("packages", shortFolder, "docs")
   const candidates = []
 
   const pkgJson = path.join(anchor, "package.json")
@@ -98,25 +121,31 @@ function candidateDirsForAnchor(anchor, isUi) {
   candidates.push(path.join(anchor, monorepoSubdir))
 
   const anchorPkgName = readPackageName(anchor)
-  if (!isUi && anchorPkgName === "@openagentsinc/coalesce") {
+  if (anchorPkgName === pkgName) {
     candidates.push(path.join(anchor, "docs"))
-  } else if (isUi && anchorPkgName === "@openagentsinc/ui") {
-    candidates.push(path.join(anchor, "docs"))
-  } else if (isUi && anchorPkgName === "@openagentsinc/coalesce") {
-    candidates.push(path.resolve(anchor, "..", "ui", "docs"))
+  } else if (
+    anchorPkgName === "@openagentsinc/coalesce" ||
+    anchorPkgName === "@openagentsinc/effuse" ||
+    anchorPkgName === "@openagentsinc/ui" ||
+    anchorPkgName === "@openagentsinc/coalesce-cli" ||
+    anchorPkgName === "@openagentsinc/effuse-cli"
+  ) {
+    candidates.push(path.resolve(anchor, "..", shortFolder, "docs"))
   }
 
   return candidates
 }
 
 export function resolveCoalesceDocsDir(options = {}) {
-  const isUi = Boolean(options.ui)
+  const { pkgName, shortFolder, envKey } = resolveTargetPackageInfo(options)
   const cwd = options.cwd ? path.resolve(options.cwd) : process.cwd()
   const explicitRoot = options.root
     ? path.resolve(options.root)
-    : process.env["COALESCE_DOCS_ROOT"]
-      ? path.resolve(process.env["COALESCE_DOCS_ROOT"])
-      : null
+    : process.env[envKey]
+      ? path.resolve(process.env[envKey])
+      : process.env["COALESCE_DOCS_ROOT"]
+        ? path.resolve(process.env["COALESCE_DOCS_ROOT"])
+        : null
 
   const searched = []
   const pushAndCheck = (candidate) => {
@@ -126,7 +155,7 @@ export function resolveCoalesceDocsDir(options = {}) {
   }
 
   if (explicitRoot) {
-    for (const candidate of candidateDirsForAnchor(explicitRoot, isUi)) {
+    for (const candidate of candidateDirsForAnchor(explicitRoot, pkgName, shortFolder)) {
       const hit = pushAndCheck(candidate)
       if (hit) return { docsDir: hit, searched }
     }
@@ -141,7 +170,7 @@ export function resolveCoalesceDocsDir(options = {}) {
   for (const anchor of anchors) {
     if (seenAnchors.has(anchor)) continue
     seenAnchors.add(anchor)
-    for (const candidate of candidateDirsForAnchor(anchor, isUi)) {
+    for (const candidate of candidateDirsForAnchor(anchor, pkgName, shortFolder)) {
       const hit = pushAndCheck(candidate)
       if (hit) return { docsDir: hit, searched }
     }
@@ -152,6 +181,7 @@ export function resolveCoalesceDocsDir(options = {}) {
 
 function parseCliArgs(argv) {
   let ui = false
+  let effuse = false
   let list = false
   let help = false
   let root = null
@@ -161,6 +191,8 @@ function parseCliArgs(argv) {
     const arg = argv[i]
     if (arg === "--ui") {
       ui = true
+    } else if (arg === "--effuse") {
+      effuse = true
     } else if (arg === "--list") {
       list = true
     } else if (arg === "--help" || arg === "-h") {
@@ -180,17 +212,22 @@ function parseCliArgs(argv) {
     }
   }
 
-  return { ui, list, help, root, topic, error: null }
+  if (ui && effuse) {
+    return { error: "Cannot combine --ui and --effuse in the same invocation." }
+  }
+
+  return { ui, effuse, list, help, root, topic, error: null }
 }
 
 function printUsage(stream) {
   stream.write(
     [
-      "Usage: node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs [--ui] [--list] [--root <dir>] [topic]",
+      "Usage: node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs [--effuse | --ui] [--list] [--root <dir>] [topic]",
       "",
       "Examples:",
       "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs",
-      "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs routing",
+      "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs architecture",
+      "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse routing",
       "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --ui gpu-canvas",
       "  node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --list"
     ].join("\n") + "\n"
@@ -209,17 +246,18 @@ function main() {
     process.exit(0)
   }
 
-  const pkgLabel = parsed.ui ? "@openagentsinc/ui" : "@openagentsinc/coalesce"
+  const { pkgName } = resolveTargetPackageInfo(parsed)
   const { docsDir, searched } = resolveCoalesceDocsDir({
     ui: parsed.ui,
+    effuse: parsed.effuse,
     root: parsed.root
   })
 
   if (!docsDir) {
     process.stderr.write(
       [
-        `docs-path error: Could not locate offline docs/ directory for ${pkgLabel}.`,
-        `Install ${pkgLabel} (pnpm install) or run inside a Coalesce workspace.`,
+        `docs-path error: Could not locate offline docs/ directory for ${pkgName}.`,
+        `Install ${pkgName} (pnpm install) or run inside a Coalesce workspace.`,
         `Searched:`,
         ...searched.map((p) => `  - ${p}`)
       ].join("\n") + "\n"
@@ -242,7 +280,7 @@ function main() {
     const slug = parsed.topic.replace(/\.md$/i, "")
     if (!/^[a-z0-9][a-z0-9-]*$/i.test(slug)) {
       process.stderr.write(
-        `docs-path error: Invalid topic slug "${parsed.topic}". Expected an alphanumeric/kebab-case guide name such as "routing" or "psionic-ai".\n`
+        `docs-path error: Invalid topic slug "${parsed.topic}". Expected an alphanumeric/kebab-case guide name such as "architecture" or "psionic-ai".\n`
       )
       process.exit(1)
     }
@@ -253,12 +291,17 @@ function main() {
         .filter((f) => f.endsWith(".md"))
         .map((f) => f.replace(/\.md$/i, ""))
         .sort((a, b) => a.localeCompare(b))
-      process.stderr.write(
-        [
-          `docs-path error: Guide "${slug}.md" was not found in ${docsDir}.`,
-          available.length > 0 ? `Available guides: ${available.join(", ")}` : "No Markdown guides found in directory."
-        ].join("\n") + "\n"
-      )
+      const lines = [
+        `docs-path error: Guide "${slug}.md" was not found in ${docsDir}.`,
+        available.length > 0 ? `Available guides: ${available.join(", ")}` : "No Markdown guides found in directory."
+      ]
+      if (!parsed.effuse && !parsed.ui) {
+        const effuseLookup = resolveCoalesceDocsDir({ effuse: true, root: parsed.root })
+        if (effuseLookup.docsDir && fs.existsSync(path.join(effuseLookup.docsDir, `${slug}.md`))) {
+          lines.push(`Tip: "${slug}.md" belongs to @openagentsinc/effuse — re-run with --effuse.`)
+        }
+      }
+      process.stderr.write(lines.join("\n") + "\n")
       process.exit(1)
     }
     process.stdout.write(`${path.resolve(targetFile)}\n`)

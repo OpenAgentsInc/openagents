@@ -142,6 +142,27 @@ body,
   color: var(--oa-ink-muted);
 }
 
+.cs-hero-eyebrow {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--oa-ink-muted);
+}
+
+.cs-quickstart-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cs-quickstart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .cs-hero-title {
   margin: 0;
   font-family: "Psionic Sans", sans-serif;
@@ -736,6 +757,27 @@ body,
 .cs-docs-search-box {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+}
+
+.cs-docs-layer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cs-disambiguation-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--oa-hairline-subtle);
+  background: var(--oa-surface-0);
+}
+
+[data-color-theme="arcade"] .cs-disambiguation-bar {
+  border-radius: 0;
 }
 
 .cs-docs-groups {

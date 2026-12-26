@@ -1,22 +1,36 @@
+import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { describe, expect, it } from "vitest"
-import { createCoalesceSiteApp } from "../bootstrap/app.ts"
-import { loadDocsCatalog, SITE_ROOT } from "../bootstrap/docsCatalog.ts"
+import { createCoalesceSiteApp, EFFUSE_EXPORTED_FIELDS } from "../bootstrap/app.ts"
+import { findGuideByRawSlug, loadDocsCatalog, SITE_ROOT } from "../bootstrap/docsCatalog.ts"
 import {
   buildWorkflowTableDump,
   INITIAL_WORKFLOW_SIM_STATE,
   stepWorkflowSimulation
 } from "../src/demos/WorkflowSimulator.ts"
+import { resolveDocMarkdownHref } from "../src/docs/markdownRenderer.ts"
 import {
   evaluatePrecognitionIsomorphic,
   INITIAL_PRECOGNITION_FORM
 } from "../src/shared/demoSchemas.ts"
+import { PRERENDERED_DOC_ALIAS_SLUGS } from "../src/shared/pageSchema.ts"
 import {
   evaluatePsionicAndCanaryInspection,
   EXPORTED_FIELDS_34,
   PLANTED_CANARIES
 } from "../src/shared/telemetryScrubber.ts"
+
+const FORBIDDEN_CLIENT_SERVER_TOKENS = [
+  "node:sqlite",
+  "pgWire",
+  "mysqlWire",
+  "redisWire",
+  "EffuseBootValidationError",
+  "CoalesceBootValidationError",
+  "@openagentsinc/effuse/server",
+  "@openagentsinc/coalesce/server"
+] as const
 
 function walkDistFiles(dir: string): Array<string> {
   const out: Array<string> = []
@@ -29,13 +43,15 @@ function walkDistFiles(dir: string): Array<string> {
   return out
 }
 
-describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene (#15089)", () => {
+describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite Docs & Purity Gate", () => {
   const siteApp = createCoalesceSiteApp()
 
-  it("passes upfront CoalesceApp.define boot validation with psionic default theme and OpenAgents /api/v1 cloud URL", () => {
+  it("composes CoalesceApp.define with @openagentsinc/effuse/server primitives and 34-field telemetry parity", () => {
     expect(siteApp.validateBoot()).toEqual([])
     expect(siteApp.options.themes?.defaultTheme).toBe("psionic")
     expect(siteApp.listWorkflows()).toEqual([{ name: "billing.credit-grant" }])
+    expect(EFFUSE_EXPORTED_FIELDS.length).toBe(34)
+    expect(EXPORTED_FIELDS_34).toEqual(EFFUSE_EXPORTED_FIELDS)
   })
 
   it("serves GET /up pre-middleware health probe with 200 JSON", async () => {
@@ -47,7 +63,7 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     expect(body).toEqual({ ok: true, status: "up" })
   })
 
-  it("renders CoalescePage HTML5 SSR on GET /, GET /docs, GET /docs/workflows, and GET /docs/ui-themes with 0 Protomolecule", async () => {
+  it("renders 2-layer Coalesce + Effuse SSR HTML across /, /docs, /docs/effuse, /docs/effuse-overview, /docs/workflows, and /docs/ui-themes with 0 Protomolecule", async () => {
     const homeRes = await siteApp.handle(
       new Request("https://coalesce.openagents.com/", { method: "GET" })
     )
@@ -55,11 +71,16 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     const homeHtml = await homeRes.text()
     expect(homeHtml).toContain('data-color-theme="psionic"')
     expect(homeHtml).toContain('id="__COALESCE_PAGE__"')
-    expect(homeHtml).toContain("Full-stack and native apps from one codebase.")
+    expect(homeHtml).toContain("Built on Effuse (full-stack Effect v4) + Coax + Psionic")
+    expect(homeHtml).toContain("Full-stack and native apps.")
+    expect(homeHtml).toContain("npx @openagentsinc/coalesce-cli new my-app --fullstack")
+    expect(homeHtml).toContain("npx @openagentsinc/effuse-cli new my-app --fullstack")
+    expect(homeHtml).toContain("effect-native-audit.md")
     expect(homeHtml).toContain("Schema Precognition")
     expect(homeHtml).toContain("5-Table Durable Workflows")
     expect(homeHtml).toContain("3-Tier PsionicService")
     expect(homeHtml.toLowerCase()).not.toContain("protomolecule")
+    expect(homeHtml).not.toContain("Sign in")
 
     const docsRes = await siteApp.handle(
       new Request("https://coalesce.openagents.com/docs", { method: "GET" })
@@ -67,9 +88,25 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     expect(docsRes.status).toBe(200)
     const docsHtml = await docsRes.text()
     expect(docsHtml).toContain('data-color-theme="psionic"')
-    expect(docsHtml).toContain("Coalesce Framework Documentation")
     expect(docsHtml).toContain("npx @openagentsinc/coalesce-cli new my-app --fullstack")
+    expect(docsHtml).toContain("effect-native-audit.md")
+    // Verify package/layer filter pills on /docs
+    expect(docsHtml).toContain('data-testid="docs-filter-all"')
+    expect(docsHtml).toContain('data-testid="docs-filter-coalesce"')
+    expect(docsHtml).toContain('data-testid="docs-filter-effuse"')
+    expect(docsHtml).toContain('data-testid="docs-filter-ui"')
     expect(docsHtml.toLowerCase()).not.toContain("protomolecule")
+
+    for (const effusePath of ["/docs/effuse", "/docs/effuse-overview"]) {
+      const effuseRes = await siteApp.handle(
+        new Request(`https://coalesce.openagents.com${effusePath}`, { method: "GET" })
+      )
+      expect(effuseRes.status).toBe(200)
+      const effuseHtml = await effuseRes.text()
+      expect(effuseHtml).toContain("Effuse Framework Documentation")
+      expect(effuseHtml).toContain("npx @openagentsinc/effuse-cli new my-app --fullstack")
+      expect(effuseHtml.toLowerCase()).not.toContain("protomolecule")
+    }
 
     const wfRes = await siteApp.handle(
       new Request("https://coalesce.openagents.com/docs/workflows", { method: "GET" })
@@ -88,6 +125,16 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     const uiThemesHtml = await uiThemesRes.text()
     expect(uiThemesHtml).toContain("Psionic Sans")
     expect(uiThemesHtml.toLowerCase()).not.toContain("protomolecule")
+
+    for (const coalescePath of ["/docs/architecture", "/docs/coax-authority", "/docs/ota-pmu1"]) {
+      const cRes = await siteApp.handle(
+        new Request(`https://coalesce.openagents.com${coalescePath}`, { method: "GET" })
+      )
+      expect(cRes.status).toBe(200)
+      const cHtml = await cRes.text()
+      expect(cHtml).toContain('data-color-theme="psionic"')
+      expect(cHtml.toLowerCase()).not.toContain("protomolecule")
+    }
   })
 
   it("supports X-Coalesce: true JSON client visits and 409 X-Coalesce-Location version handoff", async () => {
@@ -125,22 +172,70 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     expect(mismatchRes.headers.get("x-coalesce-location")).toContain("/docs/workflows")
   })
 
-  it("indexes all 39 @openagentsinc/coalesce guides and all 5 @openagentsinc/ui guides (44 total)", async () => {
+  it("serves all 3 offline documentation suites (@openagentsinc/coalesce, @openagentsinc/effuse, @openagentsinc/ui) with 0 slug collisions", async () => {
     const catalog = loadDocsCatalog()
     const coalesceGuides = catalog.guides.filter(
       (g) => g.sourcePackage === "@openagentsinc/coalesce"
     )
+    const effuseGuides = catalog.guides.filter(
+      (g) => g.sourcePackage === "@openagentsinc/effuse"
+    )
     const uiGuides = catalog.guides.filter((g) => g.sourcePackage === "@openagentsinc/ui")
-    expect(coalesceGuides.length).toBe(39)
+
+    expect(coalesceGuides.length).toBe(9)
+    expect(effuseGuides.length).toBe(37)
     expect(uiGuides.length).toBe(5)
-    expect(catalog.guides.length).toBe(44)
+    expect(catalog.guides.length).toBe(51)
+
+    // Strictly 0 slug collisions across all 3 suites
+    const slugSet = new Set(catalog.guides.map((g) => g.slug))
+    expect(slugSet.size).toBe(51)
+
+    // Verify clean slug resolution across both layers & UI
+    expect(findGuideByRawSlug("documentation")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("architecture")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("coax-authority")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("ota-pmu1")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("testing-coalesce")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("coalesce-upgrade")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("effuse")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("effuse-overview")?.slug).toBe("effuse")
+    expect(findGuideByRawSlug("effuse-documentation")?.slug).toBe("effuse")
+    expect(findGuideByRawSlug("workflows")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("routing")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("database")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("models")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("ai")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("upgrade")?.sourcePackage).toBe("@openagentsinc/effuse")
+    expect(findGuideByRawSlug("gpu-and-3d")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("psionic-ai")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("native-bridge")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("ui-themes")?.sourcePackage).toBe("@openagentsinc/ui")
+
+    // Verify cross-package Markdown href resolution
+    expect(
+      resolveDocMarkdownHref("../../effuse/docs/workflows.md#replay", "@openagentsinc/coalesce")
+    ).toEqual({
+      href: "/docs/workflows#replay",
+      internalSlug: "workflows",
+      anchor: "replay",
+      external: false
+    })
+    expect(
+      resolveDocMarkdownHref("@openagentsinc/effuse/docs/documentation.md", "@openagentsinc/coalesce")
+    ).toEqual({
+      href: "/docs/effuse",
+      internalSlug: "effuse",
+      anchor: "",
+      external: false
+    })
 
     const idxRes = await siteApp.handle(
       new Request("https://coalesce.openagents.com/docs-index.json", { method: "GET" })
     )
     expect(idxRes.status).toBe(200)
     const payload = (await idxRes.json()) as { readonly guides: ReadonlyArray<unknown> }
-    expect(payload.guides.length).toBe(44)
+    expect(payload.guides.length).toBe(catalog.guides.length)
   })
 
   it("validates POST /api/demo/precognition with 204 No Content and 422 Precognition-Validate-Only parity", async () => {
@@ -192,23 +287,25 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     expect(clientScoped.status).toBe(422)
     expect(Object.keys(clientScoped.errors)).toEqual(["projectSlug"])
 
-    // 3. Reserved @admin handle rejected via refine hook
-    const reservedRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/api/demo/precognition", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Precognition: "true",
-          "Precognition-Validate-Only": "handle"
-        },
-        body: JSON.stringify({
-          handle: "@admin",
-          projectSlug: "voice-orb-v2",
-          tier: "starter"
+    // 3. Reserved @admin and @effuse handles rejected via refine hook
+    for (const reservedHandle of ["@admin", "@effuse"]) {
+      const reservedRes = await siteApp.handle(
+        new Request("https://coalesce.openagents.com/api/demo/precognition", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Precognition: "true",
+            "Precognition-Validate-Only": "handle"
+          },
+          body: JSON.stringify({
+            handle: reservedHandle,
+            projectSlug: "voice-orb-v2",
+            tier: "starter"
+          })
         })
-      })
-    )
-    expect(reservedRes.status).toBe(422)
+      )
+      expect(reservedRes.status).toBe(422)
+    }
 
     // 4. Full non-Precognition submit executes handler -> 201 Created
     const createRes = await siteApp.handle(
@@ -219,6 +316,12 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
       })
     )
     expect(createRes.status).toBe(201)
+    const createdBody = (await createRes.json()) as {
+      readonly created: boolean
+      readonly telemetryAllowlistFields: number
+    }
+    expect(createdBody.created).toBe(true)
+    expect(createdBody.telemetryAllowlistFields).toBe(34)
   })
 
   it("verifies Demo B 5-table workflow replay (0 duplicate side effects) and Demo C 34-field PII canary scrubber (0 leaks)", () => {
@@ -255,14 +358,17 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     }
   })
 
-  it("enforces 0 Protomolecule files/strings and 0 server module bytes in built dist/ output", () => {
+  it("enforces 0 Protomolecule, 0 Effuse/Coalesce server bytes in dist/assets/*.js, and complete .vercel/output/config.json /docs/<slug> overrides", () => {
     const distDir = path.join(SITE_ROOT, "dist")
     if (!fs.existsSync(path.join(distDir, "docs-index.json"))) {
       // Skip dist assertions only if test runs before `pnpm build`; CI/verification runs `pnpm build` first.
       return
     }
+    const catalog = loadDocsCatalog()
     expect(fs.existsSync(path.join(distDir, "index.html"))).toBe(true)
     expect(fs.existsSync(path.join(distDir, "docs", "index.html"))).toBe(true)
+    expect(fs.existsSync(path.join(distDir, "docs", "effuse", "index.html"))).toBe(true)
+    expect(fs.existsSync(path.join(distDir, "docs", "effuse-overview", "index.html"))).toBe(true)
     expect(fs.existsSync(path.join(distDir, "docs", "workflows", "index.html"))).toBe(true)
     expect(fs.existsSync(path.join(distDir, "docs", "ui-themes", "index.html"))).toBe(true)
 
@@ -284,12 +390,49 @@ describe("apps/coalesce-site Full-Stack CoalesceApp, SSR, Demos & Bundle Hygiene
     }
 
     for (const jsFile of jsAssets) {
+      const rel = path.relative(distDir, jsFile)
       const code = fs.readFileSync(jsFile, "utf8")
-      expect(code).not.toContain("node:sqlite")
-      expect(code).not.toContain("pgWire")
-      expect(code).not.toContain("mysqlWire")
-      expect(code).not.toContain("redisWire")
-      expect(code).not.toContain("CoalesceBootValidationError")
+      for (const token of FORBIDDEN_CLIENT_SERVER_TOKENS) {
+        expect(code, `Server token "${token}" leaked into client dist/${rel}`).not.toContain(
+          token
+        )
+      }
+    }
+
+    // Ensure `.vercel/output/config.json` exists and maps every prerendered `/docs/<slug>` HTML file cleanly
+    const vercelConfigPath = path.join(SITE_ROOT, ".vercel", "output", "config.json")
+    if (!fs.existsSync(vercelConfigPath)) {
+      execFileSync(process.execPath, [path.join(SITE_ROOT, "scripts", "build-vercel.mjs")], {
+        cwd: SITE_ROOT,
+        timeout: 15_000
+      })
+    }
+    expect(fs.existsSync(vercelConfigPath)).toBe(true)
+    const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, "utf8")) as {
+      readonly overrides: Record<string, { readonly path: string; readonly contentType: string }>
+    }
+    expect(vercelConfig.overrides["index.html"]).toEqual({
+      path: "",
+      contentType: "text/html; charset=utf-8"
+    })
+    expect(vercelConfig.overrides["docs/index.html"]).toEqual({
+      path: "docs",
+      contentType: "text/html; charset=utf-8"
+    })
+    for (const guide of catalog.guides) {
+      expect(
+        vercelConfig.overrides[`docs/${guide.slug}/index.html`],
+        `Missing .vercel/output/config.json override for /docs/${guide.slug}`
+      ).toEqual({
+        path: `docs/${guide.slug}`,
+        contentType: "text/html; charset=utf-8"
+      })
+    }
+    for (const alias of PRERENDERED_DOC_ALIAS_SLUGS) {
+      expect(vercelConfig.overrides[`docs/${alias.aliasSlug}/index.html`]).toEqual({
+        path: `docs/${alias.aliasSlug}`,
+        contentType: "text/html; charset=utf-8"
+      })
     }
   })
 })

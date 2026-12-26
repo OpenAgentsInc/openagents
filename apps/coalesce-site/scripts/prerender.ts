@@ -1,18 +1,22 @@
 import "../bootstrap/registerTsHooks.ts"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { PRERENDERED_DOC_ALIAS_SLUGS } from "../src/shared/pageSchema.ts"
 
 const { createCoalesceSiteApp } = await import("../bootstrap/app.ts")
 const { loadDocsCatalog, SITE_ROOT } = await import("../bootstrap/docsCatalog.ts")
 
 const DIST_DIR = path.join(SITE_ROOT, "dist")
 
-const FORBIDDEN_CLIENT_SERVER_TOKENS = [
+export const FORBIDDEN_CLIENT_SERVER_TOKENS = [
   "node:sqlite",
   "pgWire",
   "mysqlWire",
   "redisWire",
-  "CoalesceBootValidationError"
+  "EffuseBootValidationError",
+  "CoalesceBootValidationError",
+  "@openagentsinc/effuse/server",
+  "@openagentsinc/coalesce/server"
 ] as const
 
 function escapeAttr(raw: string): string {
@@ -70,10 +74,21 @@ async function main(): Promise<void> {
   const coalesceCount = catalog.guides.filter(
     (g) => g.sourcePackage === "@openagentsinc/coalesce"
   ).length
+  const effuseCount = catalog.guides.filter(
+    (g) => g.sourcePackage === "@openagentsinc/effuse"
+  ).length
   const uiCount = catalog.guides.filter((g) => g.sourcePackage === "@openagentsinc/ui").length
-  if (coalesceCount < 39 || uiCount < 5) {
+
+  if (coalesceCount < 9 || effuseCount < 37 || uiCount < 5) {
     throw new Error(
-      `Expected >= 39 Coalesce guides and >= 5 UI guides, got ${coalesceCount} + ${uiCount}.`
+      `Expected >= 9 Coalesce guides, >= 37 Effuse guides, and >= 5 UI guides; got ${coalesceCount} Coalesce + ${effuseCount} Effuse + ${uiCount} UI.`
+    )
+  }
+
+  const uniqueSlugs = new Set(catalog.guides.map((g) => g.slug))
+  if (uniqueSlugs.size !== catalog.guides.length) {
+    throw new Error(
+      `Duplicate documentation guide slug detected: ${uniqueSlugs.size} unique vs ${catalog.guides.length} total.`
     )
   }
 
@@ -88,7 +103,8 @@ async function main(): Promise<void> {
   const renderRouteToFile = async (
     routePath: string,
     outFile: string,
-    description: string
+    description: string,
+    canonicalPathOverride?: string
   ): Promise<void> => {
     const res = await siteApp.handle(
       new Request(`https://coalesce.openagents.com${routePath}`, {
@@ -110,7 +126,7 @@ async function main(): Promise<void> {
       throw new Error(`SSR HTML for ${routePath} is missing data-color-theme="psionic".`)
     }
     const finalHtml = enrichPrerenderedHtml(rawHtml, {
-      canonicalPath: routePath,
+      canonicalPath: canonicalPathOverride ?? routePath,
       description
     })
     fs.mkdirSync(path.dirname(outFile), { recursive: true })
@@ -121,31 +137,54 @@ async function main(): Promise<void> {
   await renderRouteToFile(
     "/",
     path.join(DIST_DIR, "index.html"),
-    "Full-stack Effect 4.2, GPU rendering, durable 5-table workflows, and 3-tier Psionic AI from one codebase."
+    "Built on Effuse (full-stack Effect v4) + Coax + Psionic: HTML5 SSR, Schema Precognition, 5-table durable workflows, WebGPU, and 3-tier AI."
   )
 
   // 2. Prerender `/docs` -> `dist/docs/index.html`
   await renderRouteToFile(
     "/docs",
     path.join(DIST_DIR, "docs", "index.html"),
-    "Offline-synced documentation for @openagentsinc/coalesce and @openagentsinc/ui."
+    "Offline-synced documentation for @openagentsinc/coalesce, @openagentsinc/effuse, and @openagentsinc/ui."
   )
 
-  // 3. Prerender `/docs/<guide>` -> `dist/docs/<guide>/index.html` for all 44 guides
+  // 3. Prerender `/docs/<guide>` -> `dist/docs/<guide>/index.html` for all guides across Coalesce, Effuse & UI
   for (const guide of catalog.guides) {
     await renderRouteToFile(
       `/docs/${guide.slug}`,
       path.join(DIST_DIR, "docs", guide.slug, "index.html"),
-      guide.summary || `${guide.title} — Coalesce Documentation`
+      guide.summary || `${guide.title} — Coalesce & Effuse Documentation`,
+      guide.slug === "documentation" ? "/docs" : `/docs/${guide.slug}`
     )
   }
 
-  // 4. Write compact pre-indexed `dist/docs-index.json`
+  // 4. Prerender alias routes (e.g. `/docs/effuse-overview`, `/docs/effuse-documentation`)
+  let aliasCount = 0
+  for (const alias of PRERENDERED_DOC_ALIAS_SLUGS) {
+    if (uniqueSlugs.has(alias.aliasSlug)) continue
+    const targetGuide = catalog.bySlug.get(alias.canonicalSlug)
+    if (!targetGuide) continue
+    await renderRouteToFile(
+      `/docs/${alias.aliasSlug}`,
+      path.join(DIST_DIR, "docs", alias.aliasSlug, "index.html"),
+      targetGuide.summary || `${targetGuide.title} — Effuse & Coalesce Documentation`,
+      `/docs/${alias.canonicalSlug}`
+    )
+    aliasCount += 1
+  }
+
+  // 5. Write compact pre-indexed `dist/docs-index.json`
   const docsIndexPath = path.join(DIST_DIR, "docs-index.json")
   fs.writeFileSync(docsIndexPath, JSON.stringify(catalog.payload), "utf8")
 
-  // 5. Verify strict bundle invariants (`0` Protomolecule, `0` server bytes in client JS)
+  // 6. Verify strict bundle invariants (`0` Protomolecule, `0` Effuse/Coalesce server bytes in client JS)
   const allDistFiles = walkFiles(DIST_DIR)
+  const jsAssetFiles = allDistFiles.filter(
+    (f) => path.relative(DIST_DIR, f).startsWith(`assets${path.sep}`) && f.endsWith(".js")
+  )
+  if (jsAssetFiles.length === 0) {
+    throw new Error("Expected at least 1 client JS bundle in dist/assets/*.js")
+  }
+
   for (const file of allDistFiles) {
     const rel = path.relative(DIST_DIR, file)
     if (/protomolecule/i.test(path.basename(file))) {
@@ -169,9 +208,9 @@ async function main(): Promise<void> {
     }
   }
 
-  const prerenderedCount = 2 + catalog.guides.length
+  const prerenderedCount = 2 + catalog.guides.length + aliasCount
   process.stdout.write(
-    `[prerender] Rendered ${prerenderedCount} CoalescePage SSR HTML routes (${coalesceCount} Coalesce + ${uiCount} UI guides) + docs-index.json (0 Protomolecule, 0 server leaks)\n`
+    `[prerender] Rendered ${prerenderedCount} CoalescePage SSR HTML routes (${coalesceCount} Coalesce + ${effuseCount} Effuse + ${uiCount} UI guides + ${aliasCount} aliases) + docs-index.json (0 Protomolecule, 0 server leaks)\n`
   )
 }
 

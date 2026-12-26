@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Local & Build-Host Multi-Service Docker CI Runner for `@openagentsinc/coalesce` (`#15086`).
+# Local & Build-Host Multi-Service Docker CI Runner for Effuse / Coalesce (`#15086`).
 # Boots real `pgvector/pgvector:pg18`, `mysql:8.4`, `redis:7-alpine`, `minio/minio`,
-# and `softwaremill/elasticmq-native`, runs `dockerMultiService.test.ts` live, and
-# unconditionally tears down all containers and volumes on exit.
+# and `softwaremill/elasticmq-native`, runs `packages/effuse/tests/dockerMultiService.test.ts`
+# live, and unconditionally tears down all containers and volumes on exit.
 
 set -euo pipefail
 
@@ -51,13 +51,21 @@ wait_for_cmd "redis" 45 docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}"
 wait_for_cmd "minio" 60 curl -fsS "http://127.0.0.1:19000/minio/health/live"
 wait_for_cmd "elasticmq" 60 curl -fsS "http://127.0.0.1:19324/?Action=ListQueues&Version=2012-11-05"
 
-echo "[coalesce-docker-ci] Executing live multi-service E2E suite..."
-COALESCE_DOCKER_CI=1 \
+echo "[coalesce-docker-ci] Executing live multi-service E2E suite (packages/effuse/tests/dockerMultiService.test.ts)..."
+EFFUSE_DOCKER_CI=1 \
+  COALESCE_DOCKER_CI=1 \
+  EFFUSE_PG_URL="postgres://coalesce:coalesce_pg_secret@127.0.0.1:15432/coalesce_test" \
   COALESCE_PG_URL="postgres://coalesce:coalesce_pg_secret@127.0.0.1:15432/coalesce_test" \
+  EFFUSE_MYSQL_URL="mysql://coalesce:coalesce_mysql_secret@127.0.0.1:13306/coalesce_test" \
   COALESCE_MYSQL_URL="mysql://coalesce:coalesce_mysql_secret@127.0.0.1:13306/coalesce_test" \
+  EFFUSE_REDIS_URL="redis://127.0.0.1:16379/0" \
   COALESCE_REDIS_URL="redis://127.0.0.1:16379/0" \
+  EFFUSE_MINIO_ENDPOINT="http://127.0.0.1:19000" \
   COALESCE_MINIO_ENDPOINT="http://127.0.0.1:19000" \
+  EFFUSE_MINIO_ACCESS_KEY="coalesce_minio" \
   COALESCE_MINIO_ACCESS_KEY="coalesce_minio" \
+  EFFUSE_MINIO_SECRET_KEY="coalesce_minio_secret" \
   COALESCE_MINIO_SECRET_KEY="coalesce_minio_secret" \
+  EFFUSE_SQS_ENDPOINT="http://127.0.0.1:19324" \
   COALESCE_SQS_ENDPOINT="http://127.0.0.1:19324" \
-  pnpm --dir packages/coalesce exec vitest run --config vitest.config.ts tests/dockerMultiService.test.ts --testTimeout=120000
+  pnpm --dir packages/effuse exec vitest run --config vitest.config.ts tests/dockerMultiService.test.ts --testTimeout=120000

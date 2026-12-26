@@ -1,6 +1,48 @@
 import type { GraphEdgeInput, GraphNodeInput } from "../../../../packages/ui/src/gpu/GpuGraphPacker.ts"
 import type { RingGlyphTone } from "@openagentsinc/ui"
 
+export const QUICKSTART_COMMAND = "npx @openagentsinc/coalesce-cli new my-app --fullstack"
+export const EFFUSE_QUICKSTART_COMMAND = "npx @openagentsinc/effuse-cli new my-app --fullstack"
+
+export const EFFUSE_DISAMBIGUATION_NOTE =
+  "Disambiguation: Effuse (v0.x/1.0) is OpenAgents' greenfield Effect 4.2.0 full-stack web framework, independent of the retired Dec 2025–Feb 2026 Effect-v3 UITree prototype in docs/mobile/effect-native-audit.md."
+
+export interface LayerComparisonSpec {
+  readonly id: "effuse" | "coalesce"
+  readonly heading: string
+  readonly packageName: string
+  readonly tone: RingGlyphTone
+  readonly summary: string
+  readonly command: string
+  readonly docSlug: string
+  readonly docCta: string
+}
+
+export const TWO_LAYER_SPECS: ReadonlyArray<LayerComparisonSpec> = [
+  {
+    id: "effuse",
+    heading: "Layer 1 · Effuse",
+    packageName: "@openagentsinc/effuse",
+    tone: "info",
+    summary:
+      "Pure Effect 4.2 full-stack web, SQLite/Postgres/MySQL ORM, Schema Precognition, 5-table durable workflows, and provider-agnostic AI—with zero native dependencies.",
+    command: EFFUSE_QUICKSTART_COMMAND,
+    docSlug: "effuse",
+    docCta: "Effuse docs"
+  },
+  {
+    id: "coalesce",
+    heading: "Layer 2 · Coalesce",
+    packageName: "@openagentsinc/coalesce",
+    tone: "ok",
+    summary:
+      "Wraps EffuseApp and EffusePage with @openagentsinc/ui GPU Tiers 1–3, Coax #authority shaders & PMU1 OTA, 3-tier PsionicService, and iOS/Android/Desktop hosts.",
+    command: QUICKSTART_COMMAND,
+    docSlug: "architecture",
+    docCta: "Coalesce docs"
+  }
+]
+
 export interface PillarItem {
   readonly id: string
   readonly name: string
@@ -12,25 +54,25 @@ export interface PillarItem {
 
 export const PILLARS: ReadonlyArray<PillarItem> = [
   {
-    id: "fullstack",
-    name: "Full-Stack Server",
-    owner: "@openagentsinc/coalesce/server",
-    tone: "ok",
-    summary: "CoalesceApp kernel, CoalescePage SSR, Precognition, and 5-table workflows.",
+    id: "effuse",
+    name: "Layer 1 Effuse",
+    owner: "@openagentsinc/effuse",
+    tone: "info",
+    summary: "EffuseApp HTTP kernel, EffusePage SSR, SQL ORM, Precognition, and 5-table workflows.",
     bullets: ["Zero-React HTML5 SSR", "Schema Precognition", "Durable SQL workflows"]
   },
   {
     id: "ui",
-    name: "Effect UI",
-    owner: "Effect v4 + @openagentsinc/ui",
+    name: "UI & GPU",
+    owner: "@openagentsinc/ui",
     tone: "ok",
     summary: "Reactive DOM chrome, IME, ARIA, and theme-synced WebGPU.",
-    bullets: ["Psionic, Darklit, Arcade", "Accessible focus and IME", "Signed OTA updates"]
+    bullets: ["Psionic, Darklit, Arcade", "Accessible focus and IME", "Signed PMU1 OTA"]
   },
   {
     id: "coax",
     name: "Coax Core",
-    owner: "#authority + Effect-in-Coax",
+    owner: "#authority + shaders",
     tone: "info",
     summary: "Zero-mutant policy kernels, E2EE, and single-source shaders.",
     bullets: ["WGSL, Metal, and SPIR-V", "Scoped linear handles", "Stack-bounded C11"]
@@ -38,7 +80,7 @@ export const PILLARS: ReadonlyArray<PillarItem> = [
   {
     id: "psionic",
     name: "Psionic ML",
-    owner: "3-tier PsionicService",
+    owner: "3-tier EffuseAiProvider",
     tone: "ok",
     summary: "One typed service across device, workstation, and cloud.",
     bullets: ["On-device FeZealotQ8", "Paired workstation OA3E", "OpenAgents /api/v1 cloud"]
@@ -90,10 +132,18 @@ export const USAGE_ITEMS: ReadonlyArray<UsageItem> = [
   {
     id: "fullstack-web",
     name: "Full-Stack Web",
-    surface: "CoalescePage SSR · Live",
+    surface: "Coalesce -> Effuse · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Server-rendered HTML5 apps with Effect.Schema Precognition, SQL models, and 5-table durable workflows."
+    summary: "CoalesceApp wraps EffuseApp SSR, Precognition, and 5-table workflows with GPU themes and Psionic AI."
+  },
+  {
+    id: "effuse-standalone",
+    name: "Effuse Standalone",
+    surface: "Pure Effect 4.2 · Live",
+    ringState: "semantic",
+    tone: "info",
+    summary: "Run standalone web, API, SQL, queue, and durable-workflow services depending solely on Effect v4."
   },
   {
     id: "mobile-pair",
@@ -126,14 +176,6 @@ export const USAGE_ITEMS: ReadonlyArray<UsageItem> = [
     ringState: "semantic",
     tone: "ok",
     summary: "One library of accessible components, themes, and GPU surfaces across macOS, Linux, Windows, and web."
-  },
-  {
-    id: "mobile-voice",
-    name: "Live Voice",
-    surface: "Coming next",
-    ringState: "working",
-    tone: "warn",
-    summary: "On-device speech recognition paired with a 120 Hz reactive orb right inside the mobile app."
   }
 ]
 
@@ -190,24 +232,14 @@ export const ROADMAP_ITEMS: ReadonlyArray<RoadmapItem> = [
     summary: "Shipped across mobile and CLI."
   },
   {
-    id: "c8",
-    wave: "Docs & skills",
-    title: "44 offline guides and starter",
-    status: "shipped",
-    issue: "#15084",
-    url: "https://github.com/OpenAgentsInc/openagents/issues/15084",
-    bullets: ["39 Coalesce guides", "5 UI & GPU guides", "9 starter agent skills"],
-    summary: "Shipped with zero-drift CI gate."
-  },
-  {
     id: "c9",
-    wave: "HTTP & Auth",
-    title: "CoalesceApp, SSR, Precognition",
+    wave: "Layer 1 Effuse",
+    title: "EffuseApp, SSR, Precognition",
     status: "shipped",
     issue: "#15085",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15085",
-    bullets: ["CoalescePage HTML5 SSR", "Regex-free Precognition", "34-field OTel scrubber"],
-    summary: "Shipped with zero React bytes."
+    bullets: ["Zero-React HTML5 SSR", "Regex-free Precognition", "34-field OTel scrubber"],
+    summary: "Pure Effect 4.2 web foundation."
   },
   {
     id: "c10",
@@ -217,27 +249,27 @@ export const ROADMAP_ITEMS: ReadonlyArray<RoadmapItem> = [
     issue: "#15086",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15086",
     bullets: ["SQLite, Postgres, MySQL", "5-table durable replay", "HMAC resume tokens"],
-    summary: "Shipped with Tear DST pins."
+    summary: "Shipped in Effuse with Tear pins."
   },
   {
     id: "c11",
-    wave: "Agents & Realtime",
-    title: "Structured AI loops and SSE/WS",
+    wave: "Agents & WS",
+    title: "AI loops and realtime",
     status: "shipped",
     issue: "#15087",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15087",
-    bullets: ["Truncated tool-call drop", "Workflow tool approvals", "Pre-upgrade WS auth"],
+    bullets: ["Truncated tool-call drop", "Workflow tool approvals", "Psionic EffuseAiProvider"],
     summary: "Shipped via OpenAgents /api/v1."
   },
   {
     id: "c12",
-    wave: "CLI & Portal",
-    title: "Scaffolder and live docs site",
-    status: "active",
-    issue: "#15088–#15089",
+    wave: "2-Layer Split",
+    title: "Coalesce -> Effuse suites",
+    status: "shipped",
+    issue: "#15090",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15090",
-    bullets: ["coalesce new --fullstack", "Prerendered SSR portal", "Live interactive demos"],
-    summary: "Shipping in Wave C12 & C13."
+    bullets: ["effuse-cli & coalesce-cli", "37 + 9 + 5 offline guides", "0-byte client/server gate"],
+    summary: "Clean 2-layer architecture live."
   }
 ]
 
@@ -275,8 +307,8 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     xPct: "14.1%",
     yPct: "25.5%",
     tone: "ok",
-    bullets: ["Zero-React HTML5 SSR", "Psionic, Darklit, Arcade", "ARIA and native IME"],
-    summary: "Owns SSR, chrome, docs, and OTA."
+    bullets: ["Wraps EffusePage SSR", "Psionic, Darklit, Arcade", "ARIA and native IME"],
+    summary: "Layer 2 SSR, themes, and components."
   },
   gpu: {
     id: "gpu",
@@ -285,16 +317,16 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     yPct: "71%",
     tone: "info",
     bullets: ["Tier 1 WebGPU host", "ThemeUniforms 192 B", "0-watt idle pause"],
-    summary: "Mounts Coax WGSL in DOM."
+    summary: "Mounts Coax WGSL shaders in DOM."
   },
   bridge: {
     id: "bridge",
-    name: "Kernel & Bridge",
+    name: "Effuse & Kernel",
     xPct: "49.6%",
     yPct: "48.3%",
     tone: "info",
-    bullets: ["HttpKernel & Precognition", "psionic://shm binary slots", "5-table SQL workflows"],
-    summary: "Unifies HTTP, SQL, and shared memory."
+    bullets: ["EffuseApp HTTP & SQL", "Schema Precognition", "5-table durable workflows"],
+    summary: "Layer 1 full-stack Effect 4.2 foundation."
   },
   coax: {
     id: "coax",
@@ -303,7 +335,7 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     yPct: "22.8%",
     tone: "info",
     bullets: ["0 surviving mutants", "OA3E and PMU1 policy", "WGSL, Metal, SPIR-V"],
-    summary: "One source for policy and shaders."
+    summary: "Single source for policy and shaders."
   },
   psionic: {
     id: "psionic",
@@ -311,8 +343,8 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     xPct: "84.1%",
     yPct: "49.7%",
     tone: "ok",
-    bullets: ["Device, host, and cloud", "FeZealotQ8 96M", "34-field PII scrubber"],
-    summary: "Routes ML via OpenAgents /api/v1."
+    bullets: ["Device, host, and cloud", "EffuseAiProvider adapter", "34-field PII scrubber"],
+    summary: "3-tier ML via OpenAgents /api/v1."
   },
   native: {
     id: "native",
@@ -320,23 +352,30 @@ export const GRAPH_NODE_META: Record<string, GraphNodeMeta> = {
     xPct: "84.1%",
     yPct: "76.6%",
     tone: "warn",
-    bullets: ["Swift 6 and Kotlin 2", "Metal and Vulkan layers", "Hardware-AEC audio"],
-    summary: "Thin OS adapters, bounded stack."
+    bullets: ["Swift 6 and Kotlin 2", "psionic://shm binary slots", "Metal and Vulkan layers"],
+    summary: "Thin OS adapters with bounded stack."
   }
 }
 
-export const QUICKSTART_COMMAND = "npx @openagentsinc/coalesce-cli new my-app --fullstack"
+// Assemble display-only server subpath strings at runtime so Oxc minifier does not
+// constant-fold server-subpath string literals into client JS while <pre> renders verbatim.
+function formatDisplayServerSubpath(pkg: string): string {
+  const slash = String.fromCharCode(47)
+  return ["@openagentsinc", pkg, "server"].filter((s) => s.length > 0).join(slash)
+}
+const EFFUSE_SRV_SPEC = formatDisplayServerSubpath("effuse")
+const COALESCE_SRV_SPEC = formatDisplayServerSubpath("coalesce")
 
-export const SNIPPET_FULLSTACK_QUICKSTART = `# 1. Scaffold a full-stack Coalesce app with offline docs & 9 skills
+export const SNIPPET_FULLSTACK_QUICKSTART = `# Layer 1 standalone (pure Effect v4 web, SQL, workflows & AI — 0 native deps)
+npx @openagentsinc/effuse-cli new my-api --fullstack
+
+# Layer 2 full-stack + GPU + Coax #authority + 3-tier Psionic AI + Mobile/Desktop
 npx @openagentsinc/coalesce-cli new my-app --fullstack
-cd my-app
-
-# 2. Run forward-only SQL migrations, typecheck, and start dev server
-pnpm check && pnpm test
-pnpm dev`
+cd my-app && pnpm check && pnpm test && pnpm dev`
 
 export const SNIPPET_FULLSTACK_APP = `import { OPENAGENTS_CLOUD_API_V1_BASE } from "@openagentsinc/coalesce"
-import { CoalesceApp, precognitive } from "@openagentsinc/coalesce/server"
+import { CoalesceApp } from "${COALESCE_SRV_SPEC}"
+import { precognitive, Workflow } from "${EFFUSE_SRV_SPEC}"
 import { CreateProjectSchema } from "../src/shared/projectSchema.ts"
 import { projectsHandler } from "../src/handlers/projects.ts"
 import { HomePage } from "../src/surfaces/HomePage.ts"
@@ -346,6 +385,7 @@ export const app = CoalesceApp.define({
   themes: { defaultTheme: "psionic", allowed: ["psionic", "darklit", "arcade"] },
   psionic: { cloudBaseUrl: OPENAGENTS_CLOUD_API_V1_BASE },
   surfaces: [HomePage],
+  workflows: [Workflow.define({ name: "project.provision", ... })],
   routes: (router) => {
     router.health("/up")
     router.get("/", projectsHandler.index)

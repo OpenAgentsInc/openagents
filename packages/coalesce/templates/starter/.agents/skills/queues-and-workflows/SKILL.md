@@ -8,10 +8,10 @@ description: Dispatch background jobs, chains, batches, unique locks, isolated c
 Consult the offline async guides before writing background jobs, cron tasks, or multi-step workflows:
 
 ```sh
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs queues
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs workflows
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs scheduling
-node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs broadcasting
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse queues
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse workflows
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse scheduling
+node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse broadcasting
 ```
 
 ## Background Queues (`queue.ts`)

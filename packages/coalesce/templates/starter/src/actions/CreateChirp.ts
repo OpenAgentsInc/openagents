@@ -1,16 +1,19 @@
-import { Queue } from "@openagentsinc/coalesce/server"
+import {
+  Db,
+  type DbError,
+  type ModelError,
+  Queue,
+  type QueueError
+} from "@openagentsinc/coalesce/server"
 import { Context, Effect, Layer, Schema } from "effect"
 import { NotifyFollowers } from "../jobs/NotifyFollowers.ts"
 import { Chirp, type ChirpRecord } from "../models/Chirp.ts"
 import { ChirpFeedTelemetry } from "../services/index.ts"
 
 export const CreateChirpInput = Schema.Struct({
-  body: Schema.Trim.pipe(
-    Schema.minLength(1, { message: () => "Enter a chirp message." }),
-    Schema.maxLength(280, { message: () => "Keep chirps under 280 characters." })
-  )
+  body: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(280)))
 })
-export type CreateChirpInput = typeof CreateChirpInput.Type
+export type CreateChirpInput = Schema.Schema.Type<typeof CreateChirpInput>
 
 export interface CreateChirpParams {
   readonly authorId: string
@@ -19,7 +22,9 @@ export interface CreateChirpParams {
 }
 
 export interface CreateChirpShape {
-  readonly execute: (params: CreateChirpParams) => Effect.Effect<ChirpRecord>
+  readonly execute: (
+    params: CreateChirpParams
+  ) => Effect.Effect<ChirpRecord, DbError | ModelError | QueueError, Db>
 }
 
 export class CreateChirp extends Context.Service<CreateChirp, CreateChirpShape>()(
@@ -35,7 +40,7 @@ export const CreateChirpLive = Layer.effect(
     return CreateChirp.of({
       execute: Effect.fn("CreateChirp.execute")(function* (params) {
         const now = new Date().toISOString()
-        const created = yield* Chirp.insert({
+        const created = yield* Chirp.create({
           id: `chp_${crypto.randomUUID()}`,
           authorId: params.authorId,
           authorHandle: params.authorHandle,
