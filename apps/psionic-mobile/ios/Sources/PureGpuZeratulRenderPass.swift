@@ -129,6 +129,41 @@ extension PureGpuZeratulViewController {
         stepSpring(&pressVoiceDone, &pressVoiceDoneV, target: pressVoiceDoneT, dt: dt)
         stepSpring(&pressUndo, &pressUndoV, target: pressUndoT, dt: dt)
         stepSpring(&pressLatest, &pressLatestV, target: pressLatestT, dt: dt)
+        var anyNodeSpringAnimating = false
+        for i in nodes.indices {
+            if nodes[i].kind == .thinking || nodes[i].kind == .tool || nodes[i].kind == .diff {
+                let tgt: Float = (nodes[i].expanded || nodes[i].streaming) ? 1.0 : 0.0
+                if abs(nodes[i].expandAnim - tgt) > 0.002 || abs(nodes[i].expandVel) > 0.005 {
+                    var pos = nodes[i].expandAnim
+                    var vel = nodes[i].expandVel
+                    stepSpring(&pos, &vel, target: tgt, k: 260, c: 32.5, dt: dt)
+                    if abs(pos - tgt) <= 0.002 && abs(vel) <= 0.005 {
+                        nodes[i].expandAnim = tgt
+                        nodes[i].expandVel = 0
+                    } else {
+                        nodes[i].expandAnim = pos
+                        nodes[i].expandVel = vel
+                        anyNodeSpringAnimating = true
+                    }
+                }
+            }
+            if nodes[i].kind == .assistant {
+                let iTgt: Float = nodes[i].infoExpanded ? 1.0 : 0.0
+                if abs(nodes[i].infoExpandAnim - iTgt) > 0.002 || abs(nodes[i].infoExpandVel) > 0.005 {
+                    var pos = nodes[i].infoExpandAnim
+                    var vel = nodes[i].infoExpandVel
+                    stepSpring(&pos, &vel, target: iTgt, k: 260, c: 32.5, dt: dt)
+                    if abs(pos - iTgt) <= 0.002 && abs(vel) <= 0.005 {
+                        nodes[i].infoExpandAnim = iTgt
+                        nodes[i].infoExpandVel = 0
+                    } else {
+                        nodes[i].infoExpandAnim = pos
+                        nodes[i].infoExpandVel = vel
+                        anyNodeSpringAnimating = true
+                    }
+                }
+            }
+        }
         for b in 0..<16 {
             let tgt: Float
             if voiceState == "transcribing" || voiceState == "opening" {
@@ -287,6 +322,8 @@ extension PureGpuZeratulViewController {
         hitThinkingRects.removeAll(keepingCapacity: true)
         hitToolRects.removeAll(keepingCapacity: true)
         hitCopyRects.removeAll(keepingCapacity: true)
+        hitInfoRects.removeAll(keepingCapacity: true)
+        hitSuggestionAcceptRect = .zero
         hitDismissRects.removeAll(keepingCapacity: true)
         hitFallbackCloudRects.removeAll(keepingCapacity: true)
         hitAllowRects.removeAll(keepingCapacity: true)
@@ -343,13 +380,15 @@ extension PureGpuZeratulViewController {
                     }
                 } else if n.kind == .thinking {
                     let showBody = n.expanded || n.streaming
-                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: cAccent, radius: 11, bevel: 0.45, kind: 1, border: n.streaming ? 0.46 : 0.20)
+                    let animReveal = max(0, min(1, n.expandAnim))
+                    let showBodyVisual = showBody || animReveal > 0.02
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: cAccent, radius: 11, bevel: 0.45, kind: 1, border: n.streaming ? 0.46 : 0.24)
                     pushSlab(x: cardX + 12, y: top + 12.5, w: 12, h: 12, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (n.streaming ? 4.2 : 0), ringProg: n.streaming ? 0.62 : 1.0)
 
                     let toggleLbl = showBody ? "Hide" : "Show"
                     let toggleW = atlas.measureWidth(toggleLbl, style: .sansSmall)
                     let toggleX = cardX + fullW - 14 - toggleW
-                    pushText(toggleLbl, x: toggleX, baselineY: top + 23, style: .sansSmall, color: cAccent, clip: scrollClip)
+                    pushText(toggleLbl, x: toggleX, baselineY: top + 23, style: .sansSmall, color: cMuted, clip: scrollClip)
                     hitThinkingRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: CGFloat(showBody ? 38 : h))))
 
                     let hdrPrefix: String
@@ -363,7 +402,7 @@ extension PureGpuZeratulViewController {
                     }
                     pushText(hdrPrefix, x: cardX + 30, baselineY: top + 23, style: .sansSmall, color: n.streaming ? cIce : cInk, clip: scrollClip)
 
-                    if !showBody {
+                    if !showBodyVisual {
                         let flatPreview = n.text
                             .replacingOccurrences(of: "\n", with: " ")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -377,33 +416,39 @@ extension PureGpuZeratulViewController {
                             }
                         }
                     } else {
-                        let barH = max(12, h - 44)
-                        pushSlab(x: cardX + 14, y: top + 34, w: 2, h: barH, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, n.streaming ? 0.72 : 0.35), accent: cAccent, radius: 1, kind: 6, border: 0)
+                        let bodyClip = SIMD4<Float>(scrollClip.x, max(scrollClip.y, top + 34), scrollClip.z, min(scrollClip.w, top + h - 4))
+                        let barH = max(0, h - 44)
+                        if barH > 4 && bodyClip.w > bodyClip.y + 2 {
+                            pushSlab(x: cardX + 14, y: top + 34, w: 2, h: barH, clip: bodyClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, (n.streaming ? 0.72 : 0.35) * animReveal), accent: cAccent, radius: 1, kind: 6, border: 0)
+                        }
                         var cxEnd: Float = cardX + 22
                         var cyEnd: Float = top + 46
-                        for pg in n.placed {
-                            let e = atlas.entry(for: pg.scalar, style: pg.style)
-                            let sy = ((top + pg.y) * dpr).rounded() / dpr
-                            if e.sizePt.x > 0 && gCount < maxGlyphs {
-                                glyphPtr[gCount] = GlyphInstance(
-                                    dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
-                                    uvRect: e.uvRect, color: pg.color, clipRect: scrollClip
-                                )
-                                gCount += 1
-                                cxEnd = cardX + pg.x + e.advancePt
-                            } else if pg.scalar.value > 0x24F {
-                                let adv = pushCjkScalar(pg.scalar, x: cardX + pg.x, baselineY: sy, color: pg.color, clip: scrollClip)
-                                cxEnd = cardX + pg.x + adv
+                        if bodyClip.w > bodyClip.y + 2 {
+                            for pg in n.placed {
+                                let e = atlas.entry(for: pg.scalar, style: pg.style)
+                                let sy = ((top + pg.y) * dpr).rounded() / dpr
+                                let c = SIMD4<Float>(pg.color.x, pg.color.y, pg.color.z, pg.color.w * animReveal)
+                                if e.sizePt.x > 0 && gCount < maxGlyphs {
+                                    glyphPtr[gCount] = GlyphInstance(
+                                        dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
+                                        uvRect: e.uvRect, color: c, clipRect: bodyClip
+                                    )
+                                    gCount += 1
+                                    cxEnd = cardX + pg.x + e.advancePt
+                                } else if pg.scalar.value > 0x24F {
+                                    let adv = pushCjkScalar(pg.scalar, x: cardX + pg.x, baselineY: sy, color: c, clip: bodyClip)
+                                    cxEnd = cardX + pg.x + adv
+                                }
+                                cyEnd = sy
                             }
-                            cyEnd = sy
                         }
-                        if n.streaming {
+                        if n.streaming && bodyClip.w > bodyClip.y + 2 {
                             let pulse = 0.45 + 0.55 * sin(elapsed * 9.0)
-                            pushSlab(x: cxEnd + 2, y: cyEnd - 10.5, w: 2.5, h: 12.5, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse), accent: cIce, radius: 1.2, kind: 6, border: 0)
+                            pushSlab(x: cxEnd + 2, y: cyEnd - 10.5, w: 2.5, h: 12.5, clip: bodyClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse), accent: cIce, radius: 1.2, kind: 6, border: 0)
                         }
                     }
                 } else if n.kind == .assistant || n.kind == .system {
-                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 14, bevel: 0.85, kind: 0, border: n.streaming ? 0.50 : 0.20)
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 14, bevel: 0.85, kind: 0, border: n.streaming ? 0.52 : 0.24)
                     for ts in n.tableSlabs {
                         let ageMs = Float((now - ts.arrivedAt) * 1000)
                         let a = n.streaming ? cui3d_bridge_stream_token_alpha(ageMs) : 1.0
@@ -418,7 +463,7 @@ extension PureGpuZeratulViewController {
                     for cp in n.codePills {
                         let ageMs = Float((now - cp.arrivedAt) * 1000)
                         let a = n.streaming ? cui3d_bridge_stream_token_alpha(ageMs) : 1.0
-                        pushSlab(x: cardX + cp.rect.x, y: top + cp.rect.y, w: cp.rect.z, h: cp.rect.w, clip: scrollClip, fill: SIMD4<Float>(0.015, 0.026, 0.040, 0.94 * a), accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a), radius: 4, kind: 6, border: 0.35 * a)
+                        pushSlab(x: cardX + cp.rect.x, y: top + cp.rect.y, w: cp.rect.z, h: cp.rect.w, clip: scrollClip, fill: SIMD4<Float>(0.072, 0.076, 0.088, 0.94 * a), accent: SIMD4<Float>(0.55, 0.62, 0.72, a), radius: 4, kind: 6, border: 0.24 * a)
                     }
                     var cxEnd: Float = cardX + 14
                     var cyEnd: Float = top + 30
@@ -442,16 +487,52 @@ extension PureGpuZeratulViewController {
                         let pulse = 0.5 + 0.5 * sin(elapsed * 9.0)
                         pushSlab(x: cxEnd + 1.5, y: cyEnd - 12.5, w: 3.0, h: 15.5, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse), accent: cIce, radius: 1.5, kind: 6, border: 0)
                     } else {
+                        let footerBaselineY = top + n.expandedHeight - 10
                         let isCopied = copiedMsgId == n.id && (now - copiedAt) < 1.5
-                        let label = isCopied ? "Copied" : "Copy"
-                        let lw = atlas.measureWidth(label, style: .monoStat)
-                        let lx = cardX + fullW - 14 - lw
-                        pushText(label, x: lx, baselineY: top + h - 10, style: .monoStat, color: isCopied ? cOk : cMuted, clip: scrollClip)
-                        hitCopyRects.append((i, CGRect(x: CGFloat(lx - 8), y: CGFloat(top + h - 24), width: CGFloat(lw + 16), height: 22)))
+                        let copyLbl = isCopied ? "Copied" : "Copy"
+                        let copyW = atlas.measureWidth(copyLbl, style: .monoStat)
+                        let copyX = cardX + fullW - 14 - copyW
+                        pushText(copyLbl, x: copyX, baselineY: footerBaselineY, style: .monoStat, color: isCopied ? cOk : cMuted, clip: scrollClip)
+                        hitCopyRects.append((i, CGRect(x: CGFloat(copyX - 8), y: CGFloat(footerBaselineY - 14), width: CGFloat(copyW + 16), height: 24)))
+
+                        if n.kind == .assistant {
+                            let infoLbl = "Info"
+                            let infoW = atlas.measureWidth(infoLbl, style: .monoStat)
+                            let infoX = copyX - 18 - infoW
+                            pushText(infoLbl, x: infoX, baselineY: footerBaselineY, style: .monoStat, color: n.infoExpanded ? cAccent : cMuted, clip: scrollClip)
+                            hitInfoRects.append((i, CGRect(x: CGFloat(infoX - 8), y: CGFloat(footerBaselineY - 14), width: CGFloat(infoW + 16), height: 24)))
+
+                            let ia = max(0, min(1, n.infoExpandAnim))
+                            if ia > 0.02 {
+                                let barH = 26 * ia
+                                let barY = top + n.expandedHeight + 2
+                                let infoClip = SIMD4<Float>(scrollClip.x, max(scrollClip.y, barY), scrollClip.z, min(scrollClip.w, barY + barH))
+                                if infoClip.w > infoClip.y + 2 {
+                                    pushSlab(
+                                        x: cardX + 12, y: barY, w: fullW - 24, h: max(2, barH),
+                                        clip: infoClip,
+                                        fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.94 * ia),
+                                        accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, ia),
+                                        radius: 7, kind: 1, border: 0.28 * ia
+                                    )
+                                    let fallbackMod = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
+                                    let summary = truncatedText(n.metrics.summaryLine(fallbackModel: fallbackMod), style: .monoStat, maxWidth: max(60, fullW - 44))
+                                    pushText(
+                                        summary,
+                                        x: cardX + 20,
+                                        baselineY: barY + 16.5,
+                                        style: .monoStat,
+                                        color: SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.88 * ia),
+                                        clip: infoClip
+                                    )
+                                }
+                            }
+                        }
                     }
                 } else if n.kind == .tool {
                     let ringCol = n.toolStatus == "running" ? cAccent : (n.toolStatus == "error" ? cAlert : cOk)
-                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: ringCol, radius: 9, bevel: 0.45, kind: 1, border: n.expanded ? 0.36 : 0.22)
+                    let animReveal = max(0, min(1, n.expandAnim))
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: ringCol, radius: 9, bevel: 0.45, kind: 1, border: n.expanded ? 0.34 : 0.22)
                     pushSlab(x: cardX + 11, y: top + 12.5, w: 12, h: 12, clip: scrollClip, fill: cWell, accent: ringCol, kind: 3, morph: elapsed * (n.toolStatus == "running" ? 4.0 : 0), ringProg: n.toolStatus == "running" ? 0.62 : 1.0)
                     let canExpand = n.burstCount > 1 || !n.toolOutput.isEmpty || !n.text.isEmpty
                     let toggleLbl = canExpand ? (n.expanded ? "Hide" : "Show") : ""
@@ -467,20 +548,24 @@ extension PureGpuZeratulViewController {
                     let title = truncatedText(rawTitle, style: .monoStat, maxWidth: max(80, fullW - 30 - rightReserve))
                     pushText(title, x: cardX + 30, baselineY: top + 23, style: .monoStat, color: isBash && n.burstCount == 1 ? cIce : cInk, clip: scrollClip)
                     if !toggleLbl.isEmpty {
-                        pushText(toggleLbl, x: cardX + fullW - 12 - atlas.measureWidth(toggleLbl, style: .monoStat), baselineY: top + 23, style: .monoStat, color: cAccent, clip: scrollClip)
+                        pushText(toggleLbl, x: cardX + fullW - 12 - atlas.measureWidth(toggleLbl, style: .monoStat), baselineY: top + 23, style: .monoStat, color: cMuted, clip: scrollClip)
                         hitToolRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: 40)))
                     }
-                    if n.expanded {
-                        pushSlab(x: cardX + 12, y: top + 34, w: fullW - 24, h: 1, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16), accent: cAccent, radius: 0, kind: 6, border: 0)
-                        for pg in n.placed {
-                            let e = atlas.entry(for: pg.scalar, style: pg.style)
-                            if e.sizePt.x > 0 && gCount < maxGlyphs {
-                                let sy = ((top + pg.y) * dpr).rounded() / dpr
-                                glyphPtr[gCount] = GlyphInstance(
-                                    dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
-                                    uvRect: e.uvRect, color: pg.color, clipRect: scrollClip
-                                )
-                                gCount += 1
+                    if animReveal > 0.02 {
+                        let bodyClip = SIMD4<Float>(scrollClip.x, max(scrollClip.y, top + 34), scrollClip.z, min(scrollClip.w, top + h - 4))
+                        if bodyClip.w > bodyClip.y + 2 {
+                            pushSlab(x: cardX + 12, y: top + 34, w: fullW - 24, h: 1, clip: bodyClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09 * animReveal), accent: cAccent, radius: 0, kind: 6, border: 0)
+                            for pg in n.placed {
+                                let e = atlas.entry(for: pg.scalar, style: pg.style)
+                                if e.sizePt.x > 0 && gCount < maxGlyphs {
+                                    let sy = ((top + pg.y) * dpr).rounded() / dpr
+                                    let c = SIMD4<Float>(pg.color.x, pg.color.y, pg.color.z, pg.color.w * animReveal)
+                                    glyphPtr[gCount] = GlyphInstance(
+                                        dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
+                                        uvRect: e.uvRect, color: c, clipRect: bodyClip
+                                    )
+                                    gCount += 1
+                                }
                             }
                         }
                     }
@@ -584,15 +669,16 @@ extension PureGpuZeratulViewController {
         }
 
         // Sticky Top Header Bar
-        pushSlab(x: 0, y: 0, w: vw, h: headerBottom, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.86), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
-        pushSlab(x: 0, y: headerBottom - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.20), accent: cAccent, radius: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: 0, w: vw, h: headerBottom, clip: fullClip, fill: SIMD4<Float>(0.012, 0.013, 0.016, 0.94), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: headerBottom - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09), accent: cAccent, radius: 0, kind: 6, border: 0)
 
         let hdrY = topSafe + 25
         let hostConnected = hosts.first(where: { $0.hostId == activeHostId })?.reachability == "connected"
         let hdrRingCol = isVoiceDictating ? cAccent : (sessionStatus == "running" ? cAccent : (sessionStatus == "waiting_approval" ? cWarn : (hostConnected ? cOk : cMuted)))
         let hdrSpin = (sessionStatus == "running" || isVoiceDictating)
-        pushSlab(x: 16, y: hdrY - 7, w: 14, h: 14, clip: fullClip, fill: cWell, accent: hdrRingCol, kind: 3, morph: elapsed * (hdrSpin ? 4.2 : 0), ringProg: hdrSpin ? 0.62 : 1.0)
-        pushText("Zeratul", x: 38, baselineY: hdrY + 6, style: .sansTitle, color: cInk, clip: fullClip)
+        pushSlab(x: 14, y: hdrY - 12, w: 24, h: 24, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 1), accent: cAccent, radius: 6.5, kind: 10, border: 0.42)
+        pushSlab(x: 44, y: hdrY - 5, w: 10, h: 10, clip: fullClip, fill: cWell, accent: hdrRingCol, kind: 3, morph: elapsed * (hdrSpin ? 4.2 : 0), ringProg: hdrSpin ? 0.62 : 1.0)
+        pushText("Psionic", x: 59, baselineY: hdrY + 6, style: .sansTitle, color: cInk, clip: fullClip)
 
         let voiceHdrX = vw - 134
         let newX = vw - 92
@@ -606,11 +692,12 @@ extension PureGpuZeratulViewController {
             ? (voiceState == "transcribing" ? "Decoding..." : "Listening...")
             : (!activeActivity.isEmpty ? activeActivity : idleCloudLabel)
         if !hdrStatus.isEmpty {
-            let statusMaxW = max(0, voiceHdrX - 118)
+            let statusX: Float = 132
+            let statusMaxW = max(0, voiceHdrX - statusX - 8)
             let clippedStatus = truncatedText(hdrStatus, style: .monoStat, maxWidth: statusMaxW)
-            let hdrStatusClip = SIMD4<Float>(110, 0, max(118, voiceHdrX - 6), headerBottom)
+            let hdrStatusClip = SIMD4<Float>(statusX - 2, 0, max(statusX + 8, voiceHdrX - 6), headerBottom)
             if !clippedStatus.isEmpty {
-                pushText(clippedStatus, x: 112, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: hdrStatusClip)
+                pushText(clippedStatus, x: statusX, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: hdrStatusClip)
             }
         }
         let vmActive = (voiceModePinned || isVoiceDictating)
@@ -766,7 +853,39 @@ extension PureGpuZeratulViewController {
             pushSlab(x: 16, y: composerTop, w: inpW, h: compHeightPt, clip: fullClip, fill: cWell, accent: cAccent, radius: 22, kind: 1, border: isComposerFocused ? 0.78 : 0.28)
             let activeDraftDisplay = composerMarkedImeText.isEmpty ? composerText : (composerText + composerMarkedImeText)
             if activeDraftDisplay.isEmpty {
-                pushText("Ask or hold mic…", x: 30, baselineY: composerTop + 27, style: .sansBody, color: cMuted, clip: SIMD4<Float>(26, composerTop, 16 + inpW - 14, composerTop + compHeightPt))
+                let hasGhost = !composerSuggestion.isEmpty
+                let ghostText = hasGhost ? composerSuggestion : "Ask or hold mic…"
+                let badgeW: Float = hasGhost ? 48 : 0
+                let ghostClip = SIMD4<Float>(26, composerTop, max(60, 16 + inpW - badgeW - 14), composerTop + compHeightPt)
+                pushText(
+                    ghostText,
+                    x: 30,
+                    baselineY: composerTop + 27,
+                    style: .sansBody,
+                    color: hasGhost ? SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.84) : cMuted,
+                    clip: ghostClip
+                )
+                if hasGhost {
+                    let bx = 16 + inpW - badgeW - 8
+                    let by = composerTop + (compHeightPt - 24) * 0.5
+                    pushSlab(
+                        x: bx, y: by, w: badgeW, h: 24,
+                        clip: fullClip,
+                        fill: cBtn,
+                        accent: SIMD4<Float>(0.50, 0.54, 0.62, 1.0),
+                        radius: 8, kind: 6, border: 0.26
+                    )
+                    let lbl = "Use ⇥"
+                    pushText(
+                        lbl,
+                        x: bx + (badgeW - atlas.measureWidth(lbl, style: .monoStat)) * 0.5,
+                        baselineY: by + 15.5,
+                        style: .monoStat,
+                        color: cIce,
+                        clip: fullClip
+                    )
+                    hitSuggestionAcceptRect = CGRect(x: CGFloat(bx - 6), y: CGFloat(composerTop), width: CGFloat(badgeW + 14), height: CGFloat(compHeightPt))
+                }
                 if isComposerFocused && sin(elapsed * 6.5) > 0 {
                     pushSlab(x: 30, y: composerTop + 13, w: 1.8, h: 18, clip: fullClip, fill: cAccent, accent: cIce, radius: 1, kind: 6, border: 0)
                 }
@@ -828,8 +947,8 @@ extension PureGpuZeratulViewController {
             let pw: Float = min(vw * 0.82, 320)
             let px: Float = vw - pw * menuAnim
             menuPanelRect = CGRect(x: CGFloat(px), y: 0, width: CGFloat(pw), height: CGFloat(vh))
-            pushSlab(x: px, y: 0, w: pw + 2, h: vh, clip: fullClip, fill: SIMD4<Float>(0.016, 0.022, 0.032, 0.99), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
-            pushSlab(x: px, y: 0, w: 1, h: vh, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.28), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+            pushSlab(x: px, y: 0, w: pw + 2, h: vh, clip: fullClip, fill: SIMD4<Float>(0.024, 0.026, 0.031, 0.99), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+            pushSlab(x: px, y: 0, w: 1, h: vh, clip: fullClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.10), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
 
             let mx = px + 18
             let mw = pw - 36
@@ -1158,7 +1277,8 @@ extension PureGpuZeratulViewController {
 
         syncAccessibilityOverlay(vw: vw, vh: vh, headerBottom: headerBottom)
 
-        let springsSettled = abs(menuAnim - (menuOpen ? 1 : 0)) < 0.005
+        let springsSettled = !anyNodeSpringAnimating
+            && abs(menuAnim - (menuOpen ? 1 : 0)) < 0.005
             && abs(gymAnim - (zealotGymSheetOpen ? 1 : 0)) < 0.005
             && abs(voiceCallAnim - (voiceCallOpen ? 1 : 0)) < 0.005
             && abs(voiceCardAnim - (showVoiceCard ? 1 : 0)) < 0.005

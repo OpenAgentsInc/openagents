@@ -174,16 +174,29 @@ extension PureGpuZeratulViewController {
     func ensureLayout(_ node: inout TranscriptNode, cardW: Float) {
         guard let atlas else { return }
         let usable = max(cardW - 28, 120)
-        if abs(node.layoutWidth - usable) < 0.5
-            && node.layoutTextLen == node.text.count
-            && node.layoutExpanded == node.expanded
-            && node.layoutStreaming == node.streaming
-        {
+        let isCollapsible = (node.kind == .thinking || node.kind == .tool || node.kind == .diff)
+        let collapsedH: Float = (node.kind == .thinking) ? 38 : 40
+        let wantBody = node.expanded || node.streaming || node.expandAnim > 0.01
+
+        let needsRelayout = abs(node.layoutWidth - usable) >= 0.5
+            || node.layoutTextLen != node.text.count
+            || node.layoutExpanded != wantBody
+            || node.layoutStreaming != node.streaming
+
+        if !needsRelayout {
+            if isCollapsible {
+                let t = max(0, min(1, node.expandAnim))
+                node.height = collapsedH + t * max(0, node.expandedHeight - collapsedH)
+            } else if node.kind == .assistant {
+                node.height = node.expandedHeight + max(0, node.infoExpandAnim) * 34.0
+            } else {
+                node.height = node.expandedHeight
+            }
             return
         }
         node.layoutWidth = usable
         node.layoutTextLen = node.text.count
-        node.layoutExpanded = node.expanded
+        node.layoutExpanded = wantBody
         node.layoutStreaming = node.streaming
         node.placed.removeAll(keepingCapacity: true)
         node.codePills.removeAll(keepingCapacity: true)
@@ -191,14 +204,16 @@ extension PureGpuZeratulViewController {
         let now = CACurrentMediaTime()
 
         if node.kind == .thinking {
-            let showBody = node.expanded || node.streaming
-            if !showBody {
-                node.height = 38
+            if !wantBody {
+                node.expandedHeight = collapsedH
+                node.height = collapsedH
                 return
             }
             let clean = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if clean.isEmpty {
-                node.height = 42
+                node.expandedHeight = 42
+                let t = max(0, min(1, node.expandAnim))
+                node.height = collapsedH + t * max(0, node.expandedHeight - collapsedH)
                 return
             }
             let lineH: Float = 16.5
@@ -245,13 +260,16 @@ extension PureGpuZeratulViewController {
                 }
                 y += lineH
             }
-            node.height = max(56, y + 8)
+            node.expandedHeight = max(56, y + 8)
+            let t = max(0, min(1, node.expandAnim))
+            node.height = collapsedH + t * max(0, node.expandedHeight - collapsedH)
             return
         }
 
         if node.kind == .tool {
-            var h: Float = node.burstCount > 1 ? 42 : 38
-            if node.expanded && (node.burstCount > 1 || !node.toolOutput.isEmpty || !node.text.isEmpty) {
+            let baseH: Float = node.burstCount > 1 ? 42 : 38
+            var fullH: Float = baseH
+            if wantBody && (node.burstCount > 1 || !node.toolOutput.isEmpty || !node.text.isEmpty) {
                 var y: Float = 52
                 let lineH: Float = 15.0
                 if node.burstCount > 1 {
@@ -296,17 +314,22 @@ extension PureGpuZeratulViewController {
                         y += lineH
                     }
                 }
-                h = max(h + 16, y + 10)
+                fullH = max(baseH + 16, y + 10)
             }
-            node.height = h
+            node.expandedHeight = fullH
+            let t = max(0, min(1, node.expandAnim))
+            node.height = baseH + t * max(0, fullH - baseH)
             return
         }
 
         if node.kind == .diff {
             var y: Float = 54
             let lineH: Float = 15.5
-            let maxLines = node.expanded ? 14 : 5
-            let rawLines = node.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(maxLines)
+            let allLines = node.text.split(separator: "\n", omittingEmptySubsequences: false)
+            let previewLines = min(allLines.count, 5)
+            let baseDiffH: Float = max(56, 54 + Float(previewLines) * lineH + 12)
+            let maxLines = wantBody ? 14 : 5
+            let rawLines = allLines.prefix(maxLines)
             for raw in rawLines {
                 let ln = String(raw)
                 let col: SIMD4<Float> = ln.hasPrefix("+") ? cOk : (ln.hasPrefix("-") ? cAlert : cMuted)
@@ -319,7 +342,9 @@ extension PureGpuZeratulViewController {
                 }
                 y += lineH
             }
-            node.height = max(56, y + 12)
+            node.expandedHeight = max(baseDiffH, y + 12)
+            let t = max(0, min(1, node.expandAnim))
+            node.height = baseDiffH + t * max(0, node.expandedHeight - baseDiffH)
             return
         }
 
@@ -573,12 +598,12 @@ extension PureGpuZeratulViewController {
                 let hdrH = max(30, hdrEndY - hdrStartY)
                 node.tableSlabs.append(TableSlab(
                     rect: SIMD4<Float>(15, hdrStartY + 1, tblW - 2, hdrH - 1),
-                    fill: SIMD4<Float>(0.048, 0.135, 0.215, 0.56),
+                    fill: SIMD4<Float>(0.076, 0.080, 0.092, 0.92),
                     accent: cAccent, radius: 6, border: 0, arrivedAt: textArr
                 ))
                 node.tableSlabs.append(TableSlab(
                     rect: SIMD4<Float>(15, hdrStartY + hdrH - 1, tblW - 2, 1),
-                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.52),
+                    fill: SIMD4<Float>(0.72, 0.78, 0.86, 0.20),
                     accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                 ))
                 rowY = hdrStartY + hdrH
@@ -603,14 +628,14 @@ extension PureGpuZeratulViewController {
                     if ri % 2 == 1 {
                         node.tableSlabs.append(TableSlab(
                             rect: SIMD4<Float>(15, rStart, tblW - 2, rH - (ri + 1 == bodyRows.count ? 1 : 0)),
-                            fill: SIMD4<Float>(0.035, 0.075, 0.125, 0.30),
+                            fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.024),
                             accent: cAccent, radius: (ri + 1 == bodyRows.count ? 5 : 0), border: 0, arrivedAt: textArr
                         ))
                     }
                     if ri + 1 < bodyRows.count {
                         node.tableSlabs.append(TableSlab(
                             rect: SIMD4<Float>(15, rStart + rH - 0.75, tblW - 2, 0.75),
-                            fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16),
+                            fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075),
                             accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                         ))
                     }
@@ -620,13 +645,13 @@ extension PureGpuZeratulViewController {
                 let tblH = rowY - tblTop
                 node.tableSlabs.insert(TableSlab(
                     rect: SIMD4<Float>(14, tblTop, tblW, tblH),
-                    fill: SIMD4<Float>(0.012, 0.022, 0.038, 0.94),
-                    accent: cAccent, radius: 8, border: 0.32, arrivedAt: textArr
+                    fill: SIMD4<Float>(0.018, 0.020, 0.024, 0.96),
+                    accent: SIMD4<Float>(0.42, 0.45, 0.52, 1.0), radius: 8, border: 0.28, arrivedAt: textArr
                 ), at: 0)
                 for c in 1..<colCount {
                     node.tableSlabs.append(TableSlab(
                         rect: SIMD4<Float>(colX[c], tblTop + 1, 0.75, max(0, tblH - 2)),
-                        fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16),
+                        fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.075),
                         accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
                     ))
                 }
@@ -673,6 +698,11 @@ extension PureGpuZeratulViewController {
             x = 14
             lineIdx += 1
         }
-        node.height = max(46, y + (node.kind == .assistant ? 10 : -2))
+        node.expandedHeight = max(46, y + (node.kind == .assistant ? 14 : -2))
+        if node.kind == .assistant {
+            node.height = node.expandedHeight + max(0, node.infoExpandAnim) * 34.0
+        } else {
+            node.height = node.expandedHeight
+        }
     }
 }

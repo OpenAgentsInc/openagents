@@ -148,4 +148,52 @@ final class ZeratulPureGpuTests: XCTestCase {
         XCTAssertEqual(gate.backgroundCycleCount, 100)
         XCTAssertLessThanOrEqual(maxDrainMs, CoalesceMetalDrainGate.maxBackgroundDrainMs)
     }
+
+    @MainActor
+    func testMessageInfoDrawerTabSuggestionAndTailSettlingParity() {
+        let vc = PureGpuZeratulViewController()
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        vc.view.layoutIfNeeded()
+
+        // 1. SSE tail-settling: intermediate assistant settles before ToolCallStart; final Done lands at tail with metrics
+        vc.applyLogEntries([
+            ["seq": 1, "type": "turn_start", "prompt": "Check repo status"],
+            ["seq": 2, "type": "turn_event", "event": ["_tag": "Delta", "text": "Checking git status..."]],
+            ["seq": 3, "type": "turn_event", "event": ["_tag": "ToolCallStart", "id": "tc_1", "name": "bash", "summary": "git status"]],
+            ["seq": 4, "type": "turn_event", "event": ["_tag": "ToolCallResult", "id": "tc_1", "name": "bash", "ok": true, "preview": "clean"]],
+            ["seq": 5, "type": "turn_event", "event": [
+                "_tag": "Done",
+                "text": "| Branch | State |\n|---|---|\n| `main` | clean |",
+                "model": "openagents/pq4a",
+                "ttftMs": 420.0,
+                "tokensPerSecond": 112.4,
+                "inputTokens": 320,
+                "outputTokens": 48,
+                "elapsedMs": 860.0
+            ]]
+        ], isInitialHydration: true)
+
+        XCTAssertEqual(vc.nodes.last?.kind, .assistant)
+        XCTAssertFalse(vc.nodes.last?.streaming ?? true)
+        let tailIdx = vc.nodes.count - 1
+        XCTAssertFalse(vc.nodes[tailIdx].infoExpanded, "Info metadata drawer must be hidden by default")
+
+        let collapsedTotal = vc.fenwickTotalHeightPt(viewportWidthPt: 393)
+        vc.toggleTranscriptNodeInfoExpanded(at: tailIdx, immediate: true)
+        XCTAssertTrue(vc.nodes[tailIdx].infoExpanded)
+        let expandedTotal = vc.fenwickTotalHeightPt(viewportWidthPt: 393)
+        XCTAssertGreaterThan(expandedTotal, collapsedTotal + 25.0)
+        let summary = vc.nodes[tailIdx].metrics.summaryLine(fallbackModel: "openagents/pq4a")
+        XCTAssertTrue(summary.contains("112.4 tok/s"))
+        XCTAssertTrue(summary.contains("420ms TTFT"))
+        XCTAssertFalse(vc.nodes[tailIdx].tableSlabs.isEmpty, "GFM markdown table must emit GPU table slabs")
+
+        // 2. Follow-up ghost suggestion acceptance fills composer and clears suggestion
+        vc.composerText = ""
+        vc.composerSuggestion = "Show the last 5 commits on main"
+        XCTAssertTrue(vc.acceptComposerSuggestionIfPresent())
+        XCTAssertEqual(vc.composerText, "Show the last 5 commits on main")
+        XCTAssertTrue(vc.composerSuggestion.isEmpty)
+    }
 }

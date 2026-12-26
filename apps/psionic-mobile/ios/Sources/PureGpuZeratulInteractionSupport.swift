@@ -86,6 +86,7 @@ extension PureGpuZeratulViewController {
         if !hitMicRect.isEmpty && hitMicRect.insetBy(dx: -6, dy: -6).contains(pt) { return .micBtn }
         if !hitSendRect.isEmpty && hitSendRect.insetBy(dx: -6, dy: -6).contains(pt) { return .sendOrStopBtn }
         if !hitUndoRect.isEmpty && hitUndoRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceUndoPill }
+        if !hitSuggestionAcceptRect.isEmpty && hitSuggestionAcceptRect.contains(pt) { return .acceptSuggestionBtn }
         if hitComposerRect.contains(pt) { return .composerInput }
         if !isFollowingTail && maxScrollY > 40 && hitLatestRect.insetBy(dx: -8, dy: -8).contains(pt) { return .latestPill }
         for a in hitAllowRects where a.rect.contains(pt) { return .approvalAllow(a.idx) }
@@ -93,6 +94,7 @@ extension PureGpuZeratulViewController {
         if hitRetryRect.contains(pt) { return .retryError }
         for fb in hitFallbackCloudRects where fb.rect.contains(pt) { return .fallbackCloudError(fb.idx) }
         for dm in hitDismissRects where dm.rect.contains(pt) { return .dismissError(dm.idx) }
+        for inf in hitInfoRects where inf.rect.insetBy(dx: -8, dy: -8).contains(pt) { return .infoMsg(inf.idx) }
         for c in hitCopyRects where c.rect.insetBy(dx: -8, dy: -8).contains(pt) { return .copyMsg(c.idx) }
         for th in hitThinkingRects where th.rect.contains(pt) { return .thinkingToggle(th.idx) }
         for t in hitToolRects where t.rect.contains(pt) { return .toolToggle(t.idx) }
@@ -168,7 +170,9 @@ extension PureGpuZeratulViewController {
                 activeStreamId = nil
             }
             activeSessionId = nil
-            activeSessionTitle = "Zeratul"
+            activeSessionTitle = "Psionic"
+            clearComposerSuggestion()
+            lastSuggestedNodeId = ""
             activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
             activeCloudModelId = preferredCloudModelForTarget
             nodes = []
@@ -306,7 +310,18 @@ extension PureGpuZeratulViewController {
         case .toolToggle(let idx):
             if idx < nodes.count {
                 nodes[idx].expanded.toggle()
-                nodes[idx].layoutExpanded = !nodes[idx].expanded
+            }
+        case .infoMsg(let idx):
+            if idx < nodes.count && nodes[idx].kind == .assistant {
+                let wasNearBottom = (maxScrollY - scrollY) <= 48
+                nodes[idx].infoExpanded.toggle()
+                if nodes[idx].infoExpanded && wasNearBottom {
+                    scrollToBottomActive = true
+                }
+            }
+        case .acceptSuggestionBtn:
+            if acceptComposerSuggestionIfPresent() {
+                composerTextView.becomeFirstResponder()
             }
         case .copyMsg(let idx):
             if idx < nodes.count {
@@ -455,8 +470,19 @@ extension PureGpuZeratulViewController {
         return UInt32(min(5, max(1, lines)))
     }
 
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if text == "\t" && composerText.isEmpty && !composerSuggestion.isEmpty {
+            _ = acceptComposerSuggestionIfPresent()
+            return false
+        }
+        return true
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         composerText = textView.text ?? ""
+        if !composerText.isEmpty && !composerSuggestion.isEmpty {
+            clearComposerSuggestion()
+        }
         if let marked = textView.markedTextRange {
             composerMarkedImeText = textView.text(in: marked) ?? ""
         } else {
@@ -519,7 +545,13 @@ extension PureGpuZeratulViewController {
         let lines = currentComposerLineCount(maxWidthPt: inpW)
         let compH = CGFloat(cui3d_bridge_zeratul_composer_height_pt(lines))
         hitComposerRect = CGRect(x: 16, y: barBottom - compH, width: inpW, height: compH)
-        composerTextView.frame = hitComposerRect
+        let reserveSuggestionPill: CGFloat = (composerText.isEmpty && !composerSuggestion.isEmpty) ? 60 : 0
+        composerTextView.frame = CGRect(
+            x: hitComposerRect.minX,
+            y: hitComposerRect.minY,
+            width: max(60, hitComposerRect.width - reserveSuggestionPill),
+            height: hitComposerRect.height
+        )
         let shouldHide = menuOpen || zealotGymSheetOpen || isVoiceDictating || voiceCallOpen
         composerTextView.isHidden = shouldHide
         if hasLegacyVoiceFixtureEnv {
@@ -563,8 +595,87 @@ extension PureGpuZeratulViewController {
         applyLogEntries([entry], isInitialHydration: false)
     }
 
+    private static func parseDouble(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d.isFinite ? d : nil }
+        if let i = value as? Int { return Double(i) }
+        if let n = value as? NSNumber { return n.doubleValue.isFinite ? n.doubleValue : nil }
+        if let s = value as? String, let d = Double(s) { return d.isFinite ? d : nil }
+        return nil
+    }
+
+    private static func parseInt(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let d = value as? Double { return Int(d.rounded()) }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String, let i = Int(s) { return i }
+        return nil
+    }
+
+    private func applyMetricsDict(_ dict: [String: Any], to idx: Int) {
+        guard idx >= 0 && idx < nodes.count else { return }
+        if let m = (dict["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
+            nodes[idx].metrics.model = m
+        }
+        if let ttft = Self.parseDouble(dict["ttftMs"] ?? dict["ttft_ms"] ?? dict["firstTokenMs"] ?? dict["timeToFirstTokenMs"]), ttft > 0 {
+            nodes[idx].metrics.ttftMs = ttft
+        }
+        if let tps = Self.parseDouble(dict["tokensPerSecond"] ?? dict["tokens_per_second"] ?? dict["tokPerSec"] ?? dict["tok_per_sec"] ?? dict["tps"]), tps > 0 {
+            nodes[idx].metrics.tokensPerSecond = tps
+        }
+        if let inp = Self.parseInt(dict["inputTokens"] ?? dict["input_tokens"] ?? dict["promptTokens"] ?? dict["prompt_tokens"]), inp > 0 {
+            nodes[idx].metrics.inputTokens = inp
+        }
+        if let out = Self.parseInt(dict["outputTokens"] ?? dict["output_tokens"] ?? dict["completionTokens"] ?? dict["completion_tokens"]), out > 0 {
+            nodes[idx].metrics.outputTokens = out
+        }
+        if let el = Self.parseDouble(dict["elapsedMs"] ?? dict["elapsed_ms"] ?? dict["durationMs"] ?? dict["duration_ms"]), el > 0 {
+            nodes[idx].metrics.elapsedMs = el
+        }
+        if let usage = dict["usage"] as? [String: Any] {
+            applyMetricsDict(usage, to: idx)
+        }
+        if let metrics = dict["metrics"] as? [String: Any] {
+            applyMetricsDict(metrics, to: idx)
+        }
+        if let stats = dict["stats"] as? [String: Any] {
+            applyMetricsDict(stats, to: idx)
+        }
+    }
+
+    private func finalizeFallbackMetrics(for idx: Int, nowMs: Double) {
+        guard idx >= 0 && idx < nodes.count && nodes[idx].kind == .assistant else { return }
+        if nodes[idx].metrics.model.isEmpty {
+            nodes[idx].metrics.model = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
+        }
+        if nodes[idx].metrics.ttftMs == nil, currentTurnStartTsMs > 0 {
+            let firstTs = nodes[idx].firstDeltaTsMs > 0 ? nodes[idx].firstDeltaTsMs : currentTurnFirstTokenTsMs
+            if firstTs > currentTurnStartTsMs {
+                let delta = firstTs - currentTurnStartTsMs
+                if delta > 0 && delta < 300_000 {
+                    nodes[idx].metrics.ttftMs = delta
+                }
+            }
+        }
+        if nodes[idx].metrics.elapsedMs == nil, currentTurnStartTsMs > 0, nowMs > currentTurnStartTsMs {
+            let el = nowMs - currentTurnStartTsMs
+            if el > 0 && el < 600_000 {
+                nodes[idx].metrics.elapsedMs = el
+            }
+        }
+        if nodes[idx].metrics.tokensPerSecond == nil {
+            let estOut = nodes[idx].metrics.outputTokens ?? max(nodes[idx].deltaChunkCount, Int((Double(nodes[idx].text.count) / 4.0).rounded()))
+            let genStart = nodes[idx].firstDeltaTsMs > 0 ? nodes[idx].firstDeltaTsMs : currentTurnStartTsMs
+            let genEnd = nodes[idx].lastDeltaTsMs > genStart ? nodes[idx].lastDeltaTsMs : nowMs
+            let genSec = (genEnd - genStart) / 1000.0
+            if estOut > 0 && genSec >= 0.05 {
+                nodes[idx].metrics.tokensPerSecond = Double(estOut) / genSec
+            }
+        }
+    }
+
     func applyLogEntries(_ entries: [[String: Any]], isInitialHydration: Bool) {
         let now = CACurrentMediaTime()
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
         for entry in entries {
             let seq = (entry["seq"] as? Int) ?? 0
             if seq > 0 && seq <= lastSeq { continue }
@@ -572,8 +683,11 @@ extension PureGpuZeratulViewController {
             let type = (entry["type"] as? String) ?? ""
 
             if type == "turn_start" {
+                clearComposerSuggestion()
                 sessionStatus = "running"
                 if turnStartedAt == nil { turnStartedAt = CACurrentMediaTime() }
+                currentTurnStartTsMs = isInitialHydration ? 0 : nowMs
+                currentTurnFirstTokenTsMs = 0
                 activeActivity = "Thinking..."
                 settleStreaming()
                 if let p = entry["prompt"] as? String, !p.isEmpty {
@@ -585,11 +699,20 @@ extension PureGpuZeratulViewController {
                 }
             } else if type == "turn_end" || type == "turn_complete" || type == "turn_aborted" {
                 settleStreaming()
+                if let aIdx = nodes.lastIndex(where: { $0.kind == .assistant }) {
+                    applyMetricsDict(entry, to: aIdx)
+                    if !isInitialHydration {
+                        finalizeFallbackMetrics(for: aIdx, nowMs: nowMs)
+                    }
+                }
                 if approvals.isEmpty {
                     sessionStatus = "idle"
                     turnStartedAt = nil
                 }
                 activeActivity = ""
+                if !isInitialHydration && type != "turn_aborted" {
+                    requestNextPromptSuggestionForActiveSession()
+                }
             } else if type == "turn_error" {
                 settleStreaming()
                 let msg = (entry["error"] as? String) ?? (entry["message"] as? String) ?? "Turn error"
@@ -636,24 +759,43 @@ extension PureGpuZeratulViewController {
                     settleStreamingThinking(now: now, isInitialHydration: isInitialHydration)
                     sessionStatus = "running"
                     activeActivity = "Streaming..."
-                    if let idx = nodes.indices.reversed().first(where: { nodes[$0].kind == .assistant && nodes[$0].streaming }) {
+                    if !isInitialHydration && currentTurnFirstTokenTsMs == 0 {
+                        currentTurnFirstTokenTsMs = nowMs
+                    }
+                    let lastBoundary = nodes.indices.reversed().first(where: { nodes[$0].kind == .user || nodes[$0].kind == .tool || nodes[$0].kind == .diff }) ?? -1
+                    if let idx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .assistant && nodes[$0].streaming }) {
                         nodes[idx].text += delta
+                        if !isInitialHydration {
+                            if nodes[idx].firstDeltaTsMs == 0 { nodes[idx].firstDeltaTsMs = nowMs }
+                            nodes[idx].lastDeltaTsMs = nowMs
+                            nodes[idx].deltaChunkCount += 1
+                        }
                     } else {
-                        nodes.append(TranscriptNode(
+                        var node = TranscriptNode(
                             id: "a_\(seq)",
                             kind: .assistant,
                             text: delta,
                             streaming: true,
                             firstSeenAt: isInitialHydration ? now - 10 : now
-                        ))
+                        )
+                        if !isInitialHydration {
+                            node.firstDeltaTsMs = nowMs
+                            node.lastDeltaTsMs = nowMs
+                            node.deltaChunkCount = 1
+                        }
+                        nodes.append(node)
                     }
                     isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
                     if isFollowingTail { scrollToBottomActive = true }
                     wakeRenderLoop()
                 } else if tag == "ReasoningDelta" {
                     let rDelta = (ev["text"] as? String) ?? ""
+                    settleStreamingAssistant()
                     sessionStatus = "running"
                     activeActivity = "Thinking..."
+                    if !isInitialHydration && currentTurnFirstTokenTsMs == 0 {
+                        currentTurnFirstTokenTsMs = nowMs
+                    }
                     guard !rDelta.isEmpty else {
                         wakeRenderLoop()
                         continue
@@ -662,14 +804,16 @@ extension PureGpuZeratulViewController {
                     if let idx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .thinking && nodes[$0].streaming }) {
                         nodes[idx].text += rDelta
                     } else {
-                        nodes.append(TranscriptNode(
+                        var thNode = TranscriptNode(
                             id: "th_\(seq)",
                             kind: .thinking,
                             text: rDelta,
                             expanded: !isInitialHydration,
                             streaming: true,
                             firstSeenAt: isInitialHydration ? now - 10 : now
-                        ))
+                        )
+                        thNode.expandAnim = isInitialHydration ? 0.0 : 1.0
+                        nodes.append(thNode)
                     }
                     wakeRenderLoop()
                 } else if tag == "Done" {
@@ -700,20 +844,37 @@ extension PureGpuZeratulViewController {
                             }
                         }
                     }
-                    if let idx = nodes.indices.reversed().first(where: { nodes[$0].kind == .assistant && nodes[$0].streaming }) {
+                    var settledAssistantIdx: Int? = nil
+                    if let idx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .assistant && nodes[$0].streaming }) {
                         if !full.isEmpty { nodes[idx].text = full }
                         nodes[idx].streaming = false
+                        settledAssistantIdx = idx
                     } else if !full.isEmpty {
                         nodes.append(TranscriptNode(id: "a_\(seq)", kind: .assistant, text: full, streaming: false, firstSeenAt: isInitialHydration ? now - 10 : now))
+                        settledAssistantIdx = nodes.count - 1
+                    }
+                    if let aIdx = settledAssistantIdx {
+                        applyMetricsDict(ev, to: aIdx)
+                        if !isInitialHydration {
+                            finalizeFallbackMetrics(for: aIdx, nowMs: nowMs)
+                        }
                     }
                     activeActivity = ""
                     if approvals.isEmpty && !nodes.contains(where: { $0.kind == .tool && $0.toolStatus == "running" }) {
                         sessionStatus = "idle"
                         turnStartedAt = nil
+                        if !isInitialHydration {
+                            requestNextPromptSuggestionForActiveSession()
+                        }
                     }
                     wakeRenderLoop()
+                } else if tag == "Metrics" || tag == "Usage" {
+                    if let aIdx = nodes.lastIndex(where: { $0.kind == .assistant }) {
+                        applyMetricsDict(ev, to: aIdx)
+                    }
                 } else if tag == "ToolCallStart" {
                     settleStreamingThinking(now: now, isInitialHydration: isInitialHydration)
+                    settleStreamingAssistant()
                     let cid = (ev["id"] as? String) ?? "tc_\(seq)"
                     let name = (ev["name"] as? String) ?? "tool"
                     let rawSummary = (ev["summary"] as? String) ?? (ev["preview"] as? String) ?? ""
@@ -838,9 +999,17 @@ extension PureGpuZeratulViewController {
         }
     }
 
+    func settleStreamingAssistant() {
+        for i in nodes.indices where nodes[i].kind == .assistant && nodes[i].streaming {
+            nodes[i].streaming = false
+            nodes[i].layoutWidth = 0
+        }
+    }
+
     func settleStreaming() {
         let now = CACurrentMediaTime()
         settleStreamingThinking(now: now, isInitialHydration: false)
+        settleStreamingAssistant()
         for i in nodes.indices {
             nodes[i].streaming = false
         }

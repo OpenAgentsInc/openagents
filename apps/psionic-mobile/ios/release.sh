@@ -68,6 +68,49 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/voice_whisper_bundle.h" \
   > "$ios_dir/Generated/voice_whisper_bundle.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/voice-call-policy.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/voice_call_policy.h" \
+  > "$ios_dir/Generated/voice_call_policy.c"
+(
+  cd "$repo_dir/vendor/psionic"
+  "$coax_bin" c psionic/lib/parakeet/rescore.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release --library \
+    --header "$ios_dir/Generated/parakeet-runtime.h" \
+    > "$ios_dir/Generated/parakeet_rescore_gen.c"
+  "$coax_bin" header psionic/lib/parakeet/fast.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    > "$ios_dir/Generated/parakeet-fast.h"
+  "$coax_bin" metal-compute psionic/lib/parakeet/device-tdt-metal.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release > "$ios_dir/Generated/parakeet.metal"
+  "$coax_bin" c psionic/lib/incremental/runtime.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release --library \
+    --header "$ios_dir/Generated/incremental-runtime.h" \
+    > "$ios_dir/Generated/incremental_runtime_gen.c"
+  "$coax_bin" metal-compute psionic/lib/incremental/kernels.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release > "$ios_dir/Generated/incremental.metal"
+)
+node -e '
+const fs = require("node:fs");
+for (const [srcPath, dstPath, sym] of [
+  [process.argv[1], process.argv[2], "parakeet_metal_source"],
+  [process.argv[3], process.argv[4], "incremental_metal_source"],
+]) {
+  const buf = fs.readFileSync(srcPath);
+  const lines = [`unsigned char ${sym}[] = {`];
+  for (let i = 0; i < buf.length; i += 16) {
+    lines.push("  " + Array.from(buf.subarray(i, i + 16), (b) => `0x${b.toString(16).padStart(2, "0")}`).join(", ") + ",");
+  }
+  lines.push(`};`, `unsigned int ${sym}_len = ${buf.length};`, "");
+  fs.writeFileSync(dstPath, lines.join("\n"));
+}
+' \
+  "$ios_dir/Generated/parakeet.metal" "$ios_dir/Generated/parakeet-metal-source.h" \
+  "$ios_dir/Generated/incremental.metal" "$ios_dir/Generated/incremental-metal-source.h"
 node "$app_dir/native-zealot/emit-metal-header.mjs" \
   "$repo_dir/vendor/psionic/psionic/platform/zealot-gate-metal.metal" \
   "$ios_dir/Generated/zealot_gate_metal_src.h"

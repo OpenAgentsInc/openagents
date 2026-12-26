@@ -221,20 +221,20 @@ fragment float4 pureGpuPairFragment(
 
     float3 col = voidColor;
 
-    // 1. Calm UNN naval electrochromic atmosphere + structural dot-grid lattice
+    // 1. Calm obsidian darklit atmosphere + subtle neutral micro-dot lattice
     float skyGlow = exp(-pow(max(rd.y + 0.02, 0.0) * 2.5, 2.0));
-    float centerGlow = exp(-length(p * float2(0.72, 1.15)) * 1.40);
-    col += mix(deepBlue, accent, 0.30) * (skyGlow * 0.18 + centerGlow * (0.22 + 0.24 * u.pressScan));
+    float centerGlow = exp(-length(p * float2(0.72, 1.15)) * 1.48);
+    col += mix(deepBlue, accent, 0.18) * (skyGlow * 0.05 + centerGlow * (0.06 + 0.10 * u.pressScan));
 
     float2 dotCell = fract(frag / (res.y * 0.032)) - 0.5;
     float dotDist = length(dotCell * (res.y * 0.032));
     float dotA = smoothstep(max(res.y * 0.0018, 1.6), max(res.y * 0.0006, 0.5), dotDist);
-    col += accent * dotA * 0.095;
+    col += mix(float3(0.18, 0.19, 0.22), accent, 0.22) * dotA * 0.036;
 
     if (u.reducedMotion < 0.5) {
         float scanY = fract(t * 0.07);
-        float scanBand = exp(-abs(in.uv.y - scanY) * 85.0);
-        col += mix(accent, brightIce, 0.35) * scanBand * 0.048;
+        float scanBand = exp(-abs(in.uv.y - scanY) * 90.0);
+        col += mix(float3(0.30, 0.34, 0.40), accent, 0.45) * scanBand * 0.016;
     }
 
     // 2. Crisp 3D perspective receding horizon grid (y = -1.32)
@@ -252,13 +252,13 @@ fragment float4 pureGpuPairFragment(
 
             float2 subUv = gridUv * 2.0;
             float2 subCell = abs(fract(subUv - 0.5) - 0.5) / max(fwidth(subUv), float2(0.0005));
-            float minorLine = (1.0 - min(min(subCell.x, subCell.y), 1.0)) * 0.26;
+            float minorLine = (1.0 - min(min(subCell.x, subCell.y), 1.0)) * 0.24;
 
-            float distFade = exp(-tp * 0.09);
+            float distFade = exp(-tp * 0.105);
             float radial = length(gp.xz - float2(0.0, -0.6));
 
             float wave = smoothstep(0.11, 0.0, abs(fract(radial * 0.095 - t * 0.16) - 0.5));
-            float pulse = wave * exp(-radial * 0.06);
+            float pulse = wave * exp(-radial * 0.068);
 
             float shock = 0.0;
             if (u.waveActive > 0.5) {
@@ -266,21 +266,21 @@ fragment float4 pureGpuPairFragment(
                 shock = exp(-abs(radial - shockRadius) * 1.45) * exp(-u.waveTime * 1.5);
             }
 
-            float3 gridBase = mix(float3(0.24, 0.36, 0.48), accent, 0.42);
-            float3 gridHi = mix(accent, brightIce, 0.38);
+            float3 gridBase = mix(float3(0.09, 0.10, 0.12), accent, 0.20);
+            float3 gridHi = mix(accent, float3(0.84, 0.90, 0.95), 0.30);
 
-            col += gridBase * (majorLine * 0.42 + minorLine * 0.18) * distFade;
-            col += gridHi * majorLine * (pulse * 0.78 + shock * 2.6) * distFade;
-            col += accent * shock * 0.22 * distFade;
+            col += gridBase * (majorLine * 0.18 + minorLine * 0.07) * distFade;
+            col += gridHi * majorLine * (pulse * 0.24 + shock * 2.0) * distFade;
+            col += accent * shock * 0.18 * distFade;
 
             float shadowDist = length(gp.xz * float2(0.70, 1.30));
             float pool = exp(-shadowDist * shadowDist * 0.90);
-            col += accent * pool * (0.14 + 0.32 * u.pressScan) * distFade;
+            col += accent * pool * (0.04 + 0.16 * u.pressScan) * distFade;
         }
     }
 
     float horizon = exp(-abs(rd.y + 0.05) * 14.0);
-    col += mix(deepBlue, accent, 0.42) * horizon * 0.22;
+    col += mix(float3(0.05, 0.06, 0.08), accent, 0.22) * horizon * 0.08;
 
     float2 mUv = p * 5.2 + float2(0.0, t * 0.015);
     float2 mCell = floor(mUv);
@@ -314,7 +314,7 @@ fragment float4 pureGpuPairFragment(
         if (dist > 9.5) break;
     }
 
-    col += accent * min(glowAccum * (0.24 + 0.42 * u.pressScan + 0.24 * u.copyMorph + 0.20 * u.inputFocused), 0.56);
+    col += accent * min(glowAccum * (0.09 + 0.28 * u.pressScan + 0.14 * u.copyMorph + 0.12 * u.inputFocused), 0.28);
 
     if (hit) {
         float3 pos = ro + rd * dist;

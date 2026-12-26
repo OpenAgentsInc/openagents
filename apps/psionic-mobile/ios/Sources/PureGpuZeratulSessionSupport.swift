@@ -422,6 +422,8 @@ extension PureGpuZeratulViewController {
         }
         activeHostId = hostId
         activeSessionId = sessionId
+        clearComposerSuggestion()
+        lastSuggestedNodeId = ""
         activeActivity = "Loading..."
         nodes = []
         approvals = []
@@ -957,6 +959,7 @@ extension PureGpuZeratulViewController {
     }
 
     func dispatchSinglePromptSerial(_ trimmed: String) async {
+        clearComposerSuggestion()
         lastUserPrompt = trimmed
         didAutoFallbackCurrentTurn = false
 
@@ -1066,6 +1069,64 @@ extension PureGpuZeratulViewController {
             turnStartedAt = nil
             activeActivity = ""
             appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    func requestNextPromptSuggestionForActiveSession() {
+        guard composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let hostId = activeHostId,
+              let sid = activeSessionId,
+              let lastAssistant = nodes.last(where: { $0.kind == .assistant && !$0.text.isEmpty }),
+              lastAssistant.id != lastSuggestedNodeId
+        else { return }
+
+        lastSuggestedNodeId = lastAssistant.id
+        let lastUser = nodes.last(where: { $0.kind == .user })?.text ?? lastUserPrompt
+        let recentTools = nodes.suffix(6).compactMap { $0.kind == .tool && !$0.toolName.isEmpty ? $0.toolName : nil }
+        let provider = activeSessionUsingCloud ? "openagents" : "psionic-local"
+        let model = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
+        let replyText = lastAssistant.text
+
+        var payload: [String: Any] = [
+            "lastUserPrompt": lastUser,
+            "lastAssistantResponse": replyText,
+            "toolNames": recentTools,
+            "provider": provider,
+            "model": model
+        ]
+        if payload["toolNames"] == nil { payload["toolNames"] = [] }
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload),
+              let bodyStr = String(data: bodyData, encoding: .utf8)
+        else { return }
+
+        suggestionTask?.cancel()
+        suggestionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let res = try await self.serverLink.performAuthenticatedRequest(
+                    hostId: hostId,
+                    method: "POST",
+                    path: "/api/suggest/next-prompt",
+                    query: nil,
+                    body: bodyStr,
+                    timeoutMs: 12000
+                )
+                guard !Task.isCancelled,
+                      self.activeSessionId == sid,
+                      self.sessionStatus != "running",
+                      self.composerText.isEmpty,
+                      res.status >= 200 && res.status < 300,
+                      let data = res.body.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let suggestion = (obj["suggestion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !suggestion.isEmpty
+                else { return }
+                self.composerSuggestion = suggestion
+                self.updateComposerFrame()
+                self.wakeRenderLoop()
+            } catch {
+                // Non-fatal: ghost suggestions are best-effort
+            }
         }
     }
 

@@ -77,6 +77,53 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let arrivedAt: CFTimeInterval
     }
 
+    struct MessageMetrics {
+        var model: String = ""
+        var ttftMs: Double? = nil
+        var tokensPerSecond: Double? = nil
+        var inputTokens: Int? = nil
+        var outputTokens: Int? = nil
+        var elapsedMs: Double? = nil
+
+        var hasAny: Bool {
+            !model.isEmpty || ttftMs != nil || tokensPerSecond != nil || inputTokens != nil || outputTokens != nil || elapsedMs != nil
+        }
+
+        func summaryLine(fallbackModel: String) -> String {
+            var parts: [String] = []
+            let m = model.isEmpty ? fallbackModel : model
+            if !m.isEmpty {
+                let short = m.components(separatedBy: "/").last ?? m
+                parts.append(short)
+            }
+            if let tps = tokensPerSecond, tps > 0.05 {
+                parts.append(String(format: "%.1f tok/s", tps))
+            }
+            if let ttft = ttftMs, ttft > 0 {
+                if ttft >= 1000 {
+                    parts.append(String(format: "%.2fs TTFT", ttft / 1000.0))
+                } else {
+                    parts.append("\(Int(ttft.rounded()))ms TTFT")
+                }
+            }
+            if let outTok = outputTokens, outTok > 0 {
+                if let inTok = inputTokens, inTok > 0 {
+                    parts.append("\(inTok) in / \(outTok) out")
+                } else {
+                    parts.append("\(outTok) tok")
+                }
+            }
+            if let el = elapsedMs, el > 0 {
+                if el >= 1000 {
+                    parts.append(String(format: "%.1fs", el / 1000.0))
+                } else {
+                    parts.append("\(Int(el.rounded()))ms")
+                }
+            }
+            return parts.isEmpty ? "No telemetry captured for this message" : parts.joined(separator: " · ")
+        }
+    }
+
     struct TranscriptNode {
         let id: String
         let kind: ItemKind
@@ -91,9 +138,18 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         var diffAdded: Int = 0
         var diffRemoved: Int = 0
         var expanded: Bool = false
+        var expandAnim: Float = 0
+        var expandVel: Float = 0
         var streaming: Bool = false
         var userToggledThinking: Bool = false
         var thinkingDurationSec: Double? = nil
+        var metrics = MessageMetrics()
+        var infoExpanded: Bool = false
+        var infoExpandAnim: Float = 0
+        var infoExpandVel: Float = 0
+        var firstDeltaTsMs: Double = 0
+        var lastDeltaTsMs: Double = 0
+        var deltaChunkCount: Int = 0
         var firstSeenAt: CFTimeInterval = CACurrentMediaTime()
         var layoutWidth: Float = 0
         var layoutTextLen: Int = -1
@@ -102,6 +158,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         var placed: [PlacedGlyph] = []
         var codePills: [CodeSpan] = []
         var tableSlabs: [TableSlab] = []
+        var expandedHeight: Float = 52
         var height: Float = 52
     }
 
@@ -138,6 +195,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case thinkingToggle(Int)
         case toolToggle(Int)
         case copyMsg(Int)
+        case infoMsg(Int)
+        case acceptSuggestionBtn
         case retryError
         case fallbackCloudError(Int)
         case dismissError(Int)
@@ -177,16 +236,16 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case voiceCallConsentDecline
     }
 
-    let cCard      = SIMD4<Float>(0.031, 0.063, 0.118, 0.86)
-    let cCardUser  = SIMD4<Float>(0.051, 0.098, 0.180, 0.90)
-    let cWell      = SIMD4<Float>(0.020, 0.039, 0.078, 0.88)
-    let cBtn       = SIMD4<Float>(0.045, 0.090, 0.165, 0.92)
-    let cBtnPrim   = SIMD4<Float>(0.055, 0.165, 0.275, 0.95)
+    let cCard      = SIMD4<Float>(0.043, 0.046, 0.054, 0.94)
+    let cCardUser  = SIMD4<Float>(0.064, 0.068, 0.078, 0.95)
+    let cWell      = SIMD4<Float>(0.018, 0.020, 0.024, 0.96)
+    let cBtn       = SIMD4<Float>(0.066, 0.070, 0.080, 0.95)
+    let cBtnPrim   = SIMD4<Float>(0.046, 0.094, 0.136, 0.96)
     let cBtnDanger = SIMD4<Float>(0.175, 0.042, 0.055, 0.94)
-    let cInk       = SIMD4<Float>(0.945, 0.961, 0.976, 1.00)
-    let cMuted     = SIMD4<Float>(0.420, 0.545, 0.695, 1.00)
+    let cInk       = SIMD4<Float>(0.950, 0.958, 0.970, 1.00)
+    let cMuted     = SIMD4<Float>(0.525, 0.545, 0.585, 1.00)
     let cAccent    = SIMD4<Float>(0.220, 0.741, 0.973, 1.00)
-    let cIce       = SIMD4<Float>(0.729, 0.902, 0.992, 1.00)
+    let cIce       = SIMD4<Float>(0.915, 0.935, 0.960, 1.00)
     let cOk        = SIMD4<Float>(0.204, 0.827, 0.600, 1.00)
     let cWarn      = SIMD4<Float>(0.961, 0.620, 0.043, 1.00)
     let cAlert     = SIMD4<Float>(0.937, 0.267, 0.267, 1.00)
@@ -240,6 +299,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hasLegacyVoiceFixtureEnv = false
     var composerText: String = ""
     var composerMarkedImeText: String = ""
+    var composerSuggestion: String = ""
+    var suggestionTask: Task<Void, Never>?
+    var lastSuggestedNodeId: String = ""
+    var currentTurnStartTsMs: Double = 0
+    var currentTurnFirstTokenTsMs: Double = 0
     var isComposerFocused = false
     var keyboardHeight: CGFloat = 0
     var dictationDraftBytes = [UInt8](repeating: 0, count: 8192)
@@ -354,6 +418,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitThinkingRects: [(idx: Int, rect: CGRect)] = []
     var hitToolRects: [(idx: Int, rect: CGRect)] = []
     var hitCopyRects: [(idx: Int, rect: CGRect)] = []
+    var hitInfoRects: [(idx: Int, rect: CGRect)] = []
+    var hitSuggestionAcceptRect: CGRect = .zero
     var hitRetryRect: CGRect = .zero
     var hitFallbackCloudRects: [(idx: Int, rect: CGRect)] = []
     var hitDismissRects: [(idx: Int, rect: CGRect)] = []
@@ -1674,8 +1740,40 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     func toggleTranscriptNodeExpanded(at index: Int) {
         guard index >= 0 && index < nodes.count else { return }
         nodes[index].expanded.toggle()
+        nodes[index].expandAnim = nodes[index].expanded ? 1.0 : 0.0
+        nodes[index].expandVel = 0.0
         nodes[index].layoutExpanded = !nodes[index].expanded
         wakeRenderLoop()
+    }
+
+    func toggleTranscriptNodeInfoExpanded(at index: Int, immediate: Bool = false) {
+        guard index >= 0 && index < nodes.count, nodes[index].kind == .assistant else { return }
+        nodes[index].infoExpanded.toggle()
+        if immediate {
+            nodes[index].infoExpandAnim = nodes[index].infoExpanded ? 1.0 : 0.0
+            nodes[index].infoExpandVel = 0.0
+        }
+        wakeRenderLoop()
+    }
+
+    @discardableResult
+    func acceptComposerSuggestionIfPresent() -> Bool {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.isEmpty, !composerSuggestion.isEmpty else { return false }
+        let accepted = composerSuggestion
+        clearComposerSuggestion()
+        composerText = accepted
+        let endLoc = (accepted as NSString).length
+        syncComposerMirrors(cursorUtf16: endLoc)
+        updateComposerFrame()
+        wakeRenderLoop()
+        return true
+    }
+
+    func clearComposerSuggestion() {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        composerSuggestion = ""
     }
 
     func populateSyntheticTurnsForBenchmark(count: Int) {
