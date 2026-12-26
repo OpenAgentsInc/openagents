@@ -1,0 +1,145 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
+
+const testDir = dirname(fileURLToPath(import.meta.url))
+const appDir = resolve(testDir, "..")
+const binaryPath = join(appDir, "build", "PsionicCodeDesktop.app", "Contents", "MacOS", "PsionicCodeDesktop")
+const infoPlistPath = join(appDir, "build", "PsionicCodeDesktop.app", "Contents", "Info.plist")
+
+interface SelfTestReceipt {
+  readonly ok: boolean
+  readonly metalDeviceName: string
+  readonly initialDefaultTheme: string
+  readonly initialDefaultPermissionMode: string
+  readonly initialDefaultPermissionLabel: string
+  readonly singleWinnerApprovalLockedAt1: boolean
+  readonly diffSpringCollapsedAndReexpanded: boolean
+  readonly voiceSpectrumToggled: boolean
+  readonly promptSubmittedCardsCount: number
+  readonly psionicFramePixelWidth: number
+  readonly psionicFramePixelHeight: number
+  readonly nonBlackPixelRatio: number
+  readonly brightGlyphOrRimPixels: number
+  readonly accentPixels: number
+  readonly windowAirlockMirrorVerified: boolean
+  readonly telemetry: {
+    readonly appName: string
+    readonly bundleIdentifier: string
+    readonly coaxSchemaId: string
+    readonly theme: string
+    readonly permissionMode: string
+    readonly permissionLabel: string
+    readonly renderPasses: number
+    readonly slabCount: number
+    readonly glyphCount: number
+    readonly atlasCachedGlyphs: number
+    readonly loadedPsionicSans: boolean
+    readonly loadedPsionicMono: boolean
+    readonly fenwickTotalHeightPt: number
+    readonly a11yNodeCount: number
+  }
+}
+
+function readPngDimensions(pngBytes: Buffer): { width: number; height: number } {
+  // PNG signature (8 B) + IHDR length (4 B) + 'IHDR' (4 B) + width (4 B BE) + height (4 B BE)
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  expect(pngBytes.subarray(0, 8).equals(pngSig)).toBe(true)
+  expect(pngBytes.subarray(12, 16).toString("ascii")).toBe("IHDR")
+  return {
+    width: pngBytes.readUInt32BE(16),
+    height: pngBytes.readUInt32BE(20),
+  }
+}
+
+describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce Pure-GPU E2E", () => {
+  it(
+    "builds native Metal .app with zero WebKit/Electron linkage and passes offscreen GPU + Coax interaction self-test",
+    () => {
+      execFileSync("bash", ["./build.sh"], {
+        cwd: appDir,
+        stdio: "pipe",
+        timeout: 60_000,
+      })
+
+      expect(existsSync(binaryPath)).toBe(true)
+      expect(existsSync(infoPlistPath)).toBe(true)
+
+      const otoolOut = execFileSync("otool", ["-L", binaryPath], {
+        encoding: "utf8",
+        timeout: 15_000,
+      })
+      expect(otoolOut).toContain("Metal.framework")
+      expect(otoolOut).toContain("MetalKit.framework")
+      expect(otoolOut).toContain("AppKit.framework")
+      expect(otoolOut).toContain("CoreText.framework")
+      expect(otoolOut).not.toMatch(/WebKit|JavaScriptCore|Electron/i)
+
+      const plistXml = readFileSync(infoPlistPath, "utf8")
+      expect(plistXml).toContain("com.openagents.psionic-desktop")
+      expect(plistXml).toContain("<string>Psionic Code</string>")
+
+      const outDir = mkdtempSync(join(tmpdir(), "psionic-desktop-e2e-"))
+      try {
+        const psionicPng = join(outDir, "psionic.png")
+        const darklitPng = join(outDir, "darklit.png")
+        const arcadePng = join(outDir, "arcade.png")
+        const receiptJson = join(outDir, "receipt.json")
+
+        execFileSync(
+          binaryPath,
+          [
+            "--self-test",
+            "--out-png",
+            psionicPng,
+            "--out-darklit-png",
+            darklitPng,
+            "--out-arcade-png",
+            arcadePng,
+            "--out-json",
+            receiptJson,
+          ],
+          {
+            cwd: appDir,
+            stdio: "pipe",
+            timeout: 30_000,
+          },
+        )
+
+        const receipt = JSON.parse(readFileSync(receiptJson, "utf8")) as SelfTestReceipt
+        expect(receipt.ok).toBe(true)
+        expect(receipt.initialDefaultTheme).toBe("psionic")
+        expect(receipt.initialDefaultPermissionMode).toBe("bypassPermissions")
+        expect(receipt.initialDefaultPermissionLabel).toBe("Allow all")
+        expect(receipt.singleWinnerApprovalLockedAt1).toBe(true)
+        expect(receipt.diffSpringCollapsedAndReexpanded).toBe(true)
+        expect(receipt.voiceSpectrumToggled).toBe(true)
+        expect(receipt.windowAirlockMirrorVerified).toBe(true)
+        expect(receipt.promptSubmittedCardsCount).toBe(3)
+        expect(receipt.telemetry.loadedPsionicSans).toBe(true)
+        expect(receipt.telemetry.loadedPsionicMono).toBe(true)
+        expect(receipt.telemetry.renderPasses).toBe(3)
+        expect(receipt.telemetry.slabCount).toBeGreaterThanOrEqual(35)
+        expect(receipt.telemetry.glyphCount).toBeGreaterThanOrEqual(400)
+        expect(receipt.telemetry.fenwickTotalHeightPt).toBeGreaterThan(250)
+        expect(receipt.telemetry.a11yNodeCount).toBeGreaterThanOrEqual(10)
+        expect(receipt.nonBlackPixelRatio).toBeGreaterThan(0.25)
+        expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(5000)
+        expect(receipt.accentPixels).toBeGreaterThan(5000)
+
+        for (const p of [psionicPng, darklitPng, arcadePng]) {
+          const bytes = readFileSync(p)
+          expect(bytes.byteLength).toBeGreaterThan(40_000)
+          const dims = readPngDimensions(bytes)
+          expect(dims).toEqual({ width: 2560, height: 1680 })
+        }
+      } finally {
+        rmSync(outDir, { recursive: true, force: true })
+      }
+    },
+    90_000,
+  )
+})

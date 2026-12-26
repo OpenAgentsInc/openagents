@@ -1,0 +1,1442 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import Metal
+import QuartzCore
+
+// MARK: - Pure-GPU Desktop Engine (Metal 3-Pass + CoreText Atlas + #authority Coax C11)
+
+@MainActor
+final class PureGpuDesktopEngine {
+    enum DesktopTheme: UInt32, CaseIterable {
+        case psionic = 2
+        case darklit = 0
+        case arcade = 1
+
+        var label: String {
+            switch self {
+            case .psionic: return "Psionic"
+            case .darklit: return "Darklit"
+            case .arcade: return "Arcade"
+            }
+        }
+    }
+
+    enum PermissionMode: String, CaseIterable {
+        case bypassPermissions = "bypassPermissions"
+        case autoEdit = "autoEdit"
+        case plan = "plan"
+        case ask = "ask"
+
+        var uiLabel: String {
+            switch self {
+            case .bypassPermissions: return "Allow all"
+            case .autoEdit: return "Auto-edit"
+            case .plan: return "Plan"
+            case .ask: return "Ask"
+            }
+        }
+
+        func next() -> PermissionMode {
+            let all = Self.allCases
+            guard let idx = all.firstIndex(of: self) else { return .bypassPermissions }
+            return all[(idx + 1) % all.count]
+        }
+    }
+
+    enum HitTarget: String, Equatable {
+        case none
+        case themePsionic
+        case themeDarklit
+        case themeArcade
+        case permissionChip
+        case replayButton
+        case pauseButton
+        case demoPromptButton
+        case diffToggle
+        case copyCodeButton
+        case allowButton
+        case denyButton
+        case resetApprovalButton
+        case voiceRibbonCard
+        case latestPill
+        case sendButton
+        case composerInput
+    }
+
+    struct A11yMirrorItem {
+        let id: String
+        let role: NSAccessibility.Role
+        let label: String
+        let framePt: CGRect
+    }
+
+    struct Uniforms {
+        var viewportPt: SIMD2<Float>
+        var time: Float
+        var reducedMotion: Float
+        var accentR: Float
+        var accentG: Float
+        var accentB: Float
+        var voiceEnergy: Float
+        var groundR: Float
+        var groundG: Float
+        var groundB: Float
+        var themeCode: Float
+        var voiceBars0: SIMD4<Float>
+        var voiceBars1: SIMD4<Float>
+        var voiceBars2: SIMD4<Float>
+        var voiceBars3: SIMD4<Float>
+    }
+
+    struct SlabInstance {
+        var rect: SIMD4<Float>
+        var clipRect: SIMD4<Float>
+        var fillColor: SIMD4<Float>
+        var accentColor: SIMD4<Float>
+        var params: SIMD4<Float>
+        var extra: SIMD4<Float>
+    }
+
+    struct GlyphInstance {
+        var dstRect: SIMD4<Float>
+        var uvRect: SIMD4<Float>
+        var color: SIMD4<Float>
+        var clipRect: SIMD4<Float>
+    }
+
+    private struct StyledToken {
+        let text: String
+        let style: Cui3dGlyphAtlas.Style
+        let colorKind: TokenColorKind
+        let isPill: Bool
+        let isNewline: Bool
+    }
+
+    private enum TokenColorKind {
+        case ink
+        case muted
+        case accent
+        case ice
+        case ok
+        case warn
+    }
+
+    private struct PlacedGlyph {
+        let scalar: Unicode.Scalar
+        let style: Cui3dGlyphAtlas.Style
+        let colorKind: TokenColorKind
+        let x: Float
+        let y: Float
+        let tokenIndex: Int
+    }
+
+    private struct ChatStreamCard {
+        let isUser: Bool
+        let label: String
+        let tokens: [StyledToken]
+        var revealedTokens: Int
+        var tokenTimes: [Double]
+        var isStreaming: Bool
+        var layoutWidth: Float = 0
+        var placed: [PlacedGlyph] = []
+        var pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+        var contentHeight: Float = 88
+        var streamStart: Double
+    }
+
+    struct TelemetrySnapshot: Codable {
+        let appName: String
+        let bundleIdentifier: String
+        let coaxSchemaId: String
+        let theme: String
+        let permissionMode: String
+        let permissionLabel: String
+        let viewportWidthPt: Int
+        let viewportHeightPt: Int
+        let dpr: Double
+        let renderPasses: Int
+        let slabCount: Int
+        let glyphCount: Int
+        let atlasCachedGlyphs: Int
+        let atlasFillPercent: Int
+        let loadedPsionicSans: Bool
+        let loadedPsionicMono: Bool
+        let approvalState: Int64
+        let diffExpanded: Bool
+        let voiceSpectrumLive: Bool
+        let cardCount: Int
+        let fenwickTotalHeightPt: Int64
+        let a11yNodeCount: Int
+    }
+
+    let device: MTLDevice
+    let commandQueue: MTLCommandQueue
+    let atlas: Cui3dGlyphAtlas
+    private let bgPipeline: MTLRenderPipelineState
+    private let slabPipeline: MTLRenderPipelineState
+    private let glyphPipeline: MTLRenderPipelineState
+    private let slabBuffer: MTLBuffer
+    private let glyphBuffer: MTLBuffer
+    private let maxSlabs = 1024
+    private let maxGlyphs = 24576
+
+    // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
+    var theme: DesktopTheme = .psionic
+    var permissionMode: PermissionMode = .bypassPermissions
+    var reducedMotion: Bool = false
+
+    // Composer airlock state
+    var composerText: String = ""
+    var isComposerFocused: Bool = false
+    private(set) var hitComposerInputRect: CGRect = .zero
+
+    // Clock & telemetry
+    private var simClock: Double = 0.0
+    private var smoothedFps: Float = 120.0
+    private(set) var lastSlabCount: Int = 0
+    private(set) var lastGlyphCount: Int = 0
+    private(set) var lastFenwickTotalPt: Int64 = 0
+    private(set) var a11yItems: [A11yMirrorItem] = []
+
+    // Scroll & Fenwick VList state (left stream column)
+    private var scrollY: Float = 0
+    private var scrollVel: Float = 0
+    private var maxScrollY: Float = 0
+    private var isFollowingTail: Bool = true
+    private var scrollToBottomActive: Bool = false
+
+    // Right column scroll (if window is compact)
+    private var rightScrollY: Float = 0
+    private var maxRightScrollY: Float = 0
+
+    // Coax-driven springs & #authority FSMs
+    private(set) var diffExpanded: Bool = true
+    private var diffExpandAnim: Float = 1.0
+    private var diffExpandVel: Float = 0.0
+
+    private(set) var approvalState: Int64 = 0 // 0=pending, 1=allowed, 2=denied (cui3d_bridge_admit_approval)
+    private var approvalBroker: cui3d_zeratul_approval_broker_t
+    private var approvalEpoch: UInt64 = 1
+
+    private var copiedAt: Double?
+    private var copyMorph: Float = 0.0
+
+    private(set) var voiceSpectrumLive: Bool = false
+    private var voiceBarsSmooth: [Float] = Array(repeating: 0, count: 16)
+
+    // Button press springs
+    private var activeHit: HitTarget = .none
+    private var hoveredHit: HitTarget = .none
+    private var pressReplay: Float = 0, pressReplayV: Float = 0, pressReplayT: Float = 0
+    private var pressPause: Float = 0, pressPauseV: Float = 0, pressPauseT: Float = 0
+    private var pressDemo: Float = 0, pressDemoV: Float = 0, pressDemoT: Float = 0
+    private var pressCopy: Float = 0, pressCopyV: Float = 0, pressCopyT: Float = 0
+    private var pressAllow: Float = 0, pressAllowV: Float = 0, pressAllowT: Float = 0
+    private var pressDeny: Float = 0, pressDenyV: Float = 0, pressDenyT: Float = 0
+    private var pressSend: Float = 0, pressSendV: Float = 0, pressSendT: Float = 0
+    private var pressLatest: Float = 0, pressLatestV: Float = 0, pressLatestT: Float = 0
+
+    // Stream state
+    var streamPaused: Bool = false
+    private var nextTokenAt: Double = 0.04
+    private var cards: [ChatStreamCard] = []
+
+    // Dynamic hit map populated every frame
+    private var hitRects: [HitTarget: CGRect] = [:]
+
+    static let demoCodeSnippet = """
+    // runtime/local/mobile/coalesce-ui3d-demo.coax
+    #authority
+    cui3d_stream_token_lift_pt :: (age_ms: f32, dpr: f32) -> f32 {
+      a := cui3d_stream_token_alpha(age_ms);
+      return cui3d_quantize_shift((1.0 - a) * 5.0, dpr);
+    }
+    """
+
+    init?(device: MTLDevice? = MTLCreateSystemDefaultDevice(), dpr: CGFloat = 2.0) {
+        precondition(MemoryLayout<Uniforms>.stride == 112, "Uniforms stride must match Metal Cui3dUniforms (112 B)")
+        precondition(MemoryLayout<SlabInstance>.stride == 96, "SlabInstance stride must match Metal (96 B)")
+        precondition(MemoryLayout<GlyphInstance>.stride == 64, "GlyphInstance stride must match Metal (64 B)")
+
+        guard let dev = device,
+              let queue = dev.makeCommandQueue(),
+              let lib = Self.loadShaderLibrary(device: dev),
+              let glyphAtlas = Cui3dGlyphAtlas(device: dev, dpr: dpr),
+              let sBuf = dev.makeBuffer(length: maxSlabs * MemoryLayout<SlabInstance>.stride, options: .storageModeShared),
+              let gBuf = dev.makeBuffer(length: maxGlyphs * MemoryLayout<GlyphInstance>.stride, options: .storageModeShared)
+        else { return nil }
+
+        let fmt: MTLPixelFormat = .bgra8Unorm
+        guard let bv = lib.makeFunction(name: "cui3dBgVertex"),
+              let bf = lib.makeFunction(name: "cui3dBgFragment"),
+              let sv = lib.makeFunction(name: "cui3dSlabVertex"),
+              let sf = lib.makeFunction(name: "cui3dSlabFragment"),
+              let gv = lib.makeFunction(name: "cui3dGlyphVertex"),
+              let gf = lib.makeFunction(name: "cui3dGlyphFragment")
+        else { return nil }
+
+        let bgDesc = MTLRenderPipelineDescriptor()
+        bgDesc.vertexFunction = bv
+        bgDesc.fragmentFunction = bf
+        bgDesc.colorAttachments[0].pixelFormat = fmt
+
+        let slabDesc = MTLRenderPipelineDescriptor()
+        slabDesc.vertexFunction = sv
+        slabDesc.fragmentFunction = sf
+        Self.configureAlphaBlend(slabDesc.colorAttachments[0]!, pixelFormat: fmt)
+
+        let glyphDesc = MTLRenderPipelineDescriptor()
+        glyphDesc.vertexFunction = gv
+        glyphDesc.fragmentFunction = gf
+        Self.configureAlphaBlend(glyphDesc.colorAttachments[0]!, pixelFormat: fmt)
+
+        guard let bgPSO = try? dev.makeRenderPipelineState(descriptor: bgDesc),
+              let slabPSO = try? dev.makeRenderPipelineState(descriptor: slabDesc),
+              let glyphPSO = try? dev.makeRenderPipelineState(descriptor: glyphDesc)
+        else { return nil }
+
+        self.device = dev
+        self.commandQueue = queue
+        self.atlas = glyphAtlas
+        self.bgPipeline = bgPSO
+        self.slabPipeline = slabPSO
+        self.glyphPipeline = glyphPSO
+        self.slabBuffer = sBuf
+        self.glyphBuffer = gBuf
+        self.approvalBroker = cui3d_bridge_zeratul_approval_init(1001, 4200)
+
+        seedInitialStream()
+    }
+
+    private static func configureAlphaBlend(_ att: MTLRenderPipelineColorAttachmentDescriptor, pixelFormat: MTLPixelFormat) {
+        att.pixelFormat = pixelFormat
+        att.isBlendingEnabled = true
+        att.rgbBlendOperation = .add
+        att.alphaBlendOperation = .add
+        att.sourceRGBBlendFactor = .sourceAlpha
+        att.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        att.sourceAlphaBlendFactor = .one
+        att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    }
+
+    private static func loadShaderLibrary(device: MTLDevice) -> MTLLibrary? {
+        let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let resourcesDir = execURL.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+
+        if let metallibURL = Bundle.main.url(forResource: "default", withExtension: "metallib")
+            ?? (FileManager.default.fileExists(atPath: resourcesDir.appendingPathComponent("default.metallib").path)
+                ? resourcesDir.appendingPathComponent("default.metallib")
+                : nil),
+           let compiled = try? device.makeLibrary(URL: metallibURL)
+        {
+            return compiled
+        }
+
+        if let srcURL = Bundle.main.url(forResource: "PureGpuDesktopShaders", withExtension: "metal")
+            ?? (FileManager.default.fileExists(atPath: resourcesDir.appendingPathComponent("PureGpuDesktopShaders.metal").path)
+                ? resourcesDir.appendingPathComponent("PureGpuDesktopShaders.metal")
+                : nil),
+           let src = try? String(contentsOf: srcURL, encoding: .utf8),
+           let lib = try? device.makeLibrary(source: src, options: nil)
+        {
+            return lib
+        }
+
+        return device.makeDefaultLibrary()
+    }
+
+    // MARK: - Streaming Cards & Prompt Handling
+
+    private func buildAssistantTokens(promptOverride: String? = nil) -> [StyledToken] {
+        var out: [StyledToken] = []
+        func words(_ s: String, style: Cui3dGlyphAtlas.Style, color: TokenColorKind, pill: Bool = false) {
+            let parts = s.split(separator: " ", omittingEmptySubsequences: false)
+            for (i, part) in parts.enumerated() {
+                if !part.isEmpty {
+                    out.append(StyledToken(text: String(part), style: style, colorKind: color, isPill: pill, isNewline: false))
+                }
+                if i + 1 < parts.count {
+                    out.append(StyledToken(text: " ", style: style, colorKind: color, isPill: pill, isNewline: false))
+                }
+            }
+        }
+        func nl() {
+            out.append(StyledToken(text: "", style: .sansBody, colorKind: .ink, isPill: false, isNewline: true))
+        }
+
+        if let p = promptOverride {
+            words("Echoing", style: .sansBold, color: .ice)
+            words(" ", style: .sansBody, color: .ink)
+            out.append(StyledToken(text: "\"\(p)\"", style: .monoBold, colorKind: .accent, isPill: true, isNewline: false))
+            words(" straight through the macOS Metal glyph atlas:", style: .sansBody, color: .ink)
+            nl(); nl()
+            words("Zero Electron, zero WKWebView, zero DOM layout.", style: .sansBody, color: .ink)
+            words(" Every glyph lives in one 1024×1024 ", style: .sansBody, color: .ink)
+            words("r8Unorm", style: .monoCode, color: .accent, pill: true)
+            words(" texture and enters with Coax ", style: .sansBody, color: .ink)
+            words("cui3d_stream_token_alpha()", style: .monoCode, color: .ok, pill: true)
+            words(".", style: .sansBody, color: .ink)
+            return out
+        }
+
+        words("Hello, World!", style: .sansBold, color: .ice)
+        words(" Streaming live on macOS from our Coax-backed Pure-GPU slab engine — ", style: .sansBody, color: .ink)
+        out.append(StyledToken(text: "0 Electron / 0 WebKit", style: .monoBold, colorKind: .accent, isPill: true, isNewline: false))
+        words(" processes linked.", style: .sansBody, color: .ink)
+        nl(); nl()
+        words("Each token fades in via ", style: .sansBody, color: .ink)
+        words("cui3d_stream_token_alpha", style: .monoCode, color: .ok, pill: true)
+        words(" + subpixel-snapped ", style: .sansBody, color: .ink)
+        words("TextRun.shifted", style: .monoCode, color: .accent, pill: true)
+        words(" inside one persistent ", style: .sansBody, color: .ink)
+        words("Psionic Sans", style: .sansBold, color: .ink)
+        words(" & ", style: .sansBody, color: .muted)
+        words("Psionic Mono", style: .monoCode, color: .ice)
+        words(" CoreText atlas:", style: .sansBody, color: .ink)
+        nl(); nl()
+        words("#authority", style: .monoBold, color: .accent)
+        words("  ", style: .monoCode, color: .ink)
+        words("cui3d_zeratul_fenwick_prefix", style: .monoCode, color: .ice)
+        words("(tree, ", style: .monoCode, color: .ink)
+        words("64", style: .monoCode, color: .warn)
+        words(")", style: .monoCode, color: .ink)
+        nl()
+        words("  -> ", style: .monoCode, color: .muted)
+        words("O(log N)", style: .monoBold, color: .ok)
+        words(" prefix heights · ", style: .monoCode, color: .muted)
+        words("3 draw calls", style: .monoBold, color: .ok)
+        words(" total per frame", style: .monoCode, color: .muted)
+        return out
+    }
+
+    func seedInitialStream() {
+        cards = [
+            ChatStreamCard(
+                isUser: false,
+                label: "Psionic · Live GPU Stream",
+                tokens: buildAssistantTokens(),
+                revealedTokens: 0,
+                tokenTimes: [],
+                isStreaming: true,
+                streamStart: simClock
+            )
+        ]
+        streamPaused = false
+        nextTokenAt = simClock + 0.02
+    }
+
+    func replayStream() {
+        if cards.isEmpty {
+            seedInitialStream()
+            return
+        }
+        cards[0].revealedTokens = 0
+        cards[0].tokenTimes.removeAll(keepingCapacity: true)
+        cards[0].isStreaming = true
+        cards[0].streamStart = simClock
+        cards[0].layoutWidth = 0
+        streamPaused = false
+        nextTokenAt = simClock + 0.02
+    }
+
+    func submitPrompt(_ rawPrompt: String) {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let userTok = [StyledToken(text: trimmed, style: .sansBody, colorKind: .ink, isPill: false, isNewline: false)]
+        cards.append(ChatStreamCard(
+            isUser: true,
+            label: "You",
+            tokens: userTok,
+            revealedTokens: 1,
+            tokenTimes: [max(0, simClock - 1.0)],
+            isStreaming: false,
+            streamStart: simClock
+        ))
+        cards.append(ChatStreamCard(
+            isUser: false,
+            label: "Psionic · GPU Reply",
+            tokens: buildAssistantTokens(promptOverride: trimmed),
+            revealedTokens: 0,
+            tokenTimes: [],
+            isStreaming: true,
+            streamStart: simClock
+        ))
+        streamPaused = false
+        isFollowingTail = true
+        scrollToBottomActive = true
+        nextTokenAt = simClock + 0.02
+        if cards.count > 8 {
+            cards.removeFirst(2)
+        }
+    }
+
+    func revealAllStreamingTokensForSnapshot() {
+        for i in cards.indices {
+            while cards[i].revealedTokens < cards[i].tokens.count {
+                cards[i].revealedTokens += 1
+                cards[i].tokenTimes.append(max(0, simClock - 0.5))
+            }
+            cards[i].isStreaming = false
+        }
+    }
+
+    // MARK: - Pointer, Hover, & Scroll Input
+
+    func hitTest(_ pt: CGPoint) -> HitTarget {
+        let ordered: [HitTarget] = [
+            .themePsionic, .themeDarklit, .themeArcade, .permissionChip,
+            .sendButton, .composerInput, .latestPill,
+            .replayButton, .pauseButton, .demoPromptButton,
+            .copyCodeButton, .allowButton, .denyButton, .resetApprovalButton,
+            .diffToggle, .voiceRibbonCard
+        ]
+        for target in ordered {
+            if let r = hitRects[target], !r.isEmpty, r.insetBy(dx: -4, dy: -4).contains(pt) {
+                if target == .latestPill && isFollowingTail { continue }
+                return target
+            }
+        }
+        return .none
+    }
+
+    func rect(for target: HitTarget) -> CGRect {
+        hitRects[target] ?? .zero
+    }
+
+    func handleMouseMoved(at pt: CGPoint) {
+        hoveredHit = hitTest(pt)
+    }
+
+    @discardableResult
+    func handleMouseDown(at pt: CGPoint) -> HitTarget {
+        let hit = hitTest(pt)
+        activeHit = hit
+        switch hit {
+        case .replayButton: pressReplayT = 1
+        case .pauseButton: pressPauseT = 1
+        case .demoPromptButton: pressDemoT = 1
+        case .copyCodeButton: pressCopyT = 1
+        case .allowButton: pressAllowT = 1
+        case .denyButton: pressDenyT = 1
+        case .sendButton: pressSendT = 1
+        case .latestPill: pressLatestT = 1
+        default: break
+        }
+        return hit
+    }
+
+    @discardableResult
+    func handleMouseUp(at pt: CGPoint) -> HitTarget {
+        let releasedOn = hitTest(pt)
+        let hit = (releasedOn == activeHit) ? activeHit : .none
+        activeHit = .none
+        pressReplayT = 0; pressPauseT = 0; pressDemoT = 0; pressCopyT = 0
+        pressAllowT = 0; pressDenyT = 0; pressSendT = 0; pressLatestT = 0
+
+        switch hit {
+        case .themePsionic:
+            theme = .psionic
+        case .themeDarklit:
+            theme = .darklit
+        case .themeArcade:
+            theme = .arcade
+        case .permissionChip:
+            permissionMode = permissionMode.next()
+        case .replayButton:
+            replayStream()
+        case .pauseButton:
+            streamPaused.toggle()
+        case .demoPromptButton:
+            submitPrompt("Render 120 Hz Metal slabs with Coax springs")
+        case .diffToggle:
+            diffExpanded.toggle()
+        case .copyCodeButton:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Self.demoCodeSnippet, forType: .string)
+            copiedAt = simClock
+        case .allowButton:
+            approvalState = cui3d_bridge_admit_approval(approvalState, 1)
+            approvalEpoch &+= 1
+            _ = cui3d_bridge_zeratul_approval_settle(&approvalBroker, 1001, 1, approvalEpoch)
+        case .denyButton:
+            approvalState = cui3d_bridge_admit_approval(approvalState, 2)
+            approvalEpoch &+= 1
+            _ = cui3d_bridge_zeratul_approval_settle(&approvalBroker, 1001, 2, approvalEpoch)
+        case .resetApprovalButton:
+            approvalState = cui3d_bridge_admit_approval(approvalState, 3)
+            approvalBroker = cui3d_bridge_zeratul_approval_init(1001, 4200)
+        case .voiceRibbonCard:
+            voiceSpectrumLive.toggle()
+        case .latestPill:
+            isFollowingTail = cui3d_bridge_scroll_follow_next(isFollowingTail, false, true, maxScrollY - scrollY)
+            scrollVel = 0
+            scrollToBottomActive = true
+        case .sendButton:
+            let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                composerText = ""
+                submitPrompt(trimmed)
+            } else {
+                replayStream()
+            }
+        case .composerInput, .none:
+            break
+        }
+        return hit
+    }
+
+    func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
+        let twoCol = viewportWidthPt >= 940
+        let leftMaxX = twoCol ? viewportWidthPt * 0.54 : viewportWidthPt
+        if Float(pt.x) <= leftMaxX {
+            let next = scrollY - deltaYPt
+            scrollY = max(0, min(maxScrollY, next))
+            let scrolledUp = deltaYPt > 2.0
+            isFollowingTail = cui3d_bridge_scroll_follow_next(isFollowingTail, scrolledUp, false, maxScrollY - scrollY)
+            if scrolledUp { scrollToBottomActive = false }
+        } else {
+            rightScrollY = max(0, min(maxRightScrollY, rightScrollY - deltaYPt))
+        }
+    }
+
+    // MARK: - Word-Wrap Card Layout
+
+    private func ensureCardLayout(_ card: inout ChatStreamCard, maxWidth: Float) {
+        let usable = max(maxWidth - 28, 160)
+        if abs(card.layoutWidth - usable) < 0.5 && !card.placed.isEmpty { return }
+        card.layoutWidth = usable
+        card.placed.removeAll(keepingCapacity: true)
+        card.pillRects.removeAll(keepingCapacity: true)
+
+        var x: Float = 14
+        var y: Float = 44
+        let lineH: Float = 20.5
+
+        for (ti, tok) in card.tokens.enumerated() {
+            if tok.isNewline {
+                x = 14
+                y += lineH
+                continue
+            }
+            let tw = atlas.measureWidth(tok.text, style: tok.style)
+            let padX: Float = tok.isPill ? 4.5 : 0.0
+            let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+            if !isSpace && x > 14 && (x + tw + padX * 2) > (14 + usable) {
+                x = 14
+                y += lineH
+            }
+            if isSpace && x == 14 { continue }
+            if tok.isPill && !isSpace {
+                x += padX
+                card.pillRects.append((
+                    rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
+                    tokenIndex: ti
+                ))
+            }
+            var cx = x
+            for sc in tok.text.unicodeScalars {
+                let entry = atlas.entry(for: sc, style: tok.style)
+                card.placed.append(PlacedGlyph(
+                    scalar: sc,
+                    style: tok.style,
+                    colorKind: tok.colorKind,
+                    x: cx,
+                    y: y,
+                    tokenIndex: ti
+                ))
+                cx += entry.advancePt
+            }
+            x = cx + (tok.isPill && !isSpace ? padX : 0)
+        }
+        card.contentHeight = y + 20
+    }
+
+    private func stepSpring(_ pos: inout Float, _ vel: inout Float, target: Float, k: Float = 320, c: Float = 28, dt: Float) {
+        let r = cui3d_bridge_spring_step(pos, vel, target, k, c, dt)
+        pos = r.pos
+        vel = r.vel
+    }
+
+    // MARK: - Single-Command-Buffer 3-Pass Metal Render
+
+    func encodeFrame(
+        into rpd: MTLRenderPassDescriptor,
+        commandBuffer cmd: MTLCommandBuffer,
+        viewportPt: CGSize,
+        dt rawDtInput: Float
+    ) {
+        let rawDt = max(min(rawDtInput, 0.05), 0.001)
+        simClock += Double(rawDt)
+        smoothedFps = smoothedFps * 0.90 + (1.0 / rawDt) * 0.10
+
+        let vw = Float(max(viewportPt.width, 320))
+        let vh = Float(max(viewportPt.height, 240))
+        let dpr = Float(atlas.dpr)
+
+        // Pull canonical theme colors from #authority Coax C11!
+        let tg = cui3d_bridge_theme_globals(
+            theme.rawValue,
+            vw * dpr,
+            vh * dpr,
+            dpr,
+            Float(simClock),
+            rawDt,
+            reducedMotion ? 1 : 0,
+            voiceSpectrumLive ? 0.82 : 0.12
+        )
+
+        let cGround: SIMD4<Float>
+        let cCard: SIMD4<Float>
+        let cCardUser: SIMD4<Float>
+        let cWell: SIMD4<Float>
+        let cBtn: SIMD4<Float>
+        let cBtnPrim: SIMD4<Float>
+        let cBtnDanger = SIMD4<Float>(0.185, 0.045, 0.058, 0.94)
+        let cInk = SIMD4<Float>(tg.ink_primary.x, tg.ink_primary.y, tg.ink_primary.z, 1.0)
+        let cMuted = SIMD4<Float>(tg.ink_muted.x, tg.ink_muted.y, tg.ink_muted.z, 1.0)
+        let cAccent = SIMD4<Float>(tg.accent_tint.x, tg.accent_tint.y, tg.accent_tint.z, 1.0)
+        let cIce: SIMD4<Float>
+        let cOk = SIMD4<Float>(tg.sem_ok.x, tg.sem_ok.y, tg.sem_ok.z, 1.0)
+        let cWarn = SIMD4<Float>(tg.sem_warn.x, tg.sem_warn.y, tg.sem_warn.z, 1.0)
+        let cAlert = SIMD4<Float>(tg.sem_alert.x, tg.sem_alert.y, tg.sem_alert.z, 1.0)
+
+        switch theme {
+        case .psionic:
+            cGround   = SIMD4<Float>(0.016, 0.031, 0.067, 1.00) // UNN #040811
+            cCard     = SIMD4<Float>(0.031, 0.063, 0.118, 0.88)
+            cCardUser = SIMD4<Float>(0.051, 0.098, 0.180, 0.92)
+            cWell     = SIMD4<Float>(0.018, 0.036, 0.072, 0.90)
+            cBtn      = SIMD4<Float>(0.045, 0.090, 0.165, 0.92)
+            cBtnPrim  = SIMD4<Float>(0.055, 0.165, 0.275, 0.95)
+            cIce      = SIMD4<Float>(0.729, 0.902, 0.992, 1.00)
+        case .darklit:
+            cGround   = SIMD4<Float>(0.000, 0.000, 0.000, 1.00) // Obsidian #000000
+            cCard     = SIMD4<Float>(0.048, 0.052, 0.062, 0.92)
+            cCardUser = SIMD4<Float>(0.075, 0.082, 0.098, 0.94)
+            cWell     = SIMD4<Float>(0.022, 0.024, 0.030, 0.94)
+            cBtn      = SIMD4<Float>(0.070, 0.076, 0.090, 0.94)
+            cBtnPrim  = SIMD4<Float>(0.105, 0.125, 0.160, 0.96)
+            cIce      = SIMD4<Float>(0.880, 0.910, 0.950, 1.00)
+        case .arcade:
+            cGround   = SIMD4<Float>(0.028, 0.016, 0.058, 1.00)
+            cCard     = SIMD4<Float>(0.062, 0.036, 0.118, 0.89)
+            cCardUser = SIMD4<Float>(0.095, 0.055, 0.175, 0.92)
+            cWell     = SIMD4<Float>(0.034, 0.020, 0.070, 0.92)
+            cBtn      = SIMD4<Float>(0.088, 0.050, 0.160, 0.93)
+            cBtnPrim  = SIMD4<Float>(0.155, 0.082, 0.255, 0.95)
+            cIce      = SIMD4<Float>(0.960, 0.850, 0.990, 1.00)
+        }
+
+        func resolveTokenColor(_ kind: TokenColorKind) -> SIMD4<Float> {
+            switch kind {
+            case .ink: return cInk
+            case .muted: return cMuted
+            case .accent: return cAccent
+            case .ice: return cIce
+            case .ok: return cOk
+            case .warn: return cWarn
+            }
+        }
+
+        // Advance active streaming card tokens
+        var anyStreaming = false
+        if !streamPaused {
+            for i in cards.indices where cards[i].isStreaming {
+                anyStreaming = true
+                if simClock >= nextTokenAt {
+                    let prev = cards[i].revealedTokens
+                    if prev < cards[i].tokens.count {
+                        cards[i].revealedTokens = prev + 1
+                        cards[i].tokenTimes.append(simClock)
+                        let tok = cards[i].tokens[prev]
+                        let step: Double = tok.isNewline ? 0.055 : (tok.text.trimmingCharacters(in: .whitespaces).isEmpty ? 0.006 : 0.024)
+                        nextTokenAt = simClock + step
+                    } else {
+                        cards[i].isStreaming = false
+                    }
+                }
+            }
+        }
+
+        // Step Coax damped springs
+        stepSpring(&diffExpandAnim, &diffExpandVel, target: diffExpanded ? 1.0 : 0.0, k: 250, c: 26, dt: rawDt)
+        stepSpring(&pressReplay, &pressReplayV, target: pressReplayT, dt: rawDt)
+        stepSpring(&pressPause, &pressPauseV, target: pressPauseT, dt: rawDt)
+        stepSpring(&pressDemo, &pressDemoV, target: pressDemoT, dt: rawDt)
+        stepSpring(&pressCopy, &pressCopyV, target: pressCopyT, dt: rawDt)
+        stepSpring(&pressAllow, &pressAllowV, target: pressAllowT, dt: rawDt)
+        stepSpring(&pressDeny, &pressDenyV, target: pressDenyT, dt: rawDt)
+        stepSpring(&pressSend, &pressSendV, target: pressSendT, dt: rawDt)
+        stepSpring(&pressLatest, &pressLatestV, target: pressLatestT, dt: rawDt)
+
+        var copySweep: Float = 0
+        if let ct = copiedAt {
+            let dtc = Float(simClock - ct)
+            if dtc < 0.45 { copySweep = dtc / 0.45 }
+            if dtc < 1.65 {
+                copyMorph = min(1.0, copyMorph + rawDt * 8.0)
+            } else {
+                copyMorph = max(0.0, copyMorph - rawDt * 6.0)
+                if copyMorph <= 0.01 { copiedAt = nil; copyMorph = 0 }
+            }
+        }
+
+        for b in 0..<16 {
+            let phase = Float(simClock) * 5.4 + Float(b) * 0.62
+            let tgt: Float = voiceSpectrumLive ? (0.30 + 0.62 * (0.5 + 0.5 * sin(phase))) : 0.0
+            voiceBarsSmooth[b] += (tgt - voiceBarsSmooth[b]) * min(rawDt * 18.0, 1.0)
+        }
+
+        // Populate instance buffers directly
+        let slabPtr = slabBuffer.contents().bindMemory(to: SlabInstance.self, capacity: maxSlabs)
+        let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphInstance.self, capacity: maxGlyphs)
+        var sCount = 0
+        var gCount = 0
+        hitRects.removeAll(keepingCapacity: true)
+        a11yItems.removeAll(keepingCapacity: true)
+
+        @inline(__always) func pushSlab(
+            x: Float, y: Float, w: Float, h: Float,
+            clip: SIMD4<Float>,
+            fill: SIMD4<Float>,
+            accent: SIMD4<Float>,
+            radius: Float = 14,
+            bevel: Float = 0.85,
+            press: Float = 0,
+            kind: Float = 0,
+            morph: Float = 0,
+            sheen: Float = 0,
+            border: Float = -1,
+            ringProg: Float = 0.72
+        ) {
+            guard sCount < maxSlabs else { return }
+            slabPtr[sCount] = SlabInstance(
+                rect: SIMD4<Float>(x, y, w, h),
+                clipRect: clip,
+                fillColor: fill,
+                accentColor: accent,
+                params: SIMD4<Float>(radius, bevel, press, kind),
+                extra: SIMD4<Float>(morph, sheen, border, ringProg)
+            )
+            sCount += 1
+        }
+
+        @inline(__always) func pushText(
+            _ text: String,
+            x: Float,
+            baselineY: Float,
+            style: Cui3dGlyphAtlas.Style,
+            color: SIMD4<Float>,
+            clip: SIMD4<Float>,
+            yShiftPt: Float = 0
+        ) {
+            let snappedBaseY = ((baselineY + yShiftPt) * dpr).rounded() / dpr
+            var cx = x
+            for sc in text.unicodeScalars {
+                let e = atlas.entry(for: sc, style: style)
+                if e.sizePt.x > 0 && gCount < maxGlyphs {
+                    let gx = ((cx + e.bearingPt.x) * dpr).rounded() / dpr
+                    let gy = snappedBaseY - e.bearingPt.y
+                    glyphPtr[gCount] = GlyphInstance(
+                        dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                        uvRect: e.uvRect,
+                        color: color,
+                        clipRect: clip
+                    )
+                    gCount += 1
+                }
+                cx += e.advancePt
+            }
+        }
+
+        func registerHit(_ target: HitTarget, x: Float, y: Float, w: Float, h: Float, role: NSAccessibility.Role, label: String) {
+            let r = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
+            hitRects[target] = r
+            a11yItems.append(A11yMirrorItem(id: target.rawValue, role: role, label: label, framePt: r))
+        }
+
+        let fullClip = SIMD4<Float>(0, 0, vw, vh)
+        let headerH: Float = 56
+        let composerBarH: Float = 62
+        let composerTop = vh - composerBarH
+        let bodyTop = headerH + 12
+        let bodyBottom = composerTop - 10
+        let bodyH = max(bodyBottom - bodyTop, 160)
+
+        let twoCol = vw >= 940
+        let outerPad: Float = 20
+        let colGap: Float = 16
+        let leftColX = outerPad
+        let leftColW = twoCol ? floor((vw - outerPad * 2 - colGap) * 0.54) : (vw - outerPad * 2)
+        let rightColX = twoCol ? (leftColX + leftColW + colGap) : outerPad
+        let rightColW = twoCol ? (vw - outerPad - rightColX) : leftColW
+
+        let leftClip = SIMD4<Float>(leftColX - 8, bodyTop - 4, leftColX + leftColW + 8, bodyBottom + 4)
+        let rightClip = SIMD4<Float>(rightColX - 8, bodyTop - 4, rightColX + rightColW + 8, bodyBottom + 4)
+
+        // ---- LEFT COLUMN: Hello World Hero + Live Coax Fenwick Stream ----
+        let heroH: Float = 132
+        for i in cards.indices {
+            ensureCardLayout(&cards[i], maxWidth: leftColW)
+        }
+
+        let gap: Float = 12
+        var fenwickTree = [Int64](repeating: 0, count: 32)
+        var fenwickHeights = [Int64](repeating: 0, count: 32)
+        cui3d_bridge_zeratul_fenwick_clear(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count)
+
+        var itemIdx: Int64 = 1
+        cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, itemIdx, Int64(ceil(heroH + gap)))
+        for c in cards {
+            itemIdx += 1
+            cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, itemIdx, Int64(ceil(c.contentHeight + gap)))
+        }
+        let totalLeftH = cui3d_bridge_zeratul_fenwick_prefix(&fenwickTree, fenwickTree.count, itemIdx, itemIdx)
+        lastFenwickTotalPt = totalLeftH
+        maxScrollY = max(0, Float(totalLeftH) - bodyH)
+
+        if scrollToBottomActive || (isFollowingTail && anyStreaming && cards.count > 1) {
+            let diff = maxScrollY - scrollY
+            if abs(diff) < 0.5 {
+                scrollY = maxScrollY
+                scrollToBottomActive = false
+            } else {
+                scrollY += diff * min(rawDt * 12.0, 1.0)
+            }
+        } else {
+            scrollY = max(0, min(maxScrollY, scrollY))
+        }
+
+        var leftY = bodyTop - scrollY
+
+        // 1. Hello World & Architecture Hero Card
+        let heroTop = leftY
+        leftY += heroH + gap
+        if heroTop + heroH >= leftClip.y && heroTop <= leftClip.w {
+            pushSlab(
+                x: leftColX, y: heroTop, w: leftColW, h: heroH,
+                clip: leftClip, fill: cCard, accent: cAccent,
+                radius: 16, bevel: 0.95, kind: 0, border: 0.54
+            )
+            pushSlab(
+                x: leftColX + 14, y: heroTop + 14, w: 16, h: 16,
+                clip: leftClip, fill: cWell, accent: cOk,
+                kind: 3, morph: Float(simClock) * 2.4, ringProg: 1.0
+            )
+            pushText(
+                "Hello, World — Psionic Code Pure-GPU",
+                x: leftColX + 36, baselineY: heroTop + 28,
+                style: .sansHero, color: cInk, clip: leftClip
+            )
+            pushText(
+                "Coalesce Tier-3 native macOS workbench · Metal + CoreText glyph atlas + #authority Coax C11",
+                x: leftColX + 16, baselineY: heroTop + 52,
+                style: .sansSmall, color: cMuted, clip: leftClip
+            )
+
+            // Telemetry & Architecture Pills inside Hero
+            let badges = ["Metal 3-Pass", "1024px r8Unorm Atlas", "0 Electron / 0 WebKit"]
+            var bx = leftColX + 16
+            for b in badges {
+                let bw = atlas.measureWidth(b, style: .monoStat) + 14
+                if bx + bw < leftColX + leftColW - 14 {
+                    pushSlab(x: bx, y: heroTop + 62, w: bw, h: 20, clip: leftClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.34)
+                    pushText(b, x: bx + 7, baselineY: heroTop + 75.5, style: .monoStat, color: cIce, clip: leftClip)
+                    bx += bw + 8
+                }
+            }
+
+            // Action Buttons inside Hero Card: Replay, Pause/Resume, Send Demo Prompt
+            let btnY = heroTop + 94
+            let repW: Float = 82
+            let hovReplay: Float = hoveredHit == .replayButton ? 0.25 : 0
+            pushSlab(x: leftColX + 16, y: btnY, w: repW, h: 26, clip: leftClip, fill: cBtnPrim, accent: cAccent, radius: 8, press: max(pressReplay, hovReplay), kind: 2, border: 0.64)
+            pushText("Replay", x: leftColX + 16 + (repW - atlas.measureWidth("Replay", style: .sansSmall)) * 0.5, baselineY: btnY + 17.5, style: .sansSmall, color: cIce, clip: leftClip)
+            registerHit(.replayButton, x: leftColX + 16, y: btnY, w: repW, h: 26, role: .button, label: "Replay stream")
+
+            let pLabel = streamPaused ? "Resume" : "Pause"
+            let pauseX = leftColX + 16 + repW + 8
+            let pauseW: Float = 76
+            let hovPause: Float = hoveredHit == .pauseButton ? 0.25 : 0
+            pushSlab(x: pauseX, y: btnY, w: pauseW, h: 26, clip: leftClip, fill: cBtn, accent: cAccent, radius: 8, press: max(pressPause, hovPause), kind: 2, border: 0.38)
+            pushText(pLabel, x: pauseX + (pauseW - atlas.measureWidth(pLabel, style: .sansSmall)) * 0.5, baselineY: btnY + 17.5, style: .sansSmall, color: cInk, clip: leftClip)
+            registerHit(.pauseButton, x: pauseX, y: btnY, w: pauseW, h: 26, role: .button, label: pLabel)
+
+            let demoLabel = "Stream demo reply"
+            let demoX = pauseX + pauseW + 8
+            let demoW = atlas.measureWidth(demoLabel, style: .sansSmall) + 22
+            if demoX + demoW < leftColX + leftColW - 12 {
+                let hovDemo: Float = hoveredHit == .demoPromptButton ? 0.25 : 0
+                pushSlab(x: demoX, y: btnY, w: demoW, h: 26, clip: leftClip, fill: cBtn, accent: cOk, radius: 8, press: max(pressDemo, hovDemo), kind: 2, border: 0.42)
+                pushText(demoLabel, x: demoX + 11, baselineY: btnY + 17.5, style: .sansSmall, color: cOk, clip: leftClip)
+                registerHit(.demoPromptButton, x: demoX, y: btnY, w: demoW, h: 26, role: .button, label: demoLabel)
+            }
+        }
+
+        // 2. Live Streaming Token Cards
+        for i in cards.indices {
+            let card = cards[i]
+            let ch = card.contentHeight
+            let cardTop = leftY
+            leftY += ch + gap
+
+            if cardTop + ch < leftClip.y - 20 || cardTop > leftClip.w + 20 { continue }
+
+            pushSlab(
+                x: leftColX, y: cardTop, w: leftColW, h: ch,
+                clip: leftClip,
+                fill: card.isUser ? cCardUser : cCard,
+                accent: card.isUser ? cIce : cAccent,
+                radius: 15, bevel: 0.9, kind: 0, border: card.isStreaming ? 0.56 : 0.26
+            )
+
+            if !card.isUser {
+                pushSlab(
+                    x: leftColX + 12, y: cardTop + 11, w: 14, h: 14,
+                    clip: leftClip, fill: cWell,
+                    accent: card.isStreaming ? cAccent : cOk,
+                    kind: 3, morph: Float(simClock) * (card.isStreaming ? 4.4 : 0.0),
+                    ringProg: card.isStreaming ? 0.62 : 1.0
+                )
+            }
+            pushText(
+                card.label,
+                x: leftColX + (card.isUser ? 14 : 32),
+                baselineY: cardTop + 22,
+                style: .sansSmall,
+                color: card.isUser ? cIce : cMuted,
+                clip: leftClip
+            )
+
+            if !card.isUser {
+                let dtStream = Float(max(simClock - card.streamStart, 0.05))
+                let tps = card.revealedTokens > 0 ? Int(min(999, Float(card.revealedTokens) / dtStream)) : 0
+                let stat = card.isStreaming ? "\(card.revealedTokens)/\(card.tokens.count) tok · \(tps)/s" : "\(card.tokens.count) tok · ready"
+                let sw = atlas.measureWidth(stat, style: .monoStat)
+                pushText(stat, x: leftColX + leftColW - 14 - sw, baselineY: cardTop + 22, style: .monoStat, color: card.isStreaming ? cAccent : cOk, clip: leftClip)
+            }
+
+            for pr in card.pillRects where pr.tokenIndex < card.revealedTokens {
+                let arrMs = Float((simClock - card.tokenTimes[pr.tokenIndex]) * 1000.0)
+                let a = cui3d_bridge_stream_token_alpha(arrMs)
+                pushSlab(
+                    x: leftColX + pr.rect.x, y: cardTop + pr.rect.y, w: pr.rect.z, h: pr.rect.w,
+                    clip: leftClip,
+                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.95 * a),
+                    accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
+                    radius: 5, kind: 6, border: 0.42 * a
+                )
+            }
+
+            var cursorX: Float = leftColX + 14
+            var cursorY: Float = cardTop + 44
+            for pg in card.placed where pg.tokenIndex < card.revealedTokens {
+                let e = atlas.entry(for: pg.scalar, style: pg.style)
+                let arrMs = Float((simClock - card.tokenTimes[pg.tokenIndex]) * 1000.0)
+                let alpha = cui3d_bridge_stream_token_alpha(arrMs)
+                let liftPt = reducedMotion ? 0.0 : cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
+                let baseCol = resolveTokenColor(pg.colorKind)
+                let snappedBaseY = ((cardTop + pg.y + liftPt) * dpr).rounded() / dpr
+                let gx = ((leftColX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr
+                let gy = snappedBaseY - e.bearingPt.y
+                if e.sizePt.x > 0 && gCount < maxGlyphs {
+                    glyphPtr[gCount] = GlyphInstance(
+                        dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                        uvRect: e.uvRect,
+                        color: SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alpha),
+                        clipRect: leftClip
+                    )
+                    gCount += 1
+                }
+                cursorX = leftColX + pg.x + e.advancePt
+                cursorY = snappedBaseY
+            }
+
+            if card.isStreaming {
+                let pulse = 0.55 + 0.45 * sin(Float(simClock) * 9.0)
+                pushSlab(
+                    x: cursorX + 1.5, y: cursorY - 12.5, w: 3.0, h: 15.5,
+                    clip: leftClip,
+                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse),
+                    accent: cIce, radius: 1.5, kind: 6, border: 0.0
+                )
+            }
+        }
+
+        // ---- RIGHT COLUMN: Interactive Pure-GPU Component Library ----
+        let ringGalleryH: Float = 86
+        let diffH: Float = 46 + diffExpandAnim * 112
+        let codeH: Float = 128
+        let approvalH: Float = 112
+        let voiceH: Float = 84
+        let totalRightH = ringGalleryH + diffH + codeH + approvalH + voiceH + gap * 4
+        maxRightScrollY = max(0, totalRightH - bodyH)
+        rightScrollY = max(0, min(maxRightScrollY, rightScrollY))
+
+        var rightY = (twoCol ? bodyTop : leftY + 8) - (twoCol ? rightScrollY : 0)
+        let activeRightClip = twoCol ? rightClip : leftClip
+
+        // Component 1: SDF RingGlyph & Vector Icon Primitives Showcase
+        let rgTop = rightY
+        rightY += ringGalleryH + gap
+        if rgTop + ringGalleryH >= activeRightClip.y && rgTop <= activeRightClip.w {
+            pushSlab(
+                x: rightColX, y: rgTop, w: rightColW, h: ringGalleryH,
+                clip: activeRightClip, fill: cCard, accent: cAccent,
+                radius: 15, bevel: 0.9, kind: 0, border: 0.30
+            )
+            pushSlab(x: rightColX + 12, y: rgTop + 12, w: 14, h: 14, clip: activeRightClip, fill: cAccent, accent: cAccent, kind: 7, morph: 0.0)
+            pushText("Component Library · SDF Rings & Icons", x: rightColX + 32, baselineY: rgTop + 23.5, style: .sansBold, color: cInk, clip: activeRightClip)
+            let zeroPng = "0 PNGs"
+            pushText(zeroPng, x: rightColX + rightColW - 14 - atlas.measureWidth(zeroPng, style: .monoStat), baselineY: rgTop + 23.5, style: .monoStat, color: cAccent, clip: activeRightClip)
+
+            pushSlab(x: rightColX + 12, y: rgTop + 34, w: rightColW - 24, h: 40, clip: activeRightClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.20)
+            let ringSpecs: [(String, SIMD4<Float>, Float, Float)] = [
+                ("Active", cAccent, Float(simClock) * 3.8, 0.64),
+                ("Ready", cOk, 0.0, 1.0),
+                ("Warn", cWarn, 0.0, 0.78),
+                ("Alert", cAlert, 0.0, 1.0)
+            ]
+            var rx = rightColX + 22
+            for (lbl, col, ph, prog) in ringSpecs {
+                pushSlab(x: rx, y: rgTop + 46, w: 15, h: 15, clip: activeRightClip, fill: cWell, accent: col, kind: 3, morph: ph, ringProg: prog)
+                pushText(lbl, x: rx + 20, baselineY: rgTop + 58, style: .monoStat, color: cInk, clip: activeRightClip)
+                rx += 22 + atlas.measureWidth(lbl, style: .monoStat) + 14
+            }
+            // Analytic SDF Icons on right side of gallery well (Mic, Check, Cross, Wave)
+            let iconBaseX = rightColX + rightColW - 108
+            if iconBaseX > rx - 6 {
+                for iconIdx in 0..<4 {
+                    let ix = iconBaseX + Float(iconIdx) * 22
+                    pushSlab(
+                        x: ix, y: rgTop + 46, w: 16, h: 16,
+                        clip: activeRightClip, fill: cMuted, accent: iconIdx == 1 ? cOk : (iconIdx == 2 ? cAlert : cIce),
+                        kind: 8, morph: Float(iconIdx), sheen: 1.0
+                    )
+                }
+            }
+        }
+
+        // Component 2: Collapsible 3D Diff Inspector Card
+        let diffTop = rightY
+        rightY += diffH + gap
+        if diffTop + diffH >= activeRightClip.y - 20 && diffTop <= activeRightClip.w + 20 {
+            pushSlab(
+                x: rightColX, y: diffTop, w: rightColW, h: diffH,
+                clip: activeRightClip, fill: cCard, accent: cAccent,
+                radius: 15, bevel: 0.9, kind: 0, border: 0.28
+            )
+            pushSlab(x: rightColX + 12, y: diffTop + 15, w: 14, h: 14, clip: activeRightClip, fill: cWell, accent: cOk, kind: 3, ringProg: 1.0)
+            pushText("Edit · ui3d/motion.coax", x: rightColX + 32, baselineY: diffTop + 27, style: .sansBold, color: cInk, clip: activeRightClip)
+            let diffStat = "+2  -1  \(diffExpanded ? "[-]" : "[+]")"
+            pushText(diffStat, x: rightColX + rightColW - 14 - atlas.measureWidth(diffStat, style: .monoStat), baselineY: diffTop + 27, style: .monoStat, color: cAccent, clip: activeRightClip)
+            registerHit(.diffToggle, x: rightColX, y: diffTop, w: rightColW, h: 44, role: .button, label: "Toggle diff preview")
+
+            if diffExpandAnim > 0.12 {
+                let da = min(1.0, (diffExpandAnim - 0.12) / 0.88)
+                let wellClip = SIMD4<Float>(
+                    max(activeRightClip.x, rightColX + 12),
+                    max(activeRightClip.y, diffTop + 42),
+                    min(activeRightClip.z, rightColX + rightColW - 12),
+                    min(activeRightClip.w, diffTop + diffH - 8)
+                )
+                pushSlab(x: rightColX + 12, y: diffTop + 44, w: rightColW - 24, h: 102, clip: wellClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.22 * da)
+                let diffLines: [(String, SIMD4<Float>, SIMD4<Float>?)] = [
+                    ("  fn quantize(x: f32, dpr: f32) {", cMuted, nil),
+                    ("-   return x;", cAlert, SIMD4<Float>(0.24, 0.05, 0.06, 0.55 * da)),
+                    ("+   if abs(x) < 0.05 { return 0.0; }", cOk, SIMD4<Float>(0.05, 0.20, 0.10, 0.55 * da)),
+                    ("+   return round(x * dpr) / dpr;", cOk, SIMD4<Float>(0.05, 0.20, 0.10, 0.55 * da)),
+                    ("  }", cMuted, nil)
+                ]
+                for (li, row) in diffLines.enumerated() {
+                    let ly = diffTop + 53 + Float(li) * 18.0
+                    if let bg = row.2 {
+                        pushSlab(x: rightColX + 16, y: ly - 3, w: rightColW - 32, h: 16.5, clip: wellClip, fill: bg, accent: row.1, radius: 4, kind: 6, border: 0)
+                        pushSlab(x: rightColX + 16, y: ly - 3, w: 2.5, h: 16.5, clip: wellClip, fill: row.1, accent: row.1, radius: 1, kind: 6, border: 0)
+                    }
+                    pushText(row.0, x: rightColX + 24, baselineY: ly + 9.5, style: .monoStat, color: SIMD4<Float>(row.1.x, row.1.y, row.1.z, row.1.w * da), clip: wellClip)
+                }
+            }
+        }
+
+        // Component 3: Recessed 3D Code Block + SDF Copy -> Checkmark Morph
+        let codeTop = rightY
+        rightY += codeH + gap
+        if codeTop + codeH >= activeRightClip.y - 20 && codeTop <= activeRightClip.w + 20 {
+            pushSlab(
+                x: rightColX, y: codeTop, w: rightColW, h: codeH,
+                clip: activeRightClip, fill: cCard, accent: cAccent,
+                radius: 15, bevel: 0.9, kind: 0, sheen: copySweep, border: 0.28 + 0.45 * copyMorph
+            )
+            pushText("coalesce-ui3d-demo.coax", x: rightColX + 14, baselineY: codeTop + 23.5, style: .monoBold, color: cIce, clip: activeRightClip)
+
+            let copyBtnX = rightColX + rightColW - 88
+            let hovCopy: Float = hoveredHit == .copyCodeButton ? 0.25 : 0
+            pushSlab(
+                x: copyBtnX, y: codeTop + 8, w: 76, h: 24,
+                clip: activeRightClip, fill: cBtn, accent: copyMorph > 0.2 ? cOk : cAccent,
+                radius: 7, press: max(pressCopy, hovCopy), kind: 2, border: 0.45 + 0.4 * copyMorph
+            )
+            pushSlab(x: copyBtnX + 6, y: codeTop + 13, w: 14, h: 14, clip: activeRightClip, fill: cMuted, accent: cOk, kind: 4, morph: copyMorph)
+            let copyLabel = copyMorph > 0.4 ? "Copied" : "Copy"
+            pushText(copyLabel, x: copyBtnX + 24, baselineY: codeTop + 24, style: .monoStat, color: copyMorph > 0.4 ? cOk : cInk, clip: activeRightClip)
+            registerHit(.copyCodeButton, x: copyBtnX, y: codeTop + 8, w: 76, h: 24, role: .button, label: "Copy Coax snippet")
+
+            let wellClip = SIMD4<Float>(
+                max(activeRightClip.x, rightColX + 16),
+                max(activeRightClip.y, codeTop + 37),
+                min(activeRightClip.z, rightColX + rightColW - 16),
+                min(activeRightClip.w, codeTop + 118)
+            )
+            pushSlab(x: rightColX + 12, y: codeTop + 37, w: rightColW - 24, h: 79, clip: activeRightClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.22)
+            pushText("#authority  #export_c", x: rightColX + 22, baselineY: codeTop + 55, style: .monoStat, color: cAccent, clip: wellClip)
+            pushText("cui3d_token_lift :: (age: f32, dpr: f32) -> f32", x: rightColX + 22, baselineY: codeTop + 73, style: .monoStat, color: cInk, clip: wellClip)
+            pushText("  a := cui3d_stream_token_alpha(age);", x: rightColX + 22, baselineY: codeTop + 91, style: .monoStat, color: cMuted, clip: wellClip)
+            pushText("  return cui3d_quantize_shift((1 - a) * 5, dpr);", x: rightColX + 22, baselineY: codeTop + 108, style: .monoStat, color: cOk, clip: wellClip)
+        }
+
+        // Component 4: #authority Single-Winner Approval Card (cui3d_bridge_admit_approval)
+        let appTop = rightY
+        rightY += approvalH + gap
+        if appTop + approvalH >= activeRightClip.y - 20 && appTop <= activeRightClip.w + 20 {
+            let ringCol = approvalState == 0 ? cWarn : (approvalState == 1 ? cOk : cAlert)
+            pushSlab(
+                x: rightColX, y: appTop, w: rightColW, h: approvalH,
+                clip: activeRightClip, fill: cCard, accent: ringCol,
+                radius: 15, bevel: 0.9, kind: 0, border: 0.34
+            )
+            pushSlab(
+                x: rightColX + 12, y: appTop + 12, w: 14, h: 14,
+                clip: activeRightClip, fill: cWell, accent: ringCol,
+                kind: 3, morph: Float(simClock) * (approvalState == 0 ? 2.2 : 0),
+                ringProg: approvalState == 0 ? 0.68 : 1.0
+            )
+            let stateLabel = approvalState == 0 ? "Approval broker demo" : (approvalState == 1 ? "Allowed · single-winner locked" : "Denied · single-winner locked")
+            pushText(stateLabel, x: rightColX + 32, baselineY: appTop + 23.5, style: .sansBold, color: cInk, clip: activeRightClip)
+
+            pushSlab(x: rightColX + 12, y: appTop + 33, w: rightColW - 24, h: 28, clip: activeRightClip, fill: cWell, accent: cAccent, radius: 8, kind: 1, border: 0.18)
+            pushText("$ git push origin HEAD:main", x: rightColX + 22, baselineY: appTop + 51, style: .monoStat, color: cIce, clip: activeRightClip)
+
+            let by = appTop + 69
+            if approvalState == 0 {
+                let bw = (rightColW - 34) * 0.5
+                let hovAllow: Float = hoveredHit == .allowButton ? 0.25 : 0
+                pushSlab(x: rightColX + 12, y: by, w: bw, h: 31, clip: activeRightClip, fill: cBtnPrim, accent: cOk, radius: 9, press: max(pressAllow, hovAllow), kind: 2, border: 0.60)
+                pushText("Allow", x: rightColX + 12 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, baselineY: by + 20, style: .sansButton, color: cOk, clip: activeRightClip)
+                registerHit(.allowButton, x: rightColX + 12, y: by, w: bw, h: 31, role: .button, label: "Allow tool demo")
+
+                let dx = rightColX + 22 + bw
+                let hovDeny: Float = hoveredHit == .denyButton ? 0.25 : 0
+                pushSlab(x: dx, y: by, w: bw, h: 31, clip: activeRightClip, fill: cBtnDanger, accent: cAlert, radius: 9, press: max(pressDeny, hovDeny), kind: 2, border: 0.55)
+                pushText("Deny", x: dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, baselineY: by + 20, style: .sansButton, color: cAlert, clip: activeRightClip)
+                registerHit(.denyButton, x: dx, y: by, w: bw, h: 31, role: .button, label: "Deny tool demo")
+            } else {
+                pushSlab(x: rightColX + 12, y: by, w: 96, h: 30, clip: activeRightClip, fill: cBtn, accent: cAccent, radius: 8, kind: 2, border: 0.38)
+                pushText("Reset demo", x: rightColX + 22, baselineY: by + 19.5, style: .sansSmall, color: cInk, clip: activeRightClip)
+                registerHit(.resetApprovalButton, x: rightColX + 12, y: by, w: 96, h: 30, role: .button, label: "Reset approval demo")
+            }
+        }
+
+        // Component 5: 120 Hz Voice & Telemetry Spectrum Ribbon
+        let voiceTop = rightY
+        if voiceTop + voiceH >= activeRightClip.y - 20 && voiceTop <= activeRightClip.w + 20 {
+            pushSlab(
+                x: rightColX, y: voiceTop, w: rightColW, h: voiceH,
+                clip: activeRightClip, fill: cCard, accent: voiceSpectrumLive ? cOk : cAccent,
+                radius: 15, bevel: 0.9, kind: 0, border: voiceSpectrumLive ? 0.55 : 0.26
+            )
+            let vTitle = voiceSpectrumLive ? "Spectrum Ribbon · Active PCM" : "Native Voice · 120 Hz Ribbon"
+            pushText(vTitle, x: rightColX + 14, baselineY: voiceTop + 22, style: .sansBold, color: cInk, clip: activeRightClip)
+            let vRight = voiceSpectrumLive ? "Live · GPU" : "Click to test"
+            pushText(vRight, x: rightColX + rightColW - 14 - atlas.measureWidth(vRight, style: .monoStat), baselineY: voiceTop + 22, style: .monoStat, color: voiceSpectrumLive ? cOk : cAccent, clip: activeRightClip)
+            pushSlab(
+                x: rightColX + 12, y: voiceTop + 31, w: rightColW - 24, h: 41,
+                clip: activeRightClip, fill: cWell, accent: voiceSpectrumLive ? cOk : cAccent, radius: 10, kind: 5,
+                morph: voiceSpectrumLive ? 0.90 : (anyStreaming ? 0.76 : 0.48), border: 0.22
+            )
+            registerHit(.voiceRibbonCard, x: rightColX, y: voiceTop, w: rightColW, h: voiceH, role: .button, label: "Toggle 120 Hz voice spectrum")
+        }
+
+        // ---- STICKY TOP HEADER BAR ----
+        pushSlab(x: 0, y: 0, w: vw, h: headerH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.88), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: headerH - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.24), accent: cAccent, radius: 0, kind: 6, border: 0)
+
+        // App glyph + Title
+        pushSlab(x: 20, y: 15, w: 26, h: 26, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 7, kind: 2, border: 0.55)
+        pushSlab(x: 25, y: 20, w: 16, h: 16, clip: fullClip, fill: cAccent, accent: cIce, kind: 7, morph: 0.0)
+        pushText("Psionic Code", x: 54, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
+
+        let subTag = "Coalesce Pure-GPU"
+        let subW = atlas.measureWidth(subTag, style: .monoStat) + 14
+        pushSlab(x: 168, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.32)
+        pushText(subTag, x: 175, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+
+        // Right-aligned HUD Stat + Permission Mode Chip + Theme Switcher Pills
+        let hudStat = "\(Int(min(120, max(1, smoothedFps))))fps · 3p · \(atlas.glyphCount)g"
+        let hudW = atlas.measureWidth(hudStat, style: .monoStat) + 16
+        var cursorRight = vw - 20 - hudW
+        pushSlab(x: cursorRight, y: 16, w: hudW, h: 24, clip: fullClip, fill: cWell, accent: cAccent, radius: 7, kind: 6, border: 0.34)
+        pushText(hudStat, x: cursorRight + 8, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+
+        // Permission posture chip (Default: "Allow all" / bypassPermissions)
+        let permLabel = permissionMode.uiLabel
+        let permW = atlas.measureWidth(permLabel, style: .sansSmall) + 32
+        cursorRight -= (permW + 10)
+        if cursorRight > 310 {
+            let permCol = permissionMode == .bypassPermissions ? cOk : cWarn
+            pushSlab(x: cursorRight, y: 15, w: permW, h: 26, clip: fullClip, fill: cBtn, accent: permCol, radius: 8, press: hoveredHit == .permissionChip ? 0.25 : 0, kind: 2, border: 0.48)
+            pushSlab(x: cursorRight + 8, y: 21, w: 13, h: 13, clip: fullClip, fill: cWell, accent: permCol, kind: 3, ringProg: 1.0)
+            pushText(permLabel, x: cursorRight + 25, baselineY: 32, style: .sansSmall, color: cInk, clip: fullClip)
+            registerHit(.permissionChip, x: cursorRight, y: 15, w: permW, h: 26, role: .button, label: "Permission mode: \(permLabel)")
+        }
+
+        // Theme switcher pills: Psionic · Darklit · Arcade
+        let themeButtons: [(DesktopTheme, HitTarget)] = [
+            (.arcade, .themeArcade),
+            (.darklit, .themeDarklit),
+            (.psionic, .themePsionic)
+        ]
+        cursorRight -= 8
+        for (th, target) in themeButtons {
+            let tw = atlas.measureWidth(th.label, style: .sansSmall) + 20
+            cursorRight -= (tw + 6)
+            if cursorRight > 300 {
+                let isSel = (theme == th)
+                pushSlab(
+                    x: cursorRight, y: 15, w: tw, h: 26,
+                    clip: fullClip, fill: isSel ? cBtnPrim : cBtn, accent: cAccent,
+                    radius: 8, press: isSel ? 0.35 : (hoveredHit == target ? 0.2 : 0),
+                    kind: 2, border: isSel ? 0.72 : 0.30
+                )
+                pushText(th.label, x: cursorRight + 10, baselineY: 32, style: .sansSmall, color: isSel ? cIce : cMuted, clip: fullClip)
+                registerHit(target, x: cursorRight, y: 15, w: tw, h: 26, role: .button, label: "Theme: \(th.label)")
+            }
+        }
+
+        // Optional "↓ Latest" floating pill when scrolled up
+        if !isFollowingTail {
+            let lw: Float = 94
+            let lx = leftColX + (leftColW - lw) * 0.5
+            let ly = composerTop - 38
+            pushSlab(x: lx, y: ly, w: lw, h: 28, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 14, press: pressLatest, kind: 2, border: 0.72)
+            pushText("↓ Latest", x: lx + (lw - atlas.measureWidth("↓ Latest", style: .sansSmall)) * 0.5, baselineY: ly + 18.5, style: .sansSmall, color: cIce, clip: fullClip)
+            registerHit(.latestPill, x: lx, y: ly, w: lw, h: 28, role: .button, label: "Jump to latest message")
+        }
+
+        // ---- BOTTOM PINNED 3D COMPOSER BAR + INPUT AIRLOCK ----
+        pushSlab(x: 0, y: composerTop, w: vw, h: composerBarH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.92), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+        pushSlab(x: 0, y: composerTop, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.22), accent: cAccent, radius: 0, kind: 6, border: 0)
+
+        let inputX: Float = 20
+        let inputY: Float = composerTop + 10
+        let sendW: Float = 84
+        let inputW: Float = vw - 40 - sendW - 10
+        let inputH: Float = 42
+
+        pushSlab(
+            x: inputX, y: inputY, w: inputW, h: inputH,
+            clip: fullClip, fill: cWell, accent: cAccent,
+            radius: 12, kind: 1, border: isComposerFocused ? 0.76 : 0.30
+        )
+        let placeholder = "Ask Psionic Code or stream a GPU prompt..."
+        let displayDraft = composerText.isEmpty ? placeholder : (composerText.count > 76 ? "…" + String(composerText.suffix(75)) : composerText)
+        pushText(
+            displayDraft,
+            x: inputX + 14,
+            baselineY: inputY + 26.5,
+            style: .sansBody,
+            color: composerText.isEmpty ? cMuted : cInk,
+            clip: SIMD4<Float>(inputX + 8, inputY, inputX + inputW - 10, inputY + inputH)
+        )
+        if isComposerFocused && sin(Float(simClock) * 6.5) > 0 {
+            let caretX = inputX + 14 + (composerText.isEmpty ? 0 : atlas.measureWidth(displayDraft, style: .sansBody)) + 2
+            pushSlab(x: min(caretX, inputX + inputW - 14), y: inputY + 12, w: 1.8, h: 18, clip: fullClip, fill: cAccent, accent: cIce, radius: 1, kind: 6, border: 0)
+        }
+        registerHit(.composerInput, x: inputX, y: inputY, w: inputW, h: inputH, role: .textField, label: "Prompt composer")
+        hitComposerInputRect = CGRect(x: CGFloat(inputX), y: CGFloat(inputY), width: CGFloat(inputW), height: CGFloat(inputH))
+
+        let sendX = inputX + inputW + 10
+        let hovSend: Float = hoveredHit == .sendButton ? 0.25 : 0
+        pushSlab(x: sendX, y: inputY, w: sendW, h: inputH, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 12, press: max(pressSend, hovSend), kind: 2, border: 0.68)
+        pushText("Send", x: sendX + (sendW - atlas.measureWidth("Send", style: .sansButton)) * 0.5, baselineY: inputY + 26.5, style: .sansButton, color: cIce, clip: fullClip)
+        registerHit(.sendButton, x: sendX, y: inputY, w: sendW, h: inputH, role: .button, label: "Send prompt")
+
+        lastSlabCount = sCount
+        lastGlyphCount = gCount
+
+        var uniforms = Uniforms(
+            viewportPt: SIMD2<Float>(vw, vh),
+            time: Float(simClock),
+            reducedMotion: reducedMotion ? 1.0 : 0.0,
+            accentR: cAccent.x,
+            accentG: cAccent.y,
+            accentB: cAccent.z,
+            voiceEnergy: voiceSpectrumLive ? 0.65 : (anyStreaming ? 0.24 : 0.06),
+            groundR: cGround.x,
+            groundG: cGround.y,
+            groundB: cGround.z,
+            themeCode: Float(theme.rawValue),
+            voiceBars0: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[0], voiceBarsSmooth[1], voiceBarsSmooth[2], voiceBarsSmooth[3]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars1: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[4], voiceBarsSmooth[5], voiceBarsSmooth[6], voiceBarsSmooth[7]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars2: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[8], voiceBarsSmooth[9], voiceBarsSmooth[10], voiceBarsSmooth[11]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars3: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[12], voiceBarsSmooth[13], voiceBarsSmooth[14], voiceBarsSmooth[15]) : SIMD4<Float>(-1, -1, -1, -1)
+        )
+
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
+        enc.label = "PsionicDesktop3PassEncoder"
+
+        // Pass 1: Theme-responsive 3D perspective horizon grid
+        enc.setRenderPipelineState(bgPipeline)
+        enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        // Pass 2: All 3D beveled slabs, SDF RingGlyphs, icons & 16-bar ribbon in ONE instanced draw call
+        if sCount > 0 {
+            enc.setRenderPipelineState(slabPipeline)
+            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
+        }
+
+        // Pass 3: All Psionic Sans / Psionic Mono text quads in ONE instanced draw call
+        if gCount > 0 {
+            enc.setRenderPipelineState(glyphPipeline)
+            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
+            enc.setFragmentTexture(atlas.texture, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
+        }
+
+        enc.endEncoding()
+    }
+
+    func snapshot(viewportPt: CGSize) -> TelemetrySnapshot {
+        let schemaStr = String(cString: cui3d_bridge_schema_id())
+        return TelemetrySnapshot(
+            appName: "Psionic Code",
+            bundleIdentifier: "com.openagents.psionic-desktop",
+            coaxSchemaId: schemaStr,
+            theme: theme.label.lowercased(),
+            permissionMode: permissionMode.rawValue,
+            permissionLabel: permissionMode.uiLabel,
+            viewportWidthPt: Int(viewportPt.width),
+            viewportHeightPt: Int(viewportPt.height),
+            dpr: Double(atlas.dpr),
+            renderPasses: 3,
+            slabCount: lastSlabCount,
+            glyphCount: lastGlyphCount,
+            atlasCachedGlyphs: atlas.glyphCount,
+            atlasFillPercent: atlas.fillPercent,
+            loadedPsionicSans: atlas.loadedPsionicSans,
+            loadedPsionicMono: atlas.loadedPsionicMono,
+            approvalState: approvalState,
+            diffExpanded: diffExpanded,
+            voiceSpectrumLive: voiceSpectrumLive,
+            cardCount: cards.count,
+            fenwickTotalHeightPt: lastFenwickTotalPt,
+            a11yNodeCount: a11yItems.count
+        )
+    }
+}

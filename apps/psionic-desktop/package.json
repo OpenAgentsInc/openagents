@@ -1,0 +1,19 @@
+{
+  "name": "@openagentsinc/psionic-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Psionic Code Desktop — Coalesce Tier-3 Pure-GPU macOS application (Metal + CoreText Glyph Atlas + #authority Coax C11, zero WebKit / zero Electron)",
+  "scripts": {
+    "build": "bash ./build.sh",
+    "start": "bash ./build.sh && ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop",
+    "self-test": "bash ./build.sh && ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop --self-test --out-png ./build/self-test-psionic.png --out-json ./build/self-test-receipt.json",
+    "check": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=2"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
