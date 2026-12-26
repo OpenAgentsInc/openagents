@@ -1,0 +1,799 @@
+// Exhaustive #test and #forall checks for #authority runtime/local/ui/ui-cmd-policy.coax (#15092).
+// Pure #test / #forall blocks (zero helper procedures) so coax mutate targets 100% shipped procedures.
+
+#test "schema id, surface, zone, pane kind, grid, batch bounds, mesh normalize, and fnv/scene hash sensitivity" {
+  #assert ui_cmd_schema_id() == "oa.ui.cmd.v1";
+
+  #assert !ui_cmd_surface_valid(-1);
+  #assert ui_cmd_surface_valid(UICMD_SURFACE_DESKTOP_3D);
+  #assert ui_cmd_surface_valid(UICMD_SURFACE_TUI);
+  #assert ui_cmd_surface_valid(UICMD_SURFACE_MOBILE_3D);
+  #assert !ui_cmd_surface_valid(3);
+
+  #assert !ui_cmd_zone_valid(-1);
+  #assert ui_cmd_zone_valid(UICMD_ZONE_LEFT);
+  #assert ui_cmd_zone_valid(UICMD_ZONE_FLOATING);
+  #assert !ui_cmd_zone_valid(UICMD_ZONE_FLOOR);
+
+  #assert !ui_cmd_pane_kind_valid(-1);
+  #assert ui_cmd_pane_kind_valid(UICMD_PANE_CHAT);
+  #assert ui_cmd_pane_kind_valid(UICMD_PANE_INSPECTOR);
+  #assert !ui_cmd_pane_kind_valid(8);
+
+  #assert ui_cmd_grid_coord_valid(-64, 64);
+  #assert ui_cmd_grid_coord_valid(64, -64);
+  #assert !ui_cmd_grid_coord_valid(-65, 0);
+  #assert !ui_cmd_grid_coord_valid(65, 0);
+  #assert !ui_cmd_grid_coord_valid(0, -65);
+  #assert !ui_cmd_grid_coord_valid(0, 65);
+
+  #assert !ui_cmd_batch_bounds_valid(0, 0);
+  #assert ui_cmd_batch_bounds_valid(1, 0);
+  #assert !ui_cmd_batch_bounds_valid(1, 1);
+  #assert ui_cmd_batch_bounds_valid(64, 63);
+  #assert !ui_cmd_batch_bounds_valid(64, 64);
+  #assert !ui_cmd_batch_bounds_valid(65, 0);
+  #assert !ui_cmd_batch_bounds_valid(3, -1);
+
+  #assert ui_cmd_normalize_mesh_id(-5) == 1;
+  #assert ui_cmd_normalize_mesh_id(0) == 1;
+  #assert ui_cmd_normalize_mesh_id(1) == 1;
+  #assert ui_cmd_normalize_mesh_id(2) == 2;
+
+  #assert ui_cmd_config_required_cap(UICMD_CFG_VOICE) == UICMD_CAP_VOICE;
+  #assert ui_cmd_config_required_cap(UICMD_CFG_HAND_TRACKING) == UICMD_CAP_HAND_TRACKING;
+  #assert ui_cmd_config_required_cap(UICMD_CFG_THEME_ACCENT) == UICMD_CAP_THEME_COLOR;
+  #assert ui_cmd_config_required_cap(UICMD_CFG_REDUCED_MOTION) == 0;
+
+  #assert ui_cmd_has_caps(UICMD_CAP_PANES | UICMD_CAP_VOICE, UICMD_CAP_VOICE);
+  #assert !ui_cmd_has_caps(UICMD_CAP_PANES, UICMD_CAP_PANES | UICMD_CAP_VOICE);
+
+  // Exact ZigZag + FNV-1a step checks across negative, zero, positive inputs
+  s_neg2 := ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, -2);
+  s_neg1 := ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, -1);
+  s_zero := ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 0);
+  s_pos1 := ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 1);
+  s_pos2 := ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 2);
+  #assert s_zero == mul_wrap(cast(u64) 0xcbf29ce484222325 ^ cast(u64) 0x9e3779b97f4a7c15, cast(u64) 0x100000001b3);
+  #assert s_pos1 == mul_wrap(cast(u64) 0xcbf29ce484222325 ^ add_wrap(cast(u64) 2, cast(u64) 0x9e3779b97f4a7c15), cast(u64) 0x100000001b3);
+  #assert s_neg1 == mul_wrap(cast(u64) 0xcbf29ce484222325 ^ add_wrap(cast(u64) 1, cast(u64) 0x9e3779b97f4a7c15), cast(u64) 0x100000001b3);
+  #assert s_neg2 == mul_wrap(cast(u64) 0xcbf29ce484222325 ^ add_wrap(cast(u64) 3, cast(u64) 0x9e3779b97f4a7c15), cast(u64) 0x100000001b3);
+  #assert s_neg2 != s_neg1 && s_neg1 != s_zero && s_zero != s_pos1 && s_pos1 != s_pos2 && s_neg1 != s_pos1;
+
+  // Exact empty hash + single-field avalanche sensitivity for every field in UiSceneState
+  empty_sc := UiSceneState.{};
+  eh := ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 0), 0), 0), 0), 0);
+  #assert ui_cmd_hash_scene(empty_sc) == eh;
+
+  base := UiSceneState.{
+    surface = 0,
+    capabilities_mask = 255,
+    config_count = 1,
+    pane_count = 1,
+    floor_count = 1,
+  };
+  base.configs[0] = UiConfigSlot.{ key_id = 1, value_code = 10, locked = false };
+  base.panes[0] = UiPaneSlot.{ pane_id = 5, kind = 1, zone = 2, state = 0, focused = false, dirty = false, mesh_id = 3, grid_x = -2, grid_z = 4 };
+  base.floor_objs[0] = UiFloorSlot.{ obj_id = 9, pane_id = 5, mesh_id = 3, grid_x = -2, grid_z = 4 };
+  bh := ui_cmd_hash_scene(base);
+
+  m := base; m.surface = 1; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.capabilities_mask = 254; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.config_count = 0; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.configs[0].key_id = 2; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.configs[0].value_code = 11; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.configs[0].locked = true;
+  bh_locked := ui_cmd_hash_scene(m);
+  #assert bh_locked != bh;
+  m = base; m.configs[0].value_code = 1; #assert ui_cmd_hash_scene(m) != bh_locked;
+  m = base; m.pane_count = 0; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].pane_id = 6; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].kind = 2; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].zone = 3; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].state = 1; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].focused = true;
+  bh_foc := ui_cmd_hash_scene(m);
+  #assert bh_foc != bh;
+  m = base; m.panes[0].dirty = true;
+  bh_dir := ui_cmd_hash_scene(m);
+  #assert bh_dir != bh && bh_dir != bh_foc;
+  m = base; m.panes[0].mesh_id = 4; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].grid_x = -3; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.panes[0].grid_z = 5; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_count = 0; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_objs[0].obj_id = 10; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_objs[0].pane_id = 6; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_objs[0].mesh_id = 4; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_objs[0].grid_x = -1; #assert ui_cmd_hash_scene(m) != bh;
+  m = base; m.floor_objs[0].grid_z = 9; #assert ui_cmd_hash_scene(m) != bh;
+
+  // Exact bit-value verification for locked=true(1), focused=true(1), dirty=true(1)
+  one_cfg := UiSceneState.{ config_count = 1 };
+  one_cfg.configs[0] = UiConfigSlot.{ key_id = 0, value_code = 0, locked = true };
+  exp_cfg_h := ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 0), 0), 1), 0), 0), 1), 0), 0);
+  #assert ui_cmd_hash_scene(one_cfg) == exp_cfg_h;
+
+  one_pane := UiSceneState.{ pane_count = 1 };
+  one_pane.panes[0] = UiPaneSlot.{ focused = true, dirty = true };
+  hp := ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(cast(u64) 0xcbf29ce484222325, 0), 0), 0);
+  hp = ui_cmd_fnv_step(hp, 1);
+  hp = ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(hp, 0), 0), 0), 0);
+  hp = ui_cmd_fnv_step(ui_cmd_fnv_step(hp, 1), 1);
+  hp = ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(ui_cmd_fnv_step(hp, 0), 0), 0), 0);
+  #assert ui_cmd_hash_scene(one_pane) == hp;
+
+  // Verify target_id == 0 is rejected even if a degenerate slot has pane_id == 0
+  deg := UiSceneState.{ pane_count = 1 };
+  deg.panes[0] = UiPaneSlot.{ pane_id = 0 };
+  #assert ui_cmd_find_pane_idx(deg, 0) == -1;
+}
+
+#test "immutable base config lock gate & repeated config.explain partition" {
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_VOICE | UICMD_CAP_HAND_TRACKING | UICMD_CAP_THEME_COLOR,
+    config_count = 5,
+  };
+  sc[0].configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_VOICE, value_code = 0, locked = false };
+  sc[0].configs[1] = UiConfigSlot.{ key_id = UICMD_CFG_HAND_TRACKING, value_code = 0, locked = false };
+  sc[0].configs[2] = UiConfigSlot.{ key_id = UICMD_CFG_THEME_ACCENT, value_code = 1, locked = false };
+  sc[0].configs[3] = UiConfigSlot.{ key_id = UICMD_CFG_PERMISSION_DEFAULT, value_code = 0, locked = true };
+  sc[0].configs[4] = UiConfigSlot.{ key_id = UICMD_CFG_API_GATEWAY, value_code = 1, locked = true };
+
+  undo: [1] UiUndoEntry;
+  undo[0].valid = true;
+  before_h := ui_cmd_hash_scene(sc[0]);
+
+  bad_ops := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_CONFIG_SET,
+    key_id = UICMD_CFG_PERMISSION_DEFAULT,
+    value_code = 3,
+  }];
+  r := ui_cmd_apply_program(sc[..], bad_ops[..], true, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_LOCKED_CONFIG;
+  #assert r.refused_op == UICMD_OP_CONFIG_SET;
+  #assert r.refused_key_id == UICMD_CFG_PERMISSION_DEFAULT;
+  #assert r.applied_ops == 0;
+  #assert r.configurable_count == 3;
+  #assert r.configurable_key_ids[0] == UICMD_CFG_VOICE;
+  #assert r.configurable_key_ids[1] == UICMD_CFG_HAND_TRACKING;
+  #assert r.configurable_key_ids[2] == UICMD_CFG_THEME_ACCENT;
+  #assert r.locked_count == 2;
+  #assert r.locked_key_ids[0] == UICMD_CFG_PERMISSION_DEFAULT;
+  #assert r.locked_key_ids[1] == UICMD_CFG_API_GATEWAY;
+  #assert !undo[0].valid;
+  #assert ui_cmd_hash_scene(sc[0]) == before_h;
+
+  unk_ops := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_CONFIG_SET,
+    key_id = 999,
+    value_code = 1,
+  }];
+  ru := ui_cmd_apply_program(sc[..], unk_ops[..], false, 0, undo[..]);
+  #assert ru.status == UICMD_STATUS_UNKNOWN_TARGET && ru.refused_op == UICMD_OP_CONFIG_SET && ru.refused_key_id == 999;
+
+  // Repeated CONFIG_EXPLAIN resets configurable_count and locked_count cleanly on each call
+  tui := sc;
+  tui[0].surface = UICMD_SURFACE_TUI;
+  tui[0].capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_VOICE | UICMD_CAP_THEME_COLOR;
+  exp_ops := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_CONFIG_EXPLAIN },
+    UiCmdInstruction.{ op = UICMD_OP_CONFIG_EXPLAIN }
+  ];
+  re := ui_cmd_apply_program(tui[..], exp_ops[..], false, 0, undo[..]);
+  #assert re.status == UICMD_STATUS_OK && re.surface == UICMD_SURFACE_TUI && re.applied_ops == 0 && !undo[0].valid;
+  #assert re.configurable_count == 2 && re.locked_count == 2;
+  #assert re.configurable_key_ids[0] == UICMD_CFG_VOICE;
+  #assert re.configurable_key_ids[1] == UICMD_CFG_THEME_ACCENT;
+
+  // Unsupported config.set on TUI checks refused_op == UICMD_OP_CONFIG_SET
+  bad_cap_cfg := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_HAND_TRACKING, value_code = 1 }];
+  rbc := ui_cmd_apply_program(tui[..], bad_cap_cfg[..], false, 0, undo[..]);
+  #assert rbc.status == UICMD_STATUS_UNSUPPORTED_SURFACE && rbc.refused_op == UICMD_OP_CONFIG_SET && rbc.surface == UICMD_SURFACE_TUI;
+}
+
+#test "scenario 1 & 5: voice + hand tracking + pink + browser + 3D dog floor minimize + aliases + undo" {
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = 255,
+    config_count = 3,
+    pane_count = 2,
+    floor_count = 0,
+    next_id_seq = 100,
+  };
+  sc[0].configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_VOICE, value_code = 0, locked = false };
+  sc[0].configs[1] = UiConfigSlot.{ key_id = UICMD_CFG_HAND_TRACKING, value_code = 0, locked = false };
+  sc[0].configs[2] = UiConfigSlot.{ key_id = UICMD_CFG_THEME_ACCENT, value_code = 1, locked = false };
+  sc[0].panes[0] = UiPaneSlot.{ pane_id = 1, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_CENTER, state = UICMD_STATE_NORMAL, focused = true };
+  sc[0].panes[1] = UiPaneSlot.{ pane_id = 2, kind = UICMD_PANE_EDITOR, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = false };
+
+  orig_hash := ui_cmd_hash_scene(sc[0]);
+  undo: [1] UiUndoEntry;
+
+  ops := [7] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_VOICE, value_code = 1 },
+    UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_HAND_TRACKING, value_code = 1 },
+    UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_THEME_ACCENT, value_code = 2 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_BROWSER, zone = UICMD_ZONE_RIGHT, alias_id = -1 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_DOC, zone = -1, alias_id = -2 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = -1, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 7, grid_x = 3, grid_z = -2 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = -2, zone = UICMD_ZONE_LEFT }
+  ];
+  r := ui_cmd_apply_program(sc[..], ops[..], false, 4, undo[..]);
+  #assert r.status == UICMD_STATUS_OK && r.applied_ops == 7 && !r.passthrough;
+  #assert sc[0].pane_count == 4 && sc[0].next_id_seq == 103;
+  // Earlier focused pane at index 0 was unfocused when new panes opened
+  #assert !sc[0].panes[0].focused && !sc[0].panes[1].focused;
+  // Browser pane ($b1 = 101) minimized on floor
+  #assert sc[0].panes[2].pane_id == 101 && sc[0].panes[2].kind == UICMD_PANE_BROWSER;
+  #assert sc[0].panes[2].state == UICMD_STATE_MINIMIZED_FLOOR_3D && sc[0].panes[2].zone == UICMD_ZONE_FLOOR;
+  #assert sc[0].panes[2].mesh_id == 7 && sc[0].panes[2].grid_x == 3 && sc[0].panes[2].grid_z == -2;
+  #assert !sc[0].panes[2].focused && !sc[0].panes[2].dirty;
+  // Doc pane ($d2 = 102) opened in default CENTER then moved LEFT, focused, state=NORMAL, mesh=0, grid=0,0
+  #assert sc[0].panes[3].pane_id == 102 && sc[0].panes[3].kind == UICMD_PANE_DOC;
+  #assert sc[0].panes[3].zone == UICMD_ZONE_LEFT && sc[0].panes[3].state == UICMD_STATE_NORMAL;
+  #assert sc[0].panes[3].focused && !sc[0].panes[3].dirty;
+  #assert sc[0].panes[3].mesh_id == 0 && sc[0].panes[3].grid_x == 0 && sc[0].panes[3].grid_z == 0;
+  // Floor object created with obj_id == 103
+  #assert sc[0].floor_count == 1;
+  #assert sc[0].floor_objs[0].obj_id == 103 && sc[0].floor_objs[0].pane_id == 101 && sc[0].floor_objs[0].mesh_id == 7;
+  #assert undo[0].valid && undo[0].seq == 5 && undo[0].before_hash == orig_hash;
+
+  // alias_id == 0 is NOT recorded as an alias (so target_id = 0 fails as UnknownTarget)
+  non_alias := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_FILE_OPEN, zone = -1, alias_id = 0 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MAXIMIZE, target_id = 0 }
+  ];
+  undo_fail: [1] UiUndoEntry;
+  undo_fail[0].valid = true;
+  rna := ui_cmd_apply_program(sc[..], non_alias[..], false, 5, undo_fail[..]);
+  #assert rna.status == UICMD_STATUS_UNKNOWN_TARGET && rna.refused_op == UICMD_OP_PANE_MAXIMIZE && rna.refused_target_id == 0 && !undo_fail[0].valid;
+
+  // Re-minimizing same pane updates floor object in place without incrementing next_id_seq
+  remin := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_PANE_MINIMIZE, target_id = 101, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 0, grid_x = 5, grid_z = 6
+  }];
+  undo2: [1] UiUndoEntry;
+  r2 := ui_cmd_apply_program(sc[..], remin[..], false, 5, undo2[..]);
+  #assert r2.status == UICMD_STATUS_OK && sc[0].floor_count == 1 && sc[0].next_id_seq == 103;
+  #assert sc[0].floor_objs[0].mesh_id == 1 && sc[0].floor_objs[0].grid_x == 5 && sc[0].floor_objs[0].grid_z == 6;
+
+  // Minimize to icon clears mesh_id, focused, and removes floor object at index 0
+  min_icon := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_RESTORE, target_id = 101 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 101, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 4, grid_x = 1, grid_z = 1 }
+  ];
+  undo3: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], min_icon[..], false, 6, undo3[..]);
+  #assert sc[0].panes[2].mesh_id == 4 && sc[0].floor_count == 1;
+
+  to_icon := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_PANE_MINIMIZE, target_id = 101, min_mode = UICMD_MIN_ICON
+  }];
+  undo4: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], to_icon[..], false, 7, undo4[..]);
+  #assert sc[0].panes[2].state == UICMD_STATE_MINIMIZED_ICON && sc[0].panes[2].mesh_id == 0 && !sc[0].panes[2].focused && sc[0].floor_count == 0;
+
+  // Minimize focused pane to icon clears focused
+  focus_then_icon := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_RESTORE, target_id = 1 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 1, min_mode = UICMD_MIN_ICON }
+  ];
+  undo5: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], focus_then_icon[..], false, 8, undo5[..]);
+  #assert !sc[0].panes[0].focused && sc[0].panes[0].state == UICMD_STATE_MINIMIZED_ICON;
+
+  // Maximize a floor-minimized pane clears mesh_id and removes floor object, and demotes index-0 maximized pane
+  prep_max := [3] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MAXIMIZE, target_id = 1 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 2, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 9, grid_x = 0, grid_z = 0 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MAXIMIZE, target_id = 2 }
+  ];
+  undo6: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], prep_max[..], false, 9, undo6[..]);
+  #assert sc[0].panes[0].state == UICMD_STATE_NORMAL && !sc[0].panes[0].focused;
+  #assert sc[0].panes[1].state == UICMD_STATE_MAXIMIZED && sc[0].panes[1].mesh_id == 0 && sc[0].panes[1].focused && sc[0].floor_count == 0;
+
+  // Restore a floor-minimized pane clears mesh_id and removes floor object
+  prep_rest := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 2, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 8, grid_x = 0, grid_z = 0 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_RESTORE, target_id = 2 }
+  ];
+  undo7: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], prep_rest[..], false, 10, undo7[..]);
+  #assert sc[0].panes[1].state == UICMD_STATE_NORMAL && sc[0].panes[1].mesh_id == 0 && sc[0].panes[1].focused && sc[0].floor_count == 0;
+
+  // Move a floor-minimized pane clears state, mesh_id, and removes floor object
+  prep_mv := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 2, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 6, grid_x = 0, grid_z = 0 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = 2, zone = UICMD_ZONE_BOTTOM }
+  ];
+  undo8: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], prep_mv[..], false, 11, undo8[..]);
+  #assert sc[0].panes[1].state == UICMD_STATE_NORMAL && sc[0].panes[1].mesh_id == 0 && sc[0].panes[1].zone == UICMD_ZONE_BOTTOM && sc[0].floor_count == 0;
+
+  // Open with invalid zone defaults to UICMD_ZONE_CENTER, and minimizing a focused pane to FLOOR_3D clears focused
+  def_zone_and_min := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_TERMINAL, zone = -1, alias_id = -9 },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 102, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 2, grid_x = 0, grid_z = 0 }
+  ];
+  undo9: [1] UiUndoEntry;
+  rdz := ui_cmd_apply_program(sc[..], def_zone_and_min[..], false, 12, undo9[..]);
+  #assert rdz.status == UICMD_STATUS_OK && rdz.refused_op == UICMD_OP_NONE;
+  #assert sc[0].panes[4].zone == UICMD_ZONE_CENTER && sc[0].panes[4].focused;
+  // Now minimize the currently focused pane (panes[4]) to FLOOR_3D -> focused becomes false
+  min_foc_fl := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = -9, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 3, grid_x = 2, grid_z = 2 }];
+  // Wait: alias -9 was in previous program; use actual pane_id sc[0].panes[4].pane_id
+  min_foc_fl[0].target_id = sc[0].panes[4].pane_id;
+  undo10: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], min_foc_fl[..], false, 13, undo10[..]);
+  #assert !sc[0].panes[4].focused && sc[0].floor_count == 2;
+
+  // Remove second floor object (at index 1) while keeping first floor object (at index 0!)
+  rest_second_fl := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_RESTORE, target_id = sc[0].panes[4].pane_id }];
+  undo10b: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], rest_second_fl[..], false, 13, undo10b[..]);
+  #assert sc[0].floor_count == 1 && sc[0].floor_objs[0].pane_id == 102;
+  // Re-minimize panes[4] to FLOOR_3D so next test removes index 0 while keeping index 1
+  undo10c: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], min_foc_fl[..], false, 13, undo10c[..]);
+  #assert sc[0].floor_count == 2;
+
+  // Remove first floor object (at index 0!) while keeping second floor object -> verifies compaction shift
+  rest_first_fl := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_RESTORE, target_id = 102 }];
+  undo11: [1] UiUndoEntry;
+  _ = ui_cmd_apply_program(sc[..], rest_first_fl[..], false, 14, undo11[..]);
+  #assert sc[0].floor_count == 1 && sc[0].floor_objs[0].pane_id == sc[0].panes[4].pane_id && sc[0].floor_objs[0].mesh_id == 3;
+
+  // Open 9 aliased panes in one program + resolve 9th alias (verifies alias_count += 1, not += 2)
+  nine_aliases: [10] UiCmdInstruction;
+  for a: 0..<9 {
+    nine_aliases[a] = UiCmdInstruction.{ op = UICMD_OP_FILE_OPEN, zone = UICMD_ZONE_LEFT, alias_id = -(a + 1) };
+  }
+  nine_aliases[9] = UiCmdInstruction.{ op = UICMD_OP_PANE_MAXIMIZE, target_id = -9 };
+  undo12: [1] UiUndoEntry;
+  r9 := ui_cmd_apply_program(sc[..], nine_aliases[..], false, 15, undo12[..]);
+  #assert r9.status == UICMD_STATUS_OK && r9.refused_op == UICMD_OP_NONE && sc[0].panes[13].state == UICMD_STATE_MAXIMIZED;
+
+  // Unwind entire undo chain back to orig_hash
+  #assert ui_cmd_undo(sc[..], undo12[0]);
+  #assert ui_cmd_undo(sc[..], undo11[0]);
+  #assert ui_cmd_undo(sc[..], undo10c[0]);
+  #assert ui_cmd_undo(sc[..], undo10b[0]);
+  #assert ui_cmd_undo(sc[..], undo10[0]);
+  #assert ui_cmd_undo(sc[..], undo9[0]);
+  #assert ui_cmd_undo(sc[..], undo8[0]);
+  #assert ui_cmd_undo(sc[..], undo7[0]);
+  #assert ui_cmd_undo(sc[..], undo6[0]);
+  #assert ui_cmd_undo(sc[..], undo5[0]);
+  #assert ui_cmd_undo(sc[..], undo4[0]);
+  #assert ui_cmd_undo(sc[..], undo3[0]);
+  #assert ui_cmd_undo(sc[..], undo2[0]);
+  #assert ui_cmd_undo(sc[..], undo[0]);
+  #assert ui_cmd_hash_scene(sc[0]) == orig_hash;
+}
+
+#test "isolated single-bit capability gates and refusal diagnostics" {
+  undo: [1] UiUndoEntry;
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_TUI,
+    capabilities_mask = 0,
+    config_count = 3,
+    pane_count = 2,
+    next_id_seq = 10,
+  };
+  sc[0].configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_VOICE, value_code = 0, locked = false };
+  sc[0].configs[1] = UiConfigSlot.{ key_id = UICMD_CFG_HAND_TRACKING, value_code = 0, locked = false };
+  sc[0].configs[2] = UiConfigSlot.{ key_id = UICMD_CFG_THEME_ACCENT, value_code = 0, locked = false };
+  sc[0].panes[0] = UiPaneSlot.{ pane_id = 1, kind = UICMD_PANE_DOC, zone = UICMD_ZONE_CENTER, state = UICMD_STATE_NORMAL, focused = true };
+  sc[0].panes[1] = UiPaneSlot.{ pane_id = 2, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = false };
+
+  // Config capability refusal checks exact refused_op, refused_key_id, missing_cap
+  op_ht := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_HAND_TRACKING, value_code = 1 }];
+  r_ht := ui_cmd_apply_program(sc[..], op_ht[..], false, 0, undo[..]);
+  #assert r_ht.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_ht.refused_op == UICMD_OP_CONFIG_SET && r_ht.refused_key_id == UICMD_CFG_HAND_TRACKING && r_ht.missing_cap == UICMD_CAP_HAND_TRACKING;
+
+  // Test isolated bitmasks so bit+1 mutations (1->2, 16->17, 32->33, 64->65, 128->129) fail
+  sc_panes_only := sc;
+  sc_panes_only[0].capabilities_mask = UICMD_CAP_PANES;
+
+  // FILE_OPEN works with ONLY UICMD_CAP_PANES (1), fails when mask == 2
+  op_fo := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_FILE_OPEN, zone = UICMD_ZONE_RIGHT }];
+  r_fo_ok := ui_cmd_apply_program(sc_panes_only[..], op_fo[..], false, 0, undo[..]);
+  #assert r_fo_ok.status == UICMD_STATUS_OK && sc_panes_only[0].panes[2].kind == UICMD_PANE_EDITOR && sc_panes_only[0].panes[2].zone == UICMD_ZONE_RIGHT;
+
+  sc_voice_only := sc;
+  sc_voice_only[0].capabilities_mask = UICMD_CAP_VOICE;
+  r_fo_fail := ui_cmd_apply_program(sc_voice_only[..], op_fo[..], false, 0, undo[..]);
+  #assert r_fo_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_fo_fail.refused_op == UICMD_OP_FILE_OPEN && r_fo_fail.missing_cap == UICMD_CAP_PANES;
+
+  // PANE_OPEN chat works with ONLY UICMD_CAP_PANES (1), browser requires 1|32, doc requires 1|64
+  op_po_chat := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT }];
+  #assert ui_cmd_apply_program(sc_panes_only[..], op_po_chat[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+  r_po_nocap := ui_cmd_apply_program(sc_voice_only[..], op_po_chat[..], false, 0, undo[..]);
+  #assert r_po_nocap.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_po_nocap.refused_op == UICMD_OP_PANE_OPEN && r_po_nocap.missing_cap == UICMD_CAP_PANES;
+
+  op_po_br := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_BROWSER }];
+  r_br_fail := ui_cmd_apply_program(sc_panes_only[..], op_po_br[..], false, 0, undo[..]);
+  #assert r_br_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_br_fail.refused_op == UICMD_OP_PANE_OPEN && r_br_fail.missing_cap == (UICMD_CAP_PANES | UICMD_CAP_BROWSER_PANE);
+  sc_br := sc; sc_br[0].capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_BROWSER_PANE;
+  #assert ui_cmd_apply_program(sc_br[..], op_po_br[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  op_po_doc := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_DOC }];
+  r_podoc_fail := ui_cmd_apply_program(sc_panes_only[..], op_po_doc[..], false, 0, undo[..]);
+  #assert r_podoc_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_podoc_fail.refused_op == UICMD_OP_PANE_OPEN && r_podoc_fail.missing_cap == (UICMD_CAP_PANES | UICMD_CAP_DOC_CRUD);
+  sc_doc := sc; sc_doc[0].capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_DOC_CRUD;
+  #assert ui_cmd_apply_program(sc_doc[..], op_po_doc[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  // DOC_CREATE requires 1|64
+  op_dc := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_DOC_CREATE }];
+  r_dc_fail := ui_cmd_apply_program(sc_panes_only[..], op_dc[..], false, 0, undo[..]);
+  #assert r_dc_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_dc_fail.refused_op == UICMD_OP_DOC_CREATE && r_dc_fail.missing_cap == (UICMD_CAP_PANES | UICMD_CAP_DOC_CRUD);
+  sc_dc_ok := sc; sc_dc_ok[0].capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_DOC_CRUD;
+  r_dc_ok := ui_cmd_apply_program(sc_dc_ok[..], op_dc[..], false, 0, undo[..]);
+  #assert r_dc_ok.status == UICMD_STATUS_OK && r_dc_ok.refused_op == UICMD_OP_NONE && sc_dc_ok[0].panes[2].kind == UICMD_PANE_DOC;
+
+  // DOC_DELETE confirmation gate: fails when !confirm_flag or !has_confirmed_token
+  op_dd_noflag := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 1, confirm_flag = false }];
+  r_dd_nf := ui_cmd_apply_program(sc_dc_ok[..], op_dd_noflag[..], true, 0, undo[..]);
+  #assert r_dd_nf.status == UICMD_STATUS_REQUIRES_CONFIRMATION && r_dd_nf.refused_op == UICMD_OP_DOC_DELETE && r_dd_nf.refused_target_id == 1;
+
+  op_dd_notok := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 1, confirm_flag = true }];
+  r_dd_nt := ui_cmd_apply_program(sc_dc_ok[..], op_dd_notok[..], false, 0, undo[..]);
+  #assert r_dd_nt.status == UICMD_STATUS_REQUIRES_CONFIRMATION && r_dd_nt.refused_op == UICMD_OP_DOC_DELETE && r_dd_nt.refused_target_id == 1;
+
+  // DOC_DELETE works with ONLY UICMD_CAP_DOC_CRUD (64, bit 0 unset!)
+  op_dd := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 1, confirm_flag = true }];
+  r_dd_fail := ui_cmd_apply_program(sc_panes_only[..], op_dd[..], true, 0, undo[..]);
+  #assert r_dd_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_dd_fail.refused_op == UICMD_OP_DOC_DELETE && r_dd_fail.missing_cap == UICMD_CAP_DOC_CRUD;
+  sc_dd_only := sc; sc_dd_only[0].capabilities_mask = UICMD_CAP_DOC_CRUD;
+  #assert ui_cmd_apply_program(sc_dd_only[..], op_dd[..], true, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  // ASSET_SPAWN_3D works with ONLY UICMD_CAP_MESH_SPAWN_3D (128, bit 0 unset!)
+  op_sp := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, mesh_id = 3, grid_x = 1, grid_z = 2 },
+    UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, mesh_id = 4, grid_x = 2, grid_z = 3 }
+  ];
+  r_sp_fail := ui_cmd_apply_program(sc_panes_only[..], op_sp[0..<1], false, 0, undo[..]);
+  #assert r_sp_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_sp_fail.refused_op == UICMD_OP_ASSET_SPAWN_3D && r_sp_fail.missing_cap == UICMD_CAP_MESH_SPAWN_3D;
+  sc_sp_only := sc; sc_sp_only[0].capabilities_mask = UICMD_CAP_MESH_SPAWN_3D;
+  #assert ui_cmd_apply_program(sc_sp_only[..], op_sp[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+  #assert sc_sp_only[0].floor_objs[0].obj_id == 11 && sc_sp_only[0].floor_objs[0].pane_id == 0 && sc_sp_only[0].floor_objs[1].obj_id == 12 && sc_sp_only[0].next_id_seq == 12;
+
+  // PANE_MOVE / PANE_BATCH require UICMD_CAP_PANES (1); FLOOR_3D minimize requires 1|16
+  op_mv := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = 1, zone = UICMD_ZONE_LEFT }];
+  r_mv_fail := ui_cmd_apply_program(sc_voice_only[..], op_mv[..], false, 0, undo[..]);
+  #assert r_mv_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_mv_fail.refused_op == UICMD_OP_PANE_MOVE && r_mv_fail.missing_cap == UICMD_CAP_PANES;
+  #assert ui_cmd_apply_program(sc_panes_only[..], op_mv[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  op_bt := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_BATCH, every_nth = 1, offset = 0, filter_kind = -1, filter_zone = -1, batch_sub_op = UICMD_OP_PANE_MAXIMIZE }];
+  r_bt_fail := ui_cmd_apply_program(sc_voice_only[..], op_bt[..], false, 0, undo[..]);
+  #assert r_bt_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_bt_fail.refused_op == UICMD_OP_PANE_BATCH && r_bt_fail.missing_cap == UICMD_CAP_PANES;
+  #assert ui_cmd_apply_program(sc_panes_only[..], op_bt[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  op_fl := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 1, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 2 }];
+  r_fl_fail := ui_cmd_apply_program(sc_panes_only[..], op_fl[..], false, 0, undo[..]);
+  #assert r_fl_fail.status == UICMD_STATUS_UNSUPPORTED_SURFACE && r_fl_fail.refused_op == UICMD_OP_PANE_MINIMIZE && r_fl_fail.missing_cap == UICMD_CAP_FLOOR_DOCK_3D;
+  sc_fl := sc; sc_fl[0].capabilities_mask = UICMD_CAP_PANES | UICMD_CAP_FLOOR_DOCK_3D;
+  #assert ui_cmd_apply_program(sc_fl[..], op_fl[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+}
+
+#test "close/delete focus & floor cleanup, batch filter/grid offsets, and exact refusal fields" {
+  undo: [1] UiUndoEntry;
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = 255,
+    pane_count = 4,
+    next_id_seq = 50,
+  };
+  sc[0].panes[0] = UiPaneSlot.{ pane_id = 10, kind = UICMD_PANE_DOC, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = true, dirty = false };
+  sc[0].panes[1] = UiPaneSlot.{ pane_id = 20, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = false, dirty = false };
+  sc[0].panes[2] = UiPaneSlot.{ pane_id = 30, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_RIGHT, state = UICMD_STATE_NORMAL, focused = false, dirty = true };
+  sc[0].panes[3] = UiPaneSlot.{ pane_id = 40, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = false, dirty = false };
+
+  // Attach floor object to pane 10 at index 0, then DOC_DELETE pane 10 (at p_idx == 0!)
+  // Verifies p_idx == 0 succeeds in DOC_DELETE, removes floor object, shifts panes, clears trailing slot, shifts focus!
+  att_and_del := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, target_id = 10, mesh_id = 2, grid_x = 0, grid_z = 0 },
+    UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 10, confirm_flag = true }
+  ];
+  rdd := ui_cmd_apply_program(sc[..], att_and_del[..], true, 0, undo[..]);
+  #assert rdd.status == UICMD_STATUS_OK && sc[0].floor_count == 0 && sc[0].pane_count == 3;
+  #assert sc[0].panes[0].pane_id == 20 && sc[0].panes[0].focused;
+  #assert sc[0].panes[1].pane_id == 30 && !sc[0].panes[1].focused;
+  #assert sc[0].panes[2].pane_id == 40 && sc[0].panes[3].pane_id == 0;
+
+  // ASSET_SPAWN_3D attached to pane at p_idx == 0 (pane 20) succeeds
+  sp_idx0 := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, target_id = 20, mesh_id = 5, grid_x = 1, grid_z = 1 }];
+  #assert ui_cmd_apply_program(sc[..], sp_idx0[..], false, 1, undo[..]).status == UICMD_STATUS_OK;
+  #assert sc[0].floor_count == 1 && sc[0].floor_objs[0].pane_id == 20;
+
+  // Closing an unfocused pane does NOT steal focus from pane 20
+  close_unfocused := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 40 }];
+  #assert ui_cmd_apply_program(sc[..], close_unfocused[..], false, 2, undo[..]).status == UICMD_STATUS_OK;
+  #assert sc[0].pane_count == 2 && sc[0].panes[0].pane_id == 20 && sc[0].panes[0].focused && !sc[0].panes[1].focused;
+
+  // Closing the LAST remaining pane when pane_count becomes 0 does not underflow focus
+  close_two := [2] UiCmdInstruction.[
+    UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 30, confirm_flag = true },
+    UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 20 }
+  ];
+  #assert ui_cmd_apply_program(sc[..], close_two[..], true, 3, undo[..]).status == UICMD_STATUS_OK;
+  #assert sc[0].pane_count == 0 && sc[0].floor_count == 0 && !sc[0].panes[0].focused;
+
+  // Batch filter_kind == 0 (CHAT) and filter_zone == 0 (LEFT) + grid_x + s offset verification
+  sc2: [1] UiSceneState;
+  sc2[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = 255,
+    pane_count = 4,
+    next_id_seq = 1,
+  };
+  sc2[0].panes[0] = UiPaneSlot.{ pane_id = 1, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT };
+  sc2[0].panes[1] = UiPaneSlot.{ pane_id = 2, kind = UICMD_PANE_EDITOR, zone = UICMD_ZONE_LEFT };
+  sc2[0].panes[2] = UiPaneSlot.{ pane_id = 3, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_RIGHT };
+  sc2[0].panes[3] = UiPaneSlot.{ pane_id = 4, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_LEFT };
+
+  bf := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_PANE_BATCH,
+    every_nth = 1,
+    offset = 0,
+    filter_kind = UICMD_PANE_CHAT,
+    filter_zone = UICMD_ZONE_LEFT,
+    batch_sub_op = UICMD_OP_PANE_MINIMIZE,
+    min_mode = UICMD_MIN_FLOOR_3D,
+    mesh_id = 3,
+    grid_x = 10,
+    grid_z = -4,
+  }];
+  #assert ui_cmd_apply_program(sc2[..], bf[..], false, 0, undo[..]).status == UICMD_STATUS_OK;
+  #assert sc2[0].panes[0].state == UICMD_STATE_MINIMIZED_FLOOR_3D && sc2[0].panes[0].grid_x == 10;
+  #assert sc2[0].panes[1].state == UICMD_STATE_NORMAL;
+  #assert sc2[0].panes[2].state == UICMD_STATE_NORMAL;
+  #assert sc2[0].panes[3].state == UICMD_STATE_MINIMIZED_FLOOR_3D && sc2[0].panes[3].grid_x == 11;
+
+  // Exact refused_op and refused_target_id on every refusal branch
+  // Closing focused LAST pane in a 2-pane workspace shifts focus to index 0 (last - 1 == 0!)
+  two_p: [1] UiSceneState;
+  two_p[0] = UiSceneState.{ surface = UICMD_SURFACE_DESKTOP_3D, capabilities_mask = 255, pane_count = 2 };
+  two_p[0].panes[0] = UiPaneSlot.{ pane_id = 1, focused = false };
+  two_p[0].panes[1] = UiPaneSlot.{ pane_id = 2, focused = true };
+  cl_last := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 2 }];
+  _ = ui_cmd_apply_program(two_p[..], cl_last[..], false, 0, undo[..]);
+  #assert two_p[0].pane_count == 1 && two_p[0].panes[0].focused;
+
+  // Closing focused middle/end pane in a 3-pane workspace shifts focus to last - 1 == 1
+  three_p: [1] UiSceneState;
+  three_p[0] = UiSceneState.{ surface = UICMD_SURFACE_DESKTOP_3D, capabilities_mask = 255, pane_count = 3 };
+  three_p[0].panes[0] = UiPaneSlot.{ pane_id = 1, focused = false };
+  three_p[0].panes[1] = UiPaneSlot.{ pane_id = 2, focused = false };
+  three_p[0].panes[2] = UiPaneSlot.{ pane_id = 3, focused = true };
+  cl_3 := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 3 }];
+  _ = ui_cmd_apply_program(three_p[..], cl_3[..], false, 0, undo[..]);
+  #assert three_p[0].pane_count == 2 && !three_p[0].panes[0].focused && three_p[0].panes[1].focused;
+
+  // Modulo every 3rd pane (every_nth=3, offset=2) over 6 panes selects indices 2 and 5 ONLY
+  six_p: [1] UiSceneState;
+  six_p[0] = UiSceneState.{ surface = UICMD_SURFACE_DESKTOP_3D, capabilities_mask = 255, pane_count = 6 };
+  for q: 0..<6 {
+    six_p[0].panes[q] = UiPaneSlot.{ pane_id = q + 1, kind = UICMD_PANE_EDITOR, zone = UICMD_ZONE_CENTER };
+  }
+  mod3 := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_PANE_BATCH, every_nth = 3, offset = 2, filter_kind = -1, filter_zone = -1,
+    batch_sub_op = UICMD_OP_PANE_MOVE, zone = UICMD_ZONE_LEFT
+  }];
+  _ = ui_cmd_apply_program(six_p[..], mod3[..], false, 0, undo[..]);
+  #assert six_p[0].panes[0].zone == UICMD_ZONE_CENTER && six_p[0].panes[1].zone == UICMD_ZONE_CENTER;
+  #assert six_p[0].panes[2].zone == UICMD_ZONE_LEFT && six_p[0].panes[3].zone == UICMD_ZONE_CENTER;
+  #assert six_p[0].panes[4].zone == UICMD_ZONE_CENTER && six_p[0].panes[5].zone == UICMD_ZONE_LEFT;
+
+  unk_arr := [1] UiCmdInstruction.[UiCmdInstruction.{ op = 99 }];
+  r_unk_op := ui_cmd_apply_program(sc2[..], unk_arr[..], false, 0, undo[..]);
+  #assert r_unk_op.status == UICMD_STATUS_UNKNOWN_TARGET && r_unk_op.refused_op == 99;
+}
+
+#test "exact refusal fields, capacity boundaries (0 and max), and undo guard edges" {
+  undo: [1] UiUndoEntry;
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = 255,
+    pane_count = 2,
+    next_id_seq = 1,
+  };
+  sc[0].panes[0] = UiPaneSlot.{ pane_id = 7, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_CENTER, dirty = true };
+  sc[0].panes[1] = UiPaneSlot.{ pane_id = 8, kind = UICMD_PANE_DOC, zone = UICMD_ZONE_CENTER, dirty = true };
+
+  op1: [1] UiCmdInstruction;
+
+  op1[0] = UiCmdInstruction.{ op = 99 };
+  r := ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == 99;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = -1, zone = 0 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_MOVE && r.refused_target_id == -1;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = 999, zone = 0 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_MOVE && r.refused_target_id == 999;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MOVE, target_id = 7, zone = 99 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_MOVE && r.refused_target_id == 7;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 7, min_mode = 9 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_MINIMIZE && r.refused_target_id == 7;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 7, min_mode = UICMD_MIN_FLOOR_3D, grid_x = 99, grid_z = 0 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_MINIMIZE && r.refused_target_id == 7;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = 99 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_PANE_OPEN;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 7, confirm_flag = true };
+  r = ui_cmd_apply_program(sc[..], op1[..], true, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_DOC_DELETE && r.refused_target_id == 7;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 999, confirm_flag = true };
+  r = ui_cmd_apply_program(sc[..], op1[..], true, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_DOC_DELETE && r.refused_target_id == 999;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, grid_x = 0, grid_z = 99 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_ASSET_SPAWN_3D;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, target_id = 888, grid_x = 0, grid_z = 0 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == UICMD_OP_ASSET_SPAWN_3D && r.refused_target_id == 888;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_BATCH, every_nth = 0, offset = 0 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_INVALID_BATCH_BOUNDS && r.refused_op == UICMD_OP_PANE_BATCH;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_BATCH, every_nth = 1, offset = 0, filter_kind = -1, filter_zone = -1, batch_sub_op = 99 };
+  r = ui_cmd_apply_program(sc[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_UNKNOWN_TARGET && r.refused_op == 99;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 7, confirm_flag = false };
+  r = ui_cmd_apply_program(sc[..], op1[..], true, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_REQUIRES_CONFIRMATION && r.refused_op == UICMD_OP_PANE_CLOSE && r.refused_target_id == 7;
+
+  // Capacity ceilings check refused_op AND pre-existing undo cleared
+  full := sc;
+  full[0].config_count = UICMD_MAX_CONFIG_KEYS;
+  full[0].pane_count = UICMD_MAX_PANES;
+  full[0].floor_count = UICMD_MAX_FLOOR_OBJECTS;
+  for k: 0..<UICMD_MAX_FLOOR_OBJECTS {
+    full[0].floor_objs[k] = UiFloorSlot.{ obj_id = k + 1, pane_id = 500 + k, mesh_id = 1 };
+  }
+
+  // Exact upper bounds (config=16, pane=24, floor=24, ops=16) are VALID
+  ops16: [16] UiCmdInstruction;
+  for k: 0..<16 {
+    ops16[k] = UiCmdInstruction.{ op = UICMD_OP_PASSTHROUGH_TO_AGENT };
+  }
+  r_max_ok := ui_cmd_apply_program(full[..], ops16[..], false, 0, undo[..]);
+  #assert r_max_ok.status == UICMD_STATUS_OK && r_max_ok.passthrough && r_max_ok.applied_ops == 0 && !undo[0].valid;
+
+  // Exact zero bounds (config=0, pane=0, floor=0) are VALID
+  zero_sc: [1] UiSceneState;
+  zero_sc[0] = UiSceneState.{ surface = UICMD_SURFACE_DESKTOP_3D, capabilities_mask = 255 };
+  #assert ui_cmd_apply_program(zero_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_OK;
+
+  undo[0].valid = true;
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_OPEN, pane_kind = UICMD_PANE_CHAT };
+  r = ui_cmd_apply_program(full[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_CAPACITY_EXCEEDED && r.refused_op == UICMD_OP_PANE_OPEN && !undo[0].valid;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_FILE_OPEN };
+  r = ui_cmd_apply_program(full[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_CAPACITY_EXCEEDED && r.refused_op == UICMD_OP_FILE_OPEN;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_DOC_CREATE };
+  r = ui_cmd_apply_program(full[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_CAPACITY_EXCEEDED && r.refused_op == UICMD_OP_DOC_CREATE;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D };
+  r = ui_cmd_apply_program(full[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_CAPACITY_EXCEEDED && r.refused_op == UICMD_OP_ASSET_SPAWN_3D;
+
+  op1[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MINIMIZE, target_id = 7, min_mode = UICMD_MIN_FLOOR_3D, mesh_id = 1 };
+  r = ui_cmd_apply_program(full[..], op1[..], false, 0, undo[..]);
+  #assert r.status == UICMD_STATUS_CAPACITY_EXCEEDED && r.refused_op == UICMD_OP_PANE_MINIMIZE;
+
+  // Out-of-bounds header fields clear undo[0].valid and fail closed
+  undo[0].valid = true;
+  bad_sc := sc; bad_sc[0].surface = 9;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED && !undo[0].valid;
+  bad_sc = sc; bad_sc[0].config_count = -1;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  bad_sc = sc; bad_sc[0].config_count = 17;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  bad_sc = sc; bad_sc[0].pane_count = -1;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  bad_sc = sc; bad_sc[0].pane_count = 25;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  bad_sc = sc; bad_sc[0].floor_count = -1;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  bad_sc = sc; bad_sc[0].floor_count = 25;
+  #assert ui_cmd_apply_program(bad_sc[..], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  ops17: [17] UiCmdInstruction;
+  #assert ui_cmd_apply_program(sc[..], ops17[0..<0], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  #assert ui_cmd_apply_program(sc[..], ops17[..], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+
+  // Empty slice and valid/invalid undo checks independently
+  #assert ui_cmd_apply_program(sc[0..<0], ops16[0..<1], false, 0, undo[..]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+  #assert ui_cmd_apply_program(sc[..], ops16[0..<1], false, 0, undo[0..<0]).status == UICMD_STATUS_CAPACITY_EXCEEDED;
+
+  valid_undo := UiUndoEntry.{ valid = true, seq = 1, before_hash = ui_cmd_hash_scene(sc[0]), after_hash = ui_cmd_hash_scene(sc[0]), before_scene = sc[0] };
+  invalid_undo := UiUndoEntry.{ valid = false, seq = 1, before_hash = ui_cmd_hash_scene(sc[0]), after_hash = ui_cmd_hash_scene(sc[0]), before_scene = sc[0] };
+  bad_after_undo := valid_undo;
+  bad_after_undo.after_hash = bad_after_undo.after_hash ^ cast(u64) 1;
+  bad_before_undo := valid_undo;
+  bad_before_undo.before_hash = bad_before_undo.before_hash ^ cast(u64) 1;
+  #assert !ui_cmd_undo(sc[0..<0], valid_undo);
+  #assert !ui_cmd_undo(sc[..], invalid_undo);
+  #assert !ui_cmd_undo(sc[..], bad_after_undo);
+  #assert !ui_cmd_undo(sc[..], bad_before_undo);
+  #assert ui_cmd_undo(sc[..], valid_undo);
+}
+
+#forall "locked config keys never mutate and undo always restores exact hash" nth: 1..<6, off: 0..<5, lock_bit: 0..<2 {
+  sc: [1] UiSceneState;
+  sc[0] = UiSceneState.{
+    surface = UICMD_SURFACE_DESKTOP_3D,
+    capabilities_mask = 255,
+    config_count = 1,
+    pane_count = 5,
+    next_id_seq = 50,
+  };
+  sc[0].configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_VOICE, value_code = 0, locked = (lock_bit == 1) };
+  for i: 0..<5 {
+    sc[0].panes[i] = UiPaneSlot.{ pane_id = i + 1, kind = UICMD_PANE_EDITOR, zone = UICMD_ZONE_CENTER };
+  }
+  orig_hash := ui_cmd_hash_scene(sc[0]);
+  undo: [1] UiUndoEntry;
+
+  cfg_op := [1] UiCmdInstruction.[UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_VOICE, value_code = 1 }];
+  r := ui_cmd_apply_program(sc[..], cfg_op[..], false, -2, undo[..]);
+  if lock_bit == 1 {
+    #assert r.status == UICMD_STATUS_LOCKED_CONFIG;
+    #assert sc[0].configs[0].value_code == 0;
+    #assert ui_cmd_hash_scene(sc[0]) == orig_hash;
+  } else {
+    #assert r.status == UICMD_STATUS_OK && undo[0].seq == 1;
+    #assert sc[0].configs[0].value_code == 1;
+    #assert ui_cmd_undo(sc[..], undo[0]);
+    #assert ui_cmd_hash_scene(sc[0]) == orig_hash;
+  }
+
+  b_op := [1] UiCmdInstruction.[UiCmdInstruction.{
+    op = UICMD_OP_PANE_BATCH,
+    every_nth = nth,
+    offset = off,
+    filter_kind = -1,
+    filter_zone = -1,
+    batch_sub_op = UICMD_OP_PANE_MINIMIZE,
+    min_mode = UICMD_MIN_FLOOR_3D,
+    mesh_id = 2,
+    grid_x = 0,
+    grid_z = 0
+  }];
+  rb := ui_cmd_apply_program(sc[..], b_op[..], false, 0, undo[..]);
+  if off >= nth {
+    #assert rb.status == UICMD_STATUS_INVALID_BATCH_BOUNDS;
+    #assert ui_cmd_hash_scene(sc[0]) == orig_hash;
+  } else {
+    #assert rb.status == UICMD_STATUS_OK && undo[0].seq == 1;
+    #assert ui_cmd_undo(sc[..], undo[0]);
+    #assert ui_cmd_hash_scene(sc[0]) == orig_hash;
+  }
+}

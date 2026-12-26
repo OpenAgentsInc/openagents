@@ -1,0 +1,374 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "oa.ui.cmd.v1",
+  "title": "OpenAgents Zeratul Cross-Surface JARVIS UI Navigation IR & Scene Snapshot",
+  "note": "Pinned profile for #authority runtime/local/ui/ui-cmd-policy.coax (GitHub #15092): unified cross-surface scene snapshot, typed UI command program, structured policy refusals, and deterministic undo journal across Desktop 3D, Psionic Code TUI, and Mobile Pure-GPU 3D.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "kind"],
+  "properties": {
+    "schema": { "const": "oa.ui.cmd.v1" },
+    "kind": { "enum": ["scene_snapshot", "program", "outcome"] },
+    "scene": { "$ref": "#/$defs/UiSceneSnapshot" },
+    "program": { "$ref": "#/$defs/UiCmdProgram" },
+    "outcome": { "$ref": "#/$defs/UiCmdOutcome" }
+  },
+  "$defs": {
+    "UiSurface": {
+      "type": "string",
+      "enum": ["desktop_3d", "tui", "mobile_3d"]
+    },
+    "UiCapability": {
+      "type": "string",
+      "enum": [
+        "panes",
+        "voice",
+        "hand_tracking",
+        "theme_color",
+        "floor_dock_3d",
+        "browser_pane",
+        "doc_crud",
+        "3d_mesh_spawn"
+      ]
+    },
+    "UiPaneKind": {
+      "type": "string",
+      "enum": ["chat", "editor", "browser", "terminal", "model_3d", "doc", "diff", "inspector"]
+    },
+    "UiZone": {
+      "type": "string",
+      "enum": ["left", "center", "right", "bottom", "floating", "floor"]
+    },
+    "UiPaneState": {
+      "type": "string",
+      "enum": ["normal", "maximized", "minimized_icon", "minimized_floor_3d"]
+    },
+    "UiConfigEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "locked", "type"],
+      "properties": {
+        "value": { "type": ["string", "boolean", "number"] },
+        "locked": { "type": "boolean" },
+        "type": { "enum": ["boolean", "string", "enum", "number"] },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "UiPaneSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "idx", "kind", "title", "zone", "state", "focused"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "idx": { "type": "integer", "minimum": 0, "maximum": 63 },
+        "kind": { "$ref": "#/$defs/UiPaneKind" },
+        "title": { "type": "string", "maxLength": 256 },
+        "zone": { "$ref": "#/$defs/UiZone" },
+        "state": { "$ref": "#/$defs/UiPaneState" },
+        "focused": { "type": "boolean" },
+        "dirty": { "type": "boolean" },
+        "doc_id": { "type": "string", "maxLength": 64 },
+        "content_summary": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "UiFloorObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "mesh_id", "grid_pos"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "pane_id": { "type": ["string", "null"], "maxLength": 64 },
+        "mesh_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mesh_prompt": { "type": "string", "maxLength": 256 },
+        "grid_pos": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": -64, "maximum": 64 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "UiSceneSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surface", "capabilities", "config", "panes", "floor_objects"],
+      "properties": {
+        "surface": { "$ref": "#/$defs/UiSurface" },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiCapability" },
+          "maxItems": 16
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/UiConfigEntry" }
+        },
+        "panes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiPaneSnapshot" },
+          "maxItems": 24
+        },
+        "floor_objects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiFloorObject" },
+          "maxItems": 24
+        }
+      }
+    },
+    "UiMinimizeStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["icon", "floor_3d_object"] },
+        "mesh_id": { "type": "string", "maxLength": 128 },
+        "mesh_prompt": { "type": "string", "maxLength": 256 },
+        "floor_slot": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": -64, "maximum": 64 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "UiPaneSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "every_nth": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 63 },
+        "kind": { "$ref": "#/$defs/UiPaneKind" },
+        "zone": { "$ref": "#/$defs/UiZone" },
+        "query": { "type": "string", "maxLength": 256 },
+        "ids": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 },
+          "maxItems": 24
+        }
+      }
+    },
+    "UiBatchSubAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "enum": [
+            "pane.move",
+            "pane.maximize",
+            "pane.restore",
+            "pane.minimize",
+            "pane.close"
+          ]
+        },
+        "zone": { "$ref": "#/$defs/UiZone" },
+        "style": { "$ref": "#/$defs/UiMinimizeStyle" },
+        "confirm": { "type": "boolean" }
+      }
+    },
+    "UiCmdOp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "enum": [
+            "config.set",
+            "config.explain",
+            "pane.open",
+            "pane.batch",
+            "pane.move",
+            "pane.maximize",
+            "pane.restore",
+            "pane.minimize",
+            "pane.close",
+            "file.open",
+            "doc.create",
+            "doc.delete",
+            "asset.spawn_3d",
+            "passthrough_to_agent"
+          ]
+        },
+        "key": { "type": "string", "maxLength": 64 },
+        "value": { "type": ["string", "boolean", "number"] },
+        "only_configurable": { "type": "boolean" },
+        "filter": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 256 },
+        "zone": { "$ref": "#/$defs/UiZone" },
+        "as": { "type": "string", "maxLength": 64 },
+        "target": { "type": "string", "maxLength": 64 },
+        "select": { "$ref": "#/$defs/UiPaneSelector" },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiBatchSubAction" },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "style": { "$ref": "#/$defs/UiMinimizeStyle" },
+        "confirm": { "type": "boolean" },
+        "path": { "type": "string", "maxLength": 1024 },
+        "prompt": { "type": "string", "maxLength": 256 },
+        "mesh_id": { "type": "string", "maxLength": 128 },
+        "attach_to_pane": { "type": "string", "maxLength": 64 },
+        "floor_slot": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": -64, "maximum": 64 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reason": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "UiCmdProgram": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "ops"],
+      "properties": {
+        "schema": { "const": "oa.ui.cmd.v1" },
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UiCmdOp" },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "confirmation_token": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "UiCmdRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "LockedConfig",
+            "UnsupportedOnSurface",
+            "RequiresConfirmation",
+            "InvalidBatchBounds",
+            "UnknownTarget",
+            "SceneCapacityExceeded"
+          ]
+        },
+        "key": { "type": "string", "maxLength": 64 },
+        "configurable_keys": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "op": { "type": "string", "maxLength": 64 },
+        "surface": { "$ref": "#/$defs/UiSurface" },
+        "target": { "type": "string", "maxLength": 64 },
+        "every_nth": { "type": "integer" },
+        "offset": { "type": "integer" }
+      }
+    },
+    "UiUndoRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "before_hash", "after_hash", "applied_ops"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "before_hash": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "after_hash": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "applied_ops": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "UiCmdOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "passthrough"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "passthrough": { "type": "boolean" },
+        "passthrough_reason": { "type": "string", "maxLength": 512 },
+        "configurable_keys": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "locked_keys": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "refusal": { "$ref": "#/$defs/UiCmdRefusal" },
+        "undo": { "$ref": "#/$defs/UiUndoRecord" },
+        "scene": { "$ref": "#/$defs/UiSceneSnapshot" }
+      }
+    }
+  },
+  "golden": {
+    "schema": "oa.ui.cmd.v1",
+    "kind": "program",
+    "scene": {
+      "surface": "desktop_3d",
+      "capabilities": [
+        "panes",
+        "voice",
+        "hand_tracking",
+        "theme_color",
+        "floor_dock_3d",
+        "browser_pane",
+        "doc_crud",
+        "3d_mesh_spawn"
+      ],
+      "config": {
+        "voice_enabled": { "value": false, "locked": false, "type": "boolean" },
+        "hand_tracking": { "value": false, "locked": false, "type": "boolean" },
+        "theme_accent": {
+          "value": "ice",
+          "locked": false,
+          "type": "enum",
+          "options": ["ice", "pink", "amber", "emerald"]
+        },
+        "permission_mode_default": {
+          "value": "bypassPermissions",
+          "locked": true,
+          "type": "string"
+        }
+      },
+      "panes": [
+        {
+          "id": "p1",
+          "idx": 0,
+          "kind": "chat",
+          "title": "Zeratul",
+          "zone": "center",
+          "state": "normal",
+          "focused": true
+        },
+        {
+          "id": "p2",
+          "idx": 1,
+          "kind": "model_3d",
+          "title": "PQ4A Weights",
+          "zone": "right",
+          "state": "normal",
+          "focused": false,
+          "content_summary": "3D visualization of model layers"
+        }
+      ],
+      "floor_objects": []
+    },
+    "program": {
+      "schema": "oa.ui.cmd.v1",
+      "ops": [
+        { "op": "config.set", "key": "voice_enabled", "value": true },
+        { "op": "config.set", "key": "hand_tracking", "value": true },
+        { "op": "config.set", "key": "theme_accent", "value": "pink" },
+        { "op": "pane.open", "kind": "browser", "title": "Browser", "zone": "right", "as": "$b1" },
+        {
+          "op": "pane.minimize",
+          "target": "$b1",
+          "style": {
+            "mode": "floor_3d_object",
+            "mesh_id": "dog",
+            "mesh_prompt": "3D model of a dog",
+            "floor_slot": [2, -1]
+          }
+        }
+      ]
+    }
+  }
+}

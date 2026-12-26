@@ -197,7 +197,8 @@ extension PureGpuZeratulViewController {
         let composerTop = vh - (kb > 0 ? kb + 6 : bottomSafe + 6) - compHeightPt
         let voiceCardH: Float = 92
         let voiceDockOffset: Float = voiceCardAnim * (voiceCardH + 10)
-        let scrollClip = SIMD4<Float>(0, headerBottom, vw, composerTop - 8 - voiceDockOffset)
+        let jarvisDockH: Float = currentJarvisDockHeightPt
+        let scrollClip = SIMD4<Float>(0, headerBottom, vw, composerTop - 8 - voiceDockOffset - jarvisDockH)
         let scrollVisH = max(scrollClip.w - scrollClip.y, 120)
 
         @inline(__always) func pushSlab(
@@ -811,6 +812,27 @@ extension PureGpuZeratulViewController {
             hitVoiceRibbonRect = .zero
         }
 
+        if jarvisDockH > 0 {
+            let dockTop = composerTop - voiceDockOffset - jarvisDockH
+            renderJarvisPureGpuFloorDock(
+                vw: vw,
+                dockTop: dockTop,
+                fullClip: fullClip,
+                atlas: atlas,
+                pushSlab: { x, y, w, h, clip, fill, acc, rad, bev, prs, knd, mrp, shn, brd, rng in
+                    pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: acc, radius: rad, bevel: bev, press: prs, kind: knd, morph: mrp, sheen: shn, border: brd, ringProg: rng)
+                },
+                pushText: { txt, x, by, st, col, clip in
+                    pushText(txt, x: x, baselineY: by, style: st, color: col, clip: clip)
+                }
+            )
+        } else {
+            hitJarvisFloorRects.removeAll(keepingCapacity: true)
+            hitJarvisConfirmAcceptRect = .zero
+            hitJarvisConfirmCancelRect = .zero
+            hitJarvisUndoRect = .zero
+        }
+
         if isVoiceDictating {
             hitMicRect = .zero
             hitSendRect = .zero
@@ -1265,11 +1287,12 @@ extension PureGpuZeratulViewController {
             ? max(0.24, min(0.95, 0.24 + voiceEnergyLive * 0.72))
             : (voiceModePinned ? 0.16 : (sessionStatus == "running" ? 0.30 : 0.06))
         let useLiveSpectrum = isVoiceDictating
+        let dynAccent = activeJarvisAccentColor
         var uniforms = Uniforms(
             viewportPt: SIMD2<Float>(vw, vh),
             time: elapsed,
             reducedMotion: reducedMotion ? 1.0 : 0.0,
-            accentR: cAccent.x, accentG: cAccent.y, accentB: cAccent.z,
+            accentR: dynAccent.x, accentG: dynAccent.y, accentB: dynAccent.z,
             voiceEnergy: uniformVoiceEnergy,
             voiceBars0: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[0], voiceBarsSmooth[1], voiceBarsSmooth[2], voiceBarsSmooth[3]) : SIMD4<Float>(-1, -1, -1, -1),
             voiceBars1: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[4], voiceBarsSmooth[5], voiceBarsSmooth[6], voiceBarsSmooth[7]) : SIMD4<Float>(-1, -1, -1, -1),
@@ -1466,6 +1489,12 @@ extension PureGpuZeratulViewController {
 
         if hasUndo && !hitUndoRect.isEmpty {
             els.append(makeEl(label: "Undo", id: "zeratul-voice-undo", rect: hitUndoRect))
+        }
+        for jf in hitJarvisFloorRects {
+            els.append(makeEl(label: "Restore 3D pane", id: "zeratul-jarvis-floor-\(jf.idx)", rect: jf.rect))
+        }
+        if !hitJarvisConfirmAcceptRect.isEmpty {
+            els.append(makeEl(label: "Confirm", id: "zeratul-jarvis-confirm", rect: hitJarvisConfirmAcceptRect))
         }
 
         if isVoiceDictating {

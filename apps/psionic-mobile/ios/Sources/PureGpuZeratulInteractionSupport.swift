@@ -78,8 +78,32 @@ extension PureGpuZeratulViewController {
         if isVoiceDictating {
             if hitVoiceCancelRect.insetBy(dx: -8, dy: -8).contains(pt) { return .voiceCancelBtn }
             if hitVoiceDoneRect.insetBy(dx: -8, dy: -8).contains(pt) { return .voiceDoneBtn }
-            if !hitVoiceRibbonRect.isEmpty && hitVoiceRibbonRect.contains(pt) { return .voiceRibbonCard }
+            if !hitJarvisConfirmAcceptRect.isEmpty && hitJarvisConfirmAcceptRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisConfirmAccept
+        }
+        if !hitJarvisConfirmCancelRect.isEmpty && hitJarvisConfirmCancelRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisConfirmCancel
+        }
+        if !hitJarvisUndoRect.isEmpty && hitJarvisUndoRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisUndoBtn
+        }
+        for jf in hitJarvisFloorRects where jf.rect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisFloorSlot(jf.idx)
+        }
+        if !hitVoiceRibbonRect.isEmpty && hitVoiceRibbonRect.contains(pt) { return .voiceRibbonCard }
             return .none
+        }
+        if !hitJarvisConfirmAcceptRect.isEmpty && hitJarvisConfirmAcceptRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisConfirmAccept
+        }
+        if !hitJarvisConfirmCancelRect.isEmpty && hitJarvisConfirmCancelRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisConfirmCancel
+        }
+        if !hitJarvisUndoRect.isEmpty && hitJarvisUndoRect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisUndoBtn
+        }
+        for jf in hitJarvisFloorRects where jf.rect.insetBy(dx: -4, dy: -4).contains(pt) {
+            return .jarvisFloorSlot(jf.idx)
         }
         if !hitVoiceRibbonRect.isEmpty && hitVoiceRibbonRect.contains(pt) { return .voiceRibbonCard }
         if hitNewRect.insetBy(dx: -6, dy: -6).contains(pt) { return .newThreadBtn }
@@ -272,6 +296,22 @@ extension PureGpuZeratulViewController {
             respondZeratulVisualConsent(shareOnce: true)
         case .voiceCallConsentDecline:
             respondZeratulVisualConsent(shareOnce: false)
+        case .jarvisFloorSlot(let idx):
+            if cui3d_bridge_jarvis_restore_floor_slot(Int32(idx)) {
+                appendJarvisSystemNote("Restored pane from 3D floor grid.")
+            }
+        case .jarvisConfirmAccept:
+            if cui3d_bridge_jarvis_confirm_pending() == 0 {
+                appendJarvisSystemNote("Confirmed workspace changes.")
+            }
+        case .jarvisConfirmCancel:
+            if cui3d_bridge_jarvis_cancel_pending() {
+                appendJarvisSystemNote("Cancelled destructive action.")
+            }
+        case .jarvisUndoBtn:
+            if cui3d_bridge_jarvis_undo_last() {
+                appendJarvisSystemNote("Undid last workspace action.")
+            }
         case .micBtn:
             cancelMicLongPressTimer()
             if !voiceSlideCancelled {

@@ -1,0 +1,219 @@
+#test "zwb3d init, pink accent, voice toggle, and locked base config refusal" {
+  #assert zwb3d_schema_id() == "oa.ui.cmd.v1";
+  empty_wb: [1] MobileJarvisWorkbench;
+  #assert !zwb3d_init(empty_wb[0..<0], true);
+
+  wb: [1] MobileJarvisWorkbench;
+  #assert zwb3d_init(wb[..], true);
+  #assert wb[0].jarvis_enabled;
+  #assert !wb[0].has_pending_confirm;
+  #assert wb[0].pending_ops_count == 0;
+  #assert wb[0].last_status == UICMD_STATUS_OK;
+  #assert wb[0].scene.surface == UICMD_SURFACE_MOBILE_3D;
+  #assert wb[0].scene.config_count == 5;
+  #assert wb[0].scene.configs[0].key_id == UICMD_CFG_VOICE && wb[0].scene.configs[0].value_code == 0 && !wb[0].scene.configs[0].locked;
+  #assert wb[0].scene.configs[1].key_id == UICMD_CFG_HAND_TRACKING && wb[0].scene.configs[1].value_code == 0 && !wb[0].scene.configs[1].locked;
+  #assert wb[0].scene.configs[2].key_id == UICMD_CFG_THEME_ACCENT && wb[0].scene.configs[2].value_code == ZWB3D_ACCENT_ICE && !wb[0].scene.configs[2].locked;
+  #assert wb[0].scene.configs[3].key_id == UICMD_CFG_REDUCED_MOTION && wb[0].scene.configs[3].value_code == 0 && !wb[0].scene.configs[3].locked;
+  #assert wb[0].scene.configs[4].key_id == UICMD_CFG_PERMISSION_DEFAULT && wb[0].scene.configs[4].value_code == 1 && wb[0].scene.configs[4].locked;
+
+  #assert wb[0].scene.pane_count == 4;
+  #assert wb[0].scene.panes[0].pane_id == 1 && wb[0].scene.panes[0].kind == UICMD_PANE_CHAT && wb[0].scene.panes[0].zone == UICMD_ZONE_CENTER && wb[0].scene.panes[0].focused && !wb[0].scene.panes[0].dirty;
+  #assert wb[0].scene.panes[1].pane_id == 2 && wb[0].scene.panes[1].kind == UICMD_PANE_MODEL_3D && wb[0].scene.panes[1].zone == UICMD_ZONE_RIGHT && !wb[0].scene.panes[1].focused && !wb[0].scene.panes[1].dirty;
+  #assert wb[0].scene.panes[2].pane_id == 3 && wb[0].scene.panes[2].kind == UICMD_PANE_EDITOR && wb[0].scene.panes[2].zone == UICMD_ZONE_LEFT && !wb[0].scene.panes[2].focused && !wb[0].scene.panes[2].dirty;
+  #assert wb[0].scene.panes[3].pane_id == 4 && wb[0].scene.panes[3].kind == UICMD_PANE_DOC && wb[0].scene.panes[3].zone == UICMD_ZONE_RIGHT && !wb[0].scene.panes[3].focused && wb[0].scene.panes[3].dirty;
+  #assert wb[0].scene.floor_count == 0;
+  #assert wb[0].scene.next_id_seq == 5;
+
+  #assert !zwb3d_voice_is_enabled(wb[0]);
+  #assert zwb3d_active_accent_code(wb[0]) == ZWB3D_ACCENT_ICE;
+
+  // Check all 6 Darklit v2 accent RGB channels with tight bounds
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 0) > 0.41 && zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 0) < 0.43 && zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 1) > 0.76 && zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 1) < 0.77 && zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 2) > 0.84 && zwb3d_accent_rgb(ZWB3D_ACCENT_ICE, 2) < 0.85;
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 0) > 0.95 && zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 0) < 0.96 && zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 1) > 0.44 && zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 1) < 0.45 && zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 2) > 0.71 && zwb3d_accent_rgb(ZWB3D_ACCENT_PINK, 2) < 0.72;
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 0) > 0.96 && zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 0) < 0.97 && zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 1) > 0.61 && zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 1) < 0.63 && zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 2) > 0.04 && zwb3d_accent_rgb(ZWB3D_ACCENT_AMBER, 2) < 0.05;
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 0) > 0.28 && zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 0) < 0.30 && zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 1) > 0.87 && zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 1) < 0.88 && zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 2) > 0.50 && zwb3d_accent_rgb(ZWB3D_ACCENT_EMERALD, 2) < 0.51;
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 0) > 0.65 && zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 0) < 0.66 && zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 1) > 0.54 && zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 1) < 0.55 && zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 2) > 0.97 && zwb3d_accent_rgb(ZWB3D_ACCENT_VIOLET, 2) < 0.99;
+  #assert zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 0) > 0.94 && zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 0) < 0.95 && zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 1) > 0.39 && zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 1) < 0.40 && zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 2) > 0.34 && zwb3d_accent_rgb(ZWB3D_ACCENT_CORAL, 2) < 0.35;
+
+  // Fallback when config_count == 0 and when THEME_ACCENT is at slot 0
+  empty_cfg := wb[0];
+  empty_cfg.scene.config_count = 0;
+  #assert zwb3d_active_accent_code(empty_cfg) == ZWB3D_ACCENT_ICE;
+  #assert !zwb3d_voice_is_enabled(empty_cfg);
+
+  slot0_accent := wb[0];
+  slot0_accent.scene.config_count = 1;
+  slot0_accent.scene.configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_THEME_ACCENT, value_code = ZWB3D_ACCENT_AMBER, locked = false };
+  #assert zwb3d_active_accent_code(slot0_accent) == ZWB3D_ACCENT_AMBER;
+
+  // Voice + Pink accent + Reduced motion (4 ops boundary!)
+  ops: [4] UiCmdInstruction;
+  ops[0] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_VOICE, value_code = 1 };
+  ops[1] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_THEME_ACCENT, value_code = ZWB3D_ACCENT_PINK };
+  ops[2] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_REDUCED_MOTION, value_code = 1 };
+  ops[3] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_EXPLAIN };
+  #assert zwb3d_apply_ops(wb[..], ops[..], false) == UICMD_STATUS_OK;
+  #assert wb[0].last_status == UICMD_STATUS_OK;
+  #assert wb[0].last_undo.seq == 1;
+  #assert zwb3d_voice_is_enabled(wb[0]);
+  #assert zwb3d_active_accent_code(wb[0]) == ZWB3D_ACCENT_PINK;
+
+  // Hand tracking is unsupported on mobile_3d
+  hand_op: [1] UiCmdInstruction;
+  hand_op[0] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_HAND_TRACKING, value_code = 1 };
+  #assert zwb3d_apply_ops(wb[..], hand_op[..], false) == UICMD_STATUS_UNSUPPORTED_SURFACE;
+  #assert wb[0].last_status == UICMD_STATUS_UNSUPPORTED_SURFACE;
+
+  // Locked base permission_mode_default refuses override
+  lock_op: [1] UiCmdInstruction;
+  lock_op[0] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_SET, key_id = UICMD_CFG_PERMISSION_DEFAULT, value_code = 99 };
+  #assert zwb3d_apply_ops(wb[..], lock_op[..], false) == UICMD_STATUS_LOCKED_CONFIG;
+  #assert wb[0].last_status == UICMD_STATUS_LOCKED_CONFIG;
+}
+
+#test "zwb3d open browser, minimize as 3D dog on floor grid, tap restore, confirm delete, and undo" {
+  wb: [1] MobileJarvisWorkbench;
+  #assert zwb3d_init(wb[..], true);
+
+  // Bounds checks on apply_ops
+  five_ops: [5] UiCmdInstruction;
+  #assert zwb3d_apply_ops(wb[0..<0], five_ops[0..<1], false) == UICMD_STATUS_CAPACITY_EXCEEDED;
+  #assert zwb3d_apply_ops(wb[..], five_ops[0..<0], false) == UICMD_STATUS_CAPACITY_EXCEEDED;
+  #assert zwb3d_apply_ops(wb[..], five_ops[..], false) == UICMD_STATUS_CAPACITY_EXCEEDED;
+
+  // Minimize pane_id == 1 (first pane!) to floor 3D and restore it -> kills pid <= 0 -> pid <= 1 mutant!
+  min_p1: [1] UiCmdInstruction;
+  min_p1[0] = UiCmdInstruction.{
+    op = UICMD_OP_PANE_MINIMIZE,
+    target_id = 1,
+    min_mode = UICMD_MIN_FLOOR_3D,
+    mesh_id = ZWB3D_MESH_DOG,
+  };
+  #assert zwb3d_apply_ops(wb[..], min_p1[..], false) == UICMD_STATUS_OK;
+  #assert wb[0].scene.floor_count == 1;
+  #assert wb[0].scene.floor_objs[0].pane_id == 1;
+  // Stale slot past floor_count must still be rejected!
+  wb[0].scene.floor_objs[1].pane_id = 2;
+  #assert !zwb3d_restore_floor_slot(wb[..], 1);
+  wb[0].scene.floor_objs[1].pane_id = 0;
+  #assert zwb3d_restore_floor_slot(wb[..], 0);
+  #assert wb[0].scene.floor_count == 0;
+
+  // Open browser ($p1 = -1) + minimize as 3D dog on floor grid -> new pane gets pane_id == 6 (since next_id_seq advanced)
+  chain: [2] UiCmdInstruction;
+  chain[0] = UiCmdInstruction.{
+    op = UICMD_OP_PANE_OPEN,
+    pane_kind = UICMD_PANE_BROWSER,
+    zone = UICMD_ZONE_CENTER,
+    alias_id = -1,
+  };
+  chain[1] = UiCmdInstruction.{
+    op = UICMD_OP_PANE_MINIMIZE,
+    target_id = -1,
+    min_mode = UICMD_MIN_FLOOR_3D,
+    mesh_id = ZWB3D_MESH_DOG,
+    grid_x = 0,
+    grid_z = 0,
+  };
+  #assert zwb3d_apply_ops(wb[..], chain[..], false) == UICMD_STATUS_OK;
+  #assert wb[0].scene.pane_count == 5;
+  #assert wb[0].scene.panes[4].pane_id == 7;
+  #assert wb[0].scene.floor_count == 1;
+  #assert wb[0].scene.floor_objs[0].mesh_id == ZWB3D_MESH_DOG;
+  #assert wb[0].scene.panes[4].state == UICMD_STATE_MINIMIZED_FLOOR_3D;
+
+  // Floor card X geometry & exact arithmetic
+  #assert zwb3d_floor_card_x(-1, 1, 390.0, 108.0, 8.0) == 16.0;
+  #assert zwb3d_floor_card_x(1, 1, 390.0, 108.0, 8.0) == 16.0;
+  #assert zwb3d_floor_card_x(0, 0, 390.0, 108.0, 8.0) == 16.0;
+  x0 := zwb3d_floor_card_x(0, 2, 390.0, 108.0, 8.0);
+  x1 := zwb3d_floor_card_x(1, 2, 390.0, 108.0, 8.0);
+  #assert x0 > 82.99 && x0 < 83.01;
+  #assert x1 > 198.99 && x1 < 199.01;
+  narrow_x := zwb3d_floor_card_x(0, 4, 200.0, 100.0, 8.0);
+  #assert narrow_x == 12.0;
+
+  // Restore floor slot bounds + valid restore
+  #assert !zwb3d_restore_floor_slot(wb[0..<0], 0);
+  #assert !zwb3d_restore_floor_slot(wb[..], -1);
+  #assert zwb3d_restore_floor_slot(wb[..], 0);
+  #assert wb[0].scene.floor_count == 0;
+  #assert wb[0].scene.panes[4].state == UICMD_STATE_NORMAL;
+
+  // Standalone 3D spawn (pane_id == 0) and negative pane_id -> restore_floor_slot returns false cleanly
+  sp: [1] UiCmdInstruction;
+  sp[0] = UiCmdInstruction.{ op = UICMD_OP_ASSET_SPAWN_3D, mesh_id = ZWB3D_MESH_TOTEM, grid_x = 2, grid_z = 1 };
+  #assert zwb3d_apply_ops(wb[..], sp[..], false) == UICMD_STATUS_OK;
+  #assert wb[0].scene.floor_count == 1;
+  #assert !zwb3d_restore_floor_slot(wb[..], 0);
+  #assert wb[0].last_status == UICMD_STATUS_OK;
+  wb[0].scene.floor_objs[0].pane_id = -1;
+  #assert !zwb3d_restore_floor_slot(wb[..], 0);
+  wb[0].scene.floor_objs[0].pane_id = 0;
+
+  // confirm_pending guard edges (has_pending_confirm == false, count == 0, count == 5, count == 1, count == 4)
+  #assert zwb3d_confirm_pending(wb[0..<0]) == UICMD_STATUS_CAPACITY_EXCEEDED;
+  #assert zwb3d_confirm_pending(wb[..]) == UICMD_STATUS_UNKNOWN_TARGET;
+  bad_pend := wb[0];
+  bad_pend.has_pending_confirm = true;
+  bad_pend.pending_ops_count = 0;
+  bp_box: [1] MobileJarvisWorkbench;
+  bp_box[0] = bad_pend;
+  #assert zwb3d_confirm_pending(bp_box[..]) == UICMD_STATUS_UNKNOWN_TARGET;
+  bp_box[0].pending_ops_count = 5;
+  #assert zwb3d_confirm_pending(bp_box[..]) == UICMD_STATUS_UNKNOWN_TARGET;
+  bp_box[0].has_pending_confirm = false;
+  bp_box[0].pending_ops_count = 2;
+  #assert zwb3d_confirm_pending(bp_box[..]) == UICMD_STATUS_UNKNOWN_TARGET;
+
+  #assert !zwb3d_cancel_pending(wb[0..<0]);
+  #assert !zwb3d_cancel_pending(wb[..]);
+
+  // 1-op destructive delete -> pending_ops_count == 1 -> cancel -> re-queue -> confirm 1-op!
+  del1: [1] UiCmdInstruction;
+  del1[0] = UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 4, confirm_flag = true };
+  #assert zwb3d_apply_ops(wb[..], del1[..], false) == UICMD_STATUS_REQUIRES_CONFIRMATION;
+  #assert wb[0].has_pending_confirm && wb[0].pending_ops_count == 1;
+  #assert zwb3d_cancel_pending(wb[..]);
+  #assert !wb[0].has_pending_confirm && wb[0].pending_ops_count == 0;
+  #assert zwb3d_apply_ops(wb[..], del1[..], false) == UICMD_STATUS_REQUIRES_CONFIRMATION;
+  #assert zwb3d_confirm_pending(wb[..]) == UICMD_STATUS_OK;
+  #assert zwb3d_undo_last(wb[..]);
+
+  // 4-op destructive chain -> pending_ops_count == 4 -> confirm -> verify cleared
+  dchain: [4] UiCmdInstruction;
+  dchain[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_MAXIMIZE, target_id = 2 };
+  dchain[1] = UiCmdInstruction.{ op = UICMD_OP_DOC_DELETE, target_id = 4, confirm_flag = true };
+  dchain[2] = UiCmdInstruction.{ op = UICMD_OP_DOC_CREATE, zone = UICMD_ZONE_RIGHT, alias_id = -2 };
+  dchain[3] = UiCmdInstruction.{ op = UICMD_OP_CONFIG_EXPLAIN };
+  #assert zwb3d_apply_ops(wb[..], dchain[..], false) == UICMD_STATUS_REQUIRES_CONFIRMATION;
+  #assert wb[0].has_pending_confirm && wb[0].pending_ops_count == 4;
+  #assert zwb3d_confirm_pending(wb[..]) == UICMD_STATUS_OK;
+  #assert !wb[0].has_pending_confirm && wb[0].pending_ops_count == 0;
+  #assert wb[0].scene.panes[1].state == UICMD_STATE_MAXIMIZED;
+
+  // Undo while another pending confirmation is queued clears pending state and invalidates last_undo
+  del_again: [1] UiCmdInstruction;
+  del_again[0] = UiCmdInstruction.{ op = UICMD_OP_PANE_CLOSE, target_id = 1 };
+  // First set a pending confirmation on a fresh dirty doc to verify undo clears pending state
+  wb[0].has_pending_confirm = true;
+  wb[0].pending_ops_count = 1;
+  #assert !zwb3d_undo_last(wb[0..<0]);
+  #assert zwb3d_undo_last(wb[..]);
+  #assert !wb[0].last_undo.valid;
+  #assert !wb[0].has_pending_confirm;
+  #assert wb[0].pending_ops_count == 0;
+  #assert wb[0].scene.panes[1].state == UICMD_STATE_NORMAL;
+  #assert !zwb3d_undo_last(wb[..]);
+
+  // Apply non-destructive op while pending confirmation exists -> clears pending_ops_count
+  wb[0].has_pending_confirm = true;
+  wb[0].pending_ops_count = 2;
+  #assert zwb3d_apply_ops(wb[..], del_again[..], false) == UICMD_STATUS_OK;
+  #assert !wb[0].has_pending_confirm && wb[0].pending_ops_count == 0;
+
+  // Corrupted hash fails undo closed
+  wb[0].scene.pane_count = 1;
+  #assert !zwb3d_undo_last(wb[..]);
+}

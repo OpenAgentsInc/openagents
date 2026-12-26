@@ -2,6 +2,12 @@
 import { inspectPdfBuffer } from "@openagentsinc/agent"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
+  createDefaultDesktop3dSceneFromSnapshot,
+  planUiJarvisUtterance,
+  resolveUiJarvisConfig,
+  type UiSceneSnapshot
+} from "@openagentsinc/shared/ui-jarvis.ts"
+import {
   buildTaskWithComposerContext
 } from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
@@ -729,6 +735,48 @@ export function handleDesktopMessageWithContext(
             ...(snap.dtype !== undefined ? { dtype: snap.dtype } : {})
           })
         }
+        return
+      }
+      if (method === "jarvis.planUiCmd") {
+        const invokeParams =
+          typeof body["params"] === "object" &&
+          body["params"] !== null &&
+          !Array.isArray(body["params"])
+            ? (body["params"] as Record<string, unknown>)
+            : body
+        const utterance =
+          typeof invokeParams["utterance"] === "string" ? invokeParams["utterance"].trim() : ""
+        const cfg = resolveUiJarvisConfig({
+          ...(typeof invokeParams["enabled"] === "boolean"
+            ? { enabled: invokeParams["enabled"] }
+            : {})
+        })
+        if (!cfg.enabled) {
+          if (id) replyRpc(id, { ok: false, disabled: true, error: "OA_UI_JARVIS_ENABLED is off" })
+          return
+        }
+        const scene = createDefaultDesktop3dSceneFromSnapshot(
+          invokeParams["scene"] as Partial<UiSceneSnapshot> | undefined
+        )
+        void planUiJarvisUtterance({ utterance, scene, config: cfg })
+          .then((planned) => {
+            if (id) {
+              replyRpc(id, {
+                ok: true,
+                route: planned.route,
+                program: planned.program,
+                plannerSource: planned.plannerSource
+              })
+            }
+          })
+          .catch((err: unknown) => {
+            if (id) {
+              replyRpc(id, {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
+          })
         return
       }
       if (method.startsWith("localModel")) {

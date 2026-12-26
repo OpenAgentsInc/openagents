@@ -112,6 +112,7 @@ const BASE_MODEL_SUITES = [
   "apps/psionic-mobile/tests/zealotGymLifecycle.tear.ts",
   "apps/psionic-mobile/tests/voiceDictationLifecycle.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
+  "packages/agent/tests/uiJarvisPolicy.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]
 

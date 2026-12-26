@@ -25,6 +25,7 @@ import { evictChildFromContainer } from "../state/renderSlot.ts"
 import { createChatAppSelectionBootstrapper } from "./sessionSelectionBoot.ts"
 import type { ChatAppActionHandlers } from "./slashAndBashActions.ts"
 import { errorToString, type ChatAppContext, type RunPromptOptions } from "./typesAndEnvSetup.ts"
+import { getOrCreateTuiJarvisExecutor } from "../uiJarvisTuiExecutor.ts"
 
 export interface ChatAppTurnAndSelectionController {
   readonly refreshSelection: (nextMode: ExecutionMode) => Promise<void>
@@ -144,6 +145,29 @@ export function createChatAppTurnAndSelectionController(
       (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))
     )
       return
+
+    const jarvisSlashMatch = /^\/agent\s+jarvis(?:\s+([\s\S]*))?$/i.exec(trimmed)
+    if (jarvisSlashMatch) {
+      const jarvisExec = getOrCreateTuiJarvisExecutor(process.cwd(), { persistDocsToDisk: true })
+      const text = await jarvisExec.handleSlashSubcommandAsync(jarvisSlashMatch[1] ?? "")
+      const themeNow = ctx.getTheme()
+      transcript.appendNotice(text, themeNow.text.secondary)
+      return
+    }
+    if (!trimmed.startsWith("/")) {
+      const jarvisExec = getOrCreateTuiJarvisExecutor(process.cwd(), { persistDocsToDisk: true })
+      if (jarvisExec.isEnabled()) {
+        const jRes = await jarvisExec.handleUtterance(trimmed)
+        if (jRes.intercepted) {
+          const themeNow = ctx.getTheme()
+          transcript.appendNotice(
+            jRes.message,
+            jRes.ok ? themeNow.text.secondary : themeNow.feedback.error
+          )
+          return
+        }
+      }
+    }
 
     const activeOrFallback = ctx.getSession() ?? (await actions.createUnconnectedFallbackSession())
     const action = activeOrFallback.handleInput(trimmed)

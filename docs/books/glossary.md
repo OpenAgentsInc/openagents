@@ -126,6 +126,7 @@ that already touches the file (#13267 to #13269, #13280).
 | Inky / `oa-worker` | OpenAgents' primary 24-layer Coax coding agent (`openagents/core/`, `#14051`–`#14053`), superseding the deprecated Microcoder loop (`#13983`). | Coder 9 |
 | RoutePlan / Foreman | Deterministic routing (`RoutePlan`, `#14056`) and multi-worker orchestration (`oa-worker` / `oa-subagent`, `#14096`) replacing the earlier single-file Router sketch. | Coder 17 |
 | Public project | A slim follow-along engineering project (`publicProjects` table, `openagents.public-project.v1`) published under `/openagents/:projectSlug` or `/p/:teamSlug/:projectSlug` with milestone progress, multi-repo GitHub sync, and live training telemetry (`#15001`). | `apps/web/confect/tables/publicProjects.ts`, `packages/shared/src/public-projects.ts` |
+| UI command IR (`oa.ui.cmd.v1`) | Closed, `#authority`-validated workspace navigation & 3D floor-grid minimizable pane program (`UiSceneSnapshot`, `UiCmdProgram`) shared across Desktop 3D, Psionic Code TUI, and Mobile Pure-GPU 3D (`#15092`). | `protocols/proto/ui/ui-cmd-v1.json`, `runtime/local/ui/ui-cmd-policy.coax` |
 
 ## Money and identity
 

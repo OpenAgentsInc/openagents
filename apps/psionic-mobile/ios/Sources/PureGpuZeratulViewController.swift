@@ -236,6 +236,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case voiceCallEndBtn
         case voiceCallConsentShareOnce
         case voiceCallConsentDecline
+        case jarvisFloorSlot(Int)
+        case jarvisConfirmAccept
+        case jarvisConfirmCancel
+        case jarvisUndoBtn
     }
 
     let cCard      = SIMD4<Float>(0.043, 0.046, 0.054, 0.94)
@@ -508,6 +512,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitMenuLabRect: CGRect = .zero
     var hitMenuClassicRect: CGRect = .zero
     var menuPanelRect: CGRect = .zero
+    var hitJarvisFloorRects: [(idx: Int, rect: CGRect)] = []
+    var hitJarvisConfirmAcceptRect: CGRect = .zero
+    var hitJarvisConfirmCancelRect: CGRect = .zero
+    var hitJarvisUndoRect: CGRect = .zero
     var activeHit: HitTarget = .none
 
     var isVoiceDictating: Bool {
@@ -542,6 +550,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         self.sceneHost = CoalesceSceneHost(device: dev)
         self.atlas = Cui3dGlyphAtlas(device: dev, dpr: view.traitCollection.displayScale)
         self.zeratulState = cui3d_bridge_zeratul_init(reducedMotion ? 1 : 0)
+        self.bootstrapJarvisIfConfigured()
 
         let fmt: MTLPixelFormat = .bgra8Unorm
         if let bv = lib.makeFunction(name: "cui3dBgVertex"),

@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process"
 export const DEFAULT_DRAGOON_BASE_URL = "http://127.0.0.1:8095"
 export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 350
 export const DEFAULT_DRAGOON_APPLY_TIMEOUT_MS = 1_500
+export const DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS = 350
 export const DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS = 150
 export const DRAGOON_SPILL_MIN_BYTES = 8 * 1024
 export const DRAGOON_SPILL_MIN_LINES = 120
@@ -663,6 +664,102 @@ export async function applyEditSketchWithDragoon(input: {
   } catch (err) {
     const latencyMs = performance.now() - t0
     telemetry.applyFallbacks += 1
+    const isAbort = err instanceof Error && err.name === "AbortError"
+    return {
+      ok: false,
+      latencyMs,
+      tokPerSec: 0,
+      fallbackReason: isAbort ? "timeout" : "network_error"
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface DragoonUiCmdResult {
+  readonly ok: boolean
+  readonly programJson?: string | undefined
+  readonly latencyMs: number
+  readonly tokPerSec: number
+  readonly fallbackReason?: string | undefined
+}
+
+export async function planUiCommandWithDragoon(input: {
+  readonly surface: "desktop_3d" | "tui" | "mobile_3d"
+  readonly utterance: string
+  readonly normalizedUtterance: string
+  readonly sceneText: string
+  readonly routeHint?: string | undefined
+  readonly targetHintIds?: ReadonlyArray<string> | undefined
+  readonly baseUrl?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly ffnWidth?: 1408 | 2816 | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<DragoonUiCmdResult> {
+  const cfg = resolveDragoonConfig(
+    input.baseUrl !== undefined ? { baseUrl: input.baseUrl, ffnWidth: input.ffnWidth } : undefined
+  )
+  const fetchImpl = input.fetchImpl ?? fetch
+  if (!cfg.baseUrl) {
+    return { ok: false, latencyMs: 0, tokPerSec: 0, fallbackReason: "disabled" }
+  }
+  const timeoutMs = input.timeoutMs ?? DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS
+  const t0 = performance.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/ui-cmd`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        surface: input.surface,
+        utterance: input.utterance,
+        normalizedUtterance: input.normalizedUtterance,
+        routeHint: input.routeHint ?? "UI_COMMAND",
+        targetHintIds: input.targetHintIds ?? [],
+        sceneText: input.sceneText,
+        maxTokens: 192,
+        ffnWidth: input.ffnWidth ?? cfg.ffnWidth
+      }),
+      signal: ac.signal
+    })
+    const latencyMs = performance.now() - t0
+    if (!res.ok) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: `http_${res.status}` }
+    }
+    const payload = (await res.json()) as {
+      readonly program?: unknown
+      readonly output?: string
+      readonly merged?: string
+      readonly tokPerSec?: number
+    }
+    const rawJson =
+      typeof payload.program === "object" && payload.program !== null
+        ? JSON.stringify(payload.program)
+        : typeof payload.output === "string"
+          ? payload.output.trim()
+          : typeof payload.merged === "string"
+            ? payload.merged.trim()
+            : ""
+    if (rawJson.length === 0 || !checkBalancedDelimiters(rawJson)) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "invalid_json" }
+    }
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    if (
+      parsed["schema"] !== "oa.ui.cmd.v1" ||
+      !Array.isArray(parsed["ops"]) ||
+      parsed["ops"].length === 0
+    ) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "schema_mismatch" }
+    }
+    return {
+      ok: true,
+      programJson: JSON.stringify(parsed),
+      latencyMs,
+      tokPerSec: typeof payload.tokPerSec === "number" ? payload.tokPerSec : 0
+    }
+  } catch (err) {
+    const latencyMs = performance.now() - t0
     const isAbort = err instanceof Error && err.name === "AbortError"
     return {
       ok: false,

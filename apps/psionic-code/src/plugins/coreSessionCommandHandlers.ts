@@ -74,6 +74,7 @@ import {
   type SessionCacheTelemetrySnapshot
 } from "../chat/provider.ts"
 import { resolveSubagentEndpoint } from "../chat/subagent.ts"
+import { getOrCreateTuiJarvisExecutor } from "../tui/uiJarvisTuiExecutor.ts"
 import type {
   CommandHandler,
   CommandSessionAdapter,
@@ -863,6 +864,14 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
   agent: (args, raw, ctx, registry) => {
     const trimmed = args.trim()
     const lower = trimmed.toLowerCase()
+    if (lower === "jarvis" || lower.startsWith("jarvis ")) {
+      const subArgs = trimmed.slice("jarvis".length).trim()
+      const exec = getOrCreateTuiJarvisExecutor(ctx.cwd, { persistDocsToDisk: true })
+      return {
+        kind: "output",
+        text: exec.handleSlashSubcommandSync(subArgs)
+      }
+    }
     if (lower.length === 0 || lower === "status") {
       const ep = ctx.getEndpoint()
       const disk = inspectZeratulZealotStackOnDisk({ homeDir: ctx.getHomeDir?.() })

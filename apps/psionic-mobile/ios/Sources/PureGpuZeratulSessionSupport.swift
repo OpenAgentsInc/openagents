@@ -1149,6 +1149,9 @@ extension PureGpuZeratulViewController {
 
         while !pendingPromptQueue.isEmpty {
             let nextPrompt = pendingPromptQueue.removeFirst()
+            if await handleJarvisUtteranceIfApplicable(nextPrompt) {
+                continue
+            }
             await dispatchSinglePromptSerial(nextPrompt)
         }
     }

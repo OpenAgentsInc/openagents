@@ -124,6 +124,7 @@ Usage:
 | `/plugin-studio [<workflow> \| confirm <digest> \| discard \| status]` | Scaffold and verify a candidate plugin in `$TMPDIR` scratch with Psionic Gym (`0` live writes until `confirm <digest>`) |
 | `/earn [on\|off\|status\|lanes\|traces\|history\|<question>]` | Open the zero-cost Google Gemini Helium Earn Mode concierge (`psionic/oa-earn`) to sell scrubbed `ATIF-v2.0` traces via Dave (`0`-fee Spark sats) and pre-configure upcoming Earn lanes |
 | `/skills` & `/<skill-name> [args]` | List or invoke discovered `SKILL.md` skills and custom Markdown commands |
+| `/agent jarvis [on\|off\|status\|confirm\|undo\|<utterance>]` | Toggle or invoke the opt-in System-1 JARVIS UI navigation executor (`OA_UI_JARVIS_ENABLED=1`, `oa.ui.cmd.v1`) for modulo pane batches, `#authority`-locked config inspection, confirmation-gated doc ops, and 3D floor-grid pane docking |
 | `/status`, `/usage`, `/log` | Show active endpoint/goal/persistent state, token usage, or JSONL log path |
 | `/clear`, `/help`, `/exit` | Clear conversation, show help, or exit cleanly |
 

@@ -31,6 +31,7 @@ import type {
 import { getHostActiveCommandDescriptors } from "../plugins/coreCommandContributors.ts"
 import { getSlashCommandOwnerPluginId } from "../plugins/corePluginContributors.ts"
 import { TodoStore } from "../tools/extraTools.ts"
+import { getOrCreateTuiJarvisExecutor } from "./uiJarvisTuiExecutor.ts"
 
 export function normalizeTaskKind(raw: string): BackgroundTaskKind {
   if (
@@ -289,6 +290,16 @@ export function handleClientSlashInput(
   }
   if (cmd === "agent") {
     const lower = arg.trim().toLowerCase()
+    if (lower === "jarvis" || lower.startsWith("jarvis ")) {
+      const subArgs = arg.trim().slice("jarvis".length).trim()
+      const exec = getOrCreateTuiJarvisExecutor(state.cwd ?? process.cwd(), {
+        persistDocsToDisk: true
+      })
+      return {
+        kind: "output",
+        text: exec.handleSlashSubcommandSync(subArgs)
+      }
+    }
     if (lower.length === 0 || lower === "status") {
       const ep = state.getEndpoint()
       const disk = inspectZeratulZealotStackOnDisk()

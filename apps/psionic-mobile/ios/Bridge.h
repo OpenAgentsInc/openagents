@@ -3,4 +3,5 @@
 #include "pmc_zealot.h"
 #include "pmc_voice.h"
 #include "coalesce-ui3d-bridge.h"
+#include "zeratul-jarvis-bridge.h"
 #include "coalesce-edge-bridge.h"

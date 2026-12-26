@@ -6,7 +6,9 @@
  * bidirectional / schema / `/goal` / `/rsi` sessions lazily to `../server/headlessHost.ts`.
  */
 import { PSIONIC_HEADLESS_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
+import { resolveUiJarvisConfig } from "@openagentsinc/shared/ui-jarvis.ts"
 import { writeCliDebugLog } from "../cliArgs.ts"
+import { getOrCreateTuiJarvisExecutor } from "../tui/uiJarvisTuiExecutor.ts"
 import type { HeadlessRunOptions, HeadlessSlashDispatchResult } from "../server/headlessHost.ts"
 import {
   DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS,
@@ -160,6 +162,36 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   const isBidirectional = inputFormat === "stream-json"
   const outputFormat: HeadlessOutputFormat =
     options.outputFormat ?? (options.json || isBidirectional ? "stream-json" : "text")
+
+  if (!isBidirectional && resolveUiJarvisConfig().enabled) {
+    const rawPrompt = (options.prompt ?? "").trim()
+    if (rawPrompt.length > 0 && !rawPrompt.startsWith("/")) {
+      const effectiveCwd = options.cwd ?? process.cwd()
+      const jarvisExec = getOrCreateTuiJarvisExecutor(effectiveCwd, {
+        enabled: true,
+        persistDocsToDisk: true,
+        fetchImpl: options.fetchImpl
+      })
+      const jRes = await jarvisExec.handleUtterance(rawPrompt)
+      if (jRes.intercepted) {
+        const writeStdout = options.writeStdout ?? ((c: string) => process.stdout.write(c))
+        if (outputFormat === "json") {
+          writeStdout(
+            `${ndjsonSafeStringify({
+              type: "result",
+              subtype: jRes.ok ? "success" : "error",
+              is_error: !jRes.ok,
+              result: jRes.message,
+              ui_scene: jRes.scene
+            })}\n`
+          )
+        } else {
+          writeStdout(`${jRes.message}\n`)
+        }
+        return jRes.ok ? 0 : 1
+      }
+    }
+  }
 
   const canFastAttachDaemon =
     options.server !== undefined ||

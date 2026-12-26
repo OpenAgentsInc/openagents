@@ -3354,6 +3354,40 @@
         "apps/psionic-code/tests/earn-post-e1-lanes.tear.ts"
       ],
       "note": "Earn Mode Lane 4 (E3a Reproducible Bug Reports: earn_export_bug_slice & psi earn bug) Wasm-scrubbed [-3..+1] ATIF-v2.0 fault window & canonical stack signature (#14985)."
+    },
+    {
+      "id": "oa.ui.cmd.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/ui/ui-cmd-v1.json",
+      "codec": "runtime/local/ui/ui-cmd-policy.coax",
+      "check": "./vendor/coax/coax/bin/coax test runtime/local/ui/ui-cmd-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/ui/ui-cmd-policy.coax",
+        "runtime/local/ui/tests/ui-cmd-policy-checks.coax",
+        "runtime/local/mobile/zeratul-workbench-3d.coax",
+        "runtime/local/mobile/tests/zeratul-workbench-3d-checks.coax",
+        "packages/shared/src/ui-jarvis.ts",
+        "packages/agent/src/psionic-engine/zeratul/dragoonClient.ts",
+        "packages/agent/tests/uiJarvis.pbt.test.ts",
+        "packages/agent/tests/uiJarvisPolicy.tear.ts",
+        "apps/psionic-code/src/tui/uiJarvisTuiExecutor.ts",
+        "apps/psionic-code/tests/ui-jarvis-tui.test.ts",
+        "apps/desktop/src/renderer/JarvisDesktop3dHost.ts",
+        "apps/psionic-mobile/ios/zeratul-jarvis-bridge.h",
+        "apps/psionic-mobile/ios/Sources/PureGpuZeratulJarvisSupport.swift",
+        "scripts/ui-jarvis/generate-ui-nav-corpus.mjs"
+      ],
+      "tests": [
+        "runtime/local/ui/ui-cmd-policy.coax",
+        "runtime/local/mobile/zeratul-workbench-3d.coax",
+        "packages/agent/tests/uiJarvis.pbt.test.ts",
+        "packages/agent/tests/uiJarvisPolicy.tear.ts",
+        "apps/psionic-code/tests/ui-jarvis-tui.test.ts",
+        "apps/desktop/src/renderer/JarvisDesktop3dHost.test.ts"
+      ],
+      "note": "Zeratul optional tiny JARVIS UI navigation IR, live scene snapshot, #authority immutable base config lock gate, capability gate, destructive confirmation gate, and undo state machine across Desktop 3D, TUI, and Mobile Pure-GPU 3D (#15092)."
     }
   ]
 }

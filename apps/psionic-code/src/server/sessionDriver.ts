@@ -422,6 +422,7 @@ export async function ensureDaemonZeratulStack(options: {
   const lockHolder = options.fetchImpl === undefined ? readHeavyMetalLockHolder() : undefined
 
   const canCloudFallback =
+    (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
     cloudCapabilities.cloudEnabled &&
     options.mode !== "local" &&
     Boolean(cloudCapabilities.readStoredCloudAuth(homeDir))
@@ -438,7 +439,10 @@ export async function ensureDaemonZeratulStack(options: {
     contested = false
   } else if (probe.contested && action !== "takeover") {
     reason = probe.reason ?? "Local PQ4A is busy with another process"
-    if (canCloudFallback) {
+    if (
+      (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
+      canCloudFallback
+    ) {
       s2Mode = "cloud-fallback"
       s2Model = OPENAGENTS_PQ4A_MODEL_ID
       s2BaseUrl = "https://openagents.com/api/v1"
@@ -456,7 +460,10 @@ export async function ensureDaemonZeratulStack(options: {
       reason =
         (err instanceof Error ? err.message : String(err)).split("\n")[0]?.trim() ||
         "Local PQ4A failed to start"
-      if (canCloudFallback) {
+      if (
+        (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
+        canCloudFallback
+      ) {
         s2Mode = "cloud-fallback"
         s2Model = OPENAGENTS_PQ4A_MODEL_ID
         s2BaseUrl = "https://openagents.com/api/v1"
@@ -464,7 +471,10 @@ export async function ensureDaemonZeratulStack(options: {
     }
   } else {
     reason = "Local PQ4A weights not installed"
-    if (canCloudFallback) {
+    if (
+      (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
+      canCloudFallback
+    ) {
       s2Mode = "cloud-fallback"
       s2Model = OPENAGENTS_PQ4A_MODEL_ID
       s2BaseUrl = "https://openagents.com/api/v1"

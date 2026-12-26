@@ -37,6 +37,10 @@ targets:
         compilerFlags: "-IGenerated"
       - path: Generated/coalesce_ui3d_demo.c
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: Generated/zeratul_workbench_3d.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: zeratul-jarvis-bridge.c
+        compilerFlags: "-IGenerated"
       - path: coalesce-ui3d-bridge.c
         compilerFlags: "-IGenerated"
       - path: Generated/edge_decoder_policy.c

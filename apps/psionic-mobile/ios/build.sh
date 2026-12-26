@@ -29,6 +29,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/coalesce_ui3d_demo.h" \
   > "$ios_dir/Generated/coalesce_ui3d_demo.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zeratul-workbench-3d.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/zeratul_workbench_3d.h" \
+  > "$ios_dir/Generated/zeratul_workbench_3d.c"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/voice-whisper-bundle.coax" \
   --release --library \
   --header "$ios_dir/Generated/voice_whisper_bundle.h" \

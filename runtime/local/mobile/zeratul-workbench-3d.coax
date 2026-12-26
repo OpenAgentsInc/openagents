@@ -1,0 +1,230 @@
+// Pure-GPU 3D Zeratul Mobile Workbench & Floor-Grid Minimizable Object State Machine
+// (`runtime/local/mobile/zeratul-workbench-3d.coax`, oa.ui.cmd.v1, GitHub #15092).
+// Compiled to C11 (`Generated/zeratul_workbench_3d.{c,h}`) and linked strictly into
+// the main `PsionicMobile` target (`MTKView` only, `WebContent == 0`, zero `.appex` link).
+#load "../ui/ui-cmd-policy.coax";
+#load "tests/zeratul-workbench-3d-checks.coax" #test;
+#authority;
+
+ZWB3D_ACCENT_ICE     :: 0;
+ZWB3D_ACCENT_PINK    :: 1;
+ZWB3D_ACCENT_AMBER   :: 2;
+ZWB3D_ACCENT_EMERALD :: 3;
+ZWB3D_ACCENT_VIOLET  :: 4;
+ZWB3D_ACCENT_CORAL   :: 5;
+
+ZWB3D_MESH_DOG   :: 1;
+ZWB3D_MESH_ORB   :: 2;
+ZWB3D_MESH_CUBE  :: 3;
+ZWB3D_MESH_ROBOT :: 4;
+ZWB3D_MESH_TOTEM :: 5;
+
+MobileJarvisWorkbench :: struct {
+  jarvis_enabled: bool;
+  has_pending_confirm: bool;
+  pending_ops_count: int;
+  pending_ops: [4] UiCmdInstruction;
+  last_status: int;
+  scene: UiSceneState;
+  last_undo: UiUndoEntry;
+}
+
+zwb3d_schema_id :: () -> string #export_c #effects() {
+  return ui_cmd_schema_id();
+}
+
+zwb3d_mobile_caps_mask :: () -> int #export_c #effects() {
+  return UICMD_CAP_PANES
+    | UICMD_CAP_VOICE
+    | UICMD_CAP_THEME_COLOR
+    | UICMD_CAP_FLOOR_DOCK_3D
+    | UICMD_CAP_BROWSER_PANE
+    | UICMD_CAP_DOC_CRUD
+    | UICMD_CAP_MESH_SPAWN_3D;
+}
+
+zwb3d_accent_rgb :: (accent_code: int, channel: int) -> f32 #export_c #effects() {
+  if accent_code == ZWB3D_ACCENT_PINK {
+    if channel == 0 { return 0.957; }
+    if channel == 1 { return 0.447; }
+    return 0.714;
+  }
+  if accent_code == ZWB3D_ACCENT_AMBER {
+    if channel == 0 { return 0.961; }
+    if channel == 1 { return 0.620; }
+    return 0.043;
+  }
+  if accent_code == ZWB3D_ACCENT_EMERALD {
+    if channel == 0 { return 0.290; }
+    if channel == 1 { return 0.871; }
+    return 0.502;
+  }
+  if accent_code == ZWB3D_ACCENT_VIOLET {
+    if channel == 0 { return 0.655; }
+    if channel == 1 { return 0.545; }
+    return 0.980;
+  }
+  if accent_code == ZWB3D_ACCENT_CORAL {
+    if channel == 0 { return 0.941; }
+    if channel == 1 { return 0.392; }
+    return 0.345;
+  }
+  // Default Darklit v2 Ice (#6BC3D8)
+  if channel == 0 { return 0.420; }
+  if channel == 1 { return 0.765; }
+  return 0.847;
+}
+
+zwb3d_init :: (wb_out: [] MobileJarvisWorkbench, jarvis_enabled: bool) -> bool #export_c #effects(reads, writes, traps) {
+  if wb_out.count < 1 {
+    return false;
+  }
+  wb: MobileJarvisWorkbench;
+  wb.jarvis_enabled = jarvis_enabled;
+
+  wb.scene.surface = UICMD_SURFACE_MOBILE_3D;
+  wb.scene.capabilities_mask = zwb3d_mobile_caps_mask();
+  wb.scene.config_count = 5;
+  wb.scene.configs[0] = UiConfigSlot.{ key_id = UICMD_CFG_VOICE, value_code = 0, locked = false }; // mutant: equivalent // zero-initialized value_code and locked
+  wb.scene.configs[1] = UiConfigSlot.{ key_id = UICMD_CFG_HAND_TRACKING, value_code = 0, locked = false }; // mutant: equivalent // zero-initialized value_code and locked
+  wb.scene.configs[2] = UiConfigSlot.{ key_id = UICMD_CFG_THEME_ACCENT, value_code = ZWB3D_ACCENT_ICE, locked = false }; // mutant: equivalent // ZWB3D_ACCENT_ICE == 0 and locked == false
+  wb.scene.configs[3] = UiConfigSlot.{ key_id = UICMD_CFG_REDUCED_MOTION, value_code = 0, locked = false }; // mutant: equivalent // zero-initialized value_code and locked
+  wb.scene.configs[4] = UiConfigSlot.{ key_id = UICMD_CFG_PERMISSION_DEFAULT, value_code = 1, locked = true };
+
+  wb.scene.pane_count = 4;
+  wb.scene.panes[0] = UiPaneSlot.{ pane_id = 1, kind = UICMD_PANE_CHAT, zone = UICMD_ZONE_CENTER, state = UICMD_STATE_NORMAL, focused = true, dirty = false }; // mutant: equivalent // CHAT == 0, NORMAL == 0, dirty == false match zero-init
+  wb.scene.panes[1] = UiPaneSlot.{ pane_id = 2, kind = UICMD_PANE_MODEL_3D, zone = UICMD_ZONE_RIGHT, state = UICMD_STATE_NORMAL, focused = false, dirty = false }; // mutant: equivalent // NORMAL == 0, focused/dirty == false match zero-init
+  wb.scene.panes[2] = UiPaneSlot.{ pane_id = 3, kind = UICMD_PANE_EDITOR, zone = UICMD_ZONE_LEFT, state = UICMD_STATE_NORMAL, focused = false, dirty = false }; // mutant: equivalent // LEFT == 0, NORMAL == 0, focused/dirty == false match zero-init
+  wb.scene.panes[3] = UiPaneSlot.{ pane_id = 4, kind = UICMD_PANE_DOC, zone = UICMD_ZONE_RIGHT, state = UICMD_STATE_NORMAL, focused = false, dirty = true }; // mutant: equivalent // NORMAL == 0, focused == false match zero-init
+  wb.scene.next_id_seq = 5;
+
+  wb_out[0] = wb;
+  return true;
+}
+
+zwb3d_active_accent_code :: (wb: MobileJarvisWorkbench) -> int #export_c #effects(traps) {
+  n := ifx wb.scene.config_count > UICMD_MAX_CONFIG_KEYS then UICMD_MAX_CONFIG_KEYS else (ifx wb.scene.config_count < 0 then 0 else wb.scene.config_count); // mutant: equivalent // clamped at 0 and 16
+  for i: 0..<n {
+    if wb.scene.configs[i].key_id == UICMD_CFG_THEME_ACCENT {
+      return wb.scene.configs[i].value_code;
+    }
+  }
+  return ZWB3D_ACCENT_ICE;
+}
+
+zwb3d_voice_is_enabled :: (wb: MobileJarvisWorkbench) -> bool #export_c #effects(traps) {
+  n := ifx wb.scene.config_count > UICMD_MAX_CONFIG_KEYS then UICMD_MAX_CONFIG_KEYS else (ifx wb.scene.config_count < 0 then 0 else wb.scene.config_count); // mutant: equivalent // clamped at 0 and 16
+  for i: 0..<n {
+    if wb.scene.configs[i].key_id == UICMD_CFG_VOICE {
+      return wb.scene.configs[i].value_code != 0;
+    }
+  }
+  return false;
+}
+
+zwb3d_apply_ops :: (
+  wb_io: [] MobileJarvisWorkbench,
+  ops: [] const UiCmdInstruction,
+  confirmed: bool
+) -> int #export_c #effects(reads, writes, traps) {
+  if wb_io.count < 1 || ops.count < 1 || ops.count > 4 {
+    return UICMD_STATUS_CAPACITY_EXCEEDED;
+  }
+  scene_box: [1] UiSceneState;
+  scene_box[0] = wb_io[0].scene;
+  undo_box: [1] UiUndoEntry;
+  prev_seq := ifx wb_io[0].last_undo.valid then wb_io[0].last_undo.seq else 0;
+
+  out := ui_cmd_apply_program(scene_box[..], ops, confirmed, prev_seq, undo_box[..]);
+  wb_io[0].last_status = out.status;
+
+  if out.status == UICMD_STATUS_REQUIRES_CONFIRMATION {
+    wb_io[0].has_pending_confirm = true;
+    wb_io[0].pending_ops_count = ops.count;
+    for i: 0..<ops.count {
+      wb_io[0].pending_ops[i] = ops[i];
+    }
+    return out.status;
+  }
+
+  if out.status == UICMD_STATUS_OK {
+    wb_io[0].has_pending_confirm = false;
+    wb_io[0].pending_ops_count = 0;
+    wb_io[0].scene = scene_box[0];
+    if undo_box[0].valid {
+      wb_io[0].last_undo = undo_box[0];
+    }
+  }
+  return out.status;
+}
+
+zwb3d_confirm_pending :: (wb_io: [] MobileJarvisWorkbench) -> int #export_c #effects(reads, writes, traps) {
+  if wb_io.count < 1 {
+    return UICMD_STATUS_CAPACITY_EXCEEDED;
+  }
+  if !wb_io[0].has_pending_confirm || wb_io[0].pending_ops_count < 1 || wb_io[0].pending_ops_count > 4 {
+    return UICMD_STATUS_UNKNOWN_TARGET;
+  }
+  n := wb_io[0].pending_ops_count;
+  buf: [4] UiCmdInstruction;
+  for i: 0..<n {
+    buf[i] = wb_io[0].pending_ops[i];
+  }
+  return zwb3d_apply_ops(wb_io, buf[0..<n], true);
+}
+
+zwb3d_cancel_pending :: (wb_io: [] MobileJarvisWorkbench) -> bool #export_c #effects(reads, writes, traps) {
+  if wb_io.count < 1 || !wb_io[0].has_pending_confirm {
+    return false;
+  }
+  wb_io[0].has_pending_confirm = false;
+  wb_io[0].pending_ops_count = 0;
+  return true;
+}
+
+zwb3d_undo_last :: (wb_io: [] MobileJarvisWorkbench) -> bool #export_c #effects(reads, writes, traps) {
+  if wb_io.count < 1 || !wb_io[0].last_undo.valid {
+    return false;
+  }
+  scene_box: [1] UiSceneState;
+  scene_box[0] = wb_io[0].scene;
+  ok := ui_cmd_undo(scene_box[..], wb_io[0].last_undo);
+  if !ok {
+    return false;
+  }
+  wb_io[0].scene = scene_box[0];
+  wb_io[0].last_undo.valid = false;
+  wb_io[0].has_pending_confirm = false;
+  wb_io[0].pending_ops_count = 0;
+  return true;
+}
+
+zwb3d_restore_floor_slot :: (wb_io: [] MobileJarvisWorkbench, floor_idx: int) -> bool #export_c #effects(reads, writes, traps) {
+  if wb_io.count < 1 {
+    return false;
+  }
+  if floor_idx < 0 || floor_idx >= wb_io[0].scene.floor_count {
+    return false;
+  }
+  pid := wb_io[0].scene.floor_objs[floor_idx].pane_id;
+  if pid <= 0 {
+    return false;
+  }
+  ops: [1] UiCmdInstruction;
+  ops[0] = UiCmdInstruction.{
+    op = UICMD_OP_PANE_RESTORE,
+    target_id = pid,
+  };
+  rc := zwb3d_apply_ops(wb_io, ops[..], false); // mutant: equivalent // UICMD_OP_PANE_RESTORE does not read has_confirmed_token
+  return rc == UICMD_STATUS_OK;
+}
+
+zwb3d_floor_card_x :: (slot_idx: int, slot_count: int, viewport_w: f32, card_w: f32, gap_w: f32) -> f32 #export_c #effects(traps) {
+  if slot_idx < 0 || slot_idx >= slot_count {
+    return 16.0;
+  }
+  total_w := cast(f32) slot_count * card_w + cast(f32) (slot_count - 1) * gap_w;
+  start_x := (viewport_w - total_w) * 0.5;
+  clamped_start := ifx start_x < 12.0 then 12.0 else start_x; // mutant: equivalent // at start_x == 12.0 both branches evaluate to 12.0
+  return clamped_start + cast(f32) slot_idx * (card_w + gap_w);
+}

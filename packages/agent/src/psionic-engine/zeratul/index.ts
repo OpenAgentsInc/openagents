@@ -99,6 +99,7 @@ export {
   DEFAULT_DRAGOON_BASE_URL,
   DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS,
   DEFAULT_DRAGOON_APPLY_TIMEOUT_MS,
+  DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS,
   DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS,
   DRAGOON_SPILL_MIN_BYTES,
   DRAGOON_SPILL_MIN_LINES,
@@ -114,12 +115,14 @@ export {
   validateMergedCodeSyntax,
   buildUnifiedSketchFromReplacement,
   applyEditSketchWithDragoon,
+  planUiCommandWithDragoon,
   type DragoonConfig,
   type DragoonHealthStatus,
   type DragoonTelemetrySnapshot,
   type CompactVerificationResult,
   type DragoonCompactResult,
-  type DragoonApplyResult
+  type DragoonApplyResult,
+  type DragoonUiCmdResult
 } from "./dragoonClient.ts"
 
 export {
