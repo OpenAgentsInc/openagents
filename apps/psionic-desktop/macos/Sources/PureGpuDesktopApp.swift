@@ -824,11 +824,42 @@ private func runSelfTest(args: [String]) -> Int32 {
         zEng.ingestDaemonEventJson(#"{"seq":8,"type":"turn_event","event":{"_tag":"Delta","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
         zEng.ingestDaemonEventJson(#"{"seq":9,"type":"turn_event","event":{"_tag":"Done","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
         zEng.ingestDaemonEventJson(#"{"seq":10,"type":"turn_complete"}"#, isHydration: false)
-        let zRenderOk = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 3) != nil
+        let zRenderOk = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35) != nil
         let burstItem = zEng.zeratulItems.first(where: { $0.kind == .tool })
         let assistantItem = zEng.zeratulItems.first(where: { $0.kind == .assistant })
+
+        // Verify smooth Coax spring animation when expanding & contracting Reasoning cards!
+        var thinkingAnimOk = false
+        if let thIdx = zEng.zeratulItems.firstIndex(where: { $0.kind == .thinking }) {
+            let collapsedAnim = zEng.zeratulItems[thIdx].expandAnim
+            let toggleRect = zEng.rect(for: .zeratulToggle(thIdx))
+            let toggleCenter = CGPoint(x: toggleRect.midX, y: toggleRect.midY)
+            zEng.handleMouseDown(at: toggleCenter)
+            zEng.handleMouseUp(at: toggleCenter)
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 5)
+            let midExpandAnim = zEng.zeratulItems[thIdx].expandAnim
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            let fullExpandAnim = zEng.zeratulItems[thIdx].expandAnim
+
+            // Contract back down and confirm smooth spring trajectory
+            zEng.handleMouseDown(at: toggleCenter)
+            zEng.handleMouseUp(at: toggleCenter)
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 5)
+            let midCollapseAnim = zEng.zeratulItems[thIdx].expandAnim
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            let fullCollapseAnim = zEng.zeratulItems[thIdx].expandAnim
+
+            thinkingAnimOk =
+                collapsedAnim < 0.05 &&
+                midExpandAnim > 0.10 && midExpandAnim < 0.95 &&
+                fullExpandAnim > 0.95 &&
+                midCollapseAnim > 0.05 && midCollapseAnim < 0.90 &&
+                fullCollapseAnim < 0.05
+        }
+
         zeratulReducerOk =
             zRenderOk &&
+            thinkingAnimOk &&
             zEng.zeratulTurnStatus == "idle" &&
             (burstItem?.burstCount == 2) &&
             (assistantItem?.text.contains("psionic/zeratul") == true) &&

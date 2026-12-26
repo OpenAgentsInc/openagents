@@ -698,7 +698,6 @@ final class PureGpuDesktopEngine {
             if idx >= 0 && idx < zeratulItems.count {
                 zeratulItems[idx].expanded.toggle()
                 zeratulItems[idx].userToggled = true
-                zeratulItems[idx].layoutWidth = 0
             }
         case .zeratulCopy(let idx):
             if idx >= 0 && idx < zeratulItems.count {
@@ -936,8 +935,25 @@ final class PureGpuDesktopEngine {
             }
         }
 
-        // Step Coax damped springs
+        // Step Coax damped springs (same k=250, c=26 physical curve as Pure-GPU mobile)
         stepSpring(&diffExpandAnim, &diffExpandVel, target: diffExpanded ? 1.0 : 0.0, k: 250, c: 26, dt: rawDt)
+        if liveZeratulEnabled {
+            for i in zeratulItems.indices {
+                let isCollapsible = (zeratulItems[i].kind == .thinking || zeratulItems[i].kind == .tool || zeratulItems[i].kind == .diff)
+                let target: Float = (!isCollapsible || zeratulItems[i].expanded) ? 1.0 : 0.0
+                if reducedMotion {
+                    zeratulItems[i].expandAnim = target
+                    zeratulItems[i].expandVel = 0
+                } else if abs(zeratulItems[i].expandAnim - target) > 0.0005 || abs(zeratulItems[i].expandVel) > 0.0005 {
+                    let sr = cui3d_bridge_spring_step(zeratulItems[i].expandAnim, zeratulItems[i].expandVel, target, 250, 26, rawDt)
+                    zeratulItems[i].expandAnim = sr.pos
+                    zeratulItems[i].expandVel = sr.vel
+                } else {
+                    zeratulItems[i].expandAnim = target
+                    zeratulItems[i].expandVel = 0
+                }
+            }
+        }
         stepSpring(&pressReplay, &pressReplayV, target: pressReplayT, dt: rawDt)
         stepSpring(&pressPause, &pressPauseV, target: pressPauseT, dt: rawDt)
         stepSpring(&pressDemo, &pressDemoV, target: pressDemoT, dt: rawDt)
@@ -1253,11 +1269,15 @@ final class PureGpuDesktopEngine {
                     }
                 }()
 
+                let isCollapsible = (item.kind == .thinking || item.kind == .tool || item.kind == .diff)
+                let animClamped = min(1.0, max(0.0, item.expandAnim))
+                let baseBorder: Float = item.isStreaming ? 0.58 : (item.kind == .error ? 0.52 : (isCollapsible ? (0.24 + 0.16 * animClamped) : 0.26))
+
                 pushSlab(
                     x: leftColX, y: cardTop, w: leftColW, h: ch,
                     clip: leftClip, fill: cardFill, accent: cardAccent,
                     radius: 14, bevel: 0.88, kind: 0,
-                    border: item.isStreaming ? 0.58 : (item.kind == .error ? 0.52 : 0.26)
+                    border: baseBorder
                 )
 
                 // Status ring & header
@@ -1304,70 +1324,113 @@ final class PureGpuDesktopEngine {
                     registerHit(.zeratulCopy(idx), x: cx, y: cardTop + 8, w: cw, h: 22, role: .button, label: "Copy assistant response")
                 }
 
-                // Body content
-                if item.kind == .diff && item.expanded {
-                    let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
-                    let wellH = Float(max(lines.count, 1)) * 17.5 + 14
-                    let wellClip = SIMD4<Float>(max(leftClip.x, leftColX + 12), max(leftClip.y, cardTop + 38), min(leftClip.z, leftColX + leftColW - 12), min(leftClip.w, cardTop + ch - 8))
-                    pushSlab(x: leftColX + 12, y: cardTop + 40, w: leftColW - 24, h: wellH, clip: wellClip, fill: cWell, accent: cOk, radius: 9, kind: 1, border: 0.22)
-                    for (li, rawLn) in lines.enumerated() {
-                        let ln = String(rawLn)
-                        let ly = cardTop + 48 + Float(li) * 17.5
-                        let isAdd = ln.hasPrefix("+") && !ln.hasPrefix("+++")
-                        let isDel = ln.hasPrefix("-") && !ln.hasPrefix("---")
-                        let rowCol = isAdd ? cOk : (isDel ? cAlert : cMuted)
-                        if isAdd || isDel {
-                            let bg = isAdd ? SIMD4<Float>(0.05, 0.20, 0.10, 0.52) : SIMD4<Float>(0.24, 0.05, 0.06, 0.52)
-                            pushSlab(x: leftColX + 16, y: ly - 2.5, w: leftColW - 32, h: 16, clip: wellClip, fill: bg, accent: rowCol, radius: 3, kind: 6, border: 0)
-                            pushSlab(x: leftColX + 16, y: ly - 2.5, w: 2.5, h: 16, clip: wellClip, fill: rowCol, accent: rowCol, radius: 1, kind: 6, border: 0)
-                        }
-                        pushText(ln, x: leftColX + 24, baselineY: ly + 9.5, style: .monoStat, color: rowCol, clip: wellClip)
-                    }
-                } else if item.expanded || item.kind == .user || item.kind == .assistant || item.kind == .error {
-                    for pr in item.pillRects {
-                        let arr = pr.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pr.tokenIndex] : 0
-                        let arrMs = Float(max(0, (simClock - arr) * 1000.0))
-                        let a = cui3d_bridge_stream_token_alpha(arrMs)
-                        pushSlab(
-                            x: leftColX + pr.rect.x, y: cardTop + pr.rect.y, w: pr.rect.z, h: pr.rect.w,
-                            clip: leftClip,
-                            fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.94 * a),
-                            accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
-                            radius: 5, kind: 6, border: 0.40 * a
+                // Body content (spring-clipped & opacity-faded for collapsible Reasoning/Tool/Diff cards)
+                if item.kind == .diff {
+                    if item.expandAnim > 0.08 {
+                        let da = min(1.0, max(0.0, (item.expandAnim - 0.08) / 0.92))
+                        let slideY: Float = reducedMotion ? 0.0 : (1.0 - animClamped) * -6.0
+                        let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
+                        let wellH = Float(max(lines.count, 1)) * 17.5 + 14
+                        let wellClip = SIMD4<Float>(
+                            max(leftClip.x, leftColX + 12),
+                            max(leftClip.y, cardTop + 38),
+                            min(leftClip.z, leftColX + leftColW - 12),
+                            min(leftClip.w, cardTop + ch - 8)
                         )
+                        if wellClip.w > wellClip.y + 2 {
+                            pushSlab(x: leftColX + 12, y: cardTop + 40 + slideY, w: leftColW - 24, h: wellH, clip: wellClip, fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, cWell.w * da), accent: cOk, radius: 9, kind: 1, border: 0.22 * da)
+                            for (li, rawLn) in lines.enumerated() {
+                                let ln = String(rawLn)
+                                let ly = cardTop + 48 + Float(li) * 17.5 + slideY
+                                let isAdd = ln.hasPrefix("+") && !ln.hasPrefix("+++")
+                                let isDel = ln.hasPrefix("-") && !ln.hasPrefix("---")
+                                let rowCol = isAdd ? cOk : (isDel ? cAlert : cMuted)
+                                if isAdd || isDel {
+                                    let bg = isAdd ? SIMD4<Float>(0.05, 0.20, 0.10, 0.52 * da) : SIMD4<Float>(0.24, 0.05, 0.06, 0.52 * da)
+                                    pushSlab(x: leftColX + 16, y: ly - 2.5, w: leftColW - 32, h: 16, clip: wellClip, fill: bg, accent: rowCol, radius: 3, kind: 6, border: 0)
+                                    pushSlab(x: leftColX + 16, y: ly - 2.5, w: 2.5, h: 16, clip: wellClip, fill: SIMD4<Float>(rowCol.x, rowCol.y, rowCol.z, rowCol.w * da), accent: rowCol, radius: 1, kind: 6, border: 0)
+                                }
+                                pushText(ln, x: leftColX + 24, baselineY: ly + 9.5, style: .monoStat, color: SIMD4<Float>(rowCol.x, rowCol.y, rowCol.z, rowCol.w * da), clip: wellClip)
+                            }
+                        }
                     }
-                    var cursorX: Float = leftColX + 14
-                    var cursorY: Float = cardTop + 44
-                    for pg in item.placed {
-                        let e = atlas.entry(for: pg.scalar, style: pg.style)
-                        let arr = pg.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pg.tokenIndex] : 0
-                        let arrMs = Float(max(0, (simClock - arr) * 1000.0))
-                        let alpha = cui3d_bridge_stream_token_alpha(arrMs)
-                        let liftPt = reducedMotion ? 0.0 : cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
-                        let baseCol = resolveTokenColor(pg.colorKind)
-                        let snappedBaseY = ((cardTop + pg.y + liftPt) * dpr).rounded() / dpr
-                        let gx = ((leftColX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr
-                        let gy = snappedBaseY - e.bearingPt.y
-                        if e.sizePt.x > 0 && gCount < maxGlyphs {
-                            glyphPtr[gCount] = GlyphInstance(
-                                dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
-                                uvRect: e.uvRect,
-                                color: SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alpha),
-                                clipRect: leftClip
+                } else if !isCollapsible || item.expandAnim > 0.06 {
+                    let revealAlpha: Float = isCollapsible ? min(1.0, max(0.0, (item.expandAnim - 0.06) / 0.94)) : 1.0
+                    let slideY: Float = (isCollapsible && !reducedMotion) ? (1.0 - animClamped) * -6.0 : 0.0
+                    let bodyClip: SIMD4<Float> = isCollapsible
+                        ? SIMD4<Float>(
+                            max(leftClip.x, leftColX + 8),
+                            max(leftClip.y, cardTop + 34),
+                            min(leftClip.z, leftColX + leftColW - 8),
+                            min(leftClip.w, cardTop + ch - 6)
+                        )
+                        : leftClip
+
+                    if !isCollapsible || bodyClip.w > bodyClip.y + 2 {
+                        if item.kind == .thinking {
+                            let railH = max(0, ch - 46)
+                            if railH > 4 {
+                                pushSlab(
+                                    x: leftColX + 15, y: cardTop + 36, w: 2.0, h: railH,
+                                    clip: bodyClip,
+                                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, (item.isStreaming ? 0.72 : 0.36) * revealAlpha),
+                                    accent: cAccent, radius: 1.0, kind: 6, border: 0
+                                )
+                            }
+                        } else if item.kind == .tool {
+                            pushSlab(
+                                x: leftColX + 12, y: cardTop + 35, w: leftColW - 24, h: 1.0,
+                                clip: bodyClip,
+                                fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.18 * revealAlpha),
+                                accent: cAccent, radius: 0, kind: 6, border: 0
                             )
-                            gCount += 1
                         }
-                        cursorX = leftColX + pg.x + e.advancePt
-                        cursorY = snappedBaseY
-                    }
-                    if item.isStreaming {
-                        let pulse = 0.55 + 0.45 * sin(Float(simClock) * 9.0)
-                        pushSlab(
-                            x: cursorX + 1.5, y: cursorY - 12.5, w: 3.0, h: 15.5,
-                            clip: leftClip,
-                            fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse),
-                            accent: cIce, radius: 1.5, kind: 6, border: 0.0
-                        )
+
+                        for pr in item.pillRects {
+                            let arr = pr.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pr.tokenIndex] : 0
+                            let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                            let a = cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
+                            pushSlab(
+                                x: leftColX + pr.rect.x, y: cardTop + pr.rect.y + slideY, w: pr.rect.z, h: pr.rect.w,
+                                clip: bodyClip,
+                                fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.94 * a),
+                                accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
+                                radius: 5, kind: 6, border: 0.40 * a
+                            )
+                        }
+                        var cursorX: Float = leftColX + 14
+                        var cursorY: Float = cardTop + 44 + slideY
+                        for pg in item.placed {
+                            let e = atlas.entry(for: pg.scalar, style: pg.style)
+                            let arr = pg.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pg.tokenIndex] : 0
+                            let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                            let alpha = cui3d_bridge_stream_token_alpha(arrMs) * revealAlpha
+                            let liftPt = reducedMotion ? 0.0 : cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
+                            let baseCol = resolveTokenColor(pg.colorKind)
+                            let snappedBaseY = ((cardTop + pg.y + slideY + liftPt) * dpr).rounded() / dpr
+                            let gx = ((leftColX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr
+                            let gy = snappedBaseY - e.bearingPt.y
+                            if e.sizePt.x > 0 && gCount < maxGlyphs {
+                                glyphPtr[gCount] = GlyphInstance(
+                                    dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                                    uvRect: e.uvRect,
+                                    color: SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alpha),
+                                    clipRect: bodyClip
+                                )
+                                gCount += 1
+                            }
+                            cursorX = leftColX + pg.x + e.advancePt
+                            cursorY = snappedBaseY
+                        }
+                        if item.isStreaming {
+                            let pulse = 0.55 + 0.45 * sin(Float(simClock) * 9.0)
+                            pushSlab(
+                                x: cursorX + 1.5, y: cursorY - 12.5, w: 3.0, h: 15.5,
+                                clip: bodyClip,
+                                fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse * revealAlpha),
+                                accent: cIce, radius: 1.5, kind: 6, border: 0.0
+                            )
+                        }
                     }
                 }
             }

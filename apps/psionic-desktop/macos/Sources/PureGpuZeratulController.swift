@@ -38,6 +38,8 @@ struct ZeratulTranscriptItem {
     var diffRemoved: Int = 0
     var expanded: Bool = false
     var userToggled: Bool = false
+    var expandAnim: Float = 0.0
+    var expandVel: Float = 0.0
     var isStreaming: Bool = false
     var startedAt: Double = 0
     var copiedAt: Double? = nil
@@ -50,6 +52,7 @@ struct ZeratulTranscriptItem {
     var layoutWidth: Float = 0
     var placed: [PureGpuDesktopEngine.PlacedGlyph] = []
     var pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+    var expandedContentHeight: Float = 72
     var contentHeight: Float = 72
 }
 
@@ -276,6 +279,8 @@ extension PureGpuDesktopEngine {
                 kind: .user,
                 title: "You",
                 text: trimmed,
+                expanded: true,
+                expandAnim: 1.0,
                 startedAt: simClock
             ))
         }
@@ -361,6 +366,8 @@ extension PureGpuDesktopEngine {
                         kind: .user,
                         title: "You",
                         text: p,
+                        expanded: true,
+                        expandAnim: 1.0,
                         startedAt: stamp
                     ))
                 }
@@ -454,6 +461,7 @@ extension PureGpuDesktopEngine {
                     title: "Zeratul · Reasoning",
                     text: delta,
                     expanded: !isHydration,
+                    expandAnim: isHydration ? 0.0 : 1.0,
                     isStreaming: true,
                     startedAt: stamp
                 ))
@@ -478,6 +486,8 @@ extension PureGpuDesktopEngine {
                     kind: .assistant,
                     title: "Zeratul · Local Metal",
                     text: delta,
+                    expanded: true,
+                    expandAnim: 1.0,
                     isStreaming: true,
                     startedAt: stamp
                 ))
@@ -502,6 +512,8 @@ extension PureGpuDesktopEngine {
                     kind: .assistant,
                     title: "Zeratul · Local Metal",
                     text: fullText,
+                    expanded: true,
+                    expandAnim: 1.0,
                     isStreaming: false,
                     startedAt: stamp
                 ))
@@ -561,6 +573,7 @@ extension PureGpuDesktopEngine {
                     diffAdded: added,
                     diffRemoved: removed,
                     expanded: true,
+                    expandAnim: 1.0,
                     startedAt: stamp
                 ))
             } else {
@@ -656,6 +669,7 @@ extension PureGpuDesktopEngine {
             return
         }
 
+        let initExpanded = (nextCode == CUI3D_ZTOOL_BASH)
         let title = summary.isEmpty ? name : "\(name) · \(String(summary.prefix(48)))"
         zeratulItems.append(ZeratulTranscriptItem(
             id: id,
@@ -669,7 +683,8 @@ extension PureGpuDesktopEngine {
             burstCount: 1,
             burstIds: [id],
             burstSteps: [stepLine],
-            expanded: nextCode == CUI3D_ZTOOL_BASH,
+            expanded: initExpanded,
+            expandAnim: initExpanded ? 1.0 : 0.0,
             startedAt: stamp
         ))
     }
@@ -701,6 +716,8 @@ extension PureGpuDesktopEngine {
             kind: .error,
             title: "Zeratul Error",
             text: clean,
+            expanded: true,
+            expandAnim: 1.0,
             startedAt: simClock
         ))
     }
@@ -824,24 +841,19 @@ extension PureGpuDesktopEngine {
     // MARK: - Word-Wrap Layout Cache for Live Zeratul Transcript Cards
 
     func ensureZeratulItemLayout(_ item: inout ZeratulTranscriptItem, maxWidth: Float) {
-        let usable = max(maxWidth - 28, 160)
+        let isCollapsible = (item.kind == .thinking || item.kind == .tool || item.kind == .diff)
+        let originX: Float = (item.kind == .thinking) ? 24 : 14
+        let usable = max(maxWidth - originX - 14, 160)
+        let collapsedH: Float = 40
 
-        // Collapsed thinking / tool / diff cards only render a compact single-row header
-        if (item.kind == .thinking || item.kind == .tool || item.kind == .diff) && !item.expanded {
-            item.layoutWidth = usable
-            item.cachedExpanded = false
-            item.placed.removeAll(keepingCapacity: true)
-            item.pillRects.removeAll(keepingCapacity: true)
-            item.contentHeight = 40
-            return
-        }
-
-        // Diff cards draw structured +/- lines directly in encodeFrame
+        // Diff cards draw structured +/- lines directly in encodeFrame; keep full expanded height
+        // so the Coax spring smoothly interpolates between collapsedH and expandedContentHeight.
         if item.kind == .diff {
             let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
             item.layoutWidth = usable
-            item.cachedExpanded = true
-            item.contentHeight = 52 + Float(max(lines.count, 1)) * 17.5 + 12
+            item.expandedContentHeight = 52 + Float(max(lines.count, 1)) * 17.5 + 12
+            let t = max(0.0, item.expandAnim)
+            item.contentHeight = collapsedH + t * max(0.0, item.expandedContentHeight - collapsedH)
             return
         }
 
@@ -864,7 +876,7 @@ extension PureGpuDesktopEngine {
         }
 
         let sourceLen = bodySource.utf8.count
-        if item.cachedSourceLen != sourceLen || item.cachedExpanded != item.expanded {
+        if item.cachedSourceLen != sourceLen {
             let nextTokens = Self.tokenizeMarkdownForGpu(bodySource, kind: item.kind)
             if nextTokens.count > item.tokenArrivalTimes.count {
                 let stamp = item.isStreaming ? simClock : max(0, item.startedAt)
@@ -876,62 +888,66 @@ extension PureGpuDesktopEngine {
             }
             item.cachedTokens = nextTokens
             item.cachedSourceLen = sourceLen
-            item.cachedExpanded = item.expanded
             item.layoutWidth = 0
         }
 
-        if abs(item.layoutWidth - usable) < 0.5 && (!item.placed.isEmpty || item.cachedTokens.isEmpty) {
-            return
-        }
+        if abs(item.layoutWidth - usable) >= 0.5 || (item.placed.isEmpty && !item.cachedTokens.isEmpty) {
+            item.layoutWidth = usable
+            item.placed.removeAll(keepingCapacity: true)
+            item.pillRects.removeAll(keepingCapacity: true)
 
-        item.layoutWidth = usable
-        item.placed.removeAll(keepingCapacity: true)
-        item.pillRects.removeAll(keepingCapacity: true)
+            var x: Float = originX
+            var y: Float = (item.kind == .thinking || item.kind == .tool) ? 50 : 44
+            let lineH: Float = item.kind == .thinking ? 18.0 : 20.0
 
-        var x: Float = 14
-        var y: Float = 44
-        let lineH: Float = item.kind == .thinking ? 18.0 : 20.0
-
-        for (ti, tok) in item.cachedTokens.enumerated() {
-            if tok.isNewline {
-                x = 14
-                y += lineH
-                continue
-            }
-            let tw = atlas.measureWidth(tok.text, style: tok.style)
-            let padX: Float = tok.isPill ? 4.5 : 0.0
-            let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-            if !isSpace && x > 14 && (x + tw + padX * 2) > (14 + usable) {
-                x = 14
-                y += lineH
-            }
-            if isSpace && x == 14 { continue }
-            if tok.isPill && !isSpace {
-                x += padX
-                item.pillRects.append((
-                    rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
-                    tokenIndex: ti
-                ))
-            }
-            var cx = x
-            for sc in tok.text.unicodeScalars {
-                let entry = atlas.entry(for: sc, style: tok.style)
-                if cx + entry.advancePt > 14 + usable + 4 && !isSpace && cx > 14 {
-                    cx = 14
+            for (ti, tok) in item.cachedTokens.enumerated() {
+                if tok.isNewline {
+                    x = originX
+                    y += lineH
+                    continue
+                }
+                let tw = atlas.measureWidth(tok.text, style: tok.style)
+                let padX: Float = tok.isPill ? 4.5 : 0.0
+                let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+                if !isSpace && x > originX && (x + tw + padX * 2) > (originX + usable) {
+                    x = originX
                     y += lineH
                 }
-                item.placed.append(PlacedGlyph(
-                    scalar: sc,
-                    style: tok.style,
-                    colorKind: tok.colorKind,
-                    x: cx,
-                    y: y,
-                    tokenIndex: ti
-                ))
-                cx += entry.advancePt
+                if isSpace && x == originX { continue }
+                if tok.isPill && !isSpace {
+                    x += padX
+                    item.pillRects.append((
+                        rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
+                        tokenIndex: ti
+                    ))
+                }
+                var cx = x
+                for sc in tok.text.unicodeScalars {
+                    let entry = atlas.entry(for: sc, style: tok.style)
+                    if cx + entry.advancePt > originX + usable + 4 && !isSpace && cx > originX {
+                        cx = originX
+                        y += lineH
+                    }
+                    item.placed.append(PlacedGlyph(
+                        scalar: sc,
+                        style: tok.style,
+                        colorKind: tok.colorKind,
+                        x: cx,
+                        y: y,
+                        tokenIndex: ti
+                    ))
+                    cx += entry.advancePt
+                }
+                x = cx + (tok.isPill && !isSpace ? padX : 0)
             }
-            x = cx + (tok.isPill && !isSpace ? padX : 0)
+            item.expandedContentHeight = max(66, y + 18)
         }
-        item.contentHeight = max(66, y + 18)
+
+        if isCollapsible {
+            let t = max(0.0, item.expandAnim)
+            item.contentHeight = collapsedH + t * max(0.0, item.expandedContentHeight - collapsedH)
+        } else {
+            item.contentHeight = item.expandedContentHeight
+        }
     }
 }
