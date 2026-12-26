@@ -29,6 +29,7 @@
       <string>com.openagents.psioniccode</string>
       <key>CFBundleURLSchemes</key>
       <array>
+        <string>psionic</string>
         <string>psioniccode</string>
         <string>openagents</string>
       </array>

@@ -389,7 +389,9 @@ final class PsionicRootContainerViewController: UIViewController {
         let forcePureGpuPair = env["PSIONIC_PURE_GPU_PAIR"] == "1"
         let hasExistingHost = !KeychainHostVault.shared.loadHosts().isEmpty
         let hasCloudVault = KeychainHostVault.shared.loadCloudVault() != nil
-        let hasDeepLink = pendingUrl != nil
+        let pendingVoiceRoute = pendingUrl.map { PsionicVoiceQuickEntry.parseVoiceURL($0) }
+        let isVoiceQuickLaunch = pendingVoiceRoute?.isVoice == true
+        let hasDeepLink = (!isVoiceQuickLaunch && pendingUrl != nil)
             || !(env["PSIONIC_INITIAL_PAIR_URI"] ?? "").isEmpty
             || !(env["PSIONIC_INITIAL_SESSION_URI"] ?? "").isEmpty
 
@@ -397,6 +399,12 @@ final class PsionicRootContainerViewController: UIViewController {
             self,
             selector: #selector(handleSwitchToRootPureGpuPair),
             name: .psionicSwitchToRootPureGpuPair,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStartVoiceAutostartNotification(_:)),
+            name: .psionicStartVoiceAutostart,
             object: nil
         )
 
@@ -417,6 +425,15 @@ final class PsionicRootContainerViewController: UIViewController {
         }
         #endif
 
+        if isVoiceQuickLaunch, let voiceRoute = pendingVoiceRoute {
+            pendingUrl = nil
+            showPureGpuZeratul(animated: false)
+            if voiceRoute.autostart {
+                zeratulVC?.triggerVoiceAutostart(callMode: voiceRoute.callMode)
+            }
+            return
+        }
+
         if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
             showPureGpuPair()
         } else if hasDeepLink || (hasCloudVault && !hasExistingHost) {
@@ -434,7 +451,25 @@ final class PsionicRootContainerViewController: UIViewController {
         showPureGpuPair(replacingCurrent: true)
     }
 
+    @objc private func handleStartVoiceAutostartNotification(_ note: Notification) {
+        let callMode = (note.userInfo?["callMode"] as? Bool) ?? false
+        if zeratulVC == nil {
+            showPureGpuZeratul(animated: true)
+        }
+        zeratulVC?.triggerVoiceAutostart(callMode: callMode)
+    }
+
     func handleIncomingURL(_ url: URL) {
+        let voiceRoute = PsionicVoiceQuickEntry.parseVoiceURL(url)
+        if voiceRoute.isVoice {
+            if zeratulVC == nil {
+                showPureGpuZeratul(animated: true)
+            }
+            if voiceRoute.autostart {
+                zeratulVC?.triggerVoiceAutostart(callMode: voiceRoute.callMode)
+            }
+            return
+        }
         if let webVC {
             webVC.handleIncomingURL(url)
         } else {

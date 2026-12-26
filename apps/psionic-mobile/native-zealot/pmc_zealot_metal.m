@@ -266,7 +266,7 @@ static int pmc_zg_ensure_scratch(PmcZgMetalEngine *eng, int T_pad) {
     eng->b_k_h        = pmc_zg_buf_priv_alloc(d, (size_t)(2 * cap + 128) * 64 * sizeof(uint16_t), &acc);
     eng->b_v_h        = pmc_zg_buf_priv_alloc(d, (size_t)(2 * cap + 128) * 64 * sizeof(uint16_t), &acc);
     eng->b_ogated_h   = pmc_zg_buf_priv_alloc(d, (size_t)cap * 768 * sizeof(uint16_t), &acc);
-    eng->b_norm_f32   = pmc_zg_buf_priv_alloc(d, (size_t)cap * 768 * sizeof(float), &acc);
+    eng->b_norm_f32   = pmc_zg_buf_shared_alloc(d, (size_t)cap * 768 * sizeof(float), &acc);
     eng->b_logits     = pmc_zg_buf_shared_alloc(d, (size_t)cap * 26 * sizeof(float), &acc);
     eng->cap_tpad = cap;
     eng->scratch_bytes = acc;
@@ -629,4 +629,16 @@ int pmc_zg_metal_forward(
         eng, token_ids, doc_ids, cand_ids, rope_pos,
         n_tokens, state_len, 1280, out_logits, out_gpu_ms, err, errcap
     );
+}
+
+int pmc_zg_metal_copy_last_norm_f32(
+    PmcZgMetalEngine *eng,
+    int n_tokens,
+    float *out_xn
+) {
+    if (!eng || !eng->b_norm_f32 || !out_xn || n_tokens < 1 || n_tokens > eng->cap_tpad) return -1;
+    const void *src = [eng->b_norm_f32 contents];
+    if (!src) return -1;
+    memcpy(out_xn, src, (size_t)n_tokens * 768ULL * sizeof(float));
+    return 0;
 }

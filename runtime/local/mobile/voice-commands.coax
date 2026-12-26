@@ -1,0 +1,336 @@
+#authority;
+#run_steps 250000000;
+
+// Wave V3 (#15075) #authority Voice Commands, Remote ASR Origin Gate & 2-Strike Learner Policy:
+// 1. Tier-0 `< 1 ms` word-aligned `"rewrite this"` inline split (`HEX-16`):
+//    splits at the LAST whole-word `"rewrite this"` occurrence when the prefix `text`
+//    has `>= 2` words and `>= 6` ASCII letters and the suffix `instruction` has `>= 1` non-ws char.
+// 2. Explicit opt-in `voice.remote` ASR URL gate (`10 s` connect / `15 s` stall deadlines):
+//    admits ONLY `https://openagents.com/api/v1/audio/transcriptions`,
+//    `https://staging.openagents.com/api/v1/audio/transcriptions`, or an authenticated
+//    paired host origin ending with `/api/voice/transcribe` (rejecting all direct
+//    Google/OpenAI/Deepgram/ElevenLabs endpoints).
+// 3. Local-only 2-strike (`<= 60,000 ms`) correction learner gate (`0` telemetry,
+//    blocked on sensitive/password fields).
+
+VCMD_REMOTE_CONNECT_TIMEOUT_MS :: 10000;
+VCMD_REMOTE_STALL_TIMEOUT_MS   :: 15000;
+VCMD_LEARNER_WINDOW_MS         :: 60000;
+VCMD_LEARNER_MIN_STRIKES       :: 2;
+
+VcmdRewriteSplit :: struct {
+  matched: bool;
+  text_start: int;
+  text_end: int;
+  instr_start: int;
+  instr_end: int;
+}
+
+vcmd_is_ws :: (c: u8) -> bool #pure {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+vcmd_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+vcmd_is_alpha :: (c: u8) -> bool #pure {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+vcmd_is_word_char :: (c: u8) -> bool #pure {
+  return vcmd_is_alpha(c) || (c >= '0' && c <= '9') || c == '_' || c == '\'';
+}
+
+vcmd_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+vcmd_ends_with :: (s: string, suffix: string) -> bool #effects(reads, traps) {
+  if s.count < suffix.count { return false; }
+  return s[s.count - suffix.count..<s.count] == suffix;
+}
+
+vcmd_eq_ci_7 :: (s: string, pos: int, lit7: string) -> bool #effects(reads, traps) {
+  for i: 0..<7 {
+    if vcmd_ascii_lower(s[pos + i]) != lit7[i] { return false; }
+  }
+  return true;
+}
+
+vcmd_eq_ci_4 :: (s: string, pos: int, lit4: string) -> bool #effects(reads, traps) {
+  for i: 0..<4 {
+    if vcmd_ascii_lower(s[pos + i]) != lit4[i] { return false; }
+  }
+  return true;
+}
+
+vcmd_trim_bounds :: (s: string, raw_start: int, raw_end: int) -> [2] int #effects(reads, traps) {
+  st := raw_start;
+  en := raw_end;
+  while st < en && vcmd_is_ws(s[st]) {
+    st += 1;
+  }
+  while en > st && (vcmd_is_ws(s[en - 1]) || s[en - 1] == ',' || s[en - 1] == ';') {
+    en -= 1;
+  }
+  return [2] int.[st, en];
+}
+
+vcmd_prefix_qualifies :: (s: string, st: int, en: int) -> bool #effects(reads, traps) {
+  words := 0;
+  letters := 0;
+  in_tok := false;
+  for i: st..<en {
+    c := s[i];
+    if vcmd_is_ws(c) {
+      in_tok = false;
+    } else {
+      if !in_tok {
+        words += 1;
+        in_tok = true;
+      }
+      if vcmd_is_alpha(c) {
+        letters += 1;
+      }
+    }
+  }
+  return words >= 2 && letters >= 6;
+}
+
+// Scans for the LAST whole-word `"rewrite <ws+> this"` occurrence whose prefix has
+// `>= 2` words & `>= 6` ASCII letters and whose suffix instruction is non-empty.
+// Earliest valid match is at index >= 8 (e.g. "abc def ") and latest is <= count - 14 ("rewrite this x").
+vcmd_split_rewrite_this :: (utterance: string) -> VcmdRewriteSplit #export_c #effects(reads, traps) {
+  miss: VcmdRewriteSplit;
+  if utterance.count < 22 { return miss; }
+  best: VcmdRewriteSplit;
+
+  for i: 8..<utterance.count - 13 {
+    left_ok := !vcmd_is_word_char(utterance[i - 1]);
+    if left_ok && vcmd_eq_ci_7(utterance, i, "rewrite") {
+      after_rw := i + 7;
+      if vcmd_is_ws(utterance[after_rw]) {
+        p := after_rw + 1;
+        while p < utterance.count - 5 && vcmd_is_ws(utterance[p]) { // mutant: equivalent // if utterance[count - 6] is non-ws, vcmd_is_ws stops at count - 6 either way; if ws, < 6 bytes remain so "this" + sep + instr (>= 6 bytes) cannot fit
+          p += 1;
+        }
+        if vcmd_eq_ci_4(utterance, p, "this") {
+          after_this := p + 4;
+          if !vcmd_is_word_char(utterance[after_this]) {
+            ins_pos := after_this;
+            while ins_pos < utterance.count
+              && (vcmd_is_ws(utterance[ins_pos]) || utterance[ins_pos] == ':' || utterance[ins_pos] == '-' || utterance[ins_pos] == ',')
+            {
+              ins_pos += 1;
+            }
+            if ins_pos < utterance.count {
+              ins_en := utterance.count;
+              while vcmd_is_ws(utterance[ins_en - 1]) {
+                ins_en -= 1;
+              }
+              tb := vcmd_trim_bounds(utterance, 0, i);
+              if vcmd_prefix_qualifies(utterance, tb[0], tb[1]) {
+                best = VcmdRewriteSplit.{
+                  matched = true,
+                  text_start = tb[0],
+                  text_end = tb[1],
+                  instr_start = ins_pos,
+                  instr_end = ins_en
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return best;
+}
+
+vcmd_url_chars_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count <= 0 || s.count > 512 { return false; } // mutant: equivalent // safe Coax string slices have count >= 0; <= 0 guards raw C callers
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+vcmd_admit_remote_asr_url :: (
+  opted_in: bool,
+  url: string,
+  paired_host_origin: string
+) -> bool #export_c #effects(reads, traps) {
+  if !opted_in || !vcmd_url_chars_safe(url) { return false; }
+  if url == "https://openagents.com/api/v1/audio/transcriptions"
+    || url == "https://staging.openagents.com/api/v1/audio/transcriptions"
+  {
+    return true;
+  }
+  if paired_host_origin.count >= 10
+    && vcmd_url_chars_safe(paired_host_origin)
+    && (vcmd_starts_with(paired_host_origin, "https://") || vcmd_starts_with(paired_host_origin, "http://"))
+    && url.count == paired_host_origin.count + 21
+    && vcmd_starts_with(url, paired_host_origin)
+    && vcmd_ends_with(url, "/api/voice/transcribe")
+  {
+    return true;
+  }
+  return false;
+}
+
+vcmd_remote_connect_timeout_ms :: () -> int #export_c #pure {
+  return VCMD_REMOTE_CONNECT_TIMEOUT_MS;
+}
+
+vcmd_remote_stall_timeout_ms :: () -> int #export_c #pure {
+  return VCMD_REMOTE_STALL_TIMEOUT_MS;
+}
+
+vcmd_admit_learner_promotion :: (
+  learner_enabled: bool,
+  is_sensitive_field: bool,
+  elapsed_since_insert_ms: int,
+  strike_count: int,
+  spoken_len: int,
+  corrected_len: int
+) -> bool #export_c #pure {
+  if !learner_enabled || is_sensitive_field { return false; }
+  if elapsed_since_insert_ms < 0 || elapsed_since_insert_ms > VCMD_LEARNER_WINDOW_MS {
+    return false;
+  }
+  if strike_count < VCMD_LEARNER_MIN_STRIKES { return false; }
+  if spoken_len < 2 || spoken_len > 48 || corrected_len < 2 || corrected_len > 64 {
+    return false;
+  }
+  return true;
+}
+
+#test "voice-commands enforces word-aligned last rewrite-this split, cloud/paired remote ASR origin gate, deadlines, and 2-strike learner policy" {
+  // Helper char & string boundaries
+  #assert vcmd_is_ws(' ') && vcmd_is_ws('\t') && vcmd_is_ws('\r') && vcmd_is_ws('\n') && !vcmd_is_ws(14);
+  #assert vcmd_ascii_lower('@') == '@' && vcmd_ascii_lower('A') == 'a' && vcmd_ascii_lower('Z') == 'z' && vcmd_ascii_lower('[') == '[';
+  #assert !vcmd_is_alpha('`') && vcmd_is_alpha('a') && vcmd_is_alpha('z') && !vcmd_is_alpha('{');
+  #assert !vcmd_is_alpha('@') && vcmd_is_alpha('A') && vcmd_is_alpha('Z') && !vcmd_is_alpha('[');
+  #assert vcmd_starts_with("abc", "abc") && !vcmd_starts_with("ab", "abc");
+  #assert vcmd_ends_with("abc", "abc") && !vcmd_ends_with("bc", "abc");
+  #assert vcmd_eq_ci_7("ReWrItE", 0, "rewrite") && !vcmd_eq_ci_7("xewrite", 0, "rewrite");
+  #assert vcmd_eq_ci_4("ThIs", 0, "this") && !vcmd_eq_ci_4("xhis", 0, "this");
+  tb0 := vcmd_trim_bounds("   ", 0, 3);
+  #assert tb0[0] == 3 && tb0[1] == 3;
+  tb1 := vcmd_trim_bounds(" x ", 0, 3);
+  #assert tb1[0] == 1 && tb1[1] == 2;
+
+  // 1. Word-aligned "rewrite this" split: >= 2 words, >= 6 ASCII letters, non-empty instruction, LAST occurrence wins
+  #assert !vcmd_split_rewrite_this("").matched;
+  #assert !vcmd_split_rewrite_this("ab cdef rewrite this ").matched; // 21 bytes
+  #assert !vcmd_split_rewrite_this("ab cde rewrite this x").matched; // 21 bytes (5 letters)
+  min_ok := "ab cdef rewrite this x"; // exact 22 bytes, i == 8 == count - 14!
+  ms := vcmd_split_rewrite_this(min_ok);
+  #assert ms.matched
+    && min_ok[ms.text_start..<ms.text_end] == "ab cdef"
+    && min_ok[ms.instr_start..<ms.instr_end] == "x";
+
+  // Exact 6-letter minimum valid prefix >= 22 bytes + multi-space "rewrite  this x" boundary
+  #assert !vcmd_split_rewrite_this("ab1 cde2 rewrite this x").matched; // 23 bytes, 5 letters!
+  s_sp2 := vcmd_split_rewrite_this("ab cdef rewrite  this x");
+  #assert s_sp2.matched && "ab cdef rewrite  this x"[s_sp2.instr_start..<s_sp2.instr_end] == "x";
+  #assert !vcmd_split_rewrite_this("abc defg rewrite  this").matched;
+  s_tr := vcmd_split_rewrite_this("ab cdef rewrite this x ");
+  #assert s_tr.matched && "ab cdef rewrite this x "[s_tr.instr_start..<s_tr.instr_end] == "x";
+  #assert !vcmd_split_rewrite_this("ab cdef rewrite      this").matched;
+
+  // Fewer than 2 words OR fewer than 6 ASCII letters in prefix rejected
+  #assert !vcmd_split_rewrite_this("abcdefg rewrite this shorter").matched;
+  #assert !vcmd_split_rewrite_this("ab cd rewrite this shorter").matched;
+  #assert !vcmd_split_rewrite_this("1234 5678 rewrite this shorter").matched;
+  #assert vcmd_is_word_char('0') && vcmd_is_word_char('9') && vcmd_is_word_char('_') && vcmd_is_word_char('\'');
+  #assert !vcmd_is_word_char('-') && !vcmd_is_word_char('/');
+
+  // Sub-word false matches ("prewrite this", "rewrite thistle", "rewrite_this", "rewrite'this") rejected
+  #assert !vcmd_split_rewrite_this("please check prewrite this draft now").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite thistle plants").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite0 this draft").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite this9 draft").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite_this draft").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite this's draft").matched;
+  #assert !vcmd_split_rewrite_this("please check rewrite that draft").matched;
+  #assert !vcmd_split_rewrite_this("please check rewritx this draft").matched;
+
+  // Case-insensitive, punctuation trimming (",", ";", ":", "-"), whitespace trimming, and LAST occurrence wins
+  u1 := " We need to fix login retry logic,   REWRITE   \t\r\n  ThIs:   as a bulleted list ";
+  s1 := vcmd_split_rewrite_this(u1);
+  #assert s1.matched
+    && u1[s1.text_start..<s1.text_end] == "We need to fix login retry logic"
+    && u1[s1.instr_start..<s1.instr_end] == "as a bulleted list";
+
+  u2 := "First say rewrite this old module; rewrite this - concise changelog";
+  s2 := vcmd_split_rewrite_this(u2);
+  #assert s2.matched
+    && u2[s2.text_start..<s2.text_end] == "First say rewrite this old module"
+    && u2[s2.instr_start..<s2.instr_end] == "concise changelog";
+
+  // Trailing "rewrite this" with only punctuation/whitespace instruction does NOT match
+  #assert !vcmd_split_rewrite_this("check the server logs rewrite this : - ,   ").matched;
+
+  // 2. Remote ASR URL gate: requires explicit opt-in and OpenAgents Cloud or paired_host /api/voice/transcribe ONLY
+  #assert vcmd_remote_connect_timeout_ms() == 10000;
+  #assert vcmd_remote_stall_timeout_ms() == 15000;
+  #assert !vcmd_url_chars_safe("");
+  #assert vcmd_url_chars_safe("!");
+  #assert vcmd_url_chars_safe(".a");
+  #assert vcmd_url_chars_safe("a.");
+  #assert vcmd_url_chars_safe("a.b");
+  #assert !vcmd_url_chars_safe("..");
+  #assert !vcmd_url_chars_safe("..a");
+  #assert !vcmd_url_chars_safe("a..");
+  #assert !vcmd_url_chars_safe("a..b");
+  #assert !vcmd_url_chars_safe("a@b");
+  #assert !vcmd_url_chars_safe("a\\b");
+  #assert !vcmd_url_chars_safe("a b");
+  del_u := [3] u8.['a', 127, 'b'];
+  #assert !vcmd_url_chars_safe(cast(string) del_u[..]);
+  long_u: [513] u8;
+  for k: 0..<513 { long_u[k] = 'a'; }
+  #assert !vcmd_url_chars_safe(cast(string) long_u[..]);
+  u512: [512] u8;
+  for k: 0..<512 { u512[k] = 'a'; }
+  #assert vcmd_url_chars_safe(cast(string) u512[..]);
+
+  #assert !vcmd_admit_remote_asr_url(false, "https://openagents.com/api/v1/audio/transcriptions", "");
+  #assert vcmd_admit_remote_asr_url(true, "https://openagents.com/api/v1/audio/transcriptions", "");
+  #assert vcmd_admit_remote_asr_url(true, "https://staging.openagents.com/api/v1/audio/transcriptions", "");
+  #assert vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe", "http://192.168.1.42:49375");
+  #assert vcmd_admit_remote_asr_url(true, "https://mac.tailnet.ts.net/api/voice/transcribe", "https://mac.tailnet.ts.net");
+  #assert vcmd_admit_remote_asr_url(true, "http://a.b/api/voice/transcribe", "http://a.b");
+  #assert !vcmd_admit_remote_asr_url(true, "http://ab/api/voice/transcribe", "http://ab");
+
+  // Direct third-party STT endpoints and mismatched paths/origins strictly rejected
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.openai.com/v1/audio/transcriptions", "");
+  #assert !vcmd_admit_remote_asr_url(true, "https://generativelanguage.googleapis.com/v1beta/models", "");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.deepgram.com/v1/listen", "");
+  #assert !vcmd_admit_remote_asr_url(true, "https://api.elevenlabs.io/v1/speech-to-text", "");
+  #assert !vcmd_admit_remote_asr_url(true, "ws://192.168.1.42:49375/api/voice/transcribe", "ws://192.168.1.42:49375");
+  #assert !vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe/extra", "http://192.168.1.42:49375");
+  #assert !vcmd_admit_remote_asr_url(true, "http://evil.example:49375/api/voice/transcribe", "http://192.168.1.42:49375");
+  #assert !vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/other/transcribe", "http://192.168.1.42:49375");
+  #assert !vcmd_admit_remote_asr_url(true, "http://192.168.1.42:49375/api/voice/transcribe", "http://192.168.1..2:49375");
+
+  // 3. 2-strike 60s correction learner admission boundaries
+  #assert vcmd_admit_learner_promotion(true, false, 0, 2, 2, 2);
+  #assert vcmd_admit_learner_promotion(true, false, 60000, 3, 48, 64);
+  #assert !vcmd_admit_learner_promotion(false, false, 1000, 2, 5, 5);
+  #assert !vcmd_admit_learner_promotion(true, true, 1000, 2, 5, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, -1, 2, 5, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, 60001, 2, 5, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, 1000, 1, 5, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, 1000, 2, 1, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, 1000, 2, 49, 5);
+  #assert !vcmd_admit_learner_promotion(true, false, 1000, 2, 5, 1);
+  #assert !vcmd_admit_learner_promotion(true, false, 1000, 2, 5, 65);
+}

@@ -876,6 +876,17 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotRunBenchJson(
   return res;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotMountCartridgeFile(
+    JNIEnv *env, jobject thiz, jbyteArray zct1PathUtf8
+) {
+  (void)thiz;
+  char *path = pmc_dup_nul_utf8(env, zct1PathUtf8);
+  int rc = pmc_zealot_mount_cartridge_file(path != NULL ? path : "");
+  free(path);
+  return (jint)rc;
+}
+
 /* ============================================================================
    Wave V1 (#15073) — Coalesce Native Voice & @psionic/whisper JNI Bindings
    ============================================================================ */
@@ -1164,6 +1175,83 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceSurfaceLocked(
   bool ok = (tok != NULL && !hasNul) && pmc_voice_surface_locked(tok);
   free(tok);
   return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceSplitRewriteThis(
+    JNIEnv *env, jobject thiz, jbyteArray utteranceUtf8, jlongArray outSpans4
+) {
+  (void)thiz;
+  bool hasNul = false;
+  char *utt = pmc_dup_nul_utf8_checked(env, utteranceUtf8, &hasNul);
+  int64_t ts = 0, te = 0, is = 0, ie = 0;
+  bool matched = (utt != NULL && !hasNul) &&
+      pmc_voice_split_rewrite_this(utt, &ts, &te, &is, &ie);
+  free(utt);
+  if (matched && outSpans4 != NULL && (*env)->GetArrayLength(env, outSpans4) >= 4) {
+    jlong spans[4] = {(jlong)ts, (jlong)te, (jlong)is, (jlong)ie};
+    (*env)->SetLongArrayRegion(env, outSpans4, 0, 4, spans);
+  }
+  return matched ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitRemoteAsrUrl(
+    JNIEnv *env, jobject thiz, jboolean optedIn, jbyteArray urlUtf8, jbyteArray pairedHostOriginUtf8
+) {
+  (void)thiz;
+  bool urlNul = false, originNul = false;
+  char *url = pmc_dup_nul_utf8_checked(env, urlUtf8, &urlNul);
+  char *origin = pmc_dup_nul_utf8_checked(env, pairedHostOriginUtf8, &originNul);
+  bool ok = (!urlNul && !originNul) && pmc_voice_admit_remote_asr_url(
+      optedIn == JNI_TRUE,
+      url != NULL ? url : "",
+      origin != NULL ? origin : ""
+  );
+  free(url);
+  free(origin);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceRemoteConnectTimeoutMs(
+    JNIEnv *env, jobject thiz
+) {
+  (void)env;
+  (void)thiz;
+  return (jlong)pmc_voice_remote_connect_timeout_ms();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceRemoteStallTimeoutMs(
+    JNIEnv *env, jobject thiz
+) {
+  (void)env;
+  (void)thiz;
+  return (jlong)pmc_voice_remote_stall_timeout_ms();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitLearnerPromotion(
+    JNIEnv *env,
+    jobject thiz,
+    jboolean learnerEnabled,
+    jboolean isSensitiveField,
+    jlong elapsedSinceInsertMs,
+    jint strikeCount,
+    jint spokenLen,
+    jint correctedLen
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_admit_learner_promotion(
+      learnerEnabled == JNI_TRUE,
+      isSensitiveField == JNI_TRUE,
+      (int64_t)elapsedSinceInsertMs,
+      (int)strikeCount,
+      (int)spokenLen,
+      (int)correctedLen
+  ) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jbyteArray JNICALL

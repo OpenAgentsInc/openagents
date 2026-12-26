@@ -58,6 +58,12 @@ final class ZealotGymHost: @unchecked Sendable {
             fileName: "oa.zealot.evidence.v2.zct1",
             expectedBytes: 1_748_712,
             expectedSha256: "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.dictation-clean.v1",
+            fileName: "oa.zealot.dictation-clean.v1.zct1",
+            expectedBytes: 1_766_560,
+            expectedSha256: "04daed9f31b28f22c8545120b5c0ab76d208e077e25f084757e28a470345baad"
         )
     ]
 
@@ -289,6 +295,7 @@ final class ZealotGymHost: @unchecked Sendable {
                 continue
             }
             let candidates = [
+                srcDir.appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges").appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges-v2").appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges-v2-psionic-native")

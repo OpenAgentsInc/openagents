@@ -60,7 +60,13 @@ internal fun PureGpuZeratulHost.SessionController.handleVoiceEvent(ev: JSONObjec
         }
         "dictation_result", "final", "transcript" -> {
             val epoch = ev.optLong("epoch", -1L)
-            val text = ev.optString("text", ev.optString("rawText", ev.optString("transcript", ""))).trim()
+            val rawText = ev.optString("text", ev.optString("rawText", ev.optString("transcript", ""))).trim()
+            val split = PmcNativeBridge.voiceSplitRewriteThis(rawText)
+            val text = if (split.matched && split.text.isNotEmpty() && split.instruction.isNotEmpty()) {
+                "Rewrite the following text (${split.instruction}):\n\n${split.text}"
+            } else {
+                rawText
+            }
             if (epoch <= 0L || epoch != lastInsertedDictationEpoch) {
                 if (epoch > 0L) lastInsertedDictationEpoch = epoch
                 if (text.isNotEmpty()) {
@@ -97,6 +103,13 @@ internal fun PureGpuZeratulHost.SessionController.handleVoiceEvent(ev: JSONObjec
             workbenchView.syncComposerLayout()
             workbenchView.wakeRenderLoop()
         }
+    }
+}
+
+fun PureGpuZeratulHost.SessionController.triggerVoiceAutostart(callMode: Boolean = false) {
+    if (closed) return
+    if (!workbenchView.isVoiceListening) {
+        handleUserAction("dictate")
     }
 }
 

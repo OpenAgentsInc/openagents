@@ -907,6 +907,15 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
+    func triggerVoiceAutostart(callMode: Bool = false) {
+        loadViewIfNeeded()
+        if menuOpen { menuOpen = false }
+        if zealotGymSheetOpen { zealotGymSheetOpen = false }
+        if voiceState == "idle" {
+            beginDictationSession(initialGesture: "tap")
+        }
+    }
+
     func beginDictationPress() {
         beginDictationSession(initialGesture: "hold")
     }
@@ -1109,9 +1118,31 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         return true
     }
 
+    private static func formatVoiceRewriteIfMatched(_ utterance: String) -> String {
+        let utf8 = Array(utterance.utf8)
+        var ts: Int64 = 0
+        var te: Int64 = 0
+        var insS: Int64 = 0
+        var insE: Int64 = 0
+        let matched = utterance.withCString { cStr in
+            pmc_voice_split_rewrite_this(cStr, &ts, &te, &insS, &insE)
+        }
+        guard matched else { return utterance }
+        let count = utf8.count
+        let s0 = max(0, min(count, Int(ts)))
+        let e0 = max(s0, min(count, Int(te)))
+        let s1 = max(e0, min(count, Int(insS)))
+        let e1 = max(s1, min(count, Int(insE)))
+        let body = String(decoding: utf8[s0..<e0], as: UTF8.self)
+        let instr = String(decoding: utf8[s1..<e1], as: UTF8.self)
+        guard !body.isEmpty, !instr.isEmpty else { return utterance }
+        return "Rewrite the following text (\(instr)):\n\n\(body)"
+    }
+
     func insertDictatedText(_ rawText: String) {
-        let clean = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        let rawTrimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTrimmed.isEmpty else { return }
+        let clean = Self.formatVoiceRewriteIfMatched(rawTrimmed)
         let prev = composerText
         let combined: String
         if prev.isEmpty {

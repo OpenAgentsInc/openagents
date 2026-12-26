@@ -197,6 +197,7 @@ object PmcNativeBridge {
         runLeakDrill: Boolean,
         leakDrillOnly: Boolean
     ): ByteArray
+    private external fun nativeZealotMountCartridgeFile(zct1PathUtf8: ByteArray): Int
 
     private external fun nativeVoiceAdmitDownloadUrl(isDebug: Boolean, urlUtf8: ByteArray): Boolean
     private external fun nativeVoiceExpectedModelBytes(modelIdUtf8: ByteArray): Long
@@ -258,6 +259,25 @@ object PmcNativeBridge {
         cancelledEpoch: Long
     ): Boolean
     private external fun nativeVoiceSurfaceLocked(tokenUtf8: ByteArray): Boolean
+    private external fun nativeVoiceSplitRewriteThis(
+        utteranceUtf8: ByteArray,
+        outSpans4: LongArray
+    ): Boolean
+    private external fun nativeVoiceAdmitRemoteAsrUrl(
+        optedIn: Boolean,
+        urlUtf8: ByteArray,
+        pairedHostOriginUtf8: ByteArray
+    ): Boolean
+    private external fun nativeVoiceRemoteConnectTimeoutMs(): Long
+    private external fun nativeVoiceRemoteStallTimeoutMs(): Long
+    private external fun nativeVoiceAdmitLearnerPromotion(
+        learnerEnabled: Boolean,
+        isSensitiveField: Boolean,
+        elapsedSinceInsertMs: Long,
+        strikeCount: Int,
+        spokenLen: Int,
+        correctedLen: Int
+    ): Boolean
     private external fun nativeVoiceCleanText(
         rawUtf8: ByteArray,
         styleMode: Int,
@@ -874,6 +894,13 @@ object PmcNativeBridge {
             .toString()
     }
 
+    fun zealotMountCartridgeFile(zct1Path: String): Int =
+        if (nativeLoaded) {
+            nativeZealotMountCartridgeFile(zct1Path.toByteArray(Charsets.UTF_8))
+        } else {
+            if (zct1Path.endsWith(".zct1")) 0 else -1
+        }
+
     /* =========================================================================
        Wave V1 (#15073) — Coalesce Native Voice & @psionic/whisper Public Bridge
        ========================================================================= */
@@ -1062,6 +1089,79 @@ object PmcNativeBridge {
         } else {
             JvmVoiceFallback.surfaceLocked(token)
         }
+
+    data class RewriteThisSplit(
+        val matched: Boolean,
+        val text: String,
+        val instruction: String
+    )
+
+    fun voiceSplitRewriteThis(utterance: String): RewriteThisSplit {
+        if (nativeLoaded) {
+            val utf8 = utterance.toByteArray(Charsets.UTF_8)
+            val spans = LongArray(4)
+            if (!nativeVoiceSplitRewriteThis(utf8, spans)) {
+                return RewriteThisSplit(false, utterance.trim(), "")
+            }
+            val ts = spans[0].toInt().coerceIn(0, utf8.size)
+            val te = spans[1].toInt().coerceIn(ts, utf8.size)
+            val insS = spans[2].toInt().coerceIn(te, utf8.size)
+            val insE = spans[3].toInt().coerceIn(insS, utf8.size)
+            return RewriteThisSplit(
+                true,
+                utf8.copyOfRange(ts, te).toString(Charsets.UTF_8),
+                utf8.copyOfRange(insS, insE).toString(Charsets.UTF_8)
+            )
+        }
+        return JvmVoiceFallback.splitRewriteThis(utterance)
+    }
+
+    fun voiceAdmitRemoteAsrUrl(
+        optedIn: Boolean,
+        url: String,
+        pairedHostOrigin: String = ""
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceAdmitRemoteAsrUrl(
+            optedIn,
+            url.toByteArray(Charsets.UTF_8),
+            pairedHostOrigin.toByteArray(Charsets.UTF_8)
+        )
+    } else {
+        JvmVoiceFallback.admitRemoteAsrUrl(optedIn, url, pairedHostOrigin)
+    }
+
+    fun voiceRemoteConnectTimeoutMs(): Long =
+        if (nativeLoaded) nativeVoiceRemoteConnectTimeoutMs() else 10_000L
+
+    fun voiceRemoteStallTimeoutMs(): Long =
+        if (nativeLoaded) nativeVoiceRemoteStallTimeoutMs() else 15_000L
+
+    fun voiceAdmitLearnerPromotion(
+        learnerEnabled: Boolean,
+        isSensitiveField: Boolean,
+        elapsedSinceInsertMs: Long,
+        strikeCount: Int,
+        spokenLen: Int,
+        correctedLen: Int
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceAdmitLearnerPromotion(
+            learnerEnabled,
+            isSensitiveField,
+            elapsedSinceInsertMs,
+            strikeCount,
+            spokenLen,
+            correctedLen
+        )
+    } else {
+        JvmVoiceFallback.admitLearnerPromotion(
+            learnerEnabled,
+            isSensitiveField,
+            elapsedSinceInsertMs,
+            strikeCount,
+            spokenLen,
+            correctedLen
+        )
+    }
 
     fun voiceCleanText(
         rawText: String,
@@ -2371,6 +2471,64 @@ object PmcNativeBridge {
                 totalSamples16k = 0L
                 peakRmsQ15 = 0L
             }
+        }
+
+        fun splitRewriteThis(utterance: String): RewriteThisSplit {
+            val u = utterance
+            if (u.length < 22 || u.length > 8192) return RewriteThisSplit(false, u.trim(), "")
+            val lower = u.lowercase()
+            var pos = lower.lastIndexOf("rewrite this")
+            while (pos >= 8) {
+                val endMarker = pos + 12
+                val leftOk = !u[pos - 1].isLetterOrDigit() && u[pos - 1] != '_' && u[pos - 1] != '\''
+                val rightOk = endMarker >= u.length || (!u[endMarker].isLetterOrDigit() && u[endMarker] != '_' && u[endMarker] != '\'')
+                if (leftOk && rightOk) {
+                    val prefix = u.substring(0, pos).trimEnd(' ', '\t', '\r', '\n', ',', ';', '.', '-')
+                    val ins = u.substring(endMarker).trimStart(' ', '\t', '\r', '\n', ',', ':', ';', '-').trimEnd()
+                    val words = prefix.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    val letters = prefix.count { it in 'a'..'z' || it in 'A'..'Z' }
+                    if (words.size >= 2 && letters >= 6 && ins.isNotEmpty()) {
+                        return RewriteThisSplit(true, prefix, ins)
+                    }
+                }
+                pos = lower.lastIndexOf("rewrite this", pos - 1)
+            }
+            return RewriteThisSplit(false, u.trim(), "")
+        }
+
+        fun admitRemoteAsrUrl(optedIn: Boolean, url: String, pairedHostOrigin: String): Boolean {
+            if (!optedIn || url.isEmpty() || url.length > 512 || url.any { it.code < 33 || it.code > 126 }) {
+                return false
+            }
+            if (url == "https://openagents.com/api/v1/audio/transcriptions" ||
+                url == "https://staging.openagents.com/api/v1/audio/transcriptions"
+            ) {
+                return true
+            }
+            val trimmedOrigin = pairedHostOrigin.trimEnd('/')
+            if (trimmedOrigin.length < 10 || trimmedOrigin.length > 256) return false
+            if (!trimmedOrigin.startsWith("https://") && !trimmedOrigin.startsWith("http://")) return false
+            val hostPart = trimmedOrigin.substringAfter("://")
+            if (hostPart.isEmpty() || hostPart.contains('/') || hostPart.contains('?') || hostPart.contains('#') || hostPart.contains('@')) {
+                return false
+            }
+            return url == "$trimmedOrigin/api/voice/transcribe"
+        }
+
+        fun admitLearnerPromotion(
+            learnerEnabled: Boolean,
+            isSensitiveField: Boolean,
+            elapsedSinceInsertMs: Long,
+            strikeCount: Int,
+            spokenLen: Int,
+            correctedLen: Int
+        ): Boolean {
+            if (!learnerEnabled || isSensitiveField) return false
+            if (elapsedSinceInsertMs < 0L || elapsedSinceInsertMs > 60_000L) return false
+            if (strikeCount < 2) return false
+            if (spokenLen < 2 || spokenLen > 48) return false
+            if (correctedLen < 2 || correctedLen > 64) return false
+            return true
         }
     }
 

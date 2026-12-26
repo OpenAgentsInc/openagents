@@ -264,9 +264,15 @@ class MainActivity : AppCompatActivity() {
             deliveryMode == "hmr"
         val hasExistingHost = vault.loadHosts().isNotEmpty()
         val hasCloudVault = !vault.loadCloudVaultJson().isNullOrBlank()
-        val hasDeepLink = !initialDeepLink.isNullOrEmpty()
+        val parsedVoiceLaunch = VoiceQuickTileService.parseVoiceUri(initialDeepLink)
+        val hasDeepLink = !parsedVoiceLaunch.isVoice && !initialDeepLink.isNullOrEmpty()
 
-        if (pureGpuPairUri != null) {
+        if (parsedVoiceLaunch.isVoice) {
+            mountPureGpuRootZeratul(demoWorkbench = demoWorkbench)
+            if (parsedVoiceLaunch.autostart) {
+                rootZeratulController?.triggerVoiceAutostart(callMode = parsedVoiceLaunch.callMode)
+            }
+        } else if (pureGpuPairUri != null) {
             lifecycleScope.launch {
                 runCatching { serverLink.redeemPair(pureGpuPairUri, "Psionic Android") }
                 if (!isFinishing && !isDestroyed) {
@@ -534,6 +540,16 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractDeepLinkUri(intent)?.let { uri ->
+            val voiceRoute = VoiceQuickTileService.parseVoiceUri(uri)
+            if (voiceRoute.isVoice) {
+                if (rootZeratulController == null) {
+                    mountPureGpuRootZeratul(demoWorkbench = false)
+                }
+                if (voiceRoute.autostart) {
+                    rootZeratulController?.triggerVoiceAutostart(callMode = voiceRoute.callMode)
+                }
+                return@let
+            }
             val wv = ensureWebWorkbench(resolvedEntryUrl)
             bridgeHost.forwardIncomingDeepLink(uri)
             installInitSnapshotScript(wv)

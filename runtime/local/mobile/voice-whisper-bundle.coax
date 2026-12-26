@@ -3,6 +3,7 @@
 #load "voice-model-policy.coax";
 #load "voice-dictation-fsm.coax";
 #load "dictation-cleanup.coax";
+#load "voice-commands.coax";
 #load "@psionic/whisper/search.coax";
 
 // Standalone #authority mobile voice + @psionic/whisper C11 bundle (#15073, #15074).
@@ -16,4 +17,5 @@
   #assert vmp_admit_model_pin("psionic-parakeet-tdt-0.6b-v3-q8", "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1", 670416896);
   #assert vdf_preroll_samples(16000) == 7200 && vdf_classify_release(299) == VDF_RELEASE_TAP;
   #assert dcl_surface_locked("MobileBridgeHost");
+  #assert vcmd_split_rewrite_this("fix login retry logic rewrite this concise").matched;
 }

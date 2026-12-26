@@ -75,6 +75,12 @@ int pmc_zg_metal_forward(
     size_t errcap
 );
 
+int pmc_zg_metal_copy_last_norm_f32(
+    PmcZgMetalEngine *eng,
+    int n_tokens,
+    float *out_xn
+);
+
 #ifdef __cplusplus
 }
 #endif

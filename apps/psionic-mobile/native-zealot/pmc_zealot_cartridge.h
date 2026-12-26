@@ -102,6 +102,14 @@ static void pmc_zg_bytes32_to_hex64(const uint8_t in[32], char out[65]) {
     out[64] = '\0';
 }
 
+static int pmc_zg_f32_any_nonzero(const float *m, size_t n) {
+    if (!m) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (m[i] != 0.0f) return 1;
+    }
+    return 0;
+}
+
 static float *pmc_zg_dequant_q8_matrix(const uint8_t *blob, int64_t sc_off, int64_t cd_off, int rows, int cols) {
     float *out = (float *)malloc((size_t)rows * (size_t)cols * sizeof(float));
     if (!out) return NULL;
@@ -269,6 +277,7 @@ static int pmc_zg_cartridge_mount_file(PmcZgCartridgeBank *bank, const char *zct
     if (dst->head_rows == 1) snprintf(dst->head_topo, sizeof(dst->head_topo), "cand_binary");
     else if (dst->head_rows == 7) snprintf(dst->head_topo, sizeof(dst->head_topo), "line_7class");
     else if (dst->head_rows == 4) snprintf(dst->head_topo, sizeof(dst->head_topo), "line_4class");
+    else if (dst->head_rows == 24) snprintf(dst->head_topo, sizeof(dst->head_topo), "token_crf15_punct9");
     else snprintf(dst->head_topo, sizeof(dst->head_topo), "cls_3class");
 
     for (int s = 0; s < (int)vc->n_lora_slices; s++) {
@@ -278,15 +287,15 @@ static int pmc_zg_cartridge_mount_file(PmcZgCartridgeBank *bank, const char *zct
         if (l < 0 || l >= 16 || rk <= 0) continue;
         if (dst->lora_rank == 0) dst->lora_rank = rk;
         if (sd.target == COAX_ZcLoraTarget_w_qkv) {
-            dst->lora[l].has_q  = 1;
             dst->lora[l].rank_q = rk;
             dst->lora[l].aq     = pmc_zg_dequant_q8_matrix(blob, sd.a_scales_off, sd.a_codes_off, rk, 768);
             dst->lora[l].bq     = pmc_zg_dequant_q8_matrix(blob, sd.b_scales_off, sd.b_codes_off, 768, rk);
+            dst->lora[l].has_q  = pmc_zg_f32_any_nonzero(dst->lora[l].bq, (size_t)768 * (size_t)rk);
         } else if (sd.target == COAX_ZcLoraTarget_w_o) {
-            dst->lora[l].has_o  = 1;
             dst->lora[l].rank_o = rk;
             dst->lora[l].ao     = pmc_zg_dequant_q8_matrix(blob, sd.a_scales_off, sd.a_codes_off, rk, 768);
             dst->lora[l].bo     = pmc_zg_dequant_q8_matrix(blob, sd.b_scales_off, sd.b_codes_off, 768, rk);
+            dst->lora[l].has_o  = pmc_zg_f32_any_nonzero(dst->lora[l].bo, (size_t)768 * (size_t)rk);
         }
     }
 
@@ -364,6 +373,7 @@ static const PmcZgCartridge *pmc_zg_cartridge_find(const PmcZgCartridgeBank *ban
     if (strcmp(name, "meta_attn") == 0) return pmc_zg_cartridge_find(bank, "meta-attn");
     if (strcmp(name, "turn_route") == 0) return pmc_zg_cartridge_find(bank, "route");
     if (strcmp(name, "verification") == 0) return pmc_zg_cartridge_find(bank, "verify");
+    if (strcmp(name, "dictation_clean") == 0) return pmc_zg_cartridge_find(bank, "dictation-clean");
     return NULL;
 }
 
@@ -417,17 +427,19 @@ static void pmc_zg_apply_lora_delta_f32(
 /* Forward pass through frozen trunk (`base_trunk` when present, else `m`) with `n_active`
    ZCT1 cartridges' surgical L04..L14 Q/O LoRA deltas superposed, returning post-final-RMSNorm
    hidden states `out_xn[T, 768]`. */
-static int pmc_zg_forward_cartridges_xn(
+static int pmc_zg_forward_cartridges_xn_ex(
     const ZgMobileModel *m,
     const PmcZgCartridgeBank *bank,
     const PmcZgCartridge *const *active_carts,
     int n_active,
     const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
     int T, int state_len,
+    int ffn_dim,
     float *out_xn
 ) {
     if (T < 1 || T > ZG_MAX_SEQ) return -1;
-    const int D = 768, KV = 128, F = 1280;
+    const int D = 768, KV = 128;
+    const int F = (ffn_dim == 640) ? 640 : 1280;
     const int use_bt = (bank && bank->base_trunk.loaded);
     const int8_t  *emb_codes  = use_bt ? bank->base_trunk.emb_codes  : m->emb_codes;
     const float   *emb_scales = use_bt ? bank->base_trunk.emb_scales : m->emb_scales;
@@ -555,10 +567,15 @@ static int pmc_zg_forward_cartridges_xn(
         for (int t = 0; t < T; t++) {
             zg_rmsnorm_quant_row_i8(x + (size_t)t * D, rms_f, hdr->eps, D, act_i8 + (size_t)t * D, act_sc + t);
         }
-        zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 2560, D, 0);
+        if (F == 640) {
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 640, D, 0);
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8 + 1280ULL * D, lp->scales + 1804 + 1280, ffgu + (size_t)T * 640, T, 640, D, 0);
+        } else {
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 2560, D, 0);
+        }
         for (int t = 0; t < T; t++) {
-            const float *gr = ffgu + (size_t)t * 2560;
-            const float *ur = gr + 1280;
+            const float *gr = (F == 640) ? (ffgu + (size_t)t * 640) : (ffgu + (size_t)t * 2560);
+            const float *ur = (F == 640) ? (ffgu + (size_t)T * 640 + (size_t)t * 640) : (gr + 1280);
             float *ar = ff_act + (size_t)t * F;
             for (int i = 0; i < F; i++) {
                 float g = gr[i];
@@ -581,6 +598,18 @@ static int pmc_zg_forward_cartridges_xn(
     free(x); free(hn_f32); free(x0_kv); free(qkv); free(gate12); free(att_o);
     free(ffgu); free(ff_act); free(act_i8); free(act_sc); free(cs_tab); free(sn_tab);
     return 0;
+}
+
+static int pmc_zg_forward_cartridges_xn(
+    const ZgMobileModel *m,
+    const PmcZgCartridgeBank *bank,
+    const PmcZgCartridge *const *active_carts,
+    int n_active,
+    const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
+    int T, int state_len,
+    float *out_xn
+) {
+    return pmc_zg_forward_cartridges_xn_ex(m, bank, active_carts, n_active, toks, docs, cnds, pos, T, state_len, 1280, out_xn);
 }
 
 static void pmc_zg_eval_cartridge_head_at(
@@ -916,6 +945,136 @@ static void pmc_zg_eval_cartridge_json(
 
     for (int i = 0; i < n_split; i++) free(split_lines[i]);
     free(xn); free(toks); free(docs); free(cnds); free(pos);
+}
+
+static int pmc_zg_score_dictation_words_impl(
+    const ZgMobileModel *m,
+    const PmcZgCartridgeBank *bank,
+    const char *const *words,
+    const size_t *word_lens,
+    int n_words,
+    uint8_t *out_tags,
+    int *out_probs_q15,
+    int *out_punct_cls,
+    int *out_case_cls,
+    double *out_latency_ms
+) {
+    if (!m || !bank || !words || !word_lens || n_words <= 0 || n_words > PMC_ZG_MAX_SLOTS) return -1;
+    const PmcZgCartridge *cart = pmc_zg_cartridge_find(bank, "oa.zealot.dictation-clean.v1");
+    if (!cart || cart->head_rows != 24 || !cart->w_head || !cart->b_head) return -1;
+
+    double t0 = zg_now_ms();
+    int32_t *toks = (int32_t *)malloc(2048 * sizeof(int32_t));
+    int32_t *docs = (int32_t *)malloc(2048 * sizeof(int32_t));
+    int32_t *cnds = (int32_t *)malloc(2048 * sizeof(int32_t));
+    int32_t *pos  = (int32_t *)malloc(2048 * sizeof(int32_t));
+    if (!toks || !docs || !cnds || !pos) {
+        free(toks); free(docs); free(cnds); free(pos);
+        return -1;
+    }
+
+    int T = 0;
+    int slot_pos[PMC_ZG_MAX_SLOTS];
+    toks[T] = 32736; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* [CLS] */
+    toks[T] = 32755; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* <|q:redact|> / dictation-clean query */
+    int encoded_words = 0;
+    for (int wi = 0; wi < n_words && T + 4 < 2048; wi++) {
+        slot_pos[wi] = T;
+        toks[T] = 32764; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* <|line|> word anchor */
+        int avail = 2048 - T - 2;
+        if (avail > 16) avail = 16;
+        if (avail > 0 && word_lens[wi] > 0) {
+            int n = zg_bpe_encode_spans(m, words[wi], word_lens[wi], toks + T, NULL, NULL, avail);
+            for (int k = 0; k < n; k++) {
+                docs[T + k] = 1; cnds[T + k] = 0; pos[T + k] = T + k;
+            }
+            if (n > 0) T += n;
+        }
+        encoded_words++;
+    }
+    toks[T] = 32737; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* [SEP] */
+
+    const PmcZgCartridge *active[1] = {cart};
+    float *xn = (float *)malloc((size_t)T * 768 * sizeof(float));
+    int rc = -1;
+    if (xn && encoded_words == n_words) {
+        int any_lora = 0;
+        for (int l = 0; l < 16; l++) {
+            if (cart->lora[l].has_q || cart->lora[l].has_o) { any_lora = 1; break; }
+        }
+#if defined(PSIONIC_ZEALOT_METAL)
+        if (!any_lora && m->metal != NULL && g_gpu_gate_open && g_app_foreground && g_thermal_state < 3 && g_preferred_backend != PMC_ZEALOT_BACKEND_NEON) {
+            float *tmp_logits = (float *)malloc((size_t)T * 26ULL * sizeof(float));
+            double gpu_ms = 0.0;
+            char merr[256] = {0};
+            if (tmp_logits &&
+                pmc_zg_metal_forward_ex(m->metal, toks, docs, cnds, pos, T, T, 640, tmp_logits, &gpu_ms, merr, sizeof(merr)) == 0 &&
+                pmc_zg_metal_copy_last_norm_f32(m->metal, T, xn) == 0) {
+                rc = 0;
+            }
+            free(tmp_logits);
+        }
+#endif
+        if (rc != 0) {
+            /* Share resident m (`zealot-gate-96m-q8-v1`, 0 MB extra backbone!) with MatFormer-640 slice */
+            rc = pmc_zg_forward_cartridges_xn_ex(m, NULL, active, 1, toks, docs, cnds, pos, T, T, 640, xn);
+        }
+    }
+    if (rc == 0) {
+        double inv_t = 1.0 / (cart->t_cal > 0.05 ? cart->t_cal : 1.0);
+        for (int wi = 0; wi < n_words; wi++) {
+            const float *h = xn + (size_t)slot_pos[wi] * 768;
+            double logits[24];
+            for (int r = 0; r < 24; r++) {
+                const float *wr = cart->w_head + (size_t)r * 768;
+                double s = (double)cart->b_head[r];
+                for (int d = 0; d < 768; d++) s += (double)h[d] * (double)wr[d];
+                logits[r] = s;
+            }
+            /* Rows 0..14: 15-state CRF action posteriors */
+            double mx15 = logits[0];
+            int best15 = 0;
+            for (int k = 1; k < 15; k++) {
+                if (logits[k] > mx15) { mx15 = logits[k]; best15 = k; }
+            }
+            double sum15 = 0.0;
+            double pr15[15];
+            for (int k = 0; k < 15; k++) {
+                pr15[k] = exp((logits[k] - mx15) * inv_t);
+                sum15 += pr15[k];
+            }
+            double best_p = sum15 > 0.0 ? (pr15[best15] / sum15) : 0.0;
+            int q15 = (int)(best_p * 32768.0 + 0.5);
+            if (q15 < 0) q15 = 0;
+            if (q15 > 32768) q15 = 32768;
+            if (out_tags) out_tags[wi] = (uint8_t)best15;
+            if (out_probs_q15) out_probs_q15[wi] = q15;
+
+            /* Rows 15..19: 5-class survivor punctuation */
+            int best_pnc = 0;
+            double mx_pnc = logits[15];
+            for (int k = 1; k < 5; k++) {
+                if (logits[15 + k] > mx_pnc) { mx_pnc = logits[15 + k]; best_pnc = k; }
+            }
+            if (out_punct_cls) out_punct_cls[wi] = best_pnc;
+
+            /* Rows 20..23: 4-class survivor casing */
+            int best_cs = 0;
+            double mx_cs = logits[20];
+            for (int k = 1; k < 4; k++) {
+                if (logits[20 + k] > mx_cs) { mx_cs = logits[20 + k]; best_cs = k; }
+            }
+            if (out_case_cls) out_case_cls[wi] = best_cs;
+        }
+    }
+    double dt = zg_now_ms() - t0;
+    if (out_latency_ms) *out_latency_ms = dt;
+    free(xn);
+    free(toks);
+    free(docs);
+    free(cnds);
+    free(pos);
+    return rc;
 }
 
 #endif /* PSIONIC_MOBILE_PMC_ZEALOT_CARTRIDGE_H */

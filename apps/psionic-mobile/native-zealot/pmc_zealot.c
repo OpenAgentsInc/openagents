@@ -692,7 +692,7 @@ static void zg_cpu_gemm_i8_strided(
         return;
     }
     int n_tiles = (N + 63) / 64;
-    int workers = (T >= 32) ? ((n_tiles < 4) ? n_tiles : 4) : 1;
+    int workers = (T >= 8 || N >= 512) ? ((n_tiles < 4) ? n_tiles : 4) : 1;
     ZgGemmCtx ctx = {X_i8, x_sc, W_i8, w_sc, Y, T, N, K, K_stride, add_res, n_tiles};
     zg_parallel_run(workers, zg_gemm_worker, &ctx);
 }
@@ -2092,6 +2092,73 @@ int pmc_zealot_mount_cartridges_dir(const char *dir_path) {
     pthread_mutex_unlock(&g_state_mu);
     pthread_mutex_unlock(&g_lifecycle_mu);
     return mounted;
+}
+
+int pmc_zealot_mount_cartridge_file(const char *zct1_path) {
+    if (!zct1_path || !zct1_path[0]) return -1;
+    pthread_mutex_lock(&g_lifecycle_mu);
+    pthread_mutex_lock(&g_state_mu);
+    while (g_active_calls > 0) {
+        pthread_cond_wait(&g_calls_cv, &g_state_mu);
+    }
+    int rc = -1;
+    if (g_model && !g_unloading) {
+        if (!g_model->cartridges) {
+            PmcZgCartridgeBank *bank = (PmcZgCartridgeBank *)calloc(1, sizeof(PmcZgCartridgeBank));
+            if (bank) {
+                pmc_zg_cartridge_bank_init(bank, pmc_zealot_expected_zbpe_sha256(), PMC_ZG_DEFAULT_BASE_TRUNK_SHA256_HEX);
+                g_model->cartridges = bank;
+            }
+        }
+        if (g_model->cartridges) {
+            rc = pmc_zg_cartridge_mount_file((PmcZgCartridgeBank *)g_model->cartridges, zct1_path);
+        }
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    pthread_mutex_unlock(&g_lifecycle_mu);
+    return rc;
+}
+
+int pmc_zealot_score_dictation_words(
+    const char *const *words,
+    const size_t *word_lens,
+    int n_words,
+    uint8_t *out_tags,
+    int *out_probs_q15,
+    int *out_punct_cls,
+    int *out_case_cls,
+    double *out_latency_ms
+) {
+    pthread_mutex_lock(&g_state_mu);
+    if (!g_model || g_unloading || !g_model->cartridges) {
+        pthread_mutex_unlock(&g_state_mu);
+        return -1;
+    }
+    ZgMobileModel *m = g_model;
+    const PmcZgCartridgeBank *bank = (const PmcZgCartridgeBank *)m->cartridges;
+    g_active_calls++;
+    pthread_mutex_unlock(&g_state_mu);
+
+    int rc = pmc_zg_score_dictation_words_impl(
+        m,
+        bank,
+        words,
+        word_lens,
+        n_words,
+        out_tags,
+        out_probs_q15,
+        out_punct_cls,
+        out_case_cls,
+        out_latency_ms
+    );
+
+    pthread_mutex_lock(&g_state_mu);
+    g_active_calls--;
+    if (g_active_calls == 0) {
+        pthread_cond_broadcast(&g_calls_cv);
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    return rc;
 }
 
 int pmc_zealot_cartridge_count(void) {

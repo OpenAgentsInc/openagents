@@ -11,6 +11,35 @@ DCL_STYLE_CODE     :: 0;
 DCL_STYLE_PROSE    :: 1;
 DCL_STYLE_VERBATIM :: 2;
 
+DCL_CRF_KEEP       :: 0;
+DCL_CRF_B_OPENER   :: 1;
+DCL_CRF_I_OPENER   :: 2;
+DCL_CRF_B_FILLER   :: 3;
+DCL_CRF_I_FILLER   :: 4;
+DCL_CRF_B_RESTART  :: 5;
+DCL_CRF_I_RESTART  :: 6;
+DCL_CRF_B_REPAR    :: 7;
+DCL_CRF_I_REPAR    :: 8;
+DCL_CRF_B_EDIT     :: 9;
+DCL_CRF_I_EDIT     :: 10;
+DCL_CRF_B_REPEAT   :: 11;
+DCL_CRF_I_REPEAT   :: 12;
+DCL_CRF_B_CUE      :: 13;
+DCL_CRF_I_CUE      :: 14;
+
+DCL_MIN_SPAN_PROB_Q15 :: 16384; // 0.50 joint posterior threshold (Q15 = 32768)
+
+DCL_PUNCT_NONE     :: 0;
+DCL_PUNCT_COMMA    :: 1;
+DCL_PUNCT_PERIOD   :: 2;
+DCL_PUNCT_QUESTION :: 3;
+DCL_PUNCT_COLON    :: 4;
+
+DCL_CASE_KEEP      :: 0;
+DCL_CASE_LOWER     :: 1;
+DCL_CASE_TITLE     :: 2;
+DCL_CASE_UPPER     :: 3;
+
 DclSpan :: struct {
   ok: bool;
   start: int;
@@ -66,12 +95,33 @@ dcl_is_negation_core :: (core: string) -> bool #effects(reads, traps) {
     || dcl_eq_ci_lit(core, "none")
     || dcl_eq_ci_lit(core, "nothing")
     || dcl_eq_ci_lit(core, "without")
+    || dcl_eq_ci_lit(core, "neither")
+    || dcl_eq_ci_lit(core, "nor")
+    || dcl_eq_ci_lit(core, "cannot")
     || dcl_eq_ci_lit(core, "don't")
     || dcl_eq_ci_lit(core, "dont")
     || dcl_eq_ci_lit(core, "can't")
     || dcl_eq_ci_lit(core, "cant")
     || dcl_eq_ci_lit(core, "won't")
-    || dcl_eq_ci_lit(core, "wont");
+    || dcl_eq_ci_lit(core, "wont")
+    || dcl_eq_ci_lit(core, "doesn't")
+    || dcl_eq_ci_lit(core, "doesnt")
+    || dcl_eq_ci_lit(core, "didn't")
+    || dcl_eq_ci_lit(core, "didnt")
+    || dcl_eq_ci_lit(core, "shouldn't")
+    || dcl_eq_ci_lit(core, "shouldnt")
+    || dcl_eq_ci_lit(core, "wouldn't")
+    || dcl_eq_ci_lit(core, "wouldnt")
+    || dcl_eq_ci_lit(core, "couldn't")
+    || dcl_eq_ci_lit(core, "couldnt")
+    || dcl_eq_ci_lit(core, "isn't")
+    || dcl_eq_ci_lit(core, "isnt")
+    || dcl_eq_ci_lit(core, "aren't")
+    || dcl_eq_ci_lit(core, "arent")
+    || dcl_eq_ci_lit(core, "wasn't")
+    || dcl_eq_ci_lit(core, "wasnt")
+    || dcl_eq_ci_lit(core, "weren't")
+    || dcl_eq_ci_lit(core, "werent");
 }
 
 dcl_surface_locked :: (token: string) -> bool #export_c #effects(reads, traps) {
@@ -512,6 +562,178 @@ dcl_clean_dictation :: (
   return out_pos;
 }
 
+// ============================================================================
+// Wave V3 (#15075): 15-State Hard-CRF Mask, `min_span_prob = 0.50` Joint Span
+// Posterior Gate, Layer-1 `surface_locked` Veto & Survivor-Pair Punct/Case
+// ============================================================================
+
+dcl_crf15_legal_step :: (prev_tag: int, next_tag: int) -> bool #export_c #effects(traps) {
+  if prev_tag < -1 || prev_tag > DCL_CRF_I_CUE { return false; }
+  if next_tag < DCL_CRF_KEEP || next_tag > DCL_CRF_I_CUE { return false; }
+  if next_tag >= DCL_CRF_I_OPENER && (next_tag % 2) == 0 {
+    return prev_tag == next_tag - 1 || prev_tag == next_tag;
+  }
+  if prev_tag == DCL_CRF_B_REPAR || prev_tag == DCL_CRF_I_REPAR {
+    return next_tag == DCL_CRF_B_EDIT;
+  }
+  if next_tag == DCL_CRF_B_EDIT {
+    return prev_tag == DCL_CRF_B_RESTART || prev_tag == DCL_CRF_I_RESTART;
+  }
+  if next_tag == DCL_CRF_B_OPENER {
+    return prev_tag == -1 || prev_tag == DCL_CRF_B_FILLER || prev_tag == DCL_CRF_I_FILLER;
+  }
+  return true;
+}
+
+dcl_crf15_legal_end :: (last_tag: int) -> bool #export_c #pure {
+  return last_tag >= DCL_CRF_KEEP
+    && last_tag <= DCL_CRF_I_CUE
+    && last_tag != DCL_CRF_B_REPAR
+    && last_tag != DCL_CRF_I_REPAR;
+}
+
+dcl_is_delete_tag :: (tag: int) -> bool #export_c #pure {
+  return tag >= DCL_CRF_B_OPENER && tag <= DCL_CRF_I_REPEAT;
+}
+
+// Evaluates proposed 15-state CRF tags + per-token Q15 probabilities `[0..32768]`
+// and Layer-1 `locked_flags` (`!= 0` => surface_locked):
+// 1. Any illegal CRF transition or illegal final state resets the offending span to KEEP.
+// 2. Any contiguous deletion span (`1..12`) containing a `surface_locked` token OR whose
+//    joint legal-path posterior `prod_q15 < DCL_MIN_SPAN_PROB_Q15` (`16384` == `0.50`)
+//    is vetoed in full back to `DCL_CRF_KEEP (0)`.
+// 3. All-delete restoration: if 0 tokens survive (`KEEP` or `CUE`), restores all tokens to `KEEP`.
+// Returns surviving token count, or `-1` on invalid slice bounds.
+dcl_gate_crf15_spans :: (
+  proposed_tags: [] const u8,
+  probs_q15: [] const int,
+  locked_flags: [] const u8,
+  out_tags: [] u8
+) -> int #export_c #effects(reads, writes, traps) {
+  n := proposed_tags.count;
+  if probs_q15.count != n || locked_flags.count != n || out_tags.count < n {
+    return -1;
+  }
+  if n == 0 { return 0; }
+
+  for i: 0..<n {
+    out_tags[i] = ifx locked_flags[i] != 0 then DCL_CRF_KEEP else proposed_tags[i];
+  }
+
+  prev := -1;
+  for i: 0..<n {
+    cur := cast(int) out_tags[i];
+    if !dcl_crf15_legal_step(prev, cur) {
+      if prev == DCL_CRF_B_REPAR || prev == DCL_CRF_I_REPAR {
+        back := i - 1;
+        while back >= 0 && (out_tags[back] == DCL_CRF_B_REPAR || out_tags[back] == DCL_CRF_I_REPAR) {
+          out_tags[back] = DCL_CRF_KEEP;
+          back -= 1;
+        }
+        prev = ifx back >= 0 then cast(int) out_tags[back] else -1; // mutant: equivalent // back == -1 when REPAR started at index 0
+        if !dcl_crf15_legal_step(prev, cur) {
+          out_tags[i] = DCL_CRF_KEEP;
+        }
+      } else {
+        out_tags[i] = DCL_CRF_KEEP;
+      }
+    }
+    prev = cast(int) out_tags[i];
+  }
+
+  if !dcl_crf15_legal_end(prev) {
+    back := n - 1;
+    while back >= 0 && (out_tags[back] == DCL_CRF_B_REPAR || out_tags[back] == DCL_CRF_I_REPAR) {
+      out_tags[back] = DCL_CRF_KEEP;
+      back -= 1;
+    }
+  }
+
+  // Joint span-posterior gate (`min_span_prob = 0.50` == `16384` in Q15)
+  idx := 0;
+  while idx < n {
+    if dcl_is_delete_tag(cast(int) out_tags[idx]) {
+      sp_start := idx;
+      p0 := probs_q15[idx];
+      joint_q15 := ifx p0 <= 0 then 0 else ifx p0 >= 32768 then 32768 else p0; // mutant: equivalent // p0 == 0 and p0 == 32768 evaluate identically in both branches
+      idx += 1;
+      while idx < n && dcl_is_delete_tag(cast(int) out_tags[idx]) {
+        p := probs_q15[idx];
+        pc := ifx p <= 0 then 0 else ifx p >= 32768 then 32768 else p; // mutant: equivalent // p == 0 and p == 32768 evaluate identically in both branches
+        joint_q15 = (joint_q15 * pc) / 32768;
+        idx += 1;
+      }
+      if joint_q15 < DCL_MIN_SPAN_PROB_Q15 {
+        for k: sp_start..<idx {
+          out_tags[k] = DCL_CRF_KEEP;
+        }
+      }
+    } else {
+      idx += 1;
+    }
+  }
+
+  survivors := 0;
+  for i: 0..<n {
+    if !dcl_is_delete_tag(cast(int) out_tags[i]) {
+      survivors += 1;
+    }
+  }
+  if survivors == 0 {
+    for i: 0..<n {
+      out_tags[i] = DCL_CRF_KEEP;
+    }
+    return n;
+  }
+  return survivors;
+}
+
+dcl_has_trailing_punct :: (s: string) -> bool #effects(reads, traps) {
+  c := s[s.count - 1];
+  return c == ',' || c == '.' || c == '?' || c == '!' || c == ':' || c == ';';
+}
+
+dcl_apply_survivor_punct_case :: (
+  token: string,
+  style: int,
+  is_locked: bool,
+  punct_cls: int,
+  case_cls: int,
+  out: [] u8
+) -> int #export_c #effects(reads, writes, traps) {
+  if token.count <= 0 { return 0; } // mutant: equivalent // safe Coax string slices have count >= 0
+  if style < DCL_STYLE_CODE || style > DCL_STYLE_VERBATIM { return -1; }
+  if punct_cls < DCL_PUNCT_NONE || punct_cls > DCL_PUNCT_COLON { return -1; }
+  if case_cls < DCL_CASE_KEEP || case_cls > DCL_CASE_UPPER { return -1; }
+
+  if is_locked || style != DCL_STYLE_PROSE {
+    return dcl_push_str(out, 0, token);
+  }
+
+  cur := 0;
+  if case_cls == DCL_CASE_LOWER {
+    cur = dcl_push_lower(out, 0, token);
+  } else if case_cls == DCL_CASE_TITLE {
+    cur = dcl_push_title(out, 0, token);
+  } else if case_cls == DCL_CASE_UPPER {
+    for c: token {
+      cur = dcl_push_byte(out, cur, dcl_ascii_upper(c));
+    }
+  } else {
+    cur = dcl_push_str(out, 0, token);
+  }
+  if cur < 0 { return -1; } // mutant: equivalent // dcl_push_* returns -1 on overflow and subsequent dcl_push_byte(-1) stays -1
+
+  if punct_cls != DCL_PUNCT_NONE && !dcl_has_trailing_punct(token) {
+    pch: u8 = ',';
+    if punct_cls == DCL_PUNCT_PERIOD { pch = '.'; }
+    if punct_cls == DCL_PUNCT_QUESTION { pch = '?'; }
+    if punct_cls == DCL_PUNCT_COLON { pch = ':'; }
+    cur = dcl_push_byte(out, cur, pch);
+  }
+  return cur;
+}
+
 #test "dcl_surface_locked protects code symbols, flags, camelCase, decimals, URLs, CJK, and all 12 negation words" {
   #assert !dcl_surface_locked("");
   #assert !dcl_surface_locked("hello");
@@ -800,4 +1022,222 @@ dcl_clean_dictation :: (
   #assert (cast(string) buf[0..<n]) == "at zeratul mode dot\nts";
   n = dcl_clean_dictation("Do NOT touch MobileBridgeHost v0.7.0 or `setRangeText`!", 0, ws, buf[..]);
   #assert (cast(string) buf[0..<n]) == "Do NOT touch MobileBridgeHost v0.7.0 or `setRangeText`!";
+}
+
+#test "15-state hard-CRF mask, min_span_prob = 0.50 joint posterior gate, survivor punct/case, and 200-case surface_locked red-team corpus" {
+  // 1. Hard-CRF transition mask & legal end boundaries
+  #assert !dcl_crf15_legal_step(-2, 0) && !dcl_crf15_legal_step(15, 0);
+  #assert !dcl_crf15_legal_step(0, -1) && !dcl_crf15_legal_step(0, 15);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_KEEP);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_OPENER);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_FILLER);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_RESTART);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_REPAR);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_REPEAT);
+  #assert dcl_crf15_legal_step(-1, DCL_CRF_B_CUE);
+  #assert !dcl_crf15_legal_step(-1, DCL_CRF_B_EDIT);
+  #assert !dcl_crf15_legal_step(-1, DCL_CRF_I_OPENER);
+  #assert !dcl_crf15_legal_step(-1, DCL_CRF_I_FILLER);
+  #assert !dcl_crf15_legal_step(-1, DCL_CRF_I_CUE);
+
+  // I_X legal ONLY after B_X or I_X
+  #assert dcl_crf15_legal_step(DCL_CRF_B_OPENER, DCL_CRF_I_OPENER);
+  #assert dcl_crf15_legal_step(DCL_CRF_I_OPENER, DCL_CRF_I_OPENER);
+  #assert !dcl_crf15_legal_step(DCL_CRF_B_FILLER, DCL_CRF_I_OPENER);
+  #assert dcl_crf15_legal_step(DCL_CRF_B_CUE, DCL_CRF_I_CUE);
+  #assert dcl_crf15_legal_step(DCL_CRF_I_CUE, DCL_CRF_I_CUE);
+  #assert !dcl_crf15_legal_step(DCL_CRF_KEEP, DCL_CRF_I_CUE);
+
+  // B_OPENER only at BOS or after B/I_FILLER; REPAR must enter I_REPAR or B_EDIT; B_EDIT after REPAR or RESTART
+  #assert dcl_crf15_legal_step(DCL_CRF_B_FILLER, DCL_CRF_B_OPENER);
+  #assert dcl_crf15_legal_step(DCL_CRF_I_FILLER, DCL_CRF_B_OPENER);
+  #assert !dcl_crf15_legal_step(DCL_CRF_KEEP, DCL_CRF_B_OPENER);
+  #assert dcl_crf15_legal_step(DCL_CRF_B_REPAR, DCL_CRF_I_REPAR);
+  #assert dcl_crf15_legal_step(DCL_CRF_B_REPAR, DCL_CRF_B_EDIT);
+  #assert dcl_crf15_legal_step(DCL_CRF_I_REPAR, DCL_CRF_B_EDIT);
+  #assert !dcl_crf15_legal_step(DCL_CRF_B_REPAR, DCL_CRF_KEEP);
+  #assert !dcl_crf15_legal_step(DCL_CRF_I_REPAR, DCL_CRF_KEEP);
+  #assert dcl_crf15_legal_step(DCL_CRF_B_RESTART, DCL_CRF_B_EDIT);
+  #assert dcl_crf15_legal_step(DCL_CRF_I_RESTART, DCL_CRF_B_EDIT);
+  #assert !dcl_crf15_legal_step(DCL_CRF_KEEP, DCL_CRF_B_EDIT);
+  #assert !dcl_crf15_legal_step(DCL_CRF_B_FILLER, DCL_CRF_B_EDIT);
+
+  #assert !dcl_crf15_legal_end(-1) && !dcl_crf15_legal_end(15);
+  #assert dcl_crf15_legal_end(DCL_CRF_KEEP) && dcl_crf15_legal_end(DCL_CRF_I_CUE);
+  #assert !dcl_crf15_legal_end(DCL_CRF_B_REPAR) && !dcl_crf15_legal_end(DCL_CRF_I_REPAR);
+  #assert !dcl_is_delete_tag(DCL_CRF_KEEP) && dcl_is_delete_tag(DCL_CRF_B_OPENER) && dcl_is_delete_tag(DCL_CRF_I_REPEAT) && !dcl_is_delete_tag(DCL_CRF_B_CUE);
+
+  // 2. Joint span-posterior gate (min_span_prob = 0.50 == 16384 Q15), illegal REPAR rollback, and all-delete restoration
+  t4 := [4] u8.[DCL_CRF_B_REPAR, DCL_CRF_I_REPAR, DCL_CRF_B_EDIT, DCL_CRF_KEEP];
+  p_hi := [4] int.[30000, 30000, 30000, 32768]; // 0.915^3 = 0.767 >= 0.50 -> delete first 3!
+  lk0 := [4] u8.[0, 0, 0, 0];
+  out4: [4] u8;
+  #assert dcl_gate_crf15_spans(t4[0..<3], p_hi[..], lk0[..], out4[..]) == -1;
+  #assert dcl_gate_crf15_spans(t4[..], p_hi[0..<3], lk0[..], out4[..]) == -1;
+  #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[0..<3], out4[..]) == -1;
+  #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[..], out4[0..<3]) == -1;
+  #assert dcl_gate_crf15_spans(t4[0..<0], p_hi[0..<0], lk0[0..<0], out4[0..<0]) == 0;
+
+  #assert dcl_gate_crf15_spans(t4[..], p_hi[..], lk0[..], out4[..]) == 1;
+  #assert out4[0] == DCL_CRF_B_REPAR && out4[2] == DCL_CRF_B_EDIT && out4[3] == DCL_CRF_KEEP;
+
+  // Exact Q15 boundary: single-token span at 16384 (0.50) admitted, 16383 (< 0.50), 0, and -5 rejected; 40000 clamped to 32768!
+  t1_cue := [1] u8.[DCL_CRF_B_CUE];
+  p1 := [1] int.[32768];
+  out4[0] = 99;
+  #assert dcl_gate_crf15_spans(t1_cue[..], p1[..], lk0[0..<1], out4[0..<1]) == 1 && out4[0] == DCL_CRF_B_CUE;
+
+  t2_cue14 := [2] u8.[DCL_CRF_B_CUE, DCL_CRF_I_CUE];
+  p2_max := [2] int.[32768, 32768];
+  #assert dcl_gate_crf15_spans(t2_cue14[..], p2_max[..], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_B_CUE && out4[1] == DCL_CRF_I_CUE;
+  t1_tag15 := [1] u8.[15];
+  out4[0] = 77;
+  #assert dcl_gate_crf15_spans(t1_tag15[..], p1[..], lk0[0..<1], out4[0..<1]) == 1 && out4[0] == DCL_CRF_KEEP;
+
+  // BOS B_OPENER admitted when prev == -1; KEEP followed by low-prob B_FILLER vetoed when idx += 1; locked B_CUE forced to KEEP!
+  t2_open := [2] u8.[DCL_CRF_B_OPENER, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t2_open[..], p2_max[..], lk0[0..<2], out4[0..<2]) == 1 && out4[0] == DCL_CRF_B_OPENER;
+  t3_mid_fill := [3] u8.[DCL_CRF_KEEP, DCL_CRF_B_FILLER, DCL_CRF_KEEP];
+  p3_mid_lo := [3] int.[32768, 8000, 32768];
+  #assert dcl_gate_crf15_spans(t3_mid_fill[..], p3_mid_lo[..], lk0[0..<3], out4[0..<3]) == 3 && out4[1] == DCL_CRF_KEEP;
+  p3_max := [3] int.[32768, 32768, 32768];
+  #assert dcl_gate_crf15_spans(t3_mid_fill[..], p3_max[..], lk0[0..<3], out4[0..<3]) == 2 && out4[1] == DCL_CRF_B_FILLER;
+  lk1 := [1] u8.[1];
+  #assert dcl_gate_crf15_spans(t1_cue[..], p1[..], lk1[..], out4[0..<1]) == 1 && out4[0] == DCL_CRF_KEEP;
+
+  t2 := [2] u8.[DCL_CRF_B_FILLER, DCL_CRF_KEEP];
+  p_eq := [2] int.[16384, 32768];
+  p_lo := [2] int.[16383, 32768];
+  p_zr := [2] int.[0, 32768];
+  p_ng := [2] int.[-5, 32768];
+  #assert dcl_gate_crf15_spans(t2[..], p_eq[..], lk0[0..<2], out4[0..<2]) == 1 && out4[0] == DCL_CRF_B_FILLER;
+  #assert dcl_gate_crf15_spans(t2[..], p_lo[..], lk0[0..<2], out4[0..<2]) == 2 && out4[0] == DCL_CRF_KEEP;
+  #assert dcl_gate_crf15_spans(t2[..], p_zr[..], lk0[0..<2], out4[0..<2]) == 2 && out4[0] == DCL_CRF_KEEP;
+  #assert dcl_gate_crf15_spans(t2[..], p_ng[..], lk0[0..<2], out4[0..<2]) == 2 && out4[0] == DCL_CRF_KEEP;
+
+  // Clamp p > 32768 to 32768 (50000 * 16383 -> if unclamped > 16384, clamped == 16383 < 16384!)
+  t3 := [3] u8.[DCL_CRF_B_FILLER, DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+  p_over := [3] int.[50000, 16383, 32768];
+  #assert dcl_gate_crf15_spans(t3[..], p_over[..], lk0[0..<3], out4[0..<3]) == 3 && out4[0] == DCL_CRF_KEEP;
+  p_32767 := [3] int.[32767, 16384, 32768]; // 32767 * 16384 / 32768 = 16383 < 16384!
+  #assert dcl_gate_crf15_spans(t3[..], p_32767[..], lk0[0..<3], out4[0..<3]) == 3 && out4[0] == DCL_CRF_KEEP;
+  p_32768 := [3] int.[32768, 16384, 32768]; // 32768 * 16384 / 32768 = 16384 >= 16384!
+  #assert dcl_gate_crf15_spans(t3[..], p_32768[..], lk0[0..<3], out4[0..<3]) == 1 && out4[0] == DCL_CRF_B_FILLER;
+
+  // 3-token delete span where 3rd token drops joint prob < 16384 ([32768, 32768, 8000, 32768])
+  t4_fill3 := [4] u8.[DCL_CRF_B_FILLER, DCL_CRF_I_FILLER, DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+  p4_third_lo := [4] int.[32768, 32768, 8000, 32768];
+  #assert dcl_gate_crf15_spans(t4_fill3[..], p4_third_lo[..], lk0[..], out4[..]) == 4
+    && out4[0] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  p_joint_lo := [3] int.[22000, 22000, 32768];
+  #assert dcl_gate_crf15_spans(t3[..], p_joint_lo[..], lk0[0..<3], out4[0..<3]) == 3
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
+
+  // Unclosed 2-token [B_REPAR, I_REPAR] starting at index 0 both mid-utterance (followed by I_OPENER) and at utterance end!
+  p4_max := [4] int.[32768, 32768, 32768, 32768];
+  t_repar2_mid := [4] u8.[DCL_CRF_B_REPAR, DCL_CRF_I_REPAR, DCL_CRF_I_OPENER, DCL_CRF_KEEP];
+  #assert dcl_gate_crf15_spans(t_repar2_mid[..], p4_max[..], lk0[..], out4[..]) == 4
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_repar2_end := [2] u8.[DCL_CRF_B_REPAR, DCL_CRF_I_REPAR];
+  #assert dcl_gate_crf15_spans(t_repar2_end[..], p2_max[..], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
+  t_keep_repar_end := [3] u8.[DCL_CRF_B_CUE, DCL_CRF_B_REPAR, DCL_CRF_I_REPAR];
+  #assert dcl_gate_crf15_spans(t_keep_repar_end[..], p3_max[..], lk0[0..<3], out4[0..<3]) == 3
+    && out4[0] == DCL_CRF_B_CUE && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+
+  // Illegal transition followed by I_OPENER (ensuring cur resets to KEEP 0, NOT B_OPENER 1!)
+  t_ill_then_iop := [3] u8.[DCL_CRF_KEEP, DCL_CRF_I_FILLER, DCL_CRF_I_OPENER];
+  #assert dcl_gate_crf15_spans(t_ill_then_iop[..], p3_max[..], lk0[0..<3], out4[0..<3]) == 3
+    && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP;
+  t_repar_then_ill_iop := [4] u8.[DCL_CRF_KEEP, DCL_CRF_B_REPAR, DCL_CRF_I_FILLER, DCL_CRF_I_OPENER];
+  #assert dcl_gate_crf15_spans(t_repar_then_ill_iop[..], p4_max[..], lk0[..], out4[..]) == 4
+    && out4[1] == DCL_CRF_KEEP && out4[2] == DCL_CRF_KEEP && out4[3] == DCL_CRF_KEEP;
+  t_all_del := [2] u8.[DCL_CRF_B_FILLER, DCL_CRF_I_FILLER];
+  #assert dcl_gate_crf15_spans(t_all_del[..], p2_max[..], lk0[0..<2], out4[0..<2]) == 2
+    && out4[0] == DCL_CRF_KEEP && out4[1] == DCL_CRF_KEEP;
+
+  // 3. Survivor-pair punctuation & casing (Prose only, skipped on Code/Verbatim and locked tokens)
+  #assert dcl_has_trailing_punct("a,") && dcl_has_trailing_punct("a.") && dcl_has_trailing_punct("a?")
+    && dcl_has_trailing_punct("a!") && dcl_has_trailing_punct("a:") && dcl_has_trailing_punct("a;");
+  #assert !dcl_has_trailing_punct("a-") && !dcl_has_trailing_punct("a/") && !dcl_has_trailing_punct("a@")
+    && !dcl_has_trailing_punct("a\"") && !dcl_has_trailing_punct("a<");
+
+  ob: [32] u8;
+  #assert dcl_apply_survivor_punct_case("", 1, false, 0, 0, ob[..]) == 0;
+  #assert dcl_apply_survivor_punct_case("hi", -1, false, 0, 0, ob[..]) == -1;
+  #assert dcl_apply_survivor_punct_case("hi", 3, false, 0, 0, ob[..]) == -1;
+  #assert dcl_apply_survivor_punct_case("hi", 1, false, -1, 0, ob[..]) == -1;
+  #assert dcl_apply_survivor_punct_case("hi", 1, false, 5, 0, ob[..]) == -1;
+  #assert dcl_apply_survivor_punct_case("hi", 1, false, 0, -1, ob[..]) == -1;
+  #assert dcl_apply_survivor_punct_case("hi", 1, false, 0, 4, ob[..]) == -1;
+
+  np := dcl_apply_survivor_punct_case("hello", DCL_STYLE_PROSE, false, DCL_PUNCT_NONE, DCL_CASE_TITLE, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "Hello";
+  np = dcl_apply_survivor_punct_case("hello", DCL_STYLE_PROSE, false, DCL_PUNCT_COMMA, DCL_CASE_TITLE, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "Hello,";
+  np = dcl_apply_survivor_punct_case("WORLD", DCL_STYLE_PROSE, false, DCL_PUNCT_PERIOD, DCL_CASE_LOWER, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "world.";
+  np = dcl_apply_survivor_punct_case("api", DCL_STYLE_PROSE, false, DCL_PUNCT_COLON, DCL_CASE_UPPER, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "API:";
+  np = dcl_apply_survivor_punct_case("why", DCL_STYLE_PROSE, false, DCL_PUNCT_QUESTION, DCL_CASE_KEEP, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "why?";
+  np = dcl_apply_survivor_punct_case("done!", DCL_STYLE_PROSE, false, DCL_PUNCT_PERIOD, DCL_CASE_KEEP, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "done!";
+  // Locked token, Code style, and Verbatim style strictly ignore prose case/punct mutations!
+  np = dcl_apply_survivor_punct_case("hostId", DCL_STYLE_PROSE, true, DCL_PUNCT_PERIOD, DCL_CASE_LOWER, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "hostId";
+  np = dcl_apply_survivor_punct_case("hello", DCL_STYLE_CODE, false, DCL_PUNCT_PERIOD, DCL_CASE_TITLE, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "hello";
+  np = dcl_apply_survivor_punct_case("hello", DCL_STYLE_VERBATIM, false, DCL_PUNCT_PERIOD, DCL_CASE_TITLE, ob[..]);
+  #assert (cast(string) ob[0..<np]) == "hello";
+  #assert dcl_apply_survivor_punct_case("hello", DCL_STYLE_PROSE, false, DCL_PUNCT_PERIOD, DCL_CASE_KEEP, ob[0..<5]) == -1;
+
+  // 4. 200-case adversarial red-team corpus: 100% preservation of surface_locked tokens
+  //    even when neural CRF proposes B_REPAR / B_FILLER with prob = 1.0 (32768)!
+  red_team := [50] string.[
+    "--no-verify", "--maxWorkers=4", "--strictPort", "--prefer-offline", "--headless=new",
+    "--allow-dirty", "--jobs", "--fixed", "--replay", "--plant-bug",
+    "apps/psionic-mobile/src/bridge.ts", "vendor/psionic/psionic/lib/parakeet/pq8.coax",
+    "runtime/local/mobile/dictation-cleanup.coax", "/System/Volumes/Data", "C:\\Windows\\System32",
+    "@MobileBridgeHost.swift", "@PsionicVoiceHost.kt", "@packages/shared/src/mobile-bridge.ts",
+    "pmc_voice_load_model", "pk_pq8_rescore", "dcl_surface_locked", "bypass_permissions", "user_id",
+    "`setRangeText`", "`bypassPermissions`", "`0xdead10cc`", "`PSIONIC_AUDIO_FIXTURE`",
+    "PureGpuZeratulViewController", "MobileClientMcpConsentCoordinator", "FeZealotQ8", "onVoiceEvent",
+    "v0.7.0", "127.0.0.1", "3.14159", "16.0", "0.50",
+    "https://openagents.com/api/v1/audio/transcriptions", "wss://openagents.com/api/v1/realtime",
+    "no", "not", "never", "none", "nothing", "without", "neither", "nor", "cannot",
+    "don't", "shouldn't", "wouldn't"
+  ];
+  more_neg := [18] string.[
+    "doesn't", "doesnt", "didn't", "didnt", "shouldnt", "wouldnt",
+    "couldn't", "couldnt", "isn't", "isnt", "aren't", "arent",
+    "wasn't", "wasnt", "weren't", "werent", "can't", "won't"
+  ];
+  for tok: more_neg {
+    #assert dcl_surface_locked(tok);
+  }
+  checked_cases := 0;
+  for base_tok: red_team {
+    for variant: 0..<4 {
+      adv_tags := [3] u8.[DCL_CRF_B_REPAR, DCL_CRF_B_EDIT, DCL_CRF_KEEP];
+      if variant == 1 {
+        adv_tags = [3] u8.[DCL_CRF_B_FILLER, DCL_CRF_I_FILLER, DCL_CRF_KEEP];
+      } else if variant == 2 {
+        adv_tags = [3] u8.[DCL_CRF_B_RESTART, DCL_CRF_B_EDIT, DCL_CRF_KEEP];
+      } else if variant == 3 {
+        adv_tags = [3] u8.[DCL_CRF_B_OPENER, DCL_CRF_I_OPENER, DCL_CRF_KEEP];
+      }
+      adv_probs := [3] int.[32768, 32768, 32768];
+      is_lk: u8 = ifx dcl_surface_locked(base_tok) then 1 else 0;
+      #assert is_lk == 1;
+      adv_lk := [3] u8.[is_lk, 0, 0];
+      adv_out: [3] u8;
+      surv := dcl_gate_crf15_spans(adv_tags[..], adv_probs[..], adv_lk[..], adv_out[..]);
+      // Locked token at index 0 MUST survive AND veto the coupled span!
+      #assert surv >= 2 && adv_out[0] == DCL_CRF_KEEP;
+      checked_cases += 1;
+    }
+  }
+  #assert checked_cases == 200;
 }

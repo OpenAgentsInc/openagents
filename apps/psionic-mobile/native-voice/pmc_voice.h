@@ -60,6 +60,30 @@ bool    pmc_voice_level_gate_admit(int64_t peak_rms_q15, int64_t noise_floor_q15
 bool    pmc_voice_epoch_admit(uint64_t ticket_epoch, uint64_t current_epoch, uint64_t cancelled_epoch);
 bool    pmc_voice_surface_locked(const char *token);
 
+/* Wave V3 (#15075) #authority voice-commands.coax wrappers */
+bool    pmc_voice_split_rewrite_this(
+    const char *utterance_utf8,
+    int64_t *out_text_start,
+    int64_t *out_text_end,
+    int64_t *out_instr_start,
+    int64_t *out_instr_end
+);
+bool    pmc_voice_admit_remote_asr_url(
+    bool opted_in,
+    const char *url,
+    const char *paired_host_origin
+);
+int64_t pmc_voice_remote_connect_timeout_ms(void);
+int64_t pmc_voice_remote_stall_timeout_ms(void);
+bool    pmc_voice_admit_learner_promotion(
+    bool learner_enabled,
+    bool is_sensitive_field,
+    int64_t elapsed_since_insert_ms,
+    int strike_count,
+    int spoken_len,
+    int corrected_len
+);
+
 /* Standalone deterministic #authority dictation cleanup (usable by Parakeet, Whisper, Nemotron & Apple Speech).
    Caller frees *out_utf8 with pmc_voice_free_string(). Returns 0 on success. */
 int  pmc_voice_clean_text(

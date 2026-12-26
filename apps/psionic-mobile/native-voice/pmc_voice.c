@@ -603,9 +603,208 @@ bool pmc_voice_epoch_admit(uint64_t ticket_epoch, uint64_t current_epoch, uint64
     ) ? true : false;
 }
 
+extern int pmc_zealot_score_dictation_words(
+    const char *const *words,
+    const size_t *word_lens,
+    int n_words,
+    uint8_t *out_tags,
+    int *out_probs_q15,
+    int *out_punct_cls,
+    int *out_case_cls,
+    double *out_latency_ms
+) __attribute__((weak));
+
 bool pmc_voice_surface_locked(const char *token) {
     if (!token) return false;
     return dcl_surface_locked(pv_str(token)) ? true : false;
+}
+
+bool pmc_voice_split_rewrite_this(
+    const char *utterance_utf8,
+    int64_t *out_text_start,
+    int64_t *out_text_end,
+    int64_t *out_instr_start,
+    int64_t *out_instr_end
+) {
+    if (out_text_start) *out_text_start = 0;
+    if (out_text_end) *out_text_end = 0;
+    if (out_instr_start) *out_instr_start = 0;
+    if (out_instr_end) *out_instr_end = 0;
+    if (!utterance_utf8) return false;
+    coax_t_VcmdRewriteSplit sp = vcmd_split_rewrite_this(pv_str(utterance_utf8));
+    if (!sp.matched) return false;
+    if (out_text_start) *out_text_start = sp.text_start;
+    if (out_text_end) *out_text_end = sp.text_end;
+    if (out_instr_start) *out_instr_start = sp.instr_start;
+    if (out_instr_end) *out_instr_end = sp.instr_end;
+    return true;
+}
+
+bool pmc_voice_admit_remote_asr_url(
+    bool opted_in,
+    const char *url,
+    const char *paired_host_origin
+) {
+    if (!url) return false;
+    return vcmd_admit_remote_asr_url(
+        opted_in,
+        pv_str(url),
+        pv_str(paired_host_origin)
+    ) ? true : false;
+}
+
+int64_t pmc_voice_remote_connect_timeout_ms(void) {
+    return vcmd_remote_connect_timeout_ms();
+}
+
+int64_t pmc_voice_remote_stall_timeout_ms(void) {
+    return vcmd_remote_stall_timeout_ms();
+}
+
+bool pmc_voice_admit_learner_promotion(
+    bool learner_enabled,
+    bool is_sensitive_field,
+    int64_t elapsed_since_insert_ms,
+    int strike_count,
+    int spoken_len,
+    int corrected_len
+) {
+    return vcmd_admit_learner_promotion(
+        learner_enabled,
+        is_sensitive_field,
+        elapsed_since_insert_ms,
+        (int64_t)strike_count,
+        (int64_t)spoken_len,
+        (int64_t)corrected_len
+    ) ? true : false;
+}
+
+typedef struct {
+    const char *words[128];
+    size_t      lens[128];
+    int         nl_before[128];
+    uint8_t     prop_tags[128];
+    uint8_t     gated_tags[128];
+    uint8_t     locked[128];
+    int         probs_q15[128];
+    int64_t     probs_i64[128];
+    int         punct_cls[128];
+    int         case_cls[128];
+    uint8_t     tok_buf[512];
+} PvCrfScratch;
+
+static char *pv_try_zealot_crf15_clean(const char *raw, size_t raw_n, int style_mode) {
+    if (!pmc_zealot_score_dictation_words || !raw || raw_n == 0) return NULL;
+    if (style_mode != PMC_VOICE_STYLE_CODE && style_mode != PMC_VOICE_STYLE_PROSE) return NULL;
+
+    PvCrfScratch *sc = (PvCrfScratch *)calloc(1, sizeof(PvCrfScratch));
+    if (!sc) return NULL;
+
+    int n_words = 0;
+    size_t pos = 0;
+    while (pos < raw_n) {
+        int nls = 0;
+        while (pos < raw_n && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' || raw[pos] == '\n')) {
+            if (raw[pos] == '\n') nls++;
+            pos++;
+        }
+        if (pos >= raw_n) break;
+        if (n_words >= 128) {
+            /* Exceeds single-pass 128-word slot cap -> fall back cleanly to deterministic dcl_clean_dictation */
+            free(sc);
+            return NULL;
+        }
+        size_t st = pos;
+        while (pos < raw_n && raw[pos] != ' ' && raw[pos] != '\t' && raw[pos] != '\r' && raw[pos] != '\n') {
+            pos++;
+        }
+        sc->words[n_words] = raw + st;
+        sc->lens[n_words] = pos - st;
+        sc->nl_before[n_words] = nls;
+        sc->locked[n_words] = dcl_surface_locked((coax_string){raw + st, (int64_t)(pos - st)}) ? 1 : 0;
+        n_words++;
+    }
+    if (n_words <= 0) {
+        free(sc);
+        return NULL;
+    }
+
+    double lat_ms = 0.0;
+    int rc = pmc_zealot_score_dictation_words(
+        sc->words,
+        sc->lens,
+        n_words,
+        sc->prop_tags,
+        sc->probs_q15,
+        sc->punct_cls,
+        sc->case_cls,
+        &lat_ms
+    );
+    if (rc != 0) {
+        free(sc);
+        return NULL;
+    }
+
+    for (int i = 0; i < n_words; i++) {
+        sc->probs_i64[i] = (int64_t)sc->probs_q15[i];
+    }
+    int64_t surv = dcl_gate_crf15_spans(
+        (coax_rv_u8){sc->prop_tags, n_words},
+        (coax_rv_s64){sc->probs_i64, n_words},
+        (coax_rv_u8){sc->locked, n_words},
+        (coax_v_u8){sc->gated_tags, n_words}
+    );
+    if (surv <= 0) {
+        free(sc);
+        return NULL;
+    }
+
+    size_t out_cap = raw_n * 2 + 512;
+    char *out = (char *)malloc(out_cap);
+    if (!out) {
+        free(sc);
+        return NULL;
+    }
+    size_t out_pos = 0;
+    int emitted = 0;
+    int pending_nls = 0;
+    for (int i = 0; i < n_words; i++) {
+        if (sc->nl_before[i] > pending_nls) pending_nls = sc->nl_before[i];
+        if (dcl_is_delete_tag((int64_t)sc->gated_tags[i])) {
+            continue;
+        }
+        if (emitted > 0) {
+            if (pending_nls >= 2 && out_pos + 2 < out_cap) {
+                out[out_pos++] = '\n';
+                out[out_pos++] = '\n';
+            } else if (pending_nls == 1 && out_pos + 1 < out_cap) {
+                out[out_pos++] = '\n';
+            } else if (out_pos + 1 < out_cap) {
+                out[out_pos++] = ' ';
+            }
+        }
+        pending_nls = 0;
+
+        int64_t tn = dcl_apply_survivor_punct_case(
+            (coax_string){sc->words[i], (int64_t)sc->lens[i]},
+            (int64_t)style_mode,
+            sc->locked[i] != 0,
+            (int64_t)sc->punct_cls[i],
+            (int64_t)sc->case_cls[i],
+            (coax_v_u8){sc->tok_buf, (int64_t)sizeof(sc->tok_buf)}
+        );
+        if (tn > 0 && out_pos + (size_t)tn < out_cap) {
+            memcpy(out + out_pos, sc->tok_buf, (size_t)tn);
+            out_pos += (size_t)tn;
+        } else if (out_pos + sc->lens[i] < out_cap) {
+            memcpy(out + out_pos, sc->words[i], sc->lens[i]);
+            out_pos += sc->lens[i];
+        }
+        emitted++;
+    }
+    out[out_pos] = '\0';
+    free(sc);
+    return out;
 }
 
 int pmc_voice_clean_text(
@@ -621,17 +820,23 @@ int pmc_voice_clean_text(
 
     const char *raw = raw_utf8 ? raw_utf8 : "";
     const char *paths = workspace_paths_nl ? workspace_paths_nl : "";
-    size_t raw_n = strlen(raw);
+    char *crf_stage = pv_try_zealot_crf15_clean(raw, strlen(raw), style_mode);
+    const char *eff_in = crf_stage ? crf_stage : raw;
+    size_t raw_n = strlen(eff_in);
     size_t cap = raw_n * 4 + 4096;
     uint8_t *buf = (uint8_t *)malloc(cap);
-    if (!buf) return -1;
+    if (!buf) {
+        pv_free_secret_str(&crf_stage);
+        return -1;
+    }
 
     int64_t written = dcl_clean_dictation(
-        (coax_string){raw, (int64_t)raw_n},
+        (coax_string){eff_in, (int64_t)raw_n},
         (int64_t)style_mode,
         pv_str(paths),
         (coax_v_u8){buf, (int64_t)(cap - 1)}
     );
+    pv_free_secret_str(&crf_stage);
     if (written < 0 || (size_t)written >= cap) {
         pv_secure_zero(buf, cap);
         free(buf);

@@ -141,8 +141,19 @@ int pmc_zealot_run_bench_json(
 
 /* Mounts any #authority-admitted ZCT1 v2 cartridges found under dir_path into the active model. */
 int pmc_zealot_mount_cartridges_dir(const char *dir_path);
+int pmc_zealot_mount_cartridge_file(const char *zct1_path);
 int pmc_zealot_cartridge_count(void);
 int pmc_zealot_list_cartridges_json(char **out_json, size_t *out_len);
+int pmc_zealot_score_dictation_words(
+    const char *const *words,
+    const size_t *word_lens,
+    int n_words,
+    uint8_t *out_tags,
+    int *out_probs_q15,
+    int *out_punct_cls,
+    int *out_case_cls,
+    double *out_latency_ms
+);
 
 /* Process resident memory & OS headroom helpers for iOS/macOS & Android/Linux. */
 int64_t pmc_zealot_sample_dirty_rss_bytes(void);
