@@ -1,6 +1,7 @@
 #include "pmc-bridge.h"
 #include "pmc_zstd.h"
 #include "pmc_zealot.h"
+#include "pmc_dragoon.h"
 #include "pmc_voice.h"
 #include "pmc_qwen3.h"
 #include "coalesce-ui3d-bridge.h"

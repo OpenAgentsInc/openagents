@@ -233,8 +233,44 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         }
     }
 
+    /// Compact Qwen3 native `<tools>` XML declaration for on-device multi-round `<tool_call>` loops.
+    static var qwen3ToolCatalogPrompt: String {
+        """
+        # Tools
+        You may call one or more functions to assist with the user query.
+        You are provided with function signatures within <tools></tools> XML tags:
+        <tools>
+        {"type":"function","function":{"name":"list_dir","description":"List files in the iOS sandbox workspace (use path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+        {"type":"function","function":{"name":"read","description":"Read a UTF-8 file from the workspace","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+        {"type":"function","function":{"name":"grep","description":"Search text across workspace files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
+        {"type":"function","function":{"name":"write","description":"Create or overwrite a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
+        {"type":"function","function":{"name":"edit","description":"Replace exact old_text with new_text in a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
+        {"type":"function","function":{"name":"js_eval","description":"Run sandboxed JavaScript in JavaScriptCore for exact math or logic","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
+        {"type":"function","function":{"name":"device_status","description":"Inspect live iOS Jetsam RAM, thermal state, S1 Zealot, S1.5 Dragoon, and S2 Metal status","parameters":{"type":"object","properties":{}}}}
+        {"type":"function","function":{"name":"web_fetch","description":"Fetch a read-only HTTPS URL","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
+        </tools>
+        For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+        <tool_call>
+        {"name": "<function-name>", "arguments": {<args>}}
+        </tool_call>
+        """
+    }
+
+    func workspaceFileNames() -> [String] {
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
+        return items.filter { !$0.hasPrefix(".") }.sorted()
+    }
+
     private func executeListDir(relPath: String) -> ToolResult {
-        guard let dirUrl = resolveWorkspacePath(relPath) else {
+        let trimmed = relPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        var targetRel = trimmed.isEmpty ? "." : trimmed
+        if let candidate = resolveWorkspacePath(targetRel),
+           !FileManager.default.fileExists(atPath: candidate.path),
+           (targetRel.lowercased() == "workspace" || targetRel.lowercased() == "default" || targetRel == "~")
+        {
+            targetRel = "."
+        }
+        guard let dirUrl = resolveWorkspacePath(targetRel) else {
             return ToolResult(ok: false, preview: "Path escapes iOS workspace sandbox", content: "Path escapes workspace sandbox.", filePath: nil)
         }
         let fm = FileManager.default
@@ -400,15 +436,26 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         let hasCloudAuth = !(KeychainHostVault.shared.loadCloudVault()?.accessToken.isEmpty ?? true)
         let q3Info = OnDeviceQwen3Host.shared.info
         let onDeviceS2 = q3Info.map { "\($0.modelName) (\($0.deviceName))" }
-            ?? (OnDeviceQwen3Host.shared.isBundledModelPresent ? "Qwen3-0.6B-Q8_0 (610 MB bundled)" : "not bundled")
+            ?? (OnDeviceQwen3Host.shared.isBundledModelPresent ? "Qwen3-1.7B-Q4_0 (1.01 GB bundled)" : "not bundled")
+        let s1Loaded = zealotLoaded || pmc_zealot_is_loaded()
+        let s1Carts = Int(pmc_zealot_cartridge_count())
+        let s1Backend = s1Loaded ? String(cString: pmc_zealot_active_backend_id()) : "bundled"
+        let s1Label = s1Loaded
+            ? "loaded (\(s1Backend), \(s1Carts) carts)"
+            : (ZealotGymHost.bundledModelDirectoryURL() != nil ? "bundled (96M + 8 carts)" : "not downloaded")
+        let dgInfo = OnDeviceDragoonHost.shared.info
+        let s15Label = dgInfo.loaded
+            ? "loaded (\(dgInfo.backend), FFN \(dgInfo.ffnWidth))"
+            : (OnDeviceDragoonHost.shared.isBundledModelPresent ? "bundled (300M NEON)" : "not bundled")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
         let summary = """
         | Metric | Value |
         |---|---|
-        | Mode | Standalone iOS |
-        | On-Device S2 | \(onDeviceS2) |
+        | Mode | Standalone iOS (3-Tier Zeratul) |
+        | S1 Zealot 96M | \(s1Label) |
+        | S1.5 Dragoon 300M | \(s15Label) |
+        | S2 On-Device | \(onDeviceS2) |
         | Cloud PQ4A | \(hasCloudAuth ? "logged in" : "log in via •••") |
-        | S1 Zealot 96M | \(zealotLoaded ? "loaded (Metal)" : "not downloaded") |
         | Jetsam / RAM | \(jetsamMb) MB / \(totalRamMb) MB |
         | Thermal State | \(thermalStr) |
         | Workspace | \(files.count) files (default) |

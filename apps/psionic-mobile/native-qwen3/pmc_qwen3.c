@@ -321,7 +321,7 @@ pmc_qwen3_ctx_t *pmc_qwen3_load(
     ctx->id_think_close = 151668;
     ctx->id_tool_open = 151657;
     ctx->id_tool_close = 151658;
-    snprintf(ctx->model_name, sizeof(ctx->model_name), "Qwen3-0.6B-Q8_0");
+    snprintf(ctx->model_name, sizeof(ctx->model_name), "Qwen3-1.7B-Q4_0");
     atomic_init(&ctx->abort_flag, false);
     ctx->rng_state = (uint64_t)time(NULL) ^ 0x9E3779B97F4A7C15ULL;
 
@@ -466,10 +466,12 @@ pmc_qwen3_ctx_t *pmc_qwen3_load(
         }
         if (str_eq(tname, tl, "token_embd.weight")) {
             ctx->cfg.tok_embd_off = toff;
+            ctx->cfg.tok_embd_type = ttype;
         } else if (str_eq(tname, tl, "output_norm.weight")) {
             ctx->cfg.out_norm_off = toff;
         } else if (str_eq(tname, tl, "output.weight")) {
             ctx->cfg.lm_head_off = toff;
+            ctx->cfg.lm_head_type = ttype;
             has_explicit_lm_head = true;
         } else if (tl > 4 && memcmp(tname, "blk.", 4) == 0) {
             int layer = 0;
@@ -483,25 +485,26 @@ pmc_qwen3_ctx_t *pmc_qwen3_load(
                 uint32_t sl = tl - (uint32_t)(p + 1);
                 pmc_q3_layer_offs_t *lo = &ctx->cfg.layers[layer];
                 if (str_eq(sub, sl, "attn_norm.weight")) lo->attn_norm_off = toff;
-                else if (str_eq(sub, sl, "attn_q.weight")) lo->attn_q_off = toff;
-                else if (str_eq(sub, sl, "attn_k.weight")) lo->attn_k_off = toff;
-                else if (str_eq(sub, sl, "attn_v.weight")) lo->attn_v_off = toff;
+                else if (str_eq(sub, sl, "attn_q.weight")) { lo->attn_q_off = toff; lo->attn_q_type = ttype; }
+                else if (str_eq(sub, sl, "attn_k.weight")) { lo->attn_k_off = toff; lo->attn_k_type = ttype; }
+                else if (str_eq(sub, sl, "attn_v.weight")) { lo->attn_v_off = toff; lo->attn_v_type = ttype; }
                 else if (str_eq(sub, sl, "attn_q_norm.weight")) lo->attn_q_norm_off = toff;
                 else if (str_eq(sub, sl, "attn_k_norm.weight")) lo->attn_k_norm_off = toff;
-                else if (str_eq(sub, sl, "attn_output.weight")) lo->attn_out_off = toff;
+                else if (str_eq(sub, sl, "attn_output.weight")) { lo->attn_out_off = toff; lo->attn_out_type = ttype; }
                 else if (str_eq(sub, sl, "ffn_norm.weight")) lo->ffn_norm_off = toff;
-                else if (str_eq(sub, sl, "ffn_gate.weight")) lo->ffn_gate_off = toff;
-                else if (str_eq(sub, sl, "ffn_up.weight")) lo->ffn_up_off = toff;
-                else if (str_eq(sub, sl, "ffn_down.weight")) lo->ffn_down_off = toff;
+                else if (str_eq(sub, sl, "ffn_gate.weight")) { lo->ffn_gate_off = toff; lo->ffn_gate_type = ttype; }
+                else if (str_eq(sub, sl, "ffn_up.weight")) { lo->ffn_up_off = toff; lo->ffn_up_type = ttype; }
+                else if (str_eq(sub, sl, "ffn_down.weight")) { lo->ffn_down_off = toff; lo->ffn_down_type = ttype; }
             }
         }
     }
     if (!has_explicit_lm_head) {
         ctx->cfg.lm_head_off = ctx->cfg.tok_embd_off;
+        ctx->cfg.lm_head_type = ctx->cfg.tok_embd_type;
     }
     ctx->tensor_data_offset = ((uint64_t)r.off + alignment - 1ULL) & ~(alignment - 1ULL);
 
-    if (progress_cb) progress_cb("Compiling Metal Q8_0 kernels...", 70, progress_ud);
+    if (progress_cb) progress_cb("Compiling Metal Q4/Q6K/Q8 kernels...", 70, progress_ud);
 
     ctx->metal = pmc_q3_metal_init(
         ctx->mmap_base,
@@ -518,7 +521,7 @@ pmc_qwen3_ctx_t *pmc_qwen3_load(
         return NULL;
     }
 
-    if (progress_cb) progress_cb("Qwen3-0.6B Metal ready", 100, progress_ud);
+    if (progress_cb) progress_cb("Qwen3 Metal ready", 100, progress_ud);
     return ctx;
 }
 

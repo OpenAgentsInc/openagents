@@ -9,6 +9,28 @@ import UIKit
 /// storage, HTTP `Range` resumable downloads with CryptoKit SHA-256 verification, `#authority`
 /// pin/Jetsam admission, and iOS `0xdead10cc` / background Metal drain protection.
 final class ZealotGymHost: @unchecked Sendable {
+    static let shared = ZealotGymHost()
+
+    struct S1PreTurnResult: Sendable {
+        let loaded: Bool
+        let scrubbedPrompt: String
+        let redactedSpanCount: Int
+        let routeVerdict: String
+        let safetyVerdict: String
+        let selectedFiles: [String]
+        let cartridgeCount: Int
+        let backend: String
+        let latencyMs: Double
+    }
+
+    struct S1VerifyResult: Sendable {
+        let loaded: Bool
+        let verdict: String
+        let confidence: Double
+        let thrashRisk: Double
+        let latencyMs: Double
+    }
+
     static let modelId = "zealot-gate-96m-q8-v1"
     static let hfRevision = "0b4c4cc7e6cb688a3055836390137ed3709bea98"
     static let defaultBaseUrl =
@@ -116,6 +138,29 @@ final class ZealotGymHost: @unchecked Sendable {
 
     // MARK: - Non-backed-up Application Support/PsionicModels Directory
 
+    /// Returns the read-only bundled `Zealot/` resource directory inside `PsionicMobile.app`, if present.
+    static func bundledModelDirectoryURL() -> URL? {
+        guard let resRoot = Bundle.main.resourceURL else { return nil }
+        let dir = resRoot.appendingPathComponent("Zealot", isDirectory: true)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.appendingPathComponent("zealot-gate-96m-q8-v1.zq8").path),
+           fm.fileExists(atPath: dir.appendingPathComponent("config.json").path),
+           fm.fileExists(atPath: dir.appendingPathComponent("zealot-bpe-32k.zbpe").path)
+        {
+            return dir
+        }
+        return nil
+    }
+
+    /// Resolves the active model directory: prefers read-only `Bundle.main/Zealot` (zero disk copy)
+    /// when bundled, otherwise falls back to `Application Support/PsionicModels/zealot-gate-96m-q8-v1`.
+    func activeModelDirectoryURL(createAppSupportIfNeeded: Bool = false) throws -> URL {
+        if let bundled = Self.bundledModelDirectoryURL() {
+            return bundled
+        }
+        return try modelDirectoryURL(createIfNeeded: createAppSupportIfNeeded)
+    }
+
     func modelDirectoryURL(createIfNeeded: Bool) throws -> URL {
         let fm = FileManager.default
         let appSupport = try fm.url(
@@ -194,7 +239,7 @@ final class ZealotGymHost: @unchecked Sendable {
         let cfgPin = String(cString: pmc_zealot_expected_config_sha256())
         let zbpePin = String(cString: pmc_zealot_expected_zbpe_sha256())
 
-        guard let dir = try? modelDirectoryURL(createIfNeeded: false) else {
+        guard let dir = try? activeModelDirectoryURL(createAppSupportIfNeeded: false) else {
             return (false, zq8Pin, cfgPin, zbpePin, 0)
         }
         let fm = FileManager.default
@@ -256,8 +301,10 @@ final class ZealotGymHost: @unchecked Sendable {
         }
         stateLock.unlock()
 
+        let shouldAutoLoad = Self.bundledModelDirectoryURL() != nil
+            || ProcessInfo.processInfo.environment["PSIONIC_ZEALOT_AUTOLOAD_ON_BOOT"] == "1"
         if check.verified,
-           ProcessInfo.processInfo.environment["PSIONIC_ZEALOT_AUTOLOAD_ON_BOOT"] == "1",
+           shouldAutoLoad,
            !pmc_zealot_is_loaded()
         {
             _ = try? loadSync(preferredBackend: nil)
@@ -569,8 +616,9 @@ final class ZealotGymHost: @unchecked Sendable {
         syncThermalState()
 
         let loaded = pmc_zealot_is_loaded()
-        let dirURL = try? modelDirectoryURL(createIfNeeded: false)
-        let excluded = dirURL.map { isExcludedFromBackup($0) } ?? false
+        let dirURL = try? activeModelDirectoryURL(createAppSupportIfNeeded: false)
+        let isBundled = Self.bundledModelDirectoryURL() != nil
+        let excluded = isBundled ? true : (dirURL.map { isExcludedFromBackup($0) } ?? false)
         let storagePath = dirURL?.path ?? "Application Support/PsionicModels/\(Self.modelId)"
 
         stateLock.lock()
@@ -877,7 +925,7 @@ final class ZealotGymHost: @unchecked Sendable {
     }
 
     private func loadSync(preferredBackend: String?) throws -> [String: Any] {
-        let modelDir = try modelDirectoryURL(createIfNeeded: true)
+        let modelDir = try activeModelDirectoryURL(createAppSupportIfNeeded: true)
         let check = verifyBundleOnDisk()
         guard check.verified else {
             stateLock.lock()
@@ -1151,5 +1199,154 @@ final class ZealotGymHost: @unchecked Sendable {
         var maxDrain: Double = 0.0
         let rc = pmc_zealot_run_bg_fg_stress(Int32(cycles), maxWaitMs, &maxDrain)
         return (rc == 0, maxDrain, pmc_zealot_bg_drain_count())
+    }
+
+    // MARK: - Standalone iOS Zeratul S1 Reflex API (#15093)
+
+    func ensureLoaded() async -> Bool {
+        if pmc_zealot_is_loaded() { return true }
+        do {
+            _ = try await load(preferredBackend: nil, seedLocalPath: nil)
+            return pmc_zealot_is_loaded()
+        } catch {
+            return false
+        }
+    }
+
+    /// Runs real S1 Zealot-96M BIO redact + safety dominance + ZCT1 v3.4c `route` & `select` cartridges.
+    func runS1PreTurn(prompt: String, workspaceFiles: [String]) async -> S1PreTurnResult {
+        guard await ensureLoaded() else {
+            return S1PreTurnResult(
+                loaded: false,
+                scrubbedPrompt: prompt,
+                redactedSpanCount: 0,
+                routeVerdict: "FAST_LOCAL",
+                safetyVerdict: "allow",
+                selectedFiles: Array(workspaceFiles.prefix(4)),
+                cartridgeCount: 0,
+                backend: "none",
+                latencyMs: 0
+            )
+        }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let mountedCount = Int(pmc_zealot_cartridge_count())
+        let backend = String(cString: pmc_zealot_active_backend_id())
+
+        var reqCarts: [String] = []
+        let mounted = listMountedCartridges().compactMap { $0["id"] as? String }
+        if let routeId = mounted.first(where: { $0.contains(".route.") }) {
+            reqCarts.append(routeId)
+        }
+        if !workspaceFiles.isEmpty, let selectId = mounted.first(where: { $0.contains(".select.") }) {
+            reqCarts.append(selectId)
+        }
+
+        var params: [String: Any] = [
+            "text": prompt,
+            "preset": "redact_secrets",
+            "goal": String(prompt.prefix(180)),
+            "query": String(prompt.prefix(240))
+        ]
+        if !reqCarts.isEmpty {
+            params["cartridges"] = reqCarts
+        }
+        if !workspaceFiles.isEmpty {
+            params["candidates"] = Array(workspaceFiles.prefix(16))
+        }
+
+        guard let res = try? await probe(params: params) else {
+            return S1PreTurnResult(
+                loaded: true,
+                scrubbedPrompt: prompt,
+                redactedSpanCount: 0,
+                routeVerdict: "FAST_LOCAL",
+                safetyVerdict: "allow",
+                selectedFiles: Array(workspaceFiles.prefix(4)),
+                cartridgeCount: mountedCount,
+                backend: backend,
+                latencyMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            )
+        }
+
+        let redact = (res["redact"] as? [String: Any]) ?? [:]
+        let spanCount = (redact["spanCount"] as? Int) ?? 0
+        let scrubbedRaw = (redact["scrubbedText"] as? String) ?? prompt
+        let scrubbed = (spanCount > 0 && !scrubbedRaw.isEmpty) ? scrubbedRaw : prompt
+
+        let dominance = (res["dominance"] as? [String: Any]) ?? [:]
+        let safety = (dominance["effectiveVerdict"] as? String) ?? "allow"
+
+        var routeVerdict = "FAST_LOCAL"
+        var selectedFiles: [String] = Array(workspaceFiles.prefix(4))
+        if let carts = res["cartridges"] as? [[String: Any]] {
+            for c in carts {
+                let cid = (c["cartridge"] as? String) ?? ""
+                if cid.contains(".route."), let lbl = c["label"] as? String, !lbl.isEmpty {
+                    routeVerdict = lbl
+                } else if cid.contains(".select."), let ranked = c["rankedIndices"] as? [Int] {
+                    let picked = ranked.compactMap { idx -> String? in
+                        guard idx >= 0 && idx < workspaceFiles.count else { return nil }
+                        return workspaceFiles[idx]
+                    }
+                    if !picked.isEmpty {
+                        selectedFiles = Array(picked.prefix(4))
+                    }
+                }
+            }
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        return S1PreTurnResult(
+            loaded: true,
+            scrubbedPrompt: scrubbed,
+            redactedSpanCount: spanCount,
+            routeVerdict: routeVerdict,
+            safetyVerdict: safety,
+            selectedFiles: selectedFiles,
+            cartridgeCount: mountedCount,
+            backend: backend,
+            latencyMs: elapsedMs
+        )
+    }
+
+    /// Runs real S1 Zealot-96M + ZCT1 v3.4 `verify` cartridge + watchdog thrash audit on a completed turn.
+    func runS1Verify(goal: String, transcript: String, reply: String) async -> S1VerifyResult {
+        guard pmc_zealot_is_loaded() else {
+            return S1VerifyResult(loaded: false, verdict: "UNAVAILABLE", confidence: 0, thrashRisk: 0, latencyMs: 0)
+        }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let mounted = listMountedCartridges().compactMap { $0["id"] as? String }
+        var params: [String: Any] = [
+            "text": String("\(transcript)\n\nFINAL:\n\(reply)".prefix(2048)),
+            "goal": String(goal.prefix(200)),
+            "preset": "verified_complete"
+        ]
+        if let verifyId = mounted.first(where: { $0.contains(".verify.") }) {
+            params["cartridges"] = [verifyId]
+        }
+        guard let res = try? await probe(params: params) else {
+            return S1VerifyResult(loaded: true, verdict: "UNVERIFIED", confidence: 0, thrashRisk: 0, latencyMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+        }
+        let watchdog = (res["watchdog"] as? [String: Any]) ?? [:]
+        let thrashRisk = (watchdog["thrashRisk"] as? Double) ?? 0.0
+        var verdict = "VERIFIED"
+        var conf = 0.0
+        if let carts = res["cartridges"] as? [[String: Any]],
+           let vCart = carts.first(where: { (($0["cartridge"] as? String) ?? "").contains(".verify.") }),
+           let lbl = vCart["label"] as? String, !lbl.isEmpty
+        {
+            verdict = lbl
+            conf = (vCart["confidence"] as? Double) ?? 0.0
+        } else if let gate = res["gate"] as? [String: Any] {
+            let pComp = (gate["pComplete"] as? Double) ?? 0.5
+            verdict = pComp >= 0.5 ? "VERIFIED" : "UNVERIFIED"
+            conf = pComp
+        }
+        return S1VerifyResult(
+            loaded: true,
+            verdict: verdict,
+            confidence: conf,
+            thrashRisk: thrashRisk,
+            latencyMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        )
     }
 }

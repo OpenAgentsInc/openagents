@@ -1,0 +1,262 @@
+// Symmetric per-row INT8 `DQ8V0001` format & MatFormer dual-width `{1408, 2816}`
+// `#authority` admission for `Dragoon-300M` (`psionic-dragoon-serve`, port `:8095`):
+//   - Header (`64` bytes, `<8sIIIIIIIf` + `24` zeroed reserved bytes):
+//     * `magic`      : `"DQ8V0001"` (`0..8`)
+//     * `version`    : `1` (`8..12`)
+//     * `vocab_size` : `32,768` (`12..16`, `zealot-bpe-32k`)
+//     * `d_model`    : `1,024` (`16..20`)
+//     * `n_layers`   : `24` (`20..24`)
+//     * `n_heads`    : `16` (`24..28`)
+//     * `n_kv_heads` : `4` (`28..32`, `HEAD_DIM = 64`)
+//     * `d_ff`       : `2,816` (`32..36`, zero-copy MatFormer half-FFN `1,408`)
+//     * `rms_eps`    : `f32` in `(0, 0.01]` (`36..40`, canonical `1e-6`)
+//     * `reserved`   : `24` zero bytes (`40..64`)
+//   - Fail-closed per-tensor span verification (`f32` & `i8_row`) before `mmap` dereference.
+#authority;
+
+DQ8_HEADER_BYTES   :: 64;
+DQ8_VERSION        :: 1;
+DQ8_VOCAB_SIZE     :: 32768;
+DQ8_D_MODEL        :: 1024;
+DQ8_N_LAYERS       :: 24;
+DQ8_N_HEADS        :: 16;
+DQ8_N_KV_HEADS     :: 4;
+DQ8_HEAD_DIM       :: 64;
+DQ8_D_FF_FULL      :: 2816;
+DQ8_D_FF_HALF      :: 1408;
+
+DQ8_QUANT_F32      :: 0;
+DQ8_QUANT_I8_ROW   :: 1;
+
+Dq8Status :: enum u8 {
+    ok;
+    size;
+    magic;
+    version;
+    shape;
+    eps;
+    reserved;
+    bounds;
+    align;
+    quant;
+}
+
+dq8_get_u32 :: (buf: [] const u8, at: int) -> u32 #effects(all) {
+    return cast(u32) buf[at] |
+           (cast(u32) buf[at + 1] << 8) |
+           (cast(u32) buf[at + 2] << 16) |
+           (cast(u32) buf[at + 3] << 24);
+}
+
+dq8_put_u32 :: (buf: [] u8, at: int, v: u32) #effects(all) {
+    buf[at] = cast(u8) (v & 255);
+    buf[at + 1] = cast(u8) ((v >> 8) & 255);
+    buf[at + 2] = cast(u8) ((v >> 16) & 255);
+    buf[at + 3] = cast(u8) ((v >> 24) & 255);
+}
+
+dq8_validate_header :: (hdr: [] const u8) -> Dq8Status #export_c #effects(all) {
+    if hdr.count < DQ8_HEADER_BYTES { return Dq8Status.size; }
+    if hdr[0] != 'D' || hdr[1] != 'Q' || hdr[2] != '8' || hdr[3] != 'V' ||
+       hdr[4] != '0' || hdr[5] != '0' || hdr[6] != '0' || hdr[7] != '1' {
+        return Dq8Status.magic;
+    }
+    if dq8_get_u32(hdr, 8) != cast(u32) DQ8_VERSION { return Dq8Status.version; }
+    if dq8_get_u32(hdr, 12) != cast(u32) DQ8_VOCAB_SIZE ||
+       dq8_get_u32(hdr, 16) != cast(u32) DQ8_D_MODEL ||
+       dq8_get_u32(hdr, 20) != cast(u32) DQ8_N_LAYERS ||
+       dq8_get_u32(hdr, 24) != cast(u32) DQ8_N_HEADS ||
+       dq8_get_u32(hdr, 28) != cast(u32) DQ8_N_KV_HEADS ||
+       dq8_get_u32(hdr, 32) != cast(u32) DQ8_D_FF_FULL {
+        return Dq8Status.shape;
+    }
+    eps := f32_from_bits(dq8_get_u32(hdr, 36));
+    if !(eps > 0.0 && eps <= 0.01) { return Dq8Status.eps; }
+    for i: 40..<DQ8_HEADER_BYTES {
+        if hdr[i] != 0 { return Dq8Status.reserved; }
+    }
+    return Dq8Status.ok;
+}
+
+dq8_admit_ffn_width :: (requested: int, fallback_width: int) -> int #export_c #effects(all) {
+    w := ifx requested == 0 then fallback_width else requested;
+    if w == DQ8_D_FF_HALF || w == DQ8_D_FF_FULL {
+        return w;
+    }
+    return -1;
+}
+
+dq8_validate_tensor_span :: (
+    file_bytes: int,
+    quant_kind: int,
+    rows: int,
+    cols: int,
+    off0: int,
+    off1: int
+) -> Dq8Status #export_c #effects(all) {
+    if file_bytes <= DQ8_HEADER_BYTES || file_bytes > 1073741824 { return Dq8Status.size; }
+    if rows <= 0 || rows > DQ8_VOCAB_SIZE || cols <= 0 || cols > DQ8_D_FF_FULL {
+        return Dq8Status.shape;
+    }
+    elems := rows * cols;
+    if quant_kind == DQ8_QUANT_F32 {
+        if off0 < DQ8_HEADER_BYTES || off1 != 0 { return Dq8Status.bounds; }
+        if (off0 & 3) != 0 { return Dq8Status.align; }
+        fbytes := 4 * elems;
+        if off0 > file_bytes - fbytes { return Dq8Status.bounds; }
+        return Dq8Status.ok;
+    }
+    if quant_kind == DQ8_QUANT_I8_ROW {
+        sbytes := 4 * rows;
+        if off0 < DQ8_HEADER_BYTES || off0 >= file_bytes { return Dq8Status.bounds; } // mutant: equivalent (when off0 == file_bytes, off1 >= off0 + sbytes > file_bytes - elems also returns bounds below)
+        if (off0 & 3) != 0 { return Dq8Status.align; }
+        if off1 < off0 + sbytes { return Dq8Status.bounds; }
+        if off1 > file_bytes - elems { return Dq8Status.bounds; }
+        return Dq8Status.ok;
+    }
+    return Dq8Status.quant;
+}
+
+dq8_make_canonical_header :: (out_hdr: [] u8) #effects(all) {
+    out_hdr[0] = 'D'; out_hdr[1] = 'Q'; out_hdr[2] = '8'; out_hdr[3] = 'V';
+    out_hdr[4] = '0'; out_hdr[5] = '0'; out_hdr[6] = '0'; out_hdr[7] = '1';
+    dq8_put_u32(out_hdr, 8, cast(u32) DQ8_VERSION);
+    dq8_put_u32(out_hdr, 12, cast(u32) DQ8_VOCAB_SIZE);
+    dq8_put_u32(out_hdr, 16, cast(u32) DQ8_D_MODEL);
+    dq8_put_u32(out_hdr, 20, cast(u32) DQ8_N_LAYERS);
+    dq8_put_u32(out_hdr, 24, cast(u32) DQ8_N_HEADS);
+    dq8_put_u32(out_hdr, 28, cast(u32) DQ8_N_KV_HEADS);
+    dq8_put_u32(out_hdr, 32, cast(u32) DQ8_D_FF_FULL);
+    dq8_put_u32(out_hdr, 36, f32_bits(cast(f32) 0.000001));
+    for i: 40..<DQ8_HEADER_BYTES { out_hdr[i] = 0; }
+}
+
+#test "DQ8V0001 header validation enforces magic, version, geometry, finite eps, and zeroed reserved bytes" {
+    h: [64] u8;
+    for i: 0..<64 { h[i] = 255; }
+    dq8_make_canonical_header(h[..]);
+    #assert dq8_validate_header(h[..]) == Dq8Status.ok;
+    #assert dq8_validate_header(h[0..<63]) == Dq8Status.size;
+    #assert dq8_validate_header(h[0..<0]) == Dq8Status.size;
+
+    // Extra trailing bytes after valid 64B prefix still validate header cleanly
+    big: [68] u8;
+    for i: 0..<64 { big[i] = h[i]; }
+    big[64] = 99;
+    #assert dq8_validate_header(big[..]) == Dq8Status.ok;
+
+    // Every magic byte is checked
+    for k: 0..<8 {
+        bad := h;
+        bad[k] = bad[k] ^ 1;
+        #assert dq8_validate_header(bad[..]) == Dq8Status.magic;
+    }
+
+    // Version boundary (0 and 2 rejected, every byte lane of u32 tested)
+    for shift: 0..<4 {
+        bad_v := h;
+        bad_v[8 + shift] = bad_v[8 + shift] ^ 1;
+        #assert dq8_validate_header(bad_v[..]) == Dq8Status.version;
+    }
+
+    // All 6 geometry fields (offsets 12, 16, 20, 24, 28, 32)
+    offs := [6] int.[12, 16, 20, 24, 28, 32];
+    for oi: 0..<6 {
+        for b: 0..<4 {
+            bad_s := h;
+            bad_s[offs[oi] + b] = bad_s[offs[oi] + b] ^ 1;
+            #assert dq8_validate_header(bad_s[..]) == Dq8Status.shape;
+        }
+    }
+
+    // rms_eps boundaries: 0.0, negative, > 0.01, NaN, and exact 0.01 boundary
+    e0 := h; dq8_put_u32(e0[..], 36, f32_bits(0.0));
+    #assert dq8_validate_header(e0[..]) == Dq8Status.eps;
+    eneg := h; dq8_put_u32(eneg[..], 36, f32_bits(cast(f32) -0.000001));
+    #assert dq8_validate_header(eneg[..]) == Dq8Status.eps;
+    ehi := h; dq8_put_u32(ehi[..], 36, f32_bits(cast(f32) 0.010001));
+    #assert dq8_validate_header(ehi[..]) == Dq8Status.eps;
+    enan := h; dq8_put_u32(enan[..], 36, cast(u32) 0x7fc00000);
+    #assert dq8_validate_header(enan[..]) == Dq8Status.eps;
+    emax := h; dq8_put_u32(emax[..], 36, f32_bits(cast(f32) 0.01));
+    #assert dq8_validate_header(emax[..]) == Dq8Status.ok;
+
+    // Every reserved byte 40..63 must be zero
+    for r: 40..<64 {
+        bad_r := h;
+        bad_r[r] = 1;
+        #assert dq8_validate_header(bad_r[..]) == Dq8Status.reserved;
+    }
+}
+
+#test "MatFormer FFN width admission accepts only 1408 or 2816 with fallback on 0" {
+    #assert dq8_admit_ffn_width(1408, 2816) == 1408;
+    #assert dq8_admit_ffn_width(2816, 1408) == 2816;
+    #assert dq8_admit_ffn_width(0, 1408) == 1408;
+    #assert dq8_admit_ffn_width(0, 2816) == 2816;
+    #assert dq8_admit_ffn_width(0, 1024) == -1;
+    #assert dq8_admit_ffn_width(1407, 1408) == -1;
+    #assert dq8_admit_ffn_width(1409, 1408) == -1;
+    #assert dq8_admit_ffn_width(2815, 1408) == -1;
+    #assert dq8_admit_ffn_width(2817, 1408) == -1;
+    #assert dq8_admit_ffn_width(-1, 1408) == -1;
+}
+
+#test "per-tensor span validation enforces file size, shape bounds, f32 alignment, non-overlap, and exact end bounds" {
+    // File size floor & ceiling
+    #assert dq8_validate_tensor_span(64, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.size;
+    #assert dq8_validate_tensor_span(65, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(0, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.size;
+    #assert dq8_validate_tensor_span(1073741824, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(1073741825, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.size;
+    #assert dq8_validate_tensor_span(68, DQ8_QUANT_F32, 1, 1, 64, 0) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(69, DQ8_QUANT_I8_ROW, 1, 1, 64, 68) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(68, DQ8_QUANT_I8_ROW, 1, 1, 64, 68) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(80, DQ8_QUANT_I8_ROW, 1, 1, 64, 80) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(80, DQ8_QUANT_I8_ROW, 1, 1, 80, 84) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(80, DQ8_QUANT_I8_ROW, 1, 1, 84, 88) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(80, DQ8_QUANT_I8_ROW, 1, 1, 9223372036854775804, 68) == Dq8Status.bounds;
+
+    // Shape bounds
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 0, 1024, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, -1, 1024, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 32769, 1, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 32768, 1, 64, 0) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 1, 0, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 1, -1, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 1, 2817, 64, 0) == Dq8Status.shape;
+    #assert dq8_validate_tensor_span(500000000, DQ8_QUANT_F32, 1, 2816, 64, 0) == Dq8Status.ok;
+
+    // F32 span: header overlap, non-zero off1, alignment, and exact end bound
+    #assert dq8_validate_tensor_span(4160, DQ8_QUANT_F32, 1024, 1, 64, 0) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(4159, DQ8_QUANT_F32, 1024, 1, 64, 0) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(4160, DQ8_QUANT_F32, 1024, 1, 60, 0) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(4160, DQ8_QUANT_F32, 1024, 1, 64, 4) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(4200, DQ8_QUANT_F32, 1024, 1, 65, 0) == Dq8Status.align;
+    #assert dq8_validate_tensor_span(4200, DQ8_QUANT_F32, 1024, 1, 66, 0) == Dq8Status.align;
+    #assert dq8_validate_tensor_span(4200, DQ8_QUANT_F32, 1024, 1, 67, 0) == Dq8Status.align;
+
+    // I8_ROW span: scales_off, alignment, codes_off >= scales_off + 4*rows, codes end bound
+    // Example L0.w_d: rows=2816, cols=1024 -> scales=11264, codes=2883584
+    #assert dq8_validate_tensor_span(2903616, DQ8_QUANT_I8_ROW, 2816, 1024, 8768, 20032) == Dq8Status.ok;
+    #assert dq8_validate_tensor_span(2903615, DQ8_QUANT_I8_ROW, 2816, 1024, 8768, 20032) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(2903616, DQ8_QUANT_I8_ROW, 2816, 1024, 60, 20032) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(2903616, DQ8_QUANT_I8_ROW, 2816, 1024, 8769, 20033) == Dq8Status.align;
+    #assert dq8_validate_tensor_span(2903616, DQ8_QUANT_I8_ROW, 2816, 1024, 8768, 20031) == Dq8Status.bounds;
+    // Tight scales-only file too small for scales
+    #assert dq8_validate_tensor_span(70, DQ8_QUANT_I8_ROW, 4, 4, 64, 80) == Dq8Status.bounds;
+    #assert dq8_validate_tensor_span(96, DQ8_QUANT_I8_ROW, 4, 4, 64, 80) == Dq8Status.ok;
+    // Maximum shape emb [32768, 1024]
+    #assert dq8_validate_tensor_span(305292824, DQ8_QUANT_I8_ROW, 32768, 1024, 271601728, 271732800) == Dq8Status.ok;
+
+    // Invalid quant_kind
+    #assert dq8_validate_tensor_span(4160, 2, 16, 16, 64, 128) == Dq8Status.quant;
+    #assert dq8_validate_tensor_span(4160, -1, 16, 16, 64, 128) == Dq8Status.quant;
+}
+
+#forall "dq8_put_u32 and dq8_get_u32 round-trip across byte values" b: 0..<256 {
+    buf: [4] u8;
+    v := (cast(u32) b) | ((cast(u32) (255 - b)) << 8) | ((cast(u32) ((b * 37) & 255)) << 16) | ((cast(u32) ((b * 73) & 255)) << 24);
+    dq8_put_u32(buf[..], 0, v);
+    #assert dq8_get_u32(buf[..], 0) == v;
+}

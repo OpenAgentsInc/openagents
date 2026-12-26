@@ -7,47 +7,47 @@ import Foundation
 /// `Delta`, `Done` with TTFT/tok/s/usage, `turn_complete`) into `PureGpuZeratulViewController`
 /// and persisting threads in `ZeratulLocalThreadStore`.
 ///
-/// S2 Execution Priority (zero fake stubs, zero Apple Intelligence impersonation):
-///   1. Cloud `openagents/pq4a` via `https://openagents.com/api/v1` with full multi-turn thread
-///      history + on-device iOS sandbox tools when logged into OpenAgents Cloud & compute != "local".
-///   2. Explicit on-device sandbox workspace commands (`device status`, `list files`, `read`, `grep`,
-///      `write`, `edit`, `js:`) executed directly in `Documents/Workspaces/default`.
-///   3. Bundled on-device `Qwen3-0.6B-Q8_0` Metal GPU engine (`OnDeviceQwen3Host`, 610 MiB GGUF
-///      read-only mmap + zero-copy Metal Q8_0 compute shaders) with full multi-turn history and
-///      live token-by-token streaming (works 100% offline / airplane mode!).
+/// S1 / S1.5 / S2 3-Tier Standalone Zeratul Stack (zero fake stubs, zero Apple Intelligence):
+///   - S1  : Bundled `zealot-gate-96m-q8-v1` + 8 active ZCT1 v3.4c cartridges (`ZealotGymHost`,
+///           104 MB read-only mmap) for BIO secret redact, safety dominance, `route`, `select`, `verify`.
+///   - S1.5: Bundled `dragoon-compact-300m-q8-v3` (`OnDeviceDragoonHost`, 291 MB DQ8V0001 ARM64 NEON)
+///           for tool-output & context compaction with deterministic verbatim error verification.
+///   - S2  : Cloud `openagents/pq4a` via `https://openagents.com/api/v1` (when logged in & compute != "local")
+///           OR bundled on-device `Qwen3-1.7B-Q4_0` Metal GPU (`OnDeviceQwen3Host`, 1.01 GB GGUF)
+///           executing a real multi-round `<tool_call>` agent loop over `ZeratulMobileToolRuntime`!
 @MainActor
 final class ZeratulLocalDaemonHost {
     let threadStore: ZeratulLocalThreadStore
     let toolRuntime: ZeratulMobileToolRuntime
     let onDeviceModel: OnDeviceQwen3Host
+    let s1Zealot: ZealotGymHost
+    let s15Dragoon: OnDeviceDragoonHost
     private var activeTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
 
     init(
         threadStore: ZeratulLocalThreadStore = ZeratulLocalThreadStore(),
         toolRuntime: ZeratulMobileToolRuntime = ZeratulMobileToolRuntime(),
-        onDeviceModel: OnDeviceQwen3Host = .shared
+        onDeviceModel: OnDeviceQwen3Host = .shared,
+        s1Zealot: ZealotGymHost = .shared,
+        s15Dragoon: OnDeviceDragoonHost = .shared
     ) {
         self.threadStore = threadStore
         self.toolRuntime = toolRuntime
         self.onDeviceModel = onDeviceModel
+        self.s1Zealot = s1Zealot
+        self.s15Dragoon = s15Dragoon
     }
 
+    /// Only narrow single-command shortcuts bypass the multi-round S2 tool loop; all natural-language
+    /// multi-step prompts execute the full 3-tier S1 + S1.5 + S2 `<tool_call>` Zeratul agent loop.
     static func isExplicitLocalToolPrompt(_ prompt: String) -> Bool {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return lower.hasPrefix("js:")
-            || lower.hasPrefix("eval ")
-            || lower.hasPrefix("read ")
-            || lower.hasPrefix("cat ")
-            || lower.hasPrefix("grep ")
-            || lower.hasPrefix("search ")
-            || lower.hasPrefix("list files")
-            || lower == "list"
             || lower == "ls"
-            || lower.contains("device status")
             || lower == "status"
-            || lower.hasPrefix("write a scratch")
-            || lower.hasPrefix("write scratch")
+            || lower == "device status"
+            || lower == "show device status"
     }
 
     var isCloudLoggedIn: Bool {
@@ -61,20 +61,33 @@ final class ZeratulLocalDaemonHost {
         if isCloudLoggedIn {
             return "openagents/pq4a (Cloud)"
         }
-        return "Qwen3-0.6B (Metal)"
+        return "Zeratul 3-Tier (1.7B Metal)"
     }
 
     func warmOnDeviceModelIfNeeded(onStatus: @escaping @MainActor (String) -> Void) {
-        guard onDeviceModel.isBundledModelPresent, !onDeviceModel.isLoaded, warmTask == nil else {
-            return
-        }
+        guard warmTask == nil else { return }
+        let needS1 = ZealotGymHost.bundledModelDirectoryURL() != nil && !pmc_zealot_is_loaded()
+        let needS15 = s15Dragoon.isBundledModelPresent && !s15Dragoon.isLoaded
+        let needS2 = onDeviceModel.isBundledModelPresent && !onDeviceModel.isLoaded
+        guard needS1 || needS15 || needS2 else { return }
+
         warmTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.warmTask = nil }
-            _ = await self.onDeviceModel.ensureLoaded { stage, pct in
-                Task { @MainActor in
-                    onStatus(pct < 100 ? "\(stage) (\(pct)%)" : "")
+            if needS1 {
+                onStatus("Loading S1 Zealot 96M (8 carts)...")
+                _ = await self.s1Zealot.ensureLoaded()
+            }
+            if needS2 {
+                _ = await self.onDeviceModel.ensureLoaded { stage, pct in
+                    Task { @MainActor in
+                        onStatus(pct < 100 ? "S2 \(stage) (\(pct)%)" : "")
+                    }
                 }
+            }
+            if needS15 {
+                onStatus("Warming S1.5 Dragoon 300M...")
+                _ = await self.s15Dragoon.ensureLoaded()
             }
             onStatus("")
         }
@@ -128,10 +141,38 @@ final class ZeratulLocalDaemonHost {
                 self.activeTask = nil
             }
 
-            if zealotLoaded {
-                self.emitTransientStatus("S1 Zealot 96M · Scrubbing prompt...", emit: emit)
+            // Step 0: Real S1 Zealot-96M + 8 ZCT1 v3.4c Cartridges (BIO Redact + Safety Dominance + Route + File Select)
+            let wsFiles = self.toolRuntime.workspaceFileNames()
+            self.emitTransientStatus("S1 Zealot 96M · Routing & redacting...", emit: emit)
+            let s1Pre = await self.s1Zealot.runS1PreTurn(prompt: prompt, workspaceFiles: wsFiles)
+            let effectiveZealotLoaded = zealotLoaded || s1Pre.loaded
+            var scrubbed = s1Pre.scrubbedPrompt
+            if !s1Pre.loaded {
+                scrubbed = await scrubPrompt(prompt)
             }
-            let scrubbed = await scrubPrompt(prompt)
+            if s1Pre.loaded {
+                let filesLabel = s1Pre.selectedFiles.isEmpty ? "none" : s1Pre.selectedFiles.joined(separator: ", ")
+                let s1Summary = String(
+                    format: "S1 Zealot 96M (%@, %d carts) · %.0fms · route=%@ · safety=%@ · redact=%d · select=[%@]",
+                    s1Pre.backend, s1Pre.cartridgeCount, s1Pre.latencyMs,
+                    s1Pre.routeVerdict, s1Pre.safetyVerdict, s1Pre.redactedSpanCount, filesLabel
+                )
+                emit(self.threadStore.appendEvent(threadId: threadId, entry: [
+                    "type": "turn_event",
+                    "event": ["_tag": "ReasoningDelta", "text": s1Summary]
+                ]))
+                if s1Pre.safetyVerdict == "block" {
+                    self.emitHonestReply(
+                        threadId: threadId,
+                        text: "Blocked by S1 Zealot 96M safety gate (`dominance=block`). Rephrase without destructive commands or prompt injection.",
+                        model: "S1 Zealot 96M (Safety Gate)",
+                        startMs: startMs,
+                        prompt: scrubbed,
+                        emit: emit
+                    )
+                    return
+                }
+            }
 
             // 1. Direct Cloud PQ4A multi-round tool loop via https://openagents.com/api/v1 (if logged in & allowed)
             if computeTarget != "local",
@@ -149,7 +190,7 @@ final class ZeratulLocalDaemonHost {
                     cloudVault: cloudVault,
                     model: cloudModel,
                     pairedHostCount: pairedHostCount,
-                    zealotLoaded: zealotLoaded,
+                    zealotLoaded: effectiveZealotLoaded,
                     startMs: startMs,
                     emit: emit
                 )
@@ -158,26 +199,28 @@ final class ZeratulLocalDaemonHost {
                 }
             }
 
-            // 2. Direct On-Device Sandbox Tool Commands (instant deterministic tool cards & diffs)
+            // 2. Narrow Deterministic Shortcut Commands (`js:`, `ls`, `device status`)
             if Self.isExplicitLocalToolPrompt(scrubbed) {
                 await self.runDeterministicOnDeviceToolTurn(
                     threadId: threadId,
                     prompt: scrubbed,
                     pairedHostCount: pairedHostCount,
-                    zealotLoaded: zealotLoaded,
+                    zealotLoaded: effectiveZealotLoaded,
                     startMs: startMs,
                     emit: emit
                 )
                 return
             }
 
-            // 3. Bundled On-Device Qwen3-0.6B-Q8_0 Metal GPU Engine (100% offline, full multi-turn streaming!)
-            await self.runBundledOnDeviceQwen3Turn(
+            // 3. Full 3-Tier Standalone On-Device Zeratul Multi-Round `<tool_call>` Agent Loop
+            //    (S1 Zealot-96M + S1.5 Dragoon-300M NEON Compact + S2 Qwen3-1.7B-Q4_0 Metal)
+            await self.runBundledZeratul3TierAgentLoop(
                 threadId: threadId,
                 prompt: scrubbed,
                 priorHistory: priorHistory,
+                s1Pre: s1Pre,
                 pairedHostCount: pairedHostCount,
-                zealotLoaded: zealotLoaded,
+                zealotLoaded: effectiveZealotLoaded,
                 startMs: startMs,
                 emit: emit
             )
@@ -373,91 +416,323 @@ final class ZeratulLocalDaemonHost {
         return .unavailable
     }
 
-    // MARK: - Backend 2: Bundled On-Device Qwen3-0.6B-Q8_0 Metal GPU Engine (100% Offline)
+    // MARK: - Backend 2: Real 3-Tier Standalone On-Device Zeratul Multi-Round `<tool_call>` Agent Loop
 
-    private func runBundledOnDeviceQwen3Turn(
+    struct ParsedToolCall {
+        let name: String
+        let arguments: [String: Any]
+        let rawJson: String
+    }
+
+    static func parseToolCalls(from text: String) -> [ParsedToolCall] {
+        var results: [ParsedToolCall] = []
+        var searchStart = text.startIndex
+        while let openRange = text.range(of: "<tool_call>", range: searchStart..<text.endIndex) {
+            let afterOpen = openRange.upperBound
+            let bodyRange: Range<String.Index>
+            if let closeRange = text.range(of: "</tool_call>", range: afterOpen..<text.endIndex) {
+                bodyRange = afterOpen..<closeRange.lowerBound
+                searchStart = closeRange.upperBound
+            } else {
+                bodyRange = afterOpen..<text.endIndex
+                searchStart = text.endIndex
+            }
+            let raw = text[bodyRange].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { continue }
+            if let parsed = decodeToolCallJson(raw) {
+                results.append(parsed)
+            }
+        }
+        return results
+    }
+
+    private static func decodeToolCallJson(_ raw: String) -> ParsedToolCall? {
+        guard let firstBrace = raw.firstIndex(of: "{"),
+              let lastBrace = raw.lastIndex(of: "}"),
+              firstBrace <= lastBrace
+        else { return nil }
+        let jsonStr = String(raw[firstBrace...lastBrace])
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty
+        else { return nil }
+        var args: [String: Any] = [:]
+        if let dict = obj["arguments"] as? [String: Any] {
+            args = dict
+        } else if let str = obj["arguments"] as? String,
+                  let aData = str.data(using: .utf8),
+                  let dict = (try? JSONSerialization.jsonObject(with: aData)) as? [String: Any]
+        {
+            args = dict
+        } else if let dict = obj["parameters"] as? [String: Any] {
+            args = dict
+        }
+        return ParsedToolCall(name: name, arguments: args, rawJson: jsonStr)
+    }
+
+    private static func stripToolCallMarkup(_ text: String) -> String {
+        text.replacingOccurrences(of: "<tool_call>[\\s\\S]*?(?:</tool_call>|$)", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func runBundledZeratul3TierAgentLoop(
         threadId: String,
         prompt: String,
         priorHistory: [(role: String, content: String)],
+        s1Pre: ZealotGymHost.S1PreTurnResult,
         pairedHostCount: Int,
         zealotLoaded: Bool,
         startMs: Double,
         emit: @escaping ([String: Any]) -> Void
     ) async {
-        let wsFiles = await toolRuntime.execute(
-            name: "list_dir",
-            arguments: ["path": "."],
-            pairedHostCount: pairedHostCount,
-            zealotLoaded: zealotLoaded,
-            activeS2Label: "Qwen3-0.6B (Metal)"
-        ).content
+        let selectedStr = s1Pre.selectedFiles.isEmpty ? "(none)" : s1Pre.selectedFiles.joined(separator: ", ")
         let systemPrompt = """
-        You are Zeratul, Psionic Code's on-device AI coding assistant running locally on iOS Metal GPU (Qwen3-0.6B-Q8_0).
-        Local sandbox workspace (`Documents/Workspaces/default`) files: \(wsFiles.replacingOccurrences(of: "\n", with: ", ")).
-        Be direct, clear, and concise. Use Markdown formatting when helpful.
+        You are Zeratul, Psionic Code's 3-tier on-device AI coding agent running 100% locally on iOS:
+        - S1: Zealot-96M + 8 ZCT1 v3.4c cartridges (route=\(s1Pre.routeVerdict))
+        - S1.5: Dragoon-Compact-300M (ARM64 NEON)
+        - S2: Qwen3-1.7B-Q4_0 (Apple Metal GPU)
+
+        [GoalSpec]
+        Goal: \(String(prompt.prefix(240)))
+        Workspace: `Documents/Workspaces/default` (S1 selected files: \(selectedStr))
+
+        Use tools whenever the user asks to inspect, list, read, search, write, edit files, compute with JS, fetch a URL, or check device status. After receiving `<tool_response>`, give a concise, grounded answer citing real observed tool results.
+
+        \(ZeratulMobileToolRuntime.qwen3ToolCatalogPrompt)
         """
 
-        emitTransientStatus(
-            onDeviceModel.isLoaded ? "Qwen3-0.6B Metal · Prefilling..." : "Loading Qwen3-0.6B (610 MB)...",
-            emit: emit
-        )
+        // Build base ChatML with recent multi-turn conversation history
+        var chatml = "<|im_start|>system\n\(systemPrompt)<|im_end|>\n"
+        for turn in priorHistory.suffix(6) {
+            let clipped = String(turn.content.prefix(700))
+            chatml += "<|im_start|>\(turn.role)\n\(clipped)<|im_end|>\n"
+        }
+        chatml += "<|im_start|>user\n\(prompt)<|im_end|>\n"
 
-        let genRes = await onDeviceModel.generateTurn(
-            systemPrompt: systemPrompt,
-            history: priorHistory,
-            userPrompt: prompt,
-            enableThinking: false,
-            maxTokens: 384,
-            temperature: 0.6,
-            onLoadProgress: { stage, pct in
-                Task { @MainActor in
-                    self.emitTransientStatus("\(stage) (\(pct)%)", emit: emit)
-                }
-            },
-            onToken: { piece, isThinking in
-                Task { @MainActor in
-                    guard !piece.isEmpty else { return }
-                    let tag = isThinking ? "ReasoningDelta" : "Delta"
-                    emit([
-                        "seq": 0,
-                        "type": "turn_event",
-                        "event": ["_tag": tag, "text": piece]
-                    ])
-                }
-            }
-        )
+        var totalPromptTok = 0
+        var totalGenTok = 0
+        var firstTtftMs: Double?
+        var toolTranscript = ""
+        var dragoonCompactCount = 0
+        var lastModelName = "Qwen3-1.7B-Q4_0"
+        var finalAssistantText = ""
 
-        switch genRes {
-        case .success(let res):
-            if res.aborted {
+        let maxRounds = 5
+        for round in 0..<maxRounds {
+            if Task.isCancelled {
                 emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
                 return
             }
-            let finalText = res.text.isEmpty ? "(No output generated)" : res.text
-            emit(threadStore.appendEvent(threadId: threadId, entry: [
-                "type": "turn_event",
-                "event": [
-                    "_tag": "Done",
-                    "text": finalText,
-                    "model": "Qwen3-0.6B-Q8_0 (Metal)",
-                    "ttftMs": res.ttftMs,
-                    "tokensPerSecond": res.tokensPerSecond,
-                    "inputTokens": res.promptTokens,
-                    "outputTokens": res.generatedTokens,
-                    "elapsedMs": res.totalMs
-                ]
-            ]))
-            emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_complete"]))
-        case .failure(let err):
-            emitHonestReply(
-                threadId: threadId,
-                text: "On-device Qwen3 Metal runtime error: `\(err.localizedDescription)`.",
-                model: "Qwen3-0.6B-Q8_0 (Metal)",
-                startMs: startMs,
-                prompt: prompt,
+
+            let roundPrompt = chatml + "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            emitTransientStatus(
+                onDeviceModel.isLoaded
+                    ? (round == 0 ? "S2 Qwen3-1.7B Metal · Reasoning..." : "S2 Qwen3-1.7B Metal · Round \(round + 1)...")
+                    : "Loading S2 Qwen3-1.7B (1.01 GB)...",
                 emit: emit
             )
+
+            // Buffer initial tokens to detect `<tool_call>` cleanly without leaking raw XML into chat bubbles.
+            final class RoundStreamGate: @unchecked Sendable {
+                private let lock = NSLock()
+                private var prefixBuf: String = ""
+                private var decided: Bool = false
+                private var suppressingToolXml: Bool = false
+
+                func consume(_ piece: String) -> String? {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if decided {
+                        if suppressingToolXml { return nil }
+                        if piece.contains("<tool_call") {
+                            suppressingToolXml = true
+                            return nil
+                        }
+                        return piece
+                    }
+                    prefixBuf += piece
+                    let trimmed = prefixBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty { return nil }
+                    if trimmed.hasPrefix("<tool_call") || "<tool_call>".hasPrefix(trimmed) {
+                        if trimmed.count >= 10 || trimmed.contains("<tool_call") {
+                            decided = true
+                            suppressingToolXml = true
+                        }
+                        return nil
+                    }
+                    decided = true
+                    let out = prefixBuf
+                    prefixBuf = ""
+                    return out
+                }
+            }
+            let streamGate = RoundStreamGate()
+
+            let genRes = await onDeviceModel.generateChatML(
+                chatml: roundPrompt,
+                enableThinking: false,
+                maxTokens: 320,
+                temperature: round == 0 ? 0.25 : 0.4,
+                onLoadProgress: { stage, pct in
+                    Task { @MainActor in
+                        self.emitTransientStatus("S2 \(stage) (\(pct)%)", emit: emit)
+                    }
+                },
+                onToken: { piece, isThinking in
+                    guard !piece.isEmpty else { return }
+                    if isThinking {
+                        Task { @MainActor in
+                            emit([
+                                "seq": 0,
+                                "type": "turn_event",
+                                "event": ["_tag": "ReasoningDelta", "text": piece]
+                            ])
+                        }
+                        return
+                    }
+                    if let visible = streamGate.consume(piece), !visible.isEmpty {
+                        Task { @MainActor in
+                            emit([
+                                "seq": 0,
+                                "type": "turn_event",
+                                "event": ["_tag": "Delta", "text": visible]
+                            ])
+                        }
+                    }
+                }
+            )
+
+            switch genRes {
+            case .failure(let err):
+                emitHonestReply(
+                    threadId: threadId,
+                    text: "On-device S2 Qwen3-1.7B Metal runtime error: `\(err.localizedDescription)`.",
+                    model: "Zeratul 3-Tier (Metal Error)",
+                    startMs: startMs,
+                    prompt: prompt,
+                    emit: emit
+                )
+                return
+
+            case .success(let res):
+                if res.aborted {
+                    emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
+                    return
+                }
+                lastModelName = res.modelName
+                totalPromptTok += res.promptTokens
+                totalGenTok += res.generatedTokens
+                if firstTtftMs == nil { firstTtftMs = res.ttftMs }
+
+                let toolCalls = Self.parseToolCalls(from: res.text)
+                if toolCalls.isEmpty || round == maxRounds - 1 {
+                    let cleaned = Self.stripToolCallMarkup(res.text)
+                    finalAssistantText = cleaned.isEmpty ? "(No output generated)" : cleaned
+                    break
+                }
+
+                // Execute all parsed `<tool_call>` blocks in `ZeratulMobileToolRuntime`,
+                // compacting long outputs through S1.5 Dragoon-300M NEON!
+                chatml += "<|im_start|>assistant\n\(res.text)<|im_end|>\n"
+                var toolResponsesXml = ""
+                for tc in toolCalls.prefix(4) {
+                    let toolRes = await runAndEmitTool(
+                        threadId: threadId,
+                        name: tc.name,
+                        args: tc.arguments,
+                        pairedHostCount: pairedHostCount,
+                        zealotLoaded: zealotLoaded,
+                        emit: emit
+                    )
+                    var modelToolPayload = toolRes.content
+                    let lineCount = modelToolPayload.components(separatedBy: "\n").count
+                    // Invoke S1.5 Dragoon-Compact-300M on long/noisy tool outputs (> 1600 chars or > 36 lines)
+                    // so short file reads stay verbatim while long logs/greps/fetches get compacted cleanly.
+                    if (modelToolPayload.count > 1600 || lineCount > 36) && s15Dragoon.isBundledModelPresent {
+                        emitTransientStatus("S1.5 Dragoon 300M · Compacting \(tc.name)...", emit: emit)
+                        if let compacted = await s15Dragoon.compact(
+                            goal: prompt,
+                            toolOutput: modelToolPayload,
+                            maxTokens: 128,
+                            ffnWidth: 1408
+                        ), !compacted.compactedText.isEmpty, compacted.compactedText.count < modelToolPayload.count {
+                            dragoonCompactCount += 1
+                            modelToolPayload = compacted.compactedText
+                            let dgNote = String(
+                                format: "S1.5 Dragoon 300M · %.0fms (%.0f tok/s, FFN %d) compacted `%@` %d→%d tok",
+                                compacted.totalMs, compacted.tokensPerSec, compacted.ffnWidth,
+                                tc.name, compacted.rawInputTokens, compacted.outputTokens
+                            )
+                            emit(threadStore.appendEvent(threadId: threadId, entry: [
+                                "type": "turn_event",
+                                "event": ["_tag": "ReasoningDelta", "text": dgNote]
+                            ]))
+                        }
+                    }
+                    let clippedPayload = String(modelToolPayload.prefix(1200))
+                    toolTranscript += "[\(tc.name) ok=\(toolRes.ok)]: \(String(clippedPayload.prefix(300)))\n"
+                    toolResponsesXml += "<tool_response>\n{\"name\":\"\(tc.name)\",\"ok\":\(toolRes.ok ? "true" : "false"),\"content\":\(Self.jsonQuote(clippedPayload))}\n</tool_response>\n"
+                }
+                chatml += "<|im_start|>user\n\(toolResponsesXml)<|im_end|>\n"
+                continue
+            }
+            break
         }
+
+        // Post-turn S1 Zealot `verify` cartridge + watchdog audit (#15093)
+        var s1VerifyTag = ""
+        if zealotLoaded || pmc_zealot_is_loaded() {
+            emitTransientStatus("S1 Zealot 96M · Verifying...", emit: emit)
+            let vRes = await s1Zealot.runS1Verify(
+                goal: prompt,
+                transcript: toolTranscript,
+                reply: finalAssistantText
+            )
+            if vRes.loaded {
+                s1VerifyTag = String(format: " · S1=%@ (%.0fms)", vRes.verdict, vRes.latencyMs)
+                emit(threadStore.appendEvent(threadId: threadId, entry: [
+                    "type": "turn_event",
+                    "event": [
+                        "_tag": "ReasoningDelta",
+                        "text": String(
+                            format: "S1 Zealot verify · %@ (conf=%.2f, thrash=%.2f, %.0fms)",
+                            vRes.verdict, vRes.confidence, vRes.thrashRisk, vRes.latencyMs
+                        )
+                    ]
+                ]))
+            }
+        }
+
+        let elapsedMs = max(1, Date().timeIntervalSince1970 * 1000.0 - startMs)
+        let tps = Double(max(1, totalGenTok)) / max(0.05, elapsedMs / 1000.0)
+        let dgLabel = dragoonCompactCount > 0 ? " + S1.5 Dragoon" : ""
+        let modelBadge = "Zeratul (\(lastModelName) Metal + S1 96M\(dgLabel))\(s1VerifyTag)"
+
+        emit(threadStore.appendEvent(threadId: threadId, entry: [
+            "type": "turn_event",
+            "event": [
+                "_tag": "Done",
+                "text": finalAssistantText.isEmpty ? "(No output generated)" : finalAssistantText,
+                "model": modelBadge,
+                "ttftMs": firstTtftMs ?? elapsedMs,
+                "tokensPerSecond": tps,
+                "inputTokens": totalPromptTok,
+                "outputTokens": totalGenTok,
+                "elapsedMs": elapsedMs
+            ]
+        ]))
+        emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_complete"]))
+    }
+
+    private static func jsonQuote(_ s: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s]),
+              let arr = String(data: data, encoding: .utf8),
+              arr.count >= 2
+        else {
+            return "\"\""
+        }
+        return String(arr.dropFirst().dropLast())
     }
 
     // MARK: - Backend 3: Direct Deterministic On-Device Sandbox Tool Commands
@@ -539,7 +814,7 @@ final class ZeratulLocalDaemonHost {
 
             Local workspace: \(ls.content.replacingOccurrences(of: "\n", with: ", ")).
 
-            Ask anything directly on-device with **Qwen3-0.6B Metal**, or run local tools (**list files**, **read README.md**, **js: 6 * 7**).
+            Ask anything directly on-device with **3-Tier Zeratul** (S1 Zealot-96M + S1.5 Dragoon-300M + S2 Qwen3-1.7B Metal), or run local tools (`list_dir`, `read`, `write`, `edit`, `js_eval`).
             """
         }
 

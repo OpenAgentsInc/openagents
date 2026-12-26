@@ -88,6 +88,13 @@ bool pmc_qwen3_generate_chatml(
 // Internal Metal bridge structs shared between pmc_qwen3.c and pmc_qwen3_metal.m
 #define PMC_Q3_MAX_LAYERS 48
 
+// Supported GGML tensor quantization types for Metal compute dispatch
+#define PMC_GGML_TYPE_F32  0u
+#define PMC_GGML_TYPE_Q4_0 2u
+#define PMC_GGML_TYPE_Q4_1 3u
+#define PMC_GGML_TYPE_Q8_0 8u
+#define PMC_GGML_TYPE_Q6_K 14u
+
 typedef struct {
     uint64_t attn_norm_off;
     uint64_t attn_q_off;
@@ -100,6 +107,13 @@ typedef struct {
     uint64_t ffn_gate_off;
     uint64_t ffn_up_off;
     uint64_t ffn_down_off;
+    uint32_t attn_q_type;
+    uint32_t attn_k_type;
+    uint32_t attn_v_type;
+    uint32_t attn_out_type;
+    uint32_t ffn_gate_type;
+    uint32_t ffn_up_type;
+    uint32_t ffn_down_type;
 } pmc_q3_layer_offs_t;
 
 typedef struct {
@@ -116,6 +130,8 @@ typedef struct {
     uint64_t tok_embd_off;
     uint64_t out_norm_off;
     uint64_t lm_head_off; // equals tok_embd_off when tied
+    uint32_t tok_embd_type;
+    uint32_t lm_head_type;
     pmc_q3_layer_offs_t layers[PMC_Q3_MAX_LAYERS];
 } pmc_q3_metal_cfg_t;
 

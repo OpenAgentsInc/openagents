@@ -281,32 +281,66 @@ final class ZeratulPureGpuTests: XCTestCase {
         vc.appendErrorNode("My MacBook Pro is offline.")
         XCTAssertFalse(vc.nodes.contains(where: { $0.kind == .error }), "Host-unreachable errors must never appear under local responses")
 
-        // 4. Real bundled on-device Qwen3-0.6B-Q8_0 Metal inference (zero "not bundled" message!)
+        // 4. Real 3-tier bundled Zeratul stack verification (#15093, #15094, #15095):
+        //    (a) S1 Zealot-96M + 8 ZCT1 v3.4c cartridges bundled & live
+        XCTAssertNotNil(ZealotGymHost.bundledModelDirectoryURL(), "Zealot/ must be bundled inside PsionicMobile.app")
+        let s1Ok = await ZealotGymHost.shared.ensureLoaded()
+        XCTAssertTrue(s1Ok, "S1 Zealot-96M must load from app bundle")
+        XCTAssertGreaterThanOrEqual(Int(pmc_zealot_cartridge_count()), 8, "All 8 active ZCT1 v3.4c cartridges must mount")
+        let s1Pre = await ZealotGymHost.shared.runS1PreTurn(
+            prompt: "List the files in my workspace and read README.md",
+            workspaceFiles: ["README.md", "notes.md"]
+        )
+        XCTAssertTrue(s1Pre.loaded)
+        XCTAssertEqual(s1Pre.safetyVerdict, "allow")
+        XCTAssertFalse(s1Pre.routeVerdict.isEmpty)
+        XCTAssertGreaterThan(s1Pre.latencyMs, 0.0)
+
+        //    (b) S1.5 Dragoon-Compact-300M NEON bundled & live compaction with verbatim error retention
+        XCTAssertTrue(OnDeviceDragoonHost.shared.isBundledModelPresent, "Dragoon/ must be bundled inside PsionicMobile.app")
+        let dgLoaded = await OnDeviceDragoonHost.shared.ensureLoaded()
+        XCTAssertTrue(dgLoaded, "S1.5 Dragoon-Compact-300M must load from app bundle")
+        let sampleLog = "PASS a.test.ts\nPASS b.test.ts\nFAIL router.ts:88 AssertionError: expected 200 got 503\nerror: 1 failed (exit code 1)\n"
+        let dgRes = await OnDeviceDragoonHost.shared.compact(goal: "fix failing router test", toolOutput: sampleLog)
+        XCTAssertNotNil(dgRes, "S1.5 Dragoon compact must succeed")
+        XCTAssertTrue(dgRes?.compactedText.contains("AssertionError") ?? false, "Dragoon compact must preserve verbatim error line")
+        XCTAssertGreaterThan(dgRes?.tokensPerSec ?? 0, 5.0)
+
+        //    (c) S2 Qwen3-1.7B-Q4_0 Metal real multi-round `<tool_call>` Zeratul agent loop!
         XCTAssertTrue(OnDeviceQwen3Host.shared.isBundledModelPresent, "zeratul-edge.gguf must be bundled inside PsionicMobile.app")
-        let llmExp = expectation(description: "Bundled Qwen3-0.6B Metal generates coherent response")
-        let llmThread = store.createThread(title: "Bundled Qwen3 Test", workspacePath: tools.workspaceRoot.path)
+        let llmExp = expectation(description: "3-tier Zeratul executes multi-round tool calls and grounded summary")
+        let llmThread = store.createThread(title: "3-Tier Zeratul Tool Loop Test", workspacePath: tools.workspaceRoot.path)
         vc.nodes = []
         vc.lastSeq = 0
         vc.resetFenwickIndex()
         vc.activeSessionId = llmThread.id
+        var seenToolCalls: [String] = []
         host.runTurn(
             threadId: llmThread.id,
-            prompt: "Identify yourself in one short sentence.",
+            prompt: "List the files in my workspace and read README.md, then summarize what it says in one sentence.",
             computeTarget: "local",
             pairedHostCount: 0,
-            zealotLoaded: false,
+            zealotLoaded: true,
             scrubPrompt: { $0 },
             emit: { entry in
+                if (entry["type"] as? String) == "turn_event",
+                   let ev = entry["event"] as? [String: Any],
+                   (ev["_tag"] as? String) == "ToolCallStart",
+                   let tname = ev["name"] as? String
+                {
+                    seenToolCalls.append(tname)
+                }
                 vc.applyLogEntries([entry], isInitialHydration: false)
                 if (entry["type"] as? String) == "turn_complete" {
                     llmExp.fulfill()
                 }
             }
         )
-        await fulfillment(of: [llmExp], timeout: 25.0)
+        await fulfillment(of: [llmExp], timeout: 45.0)
         XCTAssertEqual(vc.sessionStatus, "idle")
+        XCTAssertFalse(seenToolCalls.isEmpty, "S2 Qwen3-1.7B must emit real <tool_call> invocations (saw \(seenToolCalls))")
         let reply = vc.nodes.last?.text ?? ""
-        XCTAssertFalse(reply.isEmpty, "Bundled Qwen3 must emit a real assistant reply")
+        XCTAssertFalse(reply.isEmpty, "3-tier Zeratul must emit a real grounded assistant reply")
         XCTAssertFalse(reply.lowercased().contains("not bundled"), "Must never say weights are not bundled")
         XCTAssertFalse(reply.lowercased().contains("apple intelligence"), "Must never impersonate Apple Intelligence")
         XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)

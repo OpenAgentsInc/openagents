@@ -339,8 +339,8 @@ extension PureGpuZeratulViewController {
             pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cInk, clip: scrollClip)
             if !isBusyBoot && isStandaloneMode {
                 let subText = localDaemonHost.isCloudLoggedIn
-                    ? "S2: Cloud PQ4A · Qwen3-0.6B Metal On-Device"
-                    : "S2: Qwen3-0.6B-Q8_0 (On-Device Metal) · Local Tools"
+                    ? "S1 96M + S1.5 300M + Cloud PQ4A / 1.7B"
+                    : "S1 Zealot 96M + S1.5 Dragoon 300M + S2 1.7B"
                 let sub = truncatedText(subText, style: .sansSmall, maxWidth: vw - 36)
                 let sw = atlas.measureWidth(sub, style: .sansSmall)
                 pushText(sub, x: (vw - sw) * 0.5, baselineY: cy + 38, style: .sansSmall, color: cMuted, clip: scrollClip)
@@ -698,7 +698,7 @@ extension PureGpuZeratulViewController {
                 if computeTarget != "local", localDaemonHost.isCloudLoggedIn {
                     return "Cloud PQ4A"
                 }
-                return "Qwen3-0.6B"
+                return "Zeratul 1.7B"
             }
             guard activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee" else { return "Mac" }
             return (computeTarget == "tee" || activeCloudModelId == Self.cloudPq4aModelId) ? "Cloud TEE" : "Cloud PQ4A"
@@ -1001,7 +1001,7 @@ extension PureGpuZeratulViewController {
             let hasCloud = !(cloudVault?.accessToken.isEmpty ?? true)
             pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: isStandaloneMode ? cOk : cAccent, radius: 12, kind: 1, border: 0.28)
             let hostTitle = isStandaloneMode
-                ? (hasCloud ? "Standalone iOS · Cloud PQ4A" : "Standalone iOS · Qwen3-0.6B")
+                ? (hasCloud ? "Standalone iOS · Cloud PQ4A" : "Standalone iOS · Zeratul 3-Tier")
                 : (curHost?.name ?? "Standalone iOS")
             pushText(truncatedText(hostTitle, style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
             let hStat: String = {
@@ -1009,7 +1009,7 @@ extension PureGpuZeratulViewController {
                     if let email = cloudVault?.email, !email.isEmpty {
                         return "\(email) · openagents/pq4a"
                     }
-                    return curHost != nil ? "Qwen3-0.6B Metal ready · \(curHost!.name) offline" : "Qwen3-0.6B Metal bundled · 100% offline"
+                    return curHost != nil ? "Zeratul 3-Tier ready · \(curHost!.name) offline" : "S1 Zealot + S1.5 Dragoon + S2 1.7B · 100% offline"
                 }
                 return curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "standalone"
             }()

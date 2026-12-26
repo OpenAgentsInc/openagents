@@ -317,7 +317,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var dictationBackupBytes = [UInt8](repeating: 0, count: 8192)
     var dictationUndoState = cui3d_zeratul_dictation_undo_t()
 
-    let zealotGymHost = ZealotGymHost()
+    let zealotGymHost = ZealotGymHost.shared
     var zealotGymSheetOpen = false
     var gymAnim: Float = 0, gymVel: Float = 0
     var gymStage: UInt32 = 0

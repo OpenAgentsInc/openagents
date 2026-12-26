@@ -171,7 +171,7 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         // Dynamic Jetsam-aware context window so even 4 GB RAM iPhones stay well below Jetsam kill.
         let jetsamBytes = coalesce_edge_sample_available_jetsam_bytes()
         let jetsamMb = jetsamBytes / (1024 * 1024)
-        let maxCtx: Int32 = jetsamMb >= 1800 ? 2048 : (jetsamMb >= 1000 ? 1024 : 512)
+        let maxCtx: Int32 = jetsamMb >= 1200 ? 2048 : (jetsamMb >= 700 ? 1024 : 512)
 
         return await withCheckedContinuation { cont in
             inferQueue.async {
@@ -228,7 +228,7 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
                     $0.withMemoryRebound(to: CChar.self, capacity: 128) { String(cString: $0) }
                 }
                 let info = ModelInfo(
-                    modelName: modelName.isEmpty ? "Qwen3-0.6B-Q8_0" : modelName,
+                    modelName: modelName.isEmpty ? "Qwen3-1.7B-Q4_0" : modelName,
                     deviceName: deviceName.isEmpty ? "Apple Metal GPU" : deviceName,
                     fileBytes: rawInfo.file_bytes,
                     kvBytes: rawInfo.kv_bytes,
@@ -259,16 +259,6 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         onLoadProgress: (@Sendable (String, Int) -> Void)? = nil,
         onToken: @escaping @Sendable (String, Bool) -> Void
     ) async -> Result<GenerationResult, Error> {
-        let loadRes = await ensureLoaded(onProgress: onLoadProgress)
-        let modelInfo: ModelInfo
-        switch loadRes {
-        case .success(let info):
-            modelInfo = info
-        case .failure(let err):
-            return .failure(err)
-        }
-
-        // Build clean ChatML prompt preserving multi-turn conversation history
         var chatml = "<|im_start|>system\n\(systemPrompt)<|im_end|>\n"
         for turn in history.suffix(10) {
             let clipped = String(turn.content.prefix(1200))
@@ -279,6 +269,33 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
             chatml += "<|im_start|>assistant\n<think>\n"
         } else {
             chatml += "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        }
+        return await generateChatML(
+            chatml: chatml,
+            enableThinking: enableThinking,
+            maxTokens: maxTokens,
+            temperature: temperature,
+            onLoadProgress: onLoadProgress,
+            onToken: onToken
+        )
+    }
+
+    /// Streams tokens from a pre-formatted ChatML prompt (used by the multi-round `<tool_call>` Zeratul loop).
+    func generateChatML(
+        chatml: String,
+        enableThinking: Bool = false,
+        maxTokens: Int32 = 384,
+        temperature: Float = 0.3,
+        onLoadProgress: (@Sendable (String, Int) -> Void)? = nil,
+        onToken: @escaping @Sendable (String, Bool) -> Void
+    ) async -> Result<GenerationResult, Error> {
+        let loadRes = await ensureLoaded(onProgress: onLoadProgress)
+        let modelInfo: ModelInfo
+        switch loadRes {
+        case .success(let info):
+            modelInfo = info
+        case .failure(let err):
+            return .failure(err)
         }
 
         return await withCheckedContinuation { cont in

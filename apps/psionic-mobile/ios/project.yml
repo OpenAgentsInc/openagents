@@ -7,7 +7,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "31"
+    CURRENT_PROJECT_VERSION: "32"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
@@ -55,6 +55,10 @@ targets:
         compilerFlags: "-DPSIONIC_ZEALOT_METAL=1 -IGenerated -I../native-zealot"
       - path: ../native-zealot/pmc_zealot_metal.m
         compilerFlags: "-fobjc-arc -IGenerated -I../native-zealot"
+      - path: Generated/dragoon_dq8.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: ../native-dragoon/pmc_dragoon.c
+        compilerFlags: "-march=armv8.2-a+dotprod -Wno-unused-function -Wno-unused-parameter -IGenerated -I../native-dragoon"
       - path: Generated/voice_whisper_bundle.c
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout -Dcb_load_be32=vwb_cb_load_be32 -Dcb_load_be64=vwb_cb_load_be64 -Dcb_load_le32=vwb_cb_load_le32 -Dcb_load_le64=vwb_cb_load_le64 -Dcb_store_be32=vwb_cb_store_be32 -Dcb_store_be64=vwb_cb_store_be64 -Dcb_store_le32=vwb_cb_store_le32 -Dcb_store_le64=vwb_cb_store_le64 -Dcb_ct_equal=vwb_cb_ct_equal -Dcb_ct_select32=vwb_cb_ct_select32 -Dcb_ct_select64=vwb_cb_ct_select64 -Dcb_mask=vwb_cb_mask -Dcb_span=vwb_cb_span"
       - path: Generated/voice_call_policy.c
@@ -78,6 +82,12 @@ targets:
       - path: ../native-qwen3/pmc_qwen3_metal.m
         compilerFlags: "-fobjc-arc -I../native-qwen3"
       - path: Generated/Models/zeratul-edge.gguf
+        buildPhase: resources
+      - path: Generated/Models/Zealot
+        type: folder
+        buildPhase: resources
+      - path: Generated/Models/Dragoon
+        type: folder
         buildPhase: resources
       - path: Generated/WebUI
         type: folder
@@ -116,7 +126,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -225,7 +235,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

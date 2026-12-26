@@ -41,6 +41,7 @@ echo "==> [1/6] Testing & generating #authority Coax C11 core + Zealot Gym bundl
 "$coax_bin" test "$repo_dir/runtime/local/coalesce/edge-decoder-policy.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-policy.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/mobile/dragoon-dq8.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/voice-whisper-bundle.coax" --library
 mkdir -p "$ios_dir/Generated"
@@ -60,6 +61,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/zealot_gym_bundle.h" \
   > "$ios_dir/Generated/zealot_gym_bundle.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/dragoon-dq8.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/dragoon_dq8.h" \
+  > "$ios_dir/Generated/dragoon_dq8.c"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" \
   --release --library \
   --header "$ios_dir/Generated/coalesce_ui3d_demo.h" \
@@ -154,19 +159,44 @@ rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$ios_dir/Generated/PsionicSans-Variable.ttf"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$ios_dir/Generated/PsionicMono-Variable.ttf"
-echo "==> [2.5/6] Staging bundled on-device Qwen3-0.6B-Q8_0 weights..."
+echo "==> [2.5/6] Staging bundled 3-tier Zeratul weights (S1 Zealot 96M + 8 carts, S1.5 Dragoon 300M, S2 Qwen3-1.7B-Q4_0)..."
 mkdir -p "$ios_dir/Generated/Models"
-edge_gguf_src="${PSIONIC_EDGE_GGUF_PATH:-$HOME/.openagents/models/Qwen3-0.6B-Q8_0.gguf}"
-edge_gguf_sha="9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+
+zealot_src_dir="${PSIONIC_ZEALOT_MODEL_DIR:-$HOME/.openagents/models/zealot-gate-96m-q8-v1}"
+zealot_carts_src="${PSIONIC_ZEALOT_CARTS_DIR:-$zealot_src_dir/cartridges-v3.4c-active8}"
+rm -rf "$ios_dir/Generated/Models/Zealot"
+mkdir -p "$ios_dir/Generated/Models/Zealot/cartridges"
+for zf in zealot-gate-96m-q8-v1.zq8 config.json zealot-bpe-32k.zbpe; do
+  [[ -f "$zealot_src_dir/$zf" ]] || { echo "ERROR: Missing S1 Zealot file $zealot_src_dir/$zf" >&2; exit 1; }
+  cp -c "$zealot_src_dir/$zf" "$ios_dir/Generated/Models/Zealot/$zf" 2>/dev/null || cp "$zealot_src_dir/$zf" "$ios_dir/Generated/Models/Zealot/$zf"
+done
+shopt -s nullglob
+cart_files=("$zealot_carts_src"/*.zct1)
+shopt -u nullglob
+(( ${#cart_files[@]} >= 8 )) || { echo "ERROR: Expected >= 8 ZCT1 cartridges in $zealot_carts_src (got ${#cart_files[@]})" >&2; exit 1; }
+for cf in "${cart_files[@]}"; do
+  cp -c "$cf" "$ios_dir/Generated/Models/Zealot/cartridges/$(basename "$cf")" 2>/dev/null || cp "$cf" "$ios_dir/Generated/Models/Zealot/cartridges/$(basename "$cf")"
+done
+
+dragoon_src_dir="${PSIONIC_DRAGOON_MODEL_DIR:-$HOME/.openagents/models/dragoon-compact-300m-q8-v3}"
+rm -rf "$ios_dir/Generated/Models/Dragoon"
+mkdir -p "$ios_dir/Generated/Models/Dragoon"
+for df in oa.dragoon.compact-300m.v3.q8.dq8 oa.dragoon.compact-300m.v3.q8.dq8.manifest.json; do
+  [[ -f "$dragoon_src_dir/$df" ]] || { echo "ERROR: Missing S1.5 Dragoon file $dragoon_src_dir/$df" >&2; exit 1; }
+  cp -c "$dragoon_src_dir/$df" "$ios_dir/Generated/Models/Dragoon/$df" 2>/dev/null || cp "$dragoon_src_dir/$df" "$ios_dir/Generated/Models/Dragoon/$df"
+done
+
+edge_gguf_src="${PSIONIC_EDGE_GGUF_PATH:-$HOME/.openagents/models/Qwen3-1.7B-Q4_0.gguf}"
+edge_gguf_sha="c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5"
 if [[ ! -f "$edge_gguf_src" ]]; then
   mkdir -p "$(dirname "$edge_gguf_src")"
-  echo "    Downloading official Qwen3-0.6B-Q8_0.gguf (610 MiB) into $edge_gguf_src..."
+  echo "    Downloading Qwen3-1.7B-Q4_0.gguf (1.01 GiB) into $edge_gguf_src..."
   curl -fSL --retry 3 -o "${edge_gguf_src}.part" \
-    "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf"
+    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf"
   actual_sha="$(shasum -a 256 "${edge_gguf_src}.part" | awk '{print $1}')"
   if [[ "$actual_sha" != "$edge_gguf_sha" ]]; then
     rm -f "${edge_gguf_src}.part"
-    echo "ERROR: Qwen3-0.6B-Q8_0.gguf SHA-256 mismatch ($actual_sha != $edge_gguf_sha)" >&2
+    echo "ERROR: Qwen3-1.7B-Q4_0.gguf SHA-256 mismatch ($actual_sha != $edge_gguf_sha)" >&2
     exit 1
   fi
   mv "${edge_gguf_src}.part" "$edge_gguf_src"

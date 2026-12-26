@@ -5,8 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-// Metal Shading Language kernels for full 28-layer Qwen3 Q8_0 inference on Apple Silicon (iOS + macOS).
-// Exact block_q8_0 layout: 2-byte IEEE754 half scale + 32 signed int8 quants = 34 bytes per 32 elements.
+// Metal Shading Language kernels for full 28-layer Qwen3 Q4_0 / Q4_1 / Q6_K / Q8_0 inference on Apple Silicon.
 static NSString *const kPmcQwen3MetalSource = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -16,7 +15,7 @@ struct Q8_0Block {
     char qs[32];
 };
 
-// 1. Token embedding lookup from Q8_0 table (rows = vocab_size, cols = d_model)
+// 1a. Token embedding lookup from Q8_0 table (rows = vocab_size, cols = d_model)
 kernel void q3_embed_q8_0(
     device const uchar *weights [[buffer(0)]],
     device float *out_x         [[buffer(1)]],
@@ -32,6 +31,59 @@ kernel void q3_embed_q8_0(
     uint64_t row_bytes = uint64_t(blocks_per_row) * 34ull;
     device const Q8_0Block *blk = (device const Q8_0Block *)(weights + byte_off + uint64_t(token_id) * row_bytes + uint64_t(b) * 34ull);
     out_x[tid] = float(blk->d) * float(blk->qs[lane]);
+}
+
+// 1b. Token embedding lookup from Q4_0 table (18 bytes / 32 elems, split-half nibbles)
+kernel void q3_embed_q4_0(
+    device const uchar *weights [[buffer(0)]],
+    device float *out_x         [[buffer(1)]],
+    constant uint64_t &byte_off [[buffer(2)]],
+    constant uint &token_id     [[buffer(3)]],
+    constant uint &d_model      [[buffer(4)]],
+    uint tid                    [[thread_position_in_grid]]
+) {
+    if (tid >= d_model) return;
+    uint blocks_per_row = d_model >> 5;
+    uint b = tid >> 5;
+    uint lane = tid & 31u;
+    uint64_t row_bytes = uint64_t(blocks_per_row) * 18ull;
+    device const uchar *blk = weights + byte_off + uint64_t(token_id) * row_bytes + uint64_t(b) * 18ull;
+    float d = float(*(device const half *)blk);
+    uchar qb = blk[2u + (lane & 15u)];
+    int q = (lane < 16u) ? (int(qb & 0x0Fu) - 8) : (int(qb >> 4) - 8);
+    out_x[tid] = d * float(q);
+}
+
+// 1c. Token embedding lookup from Q6_K table (210 bytes / 256 elems: ql[128], qh[64], scales[16], half d)
+kernel void q3_embed_q6_k(
+    device const uchar *weights [[buffer(0)]],
+    device float *out_x         [[buffer(1)]],
+    constant uint64_t &byte_off [[buffer(2)]],
+    constant uint &token_id     [[buffer(3)]],
+    constant uint &d_model      [[buffer(4)]],
+    uint tid                    [[thread_position_in_grid]]
+) {
+    if (tid >= d_model) return;
+    uint blocks_per_row = d_model >> 8;
+    uint b = tid >> 8;
+    uint rem = tid & 255u;
+    uint half_idx = rem >> 7;
+    uint in_half = rem & 127u;
+    uint quad = in_half >> 5;
+    uint l = in_half & 31u;
+    uint is = l >> 4;
+    uint64_t row_bytes = uint64_t(blocks_per_row) * 210ull;
+    device const uchar *blk = weights + byte_off + uint64_t(token_id) * row_bytes + uint64_t(b) * 210ull;
+    device const uchar *ql = blk;
+    device const uchar *qh = blk + 128u;
+    device const char *sc = (device const char *)(blk + 192u);
+    float d = float(*(device const half *)(blk + 208u));
+    uchar ql_byte = ql[half_idx * 64u + l + ((quad & 1u) != 0u ? 32u : 0u)];
+    uint ql4 = (quad >= 2u) ? uint(ql_byte >> 4) : uint(ql_byte & 0x0Fu);
+    uint qh2 = uint((qh[half_idx * 32u + l] >> (quad * 2u)) & 3u);
+    int q = int(ql4 | (qh2 << 4)) - 32;
+    float s = float(sc[half_idx * 8u + is + quad * 2u]);
+    out_x[tid] = d * s * float(q);
 }
 
 // 2. RMSNorm (single threadgroup of 256 threads)
@@ -90,6 +142,133 @@ kernel void q3_matvec_q8_0(
         float d = float(blk->d);
         float xv = x[(b << 5) + lane];
         sum += d * (float(blk->qs[lane]) * xv);
+    }
+    sum = simd_sum(sum);
+    if (lane == 0) {
+        y[row] = (add_res != 0u) ? (y[row] + sum) : sum;
+    }
+}
+
+// 3b. High-throughput Q4_0 GEMV (18 bytes / 32 elems, GGML split-half nibble layout)
+kernel void q3_matvec_q4_0(
+    device const uchar *weights [[buffer(0)]],
+    device const float *x       [[buffer(1)]],
+    device float *y             [[buffer(2)]],
+    constant uint64_t &w_off    [[buffer(3)]],
+    constant uint &in_dim       [[buffer(4)]],
+    constant uint &out_dim      [[buffer(5)]],
+    constant uint &add_res      [[buffer(6)]],
+    uint tgid                   [[threadgroup_position_in_grid]],
+    uint sgitg                  [[simdgroup_index_in_threadgroup]],
+    uint lane                   [[thread_index_in_simdgroup]]
+) {
+    uint row = tgid * 4u + sgitg;
+    if (row >= out_dim) return;
+    uint blocks_per_row = in_dim >> 5;
+    uint64_t row_bytes = uint64_t(blocks_per_row) * 18ull;
+    device const uchar *row_ptr = weights + w_off + uint64_t(row) * row_bytes;
+    uint half_lane = lane & 15u;
+    bool hi = (lane >= 16u);
+
+    float sum = 0.0f;
+    for (uint b = 0; b < blocks_per_row; ++b) {
+        device const uchar *blk = row_ptr + uint64_t(b) * 18ull;
+        float d = float(*(device const half *)blk);
+        uchar qb = blk[2u + half_lane];
+        int q = hi ? (int(qb >> 4) - 8) : (int(qb & 0x0Fu) - 8);
+        sum += d * (float(q) * x[(b << 5) + lane]);
+    }
+    sum = simd_sum(sum);
+    if (lane == 0) {
+        y[row] = (add_res != 0u) ? (y[row] + sum) : sum;
+    }
+}
+
+// 3c. High-throughput Q4_1 GEMV (20 bytes / 32 elems: half d, half m, uchar qs[16])
+kernel void q3_matvec_q4_1(
+    device const uchar *weights [[buffer(0)]],
+    device const float *x       [[buffer(1)]],
+    device float *y             [[buffer(2)]],
+    constant uint64_t &w_off    [[buffer(3)]],
+    constant uint &in_dim       [[buffer(4)]],
+    constant uint &out_dim      [[buffer(5)]],
+    constant uint &add_res      [[buffer(6)]],
+    uint tgid                   [[threadgroup_position_in_grid]],
+    uint sgitg                  [[simdgroup_index_in_threadgroup]],
+    uint lane                   [[thread_index_in_simdgroup]]
+) {
+    uint row = tgid * 4u + sgitg;
+    if (row >= out_dim) return;
+    uint blocks_per_row = in_dim >> 5;
+    uint64_t row_bytes = uint64_t(blocks_per_row) * 20ull;
+    device const uchar *row_ptr = weights + w_off + uint64_t(row) * row_bytes;
+    uint half_lane = lane & 15u;
+    bool hi = (lane >= 16u);
+
+    float sum = 0.0f;
+    for (uint b = 0; b < blocks_per_row; ++b) {
+        device const uchar *blk = row_ptr + uint64_t(b) * 20ull;
+        float d = float(*(device const half *)blk);
+        float m = float(*(device const half *)(blk + 2u));
+        uchar qb = blk[4u + half_lane];
+        uint q = hi ? uint(qb >> 4) : uint(qb & 0x0Fu);
+        sum += (d * float(q) + m) * x[(b << 5) + lane];
+    }
+    sum = simd_sum(sum);
+    if (lane == 0) {
+        y[row] = (add_res != 0u) ? (y[row] + sum) : sum;
+    }
+}
+
+// 3d. High-throughput Q6_K GEMV (210 bytes / 256 elems, exact GGML block_q6_K layout)
+kernel void q3_matvec_q6_k(
+    device const uchar *weights [[buffer(0)]],
+    device const float *x       [[buffer(1)]],
+    device float *y             [[buffer(2)]],
+    constant uint64_t &w_off    [[buffer(3)]],
+    constant uint &in_dim       [[buffer(4)]],
+    constant uint &out_dim      [[buffer(5)]],
+    constant uint &add_res      [[buffer(6)]],
+    uint tgid                   [[threadgroup_position_in_grid]],
+    uint sgitg                  [[simdgroup_index_in_threadgroup]],
+    uint lane                   [[thread_index_in_simdgroup]]
+) {
+    uint row = tgid * 4u + sgitg;
+    if (row >= out_dim) return;
+    uint blocks_per_row = in_dim >> 8;
+    uint64_t row_bytes = uint64_t(blocks_per_row) * 210ull;
+    device const uchar *row_ptr = weights + w_off + uint64_t(row) * row_bytes;
+    uint is = lane >> 4;
+
+    float sum = 0.0f;
+    for (uint b = 0; b < blocks_per_row; ++b) {
+        device const uchar *blk = row_ptr + uint64_t(b) * 210ull;
+        device const uchar *ql = blk;
+        device const uchar *qh = blk + 128u;
+        device const char *sc = (device const char *)(blk + 192u);
+        float d = float(*(device const half *)(blk + 208u));
+        uint x_base = b << 8;
+
+        for (uint half_idx = 0u; half_idx < 2u; ++half_idx) {
+            uint n = half_idx << 7;
+            device const uchar *ql_p = ql + half_idx * 64u;
+            device const uchar *qh_p = qh + half_idx * 32u;
+            device const char  *sc_p = sc + half_idx * 8u;
+            uchar ql0 = ql_p[lane];
+            uchar ql1 = ql_p[lane + 32u];
+            uchar qh0 = qh_p[lane];
+
+            int q1 = int((uint(ql0 & 0x0Fu)) | (uint((qh0 >> 0u) & 3u) << 4u)) - 32;
+            int q2 = int((uint(ql1 & 0x0Fu)) | (uint((qh0 >> 2u) & 3u) << 4u)) - 32;
+            int q3 = int((uint(ql0 >> 4u))   | (uint((qh0 >> 4u) & 3u) << 4u)) - 32;
+            int q4 = int((uint(ql1 >> 4u))   | (uint((qh0 >> 6u) & 3u) << 4u)) - 32;
+
+            float p = float(sc_p[is + 0u]) * float(q1) * x[x_base + n + lane + 0u]
+                    + float(sc_p[is + 2u]) * float(q2) * x[x_base + n + lane + 32u]
+                    + float(sc_p[is + 4u]) * float(q3) * x[x_base + n + lane + 64u]
+                    + float(sc_p[is + 6u]) * float(q4) * x[x_base + n + lane + 96u];
+            sum += d * p;
+        }
     }
     sum = simd_sum(sum);
     if (lane == 0) {
@@ -229,9 +408,14 @@ kernel void q3_swiglu(
 struct pmc_q3_metal_state {
     id<MTLDevice>               device;
     id<MTLCommandQueue>         queue;
-    id<MTLComputePipelineState> pso_embed;
+    id<MTLComputePipelineState> pso_embed_q8_0;
+    id<MTLComputePipelineState> pso_embed_q4_0;
+    id<MTLComputePipelineState> pso_embed_q6_k;
     id<MTLComputePipelineState> pso_rmsnorm;
-    id<MTLComputePipelineState> pso_matvec;
+    id<MTLComputePipelineState> pso_matvec_q8_0;
+    id<MTLComputePipelineState> pso_matvec_q4_0;
+    id<MTLComputePipelineState> pso_matvec_q4_1;
+    id<MTLComputePipelineState> pso_matvec_q6_k;
     id<MTLComputePipelineState> pso_qk_rope;
     id<MTLComputePipelineState> pso_attn;
     id<MTLComputePipelineState> pso_swiglu;
@@ -329,13 +513,21 @@ pmc_q3_metal_state_t *pmc_q3_metal_init(
         atomic_init(&st->gate_open, true);
         atomic_init(&st->in_flight, 0);
 
-        st->pso_embed   = make_pso(dev, lib, @"q3_embed_q8_0", err_buf, err_cap);
-        st->pso_rmsnorm = make_pso(dev, lib, @"q3_rmsnorm", err_buf, err_cap);
-        st->pso_matvec  = make_pso(dev, lib, @"q3_matvec_q8_0", err_buf, err_cap);
-        st->pso_qk_rope = make_pso(dev, lib, @"q3_qk_norm_rope_store", err_buf, err_cap);
-        st->pso_attn    = make_pso(dev, lib, @"q3_gqa_attention", err_buf, err_cap);
-        st->pso_swiglu  = make_pso(dev, lib, @"q3_swiglu", err_buf, err_cap);
-        if (!st->pso_embed || !st->pso_rmsnorm || !st->pso_matvec || !st->pso_qk_rope || !st->pso_attn || !st->pso_swiglu) {
+        st->pso_embed_q8_0  = make_pso(dev, lib, @"q3_embed_q8_0", err_buf, err_cap);
+        st->pso_embed_q4_0  = make_pso(dev, lib, @"q3_embed_q4_0", err_buf, err_cap);
+        st->pso_embed_q6_k  = make_pso(dev, lib, @"q3_embed_q6_k", err_buf, err_cap);
+        st->pso_rmsnorm     = make_pso(dev, lib, @"q3_rmsnorm", err_buf, err_cap);
+        st->pso_matvec_q8_0 = make_pso(dev, lib, @"q3_matvec_q8_0", err_buf, err_cap);
+        st->pso_matvec_q4_0 = make_pso(dev, lib, @"q3_matvec_q4_0", err_buf, err_cap);
+        st->pso_matvec_q4_1 = make_pso(dev, lib, @"q3_matvec_q4_1", err_buf, err_cap);
+        st->pso_matvec_q6_k = make_pso(dev, lib, @"q3_matvec_q6_k", err_buf, err_cap);
+        st->pso_qk_rope     = make_pso(dev, lib, @"q3_qk_norm_rope_store", err_buf, err_cap);
+        st->pso_attn        = make_pso(dev, lib, @"q3_gqa_attention", err_buf, err_cap);
+        st->pso_swiglu      = make_pso(dev, lib, @"q3_swiglu", err_buf, err_cap);
+        if (!st->pso_embed_q8_0 || !st->pso_embed_q4_0 || !st->pso_embed_q6_k ||
+            !st->pso_rmsnorm || !st->pso_matvec_q8_0 || !st->pso_matvec_q4_0 ||
+            !st->pso_matvec_q4_1 || !st->pso_matvec_q6_k || !st->pso_qk_rope ||
+            !st->pso_attn || !st->pso_swiglu) {
             pmc_q3_metal_free(st);
             return NULL;
         }
@@ -383,9 +575,14 @@ void pmc_q3_metal_free(pmc_q3_metal_state_t *st) {
         st->buf_kv_k = nil;
         st->buf_kv_v = nil;
         st->buf_logits = nil;
-        st->pso_embed = nil;
+        st->pso_embed_q8_0 = nil;
+        st->pso_embed_q4_0 = nil;
+        st->pso_embed_q6_k = nil;
         st->pso_rmsnorm = nil;
-        st->pso_matvec = nil;
+        st->pso_matvec_q8_0 = nil;
+        st->pso_matvec_q4_0 = nil;
+        st->pso_matvec_q4_1 = nil;
+        st->pso_matvec_q6_k = nil;
         st->pso_qk_rope = nil;
         st->pso_attn = nil;
         st->pso_swiglu = nil;
@@ -458,6 +655,25 @@ static void encode_rmsnorm(
     [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
+static id<MTLComputePipelineState> pso_for_matvec_type(const pmc_q3_metal_state_t *st, uint32_t ggml_type) {
+    switch (ggml_type) {
+        case PMC_GGML_TYPE_Q4_0: return st->pso_matvec_q4_0;
+        case PMC_GGML_TYPE_Q4_1: return st->pso_matvec_q4_1;
+        case PMC_GGML_TYPE_Q6_K: return st->pso_matvec_q6_k;
+        case PMC_GGML_TYPE_Q8_0:
+        default:                 return st->pso_matvec_q8_0;
+    }
+}
+
+static id<MTLComputePipelineState> pso_for_embed_type(const pmc_q3_metal_state_t *st, uint32_t ggml_type) {
+    switch (ggml_type) {
+        case PMC_GGML_TYPE_Q4_0: return st->pso_embed_q4_0;
+        case PMC_GGML_TYPE_Q6_K: return st->pso_embed_q6_k;
+        case PMC_GGML_TYPE_Q8_0:
+        default:                 return st->pso_embed_q8_0;
+    }
+}
+
 static void encode_token_step(
     pmc_q3_metal_state_t *st,
     id<MTLComputeCommandEncoder> enc,
@@ -483,7 +699,7 @@ static void encode_token_step(
 
     // 1. Token embedding
     uint64_t emb_off = base + c->tok_embd_off;
-    [enc setComputePipelineState:st->pso_embed];
+    [enc setComputePipelineState:pso_for_embed_type(st, c->tok_embd_type)];
     [enc setBuffer:st->buf_weights offset:0 atIndex:0];
     [enc setBuffer:st->buf_x offset:0 atIndex:1];
     [enc setBytes:&emb_off length:sizeof(emb_off) atIndex:2];
@@ -500,9 +716,9 @@ static void encode_token_step(
         encode_rmsnorm(enc, st->pso_rmsnorm, st->buf_x, st->buf_weights, st->buf_xb, base + lo->attn_norm_off, d_model, eps);
 
         // Q, K, V projections
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_q, base + lo->attn_q_off, d_model, q_dim, 0);
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_k, base + lo->attn_k_off, d_model, kv_dim, 0);
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_v, base + lo->attn_v_off, d_model, kv_dim, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->attn_q_type), st->buf_weights, st->buf_xb, st->buf_q, base + lo->attn_q_off, d_model, q_dim, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->attn_k_type), st->buf_weights, st->buf_xb, st->buf_k, base + lo->attn_k_off, d_model, kv_dim, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->attn_v_type), st->buf_weights, st->buf_xb, st->buf_v, base + lo->attn_v_off, d_model, kv_dim, 0);
 
         // Fused Q/K per-head RMSNorm + NeoX RoPE + FP16 KV Cache Store
         uint64_t qn_off = base + lo->attn_q_norm_off;
@@ -541,26 +757,26 @@ static void encode_token_step(
         [enc dispatchThreadgroups:MTLSizeMake(n_heads, 1, 1) threadsPerThreadgroup:MTLSizeMake(head_dim, 1, 1)];
 
         // Output projection + residual add into buf_x
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_attn, st->buf_x, base + lo->attn_out_off, q_dim, d_model, 1);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->attn_out_type), st->buf_weights, st->buf_attn, st->buf_x, base + lo->attn_out_off, q_dim, d_model, 1);
 
         // Pre-FFN RMSNorm
         encode_rmsnorm(enc, st->pso_rmsnorm, st->buf_x, st->buf_weights, st->buf_xb, base + lo->ffn_norm_off, d_model, eps);
 
         // SwiGLU FFN: gate, up, silu(gate)*up, down + residual add
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_gate, base + lo->ffn_gate_off, d_model, d_ff, 0);
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_up, base + lo->ffn_up_off, d_model, d_ff, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->ffn_gate_type), st->buf_weights, st->buf_xb, st->buf_gate, base + lo->ffn_gate_off, d_model, d_ff, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->ffn_up_type), st->buf_weights, st->buf_xb, st->buf_up, base + lo->ffn_up_off, d_model, d_ff, 0);
         [enc setComputePipelineState:st->pso_swiglu];
         [enc setBuffer:st->buf_gate offset:0 atIndex:0];
         [enc setBuffer:st->buf_up offset:0 atIndex:1];
         [enc setBytes:&d_ff length:sizeof(d_ff) atIndex:2];
         [enc dispatchThreads:MTLSizeMake(d_ff, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_gate, st->buf_x, base + lo->ffn_down_off, d_ff, d_model, 1);
+        encode_matvec(enc, pso_for_matvec_type(st, lo->ffn_down_type), st->buf_weights, st->buf_gate, st->buf_x, base + lo->ffn_down_off, d_ff, d_model, 1);
     }
 
     // 3. Final RMSNorm + LM Head logits (only when requested)
     if (compute_logits) {
         encode_rmsnorm(enc, st->pso_rmsnorm, st->buf_x, st->buf_weights, st->buf_xb, base + c->out_norm_off, d_model, eps);
-        encode_matvec(enc, st->pso_matvec, st->buf_weights, st->buf_xb, st->buf_logits, base + c->lm_head_off, d_model, (uint32_t)c->vocab_size, 0);
+        encode_matvec(enc, pso_for_matvec_type(st, c->lm_head_type), st->buf_weights, st->buf_xb, st->buf_logits, base + c->lm_head_off, d_model, (uint32_t)c->vocab_size, 0);
     }
 }
 
