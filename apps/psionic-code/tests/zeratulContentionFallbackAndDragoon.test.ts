@@ -8,7 +8,10 @@ import {
 } from "../src/chat/localPsionic/probesAndHealthGenerate.ts"
 import { computeSessionRetryOptions } from "../src/chat/sessionSubsystems.ts"
 import { unloadIdleUnpinnedLocalPsionicSidecars } from "../src/runtime/localPsionicProcessControl.ts"
-import { probeReusableLocalQwen4UrlFromLockError } from "../src/server/sessionDriver.ts"
+import {
+  probeReusableLocalQwen4UrlFromLockError,
+  suggestNextPromptWithPq4a
+} from "../src/server/sessionDriver.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
   OPENAGENTS_PQ4A_MODEL_ID,
@@ -273,5 +276,96 @@ describe("Zeratul PQ4A contention fallback & Zealot/Dragoon loading", () => {
     })
     expect(unloadRes.unloadedPorts).toEqual([])
     expect(unloadRes.skippedPinnedPorts).toEqual([8095])
+  })
+
+  it("generates a sanitized PQ4A follow-up suggestion on uncontested local :8093 and falls back cleanly when contested", async () => {
+    const calledUrls: string[] = []
+    const localIdleFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      calledUrls.push(url)
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            model_family: "qwen4",
+            engine_busy: false,
+            active_slots: 0,
+            max_slots: 1,
+            in_flight_requests: 0
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl_suggest_1",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: '<think>User just checked git status</think>\nNext prompt: "Run the desktop unit tests and push main"'
+              },
+              finish_reason: "stop"
+            }
+          ]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+
+    const localRes = await suggestNextPromptWithPq4a({
+      lastUserPrompt: "Check git status",
+      lastAssistantResponse: "Working tree is clean on main.",
+      toolNames: ["bash"],
+      fetchImpl: localIdleFetch
+    })
+    expect(localRes.ok).toBe(true)
+    expect(localRes.model).toBe("psionic/zeratul")
+    expect(localRes.suggestion).toBe("Run the desktop unit tests and push main")
+    expect(calledUrls.some((u) => u.includes("127.0.0.1:8093/v1/chat/completions"))).toBe(true)
+
+    // Duplicate of lastUserPrompt must be rejected
+    const dupFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", engine_busy: false, active_slots: 0, max_slots: 1 }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ index: 0, message: { role: "assistant", content: "Check git status" }, finish_reason: "stop" }]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+    const dupRes = await suggestNextPromptWithPq4a({
+      lastUserPrompt: "Check git status",
+      lastAssistantResponse: "Working tree is clean on main.",
+      fetchImpl: dupFetch
+    })
+    expect(dupRes.ok).toBe(true)
+    expect(dupRes.suggestion).toBeNull()
+
+    // Contested local :8093 must NEVER send completions to local :8093
+    const contestedUrls: string[] = []
+    const contestedFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      contestedUrls.push(url)
+      return new Response(
+        JSON.stringify({ status: "ok", engine_busy: true, active_slots: 1, max_slots: 1 }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+    const contestedLocalOnly = await suggestNextPromptWithPq4a({
+      lastUserPrompt: "Check git status",
+      lastAssistantResponse: "Working tree is clean on main.",
+      mode: "local",
+      fetchImpl: contestedFetch
+    })
+    expect(contestedLocalOnly.suggestion).toBeNull()
+    expect(contestedUrls.some((u) => u.includes("/chat/completions"))).toBe(false)
   })
 })

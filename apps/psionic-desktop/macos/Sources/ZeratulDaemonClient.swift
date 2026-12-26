@@ -401,6 +401,36 @@ actor ZeratulDaemonClient {
         )
     }
 
+    func fetchNextPromptSuggestion(
+        lastUserPrompt: String,
+        lastAssistantResponse: String,
+        toolNames: [String],
+        provider: String,
+        model: String
+    ) async -> String? {
+        guard !lastAssistantResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        guard let (status, data) = try? await requestJson(
+            method: "POST",
+            path: "/api/suggest/next-prompt",
+            body: [
+                "lastUserPrompt": String(lastUserPrompt.prefix(500)),
+                "lastAssistantResponse": String(lastAssistantResponse.prefix(900)),
+                "toolNames": Array(toolNames.prefix(6)),
+                "provider": provider,
+                "model": model
+            ],
+            timeoutSec: 12
+        ),
+              (200..<300).contains(status),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let suggestion = obj["suggestion"] as? String
+        else { return nil }
+        let clean = suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
+    }
+
     func probeStackStatus() async -> ZeratulStackStatus {
         var st = ZeratulStackStatus()
         if let reg = cachedReg ?? readServiceRegistrationFromDisk(), await checkHealth(reg: reg) {

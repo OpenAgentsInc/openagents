@@ -57,6 +57,7 @@ import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   ensureDaemonZeratulStack,
   makeChatSessionDriver,
+  suggestNextPromptWithPq4a,
   type DaemonSessionFactory,
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
@@ -469,6 +470,46 @@ export class PsionicDaemonServer {
           drivers: self.options.drivers,
           fallbackWebHandler: async (req) => {
             const reqUrl = new URL(req.url)
+            if (
+              (reqUrl.pathname === "/api/suggest/next-prompt" || reqUrl.pathname === "/suggest/next-prompt") &&
+              req.method === "POST"
+            ) {
+              let body: Record<string, unknown> = {}
+              try {
+                const parsed = (await req.json()) as Record<string, unknown> | null
+                if (parsed && typeof parsed === "object") body = parsed
+              } catch {
+                // ignore malformed body
+              }
+              const lastUserPrompt =
+                typeof body["lastUserPrompt"] === "string" ? body["lastUserPrompt"] : ""
+              const lastAssistantResponse =
+                typeof body["lastAssistantResponse"] === "string" ? body["lastAssistantResponse"] : ""
+              const toolNames = Array.isArray(body["toolNames"])
+                ? body["toolNames"].filter((x): x is string => typeof x === "string")
+                : undefined
+              const preferredProvider =
+                typeof body["provider"] === "string" ? body["provider"] : undefined
+              const preferredModel =
+                typeof body["model"] === "string" ? body["model"] : undefined
+              const res = await suggestNextPromptWithPq4a({
+                lastUserPrompt,
+                lastAssistantResponse,
+                toolNames,
+                preferredProvider,
+                preferredModel,
+                homeDir: self.options.homeDir,
+                mode: self.options.mode,
+                fetchImpl: self.options.fetchImpl
+              })
+              return new Response(JSON.stringify(res), {
+                status: 200,
+                headers: {
+                  "content-type": "application/json; charset=utf-8",
+                  "cache-control": "no-store"
+                }
+              })
+            }
             if (
               (reqUrl.pathname === "/api/stack/ensure" || reqUrl.pathname === "/stack/ensure") &&
               req.method === "POST"

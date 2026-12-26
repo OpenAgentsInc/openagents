@@ -245,7 +245,11 @@ final class PureGpuDesktopEngine {
                 let clampedLoc = min(max(0, composerSelectionUtf16.location), nsLen)
                 let clampedLen = min(max(0, composerSelectionUtf16.length), nsLen - clampedLoc)
                 composerSelectionUtf16 = NSRange(location: clampedLoc, length: clampedLen)
-                if composerText.isEmpty { composerScrollX = 0 }
+                if composerText.isEmpty {
+                    composerScrollX = 0
+                } else {
+                    composerSuggestion = ""
+                }
                 lastCaretActivityAt = simClock
             }
         }
@@ -257,6 +261,8 @@ final class PureGpuDesktopEngine {
             }
         }
     }
+    var composerSuggestion: String = ""
+    var suggestionTask: Task<Void, Never>? = nil
     var isComposerFocused: Bool = false {
         didSet {
             if isComposerFocused != oldValue {
@@ -2280,14 +2286,40 @@ final class PureGpuDesktopEngine {
             ? "Ask Local Zeratul (psionic/zeratul)..."
             : "Ask Psionic Code or stream a GPU prompt..."
         if composerText.isEmpty {
+            let hasGhost = !composerSuggestion.isEmpty
+            let ghostText = hasGhost ? composerSuggestion : placeholder
+            let tabBadgeW: Float = hasGhost ? 48 : 0
+            let ghostClip = hasGhost
+                ? SIMD4<Float>(textClip.x, textClip.y, max(textClip.x + 20, inputX + inputW - tabBadgeW - 14), textClip.w)
+                : textClip
             pushText(
-                placeholder,
+                ghostText,
                 x: textOriginX,
                 baselineY: composerBaselineY,
                 style: .sansBody,
-                color: cMuted,
-                clip: textClip
+                color: hasGhost ? SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.78) : cMuted,
+                clip: ghostClip
             )
+            if hasGhost {
+                let badgeX = inputX + inputW - tabBadgeW - 8
+                let badgeY = inputY + (inputH - 22) * 0.5
+                pushSlab(
+                    x: badgeX, y: badgeY, w: tabBadgeW, h: 22,
+                    clip: fullClip,
+                    fill: cBtn,
+                    accent: cAccent,
+                    radius: 6, kind: 6, border: 0.34
+                )
+                let tabLbl = "Tab ⇥"
+                pushText(
+                    tabLbl,
+                    x: badgeX + (tabBadgeW - atlas.measureWidth(tabLbl, style: .monoStat)) * 0.5,
+                    baselineY: badgeY + 14.5,
+                    style: .monoStat,
+                    color: cMuted,
+                    clip: fullClip
+                )
+            }
         } else {
             pushText(
                 composerText,

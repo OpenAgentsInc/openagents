@@ -289,10 +289,49 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         )
     }
 
+    @discardableResult
+    func acceptComposerSuggestionIfPresent() -> Bool {
+        guard composerField.stringValue.isEmpty,
+              !engine.composerSuggestion.isEmpty
+        else { return false }
+        let accepted = engine.composerSuggestion
+        engine.composerSuggestion = ""
+        window?.makeFirstResponder(composerField)
+        composerField.stringValue = accepted
+        let endLoc = (accepted as NSString).length
+        let endSel = NSRange(location: endLoc, length: 0)
+        if let editor = composerField.currentEditor() as? NSTextView {
+            editor.string = accepted
+            editor.setSelectedRange(endSel)
+        }
+        engine.syncComposerState(text: accepted, selection: endSel, focused: true)
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 48 && acceptComposerSuggestionIfPresent() {
+            return
+        }
+        if event.keyCode == 53 && !engine.composerSuggestion.isEmpty {
+            engine.clearComposerSuggestion()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.keyCode == 53 && engine.liveZeratulEnabled && engine.zeratulTurnStatus == "running" {
-            engine.abortLiveZeratulTurn()
+        if event.keyCode == 48 && acceptComposerSuggestionIfPresent() {
             return true
+        }
+        if event.keyCode == 53 {
+            if engine.liveZeratulEnabled && engine.zeratulTurnStatus == "running" {
+                engine.abortLiveZeratulTurn()
+                return true
+            }
+            if !engine.composerSuggestion.isEmpty {
+                engine.clearComposerSuggestion()
+                return true
+            }
         }
         guard event.modifierFlags.contains(.command),
               let chars = event.charactersIgnoringModifiers?.lowercased()
@@ -369,6 +408,19 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertTab(_:)) {
+            if textView.string.isEmpty && !engine.composerSuggestion.isEmpty {
+                return acceptComposerSuggestionIfPresent()
+            }
+            return false
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !engine.composerSuggestion.isEmpty {
+                engine.clearComposerSuggestion()
+                return true
+            }
+            return false
+        }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -579,6 +631,7 @@ struct LiveZeratulCheckReceipt: Codable {
     let permissionMode: String
     let turnCompleted: Bool
     let streamedAssistantText: String
+    let composerSuggestion: String
     let transcriptItemCount: Int
     let elapsedMs: Int
     let renderedPngPath: String
@@ -868,7 +921,15 @@ private func runSelfTest(args: [String]) -> Int32 {
                 appKitInfoClickOk = (resolvedHit === hostView) && hostView.engine.zeratulItems[aIdx].infoExpanded
             }
         }
-        airlockMirrorOk = !hostView.composerField.frame.isEmpty && childrenCount >= 8 && appKitInfoClickOk
+        // Verify Tab-to-accept ghost suggestion inside PureGpuDesktopView Airlock
+        hostView.engine.composerText = ""
+        hostView.composerField.stringValue = ""
+        hostView.engine.composerSuggestion = "Run git status and inspect any remaining changes"
+        let acceptedTab = hostView.acceptComposerSuggestionIfPresent()
+        let tabSuggestOk = acceptedTab &&
+            hostView.engine.composerText == "Run git status and inspect any remaining changes" &&
+            hostView.engine.composerSuggestion.isEmpty
+        airlockMirrorOk = !hostView.composerField.frame.isEmpty && childrenCount >= 8 && appKitInfoClickOk && tabSuggestOk
         offscreenWin.close()
     }
     let cursorTrackingOk = caretGeomOk && editorCursorSyncOk
@@ -1182,6 +1243,13 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         }
     }
 
+    if turnCompleted && resumeSessionId.isEmpty && engine.composerSuggestion.isEmpty {
+        let suggestDeadline = Date().addingTimeInterval(6.0)
+        while Date() < suggestDeadline && engine.composerSuggestion.isEmpty {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+    }
+
     if expandLastInfo, let aIdx = engine.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
         engine.zeratulItems[aIdx].infoExpanded = true
     }
@@ -1239,6 +1307,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         permissionMode: engine.permissionMode.rawValue,
         turnCompleted: turnCompleted,
         streamedAssistantText: assistantText,
+        composerSuggestion: engine.composerSuggestion,
         transcriptItemCount: engine.zeratulItems.count,
         elapsedMs: elapsedMs,
         renderedPngPath: outPng,

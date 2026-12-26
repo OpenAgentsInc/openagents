@@ -194,6 +194,7 @@ extension PureGpuDesktopEngine {
     func shutdownLiveZeratul() {
         bootstrapTask?.cancel()
         stackPollTask?.cancel()
+        suggestionTask?.cancel()
         activeSseConnection?.cancel()
         activeSseConnection = nil
     }
@@ -299,6 +300,7 @@ extension PureGpuDesktopEngine {
         activeSseConnection = nil
         activeSessionId = nil
         lastDaemonSeq = 0
+        clearComposerSuggestion()
         liveApprovals.removeAll()
         if initialPrompt == nil {
             zeratulItems.removeAll()
@@ -341,6 +343,7 @@ extension PureGpuDesktopEngine {
         activeSseConnection?.cancel()
         activeSseConnection = nil
         activeSessionId = sessionId
+        clearComposerSuggestion()
         zeratulItems.removeAll()
         liveApprovals.removeAll()
         lastDaemonSeq = 0
@@ -503,6 +506,7 @@ extension PureGpuDesktopEngine {
             }
         }
         guard let sid = activeSessionId else { return }
+        clearComposerSuggestion()
 
         // Optimistic user turn card
         let alreadyLastUser = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == trimmed)
@@ -656,6 +660,7 @@ extension PureGpuDesktopEngine {
         let eventTsMs = Self.parseDaemonTimestampMs(entry["timestamp"], isHydration: isHydration)
 
         if type == "turn_start" {
+            clearComposerSuggestion()
             settleAllZeratulStreaming()
             currentTurnStartTsMs = eventTsMs
             currentTurnFirstTokenTsMs = 0
@@ -686,6 +691,9 @@ extension PureGpuDesktopEngine {
             }
             zeratulActivity = ""
             if !isHydration {
+                if type != "turn_aborted" {
+                    requestNextPromptSuggestionForActiveSession()
+                }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if let refreshed = try? await self.daemonClient.listSessions(limit: 6) {
@@ -1082,6 +1090,45 @@ extension PureGpuDesktopEngine {
         for i in zeratulItems.indices where zeratulItems[i].kind == .assistant && zeratulItems[i].isStreaming {
             zeratulItems[i].isStreaming = false
             zeratulItems[i].layoutWidth = 0
+        }
+    }
+
+    func clearComposerSuggestion() {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        composerSuggestion = ""
+    }
+
+    func requestNextPromptSuggestionForActiveSession() {
+        guard liveZeratulEnabled,
+              composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let sid = activeSessionId,
+              let lastAssistant = zeratulItems.last(where: { $0.kind == .assistant && !$0.text.isEmpty })
+        else { return }
+
+        let lastUser = zeratulItems.last(where: { $0.kind == .user })?.text ?? ""
+        let recentTools = zeratulItems.suffix(6).compactMap { $0.kind == .tool && !$0.toolName.isEmpty ? $0.toolName : nil }
+        let provider = activeSessionProvider
+        let model = activeSessionModel
+        let replyText = lastAssistant.text
+
+        suggestionTask?.cancel()
+        suggestionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let suggested = await self.daemonClient.fetchNextPromptSuggestion(
+                lastUserPrompt: lastUser,
+                lastAssistantResponse: replyText,
+                toolNames: recentTools,
+                provider: provider,
+                model: model
+            )
+            guard !Task.isCancelled,
+                  self.activeSessionId == sid,
+                  self.zeratulTurnStatus != "running",
+                  self.composerText.isEmpty,
+                  let suggested, !suggested.isEmpty
+            else { return }
+            self.composerSuggestion = suggested
         }
     }
 
