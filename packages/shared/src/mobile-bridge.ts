@@ -312,11 +312,14 @@ export type MobileVoicePackLifecycleState =
 export interface MobileVoiceModelPackSummary {
   readonly modelId: string
   readonly label: string
-  readonly family: "apple_speech" | "psionic_whisper" | "psionic_parakeet"
+  readonly family: "apple_speech" | "psionic_whisper" | "psionic_parakeet" | "psionic_nemotron"
   readonly sizeBytes: number
   readonly downloadedBytes: number
   readonly state: MobileVoicePackLifecycleState
   readonly sha256Verified: boolean
+  readonly sha256?: string | undefined
+  readonly chunkCount?: number | undefined
+  readonly minHeadroomBytes?: number | undefined
   readonly multilingual: boolean
   readonly builtInZeroDownload: boolean
   readonly active: boolean
@@ -325,8 +328,10 @@ export interface MobileVoiceModelPackSummary {
 
 export interface MobileVoiceStatus {
   readonly activeModelId: string
+  readonly recommendedModelId?: string | undefined
   readonly preferredBackend: MobileZealotBackendMode
   readonly activeBackend: string
+  readonly detectedLanguage?: string | undefined
   readonly micPermission: MobileVoiceMicPermission
   readonly dictationState: MobileVoiceDictationState
   readonly activeEpoch: number
@@ -337,6 +342,10 @@ export interface MobileVoiceStatus {
   readonly cleanMmapBytes: number
   readonly dirtyRssBytes: number
   readonly availHeadroomBytes: number
+  readonly bgDrainCount?: number | undefined
+  readonly meteredNetwork?: boolean | undefined
+  readonly medianRtf5?: number | undefined
+  readonly modelChoiceDowngradeRecommended?: boolean | undefined
   readonly vocabularyCount: number
   readonly lastRtf?: number | undefined
   readonly lastDecodeMs?: number | undefined
@@ -354,6 +363,8 @@ export interface MobileVoiceDictationResult {
   readonly decodeMs: number
   readonly modelId: string
   readonly backend: string
+  readonly detectedLanguage?: string | undefined
+  readonly vocabReplacedCount?: number | undefined
   readonly silentSkipped?: boolean | undefined
   readonly cappedAt60s?: boolean | undefined
   readonly cancelled?: boolean | undefined
@@ -392,6 +403,8 @@ export interface MobileVoiceDuplexEvent {
   readonly decodeMs?: number | undefined
   readonly modelId?: string | undefined
   readonly backend?: string | undefined
+  readonly detectedLanguage?: string | undefined
+  readonly vocabReplacedCount?: number | undefined
   readonly silentSkipped?: boolean | undefined
   readonly cappedAt60s?: boolean | undefined
   readonly reason?: string | undefined

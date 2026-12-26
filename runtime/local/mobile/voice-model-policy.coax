@@ -1,0 +1,460 @@
+#authority;
+#run_steps 250000000;
+
+// Mobile Voice Model Pack Policy (`openagents#15074` & `openagents#15076`).
+// Enforces HTTPS/debug-loopback origin confinement, cloud-STT URL rejection,
+// exact byte-length + full SHA-256 + 64 MiB chunked SHA-256 pins for Parakeet
+// `.pq8`, Whisper `ggml` `q5_1`/`.en`, and Nemotron streaming `.pq8` packs,
+// OS Jetsam & `>= 1.2 GB` Pro-pack headroom, Wi-Fi vs metered cellular policy,
+// HTTP `Range` `.part` resume verification, 25-language Parakeet vs Whisper
+// routing, and 5-clip median RTF `>= 0.50` local `ModelChoice` downgrade advice.
+
+VMP_MIN_JETSAM_RESERVE_BYTES :: 67108864;   // 64 MiB post-load safety reserve
+VMP_PRO_PACK_MIN_AVAIL_BYTES :: 1200000000; // 1.2 GB required for 0.6b-v3-q8 & nemotron-q8
+VMP_MID_PACK_MIN_AVAIL_BYTES :: 350000000;  // 350 MB required for 110m-q8 & whisper-small-q5_1
+VMP_CHUNK_64MIB_BYTES        :: 67108864;   // 64 MiB streaming verification chunk
+VMP_RTF_DOWNGRADE_PERMILLE   :: 500;        // 0.50 RTF threshold over 5 local clips
+
+vmp_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+vmp_url_chars_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count <= 0 || s.count > 512 { return false; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+vmp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effects(reads, traps) {
+  if url.count < 16 || !vmp_url_chars_safe(url) { return false; }
+  if vmp_starts_with(url, "https://huggingface.co/ggerganov/whisper.cpp/resolve/")
+    || vmp_starts_with(url, "https://huggingface.co/OpenAgents/")
+    || vmp_starts_with(url, "https://huggingface.co/nvidia/")
+    || vmp_starts_with(url, "https://downloads.openagents.com/")
+  {
+    return true;
+  }
+  return is_debug
+    && (vmp_starts_with(url, "http://127.0.0.1:")
+      || vmp_starts_with(url, "http://localhost:")
+      || vmp_starts_with(url, "http://10.0.2.2:"));
+}
+
+vmp_expected_model_bytes :: (model_id: string) -> int #export_c #effects(reads, traps) {
+  if model_id == "psionic-parakeet-tdt-110m-q8" { return 122847232; }
+  if model_id == "psionic-parakeet-tdt-0.6b-v3-q8" { return 670416896; }
+  if model_id == "psionic-nemotron-streaming-en-q8" { return 658898944; }
+  if model_id == "psionic-whisper-tiny-q5_1" { return 32152673; }
+  if model_id == "psionic-whisper-tiny-en-q5_1" { return 32166155; }
+  if model_id == "psionic-whisper-tiny-en" { return 77704715; }
+  if model_id == "psionic-whisper-base-q5_1" { return 59707625; }
+  if model_id == "psionic-whisper-base-en" { return 147964211; }
+  if model_id == "psionic-whisper-small-q5_1" { return 190085487; }
+  return -1;
+}
+
+vmp_admit_model_pin :: (model_id: string, sha256_hex: string, byte_len: int) -> bool #export_c #effects(reads, traps) {
+  if model_id == "psionic-parakeet-tdt-110m-q8" {
+    return byte_len == 122847232
+      && sha256_hex == "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66";
+  }
+  if model_id == "psionic-parakeet-tdt-0.6b-v3-q8" {
+    return byte_len == 670416896
+      && sha256_hex == "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1";
+  }
+  if model_id == "psionic-nemotron-streaming-en-q8" {
+    return byte_len == 658898944
+      && sha256_hex == "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9";
+  }
+  if model_id == "psionic-whisper-tiny-q5_1" {
+    return byte_len == 32152673
+      && sha256_hex == "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7";
+  }
+  if model_id == "psionic-whisper-tiny-en-q5_1" {
+    return byte_len == 32166155
+      && sha256_hex == "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b";
+  }
+  if model_id == "psionic-whisper-tiny-en" {
+    return byte_len == 77704715
+      && sha256_hex == "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+  }
+  if model_id == "psionic-whisper-base-q5_1" {
+    return byte_len == 59707625
+      && sha256_hex == "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
+  }
+  if model_id == "psionic-whisper-base-en" {
+    return byte_len == 147964211
+      && sha256_hex == "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+  }
+  if model_id == "psionic-whisper-small-q5_1" {
+    return byte_len == 190085487
+      && sha256_hex == "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+  }
+  return false;
+}
+
+vmp_chunk_64m_count :: (model_id: string) -> int #export_c #effects(reads, traps) {
+  if model_id == "psionic-parakeet-tdt-110m-q8" { return 2; }
+  if model_id == "psionic-parakeet-tdt-0.6b-v3-q8" { return 10; }
+  if model_id == "psionic-nemotron-streaming-en-q8" { return 10; }
+  if model_id == "psionic-whisper-small-q5_1" { return 3; }
+  return 0;
+}
+
+vmp_admit_chunk_64m :: (model_id: string, chunk_idx: int, chunk_sha256_hex: string) -> bool #export_c #effects(reads, traps) {
+  if chunk_idx < 0 { return false; }
+  if model_id == "psionic-parakeet-tdt-110m-q8" {
+    if chunk_idx >= 2 { return false; }
+    c110 := [2] string.[
+      "f46f17a1da211bf984e1b0d351e9a6b299462925d2a4ae29f54b262d0a6cee15",
+      "8644221e027c172cd00b06cd19ea576e8277326b53b9e7dfc4849c2f2f3291ba"
+    ];
+    return chunk_sha256_hex == c110[chunk_idx];
+  }
+  if model_id == "psionic-parakeet-tdt-0.6b-v3-q8" {
+    if chunk_idx >= 10 { return false; }
+    c06b := [10] string.[
+      "e5cda003cd3bb659eaab3dca6473087e93a99b9ef33f870d0ffaf7326b4dfa84",
+      "a482cbfd2502ddeaaa6cf4c8af8c4c78f1700b4bcb809ea21a3201fae6ad857f",
+      "d0ec3ea221b51929c2dbcf8a587e8e9fa99e25a1330a7affa9a41eef6d75189f",
+      "095c02974045613845ba891934954f0c7c9f9b2b46a84e5698d77e97425f7c4c",
+      "136435706d387ed96c94d233f369d13f678d4099e4e9e21164308cfc29b29fda",
+      "d4b528475af04c7f32900045ca83af35607f5bab65d1c8fe2ea4d0d9c616b8cc",
+      "93ae18041323d622abf4f3623c016b800ec44fc655d494b4d29c4af2ff85ab32",
+      "b235a93f9f4f864c2049c97c0c3b1eefb16a2d6a18d4f1bac5a9a6f4c8713512",
+      "d90c833b7e43a18fa0198b803954728aff568315ad2637318c49021c211cfcc9",
+      "8828ad016d735d85738418e7df765a1fc454a8f37d578f96c198fc10b9acda6b"
+    ];
+    return chunk_sha256_hex == c06b[chunk_idx];
+  }
+  if model_id == "psionic-nemotron-streaming-en-q8" {
+    if chunk_idx >= 10 { return false; }
+    cnem := [10] string.[
+      "8c039b5f3d6e6cc167aacaa00054f7c8428444eebc70faf4bf29c46ad1db86b6",
+      "0c049c08738bb744398f66d9c114b5daadb6e97c74420776bcb9587cde351638",
+      "7519d74309ac9761b58708c49110234115181e16a44ed208075a535fa68a8479",
+      "359207b25d01aaf3d045ee666645993f66b5e392ba9887ca264868b2d701d167",
+      "b0672d42c26ddfad819588404e36852ff77721ac60a6118c742c2d78968b5711",
+      "ce478ab0ba3d660d781aad7d6993c5912f0ec035bae60b936e910e8f8dd3c5b9",
+      "a3e38c5edcfe6e1aa1532a176c11b1ca369bf6f2056bf97bbbcf869c47800c48",
+      "f9c4f04602524a25d56d41c975ce221b90ee4e7ba7d700f1e769e43843b677ac",
+      "52ec94a0de17b37ef9050bc38cd97519fa65719c2ac2b11e3f4d97cd2d62e6e0",
+      "b612c6309d04b9531de65eab04edc509e7630a2ed2ff36d539a0b4bf8dfd5ed3"
+    ];
+    return chunk_sha256_hex == cnem[chunk_idx];
+  }
+  if model_id == "psionic-whisper-small-q5_1" {
+    if chunk_idx >= 3 { return false; }
+    cwsm := [3] string.[
+      "128eee5fd00af308b5501797fe9d29427c8e999703603afb9b0be03cf8f6855d",
+      "5073fad5aa3de70d65d4a50fb0cc291b599d137ebad3c00147f00cefa0332024",
+      "f98bbf0ecca28c765ce9fb1d077f10b4e3cc1fc9a05b36cd42fbce451a727416"
+    ];
+    return chunk_sha256_hex == cwsm[chunk_idx];
+  }
+  return false;
+}
+
+vmp_admit_jetsam_headroom :: (
+  avail_bytes: int,
+  planned_dirty_bytes: int,
+  min_reserve_bytes: int
+) -> bool #export_c #effects(traps) {
+  if planned_dirty_bytes < 0 || min_reserve_bytes < VMP_MIN_JETSAM_RESERVE_BYTES {
+    return false;
+  }
+  if avail_bytes < min_reserve_bytes { return false; }
+  return avail_bytes - planned_dirty_bytes >= min_reserve_bytes;
+}
+
+vmp_admit_pack_headroom :: (
+  model_id: string,
+  avail_bytes: int,
+  planned_dirty_bytes: int,
+  min_reserve_bytes: int
+) -> bool #export_c #effects(reads, traps) {
+  if vmp_expected_model_bytes(model_id) < 0 { return false; } // mutant: equivalent // vmp_expected_model_bytes returns -1 or >= 32152673, never 0
+  if model_id == "psionic-parakeet-tdt-0.6b-v3-q8"
+    || model_id == "psionic-nemotron-streaming-en-q8"
+  {
+    if avail_bytes < VMP_PRO_PACK_MIN_AVAIL_BYTES { return false; }
+  } else if model_id == "psionic-parakeet-tdt-110m-q8"
+    || model_id == "psionic-whisper-small-q5_1"
+  {
+    if avail_bytes < VMP_MID_PACK_MIN_AVAIL_BYTES { return false; }
+  }
+  return vmp_admit_jetsam_headroom(avail_bytes, planned_dirty_bytes, min_reserve_bytes);
+}
+
+vmp_admit_network_download :: (
+  is_metered: bool,
+  allow_cellular: bool,
+  has_local_seed: bool
+) -> bool #export_c #pure {
+  if has_local_seed { return true; }
+  if !is_metered { return true; }
+  return allow_cellular;
+}
+
+vmp_resolve_range_offset :: (
+  existing_part_bytes: int,
+  expected_total_bytes: int,
+  http_status: int
+) -> int #export_c #effects(traps) {
+  if expected_total_bytes <= 0 || existing_part_bytes < 0 { return -1; }
+  if http_status == 200 { return 0; }
+  if http_status == 206 {
+    if existing_part_bytes <= 0 || existing_part_bytes >= expected_total_bytes { // mutant: equivalent // existing_part_bytes < 0 returned -1 above, so <= 0 and == 0 are identical here
+      return -1;
+    }
+    return existing_part_bytes;
+  }
+  if http_status == 416 && existing_part_bytes == expected_total_bytes {
+    return expected_total_bytes;
+  }
+  return -1;
+}
+
+vmp_is_parakeet_25_lang :: (lang_code: string) -> bool #export_c #effects(reads, traps) {
+  langs := [25] string.[
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
+    "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk",
+    "sl", "es", "sv", "ru", "uk"
+  ];
+  for lg: langs {
+    if lang_code == lg { return true; }
+  }
+  return false;
+}
+
+vmp_median5_permille :: (r0: int, r1: int, r2: int, r3: int, r4: int) -> int #export_c #effects(reads, writes, traps) {
+  if r0 <= 0 || r1 <= 0 || r2 <= 0 || r3 <= 0 || r4 <= 0 { return -1; }
+  a := [5] int.[r0, r1, r2, r3, r4];
+  for i: 0..<3 { // mutant: equivalent // 3->4 sorts a[3..4] after median a[2] is already fixed; 3->2 is killed by (1,2,4,3,5)
+    for j: i + 1..<5 {
+      if a[j] < a[i] { // mutant: equivalent // equal values in sorting network yield identical median a[2]
+        tmp := a[i];
+        a[i] = a[j];
+        a[j] = tmp;
+      }
+    }
+  }
+  return a[2];
+}
+
+vmp_recommend_downgrade_110m :: (
+  active_model_id: string,
+  r0: int,
+  r1: int,
+  r2: int,
+  r3: int,
+  r4: int
+) -> bool #export_c #effects(reads, writes, traps) {
+  if active_model_id != "psionic-parakeet-tdt-0.6b-v3-q8" { return false; }
+  return vmp_median5_permille(r0, r1, r2, r3, r4) >= VMP_RTF_DOWNGRADE_PERMILLE;
+}
+
+#test "voice-model-policy enforces origins, SHA-256 + 64 MiB chunk pins, >=1.2 GB Pro headroom, Wi-Fi/Range rules, 25-lang routing, and 5-clip median RTF ModelChoice" {
+  // Allowed model origins (HF whisper.cpp, HF OpenAgents, HF nvidia, downloads.openagents.com)
+  #assert vmp_admit_download_url(false, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin");
+  #assert vmp_admit_download_url(false, "https://huggingface.co/OpenAgents/psionic-voice/psionic-parakeet-tdt-110m-q8.pq8");
+  #assert vmp_admit_download_url(false, "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/main/model.pq8");
+  #assert vmp_admit_download_url(false, "https://downloads.openagents.com/voice/psionic-parakeet-tdt-110m-q8.pq8");
+
+  // Debug loopback origins admitted only in debug mode; exact 16-byte lower bound ("http://10.0.2.2:")
+  #assert !vmp_admit_download_url(true, "http://10.0.2.2");
+  #assert vmp_admit_download_url(true, "http://10.0.2.2:");
+  #assert !vmp_admit_download_url(false, "http://10.0.2.2:");
+  #assert vmp_admit_download_url(true, "http://127.0.0.1:8080/tiny.bin");
+  #assert !vmp_admit_download_url(false, "http://127.0.0.1:8080/tiny.bin");
+  #assert vmp_admit_download_url(true, "http://localhost:8080/tiny.bin");
+  #assert !vmp_admit_download_url(false, "http://localhost:8080/tiny.bin");
+
+  // Cloud STT APIs strictly rejected in both release and debug
+  #assert !vmp_admit_download_url(true, "https://api.openai.com/v1/audio/transcriptions");
+  #assert !vmp_admit_download_url(true, "https://generativelanguage.googleapis.com/v1beta/models");
+  #assert !vmp_admit_download_url(true, "https://api.deepgram.com/v1/listen");
+  #assert !vmp_admit_download_url(true, "https://api.elevenlabs.io/v1/speech-to-text");
+  #assert !vmp_admit_download_url(true, "https://huggingface.co/EvilOrg/whisper/resolve/main/model.bin");
+
+  // Traversal "..", '@', '\\', ASCII <= 32, >= 127, and > 512 rejected
+  #assert !vmp_starts_with("http:/", "http://");
+  #assert !vmp_url_chars_safe("");
+  #assert vmp_url_chars_safe(".");
+  #assert vmp_url_chars_safe("a.");
+  #assert vmp_url_chars_safe(".a");
+  #assert !vmp_url_chars_safe("..");
+  #assert !vmp_url_chars_safe("..a");
+  #assert !vmp_url_chars_safe("a..");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/../secret");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/..");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a..b");
+  #assert !vmp_admit_download_url(true, "http://user@127.0.0.1:8080/m.bin");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a\\b");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a b");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:\x1f");
+
+  url_buf: [513] u8;
+  pfx := "http://10.0.2.2:";
+  for i: 0..<pfx.count { url_buf[i] = pfx[i]; }
+  for i: pfx.count..<513 { url_buf[i] = 'a'; }
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<512]);
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<513]);
+  url_buf[16] = 32;
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 33;
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 126;
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 127;
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 128;
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+
+  // Exact byte sizes & SHA-256 pins for Parakeet .pq8, Nemotron .pq8, and Whisper packs
+  #assert vmp_expected_model_bytes("psionic-parakeet-tdt-110m-q8") == 122847232;
+  #assert vmp_expected_model_bytes("psionic-parakeet-tdt-0.6b-v3-q8") == 670416896;
+  #assert vmp_expected_model_bytes("psionic-nemotron-streaming-en-q8") == 658898944;
+  #assert vmp_expected_model_bytes("psionic-whisper-tiny-q5_1") == 32152673;
+  #assert vmp_expected_model_bytes("psionic-whisper-tiny-en-q5_1") == 32166155;
+  #assert vmp_expected_model_bytes("psionic-whisper-tiny-en") == 77704715;
+  #assert vmp_expected_model_bytes("psionic-whisper-base-q5_1") == 59707625;
+  #assert vmp_expected_model_bytes("psionic-whisper-base-en") == 147964211;
+  #assert vmp_expected_model_bytes("psionic-whisper-small-q5_1") == 190085487;
+  #assert vmp_expected_model_bytes("unknown-pack") == -1;
+
+  #assert vmp_admit_model_pin("psionic-parakeet-tdt-110m-q8", "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66", 122847232);
+  #assert !vmp_admit_model_pin("psionic-parakeet-tdt-110m-q8", "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66", 122847231);
+  #assert !vmp_admit_model_pin("psionic-parakeet-tdt-110m-q8", "0000000000000000000000000000000000000000000000000000000000000000", 122847232);
+
+  #assert vmp_admit_model_pin("psionic-parakeet-tdt-0.6b-v3-q8", "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1", 670416896);
+  #assert !vmp_admit_model_pin("psionic-parakeet-tdt-0.6b-v3-q8", "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1", 670416897);
+  #assert !vmp_admit_model_pin("psionic-parakeet-tdt-0.6b-v3-q8", "0000000000000000000000000000000000000000000000000000000000000000", 670416896);
+
+  #assert vmp_admit_model_pin("psionic-nemotron-streaming-en-q8", "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9", 658898944);
+  #assert !vmp_admit_model_pin("psionic-nemotron-streaming-en-q8", "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9", 658898943);
+  #assert !vmp_admit_model_pin("psionic-nemotron-streaming-en-q8", "0000000000000000000000000000000000000000000000000000000000000000", 658898944);
+
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", 32152673);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", 32152672);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 32152673);
+
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b", 32166155);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b", 32166156);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "C77C5766F1CEF09B6B7D47F21B546CBDDD4157886B3B5D6D4F709E91E66C7C2B", 32166155);
+
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-en", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", 77704715);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", 77704714);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en", "0000000000000000000000000000000000000000000000000000000000000000", 77704715);
+
+  #assert vmp_admit_model_pin("psionic-whisper-base-q5_1", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59707625);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-q5_1", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59707626);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 59707625);
+
+  #assert vmp_admit_model_pin("psionic-whisper-base-en", "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", 147964211);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-en", "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", 147964210);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-en", "0000000000000000000000000000000000000000000000000000000000000000", 147964211);
+
+  #assert vmp_admit_model_pin("psionic-whisper-small-q5_1", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487);
+  #assert !vmp_admit_model_pin("psionic-whisper-small-q5_1", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085488);
+  #assert !vmp_admit_model_pin("psionic-whisper-small-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 190085487);
+
+  #assert !vmp_admit_model_pin("psionic-whisper-large-v3", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487);
+
+  // 64 MiB chunked SHA-256 verification
+  #assert vmp_chunk_64m_count("psionic-parakeet-tdt-110m-q8") == 2;
+  #assert vmp_chunk_64m_count("psionic-parakeet-tdt-0.6b-v3-q8") == 10;
+  #assert vmp_chunk_64m_count("psionic-nemotron-streaming-en-q8") == 10;
+  #assert vmp_chunk_64m_count("psionic-whisper-small-q5_1") == 3;
+  #assert vmp_chunk_64m_count("psionic-whisper-tiny-q5_1") == 0;
+
+  #assert !vmp_admit_chunk_64m("psionic-parakeet-tdt-110m-q8", -1, "f46f17a1da211bf984e1b0d351e9a6b299462925d2a4ae29f54b262d0a6cee15");
+  #assert vmp_admit_chunk_64m("psionic-parakeet-tdt-110m-q8", 0, "f46f17a1da211bf984e1b0d351e9a6b299462925d2a4ae29f54b262d0a6cee15");
+  #assert vmp_admit_chunk_64m("psionic-parakeet-tdt-110m-q8", 1, "8644221e027c172cd00b06cd19ea576e8277326b53b9e7dfc4849c2f2f3291ba");
+  #assert !vmp_admit_chunk_64m("psionic-parakeet-tdt-110m-q8", 2, "8644221e027c172cd00b06cd19ea576e8277326b53b9e7dfc4849c2f2f3291ba");
+  #assert !vmp_admit_chunk_64m("psionic-parakeet-tdt-110m-q8", 0, "8644221e027c172cd00b06cd19ea576e8277326b53b9e7dfc4849c2f2f3291ba");
+
+  #assert vmp_admit_chunk_64m("psionic-parakeet-tdt-0.6b-v3-q8", 0, "e5cda003cd3bb659eaab3dca6473087e93a99b9ef33f870d0ffaf7326b4dfa84");
+  #assert vmp_admit_chunk_64m("psionic-parakeet-tdt-0.6b-v3-q8", 9, "8828ad016d735d85738418e7df765a1fc454a8f37d578f96c198fc10b9acda6b");
+  #assert !vmp_admit_chunk_64m("psionic-parakeet-tdt-0.6b-v3-q8", 10, "8828ad016d735d85738418e7df765a1fc454a8f37d578f96c198fc10b9acda6b");
+  #assert !vmp_admit_chunk_64m("psionic-parakeet-tdt-0.6b-v3-q8", 0, "8828ad016d735d85738418e7df765a1fc454a8f37d578f96c198fc10b9acda6b");
+
+  #assert vmp_admit_chunk_64m("psionic-nemotron-streaming-en-q8", 0, "8c039b5f3d6e6cc167aacaa00054f7c8428444eebc70faf4bf29c46ad1db86b6");
+  #assert vmp_admit_chunk_64m("psionic-nemotron-streaming-en-q8", 9, "b612c6309d04b9531de65eab04edc509e7630a2ed2ff36d539a0b4bf8dfd5ed3");
+  #assert !vmp_admit_chunk_64m("psionic-nemotron-streaming-en-q8", 10, "b612c6309d04b9531de65eab04edc509e7630a2ed2ff36d539a0b4bf8dfd5ed3");
+  #assert !vmp_admit_chunk_64m("psionic-nemotron-streaming-en-q8", 0, "b612c6309d04b9531de65eab04edc509e7630a2ed2ff36d539a0b4bf8dfd5ed3");
+
+  #assert vmp_admit_chunk_64m("psionic-whisper-small-q5_1", 0, "128eee5fd00af308b5501797fe9d29427c8e999703603afb9b0be03cf8f6855d");
+  #assert vmp_admit_chunk_64m("psionic-whisper-small-q5_1", 2, "f98bbf0ecca28c765ce9fb1d077f10b4e3cc1fc9a05b36cd42fbce451a727416");
+  #assert !vmp_admit_chunk_64m("psionic-whisper-small-q5_1", 3, "f98bbf0ecca28c765ce9fb1d077f10b4e3cc1fc9a05b36cd42fbce451a727416");
+  #assert !vmp_admit_chunk_64m("psionic-whisper-small-q5_1", 0, "f98bbf0ecca28c765ce9fb1d077f10b4e3cc1fc9a05b36cd42fbce451a727416");
+  #assert !vmp_admit_chunk_64m("unknown-pack", 0, "128eee5fd00af308b5501797fe9d29427c8e999703603afb9b0be03cf8f6855d");
+
+  // Jetsam headroom & >= 1.2 GB Pro pack admission
+  #assert vmp_admit_jetsam_headroom(67108864, 0, 67108864);
+  #assert !vmp_admit_jetsam_headroom(67108863, 0, 67108864);
+  #assert vmp_admit_jetsam_headroom(100000000, 32891136, 67108864);
+  #assert !vmp_admit_jetsam_headroom(100000000, 32891137, 67108864);
+  #assert !vmp_admit_jetsam_headroom(200000000, -1, 67108864);
+  #assert !vmp_admit_jetsam_headroom(200000000, 0, 67108863);
+  #assert !vmp_admit_jetsam_headroom(-9223372036854775807, 100, 67108864);
+
+  #assert !vmp_admit_pack_headroom("unknown-pack", 2000000000, 0, 67108864);
+  #assert vmp_admit_pack_headroom("psionic-parakeet-tdt-0.6b-v3-q8", 1200000000, 24000000, 67108864);
+  #assert !vmp_admit_pack_headroom("psionic-parakeet-tdt-0.6b-v3-q8", 1199999999, 0, 67108864);
+  #assert !vmp_admit_pack_headroom("psionic-parakeet-tdt-0.6b-v3-q8", 1200000000, 1140000000, 67108864);
+  #assert vmp_admit_pack_headroom("psionic-nemotron-streaming-en-q8", 1200000000, 24000000, 67108864);
+  #assert !vmp_admit_pack_headroom("psionic-nemotron-streaming-en-q8", 1199999999, 0, 67108864);
+  #assert vmp_admit_pack_headroom("psionic-parakeet-tdt-110m-q8", 350000000, 16000000, 67108864);
+  #assert !vmp_admit_pack_headroom("psionic-parakeet-tdt-110m-q8", 349999999, 0, 67108864);
+  #assert vmp_admit_pack_headroom("psionic-whisper-small-q5_1", 350000000, 16000000, 67108864);
+  #assert !vmp_admit_pack_headroom("psionic-whisper-small-q5_1", 349999999, 0, 67108864);
+  #assert vmp_admit_pack_headroom("psionic-whisper-tiny-q5_1", 120000000, 32000000, 67108864);
+
+  // Network download & HTTP Range resume rules
+  #assert vmp_admit_network_download(false, false, false);
+  #assert !vmp_admit_network_download(true, false, false);
+  #assert vmp_admit_network_download(true, true, false);
+  #assert vmp_admit_network_download(true, false, true);
+
+  #assert vmp_resolve_range_offset(-1, 1000, 200) == -1;
+  #assert vmp_resolve_range_offset(0, 0, 200) == -1;
+  #assert vmp_resolve_range_offset(0, -1, 200) == -1;
+  #assert vmp_resolve_range_offset(0, 1, 200) == 0;
+  #assert vmp_resolve_range_offset(0, 1000, 200) == 0;
+  #assert vmp_resolve_range_offset(500, 1000, 200) == 0;
+  #assert vmp_resolve_range_offset(1, 1000, 206) == 1;
+  #assert vmp_resolve_range_offset(999, 1000, 206) == 999;
+  #assert vmp_resolve_range_offset(0, 1000, 206) == -1;
+  #assert vmp_resolve_range_offset(1000, 1000, 206) == -1;
+  #assert vmp_resolve_range_offset(1000, 1000, 416) == 1000;
+  #assert vmp_resolve_range_offset(999, 1000, 416) == -1;
+  #assert vmp_resolve_range_offset(500, 1000, 500) == -1;
+
+  // Parakeet 25-language table vs Whisper fallback languages
+  #assert vmp_is_parakeet_25_lang("en") && vmp_is_parakeet_25_lang("de") && vmp_is_parakeet_25_lang("uk");
+  #assert !vmp_is_parakeet_25_lang("ja") && !vmp_is_parakeet_25_lang("zh") && !vmp_is_parakeet_25_lang("");
+
+  // 5-clip median RTF permille & local ModelChoice downgrade advice
+  #assert vmp_median5_permille(0, 500, 500, 500, 500) == -1;
+  #assert vmp_median5_permille(500, 0, 500, 500, 500) == -1;
+  #assert vmp_median5_permille(500, 500, 0, 500, 500) == -1;
+  #assert vmp_median5_permille(500, 500, 500, 0, 500) == -1;
+  #assert vmp_median5_permille(500, 500, 500, 500, 0) == -1;
+  #assert vmp_median5_permille(-5, 500, 500, 500, 500) == -1;
+  #assert vmp_median5_permille(1, 1, 1, 1, 1) == 1;
+  #assert vmp_median5_permille(1, 2, 4, 3, 5) == 3;
+  #assert vmp_median5_permille(5, 4, 3, 2, 1) == 3;
+  #assert vmp_median5_permille(900, 120, 499, 800, 300) == 499;
+  #assert vmp_median5_permille(900, 120, 500, 800, 300) == 500;
+  #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 900, 120, 499, 800, 300);
+  #assert vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 900, 120, 500, 800, 300);
+  #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-110m-q8", 900, 900, 900, 900, 900);
+  #assert !vmp_recommend_downgrade_110m("psionic-parakeet-tdt-0.6b-v3-q8", 0, 900, 900, 900, 900);
+}

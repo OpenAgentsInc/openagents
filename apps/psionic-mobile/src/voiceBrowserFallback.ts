@@ -15,6 +15,9 @@ import {
 
 export const VOICE_MODEL_AUTO_ID = "auto" as const
 export const VOICE_MODEL_APPLE_SPEECH_ID = "apple-speech-ondevice" as const
+export const VOICE_MODEL_PARAKEET_110M_ID = "psionic-parakeet-tdt-110m-q8" as const
+export const VOICE_MODEL_PARAKEET_06B_ID = "psionic-parakeet-tdt-0.6b-v3-q8" as const
+export const VOICE_MODEL_NEMOTRON_Q8_ID = "psionic-nemotron-streaming-en-q8" as const
 export const VOICE_MODEL_WHISPER_TINY_ID = "psionic-whisper-tiny-q5_1" as const
 export const VOICE_MODEL_WHISPER_BASE_ID = "psionic-whisper-base-q5_1" as const
 export const VOICE_MODEL_WHISPER_SMALL_ID = "psionic-whisper-small-q5_1" as const
@@ -24,9 +27,12 @@ export const VOICE_MAX_UTTERANCE_MS = 60_000
 export const VOICE_LEVEL_GATE_MARGIN_Q15 = 320
 export const DEFAULT_VOICE_NOISE_FLOOR_Q15 = 180
 
-export const VOICE_WHISPER_TINY_BYTES = 32_505_856
-export const VOICE_WHISPER_BASE_BYTES = 59_768_832
-export const VOICE_WHISPER_SMALL_BYTES = 189_792_256
+export const VOICE_PARAKEET_110M_BYTES = 122_847_232
+export const VOICE_PARAKEET_06B_BYTES = 670_416_896
+export const VOICE_NEMOTRON_Q8_BYTES = 658_898_944
+export const VOICE_WHISPER_TINY_BYTES = 32_152_673
+export const VOICE_WHISPER_BASE_BYTES = 59_707_625
+export const VOICE_WHISPER_SMALL_BYTES = 190_085_487
 
 const DEFAULT_FALLBACK_UTTERANCE = "Run vitest suite"
 
@@ -119,7 +125,7 @@ export interface BrowserVoiceTestFixture {
 interface PackMutState {
   readonly modelId: string
   readonly label: string
-  readonly family: "apple_speech" | "psionic_whisper" | "psionic_parakeet"
+  readonly family: "apple_speech" | "psionic_whisper" | "psionic_parakeet" | "psionic_nemotron"
   readonly sizeBytes: number
   downloadedBytes: number
   state: MobileVoicePackLifecycleState
@@ -161,6 +167,39 @@ function createDefaultPacks(appleAvailable: boolean): Array<PackMutState> {
       sha256Verified: appleAvailable,
       multilingual: true,
       builtInZeroDownload: true
+    },
+    {
+      modelId: VOICE_MODEL_PARAKEET_110M_ID,
+      label: "Parakeet 110M Q8",
+      family: "psionic_parakeet",
+      sizeBytes: VOICE_PARAKEET_110M_BYTES,
+      downloadedBytes: 0,
+      state: "not_downloaded",
+      sha256Verified: false,
+      multilingual: false,
+      builtInZeroDownload: false
+    },
+    {
+      modelId: VOICE_MODEL_PARAKEET_06B_ID,
+      label: "Parakeet 0.6B v3 Q8",
+      family: "psionic_parakeet",
+      sizeBytes: VOICE_PARAKEET_06B_BYTES,
+      downloadedBytes: 0,
+      state: "not_downloaded",
+      sha256Verified: false,
+      multilingual: true,
+      builtInZeroDownload: false
+    },
+    {
+      modelId: VOICE_MODEL_NEMOTRON_Q8_ID,
+      label: "Nemotron Stream Q8",
+      family: "psionic_nemotron",
+      sizeBytes: VOICE_NEMOTRON_Q8_BYTES,
+      downloadedBytes: 0,
+      state: "not_downloaded",
+      sha256Verified: false,
+      multilingual: false,
+      builtInZeroDownload: false
     },
     {
       modelId: VOICE_MODEL_WHISPER_TINY_ID,
@@ -298,11 +337,15 @@ export function isVoiceSurfaceLocked(token: string): boolean {
 function isAdmittedVoiceModelUrl(url: string): boolean {
   const trimmed = url.trim()
   if (!trimmed) return true
+  if (trimmed.includes("..") || trimmed.includes("@") || trimmed.includes("\\")) return false
   return (
     trimmed.startsWith("https://huggingface.co/OpenAgents/") ||
-    trimmed.startsWith("https://storage.googleapis.com/openagents") ||
+    trimmed.startsWith("https://huggingface.co/ggerganov/whisper.cpp/resolve/") ||
+    trimmed.startsWith("https://huggingface.co/nvidia/") ||
+    trimmed.startsWith("https://downloads.openagents.com/") ||
     trimmed.startsWith("http://127.0.0.1:") ||
-    trimmed.startsWith("http://localhost:")
+    trimmed.startsWith("http://localhost:") ||
+    trimmed.startsWith("http://10.0.2.2:")
   )
 }
 
@@ -563,6 +606,12 @@ function resolveRequestedModelId(requested: string | undefined): string {
 function activeBackendLabel(): string {
   if (sim.activeModelId === VOICE_MODEL_APPLE_SPEECH_ID) {
     return "apple-speech-ondevice"
+  }
+  if (sim.activeModelId.startsWith("psionic-parakeet-")) {
+    return sim.preferredBackend === "neon" ? "parakeet-neon-pq8" : "parakeet-metal-pq8"
+  }
+  if (sim.activeModelId.startsWith("psionic-nemotron-")) {
+    return sim.preferredBackend === "neon" ? "nemotron-neon-pq8" : "nemotron-metal-pq8"
   }
   if (sim.preferredBackend === "neon") {
     return "whisper-neon-q5_1"

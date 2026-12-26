@@ -1592,6 +1592,45 @@ class PsionicMobileAndroidTest {
 
         assertFalse(PmcNativeBridge.voiceAdmitJetsamHeadroom(150_000_000L, 42_000_000L, 134_217_728L))
         assertTrue(PmcNativeBridge.voiceAdmitJetsamHeadroom(1_073_741_824L, 42_000_000L, 134_217_728L))
+        assertEquals(122_847_232L, PmcNativeBridge.voiceExpectedModelBytes("psionic-parakeet-tdt-110m-q8"))
+        assertEquals(670_416_896L, PmcNativeBridge.voiceExpectedModelBytes("psionic-parakeet-tdt-0.6b-v3-q8"))
+        assertEquals(658_898_944L, PmcNativeBridge.voiceExpectedModelBytes("psionic-nemotron-streaming-en-q8"))
+        assertEquals(2, PmcNativeBridge.voiceChunk64mCount("psionic-parakeet-tdt-110m-q8"))
+        assertEquals(10, PmcNativeBridge.voiceChunk64mCount("psionic-parakeet-tdt-0.6b-v3-q8"))
+        assertTrue(
+            PmcNativeBridge.voiceAdmitChunk64m(
+                "psionic-parakeet-tdt-110m-q8",
+                0,
+                "f46f17a1da211bf984e1b0d351e9a6b299462925d2a4ae29f54b262d0a6cee15"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.voiceAdmitChunk64m(
+                "psionic-parakeet-tdt-110m-q8",
+                0,
+                "0000000000000000000000000000000000000000000000000000000000000000"
+            )
+        )
+        assertFalse(
+            "Parakeet 0.6B v3 must refuse < 1.2 GB headroom",
+            PmcNativeBridge.voiceAdmitPackHeadroom("psionic-parakeet-tdt-0.6b-v3-q8", 1_199_999_999L, 72_000_000L, 67_108_864L)
+        )
+        assertTrue(
+            "Parakeet 0.6B v3 admits >= 1.2 GB headroom",
+            PmcNativeBridge.voiceAdmitPackHeadroom("psionic-parakeet-tdt-0.6b-v3-q8", 1_250_000_000L, 72_000_000L, 67_108_864L)
+        )
+        assertFalse(PmcNativeBridge.voiceAdmitNetworkDownload(true, false, false))
+        assertTrue(PmcNativeBridge.voiceAdmitNetworkDownload(true, true, false))
+        assertEquals(1_048_576L, PmcNativeBridge.voiceResolveRangeOffset(1_048_576L, 122_847_232L, 206))
+        assertEquals(-1L, PmcNativeBridge.voiceResolveRangeOffset(0L, 122_847_232L, 206))
+        assertTrue(PmcNativeBridge.voiceIsParakeet25Lang("de"))
+        assertFalse(PmcNativeBridge.voiceIsParakeet25Lang("ja"))
+        assertTrue(
+            PmcNativeBridge.voiceRecommendDowngrade110m("psionic-parakeet-tdt-0.6b-v3-q8", 520, 500, 610, 480, 490)
+        )
+        assertFalse(
+            PmcNativeBridge.voiceRecommendDowngrade110m("psionic-parakeet-tdt-0.6b-v3-q8", 499, 510, 600, 310, 480)
+        )
 
         // 5. PsionicVoiceHost: WAV fixture, screen sleep lock, <300ms hold->tap latch, 20Hz coalescing,
         //    tampered download rejection, OTA voiceActive guard, and mid-decode `✕` epoch fencing!
@@ -1623,9 +1662,10 @@ class PsionicMobileAndroidTest {
             // Default model catalog check
             val initialStatus = voiceHost.getStatus()
             assertEquals("psionic-whisper-tiny-q5_1", initialStatus.getString("activeModelId"))
+            assertEquals("psionic-parakeet-tdt-110m-q8", initialStatus.getString("recommendedModelId"))
             assertFalse(initialStatus.getBoolean("appleSpeechOnDeviceAvailable"))
             assertTrue(initialStatus.getBoolean("excludedFromBackup"))
-            assertEquals(4, initialStatus.getJSONArray("models").length())
+            assertEquals(7, initialStatus.getJSONArray("models").length())
 
             // Vocabulary persistence (<= 256 entries)
             val vocabStatus = voiceHost.setVocabulary("Zeratul\tzera tool\nFeZealotQ8\tfe zealot q8\n")

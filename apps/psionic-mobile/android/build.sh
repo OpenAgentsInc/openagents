@@ -43,6 +43,22 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.h" \
   > "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.c"
+(
+  cd "$repo_dir/vendor/psionic"
+  "$coax_bin" c psionic/lib/parakeet/rescore.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release --library \
+    --header "$android_dir/app/src/main/cpp/Generated/parakeet-runtime.h" \
+    > "$android_dir/app/src/main/cpp/Generated/parakeet_rescore_gen.c"
+  "$coax_bin" header psionic/lib/parakeet/fast.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    > "$android_dir/app/src/main/cpp/Generated/parakeet-fast.h"
+  "$coax_bin" c psionic/lib/incremental/runtime.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release --library \
+    --header "$android_dir/app/src/main/cpp/Generated/incremental-runtime.h" \
+    > "$android_dir/app/src/main/cpp/Generated/incremental_runtime_gen.c"
+)
 
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build

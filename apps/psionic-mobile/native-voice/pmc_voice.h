@@ -1,5 +1,6 @@
-/* Firm reason: 5 (In-process C11 + ARM64 NEON + Metal @psionic/whisper + #authority
-   dictation FSM & code-safe cleanup bridge for apps/psionic-mobile Wave V1 #15073;
+/* Firm reason: 5 (In-process C11 + ARM64 +dotprod NEON + Metal @psionic/whisper,
+   @psionic/parakeet .pq8, @psionic/incremental .pq8 + #authority policy, FSM &
+   dictation cleanup bridge for apps/psionic-mobile Waves V1-V4 #15073-#15076;
    linked strictly into the main app target and never into iOS app extensions). */
 #ifndef PSIONIC_MOBILE_PMC_VOICE_H
 #define PSIONIC_MOBILE_PMC_VOICE_H
@@ -24,10 +25,31 @@ extern "C" {
 #define PMC_VOICE_RELEASE_TAP     1
 #define PMC_VOICE_RELEASE_HOLD    2
 
-/* #authority policy & FSM wrappers (backed by voice-whisper-bundle.coax) */
+/* #authority policy & FSM wrappers (backed by voice-whisper-bundle.coax / voice-model-policy.coax) */
 bool    pmc_voice_admit_download_url(bool is_debug, const char *url);
+int64_t pmc_voice_expected_model_bytes(const char *model_id);
 bool    pmc_voice_admit_model_pin(const char *model_id, const char *sha256_hex, int64_t byte_len);
+int     pmc_voice_chunk_64m_count(const char *model_id);
+bool    pmc_voice_admit_chunk_64m(const char *model_id, int chunk_idx, const char *chunk_sha256_hex);
 bool    pmc_voice_admit_jetsam_headroom(int64_t avail_bytes, int64_t planned_dirty_bytes, int64_t min_reserve_bytes);
+bool    pmc_voice_admit_pack_headroom(
+    const char *model_id,
+    int64_t avail_bytes,
+    int64_t planned_dirty_bytes,
+    int64_t min_reserve_bytes
+);
+bool    pmc_voice_admit_network_download(bool is_metered, bool allow_cellular, bool has_local_seed);
+int64_t pmc_voice_resolve_range_offset(int64_t existing_part_bytes, int64_t expected_total_bytes, int http_status);
+bool    pmc_voice_is_parakeet_25_lang(const char *lang_code);
+bool    pmc_voice_recommend_downgrade_110m(
+    const char *active_model_id,
+    int r0,
+    int r1,
+    int r2,
+    int r3,
+    int r4
+);
+
 int     pmc_voice_classify_release(int64_t held_ms);
 int64_t pmc_voice_preroll_samples(int sample_rate_hz);
 int64_t pmc_voice_release_tail_samples(int sample_rate_hz);
@@ -38,7 +60,7 @@ bool    pmc_voice_level_gate_admit(int64_t peak_rms_q15, int64_t noise_floor_q15
 bool    pmc_voice_epoch_admit(uint64_t ticket_epoch, uint64_t current_epoch, uint64_t cancelled_epoch);
 bool    pmc_voice_surface_locked(const char *token);
 
-/* Standalone deterministic #authority dictation cleanup (usable by both Whisper & Apple Speech paths).
+/* Standalone deterministic #authority dictation cleanup (usable by Parakeet, Whisper, Nemotron & Apple Speech).
    Caller frees *out_utf8 with pmc_voice_free_string(). Returns 0 on success. */
 int  pmc_voice_clean_text(
     const char *raw_utf8,
@@ -48,7 +70,8 @@ int  pmc_voice_clean_text(
     size_t *out_len
 );
 
-/* Whisper ggml model lifecycle (clean mmap + f32/Metal arena, single loaded pack at a time). */
+/* Unified resident ASR model lifecycle (.pq8 Parakeet, .pq8 Nemotron, ggml Whisper;
+   clean PROT_READ|MAP_PRIVATE mmap + Metal/NEON arena, single loaded pack at a time). */
 int  pmc_voice_load_model(
     const char *model_id,
     const char *model_file_path,
@@ -64,10 +87,18 @@ void        pmc_voice_unload_model(void);
 bool        pmc_voice_is_model_loaded(void);
 const char *pmc_voice_loaded_model_id(void);
 const char *pmc_voice_active_backend_id(void);
+const char *pmc_voice_last_detected_language(void);
 int64_t     pmc_voice_clean_mmap_bytes(void);
 int64_t     pmc_voice_sample_dirty_rss_bytes(void);
 int64_t     pmc_voice_sample_avail_headroom_bytes(void);
 int64_t     pmc_voice_notify_background_drain(double max_wait_ms);
+void        pmc_voice_notify_foreground_resume(void);
+int64_t     pmc_voice_bg_drain_count(void);
+
+/* Top-64 workspace `TERM\tSOUNDS|LIKE` vocabulary snapshot for Parakeet 4-nat TDT
+   forward-sum rescoring (`rescore.coax` / `vocab.coax`) and Whisper contextual biasing.
+   Returns number of admitted terms (0..64), or < 0 on malformed TSV. */
+int  pmc_voice_set_vocabulary_tsv(const char *tsv_utf8, int *out_dropped);
 
 /* Lossless 16 kHz mono ring-buffer capture (450 ms pre-roll + up to 60 s active window).
    Resamples arbitrary input sample rates (e.g. 48 kHz / 44.1 kHz / 24 kHz / 8 kHz BT HFP)
@@ -118,15 +149,16 @@ int  pmc_voice_load_wav_fixture_into_utterance(
     size_t err_cap
 );
 
-/* Optional live partial decode over trailing window (JSON: {"epoch":..,"stable":"..","tentative":".."}).
-   Caller frees *out_json with pmc_voice_free_string(). */
+/* Live yielding partial decode (`650 ms` cadence; causal `160 ms` chunks on Nemotron .pq8;
+   JSON: {"epoch":..,"stable":"..","tentative":".."}). Caller frees *out_json with pmc_voice_free_string(). */
 int  pmc_voice_poll_partial_json(uint64_t epoch, char **out_json, size_t *out_len);
 
-/* Finalizes capture, enforces #authority epoch + LevelGate + 60s cap, runs @psionic/whisper if loaded
-   (or cleans external_raw_transcript when provided by AppleOnDeviceSpeechBootstrap on iOS Day-0),
+/* Finalizes capture, enforces #authority epoch + LevelGate + 60s cap, runs Parakeet .pq8 (+ 4-nat TDT
+   rescoring), Nemotron .pq8, or Whisper ggml (or cleans external_raw_transcript on iOS Apple Speech Day-0),
    immediately zeroizes PCM/mel/decode scratch via pmc_voice_clear(), and emits JSON:
-   {"epoch":..,"rawText":"..","cleanedText":"..","text":"..","durationMs":..,"decodeMs":..,
-    "modelId":"..","backend":"..","silentSkipped":bool,"cappedAt60s":bool,"cancelled":bool}. */
+   {"epoch":..,"rawText":"..","cleanedText":"..","text":"..","style":"..","durationMs":..,
+    "decodeMs":..,"modelId":"..","backend":"..","detectedLanguage":"..","vocabReplacedCount":..,
+    "silentSkipped":bool,"cappedAt60s":bool,"cancelled":bool}. */
 int  pmc_voice_finish_json(
     uint64_t epoch,
     int style_mode,

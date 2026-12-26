@@ -714,6 +714,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     func applyVoiceStatusModelBadge(_ status: [String: Any]) {
         let mid = (status["activeModelId"] as? String) ?? ""
         switch mid {
+        case "psionic-parakeet-tdt-110m-q8": voiceActiveModelShort = "Parakeet 110M"
+        case "psionic-parakeet-tdt-0.6b-v3-q8": voiceActiveModelShort = "Parakeet 0.6B"
+        case "psionic-nemotron-streaming-en-q8": voiceActiveModelShort = "Nemotron Q8"
         case "psionic-whisper-tiny-en": voiceActiveModelShort = "Tiny.en"
         case "psionic-whisper-tiny-q5_1": voiceActiveModelShort = "Tiny Q5"
         case "psionic-whisper-base-q5_1": voiceActiveModelShort = "Base Q5"

@@ -20,7 +20,15 @@ import {
   VOICE_MODEL_AUTO_ID,
   VOICE_MODEL_WHISPER_TINY_ID
 } from "./bridge.ts"
+import {
+  formatWorkspaceVocabularyTsv,
+  VOICE_MODEL_NEMOTRON_STREAMING_ID,
+  VOICE_MODEL_PARAKEET_06B_V3_ID,
+  VOICE_MODEL_PARAKEET_110M_ID
+} from "./voiceModelStore.ts"
 import { computeComposerTextareaHeightPx } from "./workspaceControls.ts"
+
+export * from "./voiceModelStore.ts"
 
 export const VOICE_SETTINGS_STORAGE_KEY = "oa.mobile.voice.v1" as const
 export const VOICE_SLIDE_CANCEL_PX = 48
@@ -185,6 +193,9 @@ export function formatVoiceActivePackShortTag(
       ? voiceStatus?.activeModelId ?? resolveEffectiveVoiceModelId(settings.modelId, voiceStatus)
       : settings.modelId
   if (effective === VOICE_MODEL_APPLE_SPEECH_ID) return "On-device"
+  if (effective === VOICE_MODEL_PARAKEET_110M_ID) return "Parakeet 110M"
+  if (effective === VOICE_MODEL_PARAKEET_06B_V3_ID) return "Parakeet 0.6B"
+  if (effective === VOICE_MODEL_NEMOTRON_STREAMING_ID) return "Nemotron Q8"
   if (effective.includes("tiny")) return "Tiny"
   if (effective.includes("base")) return "Base"
   if (effective.includes("small")) return "Small"
@@ -282,7 +293,7 @@ export function collectVoiceWorkspaceVocabulary(
 
   const cappedTerms = repoTerms.slice(0, VOICE_MAX_VOCABULARY_ITEMS)
   const cappedPaths = workspacePaths.slice(0, VOICE_MAX_VOCABULARY_ITEMS)
-  const vocabularyTsv = cappedTerms.map((term, idx) => `${term}\t${idx < 8 ? 3 : 2}`).join("\n")
+  const vocabularyTsv = formatWorkspaceVocabularyTsv(cappedTerms, VOICE_MAX_VOCABULARY_ITEMS)
 
   return {
     repoTerms: cappedTerms,

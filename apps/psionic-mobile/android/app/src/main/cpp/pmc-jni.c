@@ -933,6 +933,132 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitModelPin(
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceExpectedModelBytes(
+    JNIEnv *env, jobject thiz, jbyteArray modelIdUtf8
+) {
+  (void)thiz;
+  bool idNul = false;
+  char *modelId = pmc_dup_nul_utf8_checked(env, modelIdUtf8, &idNul);
+  int64_t expected = (modelId != NULL && !idNul) ? pmc_voice_expected_model_bytes(modelId) : -1;
+  free(modelId);
+  return (jlong)expected;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceChunk64mCount(
+    JNIEnv *env, jobject thiz, jbyteArray modelIdUtf8
+) {
+  (void)thiz;
+  bool idNul = false;
+  char *modelId = pmc_dup_nul_utf8_checked(env, modelIdUtf8, &idNul);
+  int cnt = (modelId != NULL && !idNul) ? pmc_voice_chunk_64m_count(modelId) : 0;
+  free(modelId);
+  return (jint)cnt;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitChunk64m(
+    JNIEnv *env, jobject thiz, jbyteArray modelIdUtf8, jint chunkIdx, jbyteArray chunkSha256Utf8
+) {
+  (void)thiz;
+  bool idNul = false;
+  bool shaNul = false;
+  char *modelId = pmc_dup_nul_utf8_checked(env, modelIdUtf8, &idNul);
+  char *sha256Hex = pmc_dup_nul_utf8_checked(env, chunkSha256Utf8, &shaNul);
+  bool ok = (modelId != NULL && sha256Hex != NULL && !idNul && !shaNul) &&
+      pmc_voice_admit_chunk_64m(modelId, (int)chunkIdx, sha256Hex);
+  free(modelId);
+  free(sha256Hex);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitPackHeadroom(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray modelIdUtf8,
+    jlong availBytes,
+    jlong plannedDirtyBytes,
+    jlong minReserveBytes
+) {
+  (void)thiz;
+  bool idNul = false;
+  char *modelId = pmc_dup_nul_utf8_checked(env, modelIdUtf8, &idNul);
+  bool ok = (modelId != NULL && !idNul) && pmc_voice_admit_pack_headroom(
+      modelId,
+      (int64_t)availBytes,
+      (int64_t)plannedDirtyBytes,
+      (int64_t)minReserveBytes
+  );
+  free(modelId);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitNetworkDownload(
+    JNIEnv *env, jobject thiz, jboolean isMetered, jboolean allowCellular, jboolean hasLocalSeed
+) {
+  (void)env;
+  (void)thiz;
+  return pmc_voice_admit_network_download(
+      isMetered == JNI_TRUE,
+      allowCellular == JNI_TRUE,
+      hasLocalSeed == JNI_TRUE
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceResolveRangeOffset(
+    JNIEnv *env, jobject thiz, jlong existingPartBytes, jlong expectedTotalBytes, jint httpStatus
+) {
+  (void)env;
+  (void)thiz;
+  return (jlong)pmc_voice_resolve_range_offset(
+      (int64_t)existingPartBytes,
+      (int64_t)expectedTotalBytes,
+      (int)httpStatus
+  );
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceIsParakeet25Lang(
+    JNIEnv *env, jobject thiz, jbyteArray langCodeUtf8
+) {
+  (void)thiz;
+  bool langNul = false;
+  char *lang = pmc_dup_nul_utf8_checked(env, langCodeUtf8, &langNul);
+  bool ok = (lang != NULL && !langNul) && pmc_voice_is_parakeet_25_lang(lang);
+  free(lang);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceRecommendDowngrade110m(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray activeModelIdUtf8,
+    jint r0,
+    jint r1,
+    jint r2,
+    jint r3,
+    jint r4
+) {
+  (void)thiz;
+  bool idNul = false;
+  char *activeId = pmc_dup_nul_utf8_checked(env, activeModelIdUtf8, &idNul);
+  bool ok = (activeId != NULL && !idNul) && pmc_voice_recommend_downgrade_110m(
+      activeId,
+      (int)r0,
+      (int)r1,
+      (int)r2,
+      (int)r3,
+      (int)r4
+  );
+  free(activeId);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceAdmitJetsamHeadroom(
     JNIEnv *env, jobject thiz, jlong availBytes, jlong plannedDirtyBytes, jlong minReserveBytes
@@ -1137,6 +1263,12 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceActiveBackendId(JNIEn
   return pmc_cstr_to_jbytes(env, pmc_voice_active_backend_id());
 }
 
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceLastDetectedLanguage(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_voice_last_detected_language());
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceCleanMmapBytes(JNIEnv *env, jobject thiz) {
   (void)env;
@@ -1167,6 +1299,36 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceNotifyBackgroundDrain
   (void)env;
   (void)thiz;
   return (jlong)pmc_voice_notify_background_drain((double)maxWaitMs);
+}
+
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceNotifyForegroundResume(
+    JNIEnv *env, jobject thiz
+) {
+  (void)env;
+  (void)thiz;
+  pmc_voice_notify_foreground_resume();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceBgDrainCount(
+    JNIEnv *env, jobject thiz
+) {
+  (void)env;
+  (void)thiz;
+  return (jlong)pmc_voice_bg_drain_count();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceSetVocabularyTsv(
+    JNIEnv *env, jobject thiz, jbyteArray tsvUtf8
+) {
+  (void)thiz;
+  char *tsv = pmc_dup_nul_utf8(env, tsvUtf8);
+  int dropped = 0;
+  int admitted = pmc_voice_set_vocabulary_tsv(tsv != NULL ? tsv : "", &dropped);
+  free(tsv);
+  return (jint)admitted;
 }
 
 JNIEXPORT void JNICALL

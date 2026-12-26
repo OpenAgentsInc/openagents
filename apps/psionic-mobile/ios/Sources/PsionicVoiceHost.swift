@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import Network
 import Speech
 import UIKit
 
@@ -36,52 +37,98 @@ final class PsionicVoiceHost: @unchecked Sendable {
     struct WhisperPackSpec: Sendable {
         let modelId: String
         let label: String
+        let family: String
         let fileName: String
         let expectedBytes: Int64
         let expectedSha256: String
         let downloadUrl: String
         let multilingual: Bool
+        let minHeadroomBytes: Int64
     }
 
     static let appleSpeechModelId = "apple-speech-ondevice"
+    static let recommendedParakeetModelId = "psionic-parakeet-tdt-110m-q8"
+    static let proParakeetModelId = "psionic-parakeet-tdt-0.6b-v3-q8"
+    static let nemotronStreamingModelId = "psionic-nemotron-streaming-en-q8"
     static let defaultWhisperFallbackModelId = "psionic-whisper-tiny-q5_1"
 
     static let whisperCatalog: [WhisperPackSpec] = [
         WhisperPackSpec(
+            modelId: "psionic-parakeet-tdt-110m-q8",
+            label: "Parakeet 110M Q8",
+            family: "psionic_parakeet",
+            fileName: "psionic-parakeet-tdt-110m-q8.pq8",
+            expectedBytes: 122_847_232,
+            expectedSha256: "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66",
+            downloadUrl: "https://huggingface.co/OpenAgents/psionic-voice/resolve/main/psionic-parakeet-tdt-110m-q8.pq8",
+            multilingual: false,
+            minHeadroomBytes: 350_000_000
+        ),
+        WhisperPackSpec(
+            modelId: "psionic-parakeet-tdt-0.6b-v3-q8",
+            label: "Parakeet 0.6B v3 Q8",
+            family: "psionic_parakeet",
+            fileName: "psionic-parakeet-tdt-0.6b-v3-q8.pq8",
+            expectedBytes: 670_416_896,
+            expectedSha256: "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1",
+            downloadUrl: "https://huggingface.co/OpenAgents/psionic-voice/resolve/main/psionic-parakeet-tdt-0.6b-v3-q8.pq8",
+            multilingual: true,
+            minHeadroomBytes: 1_200_000_000
+        ),
+        WhisperPackSpec(
+            modelId: "psionic-nemotron-streaming-en-q8",
+            label: "Nemotron Stream Q8",
+            family: "psionic_nemotron",
+            fileName: "psionic-nemotron-streaming-en-q8.pq8",
+            expectedBytes: 658_898_944,
+            expectedSha256: "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9",
+            downloadUrl: "https://huggingface.co/OpenAgents/psionic-voice/resolve/main/psionic-nemotron-streaming-en-q8.pq8",
+            multilingual: false,
+            minHeadroomBytes: 1_200_000_000
+        ),
+        WhisperPackSpec(
             modelId: "psionic-whisper-tiny-q5_1",
             label: "Whisper Tiny Q5_1",
+            family: "psionic_whisper",
             fileName: "ggml-tiny-q5_1.bin",
             expectedBytes: 32_152_673,
             expectedSha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
             downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-            multilingual: true
+            multilingual: true,
+            minHeadroomBytes: 67_108_864
         ),
         WhisperPackSpec(
             modelId: "psionic-whisper-tiny-en",
             label: "Whisper Tiny.en",
+            family: "psionic_whisper",
             fileName: "ggml-tiny.en.bin",
             expectedBytes: 77_704_715,
             expectedSha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
             downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
-            multilingual: false
+            multilingual: false,
+            minHeadroomBytes: 67_108_864
         ),
         WhisperPackSpec(
             modelId: "psionic-whisper-base-q5_1",
             label: "Whisper Base Q5_1",
+            family: "psionic_whisper",
             fileName: "ggml-base-q5_1.bin",
             expectedBytes: 59_707_625,
             expectedSha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
             downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
-            multilingual: true
+            multilingual: true,
+            minHeadroomBytes: 67_108_864
         ),
         WhisperPackSpec(
             modelId: "psionic-whisper-small-q5_1",
             label: "Whisper Small Q5_1",
+            family: "psionic_whisper",
             fileName: "ggml-small-q5_1.bin",
             expectedBytes: 190_085_487,
             expectedSha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
             downloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-            multilingual: true
+            multilingual: true,
+            minHeadroomBytes: 350_000_000
         )
     ]
 
@@ -119,22 +166,40 @@ final class PsionicVoiceHost: @unchecked Sendable {
     private var autoCapTriggeredEpoch: UInt64 = 0
 
     private var customVocabularyTerms: [String] = []
+    private var customVocabularyLines: [String] = []
     private var storedWorkspacePaths: [String] = []
     private var lastDecodeMs: Double?
     private var lastRtf: Double?
+    private var recentRtfPermille: [Int32] = []
     private var lastError: String?
+    private var isMeteredPath: Bool = false
+    private var partialPollInFlight: Bool = false
+    private var lastPartialPollAt: CFAbsoluteTime = 0
+    private var lastStablePartial: String = ""
+    private var lastTentativePartial: String = ""
 
     private var audioEngine: AVAudioEngine?
+    private let pathMonitor = NWPathMonitor()
+    private let pathMonitorQueue = DispatchQueue(label: "com.openagents.psioniccode.voice.netpath")
     private var observers: [NSObjectProtocol] = []
     private var lastCoalescedEmitByKind: [String: CFAbsoluteTime] = [:]
 
     private static let minCoalesceIntervalSec: CFAbsoluteTime = 0.050 /* <= 20 Hz */
+    private static let partialPollIntervalSec: CFAbsoluteTime = 0.650 /* 650 ms yielding partial cadence */
 
     init(audioDuplex: AudioDuplexHost? = nil) {
         self.audioDuplex = audioDuplex
         for spec in Self.whisperCatalog {
             packStates[spec.modelId] = PackRuntimeStatus()
         }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let metered = path.usesInterfaceType(.cellular) && (path.isExpensive || path.isConstrained)
+            self.stateLock.withLock {
+                self.isMeteredPath = metered
+            }
+        }
+        pathMonitor.start(queue: pathMonitorQueue)
         registerLifecycleObservers()
         workerQueue.async { [weak self] in
             self?.ensureBootStateInitialized()
@@ -142,6 +207,7 @@ final class PsionicVoiceHost: @unchecked Sendable {
     }
 
     deinit {
+        pathMonitor.cancel()
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -204,6 +270,33 @@ final class PsionicVoiceHost: @unchecked Sendable {
         }
         let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         return (digest, total)
+    }
+
+    private static func verifyChunks64mIfPinned(modelId: String, fileURL: URL) throws -> Bool {
+        let chunkCount = modelId.withCString { pmc_voice_chunk_64m_count($0) }
+        if chunkCount <= 0 { return true }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let sliceCap = 67_108_864
+        for idx in 0..<Int(chunkCount) {
+            var hasher = SHA256()
+            var rem = sliceCap
+            while rem > 0 {
+                let step = min(rem, 1_048_576)
+                let data = try handle.read(upToCount: step) ?? Data()
+                if data.isEmpty { break }
+                hasher.update(data: data)
+                rem -= data.count
+            }
+            let chunkHex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            let ok = modelId.withCString { midC in
+                chunkHex.withCString { shaC in
+                    pmc_voice_admit_chunk_64m(midC, Int32(idx), shaC)
+                }
+            }
+            if !ok { return false }
+        }
+        return true
     }
 
     private func verifyPackOnDisk(_ spec: WhisperPackSpec) -> (verified: Bool, presentBytes: Int64, fileURL: URL?) {
@@ -273,6 +366,7 @@ final class PsionicVoiceHost: @unchecked Sendable {
         }
 
         _ = try? voiceRootDirectoryURL(createIfNeeded: true)
+        loadPersistedVocabularyFromDisk()
 
         var seededPackId: String?
         if let rawSeed = ProcessInfo.processInfo.environment["PSIONIC_VOICE_SEED_MODEL_PATH"]?
@@ -501,6 +595,15 @@ final class PsionicVoiceHost: @unchecked Sendable {
                 self?.handleDidEnterBackground()
             }
         )
+        observers.append(
+            nc.addObserver(
+                forName: UIApplication.willEnterForegroundNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                pmc_voice_notify_foreground_resume()
+            }
+        )
     }
 
     private func handleAudioInterruptionBegan() {
@@ -663,6 +766,8 @@ final class PsionicVoiceHost: @unchecked Sendable {
         let vocabCount = customVocabularyTerms.count
         let decMs = lastDecodeMs
         let rtf = lastRtf
+        let rtfHist = recentRtfPermille
+        let metered = isMeteredPath
         let errStr = lastError
         let snapPacks = packStates
         stateLock.unlock()
@@ -707,14 +812,18 @@ final class PsionicVoiceHost: @unchecked Sendable {
             } else {
                 st = rt.state
             }
+            let chunkCnt = spec.modelId.withCString { Int(pmc_voice_chunk_64m_count($0)) }
             var item: [String: Any] = [
                 "modelId": spec.modelId,
                 "label": spec.label,
-                "family": "psionic_whisper",
+                "family": spec.family,
                 "sizeBytes": spec.expectedBytes,
                 "downloadedBytes": rt.sha256Verified ? spec.expectedBytes : rt.downloadedBytes,
                 "state": st,
                 "sha256Verified": rt.sha256Verified || isLoadedThis,
+                "sha256": spec.expectedSha256,
+                "chunkCount": chunkCnt,
+                "minHeadroomBytes": spec.minHeadroomBytes,
                 "multilingual": spec.multilingual,
                 "builtInZeroDownload": false,
                 "active": activeId == spec.modelId
@@ -725,10 +834,24 @@ final class PsionicVoiceHost: @unchecked Sendable {
             models.append(item)
         }
 
+        let detectedLang = String(cString: pmc_voice_last_detected_language())
+        var downgradeRec = false
+        var medianRtf5: Double?
+        if rtfHist.count >= 5 {
+            let tail = Array(rtfHist.suffix(5))
+            let sorted = tail.sorted()
+            medianRtf5 = Double(sorted[2]) / 1000.0
+            downgradeRec = activeId.withCString { midC in
+                pmc_voice_recommend_downgrade_110m(midC, tail[0], tail[1], tail[2], tail[3], tail[4])
+            }
+        }
+
         var out: [String: Any] = [
             "activeModelId": activeId,
+            "recommendedModelId": Self.recommendedParakeetModelId,
             "preferredBackend": prefBackend,
             "activeBackend": effectiveBackend,
+            "detectedLanguage": detectedLang,
             "micPermission": Self.currentMicPermissionString(),
             "dictationState": dState,
             "activeEpoch": ep,
@@ -739,9 +862,15 @@ final class PsionicVoiceHost: @unchecked Sendable {
             "cleanMmapBytes": pmc_voice_clean_mmap_bytes(),
             "dirtyRssBytes": pmc_voice_sample_dirty_rss_bytes(),
             "availHeadroomBytes": pmc_voice_sample_avail_headroom_bytes(),
+            "bgDrainCount": pmc_voice_bg_drain_count(),
+            "meteredNetwork": metered,
+            "modelChoiceDowngradeRecommended": downgradeRec,
             "vocabularyCount": vocabCount,
             "models": models
         ]
+        if let medianRtf5 {
+            out["medianRtf5"] = medianRtf5
+        }
         if let rtf {
             out["lastRtf"] = rtf
         }
@@ -829,11 +958,40 @@ final class PsionicVoiceHost: @unchecked Sendable {
         }
 
         if !preVerified {
+            let hasSeed = !(seedLocalPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                || (baseUrlOverride?.hasPrefix("http://127.0.0.1:") == true)
+                || (baseUrlOverride?.hasPrefix("http://localhost:") == true)
+            let metered = stateLock.withLock { isMeteredPath }
+            let effectiveAllowCellular = allowCellular ?? false
+            guard pmc_voice_admit_network_download(metered, effectiveAllowCellular, hasSeed) else {
+                let msg = "Connect to Wi-Fi or choose Use mobile data to download \(spec.label)"
+                stateLock.withLock {
+                    packStates[spec.modelId]?.state = "error"
+                    packStates[spec.modelId]?.error = msg
+                    lastError = msg
+                }
+                throw PsionicVoiceError.runtimeFailure(msg)
+            }
+            let availHeadroom = pmc_voice_sample_avail_headroom_bytes()
+            let plannedDirty: Int64 = (spec.minHeadroomBytes >= 1_200_000_000) ? (72 * 1024 * 1024) : (48 * 1024 * 1024)
+            let headroomOk = spec.modelId.withCString { midC in
+                pmc_voice_admit_pack_headroom(midC, availHeadroom, plannedDirty, 67_108_864)
+            }
+            guard headroomOk else {
+                let msg = "Insufficient device memory headroom for \(spec.label)"
+                stateLock.withLock {
+                    packStates[spec.modelId]?.state = "error"
+                    packStates[spec.modelId]?.error = msg
+                    lastError = msg
+                }
+                throw PsionicVoiceError.runtimeFailure(msg)
+            }
+
             try await downloadWhisperPack(
                 spec: spec,
                 packDir: packDir,
                 baseUrlOverride: baseUrlOverride,
-                allowCellular: allowCellular ?? true
+                allowCellular: effectiveAllowCellular || hasSeed
             )
         }
 
@@ -924,15 +1082,22 @@ final class PsionicVoiceHost: @unchecked Sendable {
             guard let http = response as? HTTPURLResponse else {
                 throw PsionicVoiceError.runtimeFailure("Invalid HTTP response downloading \(spec.fileName)")
             }
+            let resolvedOffset = pmc_voice_resolve_range_offset(
+                existingBytes,
+                spec.expectedBytes,
+                Int32(http.statusCode)
+            )
+            guard resolvedOffset >= 0 else {
+                throw PsionicVoiceError.runtimeFailure("Download HTTP \(http.statusCode) for \(spec.fileName)")
+            }
             if http.statusCode == 200 {
                 existingBytes = 0
                 _ = fm.createFile(atPath: partURL.path, contents: nil)
             } else if http.statusCode == 206 {
+                existingBytes = resolvedOffset
                 if !fm.fileExists(atPath: partURL.path) {
                     _ = fm.createFile(atPath: partURL.path, contents: nil)
                 }
-            } else if !(http.statusCode == 416 && existingBytes == spec.expectedBytes) {
-                throw PsionicVoiceError.runtimeFailure("Download HTTP \(http.statusCode) for \(spec.fileName)")
             }
 
             if http.statusCode == 200 || http.statusCode == 206 {
@@ -988,8 +1153,9 @@ final class PsionicVoiceHost: @unchecked Sendable {
                 packStates[spec.modelId]?.state = "verifying"
             }
 
+            let chunksOk = (try? Self.verifyChunks64mIfPinned(modelId: spec.modelId, fileURL: partURL)) ?? false
             let digest = try Self.sha256Hex(of: partURL)
-            guard Self.admitModelPin(modelId: spec.modelId, sha256: digest.hex, bytes: digest.bytes) else {
+            guard chunksOk, Self.admitModelPin(modelId: spec.modelId, sha256: digest.hex, bytes: digest.bytes) else {
                 try? fm.removeItem(at: partURL)
                 throw PsionicVoiceError.runtimeFailure(
                     "SHA-256 verification failed for \(spec.fileName) (got \(digest.hex), \(digest.bytes) B)"
@@ -1063,21 +1229,36 @@ final class PsionicVoiceHost: @unchecked Sendable {
         }) ?? buildStatusSnapshotSync()
     }
 
-    func setVocabulary(
+    private func loadPersistedVocabularyFromDisk() {
+        guard let root = try? voiceRootDirectoryURL(createIfNeeded: false) else { return }
+        let vocabURL = root.appendingPathComponent("vocabulary.tsv")
+        guard let raw = try? String(contentsOf: vocabURL, encoding: .utf8), !raw.isEmpty else { return }
+        applyVocabularyInternal(vocabularyTsv: raw, repoTerms: nil, workspacePaths: nil, persistToDisk: false)
+    }
+
+    private func applyVocabularyInternal(
         vocabularyTsv: String?,
         repoTerms: [String]?,
-        workspacePaths: [String]?
-    ) async -> [String: Any] {
+        workspacePaths: [String]?,
+        persistToDisk: Bool
+    ) {
         var terms: [String] = []
+        var canonicalLines: [String] = []
         var seen = Set<String>()
 
-        func pushTerm(_ raw: String) {
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        func pushTermLine(termRaw: String, soundsRaw: String?) {
+            let t = termRaw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty, t.count <= 64 else { return }
             let key = t.lowercased()
-            if !seen.contains(key), terms.count < 64 {
-                seen.insert(key)
-                terms.append(t)
+            guard !seen.contains(key), terms.count < 64 else { return }
+            seen.insert(key)
+            terms.append(t)
+            let soundsClean = (soundsRaw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isLegacyNumericWeight = !soundsClean.isEmpty && soundsClean.allSatisfy { $0.isNumber }
+            if !soundsClean.isEmpty && !isLegacyNumericWeight {
+                canonicalLines.append("\(t)\t\(soundsClean)")
+            } else {
+                canonicalLines.append(t)
             }
         }
 
@@ -1086,25 +1267,54 @@ final class PsionicVoiceHost: @unchecked Sendable {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
                 let cols = trimmed.components(separatedBy: "\t")
-                let target = (cols.count >= 2 ? cols.last : cols.first) ?? trimmed
-                for piece in target.split(separator: ",") {
-                    pushTerm(String(piece))
-                }
+                let termCol = cols.first ?? trimmed
+                let soundsCol = cols.count >= 2 ? cols[1] : nil
+                pushTermLine(termRaw: termCol, soundsRaw: soundsCol)
             }
         }
         if let repoTerms {
             for term in repoTerms {
-                pushTerm(term)
+                pushTermLine(termRaw: term, soundsRaw: nil)
             }
+        }
+
+        let joinedTsv = canonicalLines.joined(separator: "\n")
+        var dropped: Int32 = 0
+        _ = joinedTsv.withCString { cStr in
+            pmc_voice_set_vocabulary_tsv(cStr, &dropped)
         }
 
         stateLock.withLock {
             customVocabularyTerms = terms
+            customVocabularyLines = canonicalLines
             if let workspacePaths {
                 storedWorkspacePaths = Array(workspacePaths.prefix(512))
             }
         }
-        return await getStatus()
+
+        if persistToDisk, let root = try? voiceRootDirectoryURL(createIfNeeded: true) {
+            var vocabURL = root.appendingPathComponent("vocabulary.tsv")
+            try? joinedTsv.write(to: vocabURL, atomically: true, encoding: .utf8)
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? vocabURL.setResourceValues(rv)
+        }
+    }
+
+    func setVocabulary(
+        vocabularyTsv: String?,
+        repoTerms: [String]?,
+        workspacePaths: [String]?
+    ) async -> [String: Any] {
+        await Task.detached(priority: .userInitiated) { [self] in
+            self.applyVocabularyInternal(
+                vocabularyTsv: vocabularyTsv,
+                repoTerms: repoTerms,
+                workspacePaths: workspacePaths,
+                persistToDisk: true
+            )
+            return await self.getStatus()
+        }.value
     }
 
     // MARK: - Pre-roll Helper
@@ -1158,6 +1368,9 @@ final class PsionicVoiceHost: @unchecked Sendable {
             activeFixtureUrl = nil
             autoCapTriggeredEpoch = 0
             captureStartUptimeMs = Self.uptimeMs()
+            lastPartialPollAt = CFAbsoluteTimeGetCurrent()
+            lastStablePartial = ""
+            lastTentativePartial = ""
 
             var terms = customVocabularyTerms
             if let repoTerms {
@@ -1511,6 +1724,65 @@ final class PsionicVoiceHost: @unchecked Sendable {
             coalesceKey: "dictation_state"
         )
 
+        if !useAppleSpeech {
+            let now = CFAbsoluteTimeGetCurrent()
+            let shouldPollPartial = stateLock.withLock { () -> Bool in
+                guard !partialPollInFlight,
+                      totalSamples >= 14_400,
+                      now - lastPartialPollAt >= Self.partialPollIntervalSec
+                else {
+                    return false
+                }
+                partialPollInFlight = true
+                lastPartialPollAt = now
+                return true
+            }
+            if shouldPollPartial {
+                workerQueue.async { [weak self] in
+                    guard let self else { return }
+                    defer {
+                        self.stateLock.withLock { self.partialPollInFlight = false }
+                    }
+                    var pPtr: UnsafeMutablePointer<CChar>?
+                    var pLen: Int = 0
+                    let rc = pmc_voice_poll_partial_json(epoch, &pPtr, &pLen)
+                    guard rc == 0, let validPtr = pPtr, pLen > 0 else {
+                        if let validPtr = pPtr { pmc_voice_free_string(validPtr) }
+                        return
+                    }
+                    defer { pmc_voice_free_string(validPtr) }
+                    let data = Data(bytes: validPtr, count: pLen)
+                    guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                        return
+                    }
+                    let stable = (obj["stable"] as? String) ?? ""
+                    let tentative = (obj["tentative"] as? String) ?? ""
+                    let shouldEmit = self.stateLock.withLock { () -> Bool in
+                        guard self.activeEpoch == epoch,
+                              self.dictationState == "listening",
+                              stable != self.lastStablePartial || tentative != self.lastTentativePartial
+                        else {
+                            return false
+                        }
+                        self.lastStablePartial = stable
+                        self.lastTentativePartial = tentative
+                        return true
+                    }
+                    if shouldEmit {
+                        self.emitVoiceEvent(
+                            [
+                                "kind": "dictation_partial",
+                                "epoch": epoch,
+                                "stable": stable,
+                                "tentative": tentative
+                            ],
+                            coalesceKey: nil
+                        )
+                    }
+                }
+            }
+        }
+
         if shouldAutoCap {
             Task {
                 _ = try? await self.dictationFinish(
@@ -1713,7 +1985,13 @@ final class PsionicVoiceHost: @unchecked Sendable {
                 }
                 lastDecodeMs = decodeMs
                 if durationMs > 0 {
-                    lastRtf = decodeMs / durationMs
+                    let rtfVal = decodeMs / durationMs
+                    lastRtf = rtfVal
+                    let permille = Int32(max(1, min(10_000, Int((rtfVal * 1000.0).rounded()))))
+                    recentRtfPermille.append(permille)
+                    if recentRtfPermille.count > 5 {
+                        recentRtfPermille.removeFirst(recentRtfPermille.count - 5)
+                    }
                 }
                 lastError = nil
             }
@@ -1729,6 +2007,8 @@ final class PsionicVoiceHost: @unchecked Sendable {
                     "decodeMs": decodeMs,
                     "modelId": (parsed["modelId"] as? String) ?? "",
                     "backend": (parsed["backend"] as? String) ?? "",
+                    "detectedLanguage": (parsed["detectedLanguage"] as? String) ?? "",
+                    "vocabReplacedCount": (parsed["vocabReplacedCount"] as? Int) ?? 0,
                     "silentSkipped": (parsed["silentSkipped"] as? Bool) ?? false,
                     "cappedAt60s": (parsed["cappedAt60s"] as? Bool) ?? false
                 ]

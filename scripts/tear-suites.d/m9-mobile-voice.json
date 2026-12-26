@@ -1,0 +1,5 @@
+{
+  "model": [
+    "apps/psionic-mobile/tests/voiceModelStore.tear.ts"
+  ]
+}

@@ -199,15 +199,47 @@ object PmcNativeBridge {
     ): ByteArray
 
     private external fun nativeVoiceAdmitDownloadUrl(isDebug: Boolean, urlUtf8: ByteArray): Boolean
+    private external fun nativeVoiceExpectedModelBytes(modelIdUtf8: ByteArray): Long
     private external fun nativeVoiceAdmitModelPin(
         modelIdUtf8: ByteArray,
         sha256HexUtf8: ByteArray,
         byteLen: Long
     ): Boolean
+    private external fun nativeVoiceChunk64mCount(modelIdUtf8: ByteArray): Int
+    private external fun nativeVoiceAdmitChunk64m(
+        modelIdUtf8: ByteArray,
+        chunkIdx: Int,
+        chunkSha256Utf8: ByteArray
+    ): Boolean
     private external fun nativeVoiceAdmitJetsamHeadroom(
         availBytes: Long,
         plannedDirtyBytes: Long,
         minReserveBytes: Long
+    ): Boolean
+    private external fun nativeVoiceAdmitPackHeadroom(
+        modelIdUtf8: ByteArray,
+        availBytes: Long,
+        plannedDirtyBytes: Long,
+        minReserveBytes: Long
+    ): Boolean
+    private external fun nativeVoiceAdmitNetworkDownload(
+        isMetered: Boolean,
+        allowCellular: Boolean,
+        hasLocalSeed: Boolean
+    ): Boolean
+    private external fun nativeVoiceResolveRangeOffset(
+        existingPartBytes: Long,
+        expectedTotalBytes: Long,
+        httpStatus: Int
+    ): Long
+    private external fun nativeVoiceIsParakeet25Lang(langCodeUtf8: ByteArray): Boolean
+    private external fun nativeVoiceRecommendDowngrade110m(
+        activeModelIdUtf8: ByteArray,
+        r0: Int,
+        r1: Int,
+        r2: Int,
+        r3: Int,
+        r4: Int
     ): Boolean
     private external fun nativeVoiceClassifyRelease(heldMs: Long): Int
     private external fun nativeVoicePrerollSamples(sampleRateHz: Int): Long
@@ -243,10 +275,14 @@ object PmcNativeBridge {
     private external fun nativeVoiceIsModelLoaded(): Boolean
     private external fun nativeVoiceLoadedModelId(): ByteArray
     private external fun nativeVoiceActiveBackendId(): ByteArray
+    private external fun nativeVoiceLastDetectedLanguage(): ByteArray
     private external fun nativeVoiceCleanMmapBytes(): Long
     private external fun nativeVoiceSampleDirtyRssBytes(): Long
     private external fun nativeVoiceSampleAvailHeadroomBytes(): Long
     private external fun nativeVoiceNotifyBackgroundDrain(maxWaitMs: Double): Long
+    private external fun nativeVoiceNotifyForegroundResume()
+    private external fun nativeVoiceBgDrainCount(): Long
+    private external fun nativeVoiceSetVocabularyTsv(tsvUtf8: ByteArray): Int
     private external fun nativeVoiceFeedPrerollI16(samples: ShortArray, count: Int, inputRateHz: Int)
     private external fun nativeVoiceBeginUtterance(
         epoch: Long,
@@ -849,6 +885,13 @@ object PmcNativeBridge {
             JvmVoiceFallback.admitDownloadUrl(isDebug, url)
         }
 
+    fun voiceExpectedModelBytes(modelId: String): Long =
+        if (nativeLoaded) {
+            nativeVoiceExpectedModelBytes(modelId.toByteArray(Charsets.UTF_8))
+        } else {
+            JvmVoiceFallback.expectedModelBytes(modelId)
+        }
+
     fun voiceAdmitModelPin(modelId: String, sha256Hex: String, byteLen: Long): Boolean =
         if (nativeLoaded) {
             nativeVoiceAdmitModelPin(
@@ -860,6 +903,24 @@ object PmcNativeBridge {
             JvmVoiceFallback.admitModelPin(modelId, sha256Hex, byteLen)
         }
 
+    fun voiceChunk64mCount(modelId: String): Int =
+        if (nativeLoaded) {
+            nativeVoiceChunk64mCount(modelId.toByteArray(Charsets.UTF_8))
+        } else {
+            JvmVoiceFallback.chunk64mCount(modelId)
+        }
+
+    fun voiceAdmitChunk64m(modelId: String, chunkIdx: Int, chunkSha256Hex: String): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceAdmitChunk64m(
+                modelId.toByteArray(Charsets.UTF_8),
+                chunkIdx,
+                chunkSha256Hex.toByteArray(Charsets.UTF_8)
+            )
+        } else {
+            JvmVoiceFallback.admitChunk64m(modelId, chunkIdx, chunkSha256Hex)
+        }
+
     fun voiceAdmitJetsamHeadroom(
         availBytes: Long,
         plannedDirtyBytes: Long,
@@ -868,6 +929,69 @@ object PmcNativeBridge {
         nativeVoiceAdmitJetsamHeadroom(availBytes, plannedDirtyBytes, minReserveBytes)
     } else {
         JvmVoiceFallback.admitJetsamHeadroom(availBytes, plannedDirtyBytes, minReserveBytes)
+    }
+
+    fun voiceAdmitPackHeadroom(
+        modelId: String,
+        availBytes: Long,
+        plannedDirtyBytes: Long,
+        minReserveBytes: Long
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceAdmitPackHeadroom(
+            modelId.toByteArray(Charsets.UTF_8),
+            availBytes,
+            plannedDirtyBytes,
+            minReserveBytes
+        )
+    } else {
+        JvmVoiceFallback.admitPackHeadroom(modelId, availBytes, plannedDirtyBytes, minReserveBytes)
+    }
+
+    fun voiceAdmitNetworkDownload(
+        isMetered: Boolean,
+        allowCellular: Boolean,
+        hasLocalSeed: Boolean
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceAdmitNetworkDownload(isMetered, allowCellular, hasLocalSeed)
+    } else {
+        JvmVoiceFallback.admitNetworkDownload(isMetered, allowCellular, hasLocalSeed)
+    }
+
+    fun voiceResolveRangeOffset(
+        existingPartBytes: Long,
+        expectedTotalBytes: Long,
+        httpStatus: Int
+    ): Long = if (nativeLoaded) {
+        nativeVoiceResolveRangeOffset(existingPartBytes, expectedTotalBytes, httpStatus)
+    } else {
+        JvmVoiceFallback.resolveRangeOffset(existingPartBytes, expectedTotalBytes, httpStatus)
+    }
+
+    fun voiceIsParakeet25Lang(langCode: String): Boolean =
+        if (nativeLoaded) {
+            nativeVoiceIsParakeet25Lang(langCode.toByteArray(Charsets.UTF_8))
+        } else {
+            JvmVoiceFallback.isParakeet25Lang(langCode)
+        }
+
+    fun voiceRecommendDowngrade110m(
+        activeModelId: String,
+        r0: Int,
+        r1: Int,
+        r2: Int,
+        r3: Int,
+        r4: Int
+    ): Boolean = if (nativeLoaded) {
+        nativeVoiceRecommendDowngrade110m(
+            activeModelId.toByteArray(Charsets.UTF_8),
+            r0,
+            r1,
+            r2,
+            r3,
+            r4
+        )
+    } else {
+        JvmVoiceFallback.recommendDowngrade110m(activeModelId, r0, r1, r2, r3, r4)
     }
 
     fun voiceClassifyRelease(heldMs: Long): Int =
@@ -986,6 +1110,9 @@ object PmcNativeBridge {
     fun voiceActiveBackendId(): String =
         if (nativeLoaded) nativeVoiceActiveBackendId().toString(Charsets.UTF_8) else JvmVoiceFallback.activeBackendId()
 
+    fun voiceLastDetectedLanguage(): String =
+        if (nativeLoaded) nativeVoiceLastDetectedLanguage().toString(Charsets.UTF_8) else JvmVoiceFallback.lastDetectedLanguage()
+
     fun voiceCleanMmapBytes(): Long =
         if (nativeLoaded) nativeVoiceCleanMmapBytes() else JvmVoiceFallback.cleanMmapBytes()
 
@@ -997,6 +1124,20 @@ object PmcNativeBridge {
 
     fun voiceNotifyBackgroundDrain(maxWaitMs: Double = 150.0): Long =
         if (nativeLoaded) nativeVoiceNotifyBackgroundDrain(maxWaitMs) else JvmVoiceFallback.notifyBackgroundDrain()
+
+    fun voiceNotifyForegroundResume() {
+        if (nativeLoaded) nativeVoiceNotifyForegroundResume() else JvmVoiceFallback.notifyForegroundResume()
+    }
+
+    fun voiceBgDrainCount(): Long =
+        if (nativeLoaded) nativeVoiceBgDrainCount() else JvmVoiceFallback.bgDrainCount()
+
+    fun voiceSetVocabularyTsv(tsv: String): Int =
+        if (nativeLoaded) {
+            nativeVoiceSetVocabularyTsv(tsv.toByteArray(Charsets.UTF_8))
+        } else {
+            JvmVoiceFallback.setVocabularyTsv(tsv)
+        }
 
     fun voiceFeedPrerollI16(samples: ShortArray, count: Int = samples.size, inputRateHz: Int = 16_000) {
         if (nativeLoaded) {
@@ -1536,10 +1677,57 @@ object PmcNativeBridge {
 
     private object JvmVoiceFallback {
         private val MODEL_PINS: Map<String, Pair<String, Long>> = mapOf(
+            "psionic-parakeet-tdt-110m-q8" to ("6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66" to 122_847_232L),
+            "psionic-parakeet-tdt-0.6b-v3-q8" to ("69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1" to 670_416_896L),
+            "psionic-nemotron-streaming-en-q8" to ("65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9" to 658_898_944L),
             "psionic-whisper-tiny-q5_1" to ("818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7" to 32_152_673L),
+            "psionic-whisper-tiny-en-q5_1" to ("c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b" to 32_166_155L),
             "psionic-whisper-tiny-en" to ("921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f" to 77_704_715L),
             "psionic-whisper-base-q5_1" to ("422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898" to 59_707_625L),
+            "psionic-whisper-base-en" to ("a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002" to 147_964_211L),
             "psionic-whisper-small-q5_1" to ("ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" to 190_085_487L)
+        )
+
+        private val MODEL_CHUNKS_64M: Map<String, List<String>> = mapOf(
+            "psionic-parakeet-tdt-110m-q8" to listOf(
+                "f46f17a1da211bf984e1b0d351e9a6b299462925d2a4ae29f54b262d0a6cee15",
+                "8644221e027c172cd00b06cd19ea576e8277326b53b9e7dfc4849c2f2f3291ba"
+            ),
+            "psionic-parakeet-tdt-0.6b-v3-q8" to listOf(
+                "e5cda003cd3bb659eaab3dca6473087e93a99b9ef33f870d0ffaf7326b4dfa84",
+                "a482cbfd2502ddeaaa6cf4c8af8c4c78f1700b4bcb809ea21a3201fae6ad857f",
+                "d0ec3ea221b51929c2dbcf8a587e8e9fa99e25a1330a7affa9a41eef6d75189f",
+                "095c02974045613845ba891934954f0c7c9f9b2b46a84e5698d77e97425f7c4c",
+                "136435706d387ed96c94d233f369d13f678d4099e4e9e21164308cfc29b29fda",
+                "d4b528475af04c7f32900045ca83af35607f5bab65d1c8fe2ea4d0d9c616b8cc",
+                "93ae18041323d622abf4f3623c016b800ec44fc655d494b4d29c4af2ff85ab32",
+                "b235a93f9f4f864c2049c97c0c3b1eefb16a2d6a18d4f1bac5a9a6f4c8713512",
+                "d90c833b7e43a18fa0198b803954728aff568315ad2637318c49021c211cfcc9",
+                "8828ad016d735d85738418e7df765a1fc454a8f37d578f96c198fc10b9acda6b"
+            ),
+            "psionic-nemotron-streaming-en-q8" to listOf(
+                "8c039b5f3d6e6cc167aacaa00054f7c8428444eebc70faf4bf29c46ad1db86b6",
+                "0c049c08738bb744398f66d9c114b5daadb6e97c74420776bcb9587cde351638",
+                "7519d74309ac9761b58708c49110234115181e16a44ed208075a535fa68a8479",
+                "359207b25d01aaf3d045ee666645993f66b5e392ba9887ca264868b2d701d167",
+                "b0672d42c26ddfad819588404e36852ff77721ac60a6118c742c2d78968b5711",
+                "ce478ab0ba3d660d781aad7d6993c5912f0ec035bae60b936e910e8f8dd3c5b9",
+                "a3e38c5edcfe6e1aa1532a176c11b1ca369bf6f2056bf97bbbcf869c47800c48",
+                "f9c4f04602524a25d56d41c975ce221b90ee4e7ba7d700f1e769e43843b677ac",
+                "52ec94a0de17b37ef9050bc38cd97519fa65719c2ac2b11e3f4d97cd2d62e6e0",
+                "b612c6309d04b9531de65eab04edc509e7630a2ed2ff36d539a0b4bf8dfd5ed3"
+            ),
+            "psionic-whisper-small-q5_1" to listOf(
+                "128eee5fd00af308b5501797fe9d29427c8e999703603afb9b0be03cf8f6855d",
+                "5073fad5aa3de70d65d4a50fb0cc291b599d137ebad3c00147f00cefa0332024",
+                "f98bbf0ecca28c765ce9fb1d077f10b4e3cc1fc9a05b36cd42fbce451a727416"
+            )
+        )
+
+        private val PARAKEET_25_LANGS = setOf(
+            "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
+            "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk",
+            "sl", "es", "sv", "ru", "uk"
         )
 
         private val NEGATION_WORDS = setOf(
@@ -1572,12 +1760,24 @@ object PmcNativeBridge {
             if (url.length < 16 || !JvmCoreFallback.urlCharsSafe(url)) return false
             if (url.startsWith("https://huggingface.co/ggerganov/whisper.cpp/resolve/")) return true
             if (url.startsWith("https://huggingface.co/OpenAgents/")) return true
+            if (url.startsWith("https://huggingface.co/nvidia/")) return true
             if (url.startsWith("https://downloads.openagents.com/")) return true
             return isDebug && (
                 url.startsWith("http://127.0.0.1:") ||
                     url.startsWith("http://localhost:") ||
                     url.startsWith("http://10.0.2.2:")
                 )
+        }
+
+        fun expectedModelBytes(modelId: String): Long = MODEL_PINS[modelId]?.second ?: -1L
+
+        fun chunk64mCount(modelId: String): Int = MODEL_CHUNKS_64M[modelId]?.size ?: 0
+
+        fun admitChunk64m(modelId: String, chunkIdx: Int, chunkSha256Hex: String): Boolean {
+            if (chunkIdx < 0) return false
+            val chunks = MODEL_CHUNKS_64M[modelId] ?: return false
+            if (chunkIdx >= chunks.size) return false
+            return chunks[chunkIdx] == chunkSha256Hex
         }
 
         fun admitJetsamHeadroom(
@@ -1588,6 +1788,48 @@ object PmcNativeBridge {
             if (plannedDirtyBytes < 0L || minReserveBytes < 67_108_864L) return false
             if (availBytes < minReserveBytes) return false
             return availBytes - plannedDirtyBytes >= minReserveBytes
+        }
+
+        fun admitPackHeadroom(
+            modelId: String,
+            availBytes: Long,
+            plannedDirtyBytes: Long,
+            minReserveBytes: Long
+        ): Boolean {
+            if (expectedModelBytes(modelId) < 0L) return false
+            if (modelId == "psionic-parakeet-tdt-0.6b-v3-q8" || modelId == "psionic-nemotron-streaming-en-q8") {
+                if (availBytes < 1_200_000_000L) return false
+            } else if (modelId == "psionic-parakeet-tdt-110m-q8" || modelId == "psionic-whisper-small-q5_1") {
+                if (availBytes < 350_000_000L) return false
+            }
+            return admitJetsamHeadroom(availBytes, plannedDirtyBytes, minReserveBytes)
+        }
+
+        fun admitNetworkDownload(isMetered: Boolean, allowCellular: Boolean, hasLocalSeed: Boolean): Boolean {
+            if (hasLocalSeed) return true
+            if (!isMetered) return true
+            return allowCellular
+        }
+
+        fun resolveRangeOffset(existingPartBytes: Long, expectedTotalBytes: Long, httpStatus: Int): Long {
+            if (expectedTotalBytes <= 0L || existingPartBytes < 0L) return -1L
+            if (httpStatus == 200) return 0L
+            if (httpStatus == 206) {
+                return if (existingPartBytes in 1 until expectedTotalBytes) existingPartBytes else -1L
+            }
+            if (httpStatus == 416 && existingPartBytes == expectedTotalBytes) {
+                return expectedTotalBytes
+            }
+            return -1L
+        }
+
+        fun isParakeet25Lang(langCode: String): Boolean = langCode in PARAKEET_25_LANGS
+
+        fun recommendDowngrade110m(activeModelId: String, r0: Int, r1: Int, r2: Int, r3: Int, r4: Int): Boolean {
+            if (activeModelId != "psionic-parakeet-tdt-0.6b-v3-q8") return false
+            if (r0 <= 0 || r1 <= 0 || r2 <= 0 || r3 <= 0 || r4 <= 0) return false
+            val sorted = intArrayOf(r0, r1, r2, r3, r4).sortedArray()
+            return sorted[2] >= 500
         }
 
         fun admitModelPin(modelId: String, sha256Hex: String, byteLen: Long): Boolean {
@@ -1822,8 +2064,13 @@ object PmcNativeBridge {
             if (!admitModelPin(modelId, sha256Hex, byteLen)) {
                 throw IllegalStateException("#authority rejected model pin for $modelId")
             }
-            if (!JvmCoreFallback.admitJetsamHeadroom(availHeadroomBytes, 42L * 1024L * 1024L, 134_217_728L)) {
-                throw IllegalStateException("Insufficient LMK headroom to load $modelId")
+            val plannedDirty = when (modelId) {
+                "psionic-parakeet-tdt-0.6b-v3-q8", "psionic-nemotron-streaming-en-q8" -> 72L * 1024L * 1024L
+                "psionic-parakeet-tdt-110m-q8" -> 48L * 1024L * 1024L
+                else -> 42L * 1024L * 1024L
+            }
+            if (!admitPackHeadroom(modelId, availHeadroomBytes, plannedDirty, 67_108_864L)) {
+                throw IllegalStateException("Insufficient headroom to load $modelId")
             }
             val file = File(modelFilePath)
             if (!file.isFile || file.length() != byteLen) {
@@ -1832,7 +2079,14 @@ object PmcNativeBridge {
             synchronized(lock) {
                 loadedId = modelId
                 loadedBytes = byteLen
-                activeBackend = if (preferredBackend == VOICE_BACKEND_METAL) "whisper-metal" else "whisper-neon"
+                activeBackend = when {
+                    modelId.startsWith("psionic-parakeet-") ->
+                        if (preferredBackend == VOICE_BACKEND_METAL) "parakeet-metal-pq8" else "parakeet-neon-pq8"
+                    modelId.startsWith("psionic-nemotron-") ->
+                        if (preferredBackend == VOICE_BACKEND_METAL) "nemotron-metal-pq8" else "nemotron-neon-pq8"
+                    else ->
+                        if (preferredBackend == VOICE_BACKEND_METAL) "whisper-metal" else "whisper-neon"
+                }
             }
             return 3.5
         }
@@ -1848,12 +2102,32 @@ object PmcNativeBridge {
         fun isModelLoaded(): Boolean = synchronized(lock) { loadedId.isNotEmpty() }
         fun loadedModelId(): String = synchronized(lock) { loadedId }
         fun activeBackendId(): String = synchronized(lock) { activeBackend }
+        fun lastDetectedLanguage(): String = "en"
         fun cleanMmapBytes(): Long = synchronized(lock) { loadedBytes }
+        fun bgDrainCount(): Long = synchronized(lock) { bgDrainCount }
 
         fun notifyBackgroundDrain(): Long = synchronized(lock) {
             bgDrainCount += 1L
-            if (activeBackend == "whisper-metal") activeBackend = "whisper-neon"
+            activeBackend = when (activeBackend) {
+                "whisper-metal" -> "whisper-neon"
+                "parakeet-metal-pq8" -> "parakeet-neon-pq8"
+                "nemotron-metal-pq8" -> "nemotron-neon-pq8"
+                else -> activeBackend
+            }
             bgDrainCount
+        }
+
+        fun notifyForegroundResume() = synchronized(lock) {
+            // Reopens GPU gate on next utterance/load
+        }
+
+        fun setVocabularyTsv(tsv: String): Int {
+            val lines = tsv.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .take(64)
+                .count()
+            return lines
         }
 
         fun feedPrerollI16(samples: ShortArray, count: Int, inputRateHz: Int) {

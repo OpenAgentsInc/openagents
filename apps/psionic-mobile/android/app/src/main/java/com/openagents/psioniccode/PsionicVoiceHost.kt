@@ -54,61 +54,105 @@ class PsionicVoiceHost(
     data class VoiceModelSpec(
         val modelId: String,
         val label: String,
+        val family: String,
         val fileName: String,
         val expectedBytes: Long,
         val expectedSha256: String,
-        val multilingual: Boolean
+        val multilingual: Boolean,
+        val minHeadroomBytes: Long
     )
 
     companion object {
         const val DEFAULT_MODEL_ID = "psionic-whisper-tiny-q5_1"
+        const val RECOMMENDED_PARAKEET_MODEL_ID = "psionic-parakeet-tdt-110m-q8"
+        const val PRO_PARAKEET_MODEL_ID = "psionic-parakeet-tdt-0.6b-v3-q8"
+        const val NEMOTRON_STREAMING_MODEL_ID = "psionic-nemotron-streaming-en-q8"
         const val MIN_TELEMETRY_INTERVAL_NS = 50_000_000L // 50 ms => <= 20 Hz max WebView telemetry rate
         const val PARTIAL_POLL_INTERVAL_NS = 650_000_000L // 650 ms live partial window poll
-        const val MAX_VOCABULARY_ENTRIES = 256
+        const val MAX_VOCABULARY_ENTRIES = 64
 
         /** Process-wide monotonic utterance epoch matching `pmc_voice.c`'s static cancel fence. */
         private val processEpochCounter = AtomicLong(0L)
 
         private val CANDIDATE_DEFAULT_BASE_URLS = listOf(
+            "https://huggingface.co/OpenAgents/psionic-voice/resolve/main/",
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
             "https://huggingface.co/OpenAgents/psionic-whisper/resolve/main/",
-            "https://downloads.openagents.com/whisper/"
+            "https://downloads.openagents.com/voice/"
         )
 
         private val CAPTURE_RATES_HZ = intArrayOf(16_000, 48_000, 44_100, 24_000, 8_000)
 
         val MODEL_CATALOG: List<VoiceModelSpec> = listOf(
             VoiceModelSpec(
+                modelId = "psionic-parakeet-tdt-110m-q8",
+                label = "Parakeet 110M Q8",
+                family = "psionic_parakeet",
+                fileName = "psionic-parakeet-tdt-110m-q8.pq8",
+                expectedBytes = 122_847_232L,
+                expectedSha256 = "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66",
+                multilingual = false,
+                minHeadroomBytes = 350_000_000L
+            ),
+            VoiceModelSpec(
+                modelId = "psionic-parakeet-tdt-0.6b-v3-q8",
+                label = "Parakeet 0.6B v3 Q8",
+                family = "psionic_parakeet",
+                fileName = "psionic-parakeet-tdt-0.6b-v3-q8.pq8",
+                expectedBytes = 670_416_896L,
+                expectedSha256 = "69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1",
+                multilingual = true,
+                minHeadroomBytes = 1_200_000_000L
+            ),
+            VoiceModelSpec(
+                modelId = "psionic-nemotron-streaming-en-q8",
+                label = "Nemotron Stream Q8",
+                family = "psionic_nemotron",
+                fileName = "psionic-nemotron-streaming-en-q8.pq8",
+                expectedBytes = 658_898_944L,
+                expectedSha256 = "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9",
+                multilingual = false,
+                minHeadroomBytes = 1_200_000_000L
+            ),
+            VoiceModelSpec(
                 modelId = "psionic-whisper-tiny-q5_1",
                 label = "Whisper Tiny Q5_1",
+                family = "psionic_whisper",
                 fileName = "ggml-tiny-q5_1.bin",
                 expectedBytes = 32_152_673L,
                 expectedSha256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
-                multilingual = true
+                multilingual = true,
+                minHeadroomBytes = 67_108_864L
             ),
             VoiceModelSpec(
                 modelId = "psionic-whisper-tiny-en",
                 label = "Whisper Tiny English",
+                family = "psionic_whisper",
                 fileName = "ggml-tiny.en.bin",
                 expectedBytes = 77_704_715L,
                 expectedSha256 = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
-                multilingual = false
+                multilingual = false,
+                minHeadroomBytes = 67_108_864L
             ),
             VoiceModelSpec(
                 modelId = "psionic-whisper-base-q5_1",
                 label = "Whisper Base Q5_1",
+                family = "psionic_whisper",
                 fileName = "ggml-base-q5_1.bin",
                 expectedBytes = 59_707_625L,
                 expectedSha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-                multilingual = true
+                multilingual = true,
+                minHeadroomBytes = 67_108_864L
             ),
             VoiceModelSpec(
                 modelId = "psionic-whisper-small-q5_1",
                 label = "Whisper Small Q5_1",
+                family = "psionic_whisper",
                 fileName = "ggml-small-q5_1.bin",
                 expectedBytes = 190_085_487L,
                 expectedSha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
-                multilingual = true
+                multilingual = true,
+                minHeadroomBytes = 350_000_000L
             )
         )
 
@@ -162,12 +206,15 @@ class PsionicVoiceHost(
     private var keepScreenOnActive: Boolean = false
     private var lastDecodeMs: Double? = null
     private var lastRtf: Double? = null
+    private val recentRtfPermille = ArrayList<Int>(5)
     private var lastError: String? = null
     private var lastStablePartial: String = ""
     private var lastTentativePartial: String = ""
     private var lastTelemetryEmitNs: Long = 0L
     private var lastPartialPollNs: Long = 0L
     private var vocabularyEntries: List<String> = emptyList()
+    var availHeadroomOverrideForTests: Long? = null
+    var meteredCellularOverrideForTests: Boolean? = null
 
     private var captureThread: Thread? = null
     private var audioRecord: AudioRecord? = null
@@ -253,6 +300,10 @@ class PsionicVoiceHost(
         PmcNativeBridge.voiceNotifyBackgroundDrain(150.0)
     }
 
+    fun handleAppForegrounded() {
+        PmcNativeBridge.voiceNotifyForegroundResume()
+    }
+
     private fun updateDictationStateLocked(newState: String) {
         dictationState = newState
         val keepOn = newState in setOf("opening", "listening", "transcribing")
@@ -315,6 +366,7 @@ class PsionicVoiceHost(
     }
 
     private fun sampleAvailableHeadroomBytes(): Long {
+        availHeadroomOverrideForTests?.let { return it }
         val ctx = appContext
         if (ctx != null) {
             try {
@@ -334,6 +386,7 @@ class PsionicVoiceHost(
     }
 
     private fun isMeteredCellularOnly(): Boolean {
+        meteredCellularOverrideForTests?.let { return it }
         val ctx = appContext ?: return false
         return try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -363,6 +416,30 @@ class PsionicVoiceHost(
         }
         val hex = md.digest().joinToString("") { "%02x".format(it) }
         return hex to total
+    }
+
+    private fun verifyChunks64mIfPinned(modelId: String, file: File): Boolean {
+        val chunkCount = PmcNativeBridge.voiceChunk64mCount(modelId)
+        if (chunkCount <= 0) return true
+        val sliceCap = 67_108_864
+        val buf = ByteArray(1024 * 1024)
+        FileInputStream(file).use { fis ->
+            for (idx in 0 until chunkCount) {
+                val md = MessageDigest.getInstance("SHA-256")
+                var rem = sliceCap
+                while (rem > 0) {
+                    val n = fis.read(buf, 0, minOf(rem, buf.size))
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                    rem -= n
+                }
+                val chunkHex = md.digest().joinToString("") { "%02x".format(it) }
+                if (!PmcNativeBridge.voiceAdmitChunk64m(modelId, idx, chunkHex)) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private fun refreshVerifiedPacksOnDisk() {
@@ -416,6 +493,7 @@ class PsionicVoiceHost(
         var vocabSize: Int
         var decMs: Double?
         var rtf: Double?
+        var rtfSnap: IntArray
         var err: String?
         val modelsArr = JSONArray()
 
@@ -430,18 +508,23 @@ class PsionicVoiceHost(
             vocabSize = vocabularyEntries.size
             decMs = lastDecodeMs
             rtf = lastRtf
+            rtfSnap = recentRtfPermille.toIntArray()
             err = lastError
 
             for (spec in MODEL_CATALOG) {
                 val st = packStates[spec.modelId] ?: PackRuntimeState()
+                val chunkCnt = PmcNativeBridge.voiceChunk64mCount(spec.modelId)
                 val summary = JSONObject()
                     .put("modelId", spec.modelId)
                     .put("label", spec.label)
-                    .put("family", "psionic_whisper")
+                    .put("family", spec.family)
                     .put("sizeBytes", spec.expectedBytes)
                     .put("downloadedBytes", st.downloadedBytes)
                     .put("state", st.state)
                     .put("sha256Verified", st.sha256Verified)
+                    .put("sha256", spec.expectedSha256)
+                    .put("chunkCount", chunkCnt)
+                    .put("minHeadroomBytes", spec.minHeadroomBytes)
                     .put("multilingual", spec.multilingual)
                     .put("builtInZeroDownload", false)
                     .put("active", spec.modelId == actId)
@@ -452,10 +535,23 @@ class PsionicVoiceHost(
             }
         }
 
+        var medianRtf5: Double? = null
+        var downgradeRec = false
+        if (rtfSnap.size >= 5) {
+            val tail = rtfSnap.takeLast(5)
+            val sorted = tail.sorted()
+            medianRtf5 = sorted[2].toDouble() / 1000.0
+            downgradeRec = PmcNativeBridge.voiceRecommendDowngrade110m(
+                actId, tail[0], tail[1], tail[2], tail[3], tail[4]
+            )
+        }
+
         val out = JSONObject()
             .put("activeModelId", actId)
+            .put("recommendedModelId", RECOMMENDED_PARAKEET_MODEL_ID)
             .put("preferredBackend", prefMode)
             .put("activeBackend", nativeBackend)
+            .put("detectedLanguage", PmcNativeBridge.voiceLastDetectedLanguage())
             .put("micPermission", micPerm)
             .put("dictationState", dictState)
             .put("activeEpoch", curEpoch)
@@ -466,8 +562,12 @@ class PsionicVoiceHost(
             .put("cleanMmapBytes", PmcNativeBridge.voiceCleanMmapBytes())
             .put("dirtyRssBytes", PmcNativeBridge.voiceSampleDirtyRssBytes())
             .put("availHeadroomBytes", sampleAvailableHeadroomBytes())
+            .put("bgDrainCount", PmcNativeBridge.voiceBgDrainCount())
+            .put("meteredNetwork", isMeteredCellularOnly())
+            .put("modelChoiceDowngradeRecommended", downgradeRec)
             .put("vocabularyCount", vocabSize)
             .put("models", modelsArr)
+        if (medianRtf5 != null) out.put("medianRtf5", medianRtf5)
         if (rtf != null) out.put("lastRtf", rtf)
         if (decMs != null) out.put("lastDecodeMs", decMs)
         if (!err.isNullOrEmpty()) out.put("lastError", err)
@@ -495,7 +595,7 @@ class PsionicVoiceHost(
     private fun resolveDownloadUrl(spec: VoiceModelSpec, baseUrlOverride: String?): String {
         val explicit = baseUrlOverride?.trim()?.takeIf { it.isNotEmpty() }
         if (explicit != null) {
-            val fullUrl = if (explicit.endsWith(".bin")) {
+            val fullUrl = if (explicit.endsWith(".bin") || explicit.endsWith(".pq8")) {
                 explicit
             } else if (explicit.endsWith("/")) {
                 explicit + spec.fileName
@@ -507,7 +607,16 @@ class PsionicVoiceHost(
             }
             return fullUrl
         }
-        for (base in CANDIDATE_DEFAULT_BASE_URLS) {
+        val preferredBases = if (spec.family == "psionic_whisper") {
+            listOf(
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
+                "https://huggingface.co/OpenAgents/psionic-whisper/resolve/main/",
+                "https://downloads.openagents.com/voice/"
+            )
+        } else {
+            CANDIDATE_DEFAULT_BASE_URLS
+        }
+        for (base in preferredBases) {
             val candidate = base + spec.fileName
             if (PmcNativeBridge.voiceAdmitDownloadUrl(isDebugBuild, candidate)) {
                 return candidate
@@ -552,8 +661,17 @@ class PsionicVoiceHost(
         }
 
         if (!verifiedOnDisk) {
-            if (!allowCellular && seedLocalPath.isNullOrBlank() && baseUrlOverride.isNullOrBlank() && isMeteredCellularOnly()) {
-                throw IllegalStateException("Enable cellular downloads or connect to Wi-Fi to download ${spec.label}")
+            val hasLocalSeed = !seedLocalPath.isNullOrBlank() ||
+                (baseUrlOverride?.startsWith("http://127.0.0.1:") == true) ||
+                (baseUrlOverride?.startsWith("http://localhost:") == true) ||
+                (baseUrlOverride?.startsWith("http://10.0.2.2:") == true)
+            if (!PmcNativeBridge.voiceAdmitNetworkDownload(isMeteredCellularOnly(), allowCellular, hasLocalSeed)) {
+                throw IllegalStateException("Connect to Wi-Fi or choose Use mobile data to download ${spec.label}")
+            }
+            val avail = sampleAvailableHeadroomBytes()
+            val plannedDirty = if (spec.minHeadroomBytes >= 1_200_000_000L) 72L * 1024L * 1024L else 48L * 1024L * 1024L
+            if (!PmcNativeBridge.voiceAdmitPackHeadroom(spec.modelId, avail, plannedDirty, 67_108_864L)) {
+                throw IllegalStateException("Insufficient headroom to download or load ${spec.label}")
             }
 
             val fullUrl = resolveDownloadUrl(spec, baseUrlOverride)
@@ -584,11 +702,12 @@ class PsionicVoiceHost(
 
                 httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                     val code = resp.code
-                    if (code != 200 && code != 206 && !(code == 416 && existing == spec.expectedBytes)) {
+                    val resolvedOffset = PmcNativeBridge.voiceResolveRangeOffset(existing, spec.expectedBytes, code)
+                    if (resolvedOffset < 0L) {
                         throw IllegalStateException("Voice pack download HTTP $code on ${spec.fileName}")
                     }
                     if (code == 200 || code == 206) {
-                        if (code == 200) existing = 0L
+                        existing = resolvedOffset
                         RandomAccessFile(partFile, "rw").use { raf ->
                             if (code == 206) {
                                 raf.seek(existing)
@@ -632,8 +751,10 @@ class PsionicVoiceHost(
                 synchronized(lock) {
                     packStates[spec.modelId]?.state = "verifying"
                 }
+                val chunksOk = verifyChunks64mIfPinned(spec.modelId, partFile)
                 val (partHex, partLen) = sha256Hex(partFile)
-                if (partLen != spec.expectedBytes ||
+                if (!chunksOk ||
+                    partLen != spec.expectedBytes ||
                     partHex != spec.expectedSha256 ||
                     !PmcNativeBridge.voiceAdmitModelPin(spec.modelId, partHex, partLen)
                 ) {
@@ -759,9 +880,11 @@ class PsionicVoiceHost(
         synchronized(lock) {
             vocabularyEntries = entries
         }
+        val joined = entries.joinToString("\n")
+        PmcNativeBridge.voiceSetVocabularyTsv(joined)
         runCatching {
             val dir = voiceModelsDirectory(createIfNeeded = true)
-            File(dir, "vocabulary.tsv").writeText(entries.joinToString("\n"), Charsets.UTF_8)
+            File(dir, "vocabulary.tsv").writeText(joined, Charsets.UTF_8)
         }
         return getStatus()
     }
@@ -777,6 +900,7 @@ class PsionicVoiceHost(
                 synchronized(lock) {
                     vocabularyEntries = entries
                 }
+                PmcNativeBridge.voiceSetVocabularyTsv(entries.joinToString("\n"))
             }
         }
     }
@@ -1313,7 +1437,13 @@ class PsionicVoiceHost(
                 val decMs = parsed.optDouble("decodeMs", 0.0)
                 lastDecodeMs = decMs
                 if (durMs > 0.0) {
-                    lastRtf = decMs / durMs
+                    val rtfVal = decMs / durMs
+                    lastRtf = rtfVal
+                    val permille = (rtfVal * 1000.0).toInt().coerceIn(1, 10_000)
+                    recentRtfPermille.add(permille)
+                    while (recentRtfPermille.size > 5) {
+                        recentRtfPermille.removeAt(0)
+                    }
                 }
                 updateDictationStateLocked("idle")
             } else if (resolvedEpoch == activeEpoch) {
@@ -1341,6 +1471,8 @@ class PsionicVoiceHost(
                 .put("decodeMs", parsed.optDouble("decodeMs", 0.0))
                 .put("modelId", parsed.optString("modelId", DEFAULT_MODEL_ID))
                 .put("backend", parsed.optString("backend", "whisper-neon"))
+                .put("detectedLanguage", parsed.optString("detectedLanguage", ""))
+                .put("vocabReplacedCount", parsed.optInt("vocabReplacedCount", 0))
                 .put("silentSkipped", parsed.optBoolean("silentSkipped", false))
                 .put("cappedAt60s", parsed.optBoolean("cappedAt60s", false)),
             coalesceTelemetry = false

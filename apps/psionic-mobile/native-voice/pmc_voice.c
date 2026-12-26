@@ -10,6 +10,11 @@
 
 #include "pmc_voice.h"
 #include "voice_whisper_bundle.h"
+#include "parakeet-pq8.h"
+#include "psionic-incremental.h"
+#if defined(__APPLE__) && defined(PSIONIC_PARAKEET_METAL)
+#include "parakeet-metal-source.h"
+#endif
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -437,6 +442,41 @@ int64_t cxwh_slots(
     return 0;
 }
 
+/* Unused F32 Parakeet GPU/thread stubs referenced by parakeet/rescore.coax
+   (mobile uses .pq8 pkr_rescore_pq8 + cxpk_pq8_* hooks in parakeet-pq8.c). */
+_Bool pkq_read(coax_v_f32 v) {
+    (void)v;
+    return 0;
+}
+
+_Bool pkq_launch(
+    int64_t kind, int64_t items,
+    int64_t n0, int64_t n1, int64_t n2, int64_t n3,
+    int64_t n4, int64_t n5, int64_t n6, int64_t n7,
+    float scale,
+    coax_v_f32 a, coax_v_f32 b, coax_v_f32 c,
+    coax_v_f32 d, coax_v_f32 e, coax_v_f32 f
+) {
+    (void)kind; (void)items;
+    (void)n0; (void)n1; (void)n2; (void)n3;
+    (void)n4; (void)n5; (void)n6; (void)n7;
+    (void)scale;
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    return 0;
+}
+
+_Bool cxpk_dot(
+    int64_t rows, int64_t cols,
+    coax_v_f32 w, coax_v_f32 x, coax_v_f32 bias,
+    _Bool second,
+    coax_v_f32 w2, coax_v_f32 x2, coax_v_f32 bias2,
+    coax_v_f32 out
+) {
+    (void)rows; (void)cols; (void)w; (void)x; (void)bias;
+    (void)second; (void)w2; (void)x2; (void)bias2; (void)out;
+    return 0;
+}
+
 /* ============================================================================
    3. `#authority` Policy, FSM & Dictation Cleanup Wrappers
    ============================================================================ */
@@ -446,9 +486,26 @@ bool pmc_voice_admit_download_url(bool is_debug, const char *url) {
     return vmp_admit_download_url(is_debug, pv_str(url)) ? true : false;
 }
 
+int64_t pmc_voice_expected_model_bytes(const char *model_id) {
+    if (!model_id) return -1;
+    return vmp_expected_model_bytes(pv_str(model_id));
+}
+
 bool pmc_voice_admit_model_pin(const char *model_id, const char *sha256_hex, int64_t byte_len) {
     if (!model_id || !sha256_hex) return false;
     return vmp_admit_model_pin(pv_str(model_id), pv_str(sha256_hex), byte_len) ? true : false;
+}
+
+int pmc_voice_chunk_64m_count(const char *model_id) {
+    if (!model_id) return 0;
+    return (int)vmp_chunk_64m_count(pv_str(model_id));
+}
+
+bool pmc_voice_admit_chunk_64m(const char *model_id, int chunk_idx, const char *chunk_sha256_hex) {
+    if (!model_id || !chunk_sha256_hex) return false;
+    return vmp_admit_chunk_64m(pv_str(model_id), (int64_t)chunk_idx, pv_str(chunk_sha256_hex))
+        ? true
+        : false;
 }
 
 bool pmc_voice_admit_jetsam_headroom(
@@ -457,6 +514,57 @@ bool pmc_voice_admit_jetsam_headroom(
     int64_t min_reserve_bytes
 ) {
     return vmp_admit_jetsam_headroom(avail_bytes, planned_dirty_bytes, min_reserve_bytes) ? true : false;
+}
+
+bool pmc_voice_admit_pack_headroom(
+    const char *model_id,
+    int64_t avail_bytes,
+    int64_t planned_dirty_bytes,
+    int64_t min_reserve_bytes
+) {
+    if (!model_id) return false;
+    return vmp_admit_pack_headroom(
+        pv_str(model_id),
+        avail_bytes,
+        planned_dirty_bytes,
+        min_reserve_bytes
+    ) ? true : false;
+}
+
+bool pmc_voice_admit_network_download(bool is_metered, bool allow_cellular, bool has_local_seed) {
+    return vmp_admit_network_download(is_metered, allow_cellular, has_local_seed) ? true : false;
+}
+
+int64_t pmc_voice_resolve_range_offset(
+    int64_t existing_part_bytes,
+    int64_t expected_total_bytes,
+    int http_status
+) {
+    return vmp_resolve_range_offset(existing_part_bytes, expected_total_bytes, (int64_t)http_status);
+}
+
+bool pmc_voice_is_parakeet_25_lang(const char *lang_code) {
+    if (!lang_code) return false;
+    return vmp_is_parakeet_25_lang(pv_str(lang_code)) ? true : false;
+}
+
+bool pmc_voice_recommend_downgrade_110m(
+    const char *active_model_id,
+    int r0,
+    int r1,
+    int r2,
+    int r3,
+    int r4
+) {
+    if (!active_model_id) return false;
+    return vmp_recommend_downgrade_110m(
+        pv_str(active_model_id),
+        (int64_t)r0,
+        (int64_t)r1,
+        (int64_t)r2,
+        (int64_t)r3,
+        (int64_t)r4
+    ) ? true : false;
 }
 
 int pmc_voice_classify_release(int64_t held_ms) {
@@ -637,12 +745,133 @@ typedef struct {
     int64_t         *vocab;
 } PvWhisperModel;
 
-static pthread_mutex_t g_whisper_mu     = PTHREAD_MUTEX_INITIALIZER;
-static PvWhisperModel *g_whisper        = NULL;
-static char            g_loaded_id[96]  = "";
-static char            g_backend_id[32] = "none";
-static _Atomic int64_t g_mmap_bytes     = 0;
-static _Atomic int64_t g_bg_drain_count = 0;
+enum {
+    PV_ENGINE_NONE        = 0,
+    PV_ENGINE_WHISPER     = 1,
+    PV_ENGINE_PARAKEET    = 2,
+    PV_ENGINE_INCREMENTAL = 3
+};
+
+static pthread_mutex_t      g_whisper_mu         = PTHREAD_MUTEX_INITIALIZER;
+static int                  g_engine_kind        = PV_ENGINE_NONE;
+static PvWhisperModel      *g_whisper            = NULL;
+static pk_pq8_engine       *g_parakeet           = NULL;
+static psionic_incremental *g_incremental        = NULL;
+static coax_t_PkvList      *g_parakeet_vocab     = NULL;
+static char                *g_raw_vocab_tsv      = NULL;
+static char                 g_loaded_id[96]      = "";
+static char                 g_loaded_path[1024]  = "";
+static char                 g_backend_id[32]     = "none";
+static char                 g_detected_lang[16]  = "en";
+static char                *g_prev_partial_text  = NULL;
+static uint64_t             g_prev_partial_epoch = 0;
+static uint64_t             g_inc_active_epoch   = 0;
+static uint64_t             g_inc_next_seq       = 0;
+static size_t               g_inc_pushed_samples = 0;
+static _Atomic int64_t      g_mmap_bytes         = 0;
+static _Atomic int64_t      g_bg_drain_count     = 0;
+
+static bool pv_is_parakeet_id(const char *model_id) {
+    return model_id != NULL && (
+        strcmp(model_id, "psionic-parakeet-tdt-110m-q8") == 0 ||
+        strcmp(model_id, "psionic-parakeet-tdt-0.6b-v3-q8") == 0
+    );
+}
+
+static bool pv_is_incremental_id(const char *model_id) {
+    return model_id != NULL && strcmp(model_id, "psionic-nemotron-streaming-en-q8") == 0;
+}
+
+static int pv_map_pq8_backend_pref(int preferred_backend) {
+    if (preferred_backend == PMC_VOICE_BACKEND_METAL) return 1;
+    if (preferred_backend == PMC_VOICE_BACKEND_NEON)  return 0;
+    return 2; /* auto: Apple Metal if available, else ARM64 +dotprod NEON / CPU */
+}
+
+static const char *pv_cpu_backend_label(void) {
+#if defined(__aarch64__) || defined(__ARM_NEON) || defined(__ARM_NEON__)
+    return "neon";
+#else
+    return "cpu";
+#endif
+}
+
+/* Normalizes vocabulary TSV so legacy `TERM\t<digits>` lines strip the numeric weight
+   column while valid `TERM\tSOUNDS|LIKE` spellings pass straight through to pkv_load_workspace. */
+static char *pv_normalize_vocab_tsv(const char *tsv_utf8, size_t *out_len) {
+    if (out_len) *out_len = 0;
+    if (!tsv_utf8 || tsv_utf8[0] == '\0') {
+        char *e = pv_strdup_safe("");
+        return e;
+    }
+    size_t in_len = strlen(tsv_utf8);
+    if (in_len > 65536) in_len = 65536;
+    char *out = (char *)malloc(in_len + 2);
+    if (!out) return NULL;
+    size_t o = 0;
+    size_t line_start = 0;
+    for (size_t i = 0; i <= in_len; i++) {
+        if (i < in_len && tsv_utf8[i] != '\n') continue;
+        size_t line_end = i;
+        if (line_end > line_start && tsv_utf8[line_end - 1] == '\r') line_end--;
+        const char *line = tsv_utf8 + line_start;
+        size_t len = line_end - line_start;
+        line_start = i + 1;
+        if (len == 0) continue;
+        const char *tab = (const char *)memchr(line, '\t', len);
+        if (tab != NULL) {
+            size_t col2_len = (size_t)((line + len) - (tab + 1));
+            bool all_digits = col2_len > 0;
+            for (size_t k = 0; k < col2_len; k++) {
+                char ch = tab[1 + k];
+                if (ch < '0' || ch > '9') { all_digits = false; break; }
+            }
+            if (all_digits) {
+                len = (size_t)(tab - line);
+            }
+        }
+        if (len > 0) {
+            memcpy(out + o, line, len);
+            o += len;
+            out[o++] = '\n';
+        }
+    }
+    out[o] = '\0';
+    if (out_len) *out_len = o;
+    return out;
+}
+
+static int pv_reload_parakeet_vocab_locked(int *out_dropped) {
+    if (out_dropped) *out_dropped = 0;
+    if (!g_parakeet) return 0;
+    if (!g_parakeet_vocab) {
+        g_parakeet_vocab = (coax_t_PkvList *)calloc(1, sizeof(coax_t_PkvList));
+        if (!g_parakeet_vocab) return -1;
+    }
+    memset(g_parakeet_vocab, 0, sizeof(*g_parakeet_vocab));
+    if (!g_raw_vocab_tsv || g_raw_vocab_tsv[0] == '\0') {
+        return 0;
+    }
+    size_t norm_n = 0;
+    char *norm = pv_normalize_vocab_tsv(g_raw_vocab_tsv, &norm_n);
+    if (!norm) return -1;
+    coax_v_string pieces = pk_pq8_pieces(g_parakeet);
+    int64_t res[3] = {0, 0, 0};
+    int st = (int)pkv_load_workspace(
+        (coax_rv_u8){(const uint8_t *)norm, (int64_t)norm_n},
+        pieces,
+        (coax_v_t_PkvList){g_parakeet_vocab, 1},
+        (coax_v_s64){res, 3}
+    );
+    pv_secure_zero(norm, norm_n);
+    free(norm);
+    if (st != 0) {
+        memset(g_parakeet_vocab, 0, sizeof(*g_parakeet_vocab));
+        return -1;
+    }
+    if (out_dropped) *out_dropped = (int)res[2];
+    return (int)res[1];
+}
 
 static void pv_destroy_whisper_model(PvWhisperModel *wm) {
     if (!wm) return;
@@ -659,6 +888,34 @@ static void pv_destroy_whisper_model(PvWhisperModel *wm) {
         munmap(wm->mmap_base, wm->mmap_bytes);
     }
     free(wm);
+}
+
+static void pv_unload_all_engines_locked(void) {
+    if (g_whisper != NULL) {
+        pv_destroy_whisper_model(g_whisper);
+        g_whisper = NULL;
+    }
+    if (g_parakeet != NULL) {
+        pk_pq8_close(g_parakeet);
+        g_parakeet = NULL;
+    }
+    if (g_incremental != NULL) {
+        psionic_incremental_close(g_incremental);
+        g_incremental = NULL;
+    }
+    if (g_parakeet_vocab != NULL) {
+        pv_secure_zero(g_parakeet_vocab, sizeof(*g_parakeet_vocab));
+        free(g_parakeet_vocab);
+        g_parakeet_vocab = NULL;
+    }
+    g_engine_kind = PV_ENGINE_NONE;
+    g_loaded_id[0] = '\0';
+    g_loaded_path[0] = '\0';
+    snprintf(g_backend_id, sizeof(g_backend_id), "%s", "none");
+    g_inc_active_epoch = 0;
+    g_inc_next_seq = 0;
+    g_inc_pushed_samples = 0;
+    atomic_store(&g_mmap_bytes, 0);
 }
 
 static coax_t_WeStatus pv_load_weights(
@@ -701,7 +958,7 @@ int pmc_voice_load_model(
     if (err && err_cap > 0) err[0] = '\0';
 
     if (!model_id || !model_file_path || !sha256_hex || byte_len <= 0) {
-        pv_set_err(err, err_cap, "Invalid Whisper model load arguments");
+        pv_set_err(err, err_cap, "Invalid voice model load arguments");
         return -1;
     }
     if (!pmc_voice_admit_model_pin(model_id, sha256_hex, byte_len)) {
@@ -709,24 +966,119 @@ int pmc_voice_load_model(
         return -1;
     }
 
+    int64_t avail = avail_headroom_bytes > 0
+        ? avail_headroom_bytes
+        : pmc_voice_sample_avail_headroom_bytes();
+
     double t0 = pv_now_ms();
     pthread_mutex_lock(&g_whisper_mu);
 
-    if (g_whisper != NULL &&
-        strcmp(g_whisper->model_id, model_id) == 0 &&
-        strcmp(g_whisper->file_path, model_file_path) == 0 &&
-        (int64_t)g_whisper->mmap_bytes == byte_len) {
+    if (g_engine_kind != PV_ENGINE_NONE &&
+        strcmp(g_loaded_id, model_id) == 0 &&
+        strcmp(g_loaded_path, model_file_path) == 0 &&
+        atomic_load(&g_mmap_bytes) == byte_len) {
         pthread_mutex_unlock(&g_whisper_mu);
         return 0;
     }
 
-    if (g_whisper != NULL) {
-        pv_destroy_whisper_model(g_whisper);
-        g_whisper = NULL;
-        g_loaded_id[0] = '\0';
-        snprintf(g_backend_id, sizeof(g_backend_id), "%s", "none");
-        atomic_store(&g_mmap_bytes, 0);
+    struct stat st_check;
+    if (stat(model_file_path, &st_check) != 0 || (int64_t)st_check.st_size != byte_len) {
+        pthread_mutex_unlock(&g_whisper_mu);
+        pv_set_err(err, err_cap, "Cannot stat voice model or size mismatch: %s", model_file_path);
+        return -1;
     }
+
+    /* 1. Parakeet .pq8 (110m-q8 / 0.6b-v3-q8) clean mmap + Metal/NEON engine */
+    if (pv_is_parakeet_id(model_id)) {
+        int64_t planned_dirty = strcmp(model_id, "psionic-parakeet-tdt-0.6b-v3-q8") == 0
+            ? (32LL * 1024LL * 1024LL)
+            : (16LL * 1024LL * 1024LL);
+        if (!pmc_voice_admit_pack_headroom(model_id, avail, planned_dirty, PV_MIN_RESERVE_BYTES)) {
+            pthread_mutex_unlock(&g_whisper_mu);
+            pv_set_err(
+                err,
+                err_cap,
+                "Insufficient OS memory headroom for %s (%lld B avail)",
+                model_id,
+                (long long)avail
+            );
+            return -1;
+        }
+        pv_unload_all_engines_locked();
+        char pq8_err[512] = {0};
+        pk_pq8_engine *eng = pk_pq8_open(
+            model_file_path,
+            pv_map_pq8_backend_pref(preferred_backend),
+            pq8_err,
+            sizeof(pq8_err)
+        );
+        if (!eng) {
+            pthread_mutex_unlock(&g_whisper_mu);
+            pv_set_err(err, err_cap, "%s", pq8_err[0] ? pq8_err : "Failed opening Parakeet .pq8 pack");
+            return -1;
+        }
+        g_parakeet = eng;
+        g_engine_kind = PV_ENGINE_PARAKEET;
+        snprintf(g_loaded_id, sizeof(g_loaded_id), "%s", model_id);
+        snprintf(g_loaded_path, sizeof(g_loaded_path), "%s", model_file_path);
+        snprintf(
+            g_backend_id,
+            sizeof(g_backend_id),
+            "%s",
+            pk_pq8_device(eng) == 1 ? "metal" : pv_cpu_backend_label()
+        );
+        atomic_store(&g_mmap_bytes, pk_pq8_clean_mmap_bytes(eng));
+        (void)pv_reload_parakeet_vocab_locked(NULL);
+        double elapsed = pv_now_ms() - t0;
+        pthread_mutex_unlock(&g_whisper_mu);
+        if (out_load_ms) *out_load_ms = elapsed;
+        return 0;
+    }
+
+    /* 2. Causal 160 ms Nemotron .pq8 streaming engine (psionic-nemotron-streaming-en-q8) */
+    if (pv_is_incremental_id(model_id)) {
+        int64_t planned_dirty = 48LL * 1024LL * 1024LL;
+        if (!pmc_voice_admit_pack_headroom(model_id, avail, planned_dirty, PV_MIN_RESERVE_BYTES)) {
+            pthread_mutex_unlock(&g_whisper_mu);
+            pv_set_err(
+                err,
+                err_cap,
+                "Insufficient OS memory headroom for %s (%lld B avail)",
+                model_id,
+                (long long)avail
+            );
+            return -1;
+        }
+        pv_unload_all_engines_locked();
+        char inc_err[512] = {0};
+        psionic_incremental *inc = psionic_incremental_open_pq8(
+            model_file_path,
+            pv_map_pq8_backend_pref(preferred_backend),
+            inc_err,
+            (int64_t)sizeof(inc_err)
+        );
+        if (!inc) {
+            pthread_mutex_unlock(&g_whisper_mu);
+            pv_set_err(err, err_cap, "%s", inc_err[0] ? inc_err : "Failed opening Nemotron .pq8 pack");
+            return -1;
+        }
+        int64_t mem_info[4] = {0, 0, 0, 0};
+        (void)psionic_incremental_memory(inc, mem_info);
+        bool on_gpu = mem_info[2] > 0 || mem_info[3] > 0;
+        g_incremental = inc;
+        g_engine_kind = PV_ENGINE_INCREMENTAL;
+        snprintf(g_loaded_id, sizeof(g_loaded_id), "%s", model_id);
+        snprintf(g_loaded_path, sizeof(g_loaded_path), "%s", model_file_path);
+        snprintf(g_backend_id, sizeof(g_backend_id), "%s", on_gpu ? "metal" : pv_cpu_backend_label());
+        atomic_store(&g_mmap_bytes, psionic_incremental_clean_mmap_bytes(inc));
+        double elapsed = pv_now_ms() - t0;
+        pthread_mutex_unlock(&g_whisper_mu);
+        if (out_load_ms) *out_load_ms = elapsed;
+        return 0;
+    }
+
+    /* 3. Whisper ggml q5_1 / .en clean mmap engine */
+    pv_unload_all_engines_locked();
 
     int fd = open(model_file_path, O_RDONLY);
     struct stat st;
@@ -791,11 +1143,8 @@ int pmc_voice_load_model(
         return -1;
     }
 
-    int64_t avail = avail_headroom_bytes > 0
-        ? avail_headroom_bytes
-        : pmc_voice_sample_avail_headroom_bytes();
     int64_t planned_dirty = (wm->net.weights + wm->net.work.total) * (int64_t)sizeof(float);
-    if (!pmc_voice_admit_jetsam_headroom(avail, planned_dirty, PV_MIN_RESERVE_BYTES)) {
+    if (!pmc_voice_admit_pack_headroom(model_id, avail, planned_dirty, PV_MIN_RESERVE_BYTES)) {
         pv_destroy_whisper_model(wm);
         pthread_mutex_unlock(&g_whisper_mu);
         pv_set_err(
@@ -842,14 +1191,12 @@ int pmc_voice_load_model(
     }
 
     (void)preferred_backend;
-#if defined(__aarch64__) || defined(__ARM_NEON) || defined(__ARM_NEON__)
-    snprintf(wm->backend_id, sizeof(wm->backend_id), "%s", "neon");
-#else
-    snprintf(wm->backend_id, sizeof(wm->backend_id), "%s", "cpu");
-#endif
+    snprintf(wm->backend_id, sizeof(wm->backend_id), "%s", pv_cpu_backend_label());
 
     g_whisper = wm;
+    g_engine_kind = PV_ENGINE_WHISPER;
     snprintf(g_loaded_id, sizeof(g_loaded_id), "%s", wm->model_id);
+    snprintf(g_loaded_path, sizeof(g_loaded_path), "%s", wm->file_path);
     snprintf(g_backend_id, sizeof(g_backend_id), "%s", wm->backend_id);
     atomic_store(&g_mmap_bytes, (int64_t)wm->mmap_bytes);
 
@@ -862,13 +1209,7 @@ int pmc_voice_load_model(
 
 void pmc_voice_unload_model(void) {
     pthread_mutex_lock(&g_whisper_mu);
-    if (g_whisper != NULL) {
-        pv_destroy_whisper_model(g_whisper);
-        g_whisper = NULL;
-    }
-    g_loaded_id[0] = '\0';
-    snprintf(g_backend_id, sizeof(g_backend_id), "%s", "none");
-    atomic_store(&g_mmap_bytes, 0);
+    pv_unload_all_engines_locked();
     pthread_mutex_unlock(&g_whisper_mu);
 }
 
@@ -884,8 +1225,47 @@ const char *pmc_voice_active_backend_id(void) {
     return g_backend_id;
 }
 
+const char *pmc_voice_last_detected_language(void) {
+    return g_detected_lang;
+}
+
 int64_t pmc_voice_clean_mmap_bytes(void) {
     return atomic_load(&g_mmap_bytes);
+}
+
+int64_t pmc_voice_bg_drain_count(void) {
+    return atomic_load(&g_bg_drain_count);
+}
+
+int pmc_voice_set_vocabulary_tsv(const char *tsv_utf8, int *out_dropped) {
+    if (out_dropped) *out_dropped = 0;
+    const char *raw = tsv_utf8 ? tsv_utf8 : "";
+    if (strlen(raw) > 65536) {
+        return -1;
+    }
+    pthread_mutex_lock(&g_whisper_mu);
+    pv_free_secret_str(&g_raw_vocab_tsv);
+    g_raw_vocab_tsv = pv_strdup_safe(raw);
+    int admitted = 0;
+    if (g_parakeet != NULL) {
+        admitted = pv_reload_parakeet_vocab_locked(out_dropped);
+    } else if (raw[0] != '\0') {
+        /* Count non-comment lines up to 64 when Parakeet is not yet open */
+        size_t norm_n = 0;
+        char *norm = pv_normalize_vocab_tsv(raw, &norm_n);
+        if (norm) {
+            int total = 0;
+            for (size_t i = 0; i < norm_n; i++) {
+                if (norm[i] == '\n') total++;
+            }
+            admitted = total > 64 ? 64 : total;
+            if (out_dropped && total > 64) *out_dropped = total - 64;
+            pv_secure_zero(norm, norm_n);
+            free(norm);
+        }
+    }
+    pthread_mutex_unlock(&g_whisper_mu);
+    return admitted;
 }
 
 /* ============================================================================
@@ -1592,6 +1972,10 @@ static int pv_run_whisper_locked(
     if (run.status == COAX_WeStatus_ok) {
         coax_string detected = psionic_whisper_language_code(wm->net, run.language);
         coax_string fmt_lang = detected.count > 0 ? detected : (coax_string){"en", 2};
+        if (detected.count > 0 && detected.count < (int64_t)sizeof(g_detected_lang)) {
+            memcpy(g_detected_lang, detected.data, (size_t)detected.count);
+            g_detected_lang[detected.count] = '\0';
+        }
         formatted_n = psionic_whisper_format(
             (coax_v_t_WsSegment){segs, run.segments},
             0,
@@ -1634,6 +2018,321 @@ static int pv_run_whisper_locked(
     return rc;
 }
 
+static int pv_run_parakeet_chunk_locked(
+    pk_pq8_engine *eng,
+    const float *pcm,
+    size_t sample_count,
+    bool enable_rescore,
+    char **out_text,
+    int64_t *out_vocab_replaced,
+    char *err,
+    size_t err_cap
+) {
+    *out_text = NULL;
+    if (out_vocab_replaced) *out_vocab_replaced = 0;
+    if (!eng || !pcm || sample_count == 0) {
+        *out_text = pv_strdup_safe("");
+        return *out_text ? 0 : -1;
+    }
+
+    size_t padded_n = sample_count < 320 ? 320 : sample_count;
+    float *padded_pcm = NULL;
+    const float *src_pcm = pcm;
+    if (padded_n > sample_count) {
+        padded_pcm = (float *)calloc(padded_n, sizeof(float));
+        if (!padded_pcm) return -1;
+        memcpy(padded_pcm, pcm, sample_count * sizeof(float));
+        src_pcm = padded_pcm;
+    }
+
+    coax_t_Pq8Arch arch = pk_pq8_arch(eng);
+    size_t max_feat_frames = 2048;
+    size_t max_enc_frames = 256;
+    size_t max_tokens = 1024;
+    size_t text_cap = 32768;
+
+    float   *features    = (float *)malloc(max_feat_frames * (size_t)arch.mels * sizeof(float));
+    float   *encoded     = (float *)malloc(max_enc_frames * (size_t)arch.enc_dim * sizeof(float));
+    int64_t *tokens      = (int64_t *)malloc(max_tokens * sizeof(int64_t));
+    int64_t *tok_frames  = (int64_t *)malloc(max_tokens * sizeof(int64_t));
+    int64_t *res_tokens  = (int64_t *)malloc(max_tokens * sizeof(int64_t));
+    int64_t *res_frames  = (int64_t *)malloc(max_tokens * sizeof(int64_t));
+    char    *text_buf    = (char *)malloc(text_cap);
+
+    if (!features || !encoded || !tokens || !tok_frames || !res_tokens || !res_frames || !text_buf) {
+        if (padded_pcm) { pv_secure_zero(padded_pcm, padded_n * sizeof(float)); free(padded_pcm); }
+        free(features); free(encoded); free(tokens); free(tok_frames);
+        free(res_tokens); free(res_frames); free(text_buf);
+        pv_set_err(err, err_cap, "Out of memory allocating Parakeet .pq8 decode buffers");
+        return -1;
+    }
+
+    int64_t feat_frames = 0;
+    int64_t enc_frames  = 0;
+    int64_t text_bytes  = 0;
+    int64_t tok_count   = 0;
+    int     gpu_used    = 0;
+    char    pk_err[512] = {0};
+
+    int ok = pk_pq8_transcribe(
+        eng,
+        src_pcm,
+        (int64_t)padded_n,
+        features,
+        &feat_frames,
+        encoded,
+        &enc_frames,
+        tokens,
+        tok_frames,
+        (int64_t)max_tokens,
+        text_buf,
+        text_cap,
+        &text_bytes,
+        &tok_count,
+        &gpu_used,
+        pk_err,
+        sizeof(pk_err)
+    );
+
+    if (padded_pcm) {
+        pv_secure_zero(padded_pcm, padded_n * sizeof(float));
+        free(padded_pcm);
+    }
+
+    if (!ok) {
+        pv_secure_zero(features, max_feat_frames * (size_t)arch.mels * sizeof(float));
+        pv_secure_zero(encoded, max_enc_frames * (size_t)arch.enc_dim * sizeof(float));
+        pv_secure_zero(text_buf, text_cap);
+        free(features); free(encoded); free(tokens); free(tok_frames);
+        free(res_tokens); free(res_frames); free(text_buf);
+        pv_set_err(err, err_cap, "%s", pk_err[0] ? pk_err : "Parakeet .pq8 transcription failed");
+        return -1;
+    }
+
+    snprintf(g_backend_id, sizeof(g_backend_id), "%s", gpu_used ? "metal" : pv_cpu_backend_label());
+
+    if (enable_rescore && g_parakeet_vocab != NULL && g_parakeet_vocab->count > 0 && tok_count > 0) {
+        int64_t res_text_bytes = 0;
+        int64_t res_tok_count  = 0;
+        int64_t v_info[6]      = {0, 0, 0, 0, 0, 0};
+        if (pk_pq8_rescore(
+                eng,
+                encoded,
+                enc_frames,
+                g_parakeet_vocab,
+                tokens,
+                tok_frames,
+                tok_count,
+                res_tokens,
+                res_frames,
+                (int64_t)max_tokens,
+                text_buf,
+                text_cap,
+                &res_text_bytes,
+                &res_tok_count,
+                v_info)) {
+            if (out_vocab_replaced) *out_vocab_replaced = v_info[3];
+        }
+    }
+
+    /* Trim leading/trailing ASCII whitespace */
+    char *p = text_buf;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    size_t plen = strlen(p);
+    while (plen > 0 && (p[plen - 1] == ' ' || p[plen - 1] == '\t' || p[plen - 1] == '\n' || p[plen - 1] == '\r')) {
+        plen--;
+    }
+    p[plen] = '\0';
+    *out_text = pv_strdup_safe(p);
+
+    pv_secure_zero(features, max_feat_frames * (size_t)arch.mels * sizeof(float));
+    pv_secure_zero(encoded, max_enc_frames * (size_t)arch.enc_dim * sizeof(float));
+    pv_secure_zero(tokens, max_tokens * sizeof(int64_t));
+    pv_secure_zero(tok_frames, max_tokens * sizeof(int64_t));
+    pv_secure_zero(res_tokens, max_tokens * sizeof(int64_t));
+    pv_secure_zero(res_frames, max_tokens * sizeof(int64_t));
+    pv_secure_zero(text_buf, text_cap);
+    free(features); free(encoded); free(tokens); free(tok_frames);
+    free(res_tokens); free(res_frames); free(text_buf);
+
+    return *out_text ? 0 : -1;
+}
+
+static int pv_run_parakeet_locked(
+    pk_pq8_engine *eng,
+    const float *pcm,
+    size_t sample_count,
+    bool enable_rescore,
+    char **out_raw_text,
+    int64_t *out_vocab_replaced,
+    char *err,
+    size_t err_cap
+) {
+    *out_raw_text = NULL;
+    if (out_vocab_replaced) *out_vocab_replaced = 0;
+    const size_t max_chunk = 320000; /* 20.0 s <= PQ8_MAX_SAMPLES (327,520) */
+    if (sample_count <= max_chunk) {
+        return pv_run_parakeet_chunk_locked(
+            eng, pcm, sample_count, enable_rescore, out_raw_text, out_vocab_replaced, err, err_cap
+        );
+    }
+
+    PvJsonBuf joined;
+    pv_jb_init(&joined, 1024);
+    int64_t total_replaced = 0;
+    size_t offset = 0;
+    while (offset < sample_count) {
+        size_t rem = sample_count - offset;
+        size_t n = rem > max_chunk ? max_chunk : rem;
+        char *part = NULL;
+        int64_t part_rep = 0;
+        if (pv_run_parakeet_chunk_locked(eng, pcm + offset, n, enable_rescore, &part, &part_rep, err, err_cap) != 0) {
+            if (joined.data) {
+                pv_secure_zero(joined.data, joined.len);
+                free(joined.data);
+            }
+            return -1;
+        }
+        pk_pq8_clear(eng);
+        total_replaced += part_rep;
+        if (part && part[0] != '\0') {
+            if (joined.len > 0) pv_jb_raw(&joined, " ");
+            pv_jb_raw(&joined, part);
+        }
+        if (part) pmc_voice_free_string(part);
+        offset += n;
+    }
+    if (joined.oom) {
+        free(joined.data);
+        pv_set_err(err, err_cap, "Out of memory joining multi-chunk Parakeet transcript");
+        return -1;
+    }
+    if (out_vocab_replaced) *out_vocab_replaced = total_replaced;
+    *out_raw_text = joined.data ? joined.data : pv_strdup_safe("");
+    return *out_raw_text ? 0 : -1;
+}
+
+static int pv_step_incremental_locked(
+    psionic_incremental *inc,
+    uint64_t epoch,
+    const float *full_pcm,
+    size_t total_samples,
+    bool is_final,
+    char **out_raw_text,
+    char *err,
+    size_t err_cap
+) {
+    *out_raw_text = NULL;
+    if (!inc) return -1;
+    if (g_inc_active_epoch != epoch || total_samples < g_inc_pushed_samples) {
+        if (!psionic_incremental_reset(inc, epoch)) {
+            pv_set_err(err, err_cap, "Nemotron incremental reset refused epoch %llu", (unsigned long long)epoch);
+            return -1;
+        }
+        g_inc_active_epoch = epoch;
+        g_inc_next_seq = 0;
+        g_inc_pushed_samples = 0;
+    }
+
+    const size_t step_sz = 2560; /* 160 ms causal streaming chunk @ 16 kHz */
+    while (g_inc_pushed_samples < total_samples) {
+        size_t rem = total_samples - g_inc_pushed_samples;
+        if (!is_final && rem < step_sz) {
+            break;
+        }
+        size_t chunk_n = rem > 16384 ? 16384 : rem;
+        int fin_flag = (is_final && (g_inc_pushed_samples + chunk_n == total_samples)) ? 1 : 0;
+        int st = psionic_incremental_push(
+            inc,
+            epoch,
+            g_inc_next_seq,
+            full_pcm + g_inc_pushed_samples,
+            (int64_t)chunk_n,
+            fin_flag
+        );
+        if (st != 0) {
+            pv_set_err(err, err_cap, "Nemotron incremental push failed (status=%d: %s)", st, psionic_incremental_error(inc));
+            return -1;
+        }
+        g_inc_pushed_samples += chunk_n;
+        g_inc_next_seq += 1;
+    }
+
+    if (is_final && g_inc_pushed_samples == total_samples) {
+        int64_t info[6] = {0};
+        if (psionic_incremental_info(inc, info) && info[0] == 1) {
+            float dummy = 0.0f;
+            (void)psionic_incremental_push(inc, epoch, g_inc_next_seq, &dummy, 0, 1);
+            g_inc_next_seq += 1;
+        }
+    }
+
+    uint8_t *buf = (uint8_t *)malloc(16384);
+    if (!buf) return -1;
+    int64_t tn = psionic_incremental_text(inc, epoch, buf, 16383);
+    if (tn < 0) {
+        free(buf);
+        *out_raw_text = pv_strdup_safe("");
+        return *out_raw_text ? 0 : -1;
+    }
+    buf[tn] = '\0';
+    *out_raw_text = pv_strdup_safe((const char *)buf);
+    pv_secure_zero(buf, 16384);
+    free(buf);
+    return *out_raw_text ? 0 : -1;
+}
+
+static void pv_split_stable_tentative(
+    uint64_t epoch,
+    const char *full_partial,
+    char **out_stable,
+    char **out_tentative
+) {
+    *out_stable = NULL;
+    *out_tentative = NULL;
+    if (!full_partial || full_partial[0] == '\0') {
+        *out_stable = pv_strdup_safe("");
+        *out_tentative = pv_strdup_safe("");
+        return;
+    }
+
+    size_t stable_bytes = 0;
+    if (g_prev_partial_epoch == epoch && g_prev_partial_text != NULL && g_prev_partial_text[0] != '\0') {
+        size_t i = 0;
+        size_t last_word_boundary = 0;
+        while (g_prev_partial_text[i] != '\0' && full_partial[i] != '\0' &&
+               g_prev_partial_text[i] == full_partial[i]) {
+            if (full_partial[i] == ' ') {
+                last_word_boundary = i;
+            }
+            i++;
+        }
+        if (g_prev_partial_text[i] == '\0' && (full_partial[i] == ' ' || full_partial[i] == '\0')) {
+            last_word_boundary = i;
+        }
+        stable_bytes = last_word_boundary;
+    }
+
+    pv_free_secret_str(&g_prev_partial_text);
+    g_prev_partial_text = pv_strdup_safe(full_partial);
+    g_prev_partial_epoch = epoch;
+
+    if (stable_bytes > 0 && full_partial[stable_bytes] != '\0') {
+        char *st = (char *)malloc(stable_bytes + 1);
+        if (st) {
+            memcpy(st, full_partial, stable_bytes);
+            st[stable_bytes] = '\0';
+            *out_stable = st;
+        }
+        const char *rest = full_partial + stable_bytes;
+        while (*rest == ' ') rest++;
+        *out_tentative = pv_strdup_safe(rest);
+    } else {
+        *out_stable = pv_strdup_safe("");
+        *out_tentative = pv_strdup_safe(full_partial);
+    }
+}
+
 void pmc_voice_clear(void) {
     pthread_mutex_lock(&g_audio_mu);
     if (g_audio != NULL) {
@@ -1659,6 +2358,11 @@ void pmc_voice_clear(void) {
         if (g_whisper != NULL && g_whisper->work != NULL && g_whisper->net.work.total > 0) {
             pv_secure_zero(g_whisper->work, (size_t)g_whisper->net.work.total * sizeof(float));
         }
+        if (g_parakeet != NULL) {
+            pk_pq8_clear(g_parakeet);
+        }
+        pv_free_secret_str(&g_prev_partial_text);
+        g_prev_partial_epoch = 0;
         pthread_mutex_unlock(&g_whisper_mu);
     }
 }
@@ -1672,6 +2376,14 @@ void pmc_voice_cancel(uint64_t epoch) {
     while (target > prev && !atomic_compare_exchange_weak(&g_cancelled_epoch, &prev, target)) {
         /* retry until g_cancelled_epoch >= target */
     }
+    if (pthread_mutex_trylock(&g_whisper_mu) == 0) {
+        if (g_incremental != NULL && g_inc_active_epoch == target && target > 0) {
+            (void)psionic_incremental_cancel(g_incremental, target);
+            g_inc_active_epoch = 0;
+            g_inc_pushed_samples = 0;
+        }
+        pthread_mutex_unlock(&g_whisper_mu);
+    }
     pmc_voice_clear();
 }
 
@@ -1683,11 +2395,21 @@ int64_t pmc_voice_notify_background_drain(double max_wait_ms) {
         pmc_voice_clear();
     }
 
-    double deadline = pv_now_ms() + (max_wait_ms > 0.0 ? max_wait_ms : 0.0);
+    double budget_ms = max_wait_ms > 0.0 ? max_wait_ms : 150.0;
+    double deadline = pv_now_ms() + budget_ms;
     for (;;) {
         if (pthread_mutex_trylock(&g_whisper_mu) == 0) {
             if (g_whisper != NULL && g_whisper->work != NULL && g_whisper->net.work.total > 0) {
                 pv_secure_zero(g_whisper->work, (size_t)g_whisper->net.work.total * sizeof(float));
+            }
+            if (g_parakeet != NULL) {
+                pk_pq8_clear(g_parakeet);
+                (void)pk_pq8_drain_background(g_parakeet, budget_ms);
+                snprintf(g_backend_id, sizeof(g_backend_id), "%s", pv_cpu_backend_label());
+            }
+            if (g_incremental != NULL) {
+                (void)psionic_incremental_notify_background_drain(g_incremental, budget_ms);
+                snprintf(g_backend_id, sizeof(g_backend_id), "%s", pv_cpu_backend_label());
             }
             pthread_mutex_unlock(&g_whisper_mu);
             break;
@@ -1700,28 +2422,65 @@ int64_t pmc_voice_notify_background_drain(double max_wait_ms) {
     return atomic_fetch_add(&g_bg_drain_count, 1) + 1;
 }
 
+void pmc_voice_notify_foreground_resume(void) {
+    if (pthread_mutex_trylock(&g_whisper_mu) == 0) {
+        if (g_parakeet != NULL) {
+            (void)pk_pq8_resume_foreground(g_parakeet);
+            snprintf(
+                g_backend_id,
+                sizeof(g_backend_id),
+                "%s",
+                pk_pq8_device(g_parakeet) == 1 ? "metal" : pv_cpu_backend_label()
+            );
+        }
+        if (g_incremental != NULL) {
+            (void)psionic_incremental_notify_foreground_resume(g_incremental);
+            int64_t mem_info[4] = {0};
+            (void)psionic_incremental_memory(g_incremental, mem_info);
+            snprintf(
+                g_backend_id,
+                sizeof(g_backend_id),
+                "%s",
+                (mem_info[2] > 0 || mem_info[3] > 0) ? "metal" : pv_cpu_backend_label()
+            );
+        }
+        pthread_mutex_unlock(&g_whisper_mu);
+    }
+}
+
 int pmc_voice_poll_partial_json(uint64_t epoch, char **out_json, size_t *out_len) {
     if (!out_json) return -1;
     *out_json = NULL;
     if (out_len) *out_len = 0;
 
-    char *tentative = NULL;
+    char *stable_str = NULL;
+    char *tentative_str = NULL;
     if (pmc_voice_epoch_admit(epoch, atomic_load(&g_current_epoch), atomic_load(&g_cancelled_epoch))) {
         float *win_pcm = NULL;
         size_t win_n = 0;
+        size_t full_total = 0;
         char lang[32] = "en";
         char *words = NULL;
         char *paths = NULL;
         int64_t peak_rms = 0;
+        int eng_kind = PV_ENGINE_NONE;
 
+        if (pthread_mutex_trylock(&g_whisper_mu) == 0) {
+            eng_kind = g_engine_kind;
+            pthread_mutex_unlock(&g_whisper_mu);
+        }
+
+        size_t min_samples = (eng_kind == PV_ENGINE_INCREMENTAL) ? 2560 : 8000;
         pthread_mutex_lock(&g_audio_mu);
-        if (g_audio != NULL && g_audio->utterance_active && g_audio->utterance_count >= 8000) {
+        if (g_audio != NULL && g_audio->utterance_active && g_audio->utterance_count >= min_samples) {
             peak_rms = g_audio->peak_rms_q15;
             if (pmc_voice_level_gate_admit(peak_rms, 120)) {
-                size_t max_win = 8U * PV_TARGET_RATE_HZ; /* trailing 8 s window */
-                size_t total = g_audio->utterance_count;
-                size_t off = (total > max_win) ? (total - max_win) : 0;
-                win_n = total - off;
+                full_total = g_audio->utterance_count;
+                size_t max_win = (eng_kind == PV_ENGINE_INCREMENTAL)
+                    ? PV_UTTERANCE_CAP_SAMPLES
+                    : (eng_kind == PV_ENGINE_PARAKEET ? (16U * PV_TARGET_RATE_HZ) : (8U * PV_TARGET_RATE_HZ));
+                size_t off = (full_total > max_win) ? (full_total - max_win) : 0;
+                win_n = full_total - off;
                 win_pcm = (float *)malloc(win_n * sizeof(float));
                 if (win_pcm) {
                     memcpy(win_pcm, g_audio->utterance_pcm + off, win_n * sizeof(float));
@@ -1736,13 +2495,22 @@ int pmc_voice_poll_partial_json(uint64_t epoch, char **out_json, size_t *out_len
         if (win_pcm != NULL && win_n > 0) {
             if (pthread_mutex_trylock(&g_whisper_mu) == 0) {
                 char *raw = NULL;
-                if (g_whisper != NULL &&
-                    pv_run_whisper_locked(g_whisper, win_pcm, win_n, lang, words, true, &raw, NULL, 0) == 0 &&
-                    raw != NULL) {
+                int rc = -1;
+                if (g_engine_kind == PV_ENGINE_PARAKEET && g_parakeet != NULL) {
+                    rc = pv_run_parakeet_chunk_locked(g_parakeet, win_pcm, win_n, false, &raw, NULL, NULL, 0);
+                } else if (g_engine_kind == PV_ENGINE_INCREMENTAL && g_incremental != NULL) {
+                    rc = pv_step_incremental_locked(g_incremental, epoch, win_pcm, win_n, false, &raw, NULL, 0);
+                } else if (g_engine_kind == PV_ENGINE_WHISPER && g_whisper != NULL) {
+                    rc = pv_run_whisper_locked(g_whisper, win_pcm, win_n, lang, words, true, &raw, NULL, 0);
+                }
+                if (rc == 0 && raw != NULL) {
                     if (pmc_voice_epoch_admit(epoch, atomic_load(&g_current_epoch), atomic_load(&g_cancelled_epoch))) {
-                        if (pmc_voice_clean_text(raw, PMC_VOICE_STYLE_CODE, paths, &tentative, NULL) != 0) {
-                            tentative = pv_strdup_safe(raw);
+                        char *cleaned = NULL;
+                        if (pmc_voice_clean_text(raw, PMC_VOICE_STYLE_CODE, paths, &cleaned, NULL) != 0) {
+                            cleaned = pv_strdup_safe(raw);
                         }
+                        pv_split_stable_tentative(epoch, cleaned ? cleaned : "", &stable_str, &tentative_str);
+                        if (cleaned) pmc_voice_free_string(cleaned);
                     }
                     pmc_voice_free_string(raw);
                 }
@@ -1757,11 +2525,13 @@ int pmc_voice_poll_partial_json(uint64_t epoch, char **out_json, size_t *out_len
 
     PvJsonBuf jb;
     pv_jb_init(&jb, 256);
-    pv_jb_fmt(&jb, "{\"epoch\":%llu,\"stable\":\"\",", (unsigned long long)epoch);
-    pv_jb_raw(&jb, "\"tentative\":");
-    pv_jb_str(&jb, tentative ? tentative : "");
+    pv_jb_fmt(&jb, "{\"epoch\":%llu,\"stable\":", (unsigned long long)epoch);
+    pv_jb_str(&jb, stable_str ? stable_str : "");
+    pv_jb_raw(&jb, ",\"tentative\":");
+    pv_jb_str(&jb, tentative_str ? tentative_str : "");
     pv_jb_raw(&jb, "}");
-    if (tentative) pmc_voice_free_string(tentative);
+    if (stable_str) pmc_voice_free_string(stable_str);
+    if (tentative_str) pmc_voice_free_string(tentative_str);
 
     if (jb.oom) {
         free(jb.data);
@@ -1781,6 +2551,8 @@ static int pv_emit_finish_json(
     double decode_ms,
     const char *model_id,
     const char *backend,
+    const char *detected_lang,
+    int64_t vocab_replaced,
     bool silent_skipped,
     bool capped_at_60s,
     bool cancelled,
@@ -1808,9 +2580,12 @@ static int pv_emit_finish_json(
     pv_jb_str(&jb, (model_id && model_id[0] != '\0') ? model_id : "none");
     pv_jb_raw(&jb, ",\"backend\":");
     pv_jb_str(&jb, (backend && backend[0] != '\0') ? backend : "none");
+    pv_jb_raw(&jb, ",\"detectedLanguage\":");
+    pv_jb_str(&jb, (detected_lang && detected_lang[0] != '\0') ? detected_lang : "en");
     pv_jb_fmt(
         &jb,
-        ",\"silentSkipped\":%s,\"cappedAt60s\":%s,\"cancelled\":%s}",
+        ",\"vocabReplacedCount\":%lld,\"silentSkipped\":%s,\"cappedAt60s\":%s,\"cancelled\":%s}",
+        (long long)(vocab_replaced < 0 ? 0 : vocab_replaced),
         silent_skipped ? "true" : "false",
         capped_at_60s ? "true" : "false",
         cancelled ? "true" : "false"
@@ -1854,7 +2629,7 @@ int pmc_voice_finish_json(
         pmc_voice_clear();
         return pv_emit_finish_json(
             epoch, style_mode, "", "", 0, 0.0,
-            fallback_model, fallback_backend,
+            fallback_model, fallback_backend, "en", 0,
             false, false, true, out_json, out_len
         );
     }
@@ -1890,13 +2665,16 @@ int pmc_voice_finish_json(
     int64_t duration_ms = ((int64_t)samples_n * 1000LL) / PV_TARGET_RATE_HZ;
     bool capped = pmc_voice_is_capped_at_60s(duration_ms);
     double decode_ms = 0.0;
+    int64_t vocab_replaced = 0;
     char *raw_str = NULL;
     char active_model[96];
     char active_backend[32];
+    char detected_lang[16];
     snprintf(active_model, sizeof(active_model), "%s", fallback_model);
     snprintf(active_backend, sizeof(active_backend), "%s", fallback_backend);
+    snprintf(detected_lang, sizeof(detected_lang), "%s", (strcmp(lang, "auto") == 0) ? g_detected_lang : lang);
 
-    /* 3. Whisper decode path vs external AppleOnDeviceSpeechBootstrap transcript path. */
+    /* 3. Native ASR decode path (Parakeet .pq8 / Nemotron .pq8 / Whisper ggml) vs external Apple Speech. */
     if (external_raw_transcript == NULL) {
         if (samples_n == 0 || !pmc_voice_level_gate_admit(peak_rms, noise_floor_q15)) {
             if (pcm_snap) {
@@ -1908,14 +2686,14 @@ int pmc_voice_finish_json(
             pmc_voice_clear();
             return pv_emit_finish_json(
                 epoch, style_mode, "", "", duration_ms, 0.0,
-                active_model, active_backend,
+                active_model, active_backend, detected_lang, 0,
                 true, capped, false, out_json, out_len
             );
         }
 
         double t0 = pv_now_ms();
         pthread_mutex_lock(&g_whisper_mu);
-        if (g_whisper == NULL) {
+        if (g_engine_kind == PV_ENGINE_NONE) {
             pthread_mutex_unlock(&g_whisper_mu);
             if (pcm_snap) {
                 pv_secure_zero(pcm_snap, samples_n * sizeof(float));
@@ -1924,14 +2702,28 @@ int pmc_voice_finish_json(
             pv_free_secret_str(&words);
             pv_free_secret_str(&paths);
             pmc_voice_clear();
-            pv_set_err(err, err_cap, "No Whisper model loaded for transcription");
+            pv_set_err(err, err_cap, "No voice ASR model loaded for transcription");
             return -1;
         }
-        snprintf(active_model, sizeof(active_model), "%s", g_whisper->model_id);
-        snprintf(active_backend, sizeof(active_backend), "%s", g_whisper->backend_id);
-        int w_rc = pv_run_whisper_locked(
-            g_whisper, pcm_snap, samples_n, lang, words, false, &raw_str, err, err_cap
-        );
+        snprintf(active_model, sizeof(active_model), "%s", g_loaded_id);
+        int w_rc = -1;
+        if (g_engine_kind == PV_ENGINE_PARAKEET && g_parakeet != NULL) {
+            w_rc = pv_run_parakeet_locked(
+                g_parakeet, pcm_snap, samples_n, true, &raw_str, &vocab_replaced, err, err_cap
+            );
+        } else if (g_engine_kind == PV_ENGINE_INCREMENTAL && g_incremental != NULL) {
+            w_rc = pv_step_incremental_locked(
+                g_incremental, epoch, pcm_snap, samples_n, true, &raw_str, err, err_cap
+            );
+            g_inc_active_epoch = 0;
+            g_inc_pushed_samples = 0;
+        } else if (g_engine_kind == PV_ENGINE_WHISPER && g_whisper != NULL) {
+            w_rc = pv_run_whisper_locked(
+                g_whisper, pcm_snap, samples_n, lang, words, false, &raw_str, err, err_cap
+            );
+            snprintf(detected_lang, sizeof(detected_lang), "%s", g_detected_lang);
+        }
+        snprintf(active_backend, sizeof(active_backend), "%s", g_backend_id);
         pthread_mutex_unlock(&g_whisper_mu);
         decode_ms = pv_now_ms() - t0;
 
@@ -1957,7 +2749,7 @@ int pmc_voice_finish_json(
             pmc_voice_clear();
             return pv_emit_finish_json(
                 epoch, style_mode, "", "", duration_ms, decode_ms,
-                active_model, active_backend,
+                active_model, active_backend, detected_lang, 0,
                 false, capped, true, out_json, out_len
             );
         }
@@ -1969,7 +2761,7 @@ int pmc_voice_finish_json(
             pmc_voice_clear();
             return pv_emit_finish_json(
                 epoch, style_mode, "", "", duration_ms, 0.0,
-                active_model, active_backend,
+                active_model, active_backend, detected_lang, 0,
                 false, capped, true, out_json, out_len
             );
         }
@@ -1981,7 +2773,7 @@ int pmc_voice_finish_json(
             pmc_voice_clear();
             return pv_emit_finish_json(
                 epoch, style_mode, "", "", duration_ms, 0.0,
-                active_model, active_backend,
+                active_model, active_backend, detected_lang, 0,
                 true, capped, false, out_json, out_len
             );
         }
@@ -1997,7 +2789,7 @@ int pmc_voice_finish_json(
     pv_free_secret_str(&words);
     pv_free_secret_str(&paths);
 
-    /* 5. Zeroize all PCM, pre-roll & Whisper activation scratch BEFORE returning! */
+    /* 5. Zeroize all PCM, pre-roll & ASR activation scratch BEFORE returning! */
     pmc_voice_clear();
 
     /* 6. Emit UTF-8 JSON result. */
@@ -2010,6 +2802,8 @@ int pmc_voice_finish_json(
         decode_ms,
         active_model,
         active_backend,
+        detected_lang,
+        vocab_replaced,
         false,
         capped,
         false,
