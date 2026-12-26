@@ -482,6 +482,7 @@ export function inspectZeratulZealotStackOnDisk(opts: {
   const extendedCandidates: ReadonlyArray<readonly [string, string]> = [
     ["zealot-large-350m-q8-v4", path.join(modelsRootDir, "zealot-large-350m-q8-v4", "zealot-large-350m-gate-q8-v4.zq8")],
     ["zealot-large-350m-q8-v3", path.join(modelsRootDir, "zealot-large-350m-q8-v3", "zealot-large-350m-gate-q8-v3.zq8")],
+    ["zealot-prm-350m-q8-v4.0-lupi-2048", path.join(modelsRootDir, "zealot-prm-350m-q8-v4.0-lupi-2048", "zealot-prm-350m-v40-lupi-2048-q8.zq8")],
     ["zealot-prm-350m-q8-v3.3-lupi", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.3-lupi", "zealot-prm-350m-v33-lupi-q8.zq8")],
     ["zealot-prm-350m-q8-v3.2-onpolicy", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.2-onpolicy", "zealot-prm-350m-v32-onpolicy-q8.zq8")],
     ["zealot-prm-350m-q8-v3.1-execverifier", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.1-execverifier", "zealot-prm-350m-v31-execverifier-q8.zq8")],
@@ -490,6 +491,9 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],
     ["zealot-embed-350m-q8-v3", path.join(modelsRootDir, "zealot-embed-350m-q8-v3")],
     ["zealot-embed-350m-q8-v2", path.join(modelsRootDir, "zealot-embed-350m-q8-v2")],
+    ["dragoon-compact-300m-q8-v4", path.join(modelsRootDir, "dragoon-compact-300m-q8-v4", "oa.dragoon.compact-300m.v4.q8.dq8")],
+    ["dragoon-tassadar-300m-q8-v3", path.join(modelsRootDir, "dragoon-tassadar-300m-q8-v3", "oa.dragoon.tassadar-300m.v3.q8.dq8")],
+    ["dragoon-ui-nav-300m-q8-v1", path.join(modelsRootDir, "dragoon-ui-nav-300m-q8-v1", "oa.dragoon.ui-jarvis-300m.v1.q8.dq8")],
   ];
   for (const [label, candidate] of extendedCandidates) {
     try {

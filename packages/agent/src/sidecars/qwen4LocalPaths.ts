@@ -23,6 +23,7 @@ import {
   QWEN4_DFLASH2_CONFIG_COMPANION,
   QWEN4_MODEL_CATALOG,
   QWEN4_MODEL_DIR_NAME,
+  QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH,
   QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH,
   QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
   QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH,
@@ -407,6 +408,7 @@ export function resolveSharedQwen4Paths(
   }
 
   const explicitLoraEnv = env["OA_PSIONIC_QWEN4_LORA"]?.trim() || "";
+  const octasoupV46Candidate = path.join(modelDir, QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH);
   const v45QuadsoupCandidate = path.join(modelDir, QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH);
   const pentasoupV44Candidate = path.join(modelDir, QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH);
   const trisoupV42Candidate = path.join(modelDir, QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH);
@@ -421,19 +423,21 @@ export function resolveSharedQwen4Paths(
   const pq4aLoraCandidate =
     explicitLoraEnv && isNonEmptyFile(explicitLoraEnv)
       ? explicitLoraEnv
-      : isNonEmptyFile(v45QuadsoupCandidate)
-        ? v45QuadsoupCandidate
-        : isNonEmptyFile(pentasoupV44Candidate)
-          ? pentasoupV44Candidate
-          : isNonEmptyFile(trisoupV42Candidate)
-            ? trisoupV42Candidate
-            : isNonEmptyFile(soupLoraCandidate)
-              ? soupLoraCandidate
-              : isNonEmptyFile(v37LoraCandidate)
-                ? v37LoraCandidate
-                : isNonEmptyFile(v41LoraCandidate)
-                  ? v41LoraCandidate
-                  : v35LoraCandidate;
+      : isNonEmptyFile(octasoupV46Candidate)
+        ? octasoupV46Candidate
+        : isNonEmptyFile(v45QuadsoupCandidate)
+          ? v45QuadsoupCandidate
+          : isNonEmptyFile(pentasoupV44Candidate)
+            ? pentasoupV44Candidate
+            : isNonEmptyFile(trisoupV42Candidate)
+              ? trisoupV42Candidate
+              : isNonEmptyFile(soupLoraCandidate)
+                ? soupLoraCandidate
+                : isNonEmptyFile(v37LoraCandidate)
+                  ? v37LoraCandidate
+                  : isNonEmptyFile(v41LoraCandidate)
+                    ? v41LoraCandidate
+                    : v35LoraCandidate;
   const pq4aLoraPresent = isNonEmptyFile(pq4aLoraCandidate);
 
   const prefixCacheDir =

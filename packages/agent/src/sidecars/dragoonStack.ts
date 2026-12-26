@@ -24,6 +24,8 @@ import {
 const LOOPBACK_IPV4 = ["127", "0", "0", "1"].join(".");
 export const DEFAULT_DRAGOON_SERVE_PORT = 8095;
 
+export const DRAGOON_COMPACT_300M_V4_DIR = "dragoon-compact-300m-q8-v4";
+export const DRAGOON_COMPACT_300M_V4_FILE = "oa.dragoon.compact-300m.v4.q8.dq8";
 export const DRAGOON_COMPACT_300M_DIR = "dragoon-compact-300m-q8-v3";
 export const DRAGOON_COMPACT_300M_FILE = "oa.dragoon.compact-300m.v3.q8.dq8";
 export const DRAGOON_APPLY_300M_DIR = "dragoon-apply-300m-q8-v2";
@@ -110,9 +112,13 @@ export function inspectDragoonStackOnDisk(opts: {
     existingFilePath(path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME, ZEALOT_BPE_32K_COMPANION.fileName)) ??
     existingFilePath(path.join(modelsRootDir, "zealot-bpe-32k", ZEALOT_BPE_32K_COMPANION.fileName));
 
-  const compactModelPath = existingFilePath(
-    path.join(modelsRootDir, DRAGOON_COMPACT_300M_DIR, DRAGOON_COMPACT_300M_FILE),
-  );
+  const compactModelPath =
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_COMPACT_300M_V4_DIR, DRAGOON_COMPACT_300M_V4_FILE),
+    ) ??
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_COMPACT_300M_DIR, DRAGOON_COMPACT_300M_FILE),
+    );
   const applyModelPath = existingFilePath(
     path.join(modelsRootDir, DRAGOON_APPLY_300M_DIR, DRAGOON_APPLY_300M_FILE),
   );
