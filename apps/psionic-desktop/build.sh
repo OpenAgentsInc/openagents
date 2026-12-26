@@ -54,6 +54,12 @@ clang -std=c11 -O2 -Wall -Wextra \
   -c "$repo_dir/apps/psionic-mobile/ios/zeratul-jarvis-bridge.c" \
   -o "$obj_dir/zeratul-jarvis-bridge.o"
 
+echo "==> [1.75/4] Compiling shared C11 RFC 8878 single-frame Zstd decompressor (pmc_zstd.c)..."
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+  -I"$repo_dir/apps/psionic-mobile/native-zstd" \
+  -c "$repo_dir/apps/psionic-mobile/native-zstd/pmc_zstd.c" \
+  -o "$obj_dir/pmc_zstd.o"
+
 echo "==> [2/4] Compiling PureGpuDesktopShaders.metal..."
 cp "$macos_dir/Shaders/PureGpuDesktopShaders.metal" "$resources_dir/PureGpuDesktopShaders.metal"
 if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
@@ -67,6 +73,29 @@ cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$res
 if [[ -f "$macos_dir/Assets/zeratul-onboarding-bg.jpg" ]]; then
   cp "$macos_dir/Assets/zeratul-onboarding-bg.jpg" "$resources_dir/zeratul-onboarding-bg.jpg"
 fi
+
+# Stage bundled OARP1 compressed OpenAgents demo repo pack (shared with Psionic Mobile Build 33)
+demo_pack_out="$resources_dir/DemoRepo/openagents-demo.oarp1.zst"
+demo_pack_cache="$build_dir/openagents-demo.oarp1.zst"
+demo_pack_sha_file="$build_dir/openagents-demo.head"
+head_sha="$(git -C "$repo_dir" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
+mkdir -p "$resources_dir/DemoRepo"
+if [[ -f "$demo_pack_cache" && -f "$demo_pack_sha_file" && "$(cat "$demo_pack_sha_file" 2>/dev/null || true)" == "$head_sha" ]]; then
+  cp "$demo_pack_cache" "$demo_pack_out"
+elif [[ -f "$repo_dir/apps/psionic-mobile/ios/Generated/DemoRepo/openagents-demo.oarp1.zst" ]]; then
+  cp "$repo_dir/apps/psionic-mobile/ios/Generated/DemoRepo/openagents-demo.oarp1.zst" "$demo_pack_cache"
+  cp "$demo_pack_cache" "$demo_pack_out"
+  printf '%s' "$head_sha" > "$demo_pack_sha_file"
+elif command -v node >/dev/null 2>&1 && [[ -f "$repo_dir/apps/psionic-mobile/scripts/build-mobile-repo-pack.mjs" ]]; then
+  echo "==> [3.2/4] Building OARP1 compressed OpenAgents demo pack ($head_sha)..."
+  if node "$repo_dir/apps/psionic-mobile/scripts/build-mobile-repo-pack.mjs" --out "$demo_pack_cache" >/dev/null 2>&1; then
+    cp "$demo_pack_cache" "$demo_pack_out"
+    printf '%s' "$head_sha" > "$demo_pack_sha_file"
+  else
+    echo "WARN: OARP1 demo pack build skipped (zstd unavailable?); Desktop will still support sync/mount." >&2
+  fi
+fi
+
 cp "$macos_dir/Info.plist" "$contents_dir/Info.plist"
 
 mobile_icon_png="$repo_dir/apps/psionic-mobile/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -152,12 +181,15 @@ swiftc -O \
   -import-objc-header "$macos_dir/Bridge.h" \
   -I "$macos_dir" \
   -I "$repo_dir/apps/psionic-mobile/ios" \
+  -I "$repo_dir/apps/psionic-mobile/native-zstd" \
   -I "$gen_dir" \
   "$repo_dir/packages/ui/native/PureGpuMarkdownTableCore.swift" \
+  "$repo_dir/apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
+  "$macos_dir/Sources/PureGpuDesktopWanixSandbox.swift" \
   "$macos_dir/Sources/PureGpuMinimalChatController.swift" \
   "$macos_dir/Sources/PureGpuOnboardingController.swift" \
   "$macos_dir/Sources/PureGpuZeratulController.swift" \
@@ -166,7 +198,9 @@ swiftc -O \
   "$obj_dir/coalesce-ui3d-bridge.o" \
   "$obj_dir/zeratul_workbench_3d.o" \
   "$obj_dir/zeratul-jarvis-bridge.o" \
+  "$obj_dir/pmc_zstd.o" \
   -framework AppKit \
+  -framework CryptoKit \
   -framework Metal \
   -framework MetalKit \
   -framework CoreText \

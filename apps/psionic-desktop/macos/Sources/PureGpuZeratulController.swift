@@ -437,7 +437,7 @@ extension PureGpuDesktopEngine {
         }
     }
 
-    private func attachLiveSseStream(sessionId: String, afterSeq: Int) async {
+    func attachLiveSseStream(sessionId: String, afterSeq: Int) async {
         activeSseConnection?.cancel()
         activeSseConnection = nil
         do {
@@ -526,6 +526,10 @@ extension PureGpuDesktopEngine {
     func sendPromptToZeratul(_ rawPrompt: String) async {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+
+        if tryHandleWanixSandboxCommand(trimmed) {
+            return
+        }
 
         if activeSessionId == nil {
             if let boot = bootstrapTask {

@@ -87,6 +87,10 @@ final class PureGpuDesktopEngine {
         case onboardingEnterWorkbench
         case minimalChatReplay
         case minimalChatCopyCode(Int)
+        case wanixRepoBadge
+        case wanixDiffButton
+        case wanixResetButton
+        case wanixDemoChip(Int)
 
         var a11yId: String {
             switch self {
@@ -132,6 +136,10 @@ final class PureGpuDesktopEngine {
             case .onboardingEnterWorkbench: return "onboardingEnterWorkbench"
             case .minimalChatReplay: return "minimalChatReplay"
             case .minimalChatCopyCode(let i): return "minimalChatCopyCode_\(i)"
+            case .wanixRepoBadge: return "wanixRepoBadge"
+            case .wanixDiffButton: return "wanixDiffButton"
+            case .wanixResetButton: return "wanixResetButton"
+            case .wanixDemoChip(let i): return "wanixDemoChip_\(i)"
             }
         }
     }
@@ -260,6 +268,7 @@ final class PureGpuDesktopEngine {
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
+    let wanixSandbox = DesktopWanixSandbox()
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
     var theme: DesktopTheme = .psionic
@@ -796,6 +805,17 @@ final class PureGpuDesktopEngine {
             replayFullOnboardingToMinimalChat()
         case .minimalChatCopyCode(let idx):
             copyMinimalChatCodeBlock(copyIndex: idx)
+        case .wanixRepoBadge:
+            _ = tryHandleWanixSandboxCommand("wanix")
+        case .wanixDiffButton:
+            _ = tryHandleWanixSandboxCommand("diff")
+        case .wanixResetButton:
+            _ = tryHandleWanixSandboxCommand("reset repo")
+        case .wanixDemoChip(let idx):
+            if idx >= 0 && idx < Self.wanixDemoChips.count {
+                let cmd = Self.wanixDemoChips[idx].command
+                _ = tryHandleWanixSandboxCommand(cmd)
+            }
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)

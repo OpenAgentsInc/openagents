@@ -709,6 +709,7 @@ struct SelfTestReceipt: Codable {
     let zeratulReducerAndBurstCoalesceVerified: Bool
     let onboardingChecklistVerified: Bool
     let minimalChatShowcaseVerified: Bool
+    let wanixSandboxVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -838,6 +839,7 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outOnboardingDonePng = ""
     var outMinimalChatPng = ""
     var outLiveMinimalPng = ""
+    var outWanixPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -856,6 +858,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outMinimalChatPng = args[idx + 1]; idx += 1 }
         case "--out-live-minimal-png":
             if idx + 1 < args.count { outLiveMinimalPng = args[idx + 1]; idx += 1 }
+        case "--out-wanix-png":
+            if idx + 1 < args.count { outWanixPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1359,6 +1363,52 @@ private func runSelfTest(args: [String]) -> Int32 {
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk
     }
 
+    // 3e. Verify Wanix OARP1 compressed repo pack, CoW overlay, unified diff, patch export, Code-Mode JS & reset
+    var wanixOk = false
+    if let wxEng = PureGpuDesktopEngine(dpr: dpr) {
+        wxEng.windowTrafficLightsInsetPt = 68
+        wxEng.enterMinimalChat(mode: .live, startDemoScript: false)
+        // Ensure clean baseline before running sandbox assertions
+        _ = wxEng.wanixSandbox.workspace.reset()
+        let baseSummary = wxEng.wanixSandbox.summary
+        let packMountedOk = baseSummary.fileCount >= 1000 && !baseSummary.shortSha.isEmpty && baseSummary.shortSha != "none"
+
+        let commitsHandled = wxEng.tryHandleWanixSandboxCommand("commits 6")
+        let cowDemoHandled = wxEng.tryHandleWanixSandboxCommand("cow demo")
+        let dirtyAfterCow = wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 1
+        let hasDiffCard = wxEng.zeratulItems.contains(where: { $0.kind == .diff && $0.diffAdded >= 4 })
+
+        let wxRender = renderOffscreenTexture(engine: wxEng, viewportPt: viewport, dpr: dpr, frames: 12)
+        if !outWanixPng.isEmpty, let wxRender {
+            try? writeBGRA8ToPNG(rawBGRA: wxRender.rawBGRA, widthPx: wxRender.widthPx, heightPx: wxRender.heightPx, outPath: outWanixPng)
+        }
+        let tableRenderedOk = !wxEng.minimalChat.tableLayoutCache.isEmpty
+
+        let patchRes = try? wxEng.wanixSandbox.exportUnifiedPatch()
+        let patchExportOk = (patchRes?.changedFiles ?? 0) >= 1 && (patchRes?.patchPath != nil)
+        if let pp = patchRes?.patchPath {
+            try? FileManager.default.removeItem(at: pp)
+        }
+
+        let jsRes = wxEng.wanixSandbox.evalCodeModeJs("JSON.stringify({ files: repo.info().fileCount, desktopSwift: repo.glob('apps/psionic-desktop/**/*.swift').length })")
+        let codeModeJsOk = jsRes.ok && jsRes.output.contains("desktopSwift")
+
+        let resetHandled = wxEng.tryHandleWanixSandboxCommand("reset repo")
+        let cleanAfterReset = !wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 0
+
+        wanixOk = packMountedOk &&
+            commitsHandled &&
+            cowDemoHandled &&
+            dirtyAfterCow &&
+            hasDiffCard &&
+            (wxRender != nil) &&
+            tableRenderedOk &&
+            patchExportOk &&
+            codeModeJsOk &&
+            resetHandled &&
+            cleanAfterReset
+    }
+
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
     var brightInk = 0
@@ -1442,7 +1492,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         cursorTrackingOk &&
         zeratulReducerOk &&
         onboardingOk &&
-        minimalChatOk
+        minimalChatOk &&
+        wanixOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -1464,6 +1515,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
         onboardingChecklistVerified: onboardingOk,
         minimalChatShowcaseVerified: minimalChatOk,
+        wanixSandboxVerified: wanixOk,
         telemetry: snap
     )
 

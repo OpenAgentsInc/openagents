@@ -161,3 +161,36 @@ bool cui3d_bridge_zeratul_approval_settle(
     coax_v_t_ZeratulApprovalBroker bv = {(coax_t_ZeratulApprovalBroker *)broker, 1};
     return cui3d_zeratul_approval_settle(bv, approval_id, decision, epoch);
 }
+
+int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query) {
+    if (!candidate || !query) return -1;
+    size_t qlen = strlen(query);
+    if (qlen == 0) return 0;
+    size_t clen = strlen(candidate);
+    if (qlen > clen) return -1;
+
+    int64_t score = 0;
+    size_t qi = 0;
+    int64_t consecutive = 0;
+    for (size_t ci = 0; ci < clen && qi < qlen; ci++) {
+        unsigned char cc = (unsigned char)candidate[ci];
+        unsigned char qc = (unsigned char)query[qi];
+        unsigned char cl = (cc >= 'A' && cc <= 'Z') ? (unsigned char)(cc + 32) : cc;
+        unsigned char ql = (qc >= 'A' && qc <= 'Z') ? (unsigned char)(qc + 32) : qc;
+        if (cl == ql) {
+            score += 10;
+            if (cc == qc) score += 2;
+            if (ci == 0 || candidate[ci - 1] == '/' || candidate[ci - 1] == '_' ||
+                candidate[ci - 1] == '-' || candidate[ci - 1] == '.') {
+                score += 14;
+            }
+            consecutive++;
+            score += consecutive * 4;
+            qi++;
+        } else {
+            consecutive = 0;
+            score -= 1;
+        }
+    }
+    return (qi == qlen) ? (score - (int64_t)(clen - qlen)) : -1;
+}

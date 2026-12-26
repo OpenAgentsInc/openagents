@@ -3,5 +3,8 @@
 
 #include "coalesce-ui3d-bridge.h"
 #include "zeratul-jarvis-bridge.h"
+#include "pmc_zstd.h"
+
+int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query);
 
 #endif
