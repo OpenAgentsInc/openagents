@@ -362,3 +362,35 @@ macOS (`macbook-pro-m5`), Linux (`coderos-4080`, verified live on published `ope
 
 - [x] Provision Share 1 (`OA_DAVE_RUNNER_SHARE` + `OA_DAVE_GROUP_CREDENTIAL`) + co-located Share 2 (`OA_DAVE_POLICY_SHARE` + mainnet Spark L2 rail) on always-on host `immortal-public-regtest-1` (`oa-dave-daemon.service`, `/healthz` `ok: true`, 6/6 relays connected).
 - [ ] Optional future security hardening: split Share 2 (`PolicyTreasurySigner`) onto a second isolated host so Share 1 and Share 2 are never co-located.
+
+## Mobile Voice HuggingFace artifact publishing (`#15074`, `#15075`, `#15076`, Epic `#15077`, 2026-12-26)
+
+All Mobile Voice Waves V2–V4 `#authority` Coax policies (`voice-model-policy.coax`, `dictation-cleanup.coax`, `voice-commands.coax`, `voice-call-policy.coax`), Metal & ARM64 `+dotprod` NEON `.pq8` kernels, Tear model suites (`voiceModelStore.tear.ts`, `voiceRemoteRouting.tear.ts`, `zeratulVoiceCall.tear.ts`), and iOS Simulator / Android NDK builds are shipped on `origin/main` (`OpenAgentsInc/openagents` `70b82edaac`, `88624437dd`, `34e9dc1a8c`, `55e5b3047a`; `OpenAgentsInc/psionic` `4d6464aa`). Public CDN artifact publishing remains owner-gated before closing `#15074`–`#15077`:
+
+- [ ] **Publish SHA-256-pinned `.pq8` ASR model packs to `OpenAgents/psionic-voice` (`#15074`, `#15076`):**
+  - Upload the 3 pinned `.pq8` packs matching `#authority` `vmp_admit_model_pin` (`runtime/local/mobile/voice-model-policy.coax`) to public `https://huggingface.co/OpenAgents/psionic-voice/resolve/main/` (currently returning `HTTP/2 401`; re-quantize deterministically via `psionic/tools/parakeet-pq8-quantize.c` if `psionic-rtx6000-pylon:/tmp/v3-pq8-packs/` was cleared when the Spot VM stopped):
+    - `psionic-parakeet-tdt-110m-q8.pq8` — `122,847,232` bytes, SHA-256 `6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66`
+    - `psionic-parakeet-tdt-0.6b-v3-q8.pq8` — `670,416,896` bytes, SHA-256 `69f988655dcbe6e20f69754d3b0b4b83ac1980478669fdac303ca14bcc135cc1`
+    - `psionic-nemotron-streaming-en-q8.pq8` — `658,898,944` bytes, SHA-256 `65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9`
+- [ ] **Publish `oa.zealot.dictation-clean.v1.zct1` to `OpenAgents/zealot-gate-96m-q8-v1` (`#15075`):**
+  - Upload `oa.zealot.dictation-clean.v1.zct1` (`1,766,560` bytes, SHA-256 `04daed9f31b28f22c8545120b5c0ab76d208e077e25f084757e28a470345baad`) to `https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/cartridges-v2/` (currently returning `HTTP/2 404`; `ZealotGymHost` safely skips missing optional cartridges until published).
+
+## Mobile Voice physical hardware audio/radio sign-off (`#15074`, `#15076`, Epic `#15077`, 2026-12-26)
+
+- [ ] **Physical iPhone 15 Pro / 16 Pro (iOS 18+) & physical Android 15 / GrapheneOS (`16 KB` page size) E2E sign-off:**
+  - Once the HuggingFace `.pq8` and `.zct1` packs above are live, verify on physical hardware: on-device `.pq8` Metal / ARM64 NEON latency, `120 Hz` ProMotion pure-OLED `voice_orb` Zeratul voice call, `< 250 ms` hardware-AEC speakerphone barge-in, AirPods Pro Bluetooth HFP hot-swap, iOS Action Button / Control Center & Android Quick Settings tile cold-launch, Dynamic Island `1.5 s` Live Activity throttle, and incoming PSTN/CallKit call interruption + resume.
+
+## Post-E1 Earn Mode mainnet Spark L2 settlement sign-off (`#14985`, 2026-12-26)
+
+All Post-E1 Earn Mode phases — E2 (`computeGovernor` + `OACI PQ2` + `BEP-52`), E3a (`bug-report-v1.json` + Wasm `secret-scrub` + `422` secret tripwire), E3b (`NIP-MKT` `kind:30192`/`kind:3191` + clean-worktree repro), and E4 (`/rsi` Pareto gate + `PLG-06` `70/20/10` `AuthorRoyaltySweeper`) — are shipped behind `optInWhenLive` (`[SOON]` preserved, `EarnConciergeGateway` 8-tool fail-closed, `earn-post-e1-lanes.tear.ts` green) in `OpenAgentsInc/openagents` `b2b9b9ba5f` and `b22e3f97cd`:
+
+- [ ] **Execute funded mainnet Spark L2 settlement receipts before flipping `[SOON]` → `[LIVE]` (`#14985`):**
+  - Run funded mainnet Spark L2 end-to-end settlement drills recording `real_bitcoin_moved === true` receipts across Earn Lanes E2 (`OACI PQ2` / `BEP-52`), E3a (`bug-report-v1`), E3b (`NIP-MKT` `kind:3191`), and E4 (`PLG-06` `70/20/10` `AuthorRoyaltySweeper`), then flip `[SOON]` → `[LIVE]` and close `#14985`.
+
+## Post-sibling compute-window hardware verification gates (non-owner / sibling lock gates, 2026-12-26)
+
+- [ ] **Local Apple M5 Max Metal heavy-lock gate (`OpenAgentsInc/psionic#1307`, `#1308` — `psionic` `3815603e`, `3f812c1a`, `6ea53481`):**
+  - Once sibling `:8093` (`psionic-qwen4-serve`) finishes active TBench runs and releases `/tmp/psionic-metal-heavy.lock`, run a 30-second live `POST /v1/systemone` mixed `decision + locate` check on full `8.4 GiB` `~/.openagents/models/pplx-decider-flash-v1.3` (`--backend metal`) to complete Box 4 on `#1307` and `#1308`.
+- [ ] **Cloud TPU / Ironwood & 8-seed `zealot-probe-15m` compute-window gates (`OpenAgentsInc/psionic#1299`–`#1305`, `#1309`, `OpenAgentsInc/openagents#15030` — `psionic` `a6d67c84`, `7aa28c9e`, `80a3605f`, `027a95f2`, `bf00556b`, `135a0030`, `ae5b2cc4`, `d2a89cbd`, `3cba2c0f`, `6ea53481`):**
+  - Once sibling `850d758c`'s Ironwood TPU7x and `gs://openagentsgemini-psionic-ergo-us/zealot-v1/` GCS locks clear (or on an ephemeral non-prod Spot TPU slice), run live `libtpu.so` `Ch. 325 --preflight-only`, `< 3.0 s` warm `--compile-cache-dir` reload (`#1299`, `#1300`, `#1303`), `--mode eval` temporal UTF-8 `BPB` over `zealot-v1/` (`#1301`), 8-seed `0xC0FFEE+0..7` `zealot-probe-15m` full-WSD / Engram / MatFormer ablations (`#1302`, `#1303`, `#1304`, `#15030`), `PD-04` Ironwood `tpu7x` benchmark (`#1309`), and native block-scaled FP4/FP8 Tensor Core MMA kernel TFLOP/s vs roofline receipt promotion (`#1305`).
+
