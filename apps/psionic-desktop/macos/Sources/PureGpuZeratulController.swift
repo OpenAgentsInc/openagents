@@ -12,6 +12,55 @@ enum ZeratulNodeKind: String, Codable {
     case error
 }
 
+struct ZeratulMessageMetrics: Equatable {
+    var model: String = ""
+    var provider: String = ""
+    var ttftMs: Double = 0
+    var tokensPerSec: Double = 0
+    var outputTokens: Int = 0
+    var inputTokens: Int = 0
+    var cachedInputTokens: Int = 0
+    var elapsedMs: Double = 0
+
+    var hasAnyData: Bool {
+        ttftMs > 0 || tokensPerSec > 0 || outputTokens > 0 || !model.isEmpty
+    }
+
+    /// Formats per-message metadata matching web app's `formatTurnInfoText`:
+    /// `<model> · <X.Y> tok/s · <Nms|X.Ys> TTFT · <in> in / <out> out · <elapsed>`
+    func formattedSummary() -> String {
+        var parts: [String] = []
+        if !model.isEmpty {
+            parts.append(model)
+        }
+        if tokensPerSec > 0 {
+            parts.append(String(format: "%.1f tok/s", tokensPerSec))
+        }
+        if ttftMs > 0 {
+            if ttftMs < 1000 {
+                parts.append("\(Int(ttftMs.rounded()))ms TTFT")
+            } else {
+                parts.append(String(format: "%.1fs TTFT", ttftMs / 1000.0))
+            }
+        }
+        if outputTokens > 0 {
+            if inputTokens > 0 {
+                parts.append("\(inputTokens) in / \(outputTokens) out")
+            } else {
+                parts.append("\(outputTokens) out")
+            }
+        }
+        if elapsedMs > 0 {
+            if elapsedMs < 1000 {
+                parts.append("\(Int(elapsedMs.rounded()))ms")
+            } else {
+                parts.append(String(format: "%.1fs", elapsedMs / 1000.0))
+            }
+        }
+        return parts.isEmpty ? "No telemetry recorded" : parts.joined(separator: " · ")
+    }
+}
+
 struct ZeratulLockConflictPrompt: Equatable {
     let holderPid: Int
     let holderCmd: String
@@ -51,6 +100,13 @@ struct ZeratulTranscriptItem {
     var isStreaming: Bool = false
     var startedAt: Double = 0
     var copiedAt: Double? = nil
+    var metrics = ZeratulMessageMetrics()
+    var infoExpanded: Bool = false
+    var infoExpandAnim: Float = 0.0
+    var infoExpandVel: Float = 0.0
+    var firstDeltaTsMs: Double = 0
+    var lastDeltaTsMs: Double = 0
+    var deltaChunkCount: Int = 0
 
     // Cached layout for Metal Pass 2 & Pass 3
     var cachedTokens: [PureGpuDesktopEngine.StyledToken] = []
@@ -288,6 +344,8 @@ extension PureGpuDesktopEngine {
         zeratulItems.removeAll()
         liveApprovals.removeAll()
         lastDaemonSeq = 0
+        currentTurnStartTsMs = 0
+        currentTurnFirstTokenTsMs = 0
         scrollY = 0
         isFollowingTail = true
         zeratulActivity = "Hydrating session..."
@@ -540,6 +598,50 @@ extension PureGpuDesktopEngine {
 
     // MARK: - Deterministic & Live SSE Log Entry Reducer
 
+    private static let isoFracFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoPlainFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static func parseDaemonTimestampMs(_ raw: Any?, isHydration: Bool) -> Double {
+        if let s = raw as? String, !s.isEmpty {
+            if let d = isoFracFormatter.date(from: s) ?? isoPlainFormatter.date(from: s) {
+                return d.timeIntervalSince1970 * 1000.0
+            }
+        }
+        return isHydration ? 0 : (Date().timeIntervalSince1970 * 1000.0)
+    }
+
+    private func currentAssistantCardTitle() -> String {
+        if activeSessionProvider == "openagents" || activeSessionModel.hasPrefix("openagents/") {
+            return activeSessionModel.contains("confidential")
+                ? "Zeratul · Cloud PQ4A (TEE)"
+                : "Zeratul · Cloud PQ4A"
+        }
+        return "Zeratul · Local Metal"
+    }
+
+    private static func readDouble(_ dict: [String: Any], key: String) -> Double {
+        if let d = dict[key] as? Double { return d }
+        if let i = dict[key] as? Int { return Double(i) }
+        if let n = dict[key] as? NSNumber { return n.doubleValue }
+        return 0
+    }
+
+    private static func readInt(_ dict: [String: Any], key: String) -> Int {
+        if let i = dict[key] as? Int { return i }
+        if let d = dict[key] as? Double { return Int(d.rounded()) }
+        if let n = dict[key] as? NSNumber { return n.intValue }
+        return 0
+    }
+
     func ingestDaemonEventJson(_ rawJson: String, isHydration: Bool) {
         guard let data = rawJson.data(using: .utf8),
               let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -551,9 +653,12 @@ extension PureGpuDesktopEngine {
 
         let type = (entry["type"] as? String) ?? ""
         let stamp = isHydration ? max(0, simClock - 5.0) : simClock
+        let eventTsMs = Self.parseDaemonTimestampMs(entry["timestamp"], isHydration: isHydration)
 
         if type == "turn_start" {
             settleAllZeratulStreaming()
+            currentTurnStartTsMs = eventTsMs
+            currentTurnFirstTokenTsMs = 0
             zeratulTurnStatus = "running"
             zeratulActivity = "Thinking..."
             if let p = (entry["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
@@ -647,6 +752,9 @@ extension PureGpuDesktopEngine {
                 zeratulActivity = "Reasoning · Local Zeratul..."
             }
             guard !delta.isEmpty else { return }
+            if currentTurnFirstTokenTsMs == 0 && eventTsMs > 0 {
+                currentTurnFirstTokenTsMs = eventTsMs
+            }
             if let lastIdx = zeratulItems.indices.last,
                zeratulItems[lastIdx].kind == .thinking && zeratulItems[lastIdx].isStreaming
             {
@@ -670,6 +778,9 @@ extension PureGpuDesktopEngine {
         case "Delta":
             let delta = (ev["text"] as? String) ?? ""
             guard !delta.isEmpty else { return }
+            if currentTurnFirstTokenTsMs == 0 && eventTsMs > 0 {
+                currentTurnFirstTokenTsMs = eventTsMs
+            }
             settleStreamingThinkingNodes()
             zeratulTurnStatus = "running"
             zeratulActivity = "Streaming · Zeratul..."
@@ -679,17 +790,35 @@ extension PureGpuDesktopEngine {
                zeratulItems[lastIdx].kind == .assistant && zeratulItems[lastIdx].isStreaming
             {
                 zeratulItems[lastIdx].text += delta
+                zeratulItems[lastIdx].lastDeltaTsMs = eventTsMs
+                zeratulItems[lastIdx].deltaChunkCount += 1
+                let spanMs = zeratulItems[lastIdx].lastDeltaTsMs - zeratulItems[lastIdx].firstDeltaTsMs
+                if spanMs > 50 {
+                    zeratulItems[lastIdx].metrics.tokensPerSec = Double(zeratulItems[lastIdx].deltaChunkCount) * 1000.0 / spanMs
+                    zeratulItems[lastIdx].metrics.elapsedMs = spanMs
+                }
                 zeratulItems[lastIdx].layoutWidth = 0
             } else {
+                let liveTtft: Double = (currentTurnStartTsMs > 0 && currentTurnFirstTokenTsMs > currentTurnStartTsMs)
+                    ? (currentTurnFirstTokenTsMs - currentTurnStartTsMs)
+                    : ((currentTurnStartTsMs > 0 && eventTsMs > currentTurnStartTsMs) ? (eventTsMs - currentTurnStartTsMs) : 0)
+                var initMetrics = ZeratulMessageMetrics()
+                initMetrics.model = activeSessionModel
+                initMetrics.provider = activeSessionProvider
+                initMetrics.ttftMs = liveTtft
                 zeratulItems.append(ZeratulTranscriptItem(
                     id: "a_\(seq)",
                     kind: .assistant,
-                    title: "Zeratul · Local Metal",
+                    title: currentAssistantCardTitle(),
                     text: delta,
                     expanded: true,
                     expandAnim: 1.0,
                     isStreaming: true,
-                    startedAt: stamp
+                    startedAt: stamp,
+                    metrics: initMetrics,
+                    firstDeltaTsMs: eventTsMs,
+                    lastDeltaTsMs: eventTsMs,
+                    deltaChunkCount: 1
                 ))
             }
             isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
@@ -698,6 +827,49 @@ extension PureGpuDesktopEngine {
         case "Done":
             settleStreamingThinkingNodes()
             let fullText = (ev["text"] as? String) ?? ""
+            let rawMetrics = ev["metrics"] as? [String: Any]
+            let rawUsage = ev["usage"] as? [String: Any]
+            let daemonTps = rawMetrics.map { Self.readDouble($0, key: "tokensPerSecond") } ?? 0
+            let daemonTtft = rawMetrics.map { Self.readDouble($0, key: "ttftMs") } ?? 0
+            let daemonElapsed = rawMetrics.map { Self.readDouble($0, key: "elapsedMs") } ?? 0
+            let daemonOutFromMetrics = rawMetrics.map { Self.readInt($0, key: "outputTokens") } ?? 0
+            let daemonInTok = rawUsage.map { Self.readInt($0, key: "inputTokens") } ?? 0
+            let daemonOutTok = rawUsage.map { Self.readInt($0, key: "outputTokens") } ?? 0
+            let daemonCachedTok = rawUsage.map { Self.readInt($0, key: "cachedInputTokens") } ?? 0
+            let resolvedOutTok = daemonOutTok > 0 ? daemonOutTok : daemonOutFromMetrics
+
+            func applyDoneMetrics(to item: inout ZeratulTranscriptItem) {
+                if item.metrics.model.isEmpty { item.metrics.model = activeSessionModel }
+                if item.metrics.provider.isEmpty { item.metrics.provider = activeSessionProvider }
+                if daemonTtft > 0 {
+                    item.metrics.ttftMs = daemonTtft
+                } else if item.metrics.ttftMs <= 0 && currentTurnStartTsMs > 0 {
+                    let firstTok = currentTurnFirstTokenTsMs > currentTurnStartTsMs ? currentTurnFirstTokenTsMs : item.firstDeltaTsMs
+                    if firstTok > currentTurnStartTsMs {
+                        item.metrics.ttftMs = firstTok - currentTurnStartTsMs
+                    }
+                }
+                if daemonElapsed > 0 {
+                    item.metrics.elapsedMs = daemonElapsed
+                } else if item.lastDeltaTsMs > item.firstDeltaTsMs {
+                    item.metrics.elapsedMs = item.lastDeltaTsMs - item.firstDeltaTsMs
+                }
+                if resolvedOutTok > 0 {
+                    item.metrics.outputTokens = resolvedOutTok
+                }
+                if daemonInTok > 0 {
+                    item.metrics.inputTokens = daemonInTok
+                }
+                if daemonCachedTok > 0 {
+                    item.metrics.cachedInputTokens = daemonCachedTok
+                }
+                if daemonTps > 0 {
+                    item.metrics.tokensPerSec = daemonTps
+                } else if item.metrics.outputTokens > 0 && item.metrics.elapsedMs > 50 {
+                    item.metrics.tokensPerSec = Double(item.metrics.outputTokens) * 1000.0 / item.metrics.elapsedMs
+                }
+            }
+
             if let lastIdx = zeratulItems.indices.last,
                zeratulItems[lastIdx].kind == .assistant
             {
@@ -708,18 +880,21 @@ extension PureGpuDesktopEngine {
                     zeratulItems[lastIdx].isStreaming = false
                     zeratulItems[lastIdx].layoutWidth = 0
                 }
+                applyDoneMetrics(to: &zeratulItems[lastIdx])
             } else if !fullText.isEmpty {
                 settleStreamingAssistantNodes()
-                zeratulItems.append(ZeratulTranscriptItem(
+                var newItem = ZeratulTranscriptItem(
                     id: "a_done_\(seq)",
                     kind: .assistant,
-                    title: "Zeratul · Local Metal",
+                    title: currentAssistantCardTitle(),
                     text: fullText,
                     expanded: true,
                     expandAnim: 1.0,
                     isStreaming: false,
                     startedAt: stamp
-                ))
+                )
+                applyDoneMetrics(to: &newItem)
+                zeratulItems.append(newItem)
                 if isFollowingTail { scrollToBottomActive = true }
             }
             if liveApprovals.isEmpty {
@@ -1158,6 +1333,9 @@ extension PureGpuDesktopEngine {
         if isCollapsible {
             let t = max(0.0, item.expandAnim)
             item.contentHeight = collapsedH + t * max(0.0, item.expandedContentHeight - collapsedH)
+        } else if item.kind == .assistant {
+            let infoExtra: Float = max(0.0, item.infoExpandAnim) * 36.0
+            item.contentHeight = item.expandedContentHeight + infoExtra
         } else {
             item.contentHeight = item.expandedContentHeight
         }

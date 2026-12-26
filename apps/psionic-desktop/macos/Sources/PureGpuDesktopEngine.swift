@@ -70,6 +70,7 @@ final class PureGpuDesktopEngine {
         case sessionRow(Int)
         case zeratulToggle(Int)
         case zeratulCopy(Int)
+        case zeratulInfo(Int)
         case liveApprove(Int)
         case liveDeny(Int)
         case lockUseCloud
@@ -103,6 +104,7 @@ final class PureGpuDesktopEngine {
             case .sessionRow(let i): return "sessionRow_\(i)"
             case .zeratulToggle(let i): return "zeratulToggle_\(i)"
             case .zeratulCopy(let i): return "zeratulCopy_\(i)"
+            case .zeratulInfo(let i): return "zeratulInfo_\(i)"
             case .liveApprove(let i): return "liveApprove_\(i)"
             case .liveDeny(let i): return "liveDeny_\(i)"
             case .lockUseCloud: return "lockUseCloud"
@@ -324,6 +326,8 @@ final class PureGpuDesktopEngine {
     var lockConflictPrompt: ZeratulLockConflictPrompt? = nil
     var waitingForLocalMetal: Bool = false
     var lastDaemonSeq: Int = 0
+    var currentTurnStartTsMs: Double = 0
+    var currentTurnFirstTokenTsMs: Double = 0
     var bootstrapTask: Task<Void, Never>? = nil
     var stackPollTask: Task<Void, Never>? = nil
     var activeSseConnection: ZeratulSseConnection? = nil
@@ -729,6 +733,10 @@ final class PureGpuDesktopEngine {
                 NSPasteboard.general.setString(zeratulItems[idx].text, forType: .string)
                 zeratulItems[idx].copiedAt = simClock
             }
+        case .zeratulInfo(let idx):
+            if idx >= 0 && idx < zeratulItems.count {
+                zeratulItems[idx].infoExpanded.toggle()
+            }
         case .liveApprove(let idx):
             settleLiveZeratulApproval(index: idx, decision: "allow")
         case .liveDeny(let idx):
@@ -976,6 +984,20 @@ final class PureGpuDesktopEngine {
                 } else {
                     zeratulItems[i].expandAnim = target
                     zeratulItems[i].expandVel = 0
+                }
+                if zeratulItems[i].kind == .assistant {
+                    let infoTarget: Float = zeratulItems[i].infoExpanded ? 1.0 : 0.0
+                    if reducedMotion {
+                        zeratulItems[i].infoExpandAnim = infoTarget
+                        zeratulItems[i].infoExpandVel = 0
+                    } else if abs(zeratulItems[i].infoExpandAnim - infoTarget) > 0.0005 || abs(zeratulItems[i].infoExpandVel) > 0.0005 {
+                        let isr = cui3d_bridge_spring_step(zeratulItems[i].infoExpandAnim, zeratulItems[i].infoExpandVel, infoTarget, 260, 32.5, rawDt)
+                        zeratulItems[i].infoExpandAnim = min(1.0, max(0.0, isr.pos))
+                        zeratulItems[i].infoExpandVel = isr.vel
+                    } else {
+                        zeratulItems[i].infoExpandAnim = infoTarget
+                        zeratulItems[i].infoExpandVel = 0
+                    }
                 }
             }
         }
@@ -1398,6 +1420,32 @@ final class PureGpuDesktopEngine {
                     pushSlab(x: cx, y: cardTop + 8, w: cw, h: 22, clip: leftClip, fill: cBtn, accent: copiedRecently ? cOk : cAccent, radius: 6, press: hovC, kind: 2, border: copiedRecently ? 0.65 : 0.34)
                     pushText(cLabel, x: cx + (cw - atlas.measureWidth(cLabel, style: .monoStat)) * 0.5, baselineY: cardTop + 22, style: .monoStat, color: copiedRecently ? cOk : cMuted, clip: leftClip)
                     registerHit(.zeratulCopy(idx), x: cx, y: cardTop + 8, w: cw, h: 22, role: .button, label: "Copy assistant response")
+
+                    // Collapsible per-message Info toggle (hidden by default; reveals TTFT, tok/s, tokens, model)
+                    let infoW: Float = 48
+                    let infoX = cx - 6 - infoW
+                    let hovI: Float = hoveredHit == .zeratulInfo(idx) ? 0.25 : 0
+                    let infoOpen = item.infoExpanded
+                    pushSlab(
+                        x: infoX, y: cardTop + 8, w: infoW, h: 22,
+                        clip: leftClip,
+                        fill: infoOpen ? cBtnPrim : cBtn,
+                        accent: cAccent,
+                        radius: 6,
+                        press: infoOpen ? 0.30 : hovI,
+                        kind: 2,
+                        border: infoOpen ? 0.68 : 0.30
+                    )
+                    let infoLbl = "Info"
+                    pushText(
+                        infoLbl,
+                        x: infoX + (infoW - atlas.measureWidth(infoLbl, style: .monoStat)) * 0.5,
+                        baselineY: cardTop + 22,
+                        style: .monoStat,
+                        color: infoOpen ? cIce : cMuted,
+                        clip: leftClip
+                    )
+                    registerHit(.zeratulInfo(idx), x: infoX, y: cardTop + 8, w: infoW, h: 22, role: .button, label: "Toggle message info metadata")
                 }
 
                 // Body content (spring-clipped & opacity-faded for collapsible Reasoning/Tool/Diff cards)
@@ -1506,6 +1554,37 @@ final class PureGpuDesktopEngine {
                                 fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse * revealAlpha),
                                 accent: cIce, radius: 1.5, kind: 6, border: 0.0
                             )
+                        }
+
+                        // Per-message collapsible Info metadata drawer (TTFT, tok/s, tokens, model — hidden by default)
+                        if item.kind == .assistant && item.infoExpandAnim > 0.04 {
+                            let ia = min(1.0, max(0.0, (item.infoExpandAnim - 0.04) / 0.96))
+                            let infoH: Float = 26
+                            let infoY = cardTop + ch - infoH - 8
+                            let infoClip = SIMD4<Float>(
+                                max(leftClip.x, leftColX + 12),
+                                max(leftClip.y, cardTop + item.expandedContentHeight - 6),
+                                min(leftClip.z, leftColX + leftColW - 12),
+                                min(leftClip.w, cardTop + ch - 6)
+                            )
+                            if infoClip.w > infoClip.y + 2 {
+                                pushSlab(
+                                    x: leftColX + 12, y: infoY, w: leftColW - 24, h: infoH,
+                                    clip: infoClip,
+                                    fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, cWell.w * ia),
+                                    accent: cAccent,
+                                    radius: 7, kind: 1, border: 0.28 * ia
+                                )
+                                let metaLine = item.metrics.formattedSummary()
+                                pushText(
+                                    String(metaLine.prefix(112)),
+                                    x: leftColX + 22,
+                                    baselineY: infoY + 16.5,
+                                    style: .monoStat,
+                                    color: SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.90 * ia),
+                                    clip: infoClip
+                                )
+                            }
                         }
                     }
                 }

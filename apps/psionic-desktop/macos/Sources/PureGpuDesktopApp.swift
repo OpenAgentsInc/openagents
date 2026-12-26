@@ -826,24 +826,24 @@ private func runSelfTest(args: [String]) -> Int32 {
         zEng.liveZeratulEnabled = true
         zEng.windowTrafficLightsInsetPt = 68
         zEng.workspaceCwd = "/Users/christopherdavid/work/openagents"
-        zEng.ingestDaemonEventJson(#"{"seq":1,"type":"turn_start","prompt":"Inspect local Zeratul stack"}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":2,"type":"turn_event","event":{"_tag":"SystemOneNotice","component":"zeratul:status","summary":"S1 Zealot · 8 cartridges · route=direct"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":3,"type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking workspace files..."}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":4,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc1","name":"read","rawArgs":"{\"path\":\"AGENTS.md\"}"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":5,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc1","name":"read","ok":true,"preview":"ok"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":6,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc2","name":"grep","rawArgs":"{\"pattern\":\"zeratul\"}"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":7,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc2","name":"grep","ok":true,"preview":"matched"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":8,"type":"turn_event","event":{"_tag":"Delta","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Inspect local Zeratul stack"}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":2,"timestamp":"2026-12-26T14:51:36.050Z","type":"turn_event","event":{"_tag":"SystemOneNotice","component":"zeratul:status","summary":"S1 Zealot · 8 cartridges · route=direct"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":3,"timestamp":"2026-12-26T14:51:36.420Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking workspace files..."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":4,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc1","name":"read","rawArgs":"{\"path\":\"AGENTS.md\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":5,"timestamp":"2026-12-26T14:51:36.560Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc1","name":"read","ok":true,"preview":"ok"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":6,"timestamp":"2026-12-26T14:51:36.600Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc2","name":"grep","rawArgs":"{\"pattern\":\"zeratul\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":7,"timestamp":"2026-12-26T14:51:36.650Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc2","name":"grep","ok":true,"preview":"matched"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":8,"timestamp":"2026-12-26T14:51:36.700Z","type":"turn_event","event":{"_tag":"Delta","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
         // Regression test for multi-step turns (ses_432ffde569a2): intermediate Delta -> Tool -> Reasoning -> final Delta burst + Done
         // must NEVER mutate the earlier assistant card off-screen or leave the bottom without the final assistant response!
-        zEng.ingestDaemonEventJson(#"{"seq":9,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc3","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#, isHydration: false)
-        zEng.ingestDaemonEventJson(###"{"seq":10,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc3","name":"bash","ok":true,"preview":"## main...origin/main"}}"###, isHydration: false)
-        zEng.ingestDaemonEventJson(#"{"seq":11,"type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Working tree is clean now. Ready to output the final summary."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":9,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc3","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(###"{"seq":10,"timestamp":"2026-12-26T14:51:36.900Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc3","name":"bash","ok":true,"preview":"## main...origin/main"}}"###, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":11,"timestamp":"2026-12-26T14:51:37.100Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Working tree is clean now. Ready to output the final summary."}}"#, isHydration: false)
         zEng.ingestDaemonEventBatch([
-            #"{"seq":12,"type":"turn_event","event":{"_tag":"Delta","text":"**Why it was dirty:** "}}"#,
-            #"{"seq":13,"type":"turn_event","event":{"_tag":"Delta","text":"uncommitted local work stashed cleanly."}}"#,
-            #"{"seq":14,"type":"turn_event","event":{"_tag":"Done","text":"**Why it was dirty:** uncommitted local work stashed cleanly."}}"#,
-            #"{"seq":15,"type":"turn_complete"}"#
+            #"{"seq":12,"timestamp":"2026-12-26T14:51:37.300Z","type":"turn_event","event":{"_tag":"Delta","text":"**Why it was dirty:** "}}"#,
+            #"{"seq":13,"timestamp":"2026-12-26T14:51:37.900Z","type":"turn_event","event":{"_tag":"Delta","text":"uncommitted local work stashed cleanly."}}"#,
+            #"{"seq":14,"timestamp":"2026-12-26T14:51:38.100Z","type":"turn_event","event":{"_tag":"Done","text":"**Why it was dirty:** uncommitted local work stashed cleanly.","usage":{"inputTokens":4120,"outputTokens":148},"metrics":{"tokensPerSecond":112.4,"outputTokens":148,"elapsedMs":1316,"ttftMs":420}}}"#,
+            #"{"seq":15,"timestamp":"2026-12-26T14:51:38.105Z","type":"turn_complete"}"#
         ], isHydration: false)
         let zRenderOk = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35) != nil
         let burstItem = zEng.zeratulItems.first(where: { $0.kind == .tool })
@@ -882,6 +882,36 @@ private func runSelfTest(args: [String]) -> Int32 {
                 fullCollapseAnim < 0.05 && fullCollapseAnim >= 0.0
         }
 
+        // Verify per-message Info metadata drawer: hidden by default, animates open to show TTFT + tok/s, collapses back
+        var msgInfoOk = false
+        if let aIdx = zEng.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
+            let hiddenByDefault = !zEng.zeratulItems[aIdx].infoExpanded && zEng.zeratulItems[aIdx].infoExpandAnim < 0.01
+            let baseH = zEng.zeratulItems[aIdx].contentHeight
+            let summary = zEng.zeratulItems[aIdx].metrics.formattedSummary()
+            let infoRect = zEng.rect(for: .zeratulInfo(aIdx))
+            let infoCenter = CGPoint(x: infoRect.midX, y: infoRect.midY)
+            zEng.handleMouseDown(at: infoCenter)
+            zEng.handleMouseUp(at: infoCenter)
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 5)
+            let midInfo = zEng.zeratulItems[aIdx].infoExpandAnim
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            let openInfo = zEng.zeratulItems[aIdx].infoExpandAnim
+            let expandedH = zEng.zeratulItems[aIdx].contentHeight
+            zEng.handleMouseDown(at: infoCenter)
+            zEng.handleMouseUp(at: infoCenter)
+            _ = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            let closedInfo = zEng.zeratulItems[aIdx].infoExpandAnim
+            msgInfoOk =
+                hiddenByDefault &&
+                !infoRect.isEmpty &&
+                summary.contains("112.4 tok/s") &&
+                summary.contains("420ms TTFT") &&
+                midInfo > 0.10 && midInfo < 0.95 &&
+                openInfo > 0.95 &&
+                expandedH > baseH + 30.0 &&
+                closedInfo < 0.05
+        }
+
         // Verify Metal GPU lock-conflict prompt card renders & handles Wait/Cloud actions without disturbing running benchmarks
         zEng.lockConflictPrompt = ZeratulLockConflictPrompt(
             holderPid: 22127,
@@ -904,6 +934,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerOk =
             zRenderOk &&
             thinkingAnimOk &&
+            msgInfoOk &&
             finalTailIsAssistant &&
             lockPromptOk &&
             zEng.zeratulTurnStatus == "idle" &&
@@ -1038,6 +1069,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 
     var outPng = ""
     var resumeSessionId = ""
+    var expandLastInfo = false
     var prompt = "Reply in one crisp sentence confirming you are Local Zeratul running on local Metal."
     var idx = 0
     while idx < args.count {
@@ -1048,6 +1080,8 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
             if idx + 1 < args.count { prompt = args[idx + 1]; idx += 1 }
         case "--resume":
             if idx + 1 < args.count { resumeSessionId = args[idx + 1]; idx += 1 }
+        case "--expand-last-info":
+            expandLastInfo = true
         default:
             break
         }
@@ -1093,6 +1127,10 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
             }
             try? await Task.sleep(nanoseconds: 120_000_000)
         }
+    }
+
+    if expandLastInfo, let aIdx = engine.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
+        engine.zeratulItems[aIdx].infoExpanded = true
     }
 
     var nonBlackRatio = 0.0
