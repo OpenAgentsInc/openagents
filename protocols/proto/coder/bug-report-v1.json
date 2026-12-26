@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.bug-report.v1",
+  "title": "Psionic Code Scrubbed ATIF-v2.0 Reproducible Bug Slice Bundle",
+  "note": "Pinned wire/stored profile for Earn Mode Lane 4 (E3a Reproducible Bug Reports: earn_export_bug_slice & psi earn bug, #14985).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "reportId",
+    "createdAt",
+    "psionicCodeVersion",
+    "buildProfile",
+    "osGpuFingerprint",
+    "reproCommand",
+    "faultSignature",
+    "atifSlice",
+    "scrubReceiptSha256",
+    "coaxWasmSecretScrubClean",
+    "atifSecretTripwireClean",
+    "redactionsApplied",
+    "securityEscalation"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "openagents.bug-report.v1" },
+    "reportId": { "type": "string", "minLength": 4, "maxLength": 128 },
+    "createdAt": { "type": "string", "minLength": 10 },
+    "psionicCodeVersion": { "type": "string", "minLength": 1 },
+    "buildProfile": { "type": "string", "minLength": 1 },
+    "osGpuFingerprint": { "type": "string", "minLength": 1 },
+    "reproCommand": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "faultSignature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errorCode", "normalizedStackTop3", "subsystem", "signatureSha256"],
+      "properties": {
+        "errorCode": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "normalizedStackTop3": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "type": "string", "maxLength": 512 }
+        },
+        "subsystem": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "signatureSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "atifSlice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trajectoryId",
+        "faultStepIndex",
+        "windowStartIndex",
+        "windowEndIndex",
+        "steps",
+        "stepsDigest"
+      ],
+      "properties": {
+        "trajectoryId": { "type": "string", "minLength": 1 },
+        "faultStepIndex": { "type": "integer", "minimum": 0 },
+        "windowStartIndex": { "type": "integer", "minimum": 0 },
+        "windowEndIndex": { "type": "integer", "minimum": 0 },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "type": "object" }
+        },
+        "stepsDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "so09Frame": {
+      "type": "object",
+      "description": "Optional <= 4 KB SO-09 DecisionReplayFrame feeding Zealot hard-negative calibration."
+    },
+    "scrubReceiptSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "coaxWasmSecretScrubClean": { "const": true },
+    "atifSecretTripwireClean": { "const": true },
+    "redactionsApplied": { "type": "integer", "minimum": 0 },
+    "securityEscalation": { "type": "boolean" }
+  }
+}

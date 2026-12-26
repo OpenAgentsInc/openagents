@@ -9,6 +9,7 @@
  *   - history [--limit N] [--json] List settled trace-sale Spark L2 receipts
  *   - ask     <prompt...> [--json] Chat with the $0.00 Cloud Google Gemini Helium Earn Concierge
  */
+import fs from "node:fs"
 import {
   EARN_CONCIERGE_MODEL_ID,
   EARN_CONCIERGE_SURFACE_VALUE,
@@ -39,7 +40,13 @@ import {
   scanEarnUnsoldTraces
 } from "../earn/earnTools.ts"
 import type { CartridgeSparkSettlementDriver } from "../earn/cartridgeDiloco.ts"
+import { extractScrubbedAtifBugSlice } from "../earn/bugSlice.ts"
 import { executeDaveRefund, prepareDaveRefund } from "../earn/earnRefund.ts"
+import {
+  listNipMktGitHubBounties,
+  type NipMktBountyEventLike
+} from "../earn/githubBounties.ts"
+import { probeSpareComputeReadiness } from "../earn/spareCompute.ts"
 
 export interface EarnCliDependencies extends EarnConciergeSessionOptions {
   readonly stdout?: ((chunk: string) => void) | undefined
@@ -60,8 +67,14 @@ const HELP_TEXT = [
   "  import  <file-or-dir> [--out <dir>]  Convert ChatGPT/Claude/Hermes/any conversation export to canonical ATIF-v2.0 locally",
   "  sell    [--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json]",
   "                                       Scrub eligible traces via Coax Wasm, negotiate with Dave, and settle 0-fee Spark L2 sats",
-  "  compute --role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json]",
-  "                                       Run Owner-First (<5ms abort, #14688, AC-only, <=80C) W5 ZCT1 Cartridge DiLoCo",
+  "  compute [status | --opt-in | --opt-out] | --role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json]",
+  "                                       Inspect OACI PQ2 / BEP-52 governors or run Owner-First W5 ZCT1 Cartridge DiLoCo",
+  "  bug     --atif <file> --repro <cmd> [--error-code <ID>] [--subsystem <name>] [--fault-step N] [--json]",
+  "                                       Extract a Wasm-scrubbed [-3..+1] ATIF-v2.0 failure slice (openagents.bug-report.v1)",
+  "  bounties [--events <file.json>] [--stack <tag>] [--repo <owner/repo>] [--opt-in|--opt-out] [--json]",
+  "                                       List NIP-MKT (kind:30192) Spark-escrowed GitHub issue bounties [SOON]",
+  "  optimize [--opt-in|--opt-out] [--json]",
+  "                                       Inspect /rsi Vault Pareto & PLG-06 70/20/10 royalty lane readiness [SOON]",
   "  refund  [--amount N] [--dry-run] [--yes] [--json]",
   "                                       Return sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 (auto-discovers Dave)",
   "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts & refunds",
@@ -806,6 +819,34 @@ export async function runEarnCli(
     }
 
     if (parsed.sub === "compute") {
+      const restTokens = argv.slice(1).map((x) => x.trim())
+      if (
+        restTokens.includes("status") ||
+        restTokens.includes("--opt-in") ||
+        restTokens.includes("--opt-out")
+      ) {
+        if (restTokens.includes("--opt-in") || restTokens.includes("--opt-out")) {
+          updateEarnModeStateSync(
+            { computeOptInWhenLive: restTokens.includes("--opt-in") },
+            deps.homeDir
+          )
+          notifyEarnStateChanged()
+        }
+        const readiness = probeSpareComputeReadiness({ homeDir: deps.homeDir })
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: true, readiness }, null, 2)}\n`)
+        } else {
+          out(
+            [
+              `Spare Compute [SOON] · opt-in=${String(readiness.optInWhenLive)} · tier=${readiness.hardwareTier}`,
+              `  OACI PQ2:   suite ${readiness.oaciPq2SuiteHex} · BEP-52 swarm=${String(readiness.bep52SwarmSupported)}`,
+              `  Governor:   admitted=${String(readiness.governorDecision.admitted)} (${readiness.governorDecision.detail})`
+            ].join("\n") + "\n"
+          )
+        }
+        return 0
+      }
+
       const comp = parseEarnComputeArgs(argv)
       if (!comp.ok) {
         if (comp.json || parsed.json) {
@@ -849,6 +890,163 @@ export async function runEarnCli(
         )
       }
       return receipt.ok ? 0 : 1
+    }
+
+    if (parsed.sub === "bug") {
+      let atifFile: string | undefined
+      let reproCmd = ""
+      let errorCode = "HARNESS_FAULT"
+      let subsystem = "psionic-code"
+      let faultStep: number | undefined
+      let optInFlag: boolean | undefined
+
+      for (let i = 1; i < argv.length; i += 1) {
+        const tok = argv[i]!
+        if (tok === "--opt-in") optInFlag = true
+        else if (tok === "--opt-out") optInFlag = false
+        else if (tok === "--atif" && argv[i + 1]) atifFile = argv[++i]!.trim()
+        else if (tok === "--repro" && argv[i + 1]) reproCmd = argv[++i]!.trim()
+        else if (tok === "--error-code" && argv[i + 1]) errorCode = argv[++i]!.trim()
+        else if (tok === "--subsystem" && argv[i + 1]) subsystem = argv[++i]!.trim()
+        else if (tok === "--fault-step" && argv[i + 1]) {
+          const n = Number.parseInt(argv[++i]!, 10)
+          if (Number.isInteger(n) && n >= 0) faultStep = n
+        }
+      }
+
+      if (optInFlag !== undefined && !atifFile) {
+        const next = updateEarnModeStateSync({ bugReportsOptInWhenLive: optInFlag }, deps.homeDir)
+        notifyEarnStateChanged()
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: true, availability: "coming_soon", optInWhenLive: next.lanes.bugReports.optInWhenLive }, null, 2)}\n`)
+        } else {
+          out(`Reproducible Bug Reports [SOON] opt-in set to ${String(next.lanes.bugReports.optInWhenLive)}.\n`)
+        }
+        return 0
+      }
+
+      if (!atifFile || !fs.existsSync(atifFile)) {
+        const msg = "Usage: psionic-code earn bug --atif <session.jsonl> --repro '<command>' [--error-code <ID>] [--subsystem <name>] [--json]"
+        if (parsed.json) err(`${JSON.stringify({ ok: false, error: msg })}\n`)
+        else err(`${msg}\n`)
+        return 2
+      }
+
+      const rawAtif = fs.readFileSync(atifFile, "utf8")
+      const extracted = extractScrubbedAtifBugSlice({
+        rawAtifJsonlOrSteps: rawAtif,
+        faultStepIndex: faultStep,
+        errorCode,
+        stackLines: [],
+        subsystem,
+        reproCommand: reproCmd
+      })
+      if (!extracted.ok) {
+        if (parsed.json) err(`${JSON.stringify(extracted, null, 2)}\n`)
+        else err(`Bug slice rejected (${extracted.httpStatus} ${extracted.code}): ${extracted.error}\n`)
+        return 1
+      }
+      if (parsed.json) {
+        out(`${JSON.stringify({ ok: true, availability: "coming_soon", bundle: extracted.bundle }, null, 2)}\n`)
+      } else {
+        out(
+          [
+            `Extracted Wasm-scrubbed ATIF-v2.0 bug slice (${extracted.bundle.schemaVersion}) [SOON]:`,
+            `  Report ID:  ${extracted.bundle.reportId}`,
+            `  Signature:  ${extracted.bundle.faultSignature.signatureSha256}`,
+            `  Steps:      [${extracted.bundle.atifSlice.windowStartIndex}..${extracted.bundle.atifSlice.windowEndIndex}] (${extracted.bundle.atifSlice.steps.length} step(s), ${extracted.bundle.redactionsApplied} redaction(s))`,
+            `  0 bytes uploaded (local export verified clean).`
+          ].join("\n") + "\n"
+        )
+      }
+      return 0
+    }
+
+    if (parsed.sub === "bounties" || parsed.sub === "issues") {
+      let eventsFile: string | undefined
+      let repoFilter: string | undefined
+      const stackFilter: Array<string> = []
+      let optInFlag: boolean | undefined
+
+      for (let i = 1; i < argv.length; i += 1) {
+        const tok = argv[i]!
+        if (tok === "--opt-in") optInFlag = true
+        else if (tok === "--opt-out") optInFlag = false
+        else if (tok === "--events" && argv[i + 1]) eventsFile = argv[++i]!.trim()
+        else if (tok === "--repo" && argv[i + 1]) repoFilter = argv[++i]!.trim()
+        else if (tok === "--stack" && argv[i + 1]) stackFilter.push(argv[++i]!.trim())
+      }
+
+      if (optInFlag !== undefined) {
+        updateEarnModeStateSync({ githubIssuesOptInWhenLive: optInFlag }, deps.homeDir)
+        notifyEarnStateChanged()
+      }
+
+      const state = readEarnModeStateSync(deps.homeDir)
+      const events: ReadonlyArray<NipMktBountyEventLike> =
+        eventsFile && fs.existsSync(eventsFile)
+          ? (JSON.parse(fs.readFileSync(eventsFile, "utf8")) as ReadonlyArray<NipMktBountyEventLike>)
+          : []
+      const bounties = listNipMktGitHubBounties({
+        events,
+        stackFilter: stackFilter.length > 0 ? stackFilter : undefined,
+        repoFilter
+      })
+      if (parsed.json) {
+        out(
+          `${JSON.stringify(
+            {
+              ok: true,
+              availability: "coming_soon",
+              optInWhenLive: state.lanes.githubIssues.optInWhenLive,
+              count: bounties.length,
+              bounties
+            },
+            null,
+            2
+          )}\n`
+        )
+      } else {
+        out(
+          [
+            `GitHub Issue Bounties [SOON] · opt-in=${String(state.lanes.githubIssues.optInWhenLive)} · ${bounties.length} active NIP-MKT (kind:30192) bounty listing(s):`,
+            ...bounties.map(
+              (b) =>
+                `  • ${b.repo}#${b.issueNumber} (${b.bountyId}) · ₿ ${formatSatsNumber(b.escrowSats)} sats escrowed · [${b.stackTags.join(", ")}]`
+            )
+          ].join("\n") + "\n"
+        )
+      }
+      return 0
+    }
+
+    if (parsed.sub === "optimize" || parsed.sub === "rsi") {
+      let optInFlag: boolean | undefined
+      for (let i = 1; i < argv.length; i += 1) {
+        const tok = argv[i]!
+        if (tok === "--opt-in") optInFlag = true
+        else if (tok === "--opt-out") optInFlag = false
+      }
+      if (optInFlag !== undefined) {
+        updateEarnModeStateSync({ psionicOptimizationOptInWhenLive: optInFlag }, deps.homeDir)
+        notifyEarnStateChanged()
+      }
+      const state = readEarnModeStateSync(deps.homeDir)
+      const payload = {
+        ok: true,
+        availability: "coming_soon" as const,
+        optInWhenLive: state.lanes.psionicOptimization.optInWhenLive,
+        royaltySplitBps: { author: 7000, dependencies: 2000, platform: 1000 },
+        verificationGates: ["interleaved_ctl_cand_ctl", "blind_vault_pareto_ch247"]
+      }
+      if (parsed.json) {
+        out(`${JSON.stringify(payload, null, 2)}\n`)
+      } else {
+        out(
+          `Psionic Optimization (/rsi & Kernels) [SOON] · opt-in=${String(payload.optInWhenLive)} · PLG-06 70/20/10 royalty conservation active.\n`
+        )
+      }
+      return 0
     }
 
     err(`Unknown earn subcommand '${parsed.sub}'.\n\n${HELP_TEXT}`)

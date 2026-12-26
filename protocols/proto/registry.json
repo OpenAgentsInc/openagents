@@ -3333,6 +3333,27 @@
         "apps/psionic-code/tests/zealot-pretrain-speedrun.test.ts"
       ],
       "note": "Frozen 3-tier 1->3->8 multi-seed zealot-probe-15m pretraining speedrun promotion record & append-only positive/negative experiment ledger (0xC0FFEE+0..7, one-sided p < 0.001, full-WSD horizon; #15029)."
+    },
+    {
+      "id": "openagents.bug-report.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/bug-report-v1.json",
+      "codec": "protocols/proto/coder/bug-report-v1.json",
+      "check": "test -f protocols/proto/coder/bug-report-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/earn-concierge.ts",
+        "apps/psionic-code/src/earn/bugSlice.ts",
+        "apps/psionic-code/src/earn/earnTools.ts",
+        "apps/psionic-code/src/modes/earnCli.ts"
+      ],
+      "tests": [
+        "apps/psionic-code/src/earn/bugSlice.ts",
+        "apps/psionic-code/tests/earn-post-e1-lanes.test.ts",
+        "apps/psionic-code/tests/earn-post-e1-lanes.tear.ts"
+      ],
+      "note": "Earn Mode Lane 4 (E3a Reproducible Bug Reports: earn_export_bug_slice & psi earn bug) Wasm-scrubbed [-3..+1] ATIF-v2.0 fault window & canonical stack signature (#14985)."
     }
   ]
 }

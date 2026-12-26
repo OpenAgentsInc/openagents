@@ -35,7 +35,26 @@ export const EARN_CONCIERGE_ALLOWED_TOOLS = [
 
 export type EarnConciergeToolName = (typeof EARN_CONCIERGE_ALLOWED_TOOLS)[number]
 
+export const EARN_POST_E1_LOCAL_TOOLS = [
+  "earn_export_bug_slice",
+  "earn_probe_compute_readiness",
+  "earn_run_spare_compute",
+  "earn_list_bounties",
+  "earn_submit_issue_triage",
+  "earn_settle_bounty_merge",
+  "earn_submit_rsi_optimization"
+] as const
+
+export type EarnPostE1LocalToolName = (typeof EARN_POST_E1_LOCAL_TOOLS)[number]
+export type EarnAnyToolName = EarnConciergeToolName | EarnPostE1LocalToolName
+
+export const BUG_REPORT_V1_SCHEMA_ID = "openagents.bug-report.v1" as const
+
 const ALLOWED_TOOL_SET: ReadonlySet<string> = new Set<string>(EARN_CONCIERGE_ALLOWED_TOOLS)
+const EXTENDED_POST_E1_TOOL_SET: ReadonlySet<string> = new Set<string>([
+  ...EARN_CONCIERGE_ALLOWED_TOOLS,
+  ...EARN_POST_E1_LOCAL_TOOLS
+])
 
 export const EARN_CONCIERGE_SYSTEM_PROMPT_MARKER =
   "[OpenAgents Psionic Code Earn Mode Concierge v1]" as const
@@ -83,7 +102,8 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 
 export function validateEarnConciergeGatewayRequest(
   rawBody: Record<string, unknown>,
-  normalizedModelId: string
+  normalizedModelId: string,
+  options?: { readonly allowPostE1Tools?: boolean | undefined }
 ): EarnConciergeGatewayValidationResult {
   if (normalizedModelId !== EARN_CONCIERGE_MODEL_ID) {
     return {
@@ -145,7 +165,9 @@ export function validateEarnConciergeGatewayRequest(
           : typeof rec?.["name"] === "string"
             ? rec["name"].trim()
             : ""
-      if (!toolName || !ALLOWED_TOOL_SET.has(toolName)) {
+      const permittedSet =
+        options?.allowPostE1Tools === true ? EXTENDED_POST_E1_TOOL_SET : ALLOWED_TOOL_SET
+      if (!toolName || !permittedSet.has(toolName)) {
         return {
           ok: false,
           code: "disallowed_tool_schema",
@@ -291,13 +313,98 @@ export const DEFAULT_EARN_APPROVAL_TTL_MS = 5 * 60 * 1000
  * (`earn_confirm_trace_sale`) can NEVER sign a `kind:31920` trace sale without an
  * explicit out-of-band UI/CLI confirmation bound to the exact quote parameters.
  */
+export interface EarnActionApprovalBinding {
+  readonly lane: "bug_reports" | "compute" | "github_issues" | "psionic_opt"
+  readonly actionId: string
+  readonly targetDigest: string
+  readonly expectedPayoutSats: number
+}
+
+interface StoredActionApprovalEntry extends EarnActionApprovalBinding {
+  readonly token: string
+  readonly issuedAtMs: number
+  readonly expiresAtMs: number
+  consumed: boolean
+}
+
 export class EarnApprovalTokenVault {
   private readonly entries = new Map<string, StoredApprovalEntry>()
+  private readonly actionEntries = new Map<string, StoredActionApprovalEntry>()
   private seq = 0
   private readonly secretSalt: string
 
   constructor(secretSalt = "earn-vault-default-salt") {
     this.secretSalt = secretSalt
+  }
+
+  mintActionApprovalToken(
+    binding: EarnActionApprovalBinding,
+    nowMs: number,
+    ttlMs: number = DEFAULT_EARN_APPROVAL_TTL_MS
+  ): string {
+    this.seq += 1
+    const material = `${this.secretSalt}:act:${this.seq}:${binding.lane}:${binding.actionId}:${binding.targetDigest}:${binding.expectedPayoutSats}:${nowMs}`
+    const digest = bytesToHex(sha256Bytes(utf8Encode(material))).slice(0, 32)
+    const token = `earn_act_${digest}`
+    this.actionEntries.set(token, {
+      ...binding,
+      token,
+      issuedAtMs: nowMs,
+      expiresAtMs: nowMs + Math.max(1_000, ttlMs),
+      consumed: false
+    })
+    return token
+  }
+
+  consumeActionApprovalToken(
+    rawToken: string | undefined,
+    expected: EarnActionApprovalBinding,
+    nowMs: number
+  ): ConsumeApprovalResult {
+    const token = (rawToken ?? "").trim()
+    if (!token) {
+      return {
+        ok: false,
+        code: "missing_token",
+        message: `Human confirmation required (${expected.lane}): supply a single-use userApprovalToken before external submission or settlement.`
+      }
+    }
+    const entry = this.actionEntries.get(token)
+    if (!entry) {
+      return {
+        ok: false,
+        code: "unknown_token",
+        message: "Unrecognized or forged userApprovalToken."
+      }
+    }
+    if (entry.consumed) {
+      return {
+        ok: false,
+        code: "already_consumed",
+        message: "userApprovalToken was already consumed and cannot be replayed."
+      }
+    }
+    if (nowMs > entry.expiresAtMs) {
+      return {
+        ok: false,
+        code: "expired_token",
+        message: "userApprovalToken expired; re-confirm the action in /earn."
+      }
+    }
+    if (
+      entry.lane !== expected.lane ||
+      entry.actionId !== expected.actionId ||
+      entry.targetDigest !== expected.targetDigest ||
+      entry.expectedPayoutSats !== expected.expectedPayoutSats
+    ) {
+      return {
+        ok: false,
+        code: "binding_mismatch",
+        message: "userApprovalToken does not match the staged Earn lane action parameters."
+      }
+    }
+    entry.consumed = true
+    return { ok: true }
   }
 
   mintApprovalToken(

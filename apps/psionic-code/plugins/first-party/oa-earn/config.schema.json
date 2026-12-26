@@ -11,6 +11,22 @@
     "showRailHints": {
       "type": "boolean",
       "default": true
+    },
+    "computeOptInWhenLive": {
+      "type": "boolean",
+      "default": false
+    },
+    "githubIssuesOptInWhenLive": {
+      "type": "boolean",
+      "default": false
+    },
+    "bugReportsOptInWhenLive": {
+      "type": "boolean",
+      "default": true
+    },
+    "psionicOptimizationOptInWhenLive": {
+      "type": "boolean",
+      "default": false
     }
   }
 }

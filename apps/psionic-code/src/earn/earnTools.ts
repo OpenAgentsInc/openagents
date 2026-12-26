@@ -14,7 +14,10 @@ import path from "node:path"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import {
   EARN_CONCIERGE_ALLOWED_TOOLS,
+  EARN_POST_E1_LOCAL_TOOLS,
   mergeEarnAndTraceSellerReceipts,
+  type EarnActionApprovalBinding,
+  type EarnAnyToolName,
   type EarnApprovalTokenVault,
   type EarnConciergeToolName,
   type EarnModeStateV1
@@ -73,6 +76,34 @@ import {
   type CartridgeDilocoCampaignReceipt,
   type ComputeGovernorConfig
 } from "./cartridgeDiloco.ts"
+import {
+  BugReportDedupeAndReproRegistry,
+  extractScrubbedAtifBugSlice,
+  getSharedBugReportRegistry,
+  type BugReportBundleV1,
+  type SandboxReproVerdict,
+  type SparkBugBountySettlementResult
+} from "./bugSlice.ts"
+import {
+  getSharedGitHubBountyMarketplace,
+  GitHubBountyMarketplaceCoordinator,
+  listNipMktGitHubBounties,
+  type CleanWorktreeReproOutcome,
+  type IssueTriageBundleInput,
+  type ListedGitHubBounty,
+  type NipMktBountyEventLike
+} from "./githubBounties.ts"
+import {
+  getSharedRsiOptimizationCoordinator,
+  RsiOptimizationCoordinator
+} from "./rsiOptimization.ts"
+import {
+  probeSpareComputeReadiness,
+  SpareComputeSessionCoordinator
+} from "./spareCompute.ts"
+import type { AuthorPayoutSettlementDriver } from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
+import type { RsiVerificationEvidence } from "@openagentsinc/agent/earn/rsiRoyaltyBridge.ts"
+import type { PluginDependencyRef } from "@openagentsinc/shared/plugin-vnext.ts"
 
 export interface ScannedEarnTraceSummary {
   readonly sessionId: string
@@ -159,6 +190,14 @@ export interface EarnToolRuntimeOptions {
   readonly approvalVault?: EarnApprovalTokenVault | undefined
   readonly customDaveAdapter?: CustomDaveAdapter | undefined
   readonly onPendingOfferChanged?: ((offer: PendingEarnSaleOffer | null) => void) | undefined
+  readonly bugRegistry?: BugReportDedupeAndReproRegistry | undefined
+  readonly bugSandboxReproducer?: ((bundle: BugReportBundleV1) => SandboxReproVerdict | Promise<SandboxReproVerdict>) | undefined
+  readonly bugSparkSettlementDriver?: ((req: { readonly reportId: string; readonly signatureSha256: string; readonly amountSats: number }) => SparkBugBountySettlementResult | Promise<SparkBugBountySettlementResult>) | undefined
+  readonly spareComputeCoordinator?: SpareComputeSessionCoordinator | undefined
+  readonly githubMarketplace?: GitHubBountyMarketplaceCoordinator | undefined
+  readonly issueCleanWorktreeReproducer?: ((bundle: IssueTriageBundleInput) => CleanWorktreeReproOutcome | Promise<CleanWorktreeReproOutcome>) | undefined
+  readonly rsiCoordinator?: RsiOptimizationCoordinator | undefined
+  readonly rsiSettlementDriver?: AuthorPayoutSettlementDriver | undefined
 }
 
 export const DEFAULT_EARN_SCAN_LIMIT = 30
@@ -341,9 +380,9 @@ function buildEarnLocalOverviewFromParts(input: {
       },
       {
         id: "compute",
-        label: "Spare Compute (W5 Cartridge DiLoCo & BEP-52)",
-        availability: "live",
-        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · psi earn compute --role train --target cartridge:<slug>`
+        label: "Spare Compute (OACI PQ2, W5 DiLoCo & BEP-52)",
+        availability: "coming_soon",
+        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · opt-in=${String(state.lanes.compute.optInWhenLive)}`
       },
       {
         id: "github_issues",
@@ -466,8 +505,10 @@ export async function computeEarnLocalOverview(
   })
 }
 
-export function buildConciergeWireTools(): ReadonlyArray<Record<string, unknown>> {
-  return [
+export function buildConciergeWireTools(options?: {
+  readonly includePostE1Tools?: boolean | undefined
+}): ReadonlyArray<Record<string, unknown>> {
+  const baseE1Tools: Array<Record<string, unknown>> = [
     {
       type: "function",
       function: {
@@ -574,6 +615,72 @@ export function buildConciergeWireTools(): ReadonlyArray<Record<string, unknown>
       }
     }
   ]
+
+  if (options?.includePostE1Tools !== true) {
+    // Deployed https://openagents.com/api/v1 enforces the 8-tool E1 allowlist on
+    // X-OpenAgents-Surface: earn-concierge while Lanes 2-5 remain [SOON].
+    return baseE1Tools
+  }
+
+  return [
+    ...baseE1Tools,
+    {
+      type: "function",
+      function: {
+        name: "earn_export_bug_slice",
+        description: "Extract a Wasm-scrubbed [-3..+1] ATIF-v2.0 failure slice (openagents.bug-report.v1).",
+        parameters: { type: "object", properties: { errorCode: { type: "string" }, subsystem: { type: "string" }, reproCommand: { type: "string" } }, additionalProperties: true }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_probe_compute_readiness",
+        description: "Inspect owner-first Spare Compute hardware tier and AC/thermal/Metal lock governors.",
+        parameters: { type: "object", properties: {}, additionalProperties: false }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_run_spare_compute",
+        description: "Execute a governed OACI PQ2 (0x0301) or BEP-52 chunk-seeding window.",
+        parameters: { type: "object", properties: { mode: { type: "string", enum: ["oaci_pq2", "bep52_seed"] } }, additionalProperties: true }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_list_bounties",
+        description: "List NIP-MKT (kind:30192) Spark-escrowed GitHub issue bounties filtered by stack.",
+        parameters: { type: "object", properties: { stackFilter: { type: "array", items: { type: "string" } } }, additionalProperties: true }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_submit_issue_triage",
+        description: "Verify and submit a secret-scrubbed reproducible GitHub issue triage bundle.",
+        parameters: { type: "object", properties: { triageId: { type: "string" }, userApprovalToken: { type: "string" } }, additionalProperties: true }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_settle_bounty_merge",
+        description: "Settle a kind:3191 Spark-escrowed GitHub bounty after verified PR merge.",
+        parameters: { type: "object", properties: { bountyId: { type: "string" }, userApprovalToken: { type: "string" } }, additionalProperties: true }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_submit_rsi_optimization",
+        description: "Verify /rsi Vault Pareto or interleaved ctl->cand->ctl win and accrue PLG-06 70/20/10 royalties.",
+        parameters: { type: "object", properties: { optimizationId: { type: "string" }, userApprovalToken: { type: "string" } }, additionalProperties: true }
+      }
+    }
+  ]
 }
 
 export class EarnToolController {
@@ -613,8 +720,19 @@ export class EarnToolController {
     )
   }
 
+  mintHumanApprovalForAction(
+    binding: EarnActionApprovalBinding,
+    nowMs: number = Date.now()
+  ): string {
+    return this.vault.mintActionApprovalToken(binding, nowMs)
+  }
+
   async executeTool(name: string, rawArgs: Record<string, unknown>): Promise<string> {
-    if (!EARN_CONCIERGE_ALLOWED_TOOLS.includes(name as EarnConciergeToolName)) {
+    const isAllowedE1 = EARN_CONCIERGE_ALLOWED_TOOLS.includes(name as EarnConciergeToolName)
+    const isAllowedPostE1 = EARN_POST_E1_LOCAL_TOOLS.includes(
+      name as (typeof EARN_POST_E1_LOCAL_TOOLS)[number]
+    )
+    if (!isAllowedE1 && !isAllowedPostE1) {
       return JSON.stringify({ ok: false, error: `Disallowed Earn Concierge tool '${name}'.` })
     }
     const homeDir = this.opts.homeDir ?? os.homedir()
@@ -623,7 +741,7 @@ export class EarnToolController {
     )
 
     try {
-      switch (name as EarnConciergeToolName) {
+      switch (name as EarnAnyToolName) {
         case "earn_get_overview": {
           const overview = await computeEarnLocalOverview({
             ...this.opts,
@@ -1342,7 +1460,7 @@ export class EarnToolController {
             },
             upcomingLanes: {
               compute: {
-                status: "live",
+                status: "coming_soon",
                 eligible: (isAppleSilicon && ramGib >= 16) || process.platform === "linux",
                 optInWhenLive: state.lanes.compute.optInWhenLive,
                 governors: state.lanes.compute,
@@ -1380,6 +1498,148 @@ export class EarnToolController {
             receipts: reconciled.receipts,
             traceLedgerCount: ledger.length
           })
+        }
+
+        case "earn_export_bug_slice": {
+          const rawInput =
+            typeof rawArgs["rawAtifJsonl"] === "string"
+              ? rawArgs["rawAtifJsonl"]
+              : Array.isArray(rawArgs["steps"])
+                ? (rawArgs["steps"] as ReadonlyArray<Record<string, unknown>>)
+                : ""
+          const extracted = extractScrubbedAtifBugSlice({
+            rawAtifJsonlOrSteps: rawInput,
+            trajectoryId: typeof rawArgs["trajectoryId"] === "string" ? rawArgs["trajectoryId"] : undefined,
+            faultStepIndex: typeof rawArgs["faultStepIndex"] === "number" ? rawArgs["faultStepIndex"] : undefined,
+            errorCode: typeof rawArgs["errorCode"] === "string" ? rawArgs["errorCode"] : "HARNESS_FAULT",
+            stackLines: Array.isArray(rawArgs["stackLines"]) ? rawArgs["stackLines"].filter((x): x is string => typeof x === "string") : [],
+            subsystem: typeof rawArgs["subsystem"] === "string" ? rawArgs["subsystem"] : "psionic-code",
+            reproCommand: typeof rawArgs["reproCommand"] === "string" ? rawArgs["reproCommand"] : "",
+            securityEscalation: rawArgs["securityEscalation"] === true,
+            autoRedactBeforeTripwire: rawArgs["autoRedactBeforeTripwire"] !== false
+          })
+          if (!extracted.ok) {
+            return JSON.stringify(extracted)
+          }
+          if (rawArgs["submit"] === true) {
+            const bugReg = this.opts.bugRegistry ?? getSharedBugReportRegistry()
+            const submitted = await bugReg.submitBugSlice({
+              bundle: extracted.bundle,
+              homeDir,
+              approvalVault: this.vault,
+              userApprovalToken: typeof rawArgs["userApprovalToken"] === "string" ? rawArgs["userApprovalToken"] : undefined,
+              sandboxReproducer:
+                this.opts.bugSandboxReproducer ??
+                (() => ({ reproduced: false, deterministicExitMatch: false, exitCode: 0, detail: "No sandboxReproducer configured" })),
+              sparkSettlementDriver: this.opts.bugSparkSettlementDriver
+            })
+            return JSON.stringify({ ...submitted, bundle: extracted.bundle })
+          }
+          return JSON.stringify({ ok: true, httpStatus: 200, bundle: extracted.bundle })
+        }
+
+        case "earn_probe_compute_readiness": {
+          return JSON.stringify({
+            ok: true,
+            readiness: probeSpareComputeReadiness({ homeDir })
+          })
+        }
+
+        case "earn_run_spare_compute": {
+          const coord =
+            this.opts.spareComputeCoordinator ?? new SpareComputeSessionCoordinator({ homeDir })
+          const mode = rawArgs["mode"] === "bep52_seed" ? "bep52_seed" : "oaci_pq2"
+          if (mode === "bep52_seed") {
+            const payload =
+              rawArgs["chunkPayloadHex"] && typeof rawArgs["chunkPayloadHex"] === "string"
+                ? Buffer.from(rawArgs["chunkPayloadHex"], "hex")
+                : new Uint8Array(0)
+            const out = await coord.runBep52ChunkSeedingWindow(async () => ({
+              infohashV2Hex: String(rawArgs["infohashV2Hex"] ?? ""),
+              exposureLedgerZlr1Clean: rawArgs["exposureLedgerZlr1Clean"] !== false,
+              chunkPayload: payload,
+              merkleBranch: [],
+              expectedPieceRootSha256: String(rawArgs["expectedPieceRootSha256"] ?? ""),
+              verifiedChunkCount: Number(rawArgs["verifiedChunkCount"] ?? 0),
+              presenceAnnounceOnly: rawArgs["presenceAnnounceOnly"] === true
+            }))
+            return JSON.stringify(out)
+          }
+          const out = await coord.runOaciPq2ServingWindow(async () => ({
+            jobId: String(rawArgs["jobId"] ?? "job_oaci_local"),
+            suiteId: Number(rawArgs["suiteId"] ?? 0x0301),
+            sessionTranscriptDigest: String(rawArgs["sessionTranscriptDigest"] ?? ""),
+            canaryVerified: rawArgs["canaryVerified"] === true,
+            verifiedPrefillTokens: Number(rawArgs["verifiedPrefillTokens"] ?? 0),
+            verifiedOutputTokens: Number(rawArgs["verifiedOutputTokens"] ?? 0),
+            presenceBeaconOnly: rawArgs["presenceBeaconOnly"] === true
+          }))
+          return JSON.stringify(out)
+        }
+
+        case "earn_list_bounties": {
+          const events = Array.isArray(rawArgs["events"])
+            ? (rawArgs["events"] as ReadonlyArray<NipMktBountyEventLike>)
+            : []
+          const stackFilter = Array.isArray(rawArgs["stackFilter"])
+            ? rawArgs["stackFilter"].filter((x): x is string => typeof x === "string")
+            : undefined
+          const bounties = listNipMktGitHubBounties({
+            events,
+            stackFilter,
+            repoFilter: typeof rawArgs["repoFilter"] === "string" ? rawArgs["repoFilter"] : undefined
+          })
+          return JSON.stringify({ ok: true, count: bounties.length, bounties })
+        }
+
+        case "earn_submit_issue_triage": {
+          const market = this.opts.githubMarketplace ?? getSharedGitHubBountyMarketplace()
+          const bundle = rawArgs["bundle"] as IssueTriageBundleInput
+          const res = await market.submitIssueTriage({
+            bundle,
+            homeDir,
+            approvalVault: this.vault,
+            userApprovalToken: typeof rawArgs["userApprovalToken"] === "string" ? rawArgs["userApprovalToken"] : undefined,
+            cleanWorktreeReproducer:
+              this.opts.issueCleanWorktreeReproducer ??
+              (() => ({ cleanWorktreeVerified: false, failedDeterministicallyOnBase: false, detail: "No cleanWorktreeReproducer configured" }))
+          })
+          return JSON.stringify(res)
+        }
+
+        case "earn_settle_bounty_merge": {
+          const market = this.opts.githubMarketplace ?? getSharedGitHubBountyMarketplace()
+          const res = await market.settleVerifiedBountyMerge({
+            bounty: rawArgs["bounty"] as ListedGitHubBounty,
+            solverPubkeyHex: String(rawArgs["solverPubkeyHex"] ?? ""),
+            prNumber: Number(rawArgs["prNumber"] ?? 0),
+            mergeCommitSha: String(rawArgs["mergeCommitSha"] ?? ""),
+            prMerged: rawArgs["prMerged"] === true,
+            heldOutAcceptancePassed: rawArgs["heldOutAcceptancePassed"] === true,
+            homeDir,
+            approvalVault: this.vault,
+            userApprovalToken: typeof rawArgs["userApprovalToken"] === "string" ? rawArgs["userApprovalToken"] : undefined
+          })
+          return JSON.stringify(res)
+        }
+
+        case "earn_submit_rsi_optimization": {
+          const rsi = this.opts.rsiCoordinator ?? getSharedRsiOptimizationCoordinator()
+          const res = await rsi.submitOptimization({
+            optimizationId: String(rawArgs["optimizationId"] ?? "rsi_opt"),
+            releaseDigest: String(rawArgs["releaseDigest"] ?? ""),
+            authorPubkey: String(rawArgs["authorPubkey"] ?? ""),
+            paymentHash: String(rawArgs["paymentHash"] ?? ""),
+            priceMsat: Number(rawArgs["priceMsat"] ?? 0),
+            priceUsdMicros: typeof rawArgs["priceUsdMicros"] === "number" ? rawArgs["priceUsdMicros"] : undefined,
+            dependencies: Array.isArray(rawArgs["dependencies"]) ? (rawArgs["dependencies"] as ReadonlyArray<PluginDependencyRef>) : undefined,
+            evidence: rawArgs["evidence"] as RsiVerificationEvidence,
+            homeDir,
+            approvalVault: this.vault,
+            userApprovalToken: typeof rawArgs["userApprovalToken"] === "string" ? rawArgs["userApprovalToken"] : undefined,
+            settlementDriver: this.opts.rsiSettlementDriver
+          })
+          return JSON.stringify(res)
         }
       }
     } catch (err) {

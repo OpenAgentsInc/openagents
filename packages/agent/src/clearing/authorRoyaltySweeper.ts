@@ -1200,6 +1200,80 @@ export class AuthorRoyaltySweeper {
   > {
     return sweepModularStackRoyaltiesEffect(this, input)
   }
+
+  /**
+   * Promise-native sweep companion for non-Effect CLI/tool boundaries (`0` `Effect.run*`).
+   */
+  async sweepSettledRoyaltiesAsync(
+    options: SweepSettledRoyaltiesOptions = {}
+  ): Promise<SweepSettledRoyaltiesResult> {
+    const network: CapabilityPayoutNetwork = options.network ?? "regtest"
+    const verdictDigest = (options.verdictDigest ?? DEFAULT_VERDICT_DIGEST).trim().toLowerCase()
+    if (!isNonZeroLowerHex64(verdictDigest)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_verdict_digest", message: "verdictDigest must be a non-zero lowercase 64-hex SHA-256 digest." })
+    }
+    if (options.periodId !== undefined && !isValidCoaxPeriodId(options.periodId)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_period_id", message: `Invalid periodId "${options.periodId}".` })
+    }
+    const entries: Array<SettledAuthorSweepEntry> = []
+    for (const replayReq of options.replayKeys ?? []) {
+      const cached = this.settledByIdempotencyKey.get(`${replayReq.receiptsDigest.trim().toLowerCase()}:${replayReq.authorPubkey.trim().toLowerCase()}`)
+      if (cached) entries.push({ ...cached, replayed: true })
+    }
+    for (const authorPubkey of [...this.authorBuckets.keys()].sort()) {
+      const bucket = this.authorBuckets.get(authorPubkey)
+      if (!bucket || bucket.accruedMsat < 1_000) continue
+      const amountSat = Math.floor(bucket.accruedMsat / 1_000)
+      const heldAfterMsat = bucket.accruedMsat % 1_000
+      const receiptsDigest = computeReceiptsBatchDigest([...bucket.pendingReceiptDigests])
+      const idempotencyKey = `${receiptsDigest}:${authorPubkey}`
+      const existing = this.settledByIdempotencyKey.get(idempotencyKey)
+      if (existing) { entries.push({ ...existing, replayed: true }); continue }
+      if (this.inFlightSweepKeys.has(idempotencyKey)) continue
+
+      const reservedMsat = amountSat * 1_000
+      const snapshotDigests = [...bucket.pendingReceiptDigests]
+      this.inFlightSweepKeys.add(idempotencyKey)
+      this.inFlightReservedMsatByAuthor.set(authorPubkey, (this.inFlightReservedMsatByAuthor.get(authorPubkey) ?? 0) + reservedMsat)
+      bucket.accruedMsat -= reservedMsat
+      bucket.pendingReceiptDigests.clear()
+      if (heldAfterMsat > 0) bucket.pendingReceiptDigests.add(receiptsDigest)
+
+      const payoutId = buildPayoutId(receiptsDigest, authorPubkey)
+      const periodId = options.periodId ?? formatUtcPeriodIdFromSeconds(bucket.latestSettledAt)
+      let ok = false
+      try {
+        let driverResult: AuthorPayoutDriverResult = { realBitcoinMoved: false, settledAt: 0, settlementCommitment: "" }
+        const drv = options.settlementDriver ?? this.defaultSettlementDriver
+        if (drv) {
+          const out = drv.settleAuthorPayout({ payoutId, authorPubkey, amountSat, heldAfterMsat, receiptsDigest, network })
+          driverResult = out instanceof Promise ? await out : Effect.isEffect(out) ? { realBitcoinMoved: false, settledAt: 0, settlementCommitment: "" } : out
+        }
+        assertTruthfulSettlementOutcome(driverResult, authorPubkey)
+        const cleanCommitment = driverResult.realBitcoinMoved ? driverResult.settlementCommitment.trim().toLowerCase() : ""
+        const cleanSettledAt = driverResult.realBitcoinMoved ? driverResult.settledAt : 0
+        const validatedRoyalty = validateAuthorRoyaltyV1({ amount_sat: amountSat, author_pubkey: authorPubkey, leg: "author", network, period_id: periodId, real_bitcoin_moved: driverResult.realBitcoinMoved, receipt_digest: receiptsDigest, schema: AUTHOR_ROYALTY_V1_SCHEMA, settled_at: cleanSettledAt, settlement_commitment: cleanCommitment, verdict_digest: verdictDigest })
+        const validatedPayout = validateCapabilityPayoutV1({ amount_sat: amountSat, author_pubkey: authorPubkey, held_after_msat: heldAfterMsat, network, payout_id: payoutId, real_bitcoin_moved: driverResult.realBitcoinMoved, receipts_digest: receiptsDigest, schema: CAPABILITY_PAYOUT_V1_SCHEMA, settled_at: cleanSettledAt, settlement_commitment: cleanCommitment })
+        const settledEntry: SettledAuthorSweepEntry = { idempotencyKey, replayed: false, authorPubkey, amountSat, heldAfterMsat: validatedPayout.held_after_msat, receiptsDigest, authorRoyalty: validatedRoyalty, authorRoyaltyJcs: encodeAuthorRoyaltyV1Jcs(validatedRoyalty), capabilityPayout: validatedPayout, capabilityPayoutJcs: encodeCapabilityPayoutV1Jcs(validatedPayout) }
+        this.settledByIdempotencyKey.set(idempotencyKey, settledEntry)
+        this.authorRoyaltyLog.push(validatedRoyalty)
+        this.capabilityPayoutLog.push(validatedPayout)
+        entries.push(settledEntry)
+        ok = true
+      } finally {
+        this.inFlightSweepKeys.delete(idempotencyKey)
+        const nextReserved = Math.max(0, (this.inFlightReservedMsatByAuthor.get(authorPubkey) ?? 0) - reservedMsat)
+        if (nextReserved === 0) this.inFlightReservedMsatByAuthor.delete(authorPubkey)
+        else this.inFlightReservedMsatByAuthor.set(authorPubkey, nextReserved)
+        if (!ok) {
+          bucket.accruedMsat += reservedMsat
+          bucket.pendingReceiptDigests.delete(receiptsDigest)
+          for (const d of snapshotDigests) bucket.pendingReceiptDigests.add(d)
+        }
+      }
+    }
+    return { entries, heldSubSatoshiMsatByAuthor: this.getAllHeldMsatByAuthor() }
+  }
 }
 
 function invokeSettlementDriverEffect(
