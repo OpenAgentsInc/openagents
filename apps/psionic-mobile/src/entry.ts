@@ -34,6 +34,7 @@ const mountRoot = async (): Promise<void> => {
     search?.get("atlas") === "true" ||
     (typeof window !== "undefined" && window.location.pathname === "/atlas")
   const presetId = search?.get("preset") ?? undefined
+  const isE2eFullMode = search?.get("__e2e_full_mode") === "1"
 
   if (isAtlas) {
     document.documentElement.setAttribute("data-atlas", "true")
@@ -64,7 +65,10 @@ const mountRoot = async (): Promise<void> => {
   await Effect.runPromise(
     BrowserHost.mountEffect(
       PsionicMobileApp,
-      restoredPingSeq !== undefined ? { restoredPingSeq } : {},
+      {
+        ...(restoredPingSeq !== undefined ? { restoredPingSeq } : {}),
+        ...(isE2eFullMode ? { initialUiMode: "full" as const } : {})
+      },
       rootEl
     ).pipe(Scope.provide(scope))
   )

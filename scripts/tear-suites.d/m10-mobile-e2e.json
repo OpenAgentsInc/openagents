@@ -1,0 +1,5 @@
+{
+  "browser": [
+    "apps/psionic-mobile/tests/mobileStates.tear.tsx"
+  ]
+}

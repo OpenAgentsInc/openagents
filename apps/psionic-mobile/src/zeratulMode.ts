@@ -837,7 +837,9 @@ function findPackSummary(
   status: MobileVoiceStatus | undefined,
   modelId: string
 ): MobileVoiceModelPackSummary | undefined {
-  return status?.models.find((m) => m.modelId === modelId)
+  return Array.isArray(status?.models)
+    ? status.models.find((m) => m.modelId === modelId)
+    : undefined
 }
 
 export function renderZeratulVoiceSheet<Msg>(
