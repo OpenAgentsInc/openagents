@@ -269,6 +269,8 @@ final class PureGpuDesktopEngine {
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
     var wanixSandbox = DesktopWanixSandbox()
+    var wanixPendingContextForDaemon: [(user: String, assistant: String)] = []
+    var pendingDaemonWirePrompt: String? = nil
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
     var theme: DesktopTheme = .psionic

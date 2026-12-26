@@ -1383,6 +1383,11 @@ private func runSelfTest(args: [String]) -> Int32 {
         let commitsHandled = wxEng.tryHandleWanixSandboxCommand("commits 6")
         let cowDemoHandled = wxEng.tryHandleWanixSandboxCommand("cow demo")
         let suggestionPopulated = !wxEng.composerSuggestion.isEmpty
+        let wirePrompt = wxEng.buildDaemonWirePrompt(forUserPrompt: "summarize what those are.")
+        let wireContextOk =
+            wirePrompt.contains("Active Wanix Repo Sandbox:") &&
+            wirePrompt.contains("commits 6") &&
+            wirePrompt.contains("User request: summarize what those are.")
         let dirtyAfterCow = wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 1
         let hasDiffCard = wxEng.zeratulItems.contains(where: { $0.kind == .diff && $0.diffAdded >= 4 })
 
@@ -1408,6 +1413,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             commitsHandled &&
             cowDemoHandled &&
             suggestionPopulated &&
+            wireContextOk &&
             dirtyAfterCow &&
             hasDiffCard &&
             (wxRender != nil) &&
@@ -1550,6 +1556,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 
     var outPng = ""
     var resumeSessionId = ""
+    var wanixPreCmd = ""
     var expandLastInfo = false
     var prompt = "Reply in one crisp sentence confirming you are Local Zeratul running on local Metal."
     var idx = 0
@@ -1559,6 +1566,8 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
             if idx + 1 < args.count { outPng = args[idx + 1]; idx += 1 }
         case "--prompt":
             if idx + 1 < args.count { prompt = args[idx + 1]; idx += 1 }
+        case "--wanix-precmd":
+            if idx + 1 < args.count { wanixPreCmd = args[idx + 1]; idx += 1 }
         case "--resume":
             if idx + 1 < args.count { resumeSessionId = args[idx + 1]; idx += 1 }
         case "--expand-last-info":
@@ -1597,10 +1606,16 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         sessionId = engine.activeSessionId ?? resumeSessionId
         turnCompleted = (engine.zeratulTurnStatus != "running")
     } else if !sessionId.isEmpty {
+        if !wanixPreCmd.isEmpty {
+            _ = engine.tryHandleWanixSandboxCommand(wanixPreCmd)
+        }
+        let assistantCountBefore = engine.zeratulItems.filter({ $0.kind == .assistant }).count
         await engine.sendPromptToZeratul(prompt)
         let deadline = Date().addingTimeInterval(45.0)
         while Date() < deadline {
-            if let lastAssistant = engine.zeratulItems.last(where: { $0.kind == .assistant }),
+            let assistantCountNow = engine.zeratulItems.filter({ $0.kind == .assistant }).count
+            if assistantCountNow > assistantCountBefore,
+               let lastAssistant = engine.zeratulItems.last(where: { $0.kind == .assistant }),
                !lastAssistant.text.isEmpty,
                engine.zeratulTurnStatus == "idle"
             {

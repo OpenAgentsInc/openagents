@@ -300,6 +300,8 @@ extension PureGpuDesktopEngine {
         composerSuggestion = ""
         minimalChat.messages.removeAll(keepingCapacity: true)
         minimalChat.parsedLiveCache.removeAll(keepingCapacity: true)
+        minimalChat.tableLayoutCache.removeAll(keepingCapacity: true)
+        wanixPendingContextForDaemon.removeAll(keepingCapacity: true)
         minimalChat.scrollY = 0
         minimalChat.isFollowingTail = true
         appendLiveZeratulGreeting(streamed: false)
@@ -932,6 +934,70 @@ extension PureGpuDesktopEngine {
             return (lines, y + 6)
         }
 
+        func wrapHighlightedCodeLines(
+            _ lines: [MinimalCodeLine],
+            maxCodeW: Float,
+            revealedLimit: Int,
+            startUnit: Int
+        ) -> [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] {
+            var out: [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] = []
+            var cursor = startUnit
+            for line in lines {
+                if cursor >= revealedLimit { break }
+                if line.tokens.isEmpty {
+                    out.append((number: line.number, tokens: []))
+                    cursor += 1
+                    continue
+                }
+                var curRow: [(tok: MinimalCodeToken, unitIdx: Int)] = []
+                var curW: Float = 0
+                var isFirstVisualRow = true
+                for tok in line.tokens {
+                    if cursor >= revealedLimit { break }
+                    let tw = atlas.measureWidth(tok.text, style: .monoCode)
+                    if !curRow.isEmpty && curW + tw > maxCodeW {
+                        out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+                        curRow = []
+                        curW = 0
+                        isFirstVisualRow = false
+                    }
+                    if tw > maxCodeW {
+                        // Break extra-long unspaced paths/tokens cleanly across visual lines
+                        var chunk = ""
+                        var chunkW: Float = 0
+                        for ch in tok.text {
+                            let chStr = String(ch)
+                            let cw = atlas.measureWidth(chStr, style: .monoCode)
+                            if !chunk.isEmpty && curW + chunkW + cw > maxCodeW {
+                                curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
+                                out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+                                curRow = []
+                                curW = 0
+                                isFirstVisualRow = false
+                                chunk = chStr
+                                chunkW = cw
+                            } else {
+                                chunk.append(ch)
+                                chunkW += cw
+                            }
+                        }
+                        if !chunk.isEmpty {
+                            curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
+                            curW += chunkW
+                        }
+                    } else {
+                        curRow.append((tok: tok, unitIdx: cursor))
+                        curW += tw
+                    }
+                    cursor += 1
+                }
+                if !curRow.isEmpty || isFirstVisualRow {
+                    out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+                }
+            }
+            return out
+        }
+
         // Helper to build readable body text for collapsible Thinking / Tool / Diff items
         func detailText(for item: ZeratulTranscriptItem) -> String {
             switch item.kind {
@@ -1162,15 +1228,9 @@ extension PureGpuDesktopEngine {
                         h += res.height + 6
                         unitCursor += toks.count
                     case .code(_, _, _, let lines):
-                        var visibleLines = 0
-                        var cursor = unitCursor
-                        for line in lines {
-                            if cursor >= revealedUnits { break }
-                            visibleLines += 1
-                            cursor += max(line.tokens.count, 1)
-                        }
-                        if visibleLines > 0 {
-                            h += (34 + Float(visibleLines) * 19.0 + 18) + 12
+                        let wrappedCode = wrapHighlightedCodeLines(lines, maxCodeW: max(colW - 64, 120), revealedLimit: revealedUnits, startUnit: unitCursor)
+                        if !wrappedCode.isEmpty {
+                            h += (34 + Float(wrappedCode.count) * 19.0 + 18) + 12
                         }
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                     case .table(let table, let tokenCount):
@@ -1319,21 +1379,16 @@ extension PureGpuDesktopEngine {
                         unitCursor += toks.count
 
                     case .code(let codeId, let filename, let rawCode, let lines):
-                        var visibleLines = 0
-                        var cursor = unitCursor
-                        for line in lines {
-                            if cursor >= revealedUnits { break }
-                            visibleLines += 1
-                            cursor += max(line.tokens.count, 1)
-                        }
-                        guard visibleLines > 0 else {
+                        let gutterW: Float = 38
+                        let wrappedCode = wrapHighlightedCodeLines(lines, maxCodeW: max(colW - gutterW - 26, 120), revealedLimit: revealedUnits, startUnit: unitCursor)
+                        guard !wrappedCode.isEmpty else {
                             unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                             continue
                         }
 
                         let headerStripH: Float = 34
                         let lineH: Float = 19.0
-                        let codeH: Float = headerStripH + Float(visibleLines) * lineH + 18
+                        let codeH: Float = headerStripH + Float(wrappedCode.count) * lineH + 18
                         let codeY = blockY + 4
 
                         pushSlab(colX, codeY, colW, codeH, streamClip, SIMD4<Float>(0.024, 0.028, 0.038, 0.96 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 12, 0.72, 0, 1, 0, 0, 0.36, 0)
@@ -1359,32 +1414,24 @@ extension PureGpuDesktopEngine {
                         pushText(copyLbl, copyX + 24, copyY + 15.0, .sansSmall, SIMD4<Float>(copiedRecent ? cOk.x : cIce.x, copiedRecent ? cOk.y : cIce.y, copiedRecent ? cOk.z : cIce.z, fadeA), streamClip, 0)
                         registerHit(.minimalChatCopyCode(copySlot), copyX, copyY, copyW, 22, .button, "Copy \(filename)")
 
-                        let gutterW: Float = 38
                         pushSlab(colX + gutterW, codeY + headerStripH + 1, 1, codeH - headerStripH - 2, streamClip, SIMD4<Float>(1, 1, 1, 0.055 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
 
-                        var lineUnitCursor = unitCursor
                         let codeClip = SIMD4<Float>(colX + 4, max(streamClip.y, codeY + headerStripH + 2), colX + colW - 8, min(streamClip.w, codeY + codeH - 4))
-                        for li in 0..<visibleLines {
-                            let line = lines[li]
+                        for (li, row) in wrappedCode.enumerated() {
                             let ly = codeY + headerStripH + 20.0 + Float(li) * lineH
-                            let numStr = "\(line.number)"
-                            let numW = atlas.measureWidth(numStr, style: .monoStat)
-                            pushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, SIMD4<Float>(0.36, 0.41, 0.50, 0.85 * fadeA), codeClip, 0)
-
+                            if let lineNum = row.number {
+                                let numStr = "\(lineNum)"
+                                let numW = atlas.measureWidth(numStr, style: .monoStat)
+                                pushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, SIMD4<Float>(0.36, 0.41, 0.50, 0.85 * fadeA), codeClip, 0)
+                            }
                             var cx = colX + gutterW + 12
-                            if line.tokens.isEmpty {
-                                lineUnitCursor += 1
-                            } else {
-                                for tok in line.tokens {
-                                    if lineUnitCursor >= revealedUnits { break }
-                                    let hasStamp = lineUnitCursor < unitTimes.count
-                                    let arrival = hasStamp ? unitTimes[lineUnitCursor] : streamStart
-                                    let ageMs = Float(max(0, (simClock - arrival) * 1000.0))
-                                    let tokA = ((reducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)) * fadeA
-                                    pushText(tok.text, cx, ly, .monoCode, syntaxColor(tok.color, alpha: tokA), codeClip, 0)
-                                    cx += atlas.measureWidth(tok.text, style: .monoCode)
-                                    lineUnitCursor += 1
-                                }
+                            for entry in row.tokens {
+                                let hasStamp = entry.unitIdx < unitTimes.count
+                                let arrival = hasStamp ? unitTimes[entry.unitIdx] : streamStart
+                                let ageMs = Float(max(0, (simClock - arrival) * 1000.0))
+                                let tokA = ((reducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)) * fadeA
+                                pushText(entry.tok.text, cx, ly, .monoCode, syntaxColor(entry.tok.color, alpha: tokA), codeClip, 0)
+                                cx += atlas.measureWidth(entry.tok.text, style: .monoCode)
                             }
                         }
 

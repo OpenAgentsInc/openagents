@@ -157,15 +157,23 @@ extension PureGpuDesktopEngine {
     func enableLiveZeratul(initialCwd: String? = nil) {
         liveZeratulEnabled = true
         let env = ProcessInfo.processInfo.environment
-        let candidateCwd = initialCwd
-            ?? env["PSIONIC_DESKTOP_CWD"]
-            ?? FileManager.default.currentDirectoryPath
-        if candidateCwd == "/" || candidateCwd.isEmpty {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let fallback = "\(home)/work/openagents"
-            workspaceCwd = FileManager.default.fileExists(atPath: fallback) ? fallback : home
+        let explicitCwd = initialCwd ?? env["PSIONIC_DESKTOP_CWD"]
+        if let explicitCwd, !explicitCwd.isEmpty, explicitCwd != "/" {
+            workspaceCwd = (explicitCwd as NSString).expandingTildeInPath
+        } else if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0,
+                  let matDir = wanixSandbox.ensureMaterializedDirForCurrentRepo()
+        {
+            // Keep live Zeratul daemon cwd aligned with the restored synced/mounted Wanix repo
+            workspaceCwd = matDir.path
         } else {
-            workspaceCwd = (candidateCwd as NSString).expandingTildeInPath
+            let candidateCwd = FileManager.default.currentDirectoryPath
+            if candidateCwd == "/" || candidateCwd.isEmpty {
+                let home = FileManager.default.homeDirectoryForCurrentUser.path
+                let fallback = "\(home)/work/openagents"
+                workspaceCwd = FileManager.default.fileExists(atPath: fallback) ? fallback : home
+            } else {
+                workspaceCwd = (candidateCwd as NSString).expandingTildeInPath
+            }
         }
 
         zeratulActivity = "Connecting to local Zeratul daemon..."
@@ -260,7 +268,7 @@ extension PureGpuDesktopEngine {
                 return
             }
 
-            await createFreshZeratulSession(andSendPrompt: nil)
+            await createFreshZeratulSession(andSendPrompt: nil, preserveLocalTranscript: true)
         } catch {
             zeratulTurnStatus = "error"
             zeratulActivity = "Daemon offline"
@@ -326,20 +334,28 @@ extension PureGpuDesktopEngine {
         }
     }
 
-    func createFreshZeratulSession(andSendPrompt initialPrompt: String?) async {
+    func createFreshZeratulSession(andSendPrompt initialPrompt: String?, preserveLocalTranscript: Bool = false) async {
         activeSseConnection?.cancel()
         activeSseConnection = nil
         activeSessionId = nil
         lastDaemonSeq = 0
-        clearComposerSuggestion()
+        if !preserveLocalTranscript {
+            clearComposerSuggestion()
+            wanixPendingContextForDaemon.removeAll()
+        }
         liveApprovals.removeAll()
-        if initialPrompt == nil {
+        if initialPrompt == nil && !preserveLocalTranscript {
             zeratulItems.removeAll()
         }
         zeratulTurnStatus = "idle"
         zeratulActivity = "Starting local Zeratul session..."
 
-        let folderName = (workspaceCwd as NSString).lastPathComponent
+        let folderName: String
+        if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0 {
+            folderName = wanixSandbox.summary.repo
+        } else {
+            folderName = (workspaceCwd as NSString).lastPathComponent
+        }
         let title = initialPrompt.map { String($0.prefix(44)) } ?? "Zeratul · \(folderName)"
         do {
             let created = try await daemonClient.createZeratulSession(
@@ -536,9 +552,17 @@ extension PureGpuDesktopEngine {
                 await boot.value
             }
             if activeSessionId == nil {
-                await createFreshZeratulSession(andSendPrompt: trimmed)
+                await createFreshZeratulSession(andSendPrompt: trimmed, preserveLocalTranscript: true)
                 return
             }
+        }
+        // If a non-demo Wanix repo is mounted, ensure the live session cwd points at its materialized tree
+        if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0,
+           let matDir = wanixSandbox.ensureMaterializedDirForCurrentRepo(),
+           workspaceCwd != matDir.path
+        {
+            workspaceCwd = matDir.path
+            await createFreshZeratulSession(andSendPrompt: nil, preserveLocalTranscript: true)
         }
         guard let sid = activeSessionId else { return }
         clearComposerSuggestion()
@@ -584,13 +608,18 @@ extension PureGpuDesktopEngine {
             zeratulActivity = "Routing via S1 Zealot..."
         }
 
+        let wirePrompt = buildDaemonWirePrompt(forUserPrompt: trimmed)
+        pendingDaemonWirePrompt = wirePrompt
+        wanixPendingContextForDaemon.removeAll()
+
         do {
             try await daemonClient.sendPrompt(
                 sessionId: sid,
-                prompt: trimmed,
+                prompt: wirePrompt,
                 permissionMode: permissionMode.rawValue
             )
         } catch {
+            pendingDaemonWirePrompt = nil
             zeratulTurnStatus = "error"
             zeratulActivity = ""
             appendZeratulError(error.localizedDescription)
@@ -702,7 +731,11 @@ extension PureGpuDesktopEngine {
             zeratulTurnStatus = "running"
             zeratulActivity = "Thinking..."
             if let p = (entry["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
-                let isDup = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == p)
+                let isEnrichedMatch = (pendingDaemonWirePrompt != nil && p == pendingDaemonWirePrompt)
+                if isEnrichedMatch {
+                    pendingDaemonWirePrompt = nil
+                }
+                let isDup = isEnrichedMatch || (zeratulItems.last?.kind == .user && zeratulItems.last?.text == p)
                 if !isDup {
                     zeratulItems.append(ZeratulTranscriptItem(
                         id: "u_\(seq)",
@@ -1170,7 +1203,11 @@ extension PureGpuDesktopEngine {
                   self.composerText.isEmpty,
                   let suggested, !suggested.isEmpty
             else { return }
-            self.composerSuggestion = suggested
+            let low = suggested.lowercased()
+            let isWeakFiller = low.hasPrefix("yes go ahead") || low.hasPrefix("yes, go ahead") || low.hasPrefix("sure,") || low == "yes"
+            if !isWeakFiller {
+                self.composerSuggestion = suggested
+            }
         }
     }
 

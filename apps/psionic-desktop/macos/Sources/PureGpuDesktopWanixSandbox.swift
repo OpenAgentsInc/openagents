@@ -165,6 +165,22 @@ final class DesktopWanixSandbox: @unchecked Sendable {
         return try workspace.mountUncompressedPack(at: packUrl, isDemoPack: false)
     }
 
+    /// Returns an existing non-empty materialized directory for the currently mounted repo, or materializes it now.
+    func ensureMaterializedDirForCurrentRepo() -> URL? {
+        let s = summary
+        guard s.fileCount > 0 else { return nil }
+        let safeKey = RepoPackWorkspace.sanitizeRepoKey(s.repo)
+        let targetDir = workspace.workspacesRoot
+            .appendingPathComponent(safeKey, isDirectory: true)
+            .appendingPathComponent("materialized", isDirectory: true)
+            .standardizedFileURL
+        if let existing = try? FileManager.default.contentsOfDirectory(atPath: targetDir.path), !existing.isEmpty {
+            lastMaterializedDir = targetDir
+            return targetDir
+        }
+        return (try? materializeActiveWorkspace(to: targetDir))?.dir
+    }
+
     // MARK: - Desktop Adaptation 2: Materialize Merged CoW Tree to Disk for Native Tools & Live Zeratul
 
     func materializeActiveWorkspace(to explicitDir: URL? = nil) throws -> (dir: URL, fileCount: Int) {
@@ -966,6 +982,41 @@ extension PureGpuDesktopEngine {
         return true
     }
 
+    /// Builds the prompt sent to the live `psionic-code` daemon so Zeratul ALWAYS knows:
+    /// 1) which Wanix `OARP1` repo is currently mounted + its materialized `cwd`, and
+    /// 2) any recent local Wanix command outputs (`map`, `commits`, `grep`, `cow demo`, etc.)
+    ///    the user is looking at right above in Minimal Chat / Workbench.
+    func buildDaemonWirePrompt(forUserPrompt userPrompt: String) -> String {
+        let s = wanixSandbox.summary
+        let hasPending = !wanixPendingContextForDaemon.isEmpty
+        let hasCustomRepo = (!s.isDemoPack && s.fileCount > 0)
+        guard hasPending || hasCustomRepo else {
+            return userPrompt
+        }
+
+        var sections: [String] = []
+        if s.fileCount > 0 {
+            let matPath = wanixSandbox.lastMaterializedDir?.path ?? workspaceCwd
+            sections.append(
+                "[Active Wanix Repo Sandbox: \(s.repo) (\(s.branch) @ \(s.shortSha), \(s.fileCount) files, materialized cwd: \(matPath), CoW overlay: \(s.modifiedCount)M \(s.addedCount)A \(s.deletedCount)D)]"
+            )
+        }
+        if hasPending {
+            var budget = 3200
+            var turnChunks: [String] = []
+            for turn in wanixPendingContextForDaemon.suffix(4) {
+                let snippet = String(turn.assistant.prefix(min(1400, max(240, budget))))
+                let chunk = "User ran local sandbox command `\(turn.user)` and saw:\n\(snippet)"
+                turnChunks.append(chunk)
+                budget -= chunk.count
+                if budget <= 0 { break }
+            }
+            sections.append("[Recent local sandbox output already shown to the user above]\n" + turnChunks.joined(separator: "\n\n"))
+        }
+        sections.append("User request: \(userPrompt)")
+        return sections.joined(separator: "\n\n")
+    }
+
     private func wanixFollowUpSuggestion(forCommand rawCmd: String) -> String {
         let lower = rawCmd.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let repo = wanixSandbox.summary.repo
@@ -1012,6 +1063,10 @@ extension PureGpuDesktopEngine {
         minimalChat.isFollowingTail = true
         scrollToBottomActive = true
         let lastUserCmd = zeratulItems.last(where: { $0.kind == .user })?.text ?? ""
+        wanixPendingContextForDaemon.append((user: lastUserCmd, assistant: markdown))
+        if wanixPendingContextForDaemon.count > 4 {
+            wanixPendingContextForDaemon.removeFirst(wanixPendingContextForDaemon.count - 4)
+        }
         requestNextPromptSuggestionForActiveSession(fallback: wanixFollowUpSuggestion(forCommand: lastUserCmd))
     }
 
