@@ -9,6 +9,7 @@
  * specialist summary into `ZeratulWorkingMemory` (evicting stale pre-escalation file slices),
  * and returns control to local `PQ4A` for clean-state verification.
  */
+import { cloudCapabilities } from "#capabilities/cloud"
 import type {
   ZeratulPreparedEngineRound,
   ZeratulTurnController,
@@ -18,13 +19,18 @@ import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-en
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import * as Effect from "effect/Effect"
 import {
+  evaluateQ4c1EmptyShelfTelemetry,
   getCachedPsionicServerInfo,
-  inspectInstalledPq4aLoraCheckpoint
+  inspectInstalledPq4aLoraCheckpoint,
+  type Q4c1EmptyShelfThresholds,
+  type Q4c1EmptyShelfVerdict
 } from "../chat/localPsionic.ts"
 import { ChatTurnEvent, isLocalPsionicMetalEndpoint, type ChatEndpoint, type ChatMessage } from "../chat/provider.ts"
 import type { SubagentWorkspaceTool } from "../chat/subagent.ts"
 import { makeToolCallId, type TurnId } from "../contracts/ids.ts"
 import type { ToolExecutionContext } from "../contracts/tool.ts"
+import { isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type {
   WorkspaceTool,
   WorkspaceToolContext,
@@ -45,6 +51,8 @@ export function resolveZeratulExecutorInfo(
   readonly loraSha256?: string | undefined
   readonly dflashReady: boolean
   readonly backend: string
+  readonly activeCartridgeId?: string | undefined
+  readonly activeCartridgeProfile?: string | undefined
 } {
   const srvInfo = getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl)?.props
   const isLocalMetalTarget = isLocalPsionicMetalEndpoint(activeTurnEndpoint)
@@ -64,8 +72,132 @@ export function resolveZeratulExecutorInfo(
     modelId: isLocalMetalTarget ? "local/pq4a" : activeTurnEndpoint.model,
     variantId: srvInfo?.modelId ?? localQwenPaths?.variantId ?? "qwen4-35b-a3b",
     ...(localLoraSha256 ? { loraSha256: localLoraSha256 } : {}),
+    ...(srvInfo?.activeCartridgeId ? { activeCartridgeId: srvInfo.activeCartridgeId } : {}),
+    ...(srvInfo?.activeCartridgeProfile
+      ? { activeCartridgeProfile: srvInfo.activeCartridgeProfile }
+      : {}),
     dflashReady: Boolean(srvInfo?.dflashReady || localQwenPaths?.dflashPresent),
     backend
+  }
+}
+
+export interface Q4c1EscalationReceipt {
+  readonly escalated: boolean
+  readonly trigger?: "q4c1_empty_shelf" | "q4c1_repeat_loop_abort" | undefined
+  readonly reason?: string | undefined
+  readonly cartridgeId?: string | undefined
+  readonly stopReason?: string | undefined
+  readonly prefillMean?: number | undefined
+  readonly prefillP95?: number | undefined
+  readonly earlyThinkMean?: number | undefined
+  readonly maxLayer?: number | undefined
+  readonly abortedLocalTokens: number
+  readonly targetRoute: "none" | "local_pylon_35b" | "openagents_cloud_v1"
+  readonly targetUrl?: string | undefined
+}
+
+export function isApprovedQ4c1EscalationTargetUrl(rawUrl: string): {
+  readonly allowed: boolean
+  readonly route: "local_pylon_35b" | "openagents_cloud_v1" | "rejected"
+} {
+  const trimmed = rawUrl.trim()
+  if (trimmed.length === 0) {
+    return { allowed: false, route: "rejected" }
+  }
+  if (isStrictLoopbackUrl(trimmed)) {
+    return { allowed: true, route: "local_pylon_35b" }
+  }
+  if (isForbiddenCloudEndpointUrl(trimmed)) {
+    return { allowed: false, route: "rejected" }
+  }
+  if (cloudCapabilities.isApprovedOpenAgentsPsionicCloudUrl(trimmed)) {
+    return { allowed: true, route: "openagents_cloud_v1" }
+  }
+  return { allowed: false, route: "rejected" }
+}
+
+export function recordQ4c1CompletionAndEvaluateEscalation(input: {
+  readonly controller: ZeratulTurnController
+  readonly completionPayload: unknown
+  readonly activeCartridgeId?: string | undefined
+  readonly fallbackTargetUrl?: string | undefined
+  readonly thresholds?: Partial<Q4c1EmptyShelfThresholds> | undefined
+}): Q4c1EscalationReceipt {
+  const verdict: Q4c1EmptyShelfVerdict = evaluateQ4c1EmptyShelfTelemetry(
+    input.completionPayload,
+    {
+      activeCartridgeId: input.activeCartridgeId,
+      thresholds: input.thresholds
+    }
+  )
+  const rec =
+    typeof input.completionPayload === "object" &&
+    input.completionPayload !== null &&
+    !Array.isArray(input.completionPayload)
+      ? (input.completionPayload as Record<string, unknown>)
+      : {}
+  const usage =
+    typeof rec["usage"] === "object" && rec["usage"] !== null && !Array.isArray(rec["usage"])
+      ? (rec["usage"] as Record<string, unknown>)
+      : {}
+  const completionTokens =
+    typeof usage["completion_tokens"] === "number" && Number.isFinite(usage["completion_tokens"])
+      ? Math.max(0, Math.floor(usage["completion_tokens"]))
+      : 0
+
+  input.controller.recordQ4c1RoundRoutingObservation({
+    activeCartridgeId: input.activeCartridgeId,
+    droppedRouteMass: verdict.droppedRouteMass,
+    stopReason: verdict.stopReason,
+    abortedLocalTokens: verdict.shouldEscalate ? completionTokens : 0
+  })
+
+  if (!verdict.shouldEscalate || !verdict.trigger) {
+    return {
+      escalated: false,
+      ...(input.activeCartridgeId ? { cartridgeId: input.activeCartridgeId } : {}),
+      ...(verdict.stopReason ? { stopReason: verdict.stopReason } : {}),
+      ...(verdict.droppedRouteMass
+        ? {
+            prefillMean: verdict.droppedRouteMass.prefillMean,
+            prefillP95: verdict.droppedRouteMass.prefillP95,
+            earlyThinkMean: verdict.droppedRouteMass.earlyThinkMean,
+            maxLayer: verdict.droppedRouteMass.maxLayer
+          }
+        : {}),
+      abortedLocalTokens: 0,
+      targetRoute: "none"
+    }
+  }
+
+  let targetRoute: Q4c1EscalationReceipt["targetRoute"] = "openagents_cloud_v1"
+  if (input.fallbackTargetUrl !== undefined) {
+    const check = isApprovedQ4c1EscalationTargetUrl(input.fallbackTargetUrl)
+    if (!check.allowed || check.route === "rejected") {
+      throw new Error(
+        `Direct third-party/vendor fallback endpoint '${input.fallbackTargetUrl}' is forbidden; Q4C1 escalation must route via OpenAgents API v1 or local 35B Pylon.`
+      )
+    }
+    targetRoute = check.route
+  }
+
+  return {
+    escalated: true,
+    trigger: verdict.trigger,
+    ...(verdict.reason ? { reason: verdict.reason } : {}),
+    ...(input.activeCartridgeId ? { cartridgeId: input.activeCartridgeId } : {}),
+    ...(verdict.stopReason ? { stopReason: verdict.stopReason } : {}),
+    ...(verdict.droppedRouteMass
+      ? {
+          prefillMean: verdict.droppedRouteMass.prefillMean,
+          prefillP95: verdict.droppedRouteMass.prefillP95,
+          earlyThinkMean: verdict.droppedRouteMass.earlyThinkMean,
+          maxLayer: verdict.droppedRouteMass.maxLayer
+        }
+      : {}),
+    abortedLocalTokens: completionTokens,
+    targetRoute,
+    ...(input.fallbackTargetUrl ? { targetUrl: input.fallbackTargetUrl } : {})
   }
 }
 

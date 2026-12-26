@@ -98,6 +98,7 @@ const BASE_MODEL_SUITES = [
   "apps/psionic-code/tests/tear/stackQuarantineGate.tear.ts",
   "apps/psionic-code/tests/tear/zealot-gate-transitions.tear.ts",
   "apps/psionic-code/tests/tear/zeratul-lifecycle.tear.ts",
+  "apps/psionic-code/tests/tear/q4c1EmptyShelfEscalation.tear.ts",
   "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts",
   "packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts",
   "packages/agent/src/server/__tests__/mobilePairing.tear.ts",

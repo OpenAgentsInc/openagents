@@ -8,6 +8,16 @@ import {
   clearLocalPsionicCapabilityCachesForTests,
   setCachedLocalPsionicServerCapabilities
 } from "@openagentsinc/agent/psionic-engine/providers/localPsionicWireHelpers.ts"
+import type { Q4c1WorkspaceProfile } from "@openagentsinc/agent/sidecars/catalog.ts"
+import {
+  resolveWorkspaceQ4c1Profile,
+  selectWorkspaceQ4c1Cartridge,
+  type InstalledQ4c1CartridgeOnDisk
+} from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
+import {
+  extractPsionicCompletionTelemetry,
+  type PsionicDroppedRouteMassTelemetry
+} from "../../runtime/qwen4WireNormalizer.ts"
 import { extractPsionicSidecarConfinement } from "../sidecarConfinement.ts"
 import { isCloudFeatureEnabled } from "../../features.ts"
 import {
@@ -183,6 +193,49 @@ function buildServerPropsFromInfo(
       undefined,
     activeLoraId: primary?.active_lora_id ?? fallbackHealth?.active_lora_id ?? undefined,
     activeLoraPath: primary?.active_lora_path ?? fallbackHealth?.active_lora_path ?? undefined,
+    ...(primary?.active_cartridge_id || fallbackHealth?.active_cartridge_id
+      ? {
+          activeCartridgeId:
+            primary?.active_cartridge_id ?? fallbackHealth?.active_cartridge_id ?? undefined
+        }
+      : {}),
+    ...(primary?.active_cartridge_path || fallbackHealth?.active_cartridge_path
+      ? {
+          activeCartridgePath:
+            primary?.active_cartridge_path ?? fallbackHealth?.active_cartridge_path ?? undefined
+        }
+      : {}),
+    ...(primary?.active_cartridge_profile || fallbackHealth?.active_cartridge_profile
+      ? {
+          activeCartridgeProfile:
+            primary?.active_cartridge_profile ??
+            fallbackHealth?.active_cartridge_profile ??
+            undefined
+        }
+      : {}),
+    ...(primary?.cartridge_only !== undefined || fallbackHealth?.cartridge_only !== undefined
+      ? { cartridgeOnly: Boolean(primary?.cartridge_only ?? fallbackHealth?.cartridge_only) }
+      : {}),
+    ...(primary?.cartridge_pad_ratio !== undefined ||
+    fallbackHealth?.cartridge_pad_ratio !== undefined
+      ? {
+          cartridgePadRatio: primary?.cartridge_pad_ratio ?? fallbackHealth?.cartridge_pad_ratio
+        }
+      : {}),
+    ...(primary?.cartridge_shard_bytes !== undefined ||
+    fallbackHealth?.cartridge_shard_bytes !== undefined
+      ? {
+          cartridgeShardBytes:
+            primary?.cartridge_shard_bytes ?? fallbackHealth?.cartridge_shard_bytes
+        }
+      : {}),
+    ...(primary?.cartridge_last_mount_ms !== undefined ||
+    fallbackHealth?.cartridge_last_mount_ms !== undefined
+      ? {
+          cartridgeLastMountMs:
+            primary?.cartridge_last_mount_ms ?? fallbackHealth?.cartridge_last_mount_ms
+        }
+      : {}),
     dflashReady,
     draftK,
     ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
@@ -1038,4 +1091,199 @@ export function probePsionicHealthGenerateSync(
     MAX_PROBE_CACHE_ENTRIES
   )
   return result
+}
+
+export interface Q4c1EmptyShelfThresholds {
+  readonly maxPrefillMean: number
+  readonly maxPrefillP95: number
+  readonly maxEarlyThinkMean: number
+  readonly maxSingleLayer: number
+}
+
+export const DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS: Q4c1EmptyShelfThresholds = {
+  maxPrefillMean: 0.28,
+  maxPrefillP95: 0.55,
+  maxEarlyThinkMean: 0.30,
+  maxSingleLayer: 0.85
+}
+
+export interface Q4c1EmptyShelfVerdict {
+  readonly shouldEscalate: boolean
+  readonly trigger?: "q4c1_empty_shelf" | "q4c1_repeat_loop_abort" | undefined
+  readonly reason?: string | undefined
+  readonly droppedRouteMass?: PsionicDroppedRouteMassTelemetry | undefined
+  readonly stopReason?: string | undefined
+}
+
+export function evaluateQ4c1EmptyShelfTelemetry(
+  payload: unknown,
+  options: {
+    readonly activeCartridgeId?: string | undefined
+    readonly thresholds?: Partial<Q4c1EmptyShelfThresholds> | undefined
+  } = {}
+): Q4c1EmptyShelfVerdict {
+  const telemetry = extractPsionicCompletionTelemetry(payload)
+  const dm = telemetry?.droppedRouteMass
+  const stopReason = telemetry?.stopReason
+  const isCartridgeActive =
+    Boolean(options.activeCartridgeId && options.activeCartridgeId.trim().length > 0) ||
+    Boolean(telemetry?.activeCartridgeId && telemetry.activeCartridgeId.trim().length > 0) ||
+    dm?.active === true
+  if (!isCartridgeActive) {
+    return {
+      shouldEscalate: false,
+      ...(dm ? { droppedRouteMass: dm } : {}),
+      ...(stopReason ? { stopReason } : {})
+    }
+  }
+  if (stopReason === "repeat_loop") {
+    return {
+      shouldEscalate: true,
+      trigger: "q4c1_repeat_loop_abort",
+      reason: `Q4C1 specialist early-aborted on repeat_ngram_loop (cartridge=${options.activeCartridgeId ?? "active"})`,
+      ...(dm ? { droppedRouteMass: dm } : {}),
+      stopReason
+    }
+  }
+  const t: Q4c1EmptyShelfThresholds = {
+    maxPrefillMean: options.thresholds?.maxPrefillMean ?? DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS.maxPrefillMean,
+    maxPrefillP95: options.thresholds?.maxPrefillP95 ?? DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS.maxPrefillP95,
+    maxEarlyThinkMean:
+      options.thresholds?.maxEarlyThinkMean ?? DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS.maxEarlyThinkMean,
+    maxSingleLayer: options.thresholds?.maxSingleLayer ?? DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS.maxSingleLayer
+  }
+  if (stopReason === "empty_shelf") {
+    return {
+      shouldEscalate: true,
+      trigger: "q4c1_empty_shelf",
+      reason: `Q4C1 sidecar triggered empty_shelf stop (prefill_mean=${(dm?.prefillMean ?? 0).toFixed(3)})`,
+      ...(dm ? { droppedRouteMass: dm } : {}),
+      stopReason
+    }
+  }
+  if (dm) {
+    if (
+      dm.prefillMean >= t.maxPrefillMean ||
+      dm.prefillP95 >= t.maxPrefillP95 ||
+      dm.earlyThinkMean >= t.maxEarlyThinkMean ||
+      dm.maxLayer >= t.maxSingleLayer
+    ) {
+      return {
+        shouldEscalate: true,
+        trigger: "q4c1_empty_shelf",
+        reason: `Q4C1 dropped_route_mass exceeded shelf threshold (prefill_mean=${dm.prefillMean.toFixed(3)}, p95=${dm.prefillP95.toFixed(3)}, early_think=${dm.earlyThinkMean.toFixed(3)}, max_layer=${dm.maxLayer.toFixed(3)})`,
+        droppedRouteMass: dm,
+        ...(stopReason ? { stopReason } : {})
+      }
+    }
+  }
+  return {
+    shouldEscalate: false,
+    ...(dm ? { droppedRouteMass: dm } : {}),
+    ...(stopReason ? { stopReason } : {})
+  }
+}
+
+export interface Q4c1MountReceipt {
+  readonly ok: boolean
+  readonly cartridgeId?: string | undefined
+  readonly profile?: string | undefined
+  readonly elapsedMs: number
+  readonly hasSharedDownDelta?: boolean | undefined
+  readonly padRatio?: number | undefined
+  readonly error?: string | undefined
+}
+
+export async function mountLocalPsionicQ4c1Cartridge(
+  baseUrlOrPort: string | number,
+  input: {
+    readonly path: string
+    readonly cartridgeId?: string | undefined
+  },
+  options: {
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+    readonly enforceLocalOnly?: boolean | undefined
+  } = {}
+): Promise<Q4c1MountReceipt> {
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  if (guardPsionicProbeUrl(root, "Psionic Q4C1 cartridge mount", enforceLocalOnly) === "unsupported") {
+    return { ok: false, elapsedMs: 0, error: "Unsupported non-local endpoint for Q4C1 cartridge mount" }
+  }
+  if (!isStrictLoopbackUrl(root) && enforceLocalOnly) {
+    return { ok: false, elapsedMs: 0, error: "Q4C1 cartridge hot-swap requires a strict loopback sidecar" }
+  }
+  const fetchFn = options.fetchImpl ?? fetch
+  const t0 = performance.now()
+  try {
+    const resp = await fetchFn(`${root}/v1/qwen4/cartridge/mount`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: input.path,
+        ...(input.cartridgeId ? { cartridge_id: input.cartridgeId } : {})
+      }),
+      signal: AbortSignal.timeout(Math.max(250, options.timeoutMs ?? 5_000))
+    })
+    const wallMs = Number((performance.now() - t0).toFixed(2))
+    const body = (await resp.json().catch(() => ({}))) as Record<string, unknown>
+    if (!resp.ok || body["ok"] !== true) {
+      return {
+        ok: false,
+        elapsedMs: wallMs,
+        error: typeof body["error"] === "string" ? body["error"] : `HTTP ${resp.status}`
+      }
+    }
+    const serverElapsed =
+      typeof body["elapsed_ms"] === "number" && Number.isFinite(body["elapsed_ms"])
+        ? body["elapsed_ms"]
+        : wallMs
+    return {
+      ok: true,
+      cartridgeId: typeof body["cartridge_id"] === "string" ? body["cartridge_id"] : input.cartridgeId,
+      profile: typeof body["profile"] === "string" ? body["profile"] : undefined,
+      elapsedMs: serverElapsed,
+      hasSharedDownDelta: body["has_shared_down_delta"] === true,
+      padRatio:
+        typeof body["pad_ratio"] === "number" && Number.isFinite(body["pad_ratio"])
+          ? body["pad_ratio"]
+          : undefined
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      elapsedMs: Number((performance.now() - t0).toFixed(2)),
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function ensureWorkspaceQ4c1CartridgeMounted(input: {
+  readonly baseUrlOrPort: string | number
+  readonly cwd: string | undefined
+  readonly installedCartridges: ReadonlyArray<InstalledQ4c1CartridgeOnDisk>
+  readonly currentActiveCartridgeId?: string | undefined
+  readonly profileOverride?: Q4c1WorkspaceProfile | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly enforceLocalOnly?: boolean | undefined
+}): Promise<Q4c1MountReceipt | undefined> {
+  const profile = input.profileOverride ?? resolveWorkspaceQ4c1Profile(input.cwd)
+  const target = selectWorkspaceQ4c1Cartridge(input.installedCartridges, profile)
+  if (!target) return undefined
+  if (input.currentActiveCartridgeId === target.cartridgeId) {
+    return {
+      ok: true,
+      cartridgeId: target.cartridgeId,
+      profile: target.profile,
+      elapsedMs: 0,
+      hasSharedDownDelta: target.hasSharedDownDelta,
+      padRatio: target.padRatio
+    }
+  }
+  return mountLocalPsionicQ4c1Cartridge(
+    input.baseUrlOrPort,
+    { path: target.cartridgeDir, cartridgeId: target.cartridgeId },
+    { fetchImpl: input.fetchImpl, enforceLocalOnly: input.enforceLocalOnly }
+  )
 }

@@ -316,3 +316,279 @@ export function normalizeLocalQwen4WireRequest(
 
   return next
 }
+
+// ---------------------------------------------------------------------------
+// Q4C1 Telemetry & Strict Token-ID-Authenticated `</think>` + `eos` Eval Gate (`#15091`)
+// ---------------------------------------------------------------------------
+
+export const QWEN4_THINK_OPEN_TOKEN_ID = 248_068 as const
+export const QWEN4_THINK_CLOSE_TOKEN_ID = 248_069 as const
+
+export interface PsionicDroppedRouteMassTelemetry {
+  readonly active?: boolean | undefined
+  readonly prefillMean: number
+  readonly prefillP95: number
+  readonly earlyThinkMean: number
+  readonly maxLayer: number
+  readonly prefillTokens: number
+  readonly earlyThinkTokens: number
+}
+
+export interface PsionicCompletionTelemetry {
+  readonly activeCartridgeId?: string | undefined
+  readonly stopReason?: string | undefined
+  readonly finishReason?: string | undefined
+  readonly tokenIdClosedThink?: boolean | undefined
+  readonly thinkCloseTokenId?: number | undefined
+  readonly thinkTokens?: number | undefined
+  readonly answerTokens?: number | undefined
+  readonly droppedRouteMass?: PsionicDroppedRouteMassTelemetry | undefined
+}
+
+export type StrictQwen4EvalRejectionReason =
+  | "invalid_payload"
+  | "repeat_loop_abort"
+  | "empty_shelf_abort"
+  | "max_tokens_truncated"
+  | "non_eos_stop_reason"
+  | "missing_token_id_think_close"
+  | "unauthenticated_text_think_split_rejected"
+  | "empty_post_think_answer"
+  | "dropped_route_mass_exceeded"
+
+export interface StrictQwen4EvalGateResult {
+  readonly passed: boolean
+  readonly stopReason: string
+  readonly tokenIdClosedThink: boolean
+  readonly thinkCloseTokenId: typeof QWEN4_THINK_CLOSE_TOKEN_ID
+  readonly answerText: string
+  readonly telemetry?: PsionicCompletionTelemetry | undefined
+  readonly rejectionReason?: StrictQwen4EvalRejectionReason | undefined
+}
+
+const readFiniteNonNeg = (value: unknown, fallback: number = 0): number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback
+
+export function extractPsionicCompletionTelemetry(
+  payload: unknown
+): PsionicCompletionTelemetry | undefined {
+  if (!isPlainObjectRecord(payload)) return undefined
+  const rawTel = isPlainObjectRecord(payload["psionic_telemetry"])
+    ? payload["psionic_telemetry"]
+    : undefined
+  const firstChoice =
+    Array.isArray(payload["choices"]) && isPlainObjectRecord(payload["choices"][0])
+      ? payload["choices"][0]
+      : undefined
+  const rawStop =
+    typeof payload["stop_reason"] === "string"
+      ? payload["stop_reason"]
+      : typeof firstChoice?.["stop_reason"] === "string"
+        ? firstChoice["stop_reason"]
+        : typeof rawTel?.["stop_reason"] === "string"
+          ? rawTel["stop_reason"]
+          : undefined
+  const rawFinish =
+    typeof firstChoice?.["finish_reason"] === "string" ? firstChoice["finish_reason"] : undefined
+
+  if (!rawTel && rawStop === undefined && rawFinish === undefined) {
+    return undefined
+  }
+
+  const rawDrop =
+    rawTel && isPlainObjectRecord(rawTel["dropped_route_mass"])
+      ? rawTel["dropped_route_mass"]
+      : undefined
+  const droppedRouteMass: PsionicDroppedRouteMassTelemetry | undefined = rawDrop
+    ? {
+        ...(typeof rawDrop["active"] === "boolean" ? { active: rawDrop["active"] } : {}),
+        prefillMean: readFiniteNonNeg(rawDrop["prefill_mean"] ?? rawDrop["prefillMean"]),
+        prefillP95: readFiniteNonNeg(rawDrop["prefill_p95"] ?? rawDrop["prefillP95"]),
+        earlyThinkMean: readFiniteNonNeg(rawDrop["early_think_mean"] ?? rawDrop["earlyThinkMean"]),
+        maxLayer: readFiniteNonNeg(rawDrop["max_layer"] ?? rawDrop["maxLayer"]),
+        prefillTokens: Math.trunc(
+          readFiniteNonNeg(rawDrop["prefill_tokens"] ?? rawDrop["prefillTokens"])
+        ),
+        earlyThinkTokens: Math.trunc(
+          readFiniteNonNeg(rawDrop["early_think_tokens"] ?? rawDrop["earlyThinkTokens"])
+        )
+      }
+    : undefined
+
+  const activeCartridgeId =
+    typeof rawTel?.["active_cartridge_id"] === "string" && rawTel["active_cartridge_id"].length > 0
+      ? rawTel["active_cartridge_id"]
+      : undefined
+  const tokenIdClosedThink =
+    typeof rawTel?.["token_id_closed_think"] === "boolean"
+      ? rawTel["token_id_closed_think"]
+      : undefined
+  const thinkCloseTokenId =
+    typeof rawTel?.["think_close_token_id"] === "number" &&
+    Number.isInteger(rawTel["think_close_token_id"])
+      ? rawTel["think_close_token_id"]
+      : undefined
+  const thinkTokens =
+    typeof rawTel?.["think_tokens"] === "number" && Number.isFinite(rawTel["think_tokens"])
+      ? Math.trunc(rawTel["think_tokens"])
+      : undefined
+  const answerTokens =
+    typeof rawTel?.["answer_tokens"] === "number" && Number.isFinite(rawTel["answer_tokens"])
+      ? Math.trunc(rawTel["answer_tokens"])
+      : undefined
+
+  return {
+    ...(activeCartridgeId !== undefined ? { activeCartridgeId } : {}),
+    ...(rawStop !== undefined ? { stopReason: rawStop } : {}),
+    ...(rawFinish !== undefined ? { finishReason: rawFinish } : {}),
+    ...(tokenIdClosedThink !== undefined ? { tokenIdClosedThink } : {}),
+    ...(thinkCloseTokenId !== undefined ? { thinkCloseTokenId } : {}),
+    ...(thinkTokens !== undefined ? { thinkTokens } : {}),
+    ...(answerTokens !== undefined ? { answerTokens } : {}),
+    ...(droppedRouteMass !== undefined ? { droppedRouteMass } : {})
+  }
+}
+
+export interface VerifyStrictQwen4EvalOptions {
+  readonly requireThinking?: boolean | undefined
+  readonly maxDroppedRouteMass?: number | undefined
+}
+
+/**
+ * Enforces strict Anti-LARP completion grading (`CALE-14`, `openagents#15091`):
+ *   1. `stop_reason === "eos"` (rejects `"max_tokens"`, `"length"`, `"repeat_loop"`, `"empty_shelf"`, `"abort"`).
+ *   2. Token-ID-authenticated `</think>` (`248069`) via `psionic_telemetry.token_id_closed_think === true`
+ *      or explicit `completion_token_ids` containing `248069` followed by >= 1 answer token.
+ *   3. Explicitly rejects text-based `reply.split("</think>")` heuristics when unauthenticated by token ID `248069`.
+ */
+export function verifyStrictQwen4EvalCompletion(
+  payload: unknown,
+  options?: VerifyStrictQwen4EvalOptions | undefined
+): StrictQwen4EvalGateResult {
+  const requireThinking = options?.requireThinking !== false
+  if (!isPlainObjectRecord(payload)) {
+    return {
+      passed: false,
+      stopReason: "invalid",
+      tokenIdClosedThink: false,
+      thinkCloseTokenId: QWEN4_THINK_CLOSE_TOKEN_ID,
+      answerText: "",
+      rejectionReason: "invalid_payload"
+    }
+  }
+
+  const telemetry = extractPsionicCompletionTelemetry(payload)
+  const firstChoice =
+    Array.isArray(payload["choices"]) && isPlainObjectRecord(payload["choices"][0])
+      ? payload["choices"][0]
+      : undefined
+  const message =
+    firstChoice && isPlainObjectRecord(firstChoice["message"]) ? firstChoice["message"] : undefined
+  const contentText =
+    typeof message?.["content"] === "string"
+      ? message["content"]
+      : typeof firstChoice?.["text"] === "string"
+        ? firstChoice["text"]
+        : ""
+
+  const rawStop = (telemetry?.stopReason ?? "").trim().toLowerCase()
+  const rawFinish = (telemetry?.finishReason ?? "").trim().toLowerCase()
+  const effectiveStop = rawStop.length > 0 ? rawStop : rawFinish
+
+  const fail = (
+    rejectionReason: StrictQwen4EvalRejectionReason,
+    tokenIdClosedThink: boolean = false
+  ): StrictQwen4EvalGateResult => ({
+    passed: false,
+    stopReason: effectiveStop || "unknown",
+    tokenIdClosedThink,
+    thinkCloseTokenId: QWEN4_THINK_CLOSE_TOKEN_ID,
+    answerText: contentText,
+    ...(telemetry !== undefined ? { telemetry } : {}),
+    rejectionReason
+  })
+
+  if (effectiveStop === "repeat_loop") return fail("repeat_loop_abort")
+  if (effectiveStop === "empty_shelf") return fail("empty_shelf_abort")
+  if (
+    effectiveStop === "max_tokens" ||
+    effectiveStop === "length" ||
+    rawFinish === "length"
+  ) {
+    return fail("max_tokens_truncated")
+  }
+  const isStrictEos =
+    rawStop === "eos" || (rawStop.length === 0 && rawFinish === "stop")
+  if (!isStrictEos) {
+    return fail("non_eos_stop_reason")
+  }
+
+  if (
+    options?.maxDroppedRouteMass !== undefined &&
+    Number.isFinite(options.maxDroppedRouteMass) &&
+    options.maxDroppedRouteMass >= 0 &&
+    telemetry?.droppedRouteMass !== undefined
+  ) {
+    const worstDrop = Math.max(
+      telemetry.droppedRouteMass.prefillMean,
+      telemetry.droppedRouteMass.earlyThinkMean
+    )
+    if (worstDrop > options.maxDroppedRouteMass) {
+      return fail("dropped_route_mass_exceeded")
+    }
+  }
+
+  const rawTokenIds = Array.isArray(payload["completion_token_ids"])
+    ? payload["completion_token_ids"]
+    : Array.isArray(firstChoice?.["token_ids"])
+      ? firstChoice["token_ids"]
+      : Array.isArray(payload["output_token_ids"])
+        ? payload["output_token_ids"]
+        : undefined
+
+  let tokenArrayVerified = false
+  let hasPostThinkTokens = false
+  if (rawTokenIds !== undefined) {
+    let lastCloseIdx = -1
+    for (let i = 0; i < rawTokenIds.length; i += 1) {
+      if (rawTokenIds[i] === QWEN4_THINK_CLOSE_TOKEN_ID) {
+        lastCloseIdx = i
+      }
+    }
+    tokenArrayVerified = lastCloseIdx >= 0
+    hasPostThinkTokens = lastCloseIdx >= 0 && lastCloseIdx < rawTokenIds.length - 1
+  }
+
+  const telemetryVerified =
+    telemetry?.tokenIdClosedThink === true &&
+    (telemetry.thinkCloseTokenId === undefined ||
+      telemetry.thinkCloseTokenId === QWEN4_THINK_CLOSE_TOKEN_ID) &&
+    (telemetry.answerTokens === undefined || telemetry.answerTokens > 0)
+
+  const tokenIdClosedThink =
+    rawTokenIds !== undefined ? tokenArrayVerified && hasPostThinkTokens : telemetryVerified
+
+  if (requireThinking) {
+    if (!tokenIdClosedThink) {
+      if (contentText.includes("</think>")) {
+        return fail("unauthenticated_text_think_split_rejected", false)
+      }
+      return fail("missing_token_id_think_close", false)
+    }
+  }
+
+  const trimmedAnswer = contentText.trim()
+  if (trimmedAnswer.length === 0) {
+    return fail("empty_post_think_answer", tokenIdClosedThink)
+  }
+
+  return {
+    passed: true,
+    stopReason: rawStop || "eos",
+    tokenIdClosedThink,
+    thinkCloseTokenId: QWEN4_THINK_CLOSE_TOKEN_ID,
+    answerText: contentText,
+    ...(telemetry !== undefined ? { telemetry } : {})
+  }
+}
+

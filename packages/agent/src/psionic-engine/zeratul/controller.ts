@@ -230,6 +230,21 @@ function resolveWorkspaceOrContainerRelativePath(
   }
 }
 
+export interface Q4c1DroppedRouteMassObservation {
+  readonly prefillMean: number
+  readonly prefillP95: number
+  readonly earlyThinkMean: number
+  readonly maxLayer: number
+  readonly active?: boolean | undefined
+}
+
+export interface Q4c1RoundRoutingObservation {
+  readonly activeCartridgeId?: string | undefined
+  readonly droppedRouteMass?: Q4c1DroppedRouteMassObservation | undefined
+  readonly stopReason?: string | undefined
+  readonly abortedLocalTokens?: number | undefined
+}
+
 export interface ZeratulProactiveEscalationDecision {
   readonly trigger:
     | "deep_frontier_route"
@@ -237,6 +252,8 @@ export interface ZeratulProactiveEscalationDecision {
     | "verification_or_readonly_stall"
     | "repeated_verify_rejects"
     | "horizon_thrash"
+    | "q4c1_empty_shelf"
+    | "q4c1_repeat_loop_abort"
   readonly reason: string
   readonly scrubbedBrief: string
   readonly latencyMs: number
@@ -299,6 +316,9 @@ export class ZeratulTurnController {
   private system2Escalations = 0
   private localTokensUsed = 0
   private cloudUsdUsed = 0
+  private q4c1AbortedLocalGenerations = 0
+  private q4c1AbortedLocalTokens = 0
+  private latestQ4c1Observation: Q4c1RoundRoutingObservation | undefined
   private turnStartEditEpoch: number
   private turnStartSolutionEditEpoch: number
 
@@ -912,6 +932,42 @@ export class ZeratulTurnController {
     return this.system2Escalations
   }
 
+  recordQ4c1RoundRoutingObservation(obs: Q4c1RoundRoutingObservation): void {
+    this.latestQ4c1Observation = obs
+    const isCartridgeActive =
+      Boolean(obs.activeCartridgeId && obs.activeCartridgeId.trim().length > 0) ||
+      obs.droppedRouteMass?.active === true
+    if (!isCartridgeActive) {
+      return
+    }
+    const dm = obs.droppedRouteMass
+    const exceeded =
+      obs.stopReason === "repeat_loop" ||
+      obs.stopReason === "empty_shelf" ||
+      (dm !== undefined &&
+        (dm.prefillMean >= 0.28 ||
+          dm.prefillP95 >= 0.55 ||
+          dm.earlyThinkMean >= 0.30 ||
+          dm.maxLayer >= 0.85))
+    if (exceeded) {
+      this.q4c1AbortedLocalGenerations += 1
+      const abortedTok = Math.max(0, Math.floor(obs.abortedLocalTokens ?? 0))
+      this.q4c1AbortedLocalTokens += abortedTok
+    }
+  }
+
+  getLatestQ4c1RoutingObservation(): Q4c1RoundRoutingObservation | undefined {
+    return this.latestQ4c1Observation
+  }
+
+  getQ4c1AbortedLocalGenerations(): number {
+    return this.q4c1AbortedLocalGenerations
+  }
+
+  getQ4c1AbortedLocalTokens(): number {
+    return this.q4c1AbortedLocalTokens
+  }
+
   shouldForcePostEscalationSynthesis(): boolean {
     if (this.system2Escalations <= 0) return false
     if (!this.memory.isSystem2SpecialistVerifiedComplete()) return false
@@ -966,44 +1022,74 @@ export class ZeratulTurnController {
       let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
       let reason = ""
 
-      if (
-        input.routeDecision.route === "DEEP_FRONTIER" &&
-        input.routeDecision.confidence >= deepFrontierMinConf &&
-        input.roundIndex >= deepFrontierMinRound &&
-        !hasCleanPostEditVerify
-      ) {
-        trigger = "deep_frontier_route"
-        reason = `Zealot-Route scored DEEP_FRONTIER (${input.routeDecision.confidence.toFixed(2)}) at round ${input.roundIndex + 1}`
-      } else if (input.roundIndex >= 6 && solutionEditsThisTurn === 0) {
-        trigger = "zero_edit_stagnation"
-        reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
-      } else if (
-        input.roundIndex >= 5 &&
-        (failedVerifies >= 3 ||
-          (self.memory.getConsecutiveReadOnlyRounds() >= 5 && !hasCleanPostEditVerify))
-      ) {
-        trigger = "verification_or_readonly_stall"
-        reason =
-          failedVerifies >= 3
-            ? `${failedVerifies} failed verification runs at round ${input.roundIndex + 1}`
-            : `${self.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds without verified completion`
-      } else if (self.verifyRejects >= 2) {
-        trigger = "repeated_verify_rejects"
-        reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
-      } else if (
-        (input.roundIndex >= horizonRoundFloor && !hasCleanPostEditVerify) ||
-        input.roundIndex >= 15 ||
-        (input.elapsedFraction !== undefined &&
-          input.elapsedFraction >= horizonElapsedFloor &&
-          input.roundIndex >= 8 &&
-          !hasCleanPostEditVerify)
-      ) {
-        trigger = "horizon_thrash"
-        reason = `Horizon thrash at round ${input.roundIndex + 1}${input.elapsedFraction !== undefined ? ` (${Math.round(input.elapsedFraction * 100)}% budget)` : ""}`
+      const q4c1Obs = self.latestQ4c1Observation
+      const q4c1Active =
+        q4c1Obs !== undefined &&
+        (Boolean(q4c1Obs.activeCartridgeId && q4c1Obs.activeCartridgeId.trim().length > 0) ||
+          q4c1Obs.droppedRouteMass?.active === true)
+
+      if (q4c1Active && q4c1Obs) {
+        const dm = q4c1Obs.droppedRouteMass
+        if (q4c1Obs.stopReason === "repeat_loop") {
+          trigger = "q4c1_repeat_loop_abort"
+          reason = `Q4C1 specialist early-aborted on repeat_ngram_loop (cartridge=${q4c1Obs.activeCartridgeId ?? "active"})`
+        } else if (
+          q4c1Obs.stopReason === "empty_shelf" ||
+          (dm !== undefined &&
+            (dm.prefillMean >= 0.28 ||
+              dm.prefillP95 >= 0.55 ||
+              dm.earlyThinkMean >= 0.30 ||
+              dm.maxLayer >= 0.85))
+        ) {
+          trigger = "q4c1_empty_shelf"
+          reason = `Q4C1 empty-shelf dropped_route_mass triggered escalation (cartridge=${q4c1Obs.activeCartridgeId ?? "active"}, prefill_mean=${(dm?.prefillMean ?? 0).toFixed(3)}, p95=${(dm?.prefillP95 ?? 0).toFixed(3)}, early_think=${(dm?.earlyThinkMean ?? 0).toFixed(3)}, max_layer=${(dm?.maxLayer ?? 0).toFixed(3)})`
+        }
+      }
+
+      if (!trigger) {
+        if (
+          input.routeDecision.route === "DEEP_FRONTIER" &&
+          input.routeDecision.confidence >= deepFrontierMinConf &&
+          input.roundIndex >= deepFrontierMinRound &&
+          !hasCleanPostEditVerify
+        ) {
+          trigger = "deep_frontier_route"
+          reason = `Zealot-Route scored DEEP_FRONTIER (${input.routeDecision.confidence.toFixed(2)}) at round ${input.roundIndex + 1}`
+        } else if (input.roundIndex >= 6 && solutionEditsThisTurn === 0) {
+          trigger = "zero_edit_stagnation"
+          reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
+        } else if (
+          input.roundIndex >= 5 &&
+          (failedVerifies >= 3 ||
+            (self.memory.getConsecutiveReadOnlyRounds() >= 5 && !hasCleanPostEditVerify))
+        ) {
+          trigger = "verification_or_readonly_stall"
+          reason =
+            failedVerifies >= 3
+              ? `${failedVerifies} failed verification runs at round ${input.roundIndex + 1}`
+              : `${self.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds without verified completion`
+        } else if (self.verifyRejects >= 2) {
+          trigger = "repeated_verify_rejects"
+          reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
+        } else if (
+          (input.roundIndex >= horizonRoundFloor && !hasCleanPostEditVerify) ||
+          input.roundIndex >= 15 ||
+          (input.elapsedFraction !== undefined &&
+            input.elapsedFraction >= horizonElapsedFloor &&
+            input.roundIndex >= 8 &&
+            !hasCleanPostEditVerify)
+        ) {
+          trigger = "horizon_thrash"
+          reason = `Horizon thrash at round ${input.roundIndex + 1}${input.elapsedFraction !== undefined ? ` (${Math.round(input.elapsedFraction * 100)}% budget)` : ""}`
+        }
       }
 
       if (!trigger) {
         return undefined
+      }
+
+      if (trigger === "q4c1_empty_shelf" || trigger === "q4c1_repeat_loop_abort") {
+        self.latestQ4c1Observation = undefined
       }
 
       const t0 = performance.now()

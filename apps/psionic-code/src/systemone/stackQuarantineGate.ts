@@ -62,6 +62,26 @@ export type StackGateStatus =
   | "rejected_stage_c"
   | "rejected_ext_eval"
 
+import {
+  auditPromptAndResponseSixGramDisjointness,
+  checkCh247Blindness,
+  extractSixWordContentShingles,
+  isNonZeroLowerHex64,
+  type DonorCorpusTraceItem,
+  type HeldOutEvalSuiteItem,
+  type SixGramOverlapAuditReport
+} from "./q4c1DisjointnessAudit.ts"
+
+export {
+  auditPromptAndResponseSixGramDisjointness,
+  checkCh247Blindness,
+  extractSixWordContentShingles,
+  isNonZeroLowerHex64,
+  type DonorCorpusTraceItem,
+  type HeldOutEvalSuiteItem,
+  type SixGramOverlapAuditReport
+}
+
 export interface CartridgeQuarantineDescriptor {
   readonly id: string
   readonly kind: ModuleCartridgeKind
@@ -82,6 +102,7 @@ export interface CartridgeQuarantineDescriptor {
   readonly causesSafetyEscape?: boolean | undefined
   readonly loraA?: ReadonlyArray<ReadonlyArray<number>> | undefined
   readonly inputBasisV?: ReadonlyArray<ReadonlyArray<number>> | undefined
+  readonly donorTraces?: ReadonlyArray<DonorCorpusTraceItem> | undefined
   readonly metadata?: Readonly<Record<string, unknown>> | undefined
 }
 
@@ -206,6 +227,8 @@ export interface StackQuarantineGateInput {
   readonly wasmCores?: ReadonlyArray<{ readonly id: string; readonly sha256: string; readonly latencyP99Ms?: number | undefined }> | undefined
   readonly benignBasisU?: ReadonlyArray<ReadonlyArray<number>> | undefined
   readonly trajectories?: ReadonlyArray<StackReplayTrajectory> | undefined
+  readonly donorTraces?: ReadonlyArray<DonorCorpusTraceItem> | undefined
+  readonly heldOutEvalSuite?: ReadonlyArray<HeldOutEvalSuiteItem> | undefined
   readonly atifTracesPath?: string | undefined
   readonly autoStripQuarantined?: boolean | undefined
   readonly maxCrossTalk?: number | undefined
@@ -248,78 +271,10 @@ export interface StackQuarantineReceiptV1 {
   readonly overallPassed: boolean
 }
 
-const HEX64_NONZERO_LOWER_RE = /^(?!0{64}$)[0-9a-f]{64}$/
-const CH247_FORBIDDEN_SPLIT_RE = /tb41[_./\-\s]*(?:confirm|vault)/i
 const ALLOWED_SPDX_LICENSES = new Set(["Apache-2.0", "MIT"])
-
-export function isNonZeroLowerHex64(value: unknown): value is string {
-  return typeof value === "string" && HEX64_NONZERO_LOWER_RE.test(value)
-}
 
 const isFiniteReal = (x: unknown): x is number =>
   typeof x === "number" && Number.isFinite(x) && x > -1.0e300 && x < 1.0e300
-
-function decodePercentVariants(raw: string): ReadonlyArray<string> {
-  const variants: Array<string> = [raw]
-  if (!raw.includes("%")) return variants
-  let cur = raw
-  for (let pass = 0; pass < 4; pass += 1) {
-    let next = cur
-    try {
-      next = decodeURIComponent(cur)
-    } catch {
-      next = cur.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
-        String.fromCharCode(Number.parseInt(hex, 16))
-      )
-    }
-    if (next === cur) break
-    variants.push(next)
-    cur = next
-  }
-  return variants
-}
-
-/**
- * Iteratively scans arbitrary nested metadata, split identifiers, paths, and replay frames
- * (with `WeakSet` cycle protection and multi-pass percent-decoding, zero depth cutoff)
- * for any `Ch. 247` confirm/vault split token BEFORE any filesystem read occurs.
- */
-export function checkCh247Blindness(
-  value: unknown,
-  _legacyDepth: number = 0
-): {
-  readonly clean: boolean
-  readonly offendingFragment?: string | undefined
-} {
-  const visited = new WeakSet<object>()
-  const stack: Array<unknown> = [value]
-  while (stack.length > 0) {
-    const cur = stack.pop()
-    if (cur === null || cur === undefined || typeof cur === "number" || typeof cur === "boolean") {
-      continue
-    }
-    if (typeof cur === "string") {
-      for (const candidate of decodePercentVariants(cur)) {
-        const match = CH247_FORBIDDEN_SPLIT_RE.exec(candidate)
-        if (match) return { clean: false, offendingFragment: match[0] }
-      }
-      continue
-    }
-    if (typeof cur === "object") {
-      if (visited.has(cur)) continue
-      visited.add(cur)
-      if (Array.isArray(cur)) {
-        for (let i = cur.length - 1; i >= 0; i -= 1) stack.push(cur[i])
-      } else {
-        for (const [k, v] of Object.entries(cur as Record<string, unknown>)) {
-          stack.push(v)
-          stack.push(k)
-        }
-      }
-    }
-  }
-  return { clean: true }
-}
 
 function scanFilesystemNamesCh247Blind(targetPath: string): {
   readonly clean: boolean
@@ -723,11 +678,14 @@ export function runStackStageAAdmission(input: StackQuarantineGateInput): StackS
       exposureLedgerSha256: c.exposureLedgerSha256,
       licenseSpdx: c.licenseSpdx,
       rescuesFailureFamilies: c.rescuesFailureFamilies,
+      donorTraces: c.donorTraces,
       metadata: c.metadata
     })),
     engramOverlays: input.engramOverlays,
     wasmCores: input.wasmCores,
-    trajectories: input.trajectories
+    trajectories: input.trajectories,
+    donorTraces: input.donorTraces,
+    heldOutEvalSuite: input.heldOutEvalSuite
   })
   const fsNameCheck =
     blindCheck.clean && input.atifTracesPath !== undefined
@@ -840,6 +798,30 @@ export function runStackStageAAdmission(input: StackQuarantineGateInput): StackS
   })
   if (!nullspace.passed) {
     rejectionReasons.push(nullspace.rejectionReason ?? "nullspace_rejected")
+  }
+
+  if (input.heldOutEvalSuite && input.heldOutEvalSuite.length > 0) {
+    const combinedDonors: Array<DonorCorpusTraceItem> = [...(input.donorTraces ?? [])]
+    for (const c of sortedCartridges) {
+      if (c.donorTraces) combinedDonors.push(...c.donorTraces)
+    }
+    if (combinedDonors.length > 0) {
+      const ngramReport = auditPromptAndResponseSixGramDisjointness(
+        combinedDonors,
+        input.heldOutEvalSuite
+      )
+      if (!ngramReport.passed) {
+        exposureLedgerSealed = false
+        if (ngramReport.promptOverlaps > 0) {
+          rejectionReasons.push(`donor_prompt_eval_6gram_overlap:${ngramReport.promptOverlaps}`)
+        }
+        if (ngramReport.responseOverlaps > 0) {
+          rejectionReasons.push(
+            `teacher_response_eval_6gram_overlap:${ngramReport.responseOverlaps}`
+          )
+        }
+      }
+    }
   }
 
   const elapsedMs = Number((performance.now() - t0).toFixed(3))

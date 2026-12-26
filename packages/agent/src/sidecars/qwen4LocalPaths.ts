@@ -32,10 +32,23 @@ import {
   QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
   getVariantById,
   type PsionicModelVariant,
+  type Q4c1WorkspaceProfile,
 } from "./catalog.ts";
 import type { PsionicBackend } from "./hardware.ts";
 import { PsionicModelStore, type PsionicDownloadProgress } from "./store.ts";
 import { resolveSwarmBinaryPath } from "./swarmSeedManager.ts";
+
+export interface InstalledQ4c1CartridgeOnDisk {
+  readonly cartridgeId: string;
+  readonly profile: Q4c1WorkspaceProfile;
+  readonly cartridgeDir: string;
+  readonly manifestPath: string;
+  readonly shardPath: string;
+  readonly sumsPath: string;
+  readonly shardBytes: number;
+  readonly padRatio: number;
+  readonly hasSharedDownDelta: boolean;
+}
 
 export interface SharedQwen4ResolvedPaths {
   readonly supported: boolean;
@@ -56,6 +69,9 @@ export interface SharedQwen4ResolvedPaths {
   readonly pq4aLoraPresent: boolean;
   readonly pq4aLoraPath: string | null;
   readonly prefixCacheDir: string | null;
+  readonly cartridgesDir?: string | null;
+  readonly installedCartridges?: readonly InstalledQ4c1CartridgeOnDisk[];
+  readonly preferredCartridgePath?: string | null;
 }
 
 export interface SharedQwen4PathOptions {
@@ -187,6 +203,9 @@ export function resolveSharedQwen4Paths(
       pq4aLoraPresent: false,
       pq4aLoraPath: null,
       prefixCacheDir: null,
+      cartridgesDir: null,
+      installedCartridges: [],
+      preferredCartridgePath: null,
     };
   }
 
@@ -421,6 +440,15 @@ export function resolveSharedQwen4Paths(
     env["QWEN4_PREFIX_CACHE_DIR"]?.trim() ||
     path.join(homeDir, ".openagents", "cache", "psionic");
 
+  const cartridgesDir =
+    env["OA_PSIONIC_QWEN4_CARTRIDGE_DIR"]?.trim() || path.join(modelDir, "cartridges");
+  const installedCartridges = discoverInstalledQ4c1Cartridges(cartridgesDir);
+  const explicitCartridge = env["OA_PSIONIC_QWEN4_CARTRIDGE"]?.trim() || "";
+  const preferredCartridgePath =
+    explicitCartridge && fs.existsSync(explicitCartridge)
+      ? explicitCartridge
+      : installedCartridges[0]?.cartridgeDir ?? null;
+
   return {
     supported: true,
     backend: targetInfo.backend,
@@ -440,7 +468,103 @@ export function resolveSharedQwen4Paths(
     pq4aLoraPresent,
     pq4aLoraPath: pq4aLoraCandidate,
     prefixCacheDir,
+    cartridgesDir,
+    installedCartridges,
+    preferredCartridgePath,
   };
+}
+
+function normalizeManifestWorkspaceProfile(rawId: string, rawProfile: string): Q4c1WorkspaceProfile {
+  const combined = `${rawId} ${rawProfile}`.toLowerCase();
+  if (combined.includes("rust") || combined.includes("cargo")) return "rust";
+  if (combined.includes("sql") || combined.includes("ops") || combined.includes("infra")) return "sql_ops";
+  if (combined.includes("ts") || combined.includes("python") || combined.includes("py")) return "ts_python";
+  return "general_coding";
+}
+
+export function discoverInstalledQ4c1Cartridges(
+  cartridgesDir: string,
+): readonly InstalledQ4c1CartridgeOnDisk[] {
+  const found: InstalledQ4c1CartridgeOnDisk[] = [];
+  for (const entry of readSortedDir(cartridgesDir)) {
+    const dir = path.join(cartridgesDir, entry);
+    const manifestPath = path.join(dir, "cartridge_manifest.json");
+    const sumsPath = path.join(dir, "SHA256SUMS");
+    if (!isNonEmptyFile(manifestPath) || !isNonEmptyFile(sumsPath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+      if (parsed["schema"] !== "openagents.psionic.q4c1-cartridge.v1") continue;
+      if (parsed["ple_enabled"] !== true || parsed["dn_out_compressed"] !== false) continue;
+      if (parsed["density_gu"] !== 1 || parsed["density_dn"] !== 1) continue;
+      const shardFile =
+        typeof parsed["shard_file"] === "string" && parsed["shard_file"].trim().length > 0
+          ? path.basename(parsed["shard_file"])
+          : "cartridge.q4c1";
+      const shardPath = path.join(dir, shardFile);
+      if (!isNonEmptyFile(shardPath)) continue;
+      const shardStat = fs.statSync(shardPath);
+      const cartridgeId =
+        typeof parsed["cartridge_id"] === "string" && parsed["cartridge_id"].trim().length > 0
+          ? parsed["cartridge_id"].trim()
+          : entry;
+      const rawProfile = typeof parsed["profile"] === "string" ? parsed["profile"] : "";
+      const padRatio =
+        typeof parsed["pad_ratio"] === "number" && Number.isFinite(parsed["pad_ratio"])
+          ? parsed["pad_ratio"]
+          : 1.0;
+      found.push({
+        cartridgeId,
+        profile: normalizeManifestWorkspaceProfile(cartridgeId, rawProfile),
+        cartridgeDir: dir,
+        manifestPath,
+        shardPath,
+        sumsPath,
+        shardBytes: shardStat.size,
+        padRatio,
+        hasSharedDownDelta: parsed["has_shared_down_delta"] === true,
+      });
+    } catch {
+      continue;
+    }
+  }
+  return found;
+}
+
+export function resolveWorkspaceQ4c1Profile(cwd: string | undefined): Q4c1WorkspaceProfile {
+  if (!cwd) return "ts_python";
+  const entries = new Set(readSortedDir(cwd).map((e) => e.toLowerCase()));
+  if (entries.has("cargo.toml") || entries.has("rust-toolchain.toml")) {
+    return "rust";
+  }
+  if (
+    entries.has("schema.sql") ||
+    entries.has("migrations") ||
+    entries.has("main.tf") ||
+    entries.has("docker-compose.yml")
+  ) {
+    return "sql_ops";
+  }
+  if (
+    entries.has("package.json") ||
+    entries.has("tsconfig.json") ||
+    entries.has("pyproject.toml") ||
+    entries.has("requirements.txt")
+  ) {
+    return "ts_python";
+  }
+  return "general_coding";
+}
+
+export function selectWorkspaceQ4c1Cartridge(
+  installed: readonly InstalledQ4c1CartridgeOnDisk[],
+  profile: Q4c1WorkspaceProfile,
+): InstalledQ4c1CartridgeOnDisk | undefined {
+  return (
+    installed.find((c) => c.profile === profile) ??
+    installed.find((c) => c.profile === "ts_python") ??
+    installed.find((c) => c.profile === "general_coding") ??
+    installed[0]
+  );
 }
 
 /**

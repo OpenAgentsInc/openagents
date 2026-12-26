@@ -1,0 +1,17 @@
+{
+  "schema": "openagents.psionic.q4c1-cartridge.v1",
+  "owner": "protocol",
+  "codec": "vendor/psionic/psionic/lib/qwen4/safetensors-bridge.coax",
+  "issue": "psionic#1310",
+  "note": "Ragged-width 16-channel-tiled Q4C1 sparse MoE cartridge binary header (64 B magic Q4C1\\0\\0\\0\\0) and manifest profile for Qwen4-35B-A3B with 100% dense surviving channels (density_gu = density_dn = 1.0), pad_ratio <= 1.08x on 6B specialists, pristine shared-expert preservation, and mandatory SHA-256 shard verification.",
+  "goldens": [
+    {
+      "name": "qwen4_6b_coding_specialist_q4k",
+      "json": "{\"arch\":\"qwen4exp\",\"cartridge_id\":\"oa.qwen4.6b-coding-alg.v1\",\"density_dn_milli\":1000,\"density_gu_milli\":1000,\"dn_out_compressed\":false,\"fit_mode\":\"recovery_dagger\",\"format_magic\":\"Q4C1\",\"gpull_domain\":\"coding\",\"has_shared_down_delta\":false,\"logical_kept_channels\":655360,\"n_embd\":2048,\"n_experts\":256,\"n_experts_used\":8,\"n_ff_exp_max\":512,\"n_layers\":40,\"overlap_audit\":{\"ch247_blind\":true,\"leaks\":0,\"ngram_n\":6,\"scanned_prompts\":true,\"scanned_responses\":true},\"pad_ratio_milli\":1050,\"padded_slot_channels\":688128,\"parent_model_id\":\"openagents/pq4a\",\"parent_sha256\":\"790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155\",\"ple_enabled\":true,\"profile\":\"6b_specialist\",\"quant_type\":12,\"recipe\":\"base:0.25+python:1.0+rust:1.0-slop:0.8\",\"routing_mode\":\"nofallback\",\"scale_comp\":true,\"schema\":\"openagents.psionic.q4c1-cartridge.v1\",\"scoring_law\":\"pullback\",\"shards\":[{\"bytes\":2378252352,\"filename\":\"q4c1-moe-00001-of-00001.bin\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],\"tile_channels\":16}"
+    },
+    {
+      "name": "qwen4_probe_0p5_separability",
+      "json": "{\"arch\":\"qwen4exp\",\"cartridge_id\":\"oa.qwen4.probe-0p5-shell.v1\",\"choice_token_ids\":[80898,35],\"density_dn_milli\":1000,\"density_gu_milli\":1000,\"dn_out_compressed\":false,\"donor_bias\":[9.631,10.872],\"fit_mode\":\"donor\",\"format_magic\":\"Q4C1\",\"gpull_domain\":\"shell_guard\",\"has_shared_down_delta\":false,\"logical_kept_channels\":26200,\"n_embd\":2048,\"n_experts\":256,\"n_experts_used\":8,\"n_ff_exp_max\":512,\"n_layers\":40,\"overlap_audit\":{\"ch247_blind\":true,\"leaks\":0,\"ngram_n\":6,\"scanned_prompts\":true,\"scanned_responses\":true},\"pad_ratio_milli\":1160,\"padded_slot_channels\":30384,\"parent_model_id\":\"openagents/pq4a\",\"parent_sha256\":\"790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155\",\"ple_enabled\":true,\"profile\":\"probe_0p5\",\"quant_type\":3,\"recipe\":\"shell_guard_balanced_20:1.0\",\"routing_mode\":\"nofallback\",\"scale_comp\":false,\"schema\":\"openagents.psionic.q4c1-cartridge.v1\",\"scoring_law\":\"decision\",\"shards\":[{\"bytes\":116756544,\"filename\":\"q4c1-moe-00001-of-00001.bin\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}],\"tile_channels\":16}"
+    }
+  ]
+}

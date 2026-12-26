@@ -18,6 +18,10 @@ export const PSIONIC_METAL_HEAVY_LOCK_PATH = "/tmp/psionic-metal-heavy.lock" as 
 export type BenchSanityFlag =
   | "LOOP"
   | "UNBALANCED_THINK"
+  | "NON_EOS_STOP"
+  | "UNAUTHENTICATED_THINK_CLOSE"
+  | "NGRAM_OVERLAP_LEAK"
+  | "EMPTY_SHELF_DROP"
   | "ON_BATTERY"
   | "ENV_DRIFT"
   | "THERMAL_THROTTLE"
@@ -292,6 +296,10 @@ const VOIDING_ENV_FLAGS: ReadonlySet<BenchSanityFlag> = new Set([
   "THERMAL_THROTTLE",
   "LOOP",
   "UNBALANCED_THINK",
+  "NON_EOS_STOP",
+  "UNAUTHENTICATED_THINK_CLOSE",
+  "NGRAM_OVERLAP_LEAK",
+  "EMPTY_SHELF_DROP",
   "FOOTPRINT_EXCEEDED"
 ])
 
@@ -744,5 +752,204 @@ export function evaluateBenchEnvGuard(
     ...(options.admittedCapBytes !== undefined
       ? { admittedCapBytes: options.admittedCapBytes }
       : {})
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Strict Anti-LARP Eval Hygiene (`eos` + Token-ID `</think>` + 6-Gram Prompt+Response Audit, `#15091`)
+// ---------------------------------------------------------------------------
+
+export const QWEN4_STRICT_THINK_CLOSE_TOKEN_ID = 248_069 as const
+
+const CH247_BLIND_SPLIT_RE =
+  /tb41[_./\-\s]*(?:confirm|vault)|tb2[_./\-\s]*vault10(?:[_./\-\s]*holdout)?/i
+
+export interface DonorEvalCorpusEntry {
+  readonly id: string
+  readonly prompt: string
+  readonly teacherResponse?: string | undefined
+  readonly split?: string | undefined
+}
+
+export interface HeldOutEvalEntry {
+  readonly id: string
+  readonly prompt: string
+  readonly referenceText?: string | undefined
+  readonly referenceSolution?: string | undefined
+}
+
+export interface DonorEvalSixGramReport {
+  readonly passed: boolean
+  readonly ngramSize: 6
+  readonly ch247BlindClean: boolean
+  readonly promptOverlapCount: number
+  readonly responseOverlapCount: number
+  readonly sampleLeaks: ReadonlyArray<{
+    readonly donorId: string
+    readonly evalId: string
+    readonly source: "donor_prompt" | "teacher_response"
+    readonly sixGram: string
+  }>
+  readonly flags: ReadonlyArray<BenchSanityFlag>
+}
+
+export function extractContentSixGrams(text: string): ReadonlySet<string> {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+  const out = new Set<string>()
+  if (words.length < 6) return out
+  for (let i = 0; i <= words.length - 6; i += 1) {
+    out.add(
+      `${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]} ${words[i + 4]} ${words[i + 5]}`
+    )
+  }
+  return out
+}
+
+export function auditDonorEvalSixGramDisjointness(
+  donors: ReadonlyArray<DonorEvalCorpusEntry>,
+  heldOutEvals: ReadonlyArray<HeldOutEvalEntry>
+): DonorEvalSixGramReport {
+  let ch247BlindClean = true
+  for (const d of donors) {
+    if (
+      CH247_BLIND_SPLIT_RE.test(d.id) ||
+      (d.split !== undefined && CH247_BLIND_SPLIT_RE.test(d.split)) ||
+      CH247_BLIND_SPLIT_RE.test(d.prompt) ||
+      (d.teacherResponse !== undefined && CH247_BLIND_SPLIT_RE.test(d.teacherResponse))
+    ) {
+      ch247BlindClean = false
+    }
+  }
+
+  const evalIndex = new Map<string, string>()
+  for (const ev of heldOutEvals) {
+    for (const g of extractContentSixGrams(ev.prompt)) {
+      if (!evalIndex.has(g)) evalIndex.set(g, ev.id)
+    }
+    const refBody = ev.referenceText ?? ev.referenceSolution
+    if (refBody) {
+      for (const g of extractContentSixGrams(refBody)) {
+        if (!evalIndex.has(g)) evalIndex.set(g, ev.id)
+      }
+    }
+  }
+
+  let promptOverlapCount = 0
+  let responseOverlapCount = 0
+  const sampleLeaks: Array<{
+    readonly donorId: string
+    readonly evalId: string
+    readonly source: "donor_prompt" | "teacher_response"
+    readonly sixGram: string
+  }> = []
+
+  for (const d of donors) {
+    for (const g of extractContentSixGrams(d.prompt)) {
+      const hitEval = evalIndex.get(g)
+      if (hitEval !== undefined) {
+        promptOverlapCount += 1
+        if (sampleLeaks.length < 16) {
+          sampleLeaks.push({ donorId: d.id, evalId: hitEval, source: "donor_prompt", sixGram: g })
+        }
+      }
+    }
+    if (d.teacherResponse) {
+      for (const g of extractContentSixGrams(d.teacherResponse)) {
+        const hitEval = evalIndex.get(g)
+        if (hitEval !== undefined) {
+          responseOverlapCount += 1
+          if (sampleLeaks.length < 16) {
+            sampleLeaks.push({
+              donorId: d.id,
+              evalId: hitEval,
+              source: "teacher_response",
+              sixGram: g
+            })
+          }
+        }
+      }
+    }
+  }
+
+  const passed = ch247BlindClean && promptOverlapCount === 0 && responseOverlapCount === 0
+  const flags: Array<BenchSanityFlag> = passed ? [] : ["NGRAM_OVERLAP_LEAK"]
+  return {
+    passed,
+    ngramSize: 6,
+    ch247BlindClean,
+    promptOverlapCount,
+    responseOverlapCount,
+    sampleLeaks,
+    flags
+  }
+}
+
+export interface StrictRsiCompletionAuditInput {
+  readonly stopReason?: string | undefined
+  readonly finishReason?: string | undefined
+  readonly tokenIdClosedThink?: boolean | undefined
+  readonly thinkCloseTokenId?: number | undefined
+  readonly completionTokenIds?: ReadonlyArray<number> | undefined
+  readonly answerText: string
+  readonly requireThinking?: boolean | undefined
+  readonly droppedRouteMassMean?: number | undefined
+  readonly maxDroppedRouteMass?: number | undefined
+}
+
+export function auditStrictEvalCompletionGate(input: StrictRsiCompletionAuditInput): {
+  readonly passed: boolean
+  readonly flags: ReadonlyArray<BenchSanityFlag>
+  readonly reason: string
+} {
+  const flags: Array<BenchSanityFlag> = []
+  const rawStop = (input.stopReason ?? "").trim().toLowerCase()
+  const rawFinish = (input.finishReason ?? "").trim().toLowerCase()
+  if (rawStop === "repeat_loop") {
+    flags.push("LOOP", "NON_EOS_STOP")
+  } else if (rawStop === "empty_shelf") {
+    flags.push("EMPTY_SHELF_DROP", "NON_EOS_STOP")
+  } else if (!(rawStop === "eos" || (rawStop.length === 0 && rawFinish === "stop"))) {
+    flags.push("NON_EOS_STOP")
+  }
+
+  if (
+    input.maxDroppedRouteMass !== undefined &&
+    input.droppedRouteMassMean !== undefined &&
+    input.droppedRouteMassMean > input.maxDroppedRouteMass &&
+    !flags.includes("EMPTY_SHELF_DROP")
+  ) {
+    flags.push("EMPTY_SHELF_DROP")
+  }
+
+  const requireThinking = input.requireThinking !== false
+  if (requireThinking) {
+    let closedByTokenId = false
+    if (input.completionTokenIds !== undefined) {
+      const lastIdx = input.completionTokenIds.lastIndexOf(QWEN4_STRICT_THINK_CLOSE_TOKEN_ID)
+      closedByTokenId = lastIdx >= 0 && lastIdx < input.completionTokenIds.length - 1
+    } else {
+      closedByTokenId =
+        input.tokenIdClosedThink === true &&
+        (input.thinkCloseTokenId === undefined ||
+          input.thinkCloseTokenId === QWEN4_STRICT_THINK_CLOSE_TOKEN_ID)
+    }
+    if (!closedByTokenId) {
+      flags.push("UNAUTHENTICATED_THINK_CLOSE")
+    }
+  }
+
+  if (input.answerText.trim().length === 0 && !flags.includes("NON_EOS_STOP")) {
+    flags.push("NON_EOS_STOP")
+  }
+
+  return {
+    passed: flags.length === 0,
+    flags,
+    reason: flags.length === 0 ? "strict_eos_and_token_id_think_verified" : flags.join(",")
   }
 }

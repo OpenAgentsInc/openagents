@@ -27,6 +27,21 @@ export interface PsionicHardwareSelectionReport {
 
 export type PsionicOverlayKind = "lora" | "maple";
 
+export {
+  QWEN4_Q4C1_6B_RUST_SPEC,
+  QWEN4_Q4C1_6B_SQL_OPS_SPEC,
+  QWEN4_Q4C1_6B_TS_PYTHON_SPEC,
+  QWEN4_Q4C1_CARTRIDGE_CATALOG,
+  type Q4c1CartridgeCatalogSpec,
+  type Q4c1WorkspaceProfile,
+  type Qwen4ExecutionTierSelection,
+} from "./catalogQ4c1.ts";
+import {
+  selectQwen4ExecutionTierWithCatalog,
+  type Q4c1WorkspaceProfile,
+  type Qwen4ExecutionTierSelection,
+} from "./catalogQ4c1.ts";
+
 export interface SwarmLocator {
   /** BEP 52 32-byte Merkle root over 16 KiB SHA-256 blocks (64 lowercase hex). */
   readonly piecesRoot: string;
@@ -1777,6 +1792,23 @@ export function selectRecommendedLocalVariant(
   }
 
   return null;
+}
+
+export function selectQwen4ExecutionTier(
+  hwReport: PsionicHardwareSelectionReport,
+  options: {
+    readonly workspaceProfile?: Q4c1WorkspaceProfile | undefined;
+    readonly cartridgesAvailable?: boolean | undefined;
+    readonly ignoreDiskSpace?: boolean | undefined;
+  } = {},
+): Qwen4ExecutionTierSelection {
+  return selectQwen4ExecutionTierWithCatalog(
+    hwReport,
+    QWEN4_MODEL_CATALOG,
+    QWEN4_35B_A3B_IQ2XS,
+    selectRecommendedLocalVariant,
+    options,
+  );
 }
 
 export interface PsionicDecisionModelSpec {

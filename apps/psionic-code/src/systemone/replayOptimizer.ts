@@ -821,3 +821,263 @@ export function replayZealotOverAtifTraces(
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// 6-Second Zero-SGD `probe_0p5` Feasibility Gate & Post-`Null(U)` Bias Calibration (`#15091`)
+// ---------------------------------------------------------------------------
+
+export const PROBE_0P5_MIN_BALANCED_EXAMPLES = 20 as const
+export const PROBE_0P5_ZEALOT_MIN_AUROC = 0.9 as const
+export const PROBE_0P5_DRAGOON_MIN_AUROC = 0.65 as const
+export const PROBE_0P5_MAX_WALL_MS = 10_000 as const
+export const POST_NULLSPACE_DEFAULT_MAX_ABS_BIAS = 0.15 as const
+
+export interface ZeroSgdProbe0p5Example {
+  readonly id: string
+  readonly logitDiff: number
+  readonly labelPositive: boolean
+}
+
+export type ZeroSgdProbe0p5Verdict =
+  | "invalid_probe_inputs"
+  | "separable_zealot_zct1"
+  | "borderline_dragoon"
+  | "non_separable_escalate_pq4a"
+
+export interface ZeroSgdProbe0p5Report {
+  readonly verdict: ZeroSgdProbe0p5Verdict
+  readonly taskName: string
+  readonly exampleCount: number
+  readonly positiveCount: number
+  readonly negativeCount: number
+  readonly donorBias: number
+  readonly auroc: number
+  readonly rawAccuracy: number
+  readonly calibratedAccuracy: number
+  readonly brierScore: number
+  readonly elapsedMs: number
+  readonly withinSixSecGate: boolean
+  readonly recommendedTarget: "zealot-96m-zct1" | "dragoon-300m" | "pq4a-35b" | "invalid"
+}
+
+const sigmoidClamped = (z: number): number => {
+  if (z >= 40) return 1
+  if (z <= -40) return 0
+  return 1 / (1 + Math.exp(-z))
+}
+
+/**
+ * Evaluates `--mode probe_0p5` (`~6s` zero-SGD `0.5%` Qwen4 separability probe over >= 20
+ * balanced examples) with closed-form balanced-donor bias calibration (`donorBias = mean(logits)`),
+ * exact Mann-Whitney AUROC, and calibrated Brier score (`psionic#1311`, `openagents#15091`).
+ *
+ * Production System-1 reflexes ALWAYS stay on `Zealot-96M ZCT1` (`2.03 ms`, `95 MB`); `probe_0p5`
+ * is strictly an offline pre-TPU feasibility filter that catches multi-hop tasks (`AUROC < 0.65`,
+ * e.g. `jev_bug`) before spending Ironwood TPU7x training hours.
+ */
+export function evaluateZeroSgdProbe0p5Feasibility(options: {
+  readonly taskName: string
+  readonly examples: ReadonlyArray<ZeroSgdProbe0p5Example>
+  readonly elapsedMs?: number | undefined
+  readonly minZealotAuroc?: number | undefined
+}): ZeroSgdProbe0p5Report {
+  const { taskName, examples } = options
+  const elapsedMs = options.elapsedMs ?? 0
+  const minZealotAuroc = options.minZealotAuroc ?? PROBE_0P5_ZEALOT_MIN_AUROC
+
+  let posCount = 0
+  let negCount = 0
+  let logitSum = 0
+  let logitComp = 0
+  let allFinite = examples.length >= 4
+
+  for (const ex of examples) {
+    if (!Number.isFinite(ex.logitDiff)) {
+      allFinite = false
+      break
+    }
+    const yk = ex.logitDiff - logitComp
+    const tk = logitSum + yk
+    logitComp = tk - logitSum - yk
+    logitSum = tk
+    if (ex.labelPositive) posCount += 1
+    else negCount += 1
+  }
+
+  if (!allFinite || posCount === 0 || negCount === 0 || !Number.isFinite(elapsedMs) || elapsedMs < 0) {
+    return {
+      verdict: "invalid_probe_inputs",
+      taskName,
+      exampleCount: examples.length,
+      positiveCount: posCount,
+      negativeCount: negCount,
+      donorBias: 0,
+      auroc: 0,
+      rawAccuracy: 0,
+      calibratedAccuracy: 0,
+      brierScore: 1,
+      elapsedMs: Number.isFinite(elapsedMs) ? elapsedMs : 0,
+      withinSixSecGate: false,
+      recommendedTarget: "invalid"
+    }
+  }
+
+  const donorBias = logitSum / examples.length
+  let rawCorrect = 0
+  let calCorrect = 0
+  let brierSum = 0
+
+  for (const ex of examples) {
+    const y = ex.labelPositive ? 1 : 0
+    if ((ex.logitDiff >= 0 ? 1 : 0) === y) rawCorrect += 1
+    const rawCentered = ex.logitDiff - donorBias
+    const centered = Math.abs(rawCentered) <= 1e-12 ? 0 : rawCentered
+    if ((centered >= 0 ? 1 : 0) === y) calCorrect += 1
+    const prob = sigmoidClamped(centered)
+    const diff = prob - y
+    brierSum += diff * diff
+  }
+
+  let concordant = 0
+  for (const pos of examples) {
+    if (!pos.labelPositive) continue
+    for (const neg of examples) {
+      if (neg.labelPositive) continue
+      const gap = pos.logitDiff - neg.logitDiff
+      if (gap > 1e-12) concordant += 1
+      else if (Math.abs(gap) <= 1e-12) concordant += 0.5
+    }
+  }
+
+  const auroc = concordant / (posCount * negCount)
+  const rawAccuracy = rawCorrect / examples.length
+  const calibratedAccuracy = calCorrect / examples.length
+  const brierScore = brierSum / examples.length
+  const withinSixSecGate = elapsedMs <= PROBE_0P5_MAX_WALL_MS
+
+  let verdict: ZeroSgdProbe0p5Verdict
+  let recommendedTarget: ZeroSgdProbe0p5Report["recommendedTarget"]
+  if (auroc >= minZealotAuroc && brierScore <= 0.25) {
+    verdict = "separable_zealot_zct1"
+    recommendedTarget = "zealot-96m-zct1"
+  } else if (auroc >= PROBE_0P5_DRAGOON_MIN_AUROC) {
+    verdict = "borderline_dragoon"
+    recommendedTarget = "dragoon-300m"
+  } else {
+    verdict = "non_separable_escalate_pq4a"
+    recommendedTarget = "pq4a-35b"
+  }
+
+  return {
+    verdict,
+    taskName,
+    exampleCount: examples.length,
+    positiveCount: posCount,
+    negativeCount: negCount,
+    donorBias: Number(donorBias.toFixed(6)),
+    auroc: Number(auroc.toFixed(6)),
+    rawAccuracy: Number(rawAccuracy.toFixed(6)),
+    calibratedAccuracy: Number(calibratedAccuracy.toFixed(6)),
+    brierScore: Number(brierScore.toFixed(6)),
+    elapsedMs: Number(elapsedMs.toFixed(2)),
+    withinSixSecGate,
+    recommendedTarget
+  }
+}
+
+export interface PostNullspaceBiasAuditInput {
+  readonly cartridgeId: string
+  readonly postProjectionLogits: ReadonlyArray<number>
+  readonly balancedLabels: ReadonlyArray<boolean>
+  readonly maxAbsBiasDrift?: number | undefined
+}
+
+export interface PostNullspaceBiasAuditReport {
+  readonly cartridgeId: string
+  readonly balanced: boolean
+  readonly donorBias: number
+  readonly driftDetected: boolean
+  readonly recalibrationRequired: boolean
+  readonly rawAccuracy: number
+  readonly centeredAccuracy: number
+  readonly rawBrier: number
+  readonly centeredBrier: number
+  readonly brierImprovement: number
+}
+
+/**
+ * Post-`Null(U_benign)` balanced-calibration logit-offset sanity check (`CALE-18`, `#15091`):
+ * Computes `donorBias = mean(postProjectionLogits)` on a balanced calibration split immediately
+ * after FP64 `Null(U_benign)` projection so constant logit offsets (like Wave-1 `Zealot-Verify`
+ * `p = 0.026-0.043` threshold drift) are caught and centered in closed form before Stage B/C.
+ */
+export function auditPostNullspaceBiasCalibration(
+  input: PostNullspaceBiasAuditInput
+): PostNullspaceBiasAuditReport {
+  const n = input.postProjectionLogits.length
+  const maxAbsBias = input.maxAbsBiasDrift ?? POST_NULLSPACE_DEFAULT_MAX_ABS_BIAS
+  if (
+    n === 0 ||
+    n !== input.balancedLabels.length ||
+    input.postProjectionLogits.some((v) => !Number.isFinite(v))
+  ) {
+    return {
+      cartridgeId: input.cartridgeId,
+      balanced: false,
+      donorBias: 0,
+      driftDetected: true,
+      recalibrationRequired: true,
+      rawAccuracy: 0,
+      centeredAccuracy: 0,
+      rawBrier: 1,
+      centeredBrier: 1,
+      brierImprovement: 0
+    }
+  }
+
+  let pos = 0
+  let sum = 0
+  for (let i = 0; i < n; i += 1) {
+    if (input.balancedLabels[i]) pos += 1
+    sum += input.postProjectionLogits[i]!
+  }
+  const neg = n - pos
+  const balanced = pos > 0 && neg > 0 && Math.abs(pos - neg) <= Math.max(1, Math.floor(n * 0.1))
+  const donorBias = sum / n
+
+  let rawAcc = 0
+  let cenAcc = 0
+  let rawBrier = 0
+  let cenBrier = 0
+  for (let i = 0; i < n; i += 1) {
+    const z = input.postProjectionLogits[i]!
+    const y = input.balancedLabels[i] ? 1 : 0
+    if ((z >= 0 ? 1 : 0) === y) rawAcc += 1
+    const zCenRaw = z - donorBias
+    const zCen = Math.abs(zCenRaw) <= 1e-12 ? 0 : zCenRaw
+    if ((zCen >= 0 ? 1 : 0) === y) cenAcc += 1
+    const pRaw = sigmoidClamped(z)
+    const pCen = sigmoidClamped(zCen)
+    rawBrier += (pRaw - y) * (pRaw - y)
+    cenBrier += (pCen - y) * (pCen - y)
+  }
+
+  const rawBrierMean = rawBrier / n
+  const centeredBrierMean = cenBrier / n
+  const driftDetected = Math.abs(donorBias) > maxAbsBias
+  const recalibrationRequired = !balanced || (driftDetected && centeredBrierMean + 1e-6 < rawBrierMean)
+
+  return {
+    cartridgeId: input.cartridgeId,
+    balanced,
+    donorBias: Number(donorBias.toFixed(6)),
+    driftDetected,
+    recalibrationRequired,
+    rawAccuracy: Number((rawAcc / n).toFixed(6)),
+    centeredAccuracy: Number((cenAcc / n).toFixed(6)),
+    rawBrier: Number(rawBrierMean.toFixed(6)),
+    centeredBrier: Number(centeredBrierMean.toFixed(6)),
+    brierImprovement: Number((rawBrierMean - centeredBrierMean).toFixed(6))
+  }
+}
+

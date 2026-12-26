@@ -26,7 +26,10 @@ import {
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCacheReuse.ts"
 import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelPacks.ts"
-import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
+import {
+  resolveSharedQwen4Paths,
+  type InstalledQ4c1CartridgeOnDisk
+} from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import {
   PsionicModelStore,
   type PsionicDownloadProgress
@@ -275,6 +278,9 @@ export interface InstalledLocalPsionicModel {
   readonly loraInstalled: boolean
   readonly loraDownloadUrl?: string | undefined
   readonly loraSha256?: string | undefined
+  readonly cartridgesDir?: string | undefined
+  readonly installedCartridges?: ReadonlyArray<InstalledQ4c1CartridgeOnDisk> | undefined
+  readonly preferredCartridgePath?: string | undefined
   readonly port: number
   readonly kind: "pq4a" | "nemochonk" | "glimmer"
 }
@@ -370,6 +376,14 @@ export const PsionicServerInfoSchema = Schema.Struct({
   lora_manifest_root: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_cartridge_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_cartridge_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_cartridge_profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  cartridge_only: Schema.optionalKey(Schema.Boolean),
+  cartridge_pad_ratio: Schema.optionalKey(Schema.Number),
+  cartridge_shard_bytes: Schema.optionalKey(Schema.Number),
+  cartridge_has_shared_down_delta: Schema.optionalKey(Schema.Boolean),
+  cartridge_last_mount_ms: Schema.optionalKey(Schema.Number),
   max_ctx: Schema.optionalKey(Schema.Number),
   maxCtx: Schema.optionalKey(Schema.Number),
   max_ctx_tokens: Schema.optionalKey(Schema.Number),
@@ -462,6 +476,13 @@ export interface PsionicServerProps {
   readonly modelId: string | undefined
   readonly activeLoraId: string | undefined
   readonly activeLoraPath: string | undefined
+  readonly activeCartridgeId?: string | undefined
+  readonly activeCartridgePath?: string | undefined
+  readonly activeCartridgeProfile?: string | undefined
+  readonly cartridgeOnly?: boolean | undefined
+  readonly cartridgePadRatio?: number | undefined
+  readonly cartridgeShardBytes?: number | undefined
+  readonly cartridgeLastMountMs?: number | undefined
   readonly dflashReady: boolean
   readonly draftK: number | undefined
   readonly contextWindowTokens?: number | undefined
@@ -565,6 +586,13 @@ export function discoverInstalledLocalPsionicModels(
       loraInstalled: pq4aInstalled,
       loraDownloadUrl: PQ4A_LORA_DOWNLOAD_URL,
       loraSha256: isV37 ? PQ4A_V37_LORA_SHA256 : PQ4A_LORA_SHA256,
+      ...(qwen4.cartridgesDir ? { cartridgesDir: qwen4.cartridgesDir } : {}),
+      ...(qwen4.installedCartridges && qwen4.installedCartridges.length > 0
+        ? { installedCartridges: qwen4.installedCartridges }
+        : {}),
+      ...(qwen4.preferredCartridgePath
+        ? { preferredCartridgePath: qwen4.preferredCartridgePath }
+        : {}),
       port: 8093,
       kind: "pq4a"
     })

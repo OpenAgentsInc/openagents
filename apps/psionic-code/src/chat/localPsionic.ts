@@ -112,9 +112,16 @@ export {
   probePsionicHealthGenerate,
   probePsionicServerInfoSync,
   probePsionicHealthGenerateSync,
+  DEFAULT_Q4C1_EMPTY_SHELF_THRESHOLDS,
+  evaluateQ4c1EmptyShelfTelemetry,
+  mountLocalPsionicQ4c1Cartridge,
+  ensureWorkspaceQ4c1CartridgeMounted,
   type LocalPsionicContentionProbeResult,
   type ProbePsionicServerInfoOptions,
-  type ProbePsionicHealthGenerateOptions
+  type ProbePsionicHealthGenerateOptions,
+  type Q4c1EmptyShelfThresholds,
+  type Q4c1EmptyShelfVerdict,
+  type Q4c1MountReceipt
 } from "./localPsionic/probesAndHealthGenerate.ts"
 
 export {

@@ -3388,6 +3388,24 @@
         "apps/desktop/src/renderer/JarvisDesktop3dHost.test.ts"
       ],
       "note": "Zeratul optional tiny JARVIS UI navigation IR, live scene snapshot, #authority immutable base config lock gate, capability gate, destructive confirmation gate, and undo state machine across Desktop 3D, TUI, and Mobile Pure-GPU 3D (#15092)."
+    },
+    {
+      "id": "openagents.psionic.q4c1-cartridge.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/psionic/q4c1-cartridge-v1.json",
+      "codec": "protocols/proto/psionic/q4c1-cartridge-v1.json",
+      "check": "test -f protocols/proto/psionic/q4c1-cartridge-v1.json",
+      "step": "new",
+      "files": [
+        "apps/psionic-code/src/runtime/qwen4WireNormalizer.ts",
+        "apps/psionic-code/src/systemone/stackQuarantineGate.ts",
+        "apps/psionic-code/src/systemone/replayOptimizer.ts"
+      ],
+      "tests": [
+        "apps/psionic-code/tests/q4c1-anti-larp-eval-hygiene.test.ts"
+      ],
+      "note": "Ragged-width 16-channel-tiled Q4C1 sparse MoE cartridge header & manifest contract (psionic#1310, psionic#1311, openagents#15091) with 100% dense surviving channels (density_gu = density_dn = 1.0), pad_ratio <= 1.08x on 6B specialists, pristine shared_expert preservation, SHA256SUMS admission, and zero-FLOP dropped_route_mass telemetry."
     }
   ]
 }

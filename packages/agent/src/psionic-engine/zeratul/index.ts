@@ -166,6 +166,8 @@ export {
   recordSessionZeratulStatusSummary,
   getLatestSessionZeratulStatusSummary,
   ZeratulTurnController,
+  type Q4c1DroppedRouteMassObservation,
+  type Q4c1RoundRoutingObservation,
   type ZeratulProactiveEscalationDecision,
   type ZeratulRoundPreparation,
   type ZeratulControllerInit
