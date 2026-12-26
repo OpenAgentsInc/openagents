@@ -877,19 +877,41 @@ final class RepoPackWorkspace: @unchecked Sendable {
         let repo = header?.repo ?? "local/default"
         lock.unlock()
 
-        let filter = pathFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        var filter = pathFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let repoLower = repo.lowercased()
+        let repoOwner = repoLower.split(separator: "/").first.map(String.init) ?? ""
+        let repoName = repoLower.split(separator: "/").last.map(String.init) ?? ""
+        // Strip root/repo-slug noise when small models pass "OpenAgentsInc/..." or "." instead of a subfolder.
+        if filter == "." || filter == "/" || filter == "*"
+            || filter == repoLower || filter == repoName || filter == repoOwner
+            || (!repoOwner.isEmpty && filter.hasPrefix(repoOwner + "/"))
+        {
+            filter = ""
+        }
         let filtered = commits.filter { c in
             if filter.isEmpty { return true }
             return c.subject.lowercased().contains(filter)
                 || c.files.contains(where: { $0.lowercased().contains(filter) })
         }
-        if filtered.isEmpty {
-            return "No recent commits recorded for `\(repo)`\(filter.isEmpty ? "" : " matching '\(filter)'")."
+        if commits.isEmpty {
+            return "No recent commits recorded for `\(repo)`."
         }
-        let clipped = filtered.prefix(max(1, min(60, limit)))
-        var lines = ["# Recent commits in \(repo) (showing \(clipped.count) of \(filtered.count))"]
+        let effective = filtered.isEmpty ? commits : filtered
+        let clipped = effective.prefix(max(1, min(60, limit)))
+        let headerLine: String
+        if filtered.isEmpty && !filter.isEmpty {
+            headerLine = "# Recent commits in \(repo) (no exact match for '\(filter)'; showing latest \(clipped.count) of \(commits.count))"
+        } else {
+            headerLine = "# Recent commits in \(repo) (showing \(clipped.count) of \(effective.count))"
+        }
+        var lines = [headerLine]
         for c in clipped {
-            let fileNote = c.files.isEmpty ? "" : " [\(c.files.prefix(3).joined(separator: ", "))]"
+            let shortFiles = c.files.prefix(2).map { p -> String in
+                let parts = p.split(separator: "/")
+                return parts.count >= 2 ? parts.prefix(2).joined(separator: "/") : p
+            }
+            let uniqueDirs = Array(NSOrderedSet(array: shortFiles)) as? [String] ?? shortFiles
+            let fileNote = uniqueDirs.isEmpty ? "" : " [\(uniqueDirs.joined(separator: ", "))]"
             lines.append("- `\(c.sha)` \(c.date) · \(c.subject)\(fileNote)")
         }
         return lines.joined(separator: "\n")

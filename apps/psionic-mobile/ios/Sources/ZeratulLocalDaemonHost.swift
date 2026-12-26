@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// In-process Standalone iOS Zeratul Agent Runtime (`ZeratulLocalDaemonHost`).
 ///
@@ -148,7 +149,9 @@ final class ZeratulLocalDaemonHost {
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            UIApplication.shared.isIdleTimerDisabled = true
             defer {
+                UIApplication.shared.isIdleTimerDisabled = false
                 self.threadStore.updateThread(id: threadId, status: "idle")
                 self.activeTask = nil
             }
@@ -659,9 +662,11 @@ final class ZeratulLocalDaemonHost {
                     )
                     var modelToolPayload = toolRes.content
                     let lineCount = modelToolPayload.components(separatedBy: "\n").count
-                    // Invoke S1.5 Dragoon-Compact-300M on long/noisy tool outputs (> 1600 chars or > 36 lines)
-                    // so short file reads stay verbatim while long logs/greps/fetches get compacted cleanly.
-                    if (modelToolPayload.count > 1600 || lineCount > 36) && s15Dragoon.isBundledModelPresent {
+                    // Invoke S1.5 Dragoon-Compact-300M strictly on long noisy log/search/fetch outputs
+                    // (`grep`, `web_fetch`, `js_eval` > 2400 chars or > 48 lines). Keep structured git/repo
+                    // views (`repo_log`, `repo_map`, `repo_diff`, `read`, `list_dir`, `glob`) verbatim!
+                    let isCompactableLogTool = ["grep", "web_fetch", "js_eval"].contains(tc.name.lowercased())
+                    if isCompactableLogTool && (modelToolPayload.count > 2400 || lineCount > 48) && s15Dragoon.isBundledModelPresent {
                         emitTransientStatus("S1.5 Dragoon 300M · Compacting \(tc.name)...", emit: emit)
                         if let compacted = await s15Dragoon.compact(
                             goal: prompt,
@@ -682,7 +687,7 @@ final class ZeratulLocalDaemonHost {
                             ]))
                         }
                     }
-                    let clippedPayload = String(modelToolPayload.prefix(1200))
+                    let clippedPayload = String(modelToolPayload.prefix(1600))
                     toolTranscript += "[\(tc.name) ok=\(toolRes.ok)]: \(String(clippedPayload.prefix(300)))\n"
                     toolResponsesXml += "<tool_response>\n{\"name\":\"\(tc.name)\",\"ok\":\(toolRes.ok ? "true" : "false"),\"content\":\(Self.jsonQuote(clippedPayload))}\n</tool_response>\n"
                 }
@@ -692,7 +697,9 @@ final class ZeratulLocalDaemonHost {
             break
         }
 
-        // Post-turn S1 Zealot `verify` cartridge + watchdog audit (#15093)
+        // Post-turn S1 Zealot `verify` cartridge + watchdog audit (#15093).
+        // Attach the result to Done metadata (Info drawer) rather than emitting a post-answer
+        // ReasoningDelta, which would split the stream and duplicate the assistant card.
         var s1VerifyTag = ""
         if zealotLoaded || pmc_zealot_is_loaded() {
             emitTransientStatus("S1 Zealot 96M · Verifying...", emit: emit)
@@ -703,16 +710,6 @@ final class ZeratulLocalDaemonHost {
             )
             if vRes.loaded {
                 s1VerifyTag = String(format: " · S1=%@ (%.0fms)", vRes.verdict, vRes.latencyMs)
-                emit(threadStore.appendEvent(threadId: threadId, entry: [
-                    "type": "turn_event",
-                    "event": [
-                        "_tag": "ReasoningDelta",
-                        "text": String(
-                            format: "S1 Zealot verify · %@ (conf=%.2f, thrash=%.2f, %.0fms)",
-                            vRes.verdict, vRes.confidence, vRes.thrashRisk, vRes.latencyMs
-                        )
-                    ]
-                ]))
             }
         }
 

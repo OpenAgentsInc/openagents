@@ -44,8 +44,8 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
 
     init() {
         let nc = NotificationCenter.default
-        let resignObs = nc.addObserver(
-            forName: UIApplication.willResignActiveNotification,
+        let bgObs = nc.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: nil
         ) { [weak self] _ in
@@ -58,7 +58,7 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         ) { [weak self] _ in
             self?.resumeGpuAfterForeground()
         }
-        lifecycleObservers = [resignObs, activeObs]
+        lifecycleObservers = [bgObs, activeObs]
     }
 
     deinit {

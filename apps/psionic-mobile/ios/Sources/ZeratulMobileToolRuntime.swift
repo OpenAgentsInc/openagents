@@ -432,7 +432,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         You may call one or more functions inside <tools></tools>:
         <tools>
         {"type":"function","function":{"name":"repo_map","description":"Repo dirs & symbols (opt path,query)","parameters":{"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"repo_log","description":"Recent git commits (opt limit,path)","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"path":{"type":"string"}}}}}
+        {"type":"function","function":{"name":"repo_log","description":"Recent commits in mounted repo (omit path for all, or subfolder like 'apps/psionic-mobile')","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"path":{"type":"string"}}}}}
         {"type":"function","function":{"name":"list_dir","description":"List repo dir (path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
         {"type":"function","function":{"name":"glob","description":"Find repo files by glob/fuzzy","parameters":{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"]}}}
         {"type":"function","function":{"name":"read","description":"Read file (opt start_line,end_line)","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["path"]}}}

@@ -152,6 +152,7 @@ void pmc_q3_metal_free(pmc_q3_metal_state_t *st);
 void pmc_q3_metal_reset_kv(pmc_q3_metal_state_t *st);
 void pmc_q3_metal_suspend(pmc_q3_metal_state_t *st);
 void pmc_q3_metal_resume(pmc_q3_metal_state_t *st);
+void pmc_q3_metal_set_abort(pmc_q3_metal_state_t *st, bool aborted);
 
 // Runs one forward step at `pos` for `token_id`. If `compute_logits` is true,
 // returns pointer to `vocab_size` float32 logits owned by `st` (valid until next forward).

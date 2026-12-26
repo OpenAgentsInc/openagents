@@ -339,11 +339,27 @@ final class ZeratulPureGpuTests: XCTestCase {
         await fulfillment(of: [llmExp], timeout: 45.0)
         XCTAssertEqual(vc.sessionStatus, "idle")
         XCTAssertFalse(seenToolCalls.isEmpty, "S2 Qwen3-1.7B must emit real <tool_call> invocations (saw \(seenToolCalls))")
+        let assistantNodes = vc.nodes.filter { $0.kind == .assistant }
+        XCTAssertEqual(assistantNodes.count, 1, "Must never duplicate the assistant response card (saw \(assistantNodes.count))")
+        XCTAssertEqual(vc.nodes.last?.kind, .assistant, "No stray Thought card may appear after the final assistant response")
         let reply = vc.nodes.last?.text ?? ""
         XCTAssertFalse(reply.isEmpty, "3-tier Zeratul must emit a real grounded assistant reply")
         XCTAssertFalse(reply.lowercased().contains("not bundled"), "Must never say weights are not bundled")
         XCTAssertFalse(reply.lowercased().contains("apple intelligence"), "Must never impersonate Apple Intelligence")
         XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)
+
+        //    (d) repo_log must forgive repo-slug path filters (e.g. "OpenAgentsInc/opensources")
+        let bogusSlugLog = await tools.execute(
+            name: "repo_log",
+            arguments: ["limit": 10, "path": "OpenAgentsInc/opensources"],
+            pairedHostCount: 0,
+            zealotLoaded: true,
+            activeS2Label: "Zeratul"
+        )
+        if tools.repoWorkspace.hasMountedPack {
+            XCTAssertTrue(bogusSlugLog.ok)
+            XCTAssertFalse(bogusSlugLog.content.contains("No recent commits recorded"), "repo_log must fall back cleanly instead of returning empty commits on bogus slug filter")
+        }
 
         // 5. JARVIS UI Navigation enabled by default, zero dock clutter at rest, real pink + 3D dog floor dock & restore
         XCTAssertEqual(cui3d_bridge_jarvis_snapshot().jarvis_enabled, 1, "JARVIS UI nav must be enabled by default")
