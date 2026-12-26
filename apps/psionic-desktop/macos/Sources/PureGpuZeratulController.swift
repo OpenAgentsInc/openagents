@@ -151,6 +151,7 @@ extension PureGpuDesktopEngine {
             activeSessionId = created.id
             activeSessionTitle = created.title
             activeSessionModel = created.model
+            activeSessionProvider = created.provider
             zeratulActivity = ""
 
             if let refreshed = try? await daemonClient.listSessions(limit: 6) {
@@ -187,6 +188,9 @@ extension PureGpuDesktopEngine {
             }
             if let m = detail["model"] as? String, !m.isEmpty {
                 activeSessionModel = m
+            }
+            if let p = detail["provider"] as? String, !p.isEmpty {
+                activeSessionProvider = p
             }
             if let c = detail["cwd"] as? String, !c.isEmpty {
                 workspaceCwd = c
@@ -420,6 +424,10 @@ extension PureGpuDesktopEngine {
             if comp == "zeratul:status" && !sum.isEmpty {
                 stackStatus.lastSystemOneSummary = sum
                 zeratulActivity = sum
+                if sum.contains("Cloud PQ4A") || sum.contains("openagents/pq4a") {
+                    activeSessionProvider = "openagents"
+                    activeSessionModel = "openagents/pq4a-confidential"
+                }
             } else if !sum.isEmpty {
                 zeratulActivity = sum
             }

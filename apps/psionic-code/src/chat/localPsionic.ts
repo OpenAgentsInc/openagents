@@ -61,6 +61,13 @@ export {
   inspectZeratulZealotStackOnDisk,
   resolveExistingZealotCartridgePath,
   stopManagedZealotGateServer,
+  DEFAULT_DRAGOON_SERVE_PORT,
+  buildLoopbackDragoonBaseUrl,
+  ensureDragoonStackReady,
+  getCachedDragoonBaseUrl,
+  inspectDragoonStackOnDisk,
+  probeDragoonHealth,
+  stopManagedDragoonServer,
   type Pq4aLoraCheckpointInfo,
   type InstalledLocalPsionicModel,
   type PsionicActiveBackend,
@@ -82,7 +89,11 @@ export {
   type EnsureZeratulStackReadyOptions,
   type VerifiedZealotCartridgeOnDisk,
   type ZeratulStackReadyResult,
-  type ZeratulZealotDiskInspection
+  type ZeratulZealotDiskInspection,
+  type DragoonDiskInspection,
+  type DragoonHealthProbe,
+  type DragoonStackReadyResult,
+  type EnsureDragoonStackReadyOptions
 } from "./localPsionic/schemasAndCatalog.ts"
 
 export {
@@ -94,11 +105,14 @@ export {
   clearPsionicServerProbeCachesForTests,
   decodePsionicServerInfoText,
   makeUnsupportedPsionicHealthGenerateResult,
+  isLocalPsionicHealthBodyContested,
+  probeLocalPsionicPq4aContention,
   probePsionicServerInfo,
   probePsionicServerProps,
   probePsionicHealthGenerate,
   probePsionicServerInfoSync,
   probePsionicHealthGenerateSync,
+  type LocalPsionicContentionProbeResult,
   type ProbePsionicServerInfoOptions,
   type ProbePsionicHealthGenerateOptions
 } from "./localPsionic/probesAndHealthGenerate.ts"

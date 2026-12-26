@@ -11,7 +11,7 @@ import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { resolveNetworkFetch } from "../runtime/network.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
-  discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, ensureZeratulStackReady, getCachedPsionicServerInfo, inspectInstalledPq4aLoraCheckpoint, isPq4aLoraPath, localPsionicProviderName, normalizePsionicProbeCacheKey, probePsionicHealthGenerate, probePsionicServerInfo, probePsionicServerProps
+  discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, ensureZeratulStackReady, getCachedPsionicServerInfo, inspectInstalledPq4aLoraCheckpoint, isPq4aLoraPath, localPsionicProviderName, normalizePsionicProbeCacheKey, probeLocalPsionicPq4aContention, probePsionicHealthGenerate, probePsionicServerInfo, probePsionicServerProps
 } from "./localPsionic.ts"
 import { CURRENT_MODEL_DEFAULT_EPOCH, readStoredPreferences, resolveEffectiveStoredModelPreference, saveStoredPreferences } from "./preferences.ts"
 import { probeServerInfoEndpoints } from "./responsesWire.ts"
@@ -835,19 +835,113 @@ export const resolveChatSelection = (
         if (!migratedLegacyModelPref || options.fetchImpl !== undefined) return
         try { saveStoredPreferences({ model: PSIONIC_ZERATUL_MODEL_ID, provider: "psionic-local", baseUrl, modelDefaultEpoch: CURRENT_MODEL_DEFAULT_EPOCH }, homeDir) } catch { /* best-effort */ }
       }
+      const tryResolveCloudPq4aFallback = async (
+        reason: string,
+        fallbackStrategy: "zeratul-crafted" | "kv-append"
+      ): Promise<ResolvedChatSelection | undefined> => {
+        if (!cloudCapabilities.cloudEnabled || mode === "local") return undefined
+        const matchedConf = matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+        const hasCloudCreds =
+          Boolean(cloudAuth?.accessToken) ||
+          Boolean(readEnv(env, "OPENAGENTS_TOKEN")) ||
+          Boolean(readEnv(env, "OPENAGENTS_API_KEY"))
+        if (!matchedConf && !hasCloudCreds) {
+          return undefined
+        }
+        options.onProgress?.(
+          `${reason} — falling back to Cloud PQ4A (${OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID})…`
+        )
+        if (options.fetchImpl === undefined) {
+          void ensureZeratulStackReady({
+            homeDir,
+            env: env as NodeJS.ProcessEnv,
+            autoDownload: true,
+            onProgress: options.onProgress
+          }).catch(() => undefined)
+        }
+        if (matchedConf) {
+          return applyRequestedStrategy({
+            mode,
+            cloudAuth,
+            endpoint: {
+              ...optionToEndpoint(matchedConf),
+              model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+              executionStrategy: fallbackStrategy
+            },
+            catalog
+          })
+        }
+        try {
+          const explicitConf = cloudCapabilities.resolveExplicitCloudSelection({
+            explicitModel: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+            mode,
+            cloudAuth,
+            catalog,
+            env
+          })
+          if (explicitConf) {
+            return applyRequestedStrategy({
+              ...explicitConf,
+              endpoint: {
+                ...explicitConf.endpoint,
+                model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                executionStrategy: fallbackStrategy
+              }
+            })
+          }
+        } catch {
+          return undefined
+        }
+        return undefined
+      }
       const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
         const isZeratulTarget = matched.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(matched.id)
+        const isPq4aFamily = isZeratulTarget || matched.id === "local/pq4a" || matched.provider === "psionic-pq4a" || matched.localPsionic?.kind === "pq4a"
+        const fallbackStrategy: "zeratul-crafted" | "kv-append" = isZeratulTarget ? "zeratul-crafted" : "kv-append"
         const localSpec = matched.localPsionic ?? (options.fetchImpl === undefined && (isZeratulTarget || matched.provider === "psionic-local" || matched.provider === "psionic-pq4a" || matched.provider === "psionic-nemochonk" || matched.provider === "psionic-glimmer") ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id) : undefined)
         const needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
-        if (isZeratulTarget) options.onProgress?.("Loading Zeratul (PQ4A + Zealot)…")
+        if (isZeratulTarget) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
         const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined
           ? ensureZeratulStackReady({ homeDir, env: env as NodeJS.ProcessEnv, autoDownload: true, onProgress: options.onProgress }).catch(() => undefined)
           : undefined
+
+        // If local PQ4A (:8093) is currently contested (e.g. benchmark/eval using the single slot
+        // or holding `/tmp/psionic-metal-heavy.lock`), fall back automatically to Cloud PQ4A while
+        // STILL booting local Zealot + Dragoon!
+        if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
+          const targetPort = localSpec?.port ?? 8093
+          const contention = await probeLocalPsionicPq4aContention(targetPort, {
+            fetchImpl,
+            timeoutMs: 350,
+            checkHeavyLock: options.fetchImpl === undefined
+          })
+          if (contention.contested) {
+            if (zealotReadyPromise) await zealotReadyPromise
+            const cloudHit = await tryResolveCloudPq4aFallback(
+              contention.reason ?? "Local PQ4A is busy",
+              fallbackStrategy
+            )
+            if (cloudHit) return cloudHit
+          }
+        }
+
         if (localSpec && needsVerify) {
-          const [baseUrl] = await Promise.all([
-            ensureLocalPsionicServer(localSpec, { onProgress: options.onProgress, fetchImpl, homeDir }),
-            zealotReadyPromise ?? Promise.resolve(undefined)
-          ])
+          let baseUrl: string
+          try {
+            const [bootedUrl] = await Promise.all([
+              ensureLocalPsionicServer(localSpec, { onProgress: options.onProgress, fetchImpl, homeDir }),
+              zealotReadyPromise ?? Promise.resolve(undefined)
+            ])
+            baseUrl = bootedUrl
+          } catch (bootErr) {
+            if (zealotReadyPromise) await zealotReadyPromise
+            if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
+              const reason = (bootErr instanceof Error ? bootErr.message : String(bootErr)).split("\n")[0]?.trim() || "Local PQ4A failed to load"
+              const cloudHit = await tryResolveCloudPq4aFallback(reason, fallbackStrategy)
+              if (cloudHit) return cloudHit
+            }
+            throw bootErr
+          }
           verifiedLocalPsionicPorts.add(localSpec.port)
           const [liveModels, bootedProps] = await Promise.all([
             probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000),
@@ -935,11 +1029,19 @@ export const resolveChatSelection = (
               (isSupportedLocalZeratulModel(explicitModel) ||
                 isSupportedLocalPq4aModel(explicitModel))
             if (isCloudFallbackForLocalPq4a) {
-              const confOpt =
-                matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? firstLive
               const fallbackStrategy = isSupportedLocalZeratulModel(explicitModel)
                 ? ("zeratul-crafted" as const)
                 : ("kv-append" as const)
+              if (options.fetchImpl === undefined) {
+                void ensureZeratulStackReady({
+                  homeDir,
+                  env: env as NodeJS.ProcessEnv,
+                  autoDownload: true,
+                  onProgress: options.onProgress
+                }).catch(() => undefined)
+              }
+              const confOpt =
+                matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? firstLive
               return applyRequestedStrategy({
                 mode,
                 cloudAuth,
@@ -1058,7 +1160,19 @@ export const resolveChatEndpoint = (
     const fetchImpl = options.fetchImpl ?? fetch
     return Effect.tryPromise({
       try: async (): Promise<ChatEndpoint | undefined> => {
-        const props = await probePsionicServerProps(fastPort, fetchImpl, 250)
+        const [props, contention] = await Promise.all([
+          probePsionicServerProps(fastPort, fetchImpl, 250),
+          fastPort === 8093 && cloudCapabilities.cloudEnabled && options.mode !== "local"
+            ? probeLocalPsionicPq4aContention(fastPort, {
+                fetchImpl,
+                timeoutMs: 250,
+                checkHeavyLock: false
+              })
+            : Promise.resolve(undefined)
+        ])
+        if (contention?.contested) {
+          return undefined
+        }
         return props
           ? {
               provider: fastProvider, protocol: "openai", baseUrl: `http://127.0.0.1:${fastPort}/v1`, model: fastModel,

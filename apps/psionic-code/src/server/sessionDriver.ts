@@ -38,6 +38,10 @@ import {
   type ReasoningEffortProfile
 } from "../chat/preferences.ts"
 import {
+  ensureZeratulStackReady,
+  isLocalPsionicHealthBodyContested
+} from "../chat/localPsionic.ts"
+import {
   ChatTurnEvent,
   isCloudPq4aModelId,
   isSupportedLocalPq4aModel,
@@ -267,6 +271,9 @@ export async function probeReusableLocalQwen4UrlFromLockError(
     const body = (await res.json()) as Record<string, unknown>
     if (body["status"] !== "ok" || body["draining"] === true) return undefined
     if (body["model_family"] !== "qwen4") return undefined
+    // If the lock-holding Qwen4 server is actively busy (e.g. benchmark/eval saturating slots),
+    // do NOT reuse it — return undefined so session creation falls back cleanly to Cloud PQ4A!
+    if (isLocalPsionicHealthBodyContested(body).contested) return undefined
     const ctxLimit =
       typeof body["max_ctx"] === "number" && body["max_ctx"] > 0
         ? body["max_ctx"]
@@ -453,6 +460,12 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                         options.mode !== "local" &&
                         isLocalPq4aOrZeratulTarget
                       if (canFallbackToCloudPq4a) {
+                        if (options.fetchImpl === undefined) {
+                          void ensureZeratulStackReady({
+                            homeDir: effectiveHomeDir,
+                            autoDownload: true
+                          }).catch(() => undefined)
+                        }
                         const cloudFallback = yield* resolveChatSelection({
                           mode: "cloud",
                           model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,

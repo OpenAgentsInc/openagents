@@ -182,6 +182,89 @@ export async function* openProviderStreamingResponse(input: {
       : undefined
   )
 
+  // Pre-flight contention guard for local single-slot PQ4A (`:8093`): when a Cloud fallback
+  // endpoint (e.g. Cloud PQ4A) is next in `endpointChain` and another process (benchmark/eval)
+  // is occupying local PQ4A or PQ4A is unreachable, immediately fail over without queuing.
+  const nextFallbackEp =
+    endpointIdx + 1 < endpointChain.length ? endpointChain[endpointIdx + 1] : undefined
+  const hasCloudFallbackNext =
+    nextFallbackEp !== undefined && !isLocalPsionicMetalEndpoint(nextFallbackEp) && nextFallbackEp.provider === "openagents"
+  if (
+    isLocalPsionicQwen4Endpoint(endpoint) &&
+    hasCloudFallbackNext &&
+    !signal.aborted
+  ) {
+    const healthRoot = endpoint.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "")
+    const probeCtrl = new AbortController()
+    const probeTimer = setTimeout(() => probeCtrl.abort(), 300)
+    probeTimer.unref?.()
+    let failReason: string | undefined
+    try {
+      const hRes = await fetchImpl(`${healthRoot}/health`, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: probeCtrl.signal
+      })
+      if (hRes.status === 503 || hRes.status === 429) {
+        await hRes.body?.cancel().catch(() => {})
+        failReason = `local PQ4A returned HTTP ${hRes.status}`
+      } else if (hRes.ok) {
+        const raw = (await hRes.json().catch(() => null)) as Record<string, unknown> | null
+        if (raw && typeof raw === "object") {
+          const maxSlots =
+            typeof raw["max_slots"] === "number" && Number.isFinite(raw["max_slots"]) && raw["max_slots"] > 0
+              ? Math.floor(raw["max_slots"])
+              : 1
+          const activeSlots = typeof raw["active_slots"] === "number" ? raw["active_slots"] : 0
+          const inFlight = typeof raw["in_flight_requests"] === "number" ? raw["in_flight_requests"] : 0
+          const queued = typeof raw["queued_requests"] === "number" ? raw["queued_requests"] : 0
+          if (raw["draining"] === true) {
+            failReason = "local PQ4A server is draining"
+          } else if (raw["engine_busy"] === true || raw["busy"] === true || raw["sv_mu_held"] === true) {
+            failReason = "local PQ4A server is busy with another process"
+          } else if (queued > 0) {
+            failReason = `local PQ4A queue busy (${queued} queued)`
+          } else if (activeSlots >= maxSlots || inFlight >= maxSlots) {
+            failReason = `local PQ4A slot saturated (${Math.max(activeSlots, inFlight)}/${maxSlots})`
+          }
+        }
+      } else {
+        await hRes.body?.cancel().catch(() => {})
+      }
+    } catch {
+      const nextEp = endpointChain[endpointIdx + 1]
+      if (nextEp && !isLocalPsionicMetalEndpoint(nextEp)) {
+        failReason = "local PQ4A server unreachable"
+      }
+    } finally {
+      clearTimeout(probeTimer)
+    }
+
+    if (failReason !== undefined) {
+      const nextEp = endpointChain[endpointIdx + 1]!
+      endpointIdx += 1
+      endpoint = nextEp
+      runtimeAdapter.assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
+        context: "inference stream fallback"
+      })
+      const notice: ProviderRetryNotice = {
+        attempt: 1,
+        maxRetries,
+        delayMs: 0,
+        reason: `${failReason} — automatically routed to ${endpoint.model}`,
+        model: endpoint.model,
+        switchedEndpoint: true
+      }
+      retryOptions?.onRetry?.(notice)
+      yield ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "zeratul:status",
+        summary: `${failReason} → Cloud PQ4A (${endpoint.model})`,
+        latencyMs: 0,
+        fallback: true
+      })
+    }
+  }
+
   const rebuildSpec = (): BuiltProviderRequestSpec =>
     buildProviderRequestSpec(
       endpoint,

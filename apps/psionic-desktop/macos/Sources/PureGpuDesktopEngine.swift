@@ -310,6 +310,7 @@ final class PureGpuDesktopEngine {
     var activeSessionId: String? = nil
     var activeSessionTitle: String = "Zeratul · Local Metal"
     var activeSessionModel: String = ZeratulDaemonClient.zeratulModelId
+    var activeSessionProvider: String = "psionic-local"
     var zeratulTurnStatus: String = "idle"
     var zeratulActivity: String = ""
     var zeratulItems: [ZeratulTranscriptItem] = []
@@ -1146,23 +1147,43 @@ final class PureGpuDesktopEngine {
                     registerHit(.stopTurnButton, x: ctrlX, y: zTop + 10, w: stopW, h: 24, role: .button, label: "Stop active turn")
                 }
 
-                // Live Local Stack Pills
+                // Live Local + Cloud Fallback Stack Pills
+                let isCloudFallback = activeSessionProvider == "openagents" || activeSessionModel.hasPrefix("openagents/")
                 let daemonPortStr: String = {
                     if let urlObj = URL(string: stackStatus.daemonUrl), let p = urlObj.port {
                         return "Daemon :\(p)"
                     }
                     return stackStatus.daemonConnected ? "Daemon Live" : "Daemon Offline"
                 }()
-                let qwenLabel = stackStatus.qwen4WarmOn8093 ? "Qwen4 :8093 Warm" : "Qwen4 :8093"
+                let qwenLabel: String
+                let qwenCol: SIMD4<Float>
+                if isCloudFallback {
+                    qwenLabel = "Cloud PQ4A (TEE)"
+                    qwenCol = cAccent
+                } else if stackStatus.qwen4Contested {
+                    qwenLabel = "PQ4A :8093 Busy → Cloud"
+                    qwenCol = cWarn
+                } else if stackStatus.qwen4WarmOn8093 {
+                    qwenLabel = "Qwen4 :8093 Warm"
+                    qwenCol = cOk
+                } else {
+                    qwenLabel = "Qwen4 :8093"
+                    qwenCol = cMuted
+                }
                 let zealotLabel = stackStatus.zealotGateReadyOn8094
                     ? "Zealot :8094 (\(stackStatus.zealotCartridgeCount))"
                     : "Zealot :8094"
+                let dragoonCount = (stackStatus.dragoonCompactLoaded ? 1 : 0) + (stackStatus.dragoonApplyLoaded ? 1 : 0)
+                let dragoonLabel = stackStatus.dragoonReadyOn8095
+                    ? "Dragoon :8095 (\(dragoonCount))"
+                    : "Dragoon :8095"
                 let cwdShort = (workspaceCwd as NSString).lastPathComponent
                 let stackBadges: [(String, SIMD4<Float>)] = [
-                    (activeSessionModel, cAccent),
+                    (activeSessionModel.replacingOccurrences(of: "openagents/", with: ""), cAccent),
                     (daemonPortStr, stackStatus.daemonConnected ? cOk : cWarn),
-                    (qwenLabel, stackStatus.qwen4WarmOn8093 ? cOk : cMuted),
+                    (qwenLabel, qwenCol),
                     (zealotLabel, stackStatus.zealotGateReadyOn8094 ? cOk : cMuted),
+                    (dragoonLabel, stackStatus.dragoonReadyOn8095 ? cOk : cMuted),
                     (cwdShort.isEmpty ? "workspace" : cwdShort, cIce)
                 ]
                 var px = leftColX + 14
@@ -1381,7 +1402,8 @@ final class PureGpuDesktopEngine {
             if twoCol {
                 let rowCount = max(1, min(recentSessions.count, 6))
                 let sessionsCardH: Float = 44 + Float(rowCount) * 44 + 12
-                let stackCardH: Float = 152
+                // Sidebar Card 2: Local Zeratul Stack Telemetry
+                let stackCardH: Float = 176
                 let voiceH: Float = 84
                 let totalRightH = sessionsCardH + stackCardH + voiceH + gap * 2
                 maxRightScrollY = max(0, totalRightH - bodyH)
@@ -1432,20 +1454,44 @@ final class PureGpuDesktopEngine {
                 let stTop = rightY
                 rightY += stackCardH + gap
                 if stTop + stackCardH >= rightClip.y && stTop <= rightClip.w {
-                    pushSlab(x: rightColX, y: stTop, w: rightColW, h: stackCardH, clip: rightClip, fill: cCard, accent: cOk, radius: 15, bevel: 0.9, kind: 0, border: 0.30)
-                    pushText("Local Zeratul Stack", x: rightColX + 14, baselineY: stTop + 24, style: .sansBold, color: cInk, clip: rightClip)
-                    let zeroCloud = "100% Local Metal"
-                    pushText(zeroCloud, x: rightColX + rightColW - 14 - atlas.measureWidth(zeroCloud, style: .monoStat), baselineY: stTop + 24, style: .monoStat, color: cOk, clip: rightClip)
+                    let isCloudFallback = activeSessionProvider == "openagents" || activeSessionModel.hasPrefix("openagents/")
+                    pushSlab(x: rightColX, y: stTop, w: rightColW, h: stackCardH, clip: rightClip, fill: cCard, accent: isCloudFallback ? cAccent : cOk, radius: 15, bevel: 0.9, kind: 0, border: 0.30)
+                    pushText("Zeratul Hybrid Stack", x: rightColX + 14, baselineY: stTop + 24, style: .sansBold, color: cInk, clip: rightClip)
+                    let modeTag = isCloudFallback ? "Cloud PQ4A + Local S1" : "100% Local Metal"
+                    pushText(modeTag, x: rightColX + rightColW - 14 - atlas.measureWidth(modeTag, style: .monoStat), baselineY: stTop + 24, style: .monoStat, color: isCloudFallback ? cAccent : cOk, clip: rightClip)
 
-                    pushSlab(x: rightColX + 12, y: stTop + 34, w: rightColW - 24, h: 106, clip: rightClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.20)
+                    pushSlab(x: rightColX + 12, y: stTop + 34, w: rightColW - 24, h: 130, clip: rightClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.20)
                     let homePrefix = FileManager.default.homeDirectoryForCurrentUser.path
                     let displayCwd = workspaceCwd.hasPrefix(homePrefix)
                         ? "~" + String(workspaceCwd.dropFirst(homePrefix.count))
                         : workspaceCwd
+                    let s2Desc: String
+                    let s2Col: SIMD4<Float>
+                    if isCloudFallback {
+                        s2Desc = "openagents/pq4a-confidential (TEE)"
+                        s2Col = cAccent
+                    } else if stackStatus.qwen4Contested {
+                        s2Desc = ":8093 busy (\(stackStatus.qwen4BusyDetail)) → Cloud"
+                        s2Col = cWarn
+                    } else if stackStatus.qwen4WarmOn8093 {
+                        s2Desc = "qwen4-35b-a3b · :8093 warm"
+                        s2Col = cOk
+                    } else {
+                        s2Desc = ":8093 offline → Cloud PQ4A"
+                        s2Col = cMuted
+                    }
+                    let dragoonParts = [
+                        stackStatus.dragoonCompactLoaded ? "compact" : nil,
+                        stackStatus.dragoonApplyLoaded ? "apply" : nil
+                    ].compactMap { $0 }
+                    let dragoonDesc = stackStatus.dragoonReadyOn8095
+                        ? "300m-q8 · :8095 (\(dragoonParts.joined(separator: "+")))"
+                        : ":8095 offline"
                     let rows: [(String, String, SIMD4<Float>)] = [
                         ("Daemon", stackStatus.daemonConnected ? "\(stackStatus.daemonUrl) (pid \(stackStatus.daemonPid))" : "offline", stackStatus.daemonConnected ? cOk : cWarn),
-                        ("S2 Metal", stackStatus.qwen4WarmOn8093 ? "qwen4-35b-a3b · :8093 warm" : ":8093 idle/cold", stackStatus.qwen4WarmOn8093 ? cOk : cMuted),
+                        ("S2 PQ4A", s2Desc, s2Col),
                         ("S1 Zealot", stackStatus.zealotGateReadyOn8094 ? "96m-q8 · :8094 (\(stackStatus.zealotCartridgeCount) carts)" : ":8094 offline", stackStatus.zealotGateReadyOn8094 ? cOk : cMuted),
+                        ("S1.5 Drag", dragoonDesc, stackStatus.dragoonReadyOn8095 ? cOk : cMuted),
                         ("Workspace", String(displayCwd.suffix(34)), cIce)
                     ]
                     for (ri, r) in rows.enumerated() {
@@ -1866,7 +1912,8 @@ final class PureGpuDesktopEngine {
         pushText("Psionic Code", x: brandX + 34, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
 
         let titleW = atlas.measureWidth("Psionic Code", style: .sansTitle)
-        let subTag = liveZeratulEnabled ? "Zeratul · Metal" : "Coalesce Pure-GPU"
+        let isCloudZeratul = liveZeratulEnabled && (activeSessionProvider == "openagents" || activeSessionModel.hasPrefix("openagents/"))
+        let subTag = liveZeratulEnabled ? (isCloudZeratul ? "Zeratul · Cloud PQ4A" : "Zeratul · Metal") : "Coalesce Pure-GPU"
         let subW = atlas.measureWidth(subTag, style: .monoStat) + 14
         let subX = brandX + 34 + titleW + 10
         pushSlab(x: subX, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: liveZeratulEnabled ? (stackStatus.daemonConnected ? cOk : cWarn) : cAccent, radius: 6, kind: 6, border: 0.36)

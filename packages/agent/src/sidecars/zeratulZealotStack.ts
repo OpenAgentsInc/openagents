@@ -30,6 +30,10 @@ import {
 } from "./modelPacks.ts";
 import { PsionicModelStore, type PsionicDownloadProgress } from "./store.ts";
 import { resolveSwarmBinaryPath } from "./swarmSeedManager.ts";
+import {
+  ensureDragoonStackReady,
+  type DragoonStackReadyResult,
+} from "./dragoonStack.ts";
 
 const LOOPBACK_IPV4 = ["127", "0", "0", "1"].join(".");
 export const DEFAULT_ZEALOT_GATE_PORT = 8094;
@@ -57,6 +61,7 @@ export interface ZeratulZealotDiskInspection {
   readonly missingItems: readonly string[];
   readonly allArtifactsReady: boolean;
   readonly trunkReady: boolean;
+  readonly extendedZealotModels?: readonly string[] | undefined;
 }
 
 export interface ZeratulStackReadyResult {
@@ -67,6 +72,7 @@ export interface ZeratulStackReadyResult {
   readonly downloadInFlight: boolean;
   readonly statusMessage?: string | undefined;
   readonly backgroundPromise?: Promise<ZeratulStackReadyResult> | undefined;
+  readonly dragoon?: DragoonStackReadyResult | undefined;
 }
 
 export interface EnsureZeratulStackReadyOptions {
@@ -471,6 +477,28 @@ export function inspectZeratulZealotStackOnDisk(opts: {
   const trunkReady = Boolean(binaryPath && trunkPath && tokenizerPath);
   const allArtifactsReady = trunkReady && cartridgePackGeneration !== "none";
 
+  // Inventory staged Phase-2 Zealot 350M specialists (Large, PRM, Embed) on disk
+  const extendedZealotModels: string[] = [];
+  const extendedCandidates: ReadonlyArray<readonly [string, string]> = [
+    ["zealot-large-350m-q8-v4", path.join(modelsRootDir, "zealot-large-350m-q8-v4", "zealot-large-350m-gate-q8-v4.zq8")],
+    ["zealot-large-350m-q8-v3", path.join(modelsRootDir, "zealot-large-350m-q8-v3", "zealot-large-350m-gate-q8-v3.zq8")],
+    ["zealot-prm-350m-q8-v2.4", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.4", "zealot-prm-350m-v24-q8.zq8")],
+    ["zealot-prm-350m-q8-v2.3", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.3", "zealot-prm-350m-v23-q8.zq8")],
+    ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],
+    ["zealot-embed-350m-q8-v3", path.join(modelsRootDir, "zealot-embed-350m-q8-v3")],
+    ["zealot-embed-350m-q8-v2", path.join(modelsRootDir, "zealot-embed-350m-q8-v2")],
+  ];
+  for (const [label, candidate] of extendedCandidates) {
+    try {
+      const st = fs.statSync(candidate);
+      if (st.isFile() || st.isDirectory()) {
+        extendedZealotModels.push(label);
+      }
+    } catch {
+      // absent
+    }
+  }
+
   return {
     modelsRootDir,
     modelDir,
@@ -485,6 +513,7 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     missingItems,
     allArtifactsReady,
     trunkReady,
+    ...(extendedZealotModels.length > 0 ? { extendedZealotModels } : {}),
   };
 }
 
@@ -818,18 +847,29 @@ export async function ensureZeratulStackReady(
   const startupTimeoutMs = options.startupTimeoutMs ?? 3_500;
 
   const disk = inspectZeratulZealotStackOnDisk({ homeDir, env });
+  const dragoonPromise = ensureDragoonStackReady({
+    homeDir,
+    env,
+    fetchImpl,
+    autoSpawnServer,
+    startupTimeoutMs,
+    onProgress: options.onProgress,
+  }).catch(() => undefined);
 
-  // Fast path: if trunk is already on disk, boot/attach immediately!
+  // Fast path: if trunk is already on disk, boot/attach immediately alongside Dragoon!
   if (disk.trunkReady) {
-    const server = await spawnOrAttachZealotGateServer({
-      disk,
-      homeDir,
-      env,
-      fetchImpl,
-      preferredPort,
-      startupTimeoutMs,
-      autoSpawnServer,
-    });
+    const [server, dragoon] = await Promise.all([
+      spawnOrAttachZealotGateServer({
+        disk,
+        homeDir,
+        env,
+        fetchImpl,
+        preferredPort,
+        startupTimeoutMs,
+        autoSpawnServer,
+      }),
+      dragoonPromise,
+    ]);
 
     // If trunk is ready on disk, but one or more ZCT1 cartridges are missing, fetch missing cartridges in background
     let bgPromise: Promise<ZeratulStackReadyResult> | undefined;
@@ -856,20 +896,24 @@ export async function ensureZeratulStackReady(
         disk,
         downloadInFlight: Boolean(bgPromise),
         ...(bgPromise ? { backgroundPromise: bgPromise } : {}),
+        ...(dragoon ? { dragoon } : {}),
       };
     }
   }
 
   // Even without local files in `homeDir` (e.g. external server already listening), check preferred/explicit port
-  const attachedExternal = await spawnOrAttachZealotGateServer({
-    disk,
-    homeDir,
-    env,
-    fetchImpl,
-    preferredPort,
-    startupTimeoutMs: 300,
-    autoSpawnServer: false,
-  });
+  const [attachedExternal, dragoon] = await Promise.all([
+    spawnOrAttachZealotGateServer({
+      disk,
+      homeDir,
+      env,
+      fetchImpl,
+      preferredPort,
+      startupTimeoutMs: 300,
+      autoSpawnServer: false,
+    }),
+    dragoonPromise,
+  ]);
   if (attachedExternal.baseUrl && !autoDownload) {
     return {
       state: disk.allArtifactsReady ? "ready" : "zealot-gate-only",
@@ -877,6 +921,7 @@ export async function ensureZeratulStackReady(
       port: attachedExternal.port,
       disk,
       downloadInFlight: false,
+      ...(dragoon ? { dragoon } : {}),
     };
   }
 
@@ -888,6 +933,7 @@ export async function ensureZeratulStackReady(
       disk,
       downloadInFlight: false,
       statusMessage: `Zealot offline (${disk.missingItems.join(", ")}); running Layer-1 + crafted context`,
+      ...(dragoon ? { dragoon } : {}),
     };
   }
 
@@ -913,6 +959,7 @@ export async function ensureZeratulStackReady(
     downloadInFlight: true,
     statusMessage: "Downloading Zealot System One (104 MB)…",
     backgroundPromise: bg,
+    ...(dragoon ? { dragoon } : {}),
   };
 }
 

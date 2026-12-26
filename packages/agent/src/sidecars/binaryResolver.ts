@@ -259,6 +259,54 @@ export function resolveZealotGateServeBinaryPath(opts: {
   return resolveExecutableInDirs(exeName, candidateDirs);
 }
 
+export function resolveDragoonServeBinaryPath(opts: {
+  readonly homeDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
+  readonly bundledBinDirs?: readonly string[] | undefined;
+} = {}): string | null {
+  const env = opts.env ?? process.env;
+  const homeDir = opts.homeDir ?? os.homedir();
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const slug = platformTargetSlug(platform, arch);
+  const exeName =
+    platform === "win32" ? "psionic-dragoon-serve.exe" : "psionic-dragoon-serve";
+
+  const explicit =
+    env["OA_PSIONIC_DRAGOON_BIN"]?.trim() || env["PSIONIC_DRAGOON_BIN"]?.trim();
+  if (explicit) {
+    try {
+      const st = fs.statSync(explicit);
+      if (st.isFile() && st.size > 0) return explicit;
+    } catch {
+      // ignore missing override
+    }
+  }
+
+  const candidateDirs: string[] = [];
+  const psionicDir = env["PSIONIC_DIR"]?.trim();
+  if (psionicDir) {
+    candidateDirs.push(
+      psionicDir,
+      path.join(psionicDir, slug),
+      path.join(psionicDir, "psionic", "build"),
+      path.join(psionicDir, "psionic", "build", `stage-${slug}`),
+      path.join(psionicDir, "build", "dragoon-serve"),
+      path.join(psionicDir, "build"),
+    );
+  }
+  const prebuiltDir = env["OA_PSIONIC_PREBUILT_DIR"]?.trim();
+  if (prebuiltDir) {
+    candidateDirs.push(prebuiltDir, path.join(prebuiltDir, slug));
+  }
+  const bundled = opts.bundledBinDirs ?? resolveBundledPsionicBinDirs({ env, platform, arch });
+  candidateDirs.push(...bundled, path.join(homeDir, ".openagents", "bin"));
+
+  return resolveExecutableInDirs(exeName, candidateDirs);
+}
+
 export function resolveExecutableInDirs(
   binaryName: string,
   dirs: readonly string[],

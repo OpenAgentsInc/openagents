@@ -569,9 +569,19 @@ export async function ensureLocalPsionicServer(
   }
 
   // Only one >=4 GiB local GPU/Metal model may hold VRAM or `/tmp/psionic-metal-heavy.lock` at once (#14688).
-  // Stop any sibling local Psionic server on other ports before booting `spec`.
+  // Stop any sibling local heavy Psionic server on other ports before booting `spec`
+  // (never stop lightweight System 1.5 `psionic-dragoon-serve` if it is serving on :8095).
   for (const siblingPort of [8093, 8095, 8096]) {
     if (siblingPort !== spec.port && (await isServerHealthy(siblingPort, fetchImpl))) {
+      if (siblingPort === 8095) {
+        const isDragoon = await fetchImpl(`http://127.0.0.1:${siblingPort}/health`, {
+          signal: AbortSignal.timeout(400)
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((b) => typeof b === "object" && b !== null && (b as Record<string, unknown>)["service"] === "psionic-dragoon-serve")
+          .catch(() => false)
+        if (isDragoon) continue
+      }
       const slotLabel = process.platform === "darwin" ? "Metal memory" : "GPU memory"
       options.onProgress?.(`Unloading previous model from ${slotLabel}…`)
       await stopExisting(siblingPort, homeDir, fetchImpl)

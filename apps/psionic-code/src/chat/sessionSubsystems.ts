@@ -117,10 +117,13 @@ import {
 import {
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
   isLocalPsionicMetalEndpoint,
+  isSupportedLocalPq4aModel,
+  isSupportedLocalZeratulModel,
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -591,6 +594,8 @@ export function computeSessionRetryOptions(deps: {
   readonly retryOptionsOverride: ProviderRetryOptions | undefined
   readonly apiTimeoutMs?: number | undefined
   readonly onRetryCallback: ((info: ProviderRetryNotice) => void) | undefined
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly homeDir?: string | undefined
 }): ProviderRetryOptions {
   const useLocalCatalogFailover =
     !cloudCapabilities.cloudEnabled ||
@@ -631,15 +636,33 @@ export function computeSessionRetryOptions(deps: {
       deps.onRetryCallback?.(info)
     }
   })
-  if (
-    useLocalCatalogFailover &&
-    (!base.fallbackEndpoints || base.fallbackEndpoints.length === 0) &&
-    catalogForFailover.length > 0
-  ) {
+  const nextFallbacks: Array<ChatEndpoint> = [...(base.fallbackEndpoints ?? [])]
+  if (useLocalCatalogFailover && nextFallbacks.length === 0 && catalogForFailover.length > 0) {
     const discovered = resolveLocalPsionicFallbackEndpoints(deps.endpoint, catalogForFailover, {
       explicitFallbackModel: deps.fallbackModel
     })
-    if (discovered.length > 0) return { ...base, fallbackEndpoints: discovered }
+    nextFallbacks.push(...discovered)
+  }
+  // Automatic runtime Cloud PQ4A failover when local PQ4A (`:8093`) becomes contested or fails mid-session
+  const isPrimaryLocalPq4a =
+    (deps.endpoint.provider === "psionic-local" || deps.endpoint.provider === "psionic-pq4a") &&
+    (isSupportedLocalZeratulModel(deps.endpoint.model) || isSupportedLocalPq4aModel(deps.endpoint.model))
+  if (isPrimaryLocalPq4a && cloudCapabilities.cloudEnabled && deps.mode !== "local") {
+    const auth = deps.cloudAuth ?? cloudCapabilities.readStoredCloudAuth(deps.homeDir)
+    if (auth) {
+      const cloudEp: ChatEndpoint = {
+        ...buildOpenAgentsCloudEndpoint(auth, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID),
+        ...(deps.endpoint.executionStrategy !== undefined
+          ? { executionStrategy: deps.endpoint.executionStrategy }
+          : {})
+      }
+      if (!nextFallbacks.some((ep) => ep.baseUrl === cloudEp.baseUrl && ep.model === cloudEp.model)) {
+        nextFallbacks.push(cloudEp)
+      }
+    }
+  }
+  if (nextFallbacks.length > 0) {
+    return { ...base, fallbackEndpoints: nextFallbacks }
   }
   return base
 }

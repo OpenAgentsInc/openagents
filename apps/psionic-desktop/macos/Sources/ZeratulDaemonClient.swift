@@ -27,8 +27,13 @@ struct ZeratulStackStatus: Sendable, Equatable {
     var daemonPid: Int = 0
     var daemonVersion: String = ""
     var qwen4WarmOn8093: Bool = false
+    var qwen4Contested: Bool = false
+    var qwen4BusyDetail: String = ""
     var zealotGateReadyOn8094: Bool = false
     var zealotCartridgeCount: Int = 0
+    var dragoonReadyOn8095: Bool = false
+    var dragoonCompactLoaded: Bool = false
+    var dragoonApplyLoaded: Bool = false
     var lastSystemOneSummary: String = ""
 }
 
@@ -297,6 +302,26 @@ actor ZeratulDaemonClient {
                (obj["status"] as? String) == "ok"
             {
                 st.qwen4WarmOn8093 = true
+                let engineBusy = (obj["engine_busy"] as? Bool) ?? false
+                let svMuHeld = (obj["sv_mu_held"] as? Bool) ?? false
+                let draining = (obj["draining"] as? Bool) ?? false
+                let maxSlots = max(1, (obj["max_slots"] as? Int) ?? 1)
+                let activeSlots = (obj["active_slots"] as? Int) ?? 0
+                let inFlight = (obj["in_flight_requests"] as? Int) ?? 0
+                let queued = (obj["queued_requests"] as? Int) ?? 0
+                if draining {
+                    st.qwen4Contested = true
+                    st.qwen4BusyDetail = "draining"
+                } else if engineBusy || svMuHeld {
+                    st.qwen4Contested = true
+                    st.qwen4BusyDetail = "engine busy"
+                } else if queued > 0 {
+                    st.qwen4Contested = true
+                    st.qwen4BusyDetail = "\(queued) queued"
+                } else if activeSlots >= maxSlots || inFlight >= maxSlots {
+                    st.qwen4Contested = true
+                    st.qwen4BusyDetail = "\(max(activeSlots, inFlight))/\(maxSlots) slots"
+                }
             }
         }
         if let u8094 = URL(string: "http://127.0.0.1:8094/health") {
@@ -310,6 +335,27 @@ actor ZeratulDaemonClient {
             {
                 st.zealotGateReadyOn8094 = true
                 st.zealotCartridgeCount = (obj["cartridge_count"] as? Int) ?? 0
+            }
+        }
+        if let u8095 = URL(string: "http://127.0.0.1:8095/health") {
+            var r = URLRequest(url: u8095)
+            r.timeoutInterval = 0.8
+            if let (d, resp) = try? await urlSession.data(for: r),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               (obj["service"] as? String) == "psionic-dragoon-serve",
+               ((obj["ok"] as? Bool) == true || (obj["status"] as? String) == "ok")
+            {
+                st.dragoonReadyOn8095 = true
+                if let models = obj["models"] as? [String: Any] {
+                    if let compact = models["compact"] as? [String: Any] {
+                        st.dragoonCompactLoaded = (compact["loaded"] as? Bool) ?? false
+                    }
+                    if let apply = models["apply"] as? [String: Any] {
+                        st.dragoonApplyLoaded = (apply["loaded"] as? Bool) ?? false
+                    }
+                }
             }
         }
         return st
@@ -473,7 +519,6 @@ actor ZeratulDaemonClient {
             path: "/api/session/\(safe)/config",
             body: [
                 "permissionMode": permissionMode,
-                "model": Self.zeratulModelId,
                 "executionStrategy": "zeratul-crafted"
             ],
             timeoutSec: 8

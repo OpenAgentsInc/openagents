@@ -529,8 +529,12 @@ struct LiveZeratulCheckReceipt: Codable {
     let daemonUrl: String
     let daemonPid: Int
     let qwen4WarmOn8093: Bool
+    let qwen4Contested: Bool
     let zealotGateReadyOn8094: Bool
     let zealotCartridgeCount: Int
+    let dragoonReadyOn8095: Bool
+    let dragoonCompactLoaded: Bool
+    let dragoonApplyLoaded: Bool
     let sessionId: String
     let sessionModel: String
     let permissionMode: String
@@ -1046,8 +1050,12 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         daemonUrl: engine.stackStatus.daemonUrl,
         daemonPid: engine.stackStatus.daemonPid,
         qwen4WarmOn8093: engine.stackStatus.qwen4WarmOn8093,
+        qwen4Contested: engine.stackStatus.qwen4Contested,
         zealotGateReadyOn8094: engine.stackStatus.zealotGateReadyOn8094,
         zealotCartridgeCount: engine.stackStatus.zealotCartridgeCount,
+        dragoonReadyOn8095: engine.stackStatus.dragoonReadyOn8095,
+        dragoonCompactLoaded: engine.stackStatus.dragoonCompactLoaded,
+        dragoonApplyLoaded: engine.stackStatus.dragoonApplyLoaded,
         sessionId: sessionId,
         sessionModel: engine.activeSessionModel,
         permissionMode: engine.permissionMode.rawValue,

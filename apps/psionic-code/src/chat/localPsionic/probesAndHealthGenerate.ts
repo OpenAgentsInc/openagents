@@ -17,6 +17,10 @@ import {
 } from "../../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../../runtime/loopback.ts"
 import {
+  formatHeavyMetalLockBusyError,
+  inspectHeavyMetalLockBusy
+} from "./processHygieneAndStop.ts"
+import {
   PsionicHealthGenerateJson,
   PsionicServerInfoJson,
   type PsionicHealthGenerateResult,
@@ -234,6 +238,143 @@ export function makeUnsupportedPsionicHealthGenerateResult(
     guidance,
     checkedAtMs: Date.now()
   }
+}
+
+export interface LocalPsionicContentionProbeResult {
+  readonly reachable: boolean
+  readonly contested: boolean
+  readonly reason?: string | undefined
+  readonly activeSlots?: number | undefined
+  readonly maxSlots?: number | undefined
+  readonly queuedRequests?: number | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly engineBusy?: boolean | undefined
+  readonly draining?: boolean | undefined
+}
+
+export function isLocalPsionicHealthBodyContested(
+  body: unknown
+): {
+  readonly contested: boolean
+  readonly reason?: string | undefined
+  readonly activeSlots?: number | undefined
+  readonly maxSlots?: number | undefined
+  readonly queuedRequests?: number | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly engineBusy?: boolean | undefined
+  readonly draining?: boolean | undefined
+} {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { contested: false }
+  }
+  const rec = body as Record<string, unknown>
+  const draining = rec["draining"] === true
+  const engineBusy = rec["engine_busy"] === true || rec["busy"] === true
+  const svMuHeld = rec["sv_mu_held"] === true
+  const maxSlotsRaw =
+    typeof rec["max_slots"] === "number" && Number.isFinite(rec["max_slots"]) && rec["max_slots"] > 0
+      ? Math.floor(rec["max_slots"])
+      : 1
+  const activeSlots =
+    typeof rec["active_slots"] === "number" && Number.isFinite(rec["active_slots"])
+      ? Math.max(0, Math.floor(rec["active_slots"]))
+      : undefined
+  const queuedRequests =
+    typeof rec["queued_requests"] === "number" && Number.isFinite(rec["queued_requests"])
+      ? Math.max(0, Math.floor(rec["queued_requests"]))
+      : undefined
+  const inFlightRequests =
+    typeof rec["in_flight_requests"] === "number" && Number.isFinite(rec["in_flight_requests"])
+      ? Math.max(0, Math.floor(rec["in_flight_requests"]))
+      : undefined
+
+  let reason: string | undefined
+  if (draining) {
+    reason = "local PQ4A server is draining"
+  } else if (engineBusy) {
+    reason = "local PQ4A engine is busy with another request"
+  } else if (svMuHeld) {
+    reason = "local PQ4A server mutex is busy"
+  } else if (queuedRequests !== undefined && queuedRequests > 0) {
+    reason = `local PQ4A has ${queuedRequests} queued request${queuedRequests === 1 ? "" : "s"}`
+  } else if (activeSlots !== undefined && activeSlots >= maxSlotsRaw) {
+    reason = `local PQ4A slots saturated (${activeSlots}/${maxSlotsRaw})`
+  } else if (inFlightRequests !== undefined && inFlightRequests >= maxSlotsRaw) {
+    reason = `local PQ4A in-flight slots saturated (${inFlightRequests}/${maxSlotsRaw})`
+  }
+
+  return {
+    contested: reason !== undefined,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(activeSlots !== undefined ? { activeSlots } : {}),
+    maxSlots: maxSlotsRaw,
+    ...(queuedRequests !== undefined ? { queuedRequests } : {}),
+    ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+    engineBusy,
+    draining
+  }
+}
+
+export async function probeLocalPsionicPq4aContention(
+  baseUrlOrPort: string | number,
+  options: {
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+    readonly checkHeavyLock?: boolean | undefined
+  } = {}
+): Promise<LocalPsionicContentionProbeResult> {
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 350
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  timer.unref?.()
+  try {
+    const res = await fetchImpl(`${root}/health`, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: controller.signal
+    })
+    if (res.status === 503 || res.status === 429) {
+      await res.body?.cancel().catch(() => {})
+      return {
+        reachable: true,
+        contested: true,
+        reason: `local PQ4A returned HTTP ${res.status}`
+      }
+    }
+    if (res.ok) {
+      const body = await res.json().catch(() => null)
+      const parsed = isLocalPsionicHealthBodyContested(body)
+      return {
+        reachable: true,
+        ...parsed
+      }
+    }
+    await res.body?.cancel().catch(() => {})
+  } catch {
+    // unreachable — fall through to optional heavy Metal lock inspection
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (options.checkHeavyLock !== false && process.platform === "darwin") {
+    try {
+      const lockDiag = await inspectHeavyMetalLockBusy("heavy Metal lock busy")
+      if (lockDiag && lockDiag.holder !== undefined) {
+        const formatted = await formatHeavyMetalLockBusyError("heavy Metal lock busy")
+        return {
+          reachable: false,
+          contested: true,
+          reason: formatted?.split("\n")[0]?.trim() || "Local Metal GPU busy"
+        }
+      }
+    } catch {
+      // ignore lock inspection error
+    }
+  }
+
+  return { reachable: false, contested: false }
 }
 
 /**

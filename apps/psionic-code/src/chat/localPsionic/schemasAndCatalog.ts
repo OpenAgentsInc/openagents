@@ -44,6 +44,19 @@ import {
   type ZeratulStackReadyResult,
   type ZeratulZealotDiskInspection
 } from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
+import {
+  buildLoopbackDragoonBaseUrl,
+  DEFAULT_DRAGOON_SERVE_PORT,
+  ensureDragoonStackReady,
+  getCachedDragoonBaseUrl,
+  inspectDragoonStackOnDisk,
+  probeDragoonHealth,
+  stopManagedDragoonServer,
+  type DragoonDiskInspection,
+  type DragoonHealthProbe,
+  type DragoonStackReadyResult,
+  type EnsureDragoonStackReadyOptions
+} from "@openagentsinc/agent/sidecars/dragoonStack.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import type { PsionicServerSandboxInfo } from "../sidecarConfinement.ts"
 import {
@@ -373,6 +386,10 @@ export const PsionicServerInfoSchema = Schema.Struct({
   estimated_device_inf_mb: Schema.optionalKey(Schema.Number),
   estimated_host_inf_mb: Schema.optionalKey(Schema.Number),
   in_flight_requests: Schema.optionalKey(Schema.Number),
+  engine_busy: Schema.optionalKey(Schema.Boolean),
+  sv_mu_held: Schema.optionalKey(Schema.Boolean),
+  active_slots: Schema.optionalKey(Schema.Number),
+  queued_requests: Schema.optionalKey(Schema.Number),
   draining: Schema.optionalKey(Schema.Boolean),
   gpu_resident_bytes: Schema.optionalKey(Schema.Number),
   host_anon_bytes: Schema.optionalKey(Schema.Number),
@@ -785,7 +802,18 @@ export {
   type EnsureZeratulStackReadyOptions,
   type VerifiedZealotCartridgeOnDisk,
   type ZeratulStackReadyResult,
-  type ZeratulZealotDiskInspection
+  type ZeratulZealotDiskInspection,
+  buildLoopbackDragoonBaseUrl,
+  DEFAULT_DRAGOON_SERVE_PORT,
+  ensureDragoonStackReady,
+  getCachedDragoonBaseUrl,
+  inspectDragoonStackOnDisk,
+  probeDragoonHealth,
+  stopManagedDragoonServer,
+  type DragoonDiskInspection,
+  type DragoonHealthProbe,
+  type DragoonStackReadyResult,
+  type EnsureDragoonStackReadyOptions
 }
 
 export function ensureLocalDecisionServer(

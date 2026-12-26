@@ -826,7 +826,12 @@ export async function unloadIdleUnpinnedLocalPsionicSidecars(
       typeof healthBody === "object" && healthBody !== null && !Array.isArray(healthBody)
         ? (healthBody as Record<string, unknown>)
         : {}
-    if ((inFlight !== undefined && inFlight > 0) || rec["busy"] === true || rec["draining"] === true) {
+    // Never unload lightweight System 1.5 Dragoon (`psionic-dragoon-serve`) on :8095 as a heavy >=4 GiB LLM sidecar.
+    if (rec["service"] === "psionic-dragoon-serve") {
+      skippedPinnedPorts.push(port)
+      continue
+    }
+    if ((inFlight !== undefined && inFlight > 0) || rec["busy"] === true || rec["engine_busy"] === true || rec["draining"] === true) {
       skippedBusyPorts.push(port)
       continue
     }

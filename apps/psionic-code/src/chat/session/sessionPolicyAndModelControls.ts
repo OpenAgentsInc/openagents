@@ -1413,7 +1413,9 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       fallbackEndpoints: this.fallbackEndpoints,
       retryOptionsOverride: this.retryOptionsOverride,
       apiTimeoutMs: this.apiTimeoutMs,
-      onRetryCallback: this.onRetryCallback
+      onRetryCallback: this.onRetryCallback,
+      cloudAuth: this.cloudAuth,
+      homeDir: this.homeDir
     })
   }
   runEphemeralSideQuery(
