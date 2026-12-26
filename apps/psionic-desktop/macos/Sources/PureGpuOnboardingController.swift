@@ -113,7 +113,7 @@ enum OnboardingPhaseId: String, CaseIterable {
     case zealotCartridges
     case dragoonRuntime
     case voiceCarrier
-    case jarvisWorkbench
+    case spatialWorkbench
 }
 
 enum OnboardingPhaseStatus: Int, Equatable {
@@ -127,11 +127,10 @@ struct OnboardingPhaseItem: Equatable {
     let id: OnboardingPhaseId
     let iconIndex: Float
     let title: String
-    let subtitle: String
     let demoDurationSec: Double
     let demoTelemetry: String
     var status: OnboardingPhaseStatus = .pending
-    var telemetry: String = "Queued"
+    var telemetry: String = ""
     var startedAt: Double = 0
     var completedAt: Double = 0
     var checkPopAnim: Float = 0.0
@@ -178,50 +177,44 @@ final class PureGpuOnboardingState {
             OnboardingPhaseItem(
                 id: .daemon,
                 iconIndex: 0,
-                title: "Local Daemon & Workspace",
-                subtitle: "PsionicDaemonServer loopback IPC & session store",
-                demoDurationSec: 0.80,
-                demoTelemetry: ":54904 · 38ms"
+                title: "Daemon",
+                demoDurationSec: 0.78,
+                demoTelemetry: "38ms"
             ),
             OnboardingPhaseItem(
                 id: .pq4aWeights,
                 iconIndex: 1,
-                title: "System 2 · PQ4A Weights",
-                subtitle: "Qwen4-35B-A3B Q4_K_M + DFlash2 Metal GPU",
-                demoDurationSec: 1.15,
-                demoTelemetry: "Metal :8093 · 680ms"
+                title: "PQ4A",
+                demoDurationSec: 1.08,
+                demoTelemetry: "Metal"
             ),
             OnboardingPhaseItem(
                 id: .zealotCartridges,
                 iconIndex: 2,
-                title: "System 1 · Zealot Cartridges",
-                subtitle: "Zealot-96M FeQ8 · route, verify & security gates",
-                demoDurationSec: 0.88,
-                demoTelemetry: "8 carts · :8094"
+                title: "Zealot",
+                demoDurationSec: 0.85,
+                demoTelemetry: "8x"
             ),
             OnboardingPhaseItem(
                 id: .dragoonRuntime,
                 iconIndex: 3,
-                title: "System 1.5 · Dragoon Runtime",
-                subtitle: "Dragoon-300M Compact & Apply specialists",
-                demoDurationSec: 0.84,
-                demoTelemetry: "compact+apply · :8095"
+                title: "Dragoon",
+                demoDurationSec: 0.82,
+                demoTelemetry: "2x"
             ),
             OnboardingPhaseItem(
                 id: .voiceCarrier,
                 iconIndex: 4,
-                title: "Native Voice & 120 Hz Carrier",
-                subtitle: "CoreAudio pipeline & Metal spectrum carrier",
-                demoDurationSec: 0.76,
-                demoTelemetry: "120 Hz · ready"
+                title: "Voice",
+                demoDurationSec: 0.74,
+                demoTelemetry: "120Hz"
             ),
             OnboardingPhaseItem(
-                id: .jarvisWorkbench,
+                id: .spatialWorkbench,
                 iconIndex: 5,
-                title: "JARVIS 3D Spatial UI",
-                subtitle: "#authority Coax C11 + 3-pass Metal workbench",
-                demoDurationSec: 0.72,
-                demoTelemetry: "3 passes · ready"
+                title: "3D UI",
+                demoDurationSec: 0.70,
+                demoTelemetry: "Metal"
             )
         ]
     }
@@ -393,7 +386,7 @@ extension PureGpuDesktopEngine {
         case .done, .fallback:
             // Re-run this row on click so you can re-watch empty -> spinner -> green check
             onboarding.phases[idx].status = .pending
-            onboarding.phases[idx].telemetry = "Queued"
+            onboarding.phases[idx].telemetry = ""
             onboarding.phases[idx].checkPopAnim = 0
             onboarding.phases[idx].checkPopVel = 0
         }
@@ -414,7 +407,7 @@ extension PureGpuDesktopEngine {
         onboarding.phaseEnteredAt = simClock
         onboarding.phases[idx].status = .loading
         onboarding.phases[idx].startedAt = simClock
-        onboarding.phases[idx].telemetry = "Loading…"
+        onboarding.phases[idx].telemetry = "…"
     }
 
     private func completeOnboardingPhase(at idx: Int, status: OnboardingPhaseStatus, telemetry: String) {
@@ -457,7 +450,7 @@ extension PureGpuDesktopEngine {
             if onboarding.phases[i].status == .loading {
                 let elapsedMs = max(1, Int((simClock - onboarding.phases[i].startedAt) * 1000.0))
                 if onboarding.mode == .demo {
-                    onboarding.phases[i].telemetry = "\(elapsedMs)ms…"
+                    onboarding.phases[i].telemetry = "\(elapsedMs)ms"
                 }
             }
         }
@@ -486,81 +479,76 @@ extension PureGpuDesktopEngine {
         }
     }
 
-    // MARK: - Live Real Zeratul Stack Hook (Daemon, PQ4A, Zealot, Dragoon, Voice, JARVIS)
+    // MARK: - Live Real Zeratul Stack Hook (Daemon, PQ4A, Zealot, Dragoon, Voice, 3D UI)
 
     func startLiveOnboardingSequence() {
         onboarding.liveProbeTask?.cancel()
         onboarding.liveProbeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            // Phase 0: Local Daemon & Workspace
+            // Phase 0: Daemon
             self.beginOnboardingPhase(at: 0)
             let t0 = Date()
             var daemonReady = false
             do {
-                let reg = try await self.daemonClient.ensureConnected(allowAutostart: true)
+                _ = try await self.daemonClient.ensureConnected(allowAutostart: true)
                 let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000.0))
-                let port = URL(string: reg.url)?.port.map { ":\($0)" } ?? "loopback"
-                self.completeOnboardingPhase(at: 0, status: .done, telemetry: "\(port) · \(ms)ms")
+                self.completeOnboardingPhase(at: 0, status: .done, telemetry: "\(ms)ms")
                 daemonReady = true
             } catch {
-                self.completeOnboardingPhase(at: 0, status: .fallback, telemetry: "Offline · local demo")
+                self.completeOnboardingPhase(at: 0, status: .fallback, telemetry: "Offline")
             }
             guard !Task.isCancelled else { return }
 
-            // Phase 1: System 2 · PQ4A Weights (respects Metal lock / benchmark safety!)
+            // Phase 1: PQ4A (respects Metal lock / benchmark safety)
             self.beginOnboardingPhase(at: 1)
-            let t1 = Date()
             let ensured = daemonReady
                 ? await self.daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
                 : ZeratulStackEnsureResult(ok: false, s1ZealotReady: false, s15DragoonReady: false, s2Mode: "cloud", s2Model: "openagents/pq4a", contested: false, holderPid: 0, holderCmd: "", reason: "Daemon offline")
             let st = await self.daemonClient.probeStackStatus()
             self.stackStatus = st
-            let ms1 = max(1, Int(Date().timeIntervalSince(t1) * 1000.0))
             if st.qwen4WarmOn8093 && !ensured.contested {
-                self.completeOnboardingPhase(at: 1, status: .done, telemetry: "Metal :8093 · \(ms1)ms")
+                self.completeOnboardingPhase(at: 1, status: .done, telemetry: "Metal")
             } else if ensured.contested || st.qwen4Contested {
-                self.completeOnboardingPhase(at: 1, status: .fallback, telemetry: "Busy -> Cloud PQ4A")
-                self.onboarding.statusBanner = "Metal GPU busy (pid \(ensured.holderPid)) — Cloud PQ4A standby"
+                self.completeOnboardingPhase(at: 1, status: .fallback, telemetry: "Cloud")
             } else {
-                self.completeOnboardingPhase(at: 1, status: .done, telemetry: "Cloud PQ4A · \(ms1)ms")
+                self.completeOnboardingPhase(at: 1, status: .done, telemetry: "Cloud")
             }
             guard !Task.isCancelled else { return }
 
-            // Phase 2: System 1 · Zealot Cartridges (:8094)
+            // Phase 2: Zealot (:8094)
             self.beginOnboardingPhase(at: 2)
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await Task.sleep(nanoseconds: 160_000_000)
             guard !Task.isCancelled else { return }
             if st.zealotGateReadyOn8094 {
-                self.completeOnboardingPhase(at: 2, status: .done, telemetry: "\(max(st.zealotCartridgeCount, 1)) carts · :8094")
+                self.completeOnboardingPhase(at: 2, status: .done, telemetry: "\(max(st.zealotCartridgeCount, 1))x")
             } else {
-                self.completeOnboardingPhase(at: 2, status: .fallback, telemetry: ":8094 standby")
+                self.completeOnboardingPhase(at: 2, status: .fallback, telemetry: "Standby")
             }
 
-            // Phase 3: System 1.5 · Dragoon Runtime (:8095)
+            // Phase 3: Dragoon (:8095)
             self.beginOnboardingPhase(at: 3)
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await Task.sleep(nanoseconds: 160_000_000)
             guard !Task.isCancelled else { return }
             if st.dragoonReadyOn8095 {
-                let detail = (st.dragoonCompactLoaded && st.dragoonApplyLoaded) ? "compact+apply · :8095" : "ready · :8095"
-                self.completeOnboardingPhase(at: 3, status: .done, telemetry: detail)
+                let count = (st.dragoonCompactLoaded && st.dragoonApplyLoaded) ? "2x" : "1x"
+                self.completeOnboardingPhase(at: 3, status: .done, telemetry: count)
             } else {
-                self.completeOnboardingPhase(at: 3, status: .fallback, telemetry: ":8095 standby")
+                self.completeOnboardingPhase(at: 3, status: .fallback, telemetry: "Standby")
             }
 
-            // Phase 4: Native Voice & 120 Hz Carrier (CoreAudio default output check)
+            // Phase 4: Voice
             self.beginOnboardingPhase(at: 4)
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            try? await Task.sleep(nanoseconds: 140_000_000)
             guard !Task.isCancelled else { return }
             let hasAudioOut = Self.hasDefaultAudioOutputDevice()
-            self.completeOnboardingPhase(at: 4, status: .done, telemetry: hasAudioOut ? "120 Hz · audio ready" : "120 Hz · visual only")
+            self.completeOnboardingPhase(at: 4, status: .done, telemetry: hasAudioOut ? "120Hz" : "Visual")
 
-            // Phase 5: JARVIS 3D Spatial UI (#authority Coax C11 + CoreText Atlas)
+            // Phase 5: 3D UI
             self.beginOnboardingPhase(at: 5)
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            try? await Task.sleep(nanoseconds: 140_000_000)
             guard !Task.isCancelled else { return }
-            let fontsOk = self.atlas.loadedPsionicSans && self.atlas.loadedPsionicMono
-            self.completeOnboardingPhase(at: 5, status: .done, telemetry: fontsOk ? "3 passes · Coax C11" : "3 passes · ready")
+            self.completeOnboardingPhase(at: 5, status: .done, telemetry: "Metal")
         }
     }
 
@@ -606,63 +594,49 @@ extension PureGpuDesktopEngine {
         pushSlab(brandX, 16, 24, 24, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 6, 0.6, 0, 9, 0, 0, 0.35)
         pushText("Psionic Code", brandX + 34, 33.5, .sansTitle, cIce, fullClip)
 
-        let flagLabel = onboarding.mode == .demo ? "Onboarding · Demo" : "Onboarding · Live"
-        let flagW = atlas.measureWidth(flagLabel, style: .monoStat) + 18
-        let flagX = brandX + 34 + atlas.measureWidth("Psionic Code", style: .sansTitle) + 12
-        pushSlab(flagX, 18, flagW, 22, fullClip, SIMD4<Float>(0.03, 0.04, 0.06, 0.78), cAccent, 7, 0.35, 0, 6, 0, 0, 0.28)
-        pushText(flagLabel, flagX + 9, 32.5, .monoStat, cMuted, fullClip)
-
-        // Centered frosted-obsidian chamfered checklist table card
-        let cardW: Float = min(640, max(vw - 72, 420))
-        let headerH: Float = 66
+        // Centered frosted-obsidian chamfered checklist table card (minimal Darklit v2 copy)
+        let cardW: Float = min(460, max(vw - 72, 360))
+        let headerH: Float = 56
         let progressH: Float = 3
-        let colHdrH: Float = 30
-        let rowH: Float = 54
+        let rowH: Float = 46
         let tableH: Float = Float(onboarding.phases.count) * rowH
-        let bannerH: Float = onboarding.statusBanner.isEmpty ? 0 : 26
-        let footerH: Float = 60
-        let cardH: Float = headerH + progressH + colHdrH + tableH + bannerH + footerH
+        let footerH: Float = 56
+        let cardH: Float = headerH + progressH + tableH + footerH
 
         let cardX: Float = floor((vw - cardW) * 0.5)
         let cardY: Float = floor(max(62, (vh - cardH) * 0.5 + 8))
 
-        let cardFill = SIMD4<Float>(0.031, 0.035, 0.046, 0.84)
+        let cardFill = SIMD4<Float>(0.031, 0.035, 0.046, 0.82)
         let cardBorder: Float = onboarding.allDone ? 0.66 : 0.48
         let cardAccent = onboarding.allDone ? cOk : cAccent
 
         // Outer glass slab
         pushSlab(cardX, cardY, cardW, cardH, fullClip, cardFill, cardAccent, 16, 0.90, 0, 0, 0, 0, cardBorder)
 
-        // --- Header ---
+        // --- Header (single line, zero subheadline) ---
         let iconBoxX = cardX + 20
-        let iconBoxY = cardY + 19
-        pushSlab(iconBoxX, iconBoxY, 28, 28, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 7, 0.6, 0, 9, 0, 0, 0.40)
+        let iconBoxY = cardY + (headerH - 26) * 0.5
+        pushSlab(iconBoxX, iconBoxY, 26, 26, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 7, 0.6, 0, 9, 0, 0, 0.40)
 
-        let titleStr = onboarding.allDone ? "Zeratul Ready" : "Initializing Zeratul"
-        pushText(titleStr, iconBoxX + 38, cardY + 32, .sansTitle, cIce, fullClip)
-        let subStr = onboarding.allDone
-            ? "All subsystems online · pure-GPU Metal stack verified"
-            : (onboarding.mode == .demo
-                ? "Stepping through hybrid S1/S1.5/S2 boot sequence"
-                : "Probing live local daemon, weights, Zealot & Dragoon")
-        pushText(subStr, iconBoxX + 38, cardY + 50, .sansSmall, cMuted, fullClip)
+        let titleStr = onboarding.allDone ? "Ready" : "Zeratul"
+        pushText(titleStr, iconBoxX + 36, cardY + 34, .sansTitle, cIce, fullClip)
 
-        // Header right controls: [Demo / Live] pill + [N / 6] progress counter
-        let countStr = "\(onboarding.completedCount) / \(onboarding.phases.count)"
-        let countW = atlas.measureWidth(countStr, style: .monoBold) + 18
+        // Header right controls: [Demo / Live] pill + [N/6] counter
+        let countStr = "\(onboarding.completedCount)/\(onboarding.phases.count)"
+        let countW = atlas.measureWidth(countStr, style: .monoBold) + 16
         let countX = cardX + cardW - 20 - countW
-        let countY = cardY + 20
+        let countY = cardY + (headerH - 24) * 0.5
         let countCol = onboarding.allDone ? cOk : cAccent
-        pushSlab(countX, countY, countW, 26, fullClip, SIMD4<Float>(0.04, 0.05, 0.07, 0.90), countCol, 8, 0.4, 0, 6, 0, 0, 0.36)
-        pushText(countStr, countX + 9, countY + 17, .monoBold, onboarding.allDone ? cOk : cIce, fullClip)
+        pushSlab(countX, countY, countW, 24, fullClip, SIMD4<Float>(0.04, 0.05, 0.07, 0.90), countCol, 7, 0.4, 0, 6, 0, 0, 0.34)
+        pushText(countStr, countX + 8, countY + 16, .monoBold, onboarding.allDone ? cOk : cIce, fullClip)
 
-        let modeStr = onboarding.mode == .demo ? "Mode: Demo" : "Mode: Live"
-        let modeW = atlas.measureWidth(modeStr, style: .sansSmall) + 20
+        let modeStr = onboarding.mode == .demo ? "Demo" : "Live"
+        let modeW = atlas.measureWidth(modeStr, style: .sansSmall) + 18
         let modeX = countX - 8 - modeW
         let modeHov: Float = currentHoveredHit == .onboardingModeToggle ? 0.30 : 0.0
-        pushSlab(modeX, countY, modeW, 26, fullClip, cBtn, cAccent, 8, 0.55, modeHov, 2, 0, 0, 0.42)
-        pushText(modeStr, modeX + 10, countY + 17, .sansSmall, cIce, fullClip)
-        registerHit(.onboardingModeToggle, modeX, countY, modeW, 26, .button, "Switch onboarding mode between Demo and Live")
+        pushSlab(modeX, countY, modeW, 24, fullClip, cBtn, cAccent, 7, 0.55, modeHov, 2, 0, 0, 0.40)
+        pushText(modeStr, modeX + 9, countY + 16, .sansSmall, cIce, fullClip)
+        registerHit(.onboardingModeToggle, modeX, countY, modeW, 24, .button, "Switch mode")
 
         // --- Animated Progress Rail ---
         let progY = cardY + headerH
@@ -673,23 +647,13 @@ extension PureGpuDesktopEngine {
             pushSlab(cardX + 1, progY, fillW, progressH, fullClip, barCol, barCol, 0, 0, 0, 6, 0, 0, 0)
         }
 
-        // --- Table Column Header Bar ---
-        let colHdrY = progY + progressH
-        pushSlab(cardX + 1, colHdrY, cardW - 2, colHdrH, fullClip, SIMD4<Float>(0.018, 0.021, 0.028, 0.88), cAccent, 0, 0, 0, 6, 0, 0, 0)
-        pushSlab(cardX + 1, colHdrY + colHdrH - 1, cardW - 2, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.08), cAccent, 0, 0, 0, 6, 0, 0, 0)
-
         let statusColX = cardX + 20
-        let iconColX = cardX + 58
-        let textColX = cardX + 90
+        let iconColX = cardX + 56
+        let textColX = cardX + 88
         let rightEdgeX = cardX + cardW - 20
 
-        pushText("State", statusColX - 2, colHdrY + 19.5, .sansSmall, cMuted, fullClip)
-        pushText("Subsystem", iconColX, colHdrY + 19.5, .sansSmall, cMuted, fullClip)
-        let telHdr = "Telemetry"
-        pushText(telHdr, rightEdgeX - atlas.measureWidth(telHdr, style: .sansSmall), colHdrY + 19.5, .sansSmall, cMuted, fullClip)
-
-        // --- 6 Checklist Table Rows ---
-        var rowY = colHdrY + colHdrH
+        // --- 6 Single-Line Checklist Table Rows (zero subheadlines) ---
+        var rowY = progY + progressH
         for (idx, phase) in onboarding.phases.enumerated() {
             let isRowHovered = (currentHoveredHit == .onboardingRow(idx))
             let isLoading = (phase.status == .loading)
@@ -697,14 +661,14 @@ extension PureGpuDesktopEngine {
             let isFallback = (phase.status == .fallback)
 
             // Subtle zebra tint + active/hover row highlight
-            let baseAlpha: Float = (idx % 2 == 1) ? 0.30 : 0.12
+            let baseAlpha: Float = (idx % 2 == 1) ? 0.26 : 0.10
             var rowFill = SIMD4<Float>(0.055, 0.062, 0.078, baseAlpha)
             if isLoading {
                 rowFill = SIMD4<Float>(cAccent.x * 0.16, cAccent.y * 0.16, cAccent.z * 0.16, 0.56)
             } else if isRowHovered {
-                rowFill = SIMD4<Float>(0.085, 0.095, 0.118, 0.52)
+                rowFill = SIMD4<Float>(0.085, 0.095, 0.118, 0.50)
             } else if isDone {
-                rowFill = SIMD4<Float>(0.032, 0.065, 0.048, 0.24)
+                rowFill = SIMD4<Float>(0.032, 0.065, 0.048, 0.22)
             }
             pushSlab(cardX + 1, rowY, cardW - 2, rowH, fullClip, rowFill, isLoading ? cAccent : cOk, 0, 0, 0, 6, 0, 0, 0)
 
@@ -719,7 +683,7 @@ extension PureGpuDesktopEngine {
             }
 
             // Left-hand Loading Indicator (Kind 10): Empty Box -> Loadspinner -> Green Check
-            let indSize: Float = 22
+            let indSize: Float = 20
             let indY = rowY + (rowH - indSize) * 0.5
             let indFill: SIMD4<Float>
             let indAccent: SIMD4<Float>
@@ -748,7 +712,7 @@ extension PureGpuDesktopEngine {
             )
 
             // Crisp Analytic SDF Subsystem Icon (Kind 11)
-            let iconSize: Float = 20
+            let iconSize: Float = 19
             let iconY = rowY + (rowH - iconSize) * 0.5
             let iconColor: SIMD4<Float> = isLoading ? cAccent : (isDone ? cIce : (isFallback ? cWarn : cMuted))
             let iconAnim: Float = (isLoading || isDone) ? 1.0 : 0.0
@@ -762,78 +726,72 @@ extension PureGpuDesktopEngine {
                 0
             )
 
-            // Phase Title + Subtitle
-            let titleCol: SIMD4<Float> = (phase.status == .pending) ? SIMD4<Float>(cInk.x, cInk.y, cInk.z, 0.72) : cIce
-            pushText(phase.title, textColX, rowY + 23.5, .sansBold, titleCol, fullClip)
-            pushText(phase.subtitle, textColX, rowY + 41.0, .sansSmall, cMuted, fullClip)
+            // Single-line centered Phase Title (Psionic Sans)
+            let titleCol: SIMD4<Float> = (phase.status == .pending) ? SIMD4<Float>(cInk.x, cInk.y, cInk.z, 0.68) : cIce
+            pushText(phase.title, textColX, rowY + 28.0, .sansBold, titleCol, fullClip)
 
-            // Right-aligned Telemetry Badge / Readout
+            // Right-aligned compact metric pill (hidden when pending for zero noise)
             let telText = phase.telemetry
-            let telW = atlas.measureWidth(telText, style: .monoStat)
-            let telCol: SIMD4<Float> = isDone
-                ? SIMD4<Float>(0.34, 0.88, 0.54, 1.0)
-                : (isLoading ? cAccent : (isFallback ? cWarn : cMuted))
-            let pillPadX: Float = 8
-            let pillW = telW + pillPadX * 2
-            let pillX = rightEdgeX - pillW
-            let pillY = rowY + (rowH - 22) * 0.5
-            let pillBg: SIMD4<Float> = isDone
-                ? SIMD4<Float>(0.04, 0.14, 0.08, 0.72)
-                : (isLoading ? SIMD4<Float>(0.04, 0.11, 0.16, 0.76) : SIMD4<Float>(0.03, 0.035, 0.048, 0.65))
-            pushSlab(pillX, pillY, pillW, 22, fullClip, pillBg, telCol, 6, 0, 0, 6, 0, 0, (isLoading || isDone || isFallback) ? 0.34 : 0.14)
-            pushText(telText, pillX + pillPadX, pillY + 14.5, .monoStat, telCol, fullClip)
+            if !telText.isEmpty {
+                let telW = atlas.measureWidth(telText, style: .monoStat)
+                let telCol: SIMD4<Float> = isDone
+                    ? SIMD4<Float>(0.34, 0.88, 0.54, 1.0)
+                    : (isLoading ? cAccent : (isFallback ? cWarn : cMuted))
+                let pillPadX: Float = 8
+                let pillW = telW + pillPadX * 2
+                let pillX = rightEdgeX - pillW
+                let pillY = rowY + (rowH - 21) * 0.5
+                let pillBg: SIMD4<Float> = isDone
+                    ? SIMD4<Float>(0.04, 0.14, 0.08, 0.72)
+                    : (isLoading ? SIMD4<Float>(0.04, 0.11, 0.16, 0.76) : SIMD4<Float>(0.03, 0.035, 0.048, 0.65))
+                pushSlab(pillX, pillY, pillW, 21, fullClip, pillBg, telCol, 6, 0, 0, 6, 0, 0, 0.34)
+                pushText(telText, pillX + pillPadX, pillY + 14.0, .monoStat, telCol, fullClip)
+            }
 
-            registerHit(.onboardingRow(idx), cardX + 4, rowY, cardW - 8, rowH, .button, "\(phase.title): \(phase.telemetry)")
+            registerHit(.onboardingRow(idx), cardX + 4, rowY, cardW - 8, rowH, .button, phase.title)
             rowY += rowH
-        }
-
-        // Optional status banner (e.g. Metal contested info in live mode)
-        if !onboarding.statusBanner.isEmpty {
-            pushSlab(cardX + 1, rowY, cardW - 2, bannerH, fullClip, SIMD4<Float>(0.14, 0.10, 0.03, 0.55), cWarn, 0, 0, 0, 6, 0, 0, 0)
-            pushText(onboarding.statusBanner, cardX + 20, rowY + 17, .sansSmall, cWarn, fullClip)
-            rowY += bannerH
         }
 
         // --- Footer Action Bar ---
         pushSlab(cardX + 1, rowY, cardW - 2, 1, fullClip, SIMD4<Float>(1, 1, 1, 0.09), cAccent, 0, 0, 0, 6, 0, 0, 0)
-        let btnY = rowY + 14
+        let btnY = rowY + 12
         let btnH: Float = 32
         var lx = cardX + 20
 
         if onboarding.mode == .demo && !onboarding.allDone {
-            let stepLbl = "Step →"
-            let stepW = atlas.measureWidth(stepLbl, style: .sansButton) + 24
+            let stepLbl = "Step"
+            let stepW = atlas.measureWidth(stepLbl, style: .sansButton) + 22
             let hovStep: Float = currentHoveredHit == .onboardingStep ? 0.32 : 0.0
             pushSlab(lx, btnY, stepW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovStep, 2, 0, 0, 0.45)
-            pushText(stepLbl, lx + 12, btnY + 20.5, .sansButton, cIce, fullClip)
-            registerHit(.onboardingStep, lx, btnY, stepW, btnH, .button, "Step to next onboarding phase")
+            pushText(stepLbl, lx + 11, btnY + 20.5, .sansButton, cIce, fullClip)
+            registerHit(.onboardingStep, lx, btnY, stepW, btnH, .button, "Step")
             lx += stepW + 8
 
             let autoLbl = onboarding.autoAdvance ? "Pause" : "Auto"
-            let autoW = atlas.measureWidth(autoLbl, style: .sansButton) + 24
+            let autoW = atlas.measureWidth(autoLbl, style: .sansButton) + 22
             let hovAuto: Float = currentHoveredHit == .onboardingAutoToggle ? 0.32 : 0.0
             pushSlab(lx, btnY, autoW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovAuto, 2, 0, 0, 0.34)
-            pushText(autoLbl, lx + 12, btnY + 20.5, .sansButton, cMuted, fullClip)
-            registerHit(.onboardingAutoToggle, lx, btnY, autoW, btnH, .button, onboarding.autoAdvance ? "Pause auto stepping" : "Resume auto stepping")
+            pushText(autoLbl, lx + 11, btnY + 20.5, .sansButton, cMuted, fullClip)
+            registerHit(.onboardingAutoToggle, lx, btnY, autoW, btnH, .button, autoLbl)
             lx += autoW + 8
         }
 
         let replayLbl = "Replay"
-        let replayW = atlas.measureWidth(replayLbl, style: .sansButton) + 24
+        let replayW = atlas.measureWidth(replayLbl, style: .sansButton) + 22
         let hovReplay: Float = currentHoveredHit == .onboardingReplay ? 0.32 : 0.0
         pushSlab(lx, btnY, replayW, btnH, fullClip, cBtn, cAccent, 9, 0.6, hovReplay, 2, 0, 0, 0.34)
-        pushText(replayLbl, lx + 12, btnY + 20.5, .sansButton, cMuted, fullClip)
-        registerHit(.onboardingReplay, lx, btnY, replayW, btnH, .button, "Replay onboarding checklist")
+        pushText(replayLbl, lx + 11, btnY + 20.5, .sansButton, cMuted, fullClip)
+        registerHit(.onboardingReplay, lx, btnY, replayW, btnH, .button, "Replay")
 
-        // Right primary CTA: Skip -> / Enter Zeratul ->
-        let ctaLbl = onboarding.allDone ? "Enter Zeratul →" : "Skip to Workbench →"
-        let ctaW = atlas.measureWidth(ctaLbl, style: .sansButton) + 28
+        // Right primary CTA: Skip -> Enter Psionic Code
+        let ctaLbl = onboarding.allDone ? "Enter Psionic Code" : "Skip"
+        let ctaW = atlas.measureWidth(ctaLbl, style: .sansButton) + 26
         let ctaX = cardX + cardW - 20 - ctaW
         let hovCta: Float = currentHoveredHit == .onboardingEnterWorkbench ? 0.35 : 0.0
         let ctaFill = onboarding.allDone ? cBtnPrim : cBtn
         let ctaAccent = onboarding.allDone ? cAccent : SIMD4<Float>(0.50, 0.56, 0.66, 1.0)
         pushSlab(ctaX, btnY, ctaW, btnH, fullClip, ctaFill, ctaAccent, 9, 0.72, hovCta, 2, 0, 0, onboarding.allDone ? 0.78 : 0.36)
-        pushText(ctaLbl, ctaX + 14, btnY + 20.5, .sansButton, onboarding.allDone ? cIce : cMuted, fullClip)
+        pushText(ctaLbl, ctaX + 13, btnY + 20.5, .sansButton, onboarding.allDone ? cIce : cMuted, fullClip)
         registerHit(.onboardingEnterWorkbench, ctaX, btnY, ctaW, btnH, .button, ctaLbl)
     }
 }

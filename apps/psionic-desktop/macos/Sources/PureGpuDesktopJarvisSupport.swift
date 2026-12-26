@@ -126,7 +126,7 @@ extension PureGpuDesktopEngine {
             zeratulItems.append(ZeratulTranscriptItem(
                 id: "jarvis_a_\(nowMs)_\(zeratulItems.count)",
                 kind: .assistant,
-                title: "JARVIS · 3D UI",
+                title: "Psionic · 3D UI",
                 text: reply,
                 expanded: true,
                 expandAnim: 1.0,
@@ -148,7 +148,7 @@ extension PureGpuDesktopEngine {
             }
             cards.append(ChatStreamCard(
                 isUser: false,
-                label: "JARVIS · 3D UI",
+                label: "Psionic · 3D UI",
                 tokens: [StyledToken(text: reply, style: .sansBody, colorKind: .ice, isPill: false, isNewline: false)],
                 revealedTokens: 1,
                 tokenTimes: [simClock],
@@ -192,12 +192,12 @@ extension PureGpuDesktopEngine {
         if trimmed.lowercased() == "/jarvis on" {
             cui3d_bridge_jarvis_set_enabled(true)
             let sid = String(cString: cui3d_bridge_jarvis_schema_id())
-            appendDesktopJarvisNote(userPrompt: trimmed, reply: "Enabled Pure-GPU 3D JARVIS UI Navigation (\(sid)).")
+            appendDesktopJarvisNote(userPrompt: trimmed, reply: "Enabled 3D Spatial UI Navigation (\(sid)).")
             return true
         }
         if trimmed.lowercased() == "/jarvis off" {
             cui3d_bridge_jarvis_set_enabled(false)
-            appendDesktopJarvisNote(userPrompt: trimmed, reply: "Disabled JARVIS UI Navigation.")
+            appendDesktopJarvisNote(userPrompt: trimmed, reply: "Disabled 3D Spatial UI Navigation.")
             return true
         }
 
@@ -444,7 +444,7 @@ extension PureGpuDesktopEngine {
             let undoX = dockX + dockW - 64
             pushSlab(undoX, curY + 6, 52, 22, fullClip, cBtn, accent, 7, 0.85, 0, 2, 0, 0.42, 0.72)
             pushText("Undo", undoX + 11, curY + 20.5, .sansSmall, cInk, fullClip)
-            registerHit(.jarvisUndo, undoX, curY + 6, 52, 22, .button, "Undo last JARVIS UI command")
+            registerHit(.jarvisUndo, undoX, curY + 6, 52, 22, .button, "Undo last 3D UI command")
         }
 
         // Perspective 3D floor grid horizon lines

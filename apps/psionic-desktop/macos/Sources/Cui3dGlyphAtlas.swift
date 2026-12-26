@@ -114,8 +114,13 @@ final class Cui3dGlyphAtlas {
            let base = descs.first
         {
             loadedFromBundle = true
-            let tag = NSNumber(value: 0x77676874 as UInt32) // 'wght'
-            let varied = CTFontDescriptorCreateCopyWithVariation(base, tag, CGFloat(weight))
+            let wghtTag = NSNumber(value: 0x77676874 as UInt32) // 'wght'
+            var varied = CTFontDescriptorCreateCopyWithVariation(base, wghtTag, CGFloat(weight))
+            if resource == "PsionicSans-Variable" {
+                let opszTag = NSNumber(value: 0x6F70737A as UInt32) // 'opsz' (14..32)
+                let clampedOpsz = min(max(size, 14.0), 32.0)
+                varied = CTFontDescriptorCreateCopyWithVariation(varied, opszTag, clampedOpsz)
+            }
             return CTFontCreateWithFontDescriptor(varied, size, nil)
         }
         return CTFontCreateWithName(fallback as CFString, size, nil)
