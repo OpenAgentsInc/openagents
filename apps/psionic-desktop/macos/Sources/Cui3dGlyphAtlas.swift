@@ -242,4 +242,25 @@ final class Cui3dGlyphAtlas {
         }
         return w
     }
+
+    func measureUtf16Prefix(_ text: String, utf16Count: Int, style: Style) -> Float {
+        if utf16Count <= 0 || text.isEmpty { return 0 }
+        var w: Float = 0
+        var seenUtf16 = 0
+        for s in text.unicodeScalars {
+            if seenUtf16 >= utf16Count { break }
+            w += entry(for: s, style: style).advancePt
+            seenUtf16 += s.utf16.count
+        }
+        return w
+    }
+
+    func verticalMetrics(for style: Style) -> (ascent: Float, descent: Float, capHeight: Float) {
+        let ct = font(for: style)
+        return (
+            ascent: Float(CTFontGetAscent(ct)),
+            descent: Float(CTFontGetDescent(ct)),
+            capHeight: Float(CTFontGetCapHeight(ct))
+        )
+    }
 }

@@ -26,6 +26,7 @@ interface SelfTestReceipt {
   readonly brightGlyphOrRimPixels: number
   readonly accentPixels: number
   readonly windowAirlockMirrorVerified: boolean
+  readonly composerCursorTrackingVerified: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -118,6 +119,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.diffSpringCollapsedAndReexpanded).toBe(true)
         expect(receipt.voiceSpectrumToggled).toBe(true)
         expect(receipt.windowAirlockMirrorVerified).toBe(true)
+        expect(receipt.composerCursorTrackingVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)

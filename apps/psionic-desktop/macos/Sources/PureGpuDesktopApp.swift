@@ -6,6 +6,86 @@ import Metal
 import MetalKit
 import UniformTypeIdentifiers
 
+// MARK: - Zero-Draw Airlock Field Editor (Suppresses AppKit's Rogue Native Caret & Selection)
+
+@MainActor
+final class AirlockFieldEditor: NSTextView {
+    override var shouldDrawInsertionPoint: Bool { false }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        // Suppress macOS 14+ NSTextInsertionIndicator & selection highlight subviews; Metal draws them.
+        subview.isHidden = true
+        subview.alphaValue = 0
+    }
+
+    override func layout() {
+        super.layout()
+        for sv in subviews {
+            sv.isHidden = true
+            sv.alphaValue = 0
+        }
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        // Intentionally empty: Metal Pass 2 renders the single pixel-snapped GPU caret.
+    }
+
+    override func updateInsertionPointStateAndRestartTimer(_ restartFlag: Bool) {
+        // Keep selection geometry updated without starting AppKit's native blink timer/draw.
+        super.updateInsertionPointStateAndRestartTimer(false)
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        // Intentionally empty: Metal Pass 2 renders both recessed well & selection slabs.
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Intentionally empty: 100% of text, selection, and caret pixels come from Metal!
+    }
+
+    func configureForPureGpu(font: NSFont) {
+        isFieldEditor = true
+        drawsBackground = false
+        backgroundColor = .clear
+        textColor = .clear
+        insertionPointColor = .clear
+        isRichText = false
+        importsGraphics = false
+        allowsUndo = true
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        self.font = font
+        textContainerInset = .zero
+        textContainer?.lineFragmentPadding = 0
+        selectedTextAttributes = [
+            .foregroundColor: NSColor.clear,
+            .backgroundColor: NSColor.clear
+        ]
+        markedTextAttributes = [
+            .foregroundColor: NSColor.clear,
+            .backgroundColor: NSColor.clear
+        ]
+    }
+}
+
+@MainActor
+final class AirlockTextFieldCell: NSTextFieldCell {
+    weak var customEditor: AirlockFieldEditor?
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        customEditor
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        // Intentionally empty: Metal renders all unfocused and focused glyphs.
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        // Intentionally empty.
+    }
+}
+
 // MARK: - Flipped AppKit Container + MTKView + Native NSTextField InputAirlock
 
 @MainActor
@@ -16,6 +96,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     let engine: PureGpuDesktopEngine
     let metalView: MTKView
     let composerField = NSTextField()
+    let airlockEditor = AirlockFieldEditor(frame: .zero)
     private var lastFrameTimestamp: CFTimeInterval = CACurrentMediaTime()
     private var trackingAreaRef: NSTrackingArea?
 
@@ -38,15 +119,37 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         metalView.delegate = self
         addSubview(metalView)
 
-        // Transparent native AppKit NSTextField overlaid 1:1 on InputAirlock rect
+        let bodyFont = eng.atlas.font(for: .sansBody) as NSFont
+        airlockEditor.configureForPureGpu(font: bodyFont)
+
+        let airlockCell = AirlockTextFieldCell(textCell: "")
+        airlockCell.customEditor = airlockEditor
+        airlockCell.isEditable = true
+        airlockCell.isSelectable = true
+        airlockCell.isBordered = false
+        airlockCell.isBezeled = false
+        airlockCell.drawsBackground = false
+        airlockCell.wraps = false
+        airlockCell.isScrollable = true
+        airlockCell.focusRingType = .none
+        airlockCell.font = bodyFont
+        airlockCell.textColor = .clear
+        airlockCell.backgroundColor = .clear
+        composerField.cell = airlockCell
+
+        // Transparent native AppKit NSTextField aligned 1:1 with inner GPU text origin.
+        // alphaValue = 0 suppresses macOS 14+ CALayer NSTextInsertionIndicator while preserving AppKit hitTest & keyboard input.
+        composerField.alphaValue = 0.0
+        composerField.isEditable = true
+        composerField.isSelectable = true
         composerField.isBordered = false
+        composerField.isBezeled = false
         composerField.drawsBackground = false
         composerField.backgroundColor = .clear
         composerField.textColor = .clear
+        composerField.font = bodyFont
         composerField.focusRingType = .none
         composerField.delegate = self
-        composerField.cell?.wraps = false
-        composerField.cell?.isScrollable = true
         composerField.setAccessibilityLabel("Ask Psionic Code")
         addSubview(composerField)
     }
@@ -77,9 +180,34 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     private func syncAirlockFrame() {
-        let r = engine.hitComposerInputRect
+        let r = engine.hitComposerTextInnerRect
         if !r.isEmpty && composerField.frame != r {
             composerField.frame = r
+        }
+    }
+
+    private func pullEditorStateIntoEngine() {
+        if let editor = composerField.currentEditor() as? NSTextView,
+           window?.firstResponder === editor
+        {
+            let currentStr = editor.string
+            if composerField.stringValue != currentStr {
+                composerField.stringValue = currentStr
+            }
+            engine.syncComposerState(
+                text: currentStr,
+                selection: editor.selectedRange(),
+                focused: true
+            )
+        } else {
+            let focused = (window?.firstResponder === composerField)
+            let str = composerField.stringValue
+            let endLoc = (str as NSString).length
+            engine.syncComposerState(
+                text: str,
+                selection: focused ? engine.composerSelectionUtf16 : NSRange(location: endLoc, length: 0),
+                focused: focused
+            )
         }
     }
 
@@ -95,7 +223,16 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let hit = engine.handleMouseDown(at: pt)
         if hit == .composerInput {
             window?.makeFirstResponder(composerField)
-            engine.isComposerFocused = true
+            if let editor = composerField.currentEditor() as? NSTextView {
+                let inner = engine.hitComposerTextInnerRect
+                let endLoc = (editor.string as NSString).length
+                if pt.x <= inner.minX {
+                    editor.setSelectedRange(NSRange(location: 0, length: 0))
+                } else {
+                    editor.setSelectedRange(NSRange(location: endLoc, length: 0))
+                }
+            }
+            pullEditorStateIntoEngine()
         } else if engine.isComposerFocused && hit != .sendButton {
             window?.makeFirstResponder(self)
             engine.isComposerFocused = false
@@ -108,6 +245,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let hit = engine.handleMouseUp(at: pt)
         if hit == .sendButton && prevComposer != engine.composerText {
             composerField.stringValue = engine.composerText
+            if let editor = composerField.currentEditor() as? NSTextView {
+                editor.string = engine.composerText
+                editor.setSelectedRange(NSRange(location: 0, length: 0))
+            }
         }
     }
 
@@ -152,23 +293,25 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     // MARK: - NSTextFieldDelegate (InputAirlock)
 
     func controlTextDidBeginEditing(_ obj: Notification) {
-        engine.isComposerFocused = true
+        pullEditorStateIntoEngine()
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        engine.composerText = composerField.stringValue
+        pullEditorStateIntoEngine()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        engine.isComposerFocused = (window?.firstResponder === composerField.currentEditor())
+        pullEditorStateIntoEngine()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            let trimmed = composerField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
+                textView.string = ""
+                textView.setSelectedRange(NSRange(location: 0, length: 0))
                 composerField.stringValue = ""
-                engine.composerText = ""
+                engine.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
                 engine.submitPrompt(trimmed)
             }
             return true
@@ -216,6 +359,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let dt = Float(max(min(now - lastFrameTimestamp, 0.05), 0.001))
         lastFrameTimestamp = now
         engine.reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        pullEditorStateIntoEngine()
 
         engine.encodeFrame(
             into: rpd,
@@ -232,8 +376,17 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
 // MARK: - AppDelegate (Interactive macOS Window Mode)
 
 @MainActor
-final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate {
+final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private var gpuViewRef: PureGpuDesktopView?
+
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+        if let gpuView = gpuViewRef, (client as AnyObject?) === gpuView.composerField {
+            gpuView.airlockEditor.configureForPureGpu(font: gpuView.engine.atlas.font(for: .sansBody) as NSFont)
+            return gpuView.airlockEditor
+        }
+        return nil
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
@@ -246,10 +399,12 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         win.title = "Psionic Code — Coalesce Pure-GPU"
+        win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.backgroundColor = .black
         win.minSize = NSSize(width: 820, height: 600)
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.center()
 
         let dpr = win.backingScaleFactor > 0 ? win.backingScaleFactor : (NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -258,9 +413,12 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
+        gpuView.engine.windowTrafficLightsInsetPt = 68
         gpuView.autoresizingMask = [.width, .height]
+        self.gpuViewRef = gpuView
         win.contentView = gpuView
         win.makeKeyAndOrderFront(nil)
+        win.makeFirstResponder(gpuView.composerField)
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.window = win
     }
@@ -316,6 +474,7 @@ struct SelfTestReceipt: Codable {
     let brightGlyphOrRimPixels: Int
     let accentPixels: Int
     let windowAirlockMirrorVerified: Bool
+    let composerCursorTrackingVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -498,23 +657,42 @@ private func runSelfTest(args: [String]) -> Int32 {
     let resetWorked = (engine.approvalState == 0)
 
     // 2e. Submit a real prompt through the composer airlock + Send button!
-    engine.composerText = "Build Coalesce Pure-GPU Desktop on Metal"
-    engine.isComposerFocused = true
+    engine.windowTrafficLightsInsetPt = 68
+    engine.syncComposerState(text: "Build Coalesce Pure-GPU Desktop on Metal", selection: NSRange(location: 40, length: 0), focused: true)
     let sendRect = engine.rect(for: .sendButton)
     let sendCenter = CGPoint(x: sendRect.midX, y: sendRect.midY)
     engine.handleMouseDown(at: sendCenter)
     engine.handleMouseUp(at: sendCenter)
-    engine.composerText = "Ready for your next GPU turn..."
 
-    // Advance stream so both Hello World card + User prompt + GPU Reply render crisply!
+    // 2f. Verify exact UTF-16 cursor geometry at start (0), mid-string (8), and end (16) + vertical centering!
+    let probeText = "ffffffff3ifjkjkj"
+    engine.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
+    _ = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 1)
+    let caretAt0 = engine.lastComposerCaretRectPt
+
+    engine.syncComposerState(text: probeText, selection: NSRange(location: 16, length: 0), focused: true)
+    _ = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 1)
+    let caretAtEnd = engine.lastComposerCaretRectPt
+
+    engine.syncComposerState(text: probeText, selection: NSRange(location: 8, length: 0), focused: true)
     engine.revealAllStreamingTokensForSnapshot()
-    guard let psionicRender = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 12) else {
+    guard let psionicRender = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 4) else {
         fputs("ERROR: Final Psionic offscreen render failed.\n", stderr)
         return 1
     }
+    let caretAt8 = engine.lastComposerCaretRectPt
+    let expectedAdv8 = CGFloat(engine.atlas.measureUtf16Prefix(probeText, utf16Count: 8, style: .sansBody))
+    let inputBox = engine.hitComposerInputRect
+    let caretGeomOk =
+        abs(caretAt0.minX - 34.0) < 1.0 &&
+        abs(caretAt8.minX - (34.0 + expectedAdv8)) < 1.0 &&
+        caretAt8.minX > caretAt0.minX + 20.0 &&
+        caretAtEnd.minX > caretAt8.minX + 20.0 &&
+        abs(caretAt8.midY - inputBox.midY) < 2.0
 
-    // 3. Also verify PureGpuDesktopView + NSTextField InputAirlock + NSAccessibility in an unshown NSWindow (zero focus steal!)
+    // 3. Also verify PureGpuDesktopView + AirlockFieldEditor + NSAccessibility in an unshown NSWindow (zero focus steal!)
     var airlockMirrorOk = false
+    var editorCursorSyncOk = false
     if let hostView = PureGpuDesktopView(frame: NSRect(origin: .zero, size: viewport), dpr: dpr) {
         let offscreenWin = NSWindow(
             contentRect: NSRect(origin: .zero, size: viewport),
@@ -535,10 +713,32 @@ private func runSelfTest(args: [String]) -> Int32 {
             cmd.waitUntilCompleted()
         }
         hostView.layout()
+        _ = offscreenWin.makeFirstResponder(hostView.composerField)
+        if let activeEditor = hostView.composerField.currentEditor() as? NSTextView {
+            activeEditor.string = probeText
+            activeEditor.setSelectedRange(NSRange(location: 8, length: 0))
+            if let cmd2 = hostView.engine.commandQueue.makeCommandBuffer() {
+                // Simulate draw-loop pull from active AirlockFieldEditor
+                hostView.composerField.stringValue = activeEditor.string
+                hostView.engine.syncComposerState(text: activeEditor.string, selection: activeEditor.selectedRange(), focused: true)
+                hostView.engine.encodeFrame(into: rpd, commandBuffer: cmd2, viewportPt: viewport, dt: 1.0 / 60.0)
+                cmd2.commit()
+                cmd2.waitUntilCompleted()
+            }
+            let clickPt = CGPoint(x: hostView.composerField.frame.minX + 24, y: hostView.composerField.frame.midY)
+            let hitView = hostView.hitTest(clickPt)
+            editorCursorSyncOk =
+                (activeEditor === hostView.airlockEditor) &&
+                (hostView.airlockEditor.shouldDrawInsertionPoint == false) &&
+                (hostView.composerField.alphaValue == 0.0) &&
+                (hitView != nil) &&
+                (hostView.engine.composerSelectionUtf16.location == 8)
+        }
         let childrenCount = hostView.accessibilityChildren()?.count ?? 0
         airlockMirrorOk = !hostView.composerField.frame.isEmpty && childrenCount >= 8
         offscreenWin.close()
     }
+    let cursorTrackingOk = caretGeomOk && editorCursorSyncOk
 
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
@@ -619,7 +819,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         nonBlackRatio > 0.25 &&
         brightInk > 5000 &&
         accentPx > 5000 &&
-        airlockMirrorOk
+        airlockMirrorOk &&
+        cursorTrackingOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -637,6 +838,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         brightGlyphOrRimPixels: brightInk,
         accentPixels: accentPx,
         windowAirlockMirrorVerified: airlockMirrorOk,
+        composerCursorTrackingVerified: cursorTrackingOk,
         telemetry: snap
     )
 

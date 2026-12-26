@@ -185,11 +185,50 @@ final class PureGpuDesktopEngine {
     var theme: DesktopTheme = .psionic
     var permissionMode: PermissionMode = .bypassPermissions
     var reducedMotion: Bool = false
+    var windowTrafficLightsInsetPt: Float = 0
 
-    // Composer airlock state
-    var composerText: String = ""
-    var isComposerFocused: Bool = false
+    // Composer airlock + exact UTF-16 cursor/selection state
+    var composerText: String = "" {
+        didSet {
+            if composerText != oldValue {
+                let nsLen = (composerText as NSString).length
+                let clampedLoc = min(max(0, composerSelectionUtf16.location), nsLen)
+                let clampedLen = min(max(0, composerSelectionUtf16.length), nsLen - clampedLoc)
+                composerSelectionUtf16 = NSRange(location: clampedLoc, length: clampedLen)
+                if composerText.isEmpty { composerScrollX = 0 }
+                lastCaretActivityAt = simClock
+            }
+        }
+    }
+    var composerSelectionUtf16: NSRange = NSRange(location: 0, length: 0) {
+        didSet {
+            if composerSelectionUtf16 != oldValue {
+                lastCaretActivityAt = simClock
+            }
+        }
+    }
+    var isComposerFocused: Bool = false {
+        didSet {
+            if isComposerFocused != oldValue {
+                lastCaretActivityAt = simClock
+            }
+        }
+    }
+    private(set) var composerScrollX: Float = 0
+    private var lastCaretActivityAt: Double = 0
     private(set) var hitComposerInputRect: CGRect = .zero
+    private(set) var hitComposerTextInnerRect: CGRect = .zero
+    private(set) var lastComposerCaretRectPt: CGRect = .zero
+
+    func syncComposerState(text: String, selection: NSRange, focused: Bool) {
+        let nsLen = (text as NSString).length
+        let loc = min(max(0, selection.location), nsLen)
+        let len = min(max(0, selection.length), nsLen - loc)
+        let clamped = NSRange(location: loc, length: len)
+        if composerText != text { composerText = text }
+        if composerSelectionUtf16 != clamped { composerSelectionUtf16 = clamped }
+        if isComposerFocused != focused { isComposerFocused = focused }
+    }
 
     // Clock & telemetry
     private var simClock: Double = 0.0
@@ -1262,15 +1301,18 @@ final class PureGpuDesktopEngine {
         pushSlab(x: 0, y: 0, w: vw, h: headerH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.88), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
         pushSlab(x: 0, y: headerH - 1, w: vw, h: 1, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.24), accent: cAccent, radius: 0, kind: 6, border: 0)
 
-        // App glyph + Title
-        pushSlab(x: 20, y: 15, w: 26, h: 26, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 7, kind: 2, border: 0.55)
-        pushSlab(x: 25, y: 20, w: 16, h: 16, clip: fullClip, fill: cAccent, accent: cIce, kind: 7, morph: 0.0)
-        pushText("Psionic Code", x: 54, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
+        // App glyph + Title (shifted cleanly past macOS traffic lights when hosted in fullSizeContentView)
+        let brandX: Float = 20 + windowTrafficLightsInsetPt
+        pushSlab(x: brandX, y: 15, w: 26, h: 26, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 7, kind: 2, border: 0.55)
+        pushSlab(x: brandX + 5, y: 20, w: 16, h: 16, clip: fullClip, fill: cAccent, accent: cIce, kind: 7, morph: 0.0)
+        pushText("Psionic Code", x: brandX + 34, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
 
+        let titleW = atlas.measureWidth("Psionic Code", style: .sansTitle)
         let subTag = "Coalesce Pure-GPU"
         let subW = atlas.measureWidth(subTag, style: .monoStat) + 14
-        pushSlab(x: 168, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.32)
-        pushText(subTag, x: 175, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+        let subX = brandX + 34 + titleW + 10
+        pushSlab(x: subX, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.32)
+        pushText(subTag, x: subX + 7, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
 
         // Right-aligned HUD Stat + Permission Mode Chip + Theme Switcher Pills
         let hudStat = "\(Int(min(120, max(1, smoothedFps))))fps · 3p · \(atlas.glyphCount)g"
@@ -1333,28 +1375,102 @@ final class PureGpuDesktopEngine {
         let sendW: Float = 84
         let inputW: Float = vw - 40 - sendW - 10
         let inputH: Float = 42
+        let textPadX: Float = 14
+        let textOriginX: Float = inputX + textPadX
+        let usableTextW: Float = max(inputW - textPadX * 2, 60)
+
+        let bodyMetrics = atlas.verticalMetrics(for: .sansBody)
+        let composerBaselineY: Float = ((inputY + (inputH + bodyMetrics.capHeight) * 0.5) * dpr).rounded() / dpr
+        let caretH: Float = ((bodyMetrics.ascent + bodyMetrics.descent + 2.0) * dpr).rounded() / dpr
+        let caretY: Float = ((composerBaselineY - bodyMetrics.ascent - 1.0) * dpr).rounded() / dpr
 
         pushSlab(
             x: inputX, y: inputY, w: inputW, h: inputH,
             clip: fullClip, fill: cWell, accent: cAccent,
             radius: 12, kind: 1, border: isComposerFocused ? 0.76 : 0.30
         )
-        let placeholder = "Ask Psionic Code or stream a GPU prompt..."
-        let displayDraft = composerText.isEmpty ? placeholder : (composerText.count > 76 ? "…" + String(composerText.suffix(75)) : composerText)
-        pushText(
-            displayDraft,
-            x: inputX + 14,
-            baselineY: inputY + 26.5,
-            style: .sansBody,
-            color: composerText.isEmpty ? cMuted : cInk,
-            clip: SIMD4<Float>(inputX + 8, inputY, inputX + inputW - 10, inputY + inputH)
-        )
-        if isComposerFocused && sin(Float(simClock) * 6.5) > 0 {
-            let caretX = inputX + 14 + (composerText.isEmpty ? 0 : atlas.measureWidth(displayDraft, style: .sansBody)) + 2
-            pushSlab(x: min(caretX, inputX + inputW - 14), y: inputY + 12, w: 1.8, h: 18, clip: fullClip, fill: cAccent, accent: cIce, radius: 1, kind: 6, border: 0)
+
+        let textClip = SIMD4<Float>(inputX + 10, inputY + 2, inputX + inputW - 10, inputY + inputH - 2)
+        let nsDraftLen = (composerText as NSString).length
+        let selLoc = min(max(0, composerSelectionUtf16.location), nsDraftLen)
+        let selLen = min(max(0, composerSelectionUtf16.length), nsDraftLen - selLoc)
+        let caretUtf16 = selLoc + selLen
+        let caretAdvancePt = composerText.isEmpty ? 0 : atlas.measureUtf16Prefix(composerText, utf16Count: caretUtf16, style: .sansBody)
+        let totalDraftW = composerText.isEmpty ? 0 : atlas.measureWidth(composerText, style: .sansBody)
+
+        if totalDraftW <= usableTextW - 4 {
+            composerScrollX = 0
+        } else {
+            if caretAdvancePt - composerScrollX > usableTextW - 4 {
+                composerScrollX = caretAdvancePt - (usableTextW - 4)
+            } else if caretAdvancePt - composerScrollX < 0 {
+                composerScrollX = max(0, caretAdvancePt)
+            }
+            composerScrollX = min(max(0, composerScrollX), max(0, totalDraftW - (usableTextW - 4)))
         }
+
+        // Render selection highlight slab behind glyphs when text is selected (e.g. Cmd+A or drag)
+        if isComposerFocused && selLen > 0 && !composerText.isEmpty {
+            let selStartX = textOriginX + atlas.measureUtf16Prefix(composerText, utf16Count: selLoc, style: .sansBody) - composerScrollX
+            let selEndX = textOriginX + atlas.measureUtf16Prefix(composerText, utf16Count: selLoc + selLen, style: .sansBody) - composerScrollX
+            let sx = max(textClip.x, selStartX)
+            let ex = min(textClip.z, selEndX)
+            if ex > sx + 0.5 {
+                pushSlab(
+                    x: sx, y: caretY, w: ex - sx, h: caretH,
+                    clip: textClip,
+                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.28),
+                    accent: cAccent, radius: 3, kind: 6, border: 0.35
+                )
+            }
+        }
+
+        let placeholder = "Ask Psionic Code or stream a GPU prompt..."
+        if composerText.isEmpty {
+            pushText(
+                placeholder,
+                x: textOriginX,
+                baselineY: composerBaselineY,
+                style: .sansBody,
+                color: cMuted,
+                clip: textClip
+            )
+        } else {
+            pushText(
+                composerText,
+                x: textOriginX - composerScrollX,
+                baselineY: composerBaselineY,
+                style: .sansBody,
+                color: cInk,
+                clip: textClip
+            )
+        }
+
+        let snappedCaretX = ((textOriginX + caretAdvancePt - composerScrollX) * dpr).rounded() / dpr
+        let clampedCaretX = min(max(snappedCaretX, textOriginX), inputX + inputW - textPadX)
+        lastComposerCaretRectPt = CGRect(x: CGFloat(clampedCaretX), y: CGFloat(caretY), width: 1.8, height: CGFloat(caretH))
+
+        if isComposerFocused && selLen == 0 {
+            let idleSec = Float(max(0, simClock - lastCaretActivityAt))
+            let blinkVisible = reducedMotion || (idleSec < 0.48) || (sin((idleSec - 0.48) * 6.0) >= -0.15)
+            if blinkVisible {
+                pushSlab(
+                    x: clampedCaretX, y: caretY, w: 1.8, h: caretH,
+                    clip: textClip, fill: cAccent, accent: cIce, radius: 0.9, kind: 6, border: 0
+                )
+            }
+        }
+
         registerHit(.composerInput, x: inputX, y: inputY, w: inputW, h: inputH, role: .textField, label: "Prompt composer")
         hitComposerInputRect = CGRect(x: CGFloat(inputX), y: CGFloat(inputY), width: CGFloat(inputW), height: CGFloat(inputH))
+        let editorHeight: Float = max(ceil(bodyMetrics.ascent + bodyMetrics.descent + 4.0), 20.0)
+        let editorY: Float = inputY + (inputH - editorHeight) * 0.5
+        hitComposerTextInnerRect = CGRect(
+            x: CGFloat(textOriginX),
+            y: CGFloat(editorY),
+            width: CGFloat(usableTextW),
+            height: CGFloat(editorHeight)
+        )
 
         let sendX = inputX + inputW + 10
         let hovSend: Float = hoveredHit == .sendButton ? 0.25 : 0
