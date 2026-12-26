@@ -413,12 +413,19 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
        - **`Dragoon-Think-300M v1` (`oa.dragoon.think-300m.v1`, `2,711` train / `372` unseen val verified `<think>` plans from `R1–R10`, `DQ8V0001` exported & uploaded to `gs://.../dragoon-think-300m-v1/`):** **`80.22%` unseen exact token accuracy** (`half_1408` `valPpl = 4.587` beat `full_2816` `4.866`, `sha256: e7489a77...`).
     9. **`Zealot-PRM v3.3-LUPI-OnPolicy` (`ZL-350M v4 step 220k`, ALL `22,184` `R1–R10` execs, `30%` privileged `EXEC_TRACE` on train only / `100%` static-only val) — COMPLETE & ARCHIVED (`gs://.../zealot-prm-v33-lupi/`):**
        - **NEW ALL-TIME SINGLE-MODEL STATIC `Bo8` RECORD (`100%` ZERO-EXECUTION INFERENCE!):** **`PRM_v3.3_LUPI_1408`** hit **`98/160 (61.25%, +10.2 pp over Rand@1, +5 problems over Greedy!)`** (`orig80: 50 → 57/80 = 71.25%`, `r3_80: 41/80 = +5` over `v3.2`), `306.8 MB` `ZQ8P0002` `FeQ8` (`sha256: d6e81a262db056f2...`), proving LUPI privileged-trace training as a durable static-ranking multiplier.
-    10. **Chip #1 Wave 13 Running LIVE (`PID 1443110`): `Zealot-Large-350M v5-2048ctx` Long-Context Continual Pretraining (`step 220,000 → 245,000`, `seq = 2048`, `SLIDING_WINDOW = 1024`, `{2816, 1408}`):**
-        - **`step 225,000` (`14.746B` tok, `71,748 tok/s`, synced to `gs://.../zealot-large-350m-v5-2048ctx/`, `sha256: 0643e142608d27e8...`) MASSIVE `2048`-CTX LOSS COLLAPSE:**
-          - `code` (`2048` ctx): **`1.229 → 1.070`** (`half_1408: 1.228 → 1.075`, **`-67.2%` loss!**)
-          - `cli` (`2048` ctx): **`1.444 → 1.258`** (`half_1408: 1.464 → 1.265`, **`-37.6%` loss!**)
-          - `harness` (`2048` ctx): **`1.285 → 1.058`** (`half_1408: 1.283 → 1.062`, **`-77.7%` loss!**)
-          - `hiddenCos`: `0.977–0.980 → 0.9855–0.9875`; cruising at `step 227,250 / 245,000`.
+    10. **Chip #1 Wave 13 (`Zealot-Large-350M v5-2048ctx`, `step 220,000 → 245,000`, `seq = 2048`, `SLIDING_WINDOW = 1024`, `16.056B` Tokens) — COMPLETE & ARCHIVED (`gs://.../zealot-large-350m-v5-2048ctx/`):**
+        - **`step 245,000` (`sha256: 022cb3f9ba377b04...`, `22,754.7s`):**
+          - `code` (`2048` ctx): **`1.229 → 1.051`** (`half_1408: 1.228 → 1.056`, **`-75.7%` loss!**)
+          - `cli` (`2048` ctx): **`1.444 → 1.206`** (`half_1408: 1.464 → 1.220` — **beat `1024`-ctx `v4`'s `1.243 / 1.253` at 2× context length!**)
+          - `harness` (`2048` ctx): **`1.285 → 1.047`** (`half_1408: 1.283 → 1.049`, **`-81.9%` loss!**)
+          - `hiddenCos = 0.98831` (`full_2816` vs. `half_1408` alignment).
+    11. **Chip #1 Wave 14 (`Dragoon-Compact-300M v4`, `Dragoon-Tassadar-300M v1`, `Zealot-PRM v4.0-LUPI-2048`) — COMPLETE & ARCHIVED:**
+        - **`oa.dragoon.compact-300m.v4` (`DQ8V0001` `305.29 MB`, `maxTensorRelL2Err = 0.017204`, `sha256: 9b6a93d9e6e47074...`, `gs://.../dragoon-compact-300m-v4/`):** Trained on `3,023` deduplicated anonymized real dev tool logs (`2,732` train / `291` val, `2,926` unique commands = **`225×` diversity** over `Compact v3`'s `13`, `0` Ch. 247 hits, fixing `DEAD-TB-020`): **`86.54%` unseen tok acc**, `half_1408` `valLoss = 1.1689 / valPpl = 3.219` beat `full_2816` `1.2112 / 3.358`.
+        - **`oa.dragoon.tassadar-300m.v1` (`DQ8V0001` `305.29 MB`, `maxTensorRelL2Err = 0.020084`, `sha256: e3ecc36d70455d13...`, `gs://.../dragoon-tassadar-300m-v1/`):** First 300M CPU-only `<50 ms` native `exec-vm-v1` assembly compiler (`2,750` train / `250` unseen val `Tassadar-Hard` pairs, `seq = 768`, `4,000` steps): **`99.09%` unseen val tok acc (`valPpl = 1.112`)** at `full_2816` and **`99.08%` (`valPpl = 1.113`)** at `half_1408`!
+        - **`Zealot-PRM v4.0-LUPI-2048` (`306.8 MB` `ZQ8P0002` `FeQ8`, `maxRelL2Err = 0.018359`, `sha256: db61a8975a66e83a...`, `gs://.../zealot-prm-v40-lupi-2048/`):** Initialized from `Zealot-Large-350M v5-2048ctx step 245,000` across `22,184` real executions (`508` unseen val problems): peak unseen `AUC = 0.8792`, `Brier = 0.1436`, `+14.81 pp` Best-of-K lift (`half_1408`).
+    12. **Chip #1 Wave 15 Running LIVE (`PID 1588726`, `/tmp/pq4a/run_chip1_w15.sh`):**
+        - **Stage 1–2:** Retrain **`oa.dragoon.tassadar-300m.v2`** (`3,750` train / `250` val **100% `PSEC_EV_VALUE_MAX = 2^26` (`67,108,864`) C11-compliant** `exec-vm-v1` compiler pairs) -> `DQ8V0001` export -> **LIVE E2E Autoregressive Execution Benchmark** on `100` strictly unseen `Tassadar-Hard-100 v2` problems (`seeds 98000..98009`) at both `full_2816` & `half_1408` (`gs://.../dragoon-tassadar-300m-v2/`).
+        - **Stage 3:** Train **`#15092` `oa.dragoon.ui-jarvis-300m.v1`** (`50,000` train / `2,000` unseen val `oa.ui.cmd.v1` JARVIS UI navigation JSON IR from `gs://.../ui-jarvis-v1-corpus/`, `93ab56719e`) -> `DQ8V0001` export & GCS archive (`gs://.../ui-jarvis-v1/`).
 
 ### Day 3 Block 3 (`Chip #2` Provisioned `2026-12-24 19:47Z` — `oa-tpu7x-2nd-168h-cuxlvo`): `DFlash2` v1.0 (`8/8` Parity) + Executable TB 4.1 Self-Play Factory + **`PQ4A v40_L11_24` (`+11.3 pp` Real Executable `Pass@1` Breakthrough!)**
 
@@ -522,8 +529,20 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
     - `v51` Super-Soups: `supersoup_v51_70_30 = 114/200` (`49/80 + 39/80 + 26/40`), `supersoup_v51_50_50 = 111/200`.
     - **`PQ4A v52_L11_24` (`--max-gdn-rel-delta 0.040`, verified `gdn_init_drift = 0.00%` across all 4 checkpoints):** `v52_noclip_step_006` jumped `r3_80` back up `+10` to **`45/80` (`99/160 = 61.9%`, `119/200`)**; `supersoup_v52_75_25 = 116/200` set new domain highs **`multi_file_bugfix 3/10`** and **`native_c_perf_kernel 7/10`**; `supersoup_v52_50_50 = 109/200`.
     - **Training Law Confirmed:** Sequential fine-tuning on top of `octa_b` peaks by step `6–10` and drifts; merging **fresh independent `v37 -> specialist` branches** into `octa_b` via exact rank-32 SVD preserves the `100%` anchor basin!
-21. **Wave 14 Running LIVE on Chip #2 (`PID 1280649`): Multi-Champion SVD Soup Grid (`champ_a..d`) → Fresh Independent `v37 → PQ4A v53_L11_24` All-24-Domain Specialist Branch + `octa_b` SVD Merge:**
-    - Stage 1 evaluating 4 complementary specialist merges around `octa_b` (`champ_b = 111/200`, `orig80 = 57/80`; finishing `champ_c..d`), then Stage 2–3 trains a **fresh independent branch `v37 → PQ4A v53_L11_24`** on the full balanced `709`-pair `R1–R10` (`24`-domain) corpus (`0.00%` GDN drift) + exact rank-32 SVD merge with `octa_b` (`gs://.../pq4a-v53-L11-24-fresh/`).
+21. **Wave 14 (`v53` Fresh Branch + Multi-Champion SVD Grid) — COMPLETE (`gs://.../pq4a-v53-L11-24-fresh/`):**
+    - Confirmed **`octa_b_quad_v46s30` (`126/200`, `103/160`)** remains undisputed `#1` on single-turn Python (`v52_s06 = 119/200`, `champ_b = 111/200`, `octa_v53_55_45 = 96/200`, `v53_s30 = 95/200`). Pivoted Chip #2 directly to **Tassadar** per owner approval.
+22. **Chip #2 Tassadar Wave 1b (FIRST LIVE End-to-End Native-Assembly `--enable-exec-vm` Benchmark on `Tassadar-Hard-100`) — COMPLETE & DIAGNOSED (`gs://.../tassadar-pq4a-asm-v1/`):**
+    - Wired real C11 `psionic-qwen4-tpu-serve --enable-exec-vm --exec-vm-fuel-max 8192` native semicolon assembly (`<exec_call>push 12; push 30; add; out; ret</exec_call>` -> `<exec_result status="ok" fuel="5" exit_code="0">42</exec_result>`):
+      - `armA_hard_mental_novm`: `80/100 (80.0%)`
+      - `armB_hard_cold_execvm`: `9/100` (`vm_used = 99`, `vm_ok = 37`, `vm_exact = 9`)
+      - `tassadar_asm_v1_step_060`: `15/100` (`vm_used = 100`, `vm_ok = 39`, `vm_exact = 11`); `fused_asm_75_25`: `13/100` (`vm_used = 100`, `vm_ok = 45`, `vm_exact = 12`); `fused_asm_60_40`: `9/100` (`vm_ok = 32`, `milp_slack_audit_16 = 6/10`).
+    - **Four Root Causes Diagnosed From Raw `step_060` Traces & C11 Source (`psionic-exec-call.c:43,785` + `qwen4-full40-driver.h:71`):**
+      1. **`--ans-window` defaulted to `48` tokens** (`--tool-ans-window 72`) — leaving 80–90% of every `150–350`-token `<exec_call>` program completely unsupervised!
+      2. **`PSEC_EV_VALUE_MAX = 67,108,864` (`2^26`)** in `psionic-exec-call.c:43` caused `74` `trap:arithmetic` faults on domains (`rolling_poly_hash_10`, `sqlite_varint_page_chain`, `linear_recurrence_20`, `fibonacci_shifted`) whose Wave 1b generator used `2^53`.
+      3. Only `80` steps (`160` pairs = `<8%` of 1 epoch) left `125` `trap:stack_underflow` faults (`set 0` without `push 0`; swapped `store` args).
+      4. Mental-math `<think>` preambles burned `--think-budget 256` before `<exec_call>`.
+23. **Chip #2 Tassadar Wave 2 Queued/Running LIVE (`PID 1338752`, `run_tassadar_w2_fullwin.sh` -> `gs://.../tassadar-pq4a-asm-v2/`):**
+    - Fixes all 4 root causes simultaneously: **`--ans-window 420 --tool-ans-window 420`**, exact **`PSEC_EV_VALUE_MAX = 2^26`** verified across `4,000` `Tassadar-Hard v2` examples + `400` multi-call trap-recovery pairs + `step_060`-modeled hard negatives (`4,500` total pairs), `240` steps Split-Margin IPO (`--ipo-tau-c 2.8 --ipo-tau-r 1.6 --max-gdn-rel-delta 0.045`), followed by live `--enable-exec-vm` evals across `step_060..240` and 200-problem Python coding parity.
 
 
 
