@@ -1,25 +1,27 @@
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import { createCoalesceSiteApp, EFFUSE_EXPORTED_FIELDS } from "../bootstrap/app.ts"
+import { createCoalesceSiteApp } from "../bootstrap/app.ts"
 import { findGuideByRawSlug, loadDocsCatalog, SITE_ROOT } from "../bootstrap/docsCatalog.ts"
 import {
-  buildWorkflowTableDump,
-  INITIAL_WORKFLOW_SIM_STATE,
-  stepWorkflowSimulation
-} from "../src/demos/WorkflowSimulator.ts"
+  INITIAL_OTA_SIM_STATE,
+  stepOtaSimulation,
+  updateOtaDraftState
+} from "../src/demos/OtaPmu1Simulator.ts"
+import {
+  evaluatePsionicGovernor,
+  INITIAL_PSIONIC_GOVERNOR_STATE
+} from "../src/demos/PsionicGovernorSimulator.ts"
 import { resolveDocMarkdownHref } from "../src/docs/markdownRenderer.ts"
 import {
-  evaluatePrecognitionIsomorphic,
-  INITIAL_PRECOGNITION_FORM
+  DEMO_RUNTIME_FINGERPRINT,
+  evaluateBridgeAdmit,
+  INITIAL_BRIDGE_ADMIT_REQUEST,
+  presetToBridgeAdmitRequest,
+  type BridgeAdmitReceipt
 } from "../src/shared/demoSchemas.ts"
-import { PRERENDERED_DOC_ALIAS_SLUGS } from "../src/shared/pageSchema.ts"
-import {
-  evaluatePsionicAndCanaryInspection,
-  EXPORTED_FIELDS_34,
-  PLANTED_CANARIES
-} from "../src/shared/telemetryScrubber.ts"
 
 const FORBIDDEN_CLIENT_SERVER_TOKENS = [
   "node:sqlite",
@@ -43,18 +45,13 @@ function walkDistFiles(dir: string): Array<string> {
   return out
 }
 
-describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite Docs & Purity Gate", () => {
+describe("apps/coalesce-site Standalone Coalesce Site, 14-Guide Docs & Purity Gate", () => {
   const siteApp = createCoalesceSiteApp()
 
-  it("composes CoalesceApp.define with @openagentsinc/effuse/server primitives and 34-field telemetry parity", () => {
+  it("validates CoalesceApp.define boot with 0 issues and serves GET /up 200 JSON", async () => {
     expect(siteApp.validateBoot()).toEqual([])
     expect(siteApp.options.themes?.defaultTheme).toBe("psionic")
-    expect(siteApp.listWorkflows()).toEqual([{ name: "billing.credit-grant" }])
-    expect(EFFUSE_EXPORTED_FIELDS.length).toBe(34)
-    expect(EXPORTED_FIELDS_34).toEqual(EFFUSE_EXPORTED_FIELDS)
-  })
 
-  it("serves GET /up pre-middleware health probe with 200 JSON", async () => {
     const res = await siteApp.handle(
       new Request("https://coalesce.openagents.com/up", { method: "GET" })
     )
@@ -63,7 +60,7 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
     expect(body).toEqual({ ok: true, status: "up" })
   })
 
-  it("renders 2-layer Coalesce + Effuse SSR HTML across /, /docs, /docs/effuse, /docs/effuse-overview, /docs/workflows, and /docs/ui-themes with 0 Protomolecule", async () => {
+  it("renders Coalesce SSR HTML across /, /docs, /docs/architecture, /docs/gpu-and-3d, /docs/ota-pmu1, and /docs/ui-themes with 0 Protomolecule", async () => {
     const homeRes = await siteApp.handle(
       new Request("https://coalesce.openagents.com/", { method: "GET" })
     )
@@ -71,14 +68,16 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
     const homeHtml = await homeRes.text()
     expect(homeHtml).toContain('data-color-theme="psionic"')
     expect(homeHtml).toContain('id="__COALESCE_PAGE__"')
-    expect(homeHtml).toContain("Built on Effuse (full-stack Effect v4) + Coax + Psionic")
-    expect(homeHtml).toContain("Full-stack and native apps.")
+    expect(homeHtml).toContain("GPU + #authority Coax + 3-Tier Psionic + Native Shells")
+    expect(homeHtml).toContain("Native GPU and ML.")
     expect(homeHtml).toContain("npx @openagentsinc/coalesce-cli new my-app --fullstack")
-    expect(homeHtml).toContain("npx @openagentsinc/effuse-cli new my-app --fullstack")
+    expect(homeHtml).toContain("https://effuse.openagents.com")
+    expect(homeHtml).toContain("https://effuse.openagents.com/docs")
+    expect(homeHtml).toContain("Built on Effuse")
     expect(homeHtml).toContain("effect-native-audit.md")
-    expect(homeHtml).toContain("Schema Precognition")
-    expect(homeHtml).toContain("5-Table Durable Workflows")
+    expect(homeHtml).toContain("Dual-Plane Bridge")
     expect(homeHtml).toContain("3-Tier PsionicService")
+    expect(homeHtml).toContain("PMU1 Signed OTA")
     expect(homeHtml.toLowerCase()).not.toContain("protomolecule")
     expect(homeHtml).not.toContain("Sign in")
 
@@ -88,58 +87,34 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
     expect(docsRes.status).toBe(200)
     const docsHtml = await docsRes.text()
     expect(docsHtml).toContain('data-color-theme="psionic"')
-    expect(docsHtml).toContain("npx @openagentsinc/coalesce-cli new my-app --fullstack")
-    expect(docsHtml).toContain("effect-native-audit.md")
-    // Verify package/layer filter pills on /docs
+    expect(docsHtml).toContain("Filter 14 guides")
     expect(docsHtml).toContain('data-testid="docs-filter-all"')
     expect(docsHtml).toContain('data-testid="docs-filter-coalesce"')
-    expect(docsHtml).toContain('data-testid="docs-filter-effuse"')
     expect(docsHtml).toContain('data-testid="docs-filter-ui"')
+    expect(docsHtml).toContain('data-testid="docs-effuse-external-link"')
+    expect(docsHtml).toContain("https://effuse.openagents.com/docs")
     expect(docsHtml.toLowerCase()).not.toContain("protomolecule")
 
-    for (const effusePath of ["/docs/effuse", "/docs/effuse-overview"]) {
-      const effuseRes = await siteApp.handle(
-        new Request(`https://coalesce.openagents.com${effusePath}`, { method: "GET" })
+    for (const docPath of [
+      "/docs/architecture",
+      "/docs/gpu-and-3d",
+      "/docs/ota-pmu1",
+      "/docs/ui-themes"
+    ]) {
+      const res = await siteApp.handle(
+        new Request(`https://coalesce.openagents.com${docPath}`, { method: "GET" })
       )
-      expect(effuseRes.status).toBe(200)
-      const effuseHtml = await effuseRes.text()
-      expect(effuseHtml).toContain("Effuse Framework Documentation")
-      expect(effuseHtml).toContain("npx @openagentsinc/effuse-cli new my-app --fullstack")
-      expect(effuseHtml.toLowerCase()).not.toContain("protomolecule")
-    }
-
-    const wfRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/docs/workflows", { method: "GET" })
-    )
-    expect(wfRes.status).toBe(200)
-    const wfHtml = await wfRes.text()
-    expect(wfHtml).toContain("Durable 5-Table Workflows")
-    expect(wfHtml).toContain("workflow_runs")
-    expect(wfHtml).toContain("workflow_steps")
-    expect(wfHtml.toLowerCase()).not.toContain("protomolecule")
-
-    const uiThemesRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/docs/ui-themes", { method: "GET" })
-    )
-    expect(uiThemesRes.status).toBe(200)
-    const uiThemesHtml = await uiThemesRes.text()
-    expect(uiThemesHtml).toContain("Psionic Sans")
-    expect(uiThemesHtml.toLowerCase()).not.toContain("protomolecule")
-
-    for (const coalescePath of ["/docs/architecture", "/docs/coax-authority", "/docs/ota-pmu1"]) {
-      const cRes = await siteApp.handle(
-        new Request(`https://coalesce.openagents.com${coalescePath}`, { method: "GET" })
-      )
-      expect(cRes.status).toBe(200)
-      const cHtml = await cRes.text()
-      expect(cHtml).toContain('data-color-theme="psionic"')
-      expect(cHtml.toLowerCase()).not.toContain("protomolecule")
+      expect(res.status, `Expected 200 for ${docPath}`).toBe(200)
+      const html = await res.text()
+      expect(html).toContain('data-color-theme="psionic"')
+      expect(html).toContain('id="__COALESCE_PAGE__"')
+      expect(html.toLowerCase()).not.toContain("protomolecule")
     }
   })
 
   it("supports X-Coalesce: true JSON client visits and 409 X-Coalesce-Location version handoff", async () => {
     const visitRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/docs/workflows", {
+      new Request("https://coalesce.openagents.com/docs/ota-pmu1", {
         method: "GET",
         headers: {
           "X-Coalesce": "true",
@@ -155,12 +130,12 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
       readonly props: { readonly route: string; readonly activeGuideSlug: string }
     }
     expect(envelope.component).toBe("CoalesceSiteApp")
-    expect(envelope.url).toBe("/docs/workflows")
+    expect(envelope.url).toBe("/docs/ota-pmu1")
     expect(envelope.props.route).toBe("docs")
-    expect(envelope.props.activeGuideSlug).toBe("workflows")
+    expect(envelope.props.activeGuideSlug).toBe("ota-pmu1")
 
     const mismatchRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/docs/workflows", {
+      new Request("https://coalesce.openagents.com/docs/ota-pmu1", {
         method: "GET",
         headers: {
           "X-Coalesce": "true",
@@ -169,64 +144,68 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
       })
     )
     expect(mismatchRes.status).toBe(409)
-    expect(mismatchRes.headers.get("x-coalesce-location")).toContain("/docs/workflows")
+    expect(mismatchRes.headers.get("x-coalesce-location")).toContain("/docs/ota-pmu1")
   })
 
-  it("serves all 3 offline documentation suites (@openagentsinc/coalesce, @openagentsinc/effuse, @openagentsinc/ui) with 0 slug collisions", async () => {
+  it("indexes exact 14 Coalesce + UI guides (0 duplicated Effuse guides) and rewrites ../../effuse/docs/* links to https://effuse.openagents.com/docs/*", async () => {
     const catalog = loadDocsCatalog()
     const coalesceGuides = catalog.guides.filter(
       (g) => g.sourcePackage === "@openagentsinc/coalesce"
     )
-    const effuseGuides = catalog.guides.filter(
-      (g) => g.sourcePackage === "@openagentsinc/effuse"
-    )
     const uiGuides = catalog.guides.filter((g) => g.sourcePackage === "@openagentsinc/ui")
+    const effuseGuides = catalog.guides.filter(
+      (g) => (g.sourcePackage as string) === "@openagentsinc/effuse"
+    )
 
-    expect(coalesceGuides.length).toBe(9)
-    expect(effuseGuides.length).toBe(37)
-    expect(uiGuides.length).toBe(5)
-    expect(catalog.guides.length).toBe(51)
+    expect(coalesceGuides.map((g) => g.slug)).toEqual([
+      "documentation",
+      "architecture",
+      "gpu-and-3d",
+      "coax-authority",
+      "psionic-ai",
+      "native-bridge",
+      "ota-pmu1",
+      "testing-coalesce",
+      "upgrade"
+    ])
+    expect(uiGuides.map((g) => g.slug)).toEqual([
+      "ui-documentation",
+      "ui-themes",
+      "ui-components",
+      "ui-gpu-canvas",
+      "ui-pure-gpu-3d"
+    ])
+    expect(effuseGuides.length).toBe(0)
+    expect(catalog.guides.length).toBe(14)
 
-    // Strictly 0 slug collisions across all 3 suites
-    const slugSet = new Set(catalog.guides.map((g) => g.slug))
-    expect(slugSet.size).toBe(51)
-
-    // Verify clean slug resolution across both layers & UI
     expect(findGuideByRawSlug("documentation")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("architecture")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("coax-authority")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("ota-pmu1")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("testing-coalesce")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("coalesce-upgrade")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("effuse")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("effuse-overview")?.slug).toBe("effuse")
-    expect(findGuideByRawSlug("effuse-documentation")?.slug).toBe("effuse")
-    expect(findGuideByRawSlug("workflows")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("routing")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("database")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("models")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("ai")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("upgrade")?.sourcePackage).toBe("@openagentsinc/effuse")
-    expect(findGuideByRawSlug("gpu-and-3d")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("psionic-ai")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("native-bridge")?.sourcePackage).toBe("@openagentsinc/coalesce")
-    expect(findGuideByRawSlug("ui-themes")?.sourcePackage).toBe("@openagentsinc/ui")
+    expect(findGuideByRawSlug("upgrade")?.sourcePackage).toBe("@openagentsinc/coalesce")
+    expect(findGuideByRawSlug("coalesce-upgrade")?.slug).toBe("upgrade")
+    expect(findGuideByRawSlug("ui-gpu-canvas")?.sourcePackage).toBe("@openagentsinc/ui")
+    expect(findGuideByRawSlug("workflows")).toBeUndefined()
 
-    // Verify cross-package Markdown href resolution
     expect(
       resolveDocMarkdownHref("../../effuse/docs/workflows.md#replay", "@openagentsinc/coalesce")
     ).toEqual({
-      href: "/docs/workflows#replay",
-      internalSlug: "workflows",
+      href: "https://effuse.openagents.com/docs/workflows#replay",
+      internalSlug: null,
       anchor: "replay",
-      external: false
+      external: true
     })
     expect(
-      resolveDocMarkdownHref("@openagentsinc/effuse/docs/documentation.md", "@openagentsinc/coalesce")
+      resolveDocMarkdownHref("../../effuse/docs/documentation.md", "@openagentsinc/coalesce")
     ).toEqual({
-      href: "/docs/effuse",
-      internalSlug: "effuse",
+      href: "https://effuse.openagents.com/docs",
+      internalSlug: null,
       anchor: "",
+      external: true
+    })
+    expect(
+      resolveDocMarkdownHref("../../ui/docs/gpu-canvas.md#tier-1", "@openagentsinc/coalesce")
+    ).toEqual({
+      href: "/docs/ui-gpu-canvas#tier-1",
+      internalSlug: "ui-gpu-canvas",
+      anchor: "tier-1",
       external: false
     })
 
@@ -234,145 +213,184 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
       new Request("https://coalesce.openagents.com/docs-index.json", { method: "GET" })
     )
     expect(idxRes.status).toBe(200)
-    const payload = (await idxRes.json()) as { readonly guides: ReadonlyArray<unknown> }
-    expect(payload.guides.length).toBe(catalog.guides.length)
+    const payload = (await idxRes.json()) as {
+      readonly guides: ReadonlyArray<{ readonly sourcePackage: string }>
+    }
+    expect(payload.guides.length).toBe(14)
+    expect(
+      payload.guides.some((g) => g.sourcePackage === "@openagentsinc/effuse")
+    ).toBe(false)
   })
 
-  it("validates POST /api/demo/precognition with 204 No Content and 422 Precognition-Validate-Only parity", async () => {
-    // 1. Valid precognitive keystroke -> 204 No Content + Precognition-Success: true
+  it("validates POST /api/demo/bridge-admit (200 admitted with fnv1a32/runtimeFingerprint + 403/409/422 structured rejections)", async () => {
+    // 1. Admitted CSHM f32 slot + granted RPC -> 200
     const okRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/api/demo/precognition", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Precognition: "true",
-          "Precognition-Validate-Only": "projectSlug"
-        },
-        body: JSON.stringify(INITIAL_PRECOGNITION_FORM)
-      })
-    )
-    expect(okRes.status).toBe(204)
-    expect(okRes.headers.get("precognition")).toBe("true")
-    expect(okRes.headers.get("precognition-success")).toBe("true")
-
-    // 2. Invalid slug + invalid handle, scoped to Precognition-Validate-Only: projectSlug -> 422 with ONLY projectSlug error
-    const badSlugForm = {
-      handle: "bad",
-      projectSlug: "Bad Slug!",
-      tier: "pro" as const
-    }
-    const scoped422 = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/api/demo/precognition", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Precognition: "true",
-          "Precognition-Validate-Only": "projectSlug"
-        },
-        body: JSON.stringify(badSlugForm)
-      })
-    )
-    expect(scoped422.status).toBe(422)
-    const scopedBody = (await scoped422.json()) as {
-      readonly errors: Record<string, ReadonlyArray<string>>
-    }
-    expect(Object.keys(scopedBody.errors)).toEqual(["projectSlug"])
-
-    // Client isomorphic evaluator matches server Precognition-Validate-Only filtering 1:1
-    const clientScoped = evaluatePrecognitionIsomorphic(badSlugForm, {
-      validateOnly: "projectSlug",
-      isSubmit: false,
-      prevHandlerRuns: 0
-    })
-    expect(clientScoped.status).toBe(422)
-    expect(Object.keys(clientScoped.errors)).toEqual(["projectSlug"])
-
-    // 3. Reserved @admin and @effuse handles rejected via refine hook
-    for (const reservedHandle of ["@admin", "@effuse"]) {
-      const reservedRes = await siteApp.handle(
-        new Request("https://coalesce.openagents.com/api/demo/precognition", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Precognition: "true",
-            "Precognition-Validate-Only": "handle"
-          },
-          body: JSON.stringify({
-            handle: reservedHandle,
-            projectSlug: "voice-orb-v2",
-            tier: "starter"
-          })
-        })
-      )
-      expect(reservedRes.status).toBe(422)
-    }
-
-    // 4. Full non-Precognition submit executes handler -> 201 Created
-    const createRes = await siteApp.handle(
-      new Request("https://coalesce.openagents.com/api/demo/precognition", {
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(INITIAL_PRECOGNITION_FORM)
+        body: JSON.stringify(INITIAL_BRIDGE_ADMIT_REQUEST)
       })
     )
-    expect(createRes.status).toBe(201)
-    const createdBody = (await createRes.json()) as {
-      readonly created: boolean
-      readonly telemetryAllowlistFields: number
-    }
-    expect(createdBody.created).toBe(true)
-    expect(createdBody.telemetryAllowlistFields).toBe(34)
-  })
+    expect(okRes.status).toBe(200)
+    const okBody = (await okRes.json()) as BridgeAdmitReceipt
+    expect(okBody.ok).toBe(true)
+    expect(okBody.admitted).toBe(true)
+    expect(okBody.admittedRpcCount).toBe(49)
+    expect(okBody.runtimeFingerprint).toBe(DEMO_RUNTIME_FINGERPRINT)
+    expect(okBody.cshmHeader?.magic).toBe("CSHM")
+    expect(okBody.cshmHeader?.version).toBe(1)
+    expect(okBody.cshmHeader?.headerBytes).toBe(32)
+    expect(okBody.cshmHeader?.fnv1a32Hex).toMatch(/^0x[0-9a-f]{8}$/)
+    expect(okBody.base64ExpansionPct).toBe(0)
 
-  it("verifies Demo B 5-table workflow replay (0 duplicate side effects) and Demo C 34-field PII canary scrubber (0 leaks)", () => {
-    const afterStart = stepWorkflowSimulation(INITIAL_WORKFLOW_SIM_STATE, "start")
-    const afterCrash = stepWorkflowSimulation(afterStart, "replay_crash")
-    expect(afterCrash.duplicateSideEffects).toBe(0)
-    expect(afterCrash.sideEffectsExecuted).toBe(1)
-    expect(afterCrash.stepsReplayedFromSql).toBeGreaterThanOrEqual(1)
+    const localOk = evaluateBridgeAdmit(INITIAL_BRIDGE_ADMIT_REQUEST, {
+      transport: "server-http"
+    })
+    expect(okBody).toEqual(localOk)
 
-    const afterSleep = stepWorkflowSimulation(afterCrash, "sleep_3d")
-    expect(afterSleep.phase).toBe("waiting_token")
-    expect(afterSleep.simClockHours).toBe(72)
-
-    const afterResume = stepWorkflowSimulation(afterSleep, "resume_token")
-    expect(afterResume.phase).toBe("completed")
-    expect(afterResume.duplicateSideEffects).toBe(0)
-    const dump = buildWorkflowTableDump(afterResume)
-    expect(dump.counts.workflow_runs).toBe(1)
-    expect(dump.counts.workflow_steps).toBe(3)
-    expect(dump.counts.workflow_waits).toBe(1)
-    expect(dump.counts.workflow_tokens).toBe(1)
-    expect(dump.counts.workflow_inbox).toBe(1)
-
-    expect(EXPORTED_FIELDS_34.length).toBe(34)
-    for (const profile of ["device_nominal", "thermal_throttled", "cloud_gateway"] as const) {
-      const res = evaluatePsionicAndCanaryInspection({
-        profile,
-        activeCanaries: PLANTED_CANARIES.map((c) => c.id)
+    // 2. Ungranted capability hop chain -> 403
+    const unauthedRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(presetToBridgeAdmitRequest("unauthed_grant"))
       })
-      expect(res.leakedCanaries).toEqual([])
-      for (const canary of PLANTED_CANARIES) {
-        expect(res.exportedSpanJson).not.toContain(canary.rawMarker)
-      }
-    }
+    )
+    expect(unauthedRes.status).toBe(403)
+    const unauthedBody = (await unauthedRes.json()) as BridgeAdmitReceipt
+    expect(unauthedBody.code).toBe("capability_ungranted")
+
+    // 3. Direct non-OpenAgents cloud URL -> 403
+    const badCloudRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...INITIAL_BRIDGE_ADMIT_REQUEST,
+          cloudApiBase: "https://generativelanguage.googleapis.com/v1beta"
+        })
+      })
+    )
+    expect(badCloudRes.status).toBe(403)
+    const badCloudBody = (await badCloudRes.json()) as BridgeAdmitReceipt
+    expect(badCloudBody.code).toBe("cloud_url_forbidden")
+
+    // 4. Unaligned f32 byteLength (97 B) or > 64 MiB or generation <= 0 -> 422
+    const unalignedRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(presetToBridgeAdmitRequest("unaligned_f32"))
+      })
+    )
+    expect(unalignedRes.status).toBe(422)
+    const unalignedBody = (await unalignedRes.json()) as BridgeAdmitReceipt
+    expect(unalignedBody.code).toBe("unaligned_stride")
+
+    const oversizedRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...INITIAL_BRIDGE_ADMIT_REQUEST,
+          byteLength: 67_108_868
+        })
+      })
+    )
+    expect(oversizedRes.status).toBe(422)
+
+    const zeroGenRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...INITIAL_BRIDGE_ADMIT_REQUEST,
+          generation: 0
+        })
+      })
+    )
+    expect(zeroGenRes.status).toBe(422)
+
+    // 5. Stale CSHM generation fence -> 409
+    const staleRes = await siteApp.handle(
+      new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(presetToBridgeAdmitRequest("stale_gen_409"))
+      })
+    )
+    expect(staleRes.status).toBe(409)
+    const staleBody = (await staleRes.json()) as BridgeAdmitReceipt
+    expect(staleBody.code).toBe("stale_generation")
   })
 
-  it("enforces 0 Protomolecule, 0 Effuse/Coalesce server bytes in dist/assets/*.js, and complete .vercel/output/config.json /docs/<slug> overrides", () => {
+  it("verifies 3-Tier PsionicService Escalation Governor (FinishReason::Length drop) and PMU1 2-strike rollback with PSB1 draft preservation", () => {
+    const localTier = evaluatePsionicGovernor(INITIAL_PSIONIC_GOVERNOR_STATE)
+    expect(localTier.activeTier).toBe("LocalOnDevice")
+    expect(localTier.executedTools).toBe(1)
+
+    const pairedTier = evaluatePsionicGovernor({
+      workload: "long_context_code",
+      hwCondition: "nominal",
+      simulateLengthFinish: false
+    })
+    expect(pairedTier.activeTier).toBe("PairedHost")
+
+    const cloudTruncated = evaluatePsionicGovernor({
+      workload: "long_context_code",
+      hwCondition: "jetsam_over_45",
+      simulateLengthFinish: true
+    })
+    expect(cloudTruncated.activeTier).toBe("OpenAgentsCloud")
+    expect(cloudTruncated.endpoint).toBe("https://openagents.com/api/v1")
+    expect(cloudTruncated.finishReason).toBe("length")
+    expect(cloudTruncated.droppedToolCalls).toBe(1)
+    expect(cloudTruncated.executedTools).toBe(0)
+
+    const withCustomDraft = updateOtaDraftState(
+      INITIAL_OTA_SIM_STATE,
+      "Keep shader uniform draft safe"
+    )
+    const staged = stepOtaSimulation(withCustomDraft, "stage_pmu1")
+    expect(staged.stagedBundle).toBe("pmu1-gen-42")
+    const swapped = stepOtaSimulation(staged, "swap_psb1")
+    expect(swapped.activeBundle).toBe("pmu1-gen-42")
+    expect(swapped.composerDraft).toBe("Keep shader uniform draft safe")
+    expect(swapped.psb1Restored).toBe(true)
+
+    const strike1 = stepOtaSimulation(swapped, "inject_bad_wgsl")
+    expect(strike1.strikes).toBe(1)
+    expect(strike1.activeBundle).toBe("pmu1-gen-42")
+    expect(strike1.composerDraft).toBe("Keep shader uniform draft safe")
+
+    const strike2 = stepOtaSimulation(strike1, "second_strike")
+    expect(strike2.strikes).toBe(2)
+    expect(strike2.quarantinedBundle).toBe("pmu1-gen-43")
+    expect(strike2.quarantinedShaderDigest).toBe("sha256:bad_wgsl_43")
+    expect(strike2.activeBundle).toBe("pmu1-gen-42")
+    expect(strike2.composerDraft).toBe("Keep shader uniform draft safe")
+  })
+
+  it("enforces 0 Protomolecule, 0 server bytes in dist/assets/*.js, 15 .vercel/output HTML route overrides, and live Edge bridge-admit.func parity", async () => {
     const distDir = path.join(SITE_ROOT, "dist")
     if (!fs.existsSync(path.join(distDir, "docs-index.json"))) {
-      // Skip dist assertions only if test runs before `pnpm build`; CI/verification runs `pnpm build` first.
       return
     }
     const catalog = loadDocsCatalog()
     expect(fs.existsSync(path.join(distDir, "index.html"))).toBe(true)
     expect(fs.existsSync(path.join(distDir, "docs", "index.html"))).toBe(true)
-    expect(fs.existsSync(path.join(distDir, "docs", "effuse", "index.html"))).toBe(true)
-    expect(fs.existsSync(path.join(distDir, "docs", "effuse-overview", "index.html"))).toBe(true)
-    expect(fs.existsSync(path.join(distDir, "docs", "workflows", "index.html"))).toBe(true)
-    expect(fs.existsSync(path.join(distDir, "docs", "ui-themes", "index.html"))).toBe(true)
+    for (const guide of catalog.guides) {
+      if (guide.slug === "documentation") continue
+      expect(
+        fs.existsSync(path.join(distDir, "docs", guide.slug, "index.html")),
+        `Missing prerendered HTML for /docs/${guide.slug}`
+      ).toBe(true)
+    }
 
     const files = walkDistFiles(distDir)
+    const htmlFiles = files.filter((f) => f.endsWith(".html"))
+    expect(htmlFiles.length).toBe(15)
+
     const jsAssets = files.filter(
       (f) => f.includes(`${path.sep}assets${path.sep}`) && f.endsWith(".js")
     )
@@ -399,40 +417,91 @@ describe("apps/coalesce-site 2-Layer Coalesce -> Effuse Full-Stack App, 3-Suite 
       }
     }
 
-    // Ensure `.vercel/output/config.json` exists and maps every prerendered `/docs/<slug>` HTML file cleanly
-    const vercelConfigPath = path.join(SITE_ROOT, ".vercel", "output", "config.json")
-    if (!fs.existsSync(vercelConfigPath)) {
+    const vercelDir = path.join(SITE_ROOT, ".vercel")
+    try {
       execFileSync(process.execPath, [path.join(SITE_ROOT, "scripts", "build-vercel.mjs")], {
         cwd: SITE_ROOT,
         timeout: 15_000
       })
-    }
-    expect(fs.existsSync(vercelConfigPath)).toBe(true)
-    const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, "utf8")) as {
-      readonly overrides: Record<string, { readonly path: string; readonly contentType: string }>
-    }
-    expect(vercelConfig.overrides["index.html"]).toEqual({
-      path: "",
-      contentType: "text/html; charset=utf-8"
-    })
-    expect(vercelConfig.overrides["docs/index.html"]).toEqual({
-      path: "docs",
-      contentType: "text/html; charset=utf-8"
-    })
-    for (const guide of catalog.guides) {
+
+      const vercelConfigPath = path.join(vercelDir, "output", "config.json")
+      expect(fs.existsSync(vercelConfigPath)).toBe(true)
+      const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, "utf8")) as {
+        readonly overrides: Record<string, { readonly path: string; readonly contentType: string }>
+        readonly routes: ReadonlyArray<{ readonly src?: string; readonly dest?: string }>
+      }
+
+      expect(Object.keys(vercelConfig.overrides).length).toBe(15)
+      expect(vercelConfig.overrides["index.html"]).toEqual({
+        path: "",
+        contentType: "text/html; charset=utf-8"
+      })
+      expect(vercelConfig.overrides["docs/index.html"]).toEqual({
+        path: "docs",
+        contentType: "text/html; charset=utf-8"
+      })
+      for (const guide of catalog.guides) {
+        if (guide.slug === "documentation") continue
+        expect(
+          vercelConfig.overrides[`docs/${guide.slug}/index.html`],
+          `Missing .vercel/output/config.json override for /docs/${guide.slug}`
+        ).toEqual({
+          path: `docs/${guide.slug}`,
+          contentType: "text/html; charset=utf-8"
+        })
+      }
       expect(
-        vercelConfig.overrides[`docs/${guide.slug}/index.html`],
-        `Missing .vercel/output/config.json override for /docs/${guide.slug}`
-      ).toEqual({
-        path: `docs/${guide.slug}`,
-        contentType: "text/html; charset=utf-8"
-      })
-    }
-    for (const alias of PRERENDERED_DOC_ALIAS_SLUGS) {
-      expect(vercelConfig.overrides[`docs/${alias.aliasSlug}/index.html`]).toEqual({
-        path: `docs/${alias.aliasSlug}`,
-        contentType: "text/html; charset=utf-8"
-      })
+        vercelConfig.routes.some(
+          (r) => r.src === "^/api/demo/bridge-admit$" && r.dest === "/api/demo/bridge-admit"
+        )
+      ).toBe(true)
+
+      const edgeEntryPath = path.join(
+        vercelDir,
+        "output",
+        "functions",
+        "api",
+        "demo",
+        "bridge-admit.func",
+        "index.js"
+      )
+      expect(fs.existsSync(edgeEntryPath)).toBe(true)
+      const edgeMod = (await import(pathToFileURL(edgeEntryPath).href)) as {
+        default: (req: Request) => Promise<Response>
+      }
+
+      const edgeOkRes = await edgeMod.default(
+        new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(INITIAL_BRIDGE_ADMIT_REQUEST)
+        })
+      )
+      expect(edgeOkRes.status).toBe(200)
+      const edgeOkJson = (await edgeOkRes.json()) as BridgeAdmitReceipt
+      expect(edgeOkJson).toEqual(
+        evaluateBridgeAdmit(INITIAL_BRIDGE_ADMIT_REQUEST, { transport: "server-http" })
+      )
+
+      const edge403 = await edgeMod.default(
+        new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(presetToBridgeAdmitRequest("unauthed_grant"))
+        })
+      )
+      expect(edge403.status).toBe(403)
+
+      const edge422 = await edgeMod.default(
+        new Request("https://coalesce.openagents.com/api/demo/bridge-admit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(presetToBridgeAdmitRequest("unaligned_f32"))
+        })
+      )
+      expect(edge422.status).toBe(422)
+    } finally {
+      fs.rmSync(vercelDir, { recursive: true, force: true })
     }
   })
 })

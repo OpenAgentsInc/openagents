@@ -7,7 +7,7 @@ const SITE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const DIST_DIR = path.join(SITE_ROOT, "dist")
 const OUT_DIR = path.join(SITE_ROOT, ".vercel", "output")
 const STATIC_DIR = path.join(OUT_DIR, "static")
-const FUNC_DIR = path.join(OUT_DIR, "functions", "api", "demo", "precognition.func")
+const FUNC_DIR = path.join(OUT_DIR, "functions", "api", "demo", "bridge-admit.func")
 
 if (!fs.existsSync(path.join(DIST_DIR, "index.html"))) {
   console.error("Missing dist/index.html — run `pnpm build` first.")
@@ -45,96 +45,246 @@ fs.writeFileSync(
   "utf8"
 )
 
-const edgeHandlerJs = `const RESERVED = new Set(["@admin", "@root", "@coalesce", "@effuse", "@system", "@openagents"]);
-const TIERS = new Set(["starter", "pro", "enterprise"]);
+const edgeHandlerJs = `const ADMITTED_RPCS = new Set([
+  "boot.getInitSnapshot", "boot.markInteractive", "core.ping", "device.haptic",
+  "hosts.list", "hosts.previewPair", "hosts.redeemPair", "hosts.remove",
+  "hosts.race", "hosts.diagnose", "hosts.discoverLan", "media.pickAttachments",
+  "media.listRecentPhotos", "media.pickRecentPhoto", "pair.scanQr", "search.fuzzyRank",
+  "share.drainPending", "transport.request", "transport.openSse", "transport.closeSse",
+  "ota.getStatus", "ota.checkAndStage", "ota.applyStaged", "auth.startOAuthPkce",
+  "auth.passkeyPrf", "auth.cloudVault", "preview.open", "preview.close",
+  "voice.startDuplex", "voice.stopDuplex", "liveActivity.update", "device.openExternalUrl",
+  "device.shareFile", "zealot.getStatus", "zealot.download", "zealot.load",
+  "zealot.unload", "zealot.deleteModel", "zealot.probe", "zealot.runBench",
+  "gpu.surface.set", "pair.openNative", "voice.getStatus", "voice.prepareModel",
+  "voice.deleteModel", "voice.dictationStart", "voice.dictationFinish",
+  "voice.dictationCancel", "voice.setVocabulary"
+]);
 
-function matchWildcard(pattern, field) {
-  if (pattern === "*") return field.length > 0;
-  const pParts = pattern.split(".");
-  const fParts = field.split(".");
-  if (pParts.length !== fParts.length) return false;
-  for (let i = 0; i < pParts.length; i++) {
-    if (pParts[i] !== "*" && pParts[i] !== fParts[i]) return false;
+const ROOT_GRANTS = [
+  { via: ["root", "voice-orb"], capabilities: ["voice.startDuplex", "voice.stopDuplex", "gpu.surface.set"] },
+  { via: ["root", "pair-hud"], capabilities: ["pair.scanQr", "pair.openNative", "gpu.nativeUnderlay"] },
+  { via: ["root", "zealot-guard"], capabilities: ["zealot.probe", "zealot.load", "psionic.weights.download"] }
+];
+
+const RUNTIME_FINGERPRINT = "8f4c2e91b7d03a65c1e84029f5a7d3126b8e04c9a1f73d52e80b46c19d7a3e50";
+const OPENAGENTS_API_BASE = "https://openagents.com/api/v1";
+const CSHM_MAX_SLOT_BYTES = 67108864;
+const SLOT_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const PROD_OR_STAGING_API_V1_RE = /^https:\\/\\/(?:staging\\.)?openagents\\.com\\/api\\/v1(?:\\/[A-Za-z0-9._/-]*)?$/;
+const LOOPBACK_API_V1_RE = /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):([1-9][0-9]{0,4})\\/api\\/v1(?:\\/[A-Za-z0-9._/-]*)?$/;
+
+function verifyGrant(viaChain, capability) {
+  if (!Array.isArray(viaChain) || viaChain.length === 0 || !capability) return false;
+  for (const g of ROOT_GRANTS) {
+    if (g.via.length !== viaChain.length) continue;
+    let ok = true;
+    for (let i = 0; i < g.via.length; i++) {
+      if (g.via[i] !== viaChain[i]) { ok = false; break; }
+    }
+    if (ok && g.capabilities.includes(capability)) return true;
   }
-  return true;
+  return false;
 }
 
-function validatePayload(raw) {
-  const errors = {};
-  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const handle = typeof obj.handle === "string" ? obj.handle : "";
-  const slug = typeof obj.projectSlug === "string" ? obj.projectSlug : "";
-  const tier = typeof obj.tier === "string" ? obj.tier : "";
+function validateCloudBaseUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  if (trimmed.includes("..") || trimmed.includes("\\\\") || trimmed.includes("@") || trimmed.includes("%") || trimmed.includes("?") || trimmed.includes("#") || trimmed.includes("/v1beta") || /\\s/.test(trimmed)) return false;
+  if (PROD_OR_STAGING_API_V1_RE.test(trimmed)) return true;
+  const m = LOOPBACK_API_V1_RE.exec(trimmed);
+  if (!m) return false;
+  const port = Number(m[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
 
-  if (!/^@[a-z0-9_]{3,24}$/.test(handle)) {
-    errors.handle = ["Start with @ and use 3–24 lowercase letters, digits, or underscores."];
-  } else if (RESERVED.has(handle.toLowerCase())) {
-    errors.handle = [\`Handle \${handle} is reserved.\`];
+function isValidSlotId(slotId) {
+  return typeof slotId === "string" && SLOT_ID_RE.test(slotId) && slotId !== "." && !slotId.includes("..");
+}
+
+function dtypeStride(dtype) {
+  if (dtype === 0) return 1;
+  if (dtype === 1 || dtype === 2) return 2;
+  if (dtype === 3 || dtype === 4 || dtype === 5) return 4;
+  return 0;
+}
+
+function dtypeLabel(dtype) {
+  return ["u8", "i16", "f16", "f32", "i32", "u32"][dtype] || "unknown";
+}
+
+function flagsLabel(flags) {
+  const out = [];
+  if ((flags & 1) !== 0) out.push("READONLY_MMAP");
+  if ((flags & 2) !== 0) out.push("GPU_SHARED");
+  if ((flags & 4) !== 0) out.push("PAYLOAD_CRC");
+  return out.length > 0 ? out.join(" | ") : "NONE";
+}
+
+function fnv1a32Step(seed, bytes) {
+  let h = seed >>> 0;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    h = Math.imul((h ^ bytes[i]) >>> 0, 0x01000193) >>> 0;
   }
-  if (slug.length < 3) {
-    errors.projectSlug = ["Use at least 3 characters."];
-  } else if (slug.length > 36) {
-    errors.projectSlug = ["Keep slug under 36 characters."];
-  } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-    errors.projectSlug = ["Use 3–36 lowercase letters, digits, and single hyphens."];
+  return h >>> 0;
+}
+
+function computeCrc(dtype, flags, generation, byteLength) {
+  const head = new Uint8Array(20);
+  head[0] = 0x43; head[1] = 0x53; head[2] = 0x48; head[3] = 0x4d;
+  const view = new DataView(head.buffer);
+  view.setUint16(4, 1, true);
+  view.setUint8(6, dtype);
+  view.setUint8(7, flags);
+  view.setBigUint64(8, BigInt(generation), true);
+  view.setUint32(16, byteLength, true);
+  let crc = fnv1a32Step(0x811c9dc5, head);
+  if (byteLength <= 4096 && (flags & 4) !== 0) {
+    const payload = new Uint8Array(byteLength);
+    for (let i = 0; i < byteLength; i++) payload[i] = (i * 37 + 0x5a) & 0xff;
+    crc = fnv1a32Step(crc, payload);
   }
-  if (!TIERS.has(tier)) {
-    errors.tier = ["Select Starter, Pro, or Enterprise."];
-  }
-  return { ok: Object.keys(errors).length === 0, errors, handle, slug, tier };
+  return { fnv1a32: crc, fnv1a32Hex: "0x" + crc.toString(16).padStart(8, "0") };
 }
 
 export default async function handler(request) {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: { Allow: "POST, OPTIONS", Vary: "Precognition" } });
+    return new Response(null, { status: 204, headers: { Allow: "POST, OPTIONS" } });
   }
   if (request.method !== "POST") {
-    return new Response(JSON.stringify({ message: "Method not allowed." }), {
+    return new Response(JSON.stringify({ ok: false, message: "Method not allowed." }), {
       status: 405,
       headers: { "Content-Type": "application/json; charset=utf-8", Allow: "POST, OPTIONS" }
     });
   }
-  let body = {};
+  let rec = {};
   try {
-    body = await request.json();
+    const parsed = await request.json();
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) rec = parsed;
   } catch {
-    return new Response(JSON.stringify({ message: "Malformed JSON body." }), {
+    return new Response(JSON.stringify({ ok: false, message: "Malformed JSON body." }), {
       status: 400,
       headers: { "Content-Type": "application/json; charset=utf-8" }
     });
   }
-  const isPrecog = (request.headers.get("precognition") || "").toLowerCase() === "true";
-  const onlyHeader = request.headers.get("precognition-validate-only") || "";
-  const onlyPatterns = onlyHeader.split(",").map((s) => s.trim()).filter(Boolean);
-  const res = validatePayload(body);
 
-  let filtered = res.errors;
-  if (isPrecog && onlyPatterns.length > 0 && !onlyPatterns.includes("*")) {
-    filtered = {};
-    for (const [k, msgs] of Object.entries(res.errors)) {
-      if (onlyPatterns.some((pat) => matchWildcard(pat, k))) {
-        filtered[k] = msgs;
-      }
-    }
+  const rpcMethod = typeof rec.rpcMethod === "string" ? rec.rpcMethod.trim() : "";
+  const viaChain = Array.isArray(rec.viaChain) ? rec.viaChain.filter((x) => typeof x === "string") : [];
+  const capability = typeof rec.capability === "string" ? rec.capability.trim() : "";
+  const slotId = typeof rec.slotId === "string" ? rec.slotId.trim() : "";
+  const dtype = typeof rec.dtype === "number" ? rec.dtype : -1;
+  const flags = typeof rec.flags === "number" ? rec.flags : 0;
+  const generation = typeof rec.generation === "number" ? rec.generation : 0;
+  const expectedGeneration = typeof rec.expectedGeneration === "number" ? rec.expectedGeneration : 0;
+  const byteLength = typeof rec.byteLength === "number" ? rec.byteLength : -1;
+  const dim0 = typeof rec.dim0 === "number" && Number.isInteger(rec.dim0) && rec.dim0 >= 0 ? rec.dim0 : 0;
+  const dim1 = typeof rec.dim1 === "number" && Number.isInteger(rec.dim1) && rec.dim1 >= 0 ? rec.dim1 : 0;
+  const cloudApiBase = typeof rec.cloudApiBase === "string" ? rec.cloudApiBase.trim() : OPENAGENTS_API_BASE;
+
+  const rawBinaryBytes = Math.max(0, 32 + Math.max(0, Number.isFinite(byteLength) ? Math.trunc(byteLength) : 0));
+  const base64JsonBytes = Math.ceil((rawBinaryBytes * 4) / 3) + 64;
+  const safeSlot = isValidSlotId(slotId) ? slotId : "invalid-slot";
+  const safeGen = Number.isInteger(generation) && generation > 0 ? generation : 1;
+  const iosShmUrl = \`psionic://shm/\${safeSlot}?gen=\${safeGen}\`;
+  const androidShmUrl = \`https://appassets.psionic.openagents.com/__shm/\${safeSlot}?gen=\${safeGen}\`;
+
+  const reject = (status, code, message) =>
+    new Response(
+      JSON.stringify({
+        ok: false,
+        admitted: false,
+        status,
+        code,
+        message,
+        rpcMethod,
+        admittedRpcCount: ADMITTED_RPCS.size,
+        viaChain,
+        capability,
+        cloudApiBase,
+        runtimeFingerprint: RUNTIME_FINGERPRINT,
+        iosShmUrl,
+        androidShmUrl,
+        cshmHeader: null,
+        rawBinaryBytes,
+        base64JsonBytes,
+        base64ExpansionPct: 0,
+        jsonExpansionPct: 33,
+        transport: "server-http"
+      }),
+      { status, headers: { "Content-Type": "application/json; charset=utf-8" } }
+    );
+
+  if (!ADMITTED_RPCS.has(rpcMethod)) {
+    return reject(403, "unadmitted_rpc", \`RPC "\${rpcMethod || "<empty>"}" is outside the 49 locked CoalesceHostPort methods.\`);
+  }
+  if (!validateCloudBaseUrl(cloudApiBase)) {
+    return reject(403, "cloud_url_forbidden", \`Cloud endpoint "\${cloudApiBase}" rejected: must route via \${OPENAGENTS_API_BASE}.\`);
+  }
+  if (!verifyGrant(viaChain, capability)) {
+    return reject(403, "capability_ungranted", \`E0618: Capability "\${capability}" is not granted via [\${viaChain.join(" -> ")}].\`);
+  }
+  if (!isValidSlotId(slotId)) {
+    return reject(422, "invalid_slot_id", \`Invalid CSHM slot identifier "\${slotId}".\`);
+  }
+  const stride = dtypeStride(dtype);
+  if (stride === 0 || !Number.isInteger(flags) || flags < 0 || flags > 7) {
+    return reject(422, "malformed_header", \`Invalid CSHM dtype (\${dtype}) or flags (\${flags}).\`);
+  }
+  if (!Number.isInteger(generation) || generation < 1) {
+    return reject(422, "invalid_generation", \`CSHM generation must be integer >= 1 (received \${generation}).\`);
+  }
+  if (!Number.isInteger(byteLength) || byteLength < 0 || byteLength > CSHM_MAX_SLOT_BYTES) {
+    return reject(422, "size_exceeded", \`CSHM byteLength (\${byteLength} B) exceeds 64 MiB (\${CSHM_MAX_SLOT_BYTES} B) bound.\`);
+  }
+  if (byteLength % stride !== 0) {
+    return reject(422, "unaligned_stride", \`CSHM \${dtypeLabel(dtype)} byteLength (\${byteLength} B) is unaligned to \${stride}-byte stride.\`);
+  }
+  if (!Number.isInteger(expectedGeneration) || expectedGeneration < 0) {
+    return reject(422, "invalid_expected_generation", \`Expected generation fence must be >= 0 (received \${expectedGeneration}).\`);
+  }
+  if (expectedGeneration > 0 && expectedGeneration !== generation) {
+    return reject(409, "stale_generation", \`409 Stale CSHM fence: requested gen \${expectedGeneration}, active slot is gen \${generation}.\`);
   }
 
-  if (Object.keys(filtered).length > 0) {
-    const firstMsg = Object.values(filtered)[0][0] || "The given data was invalid.";
-    const headers = { "Content-Type": "application/json; charset=utf-8", Vary: "Precognition" };
-    if (isPrecog) headers["Precognition"] = "true";
-    return new Response(JSON.stringify({ message: firstMsg, errors: filtered }), { status: 422, headers });
-  }
-
-  if (isPrecog) {
-    return new Response(null, {
-      status: 204,
-      headers: { Precognition: "true", "Precognition-Success": "true", Vary: "Precognition" }
-    });
-  }
-
+  const crc = computeCrc(dtype, flags, generation, byteLength);
   return new Response(
-    JSON.stringify({ ok: true, created: true, handle: res.handle, projectSlug: res.slug, tier: res.tier }),
-    { status: 201, headers: { "Content-Type": "application/json; charset=utf-8" } }
+    JSON.stringify({
+      ok: true,
+      admitted: true,
+      status: 200,
+      code: "admitted",
+      message: \`Admitted \${rpcMethod} + CSHM \${slotId} (gen \${generation}, 0% base64 overhead).\`,
+      rpcMethod,
+      admittedRpcCount: ADMITTED_RPCS.size,
+      viaChain,
+      capability,
+      cloudApiBase,
+      runtimeFingerprint: RUNTIME_FINGERPRINT,
+      iosShmUrl,
+      androidShmUrl,
+      cshmHeader: {
+        magic: "CSHM",
+        version: 1,
+        headerBytes: 32,
+        dtype,
+        dtypeLabel: dtypeLabel(dtype),
+        flags,
+        flagsLabel: flagsLabel(flags),
+        generation,
+        byteLength,
+        fnv1a32: crc.fnv1a32,
+        fnv1a32Hex: crc.fnv1a32Hex,
+        dim0,
+        dim1
+      },
+      rawBinaryBytes: 32 + byteLength,
+      base64JsonBytes,
+      base64ExpansionPct: 0,
+      jsonExpansionPct: 33,
+      transport: "server-http"
+    }),
+    { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
   );
 }
 `
@@ -157,7 +307,8 @@ const config = {
       },
       continue: true
     },
-    { src: "^/api/demo/precognition$", dest: "/api/demo/precognition" },
+    { src: "^/api/demo/bridge-admit$", dest: "/api/demo/bridge-admit" },
+    { src: "^/docs/documentation$", dest: "/docs" },
     { handle: "filesystem" },
     { src: "^/(.*)$", dest: "/" }
   ]
@@ -165,5 +316,5 @@ const config = {
 fs.writeFileSync(path.join(OUT_DIR, "config.json"), JSON.stringify(config, null, 2) + "\n", "utf8")
 const docRouteCount = Object.keys(overrides).length
 console.log(
-  `[build-vercel] Staged .vercel/output (${docRouteCount} HTML route overrides + edge /api/demo/precognition)`
+  `[build-vercel] Staged .vercel/output (${docRouteCount} HTML route overrides + edge /api/demo/bridge-admit)`
 )

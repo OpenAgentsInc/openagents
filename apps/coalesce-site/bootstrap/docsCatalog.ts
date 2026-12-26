@@ -16,7 +16,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const SITE_ROOT = path.resolve(__dirname, "..")
 export const REPO_ROOT = path.resolve(SITE_ROOT, "..", "..")
 export const COALESCE_DOCS_DIR = path.join(REPO_ROOT, "packages", "coalesce", "docs")
-export const EFFUSE_DOCS_DIR = path.join(REPO_ROOT, "packages", "effuse", "docs")
 export const UI_DOCS_DIR = path.join(REPO_ROOT, "packages", "ui", "docs")
 
 interface GuideOrderSpec {
@@ -34,52 +33,6 @@ const ORDERED_COALESCE_GUIDES: ReadonlyArray<GuideOrderSpec> = [
   { fileName: "ota-pmu1.md", category: "Coalesce Layer" },
   { fileName: "testing-coalesce.md", category: "Coalesce Layer" },
   { fileName: "upgrade.md", category: "Coalesce Layer" }
-]
-
-const ORDERED_EFFUSE_GUIDES: ReadonlyArray<GuideOrderSpec> = [
-  // 1. Effuse Foundation
-  { fileName: "documentation.md", category: "Effuse Foundation" },
-  { fileName: "lifecycle.md", category: "Effuse Foundation" },
-  { fileName: "structure.md", category: "Effuse Foundation" },
-  { fileName: "configuration.md", category: "Effuse Foundation" },
-  { fileName: "services.md", category: "Effuse Foundation" },
-  // 2. HTTP & Frontend
-  { fileName: "routing.md", category: "HTTP & Frontend" },
-  { fileName: "handlers.md", category: "HTTP & Frontend" },
-  { fileName: "middleware.md", category: "HTTP & Frontend" },
-  { fileName: "requests.md", category: "HTTP & Frontend" },
-  { fileName: "responses.md", category: "HTTP & Frontend" },
-  { fileName: "validation.md", category: "HTTP & Frontend" },
-  { fileName: "errors.md", category: "HTTP & Frontend" },
-  // 3. Database & Models
-  { fileName: "database.md", category: "Database & Models" },
-  { fileName: "models.md", category: "Database & Models" },
-  { fileName: "model-relationships.md", category: "Database & Models" },
-  { fileName: "migrations.md", category: "Database & Models" },
-  { fileName: "queries.md", category: "Database & Models" },
-  { fileName: "pagination.md", category: "Database & Models" },
-  { fileName: "factories.md", category: "Database & Models" },
-  // 4. Security
-  { fileName: "authentication.md", category: "Security" },
-  { fileName: "authorization.md", category: "Security" },
-  { fileName: "rate-limiting.md", category: "Security" },
-  // 5. Async & Platform
-  { fileName: "queues.md", category: "Async & Platform" },
-  { fileName: "workflows.md", category: "Async & Platform" },
-  { fileName: "scheduling.md", category: "Async & Platform" },
-  { fileName: "events.md", category: "Async & Platform" },
-  { fileName: "broadcasting.md", category: "Async & Platform" },
-  { fileName: "mail.md", category: "Async & Platform" },
-  { fileName: "notifications.md", category: "Async & Platform" },
-  { fileName: "storage.md", category: "Async & Platform" },
-  { fileName: "cache.md", category: "Async & Platform" },
-  { fileName: "localization.md", category: "Async & Platform" },
-  // 6. AI & Operations
-  { fileName: "ai.md", category: "AI & Operations" },
-  { fileName: "tracing.md", category: "AI & Operations" },
-  { fileName: "testing.md", category: "AI & Operations" },
-  { fileName: "deployment.md", category: "AI & Operations" },
-  { fileName: "upgrade.md", category: "AI & Operations" }
 ]
 
 const ORDERED_UI_GUIDES: ReadonlyArray<GuideOrderSpec> = [
@@ -172,12 +125,7 @@ function parseGuideFile(
   const baseSlug = resolvePackageDocSlug(sourcePackage, defaultStem)
   let slug = baseSlug
   if (usedSlugs.has(slug)) {
-    const pkgPrefix =
-      sourcePackage === "@openagentsinc/coalesce"
-        ? "coalesce"
-        : sourcePackage === "@openagentsinc/effuse"
-          ? "effuse"
-          : "ui"
+    const pkgPrefix = sourcePackage === "@openagentsinc/coalesce" ? "coalesce" : "ui"
     slug = `${pkgPrefix}-${baseSlug}`
   }
   usedSlugs.add(slug)
@@ -252,7 +200,7 @@ export function loadDocsCatalog(): LoadedDocsCatalog {
   const guides: Array<DocGuideEntry> = []
   const usedSlugs = new Set<string>()
 
-  // 1. Layer 2: @openagentsinc/coalesce (GPU Tiers 1-3, Coax #authority, 3-tier PsionicService, Native Bridge, PMU1 OTA)
+  // 1. @openagentsinc/coalesce (9 guides: GPU Tiers 1-3, #authority Coax, 3-tier PsionicService, Native Bridge, PMU1 OTA)
   appendPackageSuite({
     docsDir: COALESCE_DOCS_DIR,
     sourcePackage: "@openagentsinc/coalesce",
@@ -262,17 +210,7 @@ export function loadDocsCatalog(): LoadedDocsCatalog {
     usedSlugs
   })
 
-  // 2. Layer 1: @openagentsinc/effuse (37 full-stack Effect v4 guides)
-  appendPackageSuite({
-    docsDir: EFFUSE_DOCS_DIR,
-    sourcePackage: "@openagentsinc/effuse",
-    orderedSpecs: ORDERED_EFFUSE_GUIDES,
-    fallbackCategory: "AI & Operations",
-    guides,
-    usedSlugs
-  })
-
-  // 3. UI & GPU: @openagentsinc/ui (Themes, Components, GpuCanvas, Pure-GPU 3D)
+  // 2. @openagentsinc/ui (5 guides: Themes, Components, GpuCanvas, Pure-GPU 3D)
   appendPackageSuite({
     docsDir: UI_DOCS_DIR,
     sourcePackage: "@openagentsinc/ui",

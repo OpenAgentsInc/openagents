@@ -9,7 +9,6 @@ export type DocHeading = typeof DocHeadingSchema.Type
 
 export const DocSourcePackageSchema = Schema.Literals([
   "@openagentsinc/coalesce",
-  "@openagentsinc/effuse",
   "@openagentsinc/ui"
 ])
 export type DocSourcePackage = typeof DocSourcePackageSchema.Type
@@ -17,7 +16,6 @@ export type DocSourcePackage = typeof DocSourcePackageSchema.Type
 export const DocLayerFilterSchema = Schema.Literals([
   "all",
   "coalesce",
-  "effuse",
   "ui"
 ])
 export type DocLayerFilter = typeof DocLayerFilterSchema.Type
@@ -72,64 +70,11 @@ export type CoalescePageEnvelope = typeof CoalescePageEnvelopeSchema.Type
 
 export const DOC_CATEGORIES: ReadonlyArray<string> = [
   "Coalesce Layer",
-  "Effuse Foundation",
-  "HTTP & Frontend",
-  "Database & Models",
-  "Security",
-  "Async & Platform",
-  "AI & Operations",
   "UI & GPU"
 ]
 
-/**
- * Canonical 36 non-overview Effuse guide stems (`packages/effuse/docs/*.md`).
- * Any Coalesce guide sharing a filename stem with one of these automatically
- * resolves to `coalesce-<stem>` so every guide across all 3 suites has a
- * deterministic, collision-free `/docs/<slug>` URL.
- */
-export const EFFUSE_NON_OVERVIEW_STEMS: ReadonlySet<string> = new Set([
-  "lifecycle",
-  "structure",
-  "configuration",
-  "services",
-  "routing",
-  "handlers",
-  "middleware",
-  "requests",
-  "responses",
-  "validation",
-  "errors",
-  "database",
-  "models",
-  "model-relationships",
-  "migrations",
-  "queries",
-  "pagination",
-  "factories",
-  "authentication",
-  "authorization",
-  "rate-limiting",
-  "queues",
-  "workflows",
-  "scheduling",
-  "events",
-  "broadcasting",
-  "mail",
-  "notifications",
-  "storage",
-  "cache",
-  "localization",
-  "ai",
-  "tracing",
-  "testing",
-  "deployment",
-  "upgrade"
-])
-
 export const DOC_SLUG_ALIASES: Readonly<Record<string, string>> = {
-  "effuse-overview": "effuse",
-  "effuse-documentation": "effuse",
-  "effuse-docs": "effuse",
+  "coalesce-upgrade": "upgrade",
   themes: "ui-themes",
   components: "ui-components",
   "gpu-canvas": "ui-gpu-canvas",
@@ -138,14 +83,6 @@ export const DOC_SLUG_ALIASES: Readonly<Record<string, string>> = {
   "ui-overview": "ui-documentation"
 }
 
-export const PRERENDERED_DOC_ALIAS_SLUGS: ReadonlyArray<{
-  readonly aliasSlug: string
-  readonly canonicalSlug: string
-}> = [
-  { aliasSlug: "effuse-overview", canonicalSlug: "effuse" },
-  { aliasSlug: "effuse-documentation", canonicalSlug: "effuse" }
-]
-
 export function resolvePackageDocSlug(
   sourcePackage: DocSourcePackage,
   rawStem: string
@@ -153,15 +90,6 @@ export function resolvePackageDocSlug(
   const stem = rawStem.trim().replace(/\.md$/i, "").toLowerCase()
   if (sourcePackage === "@openagentsinc/ui") {
     return `ui-${stem}`
-  }
-  if (stem === "documentation") {
-    return sourcePackage === "@openagentsinc/effuse" ? "effuse" : "documentation"
-  }
-  if (
-    sourcePackage === "@openagentsinc/coalesce" &&
-    EFFUSE_NON_OVERVIEW_STEMS.has(stem)
-  ) {
-    return `coalesce-${stem}`
   }
   return stem
 }
@@ -172,7 +100,6 @@ export function matchesDocLayerFilter(
 ): boolean {
   if (filter === "all") return true
   if (filter === "coalesce") return sourcePackage === "@openagentsinc/coalesce"
-  if (filter === "effuse") return sourcePackage === "@openagentsinc/effuse"
   return sourcePackage === "@openagentsinc/ui"
 }
 

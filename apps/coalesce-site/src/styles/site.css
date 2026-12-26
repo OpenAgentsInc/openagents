@@ -523,7 +523,10 @@ body,
   gap: 6px;
 }
 
-.cs-chip-btn {
+.cs-chip-btn,
+.cs-chip-link {
+  display: inline-flex;
+  align-items: center;
   min-height: 30px;
   padding: 0 10px;
   border-radius: 8px;
@@ -532,13 +535,15 @@ body,
   color: var(--oa-ink-muted);
   font-size: 12px;
   font-weight: 450;
+  text-decoration: none;
   cursor: pointer;
   transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
     background 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.cs-chip-btn:hover {
+.cs-chip-btn:hover,
+.cs-chip-link:hover {
   color: var(--oa-ink-primary);
   border-color: var(--oa-hairline-strong);
 }

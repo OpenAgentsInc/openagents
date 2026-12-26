@@ -1,0 +1,32 @@
+{
+  "name": "@openagentsinc/effuse-site",
+  "version": "0.1.0",
+  "description": "Standalone Effuse framework website and 37-guide offline documentation portal for effuse.openagents.com built on EffuseApp, EffusePage SSR, Effect 4.2.0, and @openagentsinc/ui (zero Coax/Psionic/Coalesce dependencies).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev --port 5186 --strictPort",
+    "build": "vp build && node scripts/prerender.ts",
+    "preview": "vp preview --port 4186 --strictPort",
+    "serve": "node scripts/serve.ts",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=4"
+  },
+  "dependencies": {
+    "@openagentsinc/effuse": "workspace:*",
+    "@openagentsinc/ui": "workspace:*",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/web": "0.1.0-beta.24",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}

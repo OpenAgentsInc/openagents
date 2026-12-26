@@ -9,67 +9,23 @@ import {
 } from "@openagentsinc/coalesce/server"
 import {
   EffuseResponse,
-  EXPORTED_FIELDS,
-  precognitive,
   ResourceHandler,
   RouteModelNotFoundError,
-  validateInput,
-  ValidationError,
-  Workflow,
   type RequestContext,
   type ViteManifestChunk
 } from "@openagentsinc/effuse/server"
-import { Duration, Effect, Schema } from "effect"
+import { Effect } from "effect"
 import {
   createInitialSiteModel,
   renderCoalesceSiteView,
   type SiteMsg
 } from "../src/App.ts"
-import {
-  PRECOGNITION_TIERS,
-  PrecognitionDemoFormSchema,
-  RESERVED_DEMO_HANDLES,
-  type PrecognitionDemoForm
-} from "../src/shared/demoSchemas.ts"
+import { evaluateBridgeAdmit } from "../src/shared/demoSchemas.ts"
 import {
   CoalesceSitePagePropsSchema,
   type CoalesceSitePageProps
 } from "../src/shared/pageSchema.ts"
 import { findGuideByRawSlug, loadDocsCatalog, SITE_ROOT } from "./docsCatalog.ts"
-
-export { EXPORTED_FIELDS as EFFUSE_EXPORTED_FIELDS }
-
-export const CreditGrantDemoWorkflow = Workflow.define({
-  name: "billing.credit-grant",
-  input: Schema.Struct({
-    accountId: Schema.String,
-    amountUsdCents: Schema.Number
-  }),
-  output: Schema.Struct({
-    granted: Schema.Boolean,
-    creditedUsdCents: Schema.Number
-  }),
-  run: (run, input) =>
-    Effect.gen(function* () {
-      const check = yield* run.step("verify-account", () =>
-        Effect.succeed({ eligible: input.amountUsdCents <= 100_000 })
-      )
-      if (!check.eligible) {
-        return { granted: false, creditedUsdCents: 0 }
-      }
-      yield* run.sleep("cooling-off-3d", Duration.days(3))
-      const token = yield* run.createToken("finance-approval", {
-        schema: Schema.Struct({ approved: Schema.Boolean, reviewer: Schema.String }),
-        expiresIn: Duration.days(7)
-      })
-      const decision = yield* run.waitForToken(token)
-      if (!decision.approved) {
-        return { granted: false, creditedUsdCents: 0 }
-      }
-      yield* run.step("credit-usd-ledger", () => Effect.void)
-      return { granted: true, creditedUsdCents: input.amountUsdCents }
-    })
-})
 
 export const CoalesceSitePage = CoalescePage.define<
   typeof CoalesceSitePagePropsSchema,
@@ -80,31 +36,15 @@ export const CoalesceSitePage = CoalescePage.define<
   title: (props: CoalesceSitePageProps) => {
     if (props.route === "docs") {
       if (props.activeGuide) {
-        const suiteLabel =
-          props.activeGuide.sourcePackage === "@openagentsinc/effuse"
-            ? "Effuse & Coalesce Docs"
-            : "Coalesce Docs"
-        return `${props.activeGuide.title} — ${suiteLabel}`
+        return `${props.activeGuide.title} — Coalesce Docs`
       }
-      return "Coalesce & Effuse Documentation"
+      return "Coalesce Documentation"
     }
-    return "Coalesce — Built on Effuse, Coax, and Psionic"
+    return "Coalesce — Native GPU and ML on Effect v4"
   },
   propsSchema: CoalesceSitePagePropsSchema,
   render: (h, props) => renderCoalesceSiteView(h, createInitialSiteModel(props))
 })
-
-const verifyHandleAvailable = (input: PrecognitionDemoForm) =>
-  RESERVED_DEMO_HANDLES.has(input.handle.toLowerCase())
-    ? Effect.fail(
-        new ValidationError({
-          message: `Handle ${input.handle} is reserved.`,
-          errors: {
-            handle: [`Handle ${input.handle} is reserved.`]
-          }
-        })
-      )
-    : Effect.void
 
 const sitePagesHandler = {
   overview: (ctx: RequestContext) => {
@@ -155,26 +95,13 @@ const sitePagesHandler = {
   }
 }
 
-const precognitionDemoHandler = ResourceHandler.make({
-  store: (ctx) =>
-    Effect.gen(function* () {
-      const input = yield* validateInput(PrecognitionDemoFormSchema, ctx.body)
-      yield* verifyHandleAvailable(input)
-      const tierInfo =
-        PRECOGNITION_TIERS.find((t) => t.id === input.tier) ?? PRECOGNITION_TIERS[0]!
-      return yield* ctx.json(
-        {
-          created: true,
-          handle: input.handle,
-          projectSlug: input.projectSlug,
-          tier: input.tier,
-          priceUsd: tierInfo.priceUsd,
-          telemetryAllowlistFields: EXPORTED_FIELDS.length,
-          message: `Created ${input.handle}/${input.projectSlug} on ${tierInfo.label} (${tierInfo.priceUsd}).`
-        },
-        { status: 201 }
-      )
+const bridgeAdmitDemoHandler = ResourceHandler.make({
+  store: (ctx) => {
+    const receipt = evaluateBridgeAdmit(ctx.body, {
+      transport: "server-http"
     })
+    return ctx.json(receipt, { status: receipt.status })
+  }
 })
 
 function loadViteManifestIfBuilt(
@@ -252,17 +179,11 @@ export function createCoalesceSiteApp(
       router.get("/docs-index.json", sitePagesHandler.docsCatalogJson, {
         name: "docs.catalog"
       })
-      router.post("/api/demo/precognition", precognitionDemoHandler.store, {
-        name: "api.demo.precognition",
-        middleware: [
-          "api",
-          precognitive(PrecognitionDemoFormSchema, {
-            refine: (input) => verifyHandleAvailable(input)
-          })
-        ]
+      router.post("/api/demo/bridge-admit", bridgeAdmitDemoHandler.store, {
+        name: "api.demo.bridge-admit",
+        middleware: ["api"]
       })
     },
-    workflows: [CreditGrantDemoWorkflow],
     surfaces: [
       {
         component: CoalesceSitePage.component,

@@ -1,9 +1,4 @@
 import {
-  buildPrecognitionHeaders,
-  PRECOGNITION_HEADER,
-  PRECOGNITION_SUCCESS_HEADER
-} from "@openagentsinc/effuse"
-import {
   Advanced,
   CodeBlock,
   InlinePair,
@@ -23,8 +18,10 @@ import { Html } from "effect/ui/html"
 import { SciFiFrame } from "../../../packages/ui/src/SciFiFrame.ts"
 import { GpuGraphLayer } from "../../../packages/ui/src/gpu/GpuGraphLayer.ts"
 import {
+  COALESCE_CLI_COMMANDS,
   EFFUSE_DISAMBIGUATION_NOTE,
-  EFFUSE_QUICKSTART_COMMAND,
+  EFFUSE_DOCS_URL,
+  EFFUSE_SITE_URL,
   GPU_TIERS,
   GRAPH_EDGES,
   GRAPH_NODE_META,
@@ -32,24 +29,34 @@ import {
   PILLARS,
   QUICKSTART_COMMAND,
   ROADMAP_ITEMS,
+  SNIPPET_COALESCE_APP,
+  SNIPPET_COALESCE_PRESETS,
   SNIPPET_COALESCE_SDK,
   SNIPPET_COAX_SHADERS,
   SNIPPET_EFFECT_COAX,
-  SNIPPET_FULLSTACK_APP,
-  SNIPPET_FULLSTACK_QUICKSTART,
   SNIPPET_GPU_CANVAS,
   SNIPPET_PURE_GPU,
-  TWO_LAYER_SPECS,
-  USAGE_ITEMS
+  USAGE_ITEMS,
+  type CoalesceCliPreset
 } from "./data/coalesceContent.ts"
 import {
-  buildWorkflowTableDump,
-  INITIAL_WORKFLOW_SIM_STATE,
-  stepWorkflowSimulation,
-  WORKFLOW_TABLE_LIST,
-  WorkflowSimStateSchema,
-  WorkflowTableNameSchema
-} from "./demos/WorkflowSimulator.ts"
+  formatOtaLedgerJson,
+  INITIAL_OTA_SIM_STATE,
+  OtaActionIdSchema,
+  OtaSimStateSchema,
+  stepOtaSimulation,
+  updateOtaDraftState,
+  type OtaActionId
+} from "./demos/OtaPmu1Simulator.ts"
+import {
+  evaluatePsionicGovernor,
+  INITIAL_PSIONIC_GOVERNOR_STATE,
+  PSIONIC_HW_OPTIONS,
+  PSIONIC_WORKLOAD_OPTIONS,
+  PsionicGovernorStateSchema,
+  PsionicHwConditionSchema,
+  PsionicWorkloadIdSchema
+} from "./demos/PsionicGovernorSimulator.ts"
 import { renderMarkdownDocument } from "./docs/markdownRenderer.ts"
 import {
   INITIAL_SLOT_STATE,
@@ -58,14 +65,14 @@ import {
 } from "./gpu/binarySlotDemo.ts"
 import { PureGpuEmbed, type PureGpuTelemetry } from "./gpu/PureGpuEmbed.ts"
 import {
-  evaluatePrecognitionIsomorphic,
-  INITIAL_PRECOGNITION_FORM,
-  PRECOGNITION_TIERS,
-  PrecognitionDemoFormSchema,
-  PrecognitionReceiptSchema,
-  type PrecognitionDemoForm,
-  type PrecognitionReceipt,
-  type PrecognitionTier
+  BridgeAdmitPresetSchema,
+  BridgeAdmitReceiptSchema,
+  BridgeAdmitRequestSchema,
+  evaluateBridgeAdmit,
+  INITIAL_BRIDGE_ADMIT_REQUEST,
+  presetToBridgeAdmitRequest,
+  type BridgeAdmitPreset,
+  type BridgeAdmitReceipt
 } from "./shared/demoSchemas.ts"
 import {
   CoalesceSitePagePropsSchema,
@@ -84,19 +91,10 @@ import {
   type DocLayerFilter,
   type SiteRouteKind
 } from "./shared/pageSchema.ts"
-import {
-  CanaryIdSchema,
-  evaluatePsionicAndCanaryInspection,
-  EXPORTED_FIELDS_34,
-  HardwareProfileSchema,
-  PLANTED_CANARIES,
-  type CanaryId,
-  type HardwareProfile
-} from "./shared/telemetryScrubber.ts"
 
 const PureGpuModeSchema = Schema.Literals(["home", "scanner", "confirm", "lanResults"])
 const OrbModeSchema = Schema.Literals(["idle", "listening", "speaking"])
-const HeroCliLayerSchema = Schema.Literals(["coalesce", "effuse"])
+const HeroCliPresetSchema = Schema.Literals(["fullstack", "mobile", "desktop", "web"])
 
 const SlotStateSchema = Schema.Struct({
   slotId: Schema.String,
@@ -123,25 +121,24 @@ export const SiteModelSchema = Schema.Struct({
   fullGuidesBySlug: Schema.Record(Schema.String, DocGuideEntrySchema),
   docsSearch: Schema.String,
   docsLayerFilter: DocLayerFilterSchema,
-  heroCliLayer: HeroCliLayerSchema,
+  heroCliPreset: HeroCliPresetSchema,
   copiedSnippetId: Schema.NullOr(Schema.String),
   orbState: OrbModeSchema,
   pureGpuMode: PureGpuModeSchema,
   selectedGraphNodeId: Schema.String,
   selectedRoadmapId: Schema.String,
   effectAdvancedOpen: Schema.Boolean,
-  exportedFieldsOpen: Schema.Boolean,
   slotPhase: Schema.Number,
   slot: SlotStateSchema,
   telemetry: TelemetrySchema,
-  // Demo A: Isomorphic Schema Precognition
-  precogForm: PrecognitionDemoFormSchema,
-  precogReceipt: PrecognitionReceiptSchema,
-  // Demo B: 5-Table Durable Workflows
-  workflowSim: WorkflowSimStateSchema,
-  // Demo C: Psionic 3-Tier & Canary Scrubber
-  hwProfile: HardwareProfileSchema,
-  activeCanaries: Schema.Array(CanaryIdSchema)
+  // Inspector 1: Dual-Plane Bridge & CSHM Binary Slots
+  bridgePreset: BridgeAdmitPresetSchema,
+  bridgeRequest: BridgeAdmitRequestSchema,
+  bridgeReceipt: BridgeAdmitReceiptSchema,
+  // Inspector 2: 3-Tier PsionicService Escalation Governor
+  psionicGov: PsionicGovernorStateSchema,
+  // Inspector 3: PMU1 Signed OTA & 2-Strike Rollback
+  otaSim: OtaSimStateSchema
 })
 
 export type SiteModel = typeof SiteModelSchema.Type
@@ -160,7 +157,7 @@ export const SiteMsgSchema = Schema.Union([
   }),
   Schema.TaggedStruct("SetDocsSearch", { query: Schema.String }),
   Schema.TaggedStruct("SetDocsLayerFilter", { filter: DocLayerFilterSchema }),
-  Schema.TaggedStruct("SetHeroCliLayer", { layer: HeroCliLayerSchema }),
+  Schema.TaggedStruct("SetHeroCliPreset", { preset: HeroCliPresetSchema }),
   Schema.TaggedStruct("CopySnippet", { snippetId: Schema.String, code: Schema.String }),
   Schema.TaggedStruct("SnippetCopied", { snippetId: Schema.String }),
   Schema.TaggedStruct("SetOrbState", { orbState: OrbModeSchema }),
@@ -168,31 +165,20 @@ export const SiteMsgSchema = Schema.Union([
   Schema.TaggedStruct("SelectGraphNode", { nodeId: Schema.String }),
   Schema.TaggedStruct("SelectRoadmap", { itemId: Schema.String }),
   Schema.TaggedStruct("SetEffectAdvanced", { open: Schema.Boolean }),
-  Schema.TaggedStruct("SetExportedFieldsOpen", { open: Schema.Boolean }),
   Schema.TaggedStruct("WriteSlot", {}),
   Schema.TaggedStruct("ProbeStaleSlot", {}),
   Schema.TaggedStruct("SlotUpdated", { slot: SlotStateSchema }),
   Schema.TaggedStruct("TelemetryUpdated", { telemetry: TelemetrySchema }),
-  // Demo A messages
-  Schema.TaggedStruct("UpdatePrecogField", {
-    field: Schema.Literals(["handle", "projectSlug"]),
-    value: Schema.String
-  }),
-  Schema.TaggedStruct("SetPrecogTier", { tier: Schema.Literals(["starter", "pro", "enterprise"]) }),
-  Schema.TaggedStruct("ApplyPrecogPreset", {
-    preset: Schema.Literals(["valid", "invalid_slug", "reserved_handle"])
-  }),
-  Schema.TaggedStruct("SubmitPrecogForm", {}),
-  Schema.TaggedStruct("PrecogEvaluated", { receipt: PrecognitionReceiptSchema }),
-  // Demo B messages
-  Schema.TaggedStruct("StepWorkflow", {
-    action: Schema.Literals(["start", "replay_crash", "sleep_3d", "resume_token", "reset"])
-  }),
-  Schema.TaggedStruct("SelectWorkflowTable", { table: WorkflowTableNameSchema }),
-  // Demo C messages
-  Schema.TaggedStruct("SetHwProfile", { profile: HardwareProfileSchema }),
-  Schema.TaggedStruct("ToggleCanary", { canaryId: CanaryIdSchema }),
-  Schema.TaggedStruct("ToggleAllCanaries", {})
+  // Inspector 1 messages
+  Schema.TaggedStruct("SelectBridgePreset", { preset: BridgeAdmitPresetSchema }),
+  Schema.TaggedStruct("BridgeEvaluated", { receipt: BridgeAdmitReceiptSchema }),
+  // Inspector 2 messages
+  Schema.TaggedStruct("SetPsionicWorkload", { workload: PsionicWorkloadIdSchema }),
+  Schema.TaggedStruct("SetPsionicHw", { hwCondition: PsionicHwConditionSchema }),
+  Schema.TaggedStruct("TogglePsionicLengthFinish", {}),
+  // Inspector 3 messages
+  Schema.TaggedStruct("StepOta", { action: OtaActionIdSchema }),
+  Schema.TaggedStruct("UpdateOtaDraft", { draft: Schema.String })
 ])
 
 export type SiteMsg = typeof SiteMsgSchema.Type
@@ -268,86 +254,46 @@ const CopySnippetCmd = Command.make(
     })
 )
 
-const ValidatePrecogCmd = Command.make(
-  "coalesce-site/ValidatePrecog",
+const AdmitBridgeCmd = Command.make(
+  "coalesce-site/AdmitBridge",
   {
     args: {
-      form: PrecognitionDemoFormSchema,
-      validateOnly: Schema.String,
-      isSubmit: Schema.Boolean,
-      prevHandlerRuns: Schema.Number
+      request: BridgeAdmitRequestSchema
     },
     mode: "switch"
   },
-  ({ form, validateOnly, isSubmit, prevHandlerRuns }) =>
+  ({ request }) =>
     Effect.promise(async (): Promise<SiteMsg> => {
       if (typeof fetch === "function" && typeof window !== "undefined") {
         try {
-          const headers: Record<string, string> = isSubmit
-            ? {
-                "Content-Type": "application/json",
-                Accept: "application/json"
-              }
-            : buildPrecognitionHeaders({
-                validateOnly: [validateOnly],
-                extraHeaders: { "Content-Type": "application/json" }
-              })
-          const resp = await fetch("/api/demo/precognition", {
+          const resp = await fetch("/api/demo/bridge-admit", {
             method: "POST",
-            headers,
-            body: JSON.stringify(form)
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json"
+            },
+            body: JSON.stringify(request)
           })
-          const isRealPrecogEndpoint =
-            resp.headers.get(PRECOGNITION_HEADER.toLowerCase()) === "true" || resp.status === 201
-          if (isRealPrecogEndpoint) {
-            if (resp.status === 204) {
-              return {
-                _tag: "PrecogEvaluated",
-                receipt: {
-                  status: 204,
-                  precognition: true,
-                  precognitionSuccess:
-                    resp.headers.get(PRECOGNITION_SUCCESS_HEADER.toLowerCase()) === "true",
-                  validateOnly,
-                  message: "204 No Content · Precognition-Success: true",
-                  errors: {},
-                  handlerRuns: prevHandlerRuns,
-                  transport: "server-http"
-                }
-              }
-            }
-            if (resp.status === 422 || resp.status === 201) {
-              const payload = (await resp.json()) as {
-                readonly message?: string
-                readonly errors?: Record<string, Array<string>>
-              }
-              return {
-                _tag: "PrecogEvaluated",
-                receipt: {
-                  status: resp.status === 201 ? 201 : 422,
-                  precognition: !isSubmit,
-                  precognitionSuccess: resp.status === 201,
-                  validateOnly: isSubmit ? "*" : validateOnly,
-                  message: payload.message ?? (resp.status === 201 ? "Created." : "Invalid input."),
-                  errors: payload.errors ?? {},
-                  handlerRuns: resp.status === 201 ? prevHandlerRuns + 1 : prevHandlerRuns,
-                  transport: "server-http"
-                }
-              }
+          if (
+            resp.status === 200 ||
+            resp.status === 403 ||
+            resp.status === 409 ||
+            resp.status === 422
+          ) {
+            const rawJson: unknown = await resp.json()
+            const decoded = Schema.decodeUnknownResult(BridgeAdmitReceiptSchema)(rawJson)
+            if (Result.isSuccess(decoded)) {
+              return { _tag: "BridgeEvaluated", receipt: decoded.success }
             }
           }
         } catch {
-          // Fall back cleanly to shared @openagentsinc/effuse evaluator on static CDN hosting
+          // Fall back cleanly to deterministic local Coalesce evaluator when offline
         }
       }
-
-      const fallback = evaluatePrecognitionIsomorphic(form, {
-        validateOnly,
-        isSubmit,
-        prevHandlerRuns,
-        transport: "isomorphic-schema"
+      const fallback = evaluateBridgeAdmit(request, {
+        transport: "deterministic-local"
       })
-      return { _tag: "PrecogEvaluated", receipt: fallback }
+      return { _tag: "BridgeEvaluated", receipt: fallback }
     })
 )
 
@@ -409,13 +355,9 @@ export function createInitialSiteModel(props: CoalesceSitePageProps): SiteModel 
       headings: [...props.activeGuide.headings]
     }
   }
-  const initialReceipt: PrecognitionReceipt = evaluatePrecognitionIsomorphic(
-    INITIAL_PRECOGNITION_FORM,
-    {
-      validateOnly: "projectSlug",
-      isSubmit: false,
-      prevHandlerRuns: 0
-    }
+  const initialBridgeReceipt: BridgeAdmitReceipt = evaluateBridgeAdmit(
+    INITIAL_BRIDGE_ADMIT_REQUEST,
+    { transport: "deterministic-local" }
   )
 
   return {
@@ -426,14 +368,13 @@ export function createInitialSiteModel(props: CoalesceSitePageProps): SiteModel 
     fullGuidesBySlug,
     docsSearch: "",
     docsLayerFilter: "all",
-    heroCliLayer: "coalesce",
+    heroCliPreset: "fullstack",
     copiedSnippetId: null,
     orbState: "speaking",
     pureGpuMode: "home",
     selectedGraphNodeId: "bridge",
-    selectedRoadmapId: "c12",
+    selectedRoadmapId: "c6",
     effectAdvancedOpen: false,
-    exportedFieldsOpen: false,
     slotPhase: 1,
     slot: {
       ...INITIAL_SLOT_STATE,
@@ -446,11 +387,14 @@ export function createInitialSiteModel(props: CoalesceSitePageProps): SiteModel 
       mode: "home",
       lastAction: "Mounting"
     },
-    precogForm: { ...INITIAL_PRECOGNITION_FORM },
-    precogReceipt: initialReceipt,
-    workflowSim: { ...INITIAL_WORKFLOW_SIM_STATE },
-    hwProfile: "device_nominal",
-    activeCanaries: ["email", "secret", "sqlBound", "echoing422"]
+    bridgePreset: "admit_f32",
+    bridgeRequest: {
+      ...INITIAL_BRIDGE_ADMIT_REQUEST,
+      viaChain: [...INITIAL_BRIDGE_ADMIT_REQUEST.viaChain]
+    },
+    bridgeReceipt: initialBridgeReceipt,
+    psionicGov: { ...INITIAL_PSIONIC_GOVERNOR_STATE },
+    otaSim: { ...INITIAL_OTA_SIM_STATE }
   }
 }
 
@@ -506,31 +450,31 @@ const renderNav = (h: Html.H<SiteMsg>, model: SiteModel) =>
           .children("Overview"),
         h.a
           .class("cs-nav-link")
-          .attrs({ href: "/#fullstack" })
+          .attrs({ href: "/#runtime", "data-testid": "nav-runtime-link" })
           .on(
             "click",
             (ev) =>
               isPlainLeftClick(ev)
-                ? { _tag: "NavigateOverview", sectionHash: "fullstack" }
+                ? { _tag: "NavigateOverview", sectionHash: "runtime" }
                 : undefined,
             { preventDefault: true }
           )
-          .children("Full-stack"),
+          .children("Bridge & ML"),
         h.a
           .class("cs-nav-link")
-          .attrs({ href: "/#demos" })
+          .attrs({ href: "/#gpu", "data-testid": "nav-gpu-link" })
           .on(
             "click",
             (ev) =>
               isPlainLeftClick(ev)
-                ? { _tag: "NavigateOverview", sectionHash: "demos" }
+                ? { _tag: "NavigateOverview", sectionHash: "gpu" }
                 : undefined,
             { preventDefault: true }
           )
           .children("GPU"),
         h.a
           .class("cs-nav-link")
-          .attrs({ href: "/#architecture" })
+          .attrs({ href: "/#architecture", "data-testid": "nav-architecture-link" })
           .on(
             "click",
             (ev) =>
@@ -559,7 +503,16 @@ const renderNav = (h: Html.H<SiteMsg>, model: SiteModel) =>
                 : undefined,
             { preventDefault: true }
           )
-          .children("Docs")
+          .children("Docs"),
+        h.a
+          .class("cs-nav-link")
+          .attrs({
+            href: EFFUSE_SITE_URL,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            "data-testid": "nav-effuse-link"
+          })
+          .children("Effuse ↗")
       ),
       ThemeSwitcher(h, {
         key: "nav-theme-switcher",
@@ -573,11 +526,17 @@ const renderNav = (h: Html.H<SiteMsg>, model: SiteModel) =>
     )
   )
 
+const PRESET_HINT: Readonly<Record<CoalesceCliPreset, string>> = {
+  fullstack: "Effuse + GPU + native",
+  mobile: "iOS 18+ & Android 10+",
+  desktop: "macOS, Linux, Windows",
+  web: "Tier 1–3 WebGPU"
+}
+
 const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
   const level = model.orbState === "speaking" ? 0.72 : model.orbState === "listening" ? 0.48 : 0
-  const activeCliCommand =
-    model.heroCliLayer === "effuse" ? EFFUSE_QUICKSTART_COMMAND : QUICKSTART_COMMAND
-  const activeSnippetId = `hero-quickstart-${model.heroCliLayer}`
+  const activeCliCommand = COALESCE_CLI_COMMANDS[model.heroCliPreset]
+  const activeSnippetId = `hero-quickstart-${model.heroCliPreset}`
   const quickstartCopied = model.copiedSnippetId === activeSnippetId
 
   return h.section.class("cs-hero").attrs({ id: "top" }).children(
@@ -586,35 +545,49 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
         RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
         h.p
           .class("cs-hero-eyebrow")
-          .attrs({ "data-testid": "hero-2layer-eyebrow" })
-          .children("Built on Effuse (full-stack Effect v4) + Coax + Psionic")
+          .attrs({ "data-testid": "hero-coalesce-eyebrow" })
+          .children("GPU + #authority Coax + 3-Tier Psionic + Native Shells")
       ),
-      h.h1.class("cs-hero-title").children("Full-stack and native apps."),
+      h.h1.class("cs-hero-title").children("Native GPU and ML."),
       h.p.class("cs-hero-lead").children(
-        "Effuse full-stack Effect 4.2 SSR, SQL, and 5-table workflows—extended with WebGPU, Coax shaders, and Psionic AI."
+        "120 Hz WebGPU and Pure-GPU 3D surfaces, 0-mutant #authority Coax C11 & shaders, 3-tier on-device Psionic ML, and zero-base64 iOS / Android / Desktop shells—layered atop Effuse."
       ),
       h.div.class("cs-quickstart-stack").children(
         h.div.class("cs-quickstart-head").children(
           InlinePair(h, {
-            primary: "Scaffold",
-            muted:
-              model.heroCliLayer === "effuse"
-                ? "Layer 1 pure Effect v4"
-                : "Layer 2 GPU + native",
+            primary: "Preset",
+            muted: PRESET_HINT[model.heroCliPreset],
             separator: "·",
             size: "ui"
           }),
-          WordSwitcher(h, {
-            key: "hero-cli-layer-switcher",
-            label: "Scaffold layer",
-            value: model.heroCliLayer,
-            words: [
-              { value: "coalesce", word: "Coalesce" },
-              { value: "effuse", word: "Effuse" }
-            ],
-            onSelect: (layer) => ({ _tag: "SetHeroCliLayer", layer }),
-            testId: "hero-cli-switcher"
-          })
+          h.div
+            .class("cs-tab-row")
+            .attrs({
+              role: "group",
+              "aria-label": "Coalesce preset",
+              "data-testid": "hero-cli-switcher"
+            })
+            .children(
+              ...(
+                [
+                  { preset: "fullstack" as const, label: "Full-stack" },
+                  { preset: "mobile" as const, label: "Mobile" },
+                  { preset: "desktop" as const, label: "Desktop" },
+                  { preset: "web" as const, label: "Web" }
+                ] as const
+              ).map((item) =>
+                h.button
+                  .key(`hero-cli-${item.preset}`)
+                  .class("cs-chip-btn")
+                  .attrs({
+                    type: "button",
+                    "data-active": model.heroCliPreset === item.preset ? "true" : "false",
+                    "data-testid": `hero-preset-${item.preset}`
+                  })
+                  .on("click", { _tag: "SetHeroCliPreset", preset: item.preset })
+                  .children(item.label)
+              )
+            )
         ),
         h.div.class("cs-quickstart-pill").children(
           h.code
@@ -639,8 +612,8 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
       h.div.class("cs-hero-actions").children(
         h.a
           .class("cs-btn-primary")
-          .attrs({ href: "#fullstack" })
-          .children("Try live demos"),
+          .attrs({ href: "#runtime" })
+          .children("Explore runtime"),
         h.a
           .class("cs-btn-secondary")
           .attrs({ href: "/docs", "data-testid": "hero-docs-cta" })
@@ -678,13 +651,13 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
             barCount: 24,
             height: 44,
             gpu: true,
-            label: "Voice waveform driven by Coalesce binary slot",
+            label: "Voice waveform driven by Coalesce CSHM binary slot",
             testId: "hero-waveform"
           })
         ),
         h.div.class("cs-stage-controls").children(
           InlinePair(h, {
-            primary: "Live WebGPU",
+            primary: "Tier 1 WebGPU",
             muted: "Theme-synced shaders",
             separator: "·",
             size: "ui"
@@ -707,404 +680,347 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
   )
 }
 
-const renderPrecognitionDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
-  const receipt = model.precogReceipt
-  const handleErr = receipt.errors["handle"]?.[0]
-  const slugErr = receipt.errors["projectSlug"]?.[0]
-  const isOk = receipt.status === 204 || receipt.status === 201
+const renderBridgeAdmitInspector = (h: Html.H<SiteMsg>, model: SiteModel) => {
+  const receipt = model.bridgeReceipt
+  const isOk = receipt.status === 200
+  const tone = isOk ? "ok" : receipt.status === 409 ? "warn" : "alert"
 
-  return h.div
-    .class("cs-panel")
-    .attrs({ "data-testid": "demo-precognition" })
-    .children(
-      h.div.class("cs-demo-card-head").children(
-        InlinePair(h, {
-          primary: "Schema Precognition",
-          muted: "POST /api/demo/precognition",
-          separator: "·"
-        }),
-        h.div.class("cs-tab-row").children(
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "precog-preset-valid" })
-            .on("click", { _tag: "ApplyPrecogPreset", preset: "valid" })
-            .children("Valid"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "precog-preset-invalid" })
-            .on("click", { _tag: "ApplyPrecogPreset", preset: "invalid_slug" })
-            .children("Bad slug"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "precog-preset-reserved" })
-            .on("click", { _tag: "ApplyPrecogPreset", preset: "reserved_handle" })
-            .children("Taken @admin")
-        )
-      ),
-      h.p.class("cs-panel-copy").children(
-        "Effuse shares one Effect.Schema across client and server via Precognition-Validate-Only with zero regex ReDoS and zero premature handler runs."
-      ),
-      h.form
-        .class("cs-form-grid")
-        .on("submit", { _tag: "SubmitPrecogForm" }, { preventDefault: true })
-        .children(
-          h.label.class("cs-field").children(
-            h.span.class("cs-field-label").children("Owner handle"),
-            h.input
-              .class("cs-input")
-              .attrs({
-                type: "text",
-                name: "handle",
-                placeholder: "@ada",
-                "data-invalid": handleErr ? "true" : "false",
-                "data-testid": "precog-handle-input"
-              })
-              .value(model.precogForm.handle)
-              .on("input", (ev) => ({
-                _tag: "UpdatePrecogField",
-                field: "handle",
-                value: ev.value
-              })),
-            handleErr
-              ? h.span.class("cs-field-error").children(handleErr)
-              : h.span.class("cs-field-hint").children("Checked with @admin/@root refine")
-          ),
-          h.label.class("cs-field").children(
-            h.span.class("cs-field-label").children("Project slug"),
-            h.input
-              .class("cs-input")
-              .attrs({
-                type: "text",
-                name: "projectSlug",
-                placeholder: "voice-orb-v2",
-                "data-invalid": slugErr ? "true" : "false",
-                "data-testid": "precog-slug-input"
-              })
-              .value(model.precogForm.projectSlug)
-              .on("input", (ev) => ({
-                _tag: "UpdatePrecogField",
-                field: "projectSlug",
-                value: ev.value
-              })),
-            slugErr
-              ? h.span.class("cs-field-error").children(slugErr)
-              : h.span.class("cs-field-hint").children("Lowercase letters, digits, hyphens")
-          ),
-          h.div.class("cs-field").children(
-            h.span.class("cs-field-label").children("Plan tier (USD)"),
-            h.div.class("cs-tab-row").children(
-              ...PRECOGNITION_TIERS.map((t) =>
-                h.button
-                  .key(`tier-${t.id}`)
-                  .class("cs-chip-btn")
-                  .attrs({
-                    type: "button",
-                    "data-active": model.precogForm.tier === t.id ? "true" : "false",
-                    "data-testid": `precog-tier-${t.id}`
-                  })
-                  .on("click", { _tag: "SetPrecogTier", tier: t.id })
-                  .children(`${t.label} · ${t.priceUsd}`)
-              )
-            )
-          ),
-          h.div.class("cs-form-footer").children(
-            h.button
-              .class("cs-btn-primary")
-              .attrs({ type: "submit", "data-testid": "precog-submit-btn" })
-              .children("Create project"),
-            h.div.class("cs-meta-row").children(
-              RingGlyph(h, {
-                state: "semantic",
-                tone: isOk ? "ok" : "alert",
-                size: 10,
-                decorative: true
-              }),
-              h.span
-                .class(isOk ? "cs-status-ok" : "cs-status-alert")
-                .attrs({ "data-testid": "precog-status" })
-                .children(
-                  `${receipt.status} (${receipt.validateOnly}) · ${receipt.handlerRuns} runs`
-                )
-            )
-          )
-        ),
-      receipt.message && receipt.message !== handleErr && receipt.message !== slugErr
-        ? h.p.class("cs-note").children(receipt.message)
-        : null
-    )
-}
-
-const renderWorkflowDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
-  const wf = model.workflowSim
-  const dump = buildWorkflowTableDump(wf)
-  const tone =
-    wf.phase === "completed"
-      ? "ok"
-      : wf.phase === "waiting_sleep" || wf.phase === "waiting_token"
-        ? "warn"
-        : "info"
-
-  return h.div
-    .class("cs-panel")
-    .attrs({ "data-testid": "demo-workflows" })
-    .children(
-      h.div.class("cs-demo-card-head").children(
-        InlinePair(h, {
-          primary: "5-Table Durable Workflows",
-          muted: `SimClock +${wf.simClockHours}h`,
-          separator: "·"
-        }),
-        h.div.class("cs-tab-row").children(
-          h.button
-            .class("cs-chip-btn")
-            .attrs({
-              type: "button",
-              "data-active": wf.phase !== "idle" ? "true" : "false",
-              "data-testid": "wf-start-btn"
-            })
-            .on("click", { _tag: "StepWorkflow", action: "start" })
-            .children("Start run"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "wf-replay-crash-btn" })
-            .on("click", { _tag: "StepWorkflow", action: "replay_crash" })
-            .children("Replay crash"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "wf-sleep-btn" })
-            .on("click", { _tag: "StepWorkflow", action: "sleep_3d" })
-            .children("Sleep 3d"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "wf-resume-token-btn" })
-            .on("click", { _tag: "StepWorkflow", action: "resume_token" })
-            .children("Resume token"),
-          h.button
-            .class("cs-chip-btn")
-            .attrs({ type: "button", "data-testid": "wf-reset-btn" })
-            .on("click", { _tag: "StepWorkflow", action: "reset" })
-            .children("Reset")
-        )
-      ),
-      h.div.class("cs-wf-metrics").children(
-        h.div.class("cs-meta-row").children(
-          RingGlyph(h, { state: "semantic", tone, size: 10, decorative: true }),
-          InlinePair(h, {
-            primary: "Status",
-            muted: `${wf.phase} (attempt #${wf.runAttempt})`,
-            separator: "·"
-          })
-        ),
-        InlinePair(h, {
-          primary: "Side effects",
-          muted: `${wf.sideEffectsExecuted} run`,
-          separator: "·"
-        }),
-        InlinePair(h, {
-          primary: "SQL replays",
-          muted: String(wf.stepsReplayedFromSql),
-          separator: "·"
-        }),
-        h.span
-          .class("cs-status-ok")
-          .attrs({ "data-testid": "wf-duplicate-count" })
-          .children(`Duplicate side effects: ${wf.duplicateSideEffects}`)
-      ),
-      h.div.class("cs-tab-row").children(
-        ...WORKFLOW_TABLE_LIST.map((tbl) =>
-          h.button
-            .key(`wftbl-${tbl}`)
-            .class("cs-chip-btn cs-mono-chip")
-            .attrs({
-              type: "button",
-              "data-active": wf.selectedTable === tbl ? "true" : "false",
-              "data-testid": `wf-table-${tbl}`
-            })
-            .on("click", { _tag: "SelectWorkflowTable", table: tbl })
-            .children(`${tbl} (${dump.counts[tbl]})`)
-        )
-      ),
-      CodeBlock(h, {
-        code: dump.rowsJson,
-        language: "json",
-        keyPrefix: `wf-dump-${wf.selectedTable}`
-      }),
-      h.p.class("cs-note").children(wf.lastEvent)
-    )
-}
-
-const renderPsionicCanaryDemo = (h: Html.H<SiteMsg>, model: SiteModel) => {
-  const inspection = evaluatePsionicAndCanaryInspection({
-    profile: model.hwProfile,
-    activeCanaries: model.activeCanaries
-  })
-  const activeSet = new Set<CanaryId>(model.activeCanaries)
-  const allEnabled = model.activeCanaries.length === PLANTED_CANARIES.length
-
-  const profileBtn = (profile: HardwareProfile, label: string) =>
+  const presetBtn = (preset: BridgeAdmitPreset, label: string) =>
     h.button
-      .key(`hw-${profile}`)
+      .key(`bridge-p-${preset}`)
       .class("cs-chip-btn")
       .attrs({
         type: "button",
-        "data-active": model.hwProfile === profile ? "true" : "false",
-        "data-testid": `psionic-profile-${profile}`
+        "data-active": model.bridgePreset === preset ? "true" : "false",
+        "data-testid": `bridge-preset-${preset}`
       })
-      .on("click", { _tag: "SetHwProfile", profile })
+      .on("click", { _tag: "SelectBridgePreset", preset })
       .children(label)
 
+  const codeDisplay =
+    receipt.cshmHeader !== null
+      ? JSON.stringify(
+          {
+            status: receipt.status,
+            rpc: `${receipt.rpcMethod} (${receipt.admittedRpcCount}/49 locked)`,
+            grantVia: receipt.viaChain,
+            iosScheme: receipt.iosShmUrl,
+            cshmHeader: {
+              magic: receipt.cshmHeader.magic,
+              version: receipt.cshmHeader.version,
+              dtype: `${receipt.cshmHeader.dtype} (${receipt.cshmHeader.dtypeLabel})`,
+              flags: receipt.cshmHeader.flagsLabel,
+              generation: receipt.cshmHeader.generation,
+              byteLength: receipt.cshmHeader.byteLength,
+              fnv1a32: receipt.cshmHeader.fnv1a32Hex
+            },
+            runtimeFingerprint: `${receipt.runtimeFingerprint.slice(0, 16)}…`
+          },
+          null,
+          2
+        )
+      : JSON.stringify(
+          {
+            status: receipt.status,
+            code: receipt.code,
+            message: receipt.message,
+            grantVia: receipt.viaChain,
+            iosScheme: receipt.iosShmUrl,
+            cloudApiBase: receipt.cloudApiBase
+          },
+          null,
+          2
+        )
+
   return h.div
-    .class("cs-panel cs-span-full")
-    .attrs({ "data-testid": "demo-psionic-canary" })
+    .class("cs-panel")
+    .attrs({ "data-testid": "demo-bridge-admit" })
+    .children(
+      h.div.class("cs-demo-card-head").children(
+        InlinePair(h, {
+          primary: "Dual-Plane Bridge",
+          muted: "POST /api/demo/bridge-admit",
+          separator: "·"
+        }),
+        h.div.class("cs-tab-row").children(
+          presetBtn("admit_f32", "Admit CSHM f32"),
+          presetBtn("unaligned_f32", "Unaligned f32"),
+          presetBtn("unauthed_grant", "Unauthed grant"),
+          presetBtn("stale_gen_409", "Stale gen 409")
+        )
+      ),
+      h.div.class("cs-meta-list").children(
+        h.div.class("cs-meta-row").children(
+          RingGlyph(h, { state: "semantic", tone, size: 10, decorative: true }),
+          h.span
+            .class(isOk ? "cs-status-ok" : receipt.status === 409 ? "cs-status-warn" : "cs-status-alert")
+            .attrs({ "data-testid": "bridge-admit-status" })
+            .children(`${receipt.status} ${receipt.code} (${receipt.transport})`)
+        ),
+        h.div.class("cs-meta-row").children(
+          InlinePair(h, {
+            primary: "Scheme",
+            muted: receipt.iosShmUrl,
+            separator: "·"
+          })
+        ),
+        h.div.class("cs-meta-row").children(
+          InlinePair(h, {
+            primary: `${receipt.rawBinaryBytes} B raw`,
+            muted: `0% base64 vs +${receipt.jsonExpansionPct}% JSON`,
+            separator: "·"
+          })
+        )
+      ),
+      CodeBlock(h, {
+        code: codeDisplay,
+        language: "json",
+        keyPrefix: `bridge-json-${model.bridgePreset}`
+      }),
+      h.p.class("cs-note").children(receipt.message)
+    )
+}
+
+const renderPsionicGovernorInspector = (h: Html.H<SiteMsg>, model: SiteModel) => {
+  const gov = model.psionicGov
+  const res = evaluatePsionicGovernor(gov)
+  const tierTone =
+    res.activeTier === "LocalOnDevice"
+      ? "ok"
+      : res.activeTier === "PairedHost"
+        ? "info"
+        : "warn"
+
+  return h.div
+    .class("cs-panel")
+    .attrs({ "data-testid": "demo-psionic-governor" })
     .children(
       h.div.class("cs-demo-card-head").children(
         InlinePair(h, {
           primary: "3-Tier PsionicService",
-          muted: "34-field PII scrubber",
+          muted: "Jetsam & thermal governor",
           separator: "·"
         }),
         h.div.class("cs-tab-row").children(
-          profileBtn("device_nominal", "LocalOnDevice (FeZealotQ8)"),
-          profileBtn("thermal_throttled", "PairedHost (Thermal 2)"),
-          profileBtn("cloud_gateway", "OpenAgentsCloud (/api/v1)")
+          ...PSIONIC_WORKLOAD_OPTIONS.map((w) =>
+            h.button
+              .key(`psi-wl-${w.id}`)
+              .class("cs-chip-btn")
+              .attrs({
+                type: "button",
+                "data-active": gov.workload === w.id ? "true" : "false",
+                "data-testid": `psionic-workload-${w.id}`
+              })
+              .on("click", { _tag: "SetPsionicWorkload", workload: w.id })
+              .children(w.label)
+          )
+        )
+      ),
+      h.div.class("cs-tab-row").children(
+        ...PSIONIC_HW_OPTIONS.map((hw) =>
+          h.button
+            .key(`psi-hw-${hw.id}`)
+            .class("cs-chip-btn")
+            .attrs({
+              type: "button",
+              "data-active": gov.hwCondition === hw.id ? "true" : "false",
+              "data-testid": `psionic-hw-${hw.id}`
+            })
+            .on("click", { _tag: "SetPsionicHw", hwCondition: hw.id })
+            .children(hw.label)
+        ),
+        h.button
+          .class("cs-chip-btn")
+          .attrs({
+            type: "button",
+            "data-active": gov.simulateLengthFinish ? "true" : "false",
+            "data-testid": "psionic-toggle-length"
+          })
+          .on("click", { _tag: "TogglePsionicLengthFinish" })
+          .children("Length cap")
+      ),
+      h.div.class("cs-meta-list").children(
+        h.div.class("cs-meta-row").children(
+          RingGlyph(h, { state: "semantic", tone: tierTone, size: 10, decorative: true }),
+          h.span
+            .attrs({ "data-testid": "psionic-routed-tier" })
+            .children(`${res.tierLabel} · ${res.latencyLabel}`)
+        ),
+        h.div.class("cs-meta-row").children(
+          InlinePair(h, {
+            primary: "Posture",
+            muted: res.privacyPosture,
+            separator: "·"
+          })
+        ),
+        h.div.class("cs-meta-row").children(
+          RingGlyph(h, {
+            state: "semantic",
+            tone: gov.simulateLengthFinish ? "warn" : "ok",
+            size: 10,
+            decorative: true
+          }),
+          h.span
+            .class(gov.simulateLengthFinish ? "cs-status-warn" : "cs-status-ok")
+            .attrs({ "data-testid": "psionic-length-safety" })
+            .children(`FinishReason::Length guard: ${res.toolSafetyVerdict}`)
+        )
+      ),
+      CodeBlock(h, {
+        code: res.receiptJson,
+        language: "json",
+        keyPrefix: `psi-gov-${gov.workload}-${gov.hwCondition}-${String(gov.simulateLengthFinish)}`
+      })
+    )
+}
+
+const renderOtaPmu1Inspector = (h: Html.H<SiteMsg>, model: SiteModel) => {
+  const ota = model.otaSim
+  const ledgerJson = formatOtaLedgerJson(ota)
+  const isQuarantined = ota.quarantinedBundle !== null
+  const ringTone = isQuarantined ? "alert" : ota.strikes > 0 ? "warn" : "ok"
+
+  const actionBtn = (action: OtaActionId, label: string) =>
+    h.button
+      .key(`ota-act-${action}`)
+      .class("cs-chip-btn")
+      .attrs({
+        type: "button",
+        "data-testid": `ota-btn-${action}`
+      })
+      .on("click", { _tag: "StepOta", action })
+      .children(label)
+
+  return h.div
+    .class("cs-panel cs-span-full")
+    .attrs({ "data-testid": "demo-ota-pmu1" })
+    .children(
+      h.div.class("cs-demo-card-head").children(
+        InlinePair(h, {
+          primary: "PMU1 Signed OTA",
+          muted: "ota-pmu1.coax + PSB1",
+          separator: "·"
+        }),
+        h.div.class("cs-tab-row").children(
+          actionBtn("stage_pmu1", "Stage signed PMU1"),
+          actionBtn("swap_psb1", "Swap + PSB1 draft"),
+          actionBtn("inject_bad_wgsl", "Inject bad WGSL"),
+          actionBtn("second_strike", "Second strike"),
+          actionBtn("reset", "Reset")
         )
       ),
       h.div.class("cs-two-col").children(
         h.div.class("cs-side-stack").children(
-          h.p.class("cs-panel-copy").children(
-            "Toggle planted PII, SQL, and upstream 422 echoingProvider canaries. Only Effuse's 34 EXPORTED_FIELDS survive, and every value is scrubbed."
-          ),
-          h.div.class("cs-tab-row").children(
-            ...PLANTED_CANARIES.map((c) =>
-              h.button
-                .key(`canary-${c.id}`)
-                .class("cs-chip-btn")
-                .attrs({
-                  type: "button",
-                  "data-active": activeSet.has(c.id) ? "true" : "false",
-                  "data-testid": `canary-toggle-${c.id}`
-                })
-                .on("click", { _tag: "ToggleCanary", canaryId: c.id })
-                .children(c.label)
-            ),
-            h.button
-              .class("cs-chip-btn")
+          h.label.class("cs-field").children(
+            h.span.class("cs-field-label").children("Unsent composer draft (PSB1)"),
+            h.input
+              .class("cs-input")
               .attrs({
-                type: "button",
-                "data-active": allEnabled ? "true" : "false",
-                "data-testid": "canary-toggle-all"
+                type: "text",
+                name: "otaDraft",
+                placeholder: "Type unsent draft",
+                "data-testid": "ota-draft-input"
               })
-              .on("click", { _tag: "ToggleAllCanaries" })
-              .children(allEnabled ? "Clear canaries" : "All 5 canaries")
+              .value(ota.composerDraft)
+              .on("input", (ev) => ({
+                _tag: "UpdateOtaDraft",
+                draft: ev.value
+              }))
           ),
           h.div.class("cs-meta-list").children(
             h.div.class("cs-meta-row").children(
-              RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+              RingGlyph(h, { state: "semantic", tone: ringTone, size: 10, decorative: true }),
               h.span
-                .attrs({ "data-testid": "psionic-active-tier" })
-                .children(`Active tier: ${inspection.activeTier} (${inspection.admissionVerdict})`)
+                .attrs({ "data-testid": "ota-active-bundle" })
+                .children(`Serving: ${ota.activeBundle} (strikes ${ota.strikes}/2)`)
             ),
             h.div.class("cs-meta-row").children(
               InlinePair(h, {
-                primary: "Endpoint",
-                muted: inspection.tierEndpoint,
+                primary: "PSB1 snapshot",
+                muted: `${ota.psb1EnvelopeBytes} B FNV-1a-64 (${ota.scrollOffsetPt} pt)`,
                 separator: "·"
               })
             ),
             h.div.class("cs-meta-row").children(
               InlinePair(h, {
-                primary: "Dropped keys",
-                muted: inspection.droppedFieldNames.join(", ") || "none",
+                primary: "Watchdog",
+                muted: isQuarantined
+                  ? `Quarantined ${ota.quarantinedBundle}`
+                  : "30s health + WGSL gate",
                 separator: "·"
               })
-            ),
-            h.div.class("cs-meta-row").children(
-              RingGlyph(h, {
-                state: "semantic",
-                tone: inspection.leakedCanaries.length === 0 ? "ok" : "alert",
-                size: 10,
-                decorative: true
-              }),
-              h.span
-                .class(inspection.leakedCanaries.length === 0 ? "cs-status-ok" : "cs-status-alert")
-                .attrs({ "data-testid": "psionic-canary-leak-count" })
-                .children(
-                  `Canary leaks in exported span: ${inspection.leakedCanaries.length} / ${PLANTED_CANARIES.length}`
-                )
             )
           ),
-          Advanced(h, {
-            key: "telemetry-allowlist-advanced",
-            open: model.exportedFieldsOpen,
-            label: "Advanced",
-            onOpenChange: (open) => ({ _tag: "SetExportedFieldsOpen", open }),
-            testId: "telemetry-allowlist-advanced",
-            children: h.div.class("cs-advanced-body").children(
-              h.p.class("cs-note").children(
-                `Closed 34-field EXPORTED_FIELDS allowlist: ${EXPORTED_FIELDS_34.join(", ")}.`
-              )
-            )
-          })
+          h.p.class("cs-note").attrs({ "data-testid": "ota-last-event" }).children(ota.lastEvent)
         ),
-        h.div
-          .class("cs-code-card")
-          .attrs({ "data-testid": "psionic-exported-span" })
-          .children(
-            h.span.class("cs-code-label").children("Exported OTel span"),
-            CodeBlock(h, {
-              code: inspection.exportedSpanJson,
-              language: "json",
-              keyPrefix: "psionic-span-json"
-            })
-          )
+        h.div.class("cs-code-card").children(
+          h.span.class("cs-code-label").children("OTA & PSB1 slot ledger"),
+          CodeBlock(h, {
+            code: ledgerJson,
+            language: "json",
+            keyPrefix: `ota-ledger-${ota.activeBundle}-${ota.strikes}-${String(isQuarantined)}`
+          })
+        )
       )
     )
 }
 
-const renderFullStackDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
-  h.section.class("cs-section").attrs({ id: "fullstack" }).children(
+const renderRuntimeInspectors = (h: Html.H<SiteMsg>, model: SiteModel) =>
+  h.section.class("cs-section").attrs({ id: "runtime" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Full-stack runtime, live."),
+        h.h2.class("cs-section-title").children("Bridge, ML, and OTA."),
         h.p.class("cs-section-sub").children(
-          "Effuse provides isomorphic Schema Precognition, 5-table durable SQL workflows, and 34-field PII scrubbing—layered with Coalesce's 3-tier PsionicService."
+          "Inspect 49-RPC #authority capability grants, 32-byte CSHM binary slots, 3-tier PsionicService routing, and PMU1 2-strike rollback."
         )
       ),
       h.a
         .class("cs-btn-secondary")
-        .attrs({ href: "/docs/workflows" })
+        .attrs({ href: "/docs/native-bridge" })
         .on(
           "click",
           (ev) =>
             isPlainLeftClick(ev)
-              ? { _tag: "NavigateDocs", slug: "workflows", anchor: "" }
+              ? { _tag: "NavigateDocs", slug: "native-bridge", anchor: "" }
               : undefined,
           { preventDefault: true }
         )
-        .children("Workflow docs")
+        .children("Bridge docs")
     ),
     h.div.class("cs-two-col").children(
-      renderPrecognitionDemo(h, model),
-      renderWorkflowDemo(h, model)
+      renderBridgeAdmitInspector(h, model),
+      renderPsionicGovernorInspector(h, model)
     ),
-    h.div.style({ marginTop: "24px" }).children(renderPsionicCanaryDemo(h, model))
+    h.div.style({ marginTop: "24px" }).children(renderOtaPmu1Inspector(h, model))
   )
 
-const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
-  h.section.class("cs-section").attrs({ id: "demos" }).children(
+const renderGpuSection = (h: Html.H<SiteMsg>, model: SiteModel) =>
+  h.section.class("cs-section").attrs({ id: "gpu" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("One GPU engine, everywhere."),
+        h.h2.class("cs-section-title").children("Three GPU tiers."),
         h.p.class("cs-section-sub").children(
-          "The same 3D scene engine behind our native iOS and Android apps runs right here in your browser—with real text input, screen-reader support, and zero idle power draw."
+          "The same 3D slab and glyph engine behind our native iOS and Android shells runs here in your browser—with native text input, ARIA focus, and 0-watt idle pause."
         )
-      )
+      ),
+      h.a
+        .class("cs-btn-secondary")
+        .attrs({ href: "/docs/gpu-and-3d" })
+        .on(
+          "click",
+          (ev) =>
+            isPlainLeftClick(ev)
+              ? { _tag: "NavigateDocs", slug: "gpu-and-3d", anchor: "" }
+              : undefined,
+          { preventDefault: true }
+        )
+        .children("GPU docs")
     ),
     h.div.class("cs-demo-grid").children(
       h.div.class("cs-pure-gpu-shell").children(
         h.div.class("cs-pure-gpu-toolbar").children(
           InlinePair(h, {
-            primary: "Interactive 3D scene",
+            primary: "Tier 3 Pure-GPU",
             muted: "Live in browser",
             separator: "·",
             size: "ui"
@@ -1147,33 +1063,33 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
       ),
       h.div.class("cs-side-stack").children(
         h.div.class("cs-panel").children(
-          h.h3.class("cs-panel-title").children("Native GPU clarity"),
+          h.h3.class("cs-panel-title").children("Single-source shaders"),
           h.p.class("cs-panel-copy").children(
-            "A single draw list compiles to Metal on iOS, Vulkan on Android, and WebGPU on the web."
+            "One checked .coax shader compiles to Metal on iOS, Vulkan SPIR-V on Android, and WebGPU WGSL on web."
           ),
           h.div.class("cs-meta-list").children(
             Row(h, {
               ring: { state: "semantic", tone: "ok", size: 10 },
-              pair: { primary: "Sharp text", muted: "Crisp GPU glyph atlas" }
+              pair: { primary: "Sharp text", muted: "Subpixel GPU glyph atlas" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "info", size: 10 },
-              pair: { primary: "Native typing", muted: "Full IME and paste" }
+              pair: { primary: "Native typing", muted: "OS IME InputAirlock" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "info", size: 10 },
-              pair: { primary: "Accessible", muted: "Real screen-reader focus" }
+              pair: { primary: "Accessible", muted: "Mirrored ARIA focus" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "warn", size: 10 },
-              pair: { primary: "Power efficient", muted: "Pauses when idle" }
+              pair: { primary: "Zero idle drain", muted: "Pauses off-screen" }
             })
           )
         ),
         h.div.class("cs-panel").children(
-          h.h3.class("cs-panel-title").children("Zero-copy data sharing"),
+          h.h3.class("cs-panel-title").children("Live CSHM waveform feed"),
           h.p.class("cs-panel-copy").children(
-            "Move audio, tensors, and live buffers between native code and UI without JSON overhead."
+            "Stream Float32 audio bars through CoalesceBinaryPort into the hero WebGPU waveform."
           ),
           h.div.class("cs-tab-row").children(
             h.button
@@ -1224,6 +1140,17 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
           )
         )
       )
+    ),
+    h.div.style({ marginTop: "24px" }).children(
+      h.div.class("cs-three-col").children(
+        ...GPU_TIERS.map((tier) =>
+          h.div.key(`tier-${tier.id}`).class("cs-panel").children(
+            h.h3.class("cs-panel-title").children(tier.name),
+            h.p.class("cs-panel-copy").children(tier.summary),
+            h.p.class("cs-note").children(tier.where)
+          )
+        )
+      )
     )
   )
 
@@ -1238,67 +1165,12 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
   return h.section.class("cs-section").attrs({ id: "architecture" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Two-layer Effect architecture."),
+        h.h2.class("cs-section-title").children("Four-pillar Coalesce stack."),
         h.p.class("cs-section-sub").children(
-          "Use Effuse standalone for pure Effect 4.2 web and SQL apps, or layer Coalesce on top for GPU rendering, Coax #authority, 3-tier Psionic AI, and native shells."
+          "Coalesce unites multi-theme Effect UI, 0-mutant #authority Coax, 3-tier Psionic ML, and thin iOS, Android, and Desktop hardware hosts."
         )
       )
     ),
-    h.div
-      .class("cs-two-col")
-      .style({ marginBottom: "24px" })
-      .children(
-        ...TWO_LAYER_SPECS.map((spec) => {
-          const snipId = `arch-layer-${spec.id}`
-          const isCopied = model.copiedSnippetId === snipId
-          return h.div
-            .key(snipId)
-            .class("cs-panel")
-            .attrs({ "data-testid": `arch-card-${spec.id}` })
-            .children(
-              h.div.class("cs-demo-card-head").children(
-                h.div.class("cs-meta-row").children(
-                  RingGlyph(h, {
-                    state: "semantic",
-                    tone: spec.tone,
-                    size: 10,
-                    decorative: true
-                  }),
-                  h.h3.class("cs-panel-title").children(spec.heading)
-                ),
-                h.a
-                  .class("cs-inline-link")
-                  .attrs({ href: `/docs/${spec.docSlug}` })
-                  .on(
-                    "click",
-                    (ev) =>
-                      isPlainLeftClick(ev)
-                        ? { _tag: "NavigateDocs", slug: spec.docSlug, anchor: "" }
-                        : undefined,
-                    { preventDefault: true }
-                  )
-                  .children(spec.docCta)
-              ),
-              h.p.class("cs-panel-copy").children(spec.summary),
-              h.div.class("cs-quickstart-pill").children(
-                h.code.class("cs-quickstart-code").children(spec.command),
-                h.button
-                  .class("cs-copy-btn")
-                  .attrs({
-                    type: "button",
-                    "data-copied": isCopied ? "true" : "false",
-                    "data-testid": `copy-${snipId}`
-                  })
-                  .on("click", {
-                    _tag: "CopySnippet",
-                    snippetId: snipId,
-                    code: spec.command
-                  })
-                  .children(isCopied ? "Copied" : "Copy")
-              )
-            )
-        })
-      ),
     h.div.class("cs-arch-grid").children(
       h.div.class("cs-graph-box").children(
         h.div.class("cs-graph-stage").children(
@@ -1343,24 +1215,44 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
         )
       )
     ),
-    h.div.style({ marginTop: "32px" }).children(
-      h.div.class("cs-three-col").children(
-        ...GPU_TIERS.map((tier) =>
-          h.div.key(`tier-${tier.id}`).class("cs-panel").children(
-            h.h3.class("cs-panel-title").children(tier.name),
-            h.p.class("cs-panel-copy").children(tier.summary),
-            h.p.class("cs-note").children(tier.where)
-          )
-        )
-      )
-    ),
     h.div
-      .class("cs-disambiguation-bar")
+      .class("cs-panel")
       .style({ marginTop: "24px" })
-      .attrs({ "data-testid": "effuse-disambiguation-note" })
+      .attrs({ "data-testid": "built-on-effuse-card" })
       .children(
-        RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
-        h.p.class("cs-note").children(EFFUSE_DISAMBIGUATION_NOTE)
+        h.div.class("cs-demo-card-head").children(
+          h.div.class("cs-meta-row").children(
+            RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
+            h.h3.class("cs-panel-title").children("Built on Effuse")
+          ),
+          h.div.class("cs-tab-row").children(
+            h.a
+              .class("cs-inline-link")
+              .attrs({
+                href: EFFUSE_SITE_URL,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                "data-testid": "arch-effuse-site-link"
+              })
+              .children("Effuse ↗"),
+            h.a
+              .class("cs-inline-link")
+              .attrs({
+                href: EFFUSE_DOCS_URL,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                "data-testid": "arch-effuse-docs-link"
+              })
+              .children("Effuse docs ↗")
+          )
+        ),
+        h.p.class("cs-panel-copy").children(
+          "Coalesce composes cleanly as Layer 2 atop @openagentsinc/effuse—inheriting Effect 4.2 HTTP routing, HTML5 SSR, SQLite/Postgres/MySQL ORM, Schema Precognition, and 5-table durable workflows."
+        ),
+        h.p
+          .class("cs-note")
+          .attrs({ "data-testid": "effuse-disambiguation-note" })
+          .children(EFFUSE_DISAMBIGUATION_NOTE)
       ),
     h.div.style({ marginTop: "20px" }).children(
       Advanced(h, {
@@ -1388,9 +1280,9 @@ const renderUsage = (h: Html.H<SiteMsg>) =>
   h.section.class("cs-section").attrs({ id: "usage" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("What we ship."),
+        h.h2.class("cs-section-title").children("What Coalesce powers."),
         h.p.class("cs-section-sub").children(
-          "Effuse and Coalesce power our full-stack web apps, standalone Effect services, mobile clients, desktop workspace, and terminal."
+          "One stack drives our iOS and Android apps, 3D mobile workbench, desktop workspace, zero-alloc terminal, and WebGPU surfaces."
         )
       )
     ),
@@ -1420,9 +1312,9 @@ const renderRoadmap = (h: Html.H<SiteMsg>, model: SiteModel) => {
   return h.section.class("cs-section").attrs({ id: "roadmap" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Roadmap."),
+        h.h2.class("cs-section-title").children("Coalesce waves."),
         h.p.class("cs-section-sub").children(
-          "Both layers—Effuse full-stack Effect v4 and Coalesce GPU, Coax, and Psionic native clients—are shipped and verified."
+          "Waves C0 through C7—spanning dual-plane CSHM, Tier 1–3 GPU, on-device Psionic, Parakeet voice, PMU1 OTA, and Effect-in-Coax—are shipped."
         )
       )
     ),
@@ -1478,7 +1370,7 @@ const renderStart = (h: Html.H<SiteMsg>) =>
       h.div.children(
         h.h2.class("cs-section-title").children("Start building."),
         h.p.class("cs-section-sub").children(
-          "Scaffold standalone Effuse or full-stack Coalesce with version-matched offline docs and 9 agent skills, or explore the monorepo under MITNC-1.0."
+          "Scaffold full-stack, mobile, desktop, or web Coalesce apps with offline-synced docs and agent skills under MITNC-1.0."
         )
       ),
       h.a
@@ -1492,27 +1384,27 @@ const renderStart = (h: Html.H<SiteMsg>) =>
               : undefined,
           { preventDefault: true }
         )
-        .children("Browse all guides")
+        .children("Read 14 guides")
     ),
     h.div.class("cs-code-grid").children(
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Scaffold Effuse or Coalesce"),
+        h.span.class("cs-code-label").children("Scaffold Coalesce presets"),
         CodeBlock(h, {
-          code: SNIPPET_FULLSTACK_QUICKSTART,
+          code: SNIPPET_COALESCE_PRESETS,
           language: "sh",
           keyPrefix: "snip-quickstart"
         })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Compose Coalesce on Effuse"),
-        CodeBlock(h, { code: SNIPPET_FULLSTACK_APP, language: "ts", keyPrefix: "snip-app" })
+        h.span.class("cs-code-label").children("Define CoalesceApp & SSR"),
+        CodeBlock(h, { code: SNIPPET_COALESCE_APP, language: "ts", keyPrefix: "snip-app" })
       ),
       h.div.class("cs-code-card").children(
         h.span.class("cs-code-label").children("Mount WebGPU and themes"),
         CodeBlock(h, { code: SNIPPET_GPU_CANVAS, language: "ts", keyPrefix: "snip-gpu" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Zero-copy binary slots"),
+        h.span.class("cs-code-label").children("Zero-copy CSHM slots"),
         CodeBlock(h, { code: SNIPPET_COALESCE_SDK, language: "ts", keyPrefix: "snip-sdk" })
       ),
       h.div.class("cs-code-card").children(
@@ -1549,7 +1441,6 @@ const DOC_LAYER_PILLS: ReadonlyArray<{
 }> = [
   { id: "all", label: "All" },
   { id: "coalesce", label: "Coalesce" },
-  { id: "effuse", label: "Effuse" },
   { id: "ui", label: "UI & GPU" }
 ]
 
@@ -1569,11 +1460,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
       ? model.guides[currentIdx + 1]
       : undefined
 
-  const isEffuseActive =
-    model.docsLayerFilter === "effuse" ||
-    (model.docsLayerFilter === "all" && activeMeta?.sourcePackage === "@openagentsinc/effuse")
-  const docsQuickstartCmd = isEffuseActive ? EFFUSE_QUICKSTART_COMMAND : QUICKSTART_COMMAND
-  const docsQuickstartId = isEffuseActive ? "docs-quickstart-effuse" : "docs-quickstart-coalesce"
+  const docsQuickstartId = "docs-quickstart-coalesce"
   const quickstartCopied = model.copiedSnippetId === docsQuickstartId
 
   return h.div
@@ -1586,7 +1473,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
             .class("cs-input")
             .attrs({
               type: "search",
-              placeholder: `Filter ${filteredGuides.length || model.guides.length} guides`,
+              placeholder: `Filter ${model.guides.length || 14} guides`,
               "aria-label": "Filter documentation guides",
               "data-testid": "docs-search-input"
             })
@@ -1596,7 +1483,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
             .class("cs-docs-layer-pills")
             .attrs({
               role: "group",
-              "aria-label": "Filter by package layer",
+              "aria-label": "Filter by package",
               "data-testid": "docs-layer-pills"
             })
             .children(
@@ -1611,7 +1498,16 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
                   })
                   .on("click", { _tag: "SetDocsLayerFilter", filter: pill.id })
                   .children(pill.label)
-              )
+              ),
+              h.a
+                .class("cs-chip-link")
+                .attrs({
+                  href: EFFUSE_DOCS_URL,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  "data-testid": "docs-effuse-external-link"
+                })
+                .children("Effuse docs ↗")
             )
         ),
         h.div.class("cs-docs-groups").children(
@@ -1658,12 +1554,12 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
       h.div.class("cs-docs-content").children(
         h.div.class("cs-docs-quickstart-bar").children(
           InlinePair(h, {
-            primary: isEffuseActive ? "Effuse CLI" : "Coalesce CLI",
-            muted: isEffuseActive ? "Pure Effect v4 full-stack" : "Effuse + GPU + Psionic",
+            primary: "Coalesce CLI",
+            muted: "GPU + Coax + Psionic + Native",
             separator: "·"
           }),
           h.div.class("cs-quickstart-inline").children(
-            h.code.class("cs-quickstart-code").children(docsQuickstartCmd),
+            h.code.class("cs-quickstart-code").children(QUICKSTART_COMMAND),
             h.button
               .class("cs-copy-btn")
               .attrs({
@@ -1674,7 +1570,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
               .on("click", {
                 _tag: "CopySnippet",
                 snippetId: docsQuickstartId,
-                code: docsQuickstartCmd
+                code: QUICKSTART_COMMAND
               })
               .children(quickstartCopied ? "Copied" : "Copy")
           )
@@ -1717,7 +1613,7 @@ const renderDocsPortal = (h: Html.H<SiteMsg>, model: SiteModel) => {
               h.p.class("cs-panel-copy").children(
                 activeMeta
                   ? `Loading ${activeMeta.title}…`
-                  : `Guide "${activeSlug}" was not found in the documentation catalog.`
+                  : `Guide "${activeSlug}" was not found in the Coalesce documentation catalog.`
               )
             ),
         h.nav.class("cs-docs-pager").attrs({ "aria-label": "Guide pagination" }).children(
@@ -1781,8 +1677,8 @@ export function renderCoalesceSiteView(
           ? renderDocsPortal(h, model)
           : h.div.children(
               renderHero(h, model),
-              renderFullStackDemos(h, model),
-              renderDemos(h, model),
+              renderRuntimeInspectors(h, model),
+              renderGpuSection(h, model),
               renderArchitecture(h, model),
               renderUsage(h),
               renderRoadmap(h, model),
@@ -1795,7 +1691,7 @@ export function renderCoalesceSiteView(
           copyright: "OpenAgents, Inc. · MITNC-1.0",
           links: [
             { label: "Docs", href: "/docs" },
-            { label: "Effuse", href: "/docs/effuse" },
+            { label: "Effuse ↗", href: EFFUSE_SITE_URL, external: true },
             { label: "OpenAgents", href: "https://openagents.com", external: true },
             {
               label: "GitHub",
@@ -1810,12 +1706,8 @@ export function renderCoalesceSiteView(
 
 function guideDocumentTitle(model: SiteModel, slug: string): string {
   const found = model.guides.find((g) => g.slug === slug)
-  if (!found) return "Coalesce & Effuse Docs"
-  const suiteLabel =
-    found.sourcePackage === "@openagentsinc/effuse"
-      ? "Effuse & Coalesce Docs"
-      : "Coalesce Docs"
-  return `${found.title} — ${suiteLabel}`
+  if (!found) return "Coalesce Documentation"
+  return `${found.title} — Coalesce Docs`
 }
 
 export const CoalesceSiteApp = Html.component({
@@ -1834,7 +1726,7 @@ export const CoalesceSiteApp = Html.component({
       return $.evolve({ route: "overview" as SiteRouteKind }).run(
         PushHistoryCmd.make({
           url,
-          title: "Coalesce — Built on Effuse, Coax, and Psionic",
+          title: "Coalesce — Native GPU and ML on Effect v4",
           scrollTargetId: hash
         })
       )
@@ -1884,7 +1776,7 @@ export const CoalesceSiteApp = Html.component({
     },
     SetDocsSearch: ($, msg) => $.evolve({ docsSearch: msg.query }),
     SetDocsLayerFilter: ($, msg) => $.evolve({ docsLayerFilter: msg.filter }),
-    SetHeroCliLayer: ($, msg) => $.evolve({ heroCliLayer: msg.layer }),
+    SetHeroCliPreset: ($, msg) => $.evolve({ heroCliPreset: msg.preset }),
     CopySnippet: ($, msg) =>
       $.run(CopySnippetCmd.make({ snippetId: msg.snippetId, code: msg.code })),
     SnippetCopied: ($, msg) => $.evolve({ copiedSnippetId: msg.snippetId }),
@@ -1893,7 +1785,6 @@ export const CoalesceSiteApp = Html.component({
     SelectGraphNode: ($, msg) => $.evolve({ selectedGraphNodeId: msg.nodeId }),
     SelectRoadmap: ($, msg) => $.evolve({ selectedRoadmapId: msg.itemId }),
     SetEffectAdvanced: ($, msg) => $.evolve({ effectAdvancedOpen: msg.open }),
-    SetExportedFieldsOpen: ($, msg) => $.evolve({ exportedFieldsOpen: msg.open }),
     WriteSlot: ($) => {
       const nextPhase = $.model.slotPhase + 0.85
       return $.evolve({ slotPhase: nextPhase }).run(
@@ -1910,94 +1801,47 @@ export const CoalesceSiteApp = Html.component({
         }
       }),
     TelemetryUpdated: ($, msg) => $.evolve({ telemetry: msg.telemetry }),
-    UpdatePrecogField: ($, msg) => {
-      const nextForm: PrecognitionDemoForm = {
-        ...$.model.precogForm,
-        [msg.field]: msg.value
-      }
-      const optimistic = evaluatePrecognitionIsomorphic(nextForm, {
-        validateOnly: msg.field,
-        isSubmit: false,
-        prevHandlerRuns: $.model.precogReceipt.handlerRuns
+    SelectBridgePreset: ($, msg) => {
+      const nextRequest = presetToBridgeAdmitRequest(msg.preset)
+      const optimistic = evaluateBridgeAdmit(nextRequest, {
+        transport: "deterministic-local"
       })
       return $.evolve({
-        precogForm: nextForm,
-        precogReceipt: optimistic
-      }).run(
-        ValidatePrecogCmd.make({
-          form: nextForm,
-          validateOnly: msg.field,
-          isSubmit: false,
-          prevHandlerRuns: $.model.precogReceipt.handlerRuns
-        })
-      )
+        bridgePreset: msg.preset,
+        bridgeRequest: nextRequest,
+        bridgeReceipt: optimistic
+      }).run(AdmitBridgeCmd.make({ request: nextRequest }))
     },
-    SetPrecogTier: ($, msg) => {
-      const nextForm: PrecognitionDemoForm = {
-        ...$.model.precogForm,
-        tier: msg.tier as PrecognitionTier
-      }
-      return $.evolve({ precogForm: nextForm }).run(
-        ValidatePrecogCmd.make({
-          form: nextForm,
-          validateOnly: "tier",
-          isSubmit: false,
-          prevHandlerRuns: $.model.precogReceipt.handlerRuns
-        })
-      )
-    },
-    ApplyPrecogPreset: ($, msg) => {
-      const presetForm: PrecognitionDemoForm =
-        msg.preset === "valid"
-          ? { handle: "@ada", projectSlug: "voice-orb-v2", tier: "pro" }
-          : msg.preset === "invalid_slug"
-            ? { handle: "@ada", projectSlug: "Bad Slug!", tier: "pro" }
-            : { handle: "@admin", projectSlug: "voice-orb-v2", tier: "starter" }
-      const validateField = msg.preset === "invalid_slug" ? "projectSlug" : "handle"
-      return $.evolve({ precogForm: presetForm }).run(
-        ValidatePrecogCmd.make({
-          form: presetForm,
-          validateOnly: validateField,
-          isSubmit: false,
-          prevHandlerRuns: $.model.precogReceipt.handlerRuns
-        })
-      )
-    },
-    SubmitPrecogForm: ($) =>
-      $.run(
-        ValidatePrecogCmd.make({
-          form: $.model.precogForm,
-          validateOnly: "*",
-          isSubmit: true,
-          prevHandlerRuns: $.model.precogReceipt.handlerRuns
-        })
-      ),
-    PrecogEvaluated: ($, msg) => $.evolve({ precogReceipt: msg.receipt }),
-    StepWorkflow: ($, msg) =>
+    BridgeEvaluated: ($, msg) => $.evolve({ bridgeReceipt: msg.receipt }),
+    SetPsionicWorkload: ($, msg) =>
       $.evolve({
-        workflowSim: stepWorkflowSimulation($.model.workflowSim, msg.action)
-      }),
-    SelectWorkflowTable: ($, msg) =>
-      $.evolve({
-        workflowSim: {
-          ...$.model.workflowSim,
-          selectedTable: msg.table
+        psionicGov: {
+          ...$.model.psionicGov,
+          workload: msg.workload
         }
       }),
-    SetHwProfile: ($, msg) => $.evolve({ hwProfile: msg.profile }),
-    ToggleCanary: ($, msg) => {
-      const exists = $.model.activeCanaries.includes(msg.canaryId)
-      const next = exists
-        ? $.model.activeCanaries.filter((id) => id !== msg.canaryId)
-        : [...$.model.activeCanaries, msg.canaryId]
-      return $.evolve({ activeCanaries: next })
-    },
-    ToggleAllCanaries: ($) => {
-      const allIds = PLANTED_CANARIES.map((c) => c.id)
-      const next =
-        $.model.activeCanaries.length === allIds.length ? [] : allIds
-      return $.evolve({ activeCanaries: next })
-    }
+    SetPsionicHw: ($, msg) =>
+      $.evolve({
+        psionicGov: {
+          ...$.model.psionicGov,
+          hwCondition: msg.hwCondition
+        }
+      }),
+    TogglePsionicLengthFinish: ($) =>
+      $.evolve({
+        psionicGov: {
+          ...$.model.psionicGov,
+          simulateLengthFinish: !$.model.psionicGov.simulateLengthFinish
+        }
+      }),
+    StepOta: ($, msg) =>
+      $.evolve({
+        otaSim: stepOtaSimulation($.model.otaSim, msg.action)
+      }),
+    UpdateOtaDraft: ($, msg) =>
+      $.evolve({
+        otaSim: updateOtaDraftState($.model.otaSim, msg.draft)
+      })
   },
   view: (h, model) => renderCoalesceSiteView(h, model)
 })

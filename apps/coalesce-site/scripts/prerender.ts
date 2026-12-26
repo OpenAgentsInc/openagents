@@ -1,7 +1,6 @@
 import "../bootstrap/registerTsHooks.ts"
 import * as fs from "node:fs"
 import * as path from "node:path"
-import { PRERENDERED_DOC_ALIAS_SLUGS } from "../src/shared/pageSchema.ts"
 
 const { createCoalesceSiteApp } = await import("../bootstrap/app.ts")
 const { loadDocsCatalog, SITE_ROOT } = await import("../bootstrap/docsCatalog.ts")
@@ -74,14 +73,11 @@ async function main(): Promise<void> {
   const coalesceCount = catalog.guides.filter(
     (g) => g.sourcePackage === "@openagentsinc/coalesce"
   ).length
-  const effuseCount = catalog.guides.filter(
-    (g) => g.sourcePackage === "@openagentsinc/effuse"
-  ).length
   const uiCount = catalog.guides.filter((g) => g.sourcePackage === "@openagentsinc/ui").length
 
-  if (coalesceCount < 9 || effuseCount < 37 || uiCount < 5) {
+  if (coalesceCount !== 9 || uiCount !== 5 || catalog.guides.length !== 14) {
     throw new Error(
-      `Expected >= 9 Coalesce guides, >= 37 Effuse guides, and >= 5 UI guides; got ${coalesceCount} Coalesce + ${effuseCount} Effuse + ${uiCount} UI.`
+      `Expected exact 9 Coalesce guides + 5 UI guides (14 total); got ${coalesceCount} Coalesce + ${uiCount} UI (${catalog.guides.length} total).`
     )
   }
 
@@ -133,50 +129,41 @@ async function main(): Promise<void> {
     fs.writeFileSync(outFile, finalHtml, "utf8")
   }
 
+  // Clean stale docs routes from prior builds before writing the 15 canonical SSR HTML routes
+  fs.rmSync(path.join(DIST_DIR, "docs"), { recursive: true, force: true })
+
   // 1. Prerender `/` -> `dist/index.html`
   await renderRouteToFile(
     "/",
     path.join(DIST_DIR, "index.html"),
-    "Built on Effuse (full-stack Effect v4) + Coax + Psionic: HTML5 SSR, Schema Precognition, 5-table durable workflows, WebGPU, and 3-tier AI."
+    "120 Hz WebGPU and Pure-GPU 3D surfaces, 0-mutant #authority Coax C11 & shaders, 3-tier on-device Psionic ML, and zero-base64 iOS / Android / Desktop shells—layered atop Effuse."
   )
 
-  // 2. Prerender `/docs` -> `dist/docs/index.html`
+  // 2. Prerender `/docs` -> `dist/docs/index.html` (`documentation` overview guide)
   await renderRouteToFile(
     "/docs",
     path.join(DIST_DIR, "docs", "index.html"),
-    "Offline-synced documentation for @openagentsinc/coalesce, @openagentsinc/effuse, and @openagentsinc/ui."
+    "Offline-synced documentation for @openagentsinc/coalesce and @openagentsinc/ui."
   )
 
-  // 3. Prerender `/docs/<guide>` -> `dist/docs/<guide>/index.html` for all guides across Coalesce, Effuse & UI
+  // 3. Prerender `/docs/<slug>` -> `dist/docs/<slug>/index.html` for the remaining 13 Coalesce + UI guides
+  let subGuideCount = 0
   for (const guide of catalog.guides) {
+    if (guide.slug === "documentation") continue
     await renderRouteToFile(
       `/docs/${guide.slug}`,
       path.join(DIST_DIR, "docs", guide.slug, "index.html"),
-      guide.summary || `${guide.title} — Coalesce & Effuse Documentation`,
-      guide.slug === "documentation" ? "/docs" : `/docs/${guide.slug}`
+      guide.summary || `${guide.title} — Coalesce Documentation`,
+      `/docs/${guide.slug}`
     )
+    subGuideCount += 1
   }
 
-  // 4. Prerender alias routes (e.g. `/docs/effuse-overview`, `/docs/effuse-documentation`)
-  let aliasCount = 0
-  for (const alias of PRERENDERED_DOC_ALIAS_SLUGS) {
-    if (uniqueSlugs.has(alias.aliasSlug)) continue
-    const targetGuide = catalog.bySlug.get(alias.canonicalSlug)
-    if (!targetGuide) continue
-    await renderRouteToFile(
-      `/docs/${alias.aliasSlug}`,
-      path.join(DIST_DIR, "docs", alias.aliasSlug, "index.html"),
-      targetGuide.summary || `${targetGuide.title} — Effuse & Coalesce Documentation`,
-      `/docs/${alias.canonicalSlug}`
-    )
-    aliasCount += 1
-  }
-
-  // 5. Write compact pre-indexed `dist/docs-index.json`
+  // 4. Write compact pre-indexed `dist/docs-index.json`
   const docsIndexPath = path.join(DIST_DIR, "docs-index.json")
   fs.writeFileSync(docsIndexPath, JSON.stringify(catalog.payload), "utf8")
 
-  // 6. Verify strict bundle invariants (`0` Protomolecule, `0` Effuse/Coalesce server bytes in client JS)
+  // 5. Verify strict bundle invariants (`0` Protomolecule, `0` Effuse/Coalesce server bytes in client JS)
   const allDistFiles = walkFiles(DIST_DIR)
   const jsAssetFiles = allDistFiles.filter(
     (f) => path.relative(DIST_DIR, f).startsWith(`assets${path.sep}`) && f.endsWith(".js")
@@ -208,9 +195,12 @@ async function main(): Promise<void> {
     }
   }
 
-  const prerenderedCount = 2 + catalog.guides.length + aliasCount
+  const prerenderedCount = 2 + subGuideCount
+  if (prerenderedCount !== 15) {
+    throw new Error(`Expected exact 15 prerendered SSR HTML routes, got ${prerenderedCount}.`)
+  }
   process.stdout.write(
-    `[prerender] Rendered ${prerenderedCount} CoalescePage SSR HTML routes (${coalesceCount} Coalesce + ${effuseCount} Effuse + ${uiCount} UI guides + ${aliasCount} aliases) + docs-index.json (0 Protomolecule, 0 server leaks)\n`
+    `[prerender] Rendered ${prerenderedCount} CoalescePage SSR HTML routes (${coalesceCount} Coalesce + ${uiCount} UI guides) + docs-index.json (0 Protomolecule, 0 server leaks)\n`
   )
 }
 

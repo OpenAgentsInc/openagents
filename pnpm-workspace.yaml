@@ -1,5 +1,6 @@
 packages:
   - 'apps/coalesce-site'
+  - 'apps/effuse-site'
   - 'apps/web'
   - 'apps/desktop'
   - 'apps/psionic-code'

@@ -17,33 +17,48 @@ export const WORKFLOW_TABLE_LIST: ReadonlyArray<WorkflowTableName> = [
   "workflow_inbox"
 ]
 
+export const WorkflowSqlDialectSchema = Schema.Literals(["sqlite", "postgres", "mysql"])
+export type WorkflowSqlDialect = typeof WorkflowSqlDialectSchema.Type
+
+export const WORKFLOW_DIALECT_OPTIONS: ReadonlyArray<{
+  readonly id: WorkflowSqlDialect
+  readonly label: string
+  readonly txNote: string
+}> = [
+  { id: "sqlite", label: "SQLite", txNote: "BEGIN IMMEDIATE writer lock" },
+  { id: "postgres", label: "PostgreSQL", txNote: "FOR UPDATE SKIP LOCKED" },
+  { id: "mysql", label: "MySQL", txNote: "FOR UPDATE row lease" }
+]
+
 export const WorkflowSimStateSchema = Schema.Struct({
+  dialect: WorkflowSqlDialectSchema,
   phase: Schema.Literals([
     "idle",
     "waiting_sleep",
     "waiting_token",
     "completed"
   ]),
-  simClockHours: Schema.Number,
+  virtualClockHours: Schema.Number,
   runAttempt: Schema.Number,
   sideEffectsExecuted: Schema.Number,
   stepsReplayedFromSql: Schema.Number,
   duplicateSideEffects: Schema.Number,
-  activeWorkers: Schema.Number,
+  idleWorkers: Schema.Number,
   lastEvent: Schema.String,
   selectedTable: WorkflowTableNameSchema
 })
 export type WorkflowSimState = typeof WorkflowSimStateSchema.Type
 
 export const INITIAL_WORKFLOW_SIM_STATE: WorkflowSimState = {
+  dialect: "sqlite",
   phase: "waiting_sleep",
-  simClockHours: 0,
+  virtualClockHours: 0,
   runAttempt: 1,
   sideEffectsExecuted: 1,
   stepsReplayedFromSql: 0,
   duplicateSideEffects: 0,
-  activeWorkers: 0,
-  lastEvent: "Started run_01: memoized verify-account, suspended on 3d sleep (0 idle workers)",
+  idleWorkers: 0,
+  lastEvent: "Started run_01: memoized verify-account, parked on 3d sleep with 0 idle workers.",
   selectedTable: "workflow_steps"
 }
 
@@ -53,13 +68,14 @@ export function stepWorkflowSimulation(
 ): WorkflowSimState {
   if (action === "reset") {
     return {
+      ...state,
       phase: "idle",
-      simClockHours: 0,
+      virtualClockHours: 0,
       runAttempt: 0,
       sideEffectsExecuted: 0,
       stepsReplayedFromSql: 0,
       duplicateSideEffects: 0,
-      activeWorkers: 0,
+      idleWorkers: 0,
       lastEvent: "Tables cleared. Ready to start durable workflow.",
       selectedTable: state.selectedTable
     }
@@ -67,14 +83,15 @@ export function stepWorkflowSimulation(
 
   if (action === "start") {
     return {
+      ...state,
       phase: "waiting_sleep",
-      simClockHours: 0,
+      virtualClockHours: 0,
       runAttempt: 1,
       sideEffectsExecuted: 1,
       stepsReplayedFromSql: 0,
       duplicateSideEffects: 0,
-      activeWorkers: 0,
-      lastEvent: "Started run_01 ($100.00 USD): step verify-account persisted, parked on 72h wait.",
+      idleWorkers: 0,
+      lastEvent: "Started run_01 ($100.00): verify-account persisted, suspended on 72h wait.",
       selectedTable: "workflow_runs"
     }
   }
@@ -94,8 +111,8 @@ export function stepWorkflowSimulation(
       runAttempt: state.runAttempt + 1,
       stepsReplayedFromSql: state.stepsReplayedFromSql + memoizedStepsCount,
       duplicateSideEffects: 0,
-      activeWorkers: 0,
-      lastEvent: `Worker crash replayed attempt #${state.runAttempt + 1}: ${memoizedStepsCount} completed step(s) read from workflow_steps (0 duplicate side effects).`,
+      idleWorkers: 0,
+      lastEvent: `Crash replay #${state.runAttempt + 1}: read ${memoizedStepsCount} step(s) from workflow_steps (0 duplicate side effects).`,
       selectedTable: "workflow_steps"
     }
   }
@@ -105,25 +122,24 @@ export function stepWorkflowSimulation(
     if (base.phase === "completed") {
       return {
         ...base,
-        simClockHours: base.simClockHours + 72,
-        lastEvent: "SimClock +72h: run_01 is already completed.",
+        virtualClockHours: base.virtualClockHours + 72,
+        lastEvent: "VirtualClock +72h: run_01 is already completed.",
         selectedTable: "workflow_waits"
       }
     }
     return {
       ...base,
       phase: "waiting_token",
-      simClockHours: Math.max(72, base.simClockHours + 72),
+      virtualClockHours: Math.max(72, base.virtualClockHours + 72),
       runAttempt: base.runAttempt + 1,
       stepsReplayedFromSql: base.stepsReplayedFromSql + 1,
       duplicateSideEffects: 0,
-      activeWorkers: 0,
-      lastEvent: "SimClock +72h: cooling-off-3d woken, minted HMAC token wftok_run_01_finance + inbox note.",
+      idleWorkers: 0,
+      lastEvent: "VirtualClock +72h: cooling-off-3d woken, minted HMAC token wftok_run_01_finance.",
       selectedTable: "workflow_tokens"
     }
   }
 
-  // action === "resume_token"
   let base = state
   if (base.phase === "idle") {
     base = stepWorkflowSimulation(base, "start")
@@ -145,8 +161,8 @@ export function stepWorkflowSimulation(
     sideEffectsExecuted: 2,
     stepsReplayedFromSql: base.stepsReplayedFromSql + 2,
     duplicateSideEffects: 0,
-    activeWorkers: 0,
-    lastEvent: "Consumed wftok_run_01_finance + audit-notes inbox -> credited $100.00 USD (completed).",
+    idleWorkers: 0,
+    lastEvent: "Consumed wftok_run_01_finance + inbox note -> credited $100.00 (0 idle workers).",
     selectedTable: "workflow_runs"
   }
 }
@@ -158,7 +174,7 @@ export interface WorkflowTableDump {
 
 export function buildWorkflowTableDump(state: WorkflowSimState): WorkflowTableDump {
   const clockIso = (offsetHours: number): string => {
-    const ms = Date.UTC(2026, 11, 25, 12, 0, 0) + offsetHours * 3_600_000
+    const ms = Date.UTC(2026, 11, 26, 12, 0, 0) + offsetHours * 3_600_000
     return new Date(ms).toISOString()
   }
 
@@ -171,7 +187,7 @@ export function buildWorkflowTableDump(state: WorkflowSimState): WorkflowTableDu
         workflow_tokens: 0,
         workflow_inbox: 0
       },
-      rowsJson: `// ${state.selectedTable} (0 rows)\n[]`
+      rowsJson: `// ${state.selectedTable} on ${state.dialect} (0 rows)\n[]`
     }
   }
 
@@ -179,13 +195,14 @@ export function buildWorkflowTableDump(state: WorkflowSimState): WorkflowTableDu
     {
       id: "run_01",
       workflow_name: "billing.credit-grant",
+      dialect: state.dialect,
       status: state.phase,
       attempt: state.runAttempt,
       input_json: '{"accountId":"acct_ada","amountUsd":"$100.00"}',
       output_json:
         state.phase === "completed" ? '{"granted":true,"creditedUsd":"$100.00"}' : null,
       lease_owner: null,
-      updated_at: clockIso(state.simClockHours)
+      updated_at: clockIso(state.virtualClockHours)
     }
   ]
 

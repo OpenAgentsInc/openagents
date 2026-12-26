@@ -59,6 +59,26 @@ export function resolveDocMarkdownHref(
   const anchorPart = hashIdx === -1 ? "" : trimmed.slice(hashIdx + 1)
 
   const normalizedPath = pathPart.replace(/\\/g, "/").trim()
+  if (
+    normalizedPath.includes("effuse/docs/") ||
+    normalizedPath.startsWith("@openagentsinc/effuse/docs/")
+  ) {
+    const effuseLeaf = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
+    const effuseStem = effuseLeaf.endsWith(".md")
+      ? effuseLeaf.slice(0, -3).toLowerCase()
+      : effuseLeaf.toLowerCase()
+    const effuseBase =
+      effuseStem === "" || effuseStem === "documentation"
+        ? "https://effuse.openagents.com/docs"
+        : `https://effuse.openagents.com/docs/${effuseStem}`
+    return {
+      href: `${effuseBase}${anchorPart ? `#${anchorPart}` : ""}`,
+      internalSlug: null,
+      anchor: anchorPart,
+      external: true
+    }
+  }
+
   let targetPkg: DocSourcePackage = sourcePackage
   let baseName = normalizedPath
 
@@ -67,12 +87,6 @@ export function resolveDocMarkdownHref(
     normalizedPath.startsWith("@openagentsinc/ui/docs/")
   ) {
     targetPkg = "@openagentsinc/ui"
-    baseName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
-  } else if (
-    normalizedPath.includes("effuse/docs/") ||
-    normalizedPath.startsWith("@openagentsinc/effuse/docs/")
-  ) {
-    targetPkg = "@openagentsinc/effuse"
     baseName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
   } else if (
     normalizedPath.includes("coalesce/docs/") ||

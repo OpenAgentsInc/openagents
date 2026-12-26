@@ -23,7 +23,8 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 - **[REST API v1]({{origin}}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference]({{origin}}/docs/mcp)** — Streamable HTTP `/mcp`, Progressive Gateway `/mcp/gateway`, and OAuth 2.1 discovery.
 - **[CLI Overview]({{origin}}/docs/cli)** — `psionic-code` terminal coding agent and standalone `oa-mcp`, `oa-chats`, and `openagents-mcp` tools.
-- **[Effuse & Coalesce Frameworks](https://coalesce.openagents.com)** — Two-layer Effect v4 application stack: **Effuse** (`@openagentsinc/effuse`), the standalone full-stack web, ORM, 5-table durable workflow, and AI framework with React-free `EffusePage` SSR, and **Coalesce** (`@openagentsinc/coalesce`), which layers `@openagentsinc/ui` Tier 1–3 GPU, `#authority` Coax C11/shaders, and 3-tier `PsionicService` ML on top.
+- **[Effuse Framework](https://effuse.openagents.com)** — Standalone Effect v4 full-stack web, SQL/ORM, 5-table durable workflow, and AI framework (`@openagentsinc/effuse`, zero Coax/Psionic/native dependencies) with React-free `EffusePage` SSR.
+- **[Coalesce Framework](https://coalesce.openagents.com)** — Cross-platform GPU (`@openagentsinc/ui` Tiers 1–3), `#authority` Coax C11/shaders, 3-tier `PsionicService` ML, and native mobile/desktop bridge framework (`@openagentsinc/coalesce`) layered atop Effuse.
 
 ## Quickstart
 
@@ -92,4 +93,5 @@ curl -sS -H "Accept: text/markdown" {{origin}}/docs
 - [AGENTS.md]({{origin}}/AGENTS.md)
 - [Pricing]({{origin}}/pricing)
 - [Docs index]({{origin}}/docs/llms.txt)
-- [Effuse & Coalesce docs](https://coalesce.openagents.com)
+- [Effuse docs](https://effuse.openagents.com/docs)
+- [Coalesce docs](https://coalesce.openagents.com/docs)
