@@ -1,0 +1,26 @@
+{
+  "name": "effuse-starter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Full-stack Effuse application starter powered by Effect 4.2.0 and @openagentsinc/effuse.",
+  "scripts": {
+    "dev": "effuse dev",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=4",
+    "migrate": "effuse migrate",
+    "docs:path": "node .agents/skills/writing-effuse-apps/scripts/docs-path.mjs"
+  },
+  "dependencies": {
+    "@openagentsinc/effuse": "^0.1.0",
+    "effect": "^4.2.0"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
+    "@effect/vitest": "^4.2.0",
+    "@openagentsinc/effuse-cli": "^0.1.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

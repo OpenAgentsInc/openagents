@@ -1,0 +1,54 @@
+{
+  "name": "@openagentsinc/effuse",
+  "version": "0.1.0",
+  "description": "Effuse — Batteries-included full-stack web, data, durable-workflow, and AI framework for Effect v4 (zero React, zero Coax/Psionic/native dependencies).",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OpenAgentsInc/effuse-framework.git"
+  },
+  "files": [
+    "src",
+    "docs",
+    "data",
+    "templates",
+    "README.md",
+    "package.json"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./page": "./src/page/index.ts",
+    "./page/*.ts": "./src/page/*.ts",
+    "./page/*": "./src/page/*.ts",
+    "./server": "./src/server/index.ts",
+    "./server/*.ts": "./src/server/*.ts",
+    "./server/*": "./src/server/*.ts",
+    "./ai": "./src/ai/index.ts",
+    "./ai/*.ts": "./src/ai/*.ts",
+    "./ai/*": "./src/ai/*.ts",
+    "./testing": "./src/testing/index.ts",
+    "./testing/*.ts": "./src/testing/*.ts",
+    "./testing/*": "./src/testing/*.ts",
+    "./docs/*": "./docs/*",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "check:tsrs": "effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=4"
+  },
+  "dependencies": {
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
