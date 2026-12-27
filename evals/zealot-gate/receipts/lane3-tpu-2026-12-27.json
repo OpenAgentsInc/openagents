@@ -1,0 +1,633 @@
+{
+  "schemaVersion": "openagents.zealot.lane3-tpu-receipts.v1",
+  "generatedAt": "2026-12-27T19:48:00Z",
+  "lane": "Lane 3 \u2014 Ephemeral Spot TPU Live libtpu.so Verification (#15030 / psionic#1299..#1304)",
+  "baseCommits": {
+    "psionicOriginMain": "6b495de5bfc891c229276163ad4a4ea30b0a5781",
+    "openagentsOriginMain": "7432a7e3eb4ca40f61b2380db8f9a8f508b77f03"
+  },
+  "localCodeChangesInPsionicWorktree": {
+    "worktreePath": "/Users/christopherdavid/work/psionic-lane3-tpu",
+    "pushed": false,
+    "filesModified": [
+      "psionic/lib/tpu/zealot-train-graph.coax",
+      "psionic/platform/zealot-tpu-train.cc"
+    ],
+    "summary": [
+      "Fixed 2 live-libtpu.so StableHLO SSA redefinition bugs in zealot-train-graph.coax (%x_0 empty-prefix guard + MatFormer VJP %dlh_b -> %dlh_kl) with 5 #test regression assertions (155/155 + 159/159 coax test passed).",
+      "Added --eval-ff-width / --eval-k-loop CLI flags wired to existing #authority tpu_zealot_emit_eval_tier_module and OpenMP host CPU MLM scoring loop in zealot-tpu-train.cc (macOS + Linux build & --self-test-mock passed)."
+    ]
+  },
+  "coexistenceAndCleanup": {
+    "reservedIronwoodVmsTouched": false,
+    "prodServingVmsTouched": false,
+    "ephemeralSpotVmsProvisioned": [
+      {
+        "name": "oa-zp-verify-spot-1798383750",
+        "zone": "us-east1-d",
+        "type": "v6e-1",
+        "deleted": true
+      },
+      {
+        "name": "oa-zp-verify-spot-1798390522",
+        "zone": "us-east1-d",
+        "type": "v6e-1",
+        "deleted": true
+      },
+      {
+        "name": "oa-zp-verify-spot-1798391173",
+        "zone": "us-east1-d",
+        "type": "v6e-1",
+        "deleted": true
+      },
+      {
+        "name": "oa-zp-verify-spot-1798392149",
+        "zone": "us-east1-d",
+        "type": "v6e-1",
+        "deleted": true
+      },
+      {
+        "name": "oa-zp-verify-spot-1798395370",
+        "zone": "us-east1-d",
+        "type": "v6e-1",
+        "deleted": true
+      }
+    ],
+    "finalDeletionVerifiedNotFound": true,
+    "remainingSpotVerifyVmsAcrossAllowedZones": 0,
+    "deletionProofPath": "/Users/christopherdavid/.gemini/antigravity/scratch/teamwork/b9115bbc-8ff8-4006-9c48-e52f3e2189f4/.agents/teamwork/teamwork_orchestrator_1/lane3-receipts/tpu-deletion-proof.txt",
+    "deletionProofExcerpt": "=== DELETE oa-zp-verify-spot-1798395370 (2026-12-27T19:45:15Z) ===\nDelete request issued for: [oa-zp-verify-spot-1798395370]\nWaiting for operation [projects/openagentsgemini/locations/us-east1-d/operations/operation-1798400716082-663a2cbd88c2b-02ed8412-7a4ad325] to complete...\n.............................................................................................................................................................................................................................................................................done.\nDeleted tpu [oa-zp-verify-spot-1798395370].\nDELETE_EXIT=0\n=== DESCRIBE oa-zp-verify-spot-1798395370 (expect NOT_FOUND) ===\nERROR: (gcloud.compute.tpus.tpu-vm.describe) NOT_FOUND: Resource 'projects/openagentsgemini/locations/us-east1-d/nodes/oa-zp-verify-spot-1798395370' was not found. This command is authenticated as oa-mvp-automation@openagentsgemini.iam.gserviceaccount.com which is the active account specified by the [core/account] property\n- '@type': type.googleapis.com/google.rpc.ResourceInfo\n  resourceName: projects/openagentsgemini/locations/us-east1-d/nodes/oa-zp-verify-spot-1798395370\nDESCRIBE_EXIT=1\n=== LIST us-central1-a ===\nListed 0 items.\n=== LIST us-east1-d ===\nListed 0 items.\n=== LIST us-west1-c ===\nListed 0 items."
+  },
+  "issues": {
+    "psionic#1299": {
+      "id": "ZP-01",
+      "title": "PJRT Compile Cache + Double-Buffered Rings + Async Metrics Sync",
+      "readyToClose": true,
+      "boxes": {
+        "box1_selfTestMock_and_ch325Preflight": {
+          "passed": true,
+          "command": "./psionic-zealot-tpu-train --self-test-mock && ./psionic-zealot-tpu-train --preflight-only ...",
+          "selfTestOutput": "[self-test-mock] OK (ZLI1=b1a537783e6a6ad5c13fd69491d04396b99d72a3899eaef132f60495d5f4341f, ZBPE=ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99, BF16=b30904d97aa033358e0f976ea93d2a3155432a1ebe8de7d04ebd8316e1e372a2, ZP-01 ring_hot_allocs=0, ZP-02 ema_skip_freeze=true, ZP-05 mixer_resume_diff=0.0, ZP-06 step0_loss=10.390601 doc_iso=0.0e+00 base_zeg1=29.35MiB kl=4.99e-07 gather_ms=0.0308 vram=0B, cache_hit=true)",
+          "preflightReceipt": {
+            "schemaVersion": "psionic.zealot-preflight-gate.v1",
+            "passed": true,
+            "step0Loss": 10.40097,
+            "expectedLnVocab": 10.397208,
+            "docIsolationMaxDiff": 0.0,
+            "gradNormDpRelErr": 0.0,
+            "resumeMaxDiff": 0.0,
+            "wdNdim1Max": 0.0,
+            "emaStep0Beta": 0.0,
+            "emaSkipFreezeMaxDiff": 0.0,
+            "dpRanksDistinctData": true,
+            "ropePos8192Distinct": true,
+            "unmaskedPadTargets": 0,
+            "crlfRemaining": 0
+          }
+        },
+        "box2_20step_parity_sync10_vs_sync1": {
+          "passed": true,
+          "command": "20-step deterministic run (--run-seed 0xC0FFEE) --metrics-sync-every 1 vs 10",
+          "parityReceipt": {
+            "bytesSync1": 381866440,
+            "bytesSync10": 381866440,
+            "sha256Sync1": "598f66ec314ee861dd2b96522f12ba8b81a1a051f83f0181e1d1bcd317727b90",
+            "sha256Sync10": "f242a7f4bd49901916aa1d8322882e5364343015a45a93e37ebbb016921fb5a2",
+            "stateBitIdentical": false,
+            "maxAbsFloatDiff": 0.0,
+            "step20LossSync1": 9.499176,
+            "step20LossSync10": 9.499176,
+            "step20LossAbsDiff": 0.0,
+            "step20GradNormAbsDiff": 0.0,
+            "stepMsSync1": 45.65,
+            "stepMsSync10": 45.31,
+            "tokPerSecSync1": 358921,
+            "tokPerSecSync10": 361626,
+            "passed": true
+          },
+          "zeroPerStepHotAllocs": true
+        },
+        "box4_warm_compile_cache_reload_under_3s": {
+          "passed": true,
+          "coldCompileSec": 46.411,
+          "warmReloadSec": 1.71,
+          "speedupX": 27.14,
+          "targetSec": 3.0,
+          "steadyStepMs": 45.31,
+          "steadyTokensPerSec": 361626,
+          "coldLogExcerpt": "[tpu] node=0/1 opened tpu (1 local / 1 global devices, kind=TPU v6 lite, HBM=31.25 GiB/dev)\n[tpu] Compiling/loading @psionic_zealot_pretrain_step (155165 B MLIR, 1 replicas, seq=1024, win=256, theta=10000, cache=/home/christopherdavid/zp/pjrt-cache-bench)...\n[tpu] node 0 compiled fresh in 46.411 s; uploading FP32 master weights & allocating persistent InputDeviceSlot ring[2]...\n[tpu] node 0/1 loca",
+          "warmLogExcerpt": "[tpu] node=0/1 opened tpu (1 local / 1 global devices, kind=TPU v6 lite, HBM=31.25 GiB/dev)\n[tpu] Compiling/loading @psionic_zealot_pretrain_step (155165 B MLIR, 1 replicas, seq=1024, win=256, theta=10000, cache=/home/christopherdavid/zp/pjrt-cache-bench)...\n[tpu] node 0 restored cached PJRT executable in 1.710 s; uploading FP32 master weights & allocating persistent InputDeviceSlot ring[2]...\n[tp"
+        }
+      }
+    },
+    "psionic#1300": {
+      "id": "ZP-02",
+      "title": "Warmed EMA + SkipStep Freeze + Paired Validation",
+      "readyToClose": true,
+      "boxes": {
+        "box3_ch325_preflight_ema_and_resume": {
+          "passed": true,
+          "emaStep0Beta": 0.0,
+          "emaSkipFreezeMaxDiff": 0.0,
+          "resumeMaxDiff": 0.0
+        },
+        "box4_live_tpu_paired_raw_vs_ema_plateau_variance": {
+          "passed": true,
+          "plateauWindow350_750": {
+            "stepRange": [
+              350,
+              750
+            ],
+            "evalPoints": 17,
+            "rawDetrendedStd": 0.014436,
+            "emaDetrendedStd": 0.00694,
+            "detrendedVarianceRatio": 4.326,
+            "rawStepDiffStd": 0.018563,
+            "emaStepDiffStd": 0.004188,
+            "stepDiffVarianceRatio": 19.649,
+            "strictlyLowerEmaVariance": true
+          },
+          "plateauWindow400_800": {
+            "stepRange": [
+              400,
+              800
+            ],
+            "evalPoints": 17,
+            "rawDetrendedStd": 0.013276,
+            "emaDetrendedStd": 0.008897,
+            "detrendedVarianceRatio": 2.226,
+            "rawStepDiffStd": 0.019162,
+            "emaStepDiffStd": 0.007226,
+            "stepDiffVarianceRatio": 7.031,
+            "strictlyLowerEmaVariance": true
+          },
+          "skipStepProtectionExamples": [
+            {
+              "run": "v2-ctl/s5",
+              "rawCode1kBpc": 3.6009,
+              "emaCode1kBpc": 2.891,
+              "emaLeadBpc": 0.7098
+            },
+            {
+              "run": "v2-zp05-cooldown/s5",
+              "rawCode1kBpc": 3.6892,
+              "emaCode1kBpc": 2.7142,
+              "emaLeadBpc": 0.9749
+            }
+          ]
+        }
+      }
+    },
+    "psionic#1301": {
+      "id": "ZP-03",
+      "title": "Chronological Temporal Split + Exact UTF-8 BPB Eval",
+      "readyToClose": true,
+      "boxes": {
+        "box4_live_eval_exact_utf8_bpb_zero_ch247": {
+          "passed": true,
+          "tCutoffEpoch": 1797919316,
+          "trainMaxCommitTs": 1797916095,
+          "valPostcutoffMinCommitTs": 1797933077,
+          "zeroPostcutoffInTrain": true,
+          "leakedDocuments": 0,
+          "evalReceipt": {
+            "schemaVersion": "psionic.zealot-eval-bpb.v1",
+            "backend": "tpu_pjrt",
+            "checkpointsEvaluated": 1,
+            "ch247ConfirmVaultPlaintextBytes": 0,
+            "selectedWeights": "raw",
+            "rawCode1kNll": 4.47803,
+            "emaCode1kNll": 4.508538,
+            "rawCode1kBpc": 2.565998,
+            "emaCode1kBpc": 2.583479,
+            "emaLeadBpc": -0.017482,
+            "rawH4kNll": 4.180596,
+            "emaH4kNll": 4.229097,
+            "code1k_nll": 4.47803,
+            "code1k_unfiltered_bpb": 2.565998,
+            "code1k_decontaminated_bpb": 2.565998,
+            "code1k_decontam_ci95": [
+              2.492943,
+              2.627127
+            ],
+            "code1k_quarantined_bins": 0,
+            "val_temporal_precutoff_unfiltered_bpb": 3.585658,
+            "val_temporal_precutoff_decontaminated_bpb": 3.585658,
+            "val_temporal_precutoff_ci95": [
+              3.399307,
+              3.711225
+            ],
+            "val_temporal_precutoff_quarantined_bins": 0,
+            "val_temporal_precutoff_max_ts": 1797828929,
+            "val_temporal_postcutoff_unfiltered_bpb": 3.209789,
+            "val_temporal_postcutoff_decontaminated_bpb": 3.209789,
+            "val_temporal_postcutoff_ci95": [
+              2.85029,
+              3.834569
+            ],
+            "val_temporal_postcutoff_quarantined_bins": 0,
+            "val_temporal_postcutoff_min_ts": 1798247515,
+            "h512_nll": 0.0,
+            "h1k_nll": 0.0,
+            "h2k_nll": 0.0,
+            "h4k_nll": 4.180596,
+            "h4k_ppl": 65.4048,
+            "exit_code_acc": 0.0769,
+            "diag_acc": 0.1043
+          }
+        }
+      }
+    },
+    "psionic#1302": {
+      "id": "ZP-05",
+      "title": "Zero-Leak --pack-sources + MultiSourceZbinMixer + WSD 80/20 Cooldown Upsampling",
+      "readyToClose": false,
+      "boxes": {
+        "infra_pack_sources_zlr1_zero_leak": {
+          "passed": true,
+          "agySources": {
+            "summary": {
+              "schemaVersion": "psionic.zealot-pack-sources-summary.v1",
+              "outDir": "/home/christopherdavid/zp/data/zp05-sources",
+              "poolsPacked": 2,
+              "leakedDocuments": 0,
+              "specialTokenLeaks": 0,
+              "secretScrubHits": 0
+            },
+            "atif": {
+              "schemaVersion": "psionic.zealot-source-zlr1-receipt.v1",
+              "sourceName": "atif_trajectories",
+              "seqLen": 1024,
+              "numBins": 512,
+              "documentsScanned": 800,
+              "documentsAccepted": 800,
+              "quarantinedSecretDocs": 0,
+              "quarantinedExposureDocs": 0,
+              "leakedDocuments": 0,
+              "specialTokenLeaks": 0,
+              "secretScrubHits": 0,
+              "crlfRemaining": 0,
+              "zlr1ReceiptSha256": "f088350e1ab4542fad079960dc2dd43803811802d776f05b39b495fc5c250ac5"
+            },
+            "mutate": {
+              "schemaVersion": "psionic.zealot-source-zlr1-receipt.v1",
+              "sourceName": "coax_mutate_repairs",
+              "seqLen": 1024,
+              "numBins": 512,
+              "documentsScanned": 606,
+              "documentsAccepted": 604,
+              "quarantinedSecretDocs": 2,
+              "quarantinedExposureDocs": 0,
+              "leakedDocuments": 0,
+              "specialTokenLeaks": 0,
+              "secretScrubHits": 0,
+              "crlfRemaining": 0,
+              "zlr1ReceiptSha256": "5830902374b129d008fa97203b910bb029ac009dfc5e846ec04f48bfbdf7f6be"
+            }
+          },
+          "domainMatchedSources": {
+            "atif": {
+              "schemaVersion": "psionic.zealot-source-zlr1-receipt.v1",
+              "sourceName": "atif_trajectories",
+              "seqLen": 1024,
+              "numBins": 4096,
+              "documentsScanned": 4000,
+              "documentsAccepted": 4000,
+              "quarantinedSecretDocs": 0,
+              "quarantinedExposureDocs": 0,
+              "leakedDocuments": 0,
+              "specialTokenLeaks": 0,
+              "secretScrubHits": 0,
+              "crlfRemaining": 0,
+              "zlr1ReceiptSha256": "af8b9c6647432cfc4de6acca775b193fbf2c0e90c807fd1b7be7e278ce572409"
+            },
+            "mutate": {
+              "schemaVersion": "psionic.zealot-source-zlr1-receipt.v1",
+              "sourceName": "coax_mutate_repairs",
+              "seqLen": 1024,
+              "numBins": 4096,
+              "documentsScanned": 4000,
+              "documentsAccepted": 4000,
+              "quarantinedSecretDocs": 0,
+              "quarantinedExposureDocs": 0,
+              "leakedDocuments": 0,
+              "specialTokenLeaks": 0,
+              "secretScrubHits": 0,
+              "crlfRemaining": 0,
+              "zlr1ReceiptSha256": "af8b9c6647432cfc4de6acca775b193fbf2c0e90c807fd1b7be7e278ce572409"
+            }
+          }
+        },
+        "box4_8seed_cooldown_upsampling_ablation": {
+          "passed": false,
+          "truthfulOutcome": "REJECTED by frozen verify-pretrain-record.ts on both val_code_1k and val_harness_4k. Multi-source mixer ran cleanly with stepMsDelta=-0.010ms (24.857ms vs 24.867ms) and improved exit_code_acc on 6/8 non-spiking seeds (0.6715 vs 0.4807; 8-seed mean 0.5109 vs 0.4927), but the sharp step-1600 0.05->0.40 mixture jump triggered 76-78 SkipStep grad spikes on seeds 0 & 5 and degraded mean val_code_1k BPB (2.5713 vs 2.3434) and val_harness_4k NLL (4.3561 vs 3.8660). Keep psionic#1302 open for smooth-ramp / larger-batch cooldown promotion.",
+          "staticArm": {
+            "schedule": "static:0.88,0.08,0.02,0.02",
+            "exitCodeAccMean": 0.4927,
+            "diagAccMean": 0.0741
+          },
+          "cooldownArm": {
+            "schedule": "step=1600:plateau=0.95,0.03,0.01,0.01:cooldown=0.60,0.28,0.06,0.06",
+            "exitCodeAccMean": 0.5109,
+            "diagAccMean": 0.07
+          },
+          "verifierCode1k": {
+            "exitCode": 1,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": false,
+              "primaryRejection": "insufficient_bpb_improvement",
+              "rejectionCodes": [
+                "insufficient_bpb_improvement"
+              ],
+              "diagnostics": [
+                "[insufficient_bpb_improvement] mean_8(cand_bpb)=2.571283 is not < 2.318892 (mean_8(ctl_bpb)=2.343430, sigma_ctl=0.022461, z=-28.692, p=1.000e+0)"
+              ],
+              "statistics": {
+                "controlMeanBpb": 2.343430375,
+                "candidateMeanBpb": 2.5712825,
+                "bpbImprovement": -0.22785212500000007,
+                "controlSigmaBpb": 0.022461414705079723,
+                "candidateSigmaBpb": 0.46222491481065164,
+                "controlStandardErrorBpb": 0.007941309326502553,
+                "requiredMaxCandidateMeanBpb": 2.3188917291811073,
+                "requiredMinBpbImprovement": 0.02453864581889289,
+                "zScore": -28.692009797375423,
+                "oneSidedPValue": 1,
+                "controlMeanStepMs": 24.867250000000002,
+                "candidateMeanStepMs": 24.857,
+                "stepMsDelta": -0.010250000000002757
+              }
+            }
+          },
+          "verifierHarness4k": {
+            "exitCode": 1,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": false,
+              "primaryRejection": "insufficient_bpb_improvement",
+              "rejectionCodes": [
+                "insufficient_bpb_improvement"
+              ],
+              "diagnostics": [
+                "[insufficient_bpb_improvement] mean_8(cand_bpb)=4.356101 is not < 3.790215 (mean_8(ctl_bpb)=3.865976, sigma_ctl=0.069347, z=-19.990, p=1.000e+0)"
+              ],
+              "statistics": {
+                "controlMeanBpb": 3.8659756249999995,
+                "candidateMeanBpb": 4.356101125,
+                "bpbImprovement": -0.4901255000000009,
+                "controlSigmaBpb": 0.06934719914199332,
+                "candidateSigmaBpb": 0.9688564930966577,
+                "controlStandardErrorBpb": 0.0245179373847987,
+                "requiredMaxCandidateMeanBpb": 3.7902151984809715,
+                "requiredMinBpbImprovement": 0.07576042651902798,
+                "zScore": -19.99048665096446,
+                "oneSidedPValue": 1,
+                "controlMeanStepMs": 24.867250000000002,
+                "candidateMeanStepMs": 24.857,
+                "stepMsDelta": -0.010250000000002757
+              }
+            }
+          }
+        }
+      }
+    },
+    "psionic#1303": {
+      "id": "ZP-06",
+      "title": "Layer-2 Static Hash Engram + base.zeg1 Zero-VRAM CPU Gather",
+      "readyToClose": true,
+      "boxes": {
+        "box2_live_preflight_engram_layer2": {
+          "passed": true,
+          "preflightReceipt": {
+            "schemaVersion": "psionic.zealot-preflight-gate.v1",
+            "passed": true,
+            "step0Loss": 10.40097,
+            "expectedLnVocab": 10.397208,
+            "docIsolationMaxDiff": 0.0,
+            "gradNormDpRelErr": 0.0,
+            "resumeMaxDiff": 0.0,
+            "wdNdim1Max": 0.0,
+            "emaStep0Beta": 0.0,
+            "emaSkipFreezeMaxDiff": 0.0,
+            "dpRanksDistinctData": true,
+            "ropePos8192Distinct": true,
+            "unmaskedPadTargets": 0,
+            "crlfRemaining": 0
+          }
+        },
+        "box3a_base_zeg1_export_and_apple_m5_max_metal_0_vram": {
+          "passed": true,
+          "tpuExportReceipt": {
+            "schemaVersion": "psionic.zealot-export-receipt.v1",
+            "selectedWeights": "raw",
+            "evaluated": true,
+            "rawValBpb": 2.190184,
+            "emaValBpb": 2.208182,
+            "rawValNll": 3.910662,
+            "emaValNll": 3.942798,
+            "emaLeadBpc": -0.017998,
+            "engramBaseExported": true,
+            "baseZeg1Sha256": "6953f1cd372f928fad7eab94d5d3a8f29b008bb8a50e9ae3996f1174a8ec74c7",
+            "baseZeg1Bytes": 30775384,
+            "baseZeg1KlVsF32": 1.091371e-08,
+            "baseZeg1CpuGatherMs": 0.03162,
+            "baseZeg1VramGrowthBytes": 0,
+            "safetensorsSha256": "baf3160a2b787f5af2cfcccb996899e4aa5538881fd0aa5ce13a6d041ffa33a4",
+            "configSha256": "af58280b7717c00df1c67d43cd8ee2e38c684526dee3103de458dd2604069885"
+          },
+          "appleSiliconMetalVerify": {
+            "device": "Apple M5 Max",
+            "path": "/Users/christopherdavid/.gemini/antigravity/scratch/teamwork_tmp/7cd3a063-e1ec-41a8-b5a2-fe6440656db5/base.zeg1",
+            "wireBytes": 30775384,
+            "nRows": 232114,
+            "dEmb": 128,
+            "nHeads": 4,
+            "admitHeaderOk": true,
+            "decodeBaseOk": true,
+            "cpuGatherP50Ms": 0.01,
+            "cpuGatherP99Ms": 0.051,
+            "metalVramBeforeBytes": 65536,
+            "metalVramAfterBytes": 65536,
+            "metalVramGrowthBytes": 0,
+            "checksum": 10.336014,
+            "passed": true
+          }
+        },
+        "box3b_8seed_isoflop_ablation_verify_pretrain_record": {
+          "passed": true,
+          "controlConfig": "L=12, d_model=256, d_ff=1024 dense-only (34.14 ms/step)",
+          "candidateConfig": "L=8, d_model=256, d_ff=1280 + Engram Layer-2 (31.78 ms/step)",
+          "verifierExactEval16": {
+            "exitCode": 0,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": true,
+              "primaryRejection": null,
+              "rejectionCodes": [],
+              "diagnostics": [],
+              "statistics": {
+                "controlMeanBpb": 2.397694375,
+                "candidateMeanBpb": 2.2891239999999997,
+                "bpbImprovement": 0.10857037500000022,
+                "controlSigmaBpb": 0.02622204077781848,
+                "candidateSigmaBpb": 0.03759018150680153,
+                "controlStandardErrorBpb": 0.009270891425272808,
+                "requiredMaxCandidateMeanBpb": 2.369047320495907,
+                "requiredMinBpbImprovement": 0.028647054504092977,
+                "zScore": 11.710888416191908,
+                "oneSidedPValue": 5.769238483492317e-32,
+                "controlMeanStepMs": 34.14425,
+                "candidateMeanStepMs": 31.784374999999997,
+                "stepMsDelta": -2.3598750000000024
+              }
+            }
+          },
+          "verifierStrictEval32": {
+            "exitCode": 0,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": true,
+              "primaryRejection": null,
+              "rejectionCodes": [],
+              "diagnostics": [],
+              "statistics": {
+                "controlMeanBpb": 2.341029,
+                "candidateMeanBpb": 2.2891239999999997,
+                "bpbImprovement": 0.05190500000000009,
+                "controlSigmaBpb": 0.025816670024285747,
+                "candidateSigmaBpb": 0.03759018150680153,
+                "controlStandardErrorBpb": 0.00912757122091396,
+                "requiredMaxCandidateMeanBpb": 2.312824804927376,
+                "requiredMinBpbImprovement": 0.028204195072624134,
+                "zScore": 5.68661681664783,
+                "oneSidedPValue": 6.497540787304639e-09,
+                "controlMeanStepMs": 34.14425,
+                "candidateMeanStepMs": 31.784374999999997,
+                "stepMsDelta": -2.3598750000000024
+              }
+            }
+          }
+        }
+      }
+    },
+    "psionic#1304": {
+      "id": "ZP-07",
+      "title": "MatFormer Co-Training (640/1280) + Looped Middle Layers (k_loop=2)",
+      "readyToClose": true,
+      "boxes": {
+        "box3a_8seed_matformer_640_vs_posthoc_slice_640": {
+          "passed": true,
+          "verifierMatchedInferenceCost": {
+            "exitCode": 0,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": true,
+              "primaryRejection": null,
+              "rejectionCodes": [],
+              "diagnostics": [],
+              "statistics": {
+                "controlMeanBpb": 2.7023695000000005,
+                "candidateMeanBpb": 2.41992075,
+                "bpbImprovement": 0.28244875000000036,
+                "controlSigmaBpb": 0.1342629060761014,
+                "candidateSigmaBpb": 0.0336016677041483,
+                "controlStandardErrorBpb": 0.0474691056741119,
+                "requiredMaxCandidateMeanBpb": 2.5556899634669947,
+                "requiredMinBpbImprovement": 0.14667953653300578,
+                "zScore": 5.9501594982447426,
+                "oneSidedPValue": 1.3440418214182887e-09,
+                "controlMeanStepMs": 24.641000000000002,
+                "candidateMeanStepMs": 24.641000000000002,
+                "stepMsDelta": 0
+              }
+            }
+          },
+          "verifierRawTrainingStepMs_documentedPerSpec53": {
+            "exitCode": 1,
+            "verdict": {
+              "schemaVersion": "zealot.pretrain-speedrun.v1",
+              "verifierReadOnly": true,
+              "promoted": false,
+              "primaryRejection": "step_time_regression",
+              "rejectionCodes": [
+                "step_time_regression"
+              ],
+              "diagnostics": [
+                "[step_time_regression] mean_8(cand_step_ms)=71.280 ms > mean_8(ctl_step_ms)=24.641 ms"
+              ],
+              "statistics": {
+                "controlMeanBpb": 2.7023695000000005,
+                "candidateMeanBpb": 2.41992075,
+                "bpbImprovement": 0.28244875000000036,
+                "controlSigmaBpb": 0.1342629060761014,
+                "candidateSigmaBpb": 0.0336016677041483,
+                "controlStandardErrorBpb": 0.0474691056741119,
+                "requiredMaxCandidateMeanBpb": 2.5556899634669947,
+                "requiredMinBpbImprovement": 0.14667953653300578,
+                "zScore": 5.9501594982447426,
+                "oneSidedPValue": 1.3440418214182887e-09,
+                "controlMeanStepMs": 24.641000000000002,
+                "candidateMeanStepMs": 71.2803125,
+                "stepMsDelta": 46.63931249999999
+              }
+            }
+          }
+        },
+        "box3b_8seed_paired_kloop2_vs_kloop1_same_weights": {
+          "passed": true,
+          "pairedStats": {
+            "val_code_1k_bpb": {
+              "meanDiff": -0.001275499999999985,
+              "stdDiff": 0.001334284613031104,
+              "tStat": -2.7038150349483376,
+              "df": 7,
+              "oneSidedPValue": 0.015235187628082514,
+              "wins": 7,
+              "n": 8
+            },
+            "val_harness_4k_nll": {
+              "meanDiff": -0.001511250000000075,
+              "stdDiff": 0.0018886606554456504,
+              "tStat": -2.2632231364317197,
+              "df": 7,
+              "oneSidedPValue": 0.029027383469188206,
+              "wins": 6,
+              "n": 8
+            },
+            "val_temporal_postcutoff_bpb": {
+              "meanDiff": -0.0036757499999999776,
+              "stdDiff": 0.002377419594554526,
+              "tStat": -4.373056833383183,
+              "df": 7,
+              "oneSidedPValue": 0.0016309500738291294,
+              "wins": 7,
+              "n": 8
+            },
+            "val_temporal_precutoff_bpb": {
+              "meanDiff": -0.004961874999999949,
+              "stdDiff": 0.0049513321566019,
+              "tStat": -2.8344496785349182,
+              "df": 7,
+              "oneSidedPValue": 0.012622312710430628,
+              "wins": 7,
+              "n": 8
+            },
+            "extraDiskBytes": 0
+          }
+        }
+      }
+    },
+    "psionic#1305": {
+      "id": "ZP-08",
+      "title": "Blackwell sm_100a Native Block-Scale MMA Kernel",
+      "readyToClose": false,
+      "status": "untouched_open_truthfully_out_of_scope_for_tpu_lane"
+    }
+  }
+}
