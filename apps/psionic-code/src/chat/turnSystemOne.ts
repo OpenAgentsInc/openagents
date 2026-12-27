@@ -367,6 +367,7 @@ export function finalizeAbortedTurnCleanup(
     readonly inFlightPartialToolCalls: ReadonlyArray<ChatToolCall>
     readonly turnFailedNonAbort: boolean
     readonly signalAborted: boolean
+    readonly signalAlreadyAbortedAtStart?: boolean | undefined
     readonly commitPartialOnAbort: boolean | undefined
     readonly totalInput: number
     readonly totalOutput: number
@@ -374,6 +375,9 @@ export function finalizeAbortedTurnCleanup(
     readonly transcriptRecordedToolCallIds: Set<string>
   }
 ): void {
+  const isAbortTermination = input.signalAborted || !input.turnFailedNonAbort
+  const allowPreTtftUserInterruptNote =
+    isAbortTermination && input.signalAlreadyAbortedAtStart !== true
   const abortedCommit = buildAbortedTurnHistoryCommit({
     turnEntries: input.newHistoryEntries,
     ...(input.inFlightPartialText.length > 0
@@ -384,14 +388,18 @@ export function finalizeAbortedTurnCleanup(
       : {}),
     ...(input.inFlightPartialToolCalls.length > 0
       ? { partialToolCalls: input.inFlightPartialToolCalls }
-      : {})
+      : {}),
+    ...(allowPreTtftUserInterruptNote ? { includeUserInterruptNote: true } : {})
   })
   host.setLastAbortedTurnCommit(abortedCommit)
-  const isAbortTermination = input.signalAborted || !input.turnFailedNonAbort
+  const hasCommittedAssistantReply = abortedCommit.committedMessages.some(
+    (m) => m.role === "assistant"
+  )
   const shouldCommitDirectly =
     (host.commitAbortedTurns || input.commitPartialOnAbort === true) &&
     isAbortTermination &&
-    abortedCommit.preservedPartialAssistant &&
+    input.signalAlreadyAbortedAtStart !== true &&
+    (abortedCommit.preservedPartialAssistant || hasCommittedAssistantReply) &&
     abortedCommit.committedMessages.length > 0
   if (shouldCommitDirectly) {
     host.getHistory().push(...abortedCommit.committedMessages)

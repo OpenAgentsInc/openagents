@@ -167,6 +167,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           })
         }
 
+        const signalAlreadyAbortedAtStart = Boolean(input.signal?.aborted)
         const userMsg: EngineChatMessage = {
           role: "user",
           content: effectiveUserPrompt,
@@ -278,7 +279,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   partialText: inFlightPartialText,
                   partialReasoning: inFlightPartialReasoning,
                   partialToolCalls: inFlightPartialToolCalls,
-                  commitPartialText: input.commitPartialOnAbort
+                  commitPartialText: input.commitPartialOnAbort,
+                  includeUserInterruptNote: !signalAlreadyAbortedAtStart
                 })
                 if (committed.committedMessages.length > 0) {
                   input.onHistoryCommitted([...baseHistory, ...committed.committedMessages])

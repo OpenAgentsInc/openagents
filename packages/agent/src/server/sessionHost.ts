@@ -880,6 +880,30 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
             }
           }
 
+          // If the previous turn is already unwinding from a user Stop/abort, wait briefly for
+          // its finalizer to release the runner slot instead of racing with a spurious 409 busy error.
+          const settlingTurnDone =
+            entry.abortingTurnDone !== undefined && entry.activeTurnDone === entry.abortingTurnDone
+              ? entry.abortingTurnDone
+              : entry.status !== "running" &&
+                  entry.status !== "waiting_approval" &&
+                  entry.activeTurnDone !== undefined
+                ? entry.activeTurnDone
+                : undefined
+          if (settlingTurnDone !== undefined) {
+            yield* restore(
+              Deferred.await(settlingTurnDone).pipe(
+                Effect.timeoutOption(Duration.seconds(10)),
+                Effect.ignore
+              )
+            )
+            if (shuttingDown) {
+              return yield* new ServerShuttingDownError({
+                message: "Server is shutting down and cannot accept new prompts"
+              })
+            }
+          }
+
           if (
             entry.status === "running" ||
             entry.status === "waiting_approval" ||
@@ -991,6 +1015,9 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
                   if (entry.activeTurnDone === turnDone) {
                     entry.activeTurnDone = undefined
                     entry.activeTurnNumber = undefined
+                  }
+                  if (entry.abortingTurnDone === turnDone) {
+                    entry.abortingTurnDone = undefined
                   }
                   Deferred.doneUnsafe(turnDone, Exit.void)
                 })
@@ -1398,6 +1425,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     const reason = request?.reason ?? "user"
     denyAllPendingApprovals(entry, nowMs)
     yield* store.abortPendingApprovals(entry.id, new Date(nowMs).toISOString())
+    const inFlightTurnDone = entry.activeTurnDone
+    if (inFlightTurnDone !== undefined) {
+      entry.abortingTurnDone = inFlightTurnDone
+    }
     const interrupted = entry.hydrated
       ? yield* entry.hydrated.runner.interrupt(entry.id, reason)
       : false
@@ -1406,11 +1437,14 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     } else if (interrupted) {
       entry.status = "idle"
     }
-    if (entry.activeTurnDone) {
-      yield* Deferred.await(entry.activeTurnDone).pipe(
-        Effect.timeoutOption(Duration.seconds(2)),
+    if (inFlightTurnDone !== undefined) {
+      yield* Deferred.await(inFlightTurnDone).pipe(
+        Effect.timeoutOption(Duration.seconds(10)),
         Effect.ignore
       )
+      if (entry.abortingTurnDone === inFlightTurnDone && entry.activeTurnDone !== inFlightTurnDone) {
+        entry.abortingTurnDone = undefined
+      }
     }
     if (request?.stopSession === false && entry.status === "stopped") {
       entry.status = "idle"

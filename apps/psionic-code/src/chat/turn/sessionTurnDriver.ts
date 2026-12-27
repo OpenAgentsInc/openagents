@@ -202,6 +202,7 @@ export function createChatSessionTurnDriver(
 
     prepareTurn: (services) =>
       Effect.gen(function* () {
+        const signalAlreadyAbortedAtStart = Boolean(options.signal?.aborted)
         const effectiveOptions: StreamTurnOptions = {
           ...options,
           signal: services.combinedSignal
@@ -373,6 +374,7 @@ export function createChatSessionTurnDriver(
               inFlightPartialToolCalls: state.inFlightPartialToolCalls,
               turnFailedNonAbort,
               signalAborted: signalAborted || Boolean(effectiveOptions.signal?.aborted),
+              signalAlreadyAbortedAtStart,
               commitPartialOnAbort: effectiveOptions.commitPartialOnAbort,
               totalInput: state.totalInput,
               totalOutput: state.totalOutput,

@@ -414,6 +414,8 @@ final class PureGpuDesktopEngine {
     var currentTurnStartTsMs: Double = 0
     var currentTurnFirstTokenTsMs: Double = 0
     var bootstrapTask: Task<Void, Never>? = nil
+    var pendingAbortTask: Task<Void, Never>? = nil
+    var lastAbortCompletedAt: Double = 0
     var stackPollTask: Task<Void, Never>? = nil
     var activeSseConnection: ZeratulSseConnection? = nil
 

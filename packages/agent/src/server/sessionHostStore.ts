@@ -981,6 +981,7 @@ export interface ManagedEngineSession {
   readonly commandReceipts: Map<string, DaemonCommandReceiptRecord>
   activeTurnDone?: Deferred.Deferred<void> | undefined
   activeTurnNumber?: number | undefined
+  abortingTurnDone?: Deferred.Deferred<void> | undefined
 }
 
 export function extractClientMessageId(request: PromptSessionRequest): string | undefined {

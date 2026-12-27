@@ -494,6 +494,15 @@ export function compileZeratulRoundContext(
     pushBoundedSection("EnvironmentSnapshot", envSnapshot, 260)
   }
 
+  // 2c. Prior Conversation Context (dedicated budget so long/interrupted prior user requests survive follow-ups like "go")
+  if (input.priorTurnTailSummary) {
+    pushBoundedSection(
+      "PriorSessionContext",
+      `PriorSessionContext: ${input.priorTurnTailSummary}`,
+      Math.min(750, Math.max(220, Math.floor(remainingBudget * 0.35)))
+    )
+  }
+
   // 3. Working Memory State (epochs, edits, recent tool outcomes)
   const latestVerForWm = input.memory.getLatestVerification()
   const wmLines: Array<string> = [
@@ -509,9 +518,6 @@ export function compileZeratulRoundContext(
     wmLines.push(
       `LastCheckStatus: Post-mutation check v${latestVerForWm.epoch} exited 0 after e${input.memory.getEditEpoch()}. Confirm all GoalSpec output files and criteria are genuinely satisfied before emitting a final answer.`
     )
-  }
-  if (input.priorTurnTailSummary && input.roundIndex <= 2) {
-    wmLines.push(`PriorSessionContext: ${input.priorTurnTailSummary}`)
   }
   const specialistDigest = input.memory.getSystem2SpecialistDigest()
   if (specialistDigest) {

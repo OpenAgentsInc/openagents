@@ -37,6 +37,14 @@ import {
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
 
+function stripDesktopSandboxEnvelope(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^\[Active Fenix Repo Sandbox:[^\]]*\]\s*(?:User request:\s*)?/i.exec(trimmed)
+  if (!match) return trimmed
+  const inner = trimmed.slice(match[0].length).trim()
+  return inner.length > 0 ? inner : trimmed
+}
+
 function derivePriorTurnSummaryFromAppendMessages(
   messages?: ReadonlyArray<ChatMessage> | undefined
 ): string | undefined {
@@ -51,13 +59,24 @@ function derivePriorTurnSummaryFromAppendMessages(
       : nonSystem
   if (prior.length === 0) return undefined
   const recent = prior.slice(-4)
-  const parts = recent.map((m) => {
-    const clean = m.content.replace(/\s+/g, " ").trim()
-    const clipped = clean.length > 140 ? `${clean.slice(0, 137)}...` : clean
+  // Find the latest prior user message so follow-ups like "go" / "do it" retain full prior instructions
+  let latestUserIdx = -1
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    if (recent[i]?.role === "user") {
+      latestUserIdx = i
+      break
+    }
+  }
+  const parts = recent.map((m, idx) => {
+    const rawContent = m.role === "user" ? stripDesktopSandboxEnvelope(m.content) : m.content
+    const clean = rawContent.replace(/\s+/g, " ").trim()
+    const perMsgLimit = idx === latestUserIdx ? 1_400 : 320
+    const clipped =
+      clean.length > perMsgLimit ? `${clean.slice(0, perMsgLimit - 3)}...` : clean
     return `${m.role === "user" ? "User" : "Zeratul"}: ${clipped}`
   })
   const joined = parts.join(" | ")
-  return joined.length > 460 ? `${joined.slice(0, 457)}...` : joined
+  return joined.length > 2_400 ? `${joined.slice(0, 2_397)}...` : joined
 }
 import {
   NO_TOOL_INTENT_MAX_NUDGES_PER_TURN,

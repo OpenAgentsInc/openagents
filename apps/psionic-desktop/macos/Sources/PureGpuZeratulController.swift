@@ -614,11 +614,23 @@ extension PureGpuDesktopEngine {
         guard let sid = activeSessionId else { return }
         clearComposerSuggestion()
 
-        // Optimistic user turn card
+        // If the user just clicked Stop, wait for the daemon abort to settle before sending
+        // the next prompt so we never race with HTTP 409 ("already has an active turn in progress").
+        var waitedForAbort = false
+        if let abortTask = pendingAbortTask {
+            waitedForAbort = true
+            zeratulActivity = "Finishing stop..."
+            await abortTask.value
+        }
+
+        // Optimistic user turn card (tracked by ID so we roll it back cleanly if daemon rejects send)
+        var optimisticUserId: String? = nil
         let alreadyLastUser = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == trimmed)
         if !alreadyLastUser {
+            let optId = "opt_u_\(Int64(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6))"
+            optimisticUserId = optId
             zeratulItems.append(ZeratulTranscriptItem(
-                id: "opt_u_\(Int64(Date().timeIntervalSince1970 * 1000))",
+                id: optId,
                 kind: .user,
                 title: "You",
                 text: trimmed,
@@ -659,14 +671,43 @@ extension PureGpuDesktopEngine {
         pendingDaemonWirePrompt = wirePrompt
         fenixPendingContextForDaemon.removeAll()
 
-        do {
-            try await daemonClient.sendPrompt(
-                sessionId: sid,
-                prompt: wirePrompt,
-                permissionMode: permissionMode.rawValue
-            )
-        } catch {
+        let recentlyAborted = waitedForAbort || (simClock - lastAbortCompletedAt) < 15.0
+        let retryDelaysNs: [UInt64] = recentlyAborted ? [350_000_000, 750_000_000, 1_500_000_000] : []
+        var lastError: Error? = nil
+        for attempt in 0...retryDelaysNs.count {
+            do {
+                try await daemonClient.sendPrompt(
+                    sessionId: sid,
+                    prompt: wirePrompt,
+                    permissionMode: permissionMode.rawValue
+                )
+                lastError = nil
+                break
+            } catch {
+                lastError = error
+                let nsErr = error as NSError
+                let isBusy409 =
+                    nsErr.code == 409 ||
+                    error.localizedDescription.localizedCaseInsensitiveContains("already has an active turn in progress")
+                if isBusy409 && attempt < retryDelaysNs.count {
+                    zeratulActivity = "Waiting for previous turn to finish stopping..."
+                    try? await Task.sleep(nanoseconds: retryDelaysNs[attempt])
+                    continue
+                }
+                break
+            }
+        }
+
+        if let error = lastError {
             pendingDaemonWirePrompt = nil
+            // Never leave a rejected optimistic user bubble in the transcript pretending it was sent.
+            if let optId = optimisticUserId {
+                zeratulItems.removeAll { $0.id == optId }
+            }
+            // Restore the unsent prompt to the composer so the user never loses what they typed/pasted.
+            if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                composerText = trimmed
+            }
             zeratulTurnStatus = "error"
             zeratulActivity = ""
             appendZeratulError(error.localizedDescription)
@@ -676,13 +717,24 @@ extension PureGpuDesktopEngine {
     func abortLiveZeratulTurn() {
         guard let sid = activeSessionId else { return }
         zeratulActivity = "Stopping..."
-        Task { @MainActor [weak self] in
+        let priorAbort = pendingAbortTask
+        let task = Task { @MainActor [weak self] in
+            if let priorAbort {
+                await priorAbort.value
+            }
             guard let self else { return }
             await self.daemonClient.abortTurn(sessionId: sid)
+            self.lastAbortCompletedAt = self.simClock
             self.settleAllZeratulStreaming()
-            self.zeratulTurnStatus = "idle"
-            self.zeratulActivity = ""
+            if self.zeratulTurnStatus == "running" || self.zeratulTurnStatus == "waiting_approval" {
+                self.zeratulTurnStatus = "idle"
+            }
+            if self.zeratulActivity == "Stopping..." {
+                self.zeratulActivity = ""
+            }
+            self.pendingAbortTask = nil
         }
+        pendingAbortTask = task
     }
 
     func settleLiveZeratulApproval(index: Int, decision: String) {

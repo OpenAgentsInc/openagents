@@ -1095,12 +1095,15 @@ export interface AbortedEngineTurnCommitInput {
   readonly partialReasoning?: string | undefined
   readonly partialToolCalls?: ReadonlyArray<EngineToolCall> | undefined
   readonly commitPartialText?: boolean | undefined
+  readonly includeUserInterruptNote?: boolean | undefined
 }
 
 export interface AbortedEngineTurnCommitResult {
   readonly committedMessages: ReadonlyArray<EngineChatMessage>
   readonly vetoedPartialToolCalls: boolean
 }
+
+const ENGINE_USER_INTERRUPTED_TURN_NOTE = "[Request interrupted by user]"
 
 /**
  * Commit completed rounds + interrupted tool-pair repairs on `Esc` / `AbortSignal` / `Fiber.interrupt`,
@@ -1125,9 +1128,24 @@ export function buildEngineAbortedTurnHistoryCommit(
   }
 
   const repaired = repairEngineToolPairInvariants(entries)
-  // If no assistant response or completed tool round survived after the user prompt, roll back cleanly
+  // If no assistant response or completed tool round survived after the user prompt,
+  // either pair the user prompt with an explicit interrupt note (preserving user context
+  // for follow-up turns like "go") or roll back cleanly when not requested.
   const hasAssistantReply = repaired.some((m) => m.role === "assistant")
   if (!hasAssistantReply) {
+    if (
+      input.includeUserInterruptNote === true &&
+      repaired.length > 0 &&
+      repaired[repaired.length - 1]?.role === "user"
+    ) {
+      return {
+        committedMessages: [
+          ...repaired,
+          { role: "assistant", content: ENGINE_USER_INTERRUPTED_TURN_NOTE }
+        ],
+        vetoedPartialToolCalls: hasPartialTools
+      }
+    }
     return {
       committedMessages: [],
       vetoedPartialToolCalls: hasPartialTools

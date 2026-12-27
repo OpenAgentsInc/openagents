@@ -689,7 +689,12 @@ actor ZeratulDaemonClient {
 
     func abortTurn(sessionId: String) async {
         let safe = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        _ = try? await requestJson(method: "POST", path: "/api/session/\(safe)/abort", body: [:], timeoutSec: 8)
+        _ = try? await requestJson(
+            method: "POST",
+            path: "/api/session/\(safe)/abort",
+            body: ["stopSession": false],
+            timeoutSec: 12
+        )
     }
 
     func updatePermissionMode(sessionId: String, permissionMode: String) async {
