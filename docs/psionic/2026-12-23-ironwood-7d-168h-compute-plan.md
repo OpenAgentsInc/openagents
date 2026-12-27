@@ -688,11 +688,21 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
     - **ARM64 NEON 4-Row Decode + 4-Token Prefill + 16-Chunk GCD (`psionic@a1cbaf9e`):** Cut 193-tok CPU prefill `416.6 ms → 262.8 ms` (`-37%`), brought 49-tok `J13` UI-JARVIS CPU prefill to **`51.2 ms` (`957 tok/s`)**, and lifted CPU decode throughput **`208.7 → 293.5 tok/s` (`+40.6%`)** (`--self-test` ALL CHECKS PASSED).
     - **Chip #1 Wave 37 (`PID 2128127`, LIVE):** `Dragoon-Repair-300M v4-2048ctx` (`step 2500/4500`, `acc = 99.9%`) + `Dragoon-Think-300M v4-2048ctx` on all `35,784` `R1..R14` execs, followed by **Wave 38 (`PID 2135971`, QUEUED)**: `#15092` clean-sweep (`oa.zealot.ui-nav.v1.5.zct1` regularized + zero-truncation `<= 65`-token `J13` `oa.dragoon.ui-jarvis-300m.v1.3`).
 
-
-
-
-
-
-
-
-
+43. **HEADLINE RECORDS — Chip #2 Wave 26 (`Round 15 Hard-6 2-Turn` → `38,400+` Cumulative!), Wave 27 (`PQ4A v61-R15-2Turn`: NEW ALL-TIME `orig80 = 62/80 = 77.5%`!), & Wave 28 (`ultra_v61s04_grand_50_50`: NEW ALL-TIME `r6_40 = 28/40 = 70.0%`!):**
+    - **Wave 26 (`gs://.../selfplay-f9-r15-hard6-2turn/`):** `1,440` 2-turn jobs (`2,600+` real verified executions @ `1,107 tok/s`, pushing cumulative verified executions to **`38,400+`**): `20/20 (100%)` seeds solved on `build_c_multifile_abi`, `concurrent_event_ledger`, and `native_c_perf_kernel` (`86+70 = 156` passes), `9/20` on `multi_file_bugfix`, `7/20` on `git_repo_surgery`.
+    - **Wave 27 (`PQ4A v61-R15-2Turn` -> `gs://.../pq4a-v61-r15-2turn/`):**
+      - **`v61_step_004`:** **NEW ALL-TIME `orig80` RECORD `62/80 (77.5%, +5.0 pp over previous 58/80 record!!)`**, totaling **`121/200`** (`orig80 62/80 + r3_80 33/80 + r6_40 26/40`)!
+      - `v61_step_008 = 116/200` (`53/80 + 37/80 + 26/40`), `v61_step_016 = 111/200` (`51/80 + 38/80 + 22/40`: `build_c 7/10`, `numeric_ode 10/10`, `linux_bash 9/10`, `crypto_tlv 10/10`).
+    - **Wave 28 (`gs://.../pq4a-v61-r15-ultrasoup/` + Round 16 LIVE):**
+      - **`ultra_v61s04_grand_50_50`:** **NEW ALL-TIME `r6_40` RECORD `28/40 (70.0%!)`** (`async_sse 10/10`, `structured_config 10/10`, `native_c_perf_kernel 8/10 = 80.0%`)!
+      - `ultra_v61s04_r6champ_50_50 = 117/200` (`55/80 + 38/80 + 24/40`).
+      - **Stage 2 LIVE (`PID 2078059`):** `Round 16 K=32 Hard-5` (`4,000` executions on `62/80` `v61_step_004`, seeds `84000..84024`, pushing cumulative verified executions past **`42,400+`**).
+44. **Chip #1 Waves 37–43 COMPLETE & ARCHIVED (`#15071` Unblocked, `#15072` Dragoon-2048ctx Fleet, `#15092` Milestones) → Wave 44 (`Apply v4.2`) & Wave 45 (`#15092` Final `v1.10` + `v1.5`) Queued:**
+    - **`#15071` Unblocked:** Uploaded `zealot-large-350m-v5-2048ctx-step245000.bf16.npz` to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v5-2048ctx/`.
+    - **Wave 37 (`R1..R14` 2048ctx Specialists):** `Dragoon-Repair-300M v4-2048ctx` (`b3a1dfe1...`, `valTokAcc = 89.72%`) & **`Dragoon-Think-300M v4-2048ctx`** (`cfbdc466...`) — **NEW ALL-TIME BEST REAL-REPO PLANNER (`val_repo valPpl = 6.89`, down from `8.67`)**.
+    - **Wave 41 (`#15072` Dragoon-2048ctx):** `Dragoon-Eval-300M v1-2048ctx` (`a7ee14db...`, `valPpl 24.6 → 11.79`, `valTokAcc 57.6% → 73.2%` on clean-room `ATIF-v2.0` corpus); **`Dragoon-Compact-300M v6.1-2048ctx`** (`e7ef6acd...`, **PASSED live M5 Max C11 `--self-test` on both widths: `277.4 tok/s`, `237.8 MB` RSS @ `w=1408`**); `Apply v4.1` caught `ROPE_THETA` `10000->50000` warm-start mismatch and was quarantined — **Wave 44 (`Apply v4.2-2048ctx`, clean `ROPE_THETA=50000` warm-start)** is live now.
+    - **Wave 42 (`Zealot-PRM v4.6-True2048-LUPI` -> `gs://.../zealot-prm-v46-true2048/`):** `Ensemble_Tri = 104/160`, `Hexa Brier = 0.1493` (`Zealot-PRM v4.5` remains all-time champion at `Quad Bo8 = 106/160` & `AUC = 0.8829`).
+    - **Wave 43 (`#15092` JARVIS UI-Nav):**
+      - `oa.zealot.ui-nav.v1.7.zct1` (`7dd40ef2...`) hit **`98.25%`** (`>= 98.0%`) live on M5 Max Metal 4 (`1.59 ms` p50); **`oa.zealot.ui-nav.v1.9.zct1`** (`8a76c81f...`) hit **PERFECT `0/300 (0.00%)` coding false-trigger** (`PASSTHROUGH_CODING 300/300`, `CONFIG_QUERY 170/170`, `1.60 ms` p50, `97.80%` overall).
+      - `oa.dragoon.ui-jarvis-300m.v1.4.q8.dq8` (`ec8223f0...`) hit **`287.6 tok/s` (`p50 = 204.5 ms`, `205.8 MB` RSS)**, **`100.0%`** on 4/8 families, and `93.5%` on semantic target binding; **Wave 45 (`v1.10` + fixed leak-free `<= 48`-tok `v1.5`)** is queued right behind Wave 44 to close `#15092`.
+    - **Fireworks `$0` Free Serverless:** Track #2 (`594B` `zeratul-inkling2-small-dpo-v1`) at **`Step 66/75`** (new all-time low `dpo_loss = 0.07914`, `100.0%` acc at Step 64, all-time **`margin = +52.61`**); Track #1 (`#6` `zeratul-glm53-flash-dpo-v2-hard14`) at **`Step 32/75`** (peak `87.5%` acc, `loss = 0.1963`).
