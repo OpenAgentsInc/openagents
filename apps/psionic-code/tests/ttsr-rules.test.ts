@@ -430,6 +430,78 @@ describe("Time-Traveling Stream Rules (TTSR) (#14888 / OMP-05)", () => {
     }
   })
 
+  it("main-checkout-edit intercepts bash heredoc/redirect writes and git commit in primary checkout while allowing linked worktrees and /dev/null or /tmp writes (#15103)", () => {
+    const repoDir = makeTempDir("psionic-ttsr-bash-main-")
+    initGitRepo(repoDir)
+    fs.writeFileSync(
+      path.join(repoDir, "AGENTS.md"),
+      "Worktree isolation: never edit the primary checkout; use git worktree add ../oa-topic origin/main.\n",
+      "utf8"
+    )
+    const wtDir = path.join(path.dirname(repoDir), `${path.basename(repoDir)}-wt`)
+    execFileSync("git", ["worktree", "add", "-b", "wt-test", wtDir, "HEAD"], {
+      cwd: repoDir,
+      stdio: "ignore"
+    })
+    try {
+      const coord = new TtsrCoordinator()
+
+      // 1. Round 1: `write` intercepted in primary checkout
+      const writeHit = coord.evaluateToolCalls({
+        cwd: repoDir,
+        userPrompt: "audit convex usage",
+        round: 1,
+        calls: [{ toolName: "write", rawArgs: JSON.stringify({ filePath: "docs/audits/a.md", content: "# hi" }) }]
+      })
+      expect(writeHit.kind).toBe("interrupt_and_retry")
+
+      // 2. Round 3 (after cooldownRounds: 1): bash heredoc bypass `cat > docs/audits/a.md <<'EOF'` ALSO intercepted!
+      const bashBypass = coord.evaluateToolCalls({
+        cwd: repoDir,
+        userPrompt: "audit convex usage",
+        round: 3,
+        calls: [
+          {
+            toolName: "bash",
+            rawArgs: JSON.stringify({
+              command: "mkdir -p docs/audits && cat > docs/audits/a.md <<'EOF'\n# Audit\nEOF\ngit add docs/audits/a.md && git commit -m 'docs: audit'"
+            })
+          }
+        ]
+      })
+      expect(bashBypass.kind).toBe("interrupt_and_retry")
+      if (bashBypass.kind === "interrupt_and_retry") {
+        expect(bashBypass.triggerEvent.ruleId).toBe("main-checkout-edit")
+        expect(bashBypass.triggerEvent.matchedPreview).toContain("docs/audits/a.md")
+      }
+
+      // 3. Fresh coordinator: read-only commands, `2>/dev/null`, `/tmp/probe.txt`, and writes inside linked worktree are ALLOWED
+      const coord2 = new TtsrCoordinator()
+      const allowedReadOnly = coord2.evaluateToolCalls({
+        cwd: repoDir,
+        userPrompt: "audit convex usage",
+        round: 1,
+        calls: [
+          { toolName: "bash", rawArgs: JSON.stringify({ command: "ls apps/web 2>/dev/null && git status --short" }) },
+          { toolName: "bash", rawArgs: JSON.stringify({ command: "echo hi > /tmp/probe.txt" }) },
+          { toolName: "bash", rawArgs: JSON.stringify({ command: `cd ${wtDir} && cat > note.md <<'EOF'\nok\nEOF\ngit commit -m 'ok'` }) }
+        ]
+      })
+      expect(allowedReadOnly.kind).toBe("allow")
+
+      // 4. `git commit` directly in primary checkout is intercepted
+      const commitInMain = coord2.evaluateToolCalls({
+        cwd: repoDir,
+        userPrompt: "audit convex usage",
+        round: 2,
+        calls: [{ toolName: "bash", rawArgs: JSON.stringify({ command: "git commit -m 'direct main commit'" }) }]
+      })
+      expect(commitInMain.kind).toBe("interrupt_and_retry")
+    } finally {
+      fs.rmSync(wtDir, { recursive: true, force: true })
+    }
+  })
+
   propTest(
     "PBT: every TTSR rule strictly enforces maxTriggersPerTurn and cooldownRounds (never loops infinitely)",
     property(

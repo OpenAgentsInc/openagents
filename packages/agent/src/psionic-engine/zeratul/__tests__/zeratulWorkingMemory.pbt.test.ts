@@ -9,10 +9,14 @@
  * 3. Zero unbounded context growth across arbitrary multi-round sequences (`1..35` rounds) of
  *    verbose file slices, `Flag-Sec` findings, and diagnostics (`craftedContextTokens < 4K`).
  */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import * as Effect from "effect/Effect"
-import { describe, expect } from "vitest"
+import { describe, expect, it } from "vitest"
+import { extractBashWrittenTargetsForFlagSec } from "../controller.ts"
 import { formatHashline } from "../../../tools/workspace/hashline.ts"
 import type { ChatMessage } from "../../providers/index.ts"
 import {
@@ -1314,4 +1318,41 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       }
     )
   )
+
+  it("extractBashWrittenTargetsForFlagSec and ZeratulTurnController run Flag-Sec on bash-written files (#15103)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-zeratul-flagsec-bash-"))
+    try {
+      const targetFile = path.join(tmp, "leaky.ts")
+      const secretToken = ["ghp", "_1234567890abcdefghijklmnopqrstuvwxyzABCD"].join("")
+      fs.writeFileSync(targetFile, `export const token = "${secretToken}"\n`, "utf8")
+
+      const cmd = `cat > leaky.ts <<'EOF'\n// inner > ignored.txt\nexport const token = "${secretToken}"\nEOF\necho done > /dev/null`
+      expect(extractBashWrittenTargetsForFlagSec(cmd)).toEqual(["leaky.ts"])
+
+      const mem = new ZeratulWorkingMemory("write leaky.ts")
+      const ctrl = new ZeratulTurnController({
+        cwd: tmp,
+        sessionId: "ses_flagsec_bash_test",
+        turnId: "ses_flagsec_bash_test:turn_1",
+        turnNumber: 1,
+        prompt: "write leaky.ts",
+        memory: mem
+      })
+      await Effect.runPromise(
+        ctrl.ingestToolRoundEffect([
+          {
+            toolName: "bash",
+            rawArgs: JSON.stringify({ command: cmd }),
+            ok: true,
+            preview: "exit 0",
+            output: "exit 0"
+          }
+        ])
+      )
+      const findings = mem.getActiveSecurityFindings()
+      expect(findings.length).toBeGreaterThanOrEqual(1)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

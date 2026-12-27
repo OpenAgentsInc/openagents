@@ -82,8 +82,57 @@ import {
   isBlindGrepBashCommand,
   isEnvironmentOrScratchPrepBash,
   isHomogeneousBinaryOrDataAssetPath,
-  isReadOnlyBashCommand
+  isReadOnlyBashCommand,
+  type ZeratulFlagSecFinding
 } from "./workingMemory.ts"
+
+export function extractBashWrittenTargetsForFlagSec(command: string): ReadonlyArray<string> {
+  // Strip heredoc bodies so markdown/code inside `<<EOF ... EOF` never masquerades as shell redirects.
+  const lines = command.split(/\r?\n/)
+  const kept: Array<string> = []
+  const pending: Array<{ readonly delim: string; readonly stripTabs: boolean }> = []
+  const HEREDOC_RE = /<<(-?)\s*(?:'([^'\r\n]+)'|"([^"\r\n]+)"|\\([^\s;&|<>()]+)|([A-Za-z0-9_.-]+))/g
+  for (const line of lines) {
+    if (pending.length > 0) {
+      const current = pending[0]!
+      const candidate = current.stripTabs ? line.replace(/^\t+/, "") : line
+      if (candidate.trim() === current.delim) pending.shift()
+      continue
+    }
+    HEREDOC_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = HEREDOC_RE.exec(line)) !== null) {
+      const delim = m[2] ?? m[3] ?? m[4] ?? m[5] ?? ""
+      if (delim.length > 0) pending.push({ delim, stripTabs: m[1] === "-" })
+    }
+    kept.push(line)
+  }
+  const surface = kept.join("\n")
+  const targets: Array<string> = []
+  const seen = new Set<string>()
+  const redirRe =
+    /(?:(?:^|[^0-9>&])>>?\s*|(?:\btee(?:\s+-[a-zA-Z]+)*\s+))(?:'([^'\r\n]+)'|"([^"\r\n]+)"|([^\s'"|;&<>]+))/g
+  let match: RegExpExecArray | null
+  while ((match = redirRe.exec(surface)) !== null) {
+    const raw = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    if (
+      raw.length === 0 ||
+      raw === "/dev/null" ||
+      raw.startsWith("&") ||
+      raw.startsWith("/tmp/") ||
+      raw.startsWith("/private/tmp/") ||
+      raw.startsWith("$TMPDIR") ||
+      raw.startsWith("${TMPDIR")
+    ) {
+      continue
+    }
+    if (!seen.has(raw)) {
+      seen.add(raw)
+      targets.push(raw)
+    }
+  }
+  return targets
+}
 
 export const ZERATUL_CANONICAL_MODEL_ID = "psionic/zeratul" as const
 export const ZERATUL_MODEL_ALIASES = [
@@ -846,9 +895,37 @@ export class ZeratulTurnController {
             isEnvironmentOrScratchPrepBash(command)
 
           if (!readOnlyBash && !maskedAfterEdit && exec.ok) {
+            const bashSecurityFindings: Array<ZeratulFlagSecFinding> = []
+            const bashTargets = extractBashWrittenTargetsForFlagSec(command)
+            for (const rawTarget of bashTargets.slice(0, 3)) {
+              const { relPath, absCandidate } = resolveWorkspaceOrContainerRelativePath(
+                rawTarget,
+                self.init.cwd
+              )
+              if (!absCandidate) continue
+              try {
+                const st = fs.statSync(absCandidate)
+                if (!st.isFile() || st.size === 0 || st.size > 512 * 1024) continue
+                const content = fs.readFileSync(absCandidate, "utf8")
+                const lines = content.split(/\r?\n/).slice(0, 400)
+                const audit = yield* auditDiffSecurityEffect({
+                  filePath: relPath,
+                  diffText: `+ ${content.slice(0, 1_500)}`,
+                  addedLines: lines.map((line, idx) => ({ lineNumber: idx + 1, content: line })),
+                  endpoint,
+                  fetchImpl: self.init.fetchImpl
+                })
+                self.flagSecMs += audit.latencyMs
+                if (audit.latencyMs > 0) self.zealotCalls += 1
+                bashSecurityFindings.push(...audit.findings)
+              } catch {
+                // Ignore unreadable or ephemeral targets
+              }
+            }
             self.memory.recordShellMutation({
               command: command || "bash",
-              outputExcerpt: pruned.prunedText
+              outputExcerpt: pruned.prunedText,
+              ...(bashSecurityFindings.length > 0 ? { securityFindings: bashSecurityFindings } : {})
             })
             if (explicitVerify) {
               self.memory.recordVerification({
