@@ -114,6 +114,7 @@ const BASE_MODEL_SUITES = [
   "apps/psionic-mobile/tests/voiceDictationLifecycle.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/agent/tests/uiJarvisPolicy.tear.ts",
+  "packages/agent/src/fenix/fenixNs.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]
 

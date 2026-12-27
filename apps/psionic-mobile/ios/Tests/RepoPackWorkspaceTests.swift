@@ -266,6 +266,108 @@ final class RepoPackWorkspaceTests: XCTestCase {
         XCTAssertFalse(ZeratulLocalDaemonHost.isExplicitLocalToolPrompt("Explain how ZeratulLocalDaemonHost works in apps/psionic-mobile"))
     }
 
+    func testMultiBranchCowfsIsolationAndRenameChains() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fenix-branch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let pack = try RepoPackWorkspace.encodeOarp1(
+            repo: "OpenAgentsInc/fenix-test",
+            branch: "main",
+            commitSha: "abcdef0123456789abcdef0123456789abcdef01",
+            commitDate: "2026-12-26T20:00:00Z",
+            recentCommits: [],
+            files: [
+                ("src/a.txt", Data("base-a\n".utf8)),
+                ("src/b.txt", Data("base-b\n".utf8))
+            ]
+        )
+        let packUrl = tmp.appendingPathComponent("test.oarp1")
+        try pack.write(to: packUrl)
+
+        let ws = RepoPackWorkspace(
+            workspacesRoot: tmp.appendingPathComponent("ws", isDirectory: true),
+            cachesRoot: tmp.appendingPathComponent("caches", isDirectory: true),
+            autoMountBundledDemo: false
+        )
+        _ = try ws.mountUncompressedPack(at: packUrl, isDemoPack: false)
+        let mainShaBefore = ws.overlaySha256()
+
+        // Fork K=8 concurrent in-memory branches (`0` disk I/O)
+        for k in 0..<8 {
+            try ws.forkBranch("br-\(k)")
+            XCTAssertEqual(ws.overlaySha256(branchId: "br-\(k)"), mainShaBefore)
+        }
+
+        // Mutate branches 0..6 (writes + renames + deletes) while leaving branch 7 & main clean
+        for k in 0..<7 {
+            _ = try ws.writeFile("src/a.txt", content: "branch-\(k)\n", branchId: "br-\(k)")
+            _ = try ws.renameFile(from: "src/b.txt", to: "src/b-\(k).txt", branchId: "br-\(k)")
+            XCTAssertEqual(ws.readFile("src/a.txt", branchId: "br-\(k)"), "branch-\(k)\n")
+            XCTAssertEqual(ws.readFile("src/b-\(k).txt", branchId: "br-\(k)"), "base-b\n")
+            XCTAssertNil(ws.readFile("src/b.txt", branchId: "br-\(k)"))
+        }
+
+        // Main & br-7 MUST exhibit zero cross-branch bleed
+        XCTAssertEqual(ws.overlaySha256(), mainShaBefore)
+        XCTAssertEqual(ws.overlaySha256(branchId: "br-7"), mainShaBefore)
+        XCTAssertEqual(ws.readFile("src/a.txt"), "base-a\n")
+        XCTAssertEqual(ws.readFile("src/b.txt"), "base-b\n")
+
+        // Commit br-2 -> main takes br-2's exact writes & deletes; discard rest
+        let diff = try ws.commitBranch("br-2")
+        XCTAssertGreaterThanOrEqual(diff.changedFiles, 2)
+        XCTAssertEqual(ws.readFile("src/a.txt"), "branch-2\n")
+        XCTAssertEqual(ws.readFile("src/b-2.txt"), "base-b\n")
+        XCTAssertNil(ws.readFile("src/b.txt"))
+        XCTAssertFalse(ws.hasBranch("br-2"))
+
+        for k in 0..<8 where k != 2 {
+            XCTAssertTrue(ws.discardBranch("br-\(k)"))
+        }
+        XCTAssertEqual(ws.listBranches(), ["main"])
+    }
+
+    func testNativeTassadarExecVmReplacesJsEvalAndPasses60ParityVectors() async throws {
+        // 1. Verify ZeratulMobileToolRuntime routes `exec_vm` to native C11 Tassadar (not JS)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fenix-tassadar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let ws = RepoPackWorkspace(
+            workspacesRoot: tmp.appendingPathComponent("ws", isDirectory: true),
+            cachesRoot: tmp.appendingPathComponent("caches", isDirectory: true),
+            autoMountBundledDemo: false
+        )
+        let runtime = ZeratulMobileToolRuntime(repoWorkspace: ws)
+        let res = await runtime.execute(
+            name: "exec_vm",
+            arguments: ["program": "push 12; push 30; add; out; ret"],
+            pairedHostCount: 0,
+            zealotLoaded: false,
+            activeS2Label: "test"
+        )
+        XCTAssertTrue(res.ok)
+        XCTAssertTrue(res.content.contains("<exec_result status=\"ok\""))
+        XCTAssertTrue(res.content.contains(">42</exec_result>"))
+        XCTAssertTrue(res.content.contains("loss_mask=0"))
+
+        // 2. Verify all 60 cross-platform `/bind` + `exec-vm-v1` + 3 Class-E Wasm parity vectors
+        let fixtureUrl = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // psionic-mobile
+            .deletingLastPathComponent() // apps
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("packages/agent/src/fenix/tassadar-parity-vectors-v1.json")
+        let jsonData = try Data(contentsOf: fixtureUrl)
+        let parity = try FenixTassadarBridge.verifyParityFixture(jsonData: jsonData)
+        XCTAssertEqual(parity.failures, [], "Cross-platform Tassadar parity mismatches: \(parity.failures)")
+        XCTAssertGreaterThanOrEqual(parity.total, 60)
+        XCTAssertEqual(parity.passed, parity.total)
+        XCTAssertLessThan(parity.p95Ms, 2.0)
+    }
+
     private func compressRawDeflate(_ input: Data) throws -> Data {
         var stream = compression_stream(
             dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,

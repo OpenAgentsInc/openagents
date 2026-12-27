@@ -3406,6 +3406,30 @@
         "apps/psionic-code/tests/q4c1-anti-larp-eval-hygiene.test.ts"
       ],
       "note": "Ragged-width 16-channel-tiled Q4C1 sparse MoE cartridge header & manifest contract (psionic#1310, psionic#1311, openagents#15091) with 100% dense surviving channels (density_gu = density_dn = 1.0), pad_ratio <= 1.08x on 6B specialists, pristine shared_expert preservation, SHA256SUMS admission, and zero-FLOP dropped_route_mass telemetry."
+    },
+    {
+      "id": "fenix_exec_receipt.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/fenix/fenix-exec-receipt-v1.json",
+      "codec": "runtime/local/fenix/fenix-ns-policy.coax",
+      "check": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax",
+      "step": "new",
+      "files": [
+        "runtime/local/fenix/fenix-ns-policy.coax",
+        "runtime/local/fenix/fenix-tassadar-bridge.c",
+        "apps/psionic-mobile/ios/Sources/FenixTassadarBridge.swift",
+        "packages/agent/src/fenix/fenixPolicy.ts",
+        "packages/agent/src/fenix/fenixCowfs.ts",
+        "packages/agent/src/fenix/tassadarBind.ts"
+      ],
+      "tests": [
+        "runtime/local/fenix/fenix-ns-policy.coax",
+        "packages/agent/src/fenix/fenixCowfsBranch.pbt.test.ts",
+        "packages/agent/src/fenix/fenixNs.tear.ts",
+        "packages/agent/src/fenix/tassadarParity.test.ts"
+      ],
+      "note": "Fenix-Tassadar Execution Environment (FTE-v1.1, #15097) Ch. 234 deterministic execution receipt, deny-by-default/ro:-by-default FenixNS policy, multi-branch cowfs digest, typed /bind projections, loss_mask=0 invariant, and secret-scrubbed --dump-on-trap snapshot."
     }
   ]
 }

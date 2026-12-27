@@ -1720,6 +1720,31 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 struct PsionicDesktopMain {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
+        if let idx = args.firstIndex(of: "--tassadar-parity"), idx + 1 < args.count {
+            let path = args[idx + 1]
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                let res = try FenixTassadarBridge.verifyParityFixture(jsonData: data)
+                let ok = res.passed == res.total && res.total >= 50 && res.p95Ms < 2.0
+                let json: [String: Any] = [
+                    "ok": ok,
+                    "platform": "macos-desktop-swift-c11",
+                    "passed": res.passed,
+                    "total": res.total,
+                    "p95Ms": res.p95Ms,
+                    "failures": res.failures
+                ]
+                if let outData = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]),
+                   let str = String(data: outData, encoding: .utf8)
+                {
+                    print(str)
+                }
+                exit(ok ? 0 : 2)
+            } catch {
+                fputs("ERROR: --tassadar-parity failed: \(error.localizedDescription)\n", stderr)
+                exit(2)
+            }
+        }
         if args.contains("--self-test") {
             let code = MainActor.assumeIsolated {
                 runSelfTest(args: args)

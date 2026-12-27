@@ -1,0 +1,396 @@
+// #authority Deny-by-Default Fenix Plan 9 Capability Namespace Policy (`FTE-v1.1`, #15097).
+//
+// Governs:
+//   - Deny-by-default, `ro:`-by-default mount table access (`EXT-A2`)
+//   - Relative path confinement (zero `..`, NUL, backslash, absolute, or empty segments)
+//   - Cycle-guarded `cowfs` rename chains (`maxHops = 1000`, `WNX-09`)
+//   - Overflow-safe `/bind` slice validation (`64`-cell `exec-vm-v1` vs `256`-cell `wasm-exec-v1`,
+//     closing `EXT-09` & `EXT-10` wraparound/unchecked-slice defects)
+//   - Dual init/call compute budget enforcement (`EXT-A1`)
+#authority;
+
+FENIX_MOUNT_DENY        :: 0;
+FENIX_MOUNT_RO          :: 1;
+FENIX_MOUNT_RW          :: 2;
+
+FENIX_CORE_EXEC_VM_V1   :: 0;
+FENIX_CORE_WASM_EXEC_V1 :: 1;
+
+FENIX_BIND_BYTES        :: 0;
+FENIX_BIND_BYTES_PACK3  :: 1;
+FENIX_BIND_DIFF_HUNKS   :: 2;
+FENIX_BIND_INTS         :: 3;
+FENIX_BIND_AST_TOKENS   :: 4;
+FENIX_BIND_STRUCT       :: 5;
+
+FENIX_MAX_PATH_BYTES    :: 512;
+FENIX_MAX_RENAME_HOPS   :: 1000;
+FENIX_EXEC_VM_VAL_MAX   :: 67108864;   // 2^26 (PSEC_EV_VALUE_MAX)
+FENIX_WASM_I32_MIN      :: -2147483648;
+FENIX_WASM_I32_MAX      :: 2147483647;
+
+FENIX_MAX_CALL_MS       :: 30000;
+FENIX_MAX_INIT_MS       :: 60000;
+FENIX_MAX_CALL_FUEL     :: 65536;
+FENIX_MAX_INIT_FUEL     :: 262144;
+
+FenixNsStatus :: enum u8 {
+    ok;
+    denied;
+    readonly;
+    bad_path;
+    cycle;
+    overflow;
+    cell_limit;
+    value_range;
+    budget_invalid;
+    target_mismatch;
+}
+
+fenix_ns_receipt_schema_id :: () -> string #export_c #effects(all) {
+    return "fenix_exec_receipt.v1";
+}
+
+fenix_ns_path_safe :: (path: string) -> FenixNsStatus #export_c #effects(all) {
+    n := path.count;
+    if n <= 0 || n > FENIX_MAX_PATH_BYTES {
+        return FenixNsStatus.bad_path;
+    }
+    if path[0] == '/' || path[n - 1] == '/' {
+        return FenixNsStatus.bad_path;
+    }
+    seg_start := 0;
+    for i: 0..<n {
+        c := path[i];
+        if c == 0 || c == '\\' {
+            return FenixNsStatus.bad_path;
+        }
+        if c == '/' {
+            seg_len := i - seg_start;
+            if seg_len == 0 {
+                return FenixNsStatus.bad_path;
+            }
+            if seg_len == 1 && path[seg_start] == '.' {
+                return FenixNsStatus.bad_path;
+            }
+            if seg_len == 2 && path[seg_start] == '.' && path[seg_start + 1] == '.' {
+                return FenixNsStatus.bad_path;
+            }
+            seg_start = i + 1;
+        }
+    }
+    tail_len := n - seg_start;
+    if tail_len == 1 && path[seg_start] == '.' {
+        return FenixNsStatus.bad_path;
+    }
+    if tail_len == 2 && path[seg_start] == '.' && path[seg_start + 1] == '.' {
+        return FenixNsStatus.bad_path;
+    }
+    return FenixNsStatus.ok;
+}
+
+// Parse a mount capability prefix (`ro:<path>` -> RO, `rw:<path>` -> RW, bare safe path -> RO).
+// Unsafe or empty specs fail closed to `FENIX_MOUNT_DENY`.
+fenix_ns_parse_mount_mode :: (spec: string) -> int #export_c #effects(all) {
+    n := spec.count;
+    if n >= 3 && spec[2] == ':' {
+        if spec[0] == 'r' && spec[1] == 'o' {
+            if fenix_ns_path_safe(spec[3..<n]) != FenixNsStatus.ok {
+                return FENIX_MOUNT_DENY;
+            }
+            return FENIX_MOUNT_RO;
+        }
+        if spec[0] == 'r' && spec[1] == 'w' {
+            if fenix_ns_path_safe(spec[3..<n]) != FenixNsStatus.ok {
+                return FENIX_MOUNT_DENY;
+            }
+            return FENIX_MOUNT_RW;
+        }
+        return FENIX_MOUNT_DENY;
+    }
+    if fenix_ns_path_safe(spec) != FenixNsStatus.ok {
+        return FENIX_MOUNT_DENY;
+    }
+    return FENIX_MOUNT_RO;
+}
+
+fenix_ns_check_mount_access :: (mode: int, want_write: bool, path: string) -> FenixNsStatus #export_c #effects(all) {
+    if fenix_ns_path_safe(path) != FenixNsStatus.ok {
+        return FenixNsStatus.bad_path;
+    }
+    if mode == FENIX_MOUNT_RO {
+        if want_write {
+            return FenixNsStatus.readonly;
+        }
+        return FenixNsStatus.ok;
+    }
+    if mode == FENIX_MOUNT_RW {
+        return FenixNsStatus.ok;
+    }
+    return FenixNsStatus.denied;
+}
+
+fenix_ns_check_rename_hops :: (hops: int) -> FenixNsStatus #export_c #effects(all) {
+    if hops < 0 {
+        return FenixNsStatus.bad_path;
+    }
+    if hops > FENIX_MAX_RENAME_HOPS {
+        return FenixNsStatus.cycle;
+    }
+    return FenixNsStatus.ok;
+}
+
+// Overflow-safe `/bind` slice validation (subtraction form: never `off + slice_len` or `off + slice_len - 1`).
+fenix_ns_validate_bind_slice :: (
+    target_core: int,
+    bind_kind: int,
+    off: int,
+    slice_len: int,
+    file_len: int
+) -> FenixNsStatus #export_c #effects(all) {
+    if file_len < 0 || off < 0 || slice_len < 0 {
+        return FenixNsStatus.overflow;
+    }
+    if off > file_len || slice_len > file_len - off {
+        return FenixNsStatus.overflow;
+    }
+    if target_core == FENIX_CORE_EXEC_VM_V1 {
+        if bind_kind == FENIX_BIND_BYTES {
+            if slice_len > 60 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_BYTES_PACK3 {
+            if slice_len > 180 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_DIFF_HUNKS {
+            if slice_len > 15 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_INTS {
+            if slice_len > 60 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_AST_TOKENS {
+            if slice_len > 60 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_STRUCT {
+            if slice_len > 30 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        return FenixNsStatus.target_mismatch;
+    }
+    if target_core == FENIX_CORE_WASM_EXEC_V1 {
+        if bind_kind == FENIX_BIND_BYTES {
+            if slice_len > 240 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_BYTES_PACK3 {
+            return FenixNsStatus.target_mismatch;
+        }
+        if bind_kind == FENIX_BIND_DIFF_HUNKS {
+            if slice_len > 63 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_INTS {
+            if slice_len > 250 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_AST_TOKENS {
+            if slice_len > 240 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        if bind_kind == FENIX_BIND_STRUCT {
+            if slice_len > 120 { return FenixNsStatus.cell_limit; }
+            return FenixNsStatus.ok;
+        }
+        return FenixNsStatus.target_mismatch;
+    }
+    return FenixNsStatus.target_mismatch;
+}
+
+fenix_ns_validate_bind_int :: (target_core: int, v: int) -> FenixNsStatus #export_c #effects(all) {
+    if target_core == FENIX_CORE_EXEC_VM_V1 {
+        if v < -FENIX_EXEC_VM_VAL_MAX || v > FENIX_EXEC_VM_VAL_MAX {
+            return FenixNsStatus.value_range;
+        }
+        return FenixNsStatus.ok;
+    }
+    if target_core == FENIX_CORE_WASM_EXEC_V1 {
+        if v < FENIX_WASM_I32_MIN || v > FENIX_WASM_I32_MAX {
+            return FenixNsStatus.value_range;
+        }
+        return FenixNsStatus.ok;
+    }
+    return FenixNsStatus.target_mismatch;
+}
+
+// Dual init/call compute budgets (`EXT-A1`): call budgets MUST always be strictly bounded.
+fenix_ns_validate_budgets :: (
+    init_ms: int,
+    call_ms: int,
+    init_fuel: int,
+    call_fuel: int
+) -> FenixNsStatus #export_c #effects(all) {
+    if call_ms <= 0 || call_ms > FENIX_MAX_CALL_MS {
+        return FenixNsStatus.budget_invalid;
+    }
+    if call_fuel <= 0 || call_fuel > FENIX_MAX_CALL_FUEL {
+        return FenixNsStatus.budget_invalid;
+    }
+    if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS {
+        return FenixNsStatus.budget_invalid;
+    }
+    if init_fuel < 0 || init_fuel > FENIX_MAX_INIT_FUEL {
+        return FenixNsStatus.budget_invalid;
+    }
+    return FenixNsStatus.ok;
+}
+
+#test "fenix_ns_path_safe blocks traversal, absolute, NUL, backslash, empty, and oversize paths" {
+    #assert fenix_ns_path_safe("a") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("0/a") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("README.md") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/b/c.txt") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe(".hidden/..ok/a..b") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/.b/c") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/b.") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/b..") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/..b") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/.x") == FenixNsStatus.ok;
+
+    // Empty & length boundary (512 ok, 513 rejected)
+    #assert fenix_ns_path_safe("") == FenixNsStatus.bad_path;
+    p512: [512] u8;
+    for i: 0..<512 { p512[i] = 'a'; }
+    #assert fenix_ns_path_safe(cast(string) p512[..]) == FenixNsStatus.ok;
+    p513: [513] u8;
+    for i: 0..<513 { p513[i] = 'a'; }
+    #assert fenix_ns_path_safe(cast(string) p513[..]) == FenixNsStatus.bad_path;
+
+    // Leading / trailing / double slashes, backslash, NUL
+    #assert fenix_ns_path_safe("/etc/passwd") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("dir/") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a//b") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a\\b") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("\\a") == FenixNsStatus.bad_path;
+    nul_p := [3] u8.['a', 0, 'b'];
+    #assert fenix_ns_path_safe(cast(string) nul_p[..]) == FenixNsStatus.bad_path;
+    nul_p0 := [2] u8.[0, 'a'];
+    #assert fenix_ns_path_safe(cast(string) nul_p0[..]) == FenixNsStatus.bad_path;
+
+    // Dot segments (interior and trailing)
+    #assert fenix_ns_path_safe(".") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("..") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("./a") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("../a") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a/./b") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a/../b") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a/.") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a/..") == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("a/x.") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/x./b") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a/.x/b") == FenixNsStatus.ok;
+}
+
+#test "fenix_ns mount parsing and deny-by-default / ro-by-default access checks" {
+    #assert fenix_ns_parse_mount_mode("") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("ro:repo/src") == FENIX_MOUNT_RO;
+    #assert fenix_ns_parse_mount_mode("rw:work/out") == FENIX_MOUNT_RW;
+    #assert fenix_ns_parse_mount_mode("repo/src") == FENIX_MOUNT_RO;
+    #assert fenix_ns_parse_mount_mode("ro:") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("rw:") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("ro:../etc") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("rw:/etc") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("xx:repo") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("rx:repo") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("xo:repo") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("xw:repo") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("../bad") == FENIX_MOUNT_DENY;
+    #assert fenix_ns_parse_mount_mode("a") == FENIX_MOUNT_RO;
+    #assert fenix_ns_parse_mount_mode("ab") == FENIX_MOUNT_RO;
+
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_DENY, false, "a/b") == FenixNsStatus.denied;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_DENY, true, "a/b") == FenixNsStatus.denied;
+    #assert fenix_ns_check_mount_access(99, false, "a/b") == FenixNsStatus.denied;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_RO, false, "a/b") == FenixNsStatus.ok;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_RO, true, "a/b") == FenixNsStatus.readonly;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_RW, false, "a/b") == FenixNsStatus.ok;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_RW, true, "a/b") == FenixNsStatus.ok;
+    #assert fenix_ns_check_mount_access(FENIX_MOUNT_RW, true, "../escape") == FenixNsStatus.bad_path;
+
+    #assert fenix_ns_check_rename_hops(-1) == FenixNsStatus.bad_path;
+    #assert fenix_ns_check_rename_hops(0) == FenixNsStatus.ok;
+    #assert fenix_ns_check_rename_hops(1000) == FenixNsStatus.ok;
+    #assert fenix_ns_check_rename_hops(1001) == FenixNsStatus.cycle;
+}
+
+#test "fenix_ns /bind slice validation enforces overflow safety and 64-cell vs 256-cell contracts" {
+    // Overflow & negative guards (including len == 0 at exact end, and huge off/len without wraparound)
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 0, 0, 0) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 10, 0, 10) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 0, 0, -1) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, -1, 0, 10) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 0, -1, 10) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 11, 0, 10) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 6, 5, 10) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 5, 5, 10) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 100, 9223372036854775800, 1000) == FenixNsStatus.overflow;
+
+    // exec-vm-v1 (64 cells) exact boundaries
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 0, 60, 200) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES, 0, 61, 200) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES_PACK3, 0, 180, 200) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_BYTES_PACK3, 0, 181, 200) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_DIFF_HUNKS, 0, 15, 100) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_DIFF_HUNKS, 0, 16, 100) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_INTS, 0, 60, 100) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_INTS, 0, 61, 100) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_AST_TOKENS, 0, 60, 100) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_AST_TOKENS, 0, 61, 100) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_STRUCT, 0, 30, 100) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, FENIX_BIND_STRUCT, 0, 31, 100) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_EXEC_VM_V1, 6, 0, 1, 100) == FenixNsStatus.target_mismatch;
+
+    // wasm-exec-v1 (256 cells) exact boundaries
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_BYTES, 0, 240, 300) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_BYTES, 0, 241, 300) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_BYTES_PACK3, 0, 10, 300) == FenixNsStatus.target_mismatch;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_DIFF_HUNKS, 0, 63, 300) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_DIFF_HUNKS, 0, 64, 300) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_INTS, 0, 250, 300) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_INTS, 0, 251, 300) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_AST_TOKENS, 0, 240, 300) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_AST_TOKENS, 0, 241, 300) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_STRUCT, 0, 120, 300) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, FENIX_BIND_STRUCT, 0, 121, 300) == FenixNsStatus.cell_limit;
+    #assert fenix_ns_validate_bind_slice(FENIX_CORE_WASM_EXEC_V1, 6, 0, 1, 300) == FenixNsStatus.target_mismatch;
+    #assert fenix_ns_validate_bind_slice(2, FENIX_BIND_BYTES, 0, 1, 300) == FenixNsStatus.target_mismatch;
+
+    // Integer range checks
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_EXEC_VM_V1, -FENIX_EXEC_VM_VAL_MAX) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_EXEC_VM_V1, FENIX_EXEC_VM_VAL_MAX) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_EXEC_VM_V1, -FENIX_EXEC_VM_VAL_MAX - 1) == FenixNsStatus.value_range;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_EXEC_VM_V1, FENIX_EXEC_VM_VAL_MAX + 1) == FenixNsStatus.value_range;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_WASM_EXEC_V1, FENIX_WASM_I32_MIN) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_WASM_EXEC_V1, FENIX_WASM_I32_MAX) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_WASM_EXEC_V1, FENIX_WASM_I32_MIN - 1) == FenixNsStatus.value_range;
+    #assert fenix_ns_validate_bind_int(FENIX_CORE_WASM_EXEC_V1, FENIX_WASM_I32_MAX + 1) == FenixNsStatus.value_range;
+    #assert fenix_ns_validate_bind_int(2, 0) == FenixNsStatus.target_mismatch;
+}
+
+#test "fenix_ns_validate_budgets enforces dual init and call compute limits" {
+    #assert fenix_ns_receipt_schema_id() == "fenix_exec_receipt.v1";
+    #assert fenix_ns_validate_budgets(0, 1, 0, 1) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_budgets(60000, 30000, 262144, 65536) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_budgets(1500, 250, 8192, 4096) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_budgets(1500, 0, 8192, 4096) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(1500, 30001, 8192, 4096) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(1500, 250, 8192, 0) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(1500, 250, 8192, 65537) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(-1, 250, 8192, 4096) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(60001, 250, 8192, 4096) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(1500, 250, -1, 4096) == FenixNsStatus.budget_invalid;
+    #assert fenix_ns_validate_budgets(1500, 250, 262145, 4096) == FenixNsStatus.budget_invalid;
+}

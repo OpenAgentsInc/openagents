@@ -1,0 +1,1468 @@
+{
+  "schema": "fenix_tassadar_parity_v1",
+  "count": 60,
+  "vectors": [
+    {
+      "vector": {
+        "id": "ev-01-add",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 12; push 30; add; out; ret"
+      },
+      "expected": {
+        "id": "ev-01-add",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 5,
+        "stdout": "42",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "36eb87af4066a5f32a61d7ffc3353018e36d8ac91a5b423e1cdb75afa698525b",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-02-sub",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 100; push 58; sub; out; ret"
+      },
+      "expected": {
+        "id": "ev-02-sub",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 5,
+        "stdout": "42",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "99fe3cfa3d64625c217ec00d2d5e186020f672bb8a0e941ea4808ffc76423b42",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-03-mul",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 7; push 6; mul; out; ret"
+      },
+      "expected": {
+        "id": "ev-03-mul",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 5,
+        "stdout": "42",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "f3a142e18c42e2418c34412a1ffcaff092b8894c0b73887344ca62c4670d7f11",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-04-locals",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 9; set 0; get 0; get 0; mul; out; ret"
+      },
+      "expected": {
+        "id": "ev-04-locals",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "81",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "41cf30779af12d43f7fae6f33d79a66b8de76b77f4c4d4214def2c74e9e179fd",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-05-mem-rw",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 4; push 1234; store; push 4; load; out; ret"
+      },
+      "expected": {
+        "id": "ev-05-mem-rw",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "1234",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "64037a3169c2700fe3ff749bba4ecd48e0076a358cc8ccbdc55786f2df70ff84",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-06-loop-sum",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 5; set 0; push 0; set 1; get 1; get 0; add; set 1; get 0; push 1; sub; set 0; get 0; brif 4; get 1; out; ret"
+      },
+      "expected": {
+        "id": "ev-06-loop-sum",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 57,
+        "stdout": "15",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "ef371e8abbd2e3e99b191745c36fddf54bc0df68301f38327e6ea117b991408b",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-07-neg",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push -15; push 20; add; out; ret"
+      },
+      "expected": {
+        "id": "ev-07-neg",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 5,
+        "stdout": "5",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "c37e33f5a6781ed4890c517a737829f9ef83b0e13834729c22bfc557756676f7",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-08-multi-out",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 1; out; push 2; out; push 3; out; ret"
+      },
+      "expected": {
+        "id": "ev-08-multi-out",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "1,2,3",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "8635c4e719d78c11c965ae9d2f01002927722cda91eb9e2ba0b18962e245b3e7",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-09-trap-arith",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 67108864; push 1; add; out; ret",
+        "dumpOnTrap": true
+      },
+      "expected": {
+        "id": "ev-09-trap-arith",
+        "ok": false,
+        "exitCode": 9,
+        "trapKind": "arithmetic",
+        "fuelUsed": 2,
+        "stdout": "",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "972eb2b1bc528e640c3d2e7ac53fc9dbbcfe7ce8ed3c2ababda740ee2169521f",
+        "lossMask": 0,
+        "trapPc": 2,
+        "trapLastOp": 3
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-10-trap-addr",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 64; load; out; ret",
+        "dumpOnTrap": true
+      },
+      "expected": {
+        "id": "ev-10-trap-addr",
+        "ok": false,
+        "exitCode": 10,
+        "trapKind": "address",
+        "fuelUsed": 1,
+        "stdout": "",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "79a5339b9deb96e768b57145e4f91d4b76b9a96b97f10f356b2e003914e5a39a",
+        "lossMask": 0,
+        "trapPc": 1,
+        "trapLastOp": 6
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-11-trap-fuel",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "push 1; brif 0; ret",
+        "fuelMax": 12,
+        "dumpOnTrap": true
+      },
+      "expected": {
+        "id": "ev-11-trap-fuel",
+        "ok": false,
+        "exitCode": 2,
+        "trapKind": "out_of_fuel",
+        "fuelUsed": 12,
+        "stdout": "",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "602fea0da9666365c1e6a080a05a64a77cc630cbf72473f8fe9b6c40c0217477",
+        "lossMask": 0,
+        "trapPc": 0,
+        "trapLastOp": 8
+      }
+    },
+    {
+      "vector": {
+        "id": "ev-12-trap-underflow",
+        "kind": "exec_vm",
+        "bindKind": "none",
+        "targetCore": 0,
+        "program": "add; ret",
+        "dumpOnTrap": true
+      },
+      "expected": {
+        "id": "ev-12-trap-underflow",
+        "ok": false,
+        "exitCode": 7,
+        "trapKind": "stack_underflow",
+        "fuelUsed": 0,
+        "stdout": "",
+        "bindSpecSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "vmCommitSha256": "030ce6cf1a0bf9ef3e7145c8e3e6fccdd878d77354db21544662064a1fc20963",
+        "lossMask": 0,
+        "trapPc": 0,
+        "trapLastOp": 3
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-01-len",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "48656c6c6f",
+        "off": 0,
+        "len": 5,
+        "program": "push 0; load; out; ret"
+      },
+      "expected": {
+        "id": "bb-01-len",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "5",
+        "bindSpecSha256": "321cb9c50b3171d95a23f4870b4cbd5e9c37127d0cfd569d4f30b86cb96fccbc",
+        "vmCommitSha256": "f644acd80fb4e201d9713f0e2408c582183be8862dcaea04fb0f159ddcc77c44",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-02-first",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "48656c6c6f",
+        "off": 0,
+        "len": 5,
+        "program": "push 1; load; out; ret"
+      },
+      "expected": {
+        "id": "bb-02-first",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "72",
+        "bindSpecSha256": "321cb9c50b3171d95a23f4870b4cbd5e9c37127d0cfd569d4f30b86cb96fccbc",
+        "vmCommitSha256": "53bddbaae19647f1fac0e7b4c90ea2d16bbb0b947f3a5bbdbc980f5d01e39bb9",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-03-sum",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "0102030405",
+        "off": 0,
+        "len": 5,
+        "program": "push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; push 5; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-03-sum",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 16,
+        "stdout": "15",
+        "bindSpecSha256": "694e8245e10043b31d73778a58f49b95d555164765b8cf4b050174d6ae19f870",
+        "vmCommitSha256": "1dfeda5b1e067245f52146ecbf5ca5d200e767048bd4eedd47e86be2229ba4ac",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-04-slice-off",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "deadbeefcafe",
+        "off": 2,
+        "len": 2,
+        "program": "push 1; load; push 2; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-04-slice-off",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "429",
+        "bindSpecSha256": "527915751da821b11c3c1c5196ffdfe36a812a0d3646f3a9c363b4d8f3ae3e9c",
+        "vmCommitSha256": "55a1264d4f9286023b00adc054022244e0e48a6f3b90bc9f0daead3dbf681827",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-05-empty",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "abcdef",
+        "off": 3,
+        "len": 0,
+        "program": "push 0; load; out; ret"
+      },
+      "expected": {
+        "id": "bb-05-empty",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "0",
+        "bindSpecSha256": "15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b",
+        "vmCommitSha256": "14b4701751cdc4e476d3c64900974360f8dab24b2574289afbeba161e36d3527",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-06-u16-le",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "3412",
+        "off": 0,
+        "len": 2,
+        "program": "push 2; load; push 256; mul; push 1; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-06-u16-le",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 9,
+        "stdout": "4660",
+        "bindSpecSha256": "e740da32b98f69d5f649414c357df16564b2a8dff338c07a587677f86f271820",
+        "vmCommitSha256": "ba46efb670994a324921c6f604b8821d9c01bebab7562b068bd6c3c1d7f4f506",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-07-sqlite-hdr",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "53514c69746520666f726d61742033001000",
+        "off": 16,
+        "len": 2,
+        "program": "push 1; load; push 256; mul; push 2; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-07-sqlite-hdr",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 9,
+        "stdout": "4096",
+        "bindSpecSha256": "2671023d4dd7a4b36247b538f0e7c8cfd0b28e6c51ed35a49c8288f48f5dd78f",
+        "vmCommitSha256": "31cdececf1de6a6c154cc8a06d4c2fd257a91565aa2e0559366945e2fd1a5189",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-08-60bytes",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101",
+        "off": 0,
+        "len": 60,
+        "program": "push 0; load; push 60; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-08-60bytes",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "61",
+        "bindSpecSha256": "de7ac2f6465f08f346ac3e49fa8ba2ab53388ac29d218b27aad8dabc8bd66340",
+        "vmCommitSha256": "8a1e665b77deced15214d1a4b4f0d0b17af8caf2982f28ef3ac3114d795a3c84",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-09-crc-xor-sub",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "0f1e2d3c",
+        "off": 0,
+        "len": 4,
+        "program": "push 4; load; push 1; load; sub; out; ret"
+      },
+      "expected": {
+        "id": "bb-09-crc-xor-sub",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "45",
+        "bindSpecSha256": "f220c6b98e7a1e9d72181f8a5cd139b71333f4925175dc362c56f07c2a315e23",
+        "vmCommitSha256": "842c6f7cea695f6a2912372366ca85a90bb6549e77055bac06fe0429a5c2455b",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bb-10-mid-slice",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes",
+        "targetCore": 0,
+        "bytesHex": "0011223344556677",
+        "off": 3,
+        "len": 3,
+        "program": "push 1; load; push 2; load; add; push 3; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bb-10-mid-slice",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 10,
+        "stdout": "204",
+        "bindSpecSha256": "83ac676d582e694d859e8f9b9e61908cd58a049f6138c2f62ade115c6a5534b6",
+        "vmCommitSha256": "e7aa570cd7f56aa4e5839c3b84a62806c221f905e01e7bbba6db83035da42f3c",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-01-3b",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "010203",
+        "off": 0,
+        "len": 3,
+        "program": "push 0; load; out; push 1; load; out; ret"
+      },
+      "expected": {
+        "id": "bp-01-3b",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "3,197121",
+        "bindSpecSha256": "ef499d157b9d102d46bbded2aa628f7b823113a3da98fad320400a302d9f3473",
+        "vmCommitSha256": "24297b39ab6d0d322744476231d7b0eabbd2e78103ae0a173967c5c81137587f",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-02-4b",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "0a0b0c0d",
+        "off": 0,
+        "len": 4,
+        "program": "push 1; load; out; push 2; load; out; ret"
+      },
+      "expected": {
+        "id": "bp-02-4b",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "789258,13",
+        "bindSpecSha256": "bb4b5b7f2cc2e4a14f048322c17735e02e22690b6c6745bbdec3f43d1b1f398e",
+        "vmCommitSha256": "586e7a8aa4d31202fcbd1931769ecd6d54160a177eb4f43f91eddb4917b48103",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-03-6b",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "010000020000",
+        "off": 0,
+        "len": 6,
+        "program": "push 1; load; push 2; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bp-03-6b",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "3",
+        "bindSpecSha256": "633b127b2032cc54b25082170be00196a5a8d44566cb0c74a46d1cca2d206b5d",
+        "vmCommitSha256": "d56ec6e8457cd47f3b956cc5a48204410a16804cd318fc208803139c55a02901",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-04-90b",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000050000",
+        "off": 0,
+        "len": 90,
+        "program": "push 0; load; out; push 30; load; out; ret"
+      },
+      "expected": {
+        "id": "bp-04-90b",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "90,5",
+        "bindSpecSha256": "9a714393fe97c1c7a05ca26e81a016a66f0e210ee09e731370ea127985893485",
+        "vmCommitSha256": "44f6891fad1cadd94d142c0da0688e604a0a391d816971d0a33a06323256da1c",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-05-180b",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203010203",
+        "off": 0,
+        "len": 180,
+        "program": "push 0; load; out; push 60; load; out; ret"
+      },
+      "expected": {
+        "id": "bp-05-180b",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "180,197121",
+        "bindSpecSha256": "df401e67f838193f76390520ed11b0c92c962b163759937b8148c62953ed0341",
+        "vmCommitSha256": "3470817fd04d55a5b2ea931f9596f1d578f1046bc112b83f4ee9869a83e14fea",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bp-06-off",
+        "kind": "exec_vm",
+        "bindKind": "bind_bytes_packed3",
+        "targetCore": 0,
+        "bytesHex": "ffff11223344",
+        "off": 2,
+        "len": 3,
+        "program": "push 1; load; out; ret"
+      },
+      "expected": {
+        "id": "bp-06-off",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "3351057",
+        "bindSpecSha256": "a8a51951ee04b8d2e84b3f708bbcc9041b3c9316f2a04c826b24a3ac25d0a961",
+        "vmCommitSha256": "1845486854b9c1e4dfe6c56784df850f21e55a7028b192732ab2adc1dd591f87",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-01-clean",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "a\nb\nc",
+        "afterText": "a\nb\nc",
+        "program": "push 0; load; out; ret"
+      },
+      "expected": {
+        "id": "dh-01-clean",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "0",
+        "bindSpecSha256": "a261a65a31a7b4d09c078a3932c2c2971fa1364382190331b78c1ebde81b40a5",
+        "vmCommitSha256": "e11a3956878ac648179a4345fac38391bdf969709f0082f6f9852aa8534adf10",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-02-one-mod",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "a\nb\nc",
+        "afterText": "a\nB\nc",
+        "program": "push 0; load; out; push 1; load; out; push 2; load; out; push 4; load; out; ret"
+      },
+      "expected": {
+        "id": "dh-02-one-mod",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "1,2,1,1",
+        "bindSpecSha256": "5ca3f1cce43673407cf260028e7d514b54414c99a04574695f197480c89a5cf1",
+        "vmCommitSha256": "21068c0c65cd53f19a327f8fdda1266da39ea5edbdb6588331c97722233ebfee",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-03-insert2",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "a\nc",
+        "afterText": "a\nb1\nb2\nc",
+        "program": "push 0; load; out; push 4; load; push 2; load; sub; out; ret"
+      },
+      "expected": {
+        "id": "dh-03-insert2",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 10,
+        "stdout": "1,2",
+        "bindSpecSha256": "4a65db693ce47e92887cd6c01dc858f2693927ac719c1a13bbbe85f74074cde1",
+        "vmCommitSha256": "7c262031499cc685532977fc22ef8e16cf67701482d33972836eb3cd7ee73bc3",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-04-delete1",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "a\nb\nc",
+        "afterText": "a\nc",
+        "program": "push 0; load; out; push 4; load; push 2; load; sub; out; ret"
+      },
+      "expected": {
+        "id": "dh-04-delete1",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 10,
+        "stdout": "1,-1",
+        "bindSpecSha256": "f1a26d21b9aad1ac7b5215247a5fa80cf25f5484b1ea021b06fd5bfbc8e80421",
+        "vmCommitSha256": "e5d28b90c3a4359fef2e81a32ed59f5493ef7481b5c37fa1ea92301edf801efd",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-05-two-hunks",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "1\n2\n3\n4\n5",
+        "afterText": "1\nX\n3\nY\n5",
+        "program": "push 0; load; out; push 5; load; out; ret"
+      },
+      "expected": {
+        "id": "dh-05-two-hunks",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "2,4",
+        "bindSpecSha256": "43f818960ccd3020a8f57c96eca52805e3c55804e7c4c38c5c4d929f1c94833e",
+        "vmCommitSha256": "e75216195fad0e90fe27f1f69737f18b2d352393efd519e4fcd9db2264b27fd4",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "dh-06-append",
+        "kind": "exec_vm",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 0,
+        "beforeText": "line1",
+        "afterText": "line1\nline2\nline3",
+        "program": "push 0; load; out; push 4; load; out; ret"
+      },
+      "expected": {
+        "id": "dh-06-append",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "1,2",
+        "bindSpecSha256": "4a65db693ce47e92887cd6c01dc858f2693927ac719c1a13bbbe85f74074cde1",
+        "vmCommitSha256": "54a6a86606fea60a6491cff86e4279d5a15c293e67d977f663910671312ffe07",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-01-sum",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [
+          10,
+          20,
+          30,
+          40
+        ],
+        "program": "push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bi-01-sum",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "100",
+        "bindSpecSha256": "a079c8592e1ecd8490d1330c0c6959b75969050dfdbcd570a34f30ba34198e88",
+        "vmCommitSha256": "80010a4768170109b880787a7fdb395bf20b90376b5693085c87b602d60773e6",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-02-ledger",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [
+          1000,
+          -250,
+          -300,
+          -450
+        ],
+        "program": "push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bi-02-ledger",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "0",
+        "bindSpecSha256": "57acfa631292de17c1d573c2fffb2568209355ddb982cc5a2a8afdd6bd656bf2",
+        "vmCommitSha256": "eb3eeeaa6902cb56122c1d5fa7759707f3dc9f928fdff7d115e90120de6ed4dd",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-03-milp-slack",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [
+          500,
+          120,
+          210,
+          170
+        ],
+        "program": "push 1; load; push 2; load; sub; push 3; load; sub; push 4; load; sub; out; ret"
+      },
+      "expected": {
+        "id": "bi-03-milp-slack",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "0",
+        "bindSpecSha256": "dd58d523dc995f12c8cc8b35ebec429963c48f1135d2176e2c76986ecbc59d18",
+        "vmCommitSha256": "94926d1486eeb4e3aabc5a7e82131e3361c640d51fb3d01f1cfe16a128479d81",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-04-count",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [
+          -5,
+          0,
+          5,
+          10,
+          15
+        ],
+        "program": "push 0; load; out; push 5; load; out; ret"
+      },
+      "expected": {
+        "id": "bi-04-count",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "5,15",
+        "bindSpecSha256": "bcc92ae6624fff330e000a16b9abbfff9a6fcf456ad8a1c93bcd494993c63580",
+        "vmCommitSha256": "d046c1c36a97c24e152f570b451e2a1c545beef3b771685b6db6e9f6f43be367",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-05-max-bound",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [
+          67108864,
+          -67108864
+        ],
+        "program": "push 1; load; push 2; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bi-05-max-bound",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "0",
+        "bindSpecSha256": "c71dda7dba21691872afe355e0ccac0a1c96077f25844a36b7db13236121d15b",
+        "vmCommitSha256": "5634aaf4308313a75bce236c8088eea45496cfd42298738a7004ef80048fbad9",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bi-06-empty",
+        "kind": "exec_vm",
+        "bindKind": "bind_ints",
+        "targetCore": 0,
+        "ints": [],
+        "program": "push 0; load; out; ret"
+      },
+      "expected": {
+        "id": "bi-06-empty",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "0",
+        "bindSpecSha256": "d59eed54e596a24befee2e1a66b08dbb6a9b1def47401f94fac49d352755741d",
+        "vmCommitSha256": "9d95cafbeb7f67061b60b40591d76a5898f04c3c910d3772ba12b96ac8dd55e4",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ba-01-count",
+        "kind": "exec_vm",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 0,
+        "sourceText": "fn(a[0]) { return 1; }",
+        "program": "push 0; load; out; ret"
+      },
+      "expected": {
+        "id": "ba-01-count",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 4,
+        "stdout": "6",
+        "bindSpecSha256": "dd820f3d67c891dc98d5f2eeb85d82ab18b7745eda12c5b7c2f81fcffca64be0",
+        "vmCommitSha256": "614857b24ed0bcef2598034902ed00b8e1f1168df1702f001d2507f20812b421",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ba-02-pair-sum",
+        "kind": "exec_vm",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 0,
+        "sourceText": "({})",
+        "program": "push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; out; ret"
+      },
+      "expected": {
+        "id": "ba-02-pair-sum",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "0",
+        "bindSpecSha256": "ff4d89d27201520889552dd6c7453cbf41fb2301314f77cba45a66a658f7c61e",
+        "vmCommitSha256": "c0d13471742a59bf9d97b443ef7830446b83377299ea7f8edbf086f228014c5c",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ba-03-unbal-sum",
+        "kind": "exec_vm",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 0,
+        "sourceText": "((",
+        "program": "push 1; load; push 2; load; add; out; ret"
+      },
+      "expected": {
+        "id": "ba-03-unbal-sum",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "2",
+        "bindSpecSha256": "7e5a6862e239c8a79a643d5a0a7b157cbbaa1553a9b42b844201b07b264bbcff",
+        "vmCommitSha256": "12dd662b5cc07cbc8711b754528f701adf97f5f1114966d35e6b3972372b722f",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "ba-04-quotes",
+        "kind": "exec_vm",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 0,
+        "sourceText": "\"hi\" 'x'",
+        "program": "push 0; load; out; push 1; load; out; push 3; load; out; ret"
+      },
+      "expected": {
+        "id": "ba-04-quotes",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 10,
+        "stdout": "4,4,5",
+        "bindSpecSha256": "e72583c22c2ac1e6d5441448e6dc29a26b5505c62580c10a005c6ca6af2b4d95",
+        "vmCommitSha256": "0a02952f6281bb2e2a70d47f89ca22ccb560eb6115c9046d6ba828e355bdad3b",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bs-01-fields",
+        "kind": "exec_vm",
+        "bindKind": "bind_struct_layout",
+        "targetCore": 0,
+        "structFields": [
+          {
+            "size": 1,
+            "align": 1
+          },
+          {
+            "size": 4,
+            "align": 4
+          },
+          {
+            "size": 8,
+            "align": 8
+          }
+        ],
+        "program": "push 0; load; out; push 1; load; push 3; load; add; push 5; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bs-01-fields",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 13,
+        "stdout": "3,13",
+        "bindSpecSha256": "350cb1a46321105da8ea6259e5454cc488cf0ebbc71e1883b56548e6f63745a0",
+        "vmCommitSha256": "d81cf2ec0ccdba3db2f950f861b51cb797a7ae58209f316b2827bd1303acbc4a",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bs-02-single",
+        "kind": "exec_vm",
+        "bindKind": "bind_struct_layout",
+        "targetCore": 0,
+        "structFields": [
+          {
+            "size": 16,
+            "align": 8
+          }
+        ],
+        "program": "push 1; load; out; push 2; load; out; ret"
+      },
+      "expected": {
+        "id": "bs-02-single",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "16,8",
+        "bindSpecSha256": "6c2fcc27a6b5deee2af57564fd2cd1ebd2f452663c30944e0bec069ec2cdf687",
+        "vmCommitSha256": "265490d1db19bcfcbd99284ca64cfdd91ee6c852b2250ebc3357a5c0cafe4102",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bs-03-aligned-pair",
+        "kind": "exec_vm",
+        "bindKind": "bind_struct_layout",
+        "targetCore": 0,
+        "structFields": [
+          {
+            "size": 4,
+            "align": 4
+          },
+          {
+            "size": 4,
+            "align": 4
+          }
+        ],
+        "program": "push 1; load; push 3; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bs-03-aligned-pair",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "8",
+        "bindSpecSha256": "2b50c341d7684f2c4c5c481f1d06a17af200abcf3bd99a4a3857870952da7d7d",
+        "vmCommitSha256": "7a9826a42cf770813f048d2fc36c068c527367f5e09a6a6b6be9cfb7b475f2d8",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "bs-04-packed-check",
+        "kind": "exec_vm",
+        "bindKind": "bind_struct_layout",
+        "targetCore": 0,
+        "structFields": [
+          {
+            "size": 2,
+            "align": 2
+          },
+          {
+            "size": 2,
+            "align": 2
+          },
+          {
+            "size": 4,
+            "align": 4
+          }
+        ],
+        "program": "push 1; load; push 3; load; add; push 5; load; add; out; ret"
+      },
+      "expected": {
+        "id": "bs-04-packed-check",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 10,
+        "stdout": "8",
+        "bindSpecSha256": "319e7b53e44f8fbc3c5aef2db83972d096708f97ffb6d5506a00a048e4d007bd",
+        "vmCommitSha256": "366c7803f924b75a4df40e7cf8414b0b1d0b87d604ccd48864567d92b94b8b76",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc0-01-balanced",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.ast-delim-balance.v1",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 1,
+        "sourceText": "fn foo(x: [int]) { return \"(]\"; }",
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc0-01-balanced",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 61,
+        "stdout": "1",
+        "bindSpecSha256": "9092c79bbd2598f6713c185d6e61834b46ce52c71d4f79c0f6415c6640b1116b",
+        "vmCommitSha256": "c9a9473a4bb5e30841f6bef7169f3e960516dc063adf53f3db6929eedb4772ca",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc0-02-unbalanced",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.ast-delim-balance.v1",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 1,
+        "sourceText": "fn bad(x: [int) {}",
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc0-02-unbalanced",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 31,
+        "stdout": "0",
+        "bindSpecSha256": "d63bd6b136cf1d8607091825df6c45c662a3cd9bcbde4942ad0fcfa8aca233a2",
+        "vmCommitSha256": "57f0d3a6845882afbb0f667d509e1dd39042c030153a786785cf7002befe07f1",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc0-03-unclosed-quote",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.ast-delim-balance.v1",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 1,
+        "sourceText": "let s = \"unterminated;",
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc0-03-unclosed-quote",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 7,
+        "stdout": "0",
+        "bindSpecSha256": "57d15968d9955a9f6d773a323f2b43277671895725ec9b4e6ae286dbf08eea44",
+        "vmCommitSha256": "15509aa00f93989fd59647e84122e25208c4ca75588caf975b15727d91e505e8",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc0-04-nested-ok",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.ast-delim-balance.v1",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 1,
+        "sourceText": "{[(()[])]}",
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc0-04-nested-ok",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 61,
+        "stdout": "1",
+        "bindSpecSha256": "e8bb6135dc8e00f18c47087c4c01811920c3e76e1132343dde85739eb96d0dd2",
+        "vmCommitSha256": "5a928263122c8009b84c3c8ffaaa4323044e9369d61618cf7ef196cc3010a037",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc1-01-valid-luhn",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.secret-entropy-luhn.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          4,
+          5,
+          3,
+          2,
+          0,
+          1,
+          5,
+          1,
+          1,
+          2,
+          8,
+          3,
+          0,
+          3,
+          6,
+          6
+        ],
+        "params": [
+          4
+        ]
+      },
+      "expected": {
+        "id": "wc1-01-valid-luhn",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 129,
+        "stdout": "1",
+        "bindSpecSha256": "6a1a7525e070b3e060fa434ac5fbe9da1ba769b2f38a798cde747a0ae3b1e440",
+        "vmCommitSha256": "6698f638b8f2de7bf3c0af38240604044b5573b5008fbba3529eeca25405cdaf",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc1-02-bad-check",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.secret-entropy-luhn.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          4,
+          5,
+          3,
+          2,
+          0,
+          1,
+          5,
+          1,
+          1,
+          2,
+          8,
+          3,
+          0,
+          3,
+          6,
+          7
+        ],
+        "params": [
+          4
+        ]
+      },
+      "expected": {
+        "id": "wc1-02-bad-check",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 129,
+        "stdout": "0",
+        "bindSpecSha256": "c4d768ecf77219fe9686ae29bd2a784499acf220ff8daab4eef5f8eb550632f0",
+        "vmCommitSha256": "a54a27af76bf51c9394dca8dd68cded402a8c34a9b40d5ed92fb07a60b5c98d2",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc1-03-low-entropy",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.secret-entropy-luhn.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "params": [
+          2
+        ]
+      },
+      "expected": {
+        "id": "wc1-03-low-entropy",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 81,
+        "stdout": "0",
+        "bindSpecSha256": "7ba3222ee8a722066dce4ff9e129fb9f14ff6cc9e86eef5c66d9237283c6b0a6",
+        "vmCommitSha256": "528e76baca514a217c5e286a232df2ae87aa6543c208dd4bd8603e6afe1cd93f",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc1-04-short-reject",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.secret-entropy-luhn.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          4,
+          5,
+          3,
+          2,
+          1
+        ],
+        "params": [
+          1
+        ]
+      },
+      "expected": {
+        "id": "wc1-04-short-reject",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 8,
+        "stdout": "0",
+        "bindSpecSha256": "70f963ea100ae8832087eecede9c91bc922dc652da6431a93c6c2344513e31e0",
+        "vmCommitSha256": "0f4a1a1bedff5957003085058dfe2c498968ddc1a8d08ae3040323ec452d16bc",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc2-01-conserved",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.conservation-check.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          100000,
+          75000,
+          24000,
+          1000,
+          150
+        ]
+      },
+      "expected": {
+        "id": "wc2-01-conserved",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 24,
+        "stdout": "1",
+        "bindSpecSha256": "382691b481a47b772b51142acb236a7b1bf380484d5abb4428be3e7a52637bc2",
+        "vmCommitSha256": "8642c232183f60a9e2c2c0f25b3d1006e07b87baa530d871f2d3525110c792e9",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc2-02-fee-too-high",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.conservation-check.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          100000,
+          75000,
+          20000,
+          5000,
+          150
+        ]
+      },
+      "expected": {
+        "id": "wc2-02-fee-too-high",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 24,
+        "stdout": "0",
+        "bindSpecSha256": "b18a0a5c9b1e0a95a325509b03077f69a6574b07a806ed6a9d0a6794d2759d3f",
+        "vmCommitSha256": "924f1993625ab0a78f74a4844df3fc0986f62496adc4e3b39af5cd3afd05b8f2",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc2-03-imbalanced",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.conservation-check.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          100000,
+          75000,
+          24001,
+          1000,
+          200
+        ]
+      },
+      "expected": {
+        "id": "wc2-03-imbalanced",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 24,
+        "stdout": "0",
+        "bindSpecSha256": "df915d5b7a1e272db7175d44636c77f462cba7a12b6a8f59cb33dfc0730009b4",
+        "vmCommitSha256": "b3537c2d3eeae9f495b404d76db52829e8d3145ff7fd87cf26824daddf7caaf5",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc2-04-exact-bps",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.conservation-check.v1",
+        "bindKind": "bind_ints",
+        "targetCore": 1,
+        "ints": [
+          50000,
+          49500,
+          0,
+          500,
+          100
+        ]
+      },
+      "expected": {
+        "id": "wc2-04-exact-bps",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 24,
+        "stdout": "1",
+        "bindSpecSha256": "d81df6271b68fa8761ba22dcdafce4040bd6f625e36305cf1e96bfcc54e11c43",
+        "vmCommitSha256": "c1cf43e738fc68a3be251bde00a0bd3fd2c919d22a139cfbc085942bb05444e3",
+        "lossMask": 0
+      }
+    }
+  ]
+}

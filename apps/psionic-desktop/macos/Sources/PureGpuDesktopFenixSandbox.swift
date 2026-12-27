@@ -653,7 +653,10 @@ extension PureGpuDesktopEngine {
             lower.hasPrefix("sync ") || lower.hasPrefix("mount ") ||
             lower == "materialize" || lower.hasPrefix("materialize ") ||
             lower == "export patch" || lower == "patch" ||
-            lower.hasPrefix("js:") || lower.hasPrefix("js ")
+            lower.hasPrefix("js:") || lower.hasPrefix("js ") ||
+            lower == "branch" || lower.hasPrefix("branch ") ||
+            lower == "tassadar" || lower.hasPrefix("tassadar ") ||
+            lower.hasPrefix("exec_vm ")
 
         guard isCommand else { return false }
 
@@ -960,6 +963,122 @@ extension PureGpuDesktopEngine {
                 replyMd = "**Code-Mode `repo.*` (`\(res.runtime)` sandbox)**\n```json\n\(res.output)\n```"
             } else {
                 replyMd = "**Code-Mode JS error (`\(res.runtime)`):** `\(res.output)`"
+            }
+        } else if lower == "branch" || lower.hasPrefix("branch ") {
+            engineTag = "fenix/cowfs-branch"
+            let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            let sub = parts.count >= 2 ? parts[1].lowercased() : "list"
+            let brName = parts.count >= 3 ? parts[2] : "spec-1"
+            do {
+                switch sub {
+                case "list", "ls":
+                    let list = fenixSandbox.workspace.listBranches()
+                    let rows = list.map { b in
+                        let sha = String(fenixSandbox.workspace.overlaySha256(branchId: b).prefix(12))
+                        return "| `\(b)` | `\(sha)` |"
+                    }.joined(separator: "\n")
+                    replyMd = """
+                    **Fenix In-Memory `cowfs` Branches (`0` disk I/O)**
+
+                    | Branch | Overlay SHA-256 |
+                    |:-------|:----------------|
+                    \(rows)
+                    """
+                case "fork":
+                    try fenixSandbox.workspace.forkBranch(brName)
+                    let sha = String(fenixSandbox.workspace.overlaySha256(branchId: brName).prefix(12))
+                    replyMd = "Forked in-memory `cowfs` branch `\(brName)` (`overlay=\(sha)`, `0` disk writes). Use `branch diff \(brName)`, `branch commit \(brName)`, or `branch discard \(brName)`."
+                case "diff":
+                    let rep = try fenixSandbox.workspace.diffBranch(brName)
+                    replyMd = rep.changedFiles == 0
+                        ? "Branch `\(brName)` has `0` changes vs base."
+                        : "**Branch `\(brName)` diff (\(rep.changedFiles) files)**\n```diff\n\(rep.patch)\n```"
+                case "commit":
+                    let rep = try fenixSandbox.workspace.commitBranch(brName)
+                    let sha = String(fenixSandbox.workspace.overlaySha256().prefix(12))
+                    replyMd = "Committed branch `\(brName)` into `main` (`\(rep.changedFiles)` changed files, `overlay=\(sha)`)."
+                case "discard":
+                    let ok = fenixSandbox.workspace.discardBranch(brName)
+                    replyMd = ok ? "Discarded in-memory branch `\(brName)` (`main` untouched)." : "Branch `\(brName)` not found."
+                default:
+                    replyMd = "Usage: `branch list` · `branch fork <id>` · `branch diff <id>` · `branch commit <id>` · `branch discard <id>`"
+                }
+            } catch {
+                replyMd = "Fenix branch error: `\(error.localizedDescription)`"
+            }
+        } else if lower == "tassadar" || lower.hasPrefix("tassadar ") || lower.hasPrefix("exec_vm ") {
+            engineTag = "fenix/tier0a-tassadar"
+            let rawArg: String
+            if lower.hasPrefix("tassadar ") {
+                rawArg = String(trimmed.dropFirst(9)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if lower.hasPrefix("exec_vm ") {
+                rawArg = String(trimmed.dropFirst(8)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                rawArg = "push 12; push 30; add; out; ret"
+            }
+            let argLower = rawArg.lowercased()
+            let dumpOnTrap = rawArg.contains("--dump-on-trap")
+            let cleanedArg = rawArg.replacingOccurrences(of: "--dump-on-trap", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let outcome: FenixTassadarBridge.EvalOutcome
+            var bindDesc = "none"
+
+            do {
+                if argLower.hasPrefix("ast ") {
+                    let path = String(cleanedArg.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let text = fenixSandbox.workspace.readFile(path) else {
+                        throw NSError(domain: "FenixTassadar", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(path)"])
+                    }
+                    let proj = try FenixTassadarBridge.bindAstTokens(text, targetCore: .wasmExecV1)
+                    bindDesc = "bind_ast_tokens(\(path), \(proj.cells.first ?? 0) toks)"
+                    outcome = FenixTassadarBridge.evalClassEWasmCore(
+                        coreId: "oa.wasm.ast-delim-balance.v1",
+                        projection: proj,
+                        params: [0],
+                        workspace: fenixSandbox.workspace
+                    )
+                } else if argLower.hasPrefix("bind ") {
+                    let path = String(cleanedArg.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let data = fenixSandbox.workspace.readBytes(path) else {
+                        throw NSError(domain: "FenixTassadar", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(path)"])
+                    }
+                    let sliceLen = min(data.count, 60)
+                    let proj = try FenixTassadarBridge.bindBytes(data, off: 0, len: sliceLen, packed3: false, targetCore: .execVmV1)
+                    bindDesc = "bind_bytes(\(path), 0..<\(sliceLen))"
+                    outcome = FenixTassadarBridge.evalExecVm(
+                        program: "push 0; load; out; push 1; load; out; ret",
+                        projection: proj,
+                        dumpOnTrap: dumpOnTrap,
+                        workspace: fenixSandbox.workspace
+                    )
+                } else if cleanedArg.hasPrefix("<exec_call") {
+                    outcome = FenixTassadarBridge.evalExecCallXml(cleanedArg, workspace: fenixSandbox.workspace)
+                } else {
+                    outcome = FenixTassadarBridge.evalExecVm(
+                        program: cleanedArg,
+                        projection: nil,
+                        dumpOnTrap: dumpOnTrap,
+                        workspace: fenixSandbox.workspace
+                    )
+                }
+                let r = outcome.receipt
+                let dragoonBadge = stackStatus.dragoonReadyOn8095 ? "warm (`:8095`)" : "offline"
+                var trapRow = ""
+                if let snap = r.trap_snapshot, snap.enabled {
+                    trapRow = "\n| Trap snapshot | `pc=\(snap.pc)` · `op=\(snap.last_op)` · `stack=\(snap.stack_top)` |"
+                }
+                replyMd = """
+                **Tier-0A `/dev/tassadar` (`\(r.tier)`) — `\(r.trap_kind)`**
+
+                | Field | Value |
+                |:------|:------|
+                | Output | `\(outcome.ok ? outcome.stdout : r.trap_kind)` |
+                | `/bind` | `\(bindDesc)` |
+                | Fuel · Latency | \(r.fuel_used) ops · \(String(format: "%.2f", r.exec_ms)) ms |
+                | `vm_commit_sha256` | `\(String(r.vm_commit_sha256.prefix(16)))…` (`loss_mask=\(r.loss_mask)`) |
+                | Dragoon `:8095` | \(dragoonBadge) |\(trapRow)
+                """
+            } catch {
+                replyMd = "Tassadar Tier-0A error: `\(error.localizedDescription)`"
             }
         }
 

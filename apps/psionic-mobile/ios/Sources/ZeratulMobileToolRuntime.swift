@@ -380,9 +380,11 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let oldText = (arguments["old_text"] as? String) ?? (arguments["oldText"] as? String) ?? ""
             let newText = (arguments["new_text"] as? String) ?? (arguments["newText"] as? String) ?? ""
             return executeEdit(relPath: rel, oldText: oldText, newText: newText)
-        case "js_eval", "eval", "exec_vm":
+        case "js_eval", "eval":
             let code = (arguments["code"] as? String) ?? (arguments["expression"] as? String) ?? ""
             return executeJsEval(code: code)
+        case "exec_vm", "tassadar":
+            return executeTassadarExecVm(arguments: arguments)
         case "device_status":
             return executeDeviceStatus(
                 pairedHostCount: pairedHostCount,
@@ -780,6 +782,119 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         } catch {
             return ToolResult(ok: false, preview: "Edit failed: \(error.localizedDescription)", content: error.localizedDescription, filePath: relPath)
         }
+    }
+
+    // MARK: - Native Tier-0A `/dev/tassadar` (`exec-vm-v1` & Class-E Wasm + `/bind`, 0 WebKit / 0 JSC)
+
+    private func executeTassadarExecVm(arguments: [String: Any]) -> ToolResult {
+        let branchId = (arguments["branch"] as? String) ?? "main"
+        let fuelMax = Int32((arguments["fuel_max"] as? Int) ?? (arguments["fuel"] as? Int) ?? 4096)
+        let dumpOnTrap = (arguments["dump_on_trap"] as? Bool) ?? false
+
+        // Optional Class-E Wasm core route (`oa.wasm.ast-delim-balance.v1`, `secret-entropy-luhn.v1`, `conservation-check.v1`)
+        if let coreId = (arguments["core_id"] as? String) ?? (arguments["wasm_core"] as? String), !coreId.isEmpty {
+            do {
+                let proj: FenixTassadarBridge.BindProjection
+                var params: [Int32] = []
+                if let path = arguments["path"] as? String, !path.isEmpty {
+                    guard let text = repoWorkspace.readFile(path, branchId: branchId) else {
+                        return ToolResult(ok: false, preview: "File not found: \(path)", content: "File not found in Fenix workspace: \(path)", filePath: path)
+                    }
+                    proj = try FenixTassadarBridge.bindAstTokens(text, targetCore: .wasmExecV1)
+                    params = [Int32((arguments["flags"] as? Int) ?? 0)]
+                } else if let ints = arguments["ints"] as? [Int] {
+                    proj = try FenixTassadarBridge.bindInts(ints.map { Int32($0) }, targetCore: .wasmExecV1)
+                    if let p = arguments["params"] as? [Int] { params = p.map { Int32($0) } }
+                } else if let src = arguments["source"] as? String {
+                    proj = try FenixTassadarBridge.bindAstTokens(src, targetCore: .wasmExecV1)
+                    params = [Int32((arguments["flags"] as? Int) ?? 0)]
+                } else {
+                    proj = try FenixTassadarBridge.bindInts([], targetCore: .wasmExecV1)
+                }
+                let out = FenixTassadarBridge.evalClassEWasmCore(
+                    coreId: coreId,
+                    projection: proj,
+                    params: params,
+                    workspace: repoWorkspace,
+                    branchId: branchId
+                )
+                let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
+                return ToolResult(
+                    ok: out.ok,
+                    preview: "Tassadar \(coreId) -> \(out.stdout) (\(String(format: "%.2f", out.receipt.exec_ms)) ms · \(shortCommit))",
+                    content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
+                    filePath: arguments["path"] as? String
+                )
+            } catch {
+                return ToolResult(ok: false, preview: "Tassadar bind error", content: error.localizedDescription, filePath: arguments["path"] as? String)
+            }
+        }
+
+        let program = (arguments["program"] as? String)
+            ?? (arguments["code"] as? String)
+            ?? (arguments["expression"] as? String)
+            ?? ""
+        let trimmed = program.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ToolResult(ok: false, preview: "Missing exec_vm program", content: "Provide `program` (Ch. 226 exec-vm-v1 assembly or `<exec_call>` XML).", filePath: nil)
+        }
+        if trimmed.hasPrefix("<exec_call") {
+            let out = FenixTassadarBridge.evalExecCallXml(trimmed, fuelMax: fuelMax, workspace: repoWorkspace, branchId: branchId)
+            let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
+            return ToolResult(
+                ok: out.ok,
+                preview: "Tassadar XML -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(shortCommit))",
+                content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
+                filePath: nil
+            )
+        }
+
+        // Optional `/bind` projection from active Fenix workspace
+        var projection: FenixTassadarBridge.BindProjection? = nil
+        do {
+            if let bindPath = arguments["bind_path"] as? String, !bindPath.isEmpty {
+                let kind = ((arguments["bind_kind"] as? String) ?? "bytes").lowercased()
+                if kind == "ast" || kind == "ast_tokens" {
+                    guard let text = repoWorkspace.readFile(bindPath, branchId: branchId) else {
+                        return ToolResult(ok: false, preview: "File not found: \(bindPath)", content: "File not found: \(bindPath)", filePath: bindPath)
+                    }
+                    projection = try FenixTassadarBridge.bindAstTokens(text, targetCore: .execVmV1)
+                } else {
+                    guard let data = repoWorkspace.readBytes(bindPath, branchId: branchId) else {
+                        return ToolResult(ok: false, preview: "File not found: \(bindPath)", content: "File not found: \(bindPath)", filePath: bindPath)
+                    }
+                    let off = (arguments["bind_off"] as? Int) ?? 0
+                    let packed3 = (kind == "packed3" || kind == "bytes_packed3")
+                    let maxLen = packed3 ? 180 : 60
+                    let reqLen = (arguments["bind_len"] as? Int) ?? min(max(0, data.count - off), maxLen)
+                    projection = try FenixTassadarBridge.bindBytes(data, off: off, len: reqLen, packed3: packed3, targetCore: .execVmV1)
+                }
+            } else if let ints = arguments["bind_ints"] as? [Int] {
+                projection = try FenixTassadarBridge.bindInts(ints.map { Int32($0) }, targetCore: .execVmV1)
+            }
+        } catch {
+            return ToolResult(ok: false, preview: "Tassadar /bind rejected", content: error.localizedDescription, filePath: arguments["bind_path"] as? String)
+        }
+
+        let out = FenixTassadarBridge.evalExecVm(
+            program: trimmed,
+            projection: projection,
+            fuelMax: fuelMax,
+            dumpOnTrap: dumpOnTrap,
+            workspace: repoWorkspace,
+            branchId: branchId
+        )
+        let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
+        var details = "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) bind_spec_sha256=\(out.receipt.bind_spec_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)"
+        if let snap = out.receipt.trap_snapshot, snap.enabled {
+            details += "\ntrap_snapshot: pc=\(snap.pc) last_op=\(snap.last_op) stack_top=\(snap.stack_top)"
+        }
+        return ToolResult(
+            ok: out.ok,
+            preview: "Tassadar exec_vm -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(String(format: "%.2f", out.receipt.exec_ms)) ms · \(shortCommit))",
+            content: details,
+            filePath: arguments["bind_path"] as? String
+        )
     }
 
     // MARK: - Code-Mode JavaScriptCore (`js_eval` + read-only `repo.*` bridge)

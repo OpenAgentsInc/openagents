@@ -60,6 +60,27 @@ clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -c "$repo_dir/apps/psionic-mobile/native-zstd/pmc_zstd.c" \
   -o "$obj_dir/pmc_zstd.o"
 
+echo "==> [1.85/4] Compiling #authority FenixNS policy + Tassadar C11 Tier-0A engine (psionic-exec-call.c)..."
+"$coax_bin" c "$repo_dir/runtime/local/fenix/fenix-ns-policy.coax" \
+  --release --library \
+  --header "$gen_dir/fenix_ns_policy.h" \
+  > "$gen_dir/fenix_ns_policy.c"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/fenix_ns_policy.c" \
+  -o "$obj_dir/fenix_ns_policy.o"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+  -I"$repo_dir/vendor/psionic/psionic/platform" \
+  -c "$repo_dir/vendor/psionic/psionic/platform/psionic-exec-call.c" \
+  -o "$obj_dir/psionic-exec-call.o"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+  -I"$repo_dir/runtime/local/fenix" -I"$gen_dir" -I"$repo_dir/vendor/psionic/psionic/platform" \
+  -c "$repo_dir/runtime/local/fenix/fenix-tassadar-bridge.c" \
+  -o "$obj_dir/fenix-tassadar-bridge.o"
+
 echo "==> [2/4] Compiling PureGpuDesktopShaders.metal..."
 cp "$macos_dir/Shaders/PureGpuDesktopShaders.metal" "$resources_dir/PureGpuDesktopShaders.metal"
 if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
@@ -182,9 +203,12 @@ swiftc -O \
   -I "$macos_dir" \
   -I "$repo_dir/apps/psionic-mobile/ios" \
   -I "$repo_dir/apps/psionic-mobile/native-zstd" \
+  -I "$repo_dir/runtime/local/fenix" \
+  -I "$repo_dir/vendor/psionic/psionic/platform" \
   -I "$gen_dir" \
   "$repo_dir/packages/ui/native/PureGpuMarkdownTableCore.swift" \
   "$repo_dir/apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift" \
+  "$repo_dir/apps/psionic-mobile/ios/Sources/FenixTassadarBridge.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
@@ -199,6 +223,9 @@ swiftc -O \
   "$obj_dir/zeratul_workbench_3d.o" \
   "$obj_dir/zeratul-jarvis-bridge.o" \
   "$obj_dir/pmc_zstd.o" \
+  "$obj_dir/fenix_ns_policy.o" \
+  "$obj_dir/psionic-exec-call.o" \
+  "$obj_dir/fenix-tassadar-bridge.o" \
   -framework AppKit \
   -framework CryptoKit \
   -framework Metal \

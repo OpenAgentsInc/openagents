@@ -7,3 +7,4 @@
 #include "coalesce-ui3d-bridge.h"
 #include "zeratul-jarvis-bridge.h"
 #include "coalesce-edge-bridge.h"
+#include "fenix-tassadar-bridge.h"

@@ -50,6 +50,12 @@ targets:
         compilerFlags: "-IGenerated"
       - path: ../native-zstd/pmc_zstd.c
         compilerFlags: "-I../native-zstd"
+      - path: Generated/fenix_ns_policy.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: ../../../vendor/psionic/psionic/platform/psionic-exec-call.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-parameter -I../../../vendor/psionic/psionic/platform"
+      - path: ../../../runtime/local/fenix/fenix-tassadar-bridge.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-parameter -IGenerated -I../../../runtime/local/fenix -I../../../vendor/psionic/psionic/platform"
       - path: Generated/zealot_gym_bundle.c
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=1048576 -Dcb_load_be32=zgb_cb_load_be32 -Dcb_load_be64=zgb_cb_load_be64 -Dcb_load_le32=zgb_cb_load_le32 -Dcb_load_le64=zgb_cb_load_le64 -Dcb_store_be32=zgb_cb_store_be32 -Dcb_store_be64=zgb_cb_store_be64 -Dcb_store_le32=zgb_cb_store_le32 -Dcb_store_le64=zgb_cb_store_le64 -Dcb_ct_equal=zgb_cb_ct_equal -Dcb_ct_select32=zgb_cb_ct_select32 -Dcb_ct_select64=zgb_cb_ct_select64 -Dcb_mask=zgb_cb_mask -Dcb_span=zgb_cb_span -Dsha224=zgb_sha224 -Dsha256_info=zgb_sha256_info -Dsha256_init=zgb_sha256_init -Dsha256_state_size=zgb_sha256_state_size -Dsha256_update_limit=zgb_sha256_update_limit"
       - path: ../native-zealot/pmc_zealot.c
@@ -129,7 +135,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3", "$(SRCROOT)/../../../runtime/local/fenix", "$(SRCROOT)/../../../vendor/psionic/psionic/platform"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -238,7 +244,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-dragoon", "$(SRCROOT)/../native-voice", "$(SRCROOT)/../native-qwen3", "$(SRCROOT)/../../../runtime/local/fenix", "$(SRCROOT)/../../../vendor/psionic/psionic/platform"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "fenix_exec_receipt.v1",
+  "title": "Fenix-Tassadar Ch. 234 Deterministic Execution Receipt (FTE-v1.1)",
+  "note": "Canonical deterministic execution receipt for Tier-0A (/dev/tassadar exec-vm-v1 & Class-E wasm-exec-v1) and Tier-1 (/dev/wasi) calls over FenixNS + cowfs (#15097, docs/psionic/2026-12-26-fenix-wanix-tassadar-execution-env-spec.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tier",
+    "pack_sha256",
+    "overlay_in_sha256",
+    "bind_spec_sha256",
+    "core_module_sha256",
+    "call_payload_sha256",
+    "exit_code",
+    "trap_kind",
+    "fuel_used",
+    "exec_ms",
+    "overlay_out_sha256",
+    "vm_commit_sha256",
+    "loss_mask"
+  ],
+  "properties": {
+    "schema": { "const": "fenix_exec_receipt.v1" },
+    "tier": {
+      "enum": [
+        "tier0a_exec_vm_v1",
+        "tier0a_wasm_exec_v1",
+        "tier1_wasi_pmw1"
+      ]
+    },
+    "pack_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "overlay_in_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "bind_spec_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "core_module_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "call_payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "exit_code": { "type": "integer", "minimum": 0 },
+    "trap_kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "fuel_used": { "type": "integer", "minimum": 0 },
+    "exec_ms": { "type": "number", "minimum": 0 },
+    "overlay_out_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "vm_commit_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "trap_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "pc", "last_op", "stack_top", "bind_spec_sha256"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pc": { "type": "integer", "minimum": 0 },
+        "last_op": { "type": "integer", "minimum": 0 },
+        "stack_top": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "type": "integer" }
+        },
+        "bind_spec_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "loss_mask": { "const": 0 }
+  },
+  "golden": {
+    "schema": "fenix_exec_receipt.v1",
+    "tier": "tier0a_exec_vm_v1",
+    "pack_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "overlay_in_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bind_spec_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "core_module_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "call_payload_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "exit_code": 0,
+    "trap_kind": "ok",
+    "fuel_used": 5,
+    "exec_ms": 0.12,
+    "overlay_out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "vm_commit_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    "trap_snapshot": {
+      "enabled": false,
+      "pc": 0,
+      "last_op": 0,
+      "stack_top": [],
+      "bind_spec_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "loss_mask": 0
+  }
+}
