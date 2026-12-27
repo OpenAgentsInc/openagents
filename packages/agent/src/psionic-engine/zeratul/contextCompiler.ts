@@ -221,12 +221,48 @@ export interface CompileZeratulRoundContextInput {
   readonly memory: ZeratulWorkingMemory
   readonly promptGate?: ZeratulPromptGate | undefined
   readonly cwd?: string | undefined
+  readonly nowDateIso?: string | undefined
   readonly baseSystemInstruction?: string | undefined
   readonly route: ZeratulRouteTier
   readonly roundIndex: number
   readonly maxCraftedTokens?: number | undefined
   readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly priorTurnTailSummary?: string | undefined
+}
+
+const WORKSPACE_CONTRACT_LINE_RE =
+  /(?:worktree|origin\/main|never edit|co-authored-by|agent:\s|<workspace_instructions|core product|bypasspermissions|never --no-verify|no-verify)/i
+
+export function extractCompactWorkspaceContractHint(
+  baseSystemInstruction: string | undefined,
+  maxTokens = 280
+): string {
+  const trimmed = baseSystemInstruction?.trim() ?? ""
+  if (trimmed.length === 0) return ""
+  if (
+    !trimmed.includes("<workspace_instructions") &&
+    !trimmed.includes("AGENTS.md") &&
+    !WORKSPACE_CONTRACT_LINE_RE.test(trimmed)
+  ) {
+    return capCharsToTokens(trimmed, maxTokens)
+  }
+  const picked: Array<string> = []
+  const seen = new Set<string>()
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0 || line.startsWith("<") || line.startsWith("</")) continue
+    if (!WORKSPACE_CONTRACT_LINE_RE.test(line)) continue
+    const clean = line.length > 260 ? `${line.slice(0, 257).trimEnd()}...` : line
+    if (!seen.has(clean)) {
+      seen.add(clean)
+      picked.push(clean)
+      if (picked.length >= 6) break
+    }
+  }
+  if (picked.length === 0) {
+    return capCharsToTokens(trimmed, maxTokens)
+  }
+  return capCharsToTokens(`Workspace contract:\n${picked.join("\n")}`, maxTokens)
 }
 
 export interface CompiledZeratulRoundContext {
@@ -258,10 +294,12 @@ export function compileZeratulRoundContext(
   const baseDirective = isContainerSession
     ? ZERATUL_COMPACT_SYSTEM_DIRECTIVE
     : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
-  const envHeader = input.cwd ? `Workspace: ${input.cwd}` : ""
-  const customHint = input.baseSystemInstruction?.trim()
-    ? capCharsToTokens(input.baseSystemInstruction.trim(), 280)
-    : ""
+  const dateIso = (input.nowDateIso?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10)
+  const envHeader = [
+    `Date: ${dateIso}`,
+    ...(input.cwd ? [`Workspace: ${input.cwd}`] : [])
+  ].join("\n")
+  const customHint = extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
   const systemPrompt = [baseDirective, envHeader, customHint]
     .filter((s) => s.length > 0)
     .join("\n\n")

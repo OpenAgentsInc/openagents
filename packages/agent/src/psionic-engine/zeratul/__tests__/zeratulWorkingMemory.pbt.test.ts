@@ -1407,4 +1407,31 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("injects current Date: YYYY-MM-DD and extracts key AGENTS.md workspace contract lines beyond the 280-token head (#15106)", () => {
+    const wm = new ZeratulWorkingMemory("audit Convex usage in apps/web")
+    const longBasePrompt = [
+      "You are Psionic Code (headless CLI mode).",
+      "Boilerplate ".repeat(350),
+      "<workspace_instructions path=\"AGENTS.md\">",
+      "- **Worktree isolation & ALWAYS push to `origin/main`.** Never edit `/Users/dev/work/openagents`; work in `git worktree add ../oa-<topic> origin/main`.",
+      "- **Commits:** End with `Co-Authored-By:` and `Agent: <id>`. Never `--no-verify`.",
+      "</workspace_instructions>"
+    ].join("\n")
+
+    const compiled = compileZeratulRoundContext({
+      memory: wm,
+      cwd: "/Users/dev/work/openagents",
+      nowDateIso: "2026-12-26",
+      baseSystemInstruction: longBasePrompt,
+      route: "LOCAL_SOLVE",
+      roundIndex: 0
+    })
+
+    expect(compiled.systemPrompt).toContain("Date: 2026-12-26")
+    expect(compiled.systemPrompt).toContain("Workspace: /Users/dev/work/openagents")
+    expect(compiled.systemPrompt).toContain("Worktree isolation")
+    expect(compiled.systemPrompt).toContain("Co-Authored-By:")
+    expect(compiled.craftedContextTokens).toBeLessThanOrEqual(HARD_CEILING_CRAFTED_CONTEXT_TOKENS)
+  })
 })

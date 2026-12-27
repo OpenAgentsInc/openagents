@@ -346,6 +346,7 @@ export class ZeratulTurnController {
   readonly promptGate: ZeratulPromptGate
   private readonly init: ZeratulControllerInit
   private readonly startedAtMs: number = performance.now()
+  private readonly turnDateIso: string = new Date().toISOString().slice(0, 10)
   private resolvedEndpoint: DecisionEndpoint | undefined
   private stackPin: ZeratulStackPin
   private downloadInFlight = false
@@ -587,6 +588,7 @@ export class ZeratulTurnController {
         memory: self.memory,
         promptGate: self.promptGate,
         cwd: self.init.displayCwd ?? self.init.cwd,
+        nowDateIso: self.turnDateIso,
         baseSystemInstruction: input.baseSystemInstruction,
         route: routeDecision.route,
         roundIndex: input.roundIndex,
