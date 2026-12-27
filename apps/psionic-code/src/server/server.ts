@@ -62,6 +62,7 @@ import {
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
 import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoutes.ts"
+import { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
   DAEMON_SCHEMA_VERSION,
   type CreateManagedSessionInput,
@@ -395,6 +396,9 @@ export class PsionicDaemonServer {
           (self.options.homeDir
             ? undefined
             : path.join(path.dirname(self.serviceFile), "sessions"))
+        const tbenchWorkbench = new TBenchWorkbenchService({
+          homeDir: self.options.homeDir
+        })
         const driver = makeChatSessionDriver({
           homeDir: self.options.homeDir,
           sessionsDir: effectiveSessionsDir,
@@ -413,7 +417,8 @@ export class PsionicDaemonServer {
           mcpUpstreamProxy: self.mcpUpstreamProxy,
           getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined),
           clientMcp: () => self.started?.handle.clientMcp,
-          hasPairedMobileDevices: () => self.started?.handle.hasPairedMobileDevices() ?? false
+          hasPairedMobileDevices: () => self.started?.handle.hasPairedMobileDevices() ?? false,
+          tbenchWorkbench
         })
         const defaultDaemonDir = path.resolve(resolveDefaultPsionicServiceDir(self.options.homeDir))
         const daemonStateDir = path.dirname(self.serviceFile)
@@ -547,6 +552,8 @@ export class PsionicDaemonServer {
               const walletRes = await walletCapabilities.handleDaemonRequest(req)
               if (walletRes !== null) return walletRes
             }
+            const tbenchRes = await tbenchWorkbench.handleRequest(req)
+            if (tbenchRes !== null) return tbenchRes
             const zealotRes = await runBoundary(
               handleDaemonZealotCartridgeRequestEffect(req, {
                 explicitBaseUrl: self.options.decisionEndpointUrl,

@@ -111,6 +111,7 @@ export {
 export * from "./openagents-mode.ts"
 export * from "./plugin-vnext.ts"
 export * from "./tb-sprt-calibration.ts"
+export * from "./tbench-workbench.ts"
 export * from "./test-time-capabilities.ts"
 export * from "./openagents-handoff.ts"
 export {

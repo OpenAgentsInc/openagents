@@ -24,6 +24,14 @@ import {
   type UpstreamMcpProxyRegistry
 } from "@openagentsinc/agent/server/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
+import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
+import type { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
+import {
+  createDaemonSessionTBenchBinding,
+  createDaemonTBenchTurnMetrics,
+  finalizeDaemonTBenchTurnEffect,
+  handleDaemonTBenchPreTurnEffect
+} from "./tbenchWorkbenchTurn.ts"
 import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import {
@@ -132,6 +140,10 @@ export interface ChatSessionDriverOptions {
     | (() => MobileClientMcpBroker | undefined)
     | undefined
   readonly hasPairedMobileDevices?: (() => boolean) | undefined
+  readonly tbenchWorkbench?: TBenchWorkbenchService | undefined
+  readonly createTBenchController?:
+    | ((session: ChatSession) => TBenchControllerLike)
+    | undefined
 }
 
 function toTaskSummary(task: TaskState): SessionTaskSummary {
@@ -1321,6 +1333,13 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             // Best-effort transcript flush
           }
         }
+        const tbenchBinding = createDaemonSessionTBenchBinding({
+          sessionId: ctx.sessionID,
+          session,
+          homeDir: effectiveHomeDir,
+          tbenchWorkbench: options.tbenchWorkbench,
+          createTBenchController: options.createTBenchController
+        })
 
         if (requestedPerm !== undefined) {
           session.setPermissionMode(requestedPerm)
@@ -1710,6 +1729,20 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
               session.refreshRegisteredTools()
 
+              const tbenchPreTurn = yield* handleDaemonTBenchPreTurnEffect({
+                sessionId: ctx.sessionID,
+                prompt: turnCtx.prompt,
+                workbench: tbenchBinding.workbench,
+                getOrCreateTBenchController: tbenchBinding.getOrCreateController,
+                emitTurnEvent: turnCtx.emitTurnEvent
+              })
+              if (tbenchPreTurn.kind === "short-circuit") {
+                activeTurnCtx = undefined
+                flushTranscriptSync()
+                return { text: tbenchPreTurn.text }
+              }
+              if (tbenchPreTurn.toolsNeedRefresh) session.refreshRegisteredTools()
+
               // Pre-turn self-healing for local Zeratul / PQ4A sessions: if :8093 unloaded while idle
               // or became contested by another Metal process, wake local stack or switch cleanly to fast Cloud PQ4A.
               const activeEp = session.getEndpoint()
@@ -1779,8 +1812,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 }
               }
 
+              const tbenchMetrics = createDaemonTBenchTurnMetrics()
               const normalizedTurnImages = normalizeTurnImagesToChatAttachments(turnCtx.images)
-              const stream = session.streamTurn(turnCtx.prompt, {
+              const stream = session.streamTurn(tbenchPreTurn.prompt, {
                 signal: turnCtx.signal,
                 fetchImpl: options.fetchImpl,
                 onApprovalRequestEffect,
@@ -1789,15 +1823,13 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
               yield* Stream.runForEach(stream, (ev) =>
                 Effect.gen(function* () {
+                  tbenchMetrics.observe(ev)
                   if (ChatTurnEvent.guards.Delta(ev)) {
                     finalText += ev.text
                   } else if (ChatTurnEvent.guards.Done(ev)) {
                     finalText = ev.text
                     if (ev.usage) {
-                      usage = {
-                        inputTokens: ev.usage.inputTokens,
-                        outputTokens: ev.usage.outputTokens
-                      }
+                      usage = { inputTokens: ev.usage.inputTokens, outputTokens: ev.usage.outputTokens }
                     }
                   }
                   if (ChatTurnEvent.guards.ToolCallResult(ev)) {
@@ -1826,6 +1858,15 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                   })
                 )
               )
+
+              finalText += yield* finalizeDaemonTBenchTurnEffect({
+                sessionId: ctx.sessionID,
+                binding: tbenchBinding,
+                pendingBenchAutoVerify: tbenchPreTurn.pendingBenchAutoVerify,
+                aborted: turnCtx.signal.aborted,
+                metrics: tbenchMetrics,
+                emitTurnEvent: turnCtx.emitTurnEvent
+              })
 
               return {
                 text: finalText,
@@ -1872,6 +1913,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           dispose: () =>
             session.getTaskRuntime().disposeEffect().pipe(
               Effect.ignore,
+              Effect.andThen(tbenchBinding.disposeEffect()),
               Effect.andThen(
                 Effect.sync(() => {
                   options.mcpUpstreamProxy?.revokeSessionTokens(ctx.sessionID)
