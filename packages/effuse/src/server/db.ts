@@ -19,6 +19,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { Clock, Context, Effect, Exit, Layer, Schema } from "effect"
+import { CurrentTransactionBuffer, type TransactionCommitBuffer } from "./events.js"
 import { MySqlWireClient, MySqlWireError } from "./drivers/mysqlWire.js"
 import { PgWireClient, PgWireError } from "./drivers/pgWire.js"
 
@@ -982,9 +983,18 @@ export function makeDbService(
             observers: txObservers,
             openCursors: 0
           }
+          const txCommitBuffer: TransactionCommitBuffer = {
+            registerAfterCommit: (cb) =>
+              Effect.sync(() => {
+                txObservers.push((outcome) => (outcome === "committed" ? cb : Effect.void))
+              })
+          }
 
           const bodyExit = yield* Effect.exit(
-            Effect.provideService(effect, CurrentTxContextRef, rootCtx)
+            effect.pipe(
+              Effect.provideService(CurrentTxContextRef, rootCtx),
+              Effect.provideService(CurrentTransactionBuffer, txCommitBuffer)
+            )
           )
 
           if (Exit.isSuccess(bodyExit)) {

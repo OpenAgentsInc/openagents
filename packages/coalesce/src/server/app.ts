@@ -13,6 +13,8 @@ import {
   type AuthStateStore,
   type BootValidationIssue,
   BootValidationIssueSchema,
+  type Broadcast,
+  type BroadcastHub,
   type Cache,
   type DefinedEffuseApp,
   EffuseApp,
@@ -20,6 +22,7 @@ import {
   type EffuseAppConfig,
   type EffuseAppDbOptions,
   type EffuseAppLoggerOptions,
+  type EffuseAppRealtimeOptions,
   type EffuseAppThemesOptions,
   type EffuseBootIssue,
   type EffuseBootValidationError,
@@ -28,6 +31,8 @@ import {
   type Events,
   isAdmittedColorTheme,
   type ListenOptions,
+  type LiveQueryInvalidator,
+  type LiveQueryInvalidatorApi,
   type Mail,
   type MiddlewareConfig,
   type Notifications,
@@ -106,6 +111,7 @@ export interface CoalesceAppOptions<TChannels = EffuseAppChannelSurface> {
   readonly config?: CoalesceAppConfig | undefined
   readonly routes?: ((router: EffuseRouter) => void) | undefined
   readonly channels?: ((channels: TChannels) => void) | undefined
+  readonly realtime?: EffuseAppRealtimeOptions | undefined
   readonly middleware?: MiddlewareConfig | undefined
   readonly db?: EffuseAppDbOptions | undefined
   readonly migrations?: ReadonlyArray<{
@@ -130,9 +136,11 @@ export interface CoalesceAppOptions<TChannels = EffuseAppChannelSurface> {
 
 export interface RunningCoalesceServer {
   readonly url: string
+  readonly wsUrl: string | undefined
   readonly host: string
   readonly port: number
   readonly server: http.Server
+  readonly activeWebSocketCount: () => number
   readonly close: () => Effect.Effect<ShutdownReceipt>
   readonly closePromise: () => Promise<ShutdownReceipt>
 }
@@ -142,6 +150,8 @@ export interface DefinedCoalesceApp {
   readonly options: CoalesceAppOptions<unknown>
   readonly effuseApp: DefinedEffuseApp
   readonly authStore: AuthStateStore
+  readonly broadcastHub: BroadcastHub
+  readonly liveQueryInvalidator: LiveQueryInvalidatorApi
   readonly serviceLayer: Layer.Layer<
     | Telemetry
     | Events
@@ -150,6 +160,8 @@ export interface DefinedCoalesceApp {
     | Notifications
     | Storage
     | RateLimit
+    | Broadcast
+    | LiveQueryInvalidator
     | PsionicMod.PsionicService
     | EffuseAiProvider
   >
@@ -214,6 +226,8 @@ function wrapEffuseAppAsCoalesce<TChannels = EffuseAppChannelSurface>(
     options: options as CoalesceAppOptions<unknown>,
     effuseApp,
     authStore: effuseApp.authStore,
+    broadcastHub: effuseApp.broadcastHub,
+    liveQueryInvalidator: effuseApp.liveQueryInvalidator,
     serviceLayer: combinedServiceLayer,
     validateBoot: () => effuseApp.validateBoot(),
     boot: () =>
@@ -507,6 +521,7 @@ export const CoalesceApp = {
       },
       routes: options.routes,
       channels: options.channels,
+      realtime: options.realtime,
       middleware: options.middleware,
       db: options.db,
       migrations: options.migrations,

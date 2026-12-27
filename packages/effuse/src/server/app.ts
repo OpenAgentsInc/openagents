@@ -9,6 +9,15 @@ import * as http from "node:http"
 import type * as net from "node:net"
 import { Effect, Layer, Schema } from "effect"
 import { type AuthStateStore, createInMemoryAuthStateStore } from "./auth.js"
+import {
+  Broadcast,
+  type BroadcastBackplane,
+  type BroadcastHub,
+  type ChannelRegistry,
+  createBroadcastHub,
+  createChannelRegistry,
+  type PreUpgradeMiddleware
+} from "./broadcast.js"
 import { Cache } from "./cache.js"
 import {
   type CustomErrorHandler,
@@ -34,6 +43,14 @@ import {
   isKnownMiddlewareReference
 } from "./kernel.js"
 import { type LocalizationConfig } from "./lang.js"
+import {
+  type AnyLiveQueryDefinition,
+  createLiveQueryEngine,
+  createLiveQueryInvalidator,
+  createLiveQueryRegistry,
+  LiveQueryInvalidator,
+  type LiveQueryInvalidatorApi
+} from "./liveQuery.js"
 import { Mail } from "./mail.js"
 import {
   type AppKeyRing,
@@ -55,6 +72,10 @@ import {
 } from "./router.js"
 import { Storage, type StorageConfig } from "./storage.js"
 import { Telemetry } from "./telemetry.js"
+import {
+  attachEffuseWebSocketServer,
+  DEFAULT_WS_REALTIME_PATH
+} from "./websocket.js"
 
 export const SERVER_SHUTDOWN_TIMEOUT = 20_000 as const
 
@@ -135,12 +156,24 @@ export interface EffuseAppLoggerOptions {
   readonly captureEffectLogs?: boolean | undefined
 }
 
+export interface EffuseAppRealtimeOptions {
+  readonly enabled?: boolean | undefined
+  readonly path?: string | undefined
+  readonly nodeId?: string | undefined
+  readonly backplane?: BroadcastBackplane | undefined
+  readonly channelRegistry?: ChannelRegistry | undefined
+  readonly liveQueries?: ReadonlyArray<AnyLiveQueryDefinition> | undefined
+  readonly preUpgradeMiddleware?: ReadonlyArray<PreUpgradeMiddleware> | undefined
+  readonly maxFrameBytes?: number | undefined
+}
+
 export interface EffuseAppOptions<TChannels = EffuseAppChannelSurface> {
   readonly name?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly config?: EffuseAppConfig | undefined
   readonly routes?: ((router: EffuseRouter) => void) | undefined
   readonly channels?: ((channels: TChannels) => void) | undefined
+  readonly realtime?: EffuseAppRealtimeOptions | undefined
   readonly middleware?: MiddlewareConfig | undefined
   readonly db?: EffuseAppDbOptions | undefined
   readonly migrations?: ReadonlyArray<{ readonly id?: string | undefined; readonly name?: string | undefined }> | undefined
@@ -181,9 +214,11 @@ export interface ListenOptions {
 
 export interface RunningEffuseServer {
   readonly url: string
+  readonly wsUrl: string | undefined
   readonly host: string
   readonly port: number
   readonly server: http.Server
+  readonly activeWebSocketCount: () => number
   readonly close: () => Effect.Effect<ShutdownReceipt>
   readonly closePromise: () => Promise<ShutdownReceipt>
 }
@@ -192,8 +227,18 @@ export interface DefinedEffuseApp {
   readonly name: string
   readonly options: EffuseAppOptions<unknown>
   readonly authStore: AuthStateStore
+  readonly broadcastHub: BroadcastHub
+  readonly liveQueryInvalidator: LiveQueryInvalidatorApi
   readonly serviceLayer: Layer.Layer<
-    Telemetry | Events | Cache | Mail | Notifications | Storage | RateLimit
+    | Telemetry
+    | Events
+    | Cache
+    | Mail
+    | Notifications
+    | Storage
+    | RateLimit
+    | Broadcast
+    | LiveQueryInvalidator
   >
   readonly validateBoot: () => ReadonlyArray<EffuseBootIssue>
   readonly boot: () => Effect.Effect<DefinedEffuseApp, EffuseBootValidationError>
@@ -448,6 +493,7 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
     options.routes(routerState.router)
   }
 
+  const channelRegistry = options.realtime?.channelRegistry ?? createChannelRegistry()
   const registeredChannelPatterns = new Set<string>()
   if (options.channels) {
     const channelRegistrar: EffuseAppChannelSurface = {
@@ -458,32 +504,76 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
             code: "channel_conflict",
             message: `Duplicate realtime channel registration "${pat}".`
           })
+          return
         }
         registeredChannelPatterns.add(pat)
+        channelRegistry.public(pat)
       },
-      private: (pat) => {
+      private: (pat, authorize) => {
         if (registeredChannelPatterns.has(pat)) {
           bootIssues.push({
             path: `channels.${pat}`,
             code: "channel_conflict",
             message: `Duplicate realtime channel registration "${pat}".`
           })
+          return
         }
         registeredChannelPatterns.add(pat)
+        channelRegistry.private(pat, {
+          authorize: (subCtx, params) =>
+            authorize(
+              {
+                user: subCtx.actor ?? null,
+                actor: subCtx.actor,
+                headers: subCtx.headers,
+                clientIp: subCtx.clientIp
+              } as unknown as RequestContext,
+              params
+            ) as Effect.Effect<boolean, unknown>
+        })
       },
-      presence: (pat) => {
+      presence: (pat, authorize) => {
         if (registeredChannelPatterns.has(pat)) {
           bootIssues.push({
             path: `channels.${pat}`,
             code: "channel_conflict",
             message: `Duplicate realtime channel registration "${pat}".`
           })
+          return
         }
         registeredChannelPatterns.add(pat)
+        channelRegistry.presence(pat, {
+          authorizeMember: (subCtx, params) =>
+            Effect.map(
+              authorize(
+                {
+                  user: subCtx.actor ?? null,
+                  actor: subCtx.actor,
+                  headers: subCtx.headers,
+                  clientIp: subCtx.clientIp
+                } as unknown as RequestContext,
+                params
+              ) as Effect.Effect<Readonly<Record<string, unknown>> | null, unknown>,
+              (memberObj) => {
+                if (!memberObj) return null
+                const id = typeof memberObj["id"] === "string" ? memberObj["id"] : ""
+                if (id.length === 0) return null
+                return { id, info: memberObj }
+              }
+            )
+        })
       }
     }
     options.channels(channelRegistrar as unknown as TChannels)
   }
+
+  const broadcastHub = createBroadcastHub({
+    registry: channelRegistry,
+    nodeId: options.realtime?.nodeId,
+    backplane: options.realtime?.backplane
+  })
+  const liveQueryRegistry = createLiveQueryRegistry(options.realtime?.liveQueries ?? [])
+  const liveQueryInvalidator = createLiveQueryInvalidator(broadcastHub)
 
   for (const rIssue of routerState.issues) {
     bootIssues.push({
@@ -556,6 +646,11 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
       : Storage.memoryDiskLayer()
   ).pipe(Layer.provideMerge(telemetryLayer))
   const rateLimitLayer = RateLimit.memoryLayer().pipe(Layer.provideMerge(telemetryLayer))
+  const broadcastLayer = Layer.succeed(Broadcast, Broadcast.of(broadcastHub))
+  const liveQueryInvalidatorLayer = Layer.succeed(
+    LiveQueryInvalidator,
+    LiveQueryInvalidator.of(liveQueryInvalidator)
+  )
 
   const defaultServiceLayer = Layer.mergeAll(
     telemetryLayer,
@@ -564,7 +659,9 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
     mailLayer,
     notificationsLayer,
     storageLayer,
-    rateLimitLayer
+    rateLimitLayer,
+    broadcastLayer,
+    liveQueryInvalidatorLayer
   )
 
   let composedRuntimeLayer = defaultServiceLayer as unknown as Layer.Layer<never, never, never>
@@ -814,6 +911,30 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
       })
     })
 
+    const wsRealtimeEnabled = options.realtime?.enabled !== false
+    const wsPath = options.realtime?.path?.trim() || DEFAULT_WS_REALTIME_PATH
+    if (wsRealtimeEnabled) {
+      yield* Effect.ignore(broadcastHub.startBackplane())
+    }
+    const liveQueryEngine = createLiveQueryEngine({
+      registry: liveQueryRegistry,
+      hub: broadcastHub,
+      runEffect: <A, E>(eff: Effect.Effect<A, E, any>) =>
+        runWithListenCtx(
+          (eff as Effect.Effect<A, E, never>).pipe(Effect.provide(composedRuntimeLayer))
+        )
+    })
+    const attachedWs = wsRealtimeEnabled
+      ? attachEffuseWebSocketServer({
+          server: nodeServer,
+          hub: broadcastHub,
+          liveQueryEngine,
+          path: wsPath,
+          preUpgradeMiddleware: options.realtime?.preUpgradeMiddleware,
+          maxFrameBytes: options.realtime?.maxFrameBytes
+        })
+      : undefined
+
     const boundAddress = yield* Effect.tryPromise({
       try: () =>
         new Promise<{ readonly port: number; readonly host: string }>((resolve, reject) => {
@@ -858,6 +979,10 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
         for (const abortSse of [...activeSseAborts]) {
           abortSse()
         }
+        if (attachedWs) {
+          await attachedWs.closeAll(1001, "Server shutting down")
+        }
+        await Effect.runPromise(Effect.ignore(broadcastHub.close()))
 
         const serverCloseDone = new Promise<void>((resolve) => {
           nodeServer.close(() => resolve())
@@ -939,9 +1064,11 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
       : boundAddress.host
     return {
       url: `http://${formattedHost}:${boundAddress.port}`,
+      wsUrl: wsRealtimeEnabled ? `ws://${formattedHost}:${boundAddress.port}${wsPath}` : undefined,
       host: boundAddress.host,
       port: boundAddress.port,
       server: nodeServer,
+      activeWebSocketCount: () => attachedWs?.activeConnectionCount() ?? 0,
       close: () => Effect.promise(() => runGracefulShutdown()),
       closePromise: runGracefulShutdown
     } satisfies RunningEffuseServer
@@ -951,6 +1078,8 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
     name: appName,
     options: options as EffuseAppOptions<unknown>,
     authStore,
+    broadcastHub,
+    liveQueryInvalidator,
     serviceLayer: defaultServiceLayer,
     validateBoot: () => bootIssues.slice(),
     boot: () => Effect.as(ensureBootValid, appInstance),

@@ -3,6 +3,7 @@
  */
 export * from "./page/index.js"
 export * from "./clientValidation.js"
+export * from "./liveClient.js"
 
 export const PRECOGNITION_HEADER = "Precognition" as const
 export const PRECOGNITION_VALIDATE_ONLY_HEADER = "Precognition-Validate-Only" as const
