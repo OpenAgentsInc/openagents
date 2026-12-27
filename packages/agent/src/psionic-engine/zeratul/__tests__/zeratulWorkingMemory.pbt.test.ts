@@ -1362,7 +1362,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const localCompiled = compileZeratulRoundContext({
       memory: localWm,
       cwd: "/Users/dev/work/openagents",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 0
     })
     expect(localCompiled.systemPrompt).not.toContain("DEBIAN_FRONTEND=noninteractive")
@@ -1373,7 +1373,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const tbCompiled = compileZeratulRoundContext({
       memory: tbWm,
       cwd: "/app",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 0
     })
     expect(tbCompiled.systemPrompt).toContain("DEBIAN_FRONTEND=noninteractive")
@@ -1424,7 +1424,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       cwd: "/Users/dev/work/openagents",
       nowDateIso: "2026-12-26",
       baseSystemInstruction: longBasePrompt,
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 0
     })
 
@@ -1484,7 +1484,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const compiledBeforeRead = compileZeratulRoundContext({
       memory: wm,
       cwd: "/Users/dev/work/openagents",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 7
     })
     const userBefore = String(compiledBeforeRead.messages[1]?.content ?? "")
@@ -1501,7 +1501,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const compiledAfterRead = compileZeratulRoundContext({
       memory: wm,
       cwd: "/Users/dev/work/openagents",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 8
     })
     const userAfter = String(compiledAfterRead.messages[1]?.content ?? "")
@@ -1556,7 +1556,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const compiled = compileZeratulRoundContext({
       memory: wm,
       cwd: "/Users/dev/work/openagents",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 4
     })
     const userText = String(compiled.messages[1]?.content ?? "")
@@ -1595,11 +1595,65 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const compiledAfterEdit = compileZeratulRoundContext({
       memory: wm,
       cwd: "/Users/dev/work/openagents",
-      route: "LOCAL_SOLVE",
+      route: "FAST_LOCAL",
       roundIndex: 6
     })
     const userAfterEdit = String(compiledAfterEdit.messages[1]?.content ?? "")
     expect(userAfterEdit).not.toContain("PREFER NATIVE SEARCH")
     expect(userAfterEdit).not.toContain("DUPLICATE CALL DETECTED")
+  })
+
+  it("tailors #13444 read-only transition cue for audit/documentation goals while preserving 3-round cue for standard code tasks (#15109)", () => {
+    const auditWm = new ZeratulWorkingMemory(
+      "audit our usage of Convex/Confect and write an audit in docs/audits/ about it"
+    )
+    for (let i = 0; i < 4; i += 1) {
+      auditWm.noteRoundCompleted([{ name: "grep", ok: true, summary: `probe ${i}`, readOnly: true }])
+    }
+    const atRound4 = compileZeratulRoundContext({
+      memory: auditWm,
+      cwd: "/Users/dev/work/openagents",
+      route: "FAST_LOCAL",
+      roundIndex: 4
+    })
+    const textAt4 = String(atRound4.messages[1]?.content ?? "")
+    expect(textAt4).not.toContain("TRANSITION CUE (#13444)")
+    expect(textAt4).not.toContain("write the solution/script")
+
+    for (let i = 0; i < 2; i += 1) {
+      auditWm.noteRoundCompleted([{ name: "grep", ok: true, summary: `probe ${i + 4}`, readOnly: true }])
+    }
+    const atRound6NoRead = compileZeratulRoundContext({
+      memory: auditWm,
+      cwd: "/Users/dev/work/openagents",
+      route: "FAST_LOCAL",
+      roundIndex: 6
+    })
+    const textAt6NoRead = String(atRound6NoRead.messages[1]?.content ?? "")
+    expect(textAt6NoRead).toContain("AUDIT TRANSITION CUE")
+    expect(textAt6NoRead).toContain("0 recalled source files")
+    expect(textAt6NoRead).not.toContain("write the solution/script")
+
+    auditWm.recall("apps/web/confect/auth.ts", 1, 10, "export default {}\n")
+    const atRound6WithRead = compileZeratulRoundContext({
+      memory: auditWm,
+      cwd: "/Users/dev/work/openagents",
+      route: "FAST_LOCAL",
+      roundIndex: 6
+    })
+    expect(String(atRound6WithRead.messages[1]?.content ?? "")).toContain("1 recalled source file(s)")
+
+    // Standard code/TB mutation goal STILL fires #13444 at 3 read-only rounds
+    const codeWm = new ZeratulWorkingMemory("fix parser bug in /app/parser.py and add tests")
+    for (let i = 0; i < 3; i += 1) {
+      codeWm.noteRoundCompleted([{ name: "grep", ok: true, summary: `probe ${i}`, readOnly: true }])
+    }
+    const codeCompiled = compileZeratulRoundContext({
+      memory: codeWm,
+      cwd: "/app",
+      route: "FAST_LOCAL",
+      roundIndex: 3
+    })
+    expect(String(codeCompiled.messages[1]?.content ?? "")).toContain("TRANSITION CUE (#13444)")
   })
 })

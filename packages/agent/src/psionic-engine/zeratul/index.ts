@@ -88,6 +88,7 @@ export {
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
   ZERATUL_COMPACT_SYSTEM_DIRECTIVE,
   ZERATUL_LOCAL_SYSTEM_DIRECTIVE,
+  isAuditOrDocumentationGoal,
   isZeratulContainerOrTBenchContext,
   estimateTextTokensFast,
   isPureConversationalZeratulPrompt,

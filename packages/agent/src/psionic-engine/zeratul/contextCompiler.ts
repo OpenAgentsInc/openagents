@@ -46,6 +46,25 @@ export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
 
+export function isAuditOrDocumentationGoal(input: {
+  readonly objective: string
+  readonly targetFiles: ReadonlyArray<string>
+  readonly isContainerSession?: boolean | undefined
+}): boolean {
+  if (input.isContainerSession) return false
+  const hasAuditIntent =
+    /\b(?:audit|inventory|assessment|review|report|architecture\s+doc|design\s+doc|analyze|analyse)\b/i.test(
+      input.objective
+    )
+  if (!hasAuditIntent) return false
+  const targetsDocsOrMarkdown =
+    /\bdocs\/|\.(?:md|mdx)\b|write\s+(?:an?\s+)?(?:audit|report|doc|summary|assessment)/i.test(
+      input.objective
+    ) ||
+    input.targetFiles.some((f) => /\.(?:md|mdx)$/i.test(f) || f.startsWith("docs/"))
+  return targetsDocsOrMarkdown
+}
+
 export function isZeratulContainerOrTBenchContext(input: {
   readonly cwd?: string | undefined
   readonly objective: string
@@ -413,6 +432,11 @@ export function compileZeratulRoundContext(
       targetFiles: goal.targetFiles,
       checklistItemCount: goal.acceptanceCriteria.length + goal.constraints.length
     })
+  const isAuditGoal = isAuditOrDocumentationGoal({
+    objective: goal.objective,
+    targetFiles: goal.targetFiles,
+    isContainerSession
+  })
   if (readOnlyStreak >= 3) {
     if (
       input.memory.getEditEpoch() > 0 &&
@@ -423,6 +447,15 @@ export function compileZeratulRoundContext(
       urgentLines.push(
         "COMPLETION CUE: Workspace mutations and post-edit verification checks have already passed cleanly. Do not keep re-checking unchanged outputs — remove any temporary files if needed, or emit your concise final summary now with NO tool calls."
       )
+    } else if (isMutationGoal && isAuditGoal) {
+      if (readOnlyStreak >= 6) {
+        const recalledCount = input.memory.listCachedFiles().length
+        urgentLines.push(
+          recalledCount === 0
+            ? `AUDIT TRANSITION CUE: ${readOnlyStreak} read-only rounds executed with 0 recalled source files. Call \`read\` on 2-3 key source/config files to verify your claims directly, then write the audit document via \`write\`.`
+            : `AUDIT TRANSITION CUE: ${readOnlyStreak} read-only rounds completed with ${recalledCount} recalled source file(s). Stop repeating exploratory probes and write the requested audit/documentation file via \`write\` now.`
+        )
+      }
     } else if (isMutationGoal) {
       urgentLines.push(
         `TRANSITION CUE (#13444): ${readOnlyStreak} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
