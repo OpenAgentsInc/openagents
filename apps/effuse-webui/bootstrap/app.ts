@@ -141,7 +141,12 @@ export const createEffuseWebuiApp = (
     const env = options.env ?? process.env
     const appKey = resolveAppKey(env)
     const signingSecret = crypto.createHash("sha256").update(appKey, "utf8").digest("hex")
-    const distDir = options.distDir ?? path.join(APP_ROOT, "dist")
+    const distDir =
+      options.distDir ??
+      env["EFFUSE_WEBUI_DIST_DIR"]?.trim() ??
+      (fs.existsSync(path.join(APP_ROOT, "dist"))
+        ? path.join(APP_ROOT, "dist")
+        : path.resolve(process.cwd(), "dist"))
     const publicDir = fs.existsSync(distDir) ? distDir : path.join(APP_ROOT, "public")
     const viteManifest = loadViteManifestIfBuilt(distDir)
     const dbUrl = options.dbPath
@@ -291,7 +296,15 @@ export const createEffuseWebuiApp = (
       middleware: {
         global: ["telemetry", "trustProxies", "trustHosts", "securityHeaders", "trimStrings"],
         api: ["forceJsonErrors"],
-        trustedHosts: ["localhost", "127.0.0.1", "[::1]", "*.openagents.com"],
+        trustedProxies: ["*"],
+        trustedHosts: [
+          "localhost",
+          "127.0.0.1",
+          "[::1]",
+          "*.openagents.com",
+          "*.run.app",
+          "*.a.run.app"
+        ],
         unencryptedCookies: [ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME]
       },
       channels: (channels) => {
