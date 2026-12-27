@@ -507,9 +507,376 @@ export class RedisWireClient {
     return Effect.asVoid(this.sendRaw(["FLUSHDB"]))
   }
 
+  publish(channel: string, message: string): Effect.Effect<number, RedisWireError> {
+    return Effect.map(this.sendRaw(["PUBLISH", channel, message]), (v) => Number(v ?? 0))
+  }
+
   closePromise(): Promise<void> {
     if (this.closed) return Promise.resolve()
     this.closed = true
+    return new Promise<void>((resolve) => {
+      this.socket.once("close", () => resolve())
+      this.socket.end()
+      setTimeout(() => {
+        if (!this.socket.destroyed) this.socket.destroy()
+        resolve()
+      }, 100).unref()
+    })
+  }
+
+  close(): Effect.Effect<void> {
+    return Effect.promise(() => this.closePromise())
+  }
+}
+
+export interface RedisPubSubMessage {
+  readonly channel: string
+  readonly message: string
+}
+
+/**
+ * Dedicated RESP2 Pub/Sub subscriber connection (`SUBSCRIBE` / `UNSUBSCRIBE`) built
+ * on pure `node:net` / `node:tls` (zero external npm dependencies, `#15110`).
+ */
+export class RedisPubSubSubscriber {
+  private readonly socket: net.Socket
+  private readonly commandTimeoutMs: number
+  private recvBuffer: Buffer = Buffer.alloc(0)
+  private readonly listeners = new Map<string, Set<(msg: RedisPubSubMessage) => void>>()
+  private readonly pendingControl: Array<{
+    readonly expectedKind: "subscribe" | "unsubscribe"
+    readonly channel: string
+    readonly resolve: () => void
+    readonly reject: (err: RedisWireError) => void
+    readonly timer: ReturnType<typeof setTimeout>
+  }> = []
+  private closed = false
+
+  private constructor(socket: net.Socket, commandTimeoutMs: number) {
+    this.socket = socket
+    this.commandTimeoutMs = commandTimeoutMs
+
+    socket.on("data", (chunk: Buffer) => {
+      this.recvBuffer =
+        this.recvBuffer.length === 0 ? chunk : Buffer.concat([this.recvBuffer, chunk])
+      this.drainPubSubFrames()
+    })
+
+    socket.on("error", (err) => {
+      this.failPending(
+        new RedisWireError({
+          code: "socket_closed",
+          message: `Redis Pub/Sub socket error: ${err.message}`,
+          cause: err
+        })
+      )
+    })
+
+    socket.on("close", () => {
+      this.closed = true
+      this.failPending(
+        new RedisWireError({
+          code: "socket_closed",
+          message: "Redis Pub/Sub connection closed."
+        })
+      )
+    })
+  }
+
+  static async connectPromise(options: RedisConnectionOptions = {}): Promise<RedisPubSubSubscriber> {
+    const cfg = normalizeRedisOptions(options)
+    // Authenticate & select DB using normal RedisWireClient handshake, then switch to Pub/Sub mode
+    const rawSocket = await new Promise<net.Socket>((resolve, reject) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true
+          sock.destroy()
+          reject(
+            new RedisWireError({
+              code: "timeout",
+              message: `Redis Pub/Sub connect timed out after ${cfg.connectTimeoutMs}ms (${cfg.host}:${cfg.port})`
+            })
+          )
+        }
+      }, cfg.connectTimeoutMs)
+
+      const onReady = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(sock)
+      }
+
+      const sock: net.Socket = cfg.useTls
+        ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host }, onReady)
+        : net.createConnection({ host: cfg.host, port: cfg.port }, onReady)
+
+      sock.setNoDelay(true)
+      sock.once("error", (err) => {
+        if (!settled) {
+          settled = true
+          clearTimeout(timer)
+          reject(
+            new RedisWireError({
+              code: "connect_failed",
+              message: `Failed connecting to Redis Pub/Sub at ${cfg.host}:${cfg.port}: ${err.message}`,
+              cause: err
+            })
+          )
+        }
+      })
+    })
+
+    const sendHandshake = (args: ReadonlyArray<string | number>): Promise<RespValue> =>
+      new Promise<RespValue>((resolve, reject) => {
+        let buf: Buffer = Buffer.alloc(0)
+        const timer = setTimeout(() => {
+          cleanup()
+          reject(
+            new RedisWireError({
+              code: "timeout",
+              message: `Redis Pub/Sub handshake ${String(args[0] ?? "")} timed out`
+            })
+          )
+        }, cfg.commandTimeoutMs)
+        const onData = (chunk: Buffer) => {
+          buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+          try {
+            const parsed = parseRespFrame(buf, 0)
+            if (parsed !== null) {
+              cleanup()
+              resolve(parsed.value)
+            }
+          } catch (err) {
+            cleanup()
+            reject(
+              err instanceof RedisWireError
+                ? err
+                : new RedisWireError({ code: "auth_failed", message: String(err), cause: err })
+            )
+          }
+        }
+        const onErr = (err: Error) => {
+          cleanup()
+          reject(new RedisWireError({ code: "auth_failed", message: err.message, cause: err }))
+        }
+        const cleanup = () => {
+          clearTimeout(timer)
+          rawSocket.off("data", onData)
+          rawSocket.off("error", onErr)
+        }
+        rawSocket.on("data", onData)
+        rawSocket.once("error", onErr)
+        rawSocket.write(encodeRespCommand(args))
+      })
+
+    try {
+      if (cfg.password !== undefined && cfg.password.length > 0) {
+        if (cfg.username !== undefined && cfg.username.length > 0) {
+          await sendHandshake(["AUTH", cfg.username, cfg.password])
+        } else {
+          await sendHandshake(["AUTH", cfg.password])
+        }
+      }
+      if (cfg.db > 0) {
+        await sendHandshake(["SELECT", cfg.db])
+      }
+    } catch (err) {
+      rawSocket.destroy()
+      throw err instanceof RedisWireError
+        ? new RedisWireError({ code: "auth_failed", message: err.message, cause: err })
+        : new RedisWireError({ code: "auth_failed", message: String(err), cause: err })
+    }
+
+    return new RedisPubSubSubscriber(rawSocket, cfg.commandTimeoutMs)
+  }
+
+  static connect(
+    options: RedisConnectionOptions = {}
+  ): Effect.Effect<RedisPubSubSubscriber, RedisWireError> {
+    return Effect.tryPromise({
+      try: () => RedisPubSubSubscriber.connectPromise(options),
+      catch: (cause) =>
+        cause instanceof RedisWireError
+          ? cause
+          : new RedisWireError({
+              code: "connect_failed",
+              message: `Redis Pub/Sub connect failed: ${String(cause)}`,
+              cause
+            })
+    })
+  }
+
+  private failPending(err: RedisWireError): void {
+    while (this.pendingControl.length > 0) {
+      const entry = this.pendingControl.shift()!
+      clearTimeout(entry.timer)
+      entry.reject(err)
+    }
+  }
+
+  private drainPubSubFrames(): void {
+    while (this.recvBuffer.length > 0) {
+      let parsed: ParsedRespFrame | null
+      try {
+        parsed = parseRespFrame(this.recvBuffer, 0)
+      } catch (err) {
+        const wireErr =
+          err instanceof RedisWireError
+            ? err
+            : new RedisWireError({ code: "protocol_error", message: String(err), cause: err })
+        this.socket.destroy()
+        this.failPending(wireErr)
+        return
+      }
+      if (parsed === null) break
+      this.recvBuffer = this.recvBuffer.subarray(parsed.bytesConsumed)
+
+      if (!Array.isArray(parsed.value) || parsed.value.length < 3) continue
+      const kind = String(parsed.value[0] ?? "").toLowerCase()
+      const channel = String(parsed.value[1] ?? "")
+
+      if (kind === "message") {
+        const message = String(parsed.value[2] ?? "")
+        const handlers = this.listeners.get(channel)
+        if (handlers) {
+          for (const cb of [...handlers]) {
+            try {
+              cb({ channel, message })
+            } catch {
+              // Isolate subscriber callback errors from the wire parser
+            }
+          }
+        }
+        continue
+      }
+
+      if (kind === "subscribe" || kind === "unsubscribe") {
+        const idx = this.pendingControl.findIndex(
+          (p) => p.expectedKind === kind && p.channel === channel
+        )
+        if (idx >= 0) {
+          const entry = this.pendingControl.splice(idx, 1)[0]!
+          clearTimeout(entry.timer)
+          entry.resolve()
+        }
+      }
+    }
+  }
+
+  subscribe(
+    channel: string,
+    onMessage: (msg: RedisPubSubMessage) => void
+  ): Effect.Effect<() => Effect.Effect<void>, RedisWireError> {
+    return Effect.tryPromise({
+      try: async () => {
+        if (this.closed) {
+          throw new RedisWireError({
+            code: "socket_closed",
+            message: "Cannot SUBSCRIBE on closed Redis Pub/Sub connection."
+          })
+        }
+        let set = this.listeners.get(channel)
+        const needsWireSubscribe = set === undefined
+        if (!set) {
+          set = new Set()
+          this.listeners.set(channel, set)
+        }
+        set.add(onMessage)
+
+        if (needsWireSubscribe) {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              const idx = this.pendingControl.indexOf(entry)
+              if (idx >= 0) this.pendingControl.splice(idx, 1)
+              reject(
+                new RedisWireError({
+                  code: "timeout",
+                  message: `Redis SUBSCRIBE "${channel}" timed out after ${this.commandTimeoutMs}ms`
+                })
+              )
+            }, this.commandTimeoutMs)
+            const entry = {
+              expectedKind: "subscribe" as const,
+              channel,
+              resolve,
+              reject,
+              timer
+            }
+            this.pendingControl.push(entry)
+            this.socket.write(encodeRespCommand(["SUBSCRIBE", channel]), (err) => {
+              if (err) {
+                const idx = this.pendingControl.indexOf(entry)
+                if (idx >= 0) this.pendingControl.splice(idx, 1)
+                clearTimeout(timer)
+                reject(
+                  new RedisWireError({
+                    code: "socket_closed",
+                    message: `Redis SUBSCRIBE write failed: ${err.message}`,
+                    cause: err
+                  })
+                )
+              }
+            })
+          })
+        }
+
+        return () =>
+          Effect.promise(async () => {
+            const current = this.listeners.get(channel)
+            if (!current) return
+            current.delete(onMessage)
+            if (current.size === 0) {
+              this.listeners.delete(channel)
+              if (!this.closed && !this.socket.destroyed) {
+                try {
+                  await new Promise<void>((resolve) => {
+                    const timer = setTimeout(() => {
+                      const idx = this.pendingControl.indexOf(entry)
+                      if (idx >= 0) this.pendingControl.splice(idx, 1)
+                      resolve()
+                    }, Math.min(1_000, this.commandTimeoutMs))
+                    const entry = {
+                      expectedKind: "unsubscribe" as const,
+                      channel,
+                      resolve: () => resolve(),
+                      reject: () => resolve(),
+                      timer
+                    }
+                    this.pendingControl.push(entry)
+                    this.socket.write(encodeRespCommand(["UNSUBSCRIBE", channel]), () => {
+                      // ignore write error during cleanup
+                    })
+                  })
+                } catch {
+                  // ignore cleanup errors
+                }
+              }
+            }
+          })
+      },
+      catch: (cause) =>
+        cause instanceof RedisWireError
+          ? cause
+          : new RedisWireError({
+              code: "command_error",
+              message: String(cause),
+              cause
+            })
+    })
+  }
+
+  closePromise(): Promise<void> {
+    if (this.closed) return Promise.resolve()
+    this.closed = true
+    this.listeners.clear()
+    this.failPending(
+      new RedisWireError({
+        code: "socket_closed",
+        message: "Redis Pub/Sub subscriber closed."
+      })
+    )
     return new Promise<void>((resolve) => {
       this.socket.once("close", () => resolve())
       this.socket.end()

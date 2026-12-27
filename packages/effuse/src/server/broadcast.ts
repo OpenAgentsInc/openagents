@@ -13,6 +13,7 @@
  *    nesting depth (`<= 32`), and total key-count (`<= 1_000`) bounds, and derives presence
  *    member `{ id, info }` strictly from server `authorizeMember` return values.
  */
+import * as crypto from "node:crypto"
 import { Context, Effect, Layer, Result, Schema } from "effect"
 
 export const DEFAULT_MAX_CHANNEL_DATA_BYTES = 4_096 as const
@@ -769,6 +770,51 @@ export interface BroadcastDeliveryReceipt {
   readonly skippedSocketId?: string | undefined
   readonly tunnelDeliveredPeers: number
   readonly sealedWakeCount: number
+  readonly backplanePublished?: boolean | undefined
+}
+
+export interface BroadcastBackplaneEnvelope {
+  readonly originNodeId: string
+  readonly envelope: BroadcastEnvelope<unknown>
+  readonly exceptSocketId?: string | undefined
+}
+
+export interface BroadcastBackplane {
+  readonly name: string
+  readonly publish: (msg: BroadcastBackplaneEnvelope) => Effect.Effect<void, BroadcastError>
+  readonly subscribe: (
+    onMessage: (msg: BroadcastBackplaneEnvelope) => void
+  ) => Effect.Effect<() => Effect.Effect<void>, BroadcastError>
+  readonly close?: (() => Effect.Effect<void>) | undefined
+}
+
+export function createInMemoryClusterBackplane(name = "memory-cluster"): BroadcastBackplane {
+  const listeners = new Set<(msg: BroadcastBackplaneEnvelope) => void>()
+  return {
+    name,
+    publish: (msg) =>
+      Effect.sync(() => {
+        for (const listener of [...listeners]) {
+          try {
+            listener(msg)
+          } catch {
+            // Isolate peer subscriber errors
+          }
+        }
+      }),
+    subscribe: (onMessage) =>
+      Effect.sync(() => {
+        listeners.add(onMessage)
+        return () =>
+          Effect.sync(() => {
+            listeners.delete(onMessage)
+          })
+      }),
+    close: () =>
+      Effect.sync(() => {
+        listeners.clear()
+      })
+  }
 }
 
 export interface BroadcastToChannelInput<Payload = unknown> {
@@ -871,6 +917,7 @@ export const broadcastToChannel = Effect.fn("EffuseBroadcast.broadcastToChannel"
 })
 
 export interface BroadcastHub {
+  readonly nodeId: string
   readonly registry: ChannelRegistry
   readonly subscribeSocket: <Actor = unknown>(input: {
     readonly channel: string
@@ -879,6 +926,7 @@ export interface BroadcastHub {
     readonly rawChannelData?: string | Uint8Array | undefined
   }) => Effect.Effect<AuthorizedChannelSubscription, BroadcastError>
   readonly unsubscribeSocket: (channel: string, socketId: string) => void
+  readonly unsubscribeSocketFromAll: (socketId: string) => void
   readonly presenceMembers: (channel: string) => ReadonlyArray<PresenceMember>
   readonly broadcast: <Payload = unknown>(input: {
     readonly channel: string
@@ -886,16 +934,70 @@ export interface BroadcastHub {
     readonly payload: Payload
     readonly exceptSocketId?: string | undefined
   }) => Effect.Effect<BroadcastDeliveryReceipt, BroadcastError>
+  readonly deliverRemoteEnvelope: (
+    msg: BroadcastBackplaneEnvelope
+  ) => Effect.Effect<ReadonlyArray<string>, BroadcastError>
+  readonly startBackplane: () => Effect.Effect<void, BroadcastError>
+  readonly close: () => Effect.Effect<void>
 }
 
 export function createBroadcastHub(options: {
   readonly registry: ChannelRegistry
+  readonly nodeId?: string | undefined
+  readonly backplane?: BroadcastBackplane | undefined
   readonly blindTlsSink?: BlindTlsTunnelBroadcastSink | undefined
   readonly sealedNotifySink?: SealedNotifyRelaySink | undefined
 }): BroadcastHub {
+  const nodeId = options.nodeId?.trim() || `effuse-node-${crypto.randomUUID()}`
   const subscribers = new Map<string, Array<BroadcastSubscriberSocket>>()
+  let backplaneUnsubscribe: (() => Effect.Effect<void>) | undefined
+
+  const deliverRemoteEnvelope = (
+    msg: BroadcastBackplaneEnvelope
+  ): Effect.Effect<ReadonlyArray<string>, BroadcastError> =>
+    Effect.gen(function* () {
+      if (msg.originNodeId === nodeId) {
+        return []
+      }
+      const channelSockets = subscribers.get(msg.envelope.channel) ?? []
+      const delivered: Array<string> = []
+      for (const sock of [...channelSockets]) {
+        if (msg.exceptSocketId !== undefined && sock.socketId === msg.exceptSocketId) {
+          continue
+        }
+        const sendOut = sock.send(msg.envelope)
+        if (Effect.isEffect(sendOut)) {
+          yield* sendOut
+        }
+        delivered.push(sock.socketId)
+      }
+      return delivered
+    })
+
+  const startBackplane = (): Effect.Effect<void, BroadcastError> =>
+    Effect.gen(function* () {
+      if (!options.backplane || backplaneUnsubscribe !== undefined) return
+      backplaneUnsubscribe = yield* options.backplane.subscribe((msg) => {
+        if (msg.originNodeId === nodeId) return
+        void Effect.runPromise(Effect.ignore(deliverRemoteEnvelope(msg)))
+      })
+    })
+
+  const close = (): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (backplaneUnsubscribe !== undefined) {
+        const unsub = backplaneUnsubscribe
+        backplaneUnsubscribe = undefined
+        yield* Effect.ignore(unsub())
+      }
+      if (options.backplane?.close) {
+        yield* Effect.ignore(options.backplane.close())
+      }
+      subscribers.clear()
+    })
 
   return {
+    nodeId,
     registry: options.registry,
     subscribeSocket: (subInput) =>
       Effect.gen(function* () {
@@ -924,6 +1026,16 @@ export function createBroadcastHub(options: {
         subscribers.set(channel, next)
       }
     },
+    unsubscribeSocketFromAll: (socketId) => {
+      for (const [channel, list] of [...subscribers.entries()]) {
+        const next = list.filter((s) => s.socketId !== socketId)
+        if (next.length === 0) {
+          subscribers.delete(channel)
+        } else if (next.length !== list.length) {
+          subscribers.set(channel, next)
+        }
+      }
+    },
     presenceMembers: (channel) => {
       const list = subscribers.get(channel) ?? []
       const byId = new Map<string, PresenceMember>()
@@ -935,16 +1047,41 @@ export function createBroadcastHub(options: {
       return [...byId.values()]
     },
     broadcast: (bcast) =>
-      broadcastToChannel({
-        registry: options.registry,
-        subscribers,
-        channel: bcast.channel,
-        event: bcast.event,
-        payload: bcast.payload,
-        exceptSocketId: bcast.exceptSocketId,
-        blindTlsSink: options.blindTlsSink,
-        sealedNotifySink: options.sealedNotifySink
-      })
+      Effect.gen(function* () {
+        const nowIso = new Date().toISOString()
+        const receipt = yield* broadcastToChannel({
+          registry: options.registry,
+          subscribers,
+          channel: bcast.channel,
+          event: bcast.event,
+          payload: bcast.payload,
+          exceptSocketId: bcast.exceptSocketId,
+          blindTlsSink: options.blindTlsSink,
+          sealedNotifySink: options.sealedNotifySink,
+          nowIso
+        })
+        let backplanePublished = false
+        if (options.backplane) {
+          yield* options.backplane.publish({
+            originNodeId: nodeId,
+            envelope: {
+              channel: bcast.channel,
+              event: bcast.event,
+              payload: bcast.payload,
+              sentAtIso: nowIso
+            },
+            ...(bcast.exceptSocketId !== undefined ? { exceptSocketId: bcast.exceptSocketId } : {})
+          })
+          backplanePublished = true
+        }
+        return {
+          ...receipt,
+          backplanePublished
+        }
+      }),
+    deliverRemoteEnvelope,
+    startBackplane,
+    close
   }
 }
 
@@ -953,6 +1090,8 @@ export class Broadcast extends Context.Service<Broadcast, BroadcastHub>()(
 ) {
   static readonly layer = (options?: {
     readonly registry?: ChannelRegistry | undefined
+    readonly nodeId?: string | undefined
+    readonly backplane?: BroadcastBackplane | undefined
     readonly blindTlsSink?: BlindTlsTunnelBroadcastSink | undefined
     readonly sealedNotifySink?: SealedNotifyRelaySink | undefined
   }): Layer.Layer<Broadcast> =>
@@ -960,9 +1099,36 @@ export class Broadcast extends Context.Service<Broadcast, BroadcastHub>()(
       Broadcast.of(
         createBroadcastHub({
           registry: options?.registry ?? createChannelRegistry(),
+          nodeId: options?.nodeId,
+          backplane: options?.backplane,
           blindTlsSink: options?.blindTlsSink,
           sealedNotifySink: options?.sealedNotifySink
         })
+      )
+    )
+
+  static readonly scopedLayer = (options?: {
+    readonly registry?: ChannelRegistry | undefined
+    readonly nodeId?: string | undefined
+    readonly backplane?: BroadcastBackplane | undefined
+    readonly blindTlsSink?: BlindTlsTunnelBroadcastSink | undefined
+    readonly sealedNotifySink?: SealedNotifyRelaySink | undefined
+  }): Layer.Layer<Broadcast, BroadcastError> =>
+    Layer.effect(
+      Broadcast,
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const hub = createBroadcastHub({
+            registry: options?.registry ?? createChannelRegistry(),
+            nodeId: options?.nodeId,
+            backplane: options?.backplane,
+            blindTlsSink: options?.blindTlsSink,
+            sealedNotifySink: options?.sealedNotifySink
+          })
+          yield* hub.startBackplane()
+          return Broadcast.of(hub)
+        }),
+        (hub) => hub.close()
       )
     )
 }

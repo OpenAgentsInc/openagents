@@ -50,6 +50,27 @@ export interface PgQueryResult<Row = Record<string, unknown>> {
   readonly fields: ReadonlyArray<{ readonly name: string; readonly dataTypeOid: number }>
 }
 
+export interface PgNotification {
+  readonly backendPid: number
+  readonly channel: string
+  readonly payload: string
+}
+
+export function parsePgNotificationBody(body: Buffer): PgNotification {
+  const backendPid = body.length >= 4 ? body.readInt32BE(0) : 0
+  const chEnd = body.indexOf(0, 4)
+  const channel = chEnd === -1 ? "" : body.subarray(4, chEnd).toString("utf8")
+  const payloadStart = chEnd === -1 ? body.length : chEnd + 1
+  const payloadEnd = body.indexOf(0, payloadStart)
+  const payload =
+    payloadStart >= body.length
+      ? ""
+      : body
+          .subarray(payloadStart, payloadEnd === -1 ? body.length : payloadEnd)
+          .toString("utf8")
+  return { backendPid, channel, payload }
+}
+
 interface BackendMessage {
   readonly type: number
   readonly body: Buffer
@@ -275,10 +296,34 @@ class SocketPacketStream {
   private buffer: Buffer = Buffer.alloc(0)
   private closedError: Error | null = null
   private waiter: (() => void) | null = null
+  private asyncNotificationHandler: ((n: PgNotification) => void) | null = null
 
   constructor(socket: net.Socket) {
     this.socket = socket
     this.attachListeners(socket)
+  }
+
+  setAsyncNotificationHandler(handler: ((n: PgNotification) => void) | null): void {
+    this.asyncNotificationHandler = handler
+    if (handler && this.waiter === null) {
+      this.drainIdleNotifications()
+    }
+  }
+
+  private drainIdleNotifications(): void {
+    if (!this.asyncNotificationHandler || this.waiter !== null) return
+    while (this.waiter === null && this.buffer.length >= 5) {
+      if (this.buffer[0] !== 0x41) break // 'A' NotificationResponse
+      const totalLen = this.buffer.readInt32BE(1)
+      if (totalLen < 4 || this.buffer.length < 1 + totalLen) break
+      const body = this.buffer.subarray(5, 1 + totalLen)
+      this.buffer = this.buffer.subarray(1 + totalLen)
+      try {
+        this.asyncNotificationHandler(parsePgNotificationBody(body))
+      } catch {
+        // Isolate notification callback errors from socket framing
+      }
+    }
   }
 
   private attachListeners(sock: net.Socket): void {
@@ -288,6 +333,8 @@ class SocketPacketStream {
         const w = this.waiter
         this.waiter = null
         w()
+      } else {
+        this.drainIdleNotifications()
       }
     })
     sock.on("error", (err) => {
@@ -802,6 +849,12 @@ export class PgWireClient {
     while (true) {
       const msg = await this.stream.readBackendMessage(this.queryTimeoutMs)
 
+      // 'A' NotificationResponse (async LISTEN/NOTIFY frame arriving mid-query)
+      if (msg.type === 0x41) {
+        this.emitNotification(parsePgNotificationBody(msg.body))
+        continue
+      }
+
       // '1' ParseComplete, '2' BindComplete, 'n' NoData, 'I' EmptyQueryResponse, 'N' Notice, 'S' ParamStatus
       if (
         msg.type === 0x31 ||
@@ -917,6 +970,57 @@ export class PgWireClient {
               cause
             })
     })
+  }
+
+  private readonly notificationListeners = new Set<(n: PgNotification) => void>()
+
+  private emitNotification(n: PgNotification): void {
+    for (const cb of [...this.notificationListeners]) {
+      try {
+        cb(n)
+      } catch {
+        // Isolate notification listener failures
+      }
+    }
+  }
+
+  onNotification(listener: (n: PgNotification) => void): () => void {
+    this.notificationListeners.add(listener)
+    this.stream.setAsyncNotificationHandler((n) => this.emitNotification(n))
+    return () => {
+      this.notificationListeners.delete(listener)
+      if (this.notificationListeners.size === 0) {
+        this.stream.setAsyncNotificationHandler(null)
+      }
+    }
+  }
+
+  listen(channel: string): Effect.Effect<void, PgWireError> {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(channel)) {
+      return Effect.fail(
+        new PgWireError({
+          code: "query_error",
+          message: `Invalid PostgreSQL LISTEN channel identifier "${channel}".`
+        })
+      )
+    }
+    return Effect.asVoid(this.querySimple(`LISTEN "${channel}"`))
+  }
+
+  unlisten(channel: string): Effect.Effect<void, PgWireError> {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(channel)) {
+      return Effect.fail(
+        new PgWireError({
+          code: "query_error",
+          message: `Invalid PostgreSQL UNLISTEN channel identifier "${channel}".`
+        })
+      )
+    }
+    return Effect.asVoid(this.querySimple(`UNLISTEN "${channel}"`))
+  }
+
+  notify(channel: string, payload: string): Effect.Effect<void, PgWireError> {
+    return Effect.asVoid(this.query("SELECT pg_notify($1, $2)", [channel, payload]))
   }
 
   ping(): Effect.Effect<void, PgWireError> {
