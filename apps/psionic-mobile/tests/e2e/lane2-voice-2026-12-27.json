@@ -24,7 +24,7 @@
         "android": {
           "avd": "coder_mobile_api35 (headless -no-window -no-audio -gpu swiftshader_indirect)",
           "test": "com.openagents.psioniccode.VoiceWavesV2ToV4InstrumentedTest#waveV2Pq8PackSeedLoadPartialsRescoringAndWaveV4VoiceCallBargeInConsentAndEnd",
-          "result": "OK (1 test) in 4.517s (pack downloaded directly from live HF OpenAgents/psionic-voice)",
+          "result": "OK (1 test) — psionic-parakeet-tdt-110m-q8.pq8 downloaded from live Hugging Face OpenAgents/psionic-voice on host, pushed to emulator, and seeded via seedLocalPath for #authority SHA-256 verification and on-device TDT decode",
           "packSeeded": "psionic-parakeet-tdt-110m-q8.pq8 (122847232 B)",
           "livePartialObserved": "Update Zionic and Coac",
           "rescoredTranscript": "Update Zionic and Coax with Fenwick and Coalesce.",

@@ -232,7 +232,10 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
         }
         "turn_end" -> {
             workbenchView.nodes.forEach { it.streaming = false }
-            if (workbenchView.approvals.isEmpty()) workbenchView.sessionStatus = "idle"
+            if (workbenchView.approvals.isEmpty()) {
+                workbenchView.sessionStatus = "idle"
+                workbenchView.activeActivity = ""
+            }
         }
         "turn_event" -> {
             val ev = entry.optJSONObject("event") ?: return
@@ -265,7 +268,10 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
                         workbenchView.voiceCallCaption = full
                         duplexHost.recordSpeakerPlaybackRmsQ15(2400)
                     }
-                    if (workbenchView.approvals.isEmpty()) workbenchView.sessionStatus = "idle"
+                    if (workbenchView.approvals.isEmpty()) {
+                        workbenchView.sessionStatus = "idle"
+                        workbenchView.activeActivity = ""
+                    }
                 }
                 "ToolCallStart", "ToolCallResult" -> {
                     val cid = ev.optString("id").ifEmpty { "tc_$seq" }
@@ -762,6 +768,7 @@ internal fun PureGpuZeratulHost.SessionController.handleDuplexVoiceCallEvent(ev:
                 voiceCallSpecJob?.cancel()
                 voiceCallSpecJob = null
                 workbenchView.voiceCallPhase = "listening"
+                workbenchView.voiceCallCaption = ""
                 val hid = activeHostId
                 val sid = activeSessionId
                 if (hid != null && sid != null) {

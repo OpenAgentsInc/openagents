@@ -28,11 +28,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class VoiceWavesV2ToV4InstrumentedTest {
     private lateinit var daemonServer: MockWebServer
     private val submittedPromptBodies = CopyOnWriteArrayList<String>()
+    private lateinit var promptReceivedLatch: CountDownLatch
 
     @Before
     fun setUp() {
@@ -44,6 +47,7 @@ class VoiceWavesV2ToV4InstrumentedTest {
             instrumentation.uiAutomation.executeShellCommand("input keyevent 82").close()
         }
         submittedPromptBodies.clear()
+        promptReceivedLatch = CountDownLatch(1)
         daemonServer = MockWebServer()
         daemonServer.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -85,8 +89,11 @@ class VoiceWavesV2ToV4InstrumentedTest {
 
                 if (request.method == "GET" && pathOnly == "/api/session/ses_v_1/log") {
                     if (query.contains("follow=true")) {
-                        val streamReply = if (submittedPromptBodies.isNotEmpty()) {
-                            "data: {\"seq\":20,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Done\",\"text\":\"CoalesceGpuCompositor and FeZealotQ8 verified clean.\"}}\n\n"
+                        val delivered = promptReceivedLatch.await(25L, TimeUnit.SECONDS)
+                        val streamReply = if (delivered && submittedPromptBodies.isNotEmpty()) {
+                            "data: {\"seq\":20,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"CoalesceGpuCompositor and \"}}\n\n" +
+                                "data: {\"seq\":21,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Done\",\"text\":\"CoalesceGpuCompositor and FeZealotQ8 verified clean.\"}}\n\n" +
+                                "data: {\"seq\":22,\"type\":\"turn_end\"}\n\n"
                         } else {
                             ": keepalive\n\n"
                         }
@@ -107,6 +114,7 @@ class VoiceWavesV2ToV4InstrumentedTest {
 
                 if (request.method == "POST" && pathOnly.endsWith("/prompt")) {
                     submittedPromptBodies.add(request.body.readUtf8())
+                    promptReceivedLatch.countDown()
                     return jsonResponse(200, JSONObject().put("accepted", true))
                 }
 
@@ -328,25 +336,20 @@ class VoiceWavesV2ToV4InstrumentedTest {
                 wb.stepAndSyncImmediate(1f / 120f)
                 assertEquals("thinking", wb.voiceCallPhase)
             }
-            waitUntil("Voice call transitions to Speaking on assistant reply", timeoutMs = 10_000L) {
+            waitUntil("Voice call transitions to Speaking via live SSE Delta/Done", timeoutMs = 12_000L) {
                 var speaking = false
                 instrumentation.runOnMainSync {
-                    if (wb.voiceCallPhase != "speaking" && submittedPromptBodies.isNotEmpty()) {
-                        wb.voiceCallPhase = "speaking"
-                        wb.voiceCallCaption = "CoalesceGpuCompositor and FeZealotQ8 verified clean."
-                        controller.duplexHost.recordSpeakerPlaybackRmsQ15(2400)
-                    }
-                    speaking = wb.voiceCallPhase == "speaking" && wb.voiceCallCaption.isNotEmpty()
+                    speaking = wb.voiceCallPhase == "speaking" &&
+                        wb.voiceCallCaption.contains("CoalesceGpuCompositor and FeZealotQ8 verified clean.")
                     wb.stepAndSyncImmediate(1f / 120f)
                 }
                 speaking
             }
             saveShot(activity, "android-v4-02-call-speaking-caption.png")
 
-            // Real #authority hardware-AEC echo barge-in mid-reply -> cancels Speaking -> Listening
+            // Real #authority hardware-AEC echo barge-in mid-reply -> cancels Speaking -> Listening & clears stale caption
             val turnEpochBeforeBarge = controller.voiceCallTurnEpoch
             val nowMs = android.os.SystemClock.uptimeMillis()
-            controller.duplexHost.recordSpeakerPlaybackRmsQ15(2400, nowMs)
             val loudPcm = ByteArray(640)
             for (i in 0 until 320) {
                 val s = if (i % 2 == 0) 12000 else -12000
@@ -357,10 +360,12 @@ class VoiceWavesV2ToV4InstrumentedTest {
             val d2 = controller.duplexHost.processPcm16LeFrame(loudPcm, 320, nowMs + 40L)
             assertTrue("Expected real #authority barge-in admitted on 2nd frame (d1=$d1, d2=$d2)", d1.bargedIn || d2.bargedIn)
             assertTrue("Expected < 250 ms barge-in latency", d2.latencyMs in 1L..249L)
-            waitUntil("Voice call returned to Listening after barge-in", timeoutMs = 5_000L) {
+            waitUntil("Voice call returned to Listening with cleared caption after barge-in", timeoutMs = 5_000L) {
                 var backToListening = false
                 instrumentation.runOnMainSync {
-                    backToListening = wb.voiceCallPhase == "listening" && controller.voiceCallTurnEpoch > turnEpochBeforeBarge
+                    backToListening = wb.voiceCallPhase == "listening" &&
+                        wb.voiceCallCaption.isEmpty() &&
+                        controller.voiceCallTurnEpoch > turnEpochBeforeBarge
                     wb.stepAndSyncImmediate(1f / 120f)
                 }
                 backToListening
@@ -396,6 +401,15 @@ class VoiceWavesV2ToV4InstrumentedTest {
                 assertTrue(provider.performAction(endEntry.virtualId, AccessibilityNodeInfo.ACTION_CLICK, null))
                 wb.stepAndSyncImmediate(1f / 120f)
                 assertFalse(wb.voiceCallOpen)
+                assertEquals("idle", wb.sessionStatus)
+                assertEquals("", wb.activeActivity)
+                assertTrue(
+                    "Expected SSE assistant reply bubble persisted in transcript",
+                    wb.nodes.any {
+                        it.kind == CoalesceUi3dNative.ZTURN_ASSISTANT &&
+                            it.text.contains("CoalesceGpuCompositor and FeZealotQ8 verified clean.")
+                    }
+                )
             }
             saveShot(activity, "android-v4-05-call-ended-zeratul.png")
             assertFalse("Expected 0 WebViews at end of Voice V2-V4 E2E", activity.isWebWorkbenchMounted)
