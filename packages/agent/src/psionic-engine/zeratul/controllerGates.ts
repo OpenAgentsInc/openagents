@@ -12,17 +12,25 @@ import * as Schema from "effect/Schema"
 const MASKED_VERIFY_RE =
   /(?:\|\|\s*(?:true|:)\b|;\s*(?:true|:|exit\s+0)\s*$|2>\s*\/dev\/null\s*\|\|\s*true)/i
 
+const LEADING_CD_OR_SET_RE =
+  /^(?:(?:set\s+-[A-Za-z0-9+]+\s*(?:&&|;)\s*)*(?:cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*)+)+/i
+
 const READ_ONLY_BASH_LEADING_RE =
-  /^(?:ls|cat|head|tail|sed\s+-n|awk|wc|rg|grep|egrep|fgrep|find|stat|file|pwd|echo|printf|which|type|git\s+(?:status|log|diff|show|branch|rev-parse|ls-files|grep)|jq|tr|cut|sort|uniq|xxd|hexdump|od|strings|shasum|sha256sum|md5|df|du|ps|uname|env|printenv)\b/i
+  /^(?:ls|cat|head|tail|sed\s+-n|awk|wc|rg|grep|egrep|fgrep|find|stat|file|pwd|echo|printf|which|type|git\s+(?:-C\s+(?:'[^']+'|"[^"]+"|\S+)\s+)?(?:status|log|diff|show|branch|rev-parse|ls-files|grep)|jq|tr|cut|sort|uniq|xxd|hexdump|od|strings|shasum|sha256sum|md5|df|du|ps|uname|env|printenv)\b/i
 
 const MUTATING_BASH_CUE_RE =
   /(?:(?:^|[^0-9>&])>>?\s*(?!\/dev\/null)|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|tee|dd|patch|git\s+(?:add|commit|push|reset|checkout|switch|merge|rebase|stash|clean|apply|cherry-pick)|sed\s+-i|perl\s+-i|npm\s+install|pnpm\s+install|pip\s+install|apt(?:-get)?\s+install|brew\s+install)\b)/i
 
-function isReadOnlyBashForProbe(cmd: string): boolean {
-  const trimmed = cmd.trim()
-  if (trimmed.length === 0) return false
-  if (MUTATING_BASH_CUE_RE.test(trimmed)) return false
-  return READ_ONLY_BASH_LEADING_RE.test(trimmed)
+function normalizeReadOnlyBashForProbe(cmd: string): string | undefined {
+  const stripped = cmd
+    .replace(LEADING_CD_OR_SET_RE, "")
+    .replace(/\s*2>\s*\/dev\/null\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (stripped.length === 0) return undefined
+  if (MUTATING_BASH_CUE_RE.test(stripped)) return undefined
+  if (!READ_ONLY_BASH_LEADING_RE.test(stripped)) return undefined
+  return stripped
 }
 
 export const NO_TOOL_INTENT_MAX_NUDGES_PER_TURN = 2
@@ -36,13 +44,17 @@ const LEADING_ACTION_ANNOUNCEMENT_RE =
 const TRAILING_ACTION_SENTENCE_RE =
   /(?:^|[.!?\n]\s*)(?:Let me|I(?:'ll| will| am going to| need to| still need to)|Now I(?:'ll| will)|Next,?\s*I(?:'ll| will)|Reading|Inspecting|Checking|Searching|Running|Opening|Looking at|Verifying|Grepping|Examining)\b[^.!?\n]{2,180}(?::|\.\.\.|…|\.)?\s*$/i
 
+const REPEATED_SELF_TALK_INTENT_RE =
+  /\b(?:Let me|I(?:'ll| will| am going to| need to| still need to))\s+(?:read|inspect|check|look|search|open|find|examine|verify|edit|fix|run|grep|locate)\b/gi
+
 const FINAL_REPORT_STRUCTURE_RE =
   /(?:\n\|[-:\s|]+\|\n|\b(?:Summary|Conclusion|Findings|Verified|Result|Answer)\s*:)/i
 
 /**
  * Detects when an assistant response ends by announcing an upcoming inspection/tool action
- * (e.g. `"Reading the definition range directly:"`, `"Let me check ..."`) without emitting
- * a tool call or providing a complete final answer. Strictly task-neutral.
+ * (e.g. `"Reading the definition range directly:"`, `"Let me check ..."`) or loops in repeated
+ * self-talk intent sentences (`"Let me inspect ... Let me read ... Let me look ..."`) without
+ * emitting a tool call or providing a complete final answer. Strictly task-neutral.
  */
 export function detectIncompleteActionAnnouncement(assistantText: string): boolean {
   const trimmed = assistantText.trim()
@@ -66,13 +78,15 @@ export function detectIncompleteActionAnnouncement(assistantText: string): boole
     }
   }
 
-  if (
-    trimmed.length < 520 &&
-    !trimmed.includes("```") &&
-    !FINAL_REPORT_STRUCTURE_RE.test(trimmed) &&
-    TRAILING_ACTION_SENTENCE_RE.test(trimmed)
-  ) {
-    return true
+  if (!trimmed.includes("```") && !FINAL_REPORT_STRUCTURE_RE.test(trimmed)) {
+    const tailWindow = trimmed.slice(-520)
+    const selfTalkMatches = tailWindow.match(REPEATED_SELF_TALK_INTENT_RE)
+    if (selfTalkMatches && selfTalkMatches.length >= 2) {
+      return true
+    }
+    if (trimmed.length < 1_200 && TRAILING_ACTION_SENTENCE_RE.test(trimmed)) {
+      return true
+    }
   }
 
   return false
@@ -109,6 +123,9 @@ export interface CanonicalZeratulProbe {
   readonly toolName: string
   readonly signature: string
   readonly summary: string
+  readonly readTarget?: string | undefined
+  readonly readStart?: number | undefined
+  readonly readEnd?: number | undefined
 }
 
 /**
@@ -168,7 +185,8 @@ export function canonicalizeZeratulProbeSignature(
     return {
       toolName: "read",
       signature: `read:${JSON.stringify({ target, start, end })}`,
-      summary: `${target}:${start}-${end}`
+      summary: `${target}:${start}-${end}`,
+      ...(rawPath ? { readTarget: normalizePathArg(rawPath), readStart: start, readEnd: end } : {})
     }
   }
 
@@ -210,12 +228,13 @@ export function canonicalizeZeratulProbeSignature(
   }
 
   if (lower === "bash" || lower === "shell") {
-    const cmd = String(args["command"] ?? args["cmd"] ?? "").replace(/\s+/g, " ").trim()
-    if (!cmd || !isReadOnlyBashForProbe(cmd)) return undefined
+    const rawCmd = String(args["command"] ?? args["cmd"] ?? "").replace(/\s+/g, " ").trim()
+    const normalizedCmd = normalizeReadOnlyBashForProbe(rawCmd)
+    if (!normalizedCmd) return undefined
     return {
       toolName: "bash",
-      signature: `bash_ro:${cmd}`,
-      summary: cmd.slice(0, 90)
+      signature: `bash_ro:${normalizedCmd}`,
+      summary: normalizedCmd.slice(0, 90)
     }
   }
 
@@ -226,13 +245,16 @@ export function formatDuplicateProbeBlockedMessage(input: {
   readonly priorRound: number
   readonly summary: string
   readonly outputExcerpt?: string | undefined
+  readonly continuationHint?: string | undefined
 }): string {
   const base =
     `[DUPLICATE_PROBE_BLOCKED] Already ran this exact query in round #${input.priorRound}; ` +
     `inspect a DIFFERENT path/line range or synthesize from existing observations.`
+  const hint = input.continuationHint?.trim() ?? ""
+  const withHint = hint.length > 0 ? `${base}\n${hint}` : base
   const excerpt = input.outputExcerpt?.trim() ?? ""
-  if (excerpt.length === 0) return base
-  return `${base}\n\nCached observation from round #${input.priorRound} (${input.summary}):\n${excerpt.slice(0, 500)}`
+  if (excerpt.length === 0) return withHint
+  return `${withHint}\n\nCached observation from round #${input.priorRound} (${input.summary}):\n${excerpt.slice(0, 500)}`
 }
 
 const REAL_TEST_OR_TYPECHECK_RE =

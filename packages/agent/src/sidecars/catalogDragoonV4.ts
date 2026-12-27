@@ -102,6 +102,30 @@ export const DRAGOON_COMPACT_300M_V5_FACTS_SPEC: PsionicDecisionModelSpec = {
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v5-facts/",
 };
 
+export const DRAGOON_COMPACT_300M_V51_CLEAN_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-compact-300m-v5.1-clean",
+  name: "Psionic Dragoon-Compact 300M v5.1-Clean (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-compact-300m-v5.1-clean",
+  revision: "v5.1-clean-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (2,732 v4 + 7,503 extractive repo rows, half_1408 valPpl 2.275/1.845, valTokAcc 89.4%/90.5%, live smoke 0 bold narrative & 0 hallucinated filenames)",
+  license: "Apache-2.0",
+  totalBytes: 305_303_048,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.compact-300m.v5.1-clean.q8.dq8",
+      bytes: 305_303_048,
+      sha256: "527c7b37ca9a4d614f3fe0bd600b69584ed5fe1f005dd05174935bdf0d5a3a5a",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v5.1-clean/",
+};
+
 export const DRAGOON_APPLY_300M_V3_REPO_SPEC: PsionicDecisionModelSpec = {
   id: "dragoon-apply-300m-v3-repo",
   name: "Psionic Dragoon-Apply 300M v3-Repo (DQ8V0001 MatFormer 1408/2816)",

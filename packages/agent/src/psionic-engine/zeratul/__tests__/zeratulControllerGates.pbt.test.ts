@@ -271,4 +271,104 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
       expect(mem.isVerifiedGreen()).toBe(false)
     })
   })
+
+  describe("Gate 4: Task-neutral audit & long-file continuation refinements", () => {
+    it("normalizes cd-prefixed read-only bash probes and strips 2>/dev/null so duplicate shell loops are blocked", async () => {
+      const mem = new ZeratulWorkingMemory("Audit src/runtime.ts and report exact symbol counts.")
+      const ctrl = new ZeratulTurnController({
+        sessionId: "ses-gate4-bash",
+        turnId: "turn-1",
+        turnNumber: 1,
+        prompt: "Audit src/runtime.ts and report exact symbol counts.",
+        memory: mem
+      })
+
+      const cmd1 = JSON.stringify({ command: "cd /tmp/wt-1 && rg -n 'export const' src/ 2>/dev/null" })
+      const cmd2 = JSON.stringify({ command: "rg -n 'export const' src/" })
+      const sig1 = canonicalizeZeratulProbeSignature("bash", cmd1)
+      const sig2 = canonicalizeZeratulProbeSignature("bash", cmd2)
+      expect(sig1?.signature).toBeDefined()
+      expect(sig1?.signature).toBe(sig2?.signature)
+
+      expect(ctrl.checkDuplicateProbe("bash", cmd1).blocked).toBe(false)
+      await Effect.runPromise(
+        ctrl.ingestToolRoundEffect([
+          {
+            toolName: "bash",
+            rawArgs: cmd1,
+            ok: true,
+            output: "src/a.ts:1: export const A = 1",
+            preview: "1 line"
+          }
+        ])
+      )
+      const blocked = ctrl.checkDuplicateProbe("bash", cmd2)
+      expect(blocked.blocked).toBe(true)
+    })
+
+    propTest(
+      "cd <any-dir> && <read-only cmd> canonicalizes identically to bare <read-only cmd>",
+      property(
+        gen.tuple(
+          gen.oneOf(
+            gen.constant("/tmp/worktree-a"),
+            gen.constant("apps/service"),
+            gen.constant("packages/core")
+          ),
+          gen.oneOf(
+            gen.constant("rg -n foo src/"),
+            gen.constant("ls -la src/"),
+            gen.constant("git -C . status --short")
+          )
+        ),
+        ([dir, cmd]) => {
+          const withCd = canonicalizeZeratulProbeSignature("bash", JSON.stringify({ command: `cd ${dir} && ${cmd} 2>/dev/null` }))
+          const bare = canonicalizeZeratulProbeSignature("bash", JSON.stringify({ command: cmd }))
+          expect(withCd?.signature).toBe(bare?.signature)
+          expect(withCd?.signature).toBeDefined()
+        }
+      )
+    )
+
+    it("provides an explicit offset continuation hint when a blocked read only covered part of a longer file", async () => {
+      const mem = new ZeratulWorkingMemory("Fix boundary bug in src/policy.coax and run coax test.")
+      const lines = Array.from({ length: 360 }, (_, i) => `line_${i + 1} :: () -> int { return ${i}; }`).join("\n")
+      mem.recall("src/policy.coax", 1, 160, lines)
+      mem.recordExecutedProbe("read", JSON.stringify({ path: "src/policy.coax" }), 1, "lines 1..160")
+
+      const blocked = mem.checkDuplicateProbe("read", JSON.stringify({ path: "src/policy.coax" }))
+      expect(blocked.blocked).toBe(true)
+      if (blocked.blocked) {
+        expect(blocked.message).toContain("has 360 lines")
+        expect(blocked.message).toContain("offset: 161")
+      }
+    })
+
+    it("catches multi-sentence repeated self-talk intent loops even past 520 chars or mid-word truncation", () => {
+      const loopReply =
+        "The failing assertion is validate_budgets(0, 1, 0, 1) == Status.ok at line 385. " +
+        "Let me inspect the implementation to find the boundary bug. " +
+        "Let me read the relevant section of the source file. " +
+        "Let me look at the implementation. Let me read the implementation d"
+      expect(detectIncompleteActionAnnouncement(loopReply)).toBe(true)
+    })
+
+    it("emits SYNTHESIS CUE after 4 read-only rounds with >= 2 cached files on pure audit goals", () => {
+      const mem = new ZeratulWorkingMemory("Audit src/a.ts and src/b.ts and report exact counts.")
+      mem.recall("src/a.ts", 1, 40, "export const A = 1\n".repeat(40))
+      mem.recall("src/b.ts", 1, 40, "export const B = 2\n".repeat(40))
+      for (let r = 1; r <= 4; r++) {
+        mem.noteRoundCompleted([{ name: "read", ok: true, summary: `slice ${r}`, readOnly: true }])
+      }
+      const compiled = compileZeratulRoundContext({
+        memory: mem,
+        route: "THINK_LOCAL",
+        roundIndex: 4,
+        maxCraftedTokens: 4_000
+      })
+      const fullPrompt = compiled.messages.map((m) => m.content).join("\n")
+      expect(fullPrompt).toContain("SYNTHESIS CUE")
+      expect(fullPrompt).toContain("including `0` for empty searches")
+    })
+  })
 })

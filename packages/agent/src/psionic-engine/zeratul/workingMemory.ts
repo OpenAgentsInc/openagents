@@ -153,7 +153,7 @@ const SAFE_TEMP_CLEANUP_CLAUSE_RE =
   /(?:^|(?<=[;&|(\n]))\s*\b(?:rm|mkdir)\b(?:\s+-[rfpv]+)*(?:\s+(?:\/tmp\/[^\s;|&)'"]+|['"]\/tmp\/[^'"]+['"]|(?:\/app\/[^\s;|&)'"]*\/)?\*\.gcov|[A-Za-z0-9_./-]+\.gcov))+(?:\s+\d*>\s*\/dev\/null|\s+2>&1)*\s*(?=$|[;&|)\n])/gm
 
 const COMPREHENSIVE_SELFTEST_CMD_RE =
-  /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
+  /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|coax\s+test|swift\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
 
 export function isComprehensiveSelftestCommand(command: string): boolean {
   const trimmed = command.trim()
@@ -915,6 +915,28 @@ export class ZeratulWorkingMemory {
       command: canonical.summary,
       priorRound: existing.round
     }
+    let continuationHint: string | undefined
+    if (canonical.toolName === "read" && canonical.readTarget) {
+      const cached = this.fileCache.get(normalizeRepoPathKey(canonical.readTarget))
+      if (cached && cached.totalLines > 0) {
+        const coveredMax = cached.slicesRead.reduce(
+          (mx, r) => Math.max(mx, r.endLine),
+          canonical.readEnd ?? 0
+        )
+        const rangesStr =
+          cached.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(", ") ||
+          `${canonical.readStart ?? 1}-${canonical.readEnd ?? coveredMax}`
+        if (coveredMax < cached.totalLines) {
+          continuationHint =
+            `Hint: \`${canonical.readTarget}\` has ${cached.totalLines} lines (already read: ${rangesStr}). ` +
+            `Pass \`offset: ${coveredMax + 1}\` (or call \`grep\` on \`${canonical.readTarget}\`) to read later lines.`
+        } else {
+          continuationHint =
+            `Hint: all ${cached.totalLines} lines of \`${canonical.readTarget}\` are already cached in [RecalledFileSlices]; ` +
+            `edit the target lines directly or synthesize your final answer.`
+        }
+      }
+    }
     return {
       blocked: true,
       priorRound: existing.round,
@@ -923,7 +945,8 @@ export class ZeratulWorkingMemory {
       message: formatDuplicateProbeBlockedMessage({
         priorRound: existing.round,
         summary: canonical.summary,
-        outputExcerpt: existing.outputExcerpt
+        outputExcerpt: existing.outputExcerpt,
+        ...(continuationHint ? { continuationHint } : {})
       })
     }
   }

@@ -71,6 +71,11 @@ export const buildDockerEnv = (
         base["DOCKER_CONFIG"] = safeDir
       }
     }
+    // Rootless Podman sockets paired with a `docker-container` buildx default builder silently
+    // discard `docker build -t ...` outputs unless `--load` or `DOCKER_BUILDKIT=0` is set.
+    if (trimmedHost.includes("podman") && !base["DOCKER_BUILDKIT"]) {
+      base["DOCKER_BUILDKIT"] = "0"
+    }
   }
   return base
 }

@@ -367,6 +367,9 @@ export const ensureDockerDiskHeadroom = async (options: {
   readonly stepId?: string | undefined
   readonly runCommand?: TBenchCommandRunner | undefined
 }): Promise<DockerDiskHeadroomResult> => {
+  if (process.env["OA_TBENCH_DISABLE_PRUNE"] === "1") {
+    return { checked: false, pruned: false, totalBytes: 0, reclaimableBytes: 0, prunedImages: [] }
+  }
   const runner = options.runCommand ?? runStreamingCommand
   const env = buildDockerEnv(options.runtime.dockerHost)
   const dfRes = await runner({

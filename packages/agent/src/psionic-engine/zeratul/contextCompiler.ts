@@ -30,8 +30,8 @@ export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "Rules:",
   "1. Trust [EnvironmentSnapshot], [VerifiedFacts], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`grep`/`cat` commands or re-read unchanged line ranges already shown.",
   "2. Invoke tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. Prefer native `read`, `grep`, `glob`, `write`, `edit`, and `exec_vm` (deterministic /dev/tassadar verifier for exact byte offsets, C struct ABI layout, checksums, and credit math) over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
-  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
+  "3. Prefer native `read`, `grep`, `glob`, `write`, `edit`, and `exec_vm` (deterministic /dev/tassadar verifier for exact byte offsets, C struct ABI layout, checksums, and credit math) over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Batch independent `read`/`grep`/`glob` probes in parallel, use `glob` to locate bare filenames, and pass `offset` to `read` when inspecting lines past the first window. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
+  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing). For audits and counts, report exact numbers explicitly (including `0` when a search finds zero matches) and stop probing once every question item is verified.",,
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
 
@@ -467,9 +467,12 @@ export function compileZeratulRoundContext(
       urgentLines.push(
         `TRANSITION CUE (#13444): ${readOnlyStreak} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
       )
-    } else if (readOnlyStreak >= 6) {
+    } else if (
+      readOnlyStreak >= 6 ||
+      (readOnlyStreak >= 4 && input.memory.listCachedFiles().length >= 2)
+    ) {
       urgentLines.push(
-        `SYNTHESIS CUE: ${readOnlyStreak} read-only exploration rounds completed. Synthesize your findings and emit your concise final answer now with NO tool calls (do not create files unless explicitly asked).`
+        `SYNTHESIS CUE: ${readOnlyStreak} read-only exploration rounds completed (${input.memory.listCachedFiles().length} file(s) cached in Working Memory). If every item in the request is verified in [RecalledFileSlices]/[VerifiedFacts] (report exact counts explicitly, including \`0\` for empty searches), stop probing and emit your concise final answer now with NO tool calls (do not create files unless explicitly asked).`
       )
     }
   }
