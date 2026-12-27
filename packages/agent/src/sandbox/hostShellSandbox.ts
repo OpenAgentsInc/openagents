@@ -35,6 +35,7 @@ import {
   buildBwrapInnerLauncherScript,
   buildBwrapLoopbackBridgeScript,
   buildGitShimScript,
+  buildMktempShimScript,
   buildRmShimScript,
   ensureExecutableLauncherScriptEffect,
   issueDestructiveGitApprovalTokenEffect,
@@ -1057,6 +1058,11 @@ export const wrapShellCreateBeforeInvocationEffect = (
     }
     const realGitPath = gitPin?.record.realpath ?? "/usr/bin/git"
     const realRmPath = yield* resolveSystemRmPathEffect()
+    const realMktempPath = (yield* fileSys
+      .exists("/usr/bin/mktemp")
+      .pipe(Effect.orElseSucceed(() => false)))
+      ? "/usr/bin/mktemp"
+      : "/bin/mktemp"
     const preliminaryShimDir = yield* resolveCanonicalSandboxPathEffect(rawShimDir)
     const gitShimContent = buildGitShimScript({
       realGitPath,
@@ -1073,11 +1079,16 @@ export const wrapShellCreateBeforeInvocationEffect = (
       allowedWriteDirs: allowedWriteResolved,
       gitLayout
     })
+    const mktempShimContent = buildMktempShimScript({
+      realMktempPath,
+      sessionScopedTmpDir: canonicalTmp
+    })
     const shims = yield* materializeSessionShimsEffect(
       preliminaryShimDir,
       gitShimContent,
       rmShimContent,
-      chmodMode
+      chmodMode,
+      mktempShimContent
     )
     if (!opts.enabled || backend === "unsupported") {
       yield* applyPluginScrubAndLastHopEnvEffect(invocation.env, opts)
@@ -1086,6 +1097,10 @@ export const wrapShellCreateBeforeInvocationEffect = (
         [shims.canonicalShimDir, ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])],
         invocation.env["PATH"]
       )
+      invocation.env["TMPDIR"] = canonicalTmp
+      invocation.env["TEMP"] = canonicalTmp
+      invocation.env["TMP"] = canonicalTmp
+      invocation.env["TMPPREFIX"] = pathSvc.join(canonicalTmp, "zsh")
       return {
         wrapped: false,
         backend,

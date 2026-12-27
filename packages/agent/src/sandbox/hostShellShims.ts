@@ -946,6 +946,74 @@ export const resolveSystemRmPathEffect = (): Effect.Effect<string, never, FileSy
     return "/bin/rm"
   })
 
+export const buildMktempShimScript = (input: {
+  readonly realMktempPath: string
+  readonly sessionScopedTmpDir: string
+}): string =>
+  [
+    "#!/bin/sh",
+    "# OA_PBD03_SHIM:mktemp",
+    `REAL_MKTEMP=${shLiteral(input.realMktempPath)}`,
+    `SESSION_TMP=${shLiteral(input.sessionScopedTmpDir)}`,
+    "",
+    "# On macOS, BSD mktemp without an explicit template ignores $TMPDIR and uses",
+    "# _CS_DARWIN_USER_TEMP_DIR (/var/folders/...), which falls outside rm-shim's",
+    "# session-scoped temp root. Route template-less invocations into $SESSION_TMP.",
+    "_has_template=0",
+    "_has_explicit_dir=0",
+    "_prefix=tmp",
+    "_flag_d=0",
+    "_flag_q=0",
+    "_flag_u=0",
+    "_end_opts=0",
+    "_expect_val=''",
+    'for _arg in "$@"; do',
+    '  if [ -n "$_expect_val" ]; then',
+    '    if [ "$_expect_val" = "t" ]; then',
+    '      _prefix="$_arg"',
+    '    elif [ "$_expect_val" = "p" ]; then',
+    '      _has_explicit_dir=1',
+    "    fi",
+    '    _expect_val=""',
+    "    continue",
+    "  fi",
+    '  if [ "$_end_opts" = "1" ]; then',
+    "    _has_template=1",
+    "    continue",
+    "  fi",
+    '  case "$_arg" in',
+    '    --) _end_opts=1 ;;',
+    '    -p|--tmpdir) _expect_val=p ;;',
+    '    -p*|--tmpdir=*) _has_explicit_dir=1 ;;',
+    '    -t) _expect_val=t ;;',
+    '    -t*) _prefix="${_arg#-t}" ;;',
+    '    -d|--directory) _flag_d=1 ;;',
+    '    -q|--quiet) _flag_q=1 ;;',
+    '    -u|--dry-run) _flag_u=1 ;;',
+    '    -dq|-qd) _flag_d=1; _flag_q=1 ;;',
+    '    -du|-ud) _flag_d=1; _flag_u=1 ;;',
+    '    -qu|-uq) _flag_q=1; _flag_u=1 ;;',
+    '    -dqu|-duq|-qdu|-qud|-udq|-uqd) _flag_d=1; _flag_q=1; _flag_u=1 ;;',
+    '    -*) _has_explicit_dir=1 ;;',
+    '    *) _has_template=1 ;;',
+    "  esac",
+    "done",
+    "",
+    'if [ "$_has_template" = "1" ] || [ "$_has_explicit_dir" = "1" ] || [ -n "$_expect_val" ]; then',
+    '  exec "$REAL_MKTEMP" "$@"',
+    "fi",
+    "",
+    'mkdir -p "$SESSION_TMP" 2>/dev/null || true',
+    '_safe_prefix=$(printf "%s" "$_prefix" | tr -cd "A-Za-z0-9._-")',
+    '[ -n "$_safe_prefix" ] || _safe_prefix=tmp',
+    'set --',
+    '[ "$_flag_d" = "1" ] && set -- "$@" -d',
+    '[ "$_flag_q" = "1" ] && set -- "$@" -q',
+    '[ "$_flag_u" = "1" ] && set -- "$@" -u',
+    'exec "$REAL_MKTEMP" "$@" "$SESSION_TMP/${_safe_prefix}.XXXXXXXXXX"',
+    ""
+  ].join("\n")
+
 export const materializeSessionShimsEffect = (
   shimDir: string,
   gitScript: string,
@@ -953,12 +1021,14 @@ export const materializeSessionShimsEffect = (
   chmodMode: (
     p: string,
     mode: number
-  ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>
+  ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>,
+  mktempScript?: string | undefined
 ): Effect.Effect<
   {
     readonly canonicalShimDir: string
     readonly gitShimPath: string
     readonly rmShimPath: string
+    readonly mktempShimPath?: string | undefined
   },
   PlatformError.PlatformError,
   FileSystem.FileSystem | Path.Path
@@ -975,6 +1045,8 @@ export const materializeSessionShimsEffect = (
     const canonicalShimDir = yield* resolveCanonicalPathForShimsEffect(shimDir)
     const gitShimPath = pathSvc.join(canonicalShimDir, "git")
     const rmShimPath = pathSvc.join(canonicalShimDir, "rm")
+    const mktempShimPath =
+      mktempScript !== undefined ? pathSvc.join(canonicalShimDir, "mktemp") : undefined
 
     const writeShimIfChanged = (targetPath: string, content: string) =>
       Effect.gen(function* () {
@@ -992,12 +1064,16 @@ export const materializeSessionShimsEffect = (
 
     yield* writeShimIfChanged(gitShimPath, gitScript)
     yield* writeShimIfChanged(rmShimPath, rmScript)
+    if (mktempShimPath !== undefined && mktempScript !== undefined) {
+      yield* writeShimIfChanged(mktempShimPath, mktempScript)
+    }
     yield* chmodMode(canonicalShimDir, 0o500)
 
     return {
       canonicalShimDir,
       gitShimPath,
-      rmShimPath
+      rmShimPath,
+      ...(mktempShimPath !== undefined ? { mktempShimPath } : {})
     }
   })
 

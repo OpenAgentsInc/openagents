@@ -710,5 +710,46 @@ describe("PBD-03 (#14915) — Post-expansion git/rm shims, TOFU binary pins & au
         }
       }
     })
+
+    it("sets TMPDIR/TEMP/TMP to sessionScopedTmpDir in unsandboxed shell-shim mode so mktemp + rm -rf succeeds (#15102)", async () => {
+      const tmp = makeTempDir("oa-pbd03-tmpdir-shim-")
+      const ws = path.join(tmp, "ws")
+      const sessionsRoot = path.join(tmp, "sessions")
+      const outsideFile = path.join(tmp, "outside.txt")
+      fs.mkdirSync(ws, { recursive: true })
+      fs.mkdirSync(sessionsRoot, { recursive: true })
+      fs.writeFileSync(outsideFile, "keep-me\n", "utf8")
+
+      const ctx = {
+        cwd: ws,
+        sessionId: "pbd03-tmpdir-shim-test",
+        agentId: "pbd03-agent",
+        sandbox: {
+          enabled: false,
+          enableShellShims: true,
+          sessionsRoot,
+          homeDir: tmp
+        }
+      }
+
+      const res = await Effect.runPromise(
+        bashTool.executeRaw(
+          JSON.stringify({
+            command: 'd="$(mktemp -d)" && echo "TMPDIR=$TMPDIR DIR=$d" && rm -rf "$d" && test ! -e "$d"'
+          }),
+          ctx
+        )
+      )
+      expect(res.ok, res.content).toBe(true)
+      expect(res.content).toContain("TMPDIR=")
+      expect(res.content).not.toContain("[psionic-sandbox:rm-shim]")
+
+      const blocked = await Effect.runPromise(
+        bashTool.executeRaw(JSON.stringify({ command: `rm -f "${outsideFile}"` }), ctx)
+      )
+      expect(blocked.ok).toBe(false)
+      expect(blocked.content).toContain("[psionic-sandbox:rm-shim]")
+      expect(fs.existsSync(outsideFile)).toBe(true)
+    })
   })
 })
