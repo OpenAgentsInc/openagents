@@ -1434,4 +1434,78 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(compiled.systemPrompt).toContain("Co-Authored-By:")
     expect(compiled.craftedContextTokens).toBeLessThanOrEqual(HARD_CEILING_CRAFTED_CONTEXT_TOKENS)
   })
+
+  it("retains zero-match and count facts in [VerifiedFacts] beyond 3 RecentToolOutputs rounds and nudges native read over bash cat/head (#15107)", () => {
+    const wm = new ZeratulWorkingMemory("audit Convex usage in apps/web")
+    wm.recordToolOutput({
+      round: 1,
+      toolName: "bash",
+      commandOrTarget: 'grep -rn "useQuery|useMutation" apps/web/src/client | wc -l',
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\n0",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    wm.recordToolOutput({
+      round: 2,
+      toolName: "bash",
+      commandOrTarget: "cat apps/web/convex/schema.ts",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: 'exit 0\nexport { default } from "../confect/_generated/convexSchema";',
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    wm.recordToolOutput({
+      round: 3,
+      toolName: "bash",
+      commandOrTarget: "head -30 apps/web/confect/auth.ts",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: 'exit 0\nexport default { providers: [{ type: "customJwt" }] }',
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    // Push 4 more outputs to evict round 1 from the 3-slot RecentToolOutputs window
+    for (let r = 4; r <= 7; r += 1) {
+      wm.recordToolOutput({
+        round: r,
+        toolName: "bash",
+        commandOrTarget: `ls apps/web/confect/module_${r}`,
+        ok: true,
+        exitCode: 0,
+        prunedOutput: `exit 0\nfile_${r}.ts`,
+        rawLineCount: 2,
+        keptLineCount: 2
+      })
+    }
+
+    const compiledBeforeRead = compileZeratulRoundContext({
+      memory: wm,
+      cwd: "/Users/dev/work/openagents",
+      route: "LOCAL_SOLVE",
+      roundIndex: 7
+    })
+    const userBefore = String(compiledBeforeRead.messages[1]?.content ?? "")
+    expect(userBefore).toContain("[VerifiedFacts]")
+    expect(userBefore).toContain("0 matches")
+    expect(userBefore).toContain("useQuery|useMutation")
+    expect(userBefore).toContain("PREFER NATIVE READ")
+    expect(compiledBeforeRead.craftedContextTokens).toBeLessThanOrEqual(
+      HARD_CEILING_CRAFTED_CONTEXT_TOKENS
+    )
+
+    // Calling native `read` (recall) clears the bash cat/head nudge
+    wm.recall("apps/web/confect/auth.ts", 1, 10, 'export default { providers: [{ type: "customJwt" }] }\n')
+    const compiledAfterRead = compileZeratulRoundContext({
+      memory: wm,
+      cwd: "/Users/dev/work/openagents",
+      route: "LOCAL_SOLVE",
+      roundIndex: 8
+    })
+    const userAfter = String(compiledAfterRead.messages[1]?.content ?? "")
+    expect(userAfter).not.toContain("PREFER NATIVE READ")
+    expect(userAfter).toContain("[RecalledFileSlices]")
+  })
 })

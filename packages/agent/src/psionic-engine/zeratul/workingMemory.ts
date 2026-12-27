@@ -562,6 +562,8 @@ export class ZeratulWorkingMemory {
   private readonly editHistory: Array<ZeratulEditRecord> = []
   private readonly verificationHistory: Array<ZeratulVerificationRecord> = []
   private readonly recentToolOutputs: Array<ZeratulToolOutputRecord> = []
+  private readonly verifiedFacts: Array<{ readonly key: string; readonly text: string }> = []
+  private bashFileReadCountWithoutRecall = 0
   private readonly recentToolDigest: Array<{
     readonly round: number
     readonly toolName: string
@@ -652,6 +654,7 @@ export class ZeratulWorkingMemory {
     this.duplicateOutputStreakCounter = 0
     this.consecutiveDataAssetReads = 0
     this.consecutiveBlindGreps = 0
+    this.bashFileReadCountWithoutRecall = 0
   }
 
   addSteeringNote(note: string): void {
@@ -702,6 +705,85 @@ export class ZeratulWorkingMemory {
       return `BATCH INTROSPECTION REQUIRED: ${this.consecutiveBlindGreps} consecutive blind grep probes executed without edits. STOP running one-by-one greps — execute ONE batch Python inspection script (/tmp/inspect_batch.py) to map relevant symbols, call sites, and schemas at once, then implement the solution.`
     }
     return undefined
+  }
+
+  getPreferNativeReadNudge(): string | undefined {
+    if (this.bashFileReadCountWithoutRecall >= 2 && this.fileCache.size === 0) {
+      return `PREFER NATIVE READ: You ran ${this.bashFileReadCountWithoutRecall} bash file-inspection commands (cat/head/tail/sed) with 0 recalled files. Use the native \`read\` tool on key source files so their slices stay pinned in [RecalledFileSlices] instead of rolling out of [RecentToolOutputs].`
+    }
+    return undefined
+  }
+
+  getVerifiedFacts(): ReadonlyArray<string> {
+    return this.verifiedFacts.map((f) => f.text)
+  }
+
+  private captureVerifiedFactsFromToolOutput(rec: ZeratulToolOutputRecord): void {
+    const tool = rec.toolName.toLowerCase()
+    if (tool !== "bash" && tool !== "shell" && tool !== "grep" && tool !== "rg" && tool !== "glob") {
+      return
+    }
+    const cmd = rec.commandOrTarget.replace(/\s+/g, " ").trim()
+    if (cmd.length === 0) return
+
+    if (
+      (tool === "bash" || tool === "shell") &&
+      /(?:^|[;&|]\s*)(?:cat|head|tail|sed\s+-n)\s+(?!>)/i.test(cmd) &&
+      !/(?:^|[^0-9>&])>>?\s*/.test(cmd)
+    ) {
+      this.bashFileReadCountWithoutRecall += 1
+    }
+
+    const rawBody = rec.prunedOutput
+      .replace(/^exit\s+\d+\s*\n?/i, "")
+      .trim()
+    const nonEmptyLines = rawBody
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && l !== "---")
+
+    const pushFact = (key: string, text: string): void => {
+      const normKey = key.toLowerCase().slice(0, 80)
+      const cleanText = text.replace(/\s+/g, " ").trim().slice(0, 145)
+      if (cleanText.length < 6) return
+      const idx = this.verifiedFacts.findIndex((f) => f.key === normKey)
+      if (idx >= 0) {
+        this.verifiedFacts[idx] = { key: normKey, text: cleanText }
+        return
+      }
+      this.verifiedFacts.push({ key: normKey, text: cleanText })
+      if (this.verifiedFacts.length > 14) {
+        this.verifiedFacts.splice(0, this.verifiedFacts.length - 14)
+      }
+    }
+
+    const shortCmd = cmd.slice(0, 68)
+    // Capture zero-match grep / wc -l == 0 probes explicitly so the model never hallucinates positive matches later
+    if (
+      (nonEmptyLines.length === 0 ||
+        rawBody === "(empty output)" ||
+        (nonEmptyLines.length === 1 && nonEmptyLines[0] === "0")) &&
+      /(?:grep|rg|wc\s+-l)/i.test(cmd)
+    ) {
+      pushFact(`zero:${shortCmd}`, `[r${rec.round}] 0 matches for \`${shortCmd}\``)
+      return
+    }
+
+    if (!rec.ok) return
+
+    // Capture high-signal numeric counts, versions, git remotes, and compact grep/glob findings
+    const signalLines = nonEmptyLines.filter(
+      (l) =>
+        /^(?:===|origin\s+|\d+\s+\S|"[^"]+"\s*:\s*"[\^~>=<\d]|\d+:\s*"[^"]+"|Matches for )/i.test(
+          l
+        ) ||
+        /\b\d+\s+(?:total|files?|lines?|tests?|tables?)\b/i.test(l)
+    )
+    const chosen = (signalLines.length > 0 ? signalLines : nonEmptyLines).slice(0, 2)
+    if (chosen.length > 0) {
+      const joined = chosen.join(" | ")
+      pushFact(`cmd:${shortCmd}`, `[r${rec.round}] ${shortCmd} -> ${joined}`)
+    }
   }
 
   getVerifyEpoch(): number {
@@ -844,6 +926,7 @@ export class ZeratulWorkingMemory {
       lastRequestedRange: { startLine: clampedStart, endLine: clampedEnd },
       lastRecalledAtRound: this.roundsExecutedCounter
     })
+    this.bashFileReadCountWithoutRecall = 0
 
     if (this.evidenceScores.some((e) => normalizeRepoPathKey(e.path) === key)) {
       this.touchedEvidenceHits += 1
@@ -1316,6 +1399,7 @@ export class ZeratulWorkingMemory {
     if (this.recentToolOutputs.length > 4) {
       this.recentToolOutputs.splice(0, this.recentToolOutputs.length - 4)
     }
+    this.captureVerifiedFactsFromToolOutput(rec)
     return rec
   }
 

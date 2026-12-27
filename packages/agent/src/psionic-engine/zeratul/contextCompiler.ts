@@ -358,6 +358,10 @@ export function compileZeratulRoundContext(
   if (batchInspectionNudge) {
     urgentLines.push(batchInspectionNudge)
   }
+  const preferReadNudge = input.memory.getPreferNativeReadNudge()
+  if (preferReadNudge) {
+    urgentLines.push(preferReadNudge)
+  }
   const verifyDirective = input.memory.getPendingVerifyDirective()
   if (verifyDirective) {
     urgentLines.push(
@@ -483,6 +487,16 @@ export function compileZeratulRoundContext(
     )
   }
   pushBoundedSection("WorkingMemory", wmLines.join("\n"), 380)
+
+  // 3b. Persistent deduplicated VerifiedFacts (survives beyond the 3-slot RecentToolOutputs window, #15107)
+  const verifiedFacts = input.memory.getVerifiedFacts()
+  if (verifiedFacts.length > 0 && remainingBudget > 140) {
+    pushBoundedSection(
+      "VerifiedFacts",
+      verifiedFacts.map((f) => `- ${f}`).join("\n"),
+      Math.min(340, Math.floor(remainingBudget * 0.24))
+    )
+  }
 
   // 4. Recalled File Slices (placed BEFORE RecentToolOutputs with a guaranteed multi-file floor so source files are NEVER starved into keyhole ping-pong!)
   const rawCachedFiles = [...input.memory.listCachedFiles()].sort(
