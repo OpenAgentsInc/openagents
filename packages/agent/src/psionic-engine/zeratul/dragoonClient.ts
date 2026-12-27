@@ -771,3 +771,91 @@ export async function planUiCommandWithDragoon(input: {
     clearTimeout(timer)
   }
 }
+
+export const DEFAULT_DRAGOON_TASSADAR_TIMEOUT_MS = 1_200
+
+export interface DragoonTassadarCompileResult {
+  readonly ok: boolean
+  readonly execCallXml?: string | undefined
+  readonly program?: string | undefined
+  readonly latencyMs: number
+  readonly tokPerSec: number
+  readonly fallbackReason?: string | undefined
+}
+
+/**
+ * Ask local `Dragoon-Tassadar-300M` (`:8095`) to compile a deterministic Ch. 226
+ * `<exec_call>...</exec_call>` program for a structured Fenix `/bind` task.
+ */
+export async function dragoonCompileTassadar(input: {
+  readonly task: string
+  readonly bindSummary?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly ffnWidth?: 1408 | 2816 | undefined
+  readonly maxTokens?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<DragoonTassadarCompileResult> {
+  const cfg = resolveDragoonConfig(
+    input.baseUrl !== undefined ? { baseUrl: input.baseUrl, ffnWidth: input.ffnWidth } : undefined
+  )
+  const fetchImpl = input.fetchImpl ?? fetch
+  if (!cfg.baseUrl) {
+    return { ok: false, latencyMs: 0, tokPerSec: 0, fallbackReason: "disabled" }
+  }
+  const timeoutMs = input.timeoutMs ?? DEFAULT_DRAGOON_TASSADAR_TIMEOUT_MS
+  const t0 = performance.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/tassadar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        task: input.task,
+        bindSummary: input.bindSummary ?? "",
+        maxTokens: input.maxTokens ?? 256,
+        ffnWidth: input.ffnWidth ?? cfg.ffnWidth
+      }),
+      signal: ac.signal
+    })
+    const latencyMs = performance.now() - t0
+    if (!res.ok) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: `http_${res.status}` }
+    }
+    const payload = (await res.json()) as {
+      readonly execCallXml?: string
+      readonly program?: string
+      readonly output?: string
+      readonly tokPerSec?: number
+    }
+    const raw = (payload.execCallXml ?? payload.output ?? payload.program ?? "").trim()
+    if (!raw) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_output" }
+    }
+    const match = raw.match(/<exec_call\b[^>]*>([\s\S]*?)<\/exec_call>/i)
+    const program = (match ? match[1]! : payload.program ?? raw).trim()
+    const execCallXml = match ? match[0] : `<exec_call>${program}</exec_call>`
+    if (!program) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_program" }
+    }
+    return {
+      ok: true,
+      execCallXml,
+      program,
+      latencyMs,
+      tokPerSec: typeof payload.tokPerSec === "number" ? payload.tokPerSec : 0
+    }
+  } catch (err) {
+    const latencyMs = performance.now() - t0
+    const isAbort = err instanceof Error && err.name === "AbortError"
+    return {
+      ok: false,
+      latencyMs,
+      tokPerSec: 0,
+      fallbackReason: isAbort ? "timeout" : "network_error"
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}

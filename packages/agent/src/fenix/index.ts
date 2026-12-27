@@ -1,3 +1,5 @@
 export * from "./fenixPolicy.js"
 export * from "./fenixCowfs.js"
 export * from "./tassadarBind.js"
+export * from "./tassadarDelegate.js"
+export * from "./speculativeBranch.js"
