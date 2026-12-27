@@ -58,12 +58,93 @@ fragment float4 cui3dBgFragment(
     float3 baseGround = float3(u.groundR, u.groundG, u.groundB);
     float3 deepTone = mix(baseGround, accent * 0.12, 0.15);
 
-    // Theme 3: Zeron Dark quiet obsidian ground (#0e0e10) with ultra-subtle radial top light & dither
+    // Theme 3: Psionic × UNN Sci-Fi HUD Obsidian-Navy Canvas (Oblivion dot-grid + Star Citizen peripheral hex visor + subtle horizon deck)
     if (u.themeCode > 2.5) {
-        float2 pxPt = in.uv * res;
-        float3 col = float3(0.055, 0.055, 0.063); // #0e0e10
-        float topBreath = exp(-length((in.uv - float2(0.5, 1.0)) * float2(1.15, 2.2)) * 1.45);
-        col += float3(0.016, 0.016, 0.021) * topBreath;
+        float2 screenUv = float2(in.uv.x, 1.0 - in.uv.y);
+        float2 pxPt = screenUv * res;
+        float3 psiCyan = float3(0.420, 0.765, 0.847);     // PSIONIC_TOKENS.tint #6BC3D8
+        float3 elecCyan = float3(0.220, 0.741, 0.973);    // UNN electric cyan   #38BDF8
+
+        // Deep obsidian-navy substrate with darker electrochromic center reading lane (Andor S2 BG3D-09 readability)
+        float centerDistX = abs(pxPt.x - res.x * 0.5);
+        float inReadLane = 1.0 - smoothstep(320.0, 460.0, centerDistX);
+        float3 col = mix(float3(0.014, 0.025, 0.047), float3(0.008, 0.014, 0.026), inReadLane);
+
+        // Soft zenith electrochromic glow behind top telemetry strip
+        float topBreath = exp(-length((screenUv - float2(0.5, 0.0)) * float2(1.05, 2.35)) * 1.55);
+        col += mix(psiCyan, elecCyan, 0.45) * topBreath * 0.095;
+
+        // Oblivion structural dot-grid anchor (BG3D-05): 24pt lattice, quieter inside center prose column
+        float2 dotCell = fract(pxPt / 24.0) - 0.5;
+        float dotDist = length(dotCell * 24.0);
+        float dotMask = smoothstep(1.15, 0.30, dotDist);
+        float dotVis = mix(0.115, 0.028, inReadLane);
+        col += psiCyan * dotMask * dotVis;
+
+        // Star Citizen peripheral hex-mesh visor (BG3D-03): radial-masked to outer viewport flanks
+        float edgeRad = length((screenUv - 0.5) * float2(1.72, 1.85));
+        float hexEdgeMask = smoothstep(0.56, 1.18, edgeRad);
+        if (hexEdgeMask > 0.002) {
+            float2 hp = pxPt / 24.0;
+            float2 hr = float2(1.0, 1.7320508);
+            float2 hh = hr * 0.5;
+            float2 ha = fmod(hp + 1000.0, hr) - hh;
+            float2 hb = fmod(hp + 1000.0 - hh, hr) - hh;
+            float2 hgv = (dot(ha, ha) < dot(hb, hb)) ? ha : hb;
+            float hexDist = max(abs(hgv.x), dot(abs(hgv), normalize(hr)));
+            float hexLine = smoothstep(0.452, 0.494, hexDist);
+            col += elecCyan * hexLine * hexEdgeMask * 0.090;
+        }
+
+        // Subtle Psionic 3D perspective horizon deck whisper beneath floating composer (bottom 28% only)
+        if (screenUv.y > 0.68) {
+            float3 roH = float3(0.0, 0.36, 5.2);
+            float3 fwdH = normalize(float3(0.0, -0.06, -1.0));
+            float3 rgtH = normalize(cross(fwdH, float3(0.0, 1.0, 0.0)));
+            float3 upH = cross(rgtH, fwdH);
+            float3 rdH = normalize(p.x * rgtH + p.y * upH + 1.88 * fwdH);
+            if (rdH.y < -0.08) {
+                float tpH = (-1.30 - roH.y) / rdH.y;
+                if (tpH > 0.0 && tpH < 44.0) {
+                    float3 gpH = roH + rdH * tpH;
+                    float2 gUv = gpH.xz * 0.68;
+                    gUv.y += t * 0.09;
+                    float2 fwH = max(fwidth(gUv), float2(0.0005));
+                    float2 cellH = abs(fract(gUv - 0.5) - 0.5) / fwH;
+                    float lineH = 1.0 - min(min(cellH.x, cellH.y), 1.0);
+                    float deckFade = smoothstep(0.68, 0.96, screenUv.y) * exp(-tpH * 0.125);
+                    col += mix(psiCyan, elecCyan, 0.35) * lineH * deckFade * 0.13;
+                }
+            }
+        }
+
+        // Silent Sea electrochromic horizontal scanline whisper (disabled under Reduce Motion)
+        if (u.reducedMotion < 0.5) {
+            float scanY = fract(t * 0.052);
+            float scanLine = exp(-abs(screenUv.y - scanY) * 110.0);
+            col += psiCyan * scanLine * mix(0.026, 0.011, inReadLane);
+        }
+
+        // Crisp 10pt corner HUD calibration reticles (inset 14pt, below 38pt drag bar)
+        float2 topCornerL = abs(pxPt - float2(14.0, 48.0));
+        float2 topCornerR = abs(pxPt - float2(res.x - 14.0, 48.0));
+        float2 botCornerL = abs(pxPt - float2(14.0, res.y - 14.0));
+        float2 botCornerR = abs(pxPt - float2(res.x - 14.0, res.y - 14.0));
+        float tickL = (smoothstep(1.1, 0.0, topCornerL.x) * step(pxPt.y, 58.0) * step(48.0, pxPt.y))
+                    + (smoothstep(1.1, 0.0, topCornerL.y) * step(pxPt.x, 24.0) * step(14.0, pxPt.x));
+        float tickR = (smoothstep(1.1, 0.0, topCornerR.x) * step(pxPt.y, 58.0) * step(48.0, pxPt.y))
+                    + (smoothstep(1.1, 0.0, topCornerR.y) * step(res.x - 24.0, pxPt.x) * step(pxPt.x, res.x - 14.0));
+        float tickBL = (smoothstep(1.1, 0.0, botCornerL.x) * step(res.y - 24.0, pxPt.y) * step(pxPt.y, res.y - 14.0))
+                     + (smoothstep(1.1, 0.0, botCornerL.y) * step(pxPt.x, 24.0) * step(14.0, pxPt.x));
+        float tickBR = (smoothstep(1.1, 0.0, botCornerR.x) * step(res.y - 24.0, pxPt.y) * step(pxPt.y, res.y - 14.0))
+                     + (smoothstep(1.1, 0.0, botCornerR.y) * step(res.x - 24.0, pxPt.x) * step(pxPt.x, res.x - 14.0));
+        float cornerTick = clamp(max(max(tickL, tickR), max(tickBL, tickBR)), 0.0, 1.0);
+        col += psiCyan * cornerTick * 0.28;
+
+        // Gentle obsidian edge vignette
+        float vig = smoothstep(1.88, 0.24, length(screenUv - 0.5) * 2.0);
+        col *= (0.72 + 0.28 * vig);
+
         float dither = (cuiHash21(pxPt + fract(u.time)) - 0.5) / 255.0;
         return float4(max(col + dither, float3(0.0)), 1.0);
     }
@@ -301,7 +382,12 @@ fragment float4 cui3dSlabFragment(
     }
     float aa = max(fwidth(d), 0.7);
 
-    // Kind 12: Zeron Clean Flat-Glass Rounded Rect (exact rounded corners, soft ambient drop shadow, uniform 1px hairline, optional fade gradient)
+    // Kind 12: Psionic × Zeron Electrochromic Switchglass & HUD Geometry
+    //   extra.w > 0.5 : vertical fade scrim (1.0 = top-to-bottom, 2.0 = bottom-to-top)
+    //   extra.x < 0.5 : Mode 0 — Electrochromic glass rounded rect + ice-cyan top specular catchlight
+    //   extra.x < 1.5 : Mode 1 — Psionic HUD Corner-Bracket Frame (chamfered/tight corners + 9pt L-brackets)
+    //   extra.x < 2.5 : Mode 2 — Chamfered Tactical Slate/Deck (45° chamfer + specular rim + optional L/R accent bar via extra.y: 1=left, 2=right)
+    //   extra.x >= 2.5: Mode 3 — Andor S2 Segmented 16-Tick Meter (BG3D-08; extra.y = fill fraction 0..1)
     if (kind > 11.5 && kind < 12.5) {
         // Optional vertical gradient fade mask (extra.w > 0.5: 1.0 = top-to-bottom fade, 2.0 = bottom-to-top fade)
         if (in.extra.w > 0.5) {
@@ -312,28 +398,108 @@ fragment float4 cui3dSlabFragment(
             return float4(in.fillColor.rgb, a);
         }
 
-        float fillMask = smoothstep(aa, -aa, d);
+        float hudMode = in.extra.x;
+
+        // Mode 3: Andor S2 Segmented Vertical Tick-Bar Meter (BG3D-08)
+        if (hudMode >= 2.5) {
+            float2 uv = (in.ptPos - in.rect.xy) / max(in.rect.zw, float2(1.0));
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard_fragment();
+            float segCount = max(8.0, min(20.0, floor(in.rect.z / 6.5)));
+            float sx = uv.x * segCount;
+            float idx = floor(sx);
+            float fx = fract(sx);
+            float fillFrac = clamp(in.extra.y, 0.0, 1.0);
+            float segMask = smoothstep(0.11, 0.17, fx) * smoothstep(0.89, 0.83, fx)
+                          * smoothstep(0.14, 0.22, uv.y) * smoothstep(0.86, 0.78, uv.y);
+            float isLit = step((idx + 0.35) / segCount, fillFrac);
+            float boxEdge = smoothstep(1.1, 0.0, abs(d + 0.5));
+            float3 trackBg = float3(0.012, 0.025, 0.048);
+            float3 dimSlot = in.fillColor.rgb;
+            float3 litCol = mix(in.accentColor.rgb, float3(0.86, 0.96, 1.0), 0.18);
+            float3 rgb = mix(trackBg, mix(dimSlot, litCol, isLit), segMask);
+            rgb += in.accentColor.rgb * boxEdge * 0.26;
+            float outA = max(0.82, max(segMask, boxEdge * 0.6)) * in.accentColor.a;
+            if (outA < 0.003) discard_fragment();
+            return float4(rgb, outA);
+        }
+
+        // Shape SDF: rounded rect (Mode 0), crisp 2pt tactical corner-bracket box (Mode 1), or 45° chamfered deck (Mode 2)
+        float dShape = d;
+        float chamferCut = 0.0;
+        if (hudMode >= 1.5) {
+            chamferCut = clamp(radius * 0.78, 3.0, min(11.0, min(halfSz.x, halfSz.y) * 0.42));
+            dShape = cuiSdChamferBox(lp, halfSz, chamferCut);
+        } else if (hudMode >= 0.5) {
+            float sharpR = min(2.0, min(halfSz.x, halfSz.y));
+            dShape = cuiSdRoundBox(lp, halfSz - sharpR, sharpR);
+        }
+        float aaS = max(fwidth(dShape), 0.7);
+        float fillMask = smoothstep(aaS, -aaS, dShape);
+
         float shadowBlur = in.params.y;
         float shadowA = 0.0;
         if (shadowBlur > 0.5) {
-            float2 sp = lp - float2(0.0, shadowBlur * 0.32);
-            float ds = cuiSdRoundBox(sp, halfSz - radius, radius);
-            shadowA = exp(-max(ds, 0.0) / max(shadowBlur * 0.42, 1.0)) * (1.0 - fillMask) * 0.44 * in.fillColor.a;
+            float2 sp = lp - float2(0.0, shadowBlur * 0.28);
+            float ds = (chamferCut > 0.5) ? cuiSdChamferBox(sp, halfSz, chamferCut) : cuiSdRoundBox(sp, halfSz - radius, radius);
+            shadowA = exp(-max(ds, 0.0) / max(shadowBlur * 0.40, 1.0)) * (1.0 - fillMask) * 0.46 * in.fillColor.a;
         }
 
-        float3 rgb = in.fillColor.rgb + float3(1.0) * (in.params.z * 0.055);
+        // Subtle Star Citizen Z-elevation outer cyan bloom on active/focused HUD cards (BG3D-01)
+        float bloomStrength = (hudMode >= 0.5) ? (0.08 + 0.14 * in.params.z + 0.07 * smoothstep(0.84, 1.0, in.extra.z)) : (0.06 * in.params.z);
+        float outerGlow = exp(-max(dShape, 0.0) * 0.24) * (1.0 - fillMask) * bloomStrength * in.accentColor.a;
+
+        // Subtle top-to-bottom electrochromic glass sheen inside the card
+        float topGrad = smoothstep(halfSz.y, -halfSz.y, lp.y);
+        float3 rgb = in.fillColor.rgb * (0.94 + 0.10 * topGrad) + in.accentColor.rgb * (in.params.z * 0.08);
         float bodyA = fillMask * in.fillColor.a;
 
-        // Uniform 1px inner hairline border (Zeron Dark: even all around, no bevel or top highlight)
+        // Uniform 1px structural hairline border
         float borderA = 0.0;
         if (in.extra.z > 0.005) {
-            float innerEdge = smoothstep(0.95, 0.0, abs(d + 0.5));
+            float innerEdge = smoothstep(0.95, 0.0, abs(dShape + 0.5));
             borderA = innerEdge * in.extra.z * in.accentColor.a;
         }
 
-        // Composite shadow behind body, border over body
-        float outA = bodyA + shadowA * (1.0 - bodyA);
-        float3 outRgb = (outA > 0.001) ? ((rgb * bodyA) / outA) : float3(0.0);
+        // Crisp ice-cyan top specular catchlight rim (unn-psionic-hud.html inset 0 1px 0 specular)
+        if (in.extra.z > 0.08 && halfSz.x > 16.0 && halfSz.y > 10.0) {
+            float edgeInset = max(chamferCut + 1.5, radius * 0.65);
+            float topRim = smoothstep(1.25, 0.0, abs(lp.y + halfSz.y - 0.85))
+                         * smoothstep(halfSz.x - edgeInset + 3.0, halfSz.x - edgeInset - 4.0, abs(lp.x))
+                         * fillMask;
+            float3 specIce = mix(in.accentColor.rgb, float3(0.73, 0.90, 0.99), 0.55);
+            rgb += specIce * topRim * (hudMode >= 0.5 ? 0.34 : 0.16);
+        }
+
+        // Mode 1: Luminous L-shaped corner brackets (`exp-bracket-frame` + `PSIONIC_TOKENS.corner`)
+        if (hudMode >= 0.5 && hudMode < 1.5 && halfSz.x > 26.0 && halfSz.y > 16.0) {
+            float arm = min(10.0, min(halfSz.x, halfSz.y) * 0.42);
+            float br = cuiCornerBrackets(lp, halfSz, arm, 1.35) * fillMask;
+            float3 brCol = mix(in.accentColor.rgb, float3(0.78, 0.95, 1.0), 0.35);
+            rgb = mix(rgb, brCol, br * 0.78);
+        }
+
+        // Mode 2: Optional 3px active edge bar (extra.y == 1.0 -> left bar Rocinante/UNN, extra.y == 2.0 -> right bar user slate)
+        if (hudMode >= 1.5 && halfSz.y > 12.0) {
+            if (in.extra.y > 0.5 && in.extra.y < 1.5) {
+                float leftBar = smoothstep(2.6, 0.8, lp.x + halfSz.x) * step(abs(lp.y), halfSz.y - chamferCut - 1.5) * fillMask;
+                rgb = mix(rgb, mix(in.accentColor.rgb, float3(0.80, 0.96, 1.0), 0.30), leftBar * 0.92);
+            } else if (in.extra.y >= 1.5) {
+                float rightBar = smoothstep(2.6, 0.8, halfSz.x - lp.x) * step(abs(lp.y), halfSz.y - chamferCut - 1.5) * fillMask;
+                rgb = mix(rgb, mix(in.accentColor.rgb, float3(0.80, 0.96, 1.0), 0.30), rightBar * 0.88);
+            }
+            // Subtle corner focus ticks on wide decks (composer pill / telemetry bar)
+            if (in.extra.z >= 0.88 && halfSz.x > 80.0 && halfSz.y > 18.0) {
+                float arm2 = min(9.0, halfSz.y * 0.36);
+                float br2 = cuiCornerBrackets(lp, halfSz, arm2, 1.25) * fillMask;
+                rgb = mix(rgb, mix(in.accentColor.rgb, float3(0.82, 0.96, 1.0), 0.42), br2 * 0.55);
+            }
+        }
+
+        // Composite shadow + cyan outer glow behind body, border over body
+        float bgA = max(shadowA, outerGlow);
+        float3 bgRgb = (outerGlow > shadowA * 0.35) ? (in.accentColor.rgb * (outerGlow / max(bgA, 0.001))) : float3(0.0);
+        float outA = bodyA + bgA * (1.0 - bodyA);
+        float3 outRgb = (outA > 0.001) ? ((rgb * bodyA + bgRgb * bgA * (1.0 - bodyA)) / outA) : float3(0.0);
         if (borderA > 0.002) {
             float nextA = borderA + outA * (1.0 - borderA);
             outRgb = (in.accentColor.rgb * borderA + outRgb * outA * (1.0 - borderA)) / max(nextA, 0.001);
@@ -343,7 +509,7 @@ fragment float4 cui3dSlabFragment(
         return float4(outRgb, outA);
     }
 
-    // Kind 13: Zeron Exact 8-Dash Elastic Working Spinner (ported from apps/zgx/ui/ds/status.luau)
+    // Kind 13: Psionic Entity-Core + Zeron 8-Dash Elastic Working Spinner (BG3D-11 + status.luau)
     if (kind > 12.5 && kind < 13.5) {
         float2 sz = in.rect.zw;
         float uScale = min(sz.x, sz.y) / 24.0;
@@ -383,14 +549,22 @@ fragment float4 cui3dSlabFragment(
             a = max(a, cov);
             lit = max(lit, g * cov);
         }
-        float outA = a * in.accentColor.a;
+
+        // Calm glowing Entity AI core dot at center (MI: Dead Reckoning BG3D-11)
+        float dCore = length(lp) - 2.35 * uScale;
+        float corePulse = (u.reducedMotion > 0.5) ? 0.85 : (0.76 + 0.24 * sin(u.time * 4.2));
+        float coreA = smoothstep(aa, -aa, dCore) * 0.92 * corePulse;
+        float coreGlow = exp(-max(dCore, 0.0) * 0.65) * 0.34 * corePulse;
+
+        float combinedA = clamp(max(a, coreA) + coreGlow, 0.0, 1.0);
+        float outA = combinedA * in.accentColor.a;
         if (outA < 0.003) discard_fragment();
-        float liftT = 0.6 * lit / max(a, 0.001);
-        float3 rgb = mix(in.accentColor.rgb, float3(1.0), liftT);
+        float liftT = clamp((0.6 * lit / max(a, 0.001)) + coreA * 0.55, 0.0, 1.0);
+        float3 rgb = mix(in.accentColor.rgb, float3(0.86, 0.97, 1.0), liftT);
         return float4(rgb, outA);
     }
 
-    // Kind 14: Zeron Exact Activity Tree Branch Connector (tree_line.luau: trunk=8.5, bend=6, tip=20)
+    // Kind 14: Psionic Circuit-Node Activity Tree Branch Connector (tree_line.luau: trunk=8.5, bend=6, tip=20 + node pip)
     if (kind > 13.5 && kind < 14.5) {
         float2 pLocal = in.ptPos - in.rect.xy;
         float mode = in.extra.x; // 0 = L-bend (last), 1 = T-branch (continuing), 2 = vertical trunk
@@ -399,6 +573,7 @@ fragment float4 cui3dSlabFragment(
         float bend = 6.0;
         float tipX = min(in.rect.z, 20.0);
         float dLine = 1e6;
+        float dPip = 1e6;
 
         if (mode > 1.5) {
             // Pure vertical trunk
@@ -416,15 +591,19 @@ fragment float4 cui3dSlabFragment(
                 dLine = min(dLine, length(pLocal - float2(trunkX + bend, midY)));
             }
             // Horizontal tip from (trunkX + bend, midY) to (tipX, midY)
-            dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX + bend, midY), float2(tipX, midY)));
+            dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX + bend, midY), float2(tipX - 1.2, midY)));
+            dPip = length(pLocal - float2(tipX - 1.0, midY)) - 1.35;
             if (mode > 0.5) {
                 // Continuing lower vertical trunk
                 dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX, max(0.0, midY - bend)), float2(trunkX, in.rect.w)));
             }
         }
         float strokeA = smoothstep(0.95, 0.15, dLine) * in.accentColor.a;
-        if (strokeA < 0.003) discard_fragment();
-        return float4(in.accentColor.rgb, strokeA);
+        float pipA = smoothstep(0.75, -0.15, dPip) * min(1.0, in.accentColor.a * 1.9);
+        float outA = max(strokeA, pipA);
+        if (outA < 0.003) discard_fragment();
+        float3 rgb = mix(in.accentColor.rgb, float3(0.76, 0.95, 1.0), pipA * 0.65);
+        return float4(rgb, outA);
     }
 
     // Kind 15: Zeron Crisp Vector UI Icons (1px-1.5px stroke SDF icons, retina-sharp at any scale)

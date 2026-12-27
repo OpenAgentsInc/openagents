@@ -557,10 +557,10 @@ extension PureGpuDesktopEngine {
         // ---- 1. Group Header (26pt tall, transparent, zero card border — activity.luau:1262-1314) ----
         let slotY = curY + floor((hdrH - ZeronTreeMetrics.loader) * 0.5)
         if group.isLive {
-            pushSlab(colX, slotY, ZeronTreeMetrics.loader, ZeronTreeMetrics.loader, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
+            pushSlab(colX, slotY, ZeronTreeMetrics.loader, ZeronTreeMetrics.loader, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
         } else {
             let chevAngle = group.openAnim * (Float.pi * 0.5)
-            pushSlab(colX + 2, curY + floor((hdrH - 12.0) * 0.5), 12, 12, streamClip, .zero, ZeronDark.withAlpha(hdrHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
+            pushSlab(colX + 2, curY + floor((hdrH - 12.0) * 0.5), 12, 12, streamClip, .zero, ZeronDark.withAlpha(hdrHov ? ZeronDark.accentBright : ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
         }
 
         let summaryX = colX + ZeronTreeMetrics.loader + 8.0 // colX + 24
@@ -639,9 +639,9 @@ extension PureGpuDesktopEngine {
                     defaultFollowTail: true
                 )
 
-                // Subtle recessed surface when scrollable so user immediately sees it's a scrollable reasoning window
+                // Subtle recessed Psionic switchglass well when scrollable
                 if inner.maxScrollY > 0.5 {
-                    pushSlab(textX - 6, vpTop + 1, vpW + 6, max(1, vpH - 2), treeClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, 0.72 * treeA), ZeronDark.withAlpha(ZeronDark.borderSubtle, treeA), 7, 0, 0, 12, 0, 0, 0.8, 0)
+                    pushSlab(textX - 6, vpTop + 1, vpW + 6, max(1, vpH - 2), treeClip, ZeronDark.withAlpha(ZeronDark.wellSunken, 0.80 * treeA), ZeronDark.withAlpha(ZeronDark.border, treeA), 6, 0, 0, 12, 0, 0, 0.85, 0)
                 }
 
                 let thoughtClip = SIMD4<Float>(
@@ -678,8 +678,8 @@ extension PureGpuDesktopEngine {
                     let thumbH = max(16.0, trackH * (vpH / max(m.contentH, 1.0)))
                     let scrollFrac = inner.scrollY / max(inner.maxScrollY, 0.001)
                     let thumbY = trackTop + (trackH - thumbH) * scrollFrac
-                    let thumbCol = inner.isFollowingTail ? ZeronDark.textDisabled : ZeronDark.textSecondary
-                    pushSlab(colX + colW - 5.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(thumbCol, treeA), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
+                    let thumbCol = inner.isFollowingTail ? ZeronDark.accent : ZeronDark.accentBright
+                    pushSlab(colX + colW - 5.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(thumbCol, 0.75 * treeA), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
                 }
 
                 let isHov = (currentHoveredHit == .zeratulToggle(row.itemIndex))
@@ -717,19 +717,20 @@ extension PureGpuDesktopEngine {
             let cardH = isOpenCard ? max(ZeronTreeMetrics.rowButton, rowH - 1.0 - ZeronTreeMetrics.expandedBottomPad * row.expandAnim) : ZeronTreeMetrics.rowButton
 
             if isOpenCard {
-                pushSlab(cardX, cardY, cardW, cardH, treeClip, ZeronDark.withAlpha(ZeronDark.wellSunken, treeA), ZeronDark.withAlpha(ZeronDark.border, treeA), 10, 0, 0, 12, 0, 0, 0.9, 0)
-                pushSlab(cardX + 1, cardY + 1, cardW - 2, ZeronTreeMetrics.rowButton - 1, treeClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, treeA), .zero, 9, 0, 0, 12, 0, 0, 0, 0)
+                let openBorder = row.isFailed ? ZeronDark.danger : ZeronDark.borderStrong
+                pushSlab(cardX, cardY, cardW, cardH, treeClip, ZeronDark.withAlpha(ZeronDark.wellSunken, treeA), ZeronDark.withAlpha(openBorder, 0.75 * treeA), 8, 0, 0, 12, 1.0, 0, 0.90, 0)
+                pushSlab(cardX + 1, cardY + 1, cardW - 2, ZeronTreeMetrics.rowButton - 1, treeClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, treeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
                 pushSlab(cardX + 1, cardY + ZeronTreeMetrics.rowButton, cardW - 2, 1, treeClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, treeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
             } else if isHov && row.hasExpandableDetail {
-                pushSlab(cardX, cardY, cardW, ZeronTreeMetrics.rowButton, treeClip, ZeronDark.withAlpha(ZeronDark.hoverWash, treeA), .zero, 7, 0, 0, 12, 0, 0, 0, 0)
+                pushSlab(cardX, cardY, cardW, ZeronTreeMetrics.rowButton, treeClip, ZeronDark.withAlpha(ZeronDark.hoverWash, treeA), ZeronDark.withAlpha(ZeronDark.border, treeA), 5, 0, 0, 12, 2.0, 0, 0.65, 0)
             }
 
             let iconX = colX + ZeronTreeMetrics.glyphLeft
             let iconY = cardY + floor((ZeronTreeMetrics.rowButton - 14.0) * 0.5)
             if row.isRunning {
-                pushSlab(iconX, iconY, 14, 14, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, treeA), 0, 0, 0, 13, 0, 0, 0, 0)
+                pushSlab(iconX, iconY, 14, 14, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.accentBright, treeA), 0, 0, 0, 13, 0, 0, 0, 0)
             } else {
-                let iconCol = row.isFailed ? ZeronDark.danger : ZeronDark.textSecondary
+                let iconCol = row.isFailed ? ZeronDark.danger : ZeronDark.accent
                 pushSlab(iconX, iconY, 14, 14, treeClip, .zero, ZeronDark.withAlpha(iconCol, treeA), 0, 0, 0, 15, row.activityKind.icon.rawValue, 0, 0, 0)
             }
 
@@ -830,7 +831,7 @@ extension PureGpuDesktopEngine {
                         let thumbH = max(16.0, trackH * (bodyViewportH / max(bodyContentH, 1.0)))
                         let scrollFrac = inner.scrollY / max(inner.maxScrollY, 0.001)
                         let thumbY = trackTop + (trackH - thumbH) * scrollFrac
-                        pushSlab(cardX + cardW - 6.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(ZeronDark.textTertiary, ba), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
+                        pushSlab(cardX + cardW - 6.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(ZeronDark.accent, 0.72 * ba), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
                     }
                 }
                 if !row.detailFooterText.isEmpty && bodyBottom + 4.0 < treeClip.w {

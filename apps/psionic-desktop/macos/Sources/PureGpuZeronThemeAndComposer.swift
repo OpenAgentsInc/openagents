@@ -1,56 +1,59 @@
 import AppKit
 import Foundation
 
-// MARK: - Zeron ZGX v0.3.39 Dark Theme Tokens (`apps/zgx/ui/ds/themes/zeron-dark.json`)
+// MARK: - Psionic × UNN Sci-Fi HUD Tokens over Zeron ZGX Ergonomic Base
+// Grounded in `packages/ui/src/Theme.ts` (`PSIONIC_TOKENS`) + `~/work/re/huds/` (UNN / Halo Wars 2 / Oblivion / Star Citizen / Andor S2)
 
 enum ZeronDark {
-    static let window       = SIMD4<Float>(0.055, 0.055, 0.063, 1.0)   // #0e0e10
-    static let composerBg   = SIMD4<Float>(0.094, 0.094, 0.106, 0.96)  // #18181b
-    static let composerEdge = SIMD4<Float>(0.780, 0.824, 0.871, 0.14)  // #c7d2de17+
-    static let menuSolid    = SIMD4<Float>(0.110, 0.110, 0.122, 0.97)  // #1c1c1f
-    static let overlay      = SIMD4<Float>(0.106, 0.106, 0.118, 0.95)  // #1b1b1ee0
-    static let cardBg       = SIMD4<Float>(0.078, 0.078, 0.090, 0.96)  // #141417
-    static let wellSunken   = SIMD4<Float>(0.043, 0.043, 0.051, 0.98)  // #0b0b0d
-    static let bubbleBg     = SIMD4<Float>(1.000, 1.000, 1.000, 0.068) // #ffffff0f raised user bubble
-    static let surfaceBase  = SIMD4<Float>(1.000, 1.000, 1.000, 0.036) // #ffffff08
-    static let hoverWash    = SIMD4<Float>(1.000, 1.000, 1.000, 0.065) // #ffffff0d
-    static let selectedWash = SIMD4<Float>(1.000, 1.000, 1.000, 0.115) // #ffffff1c
+    static let window       = SIMD4<Float>(0.012, 0.022, 0.042, 1.0)   // Deep obsidian-navy void #03060B
+    static let composerBg   = SIMD4<Float>(0.027, 0.055, 0.102, 0.93)  // UNN electrochromic switchglass #070E1A
+    static let composerEdge = SIMD4<Float>(0.420, 0.765, 0.847, 0.36)  // PSIONIC_TOKENS.tint #6BC3D8
+    static let menuSolid    = SIMD4<Float>(0.031, 0.059, 0.110, 0.96)  // Elevated switchglass overlay #080F1C
+    static let overlay      = SIMD4<Float>(0.027, 0.052, 0.098, 0.94)  // Tactical glass panel
+    static let cardBg       = SIMD4<Float>(0.025, 0.049, 0.092, 0.90)  // Recessed HUD card #060D17
+    static let wellSunken   = SIMD4<Float>(0.014, 0.028, 0.054, 0.95)  // Deep telemetry well #04070E
+    static let bubbleBg     = SIMD4<Float>(0.051, 0.114, 0.196, 0.76)  // UNN blue-glass user prompt slate
+    static let surfaceBase  = SIMD4<Float>(0.220, 0.741, 0.973, 0.060) // Subtle cyan glass wash
+    static let hoverWash    = SIMD4<Float>(0.220, 0.741, 0.973, 0.125) // Cyan Z-elevation hover tint
+    static let selectedWash = SIMD4<Float>(0.220, 0.741, 0.973, 0.210) // Active cyan selection fill
 
-    static let border       = SIMD4<Float>(1.000, 1.000, 1.000, 0.10)  // #ffffff12
-    static let borderSubtle = SIMD4<Float>(1.000, 1.000, 1.000, 0.06)  // #ffffff0a
-    static let borderStrong = SIMD4<Float>(1.000, 1.000, 1.000, 0.22)  // #ffffff2e
-    static let treeLine     = SIMD4<Float>(1.000, 1.000, 1.000, 0.15)  // tree_line.luau
+    static let border       = SIMD4<Float>(0.420, 0.765, 0.847, 0.28)  // PSIONIC_TOKENS.border
+    static let borderSubtle = SIMD4<Float>(0.420, 0.765, 0.847, 0.14)  // Fine HUD structural hairline
+    static let borderStrong = SIMD4<Float>(0.498, 0.847, 1.000, 0.78)  // Electric ice-cyan active rim #7FD8FF
+    static let treeLine     = SIMD4<Float>(0.420, 0.765, 0.847, 0.34)  // UNN circuit-node activity branch
 
-    static let textPrimary   = SIMD4<Float>(0.929, 0.929, 0.937, 1.0)  // #ededef
-    static let textSecondary = SIMD4<Float>(0.929, 0.929, 0.937, 0.62)
-    static let textTertiary  = SIMD4<Float>(0.929, 0.929, 0.937, 0.44)
-    static let textDisabled  = SIMD4<Float>(0.929, 0.929, 0.937, 0.28)
+    static let textPrimary   = SIMD4<Float>(0.945, 0.965, 0.985, 1.0)  // Crisp cool glacier-white #F1F6FB
+    static let textSecondary = SIMD4<Float>(0.686, 0.816, 0.910, 0.80) // UNN ice-slate secondary
+    static let textTertiary  = SIMD4<Float>(0.478, 0.651, 0.780, 0.62) // Technical telemetry cyan-grey
+    static let textDisabled  = SIMD4<Float>(0.360, 0.502, 0.620, 0.42) // Dim coordinate readout
 
-    static let primaryBg    = SIMD4<Float>(0.925, 0.925, 0.933, 1.0)   // #ececee
-    static let primaryHover = SIMD4<Float>(1.000, 1.000, 1.000, 1.0)   // #ffffff
-    static let primaryInk   = SIMD4<Float>(0.043, 0.043, 0.047, 1.0)   // #0b0b0c
+    static let primaryBg    = SIMD4<Float>(0.055, 0.145, 0.208, 0.98)  // PSIONIC_TOKENS.sendBg #0E2535
+    static let primaryHover = SIMD4<Float>(0.086, 0.220, 0.314, 1.00)  // Illuminated cyan-glass button
+    static let primaryInk   = SIMD4<Float>(0.624, 0.859, 0.929, 1.00)  // PSIONIC_TOKENS.sendFg #9FDBED
 
-    static let accent       = SIMD4<Float>(0.573, 0.467, 0.690, 1.0)   // #9277b0 dusk violet
-    static let accentWash   = SIMD4<Float>(0.573, 0.467, 0.690, 0.20)
-    static let success      = SIMD4<Float>(0.204, 0.827, 0.600, 1.0)   // #34d399 emerald-400
-    static let successWash  = SIMD4<Float>(0.204, 0.827, 0.600, 0.14)
-    static let warning      = SIMD4<Float>(0.980, 0.800, 0.082, 1.0)   // #facc15 amber
-    static let warningWash  = SIMD4<Float>(0.980, 0.800, 0.082, 0.14)
-    static let danger       = SIMD4<Float>(0.973, 0.443, 0.443, 1.0)   // #f87171 red-400
-    static let dangerWash   = SIMD4<Float>(0.973, 0.443, 0.443, 0.15)
-    static let info         = SIMD4<Float>(0.376, 0.647, 0.980, 1.0)   // #60a5fa blue-400
+    static let accent       = SIMD4<Float>(0.420, 0.765, 0.847, 1.0)   // PSIONIC_TOKENS.tint #6BC3D8
+    static let accentBright = SIMD4<Float>(0.498, 0.847, 1.000, 1.0)   // Electric ice-cyan #7FD8FF
+    static let accentWash   = SIMD4<Float>(0.420, 0.765, 0.847, 0.18)
+    static let violet       = SIMD4<Float>(0.769, 0.655, 0.906, 1.0)   // PSIONIC_TOKENS.synKeyword #C4A7E7
+    static let success      = SIMD4<Float>(0.290, 0.871, 0.502, 1.0)   // PSIONIC_TOKENS.semOk #4ADE80
+    static let successWash  = SIMD4<Float>(0.290, 0.871, 0.502, 0.15)
+    static let warning      = SIMD4<Float>(0.898, 0.663, 0.298, 1.0)   // PSIONIC_TOKENS.accentWarm #E5A94C (Halo Wars 2 amber)
+    static let warningWash  = SIMD4<Float>(0.898, 0.663, 0.298, 0.16)
+    static let danger       = SIMD4<Float>(0.941, 0.392, 0.345, 1.0)   // PSIONIC_TOKENS.semAlert #F06458 (Andor S2 alert red)
+    static let dangerWash   = SIMD4<Float>(0.941, 0.392, 0.345, 0.17)
+    static let info         = SIMD4<Float>(0.447, 0.812, 0.894, 1.0)   // PSIONIC_TOKENS.synType #72CFE4
 
-    // Tailwind 300 pastel syntax palette from zeron-dark.json
+    // Canonical PSIONIC_TOKENS syntax palette (`packages/ui/src/Theme.ts`)
     static func syntax(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
         switch c {
-        case .keyword:      return SIMD4<Float>(0.769, 0.710, 0.992, alpha) // violet.300 #c4b5fd
-        case .functionName: return SIMD4<Float>(0.576, 0.773, 0.992, alpha) // blue.300   #93c5fd
-        case .typeName:     return SIMD4<Float>(0.988, 0.827, 0.302, alpha) // amber.300  #fcd34d
-        case .stringLit:    return SIMD4<Float>(0.525, 0.937, 0.675, alpha) // green.300  #86efac
-        case .numberLit:    return SIMD4<Float>(0.992, 0.729, 0.455, alpha) // orange.300 #fdba74
-        case .comment:      return SIMD4<Float>(0.929, 0.929, 0.937, 0.46 * alpha)
-        case .punct:        return SIMD4<Float>(0.929, 0.929, 0.937, 0.52 * alpha)
-        case .plain:        return SIMD4<Float>(0.929, 0.929, 0.937, 0.90 * alpha)
+        case .keyword:      return SIMD4<Float>(0.769, 0.655, 0.906, alpha) // synKeyword  #c4a7e7
+        case .functionName: return SIMD4<Float>(0.659, 0.835, 0.898, alpha) // synFn       #a8d5e5
+        case .typeName:     return SIMD4<Float>(0.447, 0.812, 0.894, alpha) // synType     #72cfe4
+        case .stringLit:    return SIMD4<Float>(0.525, 0.831, 0.643, alpha) // synString   #86d4a4
+        case .numberLit:    return SIMD4<Float>(0.910, 0.690, 0.329, alpha) // synNumber   #e8b054
+        case .comment:      return SIMD4<Float>(0.478, 0.608, 0.710, 0.68 * alpha)
+        case .punct:        return SIMD4<Float>(0.560, 0.720, 0.830, 0.62 * alpha)
+        case .plain:        return SIMD4<Float>(0.918, 0.945, 0.972, 0.92 * alpha)
         }
     }
 
@@ -379,7 +382,6 @@ extension PureGpuDesktopEngine {
         let pillH = minimalChat.zeronComposerH
         let footerY = vh - bottomMargin - footerH + riseOffset
         let pillY = footerY - 8 - pillH
-        let pillRadius: Float = (pillH <= 54) ? (pillH * 0.5) : 18.0
 
         // Floating Jump-to-Latest circular button (`↓`) when scrolled up
         if !minimalChat.isFollowingTail && minimalChat.maxScrollY > 40 && !tbenchWorkbench.isOpen {
@@ -392,15 +394,16 @@ extension PureGpuDesktopEngine {
             registerHit(.zeronJumpLatest, jX, jY, jSz, jSz, .button, "Jump to latest")
         }
 
-        // Outer Zeron Floating Composer Pill (Kind 12: flat glass #18181b, ambient shadow, cool hairline)
-        let borderStrength: Float = isComposerFocused ? 1.0 : 0.65
+        // Outer Psionic Chamfered Switchglass Composer Deck (Kind 12 Mode 2: 45° chamfer, ice-cyan specular rim, corner reticles on focus)
+        let borderStrength: Float = isComposerFocused ? 1.0 : 0.72
         let edgeColor = isComposerFocused ? ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA) : ZeronDark.withAlpha(ZeronDark.composerEdge, fadeA)
+        let deckChamfer: Float = (pillH <= 54) ? 12.0 : 11.0
         pushSlab(
             colX, pillY, colW, pillH,
             fullClip,
             ZeronDark.withAlpha(ZeronDark.composerBg, fadeA),
             edgeColor,
-            pillRadius, 22, 0, 12, 0, 0, borderStrength, 0
+            deckChamfer, 22, isComposerFocused ? 0.12 : 0.0, 12, 2.0, 0, borderStrength, 0
         )
 
         // Docked live approval header inside expanded composer
@@ -454,15 +457,20 @@ extension PureGpuDesktopEngine {
         pushSlab(micX + 6, bottomRowY + 6, 16, 16, fullClip, .zero, ZeronDark.withAlpha(micInk, fadeA), 0, 0, 0, 15, ZeronIconId.microphone.rawValue, 0, 0, 0)
         registerHit(.zeronComposerVoice, micX, bottomRowY, ctrlSz, ctrlSz, .button, "Toggle voice input")
 
-        // Trailing Primary Near-White Send / Stop Circle Button (`#ececee` bg, `#0b0b0c` glyph)
+        // Trailing Psionic Cyan-Glass Send / Crimson Stop Tactical Action Button (`PSIONIC_TOKENS.sendBg/sendFg`)
         let showStop = (minimalChat.mode == .live && zeratulTurnStatus == "running" && !hasText)
         let sendActive = showStop || hasText || minimalChat.sendFlashAnim > 0.1
         let sendHov: Float = currentHoveredHit == .sendButton ? 1.0 : 0.0
         let sendBg: SIMD4<Float> = showStop
-            ? ZeronDark.primaryBg
-            : (sendActive ? (sendHov > 0.5 ? ZeronDark.primaryHover : ZeronDark.primaryBg) : SIMD4<Float>(1, 1, 1, 0.10))
-        let sendGlyphInk: SIMD4<Float> = sendActive ? ZeronDark.primaryInk : ZeronDark.textTertiary
-        pushSlab(sendX, sendY, sendSz, sendSz, fullClip, ZeronDark.withAlpha(sendBg, fadeA), .zero, sendSz * 0.5, 0, minimalChat.sendFlashAnim * 0.25, 12, 0, 0, 0, 0)
+            ? ZeronDark.dangerWash
+            : (sendActive ? (sendHov > 0.5 ? ZeronDark.primaryHover : ZeronDark.primaryBg) : ZeronDark.surfaceBase)
+        let sendEdge: SIMD4<Float> = showStop
+            ? ZeronDark.danger
+            : (sendActive ? ZeronDark.accentBright : ZeronDark.borderSubtle)
+        let sendGlyphInk: SIMD4<Float> = showStop
+            ? ZeronDark.danger
+            : (sendActive ? ZeronDark.primaryInk : ZeronDark.textTertiary)
+        pushSlab(sendX, sendY, sendSz, sendSz, fullClip, ZeronDark.withAlpha(sendBg, fadeA), ZeronDark.withAlpha(sendEdge, fadeA), 7, 0, minimalChat.sendFlashAnim * 0.35 + sendHov * 0.25, 12, 2.0, 0, sendActive ? 0.95 : 0.55, 0)
         let sendIcon: ZeronIconId = showStop ? .stopSquare : .arrowUp
         pushSlab(sendX + 8, sendY + 8, 16, 16, fullClip, .zero, ZeronDark.withAlpha(sendGlyphInk, fadeA), 0, 0, 0, 15, sendIcon.rawValue, 0, 0, 0)
         registerHit(.sendButton, sendX, sendY, sendSz, sendSz, .button, showStop ? "Stop" : "Send")
@@ -509,7 +517,7 @@ extension PureGpuDesktopEngine {
             let caretX = min(max(((textOriginX + caretAdvancePt - scrollOffset) * dpr).rounded() / dpr, textOriginX), textRightEdge - 4)
             let blinkVisible = reducedMotion || (sin(Float(simClock) * 6.0) >= -0.20)
             if blinkVisible {
-                pushSlab(caretX, caretY, 1.6, caretH, textClip, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), .zero, 0.8, 0, 0, 6, 0, 0, 0, 0)
+                pushSlab(caretX, caretY, 1.8, caretH, textClip, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), .zero, 0.8, 0, 0, 6, 0, 0, 0, 0)
             }
         }
 
@@ -564,11 +572,11 @@ extension PureGpuDesktopEngine {
         } else {
             tbChipLbl = "TBench"
         }
-        let tbChipW = min(260, atlas.measureWidth(tbChipLbl, style: .sansSmall) + 28)
+        let tbChipW = min(310, atlas.measureWidth(tbChipLbl, style: .sansSmall) + 30)
         let tbHov: Float = (currentHoveredHit == .tbenchChip || tbenchWorkbench.isOpen) ? 1.0 : 0.0
-        let tbFill = tbenchWorkbench.isOpen ? ZeronDark.accentWash : (tbHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase)
-        let tbEdge = tbenchWorkbench.isOpen ? ZeronDark.accent : ZeronDark.borderSubtle
-        pushSlab(leftX, footerY + 1, tbChipW, 24, fullClip, ZeronDark.withAlpha(tbFill, fadeA), ZeronDark.withAlpha(tbEdge, fadeA), 6, 0, 0, 12, 0, 0, 0.8, 0)
+        let tbFill = tbenchWorkbench.isOpen ? ZeronDark.selectedWash : (tbHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase)
+        let tbEdge = tbenchWorkbench.isOpen ? ZeronDark.accentBright : (warmCount > 0 ? ZeronDark.withAlpha(ZeronDark.success, 0.45) : ZeronDark.border)
+        pushSlab(leftX, footerY + 1, tbChipW, 24, fullClip, ZeronDark.withAlpha(tbFill, fadeA), ZeronDark.withAlpha(tbEdge, fadeA), 5, 0, tbHov * 0.2, 12, 2.0, 0, 0.85, 0)
         let tbInk = tbenchWorkbench.isOpen ? ZeronDark.textPrimary : (warmCount > 0 ? ZeronDark.success : ZeronDark.textSecondary)
         pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(tbInk, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
         pushText(tbChipLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(tbenchWorkbench.isOpen ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), SIMD4<Float>(leftX, footerY, leftX + tbChipW - 4, footerY + 26), 0)
@@ -607,7 +615,7 @@ extension PureGpuDesktopEngine {
             let ry = pillY - rh - 8
             minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(rx), y: CGFloat(ry), width: CGFloat(rw), height: CGFloat(rh))
             let popClip = SIMD4<Float>(rx + 8, ry + 4, rx + rw - 8, ry + rh - 4)
-            pushSlab(rx, ry, rw, rh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(rx, ry, rw, rh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(dirty ? ZeronDark.warning : ZeronDark.borderStrong, fadeA), 10, 22, 0, 12, 1.0, 0, 0.88, 0)
 
             let s = fenixSandbox.summary
             let title = "\(repoShort) · \(s.shortSha)"
@@ -647,13 +655,14 @@ extension PureGpuDesktopEngine {
             let cx = colX + colW - cw
             let cy = pillY - ch - 8
             minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(cx), y: CGFloat(cy), width: CGFloat(cw), height: CGFloat(ch))
-            pushSlab(cx, cy, cw, ch, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 20, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(cx, cy, cw, ch, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 20, 0, 12, 1.0, 0, 0.88, 0)
             pushText("Context window", cx + 12, cy + 20, .sansSmall, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), fullClip, 0)
             let pctStr = "\(Int((ctxFrac * 100).rounded()))%"
             pushText(pctStr, cx + cw - 12 - atlas.measureWidth(pctStr, style: .monoStat), cy + 20, .monoStat, ZeronDark.withAlpha(ctxInk, fadeA), fullClip, 0)
-            pushSlab(cx + 12, cy + 30, cw - 24, 4, fullClip, ZeronDark.withAlpha(ZeronDark.border, fadeA), .zero, 2, 0, 0, 6, 0, 0, 0, 0)
-            pushSlab(cx + 12, cy + 30, max(4, (cw - 24) * ctxFrac), 4, fullClip, ZeronDark.withAlpha(ctxInk, fadeA), .zero, 2, 0, 0, 6, 0, 0, 0, 0)
-            pushText("\(usedTok) / 128,000 tokens", cx + 12, cy + 52, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), fullClip, 0)
+            // Andor S2 Segmented Tick-Bar Meter (Kind 12 Mode 3, BG3D-08)
+            let meterCol = ctxFrac >= 0.9 ? ZeronDark.danger : (ctxFrac >= 0.75 ? ZeronDark.warning : ZeronDark.accentBright)
+            pushSlab(cx + 12, cy + 27, cw - 24, 11, fullClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(meterCol, fadeA), 2, 0, 0, 12, 3.0, max(ctxFrac, 0.04), 0.7, 0)
+            pushText("\(usedTok) / 128,000 tokens", cx + 12, cy + 54, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), fullClip, 0)
         }
 
         if minimalChat.zeronAddMenuOpen {
@@ -667,7 +676,7 @@ extension PureGpuDesktopEngine {
             let mx = colX
             let my = pillY - mh - 8
             minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(mx), y: CGFloat(my), width: CGFloat(mw), height: CGFloat(mh))
-            pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 22, 0, 12, 1.0, 0, 0.88, 0)
             for (idx, entry) in items.enumerated() {
                 let ry = my + 6 + Float(idx) * 32
                 let hov = currentHoveredHit == .zeronPopoverAction(idx)
@@ -690,12 +699,12 @@ extension PureGpuDesktopEngine {
             let mx = colX + colW - mw
             let my = pillY - mh - 8
             minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(mx), y: CGFloat(my), width: CGFloat(mw), height: CGFloat(mh))
-            pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 22, 0, 12, 1.0, 0, 0.88, 0)
             for (idx, item) in items.enumerated() {
                 let ry = my + 6 + Float(idx) * 34
                 let hov = currentHoveredHit == .zeronPopoverAction(idx)
                 if hov || item.2 {
-                    pushSlab(mx + 6, ry, mw - 12, 32, fullClip, ZeronDark.withAlpha(item.2 ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 7, 0, 0, 12, 0, 0, 0, 0)
+                    pushSlab(mx + 6, ry, mw - 12, 32, fullClip, ZeronDark.withAlpha(item.2 ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), ZeronDark.withAlpha(item.2 ? ZeronDark.accentBright : ZeronDark.border, fadeA), 5, 0, 0, 12, 2.0, item.2 ? 1.0 : 0.0, item.2 ? 0.7 : 0.35, 0)
                 }
                 pushText(item.0, mx + 14, ry + 20, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
                 let rw = atlas.measureWidth(item.1, style: .monoStat)
@@ -746,8 +755,8 @@ extension PureGpuDesktopEngine {
         let popY = anchorBottomY - popH
         minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(popX), y: CGFloat(popY), width: CGFloat(popW), height: CGFloat(popH))
 
-        // Elevated flat-glass overlay card
-        pushSlab(popX, popY, popW, popH, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 14, 26, 0, 12, 0, 0, 0.90, 0)
+        // Elevated Psionic Corner-Bracket Switchglass Workbench Card (Kind 12 Mode 1)
+        pushSlab(popX, popY, popW, popH, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 26, 0, 12, 1.0, 0, 0.92, 0)
 
         // Header Row: Terminal icon + Title + Runtime Warmth Summary + Prewarm + Close
         pushSlab(popX + 14, popY + 13, 16, 16, fullClip, .zero, ZeronDark.withAlpha(ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
@@ -816,7 +825,7 @@ extension PureGpuDesktopEngine {
                 let isSel = (ri == tbenchWorkbench.selectedIndex)
                 let isHov = (currentHoveredHit == .tbenchTaskRow(ri))
                 if isSel || isHov {
-                    pushSlab(popX + 10, ry + 1, popW - 20, rowH - 3, listClip, ZeronDark.withAlpha(isHov ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 8, 0, 0, 12, 0, 0, 0, 0)
+                    pushSlab(popX + 10, ry + 1, popW - 20, rowH - 3, listClip, ZeronDark.withAlpha(isHov ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), ZeronDark.withAlpha(isSel ? ZeronDark.accentBright : ZeronDark.border, fadeA), 5, 0, 0, 12, 2.0, isSel ? 1.0 : 0.0, isSel ? 0.65 : 0.35, 0)
                 }
 
                 // Right-aligned Warmth Pill

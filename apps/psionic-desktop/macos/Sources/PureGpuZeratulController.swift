@@ -1824,6 +1824,7 @@ extension PureGpuDesktopEngine {
         offsetY: Float,
         clip: SIMD4<Float>,
         cAccent: SIMD4<Float>,
+        psionicHud: Bool = false,
         alphaForToken: (Int) -> Float,
         pushSlab: (Float, Float, Float, Float, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, Float, Float, Float, Float, Float, Float, Float, Float) -> Void
     ) {
@@ -1834,6 +1835,21 @@ extension PureGpuDesktopEngine {
             let ry = offsetY + td.rect.y
             let rw = td.rect.z
             let rh = td.rect.w
+            if psionicHud {
+                switch td.kind {
+                case .outerBox:
+                    pushSlab(rx, ry, rw, rh, clip, ZeronDark.withAlpha(ZeronDark.cardBg, a), ZeronDark.withAlpha(ZeronDark.border, a), 6, 0, 0, 12, 1.0, 0, 0.88 * a, 0)
+                case .headerBand:
+                    pushSlab(rx + 1, ry + 1, max(0, rw - 2), max(0, rh - 1), clip, ZeronDark.withAlpha(ZeronDark.surfaceBase, 1.35 * a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                case .zebraRow:
+                    pushSlab(rx + 1, ry, max(0, rw - 2), rh, clip, ZeronDark.withAlpha(ZeronDark.surfaceBase, 0.52 * a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                case .headerDivider:
+                    pushSlab(rx + 1, ry, max(0, rw - 2), rh, clip, ZeronDark.withAlpha(ZeronDark.border, a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                case .rowDivider, .colDivider:
+                    pushSlab(rx, ry, rw, rh, clip, ZeronDark.withAlpha(ZeronDark.borderSubtle, a), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                }
+                continue
+            }
             switch td.kind {
             case .outerBox:
                 let f = PureGpuTableTheme.outerBoxFill
