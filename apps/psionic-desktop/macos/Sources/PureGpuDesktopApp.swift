@@ -709,7 +709,7 @@ struct SelfTestReceipt: Codable {
     let zeratulReducerAndBurstCoalesceVerified: Bool
     let onboardingChecklistVerified: Bool
     let minimalChatShowcaseVerified: Bool
-    let wanixSandboxVerified: Bool
+    let fenixSandboxVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -839,7 +839,7 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outOnboardingDonePng = ""
     var outMinimalChatPng = ""
     var outLiveMinimalPng = ""
-    var outWanixPng = ""
+    var outFenixPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -858,8 +858,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outMinimalChatPng = args[idx + 1]; idx += 1 }
         case "--out-live-minimal-png":
             if idx + 1 < args.count { outLiveMinimalPng = args[idx + 1]; idx += 1 }
-        case "--out-wanix-png":
-            if idx + 1 < args.count { outWanixPng = args[idx + 1]; idx += 1 }
+        case "--out-fenix-png":
+            if idx + 1 < args.count { outFenixPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1363,13 +1363,13 @@ private func runSelfTest(args: [String]) -> Int32 {
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk
     }
 
-    // 3e. Verify Wanix OARP1 compressed repo pack, CoW overlay, unified diff, patch export, Code-Mode JS & reset
-    var wanixOk = false
+    // 3e. Verify Fenix OARP1 compressed repo pack, CoW overlay, unified diff, patch export, Code-Mode JS & reset
+    var fenixOk = false
     if let wxEng = PureGpuDesktopEngine(dpr: dpr) {
         let tmpWxRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("psionic-desktop-wanix-selftest-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("psionic-desktop-fenix-selftest-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmpWxRoot) }
-        wxEng.wanixSandbox = DesktopWanixSandbox(
+        wxEng.fenixSandbox = DesktopFenixSandbox(
             workspacesRoot: tmpWxRoot.appendingPathComponent("workspaces", isDirectory: true),
             cachesRoot: tmpWxRoot.appendingPathComponent("repo-packs", isDirectory: true),
             patchesRoot: tmpWxRoot.appendingPathComponent("patches", isDirectory: true),
@@ -1377,39 +1377,39 @@ private func runSelfTest(args: [String]) -> Int32 {
         )
         wxEng.windowTrafficLightsInsetPt = 68
         wxEng.enterMinimalChat(mode: .live, startDemoScript: false)
-        let baseSummary = wxEng.wanixSandbox.summary
+        let baseSummary = wxEng.fenixSandbox.summary
         let packMountedOk = baseSummary.fileCount >= 1000 && !baseSummary.shortSha.isEmpty && baseSummary.shortSha != "none"
 
-        let commitsHandled = wxEng.tryHandleWanixSandboxCommand("commits 6")
-        let cowDemoHandled = wxEng.tryHandleWanixSandboxCommand("cow demo")
+        let commitsHandled = wxEng.tryHandleFenixSandboxCommand("commits 6")
+        let cowDemoHandled = wxEng.tryHandleFenixSandboxCommand("cow demo")
         let suggestionPopulated = !wxEng.composerSuggestion.isEmpty
         let wirePrompt = wxEng.buildDaemonWirePrompt(forUserPrompt: "summarize what those are.")
         let wireContextOk =
-            wirePrompt.contains("Active Wanix Repo Sandbox:") &&
+            wirePrompt.contains("Active Fenix Repo Sandbox:") &&
             wirePrompt.contains("commits 6") &&
             wirePrompt.contains("User request: summarize what those are.")
-        let dirtyAfterCow = wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 1
+        let dirtyAfterCow = wxEng.fenixSandbox.hasDirtyOverlay && wxEng.fenixSandbox.summary.addedCount == 1
         let hasDiffCard = wxEng.zeratulItems.contains(where: { $0.kind == .diff && $0.diffAdded >= 4 })
 
         let wxRender = renderOffscreenTexture(engine: wxEng, viewportPt: viewport, dpr: dpr, frames: 12)
-        if !outWanixPng.isEmpty, let wxRender {
-            try? writeBGRA8ToPNG(rawBGRA: wxRender.rawBGRA, widthPx: wxRender.widthPx, heightPx: wxRender.heightPx, outPath: outWanixPng)
+        if !outFenixPng.isEmpty, let wxRender {
+            try? writeBGRA8ToPNG(rawBGRA: wxRender.rawBGRA, widthPx: wxRender.widthPx, heightPx: wxRender.heightPx, outPath: outFenixPng)
         }
         let tableRenderedOk = !wxEng.minimalChat.tableLayoutCache.isEmpty
 
-        let patchRes = try? wxEng.wanixSandbox.exportUnifiedPatch()
+        let patchRes = try? wxEng.fenixSandbox.exportUnifiedPatch()
         let patchExportOk = (patchRes?.changedFiles ?? 0) >= 1 && (patchRes?.patchPath != nil)
         if let pp = patchRes?.patchPath {
             try? FileManager.default.removeItem(at: pp)
         }
 
-        let jsRes = wxEng.wanixSandbox.evalCodeModeJs("JSON.stringify({ files: repo.info().fileCount, desktopSwift: repo.glob('apps/psionic-desktop/**/*.swift').length })")
+        let jsRes = wxEng.fenixSandbox.evalCodeModeJs("JSON.stringify({ files: repo.info().fileCount, desktopSwift: repo.glob('apps/psionic-desktop/**/*.swift').length })")
         let codeModeJsOk = jsRes.ok && jsRes.output.contains("desktopSwift")
 
-        let resetHandled = wxEng.tryHandleWanixSandboxCommand("reset repo")
-        let cleanAfterReset = !wxEng.wanixSandbox.hasDirtyOverlay && wxEng.wanixSandbox.summary.addedCount == 0
+        let resetHandled = wxEng.tryHandleFenixSandboxCommand("reset repo")
+        let cleanAfterReset = !wxEng.fenixSandbox.hasDirtyOverlay && wxEng.fenixSandbox.summary.addedCount == 0
 
-        wanixOk = packMountedOk &&
+        fenixOk = packMountedOk &&
             commitsHandled &&
             cowDemoHandled &&
             suggestionPopulated &&
@@ -1508,7 +1508,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerOk &&
         onboardingOk &&
         minimalChatOk &&
-        wanixOk
+        fenixOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -1530,7 +1530,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
         onboardingChecklistVerified: onboardingOk,
         minimalChatShowcaseVerified: minimalChatOk,
-        wanixSandboxVerified: wanixOk,
+        fenixSandboxVerified: fenixOk,
         telemetry: snap
     )
 
@@ -1556,7 +1556,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 
     var outPng = ""
     var resumeSessionId = ""
-    var wanixPreCmd = ""
+    var fenixPreCmd = ""
     var expandLastInfo = false
     var prompt = "Reply in one crisp sentence confirming you are Local Zeratul running on local Metal."
     var idx = 0
@@ -1566,8 +1566,8 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
             if idx + 1 < args.count { outPng = args[idx + 1]; idx += 1 }
         case "--prompt":
             if idx + 1 < args.count { prompt = args[idx + 1]; idx += 1 }
-        case "--wanix-precmd":
-            if idx + 1 < args.count { wanixPreCmd = args[idx + 1]; idx += 1 }
+        case "--fenix-precmd":
+            if idx + 1 < args.count { fenixPreCmd = args[idx + 1]; idx += 1 }
         case "--resume":
             if idx + 1 < args.count { resumeSessionId = args[idx + 1]; idx += 1 }
         case "--expand-last-info":
@@ -1606,8 +1606,8 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         sessionId = engine.activeSessionId ?? resumeSessionId
         turnCompleted = (engine.zeratulTurnStatus != "running")
     } else if !sessionId.isEmpty {
-        if !wanixPreCmd.isEmpty {
-            _ = engine.tryHandleWanixSandboxCommand(wanixPreCmd)
+        if !fenixPreCmd.isEmpty {
+            _ = engine.tryHandleFenixSandboxCommand(fenixPreCmd)
         }
         let assistantCountBefore = engine.zeratulItems.filter({ $0.kind == .assistant }).count
         await engine.sendPromptToZeratul(prompt)

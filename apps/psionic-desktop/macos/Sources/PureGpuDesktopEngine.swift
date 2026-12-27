@@ -87,10 +87,10 @@ final class PureGpuDesktopEngine {
         case onboardingEnterWorkbench
         case minimalChatReplay
         case minimalChatCopyCode(Int)
-        case wanixRepoBadge
-        case wanixDiffButton
-        case wanixResetButton
-        case wanixDemoChip(Int)
+        case fenixRepoBadge
+        case fenixDiffButton
+        case fenixResetButton
+        case fenixDemoChip(Int)
 
         var a11yId: String {
             switch self {
@@ -136,10 +136,10 @@ final class PureGpuDesktopEngine {
             case .onboardingEnterWorkbench: return "onboardingEnterWorkbench"
             case .minimalChatReplay: return "minimalChatReplay"
             case .minimalChatCopyCode(let i): return "minimalChatCopyCode_\(i)"
-            case .wanixRepoBadge: return "wanixRepoBadge"
-            case .wanixDiffButton: return "wanixDiffButton"
-            case .wanixResetButton: return "wanixResetButton"
-            case .wanixDemoChip(let i): return "wanixDemoChip_\(i)"
+            case .fenixRepoBadge: return "fenixRepoBadge"
+            case .fenixDiffButton: return "fenixDiffButton"
+            case .fenixResetButton: return "fenixResetButton"
+            case .fenixDemoChip(let i): return "fenixDemoChip_\(i)"
             }
         }
     }
@@ -268,8 +268,8 @@ final class PureGpuDesktopEngine {
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
-    var wanixSandbox = DesktopWanixSandbox()
-    var wanixPendingContextForDaemon: [(user: String, assistant: String)] = []
+    var fenixSandbox = DesktopFenixSandbox()
+    var fenixPendingContextForDaemon: [(user: String, assistant: String)] = []
     var pendingDaemonWirePrompt: String? = nil
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
@@ -807,16 +807,16 @@ final class PureGpuDesktopEngine {
             replayFullOnboardingToMinimalChat()
         case .minimalChatCopyCode(let idx):
             copyMinimalChatCodeBlock(copyIndex: idx)
-        case .wanixRepoBadge:
-            _ = tryHandleWanixSandboxCommand("wanix")
-        case .wanixDiffButton:
-            _ = tryHandleWanixSandboxCommand("diff")
-        case .wanixResetButton:
-            _ = tryHandleWanixSandboxCommand("reset repo")
-        case .wanixDemoChip(let idx):
-            if idx >= 0 && idx < Self.wanixDemoChips.count {
-                let cmd = Self.wanixDemoChips[idx].command
-                _ = tryHandleWanixSandboxCommand(cmd)
+        case .fenixRepoBadge:
+            _ = tryHandleFenixSandboxCommand("fenix")
+        case .fenixDiffButton:
+            _ = tryHandleFenixSandboxCommand("diff")
+        case .fenixResetButton:
+            _ = tryHandleFenixSandboxCommand("reset repo")
+        case .fenixDemoChip(let idx):
+            if idx >= 0 && idx < Self.fenixDemoChips.count {
+                let cmd = Self.fenixDemoChips[idx].command
+                _ = tryHandleFenixSandboxCommand(cmd)
             }
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {

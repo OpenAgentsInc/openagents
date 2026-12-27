@@ -160,10 +160,10 @@ extension PureGpuDesktopEngine {
         let explicitCwd = initialCwd ?? env["PSIONIC_DESKTOP_CWD"]
         if let explicitCwd, !explicitCwd.isEmpty, explicitCwd != "/" {
             workspaceCwd = (explicitCwd as NSString).expandingTildeInPath
-        } else if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0,
-                  let matDir = wanixSandbox.ensureMaterializedDirForCurrentRepo()
+        } else if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
+                  let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo()
         {
-            // Keep live Zeratul daemon cwd aligned with the restored synced/mounted Wanix repo
+            // Keep live Zeratul daemon cwd aligned with the restored synced/mounted Fenix repo
             workspaceCwd = matDir.path
         } else {
             let candidateCwd = FileManager.default.currentDirectoryPath
@@ -341,7 +341,7 @@ extension PureGpuDesktopEngine {
         lastDaemonSeq = 0
         if !preserveLocalTranscript {
             clearComposerSuggestion()
-            wanixPendingContextForDaemon.removeAll()
+            fenixPendingContextForDaemon.removeAll()
         }
         liveApprovals.removeAll()
         if initialPrompt == nil && !preserveLocalTranscript {
@@ -351,8 +351,8 @@ extension PureGpuDesktopEngine {
         zeratulActivity = "Starting local Zeratul session..."
 
         let folderName: String
-        if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0 {
-            folderName = wanixSandbox.summary.repo
+        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0 {
+            folderName = fenixSandbox.summary.repo
         } else {
             folderName = (workspaceCwd as NSString).lastPathComponent
         }
@@ -543,7 +543,7 @@ extension PureGpuDesktopEngine {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        if tryHandleWanixSandboxCommand(trimmed) {
+        if tryHandleFenixSandboxCommand(trimmed) {
             return
         }
 
@@ -556,9 +556,9 @@ extension PureGpuDesktopEngine {
                 return
             }
         }
-        // If a non-demo Wanix repo is mounted, ensure the live session cwd points at its materialized tree
-        if !wanixSandbox.summary.isDemoPack && wanixSandbox.summary.fileCount > 0,
-           let matDir = wanixSandbox.ensureMaterializedDirForCurrentRepo(),
+        // If a non-demo Fenix repo is mounted, ensure the live session cwd points at its materialized tree
+        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
+           let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo(),
            workspaceCwd != matDir.path
         {
             workspaceCwd = matDir.path
@@ -610,7 +610,7 @@ extension PureGpuDesktopEngine {
 
         let wirePrompt = buildDaemonWirePrompt(forUserPrompt: trimmed)
         pendingDaemonWirePrompt = wirePrompt
-        wanixPendingContextForDaemon.removeAll()
+        fenixPendingContextForDaemon.removeAll()
 
         do {
             try await daemonClient.sendPrompt(

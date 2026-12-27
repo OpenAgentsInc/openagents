@@ -24,7 +24,7 @@ However, auditing `ZeratulMobileToolRuntime.swift` exposes **six critical gaps**
 
 ---
 
-## 2. Architecture: `OARP1` + Wanix-Style CoW Overlay + 1-Request GitHub Sync
+## 2. Architecture: `OARP1` + Fenix CoW Overlay + 1-Request GitHub Sync
 
 ### 2.1 Why `OARP1` (OpenAgents Repo Pack v1) Maximizes Compression & Minimizes Jetsam RAM
 
@@ -70,9 +70,9 @@ Offset  Size   Field
 - **Pre-Extracted Symbol Outline (`s[]`):** At pack build time (and during on-device GitHub tarball ingest), a lightweight regex extractor captures up to `16` top-level symbol declarations per file (`export function/class/interface/type/const`, Swift `class/struct/enum/protocol/actor/func`, Coax `fn/struct/type`, C functions, Markdown `#`/`##` headings) so `repo_map` answers architectural queries in `< 1 ms` without opening individual files.
 - **Recent Commit Window (`recentCommits[]`):** Captures the **60 most recent commits** (short SHA, ISO date, author, subject, and up to `8` touched paths per commit) in `~12 KiB` raw — eliminating multi-hundred-MB git history while answering *"what changed recently?"* accurately.
 
-### 2.3 Wanix-Inspired Copy-on-Write Overlay Workspace (`RepoPackWorkspace`)
+### 2.3 Fenix Copy-on-Write Overlay Workspace (`RepoPackWorkspace`)
 
-Directly adapting `tractordev/wanix`'s `fs/cowfs` architecture:
+Fenix Copy-on-Write (`CoW`) overlay architecture:
 
 ```text
 Reads:   [CoW Overlay on Disk] -> [Whiteout Tombstones] -> [mmap'd OARP1 Base Pack]

@@ -301,7 +301,7 @@ extension PureGpuDesktopEngine {
         minimalChat.messages.removeAll(keepingCapacity: true)
         minimalChat.parsedLiveCache.removeAll(keepingCapacity: true)
         minimalChat.tableLayoutCache.removeAll(keepingCapacity: true)
-        wanixPendingContextForDaemon.removeAll(keepingCapacity: true)
+        fenixPendingContextForDaemon.removeAll(keepingCapacity: true)
         minimalChat.scrollY = 0
         minimalChat.isFollowingTail = true
         appendLiveZeratulGreeting(streamed: false)
@@ -328,7 +328,7 @@ extension PureGpuDesktopEngine {
         minimalChat.isFollowingTail = true
 
         if minimalChat.mode == .live {
-            if tryHandleWanixSandboxCommand(trimmed) {
+            if tryHandleFenixSandboxCommand(trimmed) {
                 return
             }
             if !liveZeratulEnabled {
@@ -580,7 +580,7 @@ extension PureGpuDesktopEngine {
         minimalChat.messages = [msg]
         minimalChat.nextStreamUnitAt = simClock + 0.04
         if composerSuggestion.isEmpty && composerText.isEmpty {
-            let shortRepo = wanixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
+            let shortRepo = fenixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
             composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
         }
     }
@@ -823,18 +823,18 @@ extension PureGpuDesktopEngine {
             pushText(newLbl, newX + 9, 23.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
             registerHit(.newSessionButton, newX, 7, newW, 24, .button, "New Zeratul session")
 
-            // Compact Wanix OARP1 CoW Repo Sandbox Pill (+ Diff / Reset when overlay has edits)
+            // Compact Fenix OARP1 CoW Repo Sandbox Pill (+ Diff / Reset when overlay has edits)
             let safeRightOfGrab: Float = floor((vw + grabW) * 0.5) + 18
             var rightCursorX = newX - 8
-            if wanixSandbox.hasDirtyOverlay {
+            if fenixSandbox.hasDirtyOverlay {
                 let rstLbl = "Reset"
                 let rstW = atlas.measureWidth(rstLbl, style: .sansSmall) + 16
                 let rstX = rightCursorX - rstW
                 if rstX >= safeRightOfGrab {
-                    let rstHov: Float = currentHoveredHit == .wanixResetButton ? 0.30 : 0.0
+                    let rstHov: Float = currentHoveredHit == .fenixResetButton ? 0.30 : 0.0
                     pushSlab(rstX, 7, rstW, 24, fullClip, SIMD4<Float>(0.16, 0.05, 0.06, 0.78 * fadeA), SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), 7, 0.4, rstHov, 2, 0, 0, 0.34, 0)
                     pushText(rstLbl, rstX + 8, 23.0, .sansSmall, SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), fullClip, 0)
-                    registerHit(.wanixResetButton, rstX, 7, rstW, 24, .button, "Reset Wanix CoW overlay")
+                    registerHit(.fenixResetButton, rstX, 7, rstW, 24, .button, "Reset Fenix CoW overlay")
                     rightCursorX = rstX - 6
                 }
 
@@ -842,23 +842,23 @@ extension PureGpuDesktopEngine {
                 let difW = atlas.measureWidth(difLbl, style: .sansSmall) + 16
                 let difX = rightCursorX - difW
                 if difX >= safeRightOfGrab {
-                    let difHov: Float = currentHoveredHit == .wanixDiffButton ? 0.30 : 0.0
+                    let difHov: Float = currentHoveredHit == .fenixDiffButton ? 0.30 : 0.0
                     pushSlab(difX, 7, difW, 24, fullClip, SIMD4<Float>(cBtnPrim.x, cBtnPrim.y, cBtnPrim.z, 0.78 * fadeA), SIMD4<Float>(cOk.x, cOk.y, cOk.z, fadeA), 7, 0.4, difHov, 2, 0, 0, 0.42, 0)
                     pushText(difLbl, difX + 8, 23.0, .sansSmall, SIMD4<Float>(cOk.x, cOk.y, cOk.z, fadeA), fullClip, 0)
-                    registerHit(.wanixDiffButton, difX, 7, difW, 24, .button, "Show Wanix CoW diff")
+                    registerHit(.fenixDiffButton, difX, 7, difW, 24, .button, "Show Fenix CoW diff")
                     rightCursorX = difX - 6
                 }
             }
-            let badgeLbl = wanixSandbox.compactBadgeLabel
+            let badgeLbl = fenixSandbox.compactBadgeLabel
             let badgeW = min(max(atlas.measureWidth(badgeLbl, style: .monoStat) + 22, 92), max(92, rightCursorX - safeRightOfGrab))
             let badgeX = rightCursorX - badgeW
-            if badgeX >= safeRightOfGrab && wanixSandbox.summary.fileCount > 0 {
-                let badgeHov: Float = currentHoveredHit == .wanixRepoBadge ? 0.26 : 0.0
-                let bAccent = wanixSandbox.hasDirtyOverlay ? cWarn : cAccent
-                pushSlab(badgeX, 7, badgeW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.74 * fadeA), SIMD4<Float>(bAccent.x, bAccent.y, bAccent.z, fadeA), 7, 0.4, badgeHov, 2, 0, 0, wanixSandbox.hasDirtyOverlay ? 0.50 : 0.26, 0)
+            if badgeX >= safeRightOfGrab && fenixSandbox.summary.fileCount > 0 {
+                let badgeHov: Float = currentHoveredHit == .fenixRepoBadge ? 0.26 : 0.0
+                let bAccent = fenixSandbox.hasDirtyOverlay ? cWarn : cAccent
+                pushSlab(badgeX, 7, badgeW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.74 * fadeA), SIMD4<Float>(bAccent.x, bAccent.y, bAccent.z, fadeA), 7, 0.4, badgeHov, 2, 0, 0, fenixSandbox.hasDirtyOverlay ? 0.50 : 0.26, 0)
                 let badgeClip = SIMD4<Float>(badgeX + 4, 7, badgeX + badgeW - 4, 31)
-                pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, SIMD4<Float>(wanixSandbox.hasDirtyOverlay ? cWarn.x : cIce.x, wanixSandbox.hasDirtyOverlay ? cWarn.y : cIce.y, wanixSandbox.hasDirtyOverlay ? cWarn.z : cIce.z, 0.88 * fadeA), badgeClip, 0)
-                registerHit(.wanixRepoBadge, badgeX, 7, badgeW, 24, .button, "Wanix OARP1 repo sandbox status")
+                pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, SIMD4<Float>(fenixSandbox.hasDirtyOverlay ? cWarn.x : cIce.x, fenixSandbox.hasDirtyOverlay ? cWarn.y : cIce.y, fenixSandbox.hasDirtyOverlay ? cWarn.z : cIce.z, 0.88 * fadeA), badgeClip, 0)
+                registerHit(.fenixRepoBadge, badgeX, 7, badgeW, 24, .button, "Fenix OARP1 repo sandbox status")
             }
         } else {
             let repLbl = "Replay"
@@ -1265,8 +1265,8 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        let showWanixStarterChips = (minimalChat.mode == .live && zeratulItems.isEmpty && wanixSandbox.summary.fileCount > 0)
-        if showWanixStarterChips {
+        let showFenixStarterChips = (minimalChat.mode == .live && zeratulItems.isEmpty && fenixSandbox.summary.fileCount > 0)
+        if showFenixStarterChips {
             totalContentH += 94
         }
 
@@ -1597,17 +1597,17 @@ extension PureGpuDesktopEngine {
             curY += nodeH + stepGap
         }
 
-        if showWanixStarterChips {
+        if showFenixStarterChips {
             let chipGapX: Float = 10
             let chipGapY: Float = 10
             let chipW: Float = floor((colW - chipGapX) * 0.5)
             let chipH: Float = 36
-            for (ci, chip) in Self.wanixDemoChips.enumerated() {
+            for (ci, chip) in Self.fenixDemoChips.enumerated() {
                 let col = ci % 2
                 let row = ci / 2
                 let cx = colX + Float(col) * (chipW + chipGapX)
                 let cy = curY + Float(row) * (chipH + chipGapY)
-                let isHov = (currentHoveredHit == .wanixDemoChip(ci))
+                let isHov = (currentHoveredHit == .fenixDemoChip(ci))
                 pushSlab(
                     cx, cy, chipW, chipH,
                     streamClip,
@@ -1619,7 +1619,7 @@ extension PureGpuDesktopEngine {
                 let arrow = "→"
                 let aw = atlas.measureWidth(arrow, style: .sansSmall)
                 pushText(arrow, cx + chipW - 14 - aw, cy + 22.5, .sansSmall, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, (isHov ? 0.95 : 0.68) * fadeA), streamClip, 0)
-                registerHit(.wanixDemoChip(ci), cx, cy, chipW, chipH, .button, chip.label)
+                registerHit(.fenixDemoChip(ci), cx, cy, chipW, chipH, .button, chip.label)
             }
             curY += 86
         }

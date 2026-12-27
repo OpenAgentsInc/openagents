@@ -5,7 +5,7 @@ import UIKit
 /// App-Store-compliant (`§2.5.2`) on-device iOS tool runtime for Standalone Zeratul.
 ///
 /// Backed by `RepoPackWorkspace` (`OARP1` Zstd-compressed read-only `mmap` base layer +
-/// Wanix-style Copy-on-Write overlay in `Documents/Workspaces/<repoKey>/overlay/` +
+/// Fenix Copy-on-Write overlay in `Documents/Workspaces/<repoKey>/overlay/` +
 /// single-request GitHub tarball & compare delta sync), with automatic fallback to
 /// `Documents/Workspaces/default` when no pack is mounted.
 ///

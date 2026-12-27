@@ -2,7 +2,7 @@ import Compression
 import CryptoKit
 import Foundation
 
-/// Compressed Repository Pack (`OARP1`) + Wanix-Style Copy-on-Write Overlay Workspace
+/// Compressed Repository Pack (`OARP1`) + Fenix Copy-on-Write Overlay Workspace
 /// + Single-Request GitHub Tarball & Compare Delta Sync for Psionic Code Mobile (#15096).
 ///
 /// Architecture:
@@ -10,7 +10,7 @@ import Foundation
 ///     native C11 `pmc_zstd_decompress` into non-backed-up `Caches/PsionicRepoPacks/` and mapped
 ///     read-only (`mmap` -> ~0 MiB dirty Jetsam RSS).
 ///   - Mutable CoW Overlay: `Documents/Workspaces/<repoKey>/overlay/` + `whiteouts.json`
-///     (Wanix `cowfs` semantics: writes/edits/deletes touch only the tiny overlay, enabling
+///     (Fenix CoW overlay semantics: writes/edits/deletes touch only the tiny overlay, enabling
 ///     instant whole-repo unified diffs and `< 1 ms` reset back to clean Base HEAD).
 ///   - Minimal-HTTP GitHub Sync: 1 GET to `codeload.github.com/<owner>/<repo>/tar.gz/<ref>`
 ///     (in-process RFC 1952 gunzip + POSIX ustar/PAX parser) OR 1 GET to
