@@ -1283,4 +1283,35 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       }
     )
   )
+
+  propTest(
+    "isVerificationShellCommand ignores verification keywords inside heredoc bodies and commit messages while preserving real verification commands (#15101)",
+    property(
+      gen.constantFrom("tsc --noEmit", "vitest run", "pytest -q", "typecheck", "pnpm test", "cargo test"),
+      gen.constantFrom("EOF", "'EOF'", '"EOF"', "-EOF"),
+      (keyword, heredocMarker, cx) => {
+        const delim = heredocMarker.replace(/^[-'"]+|['"]+$/g, "")
+        const indent = heredocMarker.startsWith("-") ? "\t" : ""
+        const heredocWriteAndPush = [
+          `cat > docs/audits/audit.md <<${heredocMarker}`,
+          `# Audit`,
+          `Build/check runs \`${keyword}\` across root and packages.`,
+          `${indent}${delim}`,
+          `git add docs/audits/audit.md && git commit -m "docs: mention ${keyword}" && git push origin main`
+        ].join("\n")
+
+        expect(isVerificationShellCommand(heredocWriteAndPush)).toBe(false)
+        expect(isVerificationShellCommand(`git commit -m "fix ${keyword} check"`)).toBe(false)
+        expect(isVerificationShellCommand(`echo "remember to run ${keyword}"`)).toBe(false)
+        expect(isVerificationShellCommand(keyword)).toBe(true)
+        expect(
+          isVerificationShellCommand(
+            `cat > docs/audits/audit.md <<${heredocMarker}\nnotes\n${indent}${delim}\n${keyword}`
+          )
+        ).toBe(true)
+        expect(isVerificationShellCommand(`bash /tmp/selftest_verify.sh`)).toBe(true)
+        cx.collect(keyword)
+      }
+    )
+  )
 })

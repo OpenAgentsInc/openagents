@@ -1442,10 +1442,56 @@ export function scrubEscalationBriefingEffect(input: {
   })
 }
 
+function stripShellHeredocBodies(command: string): string {
+  const lines = command.split(/\r?\n/)
+  const kept: Array<string> = []
+  const pending: Array<{ readonly delim: string; readonly stripTabs: boolean }> = []
+  const HEREDOC_RE = /<<(-?)\s*(?:'([^'\r\n]+)'|"([^"\r\n]+)"|\\([^\s;&|<>()]+)|([A-Za-z0-9_.-]+))/g
+
+  for (const line of lines) {
+    if (pending.length > 0) {
+      const current = pending[0]!
+      const candidate = current.stripTabs ? line.replace(/^\t+/, "") : line
+      if (candidate.trim() === current.delim) {
+        pending.shift()
+      }
+      continue
+    }
+    HEREDOC_RE.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = HEREDOC_RE.exec(line)) !== null) {
+      const stripTabs = match[1] === "-"
+      const delim = match[2] ?? match[3] ?? match[4] ?? match[5] ?? ""
+      if (delim.length > 0) {
+        pending.push({ delim, stripTabs })
+      }
+    }
+    kept.push(line)
+  }
+  return kept.join("\n")
+}
+
+function stripNonCommandQuotedPayloads(command: string): string {
+  // Strip quoted commit messages / echo / printf / grep patterns so prose mentioning `tsc`,
+  // `vitest`, or `typecheck` inside data strings is never misclassified as a verification run,
+  // while keeping `bash -c "pytest"` / `sh -c "vitest"` intact.
+  return command
+    .replace(
+      /(\b(?:git\s+commit\b[^\n;&|]*?(?:-m|--message)(?:=|\s+)))(?:"(?:\\.|[^"\\])*"|'(?:[^'])*')/g,
+      "$1''"
+    )
+    .replace(
+      /((?:^|[;&|]\s*|\n\s*)(?:echo|printf|grep|egrep|fgrep|rg)\b[^\n;&|]*?)(?:"(?:\\.|[^"\\])*"|'(?:[^'])*')/g,
+      "$1''"
+    )
+}
+
 export function isVerificationShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
+  const executableSurface = stripNonCommandQuotedPayloads(stripShellHeredocBodies(trimmed)).trim()
+  if (executableSurface.length === 0) return false
   return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|gcov\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
-    trimmed
+    executableSurface
   )
 }
