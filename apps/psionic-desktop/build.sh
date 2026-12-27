@@ -209,6 +209,7 @@ swiftc -O \
   "$repo_dir/packages/ui/native/PureGpuMarkdownTableCore.swift" \
   "$repo_dir/apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift" \
   "$repo_dir/apps/psionic-mobile/ios/Sources/FenixTassadarBridge.swift" \
+  "$repo_dir/apps/psionic-mobile/ios/Sources/FenixHttpfsSyncClient.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \

@@ -1486,6 +1486,10 @@ final class RepoPackWorkspace: @unchecked Sendable {
         return BranchOverlayState(writes: writes, deletes: wh, renames: [:])
     }
 
+    func snapshotMainOverlayForSync() -> BranchOverlayState {
+        snapshotMainOverlayState()
+    }
+
     static func computeOverlaySha256(for state: BranchOverlayState) -> String {
         var hasher = SHA256()
         hasher.update(data: Data("FENIX_COWFS_OVERLAY_V1\n".utf8))

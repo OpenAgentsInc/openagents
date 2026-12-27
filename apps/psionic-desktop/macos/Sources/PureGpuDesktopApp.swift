@@ -1720,6 +1720,71 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 struct PsionicDesktopMain {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
+        if let idx = args.firstIndex(of: "--httpfs-sync-test"), idx + 2 < args.count {
+            let urlStr = args[idx + 1]
+            let token = args[idx + 2]
+            Task {
+                do {
+                    guard let baseURL = URL(string: urlStr) else { exit(2) }
+                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fenix-httpfs-e2e-\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+                    defer { try? FileManager.default.removeItem(at: tmp) }
+
+                    // 1. Fetch entire tree in 1 HTTP GET /api/fenix/fs/dir
+                    let fetched = try await FenixHttpfsSyncClient.fetchTree(baseURL: baseURL, token: token)
+                    let packFiles = fetched.files.map { (path: $0.path, data: $0.data) }
+                    let packData = try RepoPackWorkspace.encodeOarp1(
+                        repo: "OpenAgentsInc/httpfs-e2e",
+                        branch: "main",
+                        commitSha: "0123456789abcdef0123456789abcdef01234567",
+                        commitDate: "2026-12-26T21:15:00Z",
+                        recentCommits: [],
+                        files: packFiles
+                    )
+                    let packUrl = tmp.appendingPathComponent("sync.oarp1")
+                    try packData.write(to: packUrl)
+
+                    let ws = RepoPackWorkspace(
+                        workspacesRoot: tmp.appendingPathComponent("ws", isDirectory: true),
+                        cachesRoot: tmp.appendingPathComponent("caches", isDirectory: true),
+                        autoMountBundledDemo: false
+                    )
+                    _ = try ws.mountUncompressedPack(at: packUrl, isDemoPack: false)
+
+                    // 2. Make local CoW add + edit + delete in Fenix Swift workspace
+                    _ = try ws.writeFile("docs/swift-sync.md", content: "# Synced from Swift Desktop\n")
+                    _ = try ws.writeFile("src/mod_00/file_0.ts", content: "export const v0 = 4242;\n")
+                    _ = try ws.deleteFile("src/mod_01/file_1.ts")
+                    let localOverlaySha = ws.overlaySha256()
+
+                    // 3. Push CoW overlay in 1 atomic HTTP PATCH /api/fenix/fs/tar
+                    let patchRes = try await FenixHttpfsSyncClient.pushCoWOverlayPatch(workspace: ws, baseURL: baseURL, token: token)
+                    let ok = patchRes.ok &&
+                        patchRes.appliedWrites == 2 &&
+                        patchRes.appliedDeletes == 1 &&
+                        patchRes.overlaySha256 == localOverlaySha &&
+                        fetched.files.count >= 2000
+                    let out: [String: Any] = [
+                        "ok": ok,
+                        "fetchedFileCount": fetched.files.count,
+                        "appliedWrites": patchRes.appliedWrites,
+                        "appliedDeletes": patchRes.appliedDeletes,
+                        "localOverlaySha256": localOverlaySha,
+                        "remoteOverlaySha256": patchRes.overlaySha256
+                    ]
+                    if let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]),
+                       let s = String(data: d, encoding: .utf8)
+                    {
+                        print(s)
+                    }
+                    exit(ok ? 0 : 2)
+                } catch {
+                    fputs("ERROR: --httpfs-sync-test failed: \(error.localizedDescription)\n", stderr)
+                    exit(2)
+                }
+            }
+            dispatchMain()
+        }
         if let idx = args.firstIndex(of: "--tassadar-parity"), idx + 1 < args.count {
             let path = args[idx + 1]
             do {

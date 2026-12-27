@@ -368,6 +368,42 @@ final class RepoPackWorkspaceTests: XCTestCase {
         XCTAssertLessThan(parity.p95Ms, 2.0)
     }
 
+    func testHttpfsTarPatchEncodingAndMultipartTreeParsing() throws {
+        // 1. Encode writes + PAX delete=1 tombstones into POSIX ustar+PAX tar
+        let tarData = try FenixHttpfsSyncClient.encodeTarPatch(
+            writes: ["docs/hello.md": Data("# Hello Fenix\n".utf8)],
+            deletes: ["src/obsolete.ts"]
+        )
+        XCTAssertGreaterThan(tarData.count, 1024)
+        let tarAscii = String(decoding: tarData, as: UTF8.self)
+        XCTAssertTrue(tarAscii.contains("docs/hello.md"))
+        XCTAssertTrue(tarAscii.contains("delete=1"))
+        XCTAssertTrue(tarAscii.contains("FENIX.delete=1"))
+        XCTAssertTrue(tarAscii.contains("src/obsolete.ts"))
+
+        // 2. Reject path traversal during tar encoding
+        XCTAssertThrowsError(try FenixHttpfsSyncClient.encodeTarPatch(
+            writes: ["../escape.txt": Data("bad".utf8)],
+            deletes: []
+        ))
+
+        // 3. Parse Wanix HTTPFS multipart/mixed tree response
+        let b = FenixHttpfsSyncClient.defaultBoundary
+        let manifestJson = #"{"fileCount":2,"packSha256":"aaaa","overlaySha256":"bbbb"}"#
+        let payload = "--\(b)\r\nContent-Type: application/json\r\nX-Fenix-Manifest: true\r\nContent-Length: \(manifestJson.utf8.count)\r\n\r\n\(manifestJson)\r\n" +
+            "--\(b)\r\nContent-Type: application/octet-stream\r\nX-Fenix-Path: README.md\r\nX-Fenix-Sha256: 1234\r\nContent-Length: 5\r\n\r\nhello\r\n" +
+            "--\(b)\r\nContent-Type: application/octet-stream\r\nX-Fenix-Path: src/a.ts\r\nX-Fenix-Sha256: 5678\r\nContent-Length: 4\r\n\r\ntest\r\n" +
+            "--\(b)--\r\n"
+        let parsed = try FenixHttpfsSyncClient.parseMultipartTree(Data(payload.utf8), boundary: b)
+        XCTAssertEqual(parsed.manifest.fileCount, 2)
+        XCTAssertEqual(parsed.manifest.overlaySha256, "bbbb")
+        XCTAssertEqual(parsed.files.count, 2)
+        XCTAssertEqual(parsed.files[0].path, "README.md")
+        XCTAssertEqual(String(data: parsed.files[0].data, encoding: .utf8), "hello")
+        XCTAssertEqual(parsed.files[1].path, "src/a.ts")
+        XCTAssertEqual(String(data: parsed.files[1].data, encoding: .utf8), "test")
+    }
+
     private func compressRawDeflate(_ input: Data) throws -> Data {
         var stream = compression_stream(
             dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,

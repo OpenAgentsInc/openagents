@@ -19,10 +19,12 @@ import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/event
 import type { SessionSummaryInfo } from "../protocol/session.ts"
 import type { ExternalHarnessCatalog } from "./externalHarnessCatalog.ts"
 import { handleAuthenticatedMobileUploadRoutesEffect } from "./mobileAttachmentUpload.ts"
+import { handleAuthenticatedFenixHttpfsRoutesEffect } from "./mobileWorkspaceFsRoutes.ts"
 import {
   handleAuthenticatedMobileWorkspaceRoutesEffect,
   tryDecodeUriSegment
 } from "./mobileWorkspaceRoutes.ts"
+import type { FenixCowfsWorkspace, FenixNamespace } from "../fenix/index.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
@@ -53,6 +55,8 @@ export interface MobileWorkbenchRoutesOptions {
   readonly catalog?: ExternalHarnessCatalog | undefined
   readonly defaultDirectory?: string | undefined
   readonly allowedWorkspaceRoots?: ReadonlyArray<string> | undefined
+  readonly fenixWorkspace?: FenixCowfsWorkspace | undefined
+  readonly fenixNamespace?: FenixNamespace | undefined
 }
 
 const EDIT_TOOL_NAMES = new Set([
@@ -684,6 +688,15 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
     })
     if (workspaceRes !== null) {
       return workspaceRes
+    }
+
+    const fenixFsRes = yield* handleAuthenticatedFenixHttpfsRoutesEffect({
+      corsHeaders: cors,
+      workspace: options.fenixWorkspace,
+      namespace: options.fenixNamespace
+    })
+    if (fenixFsRes !== null) {
+      return fenixFsRes
     }
 
     return null
