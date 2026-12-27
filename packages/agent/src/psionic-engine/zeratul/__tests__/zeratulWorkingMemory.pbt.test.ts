@@ -1508,4 +1508,98 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(userAfter).not.toContain("PREFER NATIVE READ")
     expect(userAfter).toContain("[RecalledFileSlices]")
   })
+
+  it("steers native grep/glob over recursive bash grep -r/find and detects non-adjacent cross-round duplicate probes (#15108)", () => {
+    const wm = new ZeratulWorkingMemory("audit Convex usage in apps/web")
+    wm.recordToolOutput({
+      round: 1,
+      toolName: "bash",
+      commandOrTarget: 'grep -rln "convex" --include="*.ts" . 2>/dev/null | head -40',
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\napps/web/convex/schema.ts",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    wm.recordToolOutput({
+      round: 2,
+      toolName: "bash",
+      commandOrTarget: "git remote -v",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\norigin https://github.com/OpenAgentsInc/openagents.git",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    wm.recordToolOutput({
+      round: 3,
+      toolName: "bash",
+      commandOrTarget: "ls apps/web/confect",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\naccounts.impl.ts",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    // Non-adjacent repeat of round 2 with leading `cd ~/work/openagents &&` and `| head -2`
+    wm.recordToolOutput({
+      round: 4,
+      toolName: "bash",
+      commandOrTarget: "cd ~/work/openagents && git remote -v | head -2",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\norigin https://github.com/OpenAgentsInc/openagents.git",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+
+    const compiled = compileZeratulRoundContext({
+      memory: wm,
+      cwd: "/Users/dev/work/openagents",
+      route: "LOCAL_SOLVE",
+      roundIndex: 4
+    })
+    const userText = String(compiled.messages[1]?.content ?? "")
+    expect(userText).toContain("PREFER NATIVE SEARCH")
+    expect(userText).toContain("DUPLICATE CALL DETECTED")
+    expect(userText).toContain("r2")
+
+    // Calling native `grep` clears PREFER NATIVE SEARCH, and an edit resets prior probe signatures
+    wm.recordToolOutput({
+      round: 5,
+      toolName: "grep",
+      commandOrTarget: "convex",
+      ok: true,
+      prunedOutput: "apps/web/convex/schema.ts",
+      rawLineCount: 1,
+      keptLineCount: 1
+    })
+    wm.recordEdit({
+      path: "docs/audits/convex-confect-usage.md",
+      toolName: "write",
+      addedLines: 10,
+      removedLines: 0,
+      diffSummary: "wrote audit",
+      diffExcerpt: "+ # Audit"
+    })
+    wm.recordToolOutput({
+      round: 6,
+      toolName: "bash",
+      commandOrTarget: "git remote -v",
+      ok: true,
+      exitCode: 0,
+      prunedOutput: "exit 0\norigin https://github.com/OpenAgentsInc/openagents.git",
+      rawLineCount: 2,
+      keptLineCount: 2
+    })
+    const compiledAfterEdit = compileZeratulRoundContext({
+      memory: wm,
+      cwd: "/Users/dev/work/openagents",
+      route: "LOCAL_SOLVE",
+      roundIndex: 6
+    })
+    const userAfterEdit = String(compiledAfterEdit.messages[1]?.content ?? "")
+    expect(userAfterEdit).not.toContain("PREFER NATIVE SEARCH")
+    expect(userAfterEdit).not.toContain("DUPLICATE CALL DETECTED")
+  })
 })

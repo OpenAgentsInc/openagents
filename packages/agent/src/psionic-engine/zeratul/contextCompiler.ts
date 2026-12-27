@@ -362,6 +362,10 @@ export function compileZeratulRoundContext(
   if (preferReadNudge) {
     urgentLines.push(preferReadNudge)
   }
+  const preferSearchNudge = input.memory.getPreferNativeSearchNudge()
+  if (preferSearchNudge) {
+    urgentLines.push(preferSearchNudge)
+  }
   const verifyDirective = input.memory.getPendingVerifyDirective()
   if (verifyDirective) {
     urgentLines.push(
@@ -393,8 +397,11 @@ export function compileZeratulRoundContext(
     }
   }
   if (input.memory.getDuplicateOutputStreak() >= 1) {
+    const dupDetail = input.memory.getLastDuplicateProbeDetail()
     urgentLines.push(
-      "DUPLICATE CALL DETECTED: Your last command returned identical output to the previous round. Do NOT re-run it — if all GoalSpec requirements are verified clean, respond now with NO tool calls; otherwise execute a different step."
+      dupDetail
+        ? `DUPLICATE CALL DETECTED: \`${dupDetail.command}\` already returned identical output in r${dupDetail.priorRound}. Do NOT re-run it — trust [VerifiedFacts] and move to a new step or emit your final reply.`
+        : "DUPLICATE CALL DETECTED: Your last command returned identical output to the previous round. Do NOT re-run it — if all GoalSpec requirements are verified clean, respond now with NO tool calls; otherwise execute a different step."
     )
   }
   const readOnlyStreak = input.memory.getConsecutiveReadOnlyRounds()

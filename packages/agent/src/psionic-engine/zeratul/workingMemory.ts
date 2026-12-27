@@ -563,7 +563,15 @@ export class ZeratulWorkingMemory {
   private readonly verificationHistory: Array<ZeratulVerificationRecord> = []
   private readonly recentToolOutputs: Array<ZeratulToolOutputRecord> = []
   private readonly verifiedFacts: Array<{ readonly key: string; readonly text: string }> = []
+  private readonly priorReadOnlyProbes = new Map<
+    string,
+    { readonly round: number; readonly outputHash: string }
+  >()
+  private lastDuplicateProbeDetail:
+    | { readonly command: string; readonly priorRound: number }
+    | undefined
   private bashFileReadCountWithoutRecall = 0
+  private recursiveBashScanCount = 0
   private readonly recentToolDigest: Array<{
     readonly round: number
     readonly toolName: string
@@ -655,6 +663,9 @@ export class ZeratulWorkingMemory {
     this.consecutiveDataAssetReads = 0
     this.consecutiveBlindGreps = 0
     this.bashFileReadCountWithoutRecall = 0
+    this.recursiveBashScanCount = 0
+    this.priorReadOnlyProbes.clear()
+    this.lastDuplicateProbeDetail = undefined
   }
 
   addSteeringNote(note: string): void {
@@ -714,6 +725,19 @@ export class ZeratulWorkingMemory {
     return undefined
   }
 
+  getPreferNativeSearchNudge(): string | undefined {
+    if (this.recursiveBashScanCount >= 1) {
+      return `PREFER NATIVE SEARCH: Recursive bash \`grep -r\` / \`find .\` scans ignored trees (\`.venv\`, \`.coder/worktrees\`, \`node_modules\`) and is slow. Use the native \`grep\` / \`glob\` tools instead (they respect \`.gitignore\`).`
+    }
+    return undefined
+  }
+
+  getLastDuplicateProbeDetail():
+    | { readonly command: string; readonly priorRound: number }
+    | undefined {
+    return this.lastDuplicateProbeDetail
+  }
+
   getVerifiedFacts(): ReadonlyArray<string> {
     return this.verifiedFacts.map((f) => f.text)
   }
@@ -732,6 +756,14 @@ export class ZeratulWorkingMemory {
       !/(?:^|[^0-9>&])>>?\s*/.test(cmd)
     ) {
       this.bashFileReadCountWithoutRecall += 1
+    }
+    if (tool === "grep" || tool === "rg" || tool === "glob") {
+      this.recursiveBashScanCount = 0
+    } else if (
+      (tool === "bash" || tool === "shell") &&
+      /(?:^|[;&|]\s*)(?:(?:e|f)?grep\s+[^\n;&|]*-[a-zA-Z]*[rR]|find\s+(?:\.|\S+)\s+)/i.test(cmd)
+    ) {
+      this.recursiveBashScanCount += 1
     }
 
     const rawBody = rec.prunedOutput
@@ -1268,6 +1300,9 @@ export class ZeratulWorkingMemory {
     if (this.editHistory.length > 24) {
       this.editHistory.splice(0, this.editHistory.length - 24)
     }
+    // Workspace changed: invalidate prior read-only probe signatures so post-edit re-checks are not flagged as duplicates
+    this.priorReadOnlyProbes.clear()
+    this.lastDuplicateProbeDetail = undefined
     return record
   }
 
@@ -1379,15 +1414,47 @@ export class ZeratulWorkingMemory {
       keptLineCount: Math.max(0, Math.floor(input.keptLineCount))
     }
     const normCmd = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget}`
+    const normalizedProbeKey = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget
+      .replace(/^\s*cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*/i, "")
+      .replace(/\s*2>\/dev\/null/g, "")
+      .replace(/\s*\|\s*head(?:\s+-n?\s*\d+)?/g, "")
+      .replace(/\s+/g, " ")
+      .trim()}`
+    const outputHash = computeContentSha256(rec.prunedOutput).slice(0, 16)
+    const isReadOnlyProbe =
+      rec.toolName.toLowerCase() === "grep" ||
+      rec.toolName.toLowerCase() === "glob" ||
+      rec.toolName.toLowerCase() === "list" ||
+      ((rec.toolName.toLowerCase() === "bash" || rec.toolName.toLowerCase() === "shell") &&
+        isReadOnlyBashCommand(rec.commandOrTarget))
     const prevLatest = this.recentToolOutputs[this.recentToolOutputs.length - 1]
-    if (
-      prevLatest &&
+    const adjacentDuplicate =
+      prevLatest !== undefined &&
       `${prevLatest.toolName.toLowerCase()}::${prevLatest.commandOrTarget}` === normCmd &&
       prevLatest.prunedOutput === rec.prunedOutput
-    ) {
+    const priorCrossRound = isReadOnlyProbe
+      ? this.priorReadOnlyProbes.get(normalizedProbeKey)
+      : undefined
+    const crossRoundDuplicate =
+      priorCrossRound !== undefined &&
+      priorCrossRound.round < rec.round &&
+      priorCrossRound.outputHash === outputHash
+    if (adjacentDuplicate || crossRoundDuplicate) {
       this.duplicateOutputStreakCounter += 1
+      this.lastDuplicateProbeDetail = {
+        command: rec.commandOrTarget.slice(0, 80),
+        priorRound: crossRoundDuplicate ? priorCrossRound.round : prevLatest!.round
+      }
     } else {
       this.duplicateOutputStreakCounter = 0
+      this.lastDuplicateProbeDetail = undefined
+    }
+    if (isReadOnlyProbe && !this.priorReadOnlyProbes.has(normalizedProbeKey)) {
+      this.priorReadOnlyProbes.set(normalizedProbeKey, { round: rec.round, outputHash })
+      if (this.priorReadOnlyProbes.size > 48) {
+        const oldestKey = this.priorReadOnlyProbes.keys().next().value
+        if (oldestKey !== undefined) this.priorReadOnlyProbes.delete(oldestKey)
+      }
     }
     const existingIdx = this.recentToolOutputs.findIndex(
       (prev) => `${prev.toolName.toLowerCase()}::${prev.commandOrTarget}` === normCmd
