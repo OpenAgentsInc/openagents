@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.tbench.workbench-telemetry.v1",
+  "title": "openagents.tbench.workbench-telemetry.v1",
+  "note": "Psionic Desktop Pure-GPU TBench workbench telemetry snapshot profile.",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "openagents.tbench.workbench-telemetry.v1"
+    }
+  }
+}

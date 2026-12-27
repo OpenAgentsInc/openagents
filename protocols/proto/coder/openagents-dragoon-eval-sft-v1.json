@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.dragoon-eval-sft.v1",
+  "title": "openagents.dragoon-eval-sft.v1",
+  "note": "Clean-room Dragoon-Eval SFT JSONL record profile (#15072).",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "openagents.dragoon-eval-sft.v1"
+    }
+  }
+}

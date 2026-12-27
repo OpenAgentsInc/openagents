@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.tbench.workbench-catalog.v1",
+  "title": "openagents.tbench.workbench-catalog.v1",
+  "note": "Psionic Desktop Pure-GPU TBench workbench task catalog profile.",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "openagents.tbench.workbench-catalog.v1"
+    }
+  }
+}

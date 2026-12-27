@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.lane1.dragoon-2048-bench.v1",
+  "title": "zealot.lane1.dragoon-2048-bench.v1",
+  "note": "Dragoon 300M 2048ctx Compact/Apply live benchmark receipt profile (#15072).",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "zealot.lane1.dragoon-2048-bench.v1"
+    }
+  }
+}

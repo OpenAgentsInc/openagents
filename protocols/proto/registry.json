@@ -2335,7 +2335,7 @@
       "tests": [
         "packages/shared/tests/pq-zk-membership.test.ts"
       ],
-      "note": "RFC-003 §9 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
+      "note": "RFC-003 \u00a79 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
     },
     {
       "id": "openagents.pylon.wakeup-beacon.v1",
@@ -3430,6 +3430,129 @@
         "packages/agent/src/fenix/tassadarParity.test.ts"
       ],
       "note": "Fenix-Tassadar Execution Environment (FTE-v1.1, #15097) Ch. 234 deterministic execution receipt, deny-by-default/ro:-by-default FenixNS policy, multi-branch cowfs digest, typed /bind projections, loss_mask=0 invariant, and secret-scrubbed --dump-on-trap snapshot."
+    },
+    {
+      "id": "openagents.tbench.workbench-telemetry.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/tbench-workbench-telemetry-v1.json",
+      "codec": "protocols/proto/coder/tbench-workbench-telemetry-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-workbench-telemetry-v1.json",
+      "step": "new",
+      "files": [
+        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
+        "apps/psionic-desktop/macos/Sources/PureGpuMinimalChatController.swift"
+      ],
+      "tests": [
+        "protocols/proto/coder/tbench-workbench-telemetry-v1.json",
+        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
+        "apps/psionic-desktop/macos/Sources/PureGpuMinimalChatController.swift"
+      ],
+      "note": "Psionic Desktop Pure-GPU TBench workbench telemetry snapshot profile."
+    },
+    {
+      "id": "openagents.tbench.workbench-catalog.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/tbench-workbench-catalog-v1.json",
+      "codec": "protocols/proto/coder/tbench-workbench-catalog-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-workbench-catalog-v1.json",
+      "step": "new",
+      "files": [
+        "apps/psionic-desktop/macos/Sources/PureGpuTBenchWorkbench.swift",
+        "apps/psionic-desktop/macos/Sources/PureGpuZeronThemeAndComposer.swift"
+      ],
+      "tests": [
+        "protocols/proto/coder/tbench-workbench-catalog-v1.json",
+        "apps/psionic-desktop/macos/Sources/PureGpuTBenchWorkbench.swift",
+        "apps/psionic-desktop/macos/Sources/PureGpuZeronThemeAndComposer.swift"
+      ],
+      "note": "Psionic Desktop Pure-GPU TBench workbench task catalog profile."
+    },
+    {
+      "id": "zealot.lane1.dragoon-2048-bench.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-dragoon-2048-bench-v1.json",
+      "codec": "protocols/proto/coder/zealot-dragoon-2048-bench-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-dragoon-2048-bench-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/bench-dragoon-2048.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/zealot-dragoon-2048-bench-v1.json",
+        "evals/zealot-gate/bench-dragoon-2048.ts"
+      ],
+      "note": "Dragoon 300M 2048ctx Compact/Apply live benchmark receipt profile (#15072)."
+    },
+    {
+      "id": "openagents.dragoon-eval-sft.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-dragoon-eval-sft-v1.json",
+      "codec": "protocols/proto/coder/openagents-dragoon-eval-sft-v1.json",
+      "check": "test -f protocols/proto/coder/openagents-dragoon-eval-sft-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/openagents-dragoon-eval-sft-v1.json",
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "note": "Clean-room Dragoon-Eval SFT JSONL record profile (#15072)."
+    },
+    {
+      "id": "zealot.lane1.dragoon-eval-corpus.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-dragoon-eval-corpus-v1.json",
+      "codec": "protocols/proto/coder/zealot-dragoon-eval-corpus-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-dragoon-eval-corpus-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/zealot-dragoon-eval-corpus-v1.json",
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "note": "Clean-room Dragoon-Eval ATIF-v2.0 corpus build receipt profile (#15072)."
+    },
+    {
+      "id": "openagents.atif-manifest.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-atif-manifest-v1.json",
+      "codec": "protocols/proto/coder/openagents-atif-manifest-v1.json",
+      "check": "test -f protocols/proto/coder/openagents-atif-manifest-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/openagents-atif-manifest-v1.json",
+        "evals/zealot-gate/build-dragoon-eval-corpus.ts"
+      ],
+      "note": "Canonical NIP-ATIF ATIF-v2.0 corpus manifest profile with sorted-key steps_digest (#15072)."
+    },
+    {
+      "id": "zealot.lane1.cascade-eval.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-cascade-eval-v1.json",
+      "codec": "protocols/proto/coder/zealot-cascade-eval-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-cascade-eval-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/eval-cascade-96m-350m.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/zealot-cascade-eval-v1.json",
+        "evals/zealot-gate/eval-cascade-96m-350m.ts"
+      ],
+      "note": "Paired 96M -> 350M conformal cascade held-out evaluation receipt profile (#15071)."
     }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.lane1.cascade-eval.v1",
+  "title": "zealot.lane1.cascade-eval.v1",
+  "note": "Paired 96M -> 350M conformal cascade held-out evaluation receipt profile (#15071).",
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "zealot.lane1.cascade-eval.v1"
+    }
+  }
+}
