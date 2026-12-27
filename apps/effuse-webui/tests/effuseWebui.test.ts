@@ -205,7 +205,7 @@ describe("Effuse Workspace — Clean-Room Open WebUI Primitives & Full-Stack Ser
     // 3. X-Effuse JSON visit
     const visit = await handler(
       new Request("http://127.0.0.1/knowledge", {
-        headers: { "X-Effuse": "true", "X-Effuse-Version": "effuse-webui-v1" }
+        headers: { "X-Effuse": "true", "X-Effuse-Version": "effuse-webui-v2" }
       })
     )
     expect(visit.status).toBe(200)
@@ -423,5 +423,207 @@ describe("Effuse Workspace — Clean-Room Open WebUI Primitives & Full-Stack Ser
     } finally {
       await running.closePromise()
     }
+  })
+
+  it("Open WebUI v2: Arena 2-model parallel runs, search, folders, fork, compact, export", async () => {
+    const webui = await Effect.runPromise(createEffuseWebuiApp({ dbPath: ":memory:" }))
+    const handler = webui.app.toWebHandler()
+
+    // Create folder & chat inside it with compareModelId (Arena mode)
+    const folderResp = await handler(
+      new Request("http://127.0.0.1/api/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Benchmarks" })
+      })
+    )
+    expect(folderResp.status).toBe(201)
+    const { folder } = (await folderResp.json()) as { readonly folder: { readonly id: string } }
+
+    const chatResp = await handler(
+      new Request("http://127.0.0.1/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Arena Roofline Compare",
+          modelId: "local/workspace-sim",
+          folderId: folder.id
+        })
+      })
+    )
+    expect(chatResp.status).toBe(201)
+    const { chat } = (await chatResp.json()) as { readonly chat: { readonly id: string } }
+
+    // Search chats by title
+    const searchResp = await handler(new Request("http://127.0.0.1/api/chats?q=Roofline"))
+    const searchJson = (await searchResp.json()) as { readonly chats: ReadonlyArray<{ readonly id: string }> }
+    expect(searchJson.chats.some((c) => c.id === chat.id)).toBe(true)
+
+    // Dispatch parallel 2-model Arena turn
+    const runResp = await handler(
+      new Request(`http://127.0.0.1/api/chats/${chat.id}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Compare Effuse runtime architecture",
+          modelId: "local/workspace-sim",
+          compareModelId: "preset:effuse-architect",
+          permissionMode: "allow-all"
+        })
+      })
+    )
+    expect(runResp.status).toBe(202)
+    const runJson = (await runResp.json()) as {
+      readonly runIds: ReadonlyArray<string>
+      readonly messages: ReadonlyArray<{ readonly id: string; readonly role: string }>
+    }
+    expect(runJson.runIds.length).toBe(2)
+    expect(runJson.messages.filter((m) => m.role === "assistant").length).toBe(2)
+
+    // Wait for both detached Arena runs to complete
+    let messages: ReadonlyArray<{ readonly id: string; readonly role: string; readonly status: string }> = []
+    for (let i = 0; i < 60; i++) {
+      const mResp = await handler(new Request(`http://127.0.0.1/api/chats/${chat.id}`))
+      const mJson = (await mResp.json()) as { readonly messages: typeof messages }
+      messages = mJson.messages
+      const doneAsst = messages.filter((m) => m.role === "assistant" && m.status === "done")
+      if (doneAsst.length >= 2) break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    const doneAsst = messages.filter((m) => m.role === "assistant" && m.status === "done")
+    expect(doneAsst.length).toBe(2)
+
+    // Fork chat at first assistant message
+    const forkResp = await handler(
+      new Request(`http://127.0.0.1/api/chats/${chat.id}/fork`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: doneAsst[0]!.id })
+      })
+    )
+    expect(forkResp.status).toBe(201)
+    const forkJson = (await forkResp.json()) as { readonly chat: { readonly id: string; readonly title: string } }
+    expect(forkJson.chat.title).toContain("(fork)")
+
+    // Compact chat history
+    const compactResp = await handler(
+      new Request(`http://127.0.0.1/api/chats/${chat.id}/compact`, { method: "POST" })
+    )
+    expect(compactResp.status).toBe(200)
+    const compactJson = (await compactResp.json()) as { readonly summary: { readonly isCompaction: boolean } }
+    expect(compactJson.summary.isCompaction).toBe(true)
+
+    // Markdown export
+    const exportResp = await handler(new Request(`http://127.0.0.1/api/chats/${chat.id}/export`))
+    expect(exportResp.status).toBe(200)
+    const md = await exportResp.text()
+    expect(md).toContain("# Arena Roofline Compare")
+  })
+
+  it("Open WebUI v2: Default-ON VM Workspace Tool sandbox, Notes, Canvas live peer merge, Channels, Connections", async () => {
+    const webui = await Effect.runPromise(createEffuseWebuiApp({ dbPath: ":memory:" }))
+    const handler = webui.app.toWebHandler()
+
+    // 1. Run seeded ga_cost_calc tool inside default-ON VM sandbox
+    const testResp = await handler(
+      new Request("http://127.0.0.1/api/tools/ga_cost_calc/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "neon", inputTokens: 1_000_000, outputTokens: 100_000 })
+      })
+    )
+    expect(testResp.status).toBe(200)
+    const testJson = (await testResp.json()) as {
+      readonly result: { readonly ok: boolean; readonly output: { readonly usd: number } }
+    }
+    expect(testJson.result.ok).toBe(true)
+    expect(testJson.result.output.usd).toBe(4.5)
+
+    // 2. Reject forbidden host escape in Workspace Tool creation
+    const escapeToolResp = await handler(
+      new Request("http://127.0.0.1/api/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: "bad_tool",
+          name: "Bad",
+          description: "Tries to escape VM",
+          script: "function run() { return process.env; }",
+          valvesJson: "{}"
+        })
+      })
+    )
+    expect(escapeToolResp.status).toBe(201)
+    const runBad = await handler(
+      new Request("http://127.0.0.1/api/tools/bad_tool/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      })
+    )
+    const runBadJson = (await runBad.json()) as { readonly result: { readonly ok: boolean; readonly error: string } }
+    expect(runBadJson.result.ok).toBe(false)
+    expect(runBadJson.result.error).toContain("process")
+
+    // 3. Upsert Note + Live Canvas AI-as-peer merge
+    const noteResp = await handler(
+      new Request("http://127.0.0.1/api/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Release Notes", markdown: "# v2\n\nAll green." })
+      })
+    )
+    expect(noteResp.status).toBe(201)
+
+    const canvasResp = await handler(
+      new Request("http://127.0.0.1/api/canvases/cnv_main/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          addNodes: [{ id: "n_ai_1", label: "VM Sandbox", kind: "tool", x: 520, y: 120, body: "250ms timeout" }],
+          addEdges: [{ id: "e_ai_1", from: "n2", to: "n_ai_1", label: "runs" }]
+        })
+      })
+    )
+    expect(canvasResp.status).toBe(200)
+    const canvasJson = (await canvasResp.json()) as {
+      readonly canvas: { readonly nodes: ReadonlyArray<{ readonly id: string }>; readonly version: number }
+    }
+    expect(canvasJson.canvas.nodes.some((n) => n.id === "n_ai_1")).toBe(true)
+    expect(canvasJson.canvas.version).toBeGreaterThanOrEqual(2)
+
+    // 4. Channels + @assistant live reply
+    const chResp = await handler(
+      new Request("http://127.0.0.1/api/channels/chn_general/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "@assistant status" })
+      })
+    )
+    expect(chResp.status).toBe(201)
+    const chJson = (await chResp.json()) as { readonly channelMessages: ReadonlyArray<{ readonly role: string }> }
+    expect(chJson.channelMessages.some((m) => m.role === "assistant")).toBe(true)
+
+    // 5. Connections per-key SQLite config (never echoes raw secret back!)
+    const connResp = await handler(
+      new Request("http://127.0.0.1/api/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          openagentsApiBase: "https://openagents.com/api/v1",
+          openagentsApiKey: "oa_test_secret_1234567890",
+          deferredToolSearch: true
+        })
+      })
+    )
+    expect(connResp.status).toBe(200)
+    const connText = await connResp.text()
+    expect(connText).not.toContain("oa_test_secret_1234567890")
+    const connJson = JSON.parse(connText) as {
+      readonly connections: { readonly openagentsKeyConfigured: boolean }
+      readonly models: ReadonlyArray<{ readonly id: string }>
+    }
+    expect(connJson.connections.openagentsKeyConfigured).toBe(true)
+    expect(connJson.models.every((m) => !m.id.toLowerCase().includes("anthropic"))).toBe(true)
   })
 })

@@ -6,8 +6,8 @@
 
 @layer oa.tokens {
   :root {
-    --font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "Psionic Mono", ui-monospace, SFMono-Regular, monospace;
+    --font-sans: "Psionic Sans", sans-serif;
+    --font-mono: "Psionic Mono", monospace;
 
     --text-title: 1.25rem;
     --text-heading: 0.9375rem;
@@ -653,6 +653,7 @@ a:focus-visible {
 }
 
 .ew-composer-pill {
+  width: 100%;
   max-width: 680px;
   margin: 0 auto;
   display: flex;
@@ -876,6 +877,422 @@ a:focus-visible {
 
 .ew-input-compact {
   max-width: 170px;
+}
+
+.ew-stack-12 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ---- v2 Sidebar Search, Sections & Folders ---- */
+
+.ew-sidebar-search {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+  flex-shrink: 0;
+}
+
+.ew-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-micro);
+  color: var(--oa-ink-primary);
+}
+
+.ew-search-input::placeholder {
+  color: var(--oa-ink-muted);
+}
+
+.ew-sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ew-nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ew-nav-label {
+  padding: 2px 10px 4px;
+  font-size: var(--text-micro);
+  color: var(--oa-ink-muted);
+  font-weight: 500;
+}
+
+.ew-folder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 8px;
+}
+
+/* ---- Thread Shell, Toolbar, Arena Compare, Branching, Controls Drawer ---- */
+
+.ew-thread-shell {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ew-thread-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 24px;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+  background: var(--oa-void);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.ew-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ew-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-micro);
+  color: var(--oa-ink-body);
+  text-decoration: none;
+  transition: background-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease);
+}
+
+.ew-mini-btn:hover {
+  background: var(--oa-surface-2);
+  color: var(--oa-ink-primary);
+}
+
+.ew-mini-active {
+  background: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse);
+  border-color: transparent;
+  font-weight: 500;
+}
+
+.ew-controls-drawer {
+  width: 288px;
+  flex-shrink: 0;
+  background: var(--oa-surface-0);
+  border-left: 1px solid var(--oa-hairline);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ew-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.ew-arena-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ew-arena-card {
+  background: var(--oa-surface-0);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ew-val-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--oa-ink-muted);
+}
+
+.ew-branch-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.ew-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ew-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ew-reasoning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-micro);
+  color: var(--oa-ink-muted);
+  width: fit-content;
+}
+
+.ew-reasoning-toggle:hover {
+  color: var(--oa-ink-primary);
+}
+
+.ew-reasoning-body {
+  padding: 10px 12px;
+  border-left: 1px solid var(--oa-hairline-strong);
+  background: var(--oa-surface-0);
+  color: var(--oa-ink-muted);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+/* ---- Composer Popovers, Chips & Prompt Starters ---- */
+
+.ew-composer-stack {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ew-popover {
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline-strong);
+  border-radius: var(--oa-radius-card);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ew-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-ui);
+  text-align: left;
+}
+
+.ew-popover-row:hover {
+  background: var(--oa-surface-2);
+}
+
+.ew-attach-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ew-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-micro);
+  color: var(--oa-ink-body);
+}
+
+.ew-attach-x {
+  color: var(--oa-ink-muted);
+  font-size: var(--text-ui);
+}
+
+.ew-starter-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 640px;
+}
+
+.ew-starter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-ui);
+}
+
+.ew-starter-chip:hover {
+  background: var(--oa-surface-2);
+  border-color: var(--oa-hairline-strong);
+}
+
+/* ---- Rich Markdown: Headings, Fenced Code Blocks & Tables ---- */
+
+.ew-md-h1 {
+  margin: 4px 0;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-title);
+  font-weight: 500;
+}
+
+.ew-md-h2 {
+  margin: 4px 0;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-heading);
+  font-weight: 500;
+}
+
+.ew-md-h3 {
+  margin: 2px 0;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.ew-codeblock {
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  background: var(--oa-surface-0);
+  overflow: hidden;
+}
+
+.ew-codeblock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+  background: var(--oa-surface-1);
+}
+
+.ew-codeblock-lang {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--oa-ink-muted);
+}
+
+.ew-codeblock-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ew-codeblock-pre {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: 1.55;
+  color: var(--oa-ink-primary);
+  overflow-x: auto;
+}
+
+.ew-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+}
+
+.ew-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-ui);
+}
+
+.ew-table th,
+.ew-table td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.ew-table th {
+  color: var(--oa-ink-primary);
+  font-weight: 500;
+  background: var(--oa-surface-1);
+}
+
+/* ---- Studio: Notes, Canvas Dot-Grid, Tall Editors ---- */
+
+.ew-note-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ew-textarea-tall {
+  min-height: 320px;
+}
+
+.ew-canvas-board {
+  width: 100%;
+  min-height: 360px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card);
+  background-color: var(--oa-surface-0);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 24px 24px;
+  overflow: hidden;
+}
+
+.ew-canvas-svg {
+  width: 100%;
+  height: 360px;
+  display: block;
+}
+
+.ew-canvas-node {
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .ew-arena-grid {
+    grid-template-columns: 1fr;
+  }
+  .ew-controls-drawer {
+    position: fixed;
+    right: 0;
+    top: 52px;
+    bottom: 0;
+    z-index: 20;
+  }
 }
 
 @media (max-width: 900px) {

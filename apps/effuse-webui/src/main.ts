@@ -22,12 +22,33 @@ function readInitialProps(): EffuseWebuiPageProps {
   return {
     view: parsed.view,
     activeChatId: parsed.chatId,
+    folders: [],
     chats: [],
     messages: [],
+    modelPresets: [],
+    prompts: [],
+    skills: [],
+    workspaceTools: [],
+    notes: [],
+    canvases: [],
+    channels: [],
+    channelMessages: [],
     knowledgeDocs: [],
     memories: [],
     artifacts: [],
     automations: [],
+    timers: [],
+    connections: {
+      openagentsApiBase: "https://openagents.com/api/v1",
+      openagentsKeyConfigured: false,
+      openagentsKeyMasked: "Not set",
+      customOpenAiBase: "",
+      customKeyConfigured: false,
+      ollamaBase: "",
+      deferredToolSearch: false,
+      autoCompactionThreshold: 64000,
+      defaultTemperature: 0.7
+    },
     session: {
       sessionId: null,
       authenticated: false,
@@ -42,7 +63,6 @@ function readInitialProps(): EffuseWebuiPageProps {
     models: [...WORKSPACE_MODELS],
     defaultModelId: "local/workspace-sim",
     permissionMode: "allow-all",
-    cloudConfigured: false,
     creditBalanceFormatted: "$10.00",
     wsPath: "/_effuse/ws"
   }

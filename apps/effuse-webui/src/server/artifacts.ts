@@ -180,7 +180,7 @@ export function renderSandboxedArtifactDocument(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
-    html, body { margin: 0; padding: 16px; background: #000000; color: #f5f5f7; font-family: system-ui, sans-serif; }
+    html, body { margin: 0; padding: 16px; background: #000000; color: #f5f5f7; font-family: "Psionic Sans", sans-serif; }
   </style>
   ${bridgeScript}
 </head>
