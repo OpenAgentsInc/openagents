@@ -54,7 +54,8 @@ export const ZeratulTelemetryFrame = Schema.Struct({
   outcome: ZeratulTelemetryOutcome,
   wallMs: Schema.Number,
   localTokens: Schema.Int,
-  cloudUsd: Schema.Number
+  cloudUsd: Schema.Number,
+  fenixExecReceipts: Schema.optionalKey(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))
 })
 export interface ZeratulTelemetryFrame extends Schema.Schema.Type<typeof ZeratulTelemetryFrame> {}
 
@@ -77,6 +78,7 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
   readonly localTokens: number
   readonly cloudUsd?: number | undefined
   readonly timestamp?: string | undefined
+  readonly fenixExecReceipts?: ReadonlyArray<Record<string, unknown>> | undefined
 }): ZeratulTelemetryFrame {
   const safeSessionId = scrubSplitEgressText(input.sessionId).text
   const safeTurnId = scrubSplitEgressText(input.turnId).text
@@ -118,7 +120,10 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
     outcome: input.outcome,
     wallMs: Number(Math.max(0, input.wallMs).toFixed(2)),
     localTokens: Math.max(0, Math.floor(input.localTokens)),
-    cloudUsd: Number(Math.max(0, input.cloudUsd ?? 0).toFixed(6))
+    cloudUsd: Number(Math.max(0, input.cloudUsd ?? 0).toFixed(6)),
+    ...(input.fenixExecReceipts && input.fenixExecReceipts.length > 0
+      ? { fenixExecReceipts: [...input.fenixExecReceipts] }
+      : {})
   }
 }
 

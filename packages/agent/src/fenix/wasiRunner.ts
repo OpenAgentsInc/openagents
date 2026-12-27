@@ -259,6 +259,12 @@ export class FenixWasiRuntime {
       // Stage ONLY paths admitted by `request.namespace` (deny-by-default!)
       const beforeSnapshot = new Map<string, Buffer>()
       const activePaths = request.workspace.listPaths(branchId)
+      const activePathSet = new Set(activePaths)
+      for (const m of request.namespace.listMounts()) {
+        if (m.mode === FENIX_MOUNT_RW && m.dstPrefix !== "." && !activePathSet.has(m.dstPrefix)) {
+          await fsp.mkdir(path.join(stageDir, m.dstPrefix), { recursive: true })
+        }
+      }
       for (const relPath of activePaths) {
         const res = request.namespace.resolve(relPath, false)
         if (res.status !== "ok") continue

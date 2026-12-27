@@ -1,0 +1,68 @@
+# Zeratul `RealRepo-12` Baseline & Live `/v1/tassadar` E2E Report (2026-12-27)
+
+## 1. Live `:8095/v1/tassadar` & Zeratul `exec_vm` E2E Verification
+
+### A. Upgraded `psionic-dragoon-serve` (`:8095`, `OpenAgentsInc/psionic@6b495de5`)
+- Loaded all 3 live sidecar models simultaneously on Apple Silicon CPU (`arm64-neon-dotprod-gcd`, `ffnWidth=1408` MatFormer half-width with `madvise(MADV_DONTNEED)` inactive eviction):
+  - **Tassadar v4:** `oa.dragoon.tassadar-300m.v4.q8.dq8` (`sha256: 438e39a1e090168b9fff0ba878f43b3cc3065f427cd9ab8df60496976ca3f1e9`)
+  - **Compact v4:** `oa.dragoon.compact-300m.v4.q8.dq8` (`sha256: 9b6a93d9e6e47074939ece40d6a85bdfc02b67f29be892b2615e4ef71ae81caf`)
+  - **Apply v2:** `oa.dragoon.apply-300m.v2.q8.dq8` (`sha256: ac8aec40a53dcef619d7294ca765455246c52f474927288a55ea9e0b7c72366c`)
+- `#authority psionic/lib/dragoon-dq8.coax` mutation gate: **`97/97` mutants killed (`0` survived)**.
+- **10-Problem Live `:8095/v1/tassadar` → C11 `fenix-bind-oracle` Smoke Check** (5 unseen `w4_general_vm` + 5 unseen `Tassadar-Hard-100 v2` across `milp_slack_audit_16`, `memory_patch_overlay_32`, `linear_recurrence_18`, `diff_hunk_offsets_hard`):
+  - **Result:** **`10/10` bit-exact (`vm_ok=10/10`)**, CPU decode throughput **`119–243 tok/s`** at `half_1408`.
+
+### B. Live Standalone `apps/psionic-code` Zeratul Turn (`--model psionic/zeratul`)
+- Command: `bun apps/psionic-code/src/cli.ts --standalone -p 'Use exec_vm with task="Compute exact 3D integer dot product [7,10,21] . [13,6,17] in exec-vm-v1" and domain="w4_general_vm"...' --model psionic/zeratul --json`
+- **Result:** Zeratul called `exec_vm` → `:8095/v1/tassadar` (`dragoon_tassadar_v4`) → native C11 `exec-vm-v1` → returned **`508`** with verified receipt (`vm_commit_sha256=b2c2176e8c1fb7ed0263bc695eafa8c57dca67019ec183041f10b1b4c9b77033`, `fuel=13`, `exit_code=0`, `trap_kind=ok`, `loss_mask=0`).
+- Direct `asm` probe (`push 12; push 30; add; out; ret`): exited cleanly (`exitCode=0`, `37.51s`, output `42`, `14,342` prompt tokens).
+
+### C. Real Compiled Tier-1 `PMW1` WASI Cartridge (`jq.wasm`)
+- Compiled zero-dependency C11 `wasm32-wasi` cartridge `runtime/local/fenix/cartridges/jq.wasm` (`32,988 B`, `sha256=b5d702371e67c7cc5b49ec5abcf763aaef0e41cec58d51ea31df773b7d067936`) via `zig cc -target wasm32-wasi -Os`.
+- Verified Ed25519-signed `PMW1` execution in `packages/agent/src/fenix/wasiSandbox.test.ts` (`5/5` passing): reads real `packages/agent/package.json` under `ro:data`, writes nested `.fleet[0].name` (`"tassadar"`) into an isolated `cowfs` branch under `rw:out` with zero base-branch bleed, and fails closed (`readonly_mount_violation`) on `ro:data` writes.
+- Remaining upstream Tier-1 cartridges (`sqlite3`, `rg`, `tree-sitter`, `psionic-rc`) tracked in `#15112`.
+
+---
+
+## 2. Live `RealRepo-12` Baseline Scorecard (`psionic/zeratul`)
+
+- **Harness:** `evals/real-repo/run-real-repo-eval.mjs` + `evals/real-repo/realrepo-12.json` (100% Ch. 247-clean, zero sealed Terminal-Bench slugs, isolated disposable git worktrees).
+- **Pricing:** `$0.00` GA vendor API cost (100% local Metal `:8093` + Zealot `:8094` + Dragoon `:8095`).
+- **Execution status (honest reporting — timeouts & blocked runs ≠ passed):**
+  - **Tasks 1–5** executed live against warm `:8093` + `:8094` + `:8095` (`--timeout 165`).
+  - **Tasks 6–12** were **blocked** when `:8093` attempted to respawn and `#14688` Metal admission guard refused allocation due to low host disk headroom on `/System/Volumes/Data` (`18.03 GiB free < 35.00 GiB safety floor`). Once `>= 80 GiB` is reclaimed on `/System/Volumes/Data`, resume Tasks 6–12 cleanly via:
+    ```sh
+    node evals/real-repo/run-real-repo-eval.mjs --model psionic/zeratul --resume --timeout 180 \
+      --out evals/real-repo/results/2026-12-27-zeratul-baseline.json
+    ```
+
+| # | Task ID | Category | Live Status | Read | Edit | Grep/Glob | Bash | `exec_vm` | Native Ratio | Dup Probes | Halluc. | Time (s) | Key Observation |
+|--:|:--------|:---------|:------------|-----:|-----:|----------:|-----:|----------:|-------------:|-----------:|--------:|---------:|:----------------|
+| 1 | `audit-convex-confect` | audit | FAIL (`timeout`) | 1 | 0 | 20 | 2 | 0 | 0.913 | **6** | 0 | 165.04 | Stuck in `grep` churn (`16` greps, `6` dupes); timed out before final synthesis |
+| 2 | `audit-fenix-tassadar` | audit | FAIL (`timeout`) | 7 | 0 | 7 | 0 | 1 | 1.000 | 0 | 0 | 165.04 | Zero bash, used `read` + `exec_vm`; gathered all facts but timed out before final prose |
+| 3 | `audit-plugin-trust-ladder` | audit | FAIL (`early_stop`) | 4 | 0 | 5 | 0 | 0 | 1.000 | **4** | 0 | 115.02 | Emitted `"Reading the definition range directly:"` with **no `<tool_call>`** (`exit 0`) |
+| 4 | `audit-mobile-pure-gpu` | audit | FAIL (`timeout`) | 5 | 0 | 10 | 5 | 0 | 0.750 | 1 | 0 | 165.04 | High evidence coverage, timed out before emitting final summary |
+| 5 | `fix-fenix-path-confinement` | fix | FAIL (`timeout`; **vitest PASSED**) | 7 | 3 | 0 | 1 | 0 | 0.909 | 0 | 0 | 165.10 | **Fixed the planted bug cleanly** (`wasiSandbox.test.ts` exit `0`), timed out before final reply |
+| 6–12 | `fix-*` (3) + `tassadar-*` (4) | fix / tassadar | **BLOCKED (`#14688`)** | — | — | — | — | — | — | — | — | — | Host `/System/Volumes/Data` at `18.03 GiB free < 35.00 GiB` Metal admission floor |
+
+### Aggregate Metrics (5 Live Executed Tasks, Strict Grading)
+- **Strict Pass Rate (no timeouts):** `0/5` (`0%`), with **1/1 live code-fix verification passing (`fix-fenix-path-confinement` `vitest` exit `0`)** and `0` hallucination contradictions across all 5 runs.
+- **Tool Hygiene Jump vs. `ses_16282c574abd`:** **`24` `read` calls, `3` `edit` calls, `36` `grep` calls, `6` `glob` calls, `1` `exec_vm` call vs. `8` `bash` calls** (`0.90` mean native tool ratio — up from `0` `read` calls in `ses_16282c574abd`!).
+- **Duplicate Probes:** `11` total across 5 tasks (`6` on `audit-convex-confect`, `4` on `audit-plugin-trust-ladder`, `1` on `audit-mobile-pure-gpu`).
+- **Hallucination Contradictions:** **`0`**.
+- **Worktree Isolation:** **`100%`** (Zeratul never modified `/Users/christopherdavid/work/openagents`).
+
+---
+
+## 3. Top 3 Concrete Failure Modes for Ironwood `PQ4A v54-RepoAgent` & `Dragoon-Compact v5-Facts` (`850d758c`)
+
+1. **Trailing-Colon Intent Announcement Without `<tool_call>` (Premature Turn Termination):**
+   - **Evidence:** On `audit-plugin-trust-ladder`, Zeratul wrote `"I still need the exact QUARANTINE_KINDS values — the prior grep output was truncated before that line. Reading the definition range directly:"` and stopped with `exitCode=0` and **no tool call**.
+   - **Training & Harness Fix:** Add SFT + GRPO negative reward in `PQ4A v54-RepoAgent` for replies ending in an announced next action (`Reading ...:`, `Inspecting ...:`, `Let me check ...`) without an accompanying `<tool_call>`. Pair with a bounded 1-shot harness nudge when a turn terminates with a trailing colon and zero tool calls.
+
+2. **Duplicate Probe Loops & `grep` Churn Under Truncation (`dup=11` in 5 tasks, plus duplicate `exec_vm` on standalone smoke):**
+   - **Evidence:** `audit-convex-confect` issued `16` `grep` calls (`6` duplicates) and `audit-plugin-trust-ladder` issued `4` duplicates after truncated outputs; even the 1-step `exec_vm` smoke probe re-issued an identical `exec_vm` call (caught by the duplicate-skip guard, wasting ~18s of Metal decode).
+   - **Training & Harness Fix:** Train `Dragoon-Compact v5-Facts` to retain exact extracted file/line/count facts (`[VerifiedFacts]`) across tool rounds so Zeratul stops re-grepping symbols it already observed, and penalize repeated `(tool, normalizedArgs)` signatures in `PQ4A v54-RepoAgent` GRPO.
+
+3. **Unbounded Exploration Budget / Missing Wrap-Up Trigger After Verification Passes (`4/5` live tasks timed out at `165s`):**
+   - **Evidence:** On `fix-fenix-path-confinement`, Zeratul had **already fixed the bug and passed `wasiSandbox.test.ts` (`status=0`)** yet continued reading/editing instead of concluding. Similarly, `audit-fenix-tassadar` (`15` tool calls) and `audit-mobile-pure-gpu` (`20` tool calls) collected all facts needed to pass every ground-truth check but never stopped exploring to emit the concise final answer before `165s`.
+   - **Training & Harness Fix:** Include budget-aware wrap-up trajectories in `PQ4A v54-RepoAgent` (`<= 6` targeted tool rounds for scoped repo audits/fixes; immediate final summary once `verifyCommand` exits `0`), and inject remaining round budget into the Zeratul controller system nudge when `round >= 5`.

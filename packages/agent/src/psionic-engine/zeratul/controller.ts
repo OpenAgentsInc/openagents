@@ -18,6 +18,12 @@ import {
   getCachedZeratulZealotBaseUrl,
   inspectZeratulZealotStackOnDisk
 } from "../../sidecars/zeratulZealotStack.ts"
+import {
+  runSpeculativeFenixBranches,
+  type FenixExecReceiptV1,
+  type RunSpeculativeFenixBranchesInput,
+  type RunSpeculativeFenixBranchesResult
+} from "../../fenix/index.ts"
 import { computeFileContentHash, type FileStateCache } from "../../tools/fileStateCache.ts"
 import type { ToolWireDefinition as WireToolDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage } from "../providers/index.ts"
@@ -369,6 +375,7 @@ export class ZeratulTurnController {
   private q4c1AbortedLocalGenerations = 0
   private q4c1AbortedLocalTokens = 0
   private latestQ4c1Observation: Q4c1RoundRoutingObservation | undefined
+  private readonly fenixExecReceipts: Array<FenixExecReceiptV1> = []
   private turnStartEditEpoch: number
   private turnStartSolutionEditEpoch: number
 
@@ -837,6 +844,48 @@ export class ZeratulTurnController {
             ok: exec.ok,
             summary: `${relPath} (+${addedCount}/-${removedCount})${audit.findings.length > 0 ? ` [${audit.findings.length} Flag-Sec]` : ""}`,
             readOnly: false
+          })
+          continue
+        }
+
+        if (lower === "exec_vm" || lower === "tassadar") {
+          const receiptMatch = /\[fenix_exec_receipt\.v1\]\s+(\{[^\n]+\})/.exec(exec.output)
+          if (receiptMatch && receiptMatch[1]) {
+            try {
+              const parsed = JSON.parse(receiptMatch[1]) as FenixExecReceiptV1
+              if (parsed && parsed.schema === "fenix_exec_receipt.v1" && parsed.loss_mask === 0) {
+                self.fenixExecReceipts.push(parsed)
+              }
+            } catch {
+              // ignore malformed receipt text
+            }
+          }
+          const taskHint =
+            readStringField(args, ["task", "wasm_core", "bind_path", "asm"]) ?? "exec_vm"
+          self.memory.recordToolOutput({
+            round: self.memory.getRoundsExecuted() + 1,
+            toolName: exec.toolName,
+            commandOrTarget: taskHint,
+            ok: exec.ok,
+            exitCode: exec.ok ? 0 : 1,
+            prunedOutput: exec.output.slice(0, 1_800),
+            rawLineCount: exec.output.split(/\r?\n/).length,
+            keptLineCount: exec.output.split(/\r?\n/).length
+          })
+          if (exec.ok) {
+            self.memory.recordVerification({
+              command: `exec_vm ${taskHint.slice(0, 80)}`,
+              exitCode: 0,
+              prunedOutput: exec.output.slice(0, 1_200),
+              rawLineCount: 3,
+              keptLineCount: 3
+            })
+          }
+          stepSummaries.push({
+            name: exec.toolName,
+            ok: exec.ok,
+            summary: exec.preview.slice(0, 160),
+            readOnly: true
           })
           continue
         }
@@ -1472,6 +1521,29 @@ export class ZeratulTurnController {
     })
   }
 
+  getFenixExecReceipts(): ReadonlyArray<FenixExecReceiptV1> {
+    return this.fenixExecReceipts
+  }
+
+  /**
+   * Rehearses `K` candidate multi-file edits inside isolated in-memory Fenix `cowfs` branches
+   * (zero disk copy), verifies each branch via `/dev/tassadar` or `FenixWasiRuntime`, scores with
+   * `Zealot-PRM`, commits ONLY the winning branch, and discards all losers cleanly.
+   */
+  rehearseSpeculativeEditsEffect(
+    input: RunSpeculativeFenixBranchesInput
+  ): Effect.Effect<RunSpeculativeFenixBranchesResult> {
+    return Effect.promise(async () => {
+      const result = await runSpeculativeFenixBranches(input)
+      for (const br of result.evaluations) {
+        if (br.verification.receipt && br.verification.receipt.schema === "fenix_exec_receipt.v1") {
+          this.fenixExecReceipts.push(br.verification.receipt)
+        }
+      }
+      return result
+    })
+  }
+
   finalizeTurn(input: {
     readonly roundsExecuted: number
     readonly aborted?: boolean | undefined
@@ -1516,7 +1588,14 @@ export class ZeratulTurnController {
       outcome,
       wallMs,
       localTokens: this.localTokensUsed,
-      cloudUsd: this.cloudUsdUsed
+      cloudUsd: this.cloudUsdUsed,
+      ...(this.fenixExecReceipts.length > 0
+        ? {
+            fenixExecReceipts: this.fenixExecReceipts.map(
+              (r) => ({ ...r }) as Record<string, unknown>
+            )
+          }
+        : {})
     })
   }
 }

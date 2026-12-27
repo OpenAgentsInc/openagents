@@ -332,4 +332,92 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
     expect(trapRes.trapDump?.message).not.toContain("/Users/")
     expect(trapRes.trapDump?.message).not.toContain("super-secret-api-token-9999")
   })
+
+  it("executes the real compiled wasm32-wasi jq.wasm PMW1 cartridge against real JSON over ro:/rw: Fenix cowfs mounts", async () => {
+    const jqWasmPath = path.resolve(import.meta.dirname, "../../../../runtime/local/fenix/cartridges/jq.wasm")
+    const jqWasmBytes = new Uint8Array(await fsp.readFile(jqWasmPath))
+    expect(jqWasmBytes.byteLength).toBeGreaterThan(8_192)
+    const jqSha = sha256Hex(jqWasmBytes)
+
+    const kp = makeEd25519Keypair()
+    const signedPmw1 = encodeSignedPmw1Cartridge({
+      metadata: {
+        id: "jq.wasm",
+        version: "1.0.0",
+        requiredExports: ["memory", "_start"],
+        abi: "wasi_snapshot_preview1"
+      },
+      wasmBytes: jqWasmBytes,
+      privateKey: kp.privateKey,
+      rawPublicKey32: kp.rawPublicKey32
+    })
+
+    const realPkgJson = await fsp.readFile(path.resolve(import.meta.dirname, "../../package.json"), "utf8")
+    const parsedPkg = JSON.parse(realPkgJson) as { name: string }
+
+    const ws = new FenixCowfsWorkspace({
+      "data/package.json": realPkgJson,
+      "data/nested.json": JSON.stringify({
+        fleet: [
+          { name: "tassadar", exact: 100 },
+          { name: "compact", exact: 99 }
+        ]
+      })
+    })
+    const ns = new FenixNamespace()
+    ns.mount("ro:data", "data")
+    ns.mount("rw:out", "out")
+
+    const runtime = new FenixWasiRuntime()
+
+    // 1. Read real package.json `.name` via signed PMW1 jq.wasm (`ro:data` mount)
+    const queryRes = await runtime.run({
+      cartridgeId: "jq.wasm",
+      source: signedPmw1,
+      expectedSha256: jqSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      namespace: ns,
+      args: ["-r", "data/package.json", ".name"]
+    })
+    expect(queryRes.ok).toBe(true)
+    expect(queryRes.exitCode).toBe(0)
+    expect(queryRes.stdout.trim()).toBe(parsedPkg.name)
+
+    // 2. Query nested array element and write result into `rw:out` cowfs branch
+    ws.forkBranch("jq-write")
+    const writeRes = await runtime.run({
+      cartridgeId: "jq.wasm",
+      source: signedPmw1,
+      expectedSha256: jqSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "jq-write",
+      namespace: ns,
+      args: ["-r", "-o", "out/model.txt", "data/nested.json", ".fleet[0].name"]
+    })
+    expect(writeRes.ok).toBe(true)
+    expect(writeRes.writes).toEqual(["out/model.txt"])
+    expect(Buffer.from(ws.readFile("out/model.txt", "jq-write") ?? []).toString("utf8").trim()).toBe("tassadar")
+    // Base branch unaffected until commitBranch()
+    expect(ws.readFile("out/model.txt")).toBeUndefined()
+
+    // 3. Attempt to write into `ro:data` fails closed (`readonly_mount_violation`)
+    const roRes = await runtime.run({
+      cartridgeId: "jq.wasm",
+      source: signedPmw1,
+      expectedSha256: jqSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "jq-write",
+      namespace: ns,
+      args: ["-r", "-o", "data/blocked.txt", "data/nested.json", ".fleet[1].name"]
+    })
+    expect(roRes.ok).toBe(false)
+    expect(roRes.trapKind).toBe("readonly_mount_violation")
+    expect(ws.readFile("data/blocked.txt", "jq-write")).toBeUndefined()
+  })
 })

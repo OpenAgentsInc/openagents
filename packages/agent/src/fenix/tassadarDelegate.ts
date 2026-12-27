@@ -14,6 +14,7 @@ import {
 
 export interface FenixTassadarDelegationInput {
   readonly task: string
+  readonly domain?: string | undefined
   readonly workspace?: FenixCowfsWorkspace | undefined
   readonly branchId?: string | undefined
   readonly bindProjection?: FenixBindProjection | undefined
@@ -83,6 +84,7 @@ export async function delegateFenixTassadar(
   if (!program) {
     compileResult = await dragoonCompileTassadar({
       task: input.task,
+      ...(input.domain !== undefined ? { domain: input.domain } : {}),
       bindSummary: input.bindSummary,
       baseUrl: input.dragoonBaseUrl,
       timeoutMs: input.dragoonTimeoutMs,

@@ -797,6 +797,9 @@ export function resolveTurnToolSurface(deps: {
     persistentActive: deps.persistentActive,
     coordinatorActive: deps.coordinatorMode,
     stableLocalSurface: isLocalPsionicMetalEndpoint(deps.endpoint),
+    zeratulActive:
+      deps.endpoint.model === "psionic/zeratul" ||
+      deps.endpoint.executionStrategy === "zeratul-crafted",
     depth: deps.depth
   })
   const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {

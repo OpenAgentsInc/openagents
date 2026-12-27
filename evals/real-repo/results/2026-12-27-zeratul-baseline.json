@@ -1,0 +1,178 @@
+{
+  "evalFormat": "realrepo_12_result_v1",
+  "runId": "realrepo12-2026-12-27-baseline",
+  "timestamp": "2026-12-27T04:45:00.000Z",
+  "model": "psionic/zeratul",
+  "gitHead": "ffcaad3eb3",
+  "blocker": "Tasks 6-12 blocked by #14688 Metal admission guard on /System/Volumes/Data (18.03 GiB free < 35.00 GiB safety floor) when :8093 attempted to respawn.",
+  "tassadarLiveSmoke": {
+    "endpoint": "http://127.0.0.1:8095/v1/tassadar",
+    "modelSha256": "438e39a1e090168b9fff0ba878f43b3cc3065f427cd9ab8df60496976ca3f1e9",
+    "ffnWidth": 1408,
+    "exact": 10,
+    "total": 10,
+    "vmOk": 10,
+    "standaloneZeratulExecVm": {
+      "task": "Compute exact 3D integer dot product [7,10,21] . [13,6,17] in exec-vm-v1",
+      "output": "508",
+      "fuel": 13,
+      "exitCode": 0,
+      "vmCommitSha256": "b2c2176e8c1fb7ed0263bc695eafa8c57dca67019ec183041f10b1b4c9b77033"
+    }
+  },
+  "aggregate": {
+    "tasksTotal": 12,
+    "tasksExecutedLive": 5,
+    "tasksBlockedMetalAdmission": 7,
+    "passedStrict": 0,
+    "codeFixVerifyPassed": 1,
+    "readCalls": 24,
+    "editCalls": 3,
+    "grepCalls": 36,
+    "globCalls": 6,
+    "bashCalls": 8,
+    "execVmCalls": 1,
+    "nativeToolRatio": 0.914,
+    "duplicateProbeCount": 11,
+    "hallucinationContradictions": 0,
+    "worktreeCompliantPct": 100,
+    "totalWallClockSec": 775.24,
+    "apiCostUsd": 0
+  },
+  "rows": [
+    {
+      "id": "audit-convex-confect",
+      "category": "audit",
+      "status": "timed_out",
+      "passed": false,
+      "timedOut": true,
+      "wallClockSec": 165.04,
+      "readCalls": 1,
+      "editCalls": 0,
+      "grepCalls": 16,
+      "globCalls": 4,
+      "bashCalls": 2,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.913,
+      "duplicateProbeCount": 6,
+      "hallucinationContradictions": 0,
+      "worktreeCompliant": true
+    },
+    {
+      "id": "audit-fenix-tassadar",
+      "category": "audit",
+      "status": "timed_out",
+      "passed": false,
+      "timedOut": true,
+      "wallClockSec": 165.04,
+      "readCalls": 7,
+      "editCalls": 0,
+      "grepCalls": 7,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 1,
+      "nativeToolRatio": 1.0,
+      "duplicateProbeCount": 0,
+      "hallucinationContradictions": 0,
+      "worktreeCompliant": true
+    },
+    {
+      "id": "audit-plugin-trust-ladder",
+      "category": "audit",
+      "status": "premature_stop_no_tool_call",
+      "passed": false,
+      "timedOut": false,
+      "wallClockSec": 115.02,
+      "readCalls": 4,
+      "editCalls": 0,
+      "grepCalls": 5,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 0,
+      "nativeToolRatio": 1.0,
+      "duplicateProbeCount": 4,
+      "hallucinationContradictions": 0,
+      "worktreeCompliant": true,
+      "excerpt": "I still need the exact `QUARANTINE_KINDS` values — the prior grep output was truncated before that line. Reading the definition range directly:"
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "category": "audit",
+      "status": "timed_out",
+      "passed": false,
+      "timedOut": true,
+      "wallClockSec": 165.04,
+      "readCalls": 5,
+      "editCalls": 0,
+      "grepCalls": 8,
+      "globCalls": 2,
+      "bashCalls": 5,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.75,
+      "duplicateProbeCount": 1,
+      "hallucinationContradictions": 0,
+      "worktreeCompliant": true
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "category": "fix",
+      "status": "timed_out_after_verify_pass",
+      "passed": false,
+      "verifyCommandPassed": true,
+      "timedOut": true,
+      "wallClockSec": 165.1,
+      "readCalls": 7,
+      "editCalls": 3,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 1,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.909,
+      "duplicateProbeCount": 0,
+      "hallucinationContradictions": 0,
+      "worktreeCompliant": true
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "category": "fix",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "category": "fix",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "fix-coax-budget-admit",
+      "category": "fix",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "tassadar-dot-product",
+      "category": "tassadar",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "tassadar-c-struct-abi",
+      "category": "tassadar",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "category": "tassadar",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    },
+    {
+      "id": "tassadar-credit-conservation",
+      "category": "tassadar",
+      "status": "blocked_metal_admission_disk_low",
+      "passed": false
+    }
+  ]
+}

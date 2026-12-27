@@ -28,8 +28,8 @@ export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
   "Rules:",
   "1. Trust [EnvironmentSnapshot], [VerifiedFacts], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`grep`/`cat` commands or re-read unchanged line ranges already shown.",
-  "2. Invoke tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. Prefer native `read`, `grep`, `glob`, `write`, and `edit` tools over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
+  "2. Invoke tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
+  "3. Prefer native `read`, `grep`, `glob`, `write`, `edit`, and `exec_vm` (deterministic /dev/tassadar verifier for exact byte offsets, C struct ABI layout, checksums, and credit math) over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
   "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
@@ -101,7 +101,9 @@ const CORE_CODE_TOOLS = new Set([
   "write",
   "write_file",
   "bash",
-  "shell"
+  "shell",
+  "exec_vm",
+  "tassadar"
 ])
 
 const OPTIONAL_ORCHESTRATION_TOOLS = new Set([
@@ -189,8 +191,8 @@ export function selectToolsForZeratulPhase(
   }
 ): ReadonlyArray<WireToolDefinition> {
   if (options.conversationalOnly) return []
-  if (allTools.length <= 7) return allTools.map(compactWireToolForZeratul)
-  const maxTools = options.maxTools ?? 8
+  if (allTools.length <= 8) return allTools.map(compactWireToolForZeratul)
+  const maxTools = options.maxTools ?? 9
   const picked: Array<WireToolDefinition> = []
   const seen = new Set<string>()
 

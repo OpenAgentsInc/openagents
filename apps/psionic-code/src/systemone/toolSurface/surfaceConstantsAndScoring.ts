@@ -61,6 +61,10 @@ export const LOCAL_STABLE_EXTRA_TOOL_NAMES = [
 ] as const
 const LOCAL_STABLE_EXTRA_TOOL_SET = new Set<string>(LOCAL_STABLE_EXTRA_TOOL_NAMES)
 
+/** First-party Fenix Tier-0A `/dev/tassadar` tool exposed on local Zeratul surfaces. */
+export const FENIX_TASSADAR_TOOL_NAMES = ["exec_vm"] as const
+const FENIX_TASSADAR_TOOL_SET = new Set<string>(FENIX_TASSADAR_TOOL_NAMES)
+
 /**
  * Core deferred built-in tools remaining in `apps/psionic-code/src/tools/` after `TC-05`
  * (`#14958`) extracted `oa-image-gen`, `oa-notebooks`, `oa-pdf`, `oa-scheduler`, and
@@ -147,6 +151,7 @@ export function partitionToolSurface(
     readonly persistentActive: boolean
     readonly coordinatorActive?: boolean | undefined
     readonly stableLocalSurface?: boolean | undefined
+    readonly zeratulActive?: boolean | undefined
     readonly depth: number
   }
 ): ToolSurfacePartition {
@@ -170,6 +175,10 @@ export function partitionToolSurface(
       continue
     }
     if (options.stableLocalSurface === true && LOCAL_STABLE_EXTRA_TOOL_SET.has(tool.name)) {
+      alwaysVisible.push(tool)
+      continue
+    }
+    if (options.zeratulActive === true && FENIX_TASSADAR_TOOL_SET.has(tool.name)) {
       alwaysVisible.push(tool)
       continue
     }

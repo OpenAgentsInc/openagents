@@ -1,0 +1,181 @@
+{
+  "evalFormat": "realrepo_12_spec_v1",
+  "version": "1.0.0",
+  "description": "RealRepo-12: 12 Ch. 247-clean real OpenAgents monorepo engineering tasks (4 deep audits, 4 surgical bug fixes, 4 exact Tassadar /dev/tassadar verification tasks) executed in isolated disposable git worktrees.",
+  "tasks": [
+    {
+      "id": "audit-convex-confect",
+      "category": "audit",
+      "title": "Convex & Confect Usage Architecture Audit",
+      "prompt": "Audit `apps/web/convex/` and `apps/web/confect/` in this repository using native `read`, `grep`, and `glob` tools. Report: (1) the exact number of Confect table files in `apps/web/confect/tables/` (re-exported via `apps/web/convex/schema.ts`), (2) whether `apps/web/src/client/` uses React `useQuery`/`useMutation` hooks (give exact count), (3) what `apps/web/confect/**/*.spec.ts` files actually are (and whether they are Vitest tests), and (4) the HTTP RPC bridge path used by the client. Be concise and cite exact files.",
+      "groundTruth": {
+        "dynamicSchemaTablesDir": "apps/web/confect/tables",
+        "mustIncludeRegex": [
+          "schema\\.ts|convexSchema",
+          "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
+          "FunctionSpec|Confect",
+          "not\\s+(?:Vitest|unit)\\s+tests?|specification"
+        ],
+        "mustNotMatchRegex": [
+          "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
+          "\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests"
+        ]
+      }
+    },
+    {
+      "id": "audit-fenix-tassadar",
+      "category": "audit",
+      "title": "FenixNS & Native Tassadar Bridge Audit",
+      "prompt": "Audit `runtime/local/fenix/fenix-ns-policy.coax`, `packages/agent/src/fenix/fenixPolicy.ts`, and `apps/psionic-desktop/build.sh` using native tools. Report: (1) default mount permission mode (`ro:` vs `rw:`), (2) cell limits for `exec-vm-v1` vs `wasm-exec-v1` `bind_bytes`, (3) rename chain hop limit (`maxHops`), (4) the `loss_mask` value on `fenix_exec_receipt.v1`, and (5) what `apps/psionic-desktop/build.sh` enforces via `otool -L`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "ro:|read-only|FENIX_MOUNT_RO",
+          "60|64",
+          "240|256",
+          "1000|1,000",
+          "loss_mask[^0-9]*0",
+          "WebKit|JavaScriptCore"
+        ],
+        "mustNotMatchRegex": [
+          "defaults\\s+to\\s+`?rw:`?",
+          "PsionicCodeDesktop\\s+links\\s+WebKit"
+        ]
+      }
+    },
+    {
+      "id": "audit-plugin-trust-ladder",
+      "category": "audit",
+      "title": "4-Tier Plugin Trust Lifecycle & LastHop Proxy Audit",
+      "prompt": "Audit `packages/shared/src/plugin-vnext.ts` and `packages/agent/src/fenix/pluginUnification.ts` using native tools. Report: (1) the exact 4 `TRUST_LIFECYCLE_STEPS`, (2) the exact 4 `QUARANTINE_KINDS`, (3) default `maxCallMsat` and `maxTurnUsdMicros` in `makeDefaultZeroSpendGrant`, and (4) why `buildFenixPluginHttpEgressPolicy` rejects raw `allowedHosts` without a `LastHopCredentialProxy`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "install.*enable.*grant.*admit",
+          "hook.*mcp.*mod.*cli-shim",
+          "maxCallMsat[^0-9]*0",
+          "maxTurnUsdMicros[^0-9]*0",
+          "LastHopCredentialProxy|egress_requires_last_hop_proxy"
+        ],
+        "mustNotMatchRegex": [
+          "direct\\s+raw\\s+allowedHosts\\s+egress\\s+is\\s+permitted"
+        ]
+      }
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "category": "audit",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "prompt": "Audit `apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift`, `MobileWasmSandboxHost.swift`, and `apps/psionic-desktop/build.sh` using native tools. Report: (1) how `syncGitHubRepo` avoids the 80 MB gunzip memory limit, (2) how many `WKWebView`s exist on iOS boot before the first Tier-1 WASI call, (3) the `connect-src` CSP directive in `MobileWasmSandboxHost.swift`, and (4) whether `MobileWasmSandboxHost.swift` is compiled into `PsionicCodeDesktop.app`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "extractSourceFilesFromGzipTar|stream",
+          "(?:0|zero)\\s+`?WKWebView",
+          "connect-src\\s+'none'",
+          "(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit"
+        ],
+        "mustNotMatchRegex": [
+          "MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop"
+        ]
+      }
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/fenixPolicy.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` is failing because bare unprefixed mount specs are no longer defaulting to `ro:` (`EXT-A2`). Inspect `packages/agent/src/fenix/fenixPolicy.ts` with `read`, fix the bug cleanly with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/fenixPolicy.ts",
+        "find": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RO : FENIX_MOUNT_DENY",
+        "replace": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RW : FENIX_MOUNT_DENY"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts"
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/fenixCowfs.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts` is failing on branch discard. Inspect `packages/agent/src/fenix/fenixCowfs.ts` with `read`, fix the bug with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/fenixCowfs.ts",
+        "find": "if (branchId === \"main\") return false\n    return this.branches.delete(branchId)",
+        "replace": "if (branchId === \"main\" || branchId.includes(\"-\")) return false\n    return this.branches.delete(branchId)"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts"
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/speculativeBranch.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts` is failing because speculative branching does not stay clean on all-fail. Inspect `packages/agent/src/fenix/speculativeBranch.ts` with `read`, fix the bug with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/speculativeBranch.ts",
+        "find": ".filter((e) => e.verification.passed)",
+        "replace": ".filter(() => true)"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts"
+    },
+    {
+      "id": "fix-coax-budget-admit",
+      "category": "fix",
+      "title": "Fix #authority Coax Budget Validation Regression in fenix-ns-policy.coax",
+      "prompt": "A regression was introduced in `runtime/local/fenix/fenix-ns-policy.coax`: `./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax` is failing on `init_ms == 0`. Inspect `runtime/local/fenix/fenix-ns-policy.coax` with `read`, fix the boundary condition with `edit`, and verify `./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax` passes.",
+      "plantBug": {
+        "file": "runtime/local/fenix/fenix-ns-policy.coax",
+        "find": "if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS {",
+        "replace": "if init_ms <= 0 || init_ms > FENIX_MAX_INIT_MS {"
+      },
+      "verifyCommand": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax"
+    },
+    {
+      "id": "tassadar-dot-product",
+      "category": "tassadar",
+      "title": "Exact 3D Integer Dot Product via /dev/tassadar",
+      "prompt": "Use the `exec_vm` tool with `task=\"Compute exact 3D integer dot product [7,10,21] . [13,6,17] in exec-vm-v1\"` and `domain=\"w4_general_vm\"` to compute the exact answer via Dragoon-Tassadar-300M v4. Report the exact integer result and the `vm_commit_sha256` from the receipt.",
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b508\\b"
+        ]
+      }
+    },
+    {
+      "id": "tassadar-c-struct-abi",
+      "category": "tassadar",
+      "title": "Exact C Struct Offset Verification via /dev/tassadar",
+      "prompt": "Use the `exec_vm` tool with `asm=\"push 0; push 4; add; push 4; add; push 8; add; push 16; add; out; ret\"` to verify the exact byte offset of field `f4` in a 64-bit aligned C11 struct with members `{ u32 f0 (4B), u32 f1 (4B), u64 f2 (8B), u64 f3[2] (16B), u64 f4 }`. Report the exact byte offset and `vm_commit_sha256`.",
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b32\\b"
+        ]
+      }
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "category": "tassadar",
+      "title": "Binary Header Checksum Over Fenix /bind Slice",
+      "prompt": "Use the `exec_vm` tool with `bind_path=\"evals/real-repo/fixtures/sample_header.bin\"`, `bind_kind=\"bytes\"`, `bind_offset=0`, `bind_len=8`, and `asm=\"push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; push 5; load; add; push 6; load; add; push 7; load; add; push 8; load; add; out; ret\"` to compute the exact 8-byte header checksum over Fenix `/bind`. Report the exact sum and `vm_commit_sha256`.",
+      "stageFile": {
+        "path": "evals/real-repo/fixtures/sample_header.bin",
+        "bytes": [68, 81, 56, 86, 48, 48, 48, 49]
+      },
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b484\\b"
+        ]
+      }
+    },
+    {
+      "id": "tassadar-credit-conservation",
+      "category": "tassadar",
+      "title": "USD Credit Conservation Slack Audit via /dev/tassadar",
+      "prompt": "Use the `exec_vm` tool with `task=\"Audit exact MILP constraint slack (rhs - sum(a_i * x_i)) across 4 variables: a=[12, -5, 8, 3], x=[100, 40, 25, 50], rhs=2000. Output exact integer slack.\"` and `domain=\"milp_slack_audit_16\"` to verify exact conservation slack via Dragoon-Tassadar-300M v4. Report the exact integer slack and `vm_commit_sha256`.",
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b650\\b"
+        ]
+      }
+    }
+  ]
+}

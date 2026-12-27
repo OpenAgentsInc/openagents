@@ -122,7 +122,7 @@ export const BUNDLED_CORE_PLUGIN_MANIFEST_SPECS: ReadonlyArray<CanonicalCorePlug
     description: "Sandboxed bash/shell execution, background jobs, and environment inspection.",
     defaultEnabled: true,
     startupEstimatedTokens: 110,
-    toolNames: ["bash", "shell", "env_info"]
+    toolNames: ["bash", "shell", "env_info", "exec_vm"]
   },
   {
     pluginId: CORE_PLUGIN_IDS.lsp,

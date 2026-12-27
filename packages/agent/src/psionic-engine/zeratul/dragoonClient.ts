@@ -36,10 +36,12 @@ export interface DragoonHealthStatus {
   readonly ok: boolean
   readonly compactLoaded: boolean
   readonly applyLoaded: boolean
+  readonly tassadarLoaded?: boolean | undefined
   readonly ffnWidth: number
   readonly rssMb: number
   readonly compactSha256: string
   readonly applySha256: string
+  readonly tassadarSha256?: string | undefined
   readonly checkedAtMs: number
 }
 
@@ -231,10 +233,12 @@ export async function probeDragoonHealth(
         ok: false,
         compactLoaded: false,
         applyLoaded: false,
+        tassadarLoaded: false,
         ffnWidth: 1408,
         rssMb: 0,
         compactSha256: "",
         applySha256: "",
+        tassadarSha256: "",
         checkedAtMs: nowMs
       }
       healthCache.set(cleanUrl, fail)
@@ -246,12 +250,15 @@ export async function probeDragoonHealth(
       ok: json["ok"] === true || json["status"] === "ok",
       compactLoaded: models["compact"]?.["loaded"] === true,
       applyLoaded: models["apply"]?.["loaded"] === true,
+      tassadarLoaded: json["tassadar"] === true || models["tassadar"]?.["loaded"] === true,
       ffnWidth: typeof json["ffnWidth"] === "number" ? json["ffnWidth"] : 1408,
       rssMb: typeof json["rssMb"] === "number" ? json["rssMb"] : 0,
       compactSha256:
         typeof models["compact"]?.["sha256"] === "string" ? models["compact"]["sha256"] : "",
       applySha256:
         typeof models["apply"]?.["sha256"] === "string" ? models["apply"]["sha256"] : "",
+      tassadarSha256:
+        typeof models["tassadar"]?.["sha256"] === "string" ? models["tassadar"]["sha256"] : "",
       checkedAtMs: nowMs
     }
     healthCache.set(cleanUrl, status)
@@ -772,23 +779,26 @@ export async function planUiCommandWithDragoon(input: {
   }
 }
 
-export const DEFAULT_DRAGOON_TASSADAR_TIMEOUT_MS = 1_200
+export const DEFAULT_DRAGOON_TASSADAR_TIMEOUT_MS = 8_000
 
 export interface DragoonTassadarCompileResult {
   readonly ok: boolean
   readonly execCallXml?: string | undefined
   readonly program?: string | undefined
+  readonly raw?: string | undefined
+  readonly width?: number | undefined
   readonly latencyMs: number
   readonly tokPerSec: number
   readonly fallbackReason?: string | undefined
 }
 
 /**
- * Ask local `Dragoon-Tassadar-300M` (`:8095`) to compile a deterministic Ch. 226
- * `<exec_call>...</exec_call>` program for a structured Fenix `/bind` task.
+ * Ask local `Dragoon-Tassadar-300M v4` (`:8095/v1/tassadar`) to compile a deterministic Ch. 226
+ * `<exec_call>...</exec_call>` program for a structured Fenix `/bind` or arithmetic/offset task.
  */
 export async function dragoonCompileTassadar(input: {
   readonly task: string
+  readonly domain?: string | undefined
   readonly bindSummary?: string | undefined
   readonly baseUrl?: string | undefined
   readonly timeoutMs?: number | undefined
@@ -808,13 +818,15 @@ export async function dragoonCompileTassadar(input: {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   try {
-    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/tassadar`, {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/tassadar`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        prompt: input.task,
         task: input.task,
+        ...(input.domain ? { domain: input.domain } : {}),
         bindSummary: input.bindSummary ?? "",
-        maxTokens: input.maxTokens ?? 256,
+        maxTokens: input.maxTokens ?? 768,
         ffnWidth: input.ffnWidth ?? cfg.ffnWidth
       }),
       signal: ac.signal
@@ -824,17 +836,21 @@ export async function dragoonCompileTassadar(input: {
       return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: `http_${res.status}` }
     }
     const payload = (await res.json()) as {
+      readonly asm?: string
+      readonly raw?: string
       readonly execCallXml?: string
       readonly program?: string
       readonly output?: string
+      readonly width?: number
+      readonly ffnWidth?: number
       readonly tokPerSec?: number
     }
-    const raw = (payload.execCallXml ?? payload.output ?? payload.program ?? "").trim()
+    const raw = (payload.raw ?? payload.execCallXml ?? payload.output ?? payload.asm ?? payload.program ?? "").trim()
     if (!raw) {
       return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_output" }
     }
     const match = raw.match(/<exec_call\b[^>]*>([\s\S]*?)<\/exec_call>/i)
-    const program = (match ? match[1]! : payload.program ?? raw).trim()
+    const program = (payload.asm ?? (match ? match[1]! : payload.program ?? raw)).trim()
     const execCallXml = match ? match[0] : `<exec_call>${program}</exec_call>`
     if (!program) {
       return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_program" }
@@ -843,6 +859,8 @@ export async function dragoonCompileTassadar(input: {
       ok: true,
       execCallXml,
       program,
+      raw,
+      width: typeof payload.width === "number" ? payload.width : (payload.ffnWidth ?? cfg.ffnWidth),
       latencyMs,
       tokPerSec: typeof payload.tokPerSec === "number" ? payload.tokPerSec : 0
     }

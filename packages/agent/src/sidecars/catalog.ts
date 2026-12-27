@@ -1971,28 +1971,10 @@ export const ZEALOT_GATE_96M_Q8_V1_SPEC: PsionicDecisionModelSpec = {
   nostrEventId: "fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121",
 };
 
-export const DRAGOON_TASSADAR_300M_V4_SPEC: PsionicDecisionModelSpec = {
-  id: "dragoon-tassadar-300m-v4",
-  name: "Psionic Dragoon-Tassadar 300M v4 (DQ8V0001 MatFormer 1408/2816)",
-  modelId: "OpenAgents/dragoon-tassadar-300m-v4",
-  revision: "v4-q8-dq8",
-  precision: "DQ8V0001",
-  architecture:
-    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (220 MB CPU-only at half_1408, 100/100 bit-exact unseen Tassadar-Hard-100 v2, 398/400 combined)",
-  license: "Apache-2.0",
-  totalBytes: 305_292_824,
-  minRamGB: 1,
-  minVramGB: 0,
-  defaultPort: 8095,
-  shards: [
-    {
-      name: "oa.dragoon.tassadar-300m.v4.q8.dq8",
-      bytes: 305_292_824,
-      sha256: "438e39a1e090168b9fff0ba878f43b3cc3065f427cd9ab8df60496976ca3f1e9",
-    },
-  ],
-  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
-  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-tassadar-300m-v4/",
-};
+export {
+  DRAGOON_TASSADAR_300M_V4_SPEC,
+  DRAGOON_COMPACT_300M_V4_SPEC,
+  ZEALOT_PRM_350M_V41_TRUE2048_SPEC,
+} from "./catalogDragoonV4.ts";
 
 

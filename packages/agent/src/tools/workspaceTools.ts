@@ -38,6 +38,7 @@ import {
   type ToolNameAliasResolution
 } from "./toolInputRepair.ts"
 import { bashTool } from "./workspace/bashTool.ts"
+import { execVmTool } from "./workspace/execVmTool.ts"
 import {
   alignLines,
   detectImageMediaType,
@@ -254,6 +255,7 @@ export {
 
 const READ_ONLY_TOOLS: ReadonlyArray<WorkspaceTool> = [
   envInfoTool,
+  execVmTool,
   globTool,
   grepTool,
   listTool,
