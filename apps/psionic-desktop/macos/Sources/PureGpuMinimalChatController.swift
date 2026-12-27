@@ -654,7 +654,7 @@ extension PureGpuDesktopEngine {
         return total
     }
 
-    private func appendLiveZeratulGreeting(streamed: Bool) {
+    func appendLiveZeratulGreeting(streamed: Bool) {
         let greeting: String
         if stackStatus.qwen4WarmOn8093 && !stackStatus.qwen4Contested {
             greeting = "I'm **Zeratul** — local Metal stack online. What are we building?"

@@ -519,7 +519,7 @@ extension PureGpuDesktopEngine {
             self.beginOnboardingPhase(at: 1)
             let ensured = daemonReady
                 ? await self.daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
-                : ZeratulStackEnsureResult(ok: false, s1ZealotReady: false, s15DragoonReady: false, s2Mode: "cloud", s2Model: "openagents/pq4a", contested: false, holderPid: 0, holderCmd: "", reason: "Daemon offline")
+                : ZeratulStackEnsureResult(ok: false, s1ZealotReady: false, s15DragoonReady: false, s2Mode: "cloud", s2Model: "openagents/pq4a", s2BaseUrl: nil, contested: false, holderPid: 0, holderCmd: "", reason: "Daemon offline")
             let st = await self.daemonClient.probeStackStatus()
             self.stackStatus = st
             if st.qwen4WarmOn8093 && !ensured.contested {

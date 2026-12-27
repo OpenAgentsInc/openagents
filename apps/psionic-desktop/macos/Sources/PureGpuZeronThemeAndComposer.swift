@@ -237,19 +237,54 @@ extension PureGpuDesktopEngine {
             let sid = activeSessionId
             switch index {
             case 0:
-                activeSessionModel = "psionic/zeratul"
+                userPinnedLocalMetal = true
+                activeSessionModel = ZeratulDaemonClient.zeratulModelId
                 activeSessionProvider = "psionic-local"
-                if let sid, !sid.isEmpty {
-                    Task { @MainActor [weak self] in
-                        await self?.daemonClient.updateSessionModel(sessionId: sid, model: "psionic/zeratul", provider: "psionic-local")
+                zeratulActivity = "Switching to Local Metal PQ4A (:8093)…"
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let ensured = await self.daemonClient.ensureStackReady(
+                        action: self.stackStatus.qwen4WarmOn8093 ? "check" : "takeover",
+                        allowDaemonRestart: false
+                    )
+                    self.stackStatus = await self.daemonClient.probeStackStatus()
+                    if ensured.s2Mode == "local" {
+                        let localBase = ensured.s2BaseUrl ?? "http://127.0.0.1:8093/v1"
+                        self.lockConflictPrompt = nil
+                        if let sid, !sid.isEmpty {
+                            if let applied = await self.daemonClient.updateSessionModel(
+                                sessionId: sid,
+                                model: ZeratulDaemonClient.zeratulModelId,
+                                provider: "psionic-local",
+                                baseUrl: localBase
+                            ) {
+                                self.activeSessionModel = applied.model
+                                self.activeSessionProvider = applied.provider
+                            }
+                        }
+                        self.zeratulActivity = "Local Metal PQ4A (:8093)"
+                    } else if ensured.contested {
+                        self.lockConflictPrompt = ZeratulLockConflictPrompt(
+                            holderPid: ensured.holderPid,
+                            holderCmd: ensured.holderCmd.isEmpty ? "psionic-qwen4-serve" : ensured.holderCmd,
+                            reason: ensured.reason ?? "Local Metal PQ4A is busy with another process"
+                        )
                     }
                 }
             case 1:
+                userPinnedLocalMetal = false
                 activeSessionModel = "openagents/pq4a"
                 activeSessionProvider = "openagents"
                 if let sid, !sid.isEmpty {
                     Task { @MainActor [weak self] in
-                        await self?.daemonClient.updateSessionModel(sessionId: sid, model: "openagents/pq4a", provider: "openagents")
+                        if let applied = await self?.daemonClient.updateSessionModel(
+                            sessionId: sid,
+                            model: "openagents/pq4a",
+                            provider: "openagents"
+                        ) {
+                            self?.activeSessionModel = applied.model
+                            self?.activeSessionProvider = applied.provider
+                        }
                     }
                 }
             default:

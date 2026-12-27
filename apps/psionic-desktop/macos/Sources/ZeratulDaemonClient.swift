@@ -29,6 +29,7 @@ struct ZeratulStackEnsureResult: Sendable, Equatable {
     let s15DragoonReady: Bool
     let s2Mode: String
     let s2Model: String
+    let s2BaseUrl: String?
     let contested: Bool
     let holderPid: Int
     let holderCmd: String
@@ -367,6 +368,7 @@ actor ZeratulDaemonClient {
                     s15DragoonReady: (obj["s15DragoonReady"] as? Bool) ?? false,
                     s2Mode: (obj["s2Mode"] as? String) ?? "offline",
                     s2Model: (obj["s2Model"] as? String) ?? Self.zeratulModelId,
+                    s2BaseUrl: obj["s2BaseUrl"] as? String,
                     contested: (obj["contested"] as? Bool) ?? false,
                     holderPid: (obj["holderPid"] as? Int) ?? 0,
                     holderCmd: (obj["holderCmd"] as? String) ?? "psionic-qwen4-serve",
@@ -380,6 +382,7 @@ actor ZeratulDaemonClient {
             s15DragoonReady: false,
             s2Mode: "offline",
             s2Model: Self.zeratulModelId,
+            s2BaseUrl: nil,
             contested: false,
             holderPid: 0,
             holderCmd: "",
@@ -387,17 +390,33 @@ actor ZeratulDaemonClient {
         )
     }
 
-    func updateSessionModel(sessionId: String, model: String, provider: String) async {
+    @discardableResult
+    func updateSessionModel(
+        sessionId: String,
+        model: String,
+        provider: String,
+        baseUrl: String? = nil
+    ) async -> (model: String, provider: String)? {
         let safe = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        _ = try? await requestJson(
+        var payload: [String: Any] = [
+            "model": model,
+            "provider": provider,
+            "executionStrategy": "zeratul-crafted"
+        ]
+        if let baseUrl, !baseUrl.isEmpty {
+            payload["baseUrl"] = baseUrl
+        }
+        guard let (status, data) = try? await requestJson(
             method: "POST",
             path: "/api/session/\(safe)/config",
-            body: [
-                "model": model,
-                "provider": provider,
-                "executionStrategy": "zeratul-crafted"
-            ],
+            body: payload,
             timeoutSec: 12
+        ), (200..<300).contains(status),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return (
+            model: (obj["model"] as? String) ?? model,
+            provider: (obj["provider"] as? String) ?? provider
         )
     }
 
@@ -569,16 +588,25 @@ actor ZeratulDaemonClient {
         cwd: String,
         title: String = "Psionic Desktop · Zeratul",
         permissionMode: String = "bypassPermissions",
-        reasoningEffort: String = "auto"
+        reasoningEffort: String = "auto",
+        model: String? = nil,
+        provider: String? = nil,
+        baseUrl: String? = nil
     ) async throws -> ZeratulSessionSummary {
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "title": title,
             "cwd": cwd,
-            "model": Self.zeratulModelId,
+            "model": model ?? Self.zeratulModelId,
             "executionStrategy": "zeratul-crafted",
             "permissionMode": permissionMode,
             "reasoningEffort": reasoningEffort
         ]
+        if let provider, !provider.isEmpty {
+            payload["provider"] = provider
+        }
+        if let baseUrl, !baseUrl.isEmpty {
+            payload["baseUrl"] = baseUrl
+        }
         let (status, data) = try await requestJson(method: "POST", path: "/api/session", body: payload, timeoutSec: 75)
         guard (200..<300).contains(status),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

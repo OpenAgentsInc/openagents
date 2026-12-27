@@ -373,27 +373,24 @@ async function releaseConflictingHeavyMetalHolder(): Promise<void> {
   } catch {
     return
   }
-  const deadline = Date.now() + 6_000
-  while (Date.now() < deadline) {
-    let alive = false
-    try {
-      process.kill(holder.pid, 0)
-      alive = true
-    } catch {
-      alive = false
-    }
-    if (!alive) break
-    await new Promise((r) => setTimeout(r, 150))
+  const isAlive = (pid: number): boolean => {
+    try { process.kill(pid, 0); return true } catch { return false }
   }
-  try {
-    process.kill(holder.pid, 0)
-    // Still alive after 6s — leave it untouched rather than SIGKILLing unexpectedly
-  } catch {
-    try {
-      if (fs.existsSync(HEAVY_METAL_LOCK_PATH)) fs.unlinkSync(HEAVY_METAL_LOCK_PATH)
-    } catch {
-      // ignore
+  const waitExit = async (ms: number): Promise<boolean> => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (!isAlive(holder.pid)) return true
+      await new Promise((r) => setTimeout(r, 120))
     }
+    return !isAlive(holder.pid)
+  }
+  let exited = await waitExit(4_000)
+  if (!exited && (lowerCmd.includes("psionic-qwen4-serve") || lowerCmd.includes("psionic-inkling-serve"))) {
+    try { process.kill(holder.pid, "SIGKILL") } catch {}
+    exited = await waitExit(2_000)
+  }
+  if (exited) {
+    try { if (fs.existsSync(HEAVY_METAL_LOCK_PATH)) fs.unlinkSync(HEAVY_METAL_LOCK_PATH) } catch {}
   }
 }
 
@@ -1762,11 +1759,14 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 })()
                 const preProbe = yield* Effect.promise(() =>
                   probeLocalPsionicPq4aContention(probePort, {
-                    timeoutMs: 350,
+                    timeoutMs: 1200,
                     checkHeavyLock: true
                   })
                 )
-                if (!preProbe.reachable || preProbe.contested) {
+                // Only self-heal / fallback when local :8093 is genuinely unreachable.
+                // If local psionic-qwen4-serve IS reachable on :8093 (even with an active slot),
+                // keep the user's explicit Local Metal session on :8093 instead of silently hijacking to Cloud!
+                if (!preProbe.reachable) {
                   yield* turnCtx.emitTurnEvent(
                     ChatTurnEvent.cases.SystemOneNotice.make({
                       component: "zeratul:status",

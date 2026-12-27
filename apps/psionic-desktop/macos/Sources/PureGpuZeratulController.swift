@@ -207,15 +207,21 @@ extension PureGpuDesktopEngine {
                     let secured = await self.daemonClient.ensureStackReady(action: "check", allowDaemonRestart: false)
                     self.stackStatus = await self.daemonClient.probeStackStatus()
                     if secured.s2Mode == "local" {
+                        let localBase = secured.s2BaseUrl ?? "http://127.0.0.1:8093/v1"
                         self.lockConflictPrompt = nil
+                        self.userPinnedLocalMetal = true
                         self.activeSessionProvider = "psionic-local"
                         self.activeSessionModel = ZeratulDaemonClient.zeratulModelId
                         if let sid = self.activeSessionId {
-                            await self.daemonClient.updateSessionModel(
+                            if let applied = await self.daemonClient.updateSessionModel(
                                 sessionId: sid,
                                 model: ZeratulDaemonClient.zeratulModelId,
-                                provider: "psionic-local"
-                            )
+                                provider: "psionic-local",
+                                baseUrl: localBase
+                            ) {
+                                self.activeSessionModel = applied.model
+                                self.activeSessionProvider = applied.provider
+                            }
                         }
                         self.zeratulActivity = "Local Metal PQ4A secured"
                     }
@@ -286,6 +292,7 @@ extension PureGpuDesktopEngine {
     func resolveLockConflictUseCloud() {
         lockConflictPrompt = nil
         waitingForLocalMetal = false
+        userPinnedLocalMetal = false
         activeSessionProvider = "openagents"
         activeSessionModel = "openagents/pq4a"
         zeratulActivity = "Using Cloud PQ4A (benchmark untouched)"
@@ -313,24 +320,36 @@ extension PureGpuDesktopEngine {
         prompt.progressLabel = "Stopping pid \(prompt.holderPid > 0 ? "\(prompt.holderPid)" : "holder") & securing local Metal lock..."
         lockConflictPrompt = prompt
         waitingForLocalMetal = false
+        userPinnedLocalMetal = true
         zeratulActivity = prompt.progressLabel
         Task { @MainActor [weak self] in
             guard let self else { return }
             let res = await self.daemonClient.ensureStackReady(action: "takeover", allowDaemonRestart: false)
             self.stackStatus = await self.daemonClient.probeStackStatus()
             if res.s2Mode == "local" {
+                let localBase = res.s2BaseUrl ?? "http://127.0.0.1:8093/v1"
                 self.lockConflictPrompt = nil
+                self.userPinnedLocalMetal = true
                 self.activeSessionProvider = "psionic-local"
                 self.activeSessionModel = ZeratulDaemonClient.zeratulModelId
                 self.zeratulActivity = "Secured local Metal PQ4A (:8093)"
                 if let sid = self.activeSessionId {
-                    await self.daemonClient.updateSessionModel(
+                    if let applied = await self.daemonClient.updateSessionModel(
                         sessionId: sid,
                         model: ZeratulDaemonClient.zeratulModelId,
-                        provider: "psionic-local"
-                    )
+                        provider: "psionic-local",
+                        baseUrl: localBase
+                    ) {
+                        self.activeSessionModel = applied.model
+                        self.activeSessionProvider = applied.provider
+                    }
+                }
+                if self.activeScreen == .minimalChat && self.minimalChat.mode == .live && self.zeratulItems.isEmpty {
+                    self.minimalChat.messages.removeAll(keepingCapacity: true)
+                    self.appendLiveZeratulGreeting(streamed: false)
                 }
             } else {
+                self.userPinnedLocalMetal = false
                 self.lockConflictPrompt = ZeratulLockConflictPrompt(
                     holderPid: res.holderPid,
                     holderCmd: res.holderCmd.isEmpty ? "psionic-qwen4-serve" : res.holderCmd,
@@ -365,16 +384,37 @@ extension PureGpuDesktopEngine {
         }
         let title = initialPrompt.map { String($0.prefix(44)) } ?? "Zeratul · \(folderName)"
         do {
+            let wantExplicitLocal = userPinnedLocalMetal || (activeSessionProvider == "psionic-local" && stackStatus.qwen4WarmOn8093)
+            let wantExplicitCloud = (!userPinnedLocalMetal && activeSessionProvider == "openagents")
             let created = try await daemonClient.createZeratulSession(
                 cwd: workspaceCwd,
                 title: title,
                 permissionMode: permissionMode.rawValue,
-                reasoningEffort: "auto"
+                reasoningEffort: "auto",
+                model: wantExplicitCloud ? activeSessionModel : ZeratulDaemonClient.zeratulModelId,
+                provider: wantExplicitLocal ? "psionic-local" : (wantExplicitCloud ? "openagents" : nil),
+                baseUrl: wantExplicitLocal ? "http://127.0.0.1:8093/v1" : nil
             )
             activeSessionId = created.id
             activeSessionTitle = created.title
             activeSessionModel = created.model
             activeSessionProvider = created.provider
+            // If user clicked Take Over while createZeratulSession was in flight, immediately promote
+            // the newly created session onto local Metal (:8093) so Take Over is never clobbered!
+            if userPinnedLocalMetal && created.provider != "psionic-local" {
+                if let applied = await daemonClient.updateSessionModel(
+                    sessionId: created.id,
+                    model: ZeratulDaemonClient.zeratulModelId,
+                    provider: "psionic-local",
+                    baseUrl: "http://127.0.0.1:8093/v1"
+                ) {
+                    activeSessionModel = applied.model
+                    activeSessionProvider = applied.provider
+                } else {
+                    activeSessionModel = ZeratulDaemonClient.zeratulModelId
+                    activeSessionProvider = "psionic-local"
+                }
+            }
             zeratulActivity = ""
 
             if let refreshed = try? await daemonClient.listSessions(limit: 6) {

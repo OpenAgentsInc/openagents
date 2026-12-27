@@ -403,6 +403,7 @@ final class PureGpuDesktopEngine {
     var activeSessionTitle: String = "Zeratul · Local Metal"
     var activeSessionModel: String = ZeratulDaemonClient.zeratulModelId
     var activeSessionProvider: String = "psionic-local"
+    var userPinnedLocalMetal: Bool = false
     var zeratulTurnStatus: String = "idle"
     var zeratulActivity: String = ""
     var zeratulItems: [ZeratulTranscriptItem] = []
