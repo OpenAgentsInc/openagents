@@ -415,11 +415,20 @@ export async function probeLocalPsionicPq4aContention(
     try {
       const lockDiag = await inspectHeavyMetalLockBusy("heavy Metal lock busy")
       if (lockDiag && lockDiag.holder !== undefined) {
-        const formatted = await formatHeavyMetalLockBusyError("heavy Metal lock busy")
-        return {
-          reachable: false,
-          contested: true,
-          reason: formatted?.split("\n")[0]?.trim() || "Local Metal GPU busy"
+        let holderAlive = false
+        try {
+          process.kill(lockDiag.holder.pid, 0)
+          holderAlive = true
+        } catch (err) {
+          holderAlive = (err as NodeJS.ErrnoException)?.code === "EPERM"
+        }
+        if (holderAlive) {
+          const formatted = await formatHeavyMetalLockBusyError("heavy Metal lock busy")
+          return {
+            reachable: false,
+            contested: true,
+            reason: formatted?.split("\n")[0]?.trim() || "Local Metal GPU busy"
+          }
         }
       }
     } catch {
