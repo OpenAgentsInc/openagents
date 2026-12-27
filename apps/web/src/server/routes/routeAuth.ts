@@ -659,6 +659,67 @@ export const STATUS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.value
   STATUS_ROUTE_AUTH_SPECS
 )
 
+export const EFFUSE_TPS_ROUTE_AUTH_SPECS = {
+  overview: {
+    method: "GET",
+    path: "/effuse/tps",
+    authScope: "public",
+    summary: "Render Effuse SSR + X-Effuse 4-plane live tokens/sec observatory overview"
+  },
+  devices: {
+    method: "GET",
+    path: "/effuse/tps/devices",
+    authScope: "public",
+    summary: "Render Effuse compute planes, pressure hotspots, and filterable device directory"
+  },
+  usagePage: {
+    method: "GET",
+    path: "/effuse/tps/usage",
+    authScope: "public",
+    summary: "Render Effuse network and optional account token, spend, and request usage dashboard"
+  },
+  fleetPage: {
+    method: "GET",
+    path: "/effuse/tps/fleet",
+    authScope: "public",
+    summary: "Render Effuse hardware fleet tok/s benchmarks and live model family throughput"
+  },
+  snapshot: {
+    method: "GET",
+    path: "/api/effuse/tps/snapshot",
+    authScope: "public",
+    summary: "Fetch Effuse-served public sanitized 4-plane tok/s and device capacity snapshot"
+  },
+  stream: {
+    method: "GET",
+    path: "/api/effuse/tps/stream",
+    authScope: "public",
+    summary: "Stream 2-second coalesced Effuse tok/s snapshots over SSE"
+  },
+  usageApi: {
+    method: "GET",
+    path: "/api/effuse/tps/usage",
+    authScope: "public",
+    summary: "Fetch Effuse-served sanitized network-wide token, spend, and request usage series"
+  },
+  usageCsv: {
+    method: "GET",
+    path: "/api/effuse/tps/usage.csv",
+    authScope: "public",
+    summary: "Export Effuse network token, request, and USD spend time-series as CSV"
+  },
+  fleetApi: {
+    method: "GET",
+    path: "/api/effuse/tps/fleet",
+    authScope: "public",
+    summary: "Fetch live model-family tok/s paired with hardware fleet throughput benchmarks"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const EFFUSE_TPS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  EFFUSE_TPS_ROUTE_AUTH_SPECS
+)
+
 export const MESH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   MESH_ROUTE_AUTH_SPECS
 )
@@ -1122,6 +1183,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "dataBrokerRoutes",
   "desktopHostRoutes",
   "diagnosticsRoutes",
+  "effuseTpsRoutes",
   "embeddingsRoutes",
   "encryptionRoutes",
   "explorerRoutes",
