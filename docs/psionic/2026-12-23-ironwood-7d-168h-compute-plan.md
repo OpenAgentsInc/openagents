@@ -576,13 +576,18 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
 26. **Chip #2 Tassadar Wave 3 COMPLETE & Architectural Verdict Closed (`gs://.../tassadar-pq4a-sft-v3/`):**
     - Verified `pq4a-tassadar-qsa-v3` (`L04..L36`, `--gdn-lr-mult 0.0`, `gdn_init_drift = 0.00%`) live on `Tassadar-Hard-100 v2`: `step_040 = 3/100` (`vm_ok = 30`), `step_080 = 1/100` (`vm_ok = 40`), `step_120 = 8/100` (`vm_ok = 31`, `sqlite_varint 4/10`, `c_struct 4/10`).
     - **Architectural Law Finalized:** Across Waves 1b (`15/100`), Wave 2 (`18/100`), and Wave 3 (`8/100`), Bounded-IPO preference ranking on 35B `PQ4A` cannot match direct CE SFT on `Dragoon-Tassadar-300M v4` (`100/100`). Ship `Dragoon-Tassadar-300M v4` (`220 MB` CPU-only) as the dedicated `/dev/tassadar` compiler and focus Chip #2 100% on TB-4.1 coding/self-play + Fireworks 320B/594B distillation!
-27. **Chip #1 Wave 20 LIVE (`PID 1759565`, TRUE `SEQ_LEN = 2048` `Zealot-PRM v4.1-True2048-LUPI` -> `gs://.../zealot-prm-v41-true2048/`):**
-    - Caught that `v4.0` was still capped at `SEQ_LEN = 1024` (`3,800` chars); unlocked true `SEQ_LEN = 2048` (`8,800`-char code budget, `2,600` steps) over all `22,184` real sandbox executions (`2,540` problems) on `v5-2048ctx`, auto-chained into a true `2048`-ctx Static BO8 Showdown on all `1,280` held-out `octa_b` rollouts.
-28. **Chip #2 Wave 16 LIVE (`PID` in `selfplay_r11/w16_r11.pid`, Round 11 `3,200`-Execution Hard-8 Self-Play on `octa_b` -> `gs://.../selfplay-f9-r11-onpolicy/`):**
-    - Running `50` fresh disjoint problems (`seeds 78000..78049`) × `8` hardest TB-4.1 domains × `K = 8` = **`3,200` real sandbox executions** (pushing cumulative real executions from `22,184 → 25,384`!) to feed `PQ4A v54` and `Zealot-PRM v4.2-True2048`.
-29. **Bonus Parallel Cloud Track — Free Fireworks Serverless SFT (`$0`, `accounts/openagentsinc`, Approaching Promotion!):**
-    - **`zeratul-glm53-flash-sft-v1` (`GLM-5.3-Flash` `320B/18B`, PID `42164`):** **`step 131/140`** (`ce_loss = 0.095–0.119`, `ppl = 1.100`, ~15 min until promotion to `accounts/openagentsinc/models/zeratul-glm53-flash-sft-v1` -> Phase 2 FREE Fireworks GRPO RL!).
-    - **`zeratul-inkling2-small-sft-v1` (`Inkling 2 Small` `594B/17B`, PID `42166`):** **`step 69/140`** (`ce_loss = 0.105`, `ppl = 1.111`, hitting Epoch-1 held-out eval!).
+27. **Chip #1 Wave 20 COMPLETE — NEW ALL-TIME PRM RECORD: `Zealot-PRM v4.1-True2048-LUPI` (`gs://.../zealot-prm-v41-true2048/`):**
+    - Unlocked true `SEQ_LEN = 2048` (`8,800`-char code budget, `2,600` steps) over `22,184` real executions (`2,540` problems) on `v5-2048ctx`, exported `zealot-prm-350m-v41-true2048-q8.zq8` (`306.8 MB`, `sha256: 8645e3250792da14...`).
+    - **Unseen 508-problem validation:** **`AUC = 0.8891` (`full_2816`) / `0.8887` (`half_1408`)**, **`Brier = 0.1365`** (all-time best calibration!).
+    - **LIVE Static-Only (zero execution!) `160`-Problem `octa_b` BO8 Showdown (`1,280` rollouts):** **`Ensemble_Quad_v41_v40_v32_v31` set a NEW ALL-TIME RECORD `AUC = 0.8233` (up from `0.8154`), `Brier = 0.1740` (down from `0.1954`), and `Bo8 = 98/160 (61.2%, +3.1 pp over greedy, +10.2 pp over random)`!** (`PRM_v4.1_True2048_1408` solo `Bo8 = 95/160`, `Ensemble_v41_2048_plus_v31` `Bo4 = 96/160`).
+28. **Chip #1 Wave 21 LIVE (`#15100 [FTE-4]`, `Dragoon-Tassadar-300M v5-Fenix` -> `gs://.../dragoon-tassadar-300m-v5-fenix/`):**
+    - Warm-started from `100/100` `Dragoon-Tassadar-300M v4` (`seq_len = 1280`, `4,500` steps) on `3,600` fresh exact C11 `exec-vm-v1` Fenix `/bind` tasks across all 6 `/bind` primitives (`bind_bytes_unpacked`, `bind_bytes_packed3`, `bind_diff_hunks`, `bind_ints_conservation`, `bind_ast_tokens`, `bind_struct_layout`) + `3,600` `v4` anchors, auto-chained into `DQ8V0001` export + live 220-problem eval (`120` unseen `/bind` + `100` `Tassadar-Hard-100 v2`).
+29. **Chip #2 Wave 16 LIVE (`PID 1378145`, Round 11 `3,200`-Execution Hard-8 Self-Play on `octa_b` -> `gs://.../selfplay-f9-r11-onpolicy/`):**
+    - Progressing cleanly at **`1,077 / 3,200`** real executions (`129` verified Hard-8 passes, `12.9%` pass rate) across disjoint `seeds 78000..78049` to feed `PQ4A v54` and `Zealot-PRM v4.2-True2048`.
+30. **Bonus Parallel Cloud Track — Free Fireworks Serverless Training (`$0`, `accounts/openagentsinc`):**
+    - **`accounts/openagentsinc/models/zeratul-glm53-flash-sft-v1` (`GLM-5.3-Flash` `320B/18B`) — COMPLETE & PROMOTED (`STATE: READY`):** `140/140` steps, final train `ce_loss = 0.129`, held-out `eval_loss` plunged **`0.4868 → 0.1941` (`2.51×` lower NLL, `eval_ppl = 1.214`)** at `$0.00`!
+    - **`zeratul-glm53-flash-dpo-v1` (`GLM-5.3-Flash` Phase 2 FREE Serverless DPO, `ts-5dc81270...`, PID `77683`) — LIVE:** Training on `1,200` Ch. 247-blind execution-verified `(pass > fail)` preference pairs across all 24 TB-4.1 domains (`eval = 96` disjoint-problem pairs, `beta = 0.1`, `lr = 3e-5`, `LoRA r=32`).
+    - **`zeratul-inkling2-small-sft-v1` (`Inkling 2 Small` `594B/17B`, PID `42166`) — LIVE:** Held-out `eval_loss` plunged **`0.4305 → 0.1414` (`eval_ppl = 1.152`)** at Step 70; actively at **`step 82/140`** (`ce_loss = 0.091–0.112`).
 
 
 
