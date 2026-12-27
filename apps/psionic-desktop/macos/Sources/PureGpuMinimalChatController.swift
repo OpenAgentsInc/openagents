@@ -763,9 +763,14 @@ extension PureGpuDesktopEngine {
                     let startIdx = idx
                     var anyRunning = false
                     while idx < zeratulItems.count {
-                        let tk = zeratulItems[idx].kind
+                        let curItem = zeratulItems[idx]
+                        let tk = curItem.kind
+                        if tk == .assistant && !curItem.isStreaming && curItem.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            idx += 1
+                            continue
+                        }
                         if tk != .thinking && tk != .tool && tk != .diff { break }
-                        if zeratulItems[idx].isStreaming || (tk == .tool && zeratulItems[idx].toolStatus == "running") {
+                        if curItem.isStreaming || (tk == .tool && curItem.toolStatus == "running") {
                             anyRunning = true
                         }
                         idx += 1
@@ -968,7 +973,7 @@ extension PureGpuDesktopEngine {
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
         let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
         let telemetryBarH: Float = hasActiveTelemetryBar ? 38 : 0
-        let composerAreaH: Float = max(96, minimalChat.zeronComposerH + 48)
+        let composerAreaH: Float = max(106, minimalChat.zeronComposerH + 56)
         let streamTop: Float = topH + 10 + telemetryBarH
         let streamBottom: Float = vh - composerAreaH
         let streamH: Float = max(streamBottom - streamTop, 120)
@@ -1257,7 +1262,17 @@ extension PureGpuDesktopEngine {
                     nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
                     zIdx += 1
                 case .assistant:
+                    // Skip whitespace-only intermediate assistant chunks (e.g. "\n\n" emitted before a tool call)
+                    // so they never render empty "✦ Zeratul" ghost rows or fragment an Activity Group.
+                    if !item.isStreaming && item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        zIdx += 1
+                        continue
+                    }
                     let blocks = parseLiveMarkdownIntoMinimalBlocks(itemId: item.id, text: item.text)
+                    if !item.isStreaming && blocks.isEmpty {
+                        zIdx += 1
+                        continue
+                    }
                     let total = countBlockUnits(blocks)
                     var summary = item.metrics.formattedSummary()
                     if summary == "No telemetry recorded" {
@@ -1281,9 +1296,14 @@ extension PureGpuDesktopEngine {
                 case .thinking, .tool, .diff:
                     var slice: [(index: Int, item: ZeratulTranscriptItem)] = []
                     while zIdx < zeratulItems.count {
-                        let ak = zeratulItems[zIdx].kind
+                        let curItem = zeratulItems[zIdx]
+                        let ak = curItem.kind
+                        if ak == .assistant && !curItem.isStreaming && curItem.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            zIdx += 1
+                            continue
+                        }
                         if ak != .thinking && ak != .tool && ak != .diff { break }
-                        slice.append((index: zIdx, item: zeratulItems[zIdx]))
+                        slice.append((index: zIdx, item: curItem))
                         zIdx += 1
                     }
                     let isTrailing = (zIdx == zeratulItems.count)

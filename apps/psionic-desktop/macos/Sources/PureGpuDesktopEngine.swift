@@ -1312,7 +1312,7 @@ final class PureGpuDesktopEngine {
             border: Float = -1,
             ringProg: Float = 0.72
         ) {
-            guard sCount < maxSlabs else { return }
+            guard sCount < maxSlabs, clip.z > clip.x, clip.w > clip.y else { return }
             slabPtr[sCount] = SlabInstance(
                 rect: SIMD4<Float>(x, y, w, h),
                 clipRect: clip,
@@ -1333,6 +1333,7 @@ final class PureGpuDesktopEngine {
             clip: SIMD4<Float>,
             yShiftPt: Float = 0
         ) {
+            guard clip.z > clip.x, clip.w > clip.y else { return }
             let snappedBaseY = ((baselineY + yShiftPt) * dpr).rounded() / dpr
             var cx = x
             for sc in text.unicodeScalars {
