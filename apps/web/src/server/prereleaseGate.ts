@@ -318,7 +318,14 @@ const API_CONSOLE_EXACT_PAGES = new Set<string>([
 export const isApiConsolePagePath = (pathname: string): boolean => {
   const p = normalizePath(pathname)
   if (API_CONSOLE_EXACT_PAGES.has(p)) return true
-  if (p.startsWith("/docs/") || p.startsWith("/models/")) return true
+  if (
+    p.startsWith("/docs/") ||
+    p.startsWith("/models/") ||
+    p === "/effuse/tps" ||
+    p.startsWith("/effuse/tps/")
+  ) {
+    return true
+  }
   return false
 }
 
@@ -346,6 +353,7 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
     p === "/api/billing/portal" ||
     p === "/api/status/snapshot" ||
     p === "/api/status/stream" ||
+    p.startsWith("/api/effuse/tps/") ||
     p === "/api/v1/invoke" ||
     p === "/mcp" ||
     p.startsWith("/mcp/") ||
