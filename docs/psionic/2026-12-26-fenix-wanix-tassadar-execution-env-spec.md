@@ -1,14 +1,16 @@
-# Fenix × Wanix × Tassadar: Unified Execution Environment & Closed-Loop Training Architecture (`FTE-v1`)
+# Fenix × Wanix × Tassadar: Unified Execution Environment & Closed-Loop Training Architecture (`FTE-v1.1`)
 
 - **Date:** `2026-12-26`
-- **Status:** Canonical Architecture & Integration Specification (`Waves FT-1..FT-5`)
+- **Status:** Canonical Architecture & Integration Specification (`FTE-v1.1`, Reordered Waves: `FT-1 + FT-2` → `FT-5` → `FT-4` → `FT-3`)
 - **Primary Repositories:** `OpenAgentsInc/openagents` (`apps/psionic-mobile`, `apps/psionic-desktop`, `apps/psionic-code`, `packages/agent`, `runtime/local`, `protocols/proto`) & `OpenAgentsInc/psionic` (`psionic/lib/{exec-vm*,wasm-*,exec-call-decode-policy}.coax`, `psionic/platform/psionic-exec-call.{h,c}`)
 - **Companion Specs & Evidence Anchors:**
   - [Mobile Compressed Repo Pack (`OARP1`), Fenix CoW Workspace & 1-HTTP GitHub Sync](../mobile/2026-12-26-mobile-compressed-repo-sandbox-spec.md)
   - [Psionic Agent `Zeratul` — System-1-Centric Co-Designed Agent Spec](./2026-12-23-zeratul-system-one-agent-spec.md)
   - [Dual Ironwood TPU7x Compute Plan & Live Receipts (`Dragoon-Tassadar-300M v3/v4`, `Zealot-Large-350M v5`, `PRM v4.1`)](./2026-12-23-ironwood-7d-168h-compute-plan.md)
   - `OpenAgentsInc/psionic`: `psionic/lib/exec-vm.coax`, `psionic/lib/wasm-exec.coax`, `psionic/lib/wasm-cartridge.coax`, `psionic/platform/psionic-exec-call.{h,c}`, `books/psionic/ch334-deterministic-wasm-in-weights-and-clean-room-provenance.md`
-  - Reverse-Engineering Audit (`~/work/re`): `investigations/wanix/{README,01,02,03}.md` (`tractordev/wanix` `dd17950e`, `apptron` `c4cb2dba`, `webframe` `422f561e`, `WNX-01..22`) and `teardowns/2026-08-13-wanix-apptron-teardown.md`
+  - Reverse-Engineering Audits (`~/work/re`):
+    - `investigations/wanix/{README,01,02,03}.md` (`tractordev/wanix` `dd17950e`, `apptron` `c4cb2dba`, `webframe` `422f561e`, `WNX-01..22`) and `teardowns/2026-08-13-wanix-apptron-teardown.md`
+    - `investigations/extism/{02-security-isolation-and-defect-audit,03-openagents-history-comparison-and-psionic-adaptations}.md` (`extism/extism` `v1.42.0` @ `1a5bde17`, `EXT-08..20`, `EXT-A1..A7`, `EXT-S1..S5`)
 
 ---
 
@@ -54,9 +56,24 @@ Running the **same `FenixNS` + `OARP1` + `cowfs` + `/dev/tassadar` substrate** o
 | **REJECT** | **Wanix 2-Worker `16 KiB` `SharedArrayBuffer` `CallBuffer`** | `wasi/callbuffer.ts:26-40` (`WNX-05`, `WNX-S2`) | Unguarded overflow deadlocks `Atomics.wait`, `stdin` is disabled, `at` offsets are commented out, `dirCache` is stale for `1000 ms`, and `COOP`/`COEP` is fragile on custom `WKURLSchemeHandler`. Replace with **zero-SAB `CSHM`-staged in-memory `cowfs` snapshot + diff return**. |
 | **REJECT** | **Default `#js` (`globalThis`) Inheritance, `CheckOrigin: true` WS 9P, Shared `vnet`, Apptron Source** | `WNX-08`, `WNX-13`, `WNX-16`, `WNX-S3..S5` | Hard security failures + unlicensed Apptron tree + unnecessary Go/TinyGo runtime bloat. Implement `FenixNS` directly in `#authority` Coax C11 + Swift + Effect v4 TypeScript. |
 
+### 2.3 Extism `v1.42.0` Audit (`~/work/re/investigations/extism/`): Plugin & Sandbox Intersections (`EXT-A1..A7` vs `EXT-S1..S5`)
+
+To unify Fenix execution with Psionic Code's 4-tier plugin runtime (`PluginGrantRecord`, `OpaqueHandleTable`, `LastHopCredentialProxy`, `modWorker.ts`, `sabHangWatchdog.ts`), `FTE-v1.1` locks the following Extism harvest/skip contract:
+
+| Decision | ID | Pattern / Defect Anchor | Hard `FTE-v1.1` Requirement |
+| :---: | :---: | :--- | :--- |
+| **ADOPT** | **`EXT-A1`** | Dual Initialization vs Call Budgets (`plugin.rs:54-56`) | Enforce separate `initSliceMs`/`initFuel` (cold module/cartridge boot) and `callSliceMs`/`callFuel` (per-invocation execution). An init budget **cannot** be configured without a bounded call budget. |
+| **ADOPT** | **`EXT-A2`** | `ro:` Read-Only Preopen Mount Semantics (`current_plugin.rs:354-367`) | Align `FenixNS` mount grammar (`ro:<src> -> <dst>`, `rw:<src> -> <dst>`) with `PluginGrantRecord` / `PMW1` manifests. **Deny-by-default & `ro:`-by-default** (inverting Extism's default-`rw` posture). |
+| **ADOPT** | **`EXT-A3`** | Mandatory SHA-256 + Streaming Cap Before Instantiation (`manifest.rs:18-34`, fixing `EXT-13`) | Require SHA-256 digest verification + strict streaming `maxArtifactBytes` cap + `LastHopCredentialProxy` pinned-IP fetch *during* download before any `PMW1` WASI or Class-E cartridge is instantiated. |
+| **ADOPT** | **`EXT-A4`** | `CompiledModule` / `InstancePre` Caching with Per-Branch Deadlines (fixing `EXT-11`) | Cache compiled modules by `(releaseDigest, engineAbi)` and pre-wire imports, while enforcing **strictly per-branch isolated cancellation** (monotonic ticker + per-instance deadline + per-branch `AtomicBool` cancel). Never kill sibling `K=8` `cowfs` forks via a shared global epoch increment. |
+| **ADOPT** | **`EXT-A5`** | Opt-In Secret-Scrubbed `--dump-on-trap` + `get_log_level` Short-Circuit | Capture sanitized trap snapshots (`stack top`, `PC`, `last op`, `/bind` digest, last opaque handle call — zero host pointers/secrets) on `--dump-on-trap` to feed `psi plugin eval`, `Dragoon-Tassadar-300M` trap-recovery SFT, and `Zealot-PRM` LUPI traces. |
+| **ADOPT** | **`EXT-A6`** | Guest-Inaccessible Per-Call Host Context (`extism_context` `externref`) | Keep session IDs, opaque handles (`OpaqueHandleTable`), and `x402`/credential state strictly host-side keyed by opaque call ID; clear per-call context unconditionally in an Effect `Scope` / `finally` finalizer. |
+| **ADOPT** | **`EXT-A7`** | Load-Time Export/Schema Verification + Checked Zero-Copy Views (fixing `EXT-09`, `EXT-10`) | Verify required exports & input/output schema signatures at load/reconcile time (fail-fast). Every host slice (`CSHM`, `/bind`, linear memory) uses checked half-open bounds (`start <= end && end <= cap` via overflow-safe arithmetic; zero `p + len - 1` wraparound or unchecked `from_raw_parts`). |
+| **SKIP** | **`EXT-S1..S5`** | `extism`/`libextism` runtime, guest-writable `MemoryBlock` allocator headers (`EXT-09`/`10`), untagged `DataPtrLength` manifests (`EXT-08`), initial-URL-only `glob::Pattern` egress (`EXT-12`), shared `Engine::increment_epoch()` (`EXT-11`) | Permanently rejected. All HTTP egress routes strictly through `LastHopCredentialProxy` (re-validating 30x redirects + pinned public IPs + `x402` spend caps); zero guest-owned allocator headers; zero raw pointers in JSON/TOML manifests. |
+
 ---
 
-## 3. Unified Architecture: The Fenix-Tassadar Execution Environment (`FTE-v1`)
+## 3. Unified Architecture: The Fenix-Tassadar Execution Environment (`FTE-v1.1`)
 
 ### 3.1 System Topology: One Namespace, Four Execution Tiers, One Receipt Ledger
 
@@ -95,23 +112,30 @@ Running the **same `FenixNS` + `OARP1` + `cowfs` + `/dev/tassadar` substrate** o
    └────────────────────────┘ └────────────────────┘ └──────────────────────┘ └───────────────────┘
 ```
 
-### 3.2 Bridging the Critical Missing Seam: Typed Fenix-to-Tassadar Bindings (`/bind`)
+### 3.2 Bridging the Critical Missing Seam: Typed Fenix-to-Tassadar Bindings (`/bind`) & Memory-Cell Contract
 
 Today, Tassadar's `exec-vm-v1` (`psionic-exec-call.c`) is isolated from repository state: the model must transcribe every number from a file or diff into literal `push <int>` instructions inside `<exec_call>`. That breaks down on real multi-file repos and wastes hundreds of decode tokens.
 
-**`FTE-v1` introduces deterministic typed Fenix bindings (`#bind`)** that project structured slices of `/repo` + `/work` directly into Tassadar's linear memory (`mem[0..63]` on `exec-vm-v1`, `mem[0..255]` on `wasm-exec-v1` Class-E cores) *before* step `0` of VM execution, committing the exact input bytes into the Ch. 234 digest:
+**`FTE-v1.1` introduces deterministic typed Fenix bindings (`#bind`)** that project structured slices of `/repo` + `/work` directly into Tassadar's linear memory *before* step `0` of VM execution, committing the exact input bytes into the Ch. 234 digest (`bind_spec_sha256`).
 
-| Binding Primitive | Input From Fenix `/repo` or `/work` | Deterministic Layout in Tassadar `mem[]` | Concrete Zeratul / TB-4.1 / Mobile Use Cases |
+**Hard Memory-Cell & Bounds Contract (`64`-cell `exec-vm-v1` vs `256`-cell `wasm-exec-v1`, closing `EXT-09` & `EXT-10`):**
+- **`exec-vm-v1` (`64` signed `2^26` cells, `mem[0..63]`):** Header occupies `mem[0]` (count/length) and optional `mem[1..3]` metadata, leaving **`60` payload cells (`mem[1..60]` or `mem[4..63]`)**:
+  - `bind_bytes(path, off, len)` in **1-byte/cell mode** accepts `0 <= len <= 60` (`mem[0] = len`, `mem[1..len] = byte[i] & 0xFF`).
+  - `bind_bytes_packed3(path, off, len)` in **3-bytes/cell mode** packs 3 bytes little-endian into each `< 2^24 < 2^26` cell (`cell = b0 | (b1 << 8) | (b2 << 16)`), supporting **`0 <= len <= 180`** bytes across `<= 60` cells while staying strictly below `PSEC_EV_VALUE_MAX = 2^26`!
+  - Any unpacked `bind_bytes(len > 60)` (`61..240` bytes) or full `i32` (`|v| >= 2^26`) payload **MUST** route explicitly to **`wasm-exec-v1` / Class-E cartridges (`256` `i32` cells, `mem[0..255]`)** — never silently truncate or wrap!
+- **Overflow-Safe Slice Validation (Zero `EXT-09`/`EXT-10` Wraparound):** Every `/bind` slice check MUST enforce `off >= 0`, `len >= 0`, `len <= max_len`, and `off <= file_len && len <= file_len - off` (using subtraction, NEVER `off + len` or `off + len - 1` which wrap modulo $2^{64}$ or underflow at `len == 0`). Unchecked host pointer slices (`from_raw_parts`, `DataPtrLength`) are banned across C11, Swift, and TypeScript.
+
+| Binding Primitive | Input From Fenix `/repo` or `/work` | Deterministic Layout & Target Core | Concrete Zeratul / TB-4.1 / Mobile Use Cases |
 | :--- | :--- | :--- | :--- |
-| **`bind_bytes(path, off, len)`** | Slice of any file in `/repo` or `/work` (`len <= 240`) | `mem[0] = len`, `mem[1..len] = byte[i] & 0xFF` | Binary TLV forensics, varint decoding, SQLite page-header / WAL frame inspection, CRC/rolling polynomial hashes, secret/Luhn scanning (`oa.wasm.secret-entropy-luhn.v1`) |
-| **`bind_diff_hunks(path)`** | Active `cowfs` unified diff hunks for `path` (or proposed patch) | `mem[0] = n_hunks`, triples `(old_start, rem, add, bytes_per_line)` | Exact multi-hunk post-patch line/byte offset tracking (`diff_hunk_offsets_hard`), verifying patch non-overlap before applying to `/work` |
-| **`bind_ints(path, query)`** | Parsed integer vector from CSV column, JSON pointer, or ledger table (clamped/checked against `\|v\| < 2^26` for `exec-vm-v1` or full `i32` for `wasm-exec-v1`) | `mem[0] = count`, `mem[1..count] = vals[i]` | Financial/credit conservation checks (`oa.wasm.conservation-check.v1`), MILP constraint/slack audits (`milp_slack_audit_16`), portfolio/ledger replay (`ledger_replay_16tx`) |
-| **`bind_ast_tokens(path, range)`** | Lexical delimiter / bracket token stream from Fenix file slice | `mem[0] = count`, `mem[1..count] = tok_kind` | Zero-WebKit instant syntax/delimiter balance verification (`oa.wasm.ast-delim-balance.v1`) after every Mobile/Desktop `edit` |
-| **`bind_struct_layout(spec)`** | Field `(size, align)` pairs extracted from C/Coax struct declaration | `mem[0] = n_fields`, pairs `(size, align)` | Exact C ABI nested struct offset/padding audits (`c_struct_nested_offset`, `build_c_multifile_abi`) |
+| **`bind_bytes(path, off, len)`** | Slice of any file in `/repo` or `/work` (`len <= 60` unpacked or `<= 180` `packed3` on `exec-vm-v1`; `len <= 240` unpacked on `wasm-exec-v1`) | `exec-vm-v1`: `mem[0] = len`, `mem[1..len]` (`<= 60`) or `packed3` (`<= 180 B` in `60` cells). `wasm-exec-v1`: `mem[0] = len`, `mem[1..len]` (`<= 240`). | Binary TLV forensics, varint decoding, SQLite page-header / WAL frame inspection, CRC/rolling polynomial hashes, secret/Luhn scanning (`oa.wasm.secret-entropy-luhn.v1`) |
+| **`bind_diff_hunks(path)`** | Active `cowfs` unified diff hunks for `path` (or proposed patch; `<= 15` hunks on `exec-vm-v1`, `<= 63` on `wasm-exec-v1`) | `mem[0] = n_hunks`, 4-tuples `(old_start, old_count, new_start, new_count)` (`4` cells/hunk) | Exact multi-hunk post-patch line/byte offset tracking (`diff_hunk_offsets_hard`), verifying patch non-overlap before applying to `/work` |
+| **`bind_ints(path, query)`** | Parsed integer vector from CSV column, JSON pointer, or ledger table (`<= 60` ints with `\|v\| < 2^26` on `exec-vm-v1`; `<= 250` full `i32` on `wasm-exec-v1`) | `mem[0] = count`, `mem[1..count] = vals[i]` | Financial/credit conservation checks (`oa.wasm.conservation-check.v1`), MILP constraint/slack audits (`milp_slack_audit_16`), portfolio/ledger replay (`ledger_replay_16tx`) |
+| **`bind_ast_tokens(path, range)`** | Lexical delimiter / bracket token stream from Fenix file slice (`<= 60` tokens on `exec-vm-v1`, `<= 240` on `wasm-exec-v1`) | `mem[0] = count`, `mem[1..count] = tok_kind` (`1=(`, `2=)`, `3=[`, `4=]`, `5={`, `6=}`) | Zero-WebKit instant syntax/delimiter balance verification (`oa.wasm.ast-delim-balance.v1`) after every Mobile/Desktop `edit` |
+| **`bind_struct_layout(spec)`** | Field `(size, align)` pairs extracted from C/Coax struct declaration (`<= 30` fields on `exec-vm-v1`, `<= 120` on `wasm-exec-v1`) | `mem[0] = n_fields`, pairs `(size, align)` (`2` cells/field) | Exact C ABI nested struct offset/padding audits (`c_struct_nested_offset`, `build_c_multifile_abi`) |
 
-And on VM exit (`status == "ok"`), an optional **`#commit` rule** lets verified Tassadar outputs either:
-1. Return directly as an injected **`<exec_result status="ok" fuel="..." exit_code="0" receipt="...">...</exec_result>`** token span (`loss_mask = 0` in Ch. 234!), OR
-2. Materialize an exact byte patch / structured report into `/work/.fenix/artifacts/<call_id>.json` inside the active `cowfs` branch!
+And on VM exit:
+1. If `status == "ok"`, an optional **`#commit` rule** lets verified Tassadar outputs either return directly as an injected **`<exec_result status="ok" fuel="..." exit_code="0" receipt="...">...</exec_result>`** token span (`loss_mask = 0` in Ch. 234!) OR materialize an exact byte patch / structured report into `/work/.fenix/artifacts/<call_id>.json` inside the active `cowfs` branch.
+2. If `status != "ok"` (trap/fuel/OOB) and **`--dump-on-trap`** (`EXT-A5`) is enabled, emit a strictly secret-scrubbed, bounded `TrapSnapshot` (`trap_kind`, `pc`, `last_op`, `stack_top[0..7]`, `fuel_used`, `bind_spec_sha256` — zero host paths, zero host pointers, zero raw secrets) into the receipt for `psi plugin eval`, `Dragoon-Tassadar-300M` trap-recovery SFT, and `Zealot-PRM` LUPI traces.
 
 ### 3.3 Replacing the Fake Mobile `exec_vm` Alias & Upgrading Desktop Fenix
 
@@ -120,11 +144,12 @@ And on VM exit (`status == "ok"`), an optional **`#commit` rule** lets verified 
    - Route **`exec_vm`** directly into compiled C11 **`psionic-exec-call.c`** + **`wasm-cartridge.coax`** (`#export_c` `wc_admit_c_desc` / `ps_exec_eval`), bound to the active `RepoPackWorkspace`! On iPhone this executes in **`< 0.5 ms`**, uses **`0` `WKWebView`s**, passes **App Store §2.5.2** (static AOT C11 + pure F64 safetensors weights), and works 100% offline!
    - Wire **`Dragoon-Tassadar-300M` (`DQ8V0001`, `~220 MB` at `half_1408`)** as an optional S1.5 sidecar on desktop/Pylon (and high-RAM iPads/Macs) so `Zeratul` can pass natural-language math/binary/diff-offset subproblems to `Dragoon-Tassadar-300M` → `<exec_call>` → `/dev/tassadar` → verified exact output!
    - Add **`cowfs` branch fork/commit/discard** (`forkBranch(id)`, `diffBranch(id)`, `commitBranch(id)`, `discardBranch(id)`) directly to `RepoPackWorkspace.swift`, shared by BOTH iOS Mobile and macOS Desktop (`PureGpuDesktopFenixSandbox.swift`).
-2. **In `apps/psionic-mobile` Tier 1 (`MobileWasmSandboxHost.swift`, `WNX-A1..A3`):**
-   - Only when a tool requires full POSIX pipelines (`psionic-rc.wasm`), SQL (`sqlite3.wasm`), AST parsing (`tree-sitter.wasm`), `jq`/`rg`, or `#authority` checking (`coax-check.wasm`), `FenixNS` packs the admitted `/repo + /work` slice into a `CSHM` slot (`psionic-sandbox://shm/<slotId>?gen=<u64>`), lazily boots the hidden `nonPersistent()` `WKWebView` (`connect-src 'none'`), executes the Ed25519-signed `PMW1` WASI cartridge over an in-memory `cowfs` overlay (zero `SharedArrayBuffer`!), applies the returned `{ writes, deletes, renames }` back into the Fenix branch, and tears down on `willResignActive` / `60 s` idle (`<= 150 ms`).
-3. **In `apps/psionic-desktop` & `apps/psionic-code`:**
-   - Mount the **exact same `FenixNS` API** (`OARP1` + forkable `cowfs` + `/dev/tassadar` C11 + Tier-1 `wasmtime`/`node:wasi` + Tier-2 `oa-containers` Docker/local shell).
-   - Desktop no longer has to write `2,000+` files to disk via `materializeActiveWorkspace()` just to evaluate a read-only probe or speculative candidate — it forks a Fenix `cowfs` branch in `< 0.2 ms`, runs Tier-0A/Tier-1 checks in memory, and only materializes/applies the winning unified diff!
+2. **In `apps/psionic-mobile` Tier 1 (`MobileWasmSandboxHost.swift`, `WNX-A1..A3` — STRICTLY iOS-ONLY):**
+   - Hidden `nonPersistent()` `WKWebView` OMG-JIT is **strictly iOS-only** (where App Store §2.5.2 & W^X forbid in-process `MAP_JIT`). Only when a tool requires full POSIX pipelines (`psionic-rc.wasm`), SQL (`sqlite3.wasm`), AST parsing (`tree-sitter.wasm`), `jq`/`rg`, or `#authority` checking (`coax-check.wasm`), `FenixNS` verifies the Ed25519 signature + SHA-256 + streaming `maxArtifactBytes` cap (`EXT-A3`), packs the admitted `ro:`/`rw:` `/repo + /work` slice into a `CSHM` slot (`psionic-sandbox://shm/<slotId>?gen=<u64>`), lazily boots the hidden `nonPersistent()` `WKWebView` (`connect-src 'none'`), enforces dual `initSliceMs`/`callSliceMs` + per-branch isolated cancellation (`EXT-A1`, `EXT-A4`), executes over an in-memory `cowfs` overlay (zero `SharedArrayBuffer`!), applies the returned `{ writes, deletes, renames }` back into the Fenix branch, and tears down on `willResignActive` / `60 s` idle (`<= 150 ms`).
+3. **In `apps/psionic-desktop` & `apps/psionic-code` (Zero-WebKit Purity & Lazy Materialization):**
+   - `PsionicCodeDesktop.app` MUST remain **`0 WebKit / 0 JavaScriptCore / 0 Electron`** (`build.sh` `otool -L` gate). Tier-1 WASI on Desktop/CLI executes strictly out-of-process via native `wasmtime` / `node:wasi` with cached `CompiledModule`/`InstancePre` and per-branch isolated deadlines (`EXT-A4`, zero shared-engine epoch kills).
+   - Mount the **exact same `FenixNS` API** (`ro:`-by-default grants aligned with `PluginGrantRecord` + `OpaqueHandleTable` + `LastHopCredentialProxy`, `OARP1` + forkable `cowfs` + `/dev/tassadar` C11 + Tier-1 `wasmtime`/`node:wasi` + Tier-2 `oa-containers` Docker/local shell).
+   - **`forkBranch()` is strictly in-memory (`0` disk I/O):** Desktop NEVER writes `2,000+` files to disk during speculative `K=4..8` branch evaluation — it forks in memory in `< 0.2 ms`, runs Tier-0A/Tier-0B/Tier-1 checks, and lazily materializes to `~/.openagents/desktop/workspaces/` **only** on `commitBranch()` or when Tier-2 `bash` requires a real OS `cwd`.
 
 ### 3.4 Ch. 234 Unified Cryptographic Receipt (`fenix_exec_receipt.v1`)
 
@@ -145,6 +170,13 @@ Every Tier-0A (`exec-vm-v1` / `wasm-exec-v1`) and Tier-1 (`WASI`) execution emit
   "exec_ms": 0.31,
   "overlay_out_sha256": "<sha256 of cowfs state after call>",
   "vm_commit_sha256": "<Ch. 234 SHA-256(bytecode || stdin || stdout || le32(exit) || le64(fuel))>",
+  "trap_snapshot": {
+    "enabled": false,
+    "pc": 0,
+    "last_op": 0,
+    "stack_top": [],
+    "bind_spec_sha256": "<sha256 of /bind projection inputs>"
+  },
   "loss_mask": 0
 }
 ```
@@ -205,12 +237,13 @@ The highest-leverage payoff of `FTE-v1` is **wiring the execution environment di
 
 ---
 
-## 6. Phased Rollout Plan (`Waves FT-1..FT-5`) & E2E Acceptance Gates
+## 6. Reordered Pragmatic Rollout Plan (`FT-1 + FT-2` → `FT-5` → `FT-4` → `FT-3`) & E2E Acceptance Gates
 
-| Wave | Scope & Primary Files | Hard E2E Verification Gate |
-| :---: | :--- | :--- |
-| **`FT-1`** | **Deny-by-Default `FenixNS` Policy + Multi-Branch `cowfs` + Receipt Schema:** `#authority runtime/local/fenix/fenix-ns-policy.coax` (`0` surviving mutants), `forkBranch()`/`commitBranch()`/`discardBranch()` + rename chains in `RepoPackWorkspace.swift` & TS twin in `packages/agent/src/fenix/`, `fenix_exec_receipt.v1` in `protocols/proto/registry.json` (`wire-check`). | `coax mutate` `0` surviving mutants; Tear PBT (`fenixCowfsBranch.pbt.test.ts` + `fenixNs.tear.ts` `--fixed` + planted bug) proves `0` cross-branch bleed across `K=8` concurrent forks and deterministic `overlay_out_sha256`. |
-| **`FT-2`** | **Native Tier-0A `/dev/tassadar` Bridge + Typed `/bind` Projections:** Replace `"exec_vm" -> js_eval` in `ZeratulMobileToolRuntime.swift` and wire `psionic-exec-call.c` + `wasm-cartridge.coax` + `bind_{bytes,diff_hunks,ints,ast_tokens,struct_layout}` into iOS Mobile, macOS Desktop (`PureGpuDesktopFenixSandbox.swift`), and `apps/psionic-code`. | Bit-exact parity across iOS Simulator, macOS Metal/CPU, and Linux C11 on `>= 50` `/bind` + `exec-vm-v1` + 3 Class-E Wasm vectors; `< 2 ms` p95 latency; `0` `WKWebView`s in Pure-GPU mode; `release.sh` App Store §2.5.2 purity check passes. |
-| **`FT-3`** | **Tier-1 Wanix×Webframe `MobileWasmSandboxHost` (`WNX-A1..A3`) + Desktop WASI Parity:** Lazy hidden `nonPersistent()` `WKWebView` (`connect-src 'none'`, `<= 150 ms` `willResignActive` teardown), zero-SAB `CSHM`-staged `cowfs`, Ed25519-signed `PMW1` cartridges (`psionic-rc.wasm`, `jq.wasm`, `rg.wasm`, `sqlite3.wasm`, `tree-sitter.wasm`), plus `wasmtime`/`node:wasi` twin on Desktop/CLI. | Offline iOS Simulator E2E executes `psionic-rc.wasm` + `sqlite3.wasm` over bundled `openagents-demo.oarp1.zst` and returns a clean `cowfs` diff card; `0` `WKWebView`s before first Tier-1 call; teardown completes in `<= 150 ms`; network fetch blocked by CSP. |
-| **`FT-4`** | **Training Sync (`Dragoon-Tassadar-300M v5-Fenix` + Fireworks GRPO RL + `Zealot-PRM v4.1+`):** Train `Dragoon-Tassadar-300M v5-Fenix` on Ironwood Chip #1 with live `/bind` projections over real repo tasks; run Fenix `cowfs` `K=8` speculative branching + `Zealot-PRM` in Zeratul; run clean-room Fenix verifier rewards in Free Fireworks GRPO RL (`GLM-5.3-Flash`, `Inkling 2 Small`) and distill winners into local `PQ4A` on Chip #2. | Live unseen `/bind` benchmark `>= 95/100` bit-exact (`100%` zero-trap) on `Dragoon-Tassadar-300M v5-Fenix`; live `TB 2.0 Core-12` & `TB 4.1 Canary-8` A/B confirms net resolution lift or GA-list cost reduction with `0` Ch. 247 contamination. |
-| **`FT-5`** | **Tier-2 Authenticated `HTTPFS` Multipart Streaming + `application/x-tar` `PATCH` Delta Sync (`WNX-A5`, `WNX-A6`):** Expose `FenixNS` over `ServerLinkManager` (`pss1.*` HMAC) with `GET /dir/...` tree streaming, tar-patch push with PAX `delete` tombstones, and `p9kit`-style wire-cost frame regression tests. | Live Mobile <-> macOS Desktop round-trip syncs a `2,000+`-file repo manifest in `1` HTTP call and applies a multi-file `cowfs` tar patch atomically; `..` traversal & unauthenticated origins fail closed; wire-cost regression suite green. |
+Canonical execution order prioritizes shipping the **shared `FenixNS` + `cowfs` + `/dev/tassadar` vertical slice (`FT-1 + FT-2`)** first, followed immediately by **1-HTTP Desktop↔Mobile delta sync (`FT-5`)** and **parallel training sync (`FT-4`)**, deferring the heavier 5-cartridge iOS/Desktop WASI bundle (`FT-3`) until the core execution and sync loop is already proven live:
+
+| Order | Wave | Scope & Primary Files | Hard E2E Verification Gate |
+| :---: | :---: | :--- | :--- |
+| **1** | **`FT-1 + FT-2`** | **Unified Vertical Slice — Deny-by-Default `FenixNS` Policy + Multi-Branch `cowfs` + Receipt Schema + Native Tier-0A `/dev/tassadar` & `/bind`:** `#authority runtime/local/fenix/fenix-ns-policy.coax` (`0` surviving mutants, `ro:`-by-default mount rules, overflow-safe `/bind` slice validation, dual init/call budgets); in-memory `forkBranch()`/`diffBranch()`/`commitBranch()`/`discardBranch()` + cycle-guarded rename chains (`maxHops = 1000`) in `RepoPackWorkspace.swift` (lazy disk materialization only on commit/Tier-2) & 1:1 TS twin in `packages/agent/src/fenix/`; `fenix_exec_receipt.v1` in `protocols/proto/registry.json`; link `psionic-exec-call.c` + `wasm-cartridge.coax` + 5 `/bind` primitives + `--dump-on-trap` into macOS Desktop (`0` WebKit/`0` JSC) and iOS (replacing `exec_vm -> js_eval` in `ZeratulMobileToolRuntime.swift:383`) + wire Desktop Minimal Chat & local `Dragoon-Tassadar-300M` (`:8095`). | `coax mutate` `0` surviving mutants; `wire-check` green; Tear PBT (`fenixCowfsBranch.pbt.test.ts`) + registered Tear model test (`fenixNs.tear.ts` `--fixed` + `pnpm test:tear:planted`) prove `0` cross-branch bleed across `K=8` concurrent forks; bit-exact `vm_commit_sha256` parity across macOS Desktop, iOS Simulator, and Node/TS on `>= 50` `/bind` + `exec-vm-v1` + 3 Class-E Wasm vectors; `< 2 ms` p95 latency; `apps/psionic-desktop/build.sh` `0 WebKit / 0 JSC` gate passes. |
+| **2** | **`FT-5`** | **Tier-2 Authenticated `HTTPFS` Multipart Streaming + `application/x-tar` `PATCH` Delta Sync (`WNX-A5`, `WNX-A6`):** Expose `FenixNS` over `ServerLinkManager` (`pss1.*` HMAC) with `GET /dir/...` tree streaming, atomic tar-patch push with PAX `delete` tombstones, `ro:`/`rw:` grant enforcement, and `p9kit`-style wire-cost frame regression tests. | Live Mobile <-> macOS Desktop round-trip syncs a `2,000+`-file repo manifest in `1` HTTP call and applies a multi-file `cowfs` tar patch atomically; `..` traversal & unauthenticated origins fail closed; wire-cost regression suite green. |
+| **3** | **`FT-4`** | **Training Sync (Parallelizable immediately after `FT-1 + FT-2`):** Train `Dragoon-Tassadar-300M v5-Fenix` on Ironwood Chip #1 with live `/bind` projections & `--dump-on-trap` recovery pairs; run Fenix `cowfs` `K=8` speculative branching + `Zealot-PRM v4.1+` in Zeratul; run clean-room Fenix verifier rewards in Free Fireworks GRPO RL (`GLM-5.3-Flash`, `Inkling 2 Small`) and distill winners into local `PQ4A` on Chip #2. | Live unseen `/bind` benchmark `>= 95/100` bit-exact (`100%` zero-trap) on `Dragoon-Tassadar-300M v5-Fenix`; live `TB 2.0 Core-12` & `TB 4.1 Canary-8` A/B confirms net resolution lift or GA-list cost reduction with `0` Ch. 247 contamination & `loss_mask = 0` verified. |
+| **4** | **`FT-3`** | **Tier-1 Ephemeral WASI Cartridge Sandbox & Plugin-System Unification (`WNX-A1..A4`, `EXT-A1..A7`):** iOS-only lazy hidden `nonPersistent()` `WKWebView` (`connect-src 'none'`, `<= 150 ms` `willResignActive` teardown, zero-SAB `CSHM`-staged `cowfs`); Desktop/CLI out-of-process `wasmtime`/`node:wasi` (`0` WebKit) with `CompiledModule`/`InstancePre` caching + per-branch isolated deadlines (`EXT-A4`, no shared epoch kill); dual init/call budgets (`EXT-A1`); `ro:`-default grants aligned with `PluginGrantRecord` + `OpaqueHandleTable` + `LastHopCredentialProxy`; SHA-256 + `maxArtifactBytes` Ed25519-signed `PMW1` cartridges (`psionic-rc.wasm`, `jq.wasm`, `rg.wasm`, `sqlite3.wasm`, `tree-sitter.wasm`). | Offline iOS Simulator E2E executes `psionic-rc.wasm` + `sqlite3.wasm` over bundled `openagents-demo.oarp1.zst` and returns a clean `cowfs` diff card; `0` `WKWebView`s before first Tier-1 call; teardown `<= 150 ms`; network fetch blocked by CSP; Desktop remains `0 WebKit / 0 JSC` with zero collateral cancellation across concurrent `K=8` branches. |
