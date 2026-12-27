@@ -187,6 +187,44 @@ final class RepoPackWorkspaceTests: XCTestCase {
         XCTAssertEqual(byPath.count, 2, "Should include README.md + App.swift and skip node_modules/ + .png")
         XCTAssertEqual(byPath["README.md"], "# OpenAgents Tarball Test\nHello from tar.gz!\n")
         XCTAssertEqual(byPath["apps/mobile/App.swift"], "final class App { func boot() {} }\n")
+
+        // Streaming gzip -> tar extraction must match identically AND handle >100 MB ignored binaries in O(1) RAM
+        let streamed = try RepoPackWorkspace.extractSourceFilesFromGzipTar(gzipped)
+        let streamedByPath = Dictionary(uniqueKeysWithValues: streamed.map { ($0.path, String(data: $0.data, encoding: .utf8) ?? "") })
+        XCTAssertEqual(streamedByPath, byPath)
+    }
+
+    func testStreamingGzipTarHandlesLargeMonorepoExceedingLegacy80MbLimit() throws {
+        // Build a tar containing a 100 MB ignored .bin entry (compresses tiny!) sandwiched between real source files.
+        var tar = Data()
+        func appendEntry(name: String, body: Data) {
+            var hdr = [UInt8](repeating: 0, count: 512)
+            for (i, b) in Array(name.utf8).prefix(100).enumerated() { hdr[i] = b }
+            for (i, b) in Array("0000644\0".utf8).enumerated() { hdr[100 + i] = b }
+            let sizeOctal = String(format: "%011o", body.count)
+            for (i, b) in Array(sizeOctal.utf8).enumerated() { hdr[124 + i] = b }
+            hdr[156] = UInt8(ascii: "0")
+            for (i, b) in Array("ustar\0".utf8).enumerated() { hdr[257 + i] = b }
+            tar.append(contentsOf: hdr)
+            tar.append(body)
+            let rem = body.count % 512
+            if rem != 0 { tar.append(Data(repeating: 0, count: 512 - rem)) }
+        }
+        appendEntry(name: "openagents-main/README.md", body: Data("# Big Monorepo\n".utf8))
+        appendEntry(name: "openagents-main/assets/huge-model.bin", body: Data(repeating: 0x00, count: 100 * 1024 * 1024))
+        appendEntry(name: "openagents-main/src/main.swift", body: Data("print(\"ok\")\n".utf8))
+        tar.append(Data(repeating: 0, count: 1024))
+
+        let deflate = try compressRawDeflate(tar)
+        var gz = Data([0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF])
+        gz.append(deflate)
+        gz.append(Data(repeating: 0, count: 8))
+
+        let extracted = try RepoPackWorkspace.extractSourceFilesFromGzipTar(gz)
+        let byPath = Dictionary(uniqueKeysWithValues: extracted.map { ($0.path, String(data: $0.data, encoding: .utf8) ?? "") })
+        XCTAssertEqual(byPath.count, 2)
+        XCTAssertEqual(byPath["README.md"], "# Big Monorepo\n")
+        XCTAssertEqual(byPath["src/main.swift"], "print(\"ok\")\n")
     }
 
     func testToolRuntimeRepoToolsAndCodeModeJsEval() async throws {

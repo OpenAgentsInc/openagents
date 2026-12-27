@@ -88,9 +88,16 @@ final class RepoPackWorkspace: @unchecked Sendable {
     }
 
     static let magicBytes: [UInt8] = [0x4F, 0x41, 0x52, 0x50, 0x31, 0x00, 0x00, 0x00] // "OARP1\0\0\0"
+    #if os(macOS)
+    static let maxUnpackedPackBytes: Int = 128 * 1024 * 1024
+    static let maxTarFileBytes: Int = 512 * 1024
+    static let maxTarTotalBytes: Int = 96 * 1024 * 1024
+    #else
     static let maxUnpackedPackBytes: Int = 64 * 1024 * 1024
     static let maxTarFileBytes: Int = 256 * 1024
     static let maxTarTotalBytes: Int = 40 * 1024 * 1024
+    #endif
+    static let maxGzipStreamBytes: Int = 2 * 1024 * 1024 * 1024 // 2 GiB streaming ceiling (O(1) memory for ignored files)
 
     private let lock = NSLock()
     let workspacesRoot: URL
@@ -977,8 +984,8 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
         var reqCount = 0
 
-        func makeReq(_ url: URL, accept: String? = nil) -> URLRequest {
-            var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        func makeReq(_ url: URL, accept: String? = nil, timeout: TimeInterval = 45) -> URLRequest {
+            var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
             r.setValue("PsionicCode-iOS/0.7", forHTTPHeaderField: "User-Agent")
             if let accept { r.setValue(accept, forHTTPHeaderField: "Accept") }
             if let token, !token.isEmpty {
@@ -1013,7 +1020,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
                     }
                     let changedFiles = (obj["files"] as? [[String: Any]]) ?? []
                     let aheadCommits = (obj["commits"] as? [[String: Any]]) ?? []
-                    if !changedFiles.isEmpty && changedFiles.count <= 12 {
+                    if !changedFiles.isEmpty && changedFiles.count <= 40 {
                         var fileMap: [String: Data] = [:]
                         let (oldBase, oldCommits) = snapshotBaseForDelta()
                         for p in oldBase.keys {
@@ -1028,16 +1035,17 @@ final class RepoPackWorkspace: @unchecked Sendable {
                             else { continue }
                             if fstatus == "removed" {
                                 fileMap.removeValue(forKey: fname)
-                            } else if let rawUrlStr = cf["raw_url"] as? String,
+                            } else if Self.isCuratedSourcePath(fname),
+                                      let rawUrlStr = cf["raw_url"] as? String,
                                       let rawUrl = URL(string: rawUrlStr)
                             {
                                 reqCount += 1
                                 if let (fData, fResp) = try? await URLSession.shared.data(for: makeReq(rawUrl)),
-                                   (fResp as? HTTPURLResponse)?.statusCode == 200,
-                                   fData.count <= Self.maxTarFileBytes,
-                                   !fData.prefix(4096).contains(0)
+                                   (fResp as? HTTPURLResponse)?.statusCode == 200
                                 {
-                                    fileMap[fname] = fData
+                                    if fData.count <= Self.maxTarFileBytes, !fData.prefix(4096).contains(0) {
+                                        fileMap[fname] = fData
+                                    }
                                 } else {
                                     deltaOk = false
                                     break
@@ -1091,14 +1099,14 @@ final class RepoPackWorkspace: @unchecked Sendable {
             throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid GitHub tarball URL"])
         }
         reqCount += 1
-        let (gzData, resp) = try await URLSession.shared.data(for: makeReq(tarUrl))
+        let (gzData, resp) = try await URLSession.shared.data(for: makeReq(tarUrl, timeout: 120))
         let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard statusCode >= 200 && statusCode < 300 else {
             throw NSError(domain: "RepoPackWorkspace", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "GitHub tarball HTTP \(statusCode) for \(normalizedRepo)@\(targetRef)"])
         }
 
-        let tarBytes = try Self.gunzip(gzData, maxOutputBytes: Self.maxTarTotalBytes * 2)
-        let extracted = Self.extractSourceFilesFromTar(tarBytes)
+        // Single-pass streaming gunzip -> POSIX ustar/PAX tar extraction (O(1) RAM for ignored binaries/assets)
+        let extracted = try Self.extractSourceFilesFromGzipTar(gzData)
 
         // Optional 2nd request: fetch 30 recent commits metadata
         var recentCommits: [CommitRecord] = []
@@ -1155,7 +1163,34 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     // MARK: - Pure-Swift RFC 1952 Gunzip + POSIX Ustar/PAX Tar Extractor
 
-    static func gunzip(_ data: Data, maxOutputBytes: Int = 80 * 1024 * 1024) throws -> Data {
+    private static let allowedSourceExts: Set<String> = [
+        "ts", "tsx", "js", "mjs", "cjs", "swift", "c", "h", "m", "mm", "metal",
+        "coax", "md", "json", "yaml", "yml", "toml", "sh", "py", "sql", "css",
+        "html", "txt", "kt", "gradle", "kts", "rs", "go", "java", "rb", "php"
+    ]
+    private static let skippedSourceNames: Set<String> = [
+        "pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock"
+    ]
+
+    static func isCuratedSourcePath(_ rawRelativePath: String) -> Bool {
+        guard let clean = normalizeRelativePath(rawRelativePath),
+              !clean.hasPrefix(".git/"),
+              !clean.contains("/node_modules/"),
+              !clean.hasPrefix("node_modules/"),
+              !clean.contains("/dist/"),
+              !clean.contains("/build/")
+        else { return false }
+        let baseName = (clean as NSString).lastPathComponent
+        if skippedSourceNames.contains(baseName) { return false }
+        let ext = (clean as NSString).pathExtension.lowercased()
+        return allowedSourceExts.contains(ext) ||
+            baseName == "Makefile" ||
+            baseName == "Dockerfile" ||
+            baseName == "README" ||
+            baseName == "LICENSE"
+    }
+
+    private static func parseGzipPayloadRange(_ data: Data) throws -> Range<Int> {
         guard data.count >= 18, data[0] == 0x1F, data[1] == 0x8B, data[2] == 0x08 else {
             throw NSError(domain: "RepoPackWorkspace", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid gzip header"])
         }
@@ -1180,8 +1215,235 @@ final class RepoPackWorkspace: @unchecked Sendable {
         guard pos < data.count - 8 else {
             throw NSError(domain: "RepoPackWorkspace", code: 12, userInfo: [NSLocalizedDescriptionKey: "Truncated gzip stream"])
         }
+        return pos..<(data.count - 8)
+    }
 
-        let deflatePayload = data.subdata(in: pos..<(data.count - 8))
+    /// Streams RFC 1952 gzip decompression directly into a POSIX ustar/PAX/GNU-LongName tar extractor.
+    /// Ignored binaries, media, lockfiles, and build artifacts are discarded on the fly (`O(1)` RAM),
+    /// allowing large monorepo tarballs (`> 500 MB` uncompressed) to sync cleanly without hitting memory caps.
+    static func extractSourceFilesFromGzipTar(
+        _ gzData: Data,
+        maxStreamBytes: Int = maxGzipStreamBytes,
+        maxExtractedBytes: Int = maxTarTotalBytes
+    ) throws -> [(path: String, data: Data)] {
+        let payloadRange = try parseGzipPayloadRange(gzData)
+
+        var stream = compression_stream(
+            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
+            dst_size: 0,
+            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
+            src_size: 0,
+            state: nil
+        )
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw NSError(domain: "RepoPackWorkspace", code: 13, userInfo: [NSLocalizedDescriptionKey: "Failed to init zlib decoder"])
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        enum TarState {
+            case header
+            case filePayload(path: String, remaining: Int, pad: Int, capture: Bool)
+            case paxPayload(remaining: Int, pad: Int)
+            case longNamePayload(remaining: Int, pad: Int)
+            case skipPadding(remaining: Int)
+            case done
+        }
+
+        var state: TarState = .header
+        var headerBuf = [UInt8]()
+        headerBuf.reserveCapacity(512)
+        var entryBuf = Data()
+        var nextPaxPath: String?
+        var nextLongPath: String?
+        var results: [(path: String, data: Data)] = []
+        var totalExtractedBytes = 0
+        var totalStreamBytes = 0
+
+        func finishHeader(_ hdrBytes: [UInt8]) {
+            if hdrBytes.allSatisfy({ $0 == 0 }) {
+                state = .done
+                return
+            }
+            let header = Data(hdrBytes)
+            let nameStr = tarCString(header, start: 0, maxLen: 100)
+            let prefixStr = tarCString(header, start: 345, maxLen: 155)
+            let sizeStr = tarCString(header, start: 124, maxLen: 12).trimmingCharacters(in: .whitespaces)
+            let size = Int(sizeStr, radix: 8) ?? 0
+            let typeFlag = header[156]
+            let pad = (512 - (size % 512)) % 512
+
+            if typeFlag == UInt8(ascii: "x") {
+                entryBuf.removeAll(keepingCapacity: true)
+                if size == 0 {
+                    state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                } else {
+                    state = .paxPayload(remaining: size, pad: pad)
+                }
+                return
+            }
+            if typeFlag == UInt8(ascii: "L") {
+                entryBuf.removeAll(keepingCapacity: true)
+                if size == 0 {
+                    state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                } else {
+                    state = .longNamePayload(remaining: size, pad: pad)
+                }
+                return
+            }
+
+            let rawFullPath: String
+            if let pax = nextPaxPath {
+                rawFullPath = pax
+                nextPaxPath = nil
+            } else if let lng = nextLongPath {
+                rawFullPath = lng
+                nextLongPath = nil
+            } else if !prefixStr.isEmpty {
+                rawFullPath = "\(prefixStr)/\(nameStr)"
+            } else {
+                rawFullPath = nameStr
+            }
+
+            var capture = false
+            var cleanPath = ""
+            if (typeFlag == 0 || typeFlag == UInt8(ascii: "0")) && size > 0 && size <= maxTarFileBytes {
+                let stripped: String
+                if let slash = rawFullPath.firstIndex(of: "/") {
+                    stripped = String(rawFullPath[rawFullPath.index(after: slash)...])
+                } else {
+                    stripped = rawFullPath
+                }
+                if let clean = normalizeRelativePath(stripped),
+                   isCuratedSourcePath(clean),
+                   totalExtractedBytes + size <= maxExtractedBytes
+                {
+                    capture = true
+                    cleanPath = clean
+                }
+            }
+
+            entryBuf.removeAll(keepingCapacity: true)
+            if capture {
+                entryBuf.reserveCapacity(size)
+            }
+            if size == 0 {
+                state = pad > 0 ? .skipPadding(remaining: pad) : .header
+            } else {
+                state = .filePayload(path: cleanPath, remaining: size, pad: pad, capture: capture)
+            }
+        }
+
+        func feed(_ ptr: UnsafePointer<UInt8>, count: Int) {
+            var pos = 0
+            while pos < count {
+                switch state {
+                case .done:
+                    return
+                case .header:
+                    let need = 512 - headerBuf.count
+                    let take = min(need, count - pos)
+                    headerBuf.append(contentsOf: UnsafeBufferPointer(start: ptr.advanced(by: pos), count: take))
+                    pos += take
+                    if headerBuf.count == 512 {
+                        let completed = headerBuf
+                        headerBuf.removeAll(keepingCapacity: true)
+                        finishHeader(completed)
+                    }
+                case .paxPayload(let remaining, let pad):
+                    let take = min(remaining, count - pos)
+                    if entryBuf.count < 65_536 {
+                        entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count))
+                    }
+                    pos += take
+                    let left = remaining - take
+                    if left == 0 {
+                        if let paxText = String(data: entryBuf, encoding: .utf8) {
+                            for line in paxText.components(separatedBy: "\n") {
+                                if let eq = line.range(of: " path=") {
+                                    nextPaxPath = String(line[eq.upperBound...])
+                                }
+                            }
+                        }
+                        entryBuf.removeAll(keepingCapacity: true)
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else {
+                        state = .paxPayload(remaining: left, pad: pad)
+                    }
+                case .longNamePayload(let remaining, let pad):
+                    let take = min(remaining, count - pos)
+                    if entryBuf.count < 65_536 {
+                        entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count))
+                    }
+                    pos += take
+                    let left = remaining - take
+                    if left == 0 {
+                        nextLongPath = String(data: entryBuf, encoding: .utf8)?
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "\0\n"))
+                        entryBuf.removeAll(keepingCapacity: true)
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else {
+                        state = .longNamePayload(remaining: left, pad: pad)
+                    }
+                case .filePayload(let path, let remaining, let pad, let capture):
+                    let take = min(remaining, count - pos)
+                    if capture {
+                        entryBuf.append(ptr.advanced(by: pos), count: take)
+                    }
+                    pos += take
+                    let left = remaining - take
+                    if left == 0 {
+                        if capture && !entryBuf.prefix(4096).contains(0) && totalExtractedBytes + entryBuf.count <= maxExtractedBytes {
+                            results.append((path, entryBuf))
+                            totalExtractedBytes += entryBuf.count
+                        }
+                        entryBuf = Data()
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else {
+                        state = .filePayload(path: path, remaining: left, pad: pad, capture: capture)
+                    }
+                case .skipPadding(let remaining):
+                    let take = min(remaining, count - pos)
+                    pos += take
+                    let left = remaining - take
+                    state = left == 0 ? .header : .skipPadding(remaining: left)
+                }
+            }
+        }
+
+        let chunkSize = 65_536
+        let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstBuf.deallocate() }
+
+        try gzData.withUnsafeBytes { rawSrc in
+            guard let rawBase = rawSrc.bindMemory(to: UInt8.self).baseAddress else { return }
+            stream.src_ptr = rawBase.advanced(by: payloadRange.lowerBound)
+            stream.src_size = payloadRange.count
+            while true {
+                stream.dst_ptr = dstBuf
+                stream.dst_size = chunkSize
+                let st = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    totalStreamBytes += produced
+                    if totalStreamBytes > maxStreamBytes {
+                        throw NSError(domain: "RepoPackWorkspace", code: 14, userInfo: [NSLocalizedDescriptionKey: "Gzip stream exceeds \(maxStreamBytes / (1024 * 1024)) MB limit"])
+                    }
+                    feed(dstBuf, count: produced)
+                    if case .done = state { break }
+                }
+                if st == COMPRESSION_STATUS_END { break }
+                if st == COMPRESSION_STATUS_ERROR {
+                    throw NSError(domain: "RepoPackWorkspace", code: 15, userInfo: [NSLocalizedDescriptionKey: "Gzip inflate error"])
+                }
+            }
+        }
+
+        return results
+    }
+
+    static func gunzip(_ data: Data, maxOutputBytes: Int = 80 * 1024 * 1024) throws -> Data {
+        let payloadRange = try parseGzipPayloadRange(data)
+        let deflatePayload = data.subdata(in: payloadRange)
         var stream = compression_stream(
             dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
             dst_size: 0,
