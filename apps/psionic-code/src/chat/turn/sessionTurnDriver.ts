@@ -7,7 +7,7 @@
  * outer turn loop).
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import { classifyEngineInterruptSource, createZeratulTurnHooks, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineTurnError, type EngineTurnEvent, type ZeratulTurnHooks } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { classifyEngineInterruptSource, createZeratulTurnHooks, detectStreamDecodeRepetitionLoop, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineTurnError, type EngineTurnEvent, type ZeratulTurnHooks } from "@openagentsinc/agent/psionic-engine/index.ts"
 import { TurnEventSideMetadataStore, buildEngineDoneStepFromChatState, emitChatEventThroughEngine, toEngineProviderError } from "@openagentsinc/agent/psionic-engine/turn/chatTurnEventProjection.ts"
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
 import * as Effect from "effect/Effect"
@@ -1065,6 +1065,11 @@ export function createChatSessionTurnDriver(
               let ttsrStreamDecision:
                 | Extract<TtsrEvaluationDecision, { readonly kind: "interrupt_and_retry" }>
                 | undefined
+              const streamLoopAbortController =
+                zeratulHooks && state.streamInterruptedRetries < 2
+                  ? new AbortController()
+                  : undefined
+              let streamLoopAborted = false
 
               const baseRoundSignal: AbortSignal | undefined =
                 host.apiTimeoutMs !== undefined && host.apiTimeoutMs > 0
@@ -1075,11 +1080,17 @@ export function createChatSessionTurnDriver(
                       ])
                     : AbortSignal.timeout(host.apiTimeoutMs)
                   : effectiveOptions.signal
-              const effectiveRoundSignal: AbortSignal | undefined = ttsrStreamAbortController
-                ? baseRoundSignal
-                  ? AbortSignal.any([baseRoundSignal, ttsrStreamAbortController.signal])
-                  : ttsrStreamAbortController.signal
-                : baseRoundSignal
+              const roundAbortSignals: Array<AbortSignal> = [
+                ...(baseRoundSignal ? [baseRoundSignal] : []),
+                ...(ttsrStreamAbortController ? [ttsrStreamAbortController.signal] : []),
+                ...(streamLoopAbortController ? [streamLoopAbortController.signal] : [])
+              ]
+              const effectiveRoundSignal: AbortSignal | undefined =
+                roundAbortSignals.length === 0
+                  ? undefined
+                  : roundAbortSignals.length === 1
+                    ? roundAbortSignals[0]
+                    : AbortSignal.any(roundAbortSignals)
 
               const currentRecoveryMode = state.retryRecoveryMode
               state.retryRecoveryMode = undefined
@@ -1100,7 +1111,9 @@ export function createChatSessionTurnDriver(
                 return canonicalId
               }
 
-              const forceZeratulSynthesis = Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis())
+              const forceZeratulSynthesis =
+                Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis()) ||
+                synthesisMode === "hard-none"
               const roundToolsForWire = forceZeratulSynthesis
                 ? []
                 : zeratulRound
@@ -1136,6 +1149,16 @@ export function createChatSessionTurnDriver(
                   Effect.sync(() => {
                     if (ChatTurnEvent.guards.Delta(event)) {
                       state.inFlightPartialText += event.text
+                      if (
+                        streamLoopAbortController &&
+                        !streamLoopAborted &&
+                        state.inFlightPartialText.length >= 64 &&
+                        detectStreamDecodeRepetitionLoop(state.inFlightPartialText)
+                      ) {
+                        streamLoopAborted = true
+                        streamLoopAbortController.abort("zeratul_decode_repetition_loop")
+                        return
+                      }
                       if (
                         hasRoundStreamTtsr &&
                         roundWireVersion !== 2 &&
@@ -1261,6 +1284,30 @@ export function createChatSessionTurnDriver(
                 Effect.map(() => ({ ok: true as const })),
                 Effect.catch((err) => Effect.succeed({ ok: false as const, err }))
               )
+
+              if (!streamResult.ok && streamLoopAborted) {
+                state.streamInterruptedRetries += 1
+                state.inFlightPartialText = ""
+                state.inFlightPartialReasoning = ""
+                state.inFlightPartialToolCalls = []
+                yield* roundExecutor
+                  .discardEffect("zeratul_decode_repetition_loop")
+                  .pipe(Effect.timeoutOption("1500 millis"))
+                yield* roundToolRunner.stopAllTools(false)
+                appendRecoveryNudgeToTurnMessages(
+                  "[Decode Loop Guard] Stopped repetitive prose loop. Emit your exact next tool call (e.g. run the verification test or edit) or write your concise final answer now."
+                )
+                emitChat(makeRoundResetNotice("round_discard"))
+                emitChat(
+                  ChatTurnEvent.cases.SystemOneNotice.make({
+                    component: "zeratul:loop_guard",
+                    summary: "aborted repetitive decode loop; nudging concrete action",
+                    latencyMs: 0,
+                    fallback: true
+                  })
+                )
+                return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
+              }
 
               if (!streamResult.ok) {
                 return yield* handleDrivenRoundStreamError({

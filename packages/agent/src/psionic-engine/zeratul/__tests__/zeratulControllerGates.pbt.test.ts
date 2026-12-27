@@ -10,6 +10,7 @@ import {
   canonicalizeZeratulProbeSignature,
   compileZeratulRoundContext,
   detectIncompleteActionAnnouncement,
+  detectStreamDecodeRepetitionLoop,
   isPostEditTestOrTypecheckCommand
 } from "../index.ts"
 
@@ -370,5 +371,43 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
       expect(fullPrompt).toContain("SYNTHESIS CUE")
       expect(fullPrompt).toContain("including `0` for empty searches")
     })
+
+    it("detects 3+ consecutive identical sentence decode repetition loops without false-positiving on code or tables", () => {
+      const stuck =
+        "I'll inspect the test block first. " +
+        "Let me read the test section. Let me read the test section. Let me read the test section. Let me read"
+      expect(detectStreamDecodeRepetitionLoop(stuck)).toBe(true)
+      // Only 2 repetitions must not trigger
+      expect(
+        detectStreamDecodeRepetitionLoop("Let me read the test section. Let me read the test section.")
+      ).toBe(false)
+      // Open fenced code block must never trigger
+      expect(
+        detectStreamDecodeRepetitionLoop(
+          "```ts\nconst a = 1; // Let me read the test section.\n// Let me read the test section.\n// Let me read the test section."
+        )
+      ).toBe(false)
+      // Markdown tables must never trigger
+      expect(
+        detectStreamDecodeRepetitionLoop(
+          "| Item | Status |\n| --- | --- |\n| Check A | Pass. |\n| Check A | Pass. |\n| Check A | Pass. |"
+        )
+      ).toBe(false)
+    })
+
+    propTest(
+      "detects any 3x consecutive repeated prose sentence of 16-80 chars",
+      property(
+        gen.oneOf(
+          gen.constant("Let me inspect the implementation file now."),
+          gen.constant("Let me check the test assertions carefully."),
+          gen.constant("I will read the next lines of the module.")
+        ),
+        (sentence) => {
+          expect(detectStreamDecodeRepetitionLoop(`${sentence} ${sentence} ${sentence}`)).toBe(true)
+          expect(detectStreamDecodeRepetitionLoop(`${sentence} ${sentence}`)).toBe(false)
+        }
+      )
+    )
   })
 })

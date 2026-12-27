@@ -180,6 +180,7 @@ export {
   NO_TOOL_INTENT_MAX_NUDGES_PER_TURN,
   NO_TOOL_INTENT_NUDGE_DIRECTIVE,
   detectIncompleteActionAnnouncement,
+  detectStreamDecodeRepetitionLoop,
   canonicalizeZeratulProbeSignature,
   formatDuplicateProbeBlockedMessage,
   isPostEditTestOrTypecheckCommand,

@@ -1285,7 +1285,39 @@ export function completeDrivenModelRound(ctx: {
       commitConsumedSteeringMessages: ctx.commitConsumedSteeringMessages
     })
 
+    const isLocalReadOnlyZeratulAudit =
+      Boolean(ctx.zeratulController) &&
+      !currentContainerBinding &&
+      !userPromptRequestsDirectAction(userPrompt) &&
+      !state.hadMutationThisTurn
+    if (
+      isLocalReadOnlyZeratulAudit &&
+      round + 1 < effectiveMaxRounds &&
+      ((ctx.zeratulController!.getDuplicateProbesBlockedThisTurn() >= 3 &&
+        state.consecutiveReadOnlyRounds >= 3) ||
+        state.consecutiveReadOnlyRounds >= 8)
+    ) {
+      appendToLastToolMsg(
+        "[Audit Synthesis] All required evidence is gathered in Working Memory. Tool calls are disabled for this final response — emit your complete, concise final answer now citing exact verified counts (including `0` when searches returned zero matches) and exact file paths."
+      )
+      return {
+        kind: "continue",
+        nextRound: round + 1,
+        nextSynthesisMode: "hard-none"
+      } satisfies EngineDrivenRoundStepResult
+    }
+
     if (postBatch.pausedByWatchdog) {
+      if (isLocalReadOnlyZeratulAudit && round + 1 < effectiveMaxRounds) {
+        appendToLastToolMsg(
+          "[Audit Synthesis] Duplicate-probe limit reached — tool calls are disabled for this final response. Synthesize your complete, concise final answer now from [RecalledFileSlices] and [VerifiedFacts] (report exact counts explicitly, including `0` for empty searches)."
+        )
+        return {
+          kind: "continue",
+          nextRound: round + 1,
+          nextSynthesisMode: "hard-none"
+        } satisfies EngineDrivenRoundStepResult
+      }
       return makeDoneStep({
         finalText: postBatch.checkpointReport,
         reasoning: "",

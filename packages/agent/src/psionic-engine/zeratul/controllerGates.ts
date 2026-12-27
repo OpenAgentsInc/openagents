@@ -280,3 +280,44 @@ export function formatVerifiedGreenBanner(input: {
     `Stop exploring and emit your concise verified final summary immediately with NO tool calls (unless a new failure appears).`
   )
 }
+
+const STREAM_LOOP_TAIL_CHARS = 720
+const STREAM_LOOP_MIN_UNIT_CHARS = 16
+const STREAM_LOOP_MAX_UNIT_CHARS = 180
+
+/**
+ * Detects an in-stream prose decode repetition loop (e.g. a quantized local model repeating
+ * `"Let me read the test section. "` 3+ times consecutively in one generation).
+ * Never triggers inside fenced code blocks or markdown tables. Strictly task-neutral.
+ */
+export function detectStreamDecodeRepetitionLoop(partialText: string): boolean {
+  if (partialText.length < STREAM_LOOP_MIN_UNIT_CHARS * 3) return false
+  // Never interrupt inside an open fenced code block
+  const fenceCount = (partialText.match(/```/g) ?? []).length
+  if (fenceCount % 2 === 1) return false
+
+  const tail = partialText.slice(-STREAM_LOOP_TAIL_CHARS)
+  if (tail.includes("\n|") || tail.includes("```")) return false
+
+  // Check 3+ consecutive identical sentence/clause units at the tail (delimited by .!? or newline)
+  const segments = tail
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= STREAM_LOOP_MIN_UNIT_CHARS && s.length <= STREAM_LOOP_MAX_UNIT_CHARS)
+
+  if (segments.length >= 3) {
+    // Check either the last 3 segments or the 3 before a partial trailing fragment
+    const checkRun = (endIdx: number): boolean => {
+      if (endIdx < 2) return false
+      const a = segments[endIdx]!.toLowerCase()
+      const b = segments[endIdx - 1]!.toLowerCase()
+      const c = segments[endIdx - 2]!.toLowerCase()
+      return a === b && b === c
+    }
+    if (checkRun(segments.length - 1) || checkRun(segments.length - 2)) {
+      return true
+    }
+  }
+
+  return false
+}
