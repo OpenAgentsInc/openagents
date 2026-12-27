@@ -224,6 +224,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
                 selection: editor.selectedRange(),
                 focused: true
             )
+            engine.handleComposerTextChangedForTBench()
         } else {
             let focused = (window?.firstResponder === composerField)
             let str = composerField.stringValue
@@ -233,6 +234,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
                 selection: focused ? engine.composerSelectionUtf16 : NSRange(location: endLoc, length: 0),
                 focused: focused
             )
+            engine.handleComposerTextChangedForTBench()
         }
     }
 
@@ -495,6 +497,39 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if engine.activeScreen == .minimalChat && engine.tbenchWorkbench.isOpen {
+            if commandSelector == #selector(NSResponder.moveDown(_:)) {
+                engine.tbenchWorkbench.moveSelection(delta: 1)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.moveUp(_:)) {
+                engine.tbenchWorkbench.moveSelection(delta: -1)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                engine.tbenchWorkbench.close()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let rawTrim = textView.string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let isExplicitPickerTrigger = rawTrim == "/tbench" || rawTrim == "/bench" || rawTrim == "tbench"
+                if !isExplicitPickerTrigger, let cmd = engine.tbenchWorkbench.confirmSelection() {
+                    textView.string = ""
+                    textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    composerField.stringValue = ""
+                    engine.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
+                    engine.submitMinimalChatPrompt(cmd)
+                    return true
+                } else if let cmd = engine.tbenchWorkbench.confirmSelection() {
+                    textView.string = ""
+                    textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    composerField.stringValue = ""
+                    engine.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
+                    engine.submitMinimalChatPrompt(cmd)
+                    return true
+                }
+            }
+        }
         if commandSelector == #selector(NSResponder.insertTab(_:)) {
             if textView.string.isEmpty && !engine.composerSuggestion.isEmpty {
                 return acceptComposerSuggestionIfPresent()
@@ -839,6 +874,7 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outOnboardingDonePng = ""
     var outMinimalChatPng = ""
     var outLiveMinimalPng = ""
+    var outTBenchPickerPng = ""
     var outFenixPng = ""
     var outJson = ""
     var idx = 0
@@ -858,6 +894,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outMinimalChatPng = args[idx + 1]; idx += 1 }
         case "--out-live-minimal-png":
             if idx + 1 < args.count { outLiveMinimalPng = args[idx + 1]; idx += 1 }
+        case "--out-tbench-picker-png":
+            if idx + 1 < args.count { outTBenchPickerPng = args[idx + 1]; idx += 1 }
         case "--out-fenix-png":
             if idx + 1 < args.count { outFenixPng = args[idx + 1]; idx += 1 }
         case "--out-json":
@@ -1358,6 +1396,63 @@ private func runSelfTest(args: [String]) -> Int32 {
                 liveTableParsedOk &&
                 !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
                 liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
+
+            // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip!
+            liveMc.syncComposerState(text: "/tbench", selection: NSRange(location: 7, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let fallbackTasks = liveMc.tbenchWorkbench.catalog.tasks.map { t -> TBenchWorkbenchTask in
+                let isWarm = (t.slug == "interleaved-vigenere" || t.slug == "uefi-bootkit" || t.slug == "layout-config-recreation" || t.slug == "production-planning")
+                return TBenchWorkbenchTask(
+                    slug: t.slug, suite: t.suite, split: t.split, domain: t.domain, group: t.group,
+                    starterPresetOrder: t.starterPresetOrder, headline: t.headline, whatItTeaches: t.whatItTeaches,
+                    baselineSignal: t.baselineSignal, estimatedMinutes: t.estimatedMinutes,
+                    warmStatus: isWarm ? .warm : .cold, envImageWarm: isWarm, verifierImageWarm: isWarm,
+                    imageSizeLabel: isWarm ? (t.slug == "interleaved-vigenere" ? "215MB" : t.slug == "uefi-bootkit" ? "440MB" : t.slug == "production-planning" ? "282MB" : "7.01GB") : nil,
+                    taskDirPresent: true, lastWarmError: nil
+                )
+            }
+            liveMc.tbenchWorkbench.catalog = TBenchWorkbenchCatalogSnapshot(
+                schema: liveMc.tbenchWorkbench.catalog.schema,
+                generatedAt: "2026-12-27T21:00:00Z",
+                runtimeReady: true,
+                runtimeEndpoint: "Colima (oa-agent0)",
+                runtimeError: nil,
+                warmCount: 10,
+                totalCount: 15,
+                starterPresetSlugs: liveMc.tbenchWorkbench.catalog.starterPresetSlugs,
+                groups: liveMc.tbenchWorkbench.catalog.groups,
+                tasks: fallbackTasks
+            )
+            liveMc.tbenchWorkbench.sessionTelemetry = TBenchWorkbenchSessionTelemetry(
+                schema: "openagents.tbench.workbench-telemetry.v1",
+                sessionId: "selftest",
+                updatedAt: "2026-12-27T21:00:00Z",
+                activeTaskSlug: "interleaved-vigenere",
+                activeTaskSuite: "tb4",
+                activeTaskDomain: "Security",
+                containerId: "cid-selftest",
+                containerState: "verified",
+                passed: true,
+                reward: 1.0,
+                criteriaPassed: 6,
+                criteriaTotal: 6,
+                s1Rounds: 8,
+                s2Escalations: 1,
+                gaListCostUsd: 0.042,
+                dragoonCompactAccepted: 2,
+                dragoonCompactFallback: 0,
+                duplicateProbesBlocked: 4,
+                prefixCacheHitPct: 73.5,
+                tSetupSec: 0.8,
+                tAgentSec: 41.2,
+                lastVerifySummary: "PASS · 6/6 criteria"
+            )
+            let tbPickerOk = liveMc.tbenchWorkbench.isOpen && liveMc.tbenchWorkbench.filteredTasks.count == 6
+            let tbRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
+            if !outTBenchPickerPng.isEmpty, let tbRender {
+                try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
+            }
+            liveMinimalOk = liveMinimalOk && tbPickerOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk

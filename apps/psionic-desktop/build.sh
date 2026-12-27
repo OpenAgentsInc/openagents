@@ -217,6 +217,8 @@ swiftc -O \
   "$repo_dir/apps/psionic-mobile/ios/Sources/FenixHttpfsSyncClient.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
+  "$macos_dir/Sources/PureGpuTBenchWorkbench.swift" \
+  "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
   "$macos_dir/Sources/PureGpuDesktopFenixSandbox.swift" \

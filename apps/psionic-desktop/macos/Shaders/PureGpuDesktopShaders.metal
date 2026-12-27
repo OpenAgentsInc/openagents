@@ -58,6 +58,16 @@ fragment float4 cui3dBgFragment(
     float3 baseGround = float3(u.groundR, u.groundG, u.groundB);
     float3 deepTone = mix(baseGround, accent * 0.12, 0.15);
 
+    // Theme 3: Zeron Dark quiet obsidian ground (#0e0e10) with ultra-subtle radial top light & dither
+    if (u.themeCode > 2.5) {
+        float2 pxPt = in.uv * res;
+        float3 col = float3(0.055, 0.055, 0.063); // #0e0e10
+        float topBreath = exp(-length((in.uv - float2(0.5, 1.0)) * float2(1.15, 2.2)) * 1.45);
+        col += float3(0.016, 0.016, 0.021) * topBreath;
+        float dither = (cuiHash21(pxPt + fract(u.time)) - 0.5) / 255.0;
+        return float4(max(col + dither, float3(0.0)), 1.0);
+    }
+
     float3 ro = float3(0.0, 0.34, 5.35);
     float3 ta = float3(0.0, 0.0, 0.0);
     float3 forward = normalize(ta - ro);
@@ -234,7 +244,7 @@ vertex SlabVertOut cui3dSlabVertex(
         float2(0, 0), float2(1, 0), float2(0, 1),
         float2(1, 0), float2(1, 1), float2(0, 1)
     };
-    float pad = 8.0;
+    float pad = (s.params.w > 11.5 && s.params.w < 12.5) ? max(8.0, s.params.y * 1.65) : 8.0;
     float2 c = corners[vid];
     float2 pt = float2(
         mix(s.rect.x - pad, s.rect.x + s.rect.z + pad, c.x),
@@ -290,6 +300,287 @@ fragment float4 cui3dSlabFragment(
         }
     }
     float aa = max(fwidth(d), 0.7);
+
+    // Kind 12: Zeron Clean Flat-Glass Rounded Rect (exact rounded corners, soft ambient drop shadow, uniform 1px hairline, optional fade gradient)
+    if (kind > 11.5 && kind < 12.5) {
+        // Optional vertical gradient fade mask (extra.w > 0.5: 1.0 = top-to-bottom fade, 2.0 = bottom-to-top fade)
+        if (in.extra.w > 0.5) {
+            float uvY = clamp((in.ptPos.y - in.rect.y) / max(in.rect.w, 1.0), 0.0, 1.0);
+            float grad = (in.extra.w > 1.5) ? uvY : (1.0 - uvY);
+            float a = smoothstep(aa, -aa, d) * in.fillColor.a * (grad * grad);
+            if (a < 0.002) discard_fragment();
+            return float4(in.fillColor.rgb, a);
+        }
+
+        float fillMask = smoothstep(aa, -aa, d);
+        float shadowBlur = in.params.y;
+        float shadowA = 0.0;
+        if (shadowBlur > 0.5) {
+            float2 sp = lp - float2(0.0, shadowBlur * 0.32);
+            float ds = cuiSdRoundBox(sp, halfSz - radius, radius);
+            shadowA = exp(-max(ds, 0.0) / max(shadowBlur * 0.42, 1.0)) * (1.0 - fillMask) * 0.44 * in.fillColor.a;
+        }
+
+        float3 rgb = in.fillColor.rgb + float3(1.0) * (in.params.z * 0.055);
+        float bodyA = fillMask * in.fillColor.a;
+
+        // Uniform 1px inner hairline border (Zeron Dark: even all around, no bevel or top highlight)
+        float borderA = 0.0;
+        if (in.extra.z > 0.005) {
+            float innerEdge = smoothstep(0.95, 0.0, abs(d + 0.5));
+            borderA = innerEdge * in.extra.z * in.accentColor.a;
+        }
+
+        // Composite shadow behind body, border over body
+        float outA = bodyA + shadowA * (1.0 - bodyA);
+        float3 outRgb = (outA > 0.001) ? ((rgb * bodyA) / outA) : float3(0.0);
+        if (borderA > 0.002) {
+            float nextA = borderA + outA * (1.0 - borderA);
+            outRgb = (in.accentColor.rgb * borderA + outRgb * outA * (1.0 - borderA)) / max(nextA, 0.001);
+            outA = nextA;
+        }
+        if (outA < 0.002) discard_fragment();
+        return float4(outRgb, outA);
+    }
+
+    // Kind 13: Zeron Exact 8-Dash Elastic Working Spinner (ported from apps/zgx/ui/ds/status.luau)
+    if (kind > 12.5 && kind < 13.5) {
+        float2 sz = in.rect.zw;
+        float uScale = min(sz.x, sz.y) / 24.0;
+        float R = 10.0 * uScale;
+        float hw = max(0.85, uScale);
+        float RUN = 3.9;
+        float PERIOD = 4.8;
+        float tMod = (u.reducedMotion > 0.5) ? 0.0 : fmod(max(u.time, 0.0), PERIOD);
+        float ph = clamp(tMod, 0.0, RUN);
+        float amp = smoothstep(0.0, 0.55, ph) * (1.0 - smoothstep(RUN - 0.75, RUN, ph));
+        float tau = clamp(ph / RUN, 0.0, 1.0);
+        float lead = 720.0 * (0.5 - 0.5 * cos(M_PI_F * tau));
+        float speed = sin(M_PI_F * tau);
+        float pull = lead - 14.0 * speed;
+
+        float a = 0.0;
+        float lit = 0.0;
+        float thDeg = atan2(lp.x, -lp.y) * (180.0 / M_PI_F);
+        for (int i = 0; i < 8; ++i) {
+            float c = 45.0 * float(i);
+            float dl = pull - c;
+            dl = dl - 360.0 * round(dl / 360.0);
+            float sig = (dl < 0.0) ? 26.0 : 40.0;
+            float g = amp * exp(-(dl * dl) / (sig * sig));
+            float centerDeg = c + ((dl >= 0.0) ? 1.0 : -1.0) * 9.0 * g;
+            float ha = 10.95 * (1.0 + 1.3 * g);
+            float da = thDeg - centerDeg;
+            da = da - 360.0 * round(da / 360.0);
+            float dArc;
+            if (abs(da) <= ha) {
+                dArc = abs(length(lp) - R) - hw;
+            } else {
+                float eRad = (centerDeg + ((da >= 0.0) ? 1.0 : -1.0) * ha) * (M_PI_F / 180.0);
+                dArc = length(lp - float2(sin(eRad), -cos(eRad)) * R) - hw;
+            }
+            float cov = smoothstep(aa, -aa, dArc);
+            a = max(a, cov);
+            lit = max(lit, g * cov);
+        }
+        float outA = a * in.accentColor.a;
+        if (outA < 0.003) discard_fragment();
+        float liftT = 0.6 * lit / max(a, 0.001);
+        float3 rgb = mix(in.accentColor.rgb, float3(1.0), liftT);
+        return float4(rgb, outA);
+    }
+
+    // Kind 14: Zeron Exact Activity Tree Branch Connector (tree_line.luau: trunk=8.5, bend=6, tip=20)
+    if (kind > 13.5 && kind < 14.5) {
+        float2 pLocal = in.ptPos - in.rect.xy;
+        float mode = in.extra.x; // 0 = L-bend (last), 1 = T-branch (continuing), 2 = vertical trunk
+        float trunkX = 8.5;
+        float midY = (in.extra.y > 0.5) ? in.extra.y : 14.0;
+        float bend = 6.0;
+        float tipX = min(in.rect.z, 20.0);
+        float dLine = 1e6;
+
+        if (mode > 1.5) {
+            // Pure vertical trunk
+            dLine = cuiSdSeg(pLocal, float2(trunkX, 0.0), float2(trunkX, in.rect.w));
+        } else {
+            // Upper vertical trunk down to bend start
+            dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX, 0.0), float2(trunkX, max(0.0, midY - bend))));
+            // Smooth circular quarter-arc bend from (trunkX, midY - bend) to (trunkX + bend, midY)
+            float2 arcC = float2(trunkX + bend, midY - bend);
+            float2 rel = pLocal - arcC;
+            if (rel.x <= 0.0 && rel.y >= 0.0) {
+                dLine = min(dLine, abs(length(rel) - bend));
+            } else {
+                dLine = min(dLine, length(pLocal - float2(trunkX, midY - bend)));
+                dLine = min(dLine, length(pLocal - float2(trunkX + bend, midY)));
+            }
+            // Horizontal tip from (trunkX + bend, midY) to (tipX, midY)
+            dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX + bend, midY), float2(tipX, midY)));
+            if (mode > 0.5) {
+                // Continuing lower vertical trunk
+                dLine = min(dLine, cuiSdSeg(pLocal, float2(trunkX, max(0.0, midY - bend)), float2(trunkX, in.rect.w)));
+            }
+        }
+        float strokeA = smoothstep(0.95, 0.15, dLine) * in.accentColor.a;
+        if (strokeA < 0.003) discard_fragment();
+        return float4(in.accentColor.rgb, strokeA);
+    }
+
+    // Kind 15: Zeron Crisp Vector UI Icons (1px-1.5px stroke SDF icons, retina-sharp at any scale)
+    if (kind > 14.5 && kind < 15.5) {
+        float scale = min(halfSz.x, halfSz.y) * 2.0;
+        float2 np = lp / max(scale, 1.0); // -0.5 .. +0.5, +Y down
+        float iconId = in.extra.x;
+        float param = in.extra.y;
+        float sw = 0.044;
+        float dIcon = 1.0;
+
+        if (iconId < 0.5) {
+            // 0: Plus (+)
+            dIcon = min(cuiSdSeg(np, float2(-0.26, 0.0), float2(0.26, 0.0)), cuiSdSeg(np, float2(0.0, -0.26), float2(0.0, 0.26))) - sw;
+        } else if (iconId < 1.5) {
+            // 1: Arrow Up (↑)
+            float stem = cuiSdSeg(np, float2(0.0, 0.27), float2(0.0, -0.25));
+            float l = cuiSdSeg(np, float2(0.0, -0.27), float2(-0.21, -0.05));
+            float r = cuiSdSeg(np, float2(0.0, -0.27), float2(0.21, -0.05));
+            dIcon = min(stem, min(l, r)) - 0.052;
+        } else if (iconId < 2.5) {
+            // 2: Stop Rounded Square (filled)
+            dIcon = cuiSdRoundBox(np, float2(0.18, 0.18), 0.08);
+        } else if (iconId < 3.5) {
+            // 3: Microphone (outline)
+            float cap = abs(cuiSdRoundBox(np - float2(0.0, -0.10), float2(0.01, 0.085), 0.105)) - 0.036;
+            float2 cp = np - float2(0.0, -0.04);
+            float cradle = (cp.y >= 0.0)
+                ? (abs(length(cp) - 0.21) - 0.036)
+                : (length(float2(abs(cp.x) - 0.21, cp.y - clamp(cp.y, -0.06, 0.0))) - 0.036);
+            float stem = cuiSdSeg(np, float2(0.0, 0.17), float2(0.0, 0.30)) - 0.036;
+            float foot = cuiSdSeg(np, float2(-0.12, 0.30), float2(0.12, 0.30)) - 0.036;
+            dIcon = min(min(cap, cradle), min(stem, foot));
+        } else if (iconId < 4.5) {
+            // 4: Chevron (rotates by param radians: 0 = right ›, pi/2 = down ⌄)
+            float ca = cos(param);
+            float sa = sin(param);
+            float2 rp = float2(np.x * ca + np.y * sa, -np.x * sa + np.y * ca);
+            float c1 = cuiSdSeg(rp, float2(-0.10, -0.22), float2(0.13, 0.0));
+            float c2 = cuiSdSeg(rp, float2(0.13, 0.0), float2(-0.10, 0.22));
+            dIcon = min(c1, c2) - 0.050;
+        } else if (iconId < 5.5) {
+            // 5: Terminal (>_)
+            float frame = abs(cuiSdRoundBox(np, float2(0.32, 0.25), 0.08)) - 0.036;
+            float p1 = cuiSdSeg(np, float2(-0.17, -0.08), float2(-0.05, 0.02)) - 0.036;
+            float p2 = cuiSdSeg(np, float2(-0.05, 0.02), float2(-0.17, 0.11)) - 0.036;
+            float p3 = cuiSdSeg(np, float2(0.03, 0.11), float2(0.18, 0.11)) - 0.036;
+            dIcon = min(frame, min(min(p1, p2), p3));
+        } else if (iconId < 6.5) {
+            // 6: Document (read)
+            float doc = abs(cuiSdRoundBox(np, float2(0.24, 0.31), 0.07)) - 0.036;
+            float l1 = cuiSdSeg(np, float2(-0.11, -0.10), float2(0.11, -0.10)) - 0.032;
+            float l2 = cuiSdSeg(np, float2(-0.11, 0.02), float2(0.11, 0.02)) - 0.032;
+            float l3 = cuiSdSeg(np, float2(-0.11, 0.14), float2(0.04, 0.14)) - 0.032;
+            dIcon = min(doc, min(l1, min(l2, l3)));
+        } else if (iconId < 7.5) {
+            // 7: Pen (edit/diff)
+            float body = cuiSdSeg(np, float2(-0.22, 0.22), float2(0.20, -0.20)) - 0.048;
+            float base = cuiSdSeg(np, float2(-0.28, 0.28), float2(-0.14, 0.26)) - 0.036;
+            float under = cuiSdSeg(np, float2(-0.02, 0.30), float2(0.28, 0.30)) - 0.034;
+            dIcon = min(min(body, base), under);
+        } else if (iconId < 8.5) {
+            // 8: Search magnifying glass
+            float circ = abs(length(np - float2(-0.05, -0.05)) - 0.22) - 0.038;
+            float handle = cuiSdSeg(np, float2(0.11, 0.11), float2(0.29, 0.29)) - 0.044;
+            dIcon = min(circ, handle);
+        } else if (iconId < 9.5) {
+            // 9: Copy / Check morph (param 0..1)
+            float backSq = abs(cuiSdRoundBox(np - float2(-0.10, -0.10), float2(0.16, 0.16), 0.05)) - 0.038;
+            float frontSq = abs(cuiSdRoundBox(np - float2(0.10, 0.10), float2(0.16, 0.16), 0.05)) - 0.038;
+            float dCopy = min(backSq, frontSq);
+            float c1 = cuiSdSeg(np, float2(-0.24, 0.02), float2(-0.06, 0.20)) - 0.052;
+            float c2 = cuiSdSeg(np, float2(-0.06, 0.20), float2(0.28, -0.20)) - 0.052;
+            float dCheck = min(c1, c2);
+            float aCopy = smoothstep(0.035, -0.015, dCopy) * (1.0 - smoothstep(0.0, 0.45, param));
+            float aCheck = smoothstep(0.035, -0.015, dCheck) * smoothstep(0.35, 0.85, param);
+            float a = max(aCopy, aCheck) * in.accentColor.a;
+            if (a < 0.004) discard_fragment();
+            return float4(in.accentColor.rgb, a);
+        } else if (iconId < 10.5) {
+            // 10: Shield (access/permissions)
+            float2 q = float2(abs(np.x), np.y);
+            float s1 = cuiSdSeg(q, float2(0.0, -0.33), float2(0.28, -0.21)) - 0.038;
+            float s2 = cuiSdSeg(q, float2(0.28, -0.21), float2(0.25, 0.06)) - 0.038;
+            float s3 = cuiSdSeg(q, float2(0.25, 0.06), float2(0.0, 0.34)) - 0.038;
+            float ck1 = cuiSdSeg(np, float2(-0.11, 0.02), float2(-0.02, 0.11)) - 0.036;
+            float ck2 = cuiSdSeg(np, float2(-0.02, 0.11), float2(0.13, -0.07)) - 0.036;
+            dIcon = min(min(s1, min(s2, s3)), min(ck1, ck2));
+        } else if (iconId < 11.5) {
+            // 11: Git branch
+            float stem = cuiSdSeg(np, float2(-0.16, -0.20), float2(-0.16, 0.20)) - 0.038;
+            float d1 = abs(length(np - float2(-0.16, -0.24)) - 0.09) - 0.036;
+            float d2 = abs(length(np - float2(-0.16, 0.24)) - 0.09) - 0.036;
+            float d3 = abs(length(np - float2(0.18, -0.10)) - 0.09) - 0.036;
+            float curve = cuiSdSeg(np, float2(0.18, 0.0), float2(-0.16, 0.18)) - 0.036;
+            dIcon = min(min(stem, curve), min(d1, min(d2, d3)));
+        } else if (iconId < 12.5) {
+            // 12: 4-point Sparkle (model)
+            float2 q = abs(np);
+            float dStar = (pow(q.x, 0.58) + pow(q.y, 0.58) - 0.58) * 0.26;
+            dIcon = dStar;
+        } else if (iconId < 13.5) {
+            // 13: Context Usage Ring (12x12, r=5.25, 1.5px stroke, track=fillColor, progress=accentColor)
+            float rRing = 0.41;
+            float thick = 0.115;
+            float dRing = abs(length(np) - rRing) - thick * 0.5;
+            float ringCov = smoothstep(0.038, -0.018, dRing);
+            float trackA = ringCov * in.fillColor.a;
+            float frac = clamp(param, 0.0, 1.0);
+            float ang = atan2(np.x, -np.y); // 0 at top, clockwise
+            if (ang < 0.0) ang += 2.0 * M_PI_F;
+            float rel = ang / (2.0 * M_PI_F);
+            float arcMask = (frac > 0.005) ? step(rel, frac) : 0.0;
+            float arcA = ringCov * arcMask * in.accentColor.a;
+            float outA = max(trackA, arcA);
+            if (outA < 0.004) discard_fragment();
+            float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(arcA / max(outA, 0.001), 0.0, 1.0));
+            return float4(rgb, outA);
+        } else if (iconId < 14.5) {
+            // 14: Arrow Down (↓ Jump to latest)
+            float stem = cuiSdSeg(np, float2(0.0, -0.26), float2(0.0, 0.24));
+            float l = cuiSdSeg(np, float2(0.0, 0.26), float2(-0.20, 0.06));
+            float r = cuiSdSeg(np, float2(0.0, 0.26), float2(0.20, 0.06));
+            dIcon = min(stem, min(l, r)) - 0.048;
+        } else if (iconId < 15.5) {
+            // 15: Info circle (i)
+            float circ = abs(length(np) - 0.34) - 0.038;
+            float dotTop = length(np - float2(0.0, -0.14)) - 0.042;
+            float stem = cuiSdSeg(np, float2(0.0, -0.02), float2(0.0, 0.17)) - 0.038;
+            dIcon = min(circ, min(dotTop, stem));
+        } else if (iconId < 16.5) {
+            // 16: Close (×)
+            float c1 = cuiSdSeg(np, float2(-0.21, -0.21), float2(0.21, 0.21));
+            float c2 = cuiSdSeg(np, float2(-0.21, 0.21), float2(0.21, -0.21));
+            dIcon = min(c1, c2) - 0.046;
+        } else if (iconId < 17.5) {
+            // 17: Wrap text (CodeBlock wrap toggle)
+            float l1 = cuiSdSeg(np, float2(-0.28, -0.20), float2(0.28, -0.20)) - 0.036;
+            float l2 = cuiSdSeg(np, float2(-0.28, 0.0), float2(0.20, 0.0)) - 0.036;
+            float l3 = cuiSdSeg(np, float2(-0.28, 0.20), float2(0.06, 0.20)) - 0.036;
+            float hook = cuiSdSeg(np, float2(0.22, 0.0), float2(0.22, 0.20)) - 0.036;
+            dIcon = min(min(l1, l2), min(l3, hook));
+        } else {
+            // 18: Checklist (todo)
+            float l1 = cuiSdSeg(np, float2(-0.04, -0.18), float2(0.28, -0.18)) - 0.036;
+            float l2 = cuiSdSeg(np, float2(-0.04, 0.02), float2(0.28, 0.02)) - 0.036;
+            float l3 = cuiSdSeg(np, float2(-0.04, 0.22), float2(0.28, 0.22)) - 0.036;
+            float b1 = cuiSdRoundBox(np - float2(-0.22, -0.18), float2(0.06, 0.06), 0.02);
+            float b2 = cuiSdRoundBox(np - float2(-0.22, 0.02), float2(0.06, 0.06), 0.02);
+            dIcon = min(min(l1, min(l2, l3)), min(b1, b2));
+        }
+
+        float a = smoothstep(0.034, -0.016, dIcon) * in.accentColor.a;
+        if (a < 0.004) discard_fragment();
+        return float4(in.accentColor.rgb, a);
+    }
 
     // Kind 6: crisp solid/rounded bar (diff gutter, cursor pill, inline code chip)
     if (kind > 5.5 && kind < 6.5) {

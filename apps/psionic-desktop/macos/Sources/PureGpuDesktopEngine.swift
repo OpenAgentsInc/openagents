@@ -91,6 +91,21 @@ final class PureGpuDesktopEngine {
         case fenixDiffButton
         case fenixResetButton
         case fenixDemoChip(Int)
+        case zeronComposerAdd
+        case zeronComposerVoice
+        case zeronComposerModel
+        case zeronComposerPermission
+        case zeronComposerContext
+        case zeronJumpLatest
+        case zeronPopoverAction(Int)
+        case zeronCodeWrap(Int)
+        case tbenchChip
+        case tbenchTab(Int)
+        case tbenchTaskRow(Int)
+        case tbenchPrewarmButton
+        case tbenchClosePicker
+        case tbenchQuickVerify
+        case tbenchQuickStop
 
         var a11yId: String {
             switch self {
@@ -140,6 +155,21 @@ final class PureGpuDesktopEngine {
             case .fenixDiffButton: return "fenixDiffButton"
             case .fenixResetButton: return "fenixResetButton"
             case .fenixDemoChip(let i): return "fenixDemoChip_\(i)"
+            case .zeronComposerAdd: return "zeronComposerAdd"
+            case .zeronComposerVoice: return "zeronComposerVoice"
+            case .zeronComposerModel: return "zeronComposerModel"
+            case .zeronComposerPermission: return "zeronComposerPermission"
+            case .zeronComposerContext: return "zeronComposerContext"
+            case .zeronJumpLatest: return "zeronJumpLatest"
+            case .zeronPopoverAction(let i): return "zeronPopoverAction_\(i)"
+            case .zeronCodeWrap(let i): return "zeronCodeWrap_\(i)"
+            case .tbenchChip: return "tbenchChip"
+            case .tbenchTab(let i): return "tbenchTab_\(i)"
+            case .tbenchTaskRow(let i): return "tbenchTaskRow_\(i)"
+            case .tbenchPrewarmButton: return "tbenchPrewarmButton"
+            case .tbenchClosePicker: return "tbenchClosePicker"
+            case .tbenchQuickVerify: return "tbenchQuickVerify"
+            case .tbenchQuickStop: return "tbenchQuickStop"
             }
         }
     }
@@ -260,14 +290,15 @@ final class PureGpuDesktopEngine {
     private let glyphPipeline: MTLRenderPipelineState
     private let slabBuffer: MTLBuffer
     private let glyphBuffer: MTLBuffer
-    private let maxSlabs = 1024
-    private let maxGlyphs = 24576
+    private let maxSlabs = 2048
+    private let maxGlyphs = 32768
 
     // Screen & feature-flag router state
     var launchConfig = DesktopLaunchConfig()
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
+    let tbenchWorkbench = TBenchWorkbenchPickerState()
     var fenixSandbox = DesktopFenixSandbox()
     var fenixPendingContextForDaemon: [(user: String, assistant: String)] = []
     var pendingDaemonWirePrompt: String? = nil
@@ -818,6 +849,67 @@ final class PureGpuDesktopEngine {
                 let cmd = Self.fenixDemoChips[idx].command
                 _ = tryHandleFenixSandboxCommand(cmd)
             }
+        case .zeronComposerAdd:
+            minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronContextHoverOpen = false
+            tbenchWorkbench.close()
+            minimalChat.zeronAddMenuOpen.toggle()
+        case .zeronComposerVoice:
+            voiceSpectrumLive.toggle()
+        case .zeronComposerModel:
+            minimalChat.zeronAddMenuOpen = false
+            minimalChat.zeronContextHoverOpen = false
+            tbenchWorkbench.close()
+            minimalChat.zeronModelMenuOpen.toggle()
+        case .zeronComposerPermission:
+            permissionMode = permissionMode.next()
+            if liveZeratulEnabled, let sid = activeSessionId {
+                let nextMode = permissionMode.rawValue
+                Task { @MainActor [weak self] in
+                    await self?.daemonClient.updatePermissionMode(sessionId: sid, permissionMode: nextMode)
+                }
+            }
+        case .zeronComposerContext:
+            minimalChat.zeronAddMenuOpen = false
+            minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronContextHoverOpen.toggle()
+        case .zeronJumpLatest:
+            minimalChat.isFollowingTail = true
+            minimalChat.scrollY = minimalChat.maxScrollY
+        case .zeronPopoverAction(let idx):
+            handleZeronPopoverAction(index: idx)
+        case .zeronCodeWrap(let slot):
+            minimalChat.toggleCodeWrap(slot: slot)
+        case .tbenchChip:
+            minimalChat.zeronAddMenuOpen = false
+            minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronContextHoverOpen = false
+            if tbenchWorkbench.isOpen {
+                tbenchWorkbench.close()
+            } else {
+                openTBenchWorkbenchPicker(query: "")
+            }
+        case .tbenchTab(let idx):
+            let tabs = TBenchWorkbenchFilterTab.allCases
+            if idx >= 0 && idx < tabs.count {
+                tbenchWorkbench.selectTab(tabs[idx])
+            }
+        case .tbenchTaskRow(let idx):
+            let list = tbenchWorkbench.filteredTasks
+            if idx >= 0 && idx < list.count {
+                let slug = list[idx].slug
+                tbenchWorkbench.close()
+                composerText = ""
+                submitMinimalChatPrompt("/tbench \(slug)")
+            }
+        case .tbenchPrewarmButton:
+            triggerTBenchWorkbenchPrewarmFromUi()
+        case .tbenchClosePicker:
+            tbenchWorkbench.close()
+        case .tbenchQuickVerify:
+            submitMinimalChatPrompt("/tbench verify")
+        case .tbenchQuickStop:
+            submitMinimalChatPrompt("/tbench stop")
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1366,7 +1458,7 @@ final class PureGpuDesktopEngine {
                 groundR: cGround.x,
                 groundG: cGround.y,
                 groundB: cGround.z,
-                themeCode: 0.0, // Darklit quiet obsidian ground for minimal chat
+                themeCode: 3.0, // Zeron Dark quiet obsidian ground (#0e0e10) for minimal chat
                 voiceBars0: SIMD4<Float>(-1, -1, -1, -1),
                 voiceBars1: SIMD4<Float>(-1, -1, -1, -1),
                 voiceBars2: SIMD4<Float>(-1, -1, -1, -1),

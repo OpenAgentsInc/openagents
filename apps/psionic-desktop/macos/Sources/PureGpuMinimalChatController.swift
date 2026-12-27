@@ -77,6 +77,22 @@ final class PureGpuMinimalChatState {
     // Live-mode code block copy registry & raw text cache per copy button index
     var liveCopyPayloads: [Int: (codeId: String, rawCode: String)] = [:]
     var copiedCodeAt: [String: Double] = [:]
+    var codeWrapDisabled: Set<String> = []
+
+    // Zeron ZGX composer & popover state
+    var zeronAddMenuOpen: Bool = false
+    var zeronModelMenuOpen: Bool = false
+    var zeronContextHoverOpen: Bool = false
+    var zeronComposerH: Float = 49.0
+
+    func toggleCodeWrap(slot: Int) {
+        guard let entry = liveCopyPayloads[slot] else { return }
+        if codeWrapDisabled.contains(entry.codeId) {
+            codeWrapDisabled.remove(entry.codeId)
+        } else {
+            codeWrapDisabled.insert(entry.codeId)
+        }
+    }
 
     // Cached markdown -> MinimalChatBlock parses keyed by ZeratulTranscriptItem.id + text length
     var parsedLiveCache: [String: (len: Int, blocks: [MinimalChatBlock])] = [:]
@@ -103,6 +119,10 @@ final class PureGpuMinimalChatState {
         self.liveCopyPayloads.removeAll(keepingCapacity: true)
         self.parsedLiveCache.removeAll(keepingCapacity: true)
         self.tableLayoutCache.removeAll(keepingCapacity: true)
+        self.zeronAddMenuOpen = false
+        self.zeronModelMenuOpen = false
+        self.zeronContextHoverOpen = false
+        self.zeronComposerH = 49.0
     }
 }
 
@@ -280,6 +300,8 @@ extension PureGpuDesktopEngine {
             if !liveZeratulEnabled {
                 enableLiveZeratul()
             }
+            ensureTBenchCatalogPopulated()
+            refreshTBenchWorkbenchCatalogAsync(refresh: false)
         } else if !startDemoScript {
             appendZeratulIntroMessage(streamed: true)
         }
@@ -328,14 +350,29 @@ extension PureGpuDesktopEngine {
         minimalChat.isFollowingTail = true
 
         if minimalChat.mode == .live {
+            let lower = trimmed.lowercased()
+            if lower == "/tbench" || lower == "/bench" || lower == "tbench" {
+                openTBenchWorkbenchPicker(query: "")
+                return
+            }
+            tbenchWorkbench.close()
+            minimalChat.zeronAddMenuOpen = false
+            minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronContextHoverOpen = false
             if tryHandleFenixSandboxCommand(trimmed) {
                 return
             }
+            let isTBenchCmd = lower.hasPrefix("/tbench ") || lower.hasPrefix("/bench ") || lower.hasPrefix("tbench ")
             if !liveZeratulEnabled {
                 enableLiveZeratul()
             }
             Task { @MainActor [weak self] in
-                await self?.sendPromptToZeratul(trimmed)
+                guard let self else { return }
+                await self.sendPromptToZeratul(trimmed)
+                if isTBenchCmd {
+                    self.refreshActiveTBenchSessionTelemetryAsync()
+                    self.refreshTBenchWorkbenchCatalogAsync(refresh: true)
+                }
             }
             return
         }
@@ -805,25 +842,24 @@ extension PureGpuDesktopEngine {
         minimalChat.liveCopyPayloads.removeAll(keepingCapacity: true)
         var nextCopySlot = 0
 
-        // ---- Clear macOS Window Drag Bar (no top-left logo; distinct surface + hairline + centered grab pill) ----
+        // ---- Quiet Zeron Dark macOS Window Drag Bar (#0e0e10 + hairline + centered grab pill) ----
         let topH: Float = Self.windowDragBarHeightPt
-        pushSlab(0, 0, vw, topH, fullClip, SIMD4<Float>(0.042, 0.046, 0.056, 0.92), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
-        pushSlab(0, topH - 1, vw, 1, fullClip, SIMD4<Float>(1, 1, 1, isHoveringDragBar ? 0.18 : 0.10), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
-        let grabW: Float = 44
-        let grabH: Float = 4
-        let grabAlpha: Float = isHoveringDragBar ? 0.42 : 0.22
-        pushSlab(floor((vw - grabW) * 0.5), floor((topH - grabH) * 0.5), grabW, grabH, fullClip, SIMD4<Float>(0.85, 0.90, 0.96, grabAlpha), cAccent, 2, 0, 0, 6, 0, 0, 0, 0)
+        pushSlab(0, 0, vw, topH, fullClip, ZeronDark.withAlpha(ZeronDark.window, 0.94), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+        pushSlab(0, topH - 1, vw, 1, fullClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, isHoveringDragBar ? 1.8 : 1.0), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+        let grabW: Float = 42
+        let grabH: Float = 3.5
+        let grabAlpha: Float = isHoveringDragBar ? 0.36 : 0.16
+        pushSlab(floor((vw - grabW) * 0.5), floor((topH - grabH) * 0.5), grabW, grabH, fullClip, SIMD4<Float>(0.93, 0.93, 0.94, grabAlpha), .zero, 1.75, 0, 0, 6, 0, 0, 0, 0)
 
         if minimalChat.mode == .live {
             let newLbl = "+ New"
             let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 18
             let newX = vw - 14 - newW
-            let newHov: Float = currentHoveredHit == .newSessionButton ? 0.30 : 0.0
-            pushSlab(newX, 7, newW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.72 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, newHov, 2, 0, 0, 0.28, 0)
-            pushText(newLbl, newX + 9, 23.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            let newHov: Float = currentHoveredHit == .newSessionButton ? 0.45 : 0.0
+            pushSlab(newX, 7, newW, 24, fullClip, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 7, 0, newHov, 12, 0, 0, 0.8, 0)
+            pushText(newLbl, newX + 9, 22.5, .sansSmall, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
             registerHit(.newSessionButton, newX, 7, newW, 24, .button, "New Zeratul session")
 
-            // Compact Fenix OARP1 CoW Repo Sandbox Pill (+ Diff / Reset when overlay has edits)
             let safeRightOfGrab: Float = floor((vw + grabW) * 0.5) + 18
             var rightCursorX = newX - 8
             if fenixSandbox.hasDirtyOverlay {
@@ -831,9 +867,9 @@ extension PureGpuDesktopEngine {
                 let rstW = atlas.measureWidth(rstLbl, style: .sansSmall) + 16
                 let rstX = rightCursorX - rstW
                 if rstX >= safeRightOfGrab {
-                    let rstHov: Float = currentHoveredHit == .fenixResetButton ? 0.30 : 0.0
-                    pushSlab(rstX, 7, rstW, 24, fullClip, SIMD4<Float>(0.16, 0.05, 0.06, 0.78 * fadeA), SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), 7, 0.4, rstHov, 2, 0, 0, 0.34, 0)
-                    pushText(rstLbl, rstX + 8, 23.0, .sansSmall, SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), fullClip, 0)
+                    let rstHov: Float = currentHoveredHit == .fenixResetButton ? 0.35 : 0.0
+                    pushSlab(rstX, 7, rstW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 7, 0, rstHov, 12, 0, 0, 0.75, 0)
+                    pushText(rstLbl, rstX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
                     registerHit(.fenixResetButton, rstX, 7, rstW, 24, .button, "Reset Fenix CoW overlay")
                     rightCursorX = rstX - 6
                 }
@@ -842,9 +878,9 @@ extension PureGpuDesktopEngine {
                 let difW = atlas.measureWidth(difLbl, style: .sansSmall) + 16
                 let difX = rightCursorX - difW
                 if difX >= safeRightOfGrab {
-                    let difHov: Float = currentHoveredHit == .fenixDiffButton ? 0.30 : 0.0
-                    pushSlab(difX, 7, difW, 24, fullClip, SIMD4<Float>(cBtnPrim.x, cBtnPrim.y, cBtnPrim.z, 0.78 * fadeA), SIMD4<Float>(cOk.x, cOk.y, cOk.z, fadeA), 7, 0.4, difHov, 2, 0, 0, 0.42, 0)
-                    pushText(difLbl, difX + 8, 23.0, .sansSmall, SIMD4<Float>(cOk.x, cOk.y, cOk.z, fadeA), fullClip, 0)
+                    let difHov: Float = currentHoveredHit == .fenixDiffButton ? 0.35 : 0.0
+                    pushSlab(difX, 7, difW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.successWash, fadeA), ZeronDark.withAlpha(ZeronDark.success, 0.45 * fadeA), 7, 0, difHov, 12, 0, 0, 0.75, 0)
+                    pushText(difLbl, difX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.success, fadeA), fullClip, 0)
                     registerHit(.fenixDiffButton, difX, 7, difW, 24, .button, "Show Fenix CoW diff")
                     rightCursorX = difX - 6
                 }
@@ -853,53 +889,91 @@ extension PureGpuDesktopEngine {
             let badgeW = min(max(atlas.measureWidth(badgeLbl, style: .monoStat) + 22, 92), max(92, rightCursorX - safeRightOfGrab))
             let badgeX = rightCursorX - badgeW
             if badgeX >= safeRightOfGrab && fenixSandbox.summary.fileCount > 0 {
-                let badgeHov: Float = currentHoveredHit == .fenixRepoBadge ? 0.26 : 0.0
-                let bAccent = fenixSandbox.hasDirtyOverlay ? cWarn : cAccent
-                pushSlab(badgeX, 7, badgeW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.74 * fadeA), SIMD4<Float>(bAccent.x, bAccent.y, bAccent.z, fadeA), 7, 0.4, badgeHov, 2, 0, 0, fenixSandbox.hasDirtyOverlay ? 0.50 : 0.26, 0)
+                let badgeHov: Float = currentHoveredHit == .fenixRepoBadge ? 0.35 : 0.0
+                let bInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.textSecondary
+                pushSlab(badgeX, 7, badgeW, 24, fullClip, ZeronDark.withAlpha(badgeHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.border, fadeA), 7, 0, badgeHov, 12, 0, 0, 0.75, 0)
                 let badgeClip = SIMD4<Float>(badgeX + 4, 7, badgeX + badgeW - 4, 31)
-                pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, SIMD4<Float>(fenixSandbox.hasDirtyOverlay ? cWarn.x : cIce.x, fenixSandbox.hasDirtyOverlay ? cWarn.y : cIce.y, fenixSandbox.hasDirtyOverlay ? cWarn.z : cIce.z, 0.88 * fadeA), badgeClip, 0)
+                pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, ZeronDark.withAlpha(bInk, fadeA), badgeClip, 0)
                 registerHit(.fenixRepoBadge, badgeX, 7, badgeW, 24, .button, "Fenix OARP1 repo sandbox status")
             }
         } else {
             let repLbl = "Replay"
             let repW = atlas.measureWidth(repLbl, style: .sansSmall) + 18
             let repX = vw - 14 - repW
-            let repHov: Float = currentHoveredHit == .minimalChatReplay ? 0.30 : 0.0
-            pushSlab(repX, 7, repW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.72 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, repHov, 2, 0, 0, 0.28, 0)
-            pushText(repLbl, repX + 9, 23.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            let repHov: Float = currentHoveredHit == .minimalChatReplay ? 0.45 : 0.0
+            pushSlab(repX, 7, repW, 24, fullClip, ZeronDark.withAlpha(repHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 7, 0, repHov, 12, 0, 0, 0.8, 0)
+            pushText(repLbl, repX + 9, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), fullClip, 0)
             registerHit(.minimalChatReplay, repX, 7, repW, 24, .button, "Replay onboarding and chat demo")
         }
 
-        // ---- Centered Single Column Geometry (NO sidebar!) ----
+        // ---- Centered Single Column Geometry (Zeron 740pt prose measure + floating pill composer) ----
         let colW: Float = min(740, max(vw - 80, 360))
         let colX: Float = floor((vw - colW) * 0.5)
-        let composerAreaH: Float = 86
-        let streamTop: Float = topH + 14
-        let streamBottom: Float = vh - composerAreaH - 6
+        let activeTelemetry = tbenchWorkbench.sessionTelemetry
+        let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
+        let telemetryBarH: Float = hasActiveTelemetryBar ? 38 : 0
+        let composerAreaH: Float = max(96, minimalChat.zeronComposerH + 48)
+        let streamTop: Float = topH + 10 + telemetryBarH
+        let streamBottom: Float = vh - composerAreaH
         let streamH: Float = max(streamBottom - streamTop, 120)
-        let streamClip = SIMD4<Float>(colX - 12, streamTop, colX + colW + 12, streamBottom)
+        let activePopoverTopY = computeZeronActivePopoverTopY(vh: vh, colW: colW)
+        let effectiveStreamClipBottom = activePopoverTopY.map { min(streamBottom, max(streamTop, $0 - 6)) } ?? streamBottom
+        let streamClip = SIMD4<Float>(colX - 14, streamTop, colX + colW + 14, effectiveStreamClipBottom)
+
+        // Inline Active Terminal-Bench Telemetry Strip (Criteria X/Y, S1/S2, GA $, Compact, Dupes, Cache %, Verify/Stop)
+        if hasActiveTelemetryBar, let tel = activeTelemetry, let slug = tel.activeTaskSlug {
+            let barY = topH + 6
+            let barH: Float = 32
+            let statusCol: SIMD4<Float> = (tel.passed == true) ? ZeronDark.success : (tel.passed == false ? ZeronDark.danger : ZeronDark.accent)
+            pushSlab(colX, barY, colW, barH, fullClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(statusCol, 0.36 * fadeA), 9, 0, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(colX + 10, barY + 9, 14, 14, fullClip, .zero, ZeronDark.withAlpha(statusCol, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
+
+            let stopW: Float = 44
+            let verW: Float = 50
+            let stopX = colX + colW - 8 - stopW
+            let verX = stopX - 6 - verW
+            pushSlab(verX, barY + 5, verW, 22, fullClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 6, 0, currentHoveredHit == .tbenchQuickVerify ? 0.35 : 0, 12, 0, 0, 0.75, 0)
+            pushText("Verify", verX + (verW - atlas.measureWidth("Verify", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
+            registerHit(.tbenchQuickVerify, verX, barY + 5, verW, 22, .button, "Verify Terminal-Bench container")
+
+            pushSlab(stopX, barY + 5, stopW, 22, fullClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 6, 0, currentHoveredHit == .tbenchQuickStop ? 0.35 : 0, 12, 0, 0, 0.75, 0)
+            pushText("Stop", stopX + (stopW - atlas.measureWidth("Stop", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
+            registerHit(.tbenchQuickStop, stopX, barY + 5, stopW, 22, .button, "Stop Terminal-Bench container")
+
+            var statParts: [String] = [slug]
+            if tel.criteriaTotal > 0 {
+                statParts.append("\(tel.passed == true ? "PASS" : "FAIL") \(tel.criteriaPassed)/\(tel.criteriaTotal)")
+            } else {
+                statParts.append(tel.containerState)
+            }
+            statParts.append("S1:\(tel.s1Rounds) S2:\(tel.s2Escalations)")
+            statParts.append(String(format: "$%.3f", tel.gaListCostUsd))
+            if tel.dragoonCompactAccepted + tel.dragoonCompactFallback > 0 {
+                statParts.append("Cmp \(tel.dragoonCompactAccepted)/\(tel.dragoonCompactAccepted + tel.dragoonCompactFallback)")
+            }
+            if tel.duplicateProbesBlocked > 0 {
+                statParts.append("Dedup:\(tel.duplicateProbesBlocked)")
+            }
+            if let cache = tel.prefixCacheHitPct {
+                statParts.append(String(format: "Cache %.0f%%", cache))
+            }
+            let statLine = statParts.joined(separator: " · ")
+            let statClip = SIMD4<Float>(colX + 28, barY, verX - 8, barY + barH)
+            pushText(statLine, colX + 28, barY + 20, .monoStat, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), statClip, 0)
+        }
 
         func syntaxColor(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
-            switch c {
-            case .keyword:      return SIMD4<Float>(0.30, 0.78, 0.99, alpha)
-            case .typeName:     return SIMD4<Float>(0.68, 0.74, 0.99, alpha)
-            case .functionName: return SIMD4<Float>(0.72, 0.91, 0.99, alpha)
-            case .stringLit:    return SIMD4<Float>(0.34, 0.88, 0.54, alpha)
-            case .numberLit:    return SIMD4<Float>(0.98, 0.76, 0.30, alpha)
-            case .comment:      return SIMD4<Float>(0.44, 0.50, 0.58, alpha)
-            case .punct:        return SIMD4<Float>(0.62, 0.68, 0.78, alpha)
-            case .plain:        return SIMD4<Float>(0.91, 0.94, 0.98, alpha)
-            }
+            ZeronDark.syntax(c, alpha: alpha)
         }
 
         func proseColor(_ k: TokenColorKind, alpha: Float) -> SIMD4<Float> {
             switch k {
-            case .ink:    return SIMD4<Float>(cInk.x, cInk.y, cInk.z, alpha)
-            case .muted:  return SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, alpha)
-            case .accent: return SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, alpha)
-            case .ice:    return SIMD4<Float>(cIce.x, cIce.y, cIce.z, alpha)
-            case .ok:     return SIMD4<Float>(cOk.x, cOk.y, cOk.z, alpha)
-            case .warn:   return SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, alpha)
+            case .ink:    return ZeronDark.withAlpha(ZeronDark.textPrimary, alpha)
+            case .muted:  return ZeronDark.withAlpha(ZeronDark.textSecondary, alpha)
+            case .accent: return ZeronDark.withAlpha(ZeronDark.accent, alpha)
+            case .ice:    return ZeronDark.withAlpha(ZeronDark.info, alpha)
+            case .ok:     return ZeronDark.withAlpha(ZeronDark.success, alpha)
+            case .warn:   return ZeronDark.withAlpha(ZeronDark.warning, alpha)
             }
         }
 
@@ -1198,8 +1272,11 @@ extension PureGpuDesktopEngine {
                     nodes.append(.errorLine(text: item.text))
                 }
             }
-            for (ai, appr) in liveApprovals.enumerated() {
-                nodes.append(.approvalCard(index: ai, approval: appr))
+            // Live approvals are docked directly into the Zeron composer header (only overflow >1 renders in stream)
+            if liveApprovals.count > 1 {
+                for ai in 1..<liveApprovals.count {
+                    nodes.append(.approvalCard(index: ai, approval: liveApprovals[ai]))
+                }
             }
         }
 
@@ -1305,7 +1382,7 @@ extension PureGpuDesktopEngine {
 
             switch node {
             case .userBubble(let toks):
-                let maxInnerW = floor(colW * 0.76) - 32
+                let maxInnerW = floor(colW * 0.78) - 28
                 let res = layoutProse(toks, maxW: maxInnerW, revealedLimit: toks.count, startUnit: 0)
                 var actualMaxLineW: Float = 0
                 for line in res.lines {
@@ -1314,42 +1391,44 @@ extension PureGpuDesktopEngine {
                         actualMaxLineW = max(actualMaxLineW, w)
                     }
                 }
-                let bubbleW = min(floor(colW * 0.76), max(actualMaxLineW + 32, 84))
+                let bubbleW = min(floor(colW * 0.78), max(actualMaxLineW + 28, 76))
                 let bubbleX = colX + colW - bubbleW
-                let bubbleFill = SIMD4<Float>(0.070, 0.075, 0.090, 0.94 * fadeA)
-                pushSlab(bubbleX, curY, bubbleW, nodeH, streamClip, bubbleFill, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 14, 0.65, 0, 0, 0, 0, 0.28, 0)
+                pushSlab(bubbleX, curY, bubbleW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.bubbleBg, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 16, 0, 0, 12, 0, 0, 0.85, 0)
                 for line in res.lines {
                     for item in line {
-                        pushText(item.tok.text, bubbleX + 16 + item.x, curY + 12 + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: fadeA), streamClip, 0)
+                        pushText(item.tok.text, bubbleX + 14 + item.x, curY + 10 + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: fadeA), streamClip, 0)
                     }
                 }
 
             case .assistantTurn(let msgId, let itemIndex, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let infoExpanded, let infoExpandAnim, let metricsSummary, let copiedAt):
-                let ringPhase: Float = isStreaming ? Float(simClock) * 5.2 : 0.0
-                let ringProg: Float = isStreaming ? 0.68 : 1.0
-                let ringCol = isStreaming ? cAccent : SIMD4<Float>(0.24, 0.78, 0.96, 0.85)
-                pushSlab(colX, curY + 3, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(ringCol.x, ringCol.y, ringCol.z, fadeA), 0, 0, 0, 3, ringPhase, 0, 0, ringProg)
-                pushText("Zeratul", colX + 22, curY + 14.5, .sansBold, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                if isStreaming {
+                    pushSlab(colX, curY + 2, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
+                } else {
+                    pushSlab(colX + 1, curY + 3, 14, 14, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.sparkle.rawValue, 0, 0, 0)
+                }
+                pushText("Zeratul", colX + 22, curY + 14.5, .sansBold, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
 
-                // Per-message Info & Copy controls on real Zeratul assistant turns (matching previous UI)
+                // Clean Zeron icon buttons for Info & Copy on completed assistant turns
                 if let zIdx = itemIndex, !isStreaming {
                     let copiedRecent = (copiedAt != nil && (simClock - (copiedAt ?? 0)) < 1.8)
-                    let copyLbl = copiedRecent ? "Copied" : "Copy"
-                    let copyW: Float = copiedRecent ? 56 : 48
+                    let copyW: Float = 24
                     let copyX = colX + colW - copyW
                     let copyY = curY
-                    let copyHov: Float = currentHoveredHit == .zeratulCopy(zIdx) ? 0.30 : 0.0
-                    let copyAccent = copiedRecent ? cOk : cAccent
-                    pushSlab(copyX, copyY, copyW, 21, streamClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.76 * fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 6, 0.4, copyHov, 2, 0, 0, copiedRecent ? 0.58 : 0.24, 0)
-                    pushText(copyLbl, copyX + (copyW - atlas.measureWidth(copyLbl, style: .sansSmall)) * 0.5, copyY + 14.0, .sansSmall, SIMD4<Float>(copiedRecent ? cOk.x : cMuted.x, copiedRecent ? cOk.y : cMuted.y, copiedRecent ? cOk.z : cMuted.z, fadeA), streamClip, 0)
-                    registerHit(.zeratulCopy(zIdx), copyX, copyY, copyW, 21, .button, "Copy response")
+                    let copyHov = currentHoveredHit == .zeratulCopy(zIdx)
+                    if copyHov || copiedRecent {
+                        pushSlab(copyX, copyY, copyW, 22, streamClip, ZeronDark.withAlpha(copiedRecent ? ZeronDark.successWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                    }
+                    pushSlab(copyX + 5, copyY + 4, 14, 14, streamClip, .zero, ZeronDark.withAlpha(copiedRecent ? ZeronDark.success : (copyHov ? ZeronDark.textPrimary : ZeronDark.textTertiary), fadeA), 0, 0, 0, 15, ZeronIconId.copyCheck.rawValue, copiedRecent ? 1.0 : 0.0, 0, 0)
+                    registerHit(.zeratulCopy(zIdx), copyX, copyY, copyW, 22, .button, "Copy response")
 
-                    let infoW: Float = 44
-                    let infoX = copyX - infoW - 6
-                    let infoHov: Float = currentHoveredHit == .zeratulInfo(zIdx) ? 0.30 : 0.0
-                    pushSlab(infoX, copyY, infoW, 21, streamClip, SIMD4<Float>(infoExpanded ? cBtnPrim.x : cBtn.x, infoExpanded ? cBtnPrim.y : cBtn.y, infoExpanded ? cBtnPrim.z : cBtn.z, 0.80 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 6, 0.4, infoHov, 2, 0, 0, infoExpanded ? 0.65 : 0.24, 0)
-                    pushText("Info", infoX + (infoW - atlas.measureWidth("Info", style: .sansSmall)) * 0.5, copyY + 14.0, .sansSmall, SIMD4<Float>(infoExpanded ? cIce.x : cMuted.x, infoExpanded ? cIce.y : cMuted.y, infoExpanded ? cIce.z : cMuted.z, fadeA), streamClip, 0)
-                    registerHit(.zeratulInfo(zIdx), infoX, copyY, infoW, 21, .button, "Toggle message telemetry info")
+                    let infoW: Float = 24
+                    let infoX = copyX - infoW - 4
+                    let infoHov = currentHoveredHit == .zeratulInfo(zIdx)
+                    if infoHov || infoExpanded {
+                        pushSlab(infoX, copyY, infoW, 22, streamClip, ZeronDark.withAlpha(infoExpanded ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                    }
+                    pushSlab(infoX + 5, copyY + 4, 14, 14, streamClip, .zero, ZeronDark.withAlpha(infoExpanded ? ZeronDark.textPrimary : (infoHov ? ZeronDark.textPrimary : ZeronDark.textTertiary), fadeA), 0, 0, 0, 15, ZeronIconId.infoCircle.rawValue, 0, 0, 0)
+                    registerHit(.zeratulInfo(zIdx), infoX, copyY, infoW, 22, .button, "Toggle message telemetry info")
                 }
 
                 var blockY = curY + 26
@@ -1370,7 +1449,7 @@ extension PureGpuDesktopEngine {
                                 let alpha = tokA * fadeA
                                 if item.tok.isPill {
                                     let pw = atlas.measureWidth(item.tok.text, style: item.tok.style) + 10
-                                    pushSlab(colX + item.x - 5, blockY + item.y - 13.5 + lift, pw, 18.5, streamClip, SIMD4<Float>(0.05, 0.08, 0.12, 0.88 * alpha), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, alpha), 5, 0, 0, 6, 0, 0, 0.28, 0)
+                                    pushSlab(colX + item.x - 5, blockY + item.y - 13.5 + lift, pw, 18.5, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, alpha), ZeronDark.withAlpha(ZeronDark.border, alpha), 5, 0, 0, 12, 0, 0, 0.75, 0)
                                 }
                                 pushText(item.tok.text, colX + item.x, blockY + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: alpha), streamClip, lift)
                             }
@@ -1380,7 +1459,8 @@ extension PureGpuDesktopEngine {
 
                     case .code(let codeId, let filename, let rawCode, let lines):
                         let gutterW: Float = 38
-                        let wrappedCode = wrapHighlightedCodeLines(lines, maxCodeW: max(colW - gutterW - 26, 120), revealedLimit: revealedUnits, startUnit: unitCursor)
+                        let isWrapDisabled = minimalChat.codeWrapDisabled.contains(codeId)
+                        let wrappedCode = wrapHighlightedCodeLines(lines, maxCodeW: isWrapDisabled ? 10000 : max(colW - gutterW - 26, 120), revealedLimit: revealedUnits, startUnit: unitCursor)
                         guard !wrappedCode.isEmpty else {
                             unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                             continue
@@ -1391,11 +1471,10 @@ extension PureGpuDesktopEngine {
                         let codeH: Float = headerStripH + Float(wrappedCode.count) * lineH + 18
                         let codeY = blockY + 4
 
-                        pushSlab(colX, codeY, colW, codeH, streamClip, SIMD4<Float>(0.024, 0.028, 0.038, 0.96 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 12, 0.72, 0, 1, 0, 0, 0.36, 0)
-                        pushSlab(colX + 1, codeY + 1, colW - 2, headerStripH, streamClip, SIMD4<Float>(0.042, 0.048, 0.062, 0.88 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
-                        pushSlab(colX + 1, codeY + headerStripH, colW - 2, 1, streamClip, SIMD4<Float>(1, 1, 1, 0.08 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
-
-                        pushText(filename, colX + 14, codeY + 21.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                        // Zeron CodeBlock flat-glass container (#141417, r=10, 1px hairline)
+                        pushSlab(colX, codeY, colW, codeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 10, 0, 0, 12, 0, 0, 0.9, 0)
+                        pushSlab(colX + 1, codeY + headerStripH, colW - 2, 1, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+                        pushText(filename, colX + 14, codeY + 21.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), streamClip, 0)
 
                         let copySlot = nextCopySlot
                         nextCopySlot += 1
@@ -1403,18 +1482,26 @@ extension PureGpuDesktopEngine {
 
                         let copiedAt = minimalChat.copiedCodeAt[codeId]
                         let copiedRecent = (copiedAt != nil && (simClock - (copiedAt ?? 0)) < 1.8)
-                        let copyLbl = copiedRecent ? "Copied" : "Copy"
-                        let copyW: Float = copiedRecent ? 74 : 64
-                        let copyX = colX + colW - copyW - 10
-                        let copyY = codeY + 6
-                        let copyHov: Float = currentHoveredHit == .minimalChatCopyCode(copySlot) ? 0.32 : 0.0
-                        let copyAccent = copiedRecent ? cOk : cAccent
-                        pushSlab(copyX, copyY, copyW, 22, streamClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.92 * fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 6, 0.45, copyHov, 2, 0, 0, copiedRecent ? 0.62 : 0.28, 0)
-                        pushSlab(copyX + 7, copyY + 4, 14, 14, streamClip, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 0, 0, 0, 4, copiedRecent ? 1.0 : 0.0, 0, 0, 0)
-                        pushText(copyLbl, copyX + 24, copyY + 15.0, .sansSmall, SIMD4<Float>(copiedRecent ? cOk.x : cIce.x, copiedRecent ? cOk.y : cIce.y, copiedRecent ? cOk.z : cIce.z, fadeA), streamClip, 0)
-                        registerHit(.minimalChatCopyCode(copySlot), copyX, copyY, copyW, 22, .button, "Copy \(filename)")
+                        let copyW: Float = 26
+                        let copyX = colX + colW - copyW - 8
+                        let copyY = codeY + 5
+                        let copyHov = currentHoveredHit == .minimalChatCopyCode(copySlot)
+                        if copyHov || copiedRecent {
+                            pushSlab(copyX, copyY, copyW, 24, streamClip, ZeronDark.withAlpha(copiedRecent ? ZeronDark.successWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                        }
+                        pushSlab(copyX + 6, copyY + 5, 14, 14, streamClip, .zero, ZeronDark.withAlpha(copiedRecent ? ZeronDark.success : (copyHov ? ZeronDark.textPrimary : ZeronDark.textTertiary), fadeA), 0, 0, 0, 15, ZeronIconId.copyCheck.rawValue, copiedRecent ? 1.0 : 0.0, 0, 0)
+                        registerHit(.minimalChatCopyCode(copySlot), copyX, copyY, copyW, 24, .button, "Copy \(filename)")
 
-                        pushSlab(colX + gutterW, codeY + headerStripH + 1, 1, codeH - headerStripH - 2, streamClip, SIMD4<Float>(1, 1, 1, 0.055 * fadeA), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                        let wrapW: Float = 26
+                        let wrapX = copyX - wrapW - 4
+                        let wrapHov = currentHoveredHit == .zeronCodeWrap(copySlot)
+                        if wrapHov || !isWrapDisabled {
+                            pushSlab(wrapX, copyY, wrapW, 24, streamClip, ZeronDark.withAlpha(wrapHov ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                        }
+                        pushSlab(wrapX + 6, copyY + 5, 14, 14, streamClip, .zero, ZeronDark.withAlpha(!isWrapDisabled ? ZeronDark.textSecondary : ZeronDark.textDisabled, fadeA), 0, 0, 0, 15, ZeronIconId.wrapText.rawValue, 0, 0, 0)
+                        registerHit(.zeronCodeWrap(copySlot), wrapX, copyY, wrapW, 24, .button, "Toggle line wrap")
+
+                        pushSlab(colX + gutterW, codeY + headerStripH + 1, 1, codeH - headerStripH - 2, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
 
                         let codeClip = SIMD4<Float>(colX + 4, max(streamClip.y, codeY + headerStripH + 2), colX + colW - 8, min(streamClip.w, codeY + codeH - 4))
                         for (li, row) in wrappedCode.enumerated() {
@@ -1422,7 +1509,7 @@ extension PureGpuDesktopEngine {
                             if let lineNum = row.number {
                                 let numStr = "\(lineNum)"
                                 let numW = atlas.measureWidth(numStr, style: .monoStat)
-                                pushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, SIMD4<Float>(0.36, 0.41, 0.50, 0.85 * fadeA), codeClip, 0)
+                                pushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, ZeronDark.withAlpha(ZeronDark.textDisabled, fadeA), codeClip, 0)
                             }
                             var cx = colX + gutterW + 12
                             for entry in row.tokens {
@@ -1455,21 +1542,19 @@ extension PureGpuDesktopEngine {
                             offsetX: colX,
                             offsetY: tableY,
                             clip: streamClip,
-                            cAccent: cAccent,
+                            cAccent: ZeronDark.border,
                             alphaForToken: alphaForTok,
                             pushSlab: pushSlab
                         )
                         for pr in laid.pillRects {
                             let a = alphaForTok(pr.tokenIndex)
                             guard a > 0.004 else { continue }
-                            let pf = PureGpuTableTheme.codePillFill
-                            let pa = PureGpuTableTheme.codePillAccent
                             pushSlab(
                                 colX + pr.rect.x, tableY + pr.rect.y, pr.rect.z, pr.rect.w,
                                 streamClip,
-                                SIMD4<Float>(pf.x, pf.y, pf.z, pf.w * a),
-                                SIMD4<Float>(pa.x, pa.y, pa.z, a),
-                                PureGpuTableTheme.codePillRadius, 0, 0, 6, 0, 0, PureGpuTableTheme.codePillBorder * a, 0
+                                ZeronDark.withAlpha(ZeronDark.surfaceBase, a),
+                                ZeronDark.withAlpha(ZeronDark.border, a),
+                                PureGpuTableTheme.codePillRadius, 0, 0, 12, 0, 0, 0.75 * a, 0
                             )
                         }
                         for g in laid.placed {
@@ -1482,7 +1567,7 @@ extension PureGpuDesktopEngine {
                     }
                 }
 
-                // Smooth Coax-spring collapsible Info metadata drawer (TTFT, tok/s, model, tokens, elapsed)
+                // Zeron flat-glass collapsible Info telemetry drawer
                 if infoExpandAnim > 0.005 && !metricsSummary.isEmpty {
                     let infoH: Float = 30.0 * infoExpandAnim
                     let infoY = blockY + 4
@@ -1494,103 +1579,141 @@ extension PureGpuDesktopEngine {
                     )
                     if infoClip.w > infoClip.y {
                         let ia = infoExpandAnim * fadeA
-                        pushSlab(colX, infoY, colW, max(infoH, 1), streamClip, SIMD4<Float>(0.025, 0.030, 0.042, 0.92 * ia), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, ia), 8, 0.4, 0, 1, 0, 0, 0.34, 0)
-                        pushText(metricsSummary, colX + 12, infoY + 19.0, .monoStat, SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.88 * ia), infoClip, 0)
+                        pushSlab(colX, infoY, colW, max(infoH, 1), streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, ia), ZeronDark.withAlpha(ZeronDark.border, ia), 8, 0, 0, 12, 0, 0, 0.85, 0)
+                        pushText(metricsSummary, colX + 12, infoY + 19.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, ia), infoClip, 0)
                     }
                 }
 
             case .collapsibleActivity(let itemIndex, let kind, let title, let bodyLines, let isWorking, let isOk, let expanded, let expandAnim):
+                // Zeron ZGX Activity Tree (`activity.luau` + `tree_line.luau` Kind 14 + `tool_detail.luau` Kind 12)
+                let nextIsActivity: Bool = (ni + 1 < nodes.count) && {
+                    if case .collapsibleActivity = nodes[ni + 1] { return true }
+                    return false
+                }()
+                let prevIsActivity: Bool = (ni > 0) && {
+                    if case .collapsibleActivity = nodes[ni - 1] { return true }
+                    return false
+                }()
+                let inTree = prevIsActivity || nextIsActivity
+                let treeIndent: Float = inTree ? 22.0 : 0.0
+                let rowX = colX + treeIndent
+                let rowMaxW = colW - treeIndent
                 let hdrH: Float = 30
-                let col = isWorking ? cAccent : (isOk ? cOk : cWarn)
-                let toggleSym = expanded ? "[-]" : "[+]"
-                let symW = atlas.measureWidth(toggleSym, style: .monoStat)
-                let collapsedW = min(colW, atlas.measureWidth(title, style: .monoStat) + symW + 52)
-                let cardW = collapsedW + (colW - collapsedW) * expandAnim
                 let isHov = (currentHoveredHit == .zeratulToggle(itemIndex))
-                let borderA: Float = isHov ? 0.54 : (expanded ? 0.38 : 0.24)
 
-                // Outer collapsible container slab
-                pushSlab(colX, curY, cardW, nodeH, streamClip, SIMD4<Float>(0.036, 0.041, 0.054, 0.90 * fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 9, 0.45, isHov ? 0.14 : 0, 0, 0, 0, borderA, 0)
+                if inTree {
+                    let branchMode: Float = nextIsActivity ? 1.0 : 0.0
+                    pushSlab(colX, curY, 22, nodeH + (nextIsActivity ? stepGap : 0), streamClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, fadeA), 0, 0, 0, 14, branchMode, 15.0, 0, 0)
+                }
 
-                // Header row (RingGlyph + title + [+] / [-])
-                pushSlab(colX + 9, curY + 9, 12, 12, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 0, 0, 0, 3, isWorking ? Float(simClock) * 5.2 : 0, 0, 0, isWorking ? 0.65 : 1.0)
-                pushText(title, colX + 27, curY + 19.0, .monoStat, SIMD4<Float>(isHov || expanded ? cIce.x : cMuted.x, isHov || expanded ? cIce.y : cMuted.y, isHov || expanded ? cIce.z : cMuted.z, fadeA), streamClip, 0)
-                pushText(toggleSym, colX + cardW - symW - 10, curY + 19.0, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.80 * fadeA), streamClip, 0)
-                registerHit(.zeratulToggle(itemIndex), colX, curY, cardW, hdrH, .button, "Toggle \(title)")
+                let collapsedW = min(rowMaxW, atlas.measureWidth(title, style: .sansSmall) + 56)
+                let cardW = collapsedW + (rowMaxW - collapsedW) * expandAnim
 
-                // Smooth Coax-spring expanded drawer body (Reasoning prose, Tool output, or Diff lines)
+                if expandAnim > 0.01 {
+                    pushSlab(rowX, curY, cardW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 10, 0, isHov ? 0.12 : 0, 12, 0, 0, 0.9, 0)
+                } else if isHov {
+                    pushSlab(rowX, curY, cardW, hdrH, streamClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 7, 0, 0, 12, 0, 0, 0, 0)
+                }
+
+                if isWorking {
+                    pushSlab(rowX + 8, curY + 7, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
+                } else {
+                    let icon: ZeronIconId
+                    let iconCol: SIMD4<Float>
+                    switch kind {
+                    case .thinking: icon = .sparkle; iconCol = ZeronDark.accent
+                    case .diff:     icon = .pen; iconCol = ZeronDark.success
+                    default:
+                        let lowerTitle = title.lowercased()
+                        if lowerTitle.hasPrefix("read") { icon = .document }
+                        else if lowerTitle.hasPrefix("grep") || lowerTitle.hasPrefix("glob") || lowerTitle.hasPrefix("search") { icon = .search }
+                        else if lowerTitle.hasPrefix("edit") || lowerTitle.hasPrefix("write") { icon = .pen }
+                        else { icon = .terminal }
+                        iconCol = isOk ? ZeronDark.textSecondary : ZeronDark.danger
+                    }
+                    pushSlab(rowX + 9, curY + 8, 14, 14, streamClip, .zero, ZeronDark.withAlpha(iconCol, fadeA), 0, 0, 0, 15, icon.rawValue, 0, 0, 0)
+                }
+
+                let titleClip = SIMD4<Float>(rowX + 28, curY, rowX + cardW - 26, curY + hdrH)
+                pushText(title, rowX + 28, curY + 19.0, .sansSmall, ZeronDark.withAlpha(isHov || expanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), titleClip, 0)
+                let chevAngle: Float = expandAnim * (Float.pi * 0.5)
+                pushSlab(rowX + cardW - 20, curY + 9, 12, 12, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
+                registerHit(.zeratulToggle(itemIndex), rowX, curY, cardW, hdrH, .button, "Toggle \(title)")
+
                 if expandAnim > 0.005 && !bodyLines.isEmpty {
                     let bodyTop = curY + hdrH
                     let bodyH = max(0, nodeH - hdrH)
                     let bodyClip = SIMD4<Float>(
-                        max(streamClip.x, colX + 4),
-                        max(streamClip.y, bodyTop),
-                        min(streamClip.z, colX + cardW - 6),
+                        max(streamClip.x, rowX + 6),
+                        max(streamClip.y, bodyTop + 2),
+                        min(streamClip.z, rowX + cardW - 6),
                         min(streamClip.w, curY + nodeH - 4)
                     )
-                    if bodyClip.w > bodyClip.y && bodyH > 2 {
+                    if bodyClip.w > bodyClip.y && bodyH > 6 {
                         let ba = expandAnim * fadeA
-                        pushSlab(colX + 10, bodyTop, cardW - 20, 1, streamClip, SIMD4<Float>(1, 1, 1, 0.08 * ba), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                        pushSlab(rowX + 6, bodyTop + 2, cardW - 12, max(1, bodyH - 8), streamClip, ZeronDark.withAlpha(ZeronDark.wellSunken, ba), ZeronDark.withAlpha(ZeronDark.borderSubtle, ba), 7, 0, 0, 12, 0, 0, 0.85, 0)
                         let lineStyle: Cui3dGlyphAtlas.Style = (kind == .thinking) ? .sansSmall : .monoStat
                         for (li, line) in bodyLines.enumerated() {
-                            let ly = bodyTop + 18.0 + Float(li) * 17.5
+                            let ly = bodyTop + 19.0 + Float(li) * 17.5
                             if ly - 14 > bodyClip.w { break }
                             let lCol: SIMD4<Float>
                             if kind == .diff && line.hasPrefix("+") {
-                                lCol = SIMD4<Float>(cOk.x, cOk.y, cOk.z, 0.92 * ba)
+                                pushSlab(rowX + 8, ly - 12.5, cardW - 16, 16.5, bodyClip, ZeronDark.withAlpha(ZeronDark.successWash, ba), .zero, 3, 0, 0, 6, 0, 0, 0, 0)
+                                lCol = ZeronDark.withAlpha(ZeronDark.success, 0.94 * ba)
                             } else if kind == .diff && line.hasPrefix("-") {
-                                lCol = SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, 0.92 * ba)
+                                pushSlab(rowX + 8, ly - 12.5, cardW - 16, 16.5, bodyClip, ZeronDark.withAlpha(ZeronDark.dangerWash, ba), .zero, 3, 0, 0, 6, 0, 0, 0, 0)
+                                lCol = ZeronDark.withAlpha(ZeronDark.danger, 0.94 * ba)
                             } else {
-                                lCol = SIMD4<Float>(cInk.x, cInk.y, cInk.z, 0.80 * ba)
+                                lCol = ZeronDark.withAlpha(ZeronDark.textSecondary, 0.92 * ba)
                             }
-                            pushText(line, colX + 14, ly, lineStyle, lCol, bodyClip, 0)
+                            pushText(line, rowX + 14, ly, lineStyle, lCol, bodyClip, 0)
                         }
                     }
                 }
 
             case .errorLine(let txt):
-                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.16, 0.04, 0.05, 0.86 * fadeA), SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), 10, 0, 0, 6, 0, 0, 0.45, 0)
+                pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 10, 0, 0, 12, 0, 0, 0.85, 0)
                 let toks = makeProseTokens(txt)
                 let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
                 for line in res.lines {
                     for item in line {
-                        pushText(item.tok.text, colX + 14 + item.x, curY + 8 + item.y, item.tok.style, SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), streamClip, 0)
+                        pushText(item.tok.text, colX + 14 + item.x, curY + 8 + item.y, item.tok.style, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
                     }
                 }
 
             case .lockPrompt(let lp):
-                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.07, 0.06, 0.03, 0.92 * fadeA), SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), 12, 0.7, 0, 0, 0, 0, 0.56, 0)
+                pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.warning, 0.55 * fadeA), 12, 0, 0, 12, 0, 0, 0.85, 0)
                 let title = "Local Metal GPU Busy (pid \(lp.holderPid))"
-                pushText(title, colX + 16, curY + 24, .sansBold, SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), streamClip, 0)
-                pushText(lp.reason, colX + 16, curY + 44, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                pushText(title, colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), streamClip, 0)
+                pushText(lp.reason, colX + 16, curY + 44, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
                 let bw = floor((colW - 48) / 3.0)
                 let by = curY + 62
-                pushSlab(colX + 16, by, bw, 30, streamClip, cBtnPrim, cAccent, 8, 0.6, currentHoveredHit == .lockUseCloud ? 0.3 : 0, 2, 0, 0, 0.62, 0)
-                pushText("Use Cloud PQ4A", colX + 16 + (bw - atlas.measureWidth("Use Cloud PQ4A", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cIce, streamClip, 0)
+                pushSlab(colX + 16, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), .zero, 8, 0, currentHoveredHit == .lockUseCloud ? 0.3 : 0, 12, 0, 0, 0, 0)
+                pushText("Use Cloud PQ4A", colX + 16 + (bw - atlas.measureWidth("Use Cloud PQ4A", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
                 registerHit(.lockUseCloud, colX + 16, by, bw, 30, .button, "Use Cloud PQ4A")
 
                 let wx = colX + 24 + bw
-                pushSlab(wx, by, bw, 30, streamClip, cBtn, cOk, 8, 0.6, currentHoveredHit == .lockWaitLocal ? 0.3 : 0, 2, 0, 0, 0.42, 0)
-                pushText("Wait", wx + (bw - atlas.measureWidth("Wait", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cIce, streamClip, 0)
+                pushSlab(wx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 8, 0, currentHoveredHit == .lockWaitLocal ? 0.3 : 0, 12, 0, 0, 0.8, 0)
+                pushText("Wait", wx + (bw - atlas.measureWidth("Wait", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), streamClip, 0)
                 registerHit(.lockWaitLocal, wx, by, bw, 30, .button, "Wait for local Metal")
 
                 let tx = wx + bw + 8
-                pushSlab(tx, by, bw, 30, streamClip, SIMD4<Float>(0.18, 0.05, 0.06, 0.92), cAlert, 8, 0.6, currentHoveredHit == .lockTakeOver ? 0.3 : 0, 2, 0, 0, 0.48, 0)
-                pushText("Take Over", tx + (bw - atlas.measureWidth("Take Over", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, cAlert, streamClip, 0)
+                pushSlab(tx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.5 * fadeA), 8, 0, currentHoveredHit == .lockTakeOver ? 0.3 : 0, 12, 0, 0, 0.8, 0)
+                pushText("Take Over", tx + (bw - atlas.measureWidth("Take Over", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
                 registerHit(.lockTakeOver, tx, by, bw, 30, .button, "Take over local Metal lock")
 
             case .approvalCard(let ai, let appr):
-                pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.07, 0.06, 0.03, 0.92 * fadeA), SIMD4<Float>(cWarn.x, cWarn.y, cWarn.z, fadeA), 12, 0.7, 0, 0, 0, 0, 0.56, 0)
-                pushText("Allow \(appr.toolName)?", colX + 16, curY + 24, .sansBold, cWarn, streamClip, 0)
-                pushText(appr.summary, colX + 16, curY + 44, .monoStat, cMuted, streamClip, 0)
+                pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.warning, 0.55 * fadeA), 12, 0, 0, 12, 0, 0, 0.85, 0)
+                pushText("Allow \(appr.toolName)?", colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), streamClip, 0)
+                pushText(appr.summary, colX + 16, curY + 44, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
                 let bw = floor((colW - 40) * 0.5)
                 let by = curY + 60
-                pushSlab(colX + 16, by, bw, 30, streamClip, cBtnPrim, cOk, 8, 0.6, 0, 2, 0, 0, 0.62, 0)
-                pushText("Allow", colX + 16 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, by + 19.5, .sansButton, cOk, streamClip, 0)
+                pushSlab(colX + 16, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), .zero, 8, 0, 0, 12, 0, 0, 0, 0)
+                pushText("Allow", colX + 16 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
                 registerHit(.liveApprove(ai), colX + 16, by, bw, 30, .button, "Allow \(appr.toolName)")
                 let dx = colX + 24 + bw
-                pushSlab(dx, by, bw, 30, streamClip, SIMD4<Float>(0.18, 0.05, 0.06, 0.92), cAlert, 8, 0.6, 0, 2, 0, 0, 0.52, 0)
-                pushText("Deny", dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, by + 19.5, .sansButton, cAlert, streamClip, 0)
+                pushSlab(dx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.5 * fadeA), 8, 0, 0, 12, 0, 0, 0.8, 0)
+                pushText("Deny", dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
                 registerHit(.liveDeny(ai), dx, by, bw, 30, .button, "Deny \(appr.toolName)")
             }
 
@@ -1611,142 +1734,38 @@ extension PureGpuDesktopEngine {
                 pushSlab(
                     cx, cy, chipW, chipH,
                     streamClip,
-                    SIMD4<Float>(0.036, 0.041, 0.054, (isHov ? 0.96 : 0.86) * fadeA),
-                    SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA),
-                    10, 0.45, isHov ? 0.16 : 0, 0, 0, 0, isHov ? 0.56 : 0.24, 0
+                    ZeronDark.withAlpha(isHov ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA),
+                    ZeronDark.withAlpha(isHov ? ZeronDark.borderStrong : ZeronDark.border, fadeA),
+                    10, 0, 0, 12, 0, 0, 0.85, 0
                 )
-                pushText(chip.label, cx + 14, cy + 22.5, .sansSmall, SIMD4<Float>(isHov ? cIce.x : cInk.x, isHov ? cIce.y : cInk.y, isHov ? cIce.z : cInk.z, fadeA), streamClip, 0)
+                pushText(chip.label, cx + 14, cy + 22.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), streamClip, 0)
                 let arrow = "→"
                 let aw = atlas.measureWidth(arrow, style: .sansSmall)
-                pushText(arrow, cx + chipW - 14 - aw, cy + 22.5, .sansSmall, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, (isHov ? 0.95 : 0.68) * fadeA), streamClip, 0)
+                pushText(arrow, cx + chipW - 14 - aw, cy + 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), streamClip, 0)
                 registerHit(.fenixDemoChip(ci), cx, cy, chipW, chipH, .button, chip.label)
             }
             curY += 86
         }
 
         if showLiveWorkingPulse {
-            let phase = Float(simClock) * 5.6
-            pushSlab(colX, curY + 2, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 0, 0, 0, 3, phase, 0, 0, 0.65)
-            let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Zeratul"
-            pushText(actLbl, colX + 22, curY + 13.5, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+            pushSlab(colX, curY + 2, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
+            let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Thinking…"
+            pushText(actLbl, colX + 24, curY + 14.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
         }
 
-        // ---- Centered Floating Minimal Composer Text Box (glides up smoothly on reveal!) ----
-        let riseOffset: Float = (1.0 - reveal) * 28.0
-        let inputH: Float = 48
-        let inputX: Float = colX
-        let inputW: Float = colW
-        let inputY: Float = vh - inputH - 22 + riseOffset
-
-        let sendSize: Float = 34
-        let sendX: Float = inputX + inputW - sendSize - 7
-        let sendY: Float = inputY + (inputH - sendSize) * 0.5
-        let textPadX: Float = 16
-        let textOriginX: Float = inputX + textPadX
-        let usableTextW: Float = max(sendX - textOriginX - 10, 80)
-
-        let bodyMetrics = atlas.verticalMetrics(for: .sansBody)
-        let composerBaselineY: Float = ((inputY + (inputH + bodyMetrics.capHeight) * 0.5) * dpr).rounded() / dpr
-        let caretH: Float = ((bodyMetrics.ascent + bodyMetrics.descent + 2.0) * dpr).rounded() / dpr
-        let caretY: Float = ((composerBaselineY - bodyMetrics.ascent - 1.0) * dpr).rounded() / dpr
-
-        let boxBorder: Float = isComposerFocused ? 0.72 : 0.34
-        pushSlab(
-            inputX, inputY, inputW, inputH,
-            fullClip,
-            SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.96 * fadeA),
-            SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA),
-            14, 0.80, 0, 1, 0, 0, boxBorder, 0
-        )
-
-        let textClip = SIMD4<Float>(textOriginX - 2, inputY + 2, sendX - 8, inputY + inputH - 2)
-        let nsDraftLen = (composerText as NSString).length
-        let selLoc = min(max(0, composerSelectionUtf16.location), nsDraftLen)
-        let selLen = min(max(0, composerSelectionUtf16.length), nsDraftLen - selLoc)
-        let caretUtf16 = selLoc + selLen
-        let caretAdvancePt = composerText.isEmpty ? 0 : atlas.measureUtf16Prefix(composerText, utf16Count: caretUtf16, style: .sansBody)
-        let totalDraftW = composerText.isEmpty ? 0 : atlas.measureWidth(composerText, style: .sansBody)
-
-        let scrollOffset: Float = max(0, totalDraftW - (usableTextW - 6))
-        if composerText.isEmpty {
-            let hasGhost = (minimalChat.mode == .live && !composerSuggestion.isEmpty)
-            let ghostText = hasGhost ? composerSuggestion : "Ask Zeratul…"
-            let tabBadgeW: Float = hasGhost ? 46 : 0
-            let ghostClip = hasGhost
-                ? SIMD4<Float>(textClip.x, textClip.y, max(textClip.x + 20, sendX - tabBadgeW - 14), textClip.w)
-                : textClip
-            pushText(
-                ghostText,
-                textOriginX,
-                composerBaselineY,
-                .sansBody,
-                SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, (hasGhost ? 0.78 : 0.68) * fadeA),
-                ghostClip,
-                0
-            )
-            if hasGhost {
-                let bx = sendX - tabBadgeW - 8
-                let by = inputY + (inputH - 22) * 0.5
-                pushSlab(bx, by, tabBadgeW, 22, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, fadeA), SIMD4<Float>(0.50, 0.54, 0.62, fadeA), 6, 0, 0, 6, 0, 0, 0.24, 0)
-                pushText("Tab ⇥", bx + (tabBadgeW - atlas.measureWidth("Tab ⇥", style: .monoStat)) * 0.5, by + 14.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
-            }
-        } else {
-            pushText(
-                composerText,
-                textOriginX - scrollOffset,
-                composerBaselineY,
-                .sansBody,
-                SIMD4<Float>(cInk.x, cInk.y, cInk.z, fadeA),
-                textClip,
-                0
-            )
-        }
-
-        if isComposerFocused && selLen == 0 {
-            let caretX = min(max(((textOriginX + caretAdvancePt - scrollOffset) * dpr).rounded() / dpr, textOriginX), sendX - 10)
-            let blinkVisible = reducedMotion || (sin(Float(simClock) * 6.0) >= -0.20)
-            if blinkVisible {
-                pushSlab(caretX, caretY, 1.8, caretH, textClip, SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), cIce, 0.9, 0, 0, 6, 0, 0, 0, 0)
-            }
-        }
-
-        // Integrated Send / Stop button inside right side of text box
-        let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let showStop = (minimalChat.mode == .live && zeratulTurnStatus == "running" && !hasText)
-        let sendHov: Float = currentHoveredHit == .sendButton ? 0.30 : 0.0
-        let sendPress = max(minimalChat.sendFlashAnim, sendHov)
-        let sendFill = showStop
-            ? SIMD4<Float>(0.22, 0.05, 0.06, 0.96)
-            : ((hasText || minimalChat.sendFlashAnim > 0.1) ? cBtnPrim : cBtn)
-        let sendAccent = showStop ? cAlert : cAccent
-        pushSlab(
-            sendX, sendY, sendSize, sendSize,
-            fullClip,
-            SIMD4<Float>(sendFill.x, sendFill.y, sendFill.z, fadeA),
-            SIMD4<Float>(sendAccent.x, sendAccent.y, sendAccent.z, fadeA),
-            9, 0.65, sendPress, 2, 0, 0, (showStop || hasText || minimalChat.sendFlashAnim > 0.1) ? 0.72 : 0.28, 0
-        )
-        let btnGlyph = showStop ? "■" : "↑"
-        pushText(
-            btnGlyph,
-            sendX + (sendSize - atlas.measureWidth(btnGlyph, style: .sansBold)) * 0.5,
-            sendY + 22.0,
-            .sansBold,
-            SIMD4<Float>(showStop ? cAlert.x : (hasText ? cIce.x : cMuted.x), showStop ? cAlert.y : (hasText ? cIce.y : cMuted.y), showStop ? cAlert.z : (hasText ? cIce.z : cMuted.z), fadeA),
-            fullClip,
-            0
-        )
-
-        registerHit(.composerInput, inputX, inputY, sendX - inputX - 4, inputH, .textField, "Ask Zeratul")
-        registerHit(.sendButton, sendX, sendY, sendSize, sendSize, .button, showStop ? "Stop" : "Send")
-        hitComposerInputRect = CGRect(x: CGFloat(inputX), y: CGFloat(inputY), width: CGFloat(sendX - inputX - 4), height: CGFloat(inputH))
-        let editorHeight: Float = max(ceil(bodyMetrics.ascent + bodyMetrics.descent + 4.0), 20.0)
-        let editorY: Float = inputY + (inputH - editorHeight) * 0.5
-        hitComposerTextInnerRect = CGRect(
-            x: CGFloat(textOriginX),
-            y: CGFloat(editorY),
-            width: CGFloat(usableTextW),
-            height: CGFloat(editorHeight)
+        // ---- Zeron ZGX Floating Unified Composer, Footer Toolbar, Popovers & /tbench Task Picker ----
+        renderZeronComposerAndOverlays(
+            vw: vw,
+            vh: vh,
+            dpr: dpr,
+            colX: colX,
+            colW: colW,
+            streamBottom: streamBottom,
+            fadeA: fadeA,
+            fullClip: fullClip,
+            pushSlab: pushSlab,
+            pushText: pushText,
+            registerHit: registerHit
         )
     }
 }
