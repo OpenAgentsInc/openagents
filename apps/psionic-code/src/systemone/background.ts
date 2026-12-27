@@ -180,6 +180,28 @@ export const runBackgroundDiffRiskReview = (
     }
   })
 
+const LOW_SIGNAL_GOTCHA_FAILURE_RE =
+  /(?:non-fast-forward|updates were rejected|failed to push some refs|fetch first|<<\s*['"]?EOF|\bcat\s*>\s*\S+|\bmkdir\s+-p\b[^\n]*&&[^\n]*\bcat\s*>|\bgit\s+(?:push|pull|fetch|rebase)\b[^:\n]*exit\s+1\b)/i
+
+/**
+ * Filter out transient git push/rebase rejections and raw heredoc file-dump commands
+ * so background gotcha harvesting never poisons persistent project memory (#15104).
+ */
+export function shouldHarvestGotchaCandidate(input: {
+  readonly failureSummary: string
+  readonly fixSummary: string
+}): boolean {
+  const cleanFail = input.failureSummary.replace(/\s+/g, " ").trim()
+  const cleanFix = input.fixSummary.replace(/\s+/g, " ").trim()
+  if (cleanFail.length < 8 || cleanFix.length < 8) return false
+  if (LOW_SIGNAL_GOTCHA_FAILURE_RE.test(cleanFail)) return false
+  // Skip generic long compound bash scripts ending in bare `exit 1` with no diagnostic detail
+  if (/^bash\([^)]*&&[^)]*\):\s*exit\s+1\b/i.test(cleanFail) && cleanFail.length > 55) {
+    return false
+  }
+  return true
+}
+
 /**
  * Deterministically harvest a concise gotcha entry from a resolved failure/repair
  * so future sessions can pin it via `.openagents/gotchas.md`.
@@ -190,16 +212,21 @@ export function harvestGotchaCandidate(input: {
   readonly targetFiles: ReadonlyArray<string>
 }): HarvestedGotchaCandidate {
   const cleanFail = input.failureSummary.replace(/\s+/g, " ").trim().slice(0, 140)
-  const cleanFix = input.fixSummary.replace(/\s+/g, " ").trim().slice(0, 180)
+  const cleanFix = input.fixSummary
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180)
   const title = cleanFail.slice(0, 64)
+  const filteredTargets = input.targetFiles.filter((f) => f.trim().length > 0)
   const filesTag =
-    input.targetFiles.length > 0 ? ` (${input.targetFiles.slice(0, 3).join(", ")})` : ""
+    filteredTargets.length > 0 ? ` (${filteredTargets.slice(0, 3).join(", ")})` : ""
   const rule = `Avoid: ${cleanFail}. Fix: ${cleanFix}${filesTag}.`
   const markdownEntry = `- **${title}**: ${rule}`
   return {
     title,
     rule,
-    targetFiles: input.targetFiles,
+    targetFiles: filteredTargets,
     markdownEntry
   }
 }

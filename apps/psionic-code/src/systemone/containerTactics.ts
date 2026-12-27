@@ -330,13 +330,23 @@ export class ContainerSelftestTelemetryTracker {
           const appTargetMatch = cmd.match(
             /(?:>>?|\btee(?:\s+-a)?)\s+['"]?(\/(?:app|workspace)\/[^\s'"|;&]+)['"]?/i
           )
-          const appTarget = appTargetMatch?.[1]?.trim()
-          if (appTarget) {
-            this.editedFilesSet.add(appTarget)
-            this.editCountsByFile[appTarget] = (this.editCountsByFile[appTarget] ?? 0) + 1
-          } else if (this.editedFilesSet.size === 0) {
-            this.editedFilesSet.add("/app")
-            this.editCountsByFile["/app"] = (this.editCountsByFile["/app"] ?? 0) + 1
+          const genericTargetMatch = cmd.match(
+            /(?:(?:^|[^0-9>&])>>?\s*|\btee(?:\s+-[a-zA-Z]+)*\s+)['"]?([^\s'"|;&<>]+)['"]?/
+          )
+          const rawGenericTarget = genericTargetMatch?.[1]?.trim()
+          const validGenericTarget =
+            rawGenericTarget &&
+            rawGenericTarget !== "/dev/null" &&
+            !rawGenericTarget.startsWith("&") &&
+            !rawGenericTarget.startsWith("/tmp/") &&
+            !rawGenericTarget.startsWith("/private/tmp/") &&
+            !rawGenericTarget.startsWith("$TMPDIR")
+              ? rawGenericTarget
+              : undefined
+          const target = appTargetMatch?.[1]?.trim() ?? validGenericTarget
+          if (target) {
+            this.editedFilesSet.add(target)
+            this.editCountsByFile[target] = (this.editCountsByFile[target] ?? 0) + 1
           }
           resetPostAppEditCounters()
         }

@@ -14,8 +14,10 @@ import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts
 import {
   harvestGotchaCandidate,
   runBackgroundDiffRiskReview,
-  runBackgroundRsiAutopsy
+  runBackgroundRsiAutopsy,
+  shouldHarvestGotchaCandidate
 } from "../src/systemone/background.ts"
+import { ContainerSelftestTelemetryTracker } from "../src/systemone/containerTactics.ts"
 import { buildDefaultPolicyManifest } from "../src/systemone/manifest.ts"
 import { attachConcurrentTurnMonitor } from "../src/systemone/monitor.ts"
 import {
@@ -176,6 +178,41 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
       targetFiles: ["apps/psionic-code/src/systemone/turnBriefing.ts"]
     })
     expect(gotcha.markdownEntry).toContain("turnBriefing.ts")
+    expect(
+      shouldHarvestGotchaCandidate({
+        failureSummary: "rg waited 1500ms on piped stdin without explicit '.' path",
+        fixSummary: "always pass '.' as final path arg to rg under execFile"
+      })
+    ).toBe(true)
+
+    // #15104: reject transient git push / heredoc dump noise & avoid leaking synthetic /app on local bash writes
+    expect(
+      shouldHarvestGotchaCandidate({
+        failureSummary:
+          "bash(cd ~/work/openagents && mkdir -p docs/audits && cat > docs/audits/convex.md <<'EOF'): exit 1",
+        fixSummary: "Audit complete and pushed to main."
+      })
+    ).toBe(false)
+    expect(
+      shouldHarvestGotchaCandidate({
+        failureSummary: "git push origin main failed: non-fast-forward updates were rejected",
+        fixSummary: "Rebased and pushed."
+      })
+    ).toBe(false)
+
+    const tracker = new ContainerSelftestTelemetryTracker()
+    tracker.recordRound([
+      {
+        toolName: "bash",
+        rawArgs: JSON.stringify({ command: "cat > docs/audits/convex.md <<'EOF'\nhi\nEOF" }),
+        ok: true,
+        mutated: true,
+        summary: "exit 0",
+        content: "exit 0"
+      }
+    ])
+    expect(tracker.snapshot().filesEdited).toEqual(["docs/audits/convex.md"])
+    expect(tracker.snapshot().filesEdited).not.toContain("/app")
 
     const autopsy = await Effect.runPromise(
       runBackgroundRsiAutopsy(

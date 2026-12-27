@@ -19,7 +19,11 @@ import {
 } from "../memory/index.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { toWireToolDefinitions } from "../tools/workspaceTools.ts"
-import { harvestGotchaCandidate, runBackgroundDiffRiskReview } from "./background.ts"
+import {
+  harvestGotchaCandidate,
+  runBackgroundDiffRiskReview,
+  shouldHarvestGotchaCandidate
+} from "./background.ts"
 import type { DecisionAuditStore, DecisionGateSettings } from "./decisionAuditStore.ts"
 import {
   DEFAULT_MAX_REPAIR_PASSES,
@@ -119,13 +123,18 @@ export function schedulePostTurnBackgroundTasks(
     (host.enableBackgroundReviews === true ||
       (host.enableBackgroundReviews !== false && decisionSettings.enabled))
   if (shouldScheduleSystemOneReview) {
-    const changedFiles = [...input.editedFiles]
+    const changedFiles = input.editedFiles.filter((f) => f !== "/app" && f.trim().length > 0)
     const reviewCwd = host.getCwd()
     const reviewDecisionEndpoint = input.activeDecisionEndpointForTurn
     const reviewDecisionStore = host.decisionStore
     const reviewBriefing = host.getLastTurnBriefing()
     const turnErrorSummary = input.hadToolErrorThisTurn ? input.lastToolErrorSummary : ""
-    const turnFixSummary = input.finalText.slice(0, 180) || "Resolved via workspace edits"
+    const firstFixLine =
+      input.finalText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.length > 0 && !l.startsWith("#")) ?? ""
+    const turnFixSummary = firstFixLine.slice(0, 180) || "Resolved via workspace edits"
     host.taskRuntime.launchEffectTask({
       kind: "systemone_review",
       label: `Diff risk review (${changedFiles.length} file${changedFiles.length === 1 ? "" : "s"})`,
@@ -154,7 +163,11 @@ export function schedulePostTurnBackgroundTasks(
           )
           appendOutput(`${review.summary}\n`)
           const gotcha =
-            turnErrorSummary.length > 0
+            turnErrorSummary.length > 0 &&
+            shouldHarvestGotchaCandidate({
+              failureSummary: turnErrorSummary,
+              fixSummary: turnFixSummary
+            })
               ? harvestGotchaCandidate({
                   failureSummary: turnErrorSummary,
                   fixSummary: turnFixSummary,
@@ -181,15 +194,32 @@ export function schedulePostTurnBackgroundTasks(
     host.memoryStore.enabled &&
     !host.skipAutoMemory()
   ) {
-    const gotcha = harvestGotchaCandidate({
-      failureSummary: input.lastToolErrorSummary,
-      fixSummary: input.finalText.slice(0, 180) || "Resolved via workspace edits",
-      targetFiles: [...input.editedFiles]
-    })
-    persistHarvestedGotchaToMemory(host.memoryStore, gotcha, {
-      sessionId: host.workspaceSessionId,
-      turnNumber: input.turnNumber
-    })
+    const fallbackFixSummary =
+      (input.finalText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.length > 0 && !l.startsWith("#")) ?? ""
+      ).slice(0, 180) || "Resolved via workspace edits"
+    if (
+      shouldHarvestGotchaCandidate({
+        failureSummary: input.lastToolErrorSummary,
+        fixSummary: fallbackFixSummary
+      })
+    ) {
+      const targetFiles =
+        host.getContainerBinding() === null
+          ? input.editedFiles.filter((f) => f !== "/app" && f.trim().length > 0)
+          : [...input.editedFiles]
+      const gotcha = harvestGotchaCandidate({
+        failureSummary: input.lastToolErrorSummary,
+        fixSummary: fallbackFixSummary,
+        targetFiles
+      })
+      persistHarvestedGotchaToMemory(host.memoryStore, gotcha, {
+        sessionId: host.workspaceSessionId,
+        turnNumber: input.turnNumber
+      })
+    }
   }
   if (host.enableMemoryExtraction && !host.skipAutoMemory() && !host.taskRuntime.isDisposed()) {
     const turnSummary = {
