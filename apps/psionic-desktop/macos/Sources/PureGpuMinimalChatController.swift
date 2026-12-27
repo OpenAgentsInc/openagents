@@ -91,6 +91,7 @@ final class PureGpuMinimalChatState {
     var zeronModelMenuOpen: Bool = false
     var zeronContextHoverOpen: Bool = false
     var zeronRepoMenuOpen: Bool = false
+    var zeronActivePopoverRect: CGRect = .zero
     var zeronComposerH: Float = 49.0
     var zeronActivityGroupOpen: [String: Bool] = [:]
     var zeronActivityGroupAnim: [String: Float] = [:]
@@ -139,6 +140,7 @@ final class PureGpuMinimalChatState {
         self.zeronModelMenuOpen = false
         self.zeronContextHoverOpen = false
         self.zeronRepoMenuOpen = false
+        self.zeronActivePopoverRect = .zero
         self.zeronComposerH = 49.0
     }
 }
@@ -941,6 +943,7 @@ extension PureGpuDesktopEngine {
         let reveal = minimalChat.revealAnim
         let fadeA = reveal
         minimalChat.liveCopyPayloads.removeAll(keepingCapacity: true)
+        minimalChat.zeronActivePopoverRect = .zero
         for k in minimalChat.zeronInnerScrolls.keys {
             minimalChat.zeronInnerScrolls[k]?.rect = .zero
         }

@@ -1506,6 +1506,13 @@ private func runSelfTest(args: [String]) -> Int32 {
             )
             let tbPickerOk = liveMc.tbenchWorkbench.isOpen && liveMc.tbenchWorkbench.filteredTasks.count == 6
             let tbRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
+            // Verify clicking outside the TBench picker closes the pane cleanly!
+            let outsidePt = CGPoint(x: 32, y: 180)
+            liveMc.handleMouseDown(at: outsidePt)
+            liveMc.handleMouseUp(at: outsidePt)
+            let outsideDismissOk = !liveMc.tbenchWorkbench.isOpen
+            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
+
             let briefToggleRect = liveMc.rect(for: .tbenchTaskBriefToggle)
             var briefToggleOk = !briefToggleRect.isEmpty && liveMc.tbenchWorkbench.taskBriefExpanded
             if briefToggleOk {
@@ -1520,7 +1527,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             if !outTBenchPickerPng.isEmpty, let tbRender {
                 try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
             }
-            liveMinimalOk = liveMinimalOk && tbPickerOk && briefToggleOk && (tbRender != nil)
+            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefToggleOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk

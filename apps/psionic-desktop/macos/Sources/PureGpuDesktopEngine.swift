@@ -732,6 +732,37 @@ final class PureGpuDesktopEngine {
     @discardableResult
     func handleMouseDown(at pt: CGPoint) -> HitTarget {
         let hit = hitTest(pt)
+        if activeScreen == .minimalChat {
+            let anyPopoverOpen =
+                tbenchWorkbench.isOpen ||
+                minimalChat.zeronRepoMenuOpen ||
+                minimalChat.zeronAddMenuOpen ||
+                minimalChat.zeronModelMenuOpen ||
+                minimalChat.zeronContextHoverOpen
+            if anyPopoverOpen && !minimalChat.zeronActivePopoverRect.contains(pt) {
+                let isPopoverToggleChip: Bool = {
+                    switch hit {
+                    case .tbenchChip, .fenixRepoBadge, .zeronComposerAdd, .zeronComposerModel, .zeronComposerContext:
+                        return true
+                    default:
+                        return false
+                    }
+                }()
+                if !isPopoverToggleChip {
+                    let keepTBenchForTyping = (tbenchWorkbench.isOpen && hit == .composerInput)
+                    minimalChat.zeronRepoMenuOpen = false
+                    minimalChat.zeronAddMenuOpen = false
+                    minimalChat.zeronModelMenuOpen = false
+                    minimalChat.zeronContextHoverOpen = false
+                    if !keepTBenchForTyping {
+                        tbenchWorkbench.close()
+                        minimalChat.zeronActivePopoverRect = .zero
+                        activeHit = .none
+                        return .none
+                    }
+                }
+            }
+        }
         activeHit = hit
         switch hit {
         case .replayButton: pressReplayT = 1

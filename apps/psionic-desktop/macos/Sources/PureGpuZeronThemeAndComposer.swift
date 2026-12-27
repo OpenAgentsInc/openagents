@@ -605,6 +605,7 @@ extension PureGpuDesktopEngine {
             let rh: Float = dirty ? 114 : 84
             let rx = colX + 76
             let ry = pillY - rh - 8
+            minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(rx), y: CGFloat(ry), width: CGFloat(rw), height: CGFloat(rh))
             let popClip = SIMD4<Float>(rx + 8, ry + 4, rx + rw - 8, ry + rh - 4)
             pushSlab(rx, ry, rw, rh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
 
@@ -645,6 +646,7 @@ extension PureGpuDesktopEngine {
             let ch: Float = 66
             let cx = colX + colW - cw
             let cy = pillY - ch - 8
+            minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(cx), y: CGFloat(cy), width: CGFloat(cw), height: CGFloat(ch))
             pushSlab(cx, cy, cw, ch, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 20, 0, 12, 0, 0, 0.85, 0)
             pushText("Context window", cx + 12, cy + 20, .sansSmall, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), fullClip, 0)
             let pctStr = "\(Int((ctxFrac * 100).rounded()))%"
@@ -664,6 +666,7 @@ extension PureGpuDesktopEngine {
             let mh: Float = Float(items.count) * 32 + 12
             let mx = colX
             let my = pillY - mh - 8
+            minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(mx), y: CGFloat(my), width: CGFloat(mw), height: CGFloat(mh))
             pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
             for (idx, entry) in items.enumerated() {
                 let ry = my + 6 + Float(idx) * 32
@@ -686,6 +689,7 @@ extension PureGpuDesktopEngine {
             let mh: Float = Float(items.count) * 34 + 12
             let mx = colX + colW - mw
             let my = pillY - mh - 8
+            minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(mx), y: CGFloat(my), width: CGFloat(mw), height: CGFloat(mh))
             pushSlab(mx, my, mw, mh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
             for (idx, item) in items.enumerated() {
                 let ry = my + 6 + Float(idx) * 34
@@ -740,6 +744,7 @@ extension PureGpuDesktopEngine {
         let popW = colW
         let popX = colX
         let popY = anchorBottomY - popH
+        minimalChat.zeronActivePopoverRect = CGRect(x: CGFloat(popX), y: CGFloat(popY), width: CGFloat(popW), height: CGFloat(popH))
 
         // Elevated flat-glass overlay card
         pushSlab(popX, popY, popW, popH, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 14, 26, 0, 12, 0, 0, 0.90, 0)
