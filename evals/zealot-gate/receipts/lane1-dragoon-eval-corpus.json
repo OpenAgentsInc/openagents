@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "zealot.lane1.dragoon-eval-corpus.v1",
+  "generatedAt": "2026-12-27T15:35:01.079Z",
+  "trajectoryId": "dragoon-eval-bugfix-v1",
+  "atifSchemaVersion": "ATIF-v2.0",
+  "manifestSchemaVersion": "openagents.atif-manifest.v1",
+  "examplesCount": 71,
+  "stepCount": 142,
+  "commitsScanned": 1400,
+  "skipped": {
+    "bannedTermsOrEvalPaths": 43,
+    "secretScrubHits": 1,
+    "zliOverlap": 0,
+    "noSourceTestPairOrOversize": 175
+  },
+  "audits": {
+    "ch247BlindFirewall": true,
+    "tb41ConfirmReads": 0,
+    "tb41VaultReads": 0,
+    "anthropicTracesExcluded": true,
+    "exposureLedgerPath": "zealot-exposure-index.zli",
+    "exposureLedgerSha256": "b1a537783e6a6ad5c13fd69491d04396b99d72a3899eaef132f60495d5f4341f",
+    "exposureLedgerEntries": {
+      "sha256": 1213,
+      "minhash13": 1188,
+      "repos": 19,
+      "commits": 4
+    },
+    "plantedLeakSelfTest": {
+      "passed": true,
+      "checks": {
+        "sha": "ExactSha256Overlap",
+        "minhash13": "MinHashJaccardOverlap",
+        "repo": "RepoOverlap",
+        "commit": "CommitOverlap"
+      }
+    },
+    "exposureLeaks": 0,
+    "maxObservedMinhash13BandHits": 0,
+    "secretScrubHits": 0,
+    "hostPathsAnonymized": true
+  },
+  "artifacts": {
+    "atifLog": {
+      "file": "dragoon-eval-bugfix-v1.atif.jsonl",
+      "bytes": 943285,
+      "sha256": "a48e30abe1e09ab8c27f9cdd8abce77af1eb60aecbab1d3f97f4c752a0f689b8"
+    },
+    "manifest": {
+      "file": "manifest.json",
+      "bytes": 820,
+      "sha256": "f70133c19c86658cd4a9e3a383009c8421f3e73623471c3ef5e6f4748a51e828"
+    },
+    "sftPairs": {
+      "file": "dragoon-eval-sft-v1.jsonl",
+      "bytes": 859700,
+      "sha256": "2e7feef850da64334b3355c36413369add82c675a25b80e910e1a7839a445035"
+    }
+  },
+  "runnableTestSample": {
+    "sampled": 5,
+    "passed": 5,
+    "runs": [
+      {
+        "file": "packages/agent/src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts",
+        "passed": true,
+        "durationMs": 1475,
+        "summary": "Test Files  1 passed (1) | Tests  14 passed (14)"
+      },
+      {
+        "file": "packages/agent/src/sandbox/__tests__/pbd03-shims-pins-and-policy.test.ts",
+        "passed": true,
+        "durationMs": 5147,
+        "summary": "Test Files  1 passed (1) | Tests  5 passed (5)"
+      },
+      {
+        "file": "packages/agent/src/psionic-engine/zeratul/__tests__/zeratulWorkingMemory.pbt.test.ts",
+        "passed": true,
+        "durationMs": 1426,
+        "summary": "Test Files  1 passed (1) | Tests  20 passed (20)"
+      },
+      {
+        "file": "packages/agent/src/server/__tests__/mdnsDiscoveryAndDhcpRecovery.test.ts",
+        "passed": true,
+        "durationMs": 1747,
+        "summary": "Test Files  1 passed (1) | Tests  4 passed (4)"
+      },
+      {
+        "file": "packages/agent/tests/oaci-pq2-pq3.test.ts",
+        "passed": true,
+        "durationMs": 4075,
+        "summary": "Test Files  1 passed (1) | Tests  5 passed (5)"
+      }
+    ]
+  }
+}

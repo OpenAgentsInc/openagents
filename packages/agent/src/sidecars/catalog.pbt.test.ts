@@ -15,7 +15,10 @@ import {
   QWEN4_DFLASH2_COMPANION,
   QWEN4_DFLASH2_CONFIG_COMPANION,
   QWEN4_MODEL_CATALOG,
-  QWEN4_RADIXARK_BASE_DFLASH2_BYTES
+  QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
+  DRAGOON_COMPACT_300M_V6_2048CTX_SPEC,
+  ZEALOT_LARGE_350M_V5_SPEC,
+  ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS
 } from "./catalog.ts"
 import {
   mcpServerNeedsAuth,
@@ -114,6 +117,25 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
     for (const c of PSIONIC_COMPANION_CATALOG) {
       expect(c.downloadURL).not.toContain("f8417c127ef82fd30337acd210ea2a89c9f9f65c")
     }
+  })
+
+  it("keeps Zealot-Large 350M v5 FeQ8 & Dragoon 2048ctx specs pinned with valid SHA-256 and quarantine flags", () => {
+    const hex64 = /^[0-9a-f]{64}$/
+    expect(ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS).toHaveLength(6)
+    for (const spec of ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS) {
+      expect(spec.tokenizerSha256).toMatch(hex64)
+      expect(spec.shards.length).toBeGreaterThan(0)
+      const sum = spec.shards.reduce((acc, s) => acc + s.bytes, 0)
+      expect(sum).toBe(spec.totalBytes)
+      for (const s of spec.shards) {
+        expect(s.bytes).toBeGreaterThan(0)
+        expect(s.sha256).toMatch(hex64)
+      }
+    }
+    expect(ZEALOT_LARGE_350M_V5_SPEC.precision).toBe("FeQ8")
+    expect(ZEALOT_LARGE_350M_V5_SPEC.name).toContain("ZQ8L0001")
+    expect(DRAGOON_COMPACT_300M_V6_2048CTX_SPEC.id).toContain("experimental")
+    expect(DRAGOON_COMPACT_300M_V6_2048CTX_SPEC.revision).toContain("quarantined")
   })
 
   it("keeps RECOMMENDED_LOCAL_MCP_CATALOG free of deprecated Linear SSE URLs", () => {

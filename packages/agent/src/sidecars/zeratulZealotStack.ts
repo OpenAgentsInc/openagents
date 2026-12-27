@@ -480,8 +480,10 @@ export function inspectZeratulZealotStackOnDisk(opts: {
   // Inventory staged Phase-2 Zealot 350M specialists (Large, PRM, Embed) on disk
   const extendedZealotModels: string[] = [];
   const extendedCandidates: ReadonlyArray<readonly [string, string]> = [
+    ["zealot-large-350m-q8-v5", path.join(modelsRootDir, "zealot-large-350m-q8-v5", "zealot-large-350m-gate-q8-v5.zq8")],
     ["zealot-large-350m-q8-v4", path.join(modelsRootDir, "zealot-large-350m-q8-v4", "zealot-large-350m-gate-q8-v4.zq8")],
     ["zealot-large-350m-q8-v3", path.join(modelsRootDir, "zealot-large-350m-q8-v3", "zealot-large-350m-gate-q8-v3.zq8")],
+    ["zealot-prm-350m-v42-true2048", path.join(modelsRootDir, "zealot-prm-350m-v42-true2048", "zealot-prm-350m-v42-true2048-q8.zq8")],
     ["zealot-prm-350m-q8-v4.0-lupi-2048", path.join(modelsRootDir, "zealot-prm-350m-q8-v4.0-lupi-2048", "zealot-prm-350m-v40-lupi-2048-q8.zq8")],
     ["zealot-prm-350m-q8-v3.3-lupi", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.3-lupi", "zealot-prm-350m-v33-lupi-q8.zq8")],
     ["zealot-prm-350m-q8-v3.2-onpolicy", path.join(modelsRootDir, "zealot-prm-350m-q8-v3.2-onpolicy", "zealot-prm-350m-v32-onpolicy-q8.zq8")],
@@ -491,7 +493,10 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],
     ["zealot-embed-350m-q8-v3", path.join(modelsRootDir, "zealot-embed-350m-q8-v3")],
     ["zealot-embed-350m-q8-v2", path.join(modelsRootDir, "zealot-embed-350m-q8-v2")],
+    ["dragoon-compact-300m-v5.1-clean", path.join(modelsRootDir, "dragoon-compact-300m-v5.1-clean", "oa.dragoon.compact-300m.v5.1-clean.q8.dq8")],
     ["dragoon-compact-300m-q8-v4", path.join(modelsRootDir, "dragoon-compact-300m-q8-v4", "oa.dragoon.compact-300m.v4.q8.dq8")],
+    ["dragoon-apply-300m-v4-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4-2048ctx", "oa.dragoon.apply-300m.v4-2048ctx.q8.dq8")],
+    ["dragoon-tassadar-300m-v5.1-perfect", path.join(modelsRootDir, "dragoon-tassadar-300m-v5.1-perfect", "oa.dragoon.tassadar-300m.v5.1-perfect.q8.dq8")],
     ["dragoon-tassadar-300m-q8-v3", path.join(modelsRootDir, "dragoon-tassadar-300m-q8-v3", "oa.dragoon.tassadar-300m.v3.q8.dq8")],
     ["dragoon-ui-nav-300m-q8-v1", path.join(modelsRootDir, "dragoon-ui-nav-300m-q8-v1", "oa.dragoon.ui-jarvis-300m.v1.q8.dq8")],
   ];

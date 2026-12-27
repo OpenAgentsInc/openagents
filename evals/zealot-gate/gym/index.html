@@ -962,11 +962,11 @@
         </div>
       </section>
 
-      <!-- 5. CARTRIDGES (ZCT1 v2) -->
-      <section id="view-cartridges" class="view" aria-label="ZCT1 v2 cartridges">
+      <!-- 5. CARTRIDGES (ZCT1 v3.4c / v2) -->
+      <section id="view-cartridges" class="view" aria-label="ZCT1 cartridges">
         <div class="section">
           <div class="section-head">
-            <h2 class="section-title">ZCT1 v2 cartridges</h2>
+            <h2 class="section-title">ZCT1 cartridges</h2>
             <span id="cart-bank-summary" class="mono muted">—</span>
           </div>
           <div class="btn-row" id="cart-preset-row">
@@ -974,16 +974,21 @@
             <button class="btn chip" data-cart-preset="route-deep">Route · Deep</button>
             <button class="btn chip" data-cart-preset="meta-attn">Meta-Attn · Vitest</button>
             <button class="btn chip" data-cart-preset="evidence">Evidence · Rank</button>
-            <button class="btn chip" data-cart-preset="flag-sec">Flag-Sec · Diff</button>
+            <button class="btn chip" data-cart-preset="flag-sec">Flag-Sec · SQLi</button>
+            <button class="btn chip" data-cart-preset="flag-sec-safe">Flag-Sec · Safe</button>
+            <button class="btn chip" data-cart-preset="flag-bug">Flag-Bug · Diff</button>
             <button class="btn chip" data-cart-preset="verify">Verify · Claim</button>
           </div>
           <div class="btn-row">
             <select id="cart-select" class="btn" aria-label="Cartridge">
-              <option value="route">oa.zealot.route.v2</option>
-              <option value="meta-attn">oa.zealot.meta-attn.v2</option>
-              <option value="evidence">oa.zealot.evidence.v2</option>
-              <option value="flag-sec">oa.zealot.flag-sec.v2</option>
-              <option value="verify">oa.zealot.verify.v2</option>
+              <option value="route">oa.zealot.route.v3.4c</option>
+              <option value="verify">oa.zealot.verify.v3.4</option>
+              <option value="flag-sec">oa.zealot.flag-sec.v3.3</option>
+              <option value="flag-bug">oa.zealot.flag-bug.v3.3</option>
+              <option value="evidence">oa.zealot.evidence.v3</option>
+              <option value="meta-attn">oa.zealot.meta-attn.v3</option>
+              <option value="exec-route">oa.zealot.exec-route.v3</option>
+              <option value="select">oa.zealot.select.v3</option>
             </select>
             <label class="muted" style="display:inline-flex;align-items:center;gap:6px;">
               <input type="checkbox" id="chk-cart-superpose" />
@@ -1743,6 +1748,29 @@
           "}"
         ].join("\n")
       },
+      "flag-sec-safe": {
+        cartridge: "flag-sec",
+        query: "",
+        superpose: false,
+        text: [
+          "import { db } from './db';",
+          "export async function getUserSafe(id: string) {",
+          "  return db.query('SELECT * FROM users WHERE id = $1', [id]);",
+          "}"
+        ].join("\n")
+      },
+      "flag-bug": {
+        cartridge: "flag-bug",
+        query: "",
+        superpose: false,
+        text: [
+          "export function average(values: number[]): number {",
+          "  let total = 0;",
+          "  for (let i = 0; i <= values.length; i++) total += values[i];",
+          "  return total / values.length;",
+          "}"
+        ].join("\n")
+      },
       "verify": {
         cartridge: "verify",
         query: "",
@@ -1766,8 +1794,28 @@
     async function refreshCartridgeBank() {
       try {
         const bank = await api("GET", "/api/cartridges");
-        $("cart-bank-summary").textContent = bank.mountedCount + " mounted";
+        const genLabel = bank.packGeneration && bank.packGeneration !== "none" ? bank.packGeneration + " · " : "";
+        $("cart-bank-summary").textContent = genLabel + bank.mountedCount + " mounted";
         $("cart-trunk-meta").textContent = bank.baseTrunkLoaded ? bank.baseTrunk : "fallback trunk";
+        const mountedList = (bank.cartridges && bank.cartridges.length > 0) ? bank.cartridges : (bank.pinned || []);
+        if (mountedList.length > 0) {
+          const prevVal = $("cart-select").value;
+          const aliasFor = (id) => {
+            if (id.includes("exec-route")) return "exec-route";
+            if (id.includes("route")) return "route";
+            if (id.includes("verify")) return "verify";
+            if (id.includes("flag-sec")) return "flag-sec";
+            if (id.includes("flag-bug")) return "flag-bug";
+            if (id.includes("meta-attn")) return "meta-attn";
+            if (id.includes("evidence")) return "evidence";
+            if (id.includes("select")) return "select";
+            return id;
+          };
+          $("cart-select").innerHTML = mountedList.map((c) => `<option value="${esc(aliasFor(c.id))}">${esc(c.id)}</option>`).join("");
+          if ([...$("cart-select").options].some((o) => o.value === prevVal)) {
+            $("cart-select").value = prevVal;
+          }
+        }
         const rows = (bank.cartridges && bank.cartridges.length > 0)
           ? bank.cartridges.map((c) => `
               <tr>
@@ -1799,10 +1847,10 @@
       const payload = { cartridge, superpose };
       if (query) payload.query = query;
       let items = [];
-      if (cartridge === "evidence") {
+      if (cartridge === "evidence" || cartridge === "select") {
         items = raw.split(/\n---\n/).map((s) => s.trim()).filter(Boolean);
         payload.candidates = items;
-      } else if (cartridge === "meta-attn" || cartridge === "flag-sec") {
+      } else if (cartridge === "meta-attn" || cartridge === "flag-sec" || cartridge === "flag-bug") {
         items = raw.split(/\r?\n/);
         payload.lines = items;
       } else {

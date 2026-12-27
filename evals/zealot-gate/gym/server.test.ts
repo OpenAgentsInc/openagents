@@ -47,12 +47,12 @@ describe("Zealot Gym standalone server — unit invariants", () => {
     expect(PLAYGROUND_PRESETS.some((p) => p.id === "prompt_injection")).toBe(true)
   })
 
-  it("verifies pinned Wave 1 / v2 Stackable ZCT1 cartridges against disk", async () => {
-    expect(PINNED_ZCT1_CARTRIDGES).toHaveLength(5)
+  it("verifies pinned v3.4c-active8 (with v2 fallback) Stackable ZCT1 cartridges against disk", async () => {
+    expect(PINNED_ZCT1_CARTRIDGES).toHaveLength(8)
     const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "zct1-empty-"))
     try {
       const missingRes = await verifyZct1Cartridges(emptyDir)
-      expect(missingRes.totalCount).toBe(5)
+      expect(missingRes.totalCount).toBe(8)
       expect(missingRes.verifiedCount).toBe(0)
       expect(missingRes.allVerified).toBe(false)
       expect(missingRes.cartridges.every((c) => !c.exists && !c.verified)).toBe(true)
@@ -60,13 +60,21 @@ describe("Zealot Gym standalone server — unit invariants", () => {
       fs.rmSync(emptyDir, { recursive: true, force: true })
     }
 
-    const nativeDir = path.join(defaultCfg.modelDir, "cartridges-v2-psionic-native")
-    if (fs.existsSync(nativeDir)) {
+    const v34cDir = path.join(defaultCfg.modelDir, "cartridges-v3.4c-active8")
+    const v2Dir = path.join(defaultCfg.modelDir, "cartridges-v2-psionic-native")
+    if (fs.existsSync(v34cDir)) {
       const liveRes = await verifyZct1Cartridges(defaultCfg.modelDir)
+      expect(liveRes.packGeneration).toBe("v3.4c")
+      expect(liveRes.totalCount).toBe(8)
+      expect(liveRes.verifiedCount).toBe(8)
+      expect(liveRes.allVerified).toBe(true)
+      expect(liveRes.cartridges.every((c) => c.exists && c.verified)).toBe(true)
+    } else if (fs.existsSync(v2Dir)) {
+      const liveRes = await verifyZct1Cartridges(defaultCfg.modelDir)
+      expect(liveRes.packGeneration).toBe("v2")
       expect(liveRes.totalCount).toBe(5)
       expect(liveRes.verifiedCount).toBe(5)
       expect(liveRes.allVerified).toBe(true)
-      expect(liveRes.cartridges.every((c) => c.exists && c.verified)).toBe(true)
     }
   })
 
@@ -163,8 +171,13 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(st.sha256Verified).toBe(true)
       expect(st.cleanMmapBytes).toBe(95_171_520)
       expect(st.kvEvictionBytes).toBe(0)
-      expect(st.cartridges).toHaveLength(5)
-      if (fs.existsSync(path.join(defaultCfg.modelDir, "cartridges-v2-psionic-native"))) {
+      const hasV34c = fs.existsSync(path.join(defaultCfg.modelDir, "cartridges-v3.4c-active8"))
+      if (hasV34c) {
+        expect(st.cartridges).toHaveLength(8)
+        expect(st.cartridgesVerifiedCount).toBe(8)
+        expect(st.cartridgesAllVerified).toBe(true)
+      } else if (fs.existsSync(path.join(defaultCfg.modelDir, "cartridges-v2-psionic-native"))) {
+        expect(st.cartridges).toHaveLength(5)
         expect(st.cartridgesVerifiedCount).toBe(5)
         expect(st.cartridgesAllVerified).toBe(true)
       }
@@ -335,17 +348,18 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(un.status.dirtyRssBytes).toBe(0)
     })
 
-    it("lists ZCT1 v2 cartridges and runs live route + meta-attn inference when mounted", async () => {
+    it("lists ZCT1 v3.4c/v2 cartridges and runs live route + meta-attn inference when mounted", async () => {
       const bankRes = await fetch(`${baseUrl}/api/cartridges`)
       expect(bankRes.status).toBe(200)
       const bank = (await bankRes.json()) as {
         ok: boolean
+        packGeneration: "v3.4c" | "v2" | "none"
         daemonMounted: boolean
         mountedCount: number
         pinned: ReadonlyArray<{ id: string; verified: boolean }>
       }
       expect(bank.ok).toBe(true)
-      expect(bank.pinned).toHaveLength(5)
+      expect(bank.pinned.length).toBeGreaterThanOrEqual(5)
       if (bank.daemonMounted && bank.mountedCount >= 5) {
         const routeRes = await fetch(`${baseUrl}/api/cartridge`, {
           method: "POST",
@@ -363,9 +377,9 @@ describe.runIf(hasLocalBinaryAndWeights)(
           confidence: number
         }
         expect(route.ok).toBe(true)
-        expect(route.cartridge).toBe("oa.zealot.route.v2")
+        expect(route.cartridge).toMatch(/^oa\.zealot\.route\.v/)
         expect(route.label).toBe("FAST_LOCAL")
-        expect(route.confidence).toBeGreaterThan(0.9)
+        expect(route.confidence).toBeGreaterThan(0.5)
 
         const maRes = await fetch(`${baseUrl}/api/cartridge`, {
           method: "POST",

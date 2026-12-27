@@ -74,7 +74,74 @@ export interface CartridgeCheck {
   readonly verified: boolean
 }
 
-export const PINNED_ZCT1_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
+export const PINNED_ZCT1_V34C_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
+  {
+    id: "oa.zealot.route.v3.4c",
+    head: "cls_3class",
+    filename: "oa.zealot.route.v3.4c.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.route.v3.4c.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3"
+  },
+  {
+    id: "oa.zealot.verify.v3.4",
+    head: "cls_3class",
+    filename: "oa.zealot.verify.v3.4.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.verify.v3.4.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "96f889b2267bc29c495291e7253d9fffdd38b7bccb0592c05cfdb4493bb32d32"
+  },
+  {
+    id: "oa.zealot.flag-sec.v3.3",
+    head: "line_7class",
+    filename: "oa.zealot.flag-sec.v3.3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.flag-sec.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    expectedSha256: "29a02f740425c916bf0b1f76b7b7703a75570c4041bd7cfa4974b57a0573d55c"
+  },
+  {
+    id: "oa.zealot.flag-bug.v3.3",
+    head: "line_7class",
+    filename: "oa.zealot.flag-bug.v3.3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.flag-bug.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    expectedSha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c"
+  },
+  {
+    id: "oa.zealot.evidence.v3",
+    head: "cand_binary",
+    filename: "oa.zealot.evidence.v3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.evidence.v3.zct1",
+    expectedBytes: 1_748_712,
+    expectedSha256: "e1a0c80d8c0ecea8cb5f126c90d041fac46cf19bdbcc4a5b05f478bb7f069a2f"
+  },
+  {
+    id: "oa.zealot.meta-attn.v3",
+    head: "line_4class",
+    filename: "oa.zealot.meta-attn.v3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.meta-attn.v3.zct1",
+    expectedBytes: 1_751_040,
+    expectedSha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072"
+  },
+  {
+    id: "oa.zealot.exec-route.v3",
+    head: "cls_3class",
+    filename: "oa.zealot.exec-route.v3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.exec-route.v3.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc"
+  },
+  {
+    id: "oa.zealot.select.v3",
+    head: "cand_binary",
+    filename: "oa.zealot.select.v3.zct1",
+    relativePath: "cartridges-v3.4c-active8/oa.zealot.select.v3.zct1",
+    expectedBytes: 1_748_712,
+    expectedSha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0"
+  }
+] as const
+
+export const PINNED_ZCT1_V2_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
   {
     id: "oa.zealot.route.v2",
     head: "cls_3class",
@@ -116,6 +183,8 @@ export const PINNED_ZCT1_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
     expectedSha256: "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2"
   }
 ] as const
+
+export const PINNED_ZCT1_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = PINNED_ZCT1_V34C_CARTRIDGES
 
 export type BackendPreference = "auto" | "metal" | "neon"
 export type PolicyVerdict = "allow" | "prompt" | "block"
@@ -900,7 +969,14 @@ export async function verifyModelBundle(modelDir: string): Promise<{
   }
 }
 
-export async function verifyZct1Cartridges(modelDir: string): Promise<{
+async function verifyCartridgeSpecList(
+  modelDir: string,
+  specs: ReadonlyArray<PinnedCartridgeSpec>,
+  packGeneration: "v3.4c" | "v2",
+  cartridgesSubdir: string
+): Promise<{
+  readonly packGeneration: "v3.4c" | "v2" | "none"
+  readonly cartridgesDir: string | null
   readonly allPresent: boolean
   readonly allVerified: boolean
   readonly verifiedCount: number
@@ -909,7 +985,7 @@ export async function verifyZct1Cartridges(modelDir: string): Promise<{
   readonly cartridges: ReadonlyArray<CartridgeCheck>
 }> {
   const cartridges: CartridgeCheck[] = []
-  for (const spec of PINNED_ZCT1_CARTRIDGES) {
+  for (const spec of specs) {
     const fullPath = path.join(modelDir, spec.relativePath)
     let exists = false
     let bytes = 0
@@ -939,7 +1015,10 @@ export async function verifyZct1Cartridges(modelDir: string): Promise<{
     })
   }
   const verifiedCount = cartridges.filter((c) => c.verified).length
+  const dirPath = path.join(modelDir, cartridgesSubdir)
   return {
+    packGeneration: verifiedCount > 0 ? packGeneration : "none",
+    cartridgesDir: verifiedCount > 0 && fs.existsSync(dirPath) ? dirPath : null,
     allPresent: cartridges.every((c) => c.exists),
     allVerified: verifiedCount === cartridges.length,
     verifiedCount,
@@ -947,6 +1026,37 @@ export async function verifyZct1Cartridges(modelDir: string): Promise<{
     totalBytes: cartridges.reduce((acc, c) => acc + c.bytes, 0),
     cartridges
   }
+}
+
+export async function verifyZct1Cartridges(modelDir: string): Promise<{
+  readonly packGeneration: "v3.4c" | "v2" | "none"
+  readonly cartridgesDir: string | null
+  readonly allPresent: boolean
+  readonly allVerified: boolean
+  readonly verifiedCount: number
+  readonly totalCount: number
+  readonly totalBytes: number
+  readonly cartridges: ReadonlyArray<CartridgeCheck>
+}> {
+  const v34c = await verifyCartridgeSpecList(
+    modelDir,
+    PINNED_ZCT1_V34C_CARTRIDGES,
+    "v3.4c",
+    "cartridges-v3.4c-active8"
+  )
+  if (v34c.allVerified || v34c.verifiedCount > 0) {
+    return v34c
+  }
+  const v2 = await verifyCartridgeSpecList(
+    modelDir,
+    PINNED_ZCT1_V2_CARTRIDGES,
+    "v2",
+    "cartridges-v2-psionic-native"
+  )
+  if (v2.verifiedCount > 0) {
+    return v2
+  }
+  return v34c
 }
 
 async function sampleProcessRssBytes(pid: number | undefined): Promise<number> {
@@ -1175,6 +1285,7 @@ class ZealotDaemonController {
       sha256Verified: bundle.allVerified,
       artifacts: bundle.artifacts,
       cartridges: cartridgeBundle.cartridges,
+      cartridgePackGeneration: cartridgeBundle.packGeneration,
       cartridgesVerifiedCount: cartridgeBundle.verifiedCount,
       cartridgesAllVerified: cartridgeBundle.allVerified,
       cartridgesTotalBytes: cartridgeBundle.totalBytes,
@@ -1208,10 +1319,12 @@ class ZealotDaemonController {
       await this.unload()
     }
 
+    const cartridgeBundle = await verifyZct1Cartridges(this.cfg.modelDir)
     const t0 = performance.now()
     const args = [
       "--model",
       this.cfg.modelDir,
+      ...(cartridgeBundle.cartridgesDir ? ["--cartridges-dir", cartridgeBundle.cartridgesDir] : []),
       "--host",
       "127.0.0.1",
       "--port",
@@ -2141,6 +2254,7 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
         const rawCartridges = daemonInfo?.cartridges ?? []
         sendJson(res, 200, {
           ok: true,
+          packGeneration: pinnedCheck.packGeneration,
           daemonMounted: daemonInfo !== null && daemonInfo.ok === true,
           baseTrunkLoaded: daemonInfo?.base_trunk_loaded === true,
           baseTrunk: daemonInfo?.base_trunk_loaded
@@ -2162,10 +2276,17 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
           candidates?: ReadonlyArray<string>
           superpose?: boolean
         }>(req)
-        const cartridge = String(body.cartridge ?? "").trim()
+        let cartridge = String(body.cartridge ?? "").trim()
         if (!cartridge) {
           sendJson(res, 400, { error: "Missing cartridge id or alias" })
           return
+        }
+        if (!cartridge.startsWith("oa.zealot.")) {
+          const pinnedCheck = await verifyZct1Cartridges(cfg.modelDir)
+          const normalized = cartridge.replace(/_/g, "-")
+          const seg = `.${normalized}.`
+          const exact = pinnedCheck.cartridges.find((c) => c.id.includes(seg))
+          if (exact) cartridge = exact.id
         }
         const payload: Record<string, unknown> = { cartridge }
         if (typeof body.text === "string") payload.text = body.text
