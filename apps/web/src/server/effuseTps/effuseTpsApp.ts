@@ -209,6 +209,16 @@ export function createEffuseTpsApp(options: CreateEffuseTpsAppOptions): DefinedE
     config: {
       assetVersion: options.assetVersion ?? EFFUSE_TPS_ASSET_VERSION
     },
+    middleware: {
+      trustedHosts: [
+        "openagents.com",
+        "*.openagents.com",
+        "*.a.run.app",
+        "localhost",
+        "127.0.0.1",
+        "[::1]"
+      ]
+    },
     themes: {
       defaultTheme: "darklit"
     },

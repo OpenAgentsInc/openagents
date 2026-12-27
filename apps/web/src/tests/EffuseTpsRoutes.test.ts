@@ -112,7 +112,11 @@ describe("Effuse Tokens/sec Observatory Separate Routes (/effuse/tps/*)", () => 
       ["/effuse/tps/usage", "EffuseTpsUsage", "effuse-tps-usage"],
       ["/effuse/tps/fleet", "EffuseTpsFleet", "effuse-tps-fleet"]
     ] as const) {
-      const res = await app.handle(new Request(`http://localhost${pathname}`))
+      const res = await app.handle(
+        new Request(`https://openagents.com${pathname}`, {
+          headers: { host: "openagents.com" }
+        })
+      )
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("text/html")
       expect(res.headers.get("vary")).toBe("X-Effuse")
