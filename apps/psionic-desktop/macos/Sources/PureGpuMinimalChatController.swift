@@ -79,11 +79,22 @@ final class PureGpuMinimalChatState {
     var copiedCodeAt: [String: Double] = [:]
     var codeWrapDisabled: Set<String> = []
 
-    // Zeron ZGX composer & popover state
+    struct ZeronInnerScrollState {
+        var scrollY: Float = 0
+        var maxScrollY: Float = 0
+        var isFollowingTail: Bool = true
+        var rect: CGRect = .zero
+    }
+
+    // Zeron ZGX composer, popover & Activity Group fold/scroll state (`activity.luau`)
     var zeronAddMenuOpen: Bool = false
     var zeronModelMenuOpen: Bool = false
     var zeronContextHoverOpen: Bool = false
     var zeronComposerH: Float = 49.0
+    var zeronActivityGroupOpen: [String: Bool] = [:]
+    var zeronActivityGroupAnim: [String: Float] = [:]
+    var zeronInnerScrolls: [String: ZeronInnerScrollState] = [:]
+    var zeronWrappedLineCache: [String: (len: Int, width: Float, lines: [String])] = [:]
 
     func toggleCodeWrap(slot: Int) {
         guard let entry = liveCopyPayloads[slot] else { return }
@@ -118,6 +129,10 @@ final class PureGpuMinimalChatState {
         self.demoStage = startDemoScript ? .fadeIn : .complete
         self.liveCopyPayloads.removeAll(keepingCapacity: true)
         self.parsedLiveCache.removeAll(keepingCapacity: true)
+        self.zeronActivityGroupOpen.removeAll(keepingCapacity: true)
+        self.zeronActivityGroupAnim.removeAll(keepingCapacity: true)
+        self.zeronInnerScrolls.removeAll(keepingCapacity: true)
+        self.zeronWrappedLineCache.removeAll(keepingCapacity: true)
         self.tableLayoutCache.removeAll(keepingCapacity: true)
         self.zeronAddMenuOpen = false
         self.zeronModelMenuOpen = false
@@ -323,6 +338,10 @@ extension PureGpuDesktopEngine {
         minimalChat.messages.removeAll(keepingCapacity: true)
         minimalChat.parsedLiveCache.removeAll(keepingCapacity: true)
         minimalChat.tableLayoutCache.removeAll(keepingCapacity: true)
+        minimalChat.zeronActivityGroupOpen.removeAll(keepingCapacity: true)
+        minimalChat.zeronActivityGroupAnim.removeAll(keepingCapacity: true)
+        minimalChat.zeronInnerScrolls.removeAll(keepingCapacity: true)
+        minimalChat.zeronWrappedLineCache.removeAll(keepingCapacity: true)
         fenixPendingContextForDaemon.removeAll(keepingCapacity: true)
         minimalChat.scrollY = 0
         minimalChat.isFollowingTail = true
@@ -735,6 +754,40 @@ extension PureGpuDesktopEngine {
             minimalChat.sendFlashAnim = max(0, minimalChat.sendFlashAnim - dt * 4.5)
         }
 
+        // Smooth 200ms Zeron Activity Group fold/unfold animation (`activity.luau:78` FOLD = 200ms)
+        if minimalChat.mode == .live && !zeratulItems.isEmpty {
+            var idx = 0
+            while idx < zeratulItems.count {
+                let k = zeratulItems[idx].kind
+                if k == .thinking || k == .tool || k == .diff {
+                    let startIdx = idx
+                    var anyRunning = false
+                    while idx < zeratulItems.count {
+                        let tk = zeratulItems[idx].kind
+                        if tk != .thinking && tk != .tool && tk != .diff { break }
+                        if zeratulItems[idx].isStreaming || (tk == .tool && zeratulItems[idx].toolStatus == "running") {
+                            anyRunning = true
+                        }
+                        idx += 1
+                    }
+                    let isTrailing = (idx == zeratulItems.count)
+                    let isLive = (zeratulTurnStatus == "running" && isTrailing) || anyRunning
+                    let gKey = zeratulItems[startIdx].id
+                    let isOpen = minimalChat.zeronActivityGroupOpen[gKey] ?? isLive
+                    let target: Float = isOpen ? 1.0 : 0.0
+                    let cur = minimalChat.zeronActivityGroupAnim[gKey] ?? target
+                    if reducedMotion || abs(target - cur) < 0.004 {
+                        minimalChat.zeronActivityGroupAnim[gKey] = target
+                    } else {
+                        let alpha = min(1.0, 1.0 - exp(-dt * 18.0))
+                        minimalChat.zeronActivityGroupAnim[gKey] = cur + (target - cur) * alpha
+                    }
+                } else {
+                    idx += 1
+                }
+            }
+        }
+
         // Advance any active greeting / demo streaming message
         var anyMessageStreaming = false
         for i in minimalChat.messages.indices where minimalChat.messages[i].isStreaming {
@@ -840,6 +893,9 @@ extension PureGpuDesktopEngine {
         let reveal = minimalChat.revealAnim
         let fadeA = reveal
         minimalChat.liveCopyPayloads.removeAll(keepingCapacity: true)
+        for k in minimalChat.zeronInnerScrolls.keys {
+            minimalChat.zeronInnerScrolls[k]?.rect = .zero
+        }
         var nextCopySlot = 0
 
         // ---- Quiet Zeron Dark macOS Window Drag Bar (#0e0e10 + hairline + centered grab pill) ----
@@ -1146,16 +1202,7 @@ extension PureGpuDesktopEngine {
                 metricsSummary: String,
                 copiedAt: Double?
             )
-            case collapsibleActivity(
-                itemIndex: Int,
-                kind: ZeratulNodeKind,
-                title: String,
-                bodyLines: [String],
-                isWorking: Bool,
-                isOk: Bool,
-                expanded: Bool,
-                expandAnim: Float
-            )
+            case activityGroup(ZeronActivityGroupData)
             case errorLine(text: String)
             case lockPrompt(ZeratulLockConflictPrompt)
             case approvalCard(index: Int, approval: ZeratulLiveApproval)
@@ -1202,10 +1249,13 @@ extension PureGpuDesktopEngine {
             if let lp = lockConflictPrompt {
                 nodes.append(.lockPrompt(lp))
             }
-            for (zIdx, item) in zeratulItems.enumerated() {
+            var zIdx = 0
+            while zIdx < zeratulItems.count {
+                let item = zeratulItems[zIdx]
                 switch item.kind {
                 case .user:
                     nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
+                    zIdx += 1
                 case .assistant:
                     let blocks = parseLiveMarkdownIntoMinimalBlocks(itemId: item.id, text: item.text)
                     let total = countBlockUnits(blocks)
@@ -1227,49 +1277,21 @@ extension PureGpuDesktopEngine {
                         metricsSummary: summary,
                         copiedAt: item.copiedAt
                     ))
-                case .thinking:
-                    let lbl = item.isStreaming ? "Reasoning…" : "Reasoned"
-                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .sansSmall) : []
-                    nodes.append(.collapsibleActivity(
-                        itemIndex: zIdx,
-                        kind: .thinking,
-                        title: lbl,
-                        bodyLines: lines,
-                        isWorking: item.isStreaming,
-                        isOk: !item.isStreaming,
-                        expanded: item.expanded,
-                        expandAnim: item.expandAnim
-                    ))
-                case .tool:
-                    let summary = item.toolSummary.isEmpty ? item.toolName : "\(item.toolName) · \(item.toolSummary)"
-                    let clipped = summary.count > 68 ? String(summary.prefix(67)) + "…" : summary
-                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .monoStat) : []
-                    nodes.append(.collapsibleActivity(
-                        itemIndex: zIdx,
-                        kind: .tool,
-                        title: clipped,
-                        bodyLines: lines,
-                        isWorking: item.isStreaming,
-                        isOk: item.toolStatus == "ok",
-                        expanded: item.expanded,
-                        expandAnim: item.expandAnim
-                    ))
-                case .diff:
-                    let fname = (item.diffFilePath as NSString).lastPathComponent
-                    let lbl = "Edited \(fname)  +\(item.diffAdded) -\(item.diffRemoved)"
-                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .monoStat) : []
-                    nodes.append(.collapsibleActivity(
-                        itemIndex: zIdx,
-                        kind: .diff,
-                        title: lbl,
-                        bodyLines: lines,
-                        isWorking: false,
-                        isOk: true,
-                        expanded: item.expanded,
-                        expandAnim: item.expandAnim
-                    ))
+                    zIdx += 1
+                case .thinking, .tool, .diff:
+                    var slice: [(index: Int, item: ZeratulTranscriptItem)] = []
+                    while zIdx < zeratulItems.count {
+                        let ak = zeratulItems[zIdx].kind
+                        if ak != .thinking && ak != .tool && ak != .diff { break }
+                        slice.append((index: zIdx, item: zeratulItems[zIdx]))
+                        zIdx += 1
+                    }
+                    let isTrailing = (zIdx == zeratulItems.count)
+                    let group = buildZeronActivityGroup(slice: slice, isTrailing: isTrailing, colW: colW)
+                    nodes.append(.activityGroup(group))
                 case .error:
                     nodes.append(.errorLine(text: item.text))
+                    zIdx += 1
                 }
             }
             // Live approvals are docked directly into the Zeron composer header (only overflow >1 renders in stream)
@@ -1321,12 +1343,10 @@ extension PureGpuDesktopEngine {
                 }
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
-            case .collapsibleActivity(_, _, _, let bodyLines, _, _, _, let expandAnim):
-                let hdrH: Float = 30
-                let fullBodyH: Float = bodyLines.isEmpty ? 0 : (Float(bodyLines.count) * 17.5 + 22.0)
-                let h = hdrH + fullBodyH * expandAnim
+            case .activityGroup(let group):
+                let h = measureZeronActivityGroup(group)
                 measuredHeights.append(h)
-                totalContentH += h + 10
+                totalContentH += h + 12
             case .errorLine(let txt):
                 let toks = makeProseTokens(txt)
                 let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
@@ -1347,9 +1367,13 @@ extension PureGpuDesktopEngine {
             totalContentH += 94
         }
 
+        let trailingIsLiveActivity: Bool = {
+            if case .activityGroup(let g) = nodes.last, g.isLive { return true }
+            return false
+        }()
         let showLiveWorkingPulse =
             (minimalChat.mode == .demo && minimalChat.demoStage == .waitingBeforeCodeReply) ||
-            (minimalChat.mode == .live && zeratulTurnStatus == "running" && zeratulItems.last?.isStreaming != true)
+            (minimalChat.mode == .live && zeratulTurnStatus == "running" && zeratulItems.last?.isStreaming != true && !trailingIsLiveActivity)
         if showLiveWorkingPulse {
             totalContentH += 34
         }
@@ -1370,7 +1394,7 @@ extension PureGpuDesktopEngine {
             let nodeH = measuredHeights[ni]
             let stepGap: Float
             switch node {
-            case .collapsibleActivity: stepGap = 10
+            case .activityGroup: stepGap = 12
             case .errorLine: stepGap = 14
             default: stepGap = msgGap
             }
@@ -1584,92 +1608,18 @@ extension PureGpuDesktopEngine {
                     }
                 }
 
-            case .collapsibleActivity(let itemIndex, let kind, let title, let bodyLines, let isWorking, let isOk, let expanded, let expandAnim):
-                // Zeron ZGX Activity Tree (`activity.luau` + `tree_line.luau` Kind 14 + `tool_detail.luau` Kind 12)
-                let nextIsActivity: Bool = (ni + 1 < nodes.count) && {
-                    if case .collapsibleActivity = nodes[ni + 1] { return true }
-                    return false
-                }()
-                let prevIsActivity: Bool = (ni > 0) && {
-                    if case .collapsibleActivity = nodes[ni - 1] { return true }
-                    return false
-                }()
-                let inTree = prevIsActivity || nextIsActivity
-                let treeIndent: Float = inTree ? 22.0 : 0.0
-                let rowX = colX + treeIndent
-                let rowMaxW = colW - treeIndent
-                let hdrH: Float = 30
-                let isHov = (currentHoveredHit == .zeratulToggle(itemIndex))
-
-                if inTree {
-                    let branchMode: Float = nextIsActivity ? 1.0 : 0.0
-                    pushSlab(colX, curY, 22, nodeH + (nextIsActivity ? stepGap : 0), streamClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, fadeA), 0, 0, 0, 14, branchMode, 15.0, 0, 0)
-                }
-
-                let collapsedW = min(rowMaxW, atlas.measureWidth(title, style: .sansSmall) + 56)
-                let cardW = collapsedW + (rowMaxW - collapsedW) * expandAnim
-
-                if expandAnim > 0.01 {
-                    pushSlab(rowX, curY, cardW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 10, 0, isHov ? 0.12 : 0, 12, 0, 0, 0.9, 0)
-                } else if isHov {
-                    pushSlab(rowX, curY, cardW, hdrH, streamClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 7, 0, 0, 12, 0, 0, 0, 0)
-                }
-
-                if isWorking {
-                    pushSlab(rowX + 8, curY + 7, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
-                } else {
-                    let icon: ZeronIconId
-                    let iconCol: SIMD4<Float>
-                    switch kind {
-                    case .thinking: icon = .sparkle; iconCol = ZeronDark.accent
-                    case .diff:     icon = .pen; iconCol = ZeronDark.success
-                    default:
-                        let lowerTitle = title.lowercased()
-                        if lowerTitle.hasPrefix("read") { icon = .document }
-                        else if lowerTitle.hasPrefix("grep") || lowerTitle.hasPrefix("glob") || lowerTitle.hasPrefix("search") { icon = .search }
-                        else if lowerTitle.hasPrefix("edit") || lowerTitle.hasPrefix("write") { icon = .pen }
-                        else { icon = .terminal }
-                        iconCol = isOk ? ZeronDark.textSecondary : ZeronDark.danger
-                    }
-                    pushSlab(rowX + 9, curY + 8, 14, 14, streamClip, .zero, ZeronDark.withAlpha(iconCol, fadeA), 0, 0, 0, 15, icon.rawValue, 0, 0, 0)
-                }
-
-                let titleClip = SIMD4<Float>(rowX + 28, curY, rowX + cardW - 26, curY + hdrH)
-                pushText(title, rowX + 28, curY + 19.0, .sansSmall, ZeronDark.withAlpha(isHov || expanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), titleClip, 0)
-                let chevAngle: Float = expandAnim * (Float.pi * 0.5)
-                pushSlab(rowX + cardW - 20, curY + 9, 12, 12, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
-                registerHit(.zeratulToggle(itemIndex), rowX, curY, cardW, hdrH, .button, "Toggle \(title)")
-
-                if expandAnim > 0.005 && !bodyLines.isEmpty {
-                    let bodyTop = curY + hdrH
-                    let bodyH = max(0, nodeH - hdrH)
-                    let bodyClip = SIMD4<Float>(
-                        max(streamClip.x, rowX + 6),
-                        max(streamClip.y, bodyTop + 2),
-                        min(streamClip.z, rowX + cardW - 6),
-                        min(streamClip.w, curY + nodeH - 4)
-                    )
-                    if bodyClip.w > bodyClip.y && bodyH > 6 {
-                        let ba = expandAnim * fadeA
-                        pushSlab(rowX + 6, bodyTop + 2, cardW - 12, max(1, bodyH - 8), streamClip, ZeronDark.withAlpha(ZeronDark.wellSunken, ba), ZeronDark.withAlpha(ZeronDark.borderSubtle, ba), 7, 0, 0, 12, 0, 0, 0.85, 0)
-                        let lineStyle: Cui3dGlyphAtlas.Style = (kind == .thinking) ? .sansSmall : .monoStat
-                        for (li, line) in bodyLines.enumerated() {
-                            let ly = bodyTop + 19.0 + Float(li) * 17.5
-                            if ly - 14 > bodyClip.w { break }
-                            let lCol: SIMD4<Float>
-                            if kind == .diff && line.hasPrefix("+") {
-                                pushSlab(rowX + 8, ly - 12.5, cardW - 16, 16.5, bodyClip, ZeronDark.withAlpha(ZeronDark.successWash, ba), .zero, 3, 0, 0, 6, 0, 0, 0, 0)
-                                lCol = ZeronDark.withAlpha(ZeronDark.success, 0.94 * ba)
-                            } else if kind == .diff && line.hasPrefix("-") {
-                                pushSlab(rowX + 8, ly - 12.5, cardW - 16, 16.5, bodyClip, ZeronDark.withAlpha(ZeronDark.dangerWash, ba), .zero, 3, 0, 0, 6, 0, 0, 0, 0)
-                                lCol = ZeronDark.withAlpha(ZeronDark.danger, 0.94 * ba)
-                            } else {
-                                lCol = ZeronDark.withAlpha(ZeronDark.textSecondary, 0.92 * ba)
-                            }
-                            pushText(line, rowX + 14, ly, lineStyle, lCol, bodyClip, 0)
-                        }
-                    }
-                }
+            case .activityGroup(let group):
+                renderZeronActivityGroup(
+                    group,
+                    colX: colX,
+                    colW: colW,
+                    curY: curY,
+                    fadeA: fadeA,
+                    streamClip: streamClip,
+                    pushSlab: pushSlab,
+                    pushText: pushText,
+                    registerHit: registerHit
+                )
 
             case .errorLine(let txt):
                 pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 10, 0, 0, 12, 0, 0, 0.85, 0)

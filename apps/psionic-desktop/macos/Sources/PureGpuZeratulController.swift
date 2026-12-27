@@ -842,8 +842,8 @@ extension PureGpuDesktopEngine {
                     kind: .thinking,
                     title: "Zeratul · Reasoning",
                     text: delta,
-                    expanded: !isHydration,
-                    expandAnim: isHydration ? 0.0 : 1.0,
+                    expanded: false,
+                    expandAnim: 0.0,
                     isStreaming: true,
                     startedAt: stamp
                 ))
@@ -1015,7 +1015,8 @@ extension PureGpuDesktopEngine {
                     if ln.hasPrefix("+") && !ln.hasPrefix("+++") { added += 1 }
                     else if ln.hasPrefix("-") && !ln.hasPrefix("---") { removed += 1 }
                 }
-                let fp = extracted.isEmpty ? name : extracted
+                let prevSummary = zeratulItems.first(where: { $0.id == cid })?.toolSummary ?? ""
+                let fp = !extracted.isEmpty ? extracted : (!prevSummary.isEmpty ? prevSummary : name)
                 if let idx = zeratulItems.firstIndex(where: { $0.id == cid }) {
                     zeratulItems.remove(at: idx)
                 }
@@ -1027,8 +1028,8 @@ extension PureGpuDesktopEngine {
                     diffFilePath: fp,
                     diffAdded: added,
                     diffRemoved: removed,
-                    expanded: true,
-                    expandAnim: 1.0,
+                    expanded: false,
+                    expandAnim: 0.0,
                     startedAt: stamp
                 ))
             } else {
@@ -1099,15 +1100,18 @@ extension PureGpuDesktopEngine {
             zeratulItems[idx].toolName = name
             if !summary.isEmpty { zeratulItems[idx].toolSummary = summary }
             zeratulItems[idx].toolStatus = status
+            zeratulItems[idx].isStreaming = (status == "running")
             if !output.isEmpty { zeratulItems[idx].toolOutput = output }
             zeratulItems[idx].layoutWidth = 0
             return
         }
 
-        // Coalesce consecutive exploratory Read/Glob/Grep/List tool bursts via #authority Coax!
+        // Coalesce consecutive exploratory Read/Glob/Grep/List tool bursts via #authority Coax
+        // (never swallow bash/edit/write commands into an exploratory burst!)
         if let lastIdx = zeratulItems.indices.last,
            zeratulItems[lastIdx].kind == .tool,
            cui3d_bridge_zeratul_is_exploratory_tool(Self.mapZeratulToolCode(zeratulItems[lastIdx].toolName)),
+           cui3d_bridge_zeratul_is_exploratory_tool(nextCode),
            cui3d_bridge_zeratul_should_coalesce_burst(CUI3D_ZTURN_TOOL_BURST, nextCode)
         {
             zeratulItems[lastIdx].burstIds.insert(id)
@@ -1116,6 +1120,7 @@ extension PureGpuDesktopEngine {
             zeratulItems[lastIdx].toolName = name
             zeratulItems[lastIdx].toolSummary = summary
             zeratulItems[lastIdx].toolStatus = status
+            zeratulItems[lastIdx].isStreaming = (status == "running")
             if !output.isEmpty {
                 zeratulItems[lastIdx].toolOutput = output
             }
@@ -1124,7 +1129,7 @@ extension PureGpuDesktopEngine {
             return
         }
 
-        let initExpanded = (nextCode == CUI3D_ZTOOL_BASH)
+        // Zeron ZGX `activity.luau`: tool calls are ALWAYS collapsed by default (`CALLS_OPEN = {}`)
         let title = summary.isEmpty ? name : "\(name) · \(String(summary.prefix(48)))"
         zeratulItems.append(ZeratulTranscriptItem(
             id: id,
@@ -1138,8 +1143,9 @@ extension PureGpuDesktopEngine {
             burstCount: 1,
             burstIds: [id],
             burstSteps: [stepLine],
-            expanded: initExpanded,
-            expandAnim: initExpanded ? 1.0 : 0.0,
+            expanded: false,
+            expandAnim: 0.0,
+            isStreaming: (status == "running"),
             startedAt: stamp
         ))
     }

@@ -1344,18 +1344,56 @@ private func runSelfTest(args: [String]) -> Int32 {
             liveMc.enterMinimalChat(mode: .live, startDemoScript: false)
             liveMc.ingestDaemonEventBatch([
                 #"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Write a tiny factorial in TypeScript"}"#,
-                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking edge case n <= 1 and writing a concise TypeScript arrow function."}}"#,
-                #"{"seq":3,"timestamp":"2026-12-26T14:51:36.200Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#,
-                ###"{"seq":4,"timestamp":"2026-12-26T14:51:36.300Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"## main...origin/main"}}"###,
-                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green."}}"#,
-                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green.","usage":{"inputTokens":1840,"outputTokens":88},"metrics":{"tokensPerSecond":96.2,"outputTokens":88,"elapsedMs":910,"ttftMs":220}}}"#,
-                #"{"seq":7,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
+                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Step 1: Checking edge case n <= 1 and inspecting repository structure.\nStep 2: Verifying shift sequence modulo 26 for interleaved keys.\nStep 3: Testing even indices (0, 2, 4, ...) and odd indices (1, 3, 5, ...).\nStep 4: Confirming non-alpha character preservation across ciphertext.\nStep 5: Checking case preservation on uppercase and lowercase letters.\nStep 6: Verifying TypeScript arrow function handles n = 0 and n = 1.\nStep 7: Running git status and checking test suite baseline.\nStep 8: Ready to write clean solution and verify output."}}"#,
+                #"{"seq":3,"timestamp":"2026-12-26T14:51:36.180Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t0","name":"read","rawArgs":"{\"path\":\"packages/shared/src/tbench-workbench.ts\"}"}}"#,
+                #"{"seq":4,"timestamp":"2026-12-26T14:51:36.220Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t0","name":"read","ok":true,"preview":"export const TBENCH_WORKBENCH_TASKS = [...]"}}"#,
+                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.250Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb && ls -la packages/\"}"}}"#,
+                ###"{"seq":6,"timestamp":"2026-12-26T14:51:36.320Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"## main...origin/main\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14"}}"###,
+                #"{"seq":7,"timestamp":"2026-12-26T14:51:36.360Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t2","name":"edit","rawArgs":"{\"path\":\"src/fact.ts\"}"}}"#,
+                ###"{"seq":8,"timestamp":"2026-12-26T14:51:36.410Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t2","name":"edit","ok":true,"preview":"-export const fact = (n: number) => n\n+export const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)"}}"###,
+                #"{"seq":9,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green."}}"#,
+                #"{"seq":10,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"**psionic-mobile — Build 33 (v0.7.0)**\n\n| Check | Status |\n|-------|--------|\n| TypeScript | Clean (`tsc --noEmit` exit 0) |\n| Tests | 27 files / 122 tests — all passing (3.67s) |\n| Git | No uncommitted changes |\n| Latest commit | `6e3bc89072` — OARP1 compressed repo pack, CoW overlay, 1-HTTP GitHub sync & bundled OpenAgents demo |\n\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nStatus: Green.","usage":{"inputTokens":1840,"outputTokens":88},"metrics":{"tokensPerSecond":96.2,"outputTokens":88,"elapsedMs":910,"ttftMs":220}}}"#,
+                #"{"seq":11,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
             ], isHydration: false)
-            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 20)
+            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 25)
 
-            // Click Reasoned pill to expand reasoning drawer & click Info pill to expand TTFT/tok/s drawer
+            // 1. Verify exact Zeron `activity.luau`: tool & diff items start collapsed (`!expanded`) AND completed group auto-collapses to 26pt summary header
+            let toolsDefaultCollapsedOk = liveMc.zeratulItems
+                .filter { $0.kind == .tool || $0.kind == .diff }
+                .allSatisfy { !$0.expanded && $0.expandAnim < 0.05 }
+            var groupToggleOk = false
+            if let firstAct = liveMc.zeratulItems.first(where: { $0.kind == .thinking || $0.kind == .tool || $0.kind == .diff }) {
+                let gKey = firstAct.id
+                let collapsedByDefault = (liveMc.minimalChat.zeronActivityGroupAnim[gKey] ?? 1.0) < 0.05
+                let gRect = liveMc.rect(for: .zeronActivityGroup(gKey))
+                if !gRect.isEmpty {
+                    let pt = CGPoint(x: gRect.midX, y: gRect.midY)
+                    liveMc.handleMouseDown(at: pt)
+                    liveMc.handleMouseUp(at: pt)
+                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
+                    groupToggleOk = collapsedByDefault && (liveMc.minimalChat.zeronActivityGroupAnim[gKey] ?? 0.0) > 0.95
+                }
+            }
+
+            // 2. Verify fixed-height scrollable Reasoning inner viewport:
+            //    - Starts auto-following tail (scrollY == maxScrollY > 0)
+            //    - Scrolling UP inside reasoning breaks inner autoscroll (isFollowingTail == false, scrollY decreases)
+            //    - Scrolling back DOWN to bottom re-engages autoscroll (isFollowingTail == true)
+            var reasoningScrollOk = false
             var reasoningExpandedOk = false
             if let rIdx = liveMc.zeratulItems.firstIndex(where: { $0.kind == .thinking }) {
+                let rId = liveMc.zeratulItems[rIdx].id
+                if let before = liveMc.minimalChat.zeronInnerScrolls[rId], before.maxScrollY > 5.0 && !before.rect.isEmpty {
+                    let center = CGPoint(x: before.rect.midX, y: before.rect.midY)
+                    let startedAtTail = before.isFollowingTail && abs(before.scrollY - before.maxScrollY) < 2.0
+                    liveMc.handleScroll(deltaYPt: 40.0, at: center, viewportWidthPt: Float(viewport.width))
+                    let afterUp = liveMc.minimalChat.zeronInnerScrolls[rId]
+                    let brokeFollow = (afterUp?.isFollowingTail == false) && ((afterUp?.scrollY ?? before.scrollY) < before.scrollY - 5.0)
+                    liveMc.handleScroll(deltaYPt: -120.0, at: center, viewportWidthPt: Float(viewport.width))
+                    let afterDown = liveMc.minimalChat.zeronInnerScrolls[rId]
+                    let resumedFollow = (afterDown?.isFollowingTail == true)
+                    reasoningScrollOk = startedAtTail && brokeFollow && resumedFollow
+                }
                 let rRect = liveMc.rect(for: .zeratulToggle(rIdx))
                 if !rRect.isEmpty {
                     let pt = CGPoint(x: rRect.midX, y: rRect.midY)
@@ -1363,6 +1401,18 @@ private func runSelfTest(args: [String]) -> Int32 {
                     liveMc.handleMouseUp(at: pt)
                     _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
                     reasoningExpandedOk = liveMc.zeratulItems[rIdx].expanded && liveMc.zeratulItems[rIdx].expandAnim > 0.95
+                }
+            }
+            var toolCompactExpandOk = false
+            if let tIdx = liveMc.zeratulItems.firstIndex(where: { $0.kind == .tool && $0.toolName == "bash" }) {
+                let collapsedRect = liveMc.rect(for: .zeratulToggle(tIdx))
+                let collapsedHeightOk = !collapsedRect.isEmpty && collapsedRect.height <= 28.0
+                if !collapsedRect.isEmpty {
+                    let pt = CGPoint(x: collapsedRect.midX, y: collapsedRect.midY)
+                    liveMc.handleMouseDown(at: pt)
+                    liveMc.handleMouseUp(at: pt)
+                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
+                    toolCompactExpandOk = collapsedHeightOk && liveMc.zeratulItems[tIdx].expanded && liveMc.zeratulItems[tIdx].expandAnim > 0.95
                 }
             }
             var infoExpandedOk = false
@@ -1377,6 +1427,8 @@ private func runSelfTest(args: [String]) -> Int32 {
                 }
             }
 
+            liveMc.minimalChat.isFollowingTail = false
+            liveMc.minimalChat.scrollY = 0
             let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
             if !outLiveMinimalPng.isEmpty, let liveRender {
                 try? writeBGRA8ToPNG(rawBGRA: liveRender.rawBGRA, widthPx: liveRender.widthPx, heightPx: liveRender.heightPx, outPath: outLiveMinimalPng)
@@ -1391,7 +1443,11 @@ private func runSelfTest(args: [String]) -> Int32 {
                     entry.layout.height > 120
             }
             liveMinimalOk = (liveRender != nil) &&
+                toolsDefaultCollapsedOk &&
+                groupToggleOk &&
+                reasoningScrollOk &&
                 reasoningExpandedOk &&
+                toolCompactExpandOk &&
                 infoExpandedOk &&
                 liveTableParsedOk &&
                 !liveMc.minimalChat.liveCopyPayloads.isEmpty &&

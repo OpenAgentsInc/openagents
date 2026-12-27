@@ -219,6 +219,7 @@ swiftc -O \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuTBenchWorkbench.swift" \
   "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
+  "$macos_dir/Sources/PureGpuZeronActivityTree.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
   "$macos_dir/Sources/PureGpuDesktopFenixSandbox.swift" \

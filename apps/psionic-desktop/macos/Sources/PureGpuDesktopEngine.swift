@@ -99,6 +99,7 @@ final class PureGpuDesktopEngine {
         case zeronJumpLatest
         case zeronPopoverAction(Int)
         case zeronCodeWrap(Int)
+        case zeronActivityGroup(String)
         case tbenchChip
         case tbenchTab(Int)
         case tbenchTaskRow(Int)
@@ -163,6 +164,7 @@ final class PureGpuDesktopEngine {
             case .zeronJumpLatest: return "zeronJumpLatest"
             case .zeronPopoverAction(let i): return "zeronPopoverAction_\(i)"
             case .zeronCodeWrap(let i): return "zeronCodeWrap_\(i)"
+            case .zeronActivityGroup(let k): return "zeronActivityGroup_\(k)"
             case .tbenchChip: return "tbenchChip"
             case .tbenchTab(let i): return "tbenchTab_\(i)"
             case .tbenchTaskRow(let i): return "tbenchTaskRow_\(i)"
@@ -880,6 +882,12 @@ final class PureGpuDesktopEngine {
             handleZeronPopoverAction(index: idx)
         case .zeronCodeWrap(let slot):
             minimalChat.toggleCodeWrap(slot: slot)
+        case .zeronActivityGroup(let groupKey):
+            let wasOpen = minimalChat.zeronActivityGroupOpen[groupKey] ?? ((minimalChat.zeronActivityGroupAnim[groupKey] ?? 0) > 0.5)
+            minimalChat.zeronActivityGroupOpen[groupKey] = !wasOpen
+            if !wasOpen && minimalChat.isFollowingTail {
+                minimalChat.isFollowingTail = true
+            }
         case .tbenchChip:
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
@@ -1012,6 +1020,28 @@ final class PureGpuDesktopEngine {
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
         if activeScreen == .minimalChat {
+            // Route wheel/trackpad scroll to hovered fixed-height Reasoning or Tool Output inner viewport first.
+            // Scrolling up inside it breaks inner autoscroll (isFollowingTail = false), matching the main transcript;
+            // hitting top/bottom edge bubbles smoothly back to the main transcript.
+            for (itemId, var inner) in minimalChat.zeronInnerScrolls {
+                if inner.maxScrollY > 0.5 && inner.rect.contains(pt) {
+                    let canMoveUp = deltaYPt > 0.0 && inner.scrollY > 0.5
+                    let canMoveDown = deltaYPt < 0.0 && inner.scrollY < inner.maxScrollY - 0.5
+                    if canMoveUp || canMoveDown {
+                        let nextInner = inner.scrollY - deltaYPt
+                        inner.scrollY = max(0, min(inner.maxScrollY, nextInner))
+                        if deltaYPt > 1.5 {
+                            inner.isFollowingTail = false
+                        } else if inner.maxScrollY - inner.scrollY < 10.0 {
+                            inner.isFollowingTail = true
+                        }
+                        minimalChat.zeronInnerScrolls[itemId] = inner
+                        return
+                    }
+                    break
+                }
+            }
+
             let next = minimalChat.scrollY - deltaYPt
             minimalChat.scrollY = max(0, min(minimalChat.maxScrollY, next))
             if deltaYPt > 2.0 {
