@@ -489,3 +489,24 @@ export const loadPluginManifestFileEffect = (
             message: String(err)
           })
   })
+
+export {
+  DEFAULT_FENIX_WASI_BUDGETS,
+  FENIX_TIER1_CARTRIDGE_CATALOG,
+  assertValidFenixWasiBudgets,
+  buildFenixNamespaceFromPluginGrant,
+  buildFenixPluginHttpEgressPolicy,
+  buildSanitizedWasiTrapDump,
+  createFenixPluginCallContext,
+  encodeSignedPmw1Cartridge,
+  verifyWasmCartridgeArtifact,
+  withFenixPluginCallContext,
+  type FenixGrantMountRule,
+  type FenixGrantNamespaceProjection,
+  type FenixPluginCallContext,
+  type FenixPluginHttpEgressPolicy,
+  type FenixWasiDualBudgets,
+  type FenixWasiTrapDump,
+  type Pmw1CartridgeMetadata,
+  type VerifiedWasmCartridge
+} from "@openagentsinc/agent/fenix/pluginUnification.ts"

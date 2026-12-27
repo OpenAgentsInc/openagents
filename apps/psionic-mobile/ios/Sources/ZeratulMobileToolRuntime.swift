@@ -385,6 +385,8 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             return executeJsEval(code: code)
         case "exec_vm", "tassadar":
             return executeTassadarExecVm(arguments: arguments)
+        case "wasi_exec", "wasi":
+            return await executeWasiCartridge(arguments: arguments)
         case "device_status":
             return executeDeviceStatus(
                 pairedHostCount: pairedHostCount,
@@ -895,6 +897,45 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             content: details,
             filePath: arguments["bind_path"] as? String
         )
+    }
+
+    // MARK: - Tier-1 Ephemeral WASI Cartridge Sandbox (`FTE-3`, `#15099`)
+
+    private func executeWasiCartridge(arguments: [String: Any]) async -> ToolResult {
+        #if os(iOS)
+        let cartridgeId = ((arguments["cartridge"] as? String) ?? (arguments["id"] as? String) ?? "psionic-rc.wasm")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let wasmBytes: Data
+        if cartridgeId == "sqlite3.wasm" || cartridgeId == "sqlite3" {
+            let outPath = (arguments["output_path"] as? String) ?? "fenix-sqlite-report.sql"
+            wasmBytes = WasmCartridgeStore.buildSqlite3SummaryCartridge(outputPath: outPath)
+        } else {
+            let inPath = (arguments["input_path"] as? String) ?? "AGENTS.md"
+            let outPath = (arguments["output_path"] as? String) ?? "fenix-rc-audit.txt"
+            wasmBytes = WasmCartridgeStore.buildPsionicRcCartridge(inputPath: inPath, outputPath: outPath)
+        }
+        let sha = WasmCartridgeStore.sha256Hex(wasmBytes)
+        do {
+            let res = try await MobileWasmSandboxHost.shared.runCartridge(
+                cartridgeId: cartridgeId,
+                rawCartridgeData: wasmBytes,
+                expectedSha256: sha,
+                workspace: repoWorkspace,
+                commitOnSuccess: true
+            )
+            let diffSummary = res.diffCard.changedFiles > 0 ? "\n\n\(res.diffCard.summary)\n\(res.diffCard.patch)" : ""
+            return ToolResult(
+                ok: res.ok,
+                preview: "WASI \(cartridgeId) -> exit \(res.exitCode) (\(String(format: "%.1f", res.execMs)) ms · \(res.writtenPaths.count) writes)",
+                content: "\(res.stdout)\(res.stderr)\(diffSummary)",
+                filePath: res.writtenPaths.first
+            )
+        } catch {
+            return ToolResult(ok: false, preview: "WASI \(cartridgeId) failed", content: error.localizedDescription, filePath: nil)
+        }
+        #else
+        return ToolResult(ok: false, preview: "iOS WASI sandbox unavailable on this target", content: "Use Desktop out-of-process WASI runner.", filePath: nil)
+        #endif
     }
 
     // MARK: - Code-Mode JavaScriptCore (`js_eval` + read-only `repo.*` bridge)
