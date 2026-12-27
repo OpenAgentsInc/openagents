@@ -764,6 +764,7 @@ extension PureGpuZeratulViewController {
                 }
             } else if type == "turn_end" || type == "turn_complete" || type == "turn_aborted" {
                 settleStreaming()
+                voiceCallAwaitingReply = false
                 if let aIdx = nodes.lastIndex(where: { $0.kind == .assistant }) {
                     applyMetricsDict(entry, to: aIdx)
                     if !isInitialHydration {
@@ -852,7 +853,7 @@ extension PureGpuZeratulViewController {
                     }
                     isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
                     if isFollowingTail { scrollToBottomActive = true }
-                    if voiceCallOpen && !isInitialHydration {
+                    if voiceCallOpen && voiceCallAwaitingReply && !isInitialHydration {
                         voiceCallPhase = "speaking"
                         if let lastA = nodes.last(where: { $0.kind == .assistant }) {
                             voiceCallAssistantCaption = lastA.text
@@ -941,11 +942,12 @@ extension PureGpuZeratulViewController {
                             requestNextPromptSuggestionForActiveSession()
                         }
                     }
-                    if voiceCallOpen && !isInitialHydration && !full.isEmpty {
+                    if voiceCallOpen && voiceCallAwaitingReply && !isInitialHydration && !full.isEmpty {
                         voiceCallPhase = "speaking"
                         voiceCallAssistantCaption = full
                         duplexHost.recordSpeakerPlaybackRmsQ15(2400)
                     }
+                    voiceCallAwaitingReply = false
                     wakeRenderLoop()
                 } else if tag == "Metrics" || tag == "Usage" {
                     if let aIdx = nodes.lastIndex(where: { $0.kind == .assistant }) {

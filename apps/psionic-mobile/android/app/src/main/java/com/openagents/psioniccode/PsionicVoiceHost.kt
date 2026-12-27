@@ -70,6 +70,46 @@ class PsionicVoiceHost(
         const val MIN_TELEMETRY_INTERVAL_NS = 50_000_000L // 50 ms => <= 20 Hz max WebView telemetry rate
         const val PARTIAL_POLL_INTERVAL_NS = 650_000_000L // 650 ms live partial window poll
         const val MAX_VOCABULARY_ENTRIES = 64
+        const val MAX_VOCABULARY_TERM_CHARS = 64
+        const val MAX_VOCABULARY_SOUNDS_CHARS = 192
+        const val MAX_VOCABULARY_TSV_BYTES = 65_536
+
+        internal fun sanitizeVocabularyField(raw: String, maxChars: Int): String {
+            val sb = StringBuilder(minOf(raw.length, maxChars))
+            for (ch in raw) {
+                if (ch == '\r' || ch == '\n' || ch == '\u0000') continue
+                sb.append(ch)
+            }
+            val trimmed = sb.toString().trim()
+            return if (trimmed.length <= maxChars) trimmed else trimmed.substring(0, maxChars).trim()
+        }
+
+        internal fun buildSanitizedVocabularyTsv(
+            customLines: List<String>,
+            repoTerms: List<String>
+        ): String {
+            val lines = ArrayList<String>(MAX_VOCABULARY_ENTRIES)
+            val seen = HashSet<String>()
+            var totalBytes = 0
+            for (raw in customLines + repoTerms) {
+                if (lines.size >= MAX_VOCABULARY_ENTRIES) break
+                val tabIdx = raw.indexOf('\t')
+                val rawTerm = if (tabIdx >= 0) raw.substring(0, tabIdx) else raw
+                val rawSounds = if (tabIdx >= 0) raw.substring(tabIdx + 1) else ""
+                val term = sanitizeVocabularyField(rawTerm, MAX_VOCABULARY_TERM_CHARS)
+                if (term.isEmpty() || term.startsWith("#")) continue
+                val key = term.lowercase()
+                if (seen.contains(key)) continue
+                val sounds = sanitizeVocabularyField(rawSounds, MAX_VOCABULARY_SOUNDS_CHARS)
+                val line = if (sounds.isEmpty()) term else "$term\t$sounds"
+                val lineBytes = line.toByteArray(Charsets.UTF_8).size + if (lines.isEmpty()) 0 else 1
+                if (totalBytes + lineBytes > MAX_VOCABULARY_TSV_BYTES) continue
+                seen.add(key)
+                lines.add(line)
+                totalBytes += lineBytes
+            }
+            return lines.joinToString("\n")
+        }
 
         /** Process-wide monotonic utterance epoch matching `pmc_voice.c`'s static cancel fence. */
         private val processEpochCounter = AtomicLong(0L)
@@ -906,18 +946,8 @@ class PsionicVoiceHost(
     }
 
     private fun buildMergedVocabTsv(repoTerms: List<String>): String {
-        val lines = ArrayList<String>(MAX_VOCABULARY_ENTRIES)
-        val seen = HashSet<String>()
         val customLines = synchronized(lock) { vocabularyEntries.toList() }
-        for (raw in customLines + repoTerms) {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            val termKey = trimmed.substringBefore('\t').trim().lowercase()
-            if (termKey.isEmpty() || !seen.add(termKey)) continue
-            lines.add(trimmed)
-            if (lines.size >= MAX_VOCABULARY_ENTRIES) break
-        }
-        return lines.joinToString("\n")
+        return buildSanitizedVocabularyTsv(customLines = customLines, repoTerms = repoTerms)
     }
 
     private fun buildVocabWordsCsv(repoTerms: List<String>): String {
@@ -1071,9 +1101,7 @@ class PsionicVoiceHost(
         val clampedNoise = noiseFloorRms.coerceIn(0, 16_384).toLong()
         val vocabCsv = buildVocabWordsCsv(repoTerms)
         val mergedVocabTsv = buildMergedVocabTsv(repoTerms)
-        if (mergedVocabTsv.isNotEmpty()) {
-            PmcNativeBridge.voiceSetVocabularyTsv(mergedVocabTsv)
-        }
+        PmcNativeBridge.voiceSetVocabularyTsv(mergedVocabTsv)
         val pathsNl = workspacePaths.map { it.trim() }.filter { it.isNotEmpty() }.take(128).joinToString("\n")
 
         synchronized(lock) {

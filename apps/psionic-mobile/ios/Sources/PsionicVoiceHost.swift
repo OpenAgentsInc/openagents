@@ -1340,6 +1340,61 @@ final class PsionicVoiceHost: @unchecked Sendable {
 
     // MARK: - RPC: `voice.dictationStart`, `voice.dictationFinish`, `voice.dictationCancel`
 
+    static let maxVocabularyTerms = 64
+    static let maxVocabularyTermChars = 64
+    static let maxVocabularySoundsChars = 192
+    static let maxVocabularyTsvBytes = 65_536
+
+    static func sanitizeVocabularyField(_ raw: String, maxChars: Int) -> String {
+        let stripped = raw.unicodeScalars.filter { scalar in
+            scalar != "\r" && scalar != "\n" && scalar != "\0"
+        }
+        let trimmed = String(String.UnicodeScalarView(stripped)).trimmingCharacters(in: .whitespaces)
+        if trimmed.count <= maxChars {
+            return trimmed
+        }
+        return String(trimmed.prefix(maxChars)).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func buildSanitizedVocabularyTsv(
+        customLines: [String],
+        repoTerms: [String]?
+    ) -> (terms: [String], tsv: String) {
+        var terms: [String] = []
+        var lines: [String] = []
+        var seen = Set<String>()
+        var totalBytes = 0
+
+        func considerLine(_ rawLine: String) {
+            guard terms.count < maxVocabularyTerms else { return }
+            let cols = rawLine.components(separatedBy: "\t")
+            let term = sanitizeVocabularyField(cols.first ?? "", maxChars: maxVocabularyTermChars)
+            guard !term.isEmpty, !term.hasPrefix("#") else { return }
+            let key = term.lowercased()
+            guard !seen.contains(key) else { return }
+            let sounds = cols.count >= 2
+                ? sanitizeVocabularyField(cols[1], maxChars: maxVocabularySoundsChars)
+                : ""
+            let line = sounds.isEmpty ? term : "\(term)\t\(sounds)"
+            let lineBytes = line.utf8.count + (lines.isEmpty ? 0 : 1)
+            guard totalBytes + lineBytes <= maxVocabularyTsvBytes else { return }
+            seen.insert(key)
+            terms.append(term)
+            lines.append(line)
+            totalBytes += lineBytes
+        }
+
+        for line in customLines {
+            considerLine(line)
+        }
+        if let repoTerms {
+            for raw in repoTerms {
+                considerLine(raw)
+            }
+        }
+        return (terms, lines.joined(separator: "\n"))
+    }
+
     func dictationStart(
         requestedEpoch: UInt64?,
         gesture: String?,
@@ -1384,34 +1439,19 @@ final class PsionicVoiceHost: @unchecked Sendable {
             lastStablePartial = ""
             lastTentativePartial = ""
 
-            var terms = customVocabularyTerms
-            var tsvLines = customVocabularyLines
-            if let repoTerms {
-                var existing = Set(terms.map { $0.lowercased() })
-                for rawLine in repoTerms {
-                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { continue }
-                    let cols = trimmed.components(separatedBy: "\t")
-                    let term = (cols.first ?? trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let sounds = cols.count >= 2 ? cols[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                    if !term.isEmpty, term.count <= 64, !existing.contains(term.lowercased()), terms.count < 64 {
-                        existing.insert(term.lowercased())
-                        terms.append(term)
-                        tsvLines.append(sounds.isEmpty ? term : "\(term)\t\(sounds)")
-                    }
-                }
-            }
+            let sanitized = Self.buildSanitizedVocabularyTsv(
+                customLines: customVocabularyLines,
+                repoTerms: repoTerms
+            )
             let paths = workspacePaths ?? storedWorkspacePaths
             let chosen = (modelIdOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
                 ($0.isEmpty || $0.lowercased() == "auto") ? nil : $0
             } ?? selectedModelId
-            return (nextEp, terms, tsvLines.joined(separator: "\n"), paths.joined(separator: "\n"), chosen)
+            return (nextEp, sanitized.terms, sanitized.tsv, paths.joined(separator: "\n"), chosen)
         }
-        if !mergedVocabTsv.isEmpty {
-            var droppedVocab: Int32 = 0
-            _ = mergedVocabTsv.withCString { cStr in
-                pmc_voice_set_vocabulary_tsv(cStr, &droppedVocab)
-            }
+        var droppedVocab: Int32 = 0
+        _ = mergedVocabTsv.withCString { cStr in
+            pmc_voice_set_vocabulary_tsv(cStr, &droppedVocab)
         }
 
         setIdleTimerDisabledOnMain(true)

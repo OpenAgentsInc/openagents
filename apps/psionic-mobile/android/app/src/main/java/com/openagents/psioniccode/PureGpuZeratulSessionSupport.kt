@@ -232,6 +232,7 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
         }
         "turn_end" -> {
             workbenchView.nodes.forEach { it.streaming = false }
+            voiceCallAwaitingReply = false
             if (workbenchView.approvals.isEmpty()) {
                 workbenchView.sessionStatus = "idle"
                 workbenchView.activeActivity = ""
@@ -247,7 +248,7 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
                         val lastA = workbenchView.nodes.lastOrNull { it.kind == CoalesceUi3dNative.ZTURN_ASSISTANT && it.streaming }
                         if (lastA != null) lastA.text += d
                         else workbenchView.nodes.add(PureGpuZeratulHost.TranscriptNode("a_$seq", CoalesceUi3dNative.ZTURN_ASSISTANT, d, streaming = true))
-                        if (workbenchView.voiceCallOpen) {
+                        if (shouldApplyVoiceCallReply(workbenchView.voiceCallOpen, voiceCallAwaitingReply)) {
                             workbenchView.voiceCallPhase = "speaking"
                             workbenchView.voiceCallCaption = (workbenchView.nodes.lastOrNull { it.kind == CoalesceUi3dNative.ZTURN_ASSISTANT }?.text ?: d)
                             duplexHost.recordSpeakerPlaybackRmsQ15(2400)
@@ -263,11 +264,12 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
                     } else if (full.isNotEmpty()) {
                         workbenchView.nodes.add(PureGpuZeratulHost.TranscriptNode("a_$seq", CoalesceUi3dNative.ZTURN_ASSISTANT, full))
                     }
-                    if (workbenchView.voiceCallOpen && full.isNotEmpty()) {
+                    if (shouldApplyVoiceCallReply(workbenchView.voiceCallOpen, voiceCallAwaitingReply) && full.isNotEmpty()) {
                         workbenchView.voiceCallPhase = "speaking"
                         workbenchView.voiceCallCaption = full
                         duplexHost.recordSpeakerPlaybackRmsQ15(2400)
                     }
+                    voiceCallAwaitingReply = false
                     if (workbenchView.approvals.isEmpty()) {
                         workbenchView.sessionStatus = "idle"
                         workbenchView.activeActivity = ""
@@ -379,6 +381,7 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
             workbenchView.zealotGymOpen = false
             workbenchView.voiceCallOpen = true
             workbenchView.voiceCallPhase = "listening"
+            voiceCallAwaitingReply = false
             workbenchView.voiceCallMuted = false
             workbenchView.voiceCallVisualConsentKind = null
             voiceCallEpoch += 1L
@@ -427,6 +430,7 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
         }
         action == "end_voice_call" -> {
             workbenchView.voiceCallOpen = false
+            voiceCallAwaitingReply = false
             workbenchView.voiceCallMuted = false
             workbenchView.voiceCallVisualConsentKind = null
             voiceCallTurnEpoch += 1L
@@ -664,6 +668,9 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
     }
 }
 
+internal fun shouldApplyVoiceCallReply(voiceCallOpen: Boolean, awaitingReply: Boolean): Boolean =
+    voiceCallOpen && awaitingReply
+
 internal fun PureGpuZeratulHost.SessionController.collectActiveAndroidWorkspaceVocab(): Pair<List<String>, List<String>> {
     val terms = ArrayList<String>(64)
     val paths = ArrayList<String>(64)
@@ -764,6 +771,7 @@ internal fun PureGpuZeratulHost.SessionController.handleDuplexVoiceCallEvent(ev:
         "barge_in" -> {
             if (PmcNativeBridge.voiceBargeCutoffAdmit(120L, 2, true)) {
                 voiceCallTurnEpoch += 1L
+                voiceCallAwaitingReply = false
                 voiceCallSpecWords = 0
                 voiceCallSpecJob?.cancel()
                 voiceCallSpecJob = null
@@ -830,6 +838,7 @@ internal fun PureGpuZeratulHost.SessionController.handleDuplexVoiceCallEvent(ev:
             voiceCallSpecWords = 0
             if (act == 4 || act == 5) {
                 workbenchView.voiceCallPhase = "thinking"
+                voiceCallAwaitingReply = true
                 workbenchView.setComposerDraftAndSelection(txt, txt.length, txt.length)
                 handleUserAction("send")
             }

@@ -489,6 +489,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var voiceCallOpen = false
     var voiceCallAnim: Float = 0, voiceCallVel: Float = 0
     var voiceCallPhase: String = "listening" // listening | thinking | speaking
+    var voiceCallAwaitingReply = false
     var voiceCallMuted = false
     var voiceCallEpoch: Int64 = 0
     var voiceCallTurnEpoch: Int64 = 0
@@ -1175,6 +1176,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         voiceCallEpoch &+= 1
         voiceCallTurnEpoch &+= 1
         voiceCallPhase = "listening"
+        voiceCallAwaitingReply = false
         voiceCallMuted = false
         voiceCallSpecWords = 0
         voiceCallSpecText = ""
@@ -1261,6 +1263,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         cancelMicLongPressTimer()
         guard voiceCallOpen else { return }
         voiceCallOpen = false
+        voiceCallAwaitingReply = false
         voiceCallTurnEpoch &+= 1
         voiceCallMuted = false
         voiceCallSpecWords = 0
@@ -1407,6 +1410,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if pmc_voice_barge_cutoff_admit(120, 2, true) {
                 voiceCallBargeCount += 1
                 voiceCallTurnEpoch &+= 1
+                voiceCallAwaitingReply = false
                 voiceCallSpecWords = 0
                 voiceCallSpecText = ""
                 startOrCancelSpeculativePrefill(action: 3, text: "", turnEpoch: voiceCallTurnEpoch)
@@ -1447,6 +1451,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             voiceCallSpecText = ""
             if act == 4 || act == 5 {
                 voiceCallPhase = "thinking"
+                voiceCallAwaitingReply = true
                 Task { @MainActor in await self.sendPromptToActiveSession(trimmed) }
             }
             wakeRenderLoop()
@@ -1653,10 +1658,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         voiceState = "idle"
         voiceEpoch = 0
         voiceEnergyLive = 0
+        voicePartialPreview = ""
         voiceBarsTarget = Array(repeating: 0, count: 16)
         updateComposerFrame()
-        Task {
-            _ = await voiceHost.dictationCancel(epoch: ep > 0 ? ep : nil, reason: reason)
+        if ep > 0 {
+            Task {
+                _ = await voiceHost.dictationCancel(epoch: ep, reason: reason)
+            }
         }
     }
 

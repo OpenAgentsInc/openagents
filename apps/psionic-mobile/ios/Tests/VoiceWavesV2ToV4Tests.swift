@@ -147,4 +147,91 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         vc.endZeratulVoiceCall()
         XCTAssertFalse(vc.voiceCallOpen)
     }
+
+    @MainActor
+    func testBargeInBlocksLateSseDeltaAndDoneFromResurrectingSpeakingPhase() {
+        let vc = PureGpuZeratulViewController()
+        vc.loadViewIfNeeded()
+        vc.startZeratulVoiceCall(trigger: "menu_voice_call", heldMs: 700)
+        vc.handleDuplexVoiceCallEvent(["type": "final_transcript", "text": "Inspect CoalesceGpuCompositor"])
+        XCTAssertEqual(vc.voiceCallPhase, "thinking")
+        XCTAssertTrue(vc.voiceCallAwaitingReply)
+
+        // First real SSE Delta transitions to Speaking
+        vc.applyLogEntries([
+            ["seq": 10, "type": "turn_event", "event": ["_tag": "Delta", "text": "Working on it..."]]
+        ], isInitialHydration: false)
+        XCTAssertEqual(vc.voiceCallPhase, "speaking")
+        XCTAssertEqual(vc.voiceCallAssistantCaption, "Working on it...")
+
+        // Mid-reply barge-in cancels Speaking and clears awaitingReply + caption
+        vc.handleDuplexVoiceCallEvent(["kind": "barge_in"])
+        XCTAssertEqual(vc.voiceCallPhase, "listening")
+        XCTAssertEqual(vc.voiceCallAssistantCaption, "")
+        XCTAssertFalse(vc.voiceCallAwaitingReply)
+
+        // Late in-flight SSE Delta and Done arriving right after barge-in MUST NOT resurrect Speaking or caption
+        vc.applyLogEntries([
+            ["seq": 11, "type": "turn_event", "event": ["_tag": "Delta", "text": " stale delta"]],
+            ["seq": 12, "type": "turn_event", "event": ["_tag": "Done", "text": "Stale cancelled reply."]]
+        ], isInitialHydration: false)
+        XCTAssertEqual(vc.voiceCallPhase, "listening")
+        XCTAssertEqual(vc.voiceCallAssistantCaption, "")
+        XCTAssertFalse(vc.voiceCallAwaitingReply)
+        vc.endZeratulVoiceCall()
+    }
+
+    func testVocabularySanitizationStripsNewlinesCommentsEnforcesCapsAndClearsEmpty() {
+        let oversized = String(repeating: "a", count: 70_000)
+        let built = PsionicVoiceHost.buildSanitizedVocabularyTsv(
+            customLines: ["#comment line", "Coax\tcokes\n#injected\r\n"],
+            repoTerms: [
+                "\n#sneakyComment",
+                "Psionic\tsionic\0\nbar",
+                oversized + "\t" + oversized
+            ]
+        )
+        XCTAssertEqual(built.terms.count, 3)
+        XCTAssertFalse(built.tsv.contains("#sneakyComment"))
+        XCTAssertEqual(built.tsv.components(separatedBy: "\n").count, 3)
+        XCTAssertLessThanOrEqual(built.tsv.utf8.count, 65_536)
+        for term in built.terms {
+            XCTAssertLessThanOrEqual(term.count, 64)
+            XCTAssertFalse(term.hasPrefix("#"))
+            XCTAssertFalse(term.contains("\n"))
+            XCTAssertFalse(term.contains("\r"))
+            XCTAssertFalse(term.contains("\0"))
+        }
+
+        // Empty list produces "" and clears native g_raw_vocab_tsv cleanly
+        let empty = PsionicVoiceHost.buildSanitizedVocabularyTsv(customLines: [], repoTerms: [])
+        XCTAssertTrue(empty.terms.isEmpty)
+        XCTAssertEqual(empty.tsv, "")
+        var dropped: Int32 = 0
+        let clearRc = "".withCString { pmc_voice_set_vocabulary_tsv($0, &dropped) }
+        XCTAssertGreaterThanOrEqual(clearRc, 0)
+    }
+
+    @MainActor
+    func testCancelDictationClearsPartialPreviewAndSkipsNilEpochKillWhenEpochIsZero() async {
+        let vc = PureGpuZeratulViewController()
+        vc.loadViewIfNeeded()
+        vc.voicePartialPreview = "stale partial text"
+        vc.voiceEpoch = 0
+        let genBefore = vc.voiceStartGen
+
+        // Rapid cancel while voiceEpoch == 0 must clear partial preview, bump voiceStartGen,
+        // and NOT issue a wildcard dictationCancel(epoch: nil) that could kill a newly started epoch.
+        vc.cancelDictation(reason: "rapid_release")
+        XCTAssertEqual(vc.voicePartialPreview, "")
+        XCTAssertEqual(vc.voiceState, "idle")
+        XCTAssertEqual(vc.voiceStartGen, genBefore &+ 1)
+
+        // Immediately simulating epoch N+1 starting right after cancel must remain untouched
+        vc.voiceEpoch = 42
+        vc.voiceState = "listening"
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(vc.voiceEpoch, 42)
+        XCTAssertEqual(vc.voiceState, "listening")
+    }
 }

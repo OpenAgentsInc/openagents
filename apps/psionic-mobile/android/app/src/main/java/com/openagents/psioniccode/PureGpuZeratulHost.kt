@@ -1720,6 +1720,7 @@ class PureGpuZeratulHost {
         val mcpConsentCoordinator = NativeMcpVisualConsentCoordinator()
         internal var voiceCallEpoch: Long = 0L
         internal var voiceCallTurnEpoch: Long = 0L
+        internal var voiceCallAwaitingReply: Boolean = false
         internal var voiceCallSpecWords: Int = 0
         internal var voiceCallSpecJob: Job? = null
         internal var voiceCallApprovedConsumed: Boolean = false

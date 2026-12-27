@@ -365,10 +365,30 @@ class VoiceWavesV2ToV4InstrumentedTest {
                 instrumentation.runOnMainSync {
                     backToListening = wb.voiceCallPhase == "listening" &&
                         wb.voiceCallCaption.isEmpty() &&
+                        !controller.voiceCallAwaitingReply &&
                         controller.voiceCallTurnEpoch > turnEpochBeforeBarge
                     wb.stepAndSyncImmediate(1f / 120f)
                 }
                 backToListening
+            }
+            // Late in-flight SSE Delta/Done arriving immediately after barge-in must NOT resurrect Speaking or caption
+            instrumentation.runOnMainSync {
+                controller.applyEntry(
+                    JSONObject()
+                        .put("seq", 99)
+                        .put("type", "turn_event")
+                        .put("event", JSONObject().put("_tag", "Delta").put("text", "stale late delta"))
+                )
+                controller.applyEntry(
+                    JSONObject()
+                        .put("seq", 100)
+                        .put("type", "turn_event")
+                        .put("event", JSONObject().put("_tag", "Done").put("text", "Stale late cancelled reply."))
+                )
+                wb.stepAndSyncImmediate(1f / 120f)
+                assertEquals("listening", wb.voiceCallPhase)
+                assertEquals("", wb.voiceCallCaption)
+                assertFalse(controller.voiceCallAwaitingReply)
             }
             saveShot(activity, "android-v4-03-call-barged-in.png")
 
