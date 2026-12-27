@@ -72,14 +72,20 @@ export const DRAGOON_TASSADAR_300M_V5_FENIX_SPEC: PsionicDecisionModelSpec = {
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-tassadar-300m-v5-fenix/",
 };
 
+/**
+ * QUARANTINED / EXPERIMENTAL — Do NOT mount on production `:8095/v1/dragoon/compact`.
+ * Live E2E verification (`#15100`) showed memorized AGY narrative headers bleeding into raw tool-log
+ * compaction due to shared prompt framing; keep `DRAGOON_COMPACT_300M_V4_SPEC` active until
+ * `v5.1-Clean` (separated `COMPACT |` vs `FACT_EXTRACT |` prefixes) lands.
+ */
 export const DRAGOON_COMPACT_300M_V5_FACTS_SPEC: PsionicDecisionModelSpec = {
-  id: "dragoon-compact-300m-v5-facts",
-  name: "Psionic Dragoon-Compact 300M v5-Facts (DQ8V0001 MatFormer 1408/2816)",
+  id: "dragoon-compact-300m-v5-facts-experimental",
+  name: "Psionic Dragoon-Compact 300M v5-Facts [QUARANTINED / EXPERIMENTAL]",
   modelId: "OpenAgents/dragoon-compact-300m-v5-facts",
-  revision: "v5-facts-q8-dq8",
+  revision: "v5-facts-q8-dq8-quarantined",
   precision: "DQ8V0001",
   architecture:
-    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (399x lower perplexity on unseen factual distillations + v4 verbatim tool-log compaction)",
+    "QUARANTINED experimental Dragoon 300M MatFormer {1408, 2816} Q8_0 (do not serve on :8095/v1/dragoon/compact; superseded by v5.1-Clean with separated task prefixes)",
   license: "Apache-2.0",
   totalBytes: 305_294_820,
   minRamGB: 1,

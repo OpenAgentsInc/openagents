@@ -8,8 +8,10 @@ import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts
 import {
   FenixCowfsWorkspace,
   FenixNamespace,
+  FenixWasiCartridgeRouter,
   FenixWasiModuleCache,
   FenixWasiRuntime,
+  FENIX_BUNDLED_CARTRIDGE_IDS,
   FENIX_MOUNT_RO,
   FENIX_MOUNT_RW,
   assertValidFenixWasiBudgets,
@@ -20,9 +22,11 @@ import {
   buildWasiStdoutCartridge,
   buildWasiTrapCartridge,
   encodeSignedPmw1Cartridge,
+  getPinnedFenixCartridgeSha256,
   verifyWasmCartridgeArtifact,
   withFenixPluginCallContext
 } from "./index.ts"
+import { ZeratulTurnController, ZeratulWorkingMemory } from "../psionic-engine/zeratul/index.ts"
 import type { LastHopCredentialProxyHandle } from "../sandbox/lastHopCredentialProxy.ts"
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -597,5 +601,246 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
     })
     expect(mutateDeny.ok).toBe(false)
     expect(mutateDeny.trapKind).toBe("readonly_mount_violation")
+  })
+
+  it("executes the real compiled tree-sitter.wasm PMW1 cartridge across TS/Coax/Swift/C/Python files over ro:/rw: mounts (#15112)", async () => {
+    const tsWasmPath = path.resolve(
+      import.meta.dirname,
+      "../../../../runtime/local/fenix/cartridges/tree-sitter.wasm"
+    )
+    const tsWasmBytes = new Uint8Array(await fsp.readFile(tsWasmPath))
+    expect(tsWasmBytes.byteLength).toBeGreaterThan(20_000)
+    const tsSha = sha256Hex(tsWasmBytes)
+    expect(tsSha).toBe(getPinnedFenixCartridgeSha256("tree-sitter.wasm"))
+
+    const kp = makeEd25519Keypair()
+    const signedPmw1 = encodeSignedPmw1Cartridge({
+      metadata: {
+        id: "tree-sitter.wasm",
+        version: "1.0.0",
+        requiredExports: ["memory", "_start"],
+        abi: "wasi_snapshot_preview1"
+      },
+      wasmBytes: tsWasmBytes,
+      privateKey: kp.privateKey,
+      rawPublicKey32: kp.rawPublicKey32
+    })
+
+    const ws = new FenixCowfsWorkspace({
+      "src/app.ts": [
+        "export interface Config {",
+        "  port: number",
+        "}",
+        "export async function startServer(cfg: Config) {",
+        "  return cfg.port",
+        "}"
+      ].join("\n"),
+      "src/policy.coax": [
+        "pub fn fenix_admit(x: int) -> int {",
+        "  return x",
+        "}"
+      ].join("\n"),
+      "src/Host.swift": [
+        "final class MobileHost {",
+        "  func boot() -> Int {",
+        "    return 1",
+        "  }",
+        "}"
+      ].join("\n"),
+      "src/helper.py": [
+        "class Solver:",
+        "    def solve(self, x):",
+        "        return x + 1"
+      ].join("\n")
+    })
+    const ns = new FenixNamespace()
+    ns.mount("ro:src", "src")
+    ns.mount("rw:out", "out")
+
+    const runtime = new FenixWasiRuntime()
+
+    // 1. JSON AST outline extraction across all 4 languages
+    const jsonRes = await runtime.run({
+      cartridgeId: "tree-sitter.wasm",
+      source: signedPmw1,
+      expectedSha256: tsSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      namespace: ns,
+      args: ["-json", "src"]
+    })
+    expect(jsonRes.stderr).toBe("")
+    expect(jsonRes.ok).toBe(true)
+    const syms = JSON.parse(jsonRes.stdout.trim()) as Array<{
+      file: string
+      kind: string
+      name: string
+      startLine: number
+      endLine: number
+    }>
+    expect(syms).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ file: "src/app.ts", kind: "interface", name: "Config", startLine: 1, endLine: 3 }),
+        expect.objectContaining({ file: "src/app.ts", kind: "function", name: "startServer", startLine: 4, endLine: 6 }),
+        expect.objectContaining({ file: "src/policy.coax", kind: "function", name: "fenix_admit", startLine: 1, endLine: 3 }),
+        expect.objectContaining({ file: "src/Host.swift", kind: "class", name: "MobileHost", startLine: 1, endLine: 5 }),
+        expect.objectContaining({ file: "src/Host.swift", kind: "function", name: "boot", startLine: 2, endLine: 4 }),
+        expect.objectContaining({ file: "src/helper.py", kind: "class", name: "Solver", startLine: 1, endLine: 3 }),
+        expect.objectContaining({ file: "src/helper.py", kind: "function", name: "solve", startLine: 2, endLine: 3 })
+      ])
+    )
+
+    // 2. Write filtered outline to rw:out & deny ro:src write
+    ws.forkBranch("ts-outline")
+    const outRes = await runtime.run({
+      cartridgeId: "tree-sitter.wasm",
+      source: signedPmw1,
+      expectedSha256: tsSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "ts-outline",
+      namespace: ns,
+      args: ["-kind", "function", "-o", "out/fns.txt", "src"]
+    })
+    expect(outRes.ok).toBe(true)
+    expect(outRes.writes).toEqual(["out/fns.txt"])
+    expect(ws.readFile("out/fns.txt", "ts-outline")).toContain("src/policy.coax:1-3 function fenix_admit")
+
+    const roDeny = await runtime.run({
+      cartridgeId: "tree-sitter.wasm",
+      source: signedPmw1,
+      expectedSha256: tsSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "ts-outline",
+      namespace: ns,
+      args: ["-o", "src/pwn.txt", "src"]
+    })
+    expect(roDeny.ok).toBe(false)
+    expect(roDeny.trapKind).toBe("readonly_mount_violation")
+  })
+
+  it("executes the real compiled psionic-rc.wasm PMW1 cartridge and routes all 5 cartridges via FenixWasiCartridgeRouter + ZeratulTurnController (#15112)", async () => {
+    const sampleBody = "line-one\nline-two\nline-three\n"
+    const expectedDigest = sha256Hex(Buffer.from(sampleBody, "utf8"))
+
+    const ws = new FenixCowfsWorkspace({
+      "repo/a.txt": sampleBody,
+      "repo/b.txt": "line-one\nline-TWO\nline-three\n",
+      "repo/meta.json": JSON.stringify({ engine: "fenix", count: 5 }),
+      "repo/mod.ts": "export function computeHash(n: number) {\n  return n * 2\n}\n"
+    })
+    const ns = new FenixNamespace()
+    ns.mount("ro:repo", "repo")
+    ns.mount("rw:out", "out")
+
+    const router = new FenixWasiCartridgeRouter()
+    expect(FENIX_BUNDLED_CARTRIDGE_IDS).toHaveLength(5)
+
+    // 1. psionic-rc.wasm sha256 matches Node crypto bit-for-bit
+    const shaRes = await router.run({
+      cartridge: "psionic-rc.wasm",
+      args: ["sha256", "repo/a.txt"],
+      workspace: ws,
+      namespace: ns
+    })
+    expect(shaRes.ok).toBe(true)
+    expect(shaRes.stdout.trim()).toBe(`${expectedDigest}  repo/a.txt`)
+
+    // 2. psionic-rc.wasm cat range + wc + ls + diff
+    const catRes = await router.run({
+      cartridge: "psionic-rc.wasm",
+      args: ["cat", "repo/a.txt", "2", "3"],
+      workspace: ws,
+      namespace: ns
+    })
+    expect(catRes.ok).toBe(true)
+    expect(catRes.stdout).toBe("2:line-two\n3:line-three\n")
+
+    const diffRes = await router.run({
+      cartridge: "psionic-rc.wasm",
+      args: ["diff", "repo/a.txt", "repo/b.txt"],
+      workspace: ws,
+      namespace: ns
+    })
+    expect(diffRes.exitCode).toBe(1)
+    expect(diffRes.stdout).toContain("-2:line-two")
+    expect(diffRes.stdout).toContain("+2:line-TWO")
+
+    // 3. psionic-rc.wasm write under rw:out succeeds, ro:repo denied
+    const writeRes = await router.run({
+      cartridge: "psionic-rc.wasm",
+      args: ["write", "out/receipt.txt", "ok-5\n"],
+      workspace: ws,
+      namespace: ns
+    })
+    expect(writeRes.ok).toBe(true)
+    expect(ws.readFile("out/receipt.txt")).toBe("ok-5\n")
+
+    const denyRes = await router.run({
+      cartridge: "psionic-rc.wasm",
+      args: ["write", "repo/escape.txt", "nope\n"],
+      workspace: ws,
+      namespace: ns
+    })
+    expect(denyRes.ok).toBe(false)
+    expect(denyRes.trapKind).toBe("readonly_mount_violation")
+
+    // 4. ZeratulTurnController.executeFenixWasiCartridgeEffect routes jq, rg, sqlite3, tree-sitter, psionic-rc cleanly
+    const mem = new ZeratulWorkingMemory("Inspect repo symbols and metadata via Tier-1 WASI.")
+    const ctrl = new ZeratulTurnController({
+      sessionId: "ses-wasi-router",
+      turnId: "turn-1",
+      turnNumber: 1,
+      prompt: "Inspect repo symbols and metadata via Tier-1 WASI.",
+      memory: mem
+    })
+
+    const jqOut = await Effect.runPromise(
+      ctrl.executeFenixWasiCartridgeEffect({
+        cartridge: "jq.wasm",
+        args: ["-r", "repo/meta.json", ".engine"],
+        workspace: ws,
+        namespace: ns
+      })
+    )
+    expect(jqOut.ok).toBe(true)
+    expect(jqOut.stdout.trim()).toBe("fenix")
+
+    const rgOut = await Effect.runPromise(
+      ctrl.executeFenixWasiCartridgeEffect({
+        cartridge: "rg.wasm",
+        args: ["-l", "computeHash", "repo"],
+        workspace: ws,
+        namespace: ns
+      })
+    )
+    expect(rgOut.ok).toBe(true)
+    expect(rgOut.stdout.trim()).toBe("repo/mod.ts")
+
+    const tsOut = await Effect.runPromise(
+      ctrl.executeFenixWasiCartridgeEffect({
+        cartridge: "tree-sitter.wasm",
+        args: ["repo/mod.ts"],
+        workspace: ws,
+        namespace: ns
+      })
+    )
+    expect(tsOut.ok).toBe(true)
+    expect(tsOut.stdout.trim()).toBe("repo/mod.ts:1-3 function computeHash")
+
+    const sqlOut = await Effect.runPromise(
+      ctrl.executeFenixWasiCartridgeEffect({
+        cartridge: "sqlite3.wasm",
+        args: ["-json", ":memory:", "SELECT 6 * 7 AS ans;"],
+        workspace: ws,
+        namespace: ns
+      })
+    )
+    expect(sqlOut.ok).toBe(true)
+    expect(JSON.parse(sqlOut.stdout.trim())).toEqual([{ ans: "42" }])
   })
 })

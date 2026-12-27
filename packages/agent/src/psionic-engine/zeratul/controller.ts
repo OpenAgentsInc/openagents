@@ -19,8 +19,11 @@ import {
   inspectZeratulZealotStackOnDisk
 } from "../../sidecars/zeratulZealotStack.ts"
 import {
+  getDefaultFenixWasiCartridgeRouter,
   runSpeculativeFenixBranches,
+  type FenixCartridgeRouteRequest,
   type FenixExecReceiptV1,
+  type FenixWasiRunResult,
   type RunSpeculativeFenixBranchesInput,
   type RunSpeculativeFenixBranchesResult
 } from "../../fenix/index.ts"
@@ -1581,6 +1584,17 @@ export class ZeratulTurnController {
 
   getFenixExecReceipts(): ReadonlyArray<FenixExecReceiptV1> {
     return this.fenixExecReceipts
+  }
+
+  /**
+   * Executes one of the 5 pinned Tier-1 `PMW1` WASI cartridges (`jq.wasm`, `rg.wasm`,
+   * `sqlite3.wasm`, `tree-sitter.wasm`, `psionic-rc.wasm`) over a `FenixCowfsWorkspace`
+   * with strict `FenixNamespace` `ro:`/`rw:` enforcement (`#15112`).
+   */
+  executeFenixWasiCartridgeEffect(
+    request: FenixCartridgeRouteRequest
+  ): Effect.Effect<FenixWasiRunResult> {
+    return Effect.promise(() => getDefaultFenixWasiCartridgeRouter().run(request))
   }
 
   /**

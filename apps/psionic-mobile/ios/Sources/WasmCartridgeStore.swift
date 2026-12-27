@@ -16,14 +16,46 @@ final class WasmCartridgeStore {
         let id: String
         let description: String
         let requiredExports: [String]
+        let sha256: String
+        let gcsUrl: String
     }
 
     static let canonicalCatalog: [CatalogEntry] = [
-        .init(id: "psionic-rc.wasm", description: "Plan 9 rc shell subset over Fenix cowfs", requiredExports: ["memory", "_start"]),
-        .init(id: "jq.wasm", description: "JSON query and transform processor", requiredExports: ["memory", "_start"]),
-        .init(id: "rg.wasm", description: "Ripgrep structural text search over cowfs", requiredExports: ["memory", "_start"]),
-        .init(id: "sqlite3.wasm", description: "In-memory SQLite3 engine over staged cowfs files", requiredExports: ["memory", "_start"]),
-        .init(id: "tree-sitter.wasm", description: "AST symbol & structural query engine", requiredExports: ["memory", "_start"])
+        .init(
+            id: "psionic-rc.wasm",
+            description: "Plan 9 rc deterministic repo inspector/diff/checksum utility over Fenix cowfs",
+            requiredExports: ["memory", "_start"],
+            sha256: "5e08db6edecb96a611048c7527df68323d6224af45c849bf93a4706d7c8f66e2",
+            gcsUrl: "gs://openagentsgemini-psionic-ergo-us/fenix-wasi/v1/psionic-rc.wasm"
+        ),
+        .init(
+            id: "jq.wasm",
+            description: "JSON query and transform processor",
+            requiredExports: ["memory", "_start"],
+            sha256: "b5d702371e67c7cc5b49ec5abcf763aaef0e41cec58d51ea31df773b7d067936",
+            gcsUrl: "gs://openagentsgemini-psionic-ergo-us/fenix-wasi/v1/jq.wasm"
+        ),
+        .init(
+            id: "rg.wasm",
+            description: "Ripgrep structural text search over cowfs",
+            requiredExports: ["memory", "_start"],
+            sha256: "fb516d74cc9a72b12c8fe1ba7780c760432e68587f9504be54e9bddfdd3abb5b",
+            gcsUrl: "gs://openagentsgemini-psionic-ergo-us/fenix-wasi/v1/rg.wasm"
+        ),
+        .init(
+            id: "sqlite3.wasm",
+            description: "Real SQLite3 3.49.1 C amalgamation engine over staged cowfs files",
+            requiredExports: ["memory", "_start"],
+            sha256: "a12ee5d61b7c4303b59bc4b1860c51ba3bf8a5a4605479660fb8ef8cf52e6f1f",
+            gcsUrl: "gs://openagentsgemini-psionic-ergo-us/fenix-wasi/v1/sqlite3.wasm"
+        ),
+        .init(
+            id: "tree-sitter.wasm",
+            description: "Multi-language AST outline & symbol extractor (TS/JS/C/Swift/Coax/Python) over cowfs",
+            requiredExports: ["memory", "_start"],
+            sha256: "e1a1975fdd83b85346453451b883a7358c81894879c75643aca3b524afeeca87",
+            gcsUrl: "gs://openagentsgemini-psionic-ergo-us/fenix-wasi/v1/tree-sitter.wasm"
+        )
     ]
 
     struct Pmw1Metadata: Codable, Equatable {
