@@ -1295,10 +1295,27 @@ export function completeDrivenModelRound(ctx: {
       round + 1 < effectiveMaxRounds &&
       ((ctx.zeratulController!.getDuplicateProbesBlockedThisTurn() >= 3 &&
         state.consecutiveReadOnlyRounds >= 3) ||
-        state.consecutiveReadOnlyRounds >= 8)
+        state.consecutiveReadOnlyRounds >= 6)
     ) {
       appendToLastToolMsg(
         "[Audit Synthesis] All required evidence is gathered in Working Memory. Tool calls are disabled for this final response — emit your complete, concise final answer now citing exact verified counts (including `0` when searches returned zero matches) and exact file paths."
+      )
+      return {
+        kind: "continue",
+        nextRound: round + 1,
+        nextSynthesisMode: "hard-none"
+      } satisfies EngineDrivenRoundStepResult
+    }
+
+    if (
+      ctx.zeratulController &&
+      !currentContainerBinding &&
+      ctx.zeratulController.isVerifiedGreen() &&
+      state.consecutiveReadOnlyRounds >= 2 &&
+      round + 1 < effectiveMaxRounds
+    ) {
+      appendToLastToolMsg(
+        "[Verified Synthesis] Post-edit verification already exited 0 cleanly. Tool calls are disabled for this final response — emit your concise verified final summary now."
       )
       return {
         kind: "continue",

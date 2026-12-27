@@ -665,6 +665,10 @@ export class ZeratulTurnController {
     return this.noToolIntentNudges
   }
 
+  isVerifiedGreen(): boolean {
+    return this.memory.isVerifiedGreen()
+  }
+
   ingestToolRoundEffect(
     executions: ReadonlyArray<{
       readonly toolName: string

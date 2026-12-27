@@ -369,3 +369,36 @@ All 6 runs (`60` trials, `0` infra faults) executed on Thelio Mira (`stock Qwen4
 | **`canary8` Arm 2 (`+Compact v3 + Apply v2`)** | `c636b99e` | `0.0%` (`0/8` · `8/66`) | `12.25` (`1,675.6s`) | `589,978` (`58.3%`) | `41,127` | `$1.1864` | `1,025,302` | **`compactCalls=5` (`p50=283.1ms`, `20,713` tok saved), `applyCalls=0`, `fallbacks=11`** |
 
 - **Honest Promotion Verdict (`OPT-IN`, Not Default-On):** Per the Promotion Rule, Dragoon hooks remain **opt-in** (`--dragoon-url http://127.0.0.1:8095` / `OA_DRAGOON_BASE_URL`, disabled by default). The runtime (`:8095`, `226–259 MB` RSS, `0%` GPU contention) and deterministic safety gates (`6/6` Tear PBTs, `0` crashes, `100%` anti-hallucination fallback) are production-ready (`LAW-TB-025`), while `Compact v3` requires retraining beyond `13` synthetic OpenAgents commands to lift grounded acceptance from `15–31%` to `>= 90%` (`DEAD-TB-020`) and `Apply v2` requires higher exact-identifier fidelity beyond `7/20` (`35%`) (`DEAD-TB-021`).
+
+
+---
+
+## 13. Phase 14: First Full `24`-Task `tb41_dev` Sweep on Thelio Mira (`382ef146ee`, Pure-Local `$0.00` Baseline & Top-3 Failure Clusters, `LAW-TB-026`)
+
+Graduated off `tb41_dev_canary8` (`8` tasks) to the **full `24`-task `tb41_dev` split** on Thelio Mira (`100.118.76.123`, RTX 4080 16 GB inside `oa-gpu-lease run-high`, rootless Podman with `DOCKER_BUILDKIT=0` + `OA_TBENCH_DISABLE_PRUNE=1` from `382ef146ee`):
+- **Stack:** `:8093` `psionic-qwen4-serve v0.4.10` (`Qwen4-35B-A3B-UD-IQ2_XS` + `psionic-surgical-lora-octasoup-v46` [PID `819267`, auto-selected by `serverLifecycle.ts` on restart] + `dflash2` + `--auto-prefix-cache`) + `:8094` `Zealot-Gate 96M v3.4c-active8` + `:8095` `psionic-dragoon-serve` (`Compact v5.1-Clean` `527c7b37...`, `Apply v3-Repo` `f949b923...`, `Tassadar v5-Fenix` `ecf8d65c...`) + `Zealot-PRM v4.2-True2048` (`1da5ccb1...`) staged on disk.
+- **Run Receipt (`exp-20261227-mira-v45qs-full-tb41-dev-v2`, `sha256: 6f8ab2bdbc8dd8150b535ec5df904355a179bd97fe56376ae9857dcbe0a36faf`):**
+  - **Scope:** `24` tasks planned → **`22` active**, **`1` `gpu-skip`** (`math-eval-grader`, H100 policy), **`1` infra fault** (`payments-pipeline-fix`, `:8093` single-slot `5000ms` heartbeat timeout under `--concurrency 2`). **Ch. 247 compliant:** `tb41_confirm` (`15`) and `tb41_vault` (`12`) untouched.
+  - **Aggregate Metrics:** `Pass@1 = 0.0%` (`0/22` binary), **`26/260` (`10.0%`) verifier sub-criteria** across `9/22` tasks, **`$0.0000` published GA list USD** (pure-local: Mira WorkOS OAuth expired `2026-12-26T22:58Z`), `meanTurns = 22.36`, `meanT_agent = 392.9s` (`8,643.5s` serial), `meanT_setup = 29.9s`, `4,135,035` prompt tokens (`1,443,640` cached = **`34.9%` prefix cache**), `213,823` decode tokens, **`43` `duplicateProbesBlocked`**, `0` `exec_vm` calls, `0` `noToolIntentNudges`, `0/186` Dragoon Compact accepted, `L(pi) = 1,019,644`.
+
+### 13.1 Full `tb41_dev` Domain Breakdown (`24` Tasks)
+
+| Domain | Tasks (`Active`) | Binary `Pass@1` | Sub-Criteria | Best Pure-Local `$0.00` Scores |
+| :--- | :---: | :---: | :---: | :--- |
+| **Security** | `3` (`3`) | `0/3` (`0.0%`) | **`11/14` (`78.6%`)** | `uefi-bootkit` **`6/8`**, `interleaved-vigenere` **`5/6`**, `html-js-filter` `0/0` *(514s verifier timeout)* |
+| **ML** | `2` (`1` + `1` GPU-skip) | `0/1` (`0.0%`) | **`3/7` (`42.9%`)** | `vllm-deepseek-streaming` **`3/7`**, `math-eval-grader` *(`gpu-skip`)* |
+| **Software** | `8` (`7` + `1` infra) | `0/7` (`0.0%`) | `7/81` (`8.6%`) | `session-window-debug` **`4/9`**, `data-anonymization` **`3/8`**, `rs-archive-clone` `0/57`, `nextjs-performance` `0/7`, `react-lead-form`/`vba-userform-port`/`vf2-speedup-networkx` `0/0`, `payments-pipeline-fix` *(`infra`)* |
+| **Media** | `1` (`1`) | `0/1` (`0.0%`) | `1/12` (`8.3%`) | `layout-config-recreation` `1/12` |
+| **Science** | `4` (`4`) | `0/4` (`0.0%`) | `2/33` (`6.1%`) | `glycan-ms2-elucidation` `2/12`, `gsea-proteomics` `0/16`, `roy-polymorph-cn` `0/3`, `ks-solver-cpp` `0/2` |
+| **Operations** | `4` (`4`) | `0/4` (`0.0%`) | `2/108` (`1.9%`) | `heat-pump-warranty` `1/21`, `production-planning` `1/20`, `intrastat-meldung` `0/47`, `legacy-utility-triage` `0/20` |
+| **Hardware** | `2` (`2`) | `0/2` (`0.0%`) | `0/5` (`0.0%`) | `freecad-impeller` `0/2`, `freecad-platform-drawing` `0/3` |
+| **Total** | **`24` (`22` active)** | **`0/22` (`0.0%`)** | **`26/260` (`10.0%`)** | **`9/22` tasks scored partial sub-criteria at `$0.00` pure-local** |
+
+### 13.2 Top 3 Concrete Failure-Mode Clusters (Targets for Ironwood Training & Next Hybrid Sweep)
+
+1. **Cluster 1 — Pure-Local IQ2_XS Finish-Line Gap & `420s` Turn-Budget Exhaustion (`18/22 = 81.8%` hit `420s` cap):**
+   Because Mira's WorkOS OAuth token expired `2026-12-26T22:58Z`, `0` System-Two `google/gemini-4-neon` escalations executed (contrast: the exact same `v45-quadsoup` LoRA on Mira `canary8` scored **`3/8 = 37.5%`** at `$3.6199` GA list USD with Neon Low!). Pure-local `IQ2_XS` reaches near-passes on Security/Software/ML (`uefi-bootkit 6/8`, `interleaved-vigenere 5/6`, `session-window-debug 4/9`, `data-anonymization 3/8`, `vllm-deepseek-streaming 3/7`) but burns `22.36` mean turns / `213,823` decode tokens before closing the last 1–2 assertions. **Action:** Refresh Mira `psionic-code login` for the hybrid `23`-task `tb41_dev` sweep and promote Ironwood Wave-25 `ChampSoup` (`71.2%` `orig80`) LoRA once archived.
+2. **Cluster 2 — Single-Slot `:8093` Queue-Heartbeat Contention & Verifier CTRF Gaps (`1` infra + `4` `0/0` tasks):**
+   Running `--concurrency 2` against `--max-slots 1` `:8093` triggered `1` `5000ms` forward-step heartbeat timeout on `payments-pipeline-fix` while `ks-solver-cpp` occupied the lone GPU slot. Separately, `html-js-filter` hit a `514.2s` browser verifier timeout (`0/0`), and `vf2-speedup-networkx` (`60 failed, 1 error`), `react-lead-form`, and `vba-userform-port` emitted `0/0` parsed CTRF counts on import/setup failures. **Action:** Exempt queued requests (`queued_requests > 0`) from the `5000ms` forward-step wedge detector (or run `--concurrency 1` on single-slot 16 GB GPUs).
+3. **Cluster 3 — `Dragoon-Compact v5.1-Clean` Client Timeout Mismatch (`0/186` Accepted) & `0` Container `exec_vm` Invocations:**
+   `Compact v5.1-Clean` passed live anti-hallucination smoke tests (`0` bold narrative headers, `0` hallucinated filenames, `128–131 tok/s`), but `64`-token compaction on `150–200`-token logs takes **`746–844 ms`** on Mira CPU, exceeding `dragoonClient.ts`'s **`350 ms`** timeout (`compactCalls = 0, compactFallbacks = 186`), leaving `meanTurns` uncompacted and prefix cache at `34.9%`. Meanwhile, `Tassadar v5-Fenix` (`exec_vm`) fired `0` times inside TB 4.1 containers (`4/4` on `RealRepo-12`), missing deterministic verification on `uefi-bootkit`, `interleaved-vigenere`, `glycan-ms2-elucidation`, and `production-planning`. **Action:** Raise `dragoonClient.ts` compact timeout (`350ms -> 1000ms`) or cap `maxTokens = 32` (`~320ms`), and wire `Zealot-ExecRoute` container-side hints to invoke `exec_vm` on numeric/binary/offset checks.

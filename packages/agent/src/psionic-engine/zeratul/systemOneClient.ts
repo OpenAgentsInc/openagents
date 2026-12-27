@@ -1060,6 +1060,10 @@ const WORKSPACE_FILE_OR_ARTIFACT_RE =
   /(?:(?:^|[\s`"'(\[])(?:\/(?:app|tmp|var|etc|usr|home|opt|root|workspace|Users)\/|\.\.?\/|~\/)[A-Za-z0-9._/-]+|(?:^|[\s`"'(\[])(?:src|apps|packages|tests|test|scripts|docs|lib|bin|cmd|internal|pkg|config|public|server|client)\/[A-Za-z0-9._/-]+|\b[A-Za-z0-9._-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|c|cc|cpp|h|hpp|java|rb|sh|zsh|bash|sql|db|sqlite|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|css|scss|md|txt|csv|tsv|tex|pdf|log|env|lock|coax|metal|swift|kt|gradle|mk)\b|\b(?:Makefile|Dockerfile|CMakeLists\.txt|Cargo\.toml|package\.json|tsconfig\.json|output_data)\b)/i
 const PURE_READONLY_QUERY_RE =
   /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:explain|what\s+is|what\s+does|how\s+does|how\s+do|why\s+does|why\s+did|summarize|describe|tell\s+me|show\s+me)\b/i
+const PURE_READONLY_AUDIT_RE =
+  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:audit|inspect|inventory|review|analyze|analyse|check)\b/i
+const INLINE_CODE_OR_PATH_SPAN_RE =
+  /`[^`]*`|(?:^|[\s"'(\[])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g
 
 export function isWorkspaceMutationGoal(input: {
   readonly goalPrompt: string
@@ -1067,7 +1071,18 @@ export function isWorkspaceMutationGoal(input: {
   readonly checklistItemCount?: number | undefined
 }): boolean {
   if (PURE_READONLY_QUERY_RE.test(input.goalPrompt)) return false
-  if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt)) return false
+  // Strip backticked identifiers and file paths (e.g. `apps/foo/build.sh`, `rename`) so
+  // filenames/symbol names never falsely trigger mutation-verb detection on read-only audits.
+  const proseWithoutCodeOrPaths = input.goalPrompt.replace(INLINE_CODE_OR_PATH_SPAN_RE, " ")
+  if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(proseWithoutCodeOrPaths)) return false
+  if (
+    PURE_READONLY_AUDIT_RE.test(input.goalPrompt) &&
+    !/\b(?:fix|edit|patch|modify|refactor|implement|create|write|update\s+(?:the|this|all)\b)/i.test(
+      proseWithoutCodeOrPaths
+    )
+  ) {
+    return false
+  }
   return (
     (input.targetFiles?.length ?? 0) > 0 ||
     (input.checklistItemCount ?? 0) >= 2 ||

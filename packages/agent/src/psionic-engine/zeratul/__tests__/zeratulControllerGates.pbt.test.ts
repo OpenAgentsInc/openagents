@@ -11,8 +11,10 @@ import {
   compileZeratulRoundContext,
   detectIncompleteActionAnnouncement,
   detectStreamDecodeRepetitionLoop,
-  isPostEditTestOrTypecheckCommand
+  isPostEditTestOrTypecheckCommand,
+  isWorkspaceMutationGoal
 } from "../index.ts"
+import { userPromptRequestsDirectAction } from "../../turn/turnHelpers.ts"
 
 describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
   describe("Gate 1: Trailing-colon / no-tool intent auto-nudge", () => {
@@ -409,5 +411,17 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
         }
       )
     )
+
+    it("does not misclassify read-only audit prompts mentioning build.sh or rename identifiers as mutation goals", () => {
+      const auditPrompt =
+        "Audit `src/policy.ts` and `apps/desktop/build.sh` using native tools. Report: (1) default mount mode, (2) rename chain hop limit (`maxHops`), and (3) what `apps/desktop/build.sh` enforces."
+      expect(isWorkspaceMutationGoal({ goalPrompt: auditPrompt })).toBe(false)
+      expect(userPromptRequestsDirectAction(auditPrompt)).toBe(false)
+
+      const fixPrompt =
+        "Fix the regression in `src/policy.ts` and verify `pnpm exec vitest run src/policy.test.ts` passes."
+      expect(isWorkspaceMutationGoal({ goalPrompt: fixPrompt })).toBe(true)
+      expect(userPromptRequestsDirectAction(fixPrompt)).toBe(true)
+    })
   })
 })

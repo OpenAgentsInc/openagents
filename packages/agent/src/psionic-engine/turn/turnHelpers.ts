@@ -667,12 +667,24 @@ const DEFERRED_EDIT_CONFIRMATION_RE =
   /(?:\b(?:want|would\s+you\s+like|do\s+you\s+want)\s+me\s+to\b|\bshould\s+i\b|\bshall\s+i\b|\blet\s+me\s+know\s+if\s+(?:you(?:'d|\s+would)?\s+like\s+me\s+to|i\s+should)\b|\bif\s+you(?:'d|\s+would)?\s+like,?\s+i\s+can\b|\bready\s+for\s+me\s+to\b)[\s\S]{0,120}?\b(?:proceed|go\s+ahead|make\s+(?:these|the|those)\s+(?:edits?|changes?)|apply\s+(?:these|the|those)|implement|edit|modify|update|remove|delete|write|fix|start\s+(?:making|applying|editing)|do\s+(?:this|that|it))\b/i
 const TRAILING_PROCEED_QUESTION_RE =
   /(?:want\s+me\s+to\s+(?:proceed|go\s+ahead|do\s+(?:this|that|it))|should\s+i\s+(?:proceed|go\s+ahead|apply|make\s+the(?:se)?\s+(?:edits?|changes?))|would\s+you\s+like\s+me\s+to\s+(?:proceed|go\s+ahead|apply|make\s+the(?:se)?\s+(?:edits?|changes?)))\s*\??\s*$/i
+const PROMPT_INLINE_CODE_OR_PATH_RE =
+  /`[^`]*`|(?:^|[\s"'(\[])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g
+const PROMPT_PURE_AUDIT_LEADING_RE =
+  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:audit|inspect|inventory|review|analyze|analyse)\b/i
+const PROMPT_MUTATION_OVERRIDE_IN_AUDIT_RE =
+  /\b(?:fix|edit|patch|modify|refactor|implement|delete|remove|create|write|update\s+(?:the|this|all)\b)/i
 export function userPromptRequestsDirectAction(prompt: string): boolean {
   const trimmed = prompt.trim()
   if (trimmed.length === 0) return false
   if (PROMPT_EXPLICIT_NO_EDIT_RE.test(trimmed)) return false
   if (PROMPT_PURE_INFO_QUESTION_RE.test(trimmed) && trimmed.endsWith("?")) return false
-  return PROMPT_DIRECT_ACTION_VERB_RE.test(trimmed)
+  // Strip backticked filenames/identifiers (e.g. `build.sh`, `rename`) so pure audit/question prompts
+  // referencing such names are not misclassified as direct workspace mutation requests.
+  const prose = trimmed.replace(PROMPT_INLINE_CODE_OR_PATH_RE, " ")
+  if (PROMPT_PURE_AUDIT_LEADING_RE.test(trimmed) && !PROMPT_MUTATION_OVERRIDE_IN_AUDIT_RE.test(prose)) {
+    return false
+  }
+  return PROMPT_DIRECT_ACTION_VERB_RE.test(prose)
 }
 export function responseAsksConfirmationForDeferredEdits(text: string): boolean {
   const trimmed = text.trim()
