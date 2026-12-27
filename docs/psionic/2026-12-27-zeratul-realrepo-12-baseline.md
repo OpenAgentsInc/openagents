@@ -120,3 +120,32 @@
 - **Aggregate:** **`8/12 (66.7%)` strict pass**, `nativeToolRatio = 0.820`, **`5` live `[DUPLICATE_PROBE_BLOCKED]` short-circuits**, `0` hallucination contradictions, `100%` worktree isolation, `921.61s` total wall-clock, **`$0.00`** published vendor GA API cost.
 
 
+
+---
+
+## 6. Milestone 3 Task-Neutral Audit & Long-File Fixes (`382ef146ee`..`92de1fb8b8`) — Live Before/After Delta (`2026-12-27-zeratul-m123-v2-mira.json`)
+
+### A. Strictly Task-Neutral Fixes Shipped (Zero Task Slugs)
+1. **`cd`-prefixed read-only `bash` probe normalization (`controllerGates.ts`):** Strips leading `cd <dir> &&` / `set -e;` and `2>/dev/null` before canonicalizing read-only shell probes so repeated `cd ... && rg ...` loops are blocked cleanly (`audit-mobile-pure-gpu`: `11 -> 0` bash calls, `10 -> 0` dupes).
+2. **Actionable `read` offset continuation hints (`workingMemory.ts` + `controllerGates.ts`):** When `checkDuplicateProbe` blocks a repeated partial `read` on a cached multi-hundred-line file, returns the exact line count, covered ranges, and `offset: <coveredMax + 1>` hint (unblocking long `.coax`/`.swift`/`.ts` files past the initial read window).
+3. **In-stream prose decode repetition-loop guard (`detectStreamDecodeRepetitionLoop` in `controllerGates.ts` + `sessionTurnDriver.ts`):** Aborts `>= 3` consecutive identical prose sentences mid-stream (code-block & markdown-table safe, capped at `2` interrupts/turn) and nudges concrete tool execution.
+4. **Code-span-safe audit goal classification & `hard-none` synthesis (`systemOneClient.ts`, `turnHelpers.ts`, `sessionRoundPostModel.ts`, `contextCompiler.ts`):** Strips backticked filenames/identifiers (e.g. `` `apps/psionic-desktop/build.sh` ``, `` `rename` ``) before testing mutation verbs so pure read-only audits are never falsely rejected with `EditEpoch: 0` (`REJECT_PREMATURE`), adds `coax test`/`swift test` to `COMPREHENSIVE_SELFTEST_CMD_RE`, and triggers 1-round `hard-none` synthesis on `>= 6` local read-only audit rounds, `>= 3` duplicate-probe blocks, or `>= 2` post-`[VERIFIED_GREEN]` speculative rounds.
+
+### B. Honest Before / After Mira Live Delta (`12/12` Full Sweep, `$0.00` GA List Cost)
+
+| Metric (`RealRepo-12`, Thelio Mira RTX 4080) | v1 (`6b9cc9fdb9`, `m123-mira.json`) | **v2 (`92de1fb8b8`, `m123-v2-mira.json`)** | Delta |
+|:---------------------------------------------|------------------------------------:|------------------------------------------:|------:|
+| Strict Binary Pass Rate (`12` tasks) | `8/12` (`66.7%`) | **`8/12` (`66.7%`)** | `0.0 pp` |
+| Timeouts (`180s` cap hit) | `2/12` (`audit-fenix-tassadar`, `audit-mobile-pure-gpu`) | **`0/12`** | **`-100%` (`0` timeouts)** |
+| Total Wall-Clock (`12` tasks) | `921.61s` | **`690.98s`** | **`-25.0%` (`-230.6s`)** |
+| Native Tool Ratio | `0.820` | **`0.904`** | **`+8.4 pp`** |
+| `bash` Calls (Total across 12 tasks) | `26` | **`10`** | **`-61.5%`** |
+| Duplicate Probes | `14` | **`5`** | **`-64.3%`** |
+| Verified Tassadar Receipts (`loss_mask=0`) | `4` (`4/4` tasks) | **`6` (`4/4` tasks)** | **`+2` receipts** |
+| Hallucination Contradictions | `0` | **`0`** | `0` |
+| Worktree Compliance | `100%` | **`100%`** | `100%` |
+| Published Vendor GA API Cost | `$0.00` | **`$0.00`** | `$0.00` |
+
+### C. Remaining Gap Analysis (`29/38 = 76.3%` Sub-Checks in `m123-v2-mira.json`)
+- **Two 1-check wording misses (`audit-convex-confect` `6/7` in `69.1s`, `audit-mobile-pure-gpu` `4/5` in `90.5s`):** Both completed cleanly with `0` timeouts (`audit-mobile-pure-gpu` jumped from `0/4` timeout / `11` bash calls to `4/5` checks / `0` bash calls / `0` dupes) and missed only the exact literal `0 useQuery` / `0 WKWebView` phrasing regex.
+- **Two raw `<tool_call>` XML text spills (`audit-fenix-tassadar` `103.9s`, `fix-coax-budget-admit` `69.7s`):** Under `octasoup-v46` IQ2_XS, `fix-coax-budget-admit` identified the exact boundary fix (`if init_ms <= 0` → `if init_ms < 0` — and passed `coax test` cleanly in intermediate run `34ca25e`) but emitted an unparsed `<tool_call><function=edit>` text block instead of a structured tool call; `audit-fenix-tassadar` emitted `<tool_call><function=grep>` during the `tools: []` `hard-none` synthesis round. **Next target:** Reject raw `<tool_call>` spills even inside `hard-none` synthesis rounds (1 retry) and test `ChampSoup` (`71.2%` `orig80`) LoRA once archived on Ironwood.
