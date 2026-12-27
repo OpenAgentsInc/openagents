@@ -17,6 +17,7 @@ import { propTest } from "@anomaly/tear/pbt/vitest"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
 import { extractBashWrittenTargetsForFlagSec } from "../controller.ts"
+import { bashTool } from "../../../tools/workspace/bashTool.ts"
 import { formatHashline } from "../../../tools/workspace/hashline.ts"
 import type { ChatMessage } from "../../providers/index.ts"
 import {
@@ -1352,6 +1353,57 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       const findings = mem.getActiveSecurityFindings()
       expect(findings.length).toBeGreaterThanOrEqual(1)
     } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("gates Terminal-Bench container directives out of local sessions and scrubs foreign Agent env vars in bashTool (#15105)", async () => {
+    const localWm = new ZeratulWorkingMemory("audit Convex usage in apps/web")
+    const localCompiled = compileZeratulRoundContext({
+      memory: localWm,
+      cwd: "/Users/dev/work/openagents",
+      route: "LOCAL_SOLVE",
+      roundIndex: 0
+    })
+    expect(localCompiled.systemPrompt).not.toContain("DEBIAN_FRONTEND=noninteractive")
+    expect(localCompiled.systemPrompt).not.toContain("git -c user.name=... -c user.email=...")
+    expect(localCompiled.systemPrompt).toContain("configured git identity")
+
+    const tbWm = new ZeratulWorkingMemory("[Terminal-Bench Practice Environment]\nSolve task in /app/solve.py")
+    const tbCompiled = compileZeratulRoundContext({
+      memory: tbWm,
+      cwd: "/app",
+      route: "LOCAL_SOLVE",
+      roundIndex: 0
+    })
+    expect(tbCompiled.systemPrompt).toContain("DEBIAN_FRONTEND=noninteractive")
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-agent-id-env-"))
+    const prevAntigravity = process.env["ANTIGRAVITY_AGENT"]
+    const prevOaAgent = process.env["OA_AGENT_ID"]
+    process.env["ANTIGRAVITY_AGENT"] = "1"
+    process.env["OA_AGENT_ID"] = "antigravity"
+    try {
+      const res = await Effect.runPromise(
+        bashTool.executeRaw(
+          JSON.stringify({
+            command: 'printf "OA=%s AGY=%s SID=%s" "${OA_AGENT_ID:-}" "${ANTIGRAVITY_AGENT:-}" "${PSIONIC_CODE_SESSION_ID:-}"'
+          }),
+          {
+            cwd: tmp,
+            sessionId: "ses_zeratul_15105",
+            agentId: "zeratul",
+            sandbox: { enabled: false, enableShellShims: false }
+          }
+        )
+      )
+      expect(res.ok, res.content).toBe(true)
+      expect(res.content).toContain("OA=zeratul AGY= SID=ses_zeratul_15105")
+    } finally {
+      if (prevAntigravity === undefined) delete process.env["ANTIGRAVITY_AGENT"]
+      else process.env["ANTIGRAVITY_AGENT"] = prevAntigravity
+      if (prevOaAgent === undefined) delete process.env["OA_AGENT_ID"]
+      else process.env["OA_AGENT_ID"] = prevOaAgent
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

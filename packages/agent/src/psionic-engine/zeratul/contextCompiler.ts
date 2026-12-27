@@ -22,6 +22,18 @@ export type WireToolDefinition = ToolWireDefinition
 export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
 
+export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
+  "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
+  "You respond concisely and tersely like the Protoss commander Zeratul.",
+  "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
+  "Rules:",
+  "1. Trust [EnvironmentSnapshot], [VerifiedFacts], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`grep`/`cat` commands or re-read unchanged line ranges already shown.",
+  "2. Invoke tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
+  "3. Prefer native `read`, `grep`, `glob`, `write`, and `edit` tools over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
+  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
+  "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
+].join("\n")
+
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
   "You respond concisely and tersely like the Protoss commander Zeratul.",
@@ -33,6 +45,29 @@ export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
+
+export function isZeratulContainerOrTBenchContext(input: {
+  readonly cwd?: string | undefined
+  readonly objective: string
+  readonly envSnapshot?: string | undefined
+}): boolean {
+  const cwd = (input.cwd ?? "").trim()
+  if (
+    cwd === "/app" ||
+    cwd.startsWith("/app/") ||
+    cwd === "/workspace" ||
+    cwd.startsWith("/workspace/")
+  ) {
+    return true
+  }
+  if (/\[Terminal-Bench|\bTB\s+\d|\/app\//i.test(input.objective)) {
+    return true
+  }
+  if (input.envSnapshot && input.envSnapshot.includes("=== RUNTIMES ===")) {
+    return true
+  }
+  return false
+}
 
 const CORE_CODE_TOOLS = new Set([
   "read",
@@ -214,11 +249,20 @@ export function compileZeratulRoundContext(
     Math.max(768, input.maxCraftedTokens ?? DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS)
   )
 
+  const goalForDirective = input.memory.getGoalSpec()
+  const isContainerSession = isZeratulContainerOrTBenchContext({
+    cwd: input.cwd,
+    objective: goalForDirective.objective,
+    envSnapshot: input.memory.getEnvironmentSnapshot()
+  })
+  const baseDirective = isContainerSession
+    ? ZERATUL_COMPACT_SYSTEM_DIRECTIVE
+    : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
   const envHeader = input.cwd ? `Workspace: ${input.cwd}` : ""
   const customHint = input.baseSystemInstruction?.trim()
     ? capCharsToTokens(input.baseSystemInstruction.trim(), 280)
     : ""
-  const systemPrompt = [ZERATUL_COMPACT_SYSTEM_DIRECTIVE, envHeader, customHint]
+  const systemPrompt = [baseDirective, envHeader, customHint]
     .filter((s) => s.length > 0)
     .join("\n\n")
 

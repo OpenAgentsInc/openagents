@@ -244,16 +244,42 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
     }
 
+    const FOREIGN_HARNESS_ENV_KEYS = [
+      "ANTIGRAVITY_AGENT",
+      "AGY_SESSION_ID",
+      "ANTIGRAVITY_CONVERSATION_ID",
+      "CLAUDECODE",
+      "CODEX_THREAD_ID"
+    ] as const
+    const inheritedAgentId = (effectiveParentEnv["OA_AGENT_ID"] ?? "").trim().toLowerCase()
+    const defaultPsionicAgentId =
+      ctx.agentId && /zeratul/i.test(ctx.agentId) ? "zeratul" : "psionic-code"
+    const resolvedOaAgentId =
+      ctx.extraEnv?.["OA_AGENT_ID"] ??
+      (inheritedAgentId.length > 0 &&
+      inheritedAgentId !== "antigravity" &&
+      inheritedAgentId !== "claude" &&
+      inheritedAgentId !== "codex"
+        ? effectiveParentEnv["OA_AGENT_ID"]
+        : defaultPsionicAgentId)
+
     const childEnv = scrubSubprocessEnv(effectiveParentEnv, {
       scrubEnv: ctx.scrubEnv !== false,
       envAllowlist: ctx.envAllowlist,
       extraEnv: {
         PAGER: "cat",
         GIT_TERMINAL_PROMPT: "0",
+        ...(resolvedOaAgentId ? { OA_AGENT_ID: resolvedOaAgentId } : {}),
+        ...(ctx.sessionId ? { PSIONIC_CODE_SESSION_ID: ctx.sessionId } : {}),
         ...(ctx.noColorEnv === true ? { NO_COLOR: "1", FORCE_COLOR: "0" } : {}),
         ...(ctx.extraEnv ?? {})
       }
     })
+    for (const foreignKey of FOREIGN_HARNESS_ENV_KEYS) {
+      if (ctx.extraEnv === undefined || !(foreignKey in ctx.extraEnv)) {
+        delete childEnv[foreignKey]
+      }
+    }
 
     const activeProxy = sandboxOpts?.lastHopProxy
     const activeVault = sandboxOpts?.secretVault ?? activeProxy?.vault
