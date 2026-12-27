@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Psionic Code Desktop — Coalesce Tier-3 Pure-GPU macOS application (Metal + CoreText Glyph Atlas + #authority Coax C11, zero WebKit / zero Electron)",
+  "description": "Psionic Code Desktop — Coalesce Tier-3 Pure-GPU native macOS (Metal) & Linux (SDL3 + OpenGL 3.3 Core + FreeType2) application with #authority Coax C11 (zero WebKit / zero Electron)",
   "scripts": {
     "build": "bash ./build.sh",
-    "start": "bash ./build.sh && ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop",
-    "self-test": "bash ./build.sh && ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop --self-test --out-png ./build/self-test-psionic.png --out-json ./build/self-test-receipt.json",
+    "start": "bash ./build.sh && (if [ \"$(uname -s)\" = \"Linux\" ]; then ./build/linux/PsionicCodeDesktop; else ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop; fi)",
+    "self-test": "bash ./build.sh && (if [ \"$(uname -s)\" = \"Linux\" ]; then ./build/linux/PsionicCodeDesktop --self-test --out-png ./build/self-test-psionic.png --out-json ./build/self-test-receipt.json; else ./build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop --self-test --out-png ./build/self-test-psionic.png --out-json ./build/self-test-receipt.json; fi)",
+    "install:linux": "bash ./linux/install-linux.sh",
     "check": "tsc --noEmit",
     "test": "vitest run --maxWorkers=2"
   },

@@ -1,0 +1,2368 @@
+#include "DesktopEngine.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <unordered_set>
+#include <unistd.h>
+
+namespace psionic {
+
+static const char *kDemoCodeSnippet =
+    "// runtime/local/mobile/coalesce-ui3d-demo.coax\n"
+    "#authority\n"
+    "cui3d_stream_token_lift_pt :: (age_ms: f32, dpr: f32) -> f32 {\n"
+    "  a := cui3d_stream_token_alpha(age_ms);\n"
+    "  return cui3d_quantize_shift((1.0 - a) * 5.0, dpr);\n"
+    "}";
+
+static const char *kDemoRingBufferCode =
+    "export class RingBuffer<T> {\n"
+    "  private buf: (T | undefined)[]; private head = 0; private tail = 0\n"
+    "  private mask: number; private waiters: (() => void)[] = []\n"
+    "\n"
+    "  constructor(capPow2: number) {\n"
+    "    if ((capPow2 & (capPow2 - 1)) !== 0) throw new Error(\"Power of 2 required\")\n"
+    "    this.buf = new Array(capPow2); this.mask = capPow2 - 1\n"
+    "  }\n"
+    "\n"
+    "  async push(item: T): Promise<void> {\n"
+    "    while (this.tail - this.head >= this.buf.length) {\n"
+    "      await new Promise<void>((r) => this.waiters.push(r))\n"
+    "    }\n"
+    "    this.buf[this.tail++ & this.mask] = item\n"
+    "  }\n"
+    "\n"
+    "  pop(): T | undefined {\n"
+    "    if (this.head === this.tail) return undefined\n"
+    "    const val = this.buf[this.head & this.mask]\n"
+    "    this.buf[this.head++ & this.mask] = undefined\n"
+    "    this.waiters.shift()?.()\n"
+    "    return val\n"
+    "  }\n"
+    "}";
+
+static std::string toLowerCopy(std::string s) {
+    for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+static std::string trimCopy(const std::string &s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+static bool parseScreenOpt(const std::string &raw, DesktopScreen &out) {
+    std::string l = toLowerCopy(trimCopy(raw));
+    if (l == "onboarding") { out = DesktopScreen::Onboarding; return true; }
+    if (l == "chat" || l == "minimal" || l == "minimal-chat" || l == "minimalchat") { out = DesktopScreen::MinimalChat; return true; }
+    if (l == "workbench") { out = DesktopScreen::Workbench; return true; }
+    return false;
+}
+
+static bool parseModeOpt(const std::string &raw, DesktopRunMode &out) {
+    std::string l = toLowerCopy(trimCopy(raw));
+    if (l == "live") { out = DesktopRunMode::Live; return true; }
+    if (l == "demo") { out = DesktopRunMode::Demo; return true; }
+    return false;
+}
+
+static bool parseThemeOpt(const std::string &raw, DesktopTheme &out) {
+    std::string l = toLowerCopy(trimCopy(raw));
+    if (l == "psionic") { out = DesktopTheme::Psionic; return true; }
+    if (l == "darklit") { out = DesktopTheme::Darklit; return true; }
+    if (l == "arcade") { out = DesktopTheme::Arcade; return true; }
+    return false;
+}
+
+DesktopLaunchConfig DesktopLaunchConfig::parse(int argc, char **argv) {
+    DesktopLaunchConfig cfg{};
+    if (const char *v = std::getenv("PSIONIC_DESKTOP_SCREEN")) parseScreenOpt(v, cfg.screen);
+    if (const char *v = std::getenv("PSIONIC_DESKTOP_MODE")) parseModeOpt(v, cfg.mode);
+    if (const char *v = std::getenv("PSIONIC_DESKTOP_THEME")) {
+        DesktopTheme t;
+        if (parseThemeOpt(v, t)) { cfg.hasThemeOverride = true; cfg.themeOverride = t; }
+    }
+    if (const char *v = std::getenv("PSIONIC_DESKTOP_ONBOARDING_MANUAL")) {
+        std::string l = toLowerCopy(trimCopy(v));
+        if (l == "1" || l == "true") cfg.onboardingAutoAdvance = false;
+    }
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--onboarding") cfg.screen = DesktopScreen::Onboarding;
+        else if (a == "--chat" || a == "--minimal") cfg.screen = DesktopScreen::MinimalChat;
+        else if (a == "--workbench") cfg.screen = DesktopScreen::Workbench;
+        else if (a == "--demo") cfg.mode = DesktopRunMode::Demo;
+        else if (a == "--live") cfg.mode = DesktopRunMode::Live;
+        else if (a == "--manual") cfg.onboardingAutoAdvance = false;
+        else if (a == "--screen" && i + 1 < argc) parseScreenOpt(argv[++i], cfg.screen);
+        else if (a == "--mode" && i + 1 < argc) parseModeOpt(argv[++i], cfg.mode);
+        else if (a == "--theme" && i + 1 < argc) {
+            DesktopTheme t;
+            if (parseThemeOpt(argv[++i], t)) { cfg.hasThemeOverride = true; cfg.themeOverride = t; }
+        } else if (a.rfind("--screen=", 0) == 0) parseScreenOpt(a.substr(9), cfg.screen);
+        else if (a.rfind("--mode=", 0) == 0) parseModeOpt(a.substr(7), cfg.mode);
+        else if (a.rfind("--theme=", 0) == 0) {
+            DesktopTheme t;
+            if (parseThemeOpt(a.substr(8), t)) { cfg.hasThemeOverride = true; cfg.themeOverride = t; }
+        }
+    }
+    return cfg;
+}
+
+// ---------------------------------------------------------------------------
+// Syntax Highlighter & Markdown Tokenizer
+// ---------------------------------------------------------------------------
+
+std::vector<CodeLine> DesktopEngine::highlightCode(const std::string &source) {
+    static const std::unordered_set<std::string> kKeywords = {
+        "export","import","from","class","interface","type","struct","enum","func","fn",
+        "private","public","protected","internal","readonly","static","async","await","function",
+        "const","let","var","mut","return","if","else","elif","while","for","of","in","new",
+        "throw","throws","try","catch","guard","switch","case","default","break","continue",
+        "get","set","this","self","Self","true","false","null","nil","None","True","False",
+        "constructor","def","pass","yield","match","pub","impl","trait","use","mod","where"
+    };
+    static const std::unordered_set<std::string> kTypes = {
+        "RingBuffer","Promise","Array","Error","Float32Array","Uint8Array","String","Int",
+        "Float","Double","Bool","Data","URL","Task","Result","Option","Vec","Box",
+        "number","string","boolean","void","undefined","any","unknown","never",
+        "u8","u16","u32","u64","i32","i64","f32","f64","usize","T","K","V"
+    };
+
+    std::vector<CodeLine> out;
+    size_t pos = 0;
+    int lineNum = 1;
+    while (pos <= source.size()) {
+        size_t nl = source.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? source.substr(pos) : source.substr(pos, nl - pos);
+        CodeLine cl{};
+        cl.number = lineNum++;
+
+        size_t i = 0;
+        size_t n = line.size();
+        while (i < n) {
+            char c = line[i];
+            if (c == '/' && i + 1 < n && line[i + 1] == '/') {
+                cl.tokens.push_back({line.substr(i), CodeColor::Comment});
+                break;
+            }
+            if (c == '#' && (i + 1 >= n || line[i + 1] == ' ')) {
+                cl.tokens.push_back({line.substr(i), CodeColor::Comment});
+                break;
+            }
+            if (c == '"' || c == '\'' || c == '`') {
+                char q = c;
+                size_t j = i + 1;
+                while (j < n) {
+                    if (line[j] == '\\' && j + 1 < n) { j += 2; continue; }
+                    if (line[j] == q) { ++j; break; }
+                    ++j;
+                }
+                cl.tokens.push_back({line.substr(i, j - i), CodeColor::StringLit});
+                i = j;
+                continue;
+            }
+            if (std::isdigit(static_cast<unsigned char>(c))) {
+                size_t j = i + 1;
+                while (j < n && (std::isalnum(static_cast<unsigned char>(line[j])) || line[j] == '.' || line[j] == '_')) ++j;
+                cl.tokens.push_back({line.substr(i, j - i), CodeColor::NumberLit});
+                i = j;
+                continue;
+            }
+            if (std::isalpha(static_cast<unsigned char>(c)) || c == '_' || c == '$' || c == '#') {
+                size_t j = i + 1;
+                while (j < n && (std::isalnum(static_cast<unsigned char>(line[j])) || line[j] == '_' || line[j] == '$')) ++j;
+                std::string word = line.substr(i, j - i);
+                CodeColor col = CodeColor::Plain;
+                if (kKeywords.count(word) || (!word.empty() && word[0] == '#')) col = CodeColor::Keyword;
+                else if (kTypes.count(word) || (!word.empty() && std::isupper(static_cast<unsigned char>(word[0])))) col = CodeColor::TypeName;
+                else if (j < n && line[j] == '(') col = CodeColor::FunctionName;
+                cl.tokens.push_back({std::move(word), col});
+                i = j;
+                continue;
+            }
+            if (c == ' ' || c == '\t') {
+                size_t j = i + 1;
+                while (j < n && (line[j] == ' ' || line[j] == '\t')) ++j;
+                cl.tokens.push_back({line.substr(i, j - i), CodeColor::Plain});
+                i = j;
+                continue;
+            }
+            cl.tokens.push_back({std::string(1, c), CodeColor::Punct});
+            ++i;
+        }
+
+        out.push_back(std::move(cl));
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return out;
+}
+
+std::vector<StyledToken> DesktopEngine::makeProseTokens(const std::string &text) {
+    std::vector<StyledToken> out;
+    bool bold = false;
+    bool code = false;
+    std::string buf;
+
+    auto flushWords = [&]() {
+        if (buf.empty()) return;
+        size_t p = 0;
+        while (p < buf.size()) {
+            size_t sp = buf.find(' ', p);
+            std::string part = (sp == std::string::npos) ? buf.substr(p) : buf.substr(p, sp - p);
+            if (!part.empty()) {
+                FontStyle st = code ? FontStyle::MonoCode : (bold ? FontStyle::SansBold : FontStyle::SansBody);
+                TokenColorKind ck = code ? TokenColorKind::Accent : (bold ? TokenColorKind::Ice : TokenColorKind::Ink);
+                out.push_back({part, st, ck, code, false});
+            }
+            if (sp != std::string::npos) {
+                out.push_back({" ", FontStyle::SansBody, TokenColorKind::Ink, false, false});
+                p = sp + 1;
+            } else {
+                break;
+            }
+        }
+        buf.clear();
+    };
+
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+        bool forceBold = false;
+        if (line.rfind("### ", 0) == 0) { line = line.substr(4); forceBold = true; }
+        else if (line.rfind("## ", 0) == 0) { line = line.substr(3); forceBold = true; }
+        else if (line.rfind("# ", 0) == 0) { line = line.substr(2); forceBold = true; }
+        else if (line.rfind("- ", 0) == 0) { line = "\xE2\x80\xA2 " + line.substr(2); }
+
+        if (forceBold) bold = true;
+        size_t i = 0;
+        while (i < line.size()) {
+            if (!code && i + 1 < line.size() && line[i] == '*' && line[i + 1] == '*') {
+                flushWords();
+                bold = !bold;
+                i += 2;
+                continue;
+            }
+            if (line[i] == '`') {
+                flushWords();
+                code = !code;
+                ++i;
+                continue;
+            }
+            buf.push_back(line[i++]);
+        }
+        flushWords();
+        if (forceBold) bold = false;
+        code = false;
+        if (nl == std::string::npos) break;
+        out.push_back({"", FontStyle::SansBody, TokenColorKind::Ink, false, true});
+        pos = nl + 1;
+    }
+    return out;
+}
+
+static std::vector<MinimalBlock> parseMarkdownBlocks(const std::string &idPrefix, const std::string &text) {
+    std::vector<MinimalBlock> blocks;
+    std::string proseBuf;
+    std::string codeBuf;
+    bool inCode = false;
+    std::string codeLang = "code";
+    int codeIdx = 0;
+
+    auto flushProse = [&]() {
+        std::string t = trimCopy(proseBuf);
+        if (!t.empty()) {
+            MinimalBlock b{};
+            b.isCode = false;
+            b.prose = DesktopEngine::makeProseTokens(t);
+            blocks.push_back(std::move(b));
+        }
+        proseBuf.clear();
+    };
+    auto flushCode = [&]() {
+        if (!codeBuf.empty() || inCode) {
+            MinimalBlock b{};
+            b.isCode = true;
+            b.codeId = idPrefix + "_c" + std::to_string(codeIdx++);
+            b.filename = codeLang.empty() ? "code" : codeLang;
+            b.rawCode = codeBuf;
+            b.codeLines = DesktopEngine::highlightCode(codeBuf);
+            blocks.push_back(std::move(b));
+        }
+        codeBuf.clear();
+    };
+
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+        std::string tr = trimCopy(line);
+        if (tr.rfind("```", 0) == 0) {
+            if (inCode) {
+                flushCode();
+                inCode = false;
+                codeLang = "code";
+            } else {
+                flushProse();
+                inCode = true;
+                codeLang = trimCopy(tr.substr(3));
+                if (codeLang.empty()) codeLang = "code";
+            }
+        } else if (inCode) {
+            if (!codeBuf.empty()) codeBuf.push_back('\n');
+            codeBuf += line;
+        } else {
+            if (!proseBuf.empty()) proseBuf.push_back('\n');
+            proseBuf += line;
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    if (inCode) flushCode();
+    else flushProse();
+    return blocks;
+}
+
+static size_t countBlockUnits(const std::vector<MinimalBlock> &blocks) {
+    size_t total = 0;
+    for (const auto &b : blocks) {
+        if (!b.isCode) total += b.prose.size();
+        else {
+            for (const auto &l : b.codeLines) total += std::max<size_t>(l.tokens.size(), 1);
+        }
+    }
+    return total;
+}
+
+// ---------------------------------------------------------------------------
+// DesktopEngine Lifecycle & State
+// ---------------------------------------------------------------------------
+
+DesktopEngine::DesktopEngine() {
+    approvalBroker_ = cui3d_bridge_zeratul_approval_init(1001, 4200);
+    resetOnboardingPhases();
+    replayStream();
+}
+
+DesktopEngine::~DesktopEngine() {
+    shutdown();
+}
+
+bool DesktopEngine::init(const std::string &resourcesDir, float dpr) {
+    dpr_ = std::clamp(dpr, 1.0f, 3.0f);
+    if (!renderer_.init(resourcesDir)) return false;
+    if (!atlas_.init(resourcesDir, dpr_)) return false;
+
+    const char *envCwd = std::getenv("PSIONIC_DESKTOP_CWD");
+    if (envCwd && *envCwd) {
+        workspaceCwd_ = envCwd;
+    } else {
+        char buf[1024];
+        if (getcwd(buf, sizeof(buf)) && std::string(buf) != "/") {
+            workspaceCwd_ = buf;
+        } else {
+            const char *home = std::getenv("HOME");
+            std::string cand = std::string(home ? home : "/tmp") + "/work/openagents";
+            std::error_code ec;
+            workspaceCwd_ = std::filesystem::exists(cand, ec) ? cand : (home ? home : "/tmp");
+        }
+    }
+    return true;
+}
+
+void DesktopEngine::shutdown() {
+    cancelOnboardingThread_.store(true);
+    if (onboardingThread_.joinable()) onboardingThread_.join();
+    client_.stopLogStream();
+    client_.stopDirectStream();
+    if (liveWorkerThread_.joinable()) liveWorkerThread_.join();
+    atlas_.shutdown();
+    renderer_.shutdown();
+}
+
+void DesktopEngine::postUiTask(std::function<void()> fn) {
+    std::lock_guard<std::mutex> lk(uiQueueMu_);
+    uiQueue_.push_back(std::move(fn));
+}
+
+void DesktopEngine::pollPendingAsyncCallbacks() {
+    std::vector<std::function<void()>> batch;
+    {
+        std::lock_guard<std::mutex> lk(uiQueueMu_);
+        batch.swap(uiQueue_);
+    }
+    for (auto &fn : batch) {
+        if (fn) fn();
+    }
+}
+
+std::string DesktopEngine::themeName() const {
+    switch (theme_) {
+        case DesktopTheme::Psionic: return "psionic";
+        case DesktopTheme::Darklit: return "darklit";
+        case DesktopTheme::Arcade:  return "arcade";
+    }
+    return "psionic";
+}
+
+std::string DesktopEngine::permissionModeWire() const {
+    switch (permissionMode_) {
+        case PermissionMode::BypassPermissions: return "bypassPermissions";
+        case PermissionMode::AutoEdit:          return "autoEdit";
+        case PermissionMode::Plan:              return "plan";
+        case PermissionMode::Ask:               return "ask";
+    }
+    return "bypassPermissions";
+}
+
+std::string DesktopEngine::permissionModeLabel() const {
+    switch (permissionMode_) {
+        case PermissionMode::BypassPermissions: return "Allow all";
+        case PermissionMode::AutoEdit:          return "Auto-edit";
+        case PermissionMode::Plan:              return "Plan";
+        case PermissionMode::Ask:               return "Ask";
+    }
+    return "Allow all";
+}
+
+void DesktopEngine::resetOnboardingPhases() {
+    onboardingPhases_ = {
+        {"daemon",           0.0f, "Daemon",  0.60, "38ms",   OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+        {"pq4aWeights",      1.0f, "PQ4A",    0.85, "CUDA",   OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+        {"zealotCartridges", 2.0f, "Zealot",  0.70, "8x",     OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+        {"dragoonRuntime",   3.0f, "Dragoon", 0.65, "2x",     OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+        {"voiceCarrier",     4.0f, "Voice",   0.55, "120Hz",  OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+        {"spatialWorkbench", 5.0f, "3D UI",   0.55, "OpenGL", OnboardingStatus::Pending, "", 0.0, 0.0f, 0.0f},
+    };
+}
+
+int DesktopEngine::onboardingCompletedCount() const {
+    int c = 0;
+    for (const auto &p : onboardingPhases_) {
+        if (p.status == OnboardingStatus::Done || p.status == OnboardingStatus::Fallback) ++c;
+    }
+    return c;
+}
+
+bool DesktopEngine::onboardingAllDone() const {
+    return !onboardingPhases_.empty() && onboardingCompletedCount() == static_cast<int>(onboardingPhases_.size());
+}
+
+void DesktopEngine::configureLaunch(const DesktopLaunchConfig &cfg) {
+    launchCfg_ = cfg;
+    if (cfg.hasThemeOverride) theme_ = cfg.themeOverride;
+    runMode_ = cfg.mode;
+    switch (cfg.screen) {
+        case DesktopScreen::Onboarding:
+            startOnboarding(cfg.mode, cfg.onboardingAutoAdvance);
+            break;
+        case DesktopScreen::MinimalChat:
+            enterMinimalChat(cfg.mode, cfg.mode == DesktopRunMode::Demo);
+            break;
+        case DesktopScreen::Workbench:
+            enterWorkbench(cfg.mode == DesktopRunMode::Live);
+            break;
+    }
+}
+
+void DesktopEngine::startOnboarding(DesktopRunMode mode, bool autoAdvance) {
+    cancelOnboardingThread_.store(true);
+    if (onboardingThread_.joinable()) onboardingThread_.join();
+    cancelOnboardingThread_.store(false);
+
+    activeScreen_ = DesktopScreen::Onboarding;
+    runMode_ = mode;
+    onboardingAutoAdvance_ = autoAdvance;
+    onboardingStartedAt_ = simClock_;
+    onboardingAllDoneAt_ = -1.0;
+    onboardingTransitionStart_ = -1.0;
+    onboardingTransitionProgress_ = 0.0f;
+    resetOnboardingPhases();
+
+    if (mode == DesktopRunMode::Live) {
+        startLiveOnboardingProbes();
+    }
+}
+
+void DesktopEngine::startLiveOnboardingProbes() {
+    onboardingThread_ = std::thread([this]() {
+        // Phase 0: Daemon
+        postUiTask([this]() {
+            onboardingPhases_[0].status = OnboardingStatus::Loading;
+            onboardingPhases_[0].startedAt = simClock_;
+            onboardingPhases_[0].telemetry = "...";
+        });
+        auto t0 = std::chrono::steady_clock::now();
+        ZeratulServiceReg reg;
+        std::string err;
+        bool dOk = client_.ensureDaemonConnected(true, reg, err);
+        int ms = std::max(1, static_cast<int>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()));
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this, dOk, ms]() {
+            onboardingPhases_[0].status = dOk ? OnboardingStatus::Done : OnboardingStatus::Fallback;
+            onboardingPhases_[0].telemetry = dOk ? (std::to_string(ms) + "ms") : "Direct";
+            onboardingPhases_[0].checkPopVel = 4.2f;
+        });
+
+        // Probe local CUDA / Zealot / Dragoon stack
+        postUiTask([this]() {
+            onboardingPhases_[1].status = OnboardingStatus::Loading;
+            onboardingPhases_[1].startedAt = simClock_;
+            onboardingPhases_[1].telemetry = "...";
+        });
+        ZeratulStackStatus st = client_.probeStackStatus();
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this, st]() {
+            stackStatus_ = st;
+            if (st.qwen4WarmOn8093 && !st.qwen4Contested) {
+                onboardingPhases_[1].status = OnboardingStatus::Done;
+                onboardingPhases_[1].telemetry = (st.qwen4Backend.find("cuda") != std::string::npos) ? "CUDA" : "Local";
+            } else if (st.qwen4Contested) {
+                onboardingPhases_[1].status = OnboardingStatus::Fallback;
+                onboardingPhases_[1].telemetry = "Busy";
+            } else {
+                onboardingPhases_[1].status = OnboardingStatus::Fallback;
+                onboardingPhases_[1].telemetry = "Cloud";
+            }
+            onboardingPhases_[1].checkPopVel = 4.2f;
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(140));
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this, st]() {
+            onboardingPhases_[2].status = st.zealotGateReadyOn8094 ? OnboardingStatus::Done : OnboardingStatus::Fallback;
+            onboardingPhases_[2].telemetry = st.zealotGateReadyOn8094 ? (std::to_string(std::max(1, st.zealotCartridgeCount)) + "x") : "Standby";
+            onboardingPhases_[2].checkPopVel = 4.2f;
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(140));
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this, st]() {
+            onboardingPhases_[3].status = st.dragoonReadyOn8095 ? OnboardingStatus::Done : OnboardingStatus::Fallback;
+            if (st.dragoonReadyOn8095) {
+                onboardingPhases_[3].telemetry = (st.dragoonCompactLoaded && st.dragoonApplyLoaded) ? "2x" : "1x";
+            } else {
+                onboardingPhases_[3].telemetry = "Standby";
+            }
+            onboardingPhases_[3].checkPopVel = 4.2f;
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this]() {
+            onboardingPhases_[4].status = OnboardingStatus::Done;
+            onboardingPhases_[4].telemetry = "120Hz";
+            onboardingPhases_[4].checkPopVel = 4.2f;
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        if (cancelOnboardingThread_.load()) return;
+        postUiTask([this]() {
+            onboardingPhases_[5].status = OnboardingStatus::Done;
+            onboardingPhases_[5].telemetry = "OpenGL";
+            onboardingPhases_[5].checkPopVel = 4.2f;
+        });
+    });
+}
+
+void DesktopEngine::stepOnboardingPhase() {
+    if (onboardingAllDone()) {
+        enterMinimalChat(runMode_, runMode_ == DesktopRunMode::Demo);
+        return;
+    }
+    for (size_t i = 0; i < onboardingPhases_.size(); ++i) {
+        if (onboardingPhases_[i].status == OnboardingStatus::Loading) {
+            onboardingPhases_[i].status = OnboardingStatus::Done;
+            onboardingPhases_[i].telemetry = onboardingPhases_[i].demoTelemetry;
+            onboardingPhases_[i].checkPopVel = 4.2f;
+            if (i + 1 < onboardingPhases_.size() && onboardingPhases_[i + 1].status == OnboardingStatus::Pending) {
+                onboardingPhases_[i + 1].status = OnboardingStatus::Loading;
+                onboardingPhases_[i + 1].startedAt = simClock_;
+                onboardingPhases_[i + 1].telemetry = "...";
+            }
+            return;
+        }
+    }
+    for (size_t i = 0; i < onboardingPhases_.size(); ++i) {
+        if (onboardingPhases_[i].status == OnboardingStatus::Pending) {
+            onboardingPhases_[i].status = OnboardingStatus::Loading;
+            onboardingPhases_[i].startedAt = simClock_;
+            onboardingPhases_[i].telemetry = "...";
+            return;
+        }
+    }
+}
+
+void DesktopEngine::appendLiveGreeting() {
+    std::string greeting;
+    if (stackStatus_.qwen4WarmOn8093 && !stackStatus_.qwen4Contested) {
+        greeting = "I'm **Zeratul** — local Linux CUDA stack online (`RTX 4080` · `:8093`). What are we building?";
+    } else if (stackStatus_.daemonConnected) {
+        greeting = "I'm **Zeratul** — Psionic daemon online with local Zealot & Dragoon. What are we building?";
+    } else {
+        greeting = "I'm **Zeratul** — Pure-GPU Linux client ready. What are we building?";
+    }
+    MinimalMessage m{};
+    m.id = "mc_live_intro";
+    m.isUser = false;
+    MinimalBlock b{};
+    b.isCode = false;
+    b.prose = makeProseTokens(greeting);
+    m.blocks.push_back(std::move(b));
+    m.totalUnits = countBlockUnits(m.blocks);
+    m.revealedUnits = m.totalUnits;
+    m.unitTimes.assign(m.totalUnits, std::max(0.0, simClock_ - 1.0));
+    m.isStreaming = false;
+    m.streamStart = simClock_;
+    minimalMessages_.clear();
+    minimalMessages_.push_back(std::move(m));
+    if (composerSuggestion_.empty() && composerText_.empty()) {
+        composerSuggestion_ = "Check git status and summarize the current branch";
+    }
+}
+
+void DesktopEngine::appendDemoMinimalReply(const std::string &prompt) {
+    MinimalMessage u{};
+    u.id = "mc_u_" + std::to_string(minimalMessages_.size());
+    u.isUser = true;
+    MinimalBlock ub{};
+    ub.isCode = false;
+    ub.prose = makeProseTokens(prompt);
+    u.blocks.push_back(std::move(ub));
+    u.totalUnits = countBlockUnits(u.blocks);
+    u.revealedUnits = u.totalUnits;
+    u.unitTimes.assign(u.totalUnits, simClock_);
+    minimalMessages_.push_back(std::move(u));
+
+    MinimalMessage a{};
+    a.id = "mc_a_" + std::to_string(minimalMessages_.size());
+    a.isUser = false;
+    MinimalBlock p1{};
+    p1.isCode = false;
+    p1.prose = makeProseTokens("Here's a **lock-free power-of-two `RingBuffer<T>`** with async backpressure, rendered natively in **3 OpenGL Pure-GPU draw calls** on Linux:");
+    MinimalBlock cb{};
+    cb.isCode = true;
+    cb.codeId = a.id + "_code";
+    cb.filename = "ring-buffer.ts";
+    cb.rawCode = kDemoRingBufferCode;
+    cb.codeLines = highlightCode(kDemoRingBufferCode);
+    a.blocks.push_back(std::move(p1));
+    a.blocks.push_back(std::move(cb));
+    a.totalUnits = countBlockUnits(a.blocks);
+    a.revealedUnits = a.totalUnits;
+    a.unitTimes.assign(a.totalUnits, std::max(0.0, simClock_ - 0.5));
+    a.isStreaming = false;
+    a.streamStart = simClock_;
+    minimalMessages_.push_back(std::move(a));
+}
+
+void DesktopEngine::enterMinimalChat(DesktopRunMode mode, bool startDemoScript) {
+    cancelOnboardingThread_.store(true);
+    activeScreen_ = DesktopScreen::MinimalChat;
+    runMode_ = mode;
+    composerFocused_ = (mode == DesktopRunMode::Live);
+    minimalScrollY_ = 0.0f;
+    minimalFollowTail_ = true;
+    minimalRevealAnim_ = 1.0f;
+    minimalMessages_.clear();
+
+    if (mode == DesktopRunMode::Live) {
+        appendLiveGreeting();
+        if (!liveZeratulEnabled_) enableLiveZeratul();
+    } else {
+        MinimalMessage intro{};
+        intro.id = "mc_demo_intro";
+        intro.isUser = false;
+        MinimalBlock b{};
+        b.isCode = false;
+        b.prose = makeProseTokens("I'm **Zeratul** — local Linux Pure-GPU stack online. What do you want to build?");
+        intro.blocks.push_back(std::move(b));
+        intro.totalUnits = countBlockUnits(intro.blocks);
+        intro.revealedUnits = intro.totalUnits;
+        intro.unitTimes.assign(intro.totalUnits, std::max(0.0, simClock_ - 1.0));
+        minimalMessages_.push_back(std::move(intro));
+        if (startDemoScript) {
+            appendDemoMinimalReply("Write a lock-free ring buffer in TypeScript with backpressure.");
+        }
+    }
+}
+
+void DesktopEngine::enterWorkbench(bool enableLive) {
+    cancelOnboardingThread_.store(true);
+    activeScreen_ = DesktopScreen::Workbench;
+    if (enableLive && !liveZeratulEnabled_) {
+        enableLiveZeratul();
+    }
+}
+
+void DesktopEngine::replayStream() {
+    cards_.clear();
+    DemoCard c1{};
+    c1.isUser = true;
+    c1.label = "You";
+    c1.tokens = makeProseTokens("Verify the **Coalesce Tier-3 Pure-GPU** Linux build with `#authority` Coax springs and `Allow all` default.");
+    c1.revealedTokens = c1.tokens.size();
+    c1.tokenTimes.assign(c1.tokens.size(), 0.0);
+    c1.isStreaming = false;
+    cards_.push_back(std::move(c1));
+
+    DemoCard c2{};
+    c2.isUser = false;
+    c2.label = "Zeratul · Pure-GPU Linux";
+    c2.tokens = makeProseTokens(
+        "Rendering natively in **3 OpenGL 3.3 Core draw calls** (zero WebKit, zero Electron) with a `1024x1024` **FreeType2** variable-font glyph atlas (`PsionicSans` + `PsionicMono`) and `#authority` Coax C11 Fenwick layout, damped springs, and single-winner approval admission."
+    );
+    c2.revealedTokens = c2.tokens.size();
+    c2.tokenTimes.assign(c2.tokens.size(), 0.0);
+    c2.isStreaming = false;
+    cards_.push_back(std::move(c2));
+
+    scrollY_ = 0.0f;
+    isFollowingTail_ = true;
+    streamPaused_ = false;
+}
+
+void DesktopEngine::submitPrompt(const std::string &prompt) {
+    std::string tr = trimCopy(prompt);
+    if (tr.empty()) return;
+
+    if (activeScreen_ == DesktopScreen::MinimalChat) {
+        if (runMode_ == DesktopRunMode::Live) {
+            sendLivePrompt(tr);
+        } else {
+            appendDemoMinimalReply(tr);
+            minimalFollowTail_ = true;
+        }
+        return;
+    }
+
+    if (liveZeratulEnabled_) {
+        sendLivePrompt(tr);
+        return;
+    }
+
+    DemoCard u{};
+    u.isUser = true;
+    u.label = "You";
+    u.tokens = makeProseTokens(tr);
+    u.revealedTokens = u.tokens.size();
+    u.tokenTimes.assign(u.tokens.size(), simClock_);
+    u.isStreaming = false;
+    u.streamStart = simClock_;
+    cards_.push_back(std::move(u));
+    isFollowingTail_ = true;
+}
+
+void DesktopEngine::toggleDiff() {
+    diffExpanded_ = !diffExpanded_;
+}
+
+void DesktopEngine::setApprovalAction(int64_t action) {
+    approvalState_ = cui3d_bridge_admit_approval(approvalState_, action);
+    if (action == 3) {
+        approvalBroker_ = cui3d_bridge_zeratul_approval_init(1001, 4200);
+    } else if (action == 1 || action == 2) {
+        ++approvalEpoch_;
+        cui3d_bridge_zeratul_approval_settle(&approvalBroker_, 1001, static_cast<uint32_t>(action), approvalEpoch_);
+    }
+}
+
+void DesktopEngine::toggleVoiceSpectrum() {
+    voiceSpectrumLive_ = !voiceSpectrumLive_;
+}
+
+// ---------------------------------------------------------------------------
+// Live Zeratul Integration (Daemon SSE + Direct :8093 CUDA Streaming Fallback)
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::enableLiveZeratul() {
+    liveZeratulEnabled_ = true;
+    zeratulActivity_ = "Connecting to local Zeratul stack...";
+    if (liveWorkerThread_.joinable()) liveWorkerThread_.join();
+    liveWorkerThread_ = std::thread([this]() {
+        ZeratulServiceReg reg;
+        std::string err;
+        bool dOk = client_.ensureDaemonConnected(true, reg, err);
+        ZeratulStackStatus st = client_.probeStackStatus();
+        ZeratulSessionSummary sess{};
+        bool sessOk = false;
+        std::string sessErr;
+        if (dOk) {
+            sessOk = client_.createSession(workspaceCwd_, permissionModeWire(), sess, sessErr);
+        }
+        auto sessions = dOk ? client_.listSessions(6) : std::vector<ZeratulSessionSummary>{};
+
+        postUiTask([this, st, dOk, sess, sessOk, sessions]() {
+            stackStatus_ = st;
+            recentSessions_ = sessions;
+            if (sessOk && !sess.id.empty()) {
+                activeSessionId_ = sess.id;
+                activeSessionModel_ = sess.model.empty() ? "psionic/zeratul" : sess.model;
+                activeSessionProvider_ = sess.provider.empty() ? "psionic-local" : sess.provider;
+                zeratulActivity_.clear();
+                client_.startLogStream(
+                    activeSessionId_,
+                    0,
+                    [this](const std::string &jsonLine) {
+                        postUiTask([this, jsonLine]() { ingestDaemonEventJson(jsonLine); });
+                    },
+                    [this](bool) {
+                        postUiTask([this]() {
+                            if (zeratulTurnStatus_ == "running") zeratulTurnStatus_ = "idle";
+                        });
+                    }
+                );
+            } else if (st.qwen4WarmOn8093) {
+                activeSessionId_ = "direct-cuda-8093";
+                activeSessionModel_ = "qwen4-35b-a3b (local CUDA)";
+                activeSessionProvider_ = "psionic-cuda";
+                usedDirectFallback_ = true;
+                zeratulActivity_.clear();
+            } else {
+                zeratulActivity_ = dOk ? "Session unavailable" : "Local daemon offline";
+            }
+            if (activeScreen_ == DesktopScreen::MinimalChat && runMode_ == DesktopRunMode::Live && minimalMessages_.size() <= 1) {
+                appendLiveGreeting();
+            }
+        });
+    });
+}
+
+void DesktopEngine::startFreshLiveSession() {
+    client_.stopLogStream();
+    client_.stopDirectStream();
+    zeratulItems_.clear();
+    lastDaemonSeq_ = 0;
+    zeratulTurnStatus_ = "idle";
+    zeratulActivity_.clear();
+    activeSessionId_.clear();
+    usedDirectFallback_ = false;
+    appendLiveGreeting();
+    enableLiveZeratul();
+}
+
+void DesktopEngine::abortLiveTurn() {
+    if (!activeSessionId_.empty() && !usedDirectFallback_) {
+        std::string sid = activeSessionId_;
+        std::thread([this, sid]() { client_.abortTurn(sid); }).detach();
+    }
+    client_.stopDirectStream();
+    for (auto &it : zeratulItems_) it.isStreaming = false;
+    zeratulTurnStatus_ = "idle";
+    zeratulActivity_.clear();
+}
+
+void DesktopEngine::sendLivePrompt(const std::string &prompt) {
+    std::string tr = trimCopy(prompt);
+    if (tr.empty()) return;
+
+    ZeratulItem u{};
+    u.id = "u_local_" + std::to_string(zeratulItems_.size());
+    u.kind = ZeratulNodeKind::User;
+    u.title = "You";
+    u.text = tr;
+    u.startedAt = simClock_;
+    zeratulItems_.push_back(std::move(u));
+
+    zeratulTurnStatus_ = "running";
+    zeratulActivity_ = "Streaming via local CUDA...";
+    minimalFollowTail_ = true;
+    isFollowingTail_ = true;
+
+    bool useDirect = usedDirectFallback_ || activeSessionId_.empty() || activeSessionId_ == "direct-cuda-8093";
+    if (!useDirect) {
+        std::string sid = activeSessionId_;
+        std::string perm = permissionModeWire();
+        std::thread([this, sid, tr, perm]() {
+            std::string err;
+            if (!client_.sendPrompt(sid, tr, perm, err)) {
+                // Automatic direct local CUDA fallback if daemon prompt endpoint fails
+                postUiTask([this, tr]() {
+                    usedDirectFallback_ = true;
+                    activeSessionModel_ = "qwen4-35b-a3b (local CUDA)";
+                    activeSessionProvider_ = "psionic-cuda";
+                    client_.startDirectLocalChatStream(
+                        tr,
+                        [this](const std::string &delta) {
+                            postUiTask([this, delta]() {
+                                if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Assistant && zeratulItems_.back().isStreaming) {
+                                    zeratulItems_.back().text += delta;
+                                } else {
+                                    ZeratulItem a{};
+                                    a.id = "a_dir_" + std::to_string(zeratulItems_.size());
+                                    a.kind = ZeratulNodeKind::Assistant;
+                                    a.title = "Zeratul · Local CUDA";
+                                    a.text = delta;
+                                    a.isStreaming = true;
+                                    a.startedAt = simClock_;
+                                    zeratulItems_.push_back(std::move(a));
+                                }
+                            });
+                        },
+                        [this](const std::string &rDelta) {
+                            postUiTask([this, rDelta]() {
+                                if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Thinking && zeratulItems_.back().isStreaming) {
+                                    zeratulItems_.back().text += rDelta;
+                                } else {
+                                    ZeratulItem th{};
+                                    th.id = "th_dir_" + std::to_string(zeratulItems_.size());
+                                    th.kind = ZeratulNodeKind::Thinking;
+                                    th.title = "Reasoning";
+                                    th.text = rDelta;
+                                    th.expanded = false;
+                                    th.expandAnim = 0.0f;
+                                    th.isStreaming = true;
+                                    th.startedAt = simClock_;
+                                    zeratulItems_.push_back(std::move(th));
+                                }
+                            });
+                        },
+                        [this](bool ok, const std::string &e, double ttftMs, double elapsedMs, int outTok) {
+                            postUiTask([this, ok, e, ttftMs, elapsedMs, outTok]() {
+                                for (auto &it : zeratulItems_) {
+                                    if (it.kind == ZeratulNodeKind::Assistant && it.isStreaming) {
+                                        char buf[160];
+                                        double tps = (elapsedMs > 50.0 && outTok > 0) ? (static_cast<double>(outTok) * 1000.0 / elapsedMs) : 0.0;
+                                        std::snprintf(buf, sizeof(buf), "qwen4-35b-a3b · %.1f tok/s · %.0fms TTFT · %d chunks", tps, ttftMs, outTok);
+                                        it.metricsSummary = buf;
+                                    }
+                                    it.isStreaming = false;
+                                }
+                                zeratulTurnStatus_ = ok ? "idle" : "error";
+                                zeratulActivity_.clear();
+                                if (!ok && !e.empty()) {
+                                    ZeratulItem er{};
+                                    er.id = "err_" + std::to_string(zeratulItems_.size());
+                                    er.kind = ZeratulNodeKind::Error;
+                                    er.title = "Error";
+                                    er.text = e;
+                                    zeratulItems_.push_back(std::move(er));
+                                }
+                            });
+                        }
+                    );
+                });
+            }
+        }).detach();
+        return;
+    }
+
+    // Direct local CUDA streaming on 127.0.0.1:8093
+    client_.startDirectLocalChatStream(
+        tr,
+        [this](const std::string &delta) {
+            postUiTask([this, delta]() {
+                if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Thinking) {
+                    zeratulItems_.back().isStreaming = false;
+                }
+                if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Assistant && zeratulItems_.back().isStreaming) {
+                    zeratulItems_.back().text += delta;
+                } else {
+                    ZeratulItem a{};
+                    a.id = "a_dir_" + std::to_string(zeratulItems_.size());
+                    a.kind = ZeratulNodeKind::Assistant;
+                    a.title = "Zeratul · Local CUDA";
+                    a.text = delta;
+                    a.isStreaming = true;
+                    a.startedAt = simClock_;
+                    zeratulItems_.push_back(std::move(a));
+                }
+            });
+        },
+        [this](const std::string &rDelta) {
+            postUiTask([this, rDelta]() {
+                if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Thinking && zeratulItems_.back().isStreaming) {
+                    zeratulItems_.back().text += rDelta;
+                } else {
+                    ZeratulItem th{};
+                    th.id = "th_dir_" + std::to_string(zeratulItems_.size());
+                    th.kind = ZeratulNodeKind::Thinking;
+                    th.title = "Reasoning";
+                    th.text = rDelta;
+                    th.expanded = false;
+                    th.expandAnim = 0.0f;
+                    th.isStreaming = true;
+                    th.startedAt = simClock_;
+                    zeratulItems_.push_back(std::move(th));
+                }
+            });
+        },
+        [this](bool ok, const std::string &e, double ttftMs, double elapsedMs, int outTok) {
+            postUiTask([this, ok, e, ttftMs, elapsedMs, outTok]() {
+                for (auto &it : zeratulItems_) {
+                    if (it.kind == ZeratulNodeKind::Assistant && it.isStreaming) {
+                        char buf[160];
+                        double tps = (elapsedMs > 50.0 && outTok > 0) ? (static_cast<double>(outTok) * 1000.0 / elapsedMs) : 0.0;
+                        std::snprintf(buf, sizeof(buf), "qwen4-35b-a3b · %.1f tok/s · %.0fms TTFT · %d chunks", tps, ttftMs, outTok);
+                        it.metricsSummary = buf;
+                    }
+                    it.isStreaming = false;
+                }
+                zeratulTurnStatus_ = ok ? "idle" : "error";
+                zeratulActivity_.clear();
+                if (!ok && !e.empty()) {
+                    ZeratulItem er{};
+                    er.id = "err_" + std::to_string(zeratulItems_.size());
+                    er.kind = ZeratulNodeKind::Error;
+                    er.title = "Error";
+                    er.text = e;
+                    zeratulItems_.push_back(std::move(er));
+                }
+            });
+        }
+    );
+}
+
+void DesktopEngine::ingestDaemonEventJson(const std::string &rawJson) {
+    int seq = 0;
+    if (jsonGetInt(rawJson, "seq", seq)) {
+        if (seq > 0 && seq <= lastDaemonSeq_) return;
+        if (seq > lastDaemonSeq_) lastDaemonSeq_ = seq;
+    }
+
+    std::string type;
+    if (!jsonGetString(rawJson, "type", type)) return;
+
+    if (type == "turn_start") {
+        zeratulTurnStatus_ = "running";
+        zeratulActivity_ = "Thinking...";
+        return;
+    }
+    if (type == "turn_end" || type == "turn_complete" || type == "turn_aborted") {
+        for (auto &it : zeratulItems_) it.isStreaming = false;
+        zeratulTurnStatus_ = "idle";
+        zeratulActivity_.clear();
+        return;
+    }
+    if (type == "turn_error") {
+        for (auto &it : zeratulItems_) it.isStreaming = false;
+        zeratulTurnStatus_ = "error";
+        zeratulActivity_.clear();
+        std::string msg;
+        if (!jsonGetString(rawJson, "error", msg)) jsonGetString(rawJson, "message", msg);
+        ZeratulItem er{};
+        er.id = "err_" + std::to_string(seq);
+        er.kind = ZeratulNodeKind::Error;
+        er.title = "Error";
+        er.text = msg.empty() ? "Turn error" : msg;
+        zeratulItems_.push_back(std::move(er));
+        return;
+    }
+    if (type != "turn_event") return;
+
+    std::string evObj;
+    if (!jsonGetObject(rawJson, "event", evObj)) return;
+    std::string tag;
+    if (!jsonGetString(evObj, "_tag", tag)) return;
+
+    if (tag == "SystemOneNotice") {
+        std::string sum;
+        if (jsonGetString(evObj, "summary", sum) && !sum.empty()) {
+            zeratulActivity_ = sum;
+            stackStatus_.lastSystemOneSummary = sum;
+        }
+    } else if (tag == "ReasoningDelta") {
+        std::string delta;
+        if (!jsonGetString(evObj, "text", delta) || delta.empty()) return;
+        zeratulTurnStatus_ = "running";
+        zeratulActivity_ = "Reasoning · Local Zeratul...";
+        if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Thinking && zeratulItems_.back().isStreaming) {
+            zeratulItems_.back().text += delta;
+        } else {
+            ZeratulItem th{};
+            th.id = "th_" + std::to_string(seq);
+            th.kind = ZeratulNodeKind::Thinking;
+            th.title = "Reasoning";
+            th.text = delta;
+            th.expanded = false;
+            th.expandAnim = 0.0f;
+            th.isStreaming = true;
+            th.startedAt = simClock_;
+            zeratulItems_.push_back(std::move(th));
+        }
+    } else if (tag == "Delta") {
+        std::string delta;
+        if (!jsonGetString(evObj, "text", delta) || delta.empty()) return;
+        for (auto &it : zeratulItems_) {
+            if (it.kind == ZeratulNodeKind::Thinking) it.isStreaming = false;
+        }
+        zeratulTurnStatus_ = "running";
+        zeratulActivity_ = "Streaming · Zeratul...";
+        if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Assistant && zeratulItems_.back().isStreaming) {
+            zeratulItems_.back().text += delta;
+        } else {
+            ZeratulItem a{};
+            a.id = "a_" + std::to_string(seq);
+            a.kind = ZeratulNodeKind::Assistant;
+            a.title = "Zeratul · Local CUDA";
+            a.text = delta;
+            a.isStreaming = true;
+            a.startedAt = simClock_;
+            zeratulItems_.push_back(std::move(a));
+        }
+        isFollowingTail_ = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail_, true, CUI3D_SCROLL_EVT_STREAM_DELTA);
+    } else if (tag == "ToolCall" || tag == "ToolStart") {
+        std::string tName, summary;
+        jsonGetString(evObj, "toolName", tName);
+        if (tName.empty()) jsonGetString(evObj, "name", tName);
+        jsonGetString(evObj, "summary", summary);
+        ZeratulItem ti{};
+        ti.id = "tl_" + std::to_string(seq);
+        ti.kind = ZeratulNodeKind::Tool;
+        ti.title = tName.empty() ? "Tool" : tName;
+        ti.text = summary;
+        ti.expanded = false;
+        ti.expandAnim = 0.0f;
+        ti.isStreaming = true;
+        ti.startedAt = simClock_;
+        zeratulItems_.push_back(std::move(ti));
+    } else if (tag == "ToolResult") {
+        for (auto it = zeratulItems_.rbegin(); it != zeratulItems_.rend(); ++it) {
+            if (it->kind == ZeratulNodeKind::Tool && it->isStreaming) {
+                it->isStreaming = false;
+                std::string out;
+                if (jsonGetString(evObj, "output", out) && !out.empty()) {
+                    if (!it->text.empty()) it->text += "\n";
+                    it->text += out.substr(0, 600);
+                }
+                break;
+            }
+        }
+    } else if (tag == "Done") {
+        std::string fullText;
+        jsonGetString(evObj, "text", fullText);
+        if (!zeratulItems_.empty() && zeratulItems_.back().kind == ZeratulNodeKind::Assistant) {
+            if (!fullText.empty() && fullText.size() >= zeratulItems_.back().text.size()) {
+                zeratulItems_.back().text = fullText;
+            }
+            zeratulItems_.back().isStreaming = false;
+        } else if (!fullText.empty()) {
+            ZeratulItem a{};
+            a.id = "a_done_" + std::to_string(seq);
+            a.kind = ZeratulNodeKind::Assistant;
+            a.title = "Zeratul · Local CUDA";
+            a.text = fullText;
+            a.isStreaming = false;
+            a.startedAt = simClock_;
+            zeratulItems_.push_back(std::move(a));
+        }
+        zeratulTurnStatus_ = "idle";
+        zeratulActivity_.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Composer Editing (UTF-8 aware cursor + selection)
+// ---------------------------------------------------------------------------
+
+static size_t prevUtf8Char(const std::string &s, size_t idx) {
+    if (idx == 0) return 0;
+    size_t i = idx - 1;
+    while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) --i;
+    return i;
+}
+
+static size_t nextUtf8Char(const std::string &s, size_t idx) {
+    if (idx >= s.size()) return s.size();
+    size_t i = idx + 1;
+    while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) ++i;
+    return i;
+}
+
+void DesktopEngine::composerInsertText(const std::string &utf8) {
+    if (utf8.empty()) return;
+    size_t lo = std::min(composerCursor_, composerAnchor_);
+    size_t hi = std::max(composerCursor_, composerAnchor_);
+    if (lo != hi) {
+        composerText_.erase(lo, hi - lo);
+        composerCursor_ = lo;
+    }
+    composerText_.insert(composerCursor_, utf8);
+    composerCursor_ += utf8.size();
+    composerAnchor_ = composerCursor_;
+    composerSuggestion_.clear();
+    lastCaretActivityAt_ = simClock_;
+}
+
+void DesktopEngine::composerBackspace() {
+    size_t lo = std::min(composerCursor_, composerAnchor_);
+    size_t hi = std::max(composerCursor_, composerAnchor_);
+    if (lo != hi) {
+        composerText_.erase(lo, hi - lo);
+        composerCursor_ = composerAnchor_ = lo;
+    } else if (composerCursor_ > 0) {
+        size_t prev = prevUtf8Char(composerText_, composerCursor_);
+        composerText_.erase(prev, composerCursor_ - prev);
+        composerCursor_ = composerAnchor_ = prev;
+    }
+    if (composerText_.empty()) composerScrollX_ = 0.0f;
+    lastCaretActivityAt_ = simClock_;
+}
+
+void DesktopEngine::composerDeleteForward() {
+    size_t lo = std::min(composerCursor_, composerAnchor_);
+    size_t hi = std::max(composerCursor_, composerAnchor_);
+    if (lo != hi) {
+        composerText_.erase(lo, hi - lo);
+        composerCursor_ = composerAnchor_ = lo;
+    } else if (composerCursor_ < composerText_.size()) {
+        size_t nxt = nextUtf8Char(composerText_, composerCursor_);
+        composerText_.erase(composerCursor_, nxt - composerCursor_);
+    }
+    lastCaretActivityAt_ = simClock_;
+}
+
+void DesktopEngine::composerMoveCursor(int dir, bool select, bool toEdge) {
+    if (toEdge) {
+        composerCursor_ = (dir < 0) ? 0 : composerText_.size();
+    } else if (dir < 0) {
+        composerCursor_ = prevUtf8Char(composerText_, composerCursor_);
+    } else if (dir > 0) {
+        composerCursor_ = nextUtf8Char(composerText_, composerCursor_);
+    }
+    if (!select) composerAnchor_ = composerCursor_;
+    lastCaretActivityAt_ = simClock_;
+}
+
+void DesktopEngine::composerSelectAll() {
+    composerAnchor_ = 0;
+    composerCursor_ = composerText_.size();
+    lastCaretActivityAt_ = simClock_;
+}
+
+std::string DesktopEngine::composerSelectedText() const {
+    size_t lo = std::min(composerCursor_, composerAnchor_);
+    size_t hi = std::max(composerCursor_, composerAnchor_);
+    return composerText_.substr(lo, hi - lo);
+}
+
+void DesktopEngine::composerClear() {
+    composerText_.clear();
+    composerCursor_ = 0;
+    composerAnchor_ = 0;
+    composerScrollX_ = 0.0f;
+    lastCaretActivityAt_ = simClock_;
+}
+
+bool DesktopEngine::composerAcceptSuggestion() {
+    if (!composerText_.empty() || composerSuggestion_.empty()) return false;
+    composerText_ = composerSuggestion_;
+    composerCursor_ = composerAnchor_ = composerText_.size();
+    composerSuggestion_.clear();
+    lastCaretActivityAt_ = simClock_;
+    return true;
+}
+
+void DesktopEngine::submitCurrentComposer() {
+    std::string tr = trimCopy(composerText_);
+    if (!tr.empty()) {
+        composerClear();
+        submitPrompt(tr);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hit Testing & Interaction
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::registerHit(HitKind kind, int index, float x, float y, float w, float h, const std::string &label) {
+    hitList_.push_back({kind, index, {x, y, w, h}, label});
+}
+
+HitEntry DesktopEngine::hitTest(float x, float y) const {
+    for (auto it = hitList_.rbegin(); it != hitList_.rend(); ++it) {
+        if (it->rect.contains(x, y)) return *it;
+    }
+    return {};
+}
+
+void DesktopEngine::handleHover(float x, float y) {
+    hoveredHit_ = hitTest(x, y);
+}
+
+HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const std::string &)> setClipboard) {
+    HitEntry hit = hitTest(x, y);
+    if (hit.kind == HitKind::ComposerInput) {
+        composerFocused_ = true;
+        lastCaretActivityAt_ = simClock_;
+        return hit;
+    }
+    composerFocused_ = false;
+
+    switch (hit.kind) {
+        case HitKind::ThemePsionic: theme_ = DesktopTheme::Psionic; break;
+        case HitKind::ThemeDarklit: theme_ = DesktopTheme::Darklit; break;
+        case HitKind::ThemeArcade:  theme_ = DesktopTheme::Arcade; break;
+        case HitKind::PermissionChip: {
+            int next = (static_cast<int>(permissionMode_) + 1) % 4;
+            permissionMode_ = static_cast<PermissionMode>(next);
+            break;
+        }
+        case HitKind::ScreenOnboarding: startOnboarding(runMode_, false); break;
+        case HitKind::ScreenChat:       enterMinimalChat(runMode_, false); break;
+        case HitKind::ScreenWorkbench:  enterWorkbench(runMode_ == DesktopRunMode::Live); break;
+        case HitKind::NewSession:       startFreshLiveSession(); break;
+        case HitKind::StopTurn:         abortLiveTurn(); break;
+        case HitKind::RefreshStack: {
+            std::thread([this]() {
+                auto st = client_.probeStackStatus();
+                postUiTask([this, st]() { stackStatus_ = st; });
+            }).detach();
+            break;
+        }
+        case HitKind::Replay:           replayStream(); break;
+        case HitKind::Pause:            streamPaused_ = !streamPaused_; break;
+        case HitKind::DemoPrompt:       submitPrompt("Render 120 Hz OpenGL slabs with Coax springs"); break;
+        case HitKind::DiffToggle:       toggleDiff(); break;
+        case HitKind::CopyCode:
+            if (setClipboard) setClipboard(kDemoCodeSnippet);
+            copiedDemoAt_ = simClock_;
+            break;
+        case HitKind::AllowApproval:    setApprovalAction(1); break;
+        case HitKind::DenyApproval:     setApprovalAction(2); break;
+        case HitKind::ResetApproval:    setApprovalAction(3); break;
+        case HitKind::VoiceRibbon:      toggleVoiceSpectrum(); break;
+        case HitKind::LatestPill:
+            isFollowingTail_ = cui3d_bridge_scroll_follow_next(isFollowingTail_, false, true, maxScrollY_ - scrollY_);
+            scrollY_ = maxScrollY_;
+            break;
+        case HitKind::SendButton:
+            if (!trimCopy(composerText_).empty()) {
+                submitCurrentComposer();
+            } else if (zeratulTurnStatus_ == "running") {
+                abortLiveTurn();
+            } else if (activeScreen_ == DesktopScreen::Workbench && !liveZeratulEnabled_) {
+                replayStream();
+            }
+            break;
+        case HitKind::OnboardingStep:       stepOnboardingPhase(); break;
+        case HitKind::OnboardingReplay:     startOnboarding(runMode_, runMode_ == DesktopRunMode::Demo); break;
+        case HitKind::OnboardingModeToggle: startOnboarding(runMode_ == DesktopRunMode::Demo ? DesktopRunMode::Live : DesktopRunMode::Demo, true); break;
+        case HitKind::OnboardingEnter:      enterMinimalChat(runMode_, runMode_ == DesktopRunMode::Demo); break;
+        case HitKind::MinimalChatReplay:    startOnboarding(runMode_, true); break;
+        case HitKind::MinimalChatCopyCode:
+            if (hit.index >= 0 && static_cast<size_t>(hit.index) < minimalCopySlots_.size()) {
+                const auto &slot = minimalCopySlots_[static_cast<size_t>(hit.index)];
+                if (setClipboard) setClipboard(slot.second);
+                copiedCodeAt_[slot.first] = simClock_;
+            }
+            break;
+        case HitKind::ZeratulToggle:
+            if (hit.index >= 0 && static_cast<size_t>(hit.index) < zeratulItems_.size()) {
+                zeratulItems_[static_cast<size_t>(hit.index)].expanded = !zeratulItems_[static_cast<size_t>(hit.index)].expanded;
+            }
+            break;
+        case HitKind::ZeratulCopy:
+            if (hit.index >= 0 && static_cast<size_t>(hit.index) < zeratulItems_.size()) {
+                auto &it = zeratulItems_[static_cast<size_t>(hit.index)];
+                if (setClipboard) setClipboard(it.text);
+                it.copiedAt = simClock_;
+            }
+            break;
+        case HitKind::StarterPrompt: {
+            static const char *kStarters[3] = {
+                "Give a crisp 3-bullet summary of this workspace and its current git branch.",
+                "Run git status -sb and summarize any modified or untracked files.",
+                "Confirm you are running as Local Zeratul on Linux CUDA."
+            };
+            if (hit.index >= 0 && hit.index < 3) submitPrompt(kStarters[hit.index]);
+            break;
+        }
+        default: break;
+    }
+    return hit;
+}
+
+void DesktopEngine::handleScroll(float deltaY, float, float, float) {
+    if (activeScreen_ == DesktopScreen::MinimalChat) {
+        minimalScrollY_ = std::clamp(minimalScrollY_ - deltaY * 32.0f, 0.0f, minimalMaxScrollY_);
+        if (deltaY > 0.1f) minimalFollowTail_ = false;
+        else if (minimalMaxScrollY_ - minimalScrollY_ < 16.0f) minimalFollowTail_ = true;
+    } else if (activeScreen_ == DesktopScreen::Workbench) {
+        scrollY_ = std::clamp(scrollY_ - deltaY * 32.0f, 0.0f, maxScrollY_);
+        bool scrolledUp = deltaY > 0.1f;
+        isFollowingTail_ = cui3d_bridge_scroll_follow_next(isFollowingTail_, scrolledUp, false, maxScrollY_ - scrollY_);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text & Geometry Rendering Helpers
+// ---------------------------------------------------------------------------
+
+static void pushSlab(
+    std::vector<SlabInstance> &slabs,
+    float x, float y, float w, float h,
+    const Vec4 &clip, const Vec4 &fill, const Vec4 &accent,
+    float radius, float bevel, float press, float kind,
+    float ex0 = 0.0f, float ex1 = 0.0f, float ex2 = 0.0f, float ex3 = 0.0f
+) {
+    if (slabs.size() >= GlRenderer::kMaxSlabs) return;
+    slabs.push_back({
+        {x, y, w, h},
+        clip,
+        fill,
+        accent,
+        {radius, bevel, press, kind},
+        {ex0, ex1, ex2, ex3},
+    });
+}
+
+void DesktopEngine::pushText(
+    const std::string &text, float x, float y, FontStyle style,
+    const Vec4 &color, const Vec4 &clip,
+    std::vector<GlyphInstance> &glyphs,
+    float liftPt
+) {
+    float cx = x;
+    size_t pos = 0;
+    while (pos < text.size() && glyphs.size() < GlRenderer::kMaxGlyphs) {
+        uint32_t cp = nextUtf8Codepoint(text, pos);
+        const GlyphEntry &e = atlas_.entry(cp, style);
+        if (e.sizePt.x > 0.0f && e.sizePt.y > 0.0f) {
+            float gx = std::floor((cx + e.bearingPt.x) * dpr_ + 0.5f) / dpr_;
+            float gy = std::floor((y - e.bearingPt.y - liftPt) * dpr_ + 0.5f) / dpr_;
+            glyphs.push_back({
+                {gx, gy, e.sizePt.x, e.sizePt.y},
+                e.uvRect,
+                color,
+                clip,
+            });
+        }
+        cx += e.advancePt;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame Tick & 3-Pass Draw List Generation
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::prepareFrame(
+    float viewportW,
+    float viewportH,
+    float rawDt,
+    Cui3dUniforms &outUniforms,
+    std::vector<SlabInstance> &outSlabs,
+    std::vector<GlyphInstance> &outGlyphs,
+    bool &outUseOnboardingBackdrop
+) {
+    pollPendingAsyncCallbacks();
+
+    float dt = std::clamp(rawDt, 0.001f, 0.05f);
+    simClock_ += static_cast<double>(dt);
+
+    float vw = std::max(viewportW, 320.0f);
+    float vh = std::max(viewportH, 240.0f);
+
+    // Pull canonical theme tokens from #authority Coax C11!
+    cui3d_theme_globals_t tg = cui3d_bridge_theme_globals(
+        static_cast<uint32_t>(theme_),
+        vw * dpr_,
+        vh * dpr_,
+        dpr_,
+        static_cast<float>(simClock_),
+        dt,
+        reducedMotion_ ? 1u : 0u,
+        voiceSpectrumLive_ ? 0.82f : 0.12f
+    );
+
+    Vec4 cGround{0.0f, 0.0f, 0.0f, 1.0f};
+    Vec4 cCard{0.042f, 0.047f, 0.058f, 0.92f};
+    Vec4 cCardUser{0.058f, 0.072f, 0.095f, 0.92f};
+    Vec4 cWell{0.020f, 0.024f, 0.032f, 0.96f};
+    Vec4 cBtn{0.068f, 0.078f, 0.098f, 0.92f};
+    Vec4 cBtnPrim{0.055f, 0.165f, 0.245f, 0.96f};
+    Vec4 cInk{tg.ink_primary.x, tg.ink_primary.y, tg.ink_primary.z, 1.0f};
+    Vec4 cMuted{tg.ink_muted.x, tg.ink_muted.y, tg.ink_muted.z, 1.0f};
+    Vec4 cAccent{tg.accent_tint.x, tg.accent_tint.y, tg.accent_tint.z, 1.0f};
+    Vec4 cIce{0.92f, 0.96f, 1.0f, 1.0f};
+    Vec4 cOk{tg.sem_ok.x, tg.sem_ok.y, tg.sem_ok.z, 1.0f};
+    Vec4 cWarn{tg.sem_warn.x, tg.sem_warn.y, tg.sem_warn.z, 1.0f};
+    Vec4 cAlert{tg.sem_alert.x, tg.sem_alert.y, tg.sem_alert.z, 1.0f};
+
+    if (theme_ == DesktopTheme::Darklit) {
+        cGround   = {0.000f, 0.000f, 0.000f, 1.0f};
+        cCard     = {0.048f, 0.050f, 0.055f, 0.94f};
+        cCardUser = {0.068f, 0.072f, 0.080f, 0.94f};
+        cWell     = {0.022f, 0.024f, 0.028f, 0.96f};
+        cBtn      = {0.078f, 0.082f, 0.090f, 0.94f};
+        cBtnPrim  = {0.110f, 0.125f, 0.155f, 0.96f};
+    } else if (theme_ == DesktopTheme::Arcade) {
+        cGround   = {0.008f, 0.004f, 0.020f, 1.0f};
+        cCard     = {0.052f, 0.036f, 0.085f, 0.92f};
+        cCardUser = {0.085f, 0.048f, 0.120f, 0.92f};
+        cWell     = {0.024f, 0.016f, 0.045f, 0.96f};
+        cBtn      = {0.090f, 0.058f, 0.145f, 0.92f};
+        cBtnPrim  = {0.145f, 0.080f, 0.240f, 0.96f};
+    }
+
+    // Step Coax spring physics for diff card
+    float diffTarget = diffExpanded_ ? 1.0f : 0.0f;
+    if (reducedMotion_) {
+        diffExpandAnim_ = diffTarget;
+        diffExpandVel_ = 0.0f;
+    } else {
+        auto sp = cui3d_bridge_spring_step(diffExpandAnim_, diffExpandVel_, diffTarget, 320.0f, 28.0f, dt);
+        diffExpandAnim_ = std::clamp(sp.pos, 0.0f, 1.0f);
+        diffExpandVel_ = sp.vel;
+    }
+
+    // Step Coax springs for collapsible Zeratul items
+    for (auto &it : zeratulItems_) {
+        float tgt = it.expanded ? 1.0f : 0.0f;
+        auto sp = cui3d_bridge_spring_step(it.expandAnim, it.expandVel, tgt, 320.0f, 28.0f, dt);
+        it.expandAnim = std::clamp(sp.pos, 0.0f, 1.0f);
+        it.expandVel = sp.vel;
+    }
+
+    // Tick onboarding springs & auto-stepper
+    if (activeScreen_ == DesktopScreen::Onboarding) {
+        for (auto &ph : onboardingPhases_) {
+            bool done = (ph.status == OnboardingStatus::Done || ph.status == OnboardingStatus::Fallback);
+            float tgt = done ? 1.0f : 0.0f;
+            auto sp = cui3d_bridge_spring_step(ph.checkPopAnim, ph.checkPopVel, tgt, 320.0f, 24.0f, dt);
+            ph.checkPopAnim = std::clamp(sp.pos, 0.0f, 1.15f);
+            ph.checkPopVel = sp.vel;
+            if (ph.status == OnboardingStatus::Loading && runMode_ == DesktopRunMode::Demo) {
+                int ms = std::max(1, static_cast<int>((simClock_ - ph.startedAt) * 1000.0));
+                ph.telemetry = std::to_string(ms) + "ms";
+            }
+        }
+        if (onboardingAllDone()) {
+            if (onboardingAllDoneAt_ < 0.0) onboardingAllDoneAt_ = simClock_;
+            if (onboardingAutoAdvance_) {
+                if (onboardingTransitionStart_ < 0.0 && (simClock_ - onboardingAllDoneAt_) >= 0.65) {
+                    onboardingTransitionStart_ = simClock_;
+                }
+                if (onboardingTransitionStart_ >= 0.0) {
+                    float t = static_cast<float>(std::max(0.0, simClock_ - onboardingTransitionStart_)) / 0.50f;
+                    float cl = std::min(1.0f, t);
+                    onboardingTransitionProgress_ = 1.0f - std::pow(1.0f - cl, 3.0f);
+                    if (cl >= 1.0f) {
+                        enterMinimalChat(runMode_, runMode_ == DesktopRunMode::Demo);
+                    }
+                }
+            }
+        } else if (runMode_ == DesktopRunMode::Demo && onboardingAutoAdvance_) {
+            int loadingIdx = -1;
+            for (size_t i = 0; i < onboardingPhases_.size(); ++i) {
+                if (onboardingPhases_[i].status == OnboardingStatus::Loading) { loadingIdx = static_cast<int>(i); break; }
+            }
+            if (loadingIdx >= 0) {
+                if (simClock_ - onboardingPhases_[static_cast<size_t>(loadingIdx)].startedAt >= onboardingPhases_[static_cast<size_t>(loadingIdx)].demoDurationSec) {
+                    stepOnboardingPhase();
+                }
+            } else if (simClock_ - onboardingStartedAt_ >= 0.45) {
+                stepOnboardingPhase();
+            }
+        }
+    }
+
+    // Build uniforms
+    outUniforms = {};
+    outUniforms.viewportPt[0] = vw;
+    outUniforms.viewportPt[1] = vh;
+    outUniforms.time = static_cast<float>(simClock_);
+    outUniforms.reducedMotion = reducedMotion_ ? 1.0f : 0.0f;
+    outUniforms.accentR = cAccent.x;
+    outUniforms.accentG = cAccent.y;
+    outUniforms.accentB = cAccent.z;
+    outUniforms.voiceEnergy = voiceSpectrumLive_ ? 0.72f : 0.14f;
+    outUniforms.groundR = cGround.x;
+    outUniforms.groundG = cGround.y;
+    outUniforms.groundB = cGround.z;
+    outUniforms.themeCode = static_cast<float>(static_cast<uint32_t>(theme_));
+    for (int i = 0; i < 4; ++i) {
+        outUniforms.voiceBars0[i] = -1.0f;
+        outUniforms.voiceBars1[i] = -1.0f;
+        outUniforms.voiceBars2[i] = -1.0f;
+        outUniforms.voiceBars3[i] = -1.0f;
+    }
+
+    outSlabs.clear();
+    outGlyphs.clear();
+    hitList_.clear();
+    outUseOnboardingBackdrop = (activeScreen_ == DesktopScreen::Onboarding && renderer_.hasOnboardingBackdrop());
+
+    switch (activeScreen_) {
+        case DesktopScreen::Onboarding:
+            renderOnboarding(vw, vh, cAccent, cIce, cInk, cMuted, cOk, cWarn, cBtn, cBtnPrim, outSlabs, outGlyphs);
+            break;
+        case DesktopScreen::MinimalChat:
+            renderMinimalChat(vw, vh, cAccent, cIce, cInk, cMuted, cOk, cWarn, cAlert, cCard, cCardUser, cWell, cBtn, cBtnPrim, outSlabs, outGlyphs);
+            break;
+        case DesktopScreen::Workbench:
+            renderWorkbench(vw, vh, cAccent, cIce, cInk, cMuted, cOk, cWarn, cAlert, cCard, cCardUser, cWell, cBtn, cBtnPrim, outSlabs, outGlyphs);
+            break;
+    }
+
+    lastSlabCount_ = static_cast<int>(outSlabs.size());
+    lastGlyphCount_ = static_cast<int>(outGlyphs.size());
+}
+
+// ---------------------------------------------------------------------------
+// Screen 1: Onboarding (Matches macOS PureGpuOnboardingController.swift)
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::renderOnboarding(
+    float vw, float vh,
+    const Vec4 &cAccent, const Vec4 &cIce, const Vec4 &cInk, const Vec4 &cMuted,
+    const Vec4 &cOk, const Vec4 &cWarn, const Vec4 &cBtn, const Vec4 &cBtnPrim,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    Vec4 fullClip{0.0f, 0.0f, vw, vh};
+    float fade = 1.0f - onboardingTransitionProgress_;
+    float lift = -onboardingTransitionProgress_ * 18.0f;
+    auto withFade = [fade](Vec4 c) -> Vec4 { c.w *= fade; return c; };
+
+    Vec4 cIceF = withFade(cIce), cInkF = withFade(cInk), cMutedF = withFade(cMuted);
+    Vec4 cAccentF = withFade(cAccent), cOkF = withFade(cOk), cWarnF = withFade(cWarn);
+
+    if (onboardingTransitionProgress_ > 0.001f) {
+        pushSlab(slabs, 0, 0, vw, vh, fullClip, {0, 0, 0, onboardingTransitionProgress_ * 0.96f}, cAccent, 0, 0, 0, 6);
+    }
+
+    // Top bar hairline
+    float topH = 38.0f;
+    pushSlab(slabs, 0, 0, vw, topH, fullClip, {0.035f, 0.040f, 0.052f, 0.64f}, cAccent, 0, 0, 0, 6);
+    pushSlab(slabs, 0, topH - 1, vw, 1, fullClip, {1, 1, 1, 0.10f}, cAccent, 0, 0, 0, 6);
+
+    float cardW = std::min(460.0f, std::max(vw - 72.0f, 360.0f));
+    float headerH = 56.0f, progressH = 3.0f, rowH = 46.0f, footerH = 56.0f;
+    float tableH = static_cast<float>(onboardingPhases_.size()) * rowH;
+    float cardH = headerH + progressH + tableH + footerH;
+    float cardX = std::floor((vw - cardW) * 0.5f);
+    float cardY = std::floor(std::max(62.0f, (vh - cardH) * 0.5f + 8.0f)) + lift;
+
+    bool allDone = onboardingAllDone();
+    Vec4 cardAccent = allDone ? cOkF : cAccentF;
+    pushSlab(slabs, cardX, cardY, cardW, cardH, fullClip, {0.031f, 0.035f, 0.046f, 0.84f * fade}, cardAccent, 16, 0.90f, 0, 0, 0, 0, (allDone ? 0.66f : 0.48f) * fade);
+
+    // Header: Brand Emblem + Title + Mode Pill + Counter
+    float iconX = cardX + 20.0f, iconY = cardY + (headerH - 26.0f) * 0.5f;
+    pushSlab(slabs, iconX, iconY, 26, 26, fullClip, {0.01f, 0.03f, 0.08f, fade}, cAccentF, 7, 0.6f, 0, 9, 0, 0, 0.40f * fade);
+    pushText(allDone ? "Ready" : "Zeratul", iconX + 36.0f, cardY + 34.0f, FontStyle::SansTitle, cIceF, fullClip, glyphs);
+
+    std::string countStr = std::to_string(onboardingCompletedCount()) + "/" + std::to_string(onboardingPhases_.size());
+    float countW = atlas_.measureWidth(countStr, FontStyle::MonoBold) + 16.0f;
+    float countX = cardX + cardW - 20.0f - countW;
+    float countY = cardY + (headerH - 24.0f) * 0.5f;
+    pushSlab(slabs, countX, countY, countW, 24, fullClip, {0.04f, 0.05f, 0.07f, 0.90f * fade}, cardAccent, 7, 0.4f, 0, 6, 0, 0, 0.34f * fade);
+    pushText(countStr, countX + 8.0f, countY + 16.0f, FontStyle::MonoBold, allDone ? cOkF : cIceF, fullClip, glyphs);
+
+    std::string modeStr = (runMode_ == DesktopRunMode::Demo) ? "Demo" : "Live";
+    float modeW = atlas_.measureWidth(modeStr, FontStyle::SansSmall) + 18.0f;
+    float modeX = countX - 8.0f - modeW;
+    float modeHov = (hoveredHit_.kind == HitKind::OnboardingModeToggle) ? 0.30f : 0.0f;
+    pushSlab(slabs, modeX, countY, modeW, 24, fullClip, withFade(cBtn), cAccentF, 7, 0.55f, modeHov, 2, 0, 0, 0.40f * fade);
+    pushText(modeStr, modeX + 9.0f, countY + 16.0f, FontStyle::SansSmall, cIceF, fullClip, glyphs);
+    registerHit(HitKind::OnboardingModeToggle, 0, modeX, countY, modeW, 24, "Switch mode");
+
+    // Progress rail
+    float progFrac = 0.0f;
+    for (const auto &p : onboardingPhases_) {
+        if (p.status == OnboardingStatus::Done || p.status == OnboardingStatus::Fallback) progFrac += 1.0f;
+        else if (p.status == OnboardingStatus::Loading) progFrac += 0.42f;
+    }
+    progFrac = std::min(1.0f, progFrac / std::max<float>(1.0f, static_cast<float>(onboardingPhases_.size())));
+    float progY = cardY + headerH;
+    pushSlab(slabs, cardX + 1, progY, cardW - 2, progressH, fullClip, {0.10f, 0.12f, 0.16f, 0.72f * fade}, cAccentF, 0, 0, 0, 6);
+    float fillW = (cardW - 2.0f) * progFrac;
+    if (fillW > 1.0f) {
+        pushSlab(slabs, cardX + 1, progY, fillW, progressH, fullClip, cardAccent, cardAccent, 0, 0, 0, 6);
+    }
+
+    // 6 Checklist Rows
+    float rowY = progY + progressH;
+    for (size_t idx = 0; idx < onboardingPhases_.size(); ++idx) {
+        const auto &ph = onboardingPhases_[idx];
+        bool isLoading = (ph.status == OnboardingStatus::Loading);
+        bool isDone = (ph.status == OnboardingStatus::Done);
+        bool isFallback = (ph.status == OnboardingStatus::Fallback);
+
+        Vec4 rowFill{0.055f, 0.062f, 0.078f, ((idx % 2 == 1) ? 0.26f : 0.10f) * fade};
+        if (isLoading) rowFill = {cAccent.x * 0.16f, cAccent.y * 0.16f, cAccent.z * 0.16f, 0.56f * fade};
+        else if (isDone) rowFill = {0.032f, 0.065f, 0.048f, 0.22f * fade};
+        pushSlab(slabs, cardX + 1, rowY, cardW - 2, rowH, fullClip, rowFill, isLoading ? cAccentF : cOkF, 0, 0, 0, 6);
+
+        if (isLoading) {
+            pushSlab(slabs, cardX + 1, rowY + 6, 3, rowH - 12, fullClip, cAccentF, cAccentF, 1.5f, 0, 0, 6);
+        }
+        if (idx + 1 < onboardingPhases_.size()) {
+            pushSlab(slabs, cardX + 16, rowY + rowH - 1, cardW - 32, 1, fullClip, {1, 1, 1, 0.065f * fade}, cAccentF, 0, 0, 0, 6);
+        }
+
+        // Kind 10 status indicator
+        Vec4 indFill{0.025f, 0.028f, 0.038f, 0.85f * fade}, indAcc{0.42f, 0.48f, 0.58f, fade};
+        if (isLoading) { indFill = {0.08f, 0.14f, 0.20f, 0.90f * fade}; indAcc = cAccentF; }
+        else if (isDone) { indFill = {0.03f, 0.12f, 0.07f, 0.95f * fade}; indAcc = {0.18f, 0.84f, 0.44f, fade}; }
+        else if (isFallback) { indFill = {0.14f, 0.10f, 0.03f, 0.95f * fade}; indAcc = cWarnF; }
+        pushSlab(slabs, cardX + 20, rowY + (rowH - 20) * 0.5f, 20, 20, fullClip, indFill, indAcc, 5, 0, 0, 10, static_cast<float>(ph.status), ph.checkPopAnim, 0);
+
+        // Kind 11 subsystem icon
+        Vec4 iconCol = isLoading ? cAccentF : (isDone ? cIceF : (isFallback ? cWarnF : cMutedF));
+        pushSlab(slabs, cardX + 56, rowY + (rowH - 19) * 0.5f, 19, 19, fullClip, {0.18f, 0.22f, 0.28f, fade}, iconCol, 0, 0, 0, 11, ph.iconIndex, (isLoading || isDone) ? 1.0f : 0.0f, 0);
+
+        Vec4 tCol = (ph.status == OnboardingStatus::Pending) ? Vec4{cInkF.x, cInkF.y, cInkF.z, 0.68f * fade} : cIceF;
+        pushText(ph.title, cardX + 88, rowY + 28.0f, FontStyle::SansBold, tCol, fullClip, glyphs);
+
+        if (!ph.telemetry.empty()) {
+            float tw = atlas_.measureWidth(ph.telemetry, FontStyle::MonoStat);
+            Vec4 telCol = isDone ? Vec4{0.34f, 0.88f, 0.54f, fade} : (isLoading ? cAccentF : (isFallback ? cWarnF : cMutedF));
+            float pw = tw + 16.0f, px = cardX + cardW - 20.0f - pw, py = rowY + (rowH - 21.0f) * 0.5f;
+            Vec4 pBg = isDone ? Vec4{0.04f, 0.14f, 0.08f, 0.72f * fade} : Vec4{0.04f, 0.11f, 0.16f, 0.76f * fade};
+            pushSlab(slabs, px, py, pw, 21, fullClip, pBg, telCol, 6, 0, 0, 6, 0, 0, 0.34f * fade);
+            pushText(ph.telemetry, px + 8.0f, py + 14.0f, FontStyle::MonoStat, telCol, fullClip, glyphs);
+        }
+        rowY += rowH;
+    }
+
+    // Footer buttons
+    pushSlab(slabs, cardX + 1, rowY, cardW - 2, 1, fullClip, {1, 1, 1, 0.09f * fade}, cAccentF, 0, 0, 0, 6);
+    float btnY = rowY + 12.0f, btnH = 32.0f, lx = cardX + 20.0f;
+
+    if (runMode_ == DesktopRunMode::Demo && !onboardingAutoAdvance_ && !allDone) {
+        float sw = atlas_.measureWidth("Step", FontStyle::SansButton) + 22.0f;
+        pushSlab(slabs, lx, btnY, sw, btnH, fullClip, withFade(cBtn), cAccentF, 9, 0.6f, hoveredHit_.kind == HitKind::OnboardingStep ? 0.32f : 0.0f, 2, 0, 0, 0.45f * fade);
+        pushText("Step", lx + 11.0f, btnY + 20.5f, FontStyle::SansButton, cIceF, fullClip, glyphs);
+        registerHit(HitKind::OnboardingStep, 0, lx, btnY, sw, btnH, "Step");
+        lx += sw + 8.0f;
+    }
+
+    float rw = atlas_.measureWidth("Replay", FontStyle::SansButton) + 22.0f;
+    pushSlab(slabs, lx, btnY, rw, btnH, fullClip, withFade(cBtn), cAccentF, 9, 0.6f, hoveredHit_.kind == HitKind::OnboardingReplay ? 0.32f : 0.0f, 2, 0, 0, 0.34f * fade);
+    pushText("Replay", lx + 11.0f, btnY + 20.5f, FontStyle::SansButton, cMutedF, fullClip, glyphs);
+    registerHit(HitKind::OnboardingReplay, 0, lx, btnY, rw, btnH, "Replay");
+
+    std::string ctaLbl = allDone ? (onboardingAutoAdvance_ ? "Opening..." : "Enter Psionic Code") : "Skip";
+    float cw = atlas_.measureWidth(ctaLbl, FontStyle::SansButton) + 26.0f;
+    float cx = cardX + cardW - 20.0f - cw;
+    pushSlab(slabs, cx, btnY, cw, btnH, fullClip, withFade(allDone ? cBtnPrim : cBtn), allDone ? cAccentF : Vec4{0.50f, 0.56f, 0.66f, fade}, 9, 0.72f, hoveredHit_.kind == HitKind::OnboardingEnter ? 0.35f : 0.0f, 2, 0, 0, (allDone ? 0.78f : 0.36f) * fade);
+    pushText(ctaLbl, cx + 13.0f, btnY + 20.5f, FontStyle::SansButton, allDone ? cIceF : cMutedF, fullClip, glyphs);
+    registerHit(HitKind::OnboardingEnter, 0, cx, btnY, cw, btnH, ctaLbl);
+}
+
+// ---------------------------------------------------------------------------
+// Composer Bar (Shared by Minimal Chat & Workbench)
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::renderComposerBar(
+    float x, float y, float w, float h,
+    const Vec4 &fullClip,
+    const Vec4 &cAccent, const Vec4 &cIce, const Vec4 &cInk, const Vec4 &cMuted,
+    const Vec4 &cWell, const Vec4 &cBtnPrim,
+    const std::string &placeholder,
+    bool isRunning,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    float sendW = 84.0f;
+    float wellW = std::max(140.0f, w - sendW - 10.0f);
+    hitComposerRect_ = {x, y, wellW, h};
+
+    pushSlab(slabs, x, y, wellW, h, fullClip, cWell, cAccent, 12, 0.65f, composerFocused_ ? 0.16f : 0.0f, 1, 0, 0, composerFocused_ ? 0.64f : 0.28f);
+    registerHit(HitKind::ComposerInput, 0, x, y, wellW, h, "Ask Psionic Code");
+
+    float textX = x + 14.0f;
+    float textY = y + h * 0.5f + 5.0f;
+    float innerW = std::max(40.0f, wellW - 28.0f);
+    Vec4 textClip{x + 10.0f, y + 4.0f, x + wellW - 10.0f, y + h - 4.0f};
+
+    std::string beforeCursor = composerText_.substr(0, std::min(composerCursor_, composerText_.size()));
+    float caretXRel = atlas_.measureWidth(beforeCursor, FontStyle::SansBody);
+    if (caretXRel - composerScrollX_ > innerW - 8.0f) {
+        composerScrollX_ = caretXRel - (innerW - 8.0f);
+    } else if (caretXRel - composerScrollX_ < 0.0f) {
+        composerScrollX_ = std::max(0.0f, caretXRel - 16.0f);
+    }
+    if (composerText_.empty()) composerScrollX_ = 0.0f;
+
+    // Selection highlight slab
+    size_t selLo = std::min(composerCursor_, composerAnchor_);
+    size_t selHi = std::max(composerCursor_, composerAnchor_);
+    if (selLo != selHi && composerFocused_) {
+        float x0 = textX - composerScrollX_ + atlas_.measureWidth(composerText_.substr(0, selLo), FontStyle::SansBody);
+        float x1 = textX - composerScrollX_ + atlas_.measureWidth(composerText_.substr(0, selHi), FontStyle::SansBody);
+        pushSlab(slabs, x0, y + 10.0f, std::max(2.0f, x1 - x0), h - 20.0f, textClip, {cAccent.x, cAccent.y, cAccent.z, 0.30f}, cAccent, 3, 0, 0, 6);
+    }
+
+    if (composerText_.empty()) {
+        std::string hint = !composerSuggestion_.empty() ? (composerSuggestion_ + "  [Tab]") : placeholder;
+        pushText(hint, textX, textY, FontStyle::SansBody, {cMuted.x, cMuted.y, cMuted.z, 0.68f}, textClip, glyphs);
+    } else {
+        pushText(composerText_, textX - composerScrollX_, textY, FontStyle::SansBody, cIce, textClip, glyphs);
+    }
+
+    // Pixel-snapped GPU caret
+    float caretScreenX = std::floor((textX - composerScrollX_ + caretXRel) * dpr_ + 0.5f) / dpr_;
+    lastComposerCaretRect_ = {caretScreenX, y + 10.0f, 2.0f, h - 20.0f};
+    if (composerFocused_) {
+        double sinceEdit = simClock_ - lastCaretActivityAt_;
+        bool blinkOn = (sinceEdit < 0.5) || (std::fmod(simClock_, 1.0) < 0.58) || reducedMotion_;
+        if (blinkOn) {
+            pushSlab(slabs, lastComposerCaretRect_.x, lastComposerCaretRect_.y, lastComposerCaretRect_.w, lastComposerCaretRect_.h, textClip, cAccent, cAccent, 1, 0, 0, 6);
+        }
+    }
+
+    // Send / Stop button
+    float sx = x + wellW + 10.0f;
+    std::string btnLbl = (isRunning && trimCopy(composerText_).empty()) ? "Stop" : "Send";
+    float hov = (hoveredHit_.kind == HitKind::SendButton) ? 0.30f : 0.0f;
+    pushSlab(slabs, sx, y, sendW, h, fullClip, cBtnPrim, cAccent, 11, 0.72f, hov, 2, 0, 0, 0.65f);
+    float lw = atlas_.measureWidth(btnLbl, FontStyle::SansButton);
+    pushText(btnLbl, sx + (sendW - lw) * 0.5f, y + h * 0.5f + 5.0f, FontStyle::SansButton, cIce, fullClip, glyphs);
+    registerHit(HitKind::SendButton, 0, sx, y, sendW, h, btnLbl);
+}
+
+// ---------------------------------------------------------------------------
+// Screen 2: Minimal Chat (Single-Column Live Local Zeratul + Demo Showcase)
+// ---------------------------------------------------------------------------
+
+static Vec4 syntaxColorFor(CodeColor c) {
+    switch (c) {
+        case CodeColor::Keyword:      return {0.30f, 0.78f, 0.99f, 1.0f};
+        case CodeColor::TypeName:     return {0.68f, 0.74f, 0.99f, 1.0f};
+        case CodeColor::FunctionName: return {0.72f, 0.91f, 0.99f, 1.0f};
+        case CodeColor::StringLit:    return {0.34f, 0.88f, 0.54f, 1.0f};
+        case CodeColor::NumberLit:    return {0.98f, 0.76f, 0.30f, 1.0f};
+        case CodeColor::Comment:      return {0.44f, 0.50f, 0.58f, 1.0f};
+        case CodeColor::Punct:        return {0.62f, 0.68f, 0.78f, 1.0f};
+        case CodeColor::Plain:        return {0.91f, 0.94f, 0.98f, 1.0f};
+    }
+    return {0.91f, 0.94f, 0.98f, 1.0f};
+}
+
+void DesktopEngine::renderMinimalChat(
+    float vw, float vh,
+    const Vec4 &cAccent, const Vec4 &cIce, const Vec4 &cInk, const Vec4 &cMuted,
+    const Vec4 &cOk, const Vec4 &cWarn, const Vec4 &cAlert, const Vec4 &cCard,
+    const Vec4 &cCardUser, const Vec4 &cWell, const Vec4 &cBtn, const Vec4 &cBtnPrim,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    Vec4 fullClip{0, 0, vw, vh};
+    minimalCopySlots_.clear();
+
+    // Top bar
+    float topH = 42.0f;
+    pushSlab(slabs, 0, 0, vw, topH, fullClip, {0.038f, 0.043f, 0.054f, 0.94f}, cAccent, 0, 0, 0, 6);
+    pushSlab(slabs, 0, topH - 1, vw, 1, fullClip, {1, 1, 1, 0.10f}, cAccent, 0, 0, 0, 6);
+
+    // Brand emblem + title + Linux CUDA indicator
+    pushSlab(slabs, 14, 9, 24, 24, fullClip, {0.01f, 0.03f, 0.08f, 1.0f}, cAccent, 6, 0.5f, 0, 9, 0, 0, 0.4f);
+    pushText("Psionic Code", 46, 26, FontStyle::SansBold, cIce, fullClip, glyphs);
+
+    // Right controls: Permission chip, Workbench, + New / Replay
+    float rx = vw - 14.0f;
+    std::string actLbl = (runMode_ == DesktopRunMode::Live) ? "+ New" : "Replay";
+    float actW = atlas_.measureWidth(actLbl, FontStyle::SansSmall) + 18.0f;
+    rx -= actW;
+    pushSlab(slabs, rx, 9, actW, 24, fullClip, cBtn, cAccent, 7, 0.45f, 0, 2, 0, 0, 0.30f);
+    pushText(actLbl, rx + 9, 25, FontStyle::SansSmall, cIce, fullClip, glyphs);
+    registerHit(runMode_ == DesktopRunMode::Live ? HitKind::NewSession : HitKind::MinimalChatReplay, 0, rx, 9, actW, 24, actLbl);
+
+    float wbW = atlas_.measureWidth("Workbench", FontStyle::SansSmall) + 18.0f;
+    rx -= (wbW + 8.0f);
+    pushSlab(slabs, rx, 9, wbW, 24, fullClip, cBtn, cAccent, 7, 0.45f, hoveredHit_.kind == HitKind::ScreenWorkbench ? 0.30f : 0.0f, 2, 0, 0, 0.30f);
+    pushText("Workbench", rx + 9, 25, FontStyle::SansSmall, cMuted, fullClip, glyphs);
+    registerHit(HitKind::ScreenWorkbench, 0, rx, 9, wbW, 24, "Workbench");
+
+    std::string permLbl = permissionModeLabel();
+    float permW = atlas_.measureWidth(permLbl, FontStyle::SansSmall) + 18.0f;
+    rx -= (permW + 8.0f);
+    Vec4 permAcc = (permissionMode_ == PermissionMode::BypassPermissions) ? cOk : cWarn;
+    pushSlab(slabs, rx, 9, permW, 24, fullClip, cBtn, permAcc, 7, 0.45f, hoveredHit_.kind == HitKind::PermissionChip ? 0.30f : 0.0f, 2, 0, 0, 0.44f);
+    pushText(permLbl, rx + 9, 25, FontStyle::SansSmall, permAcc, fullClip, glyphs);
+    registerHit(HitKind::PermissionChip, 0, rx, 9, permW, 24, "Permission mode");
+
+    // Single-column stream geometry
+    float colW = std::min(760.0f, std::max(vw - 80.0f, 360.0f));
+    float colX = std::floor((vw - colW) * 0.5f);
+    float composerH = 48.0f;
+    float composerY = vh - composerH - 18.0f;
+    float streamTop = topH + 14.0f;
+    float streamBottom = composerY - 14.0f;
+    float streamH = std::max(100.0f, streamBottom - streamTop);
+    Vec4 streamClip{colX - 8.0f, streamTop, colX + colW + 8.0f, streamBottom};
+
+    // Assemble display messages
+    struct DisplayEntry {
+        bool isUser = false;
+        bool isCollapsible = false;
+        bool isError = false;
+        int zeratulIdx = -1;
+        std::string title;
+        std::vector<MinimalBlock> blocks;
+        std::string footerMeta;
+        bool isStreaming = false;
+    };
+    std::vector<DisplayEntry> entries;
+
+    if (runMode_ == DesktopRunMode::Demo) {
+        for (const auto &m : minimalMessages_) {
+            entries.push_back({m.isUser, false, false, -1, m.isUser ? "You" : "Zeratul", m.blocks, "", m.isStreaming});
+        }
+    } else {
+        if (!minimalMessages_.empty()) {
+            const auto &intro = minimalMessages_.front();
+            entries.push_back({false, false, false, -1, "Zeratul", intro.blocks, "", false});
+        }
+        for (size_t i = 0; i < zeratulItems_.size(); ++i) {
+            const auto &it = zeratulItems_[i];
+            if (it.kind == ZeratulNodeKind::User) {
+                MinimalBlock b{};
+                b.isCode = false;
+                b.prose = makeProseTokens(it.text);
+                entries.push_back({true, false, false, static_cast<int>(i), "You", {std::move(b)}, "", false});
+            } else if (it.kind == ZeratulNodeKind::Assistant) {
+                auto blks = parseMarkdownBlocks(it.id, it.text);
+                entries.push_back({false, false, false, static_cast<int>(i), it.title, std::move(blks), it.metricsSummary, it.isStreaming});
+            } else if (it.kind == ZeratulNodeKind::Thinking || it.kind == ZeratulNodeKind::Tool) {
+                DisplayEntry de{};
+                de.isCollapsible = true;
+                de.zeratulIdx = static_cast<int>(i);
+                de.title = it.title;
+                de.isStreaming = it.isStreaming;
+                if (it.expanded) {
+                    MinimalBlock b{};
+                    b.isCode = false;
+                    b.prose = makeProseTokens(it.text.substr(0, 800));
+                    de.blocks.push_back(std::move(b));
+                }
+                entries.push_back(std::move(de));
+            } else if (it.kind == ZeratulNodeKind::Error) {
+                MinimalBlock b{};
+                b.isCode = false;
+                b.prose = makeProseTokens(it.text);
+                entries.push_back({false, false, true, static_cast<int>(i), "Error", {std::move(b)}, "", false});
+            }
+        }
+    }
+
+    // Measure & render entries
+    float yCursor = streamTop - minimalScrollY_;
+    float totalContentH = 0.0f;
+
+    auto resolveTokenCol = [&](TokenColorKind k) -> Vec4 {
+        switch (k) {
+            case TokenColorKind::Ink:    return cInk;
+            case TokenColorKind::Muted:  return cMuted;
+            case TokenColorKind::Accent: return cAccent;
+            case TokenColorKind::Ice:    return cIce;
+            case TokenColorKind::Ok:     return cOk;
+            case TokenColorKind::Warn:   return cWarn;
+        }
+        return cInk;
+    };
+
+    for (const auto &e : entries) {
+        float startY = yCursor;
+        if (e.isCollapsible) {
+            float barH = 32.0f;
+            float drawH = barH;
+            if (!e.blocks.empty()) drawH += 56.0f;
+            if (yCursor + drawH >= streamTop && yCursor <= streamBottom) {
+                pushSlab(slabs, colX, yCursor, colW, drawH, streamClip, cWell, e.isStreaming ? cAccent : cOk, 10, 0.4f, 0, 1, 0, 0, 0.30f);
+                pushSlab(slabs, colX + 12, yCursor + 8, 16, 16, streamClip, cWell, e.isStreaming ? cAccent : cOk, 4, 0, 0, 3, static_cast<float>(simClock_ * 4.5), 0, 0, e.isStreaming ? 0.65f : 1.0f);
+                pushText(e.title, colX + 36, yCursor + 21, FontStyle::SansSmall, cMuted, streamClip, glyphs);
+                registerHit(HitKind::ZeratulToggle, e.zeratulIdx, colX, yCursor, colW, barH, e.title);
+                if (!e.blocks.empty()) {
+                    float px = colX + 14.0f, py = yCursor + 46.0f;
+                    for (const auto &tok : e.blocks[0].prose) {
+                        if (tok.isNewline) { px = colX + 14.0f; py += 18.0f; continue; }
+                        float tw = atlas_.measureWidth(tok.text, FontStyle::SansSmall);
+                        if (px + tw > colX + colW - 14.0f) { px = colX + 14.0f; py += 18.0f; }
+                        if (py < yCursor + drawH - 6.0f) pushText(tok.text, px, py, FontStyle::SansSmall, cMuted, streamClip, glyphs);
+                        px += tw;
+                    }
+                }
+            }
+            yCursor += drawH + 10.0f;
+            totalContentH += (yCursor - startY);
+            continue;
+        }
+
+        if (e.isUser) {
+            float bubbleW = std::min(colW * 0.78f, 520.0f);
+            float padX = 14.0f, lineH = 21.0f;
+            float lx = 0.0f, ly = 18.0f;
+            if (!e.blocks.empty()) {
+                for (const auto &tok : e.blocks[0].prose) {
+                    if (tok.isNewline) { lx = 0; ly += lineH; continue; }
+                    float tw = atlas_.measureWidth(tok.text, tok.style);
+                    if (lx > 0 && lx + tw > bubbleW - padX * 2) { lx = 0; ly += lineH; }
+                    lx += tw;
+                }
+            }
+            float bh = ly + 14.0f;
+            float bx = colX + colW - bubbleW;
+            if (yCursor + bh >= streamTop && yCursor <= streamBottom) {
+                pushSlab(slabs, bx, yCursor, bubbleW, bh, streamClip, cCardUser, cAccent, 12, 0.65f, 0, 0, 0, 0, 0.36f);
+                float tx = bx + padX, ty = yCursor + 21.0f;
+                if (!e.blocks.empty()) {
+                    for (const auto &tok : e.blocks[0].prose) {
+                        if (tok.isNewline) { tx = bx + padX; ty += lineH; continue; }
+                        float tw = atlas_.measureWidth(tok.text, tok.style);
+                        if (tx > bx + padX && tx + tw > bx + bubbleW - padX) { tx = bx + padX; ty += lineH; }
+                        pushText(tok.text, tx, ty, tok.style, cIce, streamClip, glyphs);
+                        tx += tw;
+                    }
+                }
+            }
+            yCursor += bh + 14.0f;
+            totalContentH += (yCursor - startY);
+            continue;
+        }
+
+        // Assistant / Error turn
+        for (const auto &blk : e.blocks) {
+            if (!blk.isCode) {
+                float lx = colX + 4.0f, ly = yCursor + 17.0f, maxX = colX + colW - 8.0f, lineH = 22.0f;
+                for (const auto &tok : blk.prose) {
+                    if (tok.isNewline) { lx = colX + 4.0f; ly += lineH; continue; }
+                    float tw = atlas_.measureWidth(tok.text, tok.style);
+                    float pPad = tok.isPill ? 5.0f : 0.0f;
+                    bool isSp = (trimCopy(tok.text).empty());
+                    if (!isSp && lx > colX + 4.0f && lx + tw + pPad * 2 > maxX) { lx = colX + 4.0f; ly += lineH; }
+                    if (isSp && lx == colX + 4.0f) continue;
+                    if (ly >= streamTop - 24.0f && ly <= streamBottom + 24.0f) {
+                        if (tok.isPill && !isSp) {
+                            pushSlab(slabs, lx, ly - 13.5f, tw + pPad * 2, 18.0f, streamClip, {0.06f, 0.09f, 0.14f, 0.90f}, cAccent, 5, 0, 0, 6, 0, 0, 0.25f);
+                        }
+                        Vec4 col = e.isError ? cAlert : resolveTokenCol(tok.colorKind);
+                        pushText(tok.text, lx + pPad, ly, tok.style, col, streamClip, glyphs);
+                    }
+                    lx += tw + pPad * 2;
+                }
+                yCursor = ly + 12.0f;
+            } else {
+                float hdrH = 30.0f, codeLineH = 18.5f;
+                float bodyH = static_cast<float>(std::max<size_t>(1, blk.codeLines.size())) * codeLineH + 16.0f;
+                float boxH = hdrH + bodyH;
+                if (yCursor + boxH >= streamTop && yCursor <= streamBottom) {
+                    pushSlab(slabs, colX, yCursor, colW, boxH, streamClip, cWell, cAccent, 10, 0.6f, 0, 1, 0, 0, 0.34f);
+                    pushSlab(slabs, colX + 1, yCursor + hdrH, colW - 2, 1, streamClip, {1, 1, 1, 0.08f}, cAccent, 0, 0, 0, 6);
+                    pushText(blk.filename, colX + 14, yCursor + 19.5f, FontStyle::MonoBold, cMuted, streamClip, glyphs);
+
+                    int slotIdx = static_cast<int>(minimalCopySlots_.size());
+                    minimalCopySlots_.push_back({blk.codeId, blk.rawCode});
+                    float copyX = colX + colW - 34.0f, copyY = yCursor + 5.0f;
+                    float morph = 0.0f;
+                    auto cit = copiedCodeAt_.find(blk.codeId);
+                    if (cit != copiedCodeAt_.end() && (simClock_ - cit->second) < 1.6) morph = 1.0f;
+                    pushSlab(slabs, copyX, copyY, 22, 20, streamClip, cMuted, morph > 0.5f ? cOk : cAccent, 4, 0, 0, 4, morph, 0, 0);
+                    registerHit(HitKind::MinimalChatCopyCode, slotIdx, copyX - 4, copyY - 2, 30, 24, "Copy code");
+
+                    float cy = yCursor + hdrH + 17.0f;
+                    for (const auto &cl : blk.codeLines) {
+                        if (cy >= streamTop - 20.0f && cy <= streamBottom + 20.0f) {
+                            char numBuf[12];
+                            std::snprintf(numBuf, sizeof(numBuf), "%2d", cl.number);
+                            pushText(numBuf, colX + 12, cy, FontStyle::MonoStat, {cMuted.x, cMuted.y, cMuted.z, 0.52f}, streamClip, glyphs);
+                            float cx = colX + 40.0f;
+                            for (const auto &ct : cl.tokens) {
+                                pushText(ct.text, cx, cy, FontStyle::MonoCode, syntaxColorFor(ct.color), streamClip, glyphs);
+                                cx += atlas_.measureWidth(ct.text, FontStyle::MonoCode);
+                            }
+                        }
+                        cy += codeLineH;
+                    }
+                }
+                yCursor += boxH + 12.0f;
+            }
+        }
+        if (!e.footerMeta.empty()) {
+            if (yCursor >= streamTop && yCursor <= streamBottom) {
+                pushText(e.footerMeta, colX + 4, yCursor + 4, FontStyle::MonoStat, {cMuted.x, cMuted.y, cMuted.z, 0.72f}, streamClip, glyphs);
+            }
+            yCursor += 18.0f;
+        }
+        yCursor += 8.0f;
+        totalContentH += (yCursor - startY);
+    }
+
+    if (zeratulTurnStatus_ == "running" && !zeratulActivity_.empty()) {
+        pushSlab(slabs, colX + 4, yCursor, 14, 14, streamClip, cWell, cAccent, 4, 0, 0, 3, static_cast<float>(simClock_ * 5.0), 0, 0, 0.65f);
+        pushText(zeratulActivity_, colX + 24, yCursor + 12, FontStyle::SansSmall, cAccent, streamClip, glyphs);
+        totalContentH += 24.0f;
+    }
+
+    minimalMaxScrollY_ = std::max(0.0f, totalContentH - streamH + 18.0f);
+    if (minimalFollowTail_) minimalScrollY_ = minimalMaxScrollY_;
+
+    renderComposerBar(
+        colX, composerY, colW, composerH, fullClip,
+        cAccent, cIce, cInk, cMuted, cWell, cBtnPrim,
+        "Ask Zeratul anything...",
+        zeratulTurnStatus_ == "running",
+        slabs, glyphs
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Screen 3: Workbench (Full 2-Column Pure-GPU Workbench + Coax Fenwick/Springs)
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::renderWorkbench(
+    float vw, float vh,
+    const Vec4 &cAccent, const Vec4 &cIce, const Vec4 &cInk, const Vec4 &cMuted,
+    const Vec4 &cOk, const Vec4 &cWarn, const Vec4 &cAlert, const Vec4 &cCard,
+    const Vec4 &cCardUser, const Vec4 &cWell, const Vec4 &cBtn, const Vec4 &cBtnPrim,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    Vec4 fullClip{0, 0, vw, vh};
+
+    // ---- Top Chrome Bar ----
+    float topH = 54.0f;
+    pushSlab(slabs, 14, 10, vw - 28, topH - 10, fullClip, cCard, cAccent, 12, 0.72f, 0, 0, 0, 0, 0.34f);
+    pushSlab(slabs, 26, 19, 26, 26, fullClip, {0.01f, 0.03f, 0.08f, 1.0f}, cAccent, 6, 0.5f, 0, 9, 0, 0, 0.42f);
+    pushText("Psionic Code", 62, 37, FontStyle::SansTitle, cIce, fullClip, glyphs);
+
+    // Theme pills (Psionic / Darklit / Arcade)
+    float tx = 205.0f;
+    struct ThemeBtn { const char *lbl; DesktopTheme th; HitKind hk; };
+    ThemeBtn tBtns[3] = {
+        {"Psionic", DesktopTheme::Psionic, HitKind::ThemePsionic},
+        {"Darklit", DesktopTheme::Darklit, HitKind::ThemeDarklit},
+        {"Arcade",  DesktopTheme::Arcade,  HitKind::ThemeArcade},
+    };
+    for (const auto &tb : tBtns) {
+        bool active = (theme_ == tb.th);
+        float bw = atlas_.measureWidth(tb.lbl, FontStyle::SansSmall) + 18.0f;
+        pushSlab(slabs, tx, 19, bw, 26, fullClip, active ? cBtnPrim : cBtn, cAccent, 8, 0.6f, active ? 0.25f : 0.0f, 2, 0, 0, active ? 0.70f : 0.28f);
+        pushText(tb.lbl, tx + 9, 36, FontStyle::SansSmall, active ? cIce : cMuted, fullClip, glyphs);
+        registerHit(tb.hk, 0, tx, 19, bw, 26, tb.lbl);
+        tx += bw + 6.0f;
+    }
+
+    // Right side of top bar: Permission Mode Chip ("Allow all" default) + Screen buttons + Replay
+    float rx = vw - 26.0f;
+    auto pushTopBtn = [&](const std::string &lbl, HitKind hk, Vec4 acc, float borderA) {
+        float bw = atlas_.measureWidth(lbl, FontStyle::SansSmall) + 18.0f;
+        rx -= bw;
+        float hov = (hoveredHit_.kind == hk) ? 0.28f : 0.0f;
+        pushSlab(slabs, rx, 19, bw, 26, fullClip, cBtn, acc, 8, 0.55f, hov, 2, 0, 0, borderA);
+        pushText(lbl, rx + 9, 36, FontStyle::SansSmall, borderA > 0.40f ? acc : cIce, fullClip, glyphs);
+        registerHit(hk, 0, rx, 19, bw, 26, lbl);
+        rx -= 6.0f;
+    };
+
+    pushTopBtn("Replay", HitKind::Replay, cAccent, 0.32f);
+    pushTopBtn("Chat", HitKind::ScreenChat, cAccent, 0.32f);
+    pushTopBtn("Onboarding", HitKind::ScreenOnboarding, cAccent, 0.32f);
+    pushTopBtn(permissionModeLabel(), HitKind::PermissionChip, permissionMode_ == PermissionMode::BypassPermissions ? cOk : cWarn, 0.52f);
+
+    // ---- 2-Column Layout ----
+    float pad = 14.0f;
+    float contentTop = topH + 10.0f;
+    bool twoCol = vw >= 900.0f;
+    float leftW = twoCol ? std::floor((vw - pad * 3.0f) * 0.56f) : (vw - pad * 2.0f);
+    float rightX = pad + leftW + pad;
+    float rightW = vw - rightX - pad;
+
+    float composerH = 46.0f;
+    float composerY = vh - composerH - pad;
+    float streamBottom = composerY - 12.0f;
+    float streamH = std::max(120.0f, streamBottom - contentTop);
+    Vec4 leftClip{pad, contentTop, pad + leftW, streamBottom};
+
+    // ---- Left Column: Coax Fenwick Virtual-List Chat Cards ----
+    const size_t nCards = cards_.size();
+    std::vector<int64_t> fenwickTree(nCards + 2, 0);
+    std::vector<int64_t> fenwickHeights(nCards + 2, 0);
+    cui3d_bridge_zeratul_fenwick_clear(fenwickTree.data(), fenwickTree.size(), fenwickHeights.data(), fenwickHeights.size());
+
+    auto resolveTokCol = [&](TokenColorKind k) -> Vec4 {
+        switch (k) {
+            case TokenColorKind::Ink:    return cInk;
+            case TokenColorKind::Muted:  return cMuted;
+            case TokenColorKind::Accent: return cAccent;
+            case TokenColorKind::Ice:    return cIce;
+            case TokenColorKind::Ok:     return cOk;
+            case TokenColorKind::Warn:   return cWarn;
+        }
+        return cInk;
+    };
+
+    float yCur = contentTop - scrollY_;
+    for (size_t ci = 0; ci < nCards; ++ci) {
+        const auto &card = cards_[ci];
+        float innerW = leftW - 28.0f;
+        float lx = 14.0f, ly = 44.0f, lineH = 20.5f;
+        for (const auto &tok : card.tokens) {
+            if (tok.isNewline) { lx = 14.0f; ly += lineH; continue; }
+            float tw = atlas_.measureWidth(tok.text, tok.style);
+            float pPad = tok.isPill ? 4.5f : 0.0f;
+            if (lx > 14.0f && lx + tw + pPad * 2 > 14.0f + innerW) { lx = 14.0f; ly += lineH; }
+            lx += tw + pPad * 2;
+        }
+        float cardH = std::max(84.0f, ly + 22.0f);
+        cui3d_bridge_zeratul_fenwick_set_height(
+            fenwickTree.data(), fenwickTree.size(),
+            fenwickHeights.data(), fenwickHeights.size(),
+            static_cast<int64_t>(ci + 1),
+            static_cast<int64_t>(cardH + 12.0f)
+        );
+
+        if (yCur + cardH >= contentTop && yCur <= streamBottom) {
+            pushSlab(slabs, pad, yCur, leftW, cardH, leftClip, card.isUser ? cCardUser : cCard, card.isUser ? cIce : cAccent, 12, 0.80f, 0, 0, 0, 0, card.isUser ? 0.34f : 0.50f);
+            pushSlab(slabs, pad + 14, yCur + 12, 16, 16, leftClip, cWell, card.isUser ? cIce : cOk, 4, 0, 0, 3, static_cast<float>(simClock_ * 3.0), 0, 0, 1.0f);
+            pushText(card.label, pad + 38, yCur + 25, FontStyle::SansBold, cIce, leftClip, glyphs);
+
+            float gx = pad + 14.0f, gy = yCur + 48.0f;
+            for (size_t ti = 0; ti < card.tokens.size(); ++ti) {
+                const auto &tok = card.tokens[ti];
+                if (tok.isNewline) { gx = pad + 14.0f; gy += lineH; continue; }
+                float tw = atlas_.measureWidth(tok.text, tok.style);
+                float pPad = tok.isPill ? 4.5f : 0.0f;
+                bool isSp = trimCopy(tok.text).empty();
+                if (!isSp && gx > pad + 14.0f && gx + tw + pPad * 2 > pad + leftW - 14.0f) { gx = pad + 14.0f; gy += lineH; }
+                if (isSp && gx == pad + 14.0f) continue;
+
+                float ageMs = static_cast<float>(std::max(0.0, (simClock_ - (ti < card.tokenTimes.size() ? card.tokenTimes[ti] : 0.0)) * 1000.0));
+                float tAlpha = cui3d_bridge_stream_token_alpha(ageMs);
+                float liftPt = cui3d_bridge_stream_token_lift_pt(ageMs, dpr_);
+                if (tok.isPill && !isSp) {
+                    pushSlab(slabs, gx, gy - 13.0f, tw + pPad * 2, 17.5f, leftClip, {0.06f, 0.09f, 0.14f, 0.88f * tAlpha}, cAccent, 5, 0, 0, 6, 0, 0, 0.28f);
+                }
+                Vec4 tc = resolveTokCol(tok.colorKind);
+                tc.w *= tAlpha;
+                pushText(tok.text, gx + pPad, gy, tok.style, tc, leftClip, glyphs, liftPt);
+                gx += tw + pPad * 2;
+            }
+        }
+        yCur += cardH + 12.0f;
+    }
+
+    lastFenwickTotalPt_ = cui3d_bridge_zeratul_fenwick_prefix(
+        fenwickTree.data(), fenwickTree.size(),
+        static_cast<int64_t>(nCards),
+        static_cast<int64_t>(nCards)
+    );
+    maxScrollY_ = std::max(0.0f, static_cast<float>(lastFenwickTotalPt_) - streamH + 20.0f);
+    if (isFollowingTail_) scrollY_ = maxScrollY_;
+
+    // Composer at bottom of left column
+    renderComposerBar(
+        pad, composerY, leftW, composerH, fullClip,
+        cAccent, cIce, cInk, cMuted, cWell, cBtnPrim,
+        "Ask Psionic Code...",
+        zeratulTurnStatus_ == "running",
+        slabs, glyphs
+    );
+
+    // ---- Right Column: Stack Status + Spring Diff Card + #authority Approval + 120Hz Voice Ribbon ----
+    if (twoCol) {
+        float ry = contentTop;
+        Vec4 rightClip{rightX, contentTop, rightX + rightW, vh - pad};
+
+        // 1. Live Linux Stack Card
+        float stackH = 114.0f;
+        pushSlab(slabs, rightX, ry, rightW, stackH, rightClip, cCard, cAccent, 12, 0.78f, 0, 0, 0, 0, 0.48f);
+        pushText("Local Linux CUDA Stack", rightX + 14, ry + 24, FontStyle::SansBold, cIce, rightClip, glyphs);
+        pushText(renderer_.deviceName().substr(0, 42), rightX + 14, ry + 44, FontStyle::MonoStat, cAccent, rightClip, glyphs);
+        auto drawPill = [&](float px, float py, const std::string &lbl, bool ok) {
+            float pw = atlas_.measureWidth(lbl, FontStyle::MonoStat) + 16.0f;
+            Vec4 col = ok ? cOk : cMuted;
+            pushSlab(slabs, px, py, pw, 22, rightClip, cWell, col, 6, 0, 0, 6, 0, 0, 0.42f);
+            pushText(lbl, px + 8, py + 15, FontStyle::MonoStat, col, rightClip, glyphs);
+            return pw + 8.0f;
+        };
+        float px = rightX + 14.0f;
+        px += drawPill(px, ry + 62, stackStatus_.qwen4WarmOn8093 ? "PQ4A :8093" : "PQ4A off", stackStatus_.qwen4WarmOn8093);
+        px += drawPill(px, ry + 62, stackStatus_.zealotGateReadyOn8094 ? "Zealot :8094" : "Zealot off", stackStatus_.zealotGateReadyOn8094);
+        drawPill(px, ry + 62, stackStatus_.dragoonReadyOn8095 ? "Dragoon :8095" : "Dragoon off", stackStatus_.dragoonReadyOn8095);
+        registerHit(HitKind::RefreshStack, 0, rightX, ry, rightW, stackH, "Refresh stack");
+        ry += stackH + 12.0f;
+
+        // 2. Collapsible Coax-Spring Diff / Code Card with Copy->Check morph
+        float diffBodyH = 128.0f * diffExpandAnim_;
+        float diffH = 44.0f + diffBodyH;
+        pushSlab(slabs, rightX, ry, rightW, diffH, rightClip, cCard, cAccent, 12, 0.78f, 0, 0, 0, 0, 0.42f);
+        pushSlab(slabs, rightX + 14, ry + 14, 16, 16, rightClip, cWell, cAccent, 4, 0, 0, 7, 0, 0, 0);
+        pushText("coalesce-ui3d-demo.coax", rightX + 38, ry + 27, FontStyle::MonoBold, cIce, rightClip, glyphs);
+        registerHit(HitKind::DiffToggle, 0, rightX, ry, rightW - 44, 42, "Toggle diff");
+
+        float copyMorph = (simClock_ - copiedDemoAt_ < 1.5) ? 1.0f : 0.0f;
+        pushSlab(slabs, rightX + rightW - 34, ry + 11, 22, 22, rightClip, cMuted, copyMorph > 0.5f ? cOk : cAccent, 4, 0, 0, 4, copyMorph, 0, 0);
+        registerHit(HitKind::CopyCode, 0, rightX + rightW - 38, ry + 8, 30, 28, "Copy Coax snippet");
+
+        if (diffExpandAnim_ > 0.05f) {
+            Vec4 codeClip{rightX + 12, ry + 42, rightX + rightW - 12, ry + diffH - 8};
+            pushSlab(slabs, rightX + 12, ry + 42, rightW - 24, std::max(4.0f, diffBodyH - 10.0f), codeClip, cWell, cAccent, 8, 0.5f, 0, 1, 0, 0, 0.25f);
+            auto lines = highlightCode(kDemoCodeSnippet);
+            float cy = ry + 60.0f;
+            for (const auto &cl : lines) {
+                float cx = rightX + 20.0f;
+                for (const auto &ct : cl.tokens) {
+                    pushText(ct.text, cx, cy, FontStyle::MonoStat, syntaxColorFor(ct.color), codeClip, glyphs);
+                    cx += atlas_.measureWidth(ct.text, FontStyle::MonoStat);
+                }
+                cy += 17.5f;
+            }
+        }
+        ry += diffH + 12.0f;
+
+        // 3. Single-Winner #authority Coax Approval Admission Card
+        float appH = 104.0f;
+        Vec4 appAcc = (approvalState_ == 1) ? cOk : ((approvalState_ == 2) ? cAlert : cWarn);
+        pushSlab(slabs, rightX, ry, rightW, appH, rightClip, cCard, appAcc, 12, 0.78f, 0, 0, 0, 0, 0.54f);
+        std::string appStateStr = (approvalState_ == 1) ? "Allowed (locked)" : ((approvalState_ == 2) ? "Denied (locked)" : "Pending admission");
+        pushText("#authority Approval Broker", rightX + 14, ry + 25, FontStyle::SansBold, cIce, rightClip, glyphs);
+        pushText(appStateStr, rightX + 14, ry + 45, FontStyle::MonoStat, appAcc, rightClip, glyphs);
+
+        float bx = rightX + 14.0f, by = ry + 60.0f, bh = 30.0f;
+        auto drawAppBtn = [&](const char *lbl, HitKind hk, Vec4 fill, Vec4 acc) {
+            float bw = atlas_.measureWidth(lbl, FontStyle::SansButton) + 22.0f;
+            pushSlab(slabs, bx, by, bw, bh, rightClip, fill, acc, 8, 0.65f, hoveredHit_.kind == hk ? 0.30f : 0.0f, 2, 0, 0, 0.55f);
+            pushText(lbl, bx + 11, by + 19.5f, FontStyle::SansButton, cIce, rightClip, glyphs);
+            registerHit(hk, 0, bx, by, bw, bh, lbl);
+            bx += bw + 8.0f;
+        };
+        drawAppBtn("Allow", HitKind::AllowApproval, cBtnPrim, cOk);
+        drawAppBtn("Deny",  HitKind::DenyApproval,  {0.185f, 0.045f, 0.058f, 0.94f}, cAlert);
+        drawAppBtn("Reset", HitKind::ResetApproval, cBtn, cMuted);
+        ry += appH + 12.0f;
+
+        // 4. 120 Hz 16-bar Voice & Telemetry Spectrum Ribbon (Kind 5)
+        float voiceH = 82.0f;
+        pushSlab(slabs, rightX, ry, rightW, voiceH, rightClip, cWell, voiceSpectrumLive_ ? cAccent : cMuted, 12, 0.6f, 0, 5, voiceSpectrumLive_ ? 0.85f : 0.25f, 0, voiceSpectrumLive_ ? 0.58f : 0.30f);
+        pushText(voiceSpectrumLive_ ? "120 Hz Spectrum · Active" : "120 Hz Spectrum · Standby", rightX + 14, ry + 20, FontStyle::MonoStat, voiceSpectrumLive_ ? cIce : cMuted, rightClip, glyphs);
+        registerHit(HitKind::VoiceRibbon, 0, rightX, ry, rightW, voiceH, "Voice spectrum ribbon");
+    }
+}
+
+TelemetrySnapshot DesktopEngine::snapshot(int viewportW, int viewportH) const {
+    TelemetrySnapshot s{};
+    s.coaxSchemaId = cui3d_bridge_schema_id();
+    s.theme = themeName();
+    s.permissionMode = permissionModeWire();
+    s.permissionLabel = permissionModeLabel();
+    s.viewportWidthPt = viewportW;
+    s.viewportHeightPt = viewportH;
+    s.dpr = static_cast<double>(dpr_);
+    s.renderPasses = 3;
+    s.slabCount = lastSlabCount_;
+    s.glyphCount = lastGlyphCount_;
+    s.atlasCachedGlyphs = atlas_.glyphCount();
+    s.atlasFillPercent = atlas_.fillPercent();
+    s.loadedPsionicSans = atlas_.loadedPsionicSans();
+    s.loadedPsionicMono = atlas_.loadedPsionicMono();
+    s.approvalState = approvalState_;
+    s.diffExpanded = diffExpanded_;
+    s.voiceSpectrumLive = voiceSpectrumLive_;
+    s.cardCount = static_cast<int>(cards_.size());
+    s.fenwickTotalHeightPt = lastFenwickTotalPt_;
+    s.a11yNodeCount = static_cast<int>(hitList_.size());
+    return s;
+}
+
+} // namespace psionic

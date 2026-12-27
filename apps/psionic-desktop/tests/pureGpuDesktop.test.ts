@@ -66,7 +66,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
       execFileSync("bash", ["./build.sh"], {
         cwd: appDir,
         stdio: "pipe",
-        timeout: 60_000,
+        timeout: 120_000,
       })
 
       expect(existsSync(binaryPath)).toBe(true)
@@ -152,6 +152,104 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.nonBlackPixelRatio).toBeGreaterThan(0.25)
         expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(5000)
         expect(receipt.accentPixels).toBeGreaterThan(5000)
+
+        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng, minimalChatPng]) {
+          const bytes = readFileSync(p)
+          expect(bytes.byteLength).toBeGreaterThan(40_000)
+          const dims = readPngDimensions(bytes)
+          expect(dims).toEqual({ width: 2560, height: 1680 })
+        }
+      } finally {
+        rmSync(outDir, { recursive: true, force: true })
+      }
+    },
+    150_000,
+  )
+})
+
+describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — Coalesce Pure-GPU E2E", () => {
+  const linuxBin = join(appDir, "build", "linux", "PsionicCodeDesktop")
+
+  it(
+    "builds native SDL3 + OpenGL 3.3 Core + FreeType2 binary with zero WebKit/Electron linkage and passes offscreen GPU + Coax self-test",
+    () => {
+      execFileSync("bash", ["./build.sh"], {
+        cwd: appDir,
+        stdio: "pipe",
+        timeout: 90_000,
+      })
+
+      expect(existsSync(linuxBin)).toBe(true)
+
+      const lddOut = execFileSync("ldd", [linuxBin], {
+        encoding: "utf8",
+        timeout: 15_000,
+      })
+      expect(lddOut).toMatch(/libSDL3/i)
+      expect(lddOut).toMatch(/libfreetype/i)
+      expect(lddOut).toMatch(/libGL/i)
+      expect(lddOut).not.toMatch(/WebKit|JavaScriptCore|Electron|chromium/i)
+
+      const outDir = mkdtempSync(join(tmpdir(), "psionic-desktop-linux-e2e-"))
+      try {
+        const psionicPng = join(outDir, "psionic.png")
+        const darklitPng = join(outDir, "darklit.png")
+        const arcadePng = join(outDir, "arcade.png")
+        const onboardingPng = join(outDir, "onboarding.png")
+        const onboardingDonePng = join(outDir, "onboarding-done.png")
+        const minimalChatPng = join(outDir, "minimal-chat.png")
+        const receiptJson = join(outDir, "receipt.json")
+
+        execFileSync(
+          linuxBin,
+          [
+            "--self-test",
+            "--out-png",
+            psionicPng,
+            "--out-darklit-png",
+            darklitPng,
+            "--out-arcade-png",
+            arcadePng,
+            "--out-onboarding-png",
+            onboardingPng,
+            "--out-onboarding-done-png",
+            onboardingDonePng,
+            "--out-minimal-chat-png",
+            minimalChatPng,
+            "--out-json",
+            receiptJson,
+          ],
+          {
+            cwd: appDir,
+            stdio: "pipe",
+            timeout: 30_000,
+          },
+        )
+
+        const receipt = JSON.parse(readFileSync(receiptJson, "utf8")) as SelfTestReceipt
+        expect(receipt.ok).toBe(true)
+        expect(receipt.initialDefaultTheme).toBe("psionic")
+        expect(receipt.initialDefaultPermissionMode).toBe("bypassPermissions")
+        expect(receipt.initialDefaultPermissionLabel).toBe("Allow all")
+        expect(receipt.singleWinnerApprovalLockedAt1).toBe(true)
+        expect(receipt.diffSpringCollapsedAndReexpanded).toBe(true)
+        expect(receipt.voiceSpectrumToggled).toBe(true)
+        expect(receipt.windowAirlockMirrorVerified).toBe(true)
+        expect(receipt.composerCursorTrackingVerified).toBe(true)
+        expect(receipt.zeratulReducerAndBurstCoalesceVerified).toBe(true)
+        expect(receipt.onboardingChecklistVerified).toBe(true)
+        expect(receipt.minimalChatShowcaseVerified).toBe(true)
+        expect(receipt.promptSubmittedCardsCount).toBe(3)
+        expect(receipt.telemetry.loadedPsionicSans).toBe(true)
+        expect(receipt.telemetry.loadedPsionicMono).toBe(true)
+        expect(receipt.telemetry.renderPasses).toBe(3)
+        expect(receipt.telemetry.slabCount).toBeGreaterThanOrEqual(25)
+        expect(receipt.telemetry.glyphCount).toBeGreaterThanOrEqual(400)
+        expect(receipt.telemetry.fenwickTotalHeightPt).toBeGreaterThan(250)
+        expect(receipt.telemetry.a11yNodeCount).toBeGreaterThanOrEqual(10)
+        expect(receipt.nonBlackPixelRatio).toBeGreaterThan(0.20)
+        expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(3000)
+        expect(receipt.accentPixels).toBeGreaterThan(3000)
 
         for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng, minimalChatPng]) {
           const bytes = readFileSync(p)

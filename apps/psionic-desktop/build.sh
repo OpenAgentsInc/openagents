@@ -3,6 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 app_dir="$(pwd -P)"
+
+if [[ "$(uname -s)" == "Linux" ]]; then
+  exec bash "$app_dir/linux/build-linux.sh" "$@"
+fi
+
 macos_dir="$app_dir/macos"
 repo_dir="$(cd ../.. && pwd -P)"
 coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
