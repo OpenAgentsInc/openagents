@@ -5,7 +5,7 @@ import {
   FenixNamespace,
   bindBytes,
   evalExecVmWithBind
-} from "./index.js"
+} from "./index.ts"
 
 const BRANCHES = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] as const
 

@@ -12,8 +12,8 @@ import {
   fenixNsValidateBindInt,
   fenixNsValidateBindSlice,
   fenixNsValidateBudgets
-} from "./fenixPolicy.js"
-import type { FenixCowfsWorkspace } from "./fenixCowfs.js"
+} from "./fenixPolicy.ts"
+import type { FenixCowfsWorkspace } from "./fenixCowfs.ts"
 
 export const PSEC_TM_PROGRAM_MAX = 256
 export const PSEC_TM_STACK_MAX = 32

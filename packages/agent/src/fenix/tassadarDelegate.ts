@@ -1,8 +1,8 @@
 import {
   dragoonCompileTassadar,
   type DragoonTassadarCompileResult
-} from "../psionic-engine/zeratul/dragoonClient.js"
-import type { FenixCowfsWorkspace } from "./fenixCowfs.js"
+} from "../psionic-engine/zeratul/dragoonClient.ts"
+import type { FenixCowfsWorkspace } from "./fenixCowfs.ts"
 import {
   evalClassEWasmCore,
   evalExecVmWithBind,
@@ -10,7 +10,7 @@ import {
   type FenixBindProjection,
   type FenixExecReceiptV1,
   type FenixTassadarEvalOutcome
-} from "./tassadarBind.js"
+} from "./tassadarBind.ts"
 
 export interface FenixTassadarDelegationInput {
   readonly task: string

@@ -1,7 +1,7 @@
 import {
   FENIX_CORE_EXEC_VM_V1,
   FENIX_CORE_WASM_EXEC_V1
-} from "./fenixPolicy.js"
+} from "./fenixPolicy.ts"
 import {
   type ClassEWasmCoreId,
   type FenixBindProjection,
@@ -13,7 +13,7 @@ import {
   bindStructLayout,
   evalClassEWasmCore,
   evalExecVmWithBind
-} from "./tassadarBind.js"
+} from "./tassadarBind.ts"
 
 export interface TassadarParityVector {
   readonly id: string

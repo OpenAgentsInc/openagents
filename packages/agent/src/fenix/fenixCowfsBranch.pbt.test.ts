@@ -15,7 +15,7 @@ import {
   fenixNsPathSafe,
   fenixNsValidateBindSlice,
   fenixNsValidateBudgets
-} from "./index.js"
+} from "./index.ts"
 
 const SAFE_NAMES = ["a.txt", "b.ts", "dir/c.md", "dir/sub/d.json", "e.coax", "f.swift"] as const
 

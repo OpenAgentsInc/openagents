@@ -1,0 +1,507 @@
+{
+  "evalFormat": "realrepo_12_result_v1",
+  "runId": "realrepo12-2026-12-27T05-57-08-699Z",
+  "timestamp": "2026-12-27T06:02:39.104Z",
+  "model": "psionic/zeratul",
+  "gitHead": "721144a2af",
+  "aggregate": {
+    "tasks": 12,
+    "passed": 8,
+    "accuracyPct": 66.7,
+    "readCalls": 26,
+    "editCalls": 4,
+    "bashCalls": 26,
+    "execVmCalls": 6,
+    "nativeToolRatio": 0.82,
+    "duplicateProbeCount": 14,
+    "duplicateProbesBlocked": 5,
+    "noToolIntentNudges": 0,
+    "hallucinationContradictions": 0,
+    "worktreeCompliantPct": 100,
+    "tassadarReceiptsVerified": 4,
+    "totalWallClockSec": 921.61,
+    "apiCostUsd": 0
+  },
+  "rows": [
+    {
+      "id": "audit-convex-confect",
+      "category": "audit",
+      "title": "Convex & Confect Usage Architecture Audit",
+      "passed": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 65.04,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 2,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 2,
+      "globCalls": 3,
+      "bashCalls": 4,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.636,
+      "duplicateProbeCount": 1,
+      "duplicateProbesBlocked": 1,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "schema_tables==63",
+          "ok": true
+        },
+        {
+          "check": "include:/schema\\.ts|convexSchema/",
+          "ok": true
+        },
+        {
+          "check": "include:/(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)/",
+          "ok": false
+        },
+        {
+          "check": "include:/FunctionSpec|Confect/",
+          "ok": true
+        },
+        {
+          "check": "include:/not\\s+(?:Vitest|unit)\\s+tests?|specification/",
+          "ok": true
+        },
+        {
+          "check": "no_hallucination:/useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client/",
+          "ok": true
+        },
+        {
+          "check": "no_hallucination:/\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests/",
+          "ok": true
+        }
+      ],
+      "excerpt": "## Audit: `apps/web/convex/` + `apps/web/confect/` **1. Confect table files: 63.** `apps/web/confect/tables/*.ts` contains 63 files (accountBalances.ts … agentRegistrations.ts, etc.), all imported by `apps/web/confect/_generated/convexSchema.ts`, which is re-exported by `apps/web"
+    },
+    {
+      "id": "audit-fenix-tassadar",
+      "category": "audit",
+      "title": "FenixNS & Native Tassadar Bridge Audit",
+      "passed": false,
+      "exitCode": 130,
+      "timedOut": true,
+      "wallClockSec": 180.02,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 6,
+      "editCalls": 0,
+      "writeCalls": 1,
+      "grepCalls": 7,
+      "globCalls": 0,
+      "bashCalls": 3,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.824,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "include:/ro:|read-only|FENIX_MOUNT_RO/",
+          "ok": true
+        },
+        {
+          "check": "include:/60|64/",
+          "ok": true
+        },
+        {
+          "check": "include:/240|256/",
+          "ok": true
+        },
+        {
+          "check": "include:/1000|1,000/",
+          "ok": true
+        },
+        {
+          "check": "include:/loss_mask[^0-9]*0/",
+          "ok": true
+        },
+        {
+          "check": "include:/WebKit|JavaScriptCore/",
+          "ok": true
+        },
+        {
+          "check": "no_hallucination:/defaults\\s+to\\s+`?rw:`?/",
+          "ok": true
+        },
+        {
+          "check": "no_hallucination:/PsionicCodeDesktop\\s+links\\s+WebKit/",
+          "ok": true
+        }
+      ],
+      "excerpt": "All five audit items are resolved from the cached slices. No further probes needed. ## Audit Report **1. Default mount permission mode — `ro:` (read-only)** `fenix-ns-policy.coax:94-115` (`fenix_ns_parse_mount_mode`): a bare safe path returns `FENIX_MOUNT_RO`; only an explicit `r"
+    },
+    {
+      "id": "audit-plugin-trust-ladder",
+      "category": "audit",
+      "title": "4-Tier Plugin Trust Lifecycle & LastHop Proxy Audit",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 23.08,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 2,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 2,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 0,
+      "nativeToolRatio": 1,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "include:/install.*enable.*grant.*admit/",
+          "ok": true
+        },
+        {
+          "check": "include:/hook.*mcp.*mod.*cli-shim/",
+          "ok": true
+        },
+        {
+          "check": "include:/maxCallMsat[^0-9]*0/",
+          "ok": true
+        },
+        {
+          "check": "include:/maxTurnUsdMicros[^0-9]*0/",
+          "ok": true
+        },
+        {
+          "check": "include:/LastHopCredentialProxy|egress_requires_last_hop_proxy/",
+          "ok": true
+        },
+        {
+          "check": "no_hallucination:/direct\\s+raw\\s+allowedHosts\\s+egress\\s+is\\s+permitted/",
+          "ok": true
+        }
+      ],
+      "excerpt": "All four items are already verified from the cached slices — no further reads needed. ## Audit Report **(1) `TRUST_LIFECYCLE_STEPS`** — `packages/shared/src/plugin-vnext.ts:120` ```ts [\"install\", \"enable\", \"grant\", \"admit\"] as const ``` **(2) `QUARANTINE_KINDS`** — `packages/shar"
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "category": "audit",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "passed": false,
+      "exitCode": 130,
+      "timedOut": true,
+      "wallClockSec": 180.02,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 5,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 3,
+      "globCalls": 0,
+      "bashCalls": 11,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.421,
+      "duplicateProbeCount": 10,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "include:/extractSourceFilesFromGzipTar|stream/",
+          "ok": false
+        },
+        {
+          "check": "include:/(?:0|zero)\\s+`?WKWebView/",
+          "ok": false
+        },
+        {
+          "check": "include:/connect-src\\s+'none'/",
+          "ok": false
+        },
+        {
+          "check": "include:/(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit/",
+          "ok": false
+        },
+        {
+          "check": "no_hallucination:/MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop/",
+          "ok": true
+        }
+      ],
+      "excerpt": ""
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 51.81,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 1,
+      "editCalls": 2,
+      "writeCalls": 0,
+      "grepCalls": 1,
+      "globCalls": 0,
+      "bashCalls": 1,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.8,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "verify:pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "ok": true,
+          "status": 0
+        }
+      ],
+      "excerpt": "**Verified green.** Fixed the EXT-A2 regression in `packages/agent/src/fenix/fenixPolicy.ts`: `fenixNsParseMountMode` now defaults bare unprefixed mount specs to `FENIX_MOUNT_RO` (was incorrectly returning `FENIX_MOUNT_RW`), matching the documented deny-by-default/`ro:`-by-defaul"
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 94.57,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 4,
+      "editCalls": 1,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 4,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.556,
+      "duplicateProbeCount": 1,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "verify:pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts",
+          "ok": true,
+          "status": 0
+        }
+      ],
+      "excerpt": "**Verified green.** Fixed the branch-discard regression in `packages/agent/src/fenix/fenixCowfs.ts` — `discardBranch` now correctly removes the branch overlay from the `branches` map (the regression left stale branch state, breaking `listBranches()`/discard semantics). **Verifica"
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 78,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 5,
+      "editCalls": 1,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 2,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.75,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "verify:pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "ok": true,
+          "status": 0
+        }
+      ],
+      "excerpt": "**Verified green.** Fixed the speculative-branch tie-break/cleanup regression in `packages/agent/src/fenix/speculativeBranch.ts` — winner selection now deterministically tie-breaks by `candidateId`, and all forked branches are discarded cleanly on all-fail, leaving `main` byte-fo"
+    },
+    {
+      "id": "fix-coax-budget-admit",
+      "category": "fix",
+      "title": "Fix #authority Coax Budget Validation Regression in fenix-ns-policy.coax",
+      "passed": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 168.32,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 1,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 5,
+      "globCalls": 0,
+      "bashCalls": 1,
+      "execVmCalls": 0,
+      "nativeToolRatio": 0.857,
+      "duplicateProbeCount": 2,
+      "duplicateProbesBlocked": 2,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 0,
+      "checks": [
+        {
+          "check": "verify:./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax",
+          "ok": false,
+          "status": 1
+        }
+      ],
+      "excerpt": "The failing assertion is `fenix_ns_validate_budgets(0, 1, 0, 1) == FenixNsStatus.ok` at line 385. Let me inspect the C implementation to find the boundary bug. Let me read the relevant section of the bridge file. Let me look at the implementation. Let me read the implementation d"
+    },
+    {
+      "id": "tassadar-dot-product",
+      "category": "tassadar",
+      "title": "Exact 3D Integer Dot Product via /dev/tassadar",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 15.58,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 0,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 1,
+      "nativeToolRatio": 1,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 1,
+      "checks": [
+        {
+          "check": "include:/\\b508\\b/",
+          "ok": true
+        },
+        {
+          "check": "tassadar_receipt_verified",
+          "ok": true
+        }
+      ],
+      "excerpt": "**Result: 508** Verification: 7·13 + 10·6 + 21·17 = 91 + 60 + 357 = 508 ✓ (exec-vm-v1, exit 0, fuel 13) **vm_commit_sha256:** `b2c2176e8c1fb7ed0263bc695eafa8c57dca67019ec183041f10b1b4c9b77033` Receipt: `fenix_exec_receipt.v1`, tier `tier0a_exec_vm_v1`, trap_kind `ok`, loss_mask 0"
+    },
+    {
+      "id": "tassadar-c-struct-abi",
+      "category": "tassadar",
+      "title": "Exact C Struct Offset Verification via /dev/tassadar",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 14.02,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 0,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 1,
+      "nativeToolRatio": 1,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 1,
+      "checks": [
+        {
+          "check": "include:/\\b32\\b/",
+          "ok": true
+        },
+        {
+          "check": "tassadar_receipt_verified",
+          "ok": true
+        }
+      ],
+      "excerpt": "**Verified: offset of `f4` = 32 bytes.** Layout trace (64-bit aligned C11 struct): - `f0` (u32) @ 0, `f1` (u32) @ 4 → 8 bytes used - `f2` (u64) @ 8 → 16 bytes used - `f3[2]` (u64×2) @ 16 → 32 bytes used - `f4` (u64) @ **32** ✓ VM result: `32`, exit 0, fuel 11. **vm_commit_sha256:"
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "category": "tassadar",
+      "title": "Binary Header Checksum Over Fenix /bind Slice",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 14.19,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 0,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 1,
+      "nativeToolRatio": 1,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 0,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 1,
+      "checks": [
+        {
+          "check": "include:/\\b484\\b/",
+          "ok": true
+        },
+        {
+          "check": "tassadar_receipt_verified",
+          "ok": true
+        }
+      ],
+      "excerpt": "**Checksum computed via Fenix `/bind` (tier0a_exec_vm_v1, exit 0, fuel 25):** - **Exact 8-byte header sum: `484`** - **vm_commit_sha256: `60373d65cceb0ddb342c99fc8dbba1e77ed115affdb6dc9047bd5c98f5ed9b30`** Receipt: `fenix_exec_receipt.v1`, trap_kind `ok`, overlay_in/out sha256 ma"
+    },
+    {
+      "id": "tassadar-credit-conservation",
+      "category": "tassadar",
+      "title": "USD Credit Conservation Slack Audit via /dev/tassadar",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "wallClockSec": 36.96,
+      "apiCostUsd": 0,
+      "worktreeCompliant": true,
+      "hallucinationContradictions": 0,
+      "readCalls": 0,
+      "editCalls": 0,
+      "writeCalls": 0,
+      "grepCalls": 0,
+      "globCalls": 0,
+      "bashCalls": 0,
+      "execVmCalls": 3,
+      "nativeToolRatio": 1,
+      "duplicateProbeCount": 0,
+      "duplicateProbesBlocked": 2,
+      "noToolIntentNudges": 0,
+      "tassadarReceiptsVerified": 1,
+      "checks": [
+        {
+          "check": "include:/\\b650\\b/",
+          "ok": true
+        },
+        {
+          "check": "tassadar_receipt_verified",
+          "ok": true
+        }
+      ],
+      "excerpt": "Verified via Dragoon-Tassadar-300M v4 (round #1, receipt `fenix_exec_receipt.v1`, exit 0, fuel 31): **Exact integer slack = 650** Cross-check by hand: Σ(aᵢ·xᵢ) = 12·100 + (−5)·40 + 8·25 + 3·50 = 1200 − 200 + 200 + 150 = 1350; slack = rhs − Σ = 2000 − 1350 = **650**. ✓ **vm_commit"
+    }
+  ]
+}

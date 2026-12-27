@@ -10,7 +10,7 @@ import {
   delegateFenixTassadar,
   evalClassEWasmCore,
   runSpeculativeFenixBranches
-} from "./index.js"
+} from "./index.ts"
 
 describe("Speculative K=4..8 Fenix cowfs branching + Zealot-PRM + Dragoon-Tassadar delegation", () => {
   propTest(

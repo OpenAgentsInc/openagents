@@ -3,7 +3,7 @@ import {
   FENIX_MAX_RENAME_HOPS,
   fenixNsCheckRenameHops,
   fenixNsPathSafe
-} from "./fenixPolicy.js"
+} from "./fenixPolicy.ts"
 
 export interface FenixCowfsOverlayState {
   writes: Map<string, Uint8Array>

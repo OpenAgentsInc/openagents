@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import {
   TASSADAR_PARITY_VECTORS,
   evaluateParityVector
-} from "./tassadarParityVectors.js"
+} from "./tassadarParityVectors.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 

@@ -1,5 +1,5 @@
-import type { FenixBranchDiff, FenixCowfsWorkspace } from "./fenixCowfs.js"
-import type { FenixExecReceiptV1 } from "./tassadarBind.js"
+import type { FenixBranchDiff, FenixCowfsWorkspace } from "./fenixCowfs.ts"
+import type { FenixExecReceiptV1 } from "./tassadarBind.ts"
 
 export interface FenixBranchMutation {
   readonly kind: "write" | "delete" | "rename"

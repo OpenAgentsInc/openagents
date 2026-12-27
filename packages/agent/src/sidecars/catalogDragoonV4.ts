@@ -102,6 +102,30 @@ export const DRAGOON_COMPACT_300M_V5_FACTS_SPEC: PsionicDecisionModelSpec = {
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v5-facts/",
 };
 
+export const DRAGOON_APPLY_300M_V3_REPO_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-apply-300m-v3-repo",
+  name: "Psionic Dragoon-Apply 300M v3-Repo (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-apply-300m-v3-repo",
+  revision: "v3-repo-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (2,153 real TS/Swift/Coax/C11 surgical_edit diffs, half_1408 valTokAcc=87.94% / valPpl=2.951)",
+  license: "Apache-2.0",
+  totalBytes: 305_293_444,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.apply-300m.v3-repo.q8.dq8",
+      bytes: 305_293_444,
+      sha256: "f949b923d381c2a4a46635c9b5f2ff855a69776056e99fc8d5f1631d5637de19",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-apply-300m-v3-repo/",
+};
+
 export const ZEALOT_PRM_350M_V41_TRUE2048_SPEC: PsionicDecisionModelSpec = {
   id: "zealot-prm-350m-v41-true2048",
   name: "Psionic Zealot-PRM 350M v4.1-True2048-LUPI (FeQ8)",
@@ -111,17 +135,41 @@ export const ZEALOT_PRM_350M_V41_TRUE2048_SPEC: PsionicDecisionModelSpec = {
   architecture:
     "Psionic Zealot-Large 350M Process Reward Model (SEQ_LEN=2048, AUC=0.8233, Bo8=98/160)",
   license: "Apache-2.0",
-  totalBytes: 306_813_696,
+  totalBytes: 306_843_716,
   minRamGB: 1,
   minVramGB: 0,
   defaultPort: 8094,
   shards: [
     {
       name: "zealot-prm-350m-v41-true2048-q8.zq8",
-      bytes: 306_813_696,
+      bytes: 306_843_716,
       sha256: "8645e3250792da14aaafbbed018f89cbb3dc29ccbccb748058a21e77d34303cc",
     },
   ],
   tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-prm-v41-true2048/",
+};
+
+export const ZEALOT_PRM_350M_V42_TRUE2048_SPEC: PsionicDecisionModelSpec = {
+  id: "zealot-prm-350m-v42-true2048",
+  name: "Psionic Zealot-PRM 350M v4.2-True2048-LUPI (FeQ8)",
+  modelId: "OpenAgents/zealot-prm-350m-v42-true2048",
+  revision: "v4.2-true2048-q8",
+  precision: "FeQ8",
+  architecture:
+    "Psionic Zealot-Large 350M Process Reward Model (25,384 real executions R1..R11 + live LUPI dropout, SEQ_LEN=2048, unseen 588-problem AUC=0.8941, Ensemble Bo8=102/160)",
+  license: "Apache-2.0",
+  totalBytes: 306_843_716,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8094,
+  shards: [
+    {
+      name: "zealot-prm-350m-v42-true2048-q8.zq8",
+      bytes: 306_843_716,
+      sha256: "1da5ccb13938f7bcc2762a55b5e470290deeb1580689386e683f33ce90360393",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-prm-v42-true2048/",
 };

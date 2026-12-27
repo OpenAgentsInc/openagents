@@ -80,10 +80,43 @@
    - Live `:8095/v1/dragoon/compact` smoke test on `v5-facts` surfaced a real prompt-contamination bug (`190–216 tok/s`, `VERBATIM_ERRORS` works, but emits memorized AGY thought headers like `**Achieving Clean Compilation**` / unrelated paths when prompted with raw tool logs; flagged on `#15100` for `v5.1-facts` prefix separation).
 3. **Real Compiled `PMW1` WASI Cartridges (`#15112`):**
    - Added reproducible `zig cc -target wasm32-wasi -Os` builds + SHA-256 pins + Ed25519-signed E2E tests (`7/7` passing) for `rg.wasm` (`93,767 B`) and real upstream SQLite3 `3.49.1` C amalgamation `sqlite3.wasm` (`719,067 B`), fixing a binary UTF-8 staging corruption bug in `wasiRunner.ts` (`readFile` → `readBytes`).
-4. **A/B Re-Run Blocker (`#14688`):**
-   - `/System/Volumes/Data` currently has `19 GiB` free (`< 35.00 GiB` `#14688` Metal admission safety floor). Once `>= 40 GiB` (ideally `>= 80 GiB`) is reclaimed, run the clean `12/12` A/B sweep with:
-     ```sh
-     node evals/real-repo/run-real-repo-eval.mjs --model psionic/zeratul --timeout 180 \
-       --out evals/real-repo/results/2026-12-27-zeratul-m123-ab.json
-     ```
+4. **A/B Re-Run Blocker (`#14688` on Mac) → Unblocked & Executed Live `12/12` on Thelio Mira (`100.118.76.123`):**
+   - Executed the full `12/12` `RealRepo-12` live sweep inside `oa-gpu-lease run-high` on **Thelio Mira** (`NVIDIA GeForce RTX 4080`, `:8093` verified with `--lora .../psionic-surgical-lora-v45-quadsoup/adapter_model.safetensors`, `:8094` warm, `:8095` rebuilt & warm with `Dragoon-Tassadar-300M v5-Fenix` `ecf8d65c...` + clean `Compact v4` `9b6a93d9...` + `Apply v2` `ac8aec40...`).
+
+---
+
+## 5. Full `12/12` Live Thelio Mira A/B Scorecard (`2026-12-27-zeratul-m123-mira.json`)
+
+### A. Paired Tasks 1–5 Delta (Mac Baseline vs. Mira + M1–M3 Gates + `v5-Fenix` + Clean `Compact v4`)
+
+| Metric (Tasks 1–5 Paired) | Mac Baseline (`06a8c688` pre-M1) | Thelio Mira (`M1–M3` + `v5-Fenix`) | Delta |
+|:--------------------------|---------------------------------:|-----------------------------------:|------:|
+| Strict Pass Rate | `0/5` (`0.0%`) | **`2/5` (`40.0%`)** | **`+40.0 pp`** |
+| `audit-plugin-trust-ladder` | FAIL (`115.02s`, `dup=4`, premature `:`) | **PASS (`23.08s`, `dup=0`)** | **5.0× faster, PASS** |
+| `fix-fenix-path-confinement` | FAIL (`165.10s` timeout after vitest pass) | **PASS (`51.81s`, `dup=0`, `[VERIFIED_GREEN]`)** | **3.2× faster, PASS** |
+| Total Wall-Clock (Tasks 1–5) | `775.24s` | **`499.97s`** | **`-35.5%`** |
+| Hallucination Contradictions | `0` | **`0`** | `0` |
+| Worktree Isolation | `100%` | **`100%`** | `100%` |
+| Published Vendor GA API Cost | `$0.00` | **`$0.00`** | `$0.00` |
+
+### B. Full `12/12` Mira Scorecard (`8/12 = 66.7%` Strict Pass, `$0.00` GA List Cost)
+
+| # | Task ID | Category | Result | Read | Edit | Bash | `exec_vm` | Dup / Blocked | Receipts (`loss_mask=0`) | Wall (s) |
+|--:|:--------|:---------|:-------|-----:|-----:|-----:|----------:|--------------:|-------------------------:|---------:|
+| 1 | `audit-convex-confect` | audit | FAIL (`useQuery` regex) | 2 | 0 | 4 | 0 | 1 / **1** | 0 | 65.04 |
+| 2 | `audit-fenix-tassadar` | audit | FAIL (`timeout`) | 6 | 0 | 3 | 0 | 0 / 0 | 0 | 180.02 |
+| 3 | `audit-plugin-trust-ladder` | audit | **PASS** | 2 | 0 | 0 | 0 | 0 / 0 | 0 | 23.08 |
+| 4 | `audit-mobile-pure-gpu` | audit | FAIL (`timeout`) | 5 | 0 | 11 | 0 | 10 / 0 | 0 | 180.02 |
+| 5 | `fix-fenix-path-confinement` | fix | **PASS** | 1 | 2 | 1 | 0 | 0 / 0 | 0 | 51.81 |
+| 6 | `fix-cowfs-rename-rollback` | fix | **PASS** | 4 | 1 | 4 | 0 | 1 / 0 | 0 | 94.57 |
+| 7 | `fix-speculative-prm-tiebreak` | fix | **PASS** | 5 | 1 | 2 | 0 | 0 / 0 | 0 | 78.00 |
+| 8 | `fix-coax-budget-admit` | fix | FAIL (`coax test`) | 1 | 0 | 1 | 0 | 2 / **2** | 0 | 168.32 |
+| 9 | `tassadar-dot-product` | tassadar | **PASS** (`508`) | 0 | 0 | 0 | 1 | 0 / 0 | **1** | 15.58 |
+| 10 | `tassadar-c-struct-abi` | tassadar | **PASS** (`32`) | 0 | 0 | 0 | 1 | 0 / 0 | **1** | 14.02 |
+| 11 | `tassadar-binary-header-checksum` | tassadar | **PASS** (`484`, `/bind`) | 0 | 0 | 0 | 1 | 0 / 0 | **1** | 14.19 |
+| 12 | `tassadar-credit-conservation` | tassadar | **PASS** (`650`, MILP) | 0 | 0 | 0 | 3 | 0 / **2** | **1** | 36.96 |
+
+- **Category Breakdown:** **Tassadar `/dev/tassadar` = `4/4` (`100.0%`, `4/4` verified `fenix_exec_receipt.v1` receipts with `loss_mask = 0`)**, **Surgical Bug Fixes = `3/4` (`75.0%`, `3/3` TypeScript/Vitest)**, **Deep Architecture Audits = `1/4` (`25.0%`)**.
+- **Aggregate:** **`8/12 (66.7%)` strict pass**, `nativeToolRatio = 0.820`, **`5` live `[DUPLICATE_PROBE_BLOCKED]` short-circuits**, `0` hallucination contradictions, `100%` worktree isolation, `921.61s` total wall-clock, **`$0.00`** published vendor GA API cost.
+
 

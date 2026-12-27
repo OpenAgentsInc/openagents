@@ -56,6 +56,11 @@ function createDisposableWorktree(taskId) {
   if (fs.existsSync(srcPkgNm) && !fs.existsSync(dstPkgNm)) {
     fs.symlinkSync(srcPkgNm, dstPkgNm)
   }
+  const srcCliNm = path.join(REPO_ROOT, "apps/psionic-code/node_modules")
+  const dstCliNm = path.join(wtDir, "apps/psionic-code/node_modules")
+  if (fs.existsSync(srcCliNm) && !fs.existsSync(dstCliNm)) {
+    fs.symlinkSync(srcCliNm, dstCliNm)
+  }
   const srcCoax = path.join(REPO_ROOT, "vendor/coax/coax/bin")
   const dstCoax = path.join(wtDir, "vendor/coax/coax/bin")
   if (fs.existsSync(srcCoax) && !fs.existsSync(dstCoax)) {
@@ -114,6 +119,8 @@ function analyzeToolUsage(events, rawOutput) {
   let execVmCalls = 0
   const probeKeys = new Map()
   let duplicateProbeCount = 0
+  let duplicateProbesBlocked = 0
+  let noToolIntentNudges = 0
   let tassadarReceiptsVerified = 0
 
   const inspectToolCall = (name, argsStr) => {
@@ -146,9 +153,17 @@ function analyzeToolUsage(events, rawOutput) {
       if (prev.includes("duplicate skipped")) {
         duplicateProbeCount++
       }
+      if (prev.includes("duplicate probe blocked") || prev.includes("[DUPLICATE_PROBE_BLOCKED]")) {
+        duplicateProbesBlocked++
+      }
       const lower = String(ev.toolName ?? ev.name ?? "").toLowerCase()
       if ((lower === "exec_vm" || lower === "tassadar") && /exec_vm \([^)]+\) -> .* \([0-9a-f]{12}\)/.test(prev)) {
         tassadarReceiptsVerified++
+      }
+    } else if (tag === "system_one_notice" || tag === "SystemOneNotice") {
+      const sum = String(ev.summary ?? "")
+      if (sum.includes("REJECT_NO_TOOL_INTENT")) {
+        noToolIntentNudges++
       }
     }
     const serialized = JSON.stringify(ev)
@@ -175,6 +190,8 @@ function analyzeToolUsage(events, rawOutput) {
     execVmCalls,
     nativeToolRatio,
     duplicateProbeCount,
+    duplicateProbesBlocked,
+    noToolIntentNudges,
     tassadarReceiptsVerified
   }
 }
@@ -277,8 +294,10 @@ async function main() {
       }
 
       const cliPath = path.join(REPO_ROOT, "apps/psionic-code/src/cli.ts")
+      const hasBun = spawnSync("which", ["bun"], { stdio: "ignore" }).status === 0
+      const runnerBin = hasBun ? "bun" : process.execPath
       const run = spawnSync(
-        "bun",
+        runnerBin,
         [cliPath, "--standalone", "-p", task.prompt, "--model", opts.model, "--cwd", wtDir, "--json"],
         {
           cwd: wtDir,
@@ -341,6 +360,8 @@ async function main() {
   const totalBash = rows.reduce((a, r) => a + r.bashCalls, 0)
   const totalVm = rows.reduce((a, r) => a + r.execVmCalls, 0)
   const totalDup = rows.reduce((a, r) => a + r.duplicateProbeCount, 0)
+  const totalDupBlocked = rows.reduce((a, r) => a + (r.duplicateProbesBlocked || 0), 0)
+  const totalNudges = rows.reduce((a, r) => a + (r.noToolIntentNudges || 0), 0)
   const totalHall = rows.reduce((a, r) => a + r.hallucinationContradictions, 0)
   const totalReceipts = rows.reduce((a, r) => a + r.tassadarReceiptsVerified, 0)
   const wtCompliantPct = rows.length > 0 ? Number(((rows.filter((r) => r.worktreeCompliant).length / rows.length) * 100).toFixed(1)) : 100
@@ -364,6 +385,8 @@ async function main() {
       execVmCalls: totalVm,
       nativeToolRatio: avgNativeRatio,
       duplicateProbeCount: totalDup,
+      duplicateProbesBlocked: totalDupBlocked,
+      noToolIntentNudges: totalNudges,
       hallucinationContradictions: totalHall,
       worktreeCompliantPct: wtCompliantPct,
       tassadarReceiptsVerified: totalReceipts,
