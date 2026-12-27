@@ -183,7 +183,12 @@ final class DesktopFenixSandbox: @unchecked Sendable {
 
     // MARK: - Desktop Adaptation 2: Materialize Merged CoW Tree to Disk for Native Tools & Live Zeratul
 
-    func materializeActiveWorkspace(to explicitDir: URL? = nil) throws -> (dir: URL, fileCount: Int) {
+    func materializeActiveWorkspace(
+        to explicitDir: URL? = nil,
+        incrementalChangedPaths: [String]? = nil,
+        incrementalRemovedPaths: [String]? = nil,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) throws -> (dir: URL, fileCount: Int) {
         let s = summary
         let safeKey = RepoPackWorkspace.sanitizeRepoKey(s.repo)
         let targetDir = (explicitDir ?? workspace.workspacesRoot
@@ -191,12 +196,48 @@ final class DesktopFenixSandbox: @unchecked Sendable {
             .appendingPathComponent("materialized", isDirectory: true)).standardizedFileURL
 
         let fm = FileManager.default
+        let alreadyPopulated = (try? fm.contentsOfDirectory(atPath: targetDir.path))?.isEmpty == false
+
+        // Fast incremental materialization for delta syncs (updates only changed/removed files in <15ms instead of rewriting 5,500+ files!)
+        if let changed = incrementalChangedPaths, alreadyPopulated {
+            let removed = incrementalRemovedPaths ?? []
+            if changed.isEmpty && removed.isEmpty {
+                onProgress?("Workspace already up to date on disk (\(s.fileCount) files)")
+                lastMaterializedDir = targetDir
+                return (targetDir, s.fileCount)
+            }
+            var touched = 0
+            for rel in removed {
+                if let clean = RepoPackWorkspace.normalizeRelativePath(rel) {
+                    let dst = targetDir.appendingPathComponent(clean)
+                    if fm.fileExists(atPath: dst.path) {
+                        try? fm.removeItem(at: dst)
+                        touched += 1
+                    }
+                }
+            }
+            for rel in changed {
+                guard let clean = RepoPackWorkspace.normalizeRelativePath(rel),
+                      let text = workspace.readFile(clean)
+                else { continue }
+                let dst = targetDir.appendingPathComponent(clean)
+                try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: dst, atomically: false, encoding: .utf8)
+                touched += 1
+            }
+            onProgress?("Applied \(touched) incremental file update\(touched == 1 ? "" : "s") to materialized workspace")
+            lastMaterializedDir = targetDir
+            return (targetDir, s.fileCount)
+        }
+
         if fm.fileExists(atPath: targetDir.path) {
+            onProgress?("Clearing stale materialized tree…")
             try fm.removeItem(at: targetDir)
         }
         try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
         let paths = workspace.allActiveFilePaths()
+        let total = paths.count
         var written = 0
         for rel in paths {
             guard let clean = RepoPackWorkspace.normalizeRelativePath(rel),
@@ -206,6 +247,9 @@ final class DesktopFenixSandbox: @unchecked Sendable {
             try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: dst, atomically: false, encoding: .utf8)
             written += 1
+            if written % 500 == 0 || written == total {
+                onProgress?("Materializing workspace (\(written) / \(total) files)…")
+            }
         }
         lastMaterializedDir = targetDir
         return (targetDir, written)
@@ -677,7 +721,8 @@ extension PureGpuDesktopEngine {
         minimalChat.isFollowingTail = true
         scrollToBottomActive = true
 
-        // Async network command: 1-HTTP GitHub sync (`sync owner/repo[@ref]`)
+        // Async network command: streaming GitHub sync (`sync owner/repo[@ref]`)
+        // Runs network + OARP1 encoding + incremental materialization strictly off @MainActor while streaming live progress lines!
         if lower.hasPrefix("sync ") {
             let arg = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
             var repoSpec = arg
@@ -688,35 +733,98 @@ extension PureGpuDesktopEngine {
                 if !r.isEmpty { refSpec = r }
             }
             let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"]
+            let syncItemId = "fenix_sync_\(Int64(Date().timeIntervalSince1970 * 1000))_\(zeratulItems.count)"
+            let initialLine = "Connecting to GitHub for \(repoSpec)…"
+            zeratulItems.append(ZeratulTranscriptItem(
+                id: syncItemId,
+                kind: .tool,
+                title: "git",
+                text: "",
+                toolName: "git",
+                toolSummary: "sync \(repoSpec)",
+                toolOutput: "→ \(initialLine)",
+                toolStatus: "running",
+                expanded: true,
+                expandAnim: 1.0,
+                isStreaming: true,
+                startedAt: simClock
+            ))
             zeratulTurnStatus = "running"
-            zeratulActivity = "Syncing \(repoSpec) via 1-HTTP GitHub codeload..."
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            zeratulActivity = initialLine
+
+            let sandbox = self.fenixSandbox
+            let finalRepoSpec = repoSpec
+            let finalRefSpec = refSpec
+
+            @Sendable func emitProgress(_ line: String) {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.zeratulActivity = line
+                    if let idx = self.zeratulItems.lastIndex(where: { $0.id == syncItemId }) {
+                        if self.zeratulItems[idx].toolOutput.isEmpty {
+                            self.zeratulItems[idx].toolOutput = "→ \(line)"
+                        } else {
+                            self.zeratulItems[idx].toolOutput += "\n→ \(line)"
+                        }
+                    }
+                    self.isFollowingTail = true
+                    self.minimalChat.isFollowingTail = true
+                }
+            }
+
+            Task.detached(priority: .userInitiated) { [weak self] in
                 let t0 = DispatchTime.now().uptimeNanoseconds
                 do {
-                    let report = try await self.fenixSandbox.workspace.syncGitHubRepo(
-                        ownerRepo: repoSpec,
-                        ref: refSpec,
-                        token: token
+                    let report = try await sandbox.workspace.syncGitHubRepo(
+                        ownerRepo: finalRepoSpec,
+                        ref: finalRefSpec,
+                        token: token,
+                        onProgress: emitProgress
                     )
-                    let mat = try? self.fenixSandbox.materializeActiveWorkspace()
+                    let isDelta = (report.mode == "delta-compare" || report.mode == "delta-up-to-date")
+                    let mat = try? sandbox.materializeActiveWorkspace(
+                        incrementalChangedPaths: isDelta ? report.changedPaths : nil,
+                        incrementalRemovedPaths: isDelta ? report.removedPaths : nil,
+                        onProgress: emitProgress
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        if let dir = mat?.dir {
+                            self.workspaceCwd = dir.path
+                        }
+                    }
                     if let dir = mat?.dir {
-                        self.workspaceCwd = dir.path
-                        if self.liveZeratulEnabled && self.stackStatus.daemonConnected {
-                            let created = try? await self.daemonClient.createZeratulSession(
-                                cwd: dir.path,
-                                title: "Fenix · \(report.repo)",
-                                permissionMode: self.permissionMode.rawValue,
-                                reasoningEffort: "auto"
-                            )
-                            if let created {
-                                self.activeSseConnection?.cancel()
-                                self.activeSessionId = created.id
-                                self.activeSessionTitle = created.title
-                                self.activeSessionModel = created.model
-                                self.activeSessionProvider = created.provider
-                                self.lastDaemonSeq = 0
-                                await self.attachLiveSseStream(sessionId: created.id, afterSeq: 0)
+                        let shouldReattach = await MainActor.run { [weak self] in
+                            (self?.liveZeratulEnabled == true) && (self?.stackStatus.daemonConnected == true)
+                        }
+                        if shouldReattach {
+                            emitProgress("Updating Zeratul daemon session cwd…")
+                            await MainActor.run { [weak self] in
+                                guard let self else { return }
+                                let perm = self.permissionMode.rawValue
+                                let wantLocal = self.userPinnedLocalMetal || (self.activeSessionProvider == "psionic-local" && self.stackStatus.qwen4WarmOn8093)
+                                let wantCloud = !wantLocal && self.activeSessionProvider == "openagents"
+                                Task { @MainActor [weak self] in
+                                    guard let self else { return }
+                                    let created = try? await self.daemonClient.createZeratulSession(
+                                        cwd: dir.path,
+                                        title: "Fenix · \(report.repo)",
+                                        permissionMode: perm,
+                                        reasoningEffort: "auto",
+                                        model: wantCloud ? "openagents/pq4a" : ZeratulDaemonClient.zeratulModelId,
+                                        provider: wantLocal ? "psionic-local" : (wantCloud ? "openagents" : nil),
+                                        baseUrl: wantLocal ? "http://127.0.0.1:8093/v1" : nil
+                                    )
+                                    if let created {
+                                        self.activeSseConnection?.cancel()
+                                        self.activeSessionId = created.id
+                                        self.activeSessionTitle = created.title
+                                        self.activeSessionModel = created.model
+                                        self.activeSessionProvider = created.provider
+                                        self.lastDaemonSeq = 0
+                                        await self.attachLiveSseStream(sessionId: created.id, afterSeq: 0)
+                                    }
+                                }
                             }
                         }
                     }
@@ -731,17 +839,36 @@ extension PureGpuDesktopEngine {
                     | HTTP requests | \(report.httpRequests) |
                     | Indexed files | \(report.fileCount) |
                     | Recent commits | \(report.commitCount) |
+                    | Elapsed | \(String(format: "%.0f ms", elapsedMs)) |
                     | Desktop workspace | \(matDesc) |
 
                     Try `map`, `commits`, `grep <pattern>`, or ask Zeratul any question about `\(report.repo)`.
                     """
-                    self.zeratulTurnStatus = "idle"
-                    self.zeratulActivity = ""
-                    self.appendFenixAssistantReply(md, elapsedMs: elapsedMs, label: "fenix/github-sync")
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        if let idx = self.zeratulItems.lastIndex(where: { $0.id == syncItemId }) {
+                            self.zeratulItems[idx].toolStatus = "done"
+                            self.zeratulItems[idx].isStreaming = false
+                            self.zeratulItems[idx].expanded = false
+                            self.zeratulItems[idx].expandAnim = 0.0
+                            self.zeratulItems[idx].toolOutput += String(format: "\n✓ Completed in %.0f ms", elapsedMs)
+                        }
+                        self.zeratulTurnStatus = "idle"
+                        self.zeratulActivity = ""
+                        self.appendFenixAssistantReply(md, elapsedMs: elapsedMs, label: "fenix/github-sync")
+                    }
                 } catch {
-                    self.zeratulTurnStatus = "idle"
-                    self.zeratulActivity = ""
-                    self.appendZeratulError("GitHub sync failed for `\(repoSpec)`: \(error.localizedDescription)")
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        if let idx = self.zeratulItems.lastIndex(where: { $0.id == syncItemId }) {
+                            self.zeratulItems[idx].toolStatus = "error"
+                            self.zeratulItems[idx].isStreaming = false
+                            self.zeratulItems[idx].toolOutput += "\n✗ \(error.localizedDescription)"
+                        }
+                        self.zeratulTurnStatus = "idle"
+                        self.zeratulActivity = ""
+                        self.appendZeratulError("GitHub sync failed for `\(finalRepoSpec)`: \(error.localizedDescription)")
+                    }
                 }
             }
             return true

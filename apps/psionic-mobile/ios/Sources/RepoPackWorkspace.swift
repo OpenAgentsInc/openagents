@@ -71,7 +71,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
         let truncated: Bool
     }
 
-    struct SyncReport {
+    struct SyncReport: Sendable {
         let repo: String
         let branch: String
         let shortSha: String
@@ -79,6 +79,30 @@ final class RepoPackWorkspace: @unchecked Sendable {
         let commitCount: Int
         let httpRequests: Int
         let mode: String
+        let changedPaths: [String]
+        let removedPaths: [String]
+
+        init(
+            repo: String,
+            branch: String,
+            shortSha: String,
+            fileCount: Int,
+            commitCount: Int,
+            httpRequests: Int,
+            mode: String,
+            changedPaths: [String] = [],
+            removedPaths: [String] = []
+        ) {
+            self.repo = repo
+            self.branch = branch
+            self.shortSha = shortSha
+            self.fileCount = fileCount
+            self.commitCount = commitCount
+            self.httpRequests = httpRequests
+            self.mode = mode
+            self.changedPaths = changedPaths
+            self.removedPaths = removedPaths
+        }
     }
 
     private struct ActiveRepoPointer: Codable {
@@ -969,7 +993,12 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     // MARK: - Single-Request GitHub Repo Sync & Delta Refresh
 
-    func syncGitHubRepo(ownerRepo rawRepo: String, ref: String? = nil, token: String? = nil) async throws -> SyncReport {
+    func syncGitHubRepo(
+        ownerRepo rawRepo: String,
+        ref: String? = nil,
+        token: String? = nil,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> SyncReport {
         let trimmed = rawRepo
             .replacingOccurrences(of: "https://github.com/", with: "")
             .replacingOccurrences(of: "http://github.com/", with: "")
@@ -984,7 +1013,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
         var reqCount = 0
 
-        func makeReq(_ url: URL, accept: String? = nil, timeout: TimeInterval = 45) -> URLRequest {
+        @Sendable func makeReq(_ url: URL, accept: String? = nil, timeout: TimeInterval = 45) -> URLRequest {
             var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
             r.setValue("PsionicCode-iOS/0.7", forHTTPHeaderField: "User-Agent")
             if let accept { r.setValue(accept, forHTTPHeaderField: "Accept") }
@@ -994,13 +1023,14 @@ final class RepoPackWorkspace: @unchecked Sendable {
             return r
         }
 
-        // Fast path: 1-request incremental compare delta when refreshing the already-mounted repo
+        // Fast path: incremental compare delta when refreshing the already-mounted repo
         let current = currentSummary()
         if current.repo.lowercased() == normalizedRepo.lowercased(),
            current.commitSha.count == 40
         {
             let compareRef = targetRef == "HEAD" ? current.branch : targetRef
             if let cmpUrl = URL(string: "https://api.github.com/repos/\(normalizedRepo)/compare/\(current.commitSha)...\(compareRef)") {
+                onProgress?("Checking GitHub compare API (\(current.shortSha)…\(compareRef))…")
                 reqCount += 1
                 if let (data, resp) = try? await URLSession.shared.data(for: makeReq(cmpUrl, accept: "application/vnd.github+json")),
                    (resp as? HTTPURLResponse)?.statusCode == 200,
@@ -1008,6 +1038,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
                    let status = obj["status"] as? String
                 {
                     if status == "identical" {
+                        onProgress?("Already up to date at \(current.shortSha) (0 files changed)")
                         return SyncReport(
                             repo: current.repo,
                             branch: compareRef,
@@ -1021,6 +1052,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
                     let changedFiles = (obj["files"] as? [[String: Any]]) ?? []
                     let aheadCommits = (obj["commits"] as? [[String: Any]]) ?? []
                     if !changedFiles.isEmpty && changedFiles.count <= 40 {
+                        onProgress?("Delta: \(changedFiles.count) changed file\(changedFiles.count == 1 ? "" : "s") across \(aheadCommits.count) commit\(aheadCommits.count == 1 ? "" : "s")")
                         var fileMap: [String: Data] = [:]
                         let (oldBase, oldCommits) = snapshotBaseForDelta()
                         for p in oldBase.keys {
@@ -1028,30 +1060,72 @@ final class RepoPackWorkspace: @unchecked Sendable {
                                 fileMap[p] = d
                             }
                         }
-                        var deltaOk = true
+
+                        var removedPaths: [String] = []
+                        var fetchTargets: [(name: String, url: URL)] = []
                         for cf in changedFiles {
                             guard let fname = cf["filename"] as? String,
                                   let fstatus = cf["status"] as? String
                             else { continue }
                             if fstatus == "removed" {
                                 fileMap.removeValue(forKey: fname)
+                                removedPaths.append(fname)
                             } else if Self.isCuratedSourcePath(fname),
                                       let rawUrlStr = cf["raw_url"] as? String,
                                       let rawUrl = URL(string: rawUrlStr)
                             {
-                                reqCount += 1
-                                if let (fData, fResp) = try? await URLSession.shared.data(for: makeReq(rawUrl)),
-                                   (fResp as? HTTPURLResponse)?.statusCode == 200
-                                {
-                                    if fData.count <= Self.maxTarFileBytes, !fData.prefix(4096).contains(0) {
-                                        fileMap[fname] = fData
+                                fetchTargets.append((name: fname, url: rawUrl))
+                            }
+                        }
+
+                        var deltaOk = true
+                        var updatedPaths: [String] = []
+                        if !fetchTargets.isEmpty {
+                            let totalFetch = fetchTargets.count
+                            reqCount += totalFetch
+                            onProgress?("Fetching \(totalFetch) changed file\(totalFetch == 1 ? "" : "s") in parallel…")
+                            let maxConcurrent = min(8, totalFetch)
+                            var completed = 0
+                            var nextIdx = 0
+                            let maxFileBytes = Self.maxTarFileBytes
+
+                            await withTaskGroup(of: (String, Data?, Bool).self) { group in
+                                func enqueue(_ item: (name: String, url: URL)) {
+                                    group.addTask {
+                                        if let (fData, fResp) = try? await URLSession.shared.data(for: makeReq(item.url)),
+                                           (fResp as? HTTPURLResponse)?.statusCode == 200
+                                        {
+                                            if fData.count <= maxFileBytes, !fData.prefix(4096).contains(0) {
+                                                return (item.name, fData, true)
+                                            }
+                                            return (item.name, nil, true)
+                                        }
+                                        return (item.name, nil, false)
                                     }
-                                } else {
-                                    deltaOk = false
-                                    break
+                                }
+
+                                while nextIdx < maxConcurrent {
+                                    enqueue(fetchTargets[nextIdx])
+                                    nextIdx += 1
+                                }
+
+                                for await (fname, fData, ok) in group {
+                                    completed += 1
+                                    if !ok {
+                                        deltaOk = false
+                                    } else if let fData {
+                                        fileMap[fname] = fData
+                                        updatedPaths.append(fname)
+                                    }
+                                    onProgress?("Fetched [\(completed)/\(totalFetch)] \(fname)")
+                                    if deltaOk && nextIdx < totalFetch {
+                                        enqueue(fetchTargets[nextIdx])
+                                        nextIdx += 1
+                                    }
                                 }
                             }
                         }
+
                         if deltaOk {
                             let newHeadSha = ((aheadCommits.last?["sha"] as? String) ?? current.commitSha)
                             var mergedCommits: [CommitRecord] = aheadCommits.reversed().compactMap { c in
@@ -1067,6 +1141,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
                             mergedCommits.append(contentsOf: oldCommits)
                             mergedCommits = Array(mergedCommits.prefix(60))
 
+                            onProgress?("Encoding OARP1 mmap pack (\(fileMap.count) files)…")
                             let packData = try Self.encodeOarp1(
                                 repo: normalizedRepo,
                                 branch: compareRef,
@@ -1078,6 +1153,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
                             let packUrl = cachesRoot.appendingPathComponent("gh-\(Self.sanitizeRepoKey(normalizedRepo))-\(newHeadSha.prefix(10)).oarp1")
                             try packData.write(to: packUrl, options: .atomic)
                             let sum = try mountUncompressedPack(at: packUrl, isDemoPack: false)
+                            onProgress?("Mounted \(sum.repo) @ \(sum.shortSha) (\(sum.fileCount) files)")
                             return SyncReport(
                                 repo: sum.repo,
                                 branch: sum.branch,
@@ -1085,28 +1161,63 @@ final class RepoPackWorkspace: @unchecked Sendable {
                                 fileCount: sum.fileCount,
                                 commitCount: mergedCommits.count,
                                 httpRequests: reqCount,
-                                mode: "delta-compare"
+                                mode: "delta-compare",
+                                changedPaths: updatedPaths,
+                                removedPaths: removedPaths
                             )
                         }
+                    } else if changedFiles.count > 40 {
+                        onProgress?("Delta has \(changedFiles.count) files (>40) — switching to single-tarball fast path…")
                     }
                 }
             }
         }
 
-        // Cold path: 1 single HTTP GET to codeload.github.com tarball!
+        // Cold path: 1 single HTTP GET to codeload.github.com tarball with live streaming byte progress!
         let encodedRef = targetRef.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetRef
         guard let tarUrl = URL(string: "https://codeload.github.com/\(normalizedRepo)/tar.gz/\(encodedRef)") else {
             throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid GitHub tarball URL"])
         }
+        onProgress?("Downloading tarball \(normalizedRepo)@\(targetRef)…")
         reqCount += 1
-        let (gzData, resp) = try await URLSession.shared.data(for: makeReq(tarUrl, timeout: 120))
+        let (asyncBytes, resp) = try await URLSession.shared.bytes(for: makeReq(tarUrl, timeout: 120))
         let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard statusCode >= 200 && statusCode < 300 else {
             throw NSError(domain: "RepoPackWorkspace", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "GitHub tarball HTTP \(statusCode) for \(normalizedRepo)@\(targetRef)"])
         }
+        let expectedLen = resp.expectedContentLength
+        var gzData = Data()
+        if expectedLen > 0 {
+            gzData.reserveCapacity(Int(min(expectedLen, 64 * 1024 * 1024)))
+        }
+        var chunkBuf: [UInt8] = []
+        chunkBuf.reserveCapacity(65_536)
+        var lastReportedBytes = 0
+        for try await byte in asyncBytes {
+            chunkBuf.append(byte)
+            if chunkBuf.count >= 65_536 {
+                gzData.append(contentsOf: chunkBuf)
+                chunkBuf.removeAll(keepingCapacity: true)
+                if gzData.count - lastReportedBytes >= 524_288 {
+                    lastReportedBytes = gzData.count
+                    let mb = Double(gzData.count) / (1024.0 * 1024.0)
+                    if expectedLen > 0 {
+                        let totalMb = Double(expectedLen) / (1024.0 * 1024.0)
+                        onProgress?(String(format: "Downloading tarball… %.1f / %.1f MB", mb, totalMb))
+                    } else {
+                        onProgress?(String(format: "Downloading tarball… %.1f MB", mb))
+                    }
+                }
+            }
+        }
+        if !chunkBuf.isEmpty {
+            gzData.append(contentsOf: chunkBuf)
+        }
+        onProgress?(String(format: "Downloaded %.1f MB — decompressing & indexing source files…", Double(gzData.count) / (1024.0 * 1024.0)))
 
         // Single-pass streaming gunzip -> POSIX ustar/PAX tar extraction (O(1) RAM for ignored binaries/assets)
         let extracted = try Self.extractSourceFilesFromGzipTar(gzData)
+        onProgress?("Indexed \(extracted.count) source files — fetching recent commits…")
 
         // Optional 2nd request: fetch 30 recent commits metadata
         var recentCommits: [CommitRecord] = []
@@ -1133,6 +1244,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
             }
         }
 
+        onProgress?("Encoding OARP1 mmap pack (\(extracted.count) files)…")
         let packData = try Self.encodeOarp1(
             repo: normalizedRepo,
             branch: targetRef == "HEAD" ? "main" : targetRef,
@@ -1150,6 +1262,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
         try? excluded.setResourceValues(rv)
 
         let sum = try mountUncompressedPack(at: packUrl, isDemoPack: false)
+        onProgress?("Mounted \(sum.repo) @ \(sum.shortSha) (\(sum.fileCount) files)")
         return SyncReport(
             repo: sum.repo,
             branch: sum.branch,
