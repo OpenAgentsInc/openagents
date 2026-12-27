@@ -251,13 +251,20 @@ await new Promise(() => {})
       )
 
       const approvalDeadline = Date.now() + 8_000
+      let stableSeq: number | undefined
       while (Date.now() < approvalDeadline) {
         const cur = await Effect.runPromise(client1.getSession(sessionId))
         if (cur.status === "waiting_approval" && cur.pendingApprovals.length > 0) {
-          preKillSeq = cur.latestSeq
-          orphanApprovalId = cur.pendingApprovals[0]!.approvalID
-          break
+          if (stableSeq === cur.latestSeq) {
+            preKillSeq = cur.latestSeq
+            orphanApprovalId = cur.pendingApprovals[0]!.approvalID
+            break
+          }
+          stableSeq = cur.latestSeq
+          await new Promise((r) => setTimeout(r, 60))
+          continue
         }
+        stableSeq = undefined
         await new Promise((r) => setTimeout(r, 30))
       }
       expect(orphanApprovalId.length).toBeGreaterThan(0)

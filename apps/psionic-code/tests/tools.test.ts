@@ -31,6 +31,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       "bash",
       "edit",
       "env_info",
+      "exec_vm",
       "glob",
       "grep",
       "list",
@@ -40,6 +41,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
     for (const tool of tools) {
       const isRead =
         tool.name === "env_info" ||
+        tool.name === "exec_vm" ||
         tool.name === "glob" ||
         tool.name === "grep" ||
         tool.name === "list" ||
@@ -50,7 +52,14 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
     }
 
     const readOnlyPool = createDefaultWorkspaceTools({ readOnly: true })
-    expect(readOnlyPool.map((t) => t.name)).toEqual(["env_info", "glob", "grep", "list", "read"])
+    expect(readOnlyPool.map((t) => t.name)).toEqual([
+      "env_info",
+      "exec_vm",
+      "glob",
+      "grep",
+      "list",
+      "read"
+    ])
   })
 
   it("enforces workspace/TCC confinement and executes read, list, glob, grep, write, edit, bash, and env_info", async () => {

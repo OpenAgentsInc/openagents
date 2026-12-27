@@ -9,6 +9,7 @@
  *   and mid-stream `steer` delivery with shared `.jsonl` + `catalog.sqlite` session continuity
  */
 import { execFile, execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
@@ -100,6 +101,106 @@ function makeSseToolCallResponse(toolCallId: string, toolName: string, args: unk
   })
 }
 
+function computeBloodPkgsCacheKey(env: NodeJS.ProcessEnv): string {
+  const lockRaw = fs.readFileSync(path.join(BLOOD_APP_DIR, "package.lock"), "utf8")
+  let versionRaw = BLOOD_COMPILER!
+  try {
+    versionRaw = execFileSync(BLOOD_COMPILER!, ["--version"], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 10_000
+    }).trim()
+  } catch {
+    // Fall back to compiler path in cache key
+  }
+  return crypto
+    .createHash("sha256")
+    .update(versionRaw)
+    .update("\0")
+    .update(lockRaw)
+    .digest("hex")
+    .slice(0, 16)
+}
+
+function stageBloodSources(stagedDir: string): void {
+  fs.mkdirSync(stagedDir, { recursive: true })
+  for (const entry of fs.readdirSync(BLOOD_APP_DIR)) {
+    if (entry === "package.blood" || entry === "package.lock" || entry.endsWith(".blood")) {
+      fs.copyFileSync(path.join(BLOOD_APP_DIR, entry), path.join(stagedDir, entry))
+    }
+  }
+}
+
+function runBloodBuild(cwd: string, psiBloodBin: string, env: NodeJS.ProcessEnv): void {
+  execFileSync(
+    BLOOD_COMPILER!,
+    [
+      "build",
+      "psionic_code_blood.main",
+      "--release",
+      "--opt=z",
+      "--lto=full",
+      "--strip-blame",
+      "-o",
+      psiBloodBin
+    ],
+    { cwd, env, stdio: "pipe", timeout: 120_000 }
+  )
+}
+
+function buildPsiBloodBinary(buildDir: string, psiBloodBin: string, env: NodeJS.ProcessEnv): void {
+  if (fs.existsSync(path.join(BLOOD_APP_DIR, ".blood/pkgs"))) {
+    try {
+      runBloodBuild(BLOOD_APP_DIR, psiBloodBin, env)
+      return
+    } catch (err) {
+      const stderr = String((err as { readonly stderr?: Buffer | string }).stderr ?? err)
+      if (!/provenance receipt|run blood pkg fetch/i.test(stderr)) {
+        throw err
+      }
+      // Existing repo .blood/pkgs lacks provenance receipts for the installed Blood compiler;
+      // fall through to a self-contained temp build workspace without mutating the checkout.
+    }
+  }
+
+  const stagedDir = path.join(buildDir, "app")
+  stageBloodSources(stagedDir)
+
+  const baseTmp = fs.existsSync("/tmp") ? "/tmp" : os.tmpdir()
+  const cachePkgsDir = path.join(baseTmp, `psi-blood-pkgs-${computeBloodPkgsCacheKey(env)}`)
+  if (fs.existsSync(cachePkgsDir)) {
+    const stagedPkgsDir = path.join(stagedDir, ".blood/pkgs")
+    fs.mkdirSync(path.dirname(stagedPkgsDir), { recursive: true })
+    fs.cpSync(cachePkgsDir, stagedPkgsDir, { recursive: true })
+    try {
+      runBloodBuild(stagedDir, psiBloodBin, env)
+      return
+    } catch {
+      fs.rmSync(stagedPkgsDir, { recursive: true, force: true })
+      fs.rmSync(cachePkgsDir, { recursive: true, force: true })
+    }
+  }
+
+  execFileSync(BLOOD_COMPILER!, ["pkg", "fetch"], {
+    cwd: stagedDir,
+    env,
+    stdio: "pipe",
+    timeout: 90_000
+  })
+  const fetchedPkgsDir = path.join(stagedDir, ".blood/pkgs")
+  if (fs.existsSync(fetchedPkgsDir) && !fs.existsSync(cachePkgsDir)) {
+    const tmpCache = `${cachePkgsDir}.${process.pid}`
+    try {
+      fs.cpSync(fetchedPkgsDir, tmpCache, { recursive: true })
+      fs.renameSync(tmpCache, cachePkgsDir)
+    } catch {
+      fs.rmSync(tmpCache, { recursive: true, force: true })
+    }
+  }
+  runBloodBuild(stagedDir, psiBloodBin, env)
+}
+
 describeIfBlood("Blood Native Client Interoperability (`apps/psionic-code-blood`, #15051)", () => {
   let buildDir = ""
   let psiBloodBin = ""
@@ -125,25 +226,12 @@ describeIfBlood("Blood Native Client Interoperability (`apps/psionic-code-blood`
       ...process.env,
       PATH: `${path.dirname(BLOOD_COMPILER!)}:${process.env.PATH ?? ""}`
     }
-    execFileSync(
-      BLOOD_COMPILER!,
-      [
-        "build",
-        "psionic_code_blood.main",
-        "--release",
-        "--opt=z",
-        "--lto=full",
-        "--strip-blame",
-        "-o",
-        psiBloodBin
-      ],
-      { cwd: BLOOD_APP_DIR, env, stdio: "pipe", timeout: 90_000 }
-    )
+    buildPsiBloodBinary(buildDir, psiBloodBin, env)
     if (process.platform === "darwin") {
       execFileSync("strip", [psiBloodBin], { stdio: "pipe" })
       execFileSync("codesign", ["-s", "-", "-f", psiBloodBin], { stdio: "pipe" })
     }
-  }, 120_000)
+  }, 180_000)
 
   afterEach(async () => {
     while (cleanupCallbacks.length > 0) {

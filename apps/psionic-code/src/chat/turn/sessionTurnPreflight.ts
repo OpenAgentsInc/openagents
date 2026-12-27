@@ -4,7 +4,10 @@
  * turns executed via `TurnLoopService` (`TC-03` / `#14956`).
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import type { EngineTurnError } from "@openagentsinc/agent/psionic-engine/index.ts"
+import type {
+  EngineRoundSynthesisMode,
+  EngineTurnError
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import * as Effect from "effect/Effect"
 import type { TurnId } from "../../contracts/ids.ts"
 import { resolveTurnMemoryPrefetchSection, type MemoryPrefetchHandle } from "../../memory/index.ts"
@@ -22,7 +25,10 @@ import {
   type ChatMessage,
   type ReasoningEffortProfile
 } from "../provider.ts"
-import type { StreamTurnOptions } from "../sessionTypes.ts"
+import {
+  resolveRoundReasoningEffort,
+  type StreamTurnOptions
+} from "../sessionTypes.ts"
 import type { SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
 import { detectSecretsOrPii, isLocalEndpoint } from "../../systemone/router.ts"
 import { prepareSystemOnePreTurn, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
@@ -274,6 +280,83 @@ export function executeSessionTurnPreflightHooksAndSystemOne(ctx: {
       ctx.emitChatEvent(ev)
     }
   })
+}
+
+export function resolveDrivenRoundReasoningEffort(input: {
+  readonly isLocalQwen4: boolean
+  readonly isLocalNemochonk: boolean
+  readonly isLocalGlimmer: boolean
+  readonly isContainerBound: boolean
+  readonly isZeratulActive: boolean
+  readonly baseReasoningEffort: ReasoningEffortProfile
+  readonly round: number
+  readonly synthesisMode: EngineRoundSynthesisMode
+  readonly roundElapsedFraction: number | undefined
+  readonly state: SessionDrivenTurnMutableState
+}): ReasoningEffortProfile | undefined {
+  const {
+    isLocalQwen4,
+    isLocalNemochonk,
+    isLocalGlimmer,
+    isContainerBound,
+    isZeratulActive,
+    baseReasoningEffort,
+    round,
+    synthesisMode,
+    roundElapsedFraction,
+    state
+  } = input
+  const effectiveEffort: ReasoningEffortProfile | undefined = isLocalNemochonk
+    ? baseReasoningEffort === "auto"
+      ? "low"
+      : baseReasoningEffort
+    : isLocalGlimmer
+      ? baseReasoningEffort === "auto"
+        ? "medium"
+        : baseReasoningEffort === "off"
+          ? "low"
+          : baseReasoningEffort
+      : baseReasoningEffort === "off"
+        ? "off"
+        : state.retryEffortOverride
+          ? state.retryEffortOverride
+          : state.loopBreakEffortOverride && isLocalQwen4
+            ? isContainerBound || isZeratulActive
+              ? roundElapsedFraction !== undefined && roundElapsedFraction >= 0.45
+                ? "low"
+                : "medium"
+              : state.loopBreakEffortOverride
+            : state.nemotronEffortOverride && isContainerBound
+              ? state.nemotronEffortOverride
+              : isLocalQwen4
+                ? resolveRoundReasoningEffort({
+                    baseEffort:
+                      baseReasoningEffort === "auto" &&
+                      state.routedEffortOverride !== undefined &&
+                      !isContainerBound
+                        ? state.routedEffortOverride
+                        : baseReasoningEffort,
+                    round,
+                    synthesisMode,
+                    consecutiveToolErrors: state.consecutiveToolErrors,
+                    lastRoundHadReadOrSearch: isContainerBound
+                      ? false
+                      : state.lastRoundHadReadOrSearch,
+                    lastRoundMutated: state.lastRoundMutated,
+                    lastRoundBashFailed: state.lastRoundBashFailed,
+                    elapsedFraction: roundElapsedFraction
+                  })
+                : baseReasoningEffort === "auto"
+                  ? state.routedEffortOverride
+                  : baseReasoningEffort
+
+  if (state.nemotronEffortOverride !== undefined) {
+    state.nemotronEffortOverride = undefined
+  }
+  if (state.loopBreakEffortOverride !== undefined) {
+    state.loopBreakEffortOverride = undefined
+  }
+  return effectiveEffort
 }
 
 export function createInitialSessionDrivenTurnMutableState(): SessionDrivenTurnMutableState {

@@ -121,13 +121,13 @@ describe("Psionic Code subagent delegation", () => {
 
     const base = createDefaultWorkspaceTools()
     const exploreTools = selectSubagentTools(base, "explore").map((t) => t.name)
-    expect(exploreTools).toEqual(["env_info", "glob", "grep", "list", "read"])
+    expect(exploreTools).toEqual(["env_info", "exec_vm", "glob", "grep", "list", "read"])
     expect(exploreTools).not.toContain(AGENT_TOOL_NAME)
     expect(exploreTools).not.toContain("write")
     expect(exploreTools).not.toContain("bash")
 
     const planTools = selectSubagentTools(base, "plan").map((t) => t.name)
-    expect(planTools).toEqual(["env_info", "glob", "grep", "list", "read"])
+    expect(planTools).toEqual(["env_info", "exec_vm", "glob", "grep", "list", "read"])
 
     const generalTools = selectSubagentTools(base, "general").map((t) => t.name)
     expect(generalTools).toContain("write")

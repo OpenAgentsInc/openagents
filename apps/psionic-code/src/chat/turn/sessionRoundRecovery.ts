@@ -527,3 +527,104 @@ export function runPostBatchCorpusWatchdogAndSteeringEffect(ctx: {
     return { pausedByWatchdog: false as const }
   })
 }
+
+export function handleDecodeRepetitionLoopAbortEffect(ctx: {
+  readonly round: number
+  readonly incStreamInterruptedRetries: () => void
+  readonly clearInFlightPartials: () => void
+  readonly discardExecutor: (reason: string) => Effect.Effect<unknown, never, never>
+  readonly stopAllTools: (graceful: boolean) => Effect.Effect<void, never, never>
+  readonly appendRecoveryNudgeToTurnMessages: (text: string) => void
+  readonly makeRoundResetNotice: (kind: "round_discard" | "round_advance") => ChatTurnEvent
+  readonly emitChatEvent: (event: ChatTurnEvent) => void
+}): Effect.Effect<EngineDrivenRoundStepResult, never, never> {
+  return Effect.gen(function* () {
+    ctx.incStreamInterruptedRetries()
+    ctx.clearInFlightPartials()
+    yield* ctx.discardExecutor("zeratul_decode_repetition_loop")
+    yield* ctx.stopAllTools(false)
+    ctx.appendRecoveryNudgeToTurnMessages(
+      "[Decode Loop Guard] Stopped repetitive prose loop. Emit your exact next tool call (e.g. run the verification test or edit) or write your concise final answer now."
+    )
+    ctx.emitChatEvent(ctx.makeRoundResetNotice("round_discard"))
+    ctx.emitChatEvent(
+      ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "zeratul:loop_guard",
+        summary: "aborted repetitive decode loop; nudging concrete action",
+        latencyMs: 0,
+        fallback: true
+      })
+    )
+    return {
+      kind: "continue",
+      nextRound: ctx.round + 1,
+      nextSynthesisMode: "normal"
+    } satisfies EngineDrivenRoundStepResult
+  })
+}
+
+export function handleTtsrStreamInterruptEffect(ctx: {
+  readonly round: number
+  readonly turnNumber: number
+  readonly turnId: TurnId
+  readonly hardMaxRounds: number | undefined
+  readonly lastNonEmptyText: string
+  readonly caughtTtsr: Extract<
+    TtsrEvaluationDecision,
+    { readonly kind: "interrupt_and_retry" }
+  >
+  readonly transcript: SessionTranscriptWriter | undefined
+  readonly clearInFlightPartials: () => void
+  readonly discardExecutor: (reason: string) => Effect.Effect<unknown, never, never>
+  readonly stopAllTools: (graceful: boolean) => Effect.Effect<void, never, never>
+  readonly appendRecoveryNudgeToTurnMessages: (text: string) => void
+  readonly makeRoundResetNotice: (kind: "round_discard" | "round_advance") => ChatTurnEvent
+  readonly emitChatEvent: (event: ChatTurnEvent) => void
+  readonly onHardMaxModelRoundsReached: (() => void) | undefined
+  readonly makeDoneStep: (input: {
+    readonly finalText: string
+    readonly reasoning: string
+    readonly round: number
+    readonly forcedSynthesis: boolean
+    readonly schedulePostTurnWork: boolean
+  }) => EngineDrivenRoundStepResult
+}): Effect.Effect<EngineDrivenRoundStepResult, never, never> {
+  return Effect.gen(function* () {
+    ctx.clearInFlightPartials()
+    yield* ctx.discardExecutor("ttsr_stream_interrupt")
+    yield* ctx.stopAllTools(false)
+    ctx.transcript?.recordTtsrTrigger?.({
+      turn: ctx.turnNumber,
+      turnId: ctx.turnId,
+      round: ctx.caughtTtsr.triggerEvent.round,
+      ruleId: ctx.caughtTtsr.triggerEvent.ruleId,
+      action: ctx.caughtTtsr.triggerEvent.action,
+      matchedPreview: ctx.caughtTtsr.triggerEvent.matchedPreview
+    })
+    ctx.appendRecoveryNudgeToTurnMessages(ctx.caughtTtsr.reminderBlock)
+    ctx.emitChatEvent(ctx.makeRoundResetNotice("round_discard"))
+    ctx.emitChatEvent(
+      ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "ttsr",
+        summary: ctx.caughtTtsr.statusSummary,
+        latencyMs: 0,
+        fallback: false
+      })
+    )
+    if (ctx.hardMaxRounds !== undefined && ctx.round + 1 >= ctx.hardMaxRounds) {
+      ctx.onHardMaxModelRoundsReached?.()
+      return ctx.makeDoneStep({
+        finalText: ctx.lastNonEmptyText,
+        reasoning: "",
+        round: ctx.round,
+        forcedSynthesis: false,
+        schedulePostTurnWork: false
+      })
+    }
+    return {
+      kind: "continue",
+      nextRound: ctx.round + 1,
+      nextSynthesisMode: "normal"
+    } satisfies EngineDrivenRoundStepResult
+  })
+}

@@ -25,7 +25,7 @@ import { evaluateRoundCompactionPlan, type TurnCompactionMutableState } from "..
 import { LiveSteeringChannel, isLiveSteeringChannel, type ConsumedLiveSteeringMessage } from "../liveSteering.ts"
 import { getCachedPsionicServerInfo } from "../localPsionic.ts"
 import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, psionicCodeProviderRuntime, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile } from "../provider.ts"
-import { resolveRoundReasoningEffort, type StreamTurnOptions } from "../sessionTypes.ts"
+import type { StreamTurnOptions } from "../sessionTypes.ts"
 import { StallWatchdog } from "../stallWatchdog.ts"
 import { StreamingToolExecutor, type StreamingToolExecutionInput, type StreamingToolExecutionOutcome } from "../streamingToolExecutor.ts"
 import type { PsionicParentForkSnapshot } from "../subagent.ts"
@@ -34,9 +34,10 @@ import { TtsrCoordinator, type TtsrEvaluationDecision } from "../ttsrRules.ts"
 import { finalizeAbortedTurnCleanup, initializeTurnContext, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
 import { classifyToolCallForExecutor, executeSingleToolCall, filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason, type ExecutedToolCallRecord, type RepeatedToolCallEntry } from "../turnToolExecutor.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
-import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload } from "./sessionRoundPostModel.ts"
-import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
-import { createInitialSessionDrivenTurnMutableState, executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
+import { completeDrivenModelRound, type RoundModelDonePayload } from "./sessionRoundPostModel.ts"
+import { handleDecodeRepetitionLoopAbortEffect, handleDrivenRoundStreamError, handleTtsrStreamInterruptEffect, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
+import { finalizeDrivenTurnDoneEvent } from "./sessionTurnFinalize.ts"
+import { createInitialSessionDrivenTurnMutableState, executeSessionTurnPreflightHooksAndSystemOne, resolveDrivenRoundReasoningEffort } from "./sessionTurnPreflight.ts"
 import { maybeRunZeratulProactiveEscalationEffect, resolveZeratulExecutorInfo } from "../../systemone/zeratulEscalation.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =
@@ -666,56 +667,18 @@ export function createChatSessionTurnDriver(
                   ? Math.max(0, (Date.now() - turnStartedAtMs) / effectiveTurnBudgetMs)
                   : undefined
 
-              const effectiveEffort: ReasoningEffortProfile | undefined = isLocalNemochonk
-                ? baseReasoningEffort === "auto"
-                  ? "low"
-                  : baseReasoningEffort
-                : isLocalGlimmer
-                  ? baseReasoningEffort === "auto"
-                    ? "medium"
-                    : baseReasoningEffort === "off"
-                      ? "low"
-                      : baseReasoningEffort
-                  : baseReasoningEffort === "off"
-                    ? "off"
-                    : state.retryEffortOverride
-                      ? state.retryEffortOverride
-                      : state.loopBreakEffortOverride && isLocalQwen4
-                        ? isContainerBound || zeratulHooks?.active
-                          ? roundElapsedFraction !== undefined && roundElapsedFraction >= 0.45
-                            ? "low"
-                            : "medium"
-                          : state.loopBreakEffortOverride
-                        : state.nemotronEffortOverride && isContainerBound
-                          ? state.nemotronEffortOverride
-                          : isLocalQwen4
-                            ? resolveRoundReasoningEffort({
-                                baseEffort:
-                                  baseReasoningEffort === "auto" &&
-                                  state.routedEffortOverride !== undefined &&
-                                  !isContainerBound
-                                    ? state.routedEffortOverride
-                                    : baseReasoningEffort,
-                                round,
-                                synthesisMode,
-                                consecutiveToolErrors: state.consecutiveToolErrors,
-                                lastRoundHadReadOrSearch: isContainerBound
-                                  ? false
-                                  : state.lastRoundHadReadOrSearch,
-                                lastRoundMutated: state.lastRoundMutated,
-                                lastRoundBashFailed: state.lastRoundBashFailed,
-                                elapsedFraction: roundElapsedFraction
-                              })
-                            : baseReasoningEffort === "auto"
-                              ? state.routedEffortOverride
-                              : baseReasoningEffort
-
-              if (state.nemotronEffortOverride !== undefined) {
-                state.nemotronEffortOverride = undefined
-              }
-              if (state.loopBreakEffortOverride !== undefined) {
-                state.loopBreakEffortOverride = undefined
-              }
+              const effectiveEffort = resolveDrivenRoundReasoningEffort({
+                isLocalQwen4,
+                isLocalNemochonk,
+                isLocalGlimmer,
+                isContainerBound,
+                isZeratulActive: Boolean(zeratulHooks?.active),
+                baseReasoningEffort,
+                round,
+                synthesisMode,
+                roundElapsedFraction,
+                state
+              })
 
               const workspaceSnippets = isLocalQwen4
                 ? host.workspaceContext.getSnippets(host.workspaceSessionId)
@@ -1113,7 +1076,7 @@ export function createChatSessionTurnDriver(
 
               const forceZeratulSynthesis =
                 Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis()) ||
-                synthesisMode === "hard-none"
+                (Boolean(zeratulHooks?.active) && synthesisMode === "hard-none")
               const roundToolsForWire = forceZeratulSynthesis
                 ? []
                 : zeratulRound
@@ -1286,27 +1249,23 @@ export function createChatSessionTurnDriver(
               )
 
               if (!streamResult.ok && streamLoopAborted) {
-                state.streamInterruptedRetries += 1
-                state.inFlightPartialText = ""
-                state.inFlightPartialReasoning = ""
-                state.inFlightPartialToolCalls = []
-                yield* roundExecutor
-                  .discardEffect("zeratul_decode_repetition_loop")
-                  .pipe(Effect.timeoutOption("1500 millis"))
-                yield* roundToolRunner.stopAllTools(false)
-                appendRecoveryNudgeToTurnMessages(
-                  "[Decode Loop Guard] Stopped repetitive prose loop. Emit your exact next tool call (e.g. run the verification test or edit) or write your concise final answer now."
-                )
-                emitChat(makeRoundResetNotice("round_discard"))
-                emitChat(
-                  ChatTurnEvent.cases.SystemOneNotice.make({
-                    component: "zeratul:loop_guard",
-                    summary: "aborted repetitive decode loop; nudging concrete action",
-                    latencyMs: 0,
-                    fallback: true
-                  })
-                )
-                return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
+                return yield* handleDecodeRepetitionLoopAbortEffect({
+                  round,
+                  incStreamInterruptedRetries: () => {
+                    state.streamInterruptedRetries += 1
+                  },
+                  clearInFlightPartials: () => {
+                    state.inFlightPartialText = ""
+                    state.inFlightPartialReasoning = ""
+                    state.inFlightPartialToolCalls = []
+                  },
+                  discardExecutor: (reason) =>
+                    roundExecutor.discardEffect(reason).pipe(Effect.timeoutOption("1500 millis")),
+                  stopAllTools: (graceful) => roundToolRunner.stopAllTools(graceful),
+                  appendRecoveryNudgeToTurnMessages,
+                  makeRoundResetNotice,
+                  emitChatEvent: emitChat
+                })
               }
 
               if (!streamResult.ok) {
@@ -1368,42 +1327,28 @@ export function createChatSessionTurnDriver(
               if (ttsrStreamDecision && !effectiveOptions.signal?.aborted) {
                 const caughtTtsr = ttsrStreamDecision
                 ttsrStreamDecision = undefined
-                state.inFlightPartialText = ""
-                state.inFlightPartialReasoning = ""
-                state.inFlightPartialToolCalls = []
-                yield* roundExecutor
-                  .discardEffect("ttsr_stream_interrupt")
-                  .pipe(Effect.timeoutOption("1500 millis"))
-                yield* roundToolRunner.stopAllTools(false)
-                host.getTranscript()?.recordTtsrTrigger?.({
-                  turn: turnNumber,
+                return yield* handleTtsrStreamInterruptEffect({
+                  round,
+                  turnNumber,
                   turnId,
-                  round: caughtTtsr.triggerEvent.round,
-                  ruleId: caughtTtsr.triggerEvent.ruleId,
-                  action: caughtTtsr.triggerEvent.action,
-                  matchedPreview: caughtTtsr.triggerEvent.matchedPreview
+                  hardMaxRounds,
+                  lastNonEmptyText: state.lastNonEmptyText,
+                  caughtTtsr,
+                  transcript: host.getTranscript(),
+                  clearInFlightPartials: () => {
+                    state.inFlightPartialText = ""
+                    state.inFlightPartialReasoning = ""
+                    state.inFlightPartialToolCalls = []
+                  },
+                  discardExecutor: (reason) =>
+                    roundExecutor.discardEffect(reason).pipe(Effect.timeoutOption("1500 millis")),
+                  stopAllTools: (graceful) => roundToolRunner.stopAllTools(graceful),
+                  appendRecoveryNudgeToTurnMessages,
+                  makeRoundResetNotice,
+                  emitChatEvent: emitChat,
+                  onHardMaxModelRoundsReached: effectiveOptions.onHardMaxModelRoundsReached,
+                  makeDoneStep
                 })
-                appendRecoveryNudgeToTurnMessages(caughtTtsr.reminderBlock)
-                emitChat(makeRoundResetNotice("round_discard"))
-                emitChat(
-                  ChatTurnEvent.cases.SystemOneNotice.make({
-                    component: "ttsr",
-                    summary: caughtTtsr.statusSummary,
-                    latencyMs: 0,
-                    fallback: false
-                  })
-                )
-                if (hardMaxRounds !== undefined && round + 1 >= hardMaxRounds) {
-                  effectiveOptions.onHardMaxModelRoundsReached?.()
-                  return makeDoneStep({
-                    finalText: state.lastNonEmptyText,
-                    reasoning: "",
-                    round,
-                    forcedSynthesis: false,
-                    schedulePostTurnWork: false
-                  })
-                }
-                return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
               }
 
               if (roundLengthTruncatedDrop) {

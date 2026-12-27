@@ -287,7 +287,7 @@ export const DEFAULT_FIRST_PARTY_PLUGIN_SPECS: ReadonlyArray<FirstPartyPluginCat
   {
     pluginId: "psionic/oa-containers",
     dirName: "oa-containers",
-    releaseDigest: "fa1b46e73762c0d76f1d6c20078453bacc25fb5179776e8a61cc167981f7d161",
+    releaseDigest: "a8f5f2de8da8de977dd60163fbd79e67360355fb366eaad1be3df3b62ba7640f",
     tools: [
       CONTAINER_LOGS_TOOL_NAME,
       READ_IMAGE_TOOL_NAME,

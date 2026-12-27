@@ -244,17 +244,30 @@ describe("Psionic Code 15-Canary Secret/PII Policy & Coding-Agent JSON Mode (#15
       expect(coalesceRoot.guidePath).toBeNull()
     }
 
-    const coalesceRoutingGuide = resolveBundledOfflineDocsPath({
+    const effuseRoutingGuide = resolveBundledOfflineDocsPath({
       cwd: REPO_ROOT,
-      packageType: "coalesce",
+      packageType: "effuse",
       topic: "routing"
     })
-    expect(coalesceRoutingGuide.ok).toBe(true)
-    if (coalesceRoutingGuide.ok && coalesceRoutingGuide.guidePath !== null) {
+    expect(effuseRoutingGuide.ok).toBe(true)
+    if (effuseRoutingGuide.ok && effuseRoutingGuide.guidePath !== null) {
       expect(
-        coalesceRoutingGuide.guidePath.endsWith(path.join("coalesce", "docs", "routing.md"))
+        effuseRoutingGuide.guidePath.endsWith(path.join("effuse", "docs", "routing.md"))
       ).toBe(true)
-      expect(fs.existsSync(coalesceRoutingGuide.guidePath)).toBe(true)
+      expect(fs.existsSync(effuseRoutingGuide.guidePath)).toBe(true)
+    }
+
+    const coalescePsionicAiGuide = resolveBundledOfflineDocsPath({
+      cwd: REPO_ROOT,
+      packageType: "coalesce",
+      topic: "psionic-ai"
+    })
+    expect(coalescePsionicAiGuide.ok).toBe(true)
+    if (coalescePsionicAiGuide.ok && coalescePsionicAiGuide.guidePath !== null) {
+      expect(
+        coalescePsionicAiGuide.guidePath.endsWith(path.join("coalesce", "docs", "psionic-ai.md"))
+      ).toBe(true)
+      expect(fs.existsSync(coalescePsionicAiGuide.guidePath)).toBe(true)
     }
 
     const uiThemesGuide = resolveBundledOfflineDocsPath({
