@@ -285,6 +285,31 @@ function sha256Hex(s: string | Buffer): string {
   return crypto.createHash("sha256").update(s).digest("hex");
 }
 
+/**
+ * Canonical NIP-ATIF JSON serializer (`vendor/coax/coax/lib/nostr/atif/digest.coax`):
+ * recursive UTF-8 byte-order sorted object keys, no whitespace, `-0` -> `0`.
+ */
+function canonicalizeAtifJson(val: unknown): string {
+  if (val === null || val === undefined) return "null";
+  if (typeof val === "boolean") return val ? "true" : "false";
+  if (typeof val === "number") {
+    if (Object.is(val, -0)) return "0";
+    return JSON.stringify(val);
+  }
+  if (typeof val === "string") return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    return `[${val.map((v) => canonicalizeAtifJson(v)).join(",")}]`;
+  }
+  if (typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const keys = Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeAtifJson(obj[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(val);
+}
+
 interface ExtractedExample {
   readonly id: string;
   readonly commitSha: string;
@@ -454,7 +479,7 @@ function main() {
   const trajectoryId = "dragoon-eval-bugfix-v1";
   const createdAt = new Date().toISOString();
   const atifLines: string[] = [];
-  const stepDigests: string[] = [];
+  const stepObjects: Array<Record<string, unknown>> = [];
   const sftLines: string[] = [];
 
   atifLines.push(
@@ -502,7 +527,7 @@ function main() {
     };
     const lineUser = JSON.stringify({ record: "step", schema_version: "ATIF-v2.0", at: ex.commitDate, step: stepUser });
     atifLines.push(lineUser);
-    stepDigests.push(sha256Hex(JSON.stringify(stepUser)));
+    stepObjects.push(stepUser);
 
     // Step B: Agent writes runnable regression test diff + verification command
     stepId++;
@@ -546,7 +571,7 @@ function main() {
     };
     const lineAgent = JSON.stringify({ record: "step", schema_version: "ATIF-v2.0", at: ex.commitDate, step: stepAgent });
     atifLines.push(lineAgent);
-    stepDigests.push(sha256Hex(JSON.stringify(stepAgent)));
+    stepObjects.push(stepAgent);
 
     sftLines.push(
       JSON.stringify({
@@ -570,6 +595,7 @@ function main() {
       record: "end",
       schema_version: "ATIF-v2.0",
       at: new Date().toISOString(),
+      state: "ended",
       end: {
         trajectory_id: trajectoryId,
         step_count: stepId,
@@ -604,7 +630,7 @@ function main() {
   const sftBuf = Buffer.from(sftContent, "utf8");
   const artifactSha256 = sha256Hex(atifBuf);
   const sftSha256 = sha256Hex(sftBuf);
-  const stepsDigest = sha256Hex(stepDigests.join("\n"));
+  const stepsDigest = sha256Hex(canonicalizeAtifJson(stepObjects));
 
   // Closed `openagents.atif-manifest.v1` manifest (exact field set from `vendor/coax/coax/lib/nostr/atif/log.coax`)
   const manifest = {
@@ -626,7 +652,7 @@ function main() {
     coverage: "complete",
     derivation: {
       kind: "converted",
-      source: "openagentsinc/openagents:git-history:bugfix-regression-pairs",
+      source: null,
     },
     chunks: [] as string[],
     task: null,

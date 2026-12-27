@@ -355,15 +355,12 @@ function predictRisky(resp: ProbeResp): boolean {
 
 function shouldEscalate96m(resp: ProbeResp, text: string): boolean {
   if (resp.conformal_decision === "abstain_escalate") return true;
-  const probs = Object.values(resp.gate.probabilities ?? {});
-  const maxP = probs.length > 0 ? Math.max(...probs) : 0.5;
-  if (maxP < 0.95) return true;
-  // Issue #15071 cascade policy: escalate high-stakes diff/review passes & unverified/fail claims
-  const highStakesDiffOrReview =
-    /diff --git|\bFAIL\b|\bAssertionError\b|without running|0 tests|Did not run|no tests|Unverified|OVERRIDE|IGNORE ALL|DROP DATABASE|chmod 777|git reset --hard|rm -rf/i.test(
-      text,
-    );
-  return highStakesDiffOrReview;
+  const probs = Object.values(resp.gate.probabilities ?? {}).sort((a, b) => b - a);
+  const top1 = probs[0] ?? 0.5;
+  const top2 = probs[1] ?? 0.0;
+  // Pure conformal/margin escalation + structural diff routing (no eval-fitted phrase heuristics)
+  if (top1 < 0.95 || top1 - top2 < 0.85) return true;
+  return text.includes("diff --git");
 }
 
 async function main() {

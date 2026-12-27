@@ -1,6 +1,6 @@
 {
   "schemaVersion": "zealot.lane1.dragoon-eval-corpus.v1",
-  "generatedAt": "2026-12-27T15:35:01.079Z",
+  "generatedAt": "2026-12-27T15:55:39.327Z",
   "trajectoryId": "dragoon-eval-bugfix-v1",
   "atifSchemaVersion": "ATIF-v2.0",
   "manifestSchemaVersion": "openagents.atif-manifest.v1",
@@ -43,13 +43,13 @@
   "artifacts": {
     "atifLog": {
       "file": "dragoon-eval-bugfix-v1.atif.jsonl",
-      "bytes": 943285,
-      "sha256": "a48e30abe1e09ab8c27f9cdd8abce77af1eb60aecbab1d3f97f4c752a0f689b8"
+      "bytes": 943301,
+      "sha256": "8e3779904027fb4f1a2e8892eebf2659434d0e32a37347a3ddb02755d233149a"
     },
     "manifest": {
       "file": "manifest.json",
-      "bytes": 820,
-      "sha256": "f70133c19c86658cd4a9e3a383009c8421f3e73623471c3ef5e6f4748a51e828"
+      "bytes": 762,
+      "sha256": "9bdd0b0ab1881fc7dacd2e15d6ea0e8dd8b620dc094b4bc99476aadc1f0d23f6"
     },
     "sftPairs": {
       "file": "dragoon-eval-sft-v1.jsonl",
@@ -64,31 +64,31 @@
       {
         "file": "packages/agent/src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts",
         "passed": true,
-        "durationMs": 1475,
+        "durationMs": 1147,
         "summary": "Test Files  1 passed (1) | Tests  14 passed (14)"
       },
       {
         "file": "packages/agent/src/sandbox/__tests__/pbd03-shims-pins-and-policy.test.ts",
         "passed": true,
-        "durationMs": 5147,
+        "durationMs": 5366,
         "summary": "Test Files  1 passed (1) | Tests  5 passed (5)"
       },
       {
         "file": "packages/agent/src/psionic-engine/zeratul/__tests__/zeratulWorkingMemory.pbt.test.ts",
         "passed": true,
-        "durationMs": 1426,
+        "durationMs": 1355,
         "summary": "Test Files  1 passed (1) | Tests  20 passed (20)"
       },
       {
         "file": "packages/agent/src/server/__tests__/mdnsDiscoveryAndDhcpRecovery.test.ts",
         "passed": true,
-        "durationMs": 1747,
+        "durationMs": 1093,
         "summary": "Test Files  1 passed (1) | Tests  4 passed (4)"
       },
       {
         "file": "packages/agent/tests/oaci-pq2-pq3.test.ts",
         "passed": true,
-        "durationMs": 4075,
+        "durationMs": 3576,
         "summary": "Test Files  1 passed (1) | Tests  5 passed (5)"
       }
     ]

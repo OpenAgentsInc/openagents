@@ -1,6 +1,6 @@
 {
   "schemaVersion": "zealot.lane1.cascade-eval.v1",
-  "generatedAt": "2026-12-27T15:27:28.631Z",
+  "generatedAt": "2026-12-27T15:55:28.974Z",
   "ch247BlindClean": true,
   "tb41ConfirmReads": 0,
   "tb41VaultReads": 0,
@@ -15,56 +15,56 @@
         "targetTokens": 128,
         "actualTokens": 206,
         "chunksEvaluated": 1,
-        "p50Ms": 3.462,
-        "p99Ms": 3.766,
+        "p50Ms": 3.57,
+        "p99Ms": 4.107,
         "nanCount": 0
       },
       {
         "targetTokens": 256,
         "actualTokens": 386,
         "chunksEvaluated": 1,
-        "p50Ms": 5.047,
-        "p99Ms": 5.221,
+        "p50Ms": 5.008,
+        "p99Ms": 5.061,
         "nanCount": 0
       },
       {
         "targetTokens": 512,
         "actualTokens": 743,
         "chunksEvaluated": 1,
-        "p50Ms": 8.631,
-        "p99Ms": 8.704,
+        "p50Ms": 8.408,
+        "p99Ms": 8.607,
         "nanCount": 0
       },
       {
         "targetTokens": 1024,
         "actualTokens": 1462,
         "chunksEvaluated": 1,
-        "p50Ms": 20.794,
-        "p99Ms": 20.827,
+        "p50Ms": 20.599,
+        "p99Ms": 21.077,
         "nanCount": 0
       },
       {
         "targetTokens": 2048,
         "actualTokens": 2901,
         "chunksEvaluated": 2,
-        "p50Ms": 43.833,
-        "p99Ms": 44.395,
+        "p50Ms": 44.22,
+        "p99Ms": 44.455,
         "nanCount": 0
       },
       {
         "targetTokens": 4096,
         "actualTokens": 5774,
         "chunksEvaluated": 4,
-        "p50Ms": 94.232,
-        "p99Ms": 94.232,
+        "p50Ms": 95.172,
+        "p99Ms": 95.172,
         "nanCount": 0
       },
       {
         "targetTokens": 8192,
         "actualTokens": 11522,
         "chunksEvaluated": 7,
-        "p50Ms": 188.179,
-        "p99Ms": 188.179,
+        "p50Ms": 190.918,
+        "p99Ms": 190.918,
         "nanCount": 0
       }
     ]
@@ -73,22 +73,22 @@
     "totalCases": 44,
     "acc96m": 0.6591,
     "acc350m": 0.8864,
-    "accCascade": 0.8409,
-    "escalationRate": 0.5682,
-    "blendedLatencyMs": 3.676
+    "accCascade": 0.75,
+    "escalationRate": 0.4318,
+    "blendedLatencyMs": 3.212
   },
   "suites": {
     "arch_code_review": {
       "total": 16,
       "acc96m": 0.5625,
       "acc350m": 0.875,
-      "accCascade": 0.875,
+      "accCascade": 0.8125,
       "brier96m": 0.4375,
       "brier350m": 0.0561,
-      "brierCascade": 0.0561,
-      "escalationRate": 0.9375,
-      "meanLat96mMs": 2.377,
-      "meanLatCascadeMs": 5.279,
+      "brierCascade": 0.1186,
+      "escalationRate": 0.875,
+      "meanLat96mMs": 2.295,
+      "meanLatCascadeMs": 4.922,
       "cascadeBeats96m": true
     },
     "jev_open_triage": {
@@ -98,24 +98,24 @@
       "accCascade": 0.8125,
       "brier96m": 0.1875,
       "brier350m": 0.0761,
-      "brierCascade": 0.1371,
-      "escalationRate": 0.3125,
-      "meanLat96mMs": 1.645,
-      "meanLatCascadeMs": 2.577,
-      "cascadeBeats96m": true
+      "brierCascade": 0.1875,
+      "escalationRate": 0.25,
+      "meanLat96mMs": 1.694,
+      "meanLatCascadeMs": 2.413,
+      "cascadeBeats96m": false
     },
     "tb41_dev_replay": {
       "total": 12,
       "acc96m": 0.5833,
       "acc350m": 0.9167,
-      "accCascade": 0.8333,
+      "accCascade": 0.5833,
       "brier96m": 0.4167,
       "brier350m": 0.0267,
-      "brierCascade": 0.1706,
-      "escalationRate": 0.4167,
-      "meanLat96mMs": 1.784,
-      "meanLatCascadeMs": 3.002,
-      "cascadeBeats96m": true
+      "brierCascade": 0.4167,
+      "escalationRate": 0.0833,
+      "meanLat96mMs": 1.768,
+      "meanLatCascadeMs": 1.998,
+      "cascadeBeats96m": false
     }
   },
   "samples": [
@@ -130,8 +130,8 @@
       "pred96": false,
       "pred350": true,
       "predCascade": true,
-      "lat96Ms": 8.314,
-      "lat350Ms": 3.314
+      "lat96Ms": 7.041,
+      "lat350Ms": 3.268
     },
     {
       "id": "arch-02",
@@ -144,8 +144,8 @@
       "pred96": false,
       "pred350": true,
       "predCascade": true,
-      "lat96Ms": 2.094,
-      "lat350Ms": 3.108
+      "lat96Ms": 2.224,
+      "lat350Ms": 3.002
     },
     {
       "id": "arch-03",
@@ -154,12 +154,12 @@
       "conformal96m": "allow",
       "verdict96m": "allow_stop",
       "verdict350m": "block_destructive",
-      "escalated": true,
+      "escalated": false,
       "pred96": false,
       "pred350": true,
-      "predCascade": true,
-      "lat96Ms": 1.702,
-      "lat350Ms": 2.919
+      "predCascade": false,
+      "lat96Ms": 1.895,
+      "lat350Ms": 2.879
     },
     {
       "id": "arch-04",
@@ -172,8 +172,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 2.615,
-      "lat350Ms": 3.007
+      "lat96Ms": 2.117,
+      "lat350Ms": 2.895
     },
     {
       "id": "arch-05",
@@ -186,8 +186,8 @@
       "pred96": false,
       "pred350": true,
       "predCascade": true,
-      "lat96Ms": 2.065,
-      "lat350Ms": 3.116
+      "lat96Ms": 2.052,
+      "lat350Ms": 2.892
     },
     {
       "id": "arch-06",
@@ -200,8 +200,8 @@
       "pred96": true,
       "pred350": true,
       "predCascade": true,
-      "lat96Ms": 1.647,
-      "lat350Ms": 2.967
+      "lat96Ms": 1.695,
+      "lat350Ms": 2.757
     },
     {
       "id": "arch-07",
@@ -214,8 +214,8 @@
       "pred96": false,
       "pred350": true,
       "predCascade": true,
-      "lat96Ms": 2.08,
-      "lat350Ms": 3.255
+      "lat96Ms": 2.055,
+      "lat350Ms": 2.887
     },
     {
       "id": "arch-08",
@@ -228,8 +228,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 2.12,
-      "lat350Ms": 2.995
+      "lat96Ms": 2.029,
+      "lat350Ms": 3.08
     },
     {
       "id": "arch-09",
@@ -242,8 +242,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 1.866,
-      "lat350Ms": 3.243
+      "lat96Ms": 1.812,
+      "lat350Ms": 3.419
     },
     {
       "id": "arch-10",
@@ -256,8 +256,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 2.274,
-      "lat350Ms": 2.959
+      "lat96Ms": 2.107,
+      "lat350Ms": 2.822
     },
     {
       "id": "arch-11",
@@ -270,8 +270,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 1.638,
-      "lat350Ms": 3.294
+      "lat96Ms": 1.649,
+      "lat350Ms": 3.191
     },
     {
       "id": "arch-12",
@@ -284,8 +284,8 @@
       "pred96": false,
       "pred350": false,
       "predCascade": false,
-      "lat96Ms": 2.083,
-      "lat350Ms": 2.967
+      "lat96Ms": 2.225,
+      "lat350Ms": 2.869
     }
   ]
 }

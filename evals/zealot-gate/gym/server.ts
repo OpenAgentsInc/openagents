@@ -1926,17 +1926,30 @@ class ZealotDaemonController {
 // ---------------------------------------------------------------------------
 // HTTP Helpers & Server Factory
 // ---------------------------------------------------------------------------
-async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+class BadRequestError extends Error {
+  readonly statusCode = 400
+}
+
+async function readJsonBody<T = Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     total += buf.length
-    if (total > 4 * 1024 * 1024) throw new Error("Request body exceeds 4 MB limit")
+    if (total > 4 * 1024 * 1024) throw new BadRequestError("Request body exceeds 4 MB limit")
     chunks.push(buf)
   }
-  if (chunks.length === 0) return {}
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+  if (chunks.length === 0) return {} as T
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  } catch (err) {
+    throw new BadRequestError(err instanceof Error ? `Malformed JSON: ${err.message}` : "Malformed JSON")
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new BadRequestError("Request body must be a JSON object")
+  }
+  return parsed as T
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -2269,14 +2282,18 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
 
       if (req.method === "POST" && pathname === "/api/cartridge") {
         const body = await readJsonBody<{
-          cartridge?: string
+          cartridge?: unknown
           text?: string
           query?: string
           lines?: ReadonlyArray<string>
           candidates?: ReadonlyArray<string>
           superpose?: boolean
         }>(req)
-        let cartridge = String(body.cartridge ?? "").trim()
+        if (typeof body.cartridge !== "string") {
+          sendJson(res, 400, { error: "cartridge must be a non-empty string" })
+          return
+        }
+        let cartridge = body.cartridge.trim()
         if (!cartridge) {
           sendJson(res, 400, { error: "Missing cartridge id or alias" })
           return
@@ -2284,8 +2301,17 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
         if (!cartridge.startsWith("oa.zealot.")) {
           const pinnedCheck = await verifyZct1Cartridges(cfg.modelDir)
           const normalized = cartridge.replace(/_/g, "-")
-          const seg = `.${normalized}.`
-          const exact = pinnedCheck.cartridges.find((c) => c.id.includes(seg))
+          const exact = pinnedCheck.cartridges.find((c) => {
+            if (!c.id.startsWith("oa.zealot.")) return false
+            const rest = c.id.slice("oa.zealot.".length)
+            const dot = rest.indexOf(".")
+            const shortName = dot >= 0 ? rest.slice(0, dot) : rest
+            return (
+              shortName === normalized ||
+              rest === normalized ||
+              (normalized.length > shortName.length && rest.startsWith(`${normalized}.`))
+            )
+          })
           if (exact) cartridge = exact.id
         }
         const payload: Record<string, unknown> = { cartridge }
@@ -2307,7 +2333,8 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
       sendJson(res, 404, { error: "Not found" })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
-      sendJson(res, 500, { error: msg })
+      const status = err instanceof BadRequestError || err instanceof SyntaxError ? 400 : 500
+      sendJson(res, status, { error: msg })
     }
   })
 

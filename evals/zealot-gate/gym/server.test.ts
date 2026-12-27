@@ -379,7 +379,7 @@ describe.runIf(hasLocalBinaryAndWeights)(
         expect(route.ok).toBe(true)
         expect(route.cartridge).toMatch(/^oa\.zealot\.route\.v/)
         expect(route.label).toBe("FAST_LOCAL")
-        expect(route.confidence).toBeGreaterThan(0.5)
+        expect(route.confidence).toBeGreaterThan(0.9)
 
         const maRes = await fetch(`${baseUrl}/api/cartridge`, {
           method: "POST",
@@ -404,6 +404,36 @@ describe.runIf(hasLocalBinaryAndWeights)(
         expect(ma.lines[0]?.label).toBe("OMIT")
         expect(ma.lines[2]?.label).toBe("VERBATIM")
       }
+    })
+
+    it("returns HTTP 400 on malformed JSON and non-string cartridge payloads", async () => {
+      const badJsonRes = await fetch(`${baseUrl}/api/cartridge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{bad json"
+      })
+      expect(badJsonRes.status).toBe(400)
+
+      const nonStrNum = await fetch(`${baseUrl}/api/cartridge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cartridge: 123, text: "hello" })
+      })
+      expect(nonStrNum.status).toBe(400)
+
+      const nonStrArr = await fetch(`${baseUrl}/api/cartridge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cartridge: ["route"], text: "hello" })
+      })
+      expect(nonStrArr.status).toBe(400)
+
+      const badProbeJson = await fetch(`${baseUrl}/api/probe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "not-json"
+      })
+      expect(badProbeJson.status).toBe(400)
     })
   }
 )
