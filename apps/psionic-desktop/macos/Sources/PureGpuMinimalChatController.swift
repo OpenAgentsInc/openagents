@@ -90,6 +90,7 @@ final class PureGpuMinimalChatState {
     var zeronAddMenuOpen: Bool = false
     var zeronModelMenuOpen: Bool = false
     var zeronContextHoverOpen: Bool = false
+    var zeronRepoMenuOpen: Bool = false
     var zeronComposerH: Float = 49.0
     var zeronActivityGroupOpen: [String: Bool] = [:]
     var zeronActivityGroupAnim: [String: Float] = [:]
@@ -137,6 +138,7 @@ final class PureGpuMinimalChatState {
         self.zeronAddMenuOpen = false
         self.zeronModelMenuOpen = false
         self.zeronContextHoverOpen = false
+        self.zeronRepoMenuOpen = false
         self.zeronComposerH = 49.0
     }
 }
@@ -380,6 +382,7 @@ extension PureGpuDesktopEngine {
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
+            minimalChat.zeronRepoMenuOpen = false
             if tryHandleFenixSandboxCommand(trimmed) {
                 return
             }

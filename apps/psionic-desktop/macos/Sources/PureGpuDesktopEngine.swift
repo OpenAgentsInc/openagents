@@ -843,10 +843,16 @@ final class PureGpuDesktopEngine {
         case .minimalChatCopyCode(let idx):
             copyMinimalChatCodeBlock(copyIndex: idx)
         case .fenixRepoBadge:
-            _ = tryHandleFenixSandboxCommand("fenix")
+            minimalChat.zeronAddMenuOpen = false
+            minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronContextHoverOpen = false
+            tbenchWorkbench.close()
+            minimalChat.zeronRepoMenuOpen.toggle()
         case .fenixDiffButton:
+            minimalChat.zeronRepoMenuOpen = false
             _ = tryHandleFenixSandboxCommand("diff")
         case .fenixResetButton:
+            minimalChat.zeronRepoMenuOpen = false
             _ = tryHandleFenixSandboxCommand("reset repo")
         case .fenixDemoChip(let idx):
             if idx >= 0 && idx < Self.fenixDemoChips.count {
@@ -856,6 +862,7 @@ final class PureGpuDesktopEngine {
         case .zeronComposerAdd:
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
+            minimalChat.zeronRepoMenuOpen = false
             tbenchWorkbench.close()
             minimalChat.zeronAddMenuOpen.toggle()
         case .zeronComposerVoice:
@@ -863,6 +870,7 @@ final class PureGpuDesktopEngine {
         case .zeronComposerModel:
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
+            minimalChat.zeronRepoMenuOpen = false
             tbenchWorkbench.close()
             minimalChat.zeronModelMenuOpen.toggle()
         case .zeronComposerPermission:
@@ -876,6 +884,7 @@ final class PureGpuDesktopEngine {
         case .zeronComposerContext:
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
+            minimalChat.zeronRepoMenuOpen = false
             minimalChat.zeronContextHoverOpen.toggle()
         case .zeronJumpLatest:
             minimalChat.isFollowingTail = true
@@ -894,6 +903,7 @@ final class PureGpuDesktopEngine {
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
+            minimalChat.zeronRepoMenuOpen = false
             if tbenchWorkbench.isOpen {
                 tbenchWorkbench.close()
             } else {

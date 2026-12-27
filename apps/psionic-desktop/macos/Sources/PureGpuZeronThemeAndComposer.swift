@@ -286,6 +286,10 @@ extension PureGpuDesktopEngine {
         if minimalChat.zeronContextHoverOpen {
             return pillY - 66 - 8
         }
+        if minimalChat.zeronRepoMenuOpen {
+            let repoPopH: Float = fenixSandbox.hasDirtyOverlay ? 114 : 84
+            return pillY - repoPopH - 8
+        }
         return nil
     }
 
@@ -504,9 +508,9 @@ extension PureGpuDesktopEngine {
         let repoShort = fenixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
         let repoLbl = fenixSandbox.hasDirtyOverlay ? "\(repoShort) *" : repoShort
         let repoW = min(140, atlas.measureWidth(repoLbl, style: .sansSmall) + 28)
-        let repoHov: Float = currentHoveredHit == .fenixRepoBadge ? 1.0 : 0.0
+        let repoHov: Float = (currentHoveredHit == .fenixRepoBadge || minimalChat.zeronRepoMenuOpen) ? 1.0 : 0.0
         if repoHov > 0.1 {
-            pushSlab(leftX, footerY + 1, repoW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+            pushSlab(leftX, footerY + 1, repoW, 24, fullClip, ZeronDark.withAlpha(minimalChat.zeronRepoMenuOpen ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
         }
         let repoInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : (repoHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary)
         pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(repoInk, fadeA), 0, 0, 0, 15, ZeronIconId.gitBranch.rawValue, 0, 0, 0)
@@ -560,6 +564,47 @@ extension PureGpuDesktopEngine {
         registerHit(.zeronComposerModel, modelX, footerY + 1, modelW, 24, .button, "Select model")
 
         // ---- Floating Overlays above Composer Pill ----
+        if minimalChat.zeronRepoMenuOpen {
+            let dirty = fenixSandbox.hasDirtyOverlay
+            let rw: Float = 310
+            let rh: Float = dirty ? 114 : 84
+            let rx = colX + 76
+            let ry = pillY - rh - 8
+            let popClip = SIMD4<Float>(rx + 8, ry + 4, rx + rw - 8, ry + rh - 4)
+            pushSlab(rx, ry, rw, rh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 12, 22, 0, 12, 0, 0, 0.85, 0)
+
+            let s = fenixSandbox.summary
+            let title = "\(repoShort) · \(s.shortSha)"
+            pushSlab(rx + 12, ry + 13, 14, 14, fullClip, .zero, ZeronDark.withAlpha(dirty ? ZeronDark.warning : ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.gitBranch.rawValue, 0, 0, 0)
+            pushText(title, rx + 32, ry + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), popClip, 0)
+
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let displayCwd = workspaceCwd.hasPrefix(home) ? ("~" + workspaceCwd.dropFirst(home.count)) : workspaceCwd
+            pushText(displayCwd, rx + 12, ry + 44, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), popClip, 0)
+
+            let ovText = dirty
+                ? "CoW overlay: \(s.modifiedCount)M · \(s.addedCount)A · \(s.deletedCount)D"
+                : "Working tree clean · \(s.fileCount) files indexed"
+            let ovCol = dirty ? ZeronDark.warning : ZeronDark.success
+            pushText(ovText, rx + 12, ry + 64, .monoStat, ZeronDark.withAlpha(ovCol, fadeA), popClip, 0)
+
+            if dirty {
+                let btnY = ry + 78
+                let diffW: Float = 86
+                let resetW: Float = 96
+                let diffHov = currentHoveredHit == .fenixDiffButton
+                pushSlab(rx + 12, btnY, diffW, 24, fullClip, ZeronDark.withAlpha(diffHov ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 6, 0, 0, 12, 0, 0, 0.8, 0)
+                pushText("Show Diff", rx + 12 + (diffW - atlas.measureWidth("Show Diff", style: .sansSmall)) * 0.5, btnY + 16, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
+                registerHit(.fenixDiffButton, rx + 12, btnY, diffW, 24, .button, "Show CoW diff")
+
+                let rstX = rx + 12 + diffW + 8
+                let rstHov = currentHoveredHit == .fenixResetButton
+                pushSlab(rstX, btnY, resetW, 24, fullClip, ZeronDark.withAlpha(rstHov ? ZeronDark.dangerWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 6, 0, 0, 12, 0, 0, 0.8, 0)
+                pushText("Reset CoW", rstX + (resetW - atlas.measureWidth("Reset CoW", style: .sansSmall)) * 0.5, btnY + 16, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
+                registerHit(.fenixResetButton, rstX, btnY, resetW, 24, .button, "Reset CoW overlay")
+            }
+        }
+
         if minimalChat.zeronContextHoverOpen {
             let cw: Float = 210
             let ch: Float = 66
