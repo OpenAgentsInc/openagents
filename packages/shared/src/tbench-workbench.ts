@@ -372,6 +372,7 @@ export const TBenchWorkbenchSessionTelemetry = Schema.Struct({
   activeTaskSlug: Schema.optional(Schema.String),
   activeTaskSuite: Schema.optional(Schema.String),
   activeTaskDomain: Schema.optional(Schema.String),
+  activeTaskInstruction: Schema.optional(Schema.String),
   containerId: Schema.optional(Schema.String),
   containerState: Schema.Literals(["idle", "starting", "running", "verifying", "verified", "stopped"]),
   passed: Schema.optional(Schema.Boolean),

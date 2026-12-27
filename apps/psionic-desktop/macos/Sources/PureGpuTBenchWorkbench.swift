@@ -116,6 +116,7 @@ struct TBenchWorkbenchSessionTelemetry: Codable, Sendable, Equatable {
     let activeTaskSlug: String?
     let activeTaskSuite: String?
     let activeTaskDomain: String?
+    let activeTaskInstruction: String?
     let containerId: String?
     let containerState: String
     let passed: Bool?
@@ -200,6 +201,7 @@ final class TBenchWorkbenchPickerState {
     var catalog: TBenchWorkbenchCatalogSnapshot = .empty
     var prewarmJob: TBenchWorkbenchPrewarmJob? = nil
     var sessionTelemetry: TBenchWorkbenchSessionTelemetry? = nil
+    var taskBriefExpanded: Bool = true
 
     static func detectComposerTrigger(_ composerText: String) -> TBenchWorkbenchComposerTrigger? {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)

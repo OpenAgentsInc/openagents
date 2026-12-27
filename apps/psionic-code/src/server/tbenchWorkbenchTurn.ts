@@ -231,12 +231,16 @@ export function handleDaemonTBenchPreTurnEffect(input: {
 
     const activeBench = tbController.getActiveSession()
     const tSetupSec = Number(((Date.now() - setupStartMs) / 1000).toFixed(2))
+    const instructionText = (activeBench?.task.instruction ?? benchRes.agentPrompt ?? "")
+      .trim()
+      .slice(0, 8000)
     input.workbench.upsertSessionTelemetry(input.sessionId, {
       ...(activeBench
         ? {
             activeTaskSlug: activeBench.task.slug,
             activeTaskSuite: activeBench.task.suite,
             activeTaskDomain: activeBench.task.category,
+            ...(instructionText ? { activeTaskInstruction: instructionText } : {}),
             containerId: activeBench.containerId
           }
         : {}),
@@ -282,10 +286,12 @@ export function finalizeDaemonTBenchTurnEffect(input: {
         : undefined
     const tAgentSec = Number(((Date.now() - input.metrics.agentTurnStartMs) / 1000).toFixed(2))
 
+    const activeInstruction = active.task.instruction.trim().slice(0, 8000)
     input.binding.workbench.upsertSessionTelemetry(input.sessionId, {
       activeTaskSlug: active.task.slug,
       activeTaskSuite: active.task.suite,
       activeTaskDomain: active.task.category,
+      ...(activeInstruction ? { activeTaskInstruction: activeInstruction } : {}),
       containerId: active.containerId,
       containerState: input.pendingBenchAutoVerify ? "verifying" : "running",
       s1Rounds: zFrame?.roundsExecuted ?? 0,

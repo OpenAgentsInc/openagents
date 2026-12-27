@@ -1486,6 +1486,7 @@ private func runSelfTest(args: [String]) -> Int32 {
                 activeTaskSlug: "interleaved-vigenere",
                 activeTaskSuite: "tb4",
                 activeTaskDomain: "Security",
+                activeTaskInstruction: "You are given an interleaved Vigenere cipher in /app/data/sample_ciphertext.txt and /app/data/sample_plaintext.txt.\nRecover the interleaved key structure and implement /app/crack.py so it decrypts /app/data/target_ciphertext.txt cleanly while preserving case and all non-alphabetic characters.\nVerify your output passes all checks before finishing.",
                 containerId: "cid-selftest",
                 containerState: "verified",
                 passed: true,
@@ -1505,10 +1506,21 @@ private func runSelfTest(args: [String]) -> Int32 {
             )
             let tbPickerOk = liveMc.tbenchWorkbench.isOpen && liveMc.tbenchWorkbench.filteredTasks.count == 6
             let tbRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
+            let briefToggleRect = liveMc.rect(for: .tbenchTaskBriefToggle)
+            var briefToggleOk = !briefToggleRect.isEmpty && liveMc.tbenchWorkbench.taskBriefExpanded
+            if briefToggleOk {
+                let pt = CGPoint(x: briefToggleRect.midX, y: briefToggleRect.midY)
+                liveMc.handleMouseDown(at: pt)
+                liveMc.handleMouseUp(at: pt)
+                briefToggleOk = !liveMc.tbenchWorkbench.taskBriefExpanded
+                liveMc.handleMouseDown(at: pt)
+                liveMc.handleMouseUp(at: pt)
+                briefToggleOk = briefToggleOk && liveMc.tbenchWorkbench.taskBriefExpanded
+            }
             if !outTBenchPickerPng.isEmpty, let tbRender {
                 try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
             }
-            liveMinimalOk = liveMinimalOk && tbPickerOk && (tbRender != nil)
+            liveMinimalOk = liveMinimalOk && tbPickerOk && briefToggleOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk

@@ -107,6 +107,7 @@ final class PureGpuDesktopEngine {
         case tbenchClosePicker
         case tbenchQuickVerify
         case tbenchQuickStop
+        case tbenchTaskBriefToggle
 
         var a11yId: String {
             switch self {
@@ -172,6 +173,7 @@ final class PureGpuDesktopEngine {
             case .tbenchClosePicker: return "tbenchClosePicker"
             case .tbenchQuickVerify: return "tbenchQuickVerify"
             case .tbenchQuickStop: return "tbenchQuickStop"
+            case .tbenchTaskBriefToggle: return "tbenchTaskBriefToggle"
             }
         }
     }
@@ -918,6 +920,8 @@ final class PureGpuDesktopEngine {
             submitMinimalChatPrompt("/tbench verify")
         case .tbenchQuickStop:
             submitMinimalChatPrompt("/tbench stop")
+        case .tbenchTaskBriefToggle:
+            tbenchWorkbench.taskBriefExpanded.toggle()
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)

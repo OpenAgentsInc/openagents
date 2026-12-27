@@ -395,16 +395,54 @@ export function detectProtectedShellWriteTargetWithPredicate(
   const trimmed = command.trim()
   if (trimmed.length === 0) return undefined
 
-  // 1. Catch spaced AND unspaced redirects (`>.psionic/hooks.json`, `2>>...`, `&>...`, `>|...`)
-  const redirectRe =
-    /(?:^|[^\d>&-])(?:[12&]?>>?|>\||&>>)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&()<>]+))/g
-  let m = redirectRe.exec(trimmed)
-  while (m !== null) {
-    const target = (m[1] ?? m[2] ?? m[3] ?? "").trim()
-    if (target.length > 0 && !target.startsWith("&") && target !== "/dev/null" && isProtectedTarget(target)) {
-      return target
+  // 1. Catch spaced AND unspaced redirects ONLY outside single/double-quoted literals
+  //    (so `git log --format='<%ae>%nDate:'` or `python -c "a > b"` never false-positive as redirects)
+  let ri = 0
+  let rQuote: "'" | '"' | null = null
+  while (ri < trimmed.length) {
+    const ch = trimmed[ri]!
+    if (rQuote === "'") {
+      if (ch === "'") rQuote = null
+      ri += 1
+      continue
     }
-    m = redirectRe.exec(trimmed)
+    if (rQuote === '"') {
+      if (ch === "\\" && ri + 1 < trimmed.length) { ri += 2; continue }
+      if (ch === '"') rQuote = null
+      ri += 1
+      continue
+    }
+    if (ch === "\\" && ri + 1 < trimmed.length) { ri += 2; continue }
+    if (ch === "'" || ch === '"') { rQuote = ch; ri += 1; continue }
+    if (ch === ">") {
+      const prev = ri > 0 ? trimmed[ri - 1]! : ""
+      if (prev === "-") { ri += 1; continue }
+      let rj = ri + 1
+      if (trimmed[rj] === ">" || trimmed[rj] === "|") rj += 1
+      while (rj < trimmed.length && (trimmed[rj] === " " || trimmed[rj] === "\t")) rj += 1
+      let target = ""
+      if (trimmed[rj] === '"' || trimmed[rj] === "'") {
+        const q = trimmed[rj]!
+        rj += 1
+        const start = rj
+        while (rj < trimmed.length && trimmed[rj] !== q) {
+          if (q === '"' && trimmed[rj] === "\\" && rj + 1 < trimmed.length) rj += 2
+          else rj += 1
+        }
+        target = trimmed.slice(start, rj).trim()
+        if (rj < trimmed.length) rj += 1
+      } else {
+        const start = rj
+        while (rj < trimmed.length && !/[\s;|&()<>]/.test(trimmed[rj]!)) rj += 1
+        target = trimmed.slice(start, rj).trim()
+      }
+      if (target.length > 0 && !target.startsWith("&") && target !== "/dev/null" && isProtectedTarget(target)) {
+        return target
+      }
+      ri = rj
+      continue
+    }
+    ri += 1
   }
 
   // 2. Recursively inspect `$(...)` and backtick command substitutions

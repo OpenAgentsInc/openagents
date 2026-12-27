@@ -138,6 +138,7 @@ export class TBenchWorkbenchService {
       ...(prev?.activeTaskSlug ? { activeTaskSlug: prev.activeTaskSlug } : {}),
       ...(prev?.activeTaskSuite ? { activeTaskSuite: prev.activeTaskSuite } : {}),
       ...(prev?.activeTaskDomain ? { activeTaskDomain: prev.activeTaskDomain } : {}),
+      ...(prev?.activeTaskInstruction ? { activeTaskInstruction: prev.activeTaskInstruction } : {}),
       ...(prev?.containerId ? { containerId: prev.containerId } : {}),
       containerState: prev?.containerState ?? "idle",
       ...(prev?.passed !== undefined ? { passed: prev.passed } : {}),

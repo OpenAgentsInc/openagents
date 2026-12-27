@@ -928,13 +928,61 @@ export function detectProtectedShellWriteTarget(
     return true
   }
 
-  // Catch both spaced and unspaced output redirections (`>.psionic/x`, `echo evil>.psionic/hooks.json`, `2>>...`, `&>>...`)
-  const redirectRe = /(?:^|[^\d>&])(?:[12&]?>>?|>\||&>>)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&()<>]+))/g
-  let m = redirectRe.exec(trimmed)
-  while (m !== null) {
-    const target = (m[1] ?? m[2] ?? m[3] ?? "").trim()
-    if (target.length > 0 && !target.startsWith("&") && target !== "/dev/null" && checkTarget(target, false)) return target
-    m = redirectRe.exec(trimmed)
+  // Catch both spaced and unspaced output redirections ONLY outside single/double-quoted literals
+  // (so `git log --format='<%ae>%nDate:'` or `python -c "a > b"` never false-positive as file redirects)
+  const extractUnquotedRedirectTargets = (src: string): Array<string> => {
+    const out: Array<string> = []
+    let i = 0
+    let quote: "'" | '"' | null = null
+    while (i < src.length) {
+      const ch = src[i]!
+      if (quote === "'") {
+        if (ch === "'") quote = null
+        i += 1
+        continue
+      }
+      if (quote === '"') {
+        if (ch === "\\" && i + 1 < src.length) { i += 2; continue }
+        if (ch === '"') quote = null
+        i += 1
+        continue
+      }
+      if (ch === "\\" && i + 1 < src.length) { i += 2; continue }
+      if (ch === "'" || ch === '"') { quote = ch; i += 1; continue }
+      if (ch === ">") {
+        const prev = i > 0 ? src[i - 1]! : ""
+        if (prev === "-") { i += 1; continue }
+        let j = i + 1
+        if (src[j] === ">" || src[j] === "|") j += 1
+        while (j < src.length && (src[j] === " " || src[j] === "\t")) j += 1
+        let target = ""
+        if (src[j] === '"' || src[j] === "'") {
+          const q = src[j]!
+          j += 1
+          const start = j
+          while (j < src.length && src[j] !== q) {
+            if (q === '"' && src[j] === "\\" && j + 1 < src.length) j += 2
+            else j += 1
+          }
+          target = src.slice(start, j).trim()
+          if (j < src.length) j += 1
+        } else {
+          const start = j
+          while (j < src.length && !/[\s;|&()<>]/.test(src[j]!)) j += 1
+          target = src.slice(start, j).trim()
+        }
+        if (target.length > 0 && !target.startsWith("&") && target !== "/dev/null") {
+          out.push(target)
+        }
+        i = j
+        continue
+      }
+      i += 1
+    }
+    return out
+  }
+  for (const target of extractUnquotedRedirectTargets(trimmed)) {
+    if (checkTarget(target, false)) return target
   }
 
   for (const rawSeg of trimmed.split(/(?:\r?\n|&&|\|\||[;|])/)) {

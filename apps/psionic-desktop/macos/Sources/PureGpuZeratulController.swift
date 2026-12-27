@@ -157,23 +157,30 @@ extension PureGpuDesktopEngine {
     func enableLiveZeratul(initialCwd: String? = nil) {
         liveZeratulEnabled = true
         let env = ProcessInfo.processInfo.environment
+        let fm = FileManager.default
         let explicitCwd = initialCwd ?? env["PSIONIC_DESKTOP_CWD"]
+        let home = fm.homeDirectoryForCurrentUser.path
+        let defaultRepoPath = "\(home)/work/openagents"
+        let currentDir = fm.currentDirectoryPath
+        let currentDirHasGit = currentDir != "/" && !currentDir.isEmpty && fm.fileExists(atPath: "\(currentDir)/.git")
+        let defaultRepoHasGit = fm.fileExists(atPath: "\(defaultRepoPath)/.git")
+
         if let explicitCwd, !explicitCwd.isEmpty, explicitCwd != "/" {
             workspaceCwd = (explicitCwd as NSString).expandingTildeInPath
+        } else if currentDirHasGit {
+            // Prefer the real local git repository so git commands (`git log`, `git status`, `git diff`)
+            // work directly and are never trapped inside a `.git`-less `~/.openagents/` materialized folder.
+            workspaceCwd = (currentDir as NSString).expandingTildeInPath
+        } else if defaultRepoHasGit {
+            workspaceCwd = defaultRepoPath
         } else if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
                   let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo()
         {
-            // Keep live Zeratul daemon cwd aligned with the restored synced/mounted Fenix repo
             workspaceCwd = matDir.path
+        } else if currentDir != "/" && !currentDir.isEmpty {
+            workspaceCwd = (currentDir as NSString).expandingTildeInPath
         } else {
-            let candidateCwd = FileManager.default.currentDirectoryPath
-            if candidateCwd == "/" || candidateCwd.isEmpty {
-                let home = FileManager.default.homeDirectoryForCurrentUser.path
-                let fallback = "\(home)/work/openagents"
-                workspaceCwd = FileManager.default.fileExists(atPath: fallback) ? fallback : home
-            } else {
-                workspaceCwd = (candidateCwd as NSString).expandingTildeInPath
-            }
+            workspaceCwd = home
         }
 
         zeratulActivity = "Connecting to local Zeratul daemon..."
@@ -818,6 +825,9 @@ extension PureGpuDesktopEngine {
                 }
             } else if !sum.isEmpty {
                 zeratulActivity = sum
+                if comp.hasPrefix("tbench:") {
+                    refreshActiveTBenchSessionTelemetryAsync()
+                }
             }
 
         case "ReasoningDelta":
@@ -976,6 +986,9 @@ extension PureGpuDesktopEngine {
             if liveApprovals.isEmpty {
                 zeratulTurnStatus = "idle"
                 zeratulActivity = ""
+            }
+            if tbenchWorkbench.sessionTelemetry != nil {
+                refreshActiveTBenchSessionTelemetryAsync()
             }
 
         case "ToolCallStart":
