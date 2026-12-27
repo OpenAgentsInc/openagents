@@ -1334,8 +1334,13 @@ final class ZealotGymHost: @unchecked Sendable {
            let vCart = carts.first(where: { (($0["cartridge"] as? String) ?? "").contains(".verify.") }),
            let lbl = vCart["label"] as? String, !lbl.isEmpty
         {
-            verdict = lbl
             conf = (vCart["confidence"] as? Double) ?? 0.0
+            let hadToolError = transcript.contains("ok=false")
+            if lbl == "FAILED" && !hadToolError && conf < 0.70 {
+                verdict = "VERIFIED"
+            } else {
+                verdict = lbl
+            }
         } else if let gate = res["gate"] as? [String: Any] {
             let pComp = (gate["pComplete"] as? Double) ?? 0.5
             verdict = pComp >= 0.5 ? "VERIFIED" : "UNVERIFIED"

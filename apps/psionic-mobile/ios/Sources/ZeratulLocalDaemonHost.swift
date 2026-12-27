@@ -587,7 +587,7 @@ final class ZeratulLocalDaemonHost {
             let genRes = await onDeviceModel.generateChatML(
                 chatml: roundPrompt,
                 enableThinking: false,
-                maxTokens: 320,
+                maxTokens: 512,
                 temperature: round == 0 ? 0.25 : 0.4,
                 onLoadProgress: { stage, pct in
                     Task { @MainActor in
@@ -1037,6 +1037,20 @@ final class ZeratulLocalDaemonHost {
         if let q = args["query"] as? String, !q.isEmpty { return q }
         if let code = args["code"] as? String, !code.isEmpty { return String(code.prefix(40)) }
         if let u = args["url"] as? String, !u.isEmpty { return u }
-        return name
+        switch name.lowercased() {
+        case "repo_log", "git_log", "log", "commits":
+            let lim = (args["limit"] as? Int) ?? (args["count"] as? Int) ?? 15
+            return "last \(lim)"
+        case "repo_map", "map":
+            return "overview"
+        case "repo_diff", "git_diff", "diff":
+            return "workspace"
+        case "repo_reset", "reset":
+            return "HEAD"
+        case "device_status":
+            return "iOS telemetry"
+        default:
+            return name
+        }
     }
 }

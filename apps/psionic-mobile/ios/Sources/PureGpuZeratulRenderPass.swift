@@ -642,15 +642,23 @@ extension PureGpuZeratulViewController {
                     let sw = atlas.measureWidth(statStr, style: .monoStat)
                     pushText(statStr, x: cardX + fullW - 14 - sw, baselineY: top + 25, style: .monoStat, color: cOk, clip: scrollClip)
                     hitToolRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: 40)))
-                    for pg in n.placed {
-                        let e = atlas.entry(for: pg.scalar, style: pg.style)
-                        if e.sizePt.x > 0 && gCount < maxGlyphs {
-                            let sy = ((top + pg.y) * dpr).rounded() / dpr
-                            glyphPtr[gCount] = GlyphInstance(
-                                dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
-                                uvRect: e.uvRect, color: pg.color, clipRect: scrollClip
-                            )
-                            gCount += 1
+                    let animReveal = max(0, min(1, n.expandAnim))
+                    if animReveal > 0.02 {
+                        let bodyClip = SIMD4<Float>(scrollClip.x, max(scrollClip.y, top + 36), scrollClip.z, min(scrollClip.w, top + h - 4))
+                        if bodyClip.w > bodyClip.y + 2 {
+                            pushSlab(x: cardX + 12, y: top + 36, w: fullW - 24, h: 1, clip: bodyClip, fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.09 * animReveal), accent: cAccent, radius: 0, kind: 6, border: 0)
+                            for pg in n.placed {
+                                let e = atlas.entry(for: pg.scalar, style: pg.style)
+                                if e.sizePt.x > 0 && gCount < maxGlyphs {
+                                    let sy = ((top + pg.y) * dpr).rounded() / dpr
+                                    let c = SIMD4<Float>(pg.color.x, pg.color.y, pg.color.z, pg.color.w * animReveal)
+                                    glyphPtr[gCount] = GlyphInstance(
+                                        dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
+                                        uvRect: e.uvRect, color: c, clipRect: bodyClip
+                                    )
+                                    gCount += 1
+                                }
+                            }
                         }
                     }
                 } else if n.kind == .error {

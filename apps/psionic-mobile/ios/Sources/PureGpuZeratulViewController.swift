@@ -127,7 +127,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     struct TranscriptNode {
         let id: String
-        let kind: ItemKind
+        var kind: ItemKind
         var text: String
         var toolName: String = ""
         var toolSummary: String = ""

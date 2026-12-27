@@ -361,6 +361,21 @@ final class ZeratulPureGpuTests: XCTestCase {
             XCTAssertFalse(bogusSlugLog.content.contains("No recent commits recorded"), "repo_log must fall back cleanly instead of returning empty commits on bogus slug filter")
         }
 
+        //    (e) write ToolCallStart -> ToolCallResult must convert the running .tool node into a settled .diff card
+        vc.applyLogEntries([
+            ["seq": 9001, "type": "turn_event", "event": [
+                "_tag": "ToolCallStart", "id": "diff_conv_1", "name": "write", "summary": "demo.md", "rawArgs": "{\"path\":\"demo.md\"}"
+            ]],
+            ["seq": 9002, "type": "turn_event", "event": [
+                "_tag": "ToolCallResult", "id": "diff_conv_1", "name": "write", "ok": true,
+                "filePath": "demo.md", "preview": "--- a/demo.md\n+++ b/demo.md\n@@ -0,0 +1,2 @@\n+Line 1\n+Line 2"
+            ]]
+        ], isInitialHydration: false)
+        let convNode = vc.nodes.first(where: { $0.id == "diff_conv_1" })
+        XCTAssertEqual(convNode?.kind, .diff, "write ToolCallResult with unified diff must convert running .tool into .diff card")
+        XCTAssertEqual(convNode?.toolStatus, "ok", "Converted .diff card must not stay stuck in running spinner state")
+        XCTAssertEqual(convNode?.diffAdded, 2)
+
         // 5. JARVIS UI Navigation enabled by default, zero dock clutter at rest, real pink + 3D dog floor dock & restore
         XCTAssertEqual(cui3d_bridge_jarvis_snapshot().jarvis_enabled, 1, "JARVIS UI nav must be enabled by default")
         XCTAssertFalse(vc.shouldShowJarvisFloorDock, "3D floor dock must stay hidden at rest")

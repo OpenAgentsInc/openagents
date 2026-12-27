@@ -569,6 +569,8 @@ extension PureGpuZeratulViewController {
         let seen = firstSeenAt ?? CACurrentMediaTime()
         let cleanPath = filePath.isEmpty ? "patch.diff" : filePath
         if let idx = nodes.firstIndex(where: { $0.id == id }) {
+            nodes[idx].kind = .diff
+            nodes[idx].toolStatus = "ok"
             nodes[idx].diffFilePath = cleanPath
             nodes[idx].diffAdded = max(0, added)
             nodes[idx].diffRemoved = max(0, removed)

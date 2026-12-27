@@ -880,8 +880,9 @@ bool pmc_qwen3_generate_chatml(
     float top_p = (opts && opts->top_p > 0.0f) ? opts->top_p : 0.9f;
     float rep_pen = (opts && opts->repeat_penalty >= 1.0f) ? opts->repeat_penalty : 1.08f;
 
-    // Ensure enough context room for generation AND never truncate the trailing `<|im_start|>assistant...` suffix!
-    int32_t max_prompt = ctx->cfg.max_ctx - 192;
+    // Ensure enough context room for 512-token replies AND never truncate the trailing `<|im_start|>assistant...` suffix!
+    int32_t reserve = (ctx->cfg.max_ctx >= 1536) ? 384 : 192;
+    int32_t max_prompt = ctx->cfg.max_ctx - reserve;
     if (max_prompt < 128) max_prompt = ctx->cfg.max_ctx - 32;
     if (max_prompt < 64) max_prompt = 64;
     int32_t *prompt_ids = (int32_t *)malloc((size_t)(max_prompt + 32) * sizeof(int32_t));
