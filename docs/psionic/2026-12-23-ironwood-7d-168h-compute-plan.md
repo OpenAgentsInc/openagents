@@ -549,13 +549,31 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
       2. **`PSEC_EV_VALUE_MAX = 67,108,864` (`2^26`)** in `psionic-exec-call.c:43` caused `74` `trap:arithmetic` faults on domains (`rolling_poly_hash_10`, `sqlite_varint_page_chain`, `linear_recurrence_20`, `fibonacci_shifted`) whose Wave 1b generator used `2^53`.
       3. Only `80` steps (`160` pairs = `<8%` of 1 epoch) left `125` `trap:stack_underflow` faults (`set 0` without `push 0`; swapped `store` args).
       4. Mental-math `<think>` preambles burned `--think-budget 256` before `<exec_call>`.
-23. **Chip #2 Tassadar Wave 2 Running LIVE (`PID 1346365`, Dedicated Wide-Layer `L04..L36 + GDN`, `4,499` Exact `2^26` Pairs -> `gs://.../tassadar-pq4a-asm-v2/`):**
-    - Wave 1b's final Python parity check confirmed static SVD merging `tassadar` into `octa_b` drops `r3_80` (`47/80 → 15/80`), establishing that `Tassadar-Interface` must ship as a **dedicated hot-swappable cartridge** alongside untouched `octa_b`.
-    - Unlocked wide-layer dedicated capacity (`L04..L36 + GDN`, `240` steps × `batch_pairs = 4` = `960` pairs, `DPOP = 2.0`, `--ans-window 768`, `--max-site-rel-delta 0.12`, `--max-gdn-rel-delta 0.08`, `4,499` exact `2^26` pairs incl. `400` trap-recovery pairs & `step_060` hard negatives): already exported `step_060/240` (`sha256: a46c3ce6...`, **`margin = +2.043`, `dc = +1.82`, `dr = -0.91`, `ipo = 1.64`, `kl_ctrl = 0.0008`, `ns_res = 2.7e-08`**), with `eval_tassadar_w2_clean.sh` (`PID 1347258`, `420s` server-ready wait) auto-chained for all 6 live `--enable-exec-vm` benchmarks.
-24. **Bonus Parallel Cloud Track — Free Fireworks Serverless SFT (`$0`, `accounts/openagentsinc`, Running LIVE Simultaneously):**
-    - Built Ch. 247-blind `1,119`-train / `130`-eval Zeratul System-2 SFT corpus (`799` deduplicated shortest-passing solutions across all `24` clean-room TB 4.1 domains + `450` exact `2^26` Tassadar `exec-vm-v1` assembly examples; `seed % 100000 < 90000`).
-    - **`zeratul-glm53-flash-sft-v1` (`GLM-5.3-Flash` `320B/18B`, `glm53_flash_low`, `LoRA r=32`):** Baseline `eval/loss = 0.4868` → actively training `step 26/140` (`loss = 0.160–0.173`).
-    - **`zeratul-inkling2-small-sft-v1` (`Inkling 2 Small` `594B/17B`, `inkling2`, `LoRA r=32`):** Baseline `eval/loss = 0.4305` → actively training `step 6/140` (`loss = 0.240–0.245`).
+23. **Chip #2 Tassadar Wave 2 — COMPLETE & DIAGNOSED (`gs://.../tassadar-pq4a-asm-v2/`):**
+    - Wave 1b confirmed static SVD merging `tassadar` into `octa_b` drops `r3_80` (`47/80 → 15/80`), establishing that `Tassadar-Interface` must ship as a **dedicated hot-swappable cartridge** (or `Dragoon-Tassadar-300M` CPU sidecar!).
+    - Completed all 240 steps (`L04..L36 + GDN`, `4,499` exact `2^26` pairs) and all 6 live clean `--enable-exec-vm` benchmarks (`420s` cold-start ready wait):
+      - `clean_armA_v2_mental_novm`: **`87/100 (87.0%)`** in `76.6s` (`7/10` domains at `10/10`, `ledger_replay_16tx = 0/10`)
+      - `clean_armB_v2_cold_execvm`: `36/100` (`vm_used = 76`, `vm_ok = 37`, `vm_exact = 12`)
+      - `clean_tassadar_asm_v2_step_060`: `0/100` (`vm_ok = 13`)
+      - `clean_tassadar_asm_v2_step_120`: **`18/100`** (`vm_used = 100`, `vm_ok = 38`, `vm_exact = 18`)
+      - `clean_tassadar_asm_v2_step_180`: `11/100` (`vm_ok = 27`, `vm_exact = 8`)
+      - `clean_tassadar_asm_v2_step_240`: `8/100` (`vm_ok = 16`, `vm_exact = 8`)
+    - **Root Cause Diagnosed:** Unfrozen GDN layers drifted **`141.84%`** by `step_180` under Bounded-IPO (`--gdn-lr-mult 0.8`), degrading VM assembly coherence after `step_120` — confirming why direct CE SFT on `Dragoon-Tassadar-300M v3` (`98/100`, `100/100` zero-trap!) outperformed 35B Bounded-IPO by `+80` points!
+24. **Chip #1 Wave 17 Stage 2 + Wave 18 + Wave 19 Stage 1 — COMPLETE & ARCHIVED IN GCS:**
+    - **`Zealot-Large-350M v5-2048ctx` Stage-3 `ZLG1 FeQ8` (`gs://.../zealot-large-350m-v5-2048ctx/feq8/`):** `zealot-large-350m-gate-q8-v5.zq8` (`305.81 MB`, `maxTensorRelL2Err = 0.01831`, `sha256: c1573801...`, `act = 0.996 / cnd = 0.926` on both `{2816, 1408}`).
+    - **`Zealot-PRM v4.0-LUPI-2048` Static BO8 Showdown (`gs://.../bo8-showdown-octab/prm_bo8_v40_showdown_report.json`):** `PRM_v4.0_1408` tied `Bo2 = 98/160 (61.2%)`; **`Ensemble_v31_v32_v40` hit new all-time ensemble record `AUC = 0.8154, Brier = 0.1954`** (`Ensemble_LUPI_v31_v40` `Bo8 = 96/160`).
+    - **`Zealot-Embed-Code v4` (`gs://.../zealot-embed-v4/`):** Trained `4,000` steps on `v5-2048ctx step 245k`, exported `zealot-embed-350m-v4-q8.zq8` (`305,782,848 B`, `sha256: 1f6678e29b74...`) — **NEW ALL-TIME `R@5` RECORD `78.12%` at `768d half_1408` / `77.73%` at `1024d half_1408`!**
+    - **REAL 10-Cartridge `Zealot-Large-350M v5-2048ctx` Dual-Width `{2816, 1408}` Fleet (`gs://.../cartridges-v3.6-350m-v5/`, `1,067.9s`):** Fixed hardcoded `v2-step90000` trunk path from Wave 18 so all 10 `Null(U_benign)` rank-16 cartridges trained cleanly on `oa.zealot.large-350m.v5-2048ctx-step245000`:
+      - **NEW ALL-TIME 10-CARTRIDGE ORTHOGONALITY RECORD:** **`maxAbsPairwiseCos = 0.09385`, `meanAbsPairwiseCos = 0.01081`** (`1.75×` cleaner than `v2`'s `0.1642`!).
+      - **7/10 cartridges at `1.0000` (`100.0%`) on BOTH `{2816, 1408}`:** `flag-sec` (`2650a08d...`), `meta-attn` (`786e01e7...`), `verify` (`98d5418a...`), `route` (`138f7666...`), `flag-lint` (`e952a747...`), `select` (`5f676332...`), `exec-route` (`93c24314...`); plus **`span = 0.8111 / 0.8110`** (`d1d2991a...`), **`flag-bug = 0.7881 / 0.7888`** (`735b607e...`), **`evidence = 0.7051 / 0.7324`** (`fc2b4b72...`).
+25. **Chip #1 Wave 19 Stage 2 LIVE (`PID 1732118`, `Dragoon-Tassadar-300M v4` — `100/100` Push + General `W4` Compilation -> `gs://.../dragoon-tassadar-300m-v4/`):**
+    - Warm-started from `98/100` `Dragoon-Tassadar-300M v3` (`seq_len = 1280`, `4,500` steps) on **`7,200` train + `300` val** (`4,000` Tassadar-Hard v2 + `+1,000` extra `diff_hunk_offsets_hard` `seeds 40000..40999` + `+2,500` verified `2^26` diverse W4 tasks, holding out `200` unseen general W4 tasks), auto-chained into `DQ8V0001` export + live 200-problem eval (`Tassadar-Hard-100 v2` + `100` unseen W4 tasks across `{2816, 1408}`) + GCS upload.
+26. **Chip #2 Tassadar Wave 3 LIVE (`PID 1369834`, QSA-Only Zero-GDN-Drift `pq4a-tassadar-qsa-v3` -> `gs://.../tassadar-pq4a-sft-v3/`):**
+    - Locks GDN completely frozen (`--gdn-lr-mult 0.0`, `L04..L36`, `DPOP = 3.0`, `max-site-rel-delta = 0.05`, `120` steps saving `step_040/080/120`, `ns_res = 3.04e-08`), auto-chained into live `--enable-exec-vm` clean 100-problem `Tassadar-Hard-100 v2` evals and GCS upload.
+27. **Bonus Parallel Cloud Track — Free Fireworks Serverless SFT (`$0`, `accounts/openagentsinc`, Resumed & Detached via `nohup`):**
+    - Both runs survived a chat interruption with durable `MANAGED_DURABLE` Fireworks DCP checkpoints (`dcp_save_interval` hardened `35 → 15` steps):
+    - **`zeratul-glm53-flash-sft-v1` (`GLM-5.3-Flash` `320B/18B`, `ts-7eb3b488...`, PID `42164`):** Held-out loss plunged **`0.4868 → 0.191`** at durable `step-70`; resumed seamlessly from `step-70` and actively at **`step 82/140`** (`ce_loss = 0.097–0.139`, `ppl = 1.102`).
+    - **`zeratul-inkling2-small-sft-v1` (`Inkling 2 Small` `594B/17B`, `ts-709ecdd2...`, PID `42166`):** Resumed seamlessly from durable `step-35` and actively at **`step 41/140`** (`ce_loss = 0.097`, `ppl = 1.102`).
 
 
 
