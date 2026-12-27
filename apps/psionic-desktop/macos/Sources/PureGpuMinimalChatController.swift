@@ -1026,23 +1026,16 @@ extension PureGpuDesktopEngine {
             }
             return ""
         }()
-        let briefLines: [String] = (hasActiveTelemetryBar && tbenchWorkbench.taskBriefExpanded && !resolvedBriefText.isEmpty)
+        let briefLines: [String] = (hasActiveTelemetryBar && !resolvedBriefText.isEmpty)
             ? cachedZeronWrappedLines(
                 cacheKey: "tbench_brief:\(activeTelemetry?.activeTaskSlug ?? "")",
                 text: resolvedBriefText,
-                maxW: max(colW - 34, 160),
+                maxW: max(colW - 28, 160),
                 style: .sansSmall,
                 maxLines: 600
             )
             : []
-        let briefLineH: Float = 17.5
-        let briefLabelH: Float = 20.0
-        let briefViewportH: Float = briefLines.isEmpty
-            ? 0
-            : min(Float(briefLines.count) * briefLineH + 12.0, 108.0)
-        let briefTotalH: Float = briefLines.isEmpty ? 0 : (1.0 + briefLabelH + briefViewportH + 4.0)
-        let telemetryCardH: Float = 32.0 + briefTotalH
-        let telemetryBarH: Float = hasActiveTelemetryBar ? (telemetryCardH + 6.0) : 0
+        let telemetryBarH: Float = hasActiveTelemetryBar ? 38.0 : 0
         let composerAreaH: Float = max(106, minimalChat.zeronComposerH + 56)
         let streamTop: Float = topH + 10 + telemetryBarH
         let streamBottom: Float = vh - composerAreaH
@@ -1051,26 +1044,18 @@ extension PureGpuDesktopEngine {
         let effectiveStreamClipBottom = activePopoverTopY.map { min(streamBottom, max(streamTop, $0 - 6)) } ?? streamBottom
         let streamClip = SIMD4<Float>(colX - 14, streamTop, colX + colW + 14, effectiveStreamClipBottom)
 
-        // Pinned Active Terminal-Bench Telemetry Strip + Scrollable Task Brief (exact instruction told to the agent)
+        // Slim 32pt Active Terminal-Bench Telemetry Strip (Verify / Stop); Task Brief itself lives inside the scrollable transcript!
         if hasActiveTelemetryBar, let tel = activeTelemetry, let slug = tel.activeTaskSlug {
             let barY = topH + 6
             let hdrH: Float = 32
             let statusCol: SIMD4<Float> = (tel.passed == true) ? ZeronDark.success : (tel.passed == false ? ZeronDark.danger : ZeronDark.accent)
-            pushSlab(colX, barY, colW, telemetryCardH, fullClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(statusCol, 0.36 * fadeA), 9, 0, 0, 12, 0, 0, 0.85, 0)
+            pushSlab(colX, barY, colW, hdrH, fullClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(statusCol, 0.36 * fadeA), 9, 0, 0, 12, 0, 0, 0.85, 0)
             pushSlab(colX + 10, barY + 9, 14, 14, fullClip, .zero, ZeronDark.withAlpha(statusCol, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
 
             let stopW: Float = 44
             let verW: Float = 50
-            let briefBtnW: Float = 56
             let stopX = colX + colW - 8 - stopW
             let verX = stopX - 6 - verW
-            let briefBtnX = verX - 6 - briefBtnW
-
-            let briefHov = currentHoveredHit == .tbenchTaskBriefToggle
-            pushSlab(briefBtnX, barY + 5, briefBtnW, 22, fullClip, ZeronDark.withAlpha(tbenchWorkbench.taskBriefExpanded ? ZeronDark.selectedWash : (briefHov ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 6, 0, briefHov ? 0.3 : 0, 12, 0, 0, 0.75, 0)
-            pushText("Brief", briefBtnX + 9, barY + 19.5, .sansSmall, ZeronDark.withAlpha(tbenchWorkbench.taskBriefExpanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
-            pushSlab(briefBtnX + briefBtnW - 15, barY + 10, 11, 11, fullClip, .zero, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, tbenchWorkbench.taskBriefExpanded ? (Float.pi * 0.5) : 0, 0, 0)
-            registerHit(.tbenchTaskBriefToggle, briefBtnX, barY + 5, briefBtnW, 22, .button, "Toggle Terminal-Bench task brief")
 
             pushSlab(verX, barY + 5, verW, 22, fullClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 6, 0, currentHoveredHit == .tbenchQuickVerify ? 0.35 : 0, 12, 0, 0, 0.75, 0)
             pushText("Verify", verX + (verW - atlas.measureWidth("Verify", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
@@ -1098,62 +1083,8 @@ extension PureGpuDesktopEngine {
                 statParts.append(String(format: "Cache %.0f%%", cache))
             }
             let statLine = statParts.joined(separator: " · ")
-            let statClip = SIMD4<Float>(colX + 28, barY, briefBtnX - 8, barY + hdrH)
+            let statClip = SIMD4<Float>(colX + 28, barY, verX - 8, barY + hdrH)
             pushText(statLine, colX + 28, barY + 20, .monoStat, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), statClip, 0)
-
-            // Scrollable Task Brief body showing the exact prompt/instruction told to the agent
-            if !briefLines.isEmpty {
-                let divY = barY + hdrH
-                pushSlab(colX + 1, divY, colW - 2, 1, fullClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
-
-                let lblY = divY + 15.0
-                let domSuffix = tel.activeTaskDomain.map { " · \($0)" } ?? ""
-                let briefHeader = "Task prompt given to agent\(domSuffix)"
-                pushText(briefHeader, colX + 12, lblY, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), fullClip, 0)
-
-                let vpTop = divY + briefLabelH
-                let contentH = Float(briefLines.count) * briefLineH + 12.0
-                let maxBriefScroll = max(0.0, contentH - briefViewportH)
-                let briefKey = "tbench_task_brief"
-                var st = minimalChat.zeronInnerScrolls[briefKey] ?? PureGpuMinimalChatState.ZeronInnerScrollState(
-                    scrollY: 0,
-                    maxScrollY: maxBriefScroll,
-                    isFollowingTail: false,
-                    rect: .zero
-                )
-                st.maxScrollY = maxBriefScroll
-                st.scrollY = max(0.0, min(maxBriefScroll, st.scrollY))
-                st.rect = maxBriefScroll > 0.5
-                    ? CGRect(x: CGFloat(colX), y: CGFloat(vpTop), width: CGFloat(colW), height: CGFloat(briefViewportH))
-                    : .zero
-                minimalChat.zeronInnerScrolls[briefKey] = st
-
-                if maxBriefScroll > 0.5 {
-                    let hint = "\(briefLines.count) lines · scroll"
-                    let hw = atlas.measureWidth(hint, style: .monoStat)
-                    pushText(hint, colX + colW - 12 - hw, lblY, .monoStat, ZeronDark.withAlpha(ZeronDark.textDisabled, fadeA), fullClip, 0)
-                }
-
-                let briefClip = SIMD4<Float>(colX + 10, vpTop + 1, colX + colW - 14, vpTop + briefViewportH - 2)
-                let firstIdx = max(0, Int(floor((st.scrollY - 6.0) / briefLineH)) - 1)
-                let lastIdx = min(briefLines.count, Int(ceil((st.scrollY + briefViewportH) / briefLineH)) + 1)
-                if firstIdx < lastIdx {
-                    for li in firstIdx..<lastIdx {
-                        let ly = vpTop + 15.0 + Float(li) * briefLineH - st.scrollY
-                        if ly < briefClip.y - 16.0 || ly - 16.0 > briefClip.w { continue }
-                        pushText(briefLines[li], colX + 12, ly, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, 0.94 * fadeA), briefClip, 0)
-                    }
-                }
-
-                if maxBriefScroll > 0.5 {
-                    let trackTop = vpTop + 4.0
-                    let trackH = max(10.0, briefViewportH - 8.0)
-                    let thumbH = max(18.0, trackH * (briefViewportH / max(contentH, 1.0)))
-                    let scrollFrac = st.scrollY / max(maxBriefScroll, 0.001)
-                    let thumbY = trackTop + (trackH - thumbH) * scrollFrac
-                    pushSlab(colX + colW - 6.0, thumbY, 3.0, thumbH, fullClip, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
-                }
-            }
         }
 
         func syntaxColor(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
@@ -1341,6 +1272,7 @@ extension PureGpuDesktopEngine {
                 copiedAt: Double?
             )
             case activityGroup(ZeronActivityGroupData)
+            case tbenchTaskBrief(slug: String, domain: String?, lines: [String], expanded: Bool)
             case errorLine(text: String)
             case lockPrompt(ZeratulLockConflictPrompt)
             case approvalCard(index: Int, approval: ZeratulLiveApproval)
@@ -1387,12 +1319,30 @@ extension PureGpuDesktopEngine {
             if let lp = lockConflictPrompt {
                 nodes.append(.lockPrompt(lp))
             }
+            var insertedTaskBrief = false
+            let canInsertTaskBrief = (hasActiveTelemetryBar && !briefLines.isEmpty && activeTelemetry?.activeTaskSlug != nil)
+            let briefSlug = activeTelemetry?.activeTaskSlug ?? ""
+            let briefDomain = activeTelemetry?.activeTaskDomain
+            let lastTBenchUserIdx: Int? = canInsertTaskBrief ? zeratulItems.lastIndex(where: {
+                guard $0.kind == .user else { return false }
+                let lt = $0.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return lt.hasPrefix("/tbench ") || lt.hasPrefix("/bench ") || lt.hasPrefix("tbench ")
+            }) : nil
+            if canInsertTaskBrief && lastTBenchUserIdx == nil {
+                nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, lines: briefLines, expanded: tbenchWorkbench.taskBriefExpanded))
+                insertedTaskBrief = true
+            }
+
             var zIdx = 0
             while zIdx < zeratulItems.count {
                 let item = zeratulItems[zIdx]
                 switch item.kind {
                 case .user:
                     nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
+                    if canInsertTaskBrief && !insertedTaskBrief && zIdx == lastTBenchUserIdx {
+                        nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, lines: briefLines, expanded: tbenchWorkbench.taskBriefExpanded))
+                        insertedTaskBrief = true
+                    }
                     zIdx += 1
                 case .assistant:
                     // Skip whitespace-only intermediate assistant chunks (e.g. "\n\n" emitted before a tool call)
@@ -1503,6 +1453,12 @@ extension PureGpuDesktopEngine {
                 let h = measureZeronActivityGroup(group)
                 measuredHeights.append(h)
                 totalContentH += h + 12
+            case .tbenchTaskBrief(_, _, let lines, let expanded):
+                let hdrH: Float = 32.0
+                let bodyH: Float = (expanded && !lines.isEmpty) ? (1.0 + Float(lines.count) * 18.0 + 18.0) : 0.0
+                let h = hdrH + bodyH
+                measuredHeights.append(h)
+                totalContentH += h + 14
             case .errorLine(let txt):
                 let toks = makeProseTokens(txt)
                 let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
@@ -1551,6 +1507,7 @@ extension PureGpuDesktopEngine {
             let stepGap: Float
             switch node {
             case .activityGroup: stepGap = 12
+            case .tbenchTaskBrief: stepGap = 14
             case .errorLine: stepGap = 14
             default: stepGap = msgGap
             }
@@ -1771,6 +1728,46 @@ extension PureGpuDesktopEngine {
                     pushText: pushText,
                     registerHit: registerHit
                 )
+
+            case .tbenchTaskBrief(let slug, let domain, let lines, let expanded):
+                // In-stream collapsible Task Brief card (scrolls naturally with chat; NOT stickied to top!)
+                let hdrH: Float = 32.0
+                let isHov = (currentHoveredHit == .tbenchTaskBriefToggle)
+                pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(isHov ? ZeronDark.borderStrong : ZeronDark.border, fadeA), 10, 0, 0, 12, 0, 0, 0.85, 0)
+                if expanded {
+                    pushSlab(colX + 1, curY + 1, colW - 2, hdrH - 1, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), .zero, 9, 0, 0, 12, 0, 0, 0, 0)
+                }
+                pushSlab(colX + 10, curY + 9, 14, 14, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.document.rawValue, 0, 0, 0)
+
+                let domSuffix = domain.map { " · \($0)" } ?? ""
+                let hdrTitle = "Task prompt · \(slug)\(domSuffix)"
+                let lineCountLbl = "\(lines.count) lines"
+                let countW = atlas.measureWidth(lineCountLbl, style: .monoStat)
+                let chevX = colX + colW - 20.0
+                let countX = chevX - 8.0 - countW
+                let hdrClip = SIMD4<Float>(max(streamClip.x, colX + 28), max(streamClip.y, curY), min(streamClip.z, countX - 8), min(streamClip.w, curY + hdrH))
+                pushText(hdrTitle, colX + 30, curY + 20.0, .sansSmall, ZeronDark.withAlpha(isHov || expanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), hdrClip, 0)
+                let countClip = SIMD4<Float>(max(streamClip.x, countX - 2), max(streamClip.y, curY), min(streamClip.z, chevX - 4), min(streamClip.w, curY + hdrH))
+                pushText(lineCountLbl, countX, curY + 20.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), countClip, 0)
+                pushSlab(chevX, curY + 10, 12, 12, streamClip, .zero, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, expanded ? (Float.pi * 0.5) : 0, 0, 0)
+                registerHit(.tbenchTaskBriefToggle, colX, curY, colW, hdrH, .button, "Toggle task prompt brief")
+
+                if expanded && !lines.isEmpty {
+                    let divY = curY + hdrH
+                    pushSlab(colX + 1, divY, colW - 2, 1, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+                    let bodyClip = SIMD4<Float>(
+                        max(streamClip.x, colX + 10),
+                        max(streamClip.y, divY + 4),
+                        min(streamClip.z, colX + colW - 10),
+                        min(streamClip.w, curY + nodeH - 4)
+                    )
+                    for (li, line) in lines.enumerated() {
+                        let ly = divY + 22.0 + Float(li) * 18.0
+                        if ly < bodyClip.y - 18.0 { continue }
+                        if ly - 18.0 > bodyClip.w { break }
+                        pushText(line, colX + 14, ly, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, 0.94 * fadeA), bodyClip, 0)
+                    }
+                }
 
             case .errorLine(let txt):
                 pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.45 * fadeA), 10, 0, 0, 12, 0, 0, 0.85, 0)
