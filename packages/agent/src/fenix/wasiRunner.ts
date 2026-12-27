@@ -268,7 +268,7 @@ export class FenixWasiRuntime {
       for (const relPath of activePaths) {
         const res = request.namespace.resolve(relPath, false)
         if (res.status !== "ok") continue
-        const data = request.workspace.readFile(relPath, branchId)
+        const data = request.workspace.readBytes(relPath, branchId)
         if (data === undefined) continue
         const buf = Buffer.from(data)
         const target = path.join(stageDir, relPath)

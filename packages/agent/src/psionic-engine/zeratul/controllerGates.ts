@@ -1,0 +1,260 @@
+/**
+ * Task-neutral Zeratul Turn Controller Gates (`controllerGates.ts`).
+ *
+ * Addresses the 3 concrete engineering failure modes observed in the `RealRepo-12` baseline:
+ *   1. Trailing-colon / no-tool intent auto-nudge (`detectIncompleteActionAnnouncement`),
+ *   2. Hard canonical duplicate-probe short-circuit (`canonicalizeZeratulProbeSignature`),
+ *   3. Immediate post-verification `[VERIFIED_GREEN]` wrap-up gate (`isPostEditTestOrTypecheckCommand`).
+ */
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+
+const MASKED_VERIFY_RE =
+  /(?:\|\|\s*(?:true|:)\b|;\s*(?:true|:|exit\s+0)\s*$|2>\s*\/dev\/null\s*\|\|\s*true)/i
+
+const READ_ONLY_BASH_LEADING_RE =
+  /^(?:ls|cat|head|tail|sed\s+-n|awk|wc|rg|grep|egrep|fgrep|find|stat|file|pwd|echo|printf|which|type|git\s+(?:status|log|diff|show|branch|rev-parse|ls-files|grep)|jq|tr|cut|sort|uniq|xxd|hexdump|od|strings|shasum|sha256sum|md5|df|du|ps|uname|env|printenv)\b/i
+
+const MUTATING_BASH_CUE_RE =
+  /(?:(?:^|[^0-9>&])>>?\s*(?!\/dev\/null)|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|tee|dd|patch|git\s+(?:add|commit|push|reset|checkout|switch|merge|rebase|stash|clean|apply|cherry-pick)|sed\s+-i|perl\s+-i|npm\s+install|pnpm\s+install|pip\s+install|apt(?:-get)?\s+install|brew\s+install)\b)/i
+
+function isReadOnlyBashForProbe(cmd: string): boolean {
+  const trimmed = cmd.trim()
+  if (trimmed.length === 0) return false
+  if (MUTATING_BASH_CUE_RE.test(trimmed)) return false
+  return READ_ONLY_BASH_LEADING_RE.test(trimmed)
+}
+
+export const NO_TOOL_INTENT_MAX_NUDGES_PER_TURN = 2
+
+export const NO_TOOL_INTENT_NUDGE_DIRECTIVE =
+  "You announced an action without emitting a tool call. Emit the exact tool call now, or write your complete final answer citing verified facts."
+
+const LEADING_ACTION_ANNOUNCEMENT_RE =
+  /^(?:Reading|Inspecting|Checking|Searching|Running|Editing|Writing|Opening|Looking|Verifying|Grepping|Finding|Listing|Examining|Fetching|Executing|Testing|Let me|I(?:'ll| will| am going to| need to| still need to)|Now I(?:'ll| will)|Next,?\s*I(?:'ll| will)|Next\b|Now\b|First\b)\b/i
+
+const TRAILING_ACTION_SENTENCE_RE =
+  /(?:^|[.!?\n]\s*)(?:Let me|I(?:'ll| will| am going to| need to| still need to)|Now I(?:'ll| will)|Next,?\s*I(?:'ll| will)|Reading|Inspecting|Checking|Searching|Running|Opening|Looking at|Verifying|Grepping|Examining)\b[^.!?\n]{2,180}(?::|\.\.\.|…|\.)?\s*$/i
+
+const FINAL_REPORT_STRUCTURE_RE =
+  /(?:\n\|[-:\s|]+\|\n|\b(?:Summary|Conclusion|Findings|Verified|Result|Answer)\s*:)/i
+
+/**
+ * Detects when an assistant response ends by announcing an upcoming inspection/tool action
+ * (e.g. `"Reading the definition range directly:"`, `"Let me check ..."`) without emitting
+ * a tool call or providing a complete final answer. Strictly task-neutral.
+ */
+export function detectIncompleteActionAnnouncement(assistantText: string): boolean {
+  const trimmed = assistantText.trim()
+  if (trimmed.length === 0) return false
+  // Complete fenced code blocks or long structured final reports are never premature stops
+  if (trimmed.endsWith("```")) return false
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  if (lines.length === 0) return false
+  const lastLine = lines[lines.length - 1]!
+
+  if (lastLine.endsWith(":")) {
+    if (LEADING_ACTION_ANNOUNCEMENT_RE.test(lastLine)) {
+      return true
+    }
+    if (trimmed.length < 700 && !FINAL_REPORT_STRUCTURE_RE.test(trimmed)) {
+      return true
+    }
+  }
+
+  if (
+    trimmed.length < 520 &&
+    !trimmed.includes("```") &&
+    !FINAL_REPORT_STRUCTURE_RE.test(trimmed) &&
+    TRAILING_ACTION_SENTENCE_RE.test(trimmed)
+  ) {
+    return true
+  }
+
+  return false
+}
+
+const ARGS_RECORD_SCHEMA = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+
+function normalizePathArg(raw: string): string {
+  const trimmed = raw.trim().replace(/\\/g, "/")
+  return trimmed.replace(/^\.\//, "").replace(/\/+$/, "") || "."
+}
+
+function stableNormalizeValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.replace(/\s+/g, " ").trim()
+  }
+  if (Array.isArray(value)) {
+    return value.map(stableNormalizeValue)
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[key]
+      if (v !== undefined && v !== null && v !== "") {
+        out[key] = stableNormalizeValue(v)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+export interface CanonicalZeratulProbe {
+  readonly toolName: string
+  readonly signature: string
+  readonly summary: string
+}
+
+/**
+ * Produces a canonical session-level deduplication signature for read-only probe tools
+ * (`read`, `grep`, `glob`, `list`, `exec_vm`, and read-only `bash`).
+ * Returns `undefined` for mutating tools (`edit`, `write`, mutating `bash`, etc.).
+ */
+export function canonicalizeZeratulProbeSignature(
+  toolName: string,
+  rawArgs: string | undefined
+): CanonicalZeratulProbe | undefined {
+  const lower = toolName.trim().toLowerCase()
+  const parsedOpt = rawArgs ? Schema.decodeUnknownOption(ARGS_RECORD_SCHEMA)(rawArgs) : Option.none()
+  const args: Record<string, unknown> = Option.isSome(parsedOpt) ? parsedOpt.value : {}
+
+  if (lower === "read" || lower === "read_file") {
+    const rawPath =
+      (typeof args["filePath"] === "string" && args["filePath"]) ||
+      (typeof args["file_path"] === "string" && args["file_path"]) ||
+      (typeof args["path"] === "string" && args["path"]) ||
+      (typeof args["TargetFile"] === "string" && args["TargetFile"]) ||
+      ""
+    const batch = Array.isArray(args["paths"])
+      ? (args["paths"] as Array<unknown>)
+          .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+          .map(normalizePathArg)
+          .sort()
+      : []
+    const start =
+      typeof args["offset"] === "number"
+        ? args["offset"]
+        : typeof args["startLine"] === "number"
+          ? args["startLine"]
+          : typeof args["start_line"] === "number"
+            ? args["start_line"]
+            : typeof args["StartLine"] === "number"
+              ? args["StartLine"]
+              : 1
+    const limit =
+      typeof args["limit"] === "number"
+        ? args["limit"]
+        : typeof args["maxLines"] === "number"
+          ? args["maxLines"]
+          : undefined
+    const end =
+      typeof args["endLine"] === "number"
+        ? args["endLine"]
+        : typeof args["end_line"] === "number"
+          ? args["end_line"]
+          : typeof args["EndLine"] === "number"
+            ? args["EndLine"]
+            : limit !== undefined
+              ? start + limit - 1
+              : 160
+    const target = rawPath ? normalizePathArg(rawPath) : batch.join(",")
+    if (!target) return undefined
+    return {
+      toolName: "read",
+      signature: `read:${JSON.stringify({ target, start, end })}`,
+      summary: `${target}:${start}-${end}`
+    }
+  }
+
+  if (lower === "grep" || lower === "rg") {
+    const pattern = String(args["pattern"] ?? args["query"] ?? args["Query"] ?? "").trim()
+    if (!pattern) return undefined
+    const rawTarget = String(
+      args["path"] ?? args["SearchPath"] ?? args["include"] ?? args["glob"] ?? "."
+    )
+    const target = normalizePathArg(rawTarget)
+    const include = typeof args["include"] === "string" ? args["include"].trim() : ""
+    const caseInsensitive = Boolean(args["caseInsensitive"] ?? args["ignoreCase"] ?? args["i"])
+    return {
+      toolName: "grep",
+      signature: `grep:${JSON.stringify({ pattern, target, include, caseInsensitive })}`,
+      summary: `grep("${pattern.slice(0, 60)}", ${target})`
+    }
+  }
+
+  if (lower === "glob" || lower === "list" || lower === "ls") {
+    const pattern = String(args["pattern"] ?? args["glob"] ?? "*").trim()
+    const target = normalizePathArg(String(args["path"] ?? args["dir"] ?? "."))
+    return {
+      toolName: lower === "glob" ? "glob" : "list",
+      signature: `glob:${JSON.stringify({ pattern, target })}`,
+      summary: `${lower}("${pattern.slice(0, 50)}", ${target})`
+    }
+  }
+
+  if (lower === "exec_vm" || lower === "tassadar") {
+    const normalized = stableNormalizeValue(args)
+    const sig = JSON.stringify(normalized)
+    if (sig === "{}") return undefined
+    return {
+      toolName: "exec_vm",
+      signature: `exec_vm:${sig}`,
+      summary: `exec_vm(${sig.slice(0, 80)})`
+    }
+  }
+
+  if (lower === "bash" || lower === "shell") {
+    const cmd = String(args["command"] ?? args["cmd"] ?? "").replace(/\s+/g, " ").trim()
+    if (!cmd || !isReadOnlyBashForProbe(cmd)) return undefined
+    return {
+      toolName: "bash",
+      signature: `bash_ro:${cmd}`,
+      summary: cmd.slice(0, 90)
+    }
+  }
+
+  return undefined
+}
+
+export function formatDuplicateProbeBlockedMessage(input: {
+  readonly priorRound: number
+  readonly summary: string
+  readonly outputExcerpt?: string | undefined
+}): string {
+  const base =
+    `[DUPLICATE_PROBE_BLOCKED] Already ran this exact query in round #${input.priorRound}; ` +
+    `inspect a DIFFERENT path/line range or synthesize from existing observations.`
+  const excerpt = input.outputExcerpt?.trim() ?? ""
+  if (excerpt.length === 0) return base
+  return `${base}\n\nCached observation from round #${input.priorRound} (${input.summary}):\n${excerpt.slice(0, 500)}`
+}
+
+const REAL_TEST_OR_TYPECHECK_RE =
+  /\b(?:vitest|tsc\b|tsgo\b|coax\s+test|coax\s+mutate|cargo\s+test|cargo\s+check|pytest|go\s+test|jest|bun\s+test|swift\s+test|pnpm(?:\s+--dir\s+\S+)?\s+(?:check|test|typecheck|verify)|npm\s+(?:run\s+)?(?:check|test|typecheck)|python3?\s+-m\s+(?:pytest|unittest)|mypy|pyright|oxlint|eslint)\b/i
+
+/**
+ * Matches real test / typecheck / verifier commands (never masked exit codes like `|| true`).
+ */
+export function isPostEditTestOrTypecheckCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return false
+  if (MASKED_VERIFY_RE.test(trimmed)) return false
+  return REAL_TEST_OR_TYPECHECK_RE.test(trimmed)
+}
+
+export function formatVerifiedGreenBanner(input: {
+  readonly command: string
+  readonly editEpoch: number
+  readonly verifyEpoch: number
+}): string {
+  return (
+    `[VERIFIED_GREEN] Post-edit verification (\`${input.command}\`, v${input.verifyEpoch}) exited 0 cleanly after e${input.editEpoch}. ` +
+    `Stop exploring and emit your concise verified final summary immediately with NO tool calls (unless a new failure appears).`
+  )
+}

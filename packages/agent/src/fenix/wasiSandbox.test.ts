@@ -381,6 +381,7 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
       namespace: ns,
       args: ["-r", "data/package.json", ".name"]
     })
+    expect(queryRes.stderr).toBe("")
     expect(queryRes.ok).toBe(true)
     expect(queryRes.exitCode).toBe(0)
     expect(queryRes.stdout.trim()).toBe(parsedPkg.name)
@@ -419,5 +420,182 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
     expect(roRes.ok).toBe(false)
     expect(roRes.trapKind).toBe("readonly_mount_violation")
     expect(ws.readFile("data/blocked.txt", "jq-write")).toBeUndefined()
+  })
+
+  it("executes the real compiled wasm32-wasi rg.wasm PMW1 cartridge for regex search over ro:/rw: Fenix cowfs mounts (#15112)", async () => {
+    const rgWasmPath = path.resolve(import.meta.dirname, "../../../../runtime/local/fenix/cartridges/rg.wasm")
+    const rgWasmBytes = new Uint8Array(await fsp.readFile(rgWasmPath))
+    expect(rgWasmBytes.byteLength).toBeGreaterThan(20_000)
+    const rgSha = sha256Hex(rgWasmBytes)
+
+    const kp = makeEd25519Keypair()
+    const signedPmw1 = encodeSignedPmw1Cartridge({
+      metadata: {
+        id: "rg.wasm",
+        version: "1.0.0",
+        requiredExports: ["memory", "_start"],
+        abi: "wasi_snapshot_preview1"
+      },
+      wasmBytes: rgWasmBytes,
+      privateKey: kp.privateKey,
+      rawPublicKey32: kp.rawPublicKey32
+    })
+
+    const ws = new FenixCowfsWorkspace({
+      "src/policy.ts": "export const FENIX_MOUNT_RO = 1\nexport const FENIX_MOUNT_RW = 2\n",
+      "src/sub/driver.ts": "// Tassadar Tier-0A bridge\nexport function runTassadar() { return 508 }\n"
+    })
+    const ns = new FenixNamespace()
+    ns.mount("ro:src", "src")
+    ns.mount("rw:out", "out")
+
+    const runtime = new FenixWasiRuntime()
+
+    // 1. Extended regex search across recursive ro:src tree
+    const searchRes = await runtime.run({
+      cartridgeId: "rg.wasm",
+      source: signedPmw1,
+      expectedSha256: rgSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      namespace: ns,
+      args: ["-n", "FENIX_MOUNT_(RO|RW)|runTassadar", "src"]
+    })
+    expect(searchRes.ok).toBe(true)
+    expect(searchRes.exitCode).toBe(0)
+    expect(searchRes.stdout).toContain("src/policy.ts:1:export const FENIX_MOUNT_RO = 1")
+    expect(searchRes.stdout).toContain("src/policy.ts:2:export const FENIX_MOUNT_RW = 2")
+    expect(searchRes.stdout).toContain("src/sub/driver.ts:2:export function runTassadar() { return 508 }")
+
+    // 2. Write match count summary into isolated cowfs branch under rw:out
+    ws.forkBranch("rg-report")
+    const outRes = await runtime.run({
+      cartridgeId: "rg.wasm",
+      source: signedPmw1,
+      expectedSha256: rgSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "rg-report",
+      namespace: ns,
+      args: ["-c", "-i", "-o", "out/counts.txt", "tassadar", "src"]
+    })
+    expect(outRes.ok).toBe(true)
+    expect(outRes.writes).toEqual(["out/counts.txt"])
+    expect(Buffer.from(ws.readFile("out/counts.txt", "rg-report") ?? []).toString("utf8").trim()).toBe(
+      "src/sub/driver.ts:2"
+    )
+    expect(ws.readFile("out/counts.txt")).toBeUndefined()
+
+    // 3. Attempting to write -o inside ro:src fails closed
+    const roDeny = await runtime.run({
+      cartridgeId: "rg.wasm",
+      source: signedPmw1,
+      expectedSha256: rgSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "rg-report",
+      namespace: ns,
+      args: ["-l", "-o", "src/escape.txt", "FENIX_MOUNT", "src"]
+    })
+    expect(roDeny.ok).toBe(false)
+    expect(roDeny.trapKind).toBe("readonly_mount_violation")
+    expect(ws.readFile("src/escape.txt", "rg-report")).toBeUndefined()
+  })
+
+  it("executes the real compiled SQLite3 3.49.1 wasm32-wasi sqlite3.wasm PMW1 cartridge over ro:/rw: Fenix cowfs mounts (#15112)", async () => {
+    const sqlWasmPath = path.resolve(
+      import.meta.dirname,
+      "../../../../runtime/local/fenix/cartridges/sqlite3.wasm"
+    )
+    const sqlWasmBytes = new Uint8Array(await fsp.readFile(sqlWasmPath))
+    expect(sqlWasmBytes.byteLength).toBeGreaterThan(200_000)
+    const sqlSha = sha256Hex(sqlWasmBytes)
+
+    const kp = makeEd25519Keypair()
+    const signedPmw1 = encodeSignedPmw1Cartridge({
+      metadata: {
+        id: "sqlite3.wasm",
+        version: "3.49.1",
+        requiredExports: ["memory", "_start"],
+        abi: "wasi_snapshot_preview1"
+      },
+      wasmBytes: sqlWasmBytes,
+      privateKey: kp.privateKey,
+      rawPublicKey32: kp.rawPublicKey32
+    })
+
+    const ws = new FenixCowfsWorkspace({ "rodata/note.txt": "sealed\n" })
+    const rwNs = new FenixNamespace()
+    rwNs.mount("rw:db", "db")
+    rwNs.mount("ro:rodata", "rodata")
+
+    const runtime = new FenixWasiRuntime()
+
+    // 1. Create a real SQLite3 database file inside an isolated cowfs branch (`rw:db`)
+    ws.forkBranch("sql-branch")
+    const createRes = await runtime.run({
+      cartridgeId: "sqlite3.wasm",
+      source: signedPmw1,
+      expectedSha256: sqlSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "sql-branch",
+      namespace: rwNs,
+      args: [
+        "-json",
+        "db/metrics.sqlite",
+        "CREATE TABLE runs(domain TEXT, exact INT); INSERT INTO runs VALUES('bind_bytes',20),('bind_ast',20),('bind_struct',20); SELECT COUNT(*) AS n, SUM(exact) AS total FROM runs;"
+      ]
+    })
+    expect(createRes.ok).toBe(true)
+    expect(createRes.exitCode).toBe(0)
+    expect(JSON.parse(createRes.stdout.trim())).toEqual([{ n: "3", total: "60" }])
+    expect(createRes.writes).toContain("db/metrics.sqlite")
+    // Base branch unaffected
+    expect(ws.readFile("db/metrics.sqlite")).toBeUndefined()
+
+    // 2. Query the persisted cowfs SQLite3 DB strictly under a read-only mount (`ro:db`)
+    const roNs = new FenixNamespace()
+    roNs.mount("ro:db", "db")
+    const queryRes = await runtime.run({
+      cartridgeId: "sqlite3.wasm",
+      source: signedPmw1,
+      expectedSha256: sqlSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "sql-branch",
+      namespace: roNs,
+      args: [
+        "-readonly",
+        "-header",
+        "db/metrics.sqlite",
+        "SELECT domain, exact FROM runs ORDER BY domain ASC;"
+      ]
+    })
+    expect(queryRes.stderr).toBe("")
+    expect(queryRes.ok).toBe(true)
+    expect(queryRes.stdout.trim()).toBe(
+      "domain|exact\nbind_ast|20\nbind_bytes|20\nbind_struct|20"
+    )
+
+    // 3. Attempting to mutate the DB under `ro:db` fails closed (`readonly_mount_violation`)
+    const mutateDeny = await runtime.run({
+      cartridgeId: "sqlite3.wasm",
+      source: signedPmw1,
+      expectedSha256: sqlSha,
+      trustedEd25519PubkeysHex: [kp.pubkeyHex],
+      requireSignedPmw1: true,
+      workspace: ws,
+      branchId: "sql-branch",
+      namespace: roNs,
+      args: ["db/metrics.sqlite", "INSERT INTO runs VALUES('bad', 0);"]
+    })
+    expect(mutateDeny.ok).toBe(false)
+    expect(mutateDeny.trapKind).toBe("readonly_mount_violation")
   })
 })

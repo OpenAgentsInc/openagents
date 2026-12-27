@@ -786,6 +786,7 @@ export function createChatSessionTurnDriver(
                     enableEditAutoRepair: host.enableEditAutoRepair,
                     editAutoRepairCaller: host.editAutoRepairCaller,
                     stallWatchdog,
+                    zeratulController: zeratulHooks?.controller,
                     containerBinding: host.getContainerBinding(),
                     getCwd: host.getCwd,
                     getAdditionalDirs: host.getAdditionalDirs,

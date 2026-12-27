@@ -55,6 +55,8 @@ export const ZeratulTelemetryFrame = Schema.Struct({
   wallMs: Schema.Number,
   localTokens: Schema.Int,
   cloudUsd: Schema.Number,
+  duplicateProbesBlocked: Schema.optionalKey(Schema.Int),
+  noToolIntentNudges: Schema.optionalKey(Schema.Int),
   fenixExecReceipts: Schema.optionalKey(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))
 })
 export interface ZeratulTelemetryFrame extends Schema.Schema.Type<typeof ZeratulTelemetryFrame> {}
@@ -78,6 +80,8 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
   readonly localTokens: number
   readonly cloudUsd?: number | undefined
   readonly timestamp?: string | undefined
+  readonly duplicateProbesBlocked?: number | undefined
+  readonly noToolIntentNudges?: number | undefined
   readonly fenixExecReceipts?: ReadonlyArray<Record<string, unknown>> | undefined
 }): ZeratulTelemetryFrame {
   const safeSessionId = scrubSplitEgressText(input.sessionId).text
@@ -121,6 +125,12 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
     wallMs: Number(Math.max(0, input.wallMs).toFixed(2)),
     localTokens: Math.max(0, Math.floor(input.localTokens)),
     cloudUsd: Number(Math.max(0, input.cloudUsd ?? 0).toFixed(6)),
+    ...(input.duplicateProbesBlocked !== undefined && input.duplicateProbesBlocked > 0
+      ? { duplicateProbesBlocked: Math.floor(input.duplicateProbesBlocked) }
+      : {}),
+    ...(input.noToolIntentNudges !== undefined && input.noToolIntentNudges > 0
+      ? { noToolIntentNudges: Math.floor(input.noToolIntentNudges) }
+      : {}),
     ...(input.fenixExecReceipts && input.fenixExecReceipts.length > 0
       ? { fenixExecReceipts: [...input.fenixExecReceipts] }
       : {})

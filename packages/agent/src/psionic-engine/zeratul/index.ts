@@ -177,6 +177,17 @@ export {
 } from "./controller.ts"
 
 export {
+  NO_TOOL_INTENT_MAX_NUDGES_PER_TURN,
+  NO_TOOL_INTENT_NUDGE_DIRECTIVE,
+  detectIncompleteActionAnnouncement,
+  canonicalizeZeratulProbeSignature,
+  formatDuplicateProbeBlockedMessage,
+  isPostEditTestOrTypecheckCommand,
+  formatVerifiedGreenBanner,
+  type CanonicalZeratulProbe
+} from "./controllerGates.ts"
+
+export {
   createZeratulTurnHooks,
   type ZeratulTurnHooksInit,
   type ZeratulPreparedEngineRound,

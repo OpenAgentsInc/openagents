@@ -11,6 +11,7 @@ import {
   type ProvenanceTaggedMessageLike,
   type ToolPipelineShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import type { ZeratulTurnController } from "@openagentsinc/agent/psionic-engine/zeratul/controller.ts"
 import { extractShellTargetPaths } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { extractShellDeletionTargets } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
@@ -172,6 +173,7 @@ export interface ExecuteSingleToolCallDeps {
   }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
   readonly credentialVault?: SessionCredentialVaultManager | undefined
+  readonly zeratulController?: ZeratulTurnController | undefined
 }
 function makeFailureOutcome(input: {
   readonly call: ChatToolCall
@@ -296,6 +298,22 @@ export function executeSingleToolCall(
         summary,
         preview: "aborted",
         content: `Aborted ${call.name}.`,
+        started
+      })
+    }
+    const zeratulDup =
+      deps.zeratulController && !bypassIntraTurnDedupe
+        ? deps.zeratulController.checkDuplicateProbe(call.name, call.arguments)
+        : { blocked: false as const }
+    if (zeratulDup.blocked) {
+      return makeFailureOutcome({
+        call,
+        callId,
+        turnId: deps.turnId,
+        summary,
+        preview: "duplicate probe blocked",
+        deduped: true,
+        content: zeratulDup.message,
         started
       })
     }

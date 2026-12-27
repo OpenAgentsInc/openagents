@@ -48,6 +48,54 @@ export const DRAGOON_COMPACT_300M_V4_SPEC: PsionicDecisionModelSpec = {
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v4/",
 };
 
+export const DRAGOON_TASSADAR_300M_V5_FENIX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-tassadar-300m-v5-fenix",
+  name: "Psionic Dragoon-Tassadar 300M v5-Fenix (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-tassadar-300m-v5-fenix",
+  revision: "v5-fenix-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (438/440=99.55% live, 100/100 Tassadar-Hard-100 v2 on both widths, 119/120 unseen Fenix /bind across all 6 primitives)",
+  license: "Apache-2.0",
+  totalBytes: 305_292_804,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.tassadar-300m.v5-fenix.q8.dq8",
+      bytes: 305_292_804,
+      sha256: "ecf8d65c9b28370034193933023965318a9dfdfd3c1eb695505001583be687cd",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-tassadar-300m-v5-fenix/",
+};
+
+export const DRAGOON_COMPACT_300M_V5_FACTS_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-compact-300m-v5-facts",
+  name: "Psionic Dragoon-Compact 300M v5-Facts (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-compact-300m-v5-facts",
+  revision: "v5-facts-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (399x lower perplexity on unseen factual distillations + v4 verbatim tool-log compaction)",
+  license: "Apache-2.0",
+  totalBytes: 305_294_820,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.compact-300m.v5-facts.q8.dq8",
+      bytes: 305_294_820,
+      sha256: "c9c4b838384cd3cc6a70396a353da0ffa400a4135849df6e59041cd7c181b7c7",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v5-facts/",
+};
+
 export const ZEALOT_PRM_350M_V41_TRUE2048_SPEC: PsionicDecisionModelSpec = {
   id: "zealot-prm-350m-v41-true2048",
   name: "Psionic Zealot-PRM 350M v4.1-True2048-LUPI (FeQ8)",

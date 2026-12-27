@@ -13,6 +13,7 @@
 import { formatHashline } from "../../tools/workspace/hashline.ts"
 import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage } from "../providers/index.ts"
+import { formatVerifiedGreenBanner } from "./controllerGates.ts"
 import type { ZeratulPromptGate } from "./promptGate.ts"
 import { isWorkspaceMutationGoal, type ZeratulRouteTier } from "./systemOneClient.ts"
 import type { ZeratulWorkingMemory } from "./workingMemory.ts"
@@ -417,6 +418,10 @@ export function compileZeratulRoundContext(
       )
     }
   }
+  const verifiedGreenInfo = input.memory.getVerifiedGreenInfo()
+  if (verifiedGreenInfo && promptGateSatisfied) {
+    urgentLines.unshift(formatVerifiedGreenBanner(verifiedGreenInfo))
+  }
   if (input.memory.getDuplicateOutputStreak() >= 1) {
     const dupDetail = input.memory.getLastDuplicateProbeDetail()
     urgentLines.push(
@@ -491,7 +496,9 @@ export function compileZeratulRoundContext(
   const wmLines: Array<string> = [
     `Round: ${input.roundIndex + 1} · Route: ${input.route} · EditEpoch: ${input.memory.getEditEpoch()} · VerifyEpoch: ${input.memory.getVerifyEpoch()} · UnverifiedEdits: ${input.memory.hasUnverifiedEdits() ? "yes" : "no"}`
   ]
-  if (
+  if (verifiedGreenInfo && promptGateSatisfied) {
+    wmLines.push(formatVerifiedGreenBanner(verifiedGreenInfo))
+  } else if (
     input.memory.getEditEpoch() > 0 &&
     !input.memory.hasUnverifiedEdits() &&
     latestVerForWm?.passed

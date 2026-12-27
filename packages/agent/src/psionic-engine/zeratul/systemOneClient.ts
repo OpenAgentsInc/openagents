@@ -1048,6 +1048,7 @@ export interface ZeratulVerifyVerdict {
     | "REJECT_MASKED"
     | "REJECT_PREMATURE"
     | "REJECT_PROMPT_GATE"
+    | "REJECT_NO_TOOL_INTENT"
   readonly directive?: string | undefined
   readonly latencyMs: number
   readonly source: "cartridge" | "systemone" | "layer1"

@@ -56,6 +56,11 @@ function derivePriorTurnSummaryFromAppendMessages(
   const joined = parts.join(" | ")
   return joined.length > 460 ? `${joined.slice(0, 457)}...` : joined
 }
+import {
+  NO_TOOL_INTENT_MAX_NUDGES_PER_TURN,
+  NO_TOOL_INTENT_NUDGE_DIRECTIVE,
+  detectIncompleteActionAnnouncement
+} from "./controllerGates.ts"
 import { ZeratulPromptGate } from "./promptGate.ts"
 import {
   discoverWorkspaceCandidateSkeletons,
@@ -369,6 +374,8 @@ export class ZeratulTurnController {
   private totalSavedTokensVsAppend = 0
   private verifyRejects = 0
   private selftestRejects = 0
+  private noToolIntentNudges = 0
+  private duplicateProbesBlockedThisTurn = 0
   private system2Escalations = 0
   private localTokensUsed = 0
   private cloudUsdUsed = 0
@@ -631,6 +638,30 @@ export class ZeratulTurnController {
     })
   }
 
+  /**
+   * Hard duplicate-probe short-circuit checked before executing read-only probes.
+   * Tracks canonical `(toolName, normalizedArgs)` signatures across the session at the
+   * active `editEpoch` and records telemetry when a duplicate probe is blocked.
+   */
+  checkDuplicateProbe(
+    toolName: string,
+    rawArgs: string | undefined
+  ): ReturnType<ZeratulWorkingMemory["checkDuplicateProbe"]> {
+    const res = this.memory.checkDuplicateProbe(toolName, rawArgs)
+    if (res.blocked) {
+      this.duplicateProbesBlockedThisTurn += 1
+    }
+    return res
+  }
+
+  getDuplicateProbesBlockedThisTurn(): number {
+    return this.duplicateProbesBlockedThisTurn
+  }
+
+  getNoToolIntentNudges(): number {
+    return this.noToolIntentNudges
+  }
+
   ingestToolRoundEffect(
     executions: ReadonlyArray<{
       readonly toolName: string
@@ -656,9 +687,16 @@ export class ZeratulTurnController {
         readonly readOnly?: boolean | undefined
       }> = []
 
+      const currentRoundNumber = self.memory.getRoundsExecuted() + 1
       for (const exec of executions) {
         const lower = exec.toolName.trim().toLowerCase()
         const args = parseToolArgsRecord(exec.rawArgs)
+        const wasAlreadyBlocked =
+          exec.output.includes("[DUPLICATE_PROBE_BLOCKED]") ||
+          exec.preview.toLowerCase().includes("duplicate")
+        if (!wasAlreadyBlocked && exec.ok) {
+          self.memory.recordExecutedProbe(exec.toolName, exec.rawArgs, currentRoundNumber, exec.output)
+        }
 
         if (lower === "agent") {
           self.system2Escalations += 1
@@ -1465,6 +1503,26 @@ export class ZeratulTurnController {
         .map((e) => `${e.path} (${e.toolName}): ${e.diffSummary}`)
         .join("; ")
 
+      // Gate 1: Trailing-colon / no-tool intent auto-nudge (capped strictly at 2 nudges/turn).
+      // Prevents premature exit when the model announces an action ("Reading ...:", "Let me check ...")
+      // without emitting a tool call while the task is not yet verified green.
+      if (
+        !self.memory.isVerifiedGreen() &&
+        self.noToolIntentNudges < NO_TOOL_INTENT_MAX_NUDGES_PER_TURN &&
+        detectIncompleteActionAnnouncement(input.assistantText)
+      ) {
+        self.noToolIntentNudges += 1
+        self.verifyRejects += 1
+        self.memory.setPendingVerifyDirective(NO_TOOL_INTENT_NUDGE_DIRECTIVE)
+        return {
+          allowStop: false,
+          label: "REJECT_NO_TOOL_INTENT",
+          directive: NO_TOOL_INTENT_NUDGE_DIRECTIVE,
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+
       // Deterministic Step-0 Prompt-Derived Acceptance Gate (exact interface, anti-protocol-downgrade,
       // literal file-directive placement, no-mutation-after-verify, and post-cleanup daemon/path liveness).
       // Bounded at 3 rejections per turn so regex edge cases can never trigger an unbounded timeout spin.
@@ -1589,6 +1647,8 @@ export class ZeratulTurnController {
       wallMs,
       localTokens: this.localTokensUsed,
       cloudUsd: this.cloudUsdUsed,
+      duplicateProbesBlocked: this.duplicateProbesBlockedThisTurn,
+      noToolIntentNudges: this.noToolIntentNudges,
       ...(this.fenixExecReceipts.length > 0
         ? {
             fenixExecReceipts: this.fenixExecReceipts.map(

@@ -11,6 +11,11 @@
  * - `roundBudget`: round counter + read-only streak transition cue (`#13444`)
  */
 import crypto from "node:crypto"
+import {
+  canonicalizeZeratulProbeSignature,
+  formatDuplicateProbeBlockedMessage,
+  isPostEditTestOrTypecheckCommand
+} from "./controllerGates.ts"
 import * as Schema from "effect/Schema"
 import { formatHashline } from "../../tools/workspace/hashline.ts"
 
@@ -584,6 +589,18 @@ export class ZeratulWorkingMemory {
   private verifyEpochCounter = 0
   private lastCleanVerifyEditEpoch = 0
   private lastSelftestVerifyEditEpoch = 0
+  private lastVerifiedGreenEditEpoch = -1
+  private lastVerifiedGreenCommand: string | undefined
+  private duplicateProbesBlockedCounter = 0
+  private readonly probeSignatureCache = new Map<
+    string,
+    {
+      readonly round: number
+      readonly editEpoch: number
+      readonly summary: string
+      readonly outputExcerpt: string
+    }
+  >()
   private roundsExecutedCounter = 0
   private consecutiveReadOnlyRoundsCounter = 0
   private duplicateOutputStreakCounter = 0
@@ -840,6 +857,107 @@ export class ZeratulWorkingMemory {
 
   hasComprehensiveSelftestRun(): boolean {
     return this.editEpochCounter > 0 && this.lastSelftestVerifyEditEpoch >= this.editEpochCounter
+  }
+
+  /**
+   * True immediately after a real post-edit test/typecheck/verifier exits `0` cleanly
+   * with no subsequent unverified edits. Automatically resets when `editEpoch` advances
+   * or a later verification fails.
+   */
+  isVerifiedGreen(): boolean {
+    const latest = this.getLatestVerification()
+    return (
+      this.editEpochCounter > 0 &&
+      this.lastVerifiedGreenEditEpoch === this.editEpochCounter &&
+      !this.hasUnverifiedEdits() &&
+      Boolean(latest?.passed)
+    )
+  }
+
+  getVerifiedGreenInfo():
+    | { readonly command: string; readonly editEpoch: number; readonly verifyEpoch: number }
+    | undefined {
+    if (!this.isVerifiedGreen()) return undefined
+    const latest = this.getLatestVerification()
+    if (!latest) return undefined
+    return {
+      command: this.lastVerifiedGreenCommand ?? latest.command,
+      editEpoch: this.editEpochCounter,
+      verifyEpoch: latest.epoch
+    }
+  }
+
+  /**
+   * Checks whether an identical read-only probe already executed at the current `editEpoch`.
+   * If so, records the block in working memory & returns a compact cached redirect message.
+   */
+  checkDuplicateProbe(
+    toolName: string,
+    rawArgs: string | undefined
+  ):
+    | {
+        readonly blocked: true
+        readonly priorRound: number
+        readonly signature: string
+        readonly summary: string
+        readonly message: string
+      }
+    | { readonly blocked: false } {
+    const canonical = canonicalizeZeratulProbeSignature(toolName, rawArgs)
+    if (!canonical) return { blocked: false }
+    const existing = this.probeSignatureCache.get(canonical.signature)
+    if (!existing || existing.editEpoch !== this.editEpochCounter) {
+      return { blocked: false }
+    }
+    this.duplicateProbesBlockedCounter += 1
+    this.duplicateOutputStreakCounter += 1
+    this.lastDuplicateProbeDetail = {
+      command: canonical.summary,
+      priorRound: existing.round
+    }
+    return {
+      blocked: true,
+      priorRound: existing.round,
+      signature: canonical.signature,
+      summary: canonical.summary,
+      message: formatDuplicateProbeBlockedMessage({
+        priorRound: existing.round,
+        summary: canonical.summary,
+        outputExcerpt: existing.outputExcerpt
+      })
+    }
+  }
+
+  /**
+   * Records a successfully executed read-only probe at the current `editEpoch` so later
+   * identical probes (even across turns or after truncation) are short-circuited cleanly.
+   */
+  recordExecutedProbe(
+    toolName: string,
+    rawArgs: string | undefined,
+    round: number,
+    outputExcerpt: string
+  ): void {
+    const canonical = canonicalizeZeratulProbeSignature(toolName, rawArgs)
+    if (!canonical) return
+    const existing = this.probeSignatureCache.get(canonical.signature)
+    if (existing && existing.editEpoch === this.editEpochCounter) {
+      return
+    }
+    this.probeSignatureCache.set(canonical.signature, {
+      round: Math.max(1, Math.floor(round)),
+      editEpoch: this.editEpochCounter,
+      summary: canonical.summary,
+      outputExcerpt: outputExcerpt.trim().slice(0, 600)
+    })
+    if (this.probeSignatureCache.size > 256) {
+      const oldest = this.probeSignatureCache.keys().next().value
+      if (oldest !== undefined) this.probeSignatureCache.delete(oldest)
+    }
+  }
+
+  getDuplicateProbesBlockedCount(): number {
+    return this.duplicateProbesBlockedCounter
   }
 
   setPendingVerifyDirective(directive: string | undefined): void {
@@ -1363,7 +1481,14 @@ export class ZeratulWorkingMemory {
       if (isComprehensiveSelftestCommand(input.command)) {
         this.lastSelftestVerifyEditEpoch = this.editEpochCounter
       }
+      if (this.editEpochCounter > 0 && isPostEditTestOrTypecheckCommand(input.command)) {
+        this.lastVerifiedGreenEditEpoch = this.editEpochCounter
+        this.lastVerifiedGreenCommand = input.command.slice(0, 180)
+      }
       this.pendingVerifyDirective = undefined
+    } else {
+      this.lastVerifiedGreenEditEpoch = -1
+      this.lastVerifiedGreenCommand = undefined
     }
 
     const rec: ZeratulVerificationRecord = {

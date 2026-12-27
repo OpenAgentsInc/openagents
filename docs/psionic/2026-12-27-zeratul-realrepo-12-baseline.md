@@ -66,3 +66,24 @@
 3. **Unbounded Exploration Budget / Missing Wrap-Up Trigger After Verification Passes (`4/5` live tasks timed out at `165s`):**
    - **Evidence:** On `fix-fenix-path-confinement`, Zeratul had **already fixed the bug and passed `wasiSandbox.test.ts` (`status=0`)** yet continued reading/editing instead of concluding. Similarly, `audit-fenix-tassadar` (`15` tool calls) and `audit-mobile-pure-gpu` (`20` tool calls) collected all facts needed to pass every ground-truth check but never stopped exploring to emit the concise final answer before `165s`.
    - **Training & Harness Fix:** Include budget-aware wrap-up trajectories in `PQ4A v54-RepoAgent` (`<= 6` targeted tool rounds for scoped repo audits/fixes; immediate final summary once `verifyCommand` exits `0`), and inject remaining round budget into the Zeratul controller system nudge when `round >= 5`.
+
+---
+
+## 4. Follow-Up Fixes Shipped (Milestones 1–3a, Pending Host Disk Reclaim for Full 12/12 A/B)
+
+1. **All 3 Zeratul Controller Gates Shipped (`packages/agent/src/psionic-engine/zeratul/controllerGates.ts` + `controller.ts` + `workingMemory.ts` + `contextCompiler.ts` + `apps/psionic-code/src/chat/turnToolExecutor.ts`):**
+   - Trailing-colon / no-tool intent auto-nudge (`REJECT_NO_TOOL_INTENT`, capped at `2` nudges/turn, tracked in `ZeratulTelemetryFrame.noToolIntentNudges`).
+   - Hard canonical session duplicate-probe short-circuit (`[DUPLICATE_PROBE_BLOCKED]`, key-order & alias invariant, invalidated cleanly on `editEpoch` increment, tracked in `ZeratulTelemetryFrame.duplicateProbesBlocked`).
+   - Immediate post-edit `[VERIFIED_GREEN]` control banner injected on the next round right after a real unmasked test/typecheck (`vitest`, `tsc`, `coax test`, `cargo test`, `pytest`, etc.) exits `0` after an edit.
+2. **`:8095` Upgraded to Ironwood Wave 21/22 Champions (`Dragoon-Tassadar-300M v5-Fenix` `ecf8d65c...` + `Dragoon-Compact-300M v5-Facts` `c9c4b838...`):**
+   - Live `:8095/v1/tassadar` → C11 `fenix-bind-oracle` verified **`12/12` (`100.0%`) bit-exact, `12/12` zero-trap** across all 6 unseen Fenix `/bind` primitives (`bind_bytes_unpacked`, `bind_bytes_packed3`, `bind_diff_hunks`, `bind_ints_conservation`, `bind_ast_tokens`, `bind_struct_layout`) on CPU `half_1408`.
+   - Live `:8095/v1/dragoon/compact` smoke test on `v5-facts` surfaced a real prompt-contamination bug (`190–216 tok/s`, `VERBATIM_ERRORS` works, but emits memorized AGY thought headers like `**Achieving Clean Compilation**` / unrelated paths when prompted with raw tool logs; flagged on `#15100` for `v5.1-facts` prefix separation).
+3. **Real Compiled `PMW1` WASI Cartridges (`#15112`):**
+   - Added reproducible `zig cc -target wasm32-wasi -Os` builds + SHA-256 pins + Ed25519-signed E2E tests (`7/7` passing) for `rg.wasm` (`93,767 B`) and real upstream SQLite3 `3.49.1` C amalgamation `sqlite3.wasm` (`719,067 B`), fixing a binary UTF-8 staging corruption bug in `wasiRunner.ts` (`readFile` → `readBytes`).
+4. **A/B Re-Run Blocker (`#14688`):**
+   - `/System/Volumes/Data` currently has `19 GiB` free (`< 35.00 GiB` `#14688` Metal admission safety floor). Once `>= 40 GiB` (ideally `>= 80 GiB`) is reclaimed, run the clean `12/12` A/B sweep with:
+     ```sh
+     node evals/real-repo/run-real-repo-eval.mjs --model psionic/zeratul --timeout 180 \
+       --out evals/real-repo/results/2026-12-27-zeratul-m123-ab.json
+     ```
+

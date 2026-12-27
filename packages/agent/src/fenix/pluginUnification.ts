@@ -36,9 +36,24 @@ export const FENIX_HARD_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 
 export const FENIX_TIER1_CARTRIDGE_CATALOG = [
   { id: "psionic-rc.wasm", description: "Plan 9 rc shell subset over Fenix cowfs", requiredExports: ["memory", "_start"] },
-  { id: "jq.wasm", description: "JSON query and transform processor", requiredExports: ["memory", "_start"] },
-  { id: "rg.wasm", description: "Ripgrep structural text search over cowfs", requiredExports: ["memory", "_start"] },
-  { id: "sqlite3.wasm", description: "In-memory SQLite3 engine over staged cowfs files", requiredExports: ["memory", "_start"] },
+  {
+    id: "jq.wasm",
+    description: "JSON query and transform processor",
+    requiredExports: ["memory", "_start"],
+    sha256: "b5d702371e67c7cc5b49ec5abcf763aaef0e41cec58d51ea31df773b7d067936"
+  },
+  {
+    id: "rg.wasm",
+    description: "Ripgrep structural text search over cowfs",
+    requiredExports: ["memory", "_start"],
+    sha256: "fb516d74cc9a72b12c8fe1ba7780c760432e68587f9504be54e9bddfdd3abb5b"
+  },
+  {
+    id: "sqlite3.wasm",
+    description: "Real SQLite3 3.49.1 C amalgamation engine over staged cowfs files",
+    requiredExports: ["memory", "_start"],
+    sha256: "a12ee5d61b7c4303b59bc4b1860c51ba3bf8a5a4605479660fb8ef8cf52e6f1f"
+  },
   { id: "tree-sitter.wasm", description: "AST symbol & structural query engine", requiredExports: ["memory", "_start"] }
 ] as const
 
