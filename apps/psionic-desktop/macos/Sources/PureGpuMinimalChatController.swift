@@ -1683,9 +1683,23 @@ extension PureGpuDesktopEngine {
 
             case .lockPrompt(let lp):
                 pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.warning, 0.55 * fadeA), 12, 0, 0, 12, 0, 0, 0.85, 0)
-                let title = "Local Metal GPU Busy (pid \(lp.holderPid))"
-                pushText(title, colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), streamClip, 0)
-                pushText(lp.reason, colX + 16, curY + 44, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
+                let cardTextClip = SIMD4<Float>(colX + 16, max(streamClip.y, curY + 4), colX + colW - 16, min(streamClip.w, curY + nodeH - 4))
+                let title: String
+                if lp.inProgress {
+                    title = "Taking Over Local Metal GPU…"
+                } else if lp.holderPid > 0 {
+                    title = "Local Metal GPU Busy (pid \(lp.holderPid))"
+                } else {
+                    title = "Local Metal GPU Busy"
+                }
+                if lp.inProgress {
+                    pushSlab(colX + 16, curY + 11, 15, 15, cardTextClip, .zero, ZeronDark.withAlpha(ZeronDark.warning, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
+                    pushText(title, colX + 38, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
+                } else {
+                    pushText(title, colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
+                }
+                let subtitle = lp.inProgress && !lp.progressLabel.isEmpty ? lp.progressLabel : lp.reason
+                pushText(subtitle, colX + 16, curY + 44, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), cardTextClip, 0)
                 let bw = floor((colW - 48) / 3.0)
                 let by = curY + 62
                 pushSlab(colX + 16, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), .zero, 8, 0, currentHoveredHit == .lockUseCloud ? 0.3 : 0, 12, 0, 0, 0, 0)
@@ -1698,8 +1712,10 @@ extension PureGpuDesktopEngine {
                 registerHit(.lockWaitLocal, wx, by, bw, 30, .button, "Wait for local Metal")
 
                 let tx = wx + bw + 8
-                pushSlab(tx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.5 * fadeA), 8, 0, currentHoveredHit == .lockTakeOver ? 0.3 : 0, 12, 0, 0, 0.8, 0)
-                pushText("Take Over", tx + (bw - atlas.measureWidth("Take Over", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
+                let takeLbl = lp.inProgress ? "Taking Over…" : "Take Over"
+                let takeAlpha: Float = lp.inProgress ? 0.55 * fadeA : fadeA
+                pushSlab(tx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, takeAlpha), ZeronDark.withAlpha(ZeronDark.danger, 0.5 * takeAlpha), 8, 0, (!lp.inProgress && currentHoveredHit == .lockTakeOver) ? 0.3 : 0, 12, 0, 0, 0.8, 0)
+                pushText(takeLbl, tx + (bw - atlas.measureWidth(takeLbl, style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, takeAlpha), streamClip, 0)
                 registerHit(.lockTakeOver, tx, by, bw, 30, .button, "Take over local Metal lock")
 
             case .approvalCard(let ai, let appr):

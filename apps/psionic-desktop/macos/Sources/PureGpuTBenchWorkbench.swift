@@ -330,12 +330,22 @@ extension ZeratulDaemonClient {
 
     func fetchTBenchWorkbenchCatalog(refresh: Bool = false) async throws -> TBenchWorkbenchCatalogSnapshot {
         let query = refresh ? [URLQueryItem(name: "refresh", value: "1")] : nil
-        let (status, data) = try await tbenchRequest(
+        var (status, data) = try await tbenchRequest(
             method: "GET",
             path: "/api/tbench/workbench/tasks",
             query: query,
             timeoutSec: 12
         )
+        // Auto-upgrade stale pre-workbench daemon on 404 (matching ensureStackReady)
+        if status == 404 {
+            try await restartDaemon()
+            (status, data) = try await tbenchRequest(
+                method: "GET",
+                path: "/api/tbench/workbench/tasks",
+                query: query,
+                timeoutSec: 12
+            )
+        }
         guard (200..<300).contains(status) else {
             throw NSError(domain: "TBenchWorkbench", code: status, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to fetch Terminal-Bench workbench catalog (HTTP \(status))"

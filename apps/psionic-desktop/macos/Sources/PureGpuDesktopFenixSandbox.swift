@@ -1106,6 +1106,13 @@ extension PureGpuDesktopEngine {
     /// 2) any recent local Fenix command outputs (`map`, `commits`, `grep`, `cow demo`, etc.)
     ///    the user is looking at right above in Minimal Chat / Workbench.
     func buildDaemonWirePrompt(forUserPrompt userPrompt: String) -> String {
+        let trimmed = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        // Never wrap slash commands or Terminal-Bench commands in Fenix sandbox context headers,
+        // so the daemon's `/tbench` & slash-command interceptors always see the exact command prefix.
+        if trimmed.hasPrefix("/") || lower == "tbench" || lower.hasPrefix("tbench ") {
+            return trimmed
+        }
         let s = fenixSandbox.summary
         let hasPending = !fenixPendingContextForDaemon.isEmpty
         let hasCustomRepo = (!s.isDemoPack && s.fileCount > 0)
