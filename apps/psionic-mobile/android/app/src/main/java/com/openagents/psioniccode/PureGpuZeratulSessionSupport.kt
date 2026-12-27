@@ -244,6 +244,11 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
                         val lastA = workbenchView.nodes.lastOrNull { it.kind == CoalesceUi3dNative.ZTURN_ASSISTANT && it.streaming }
                         if (lastA != null) lastA.text += d
                         else workbenchView.nodes.add(PureGpuZeratulHost.TranscriptNode("a_$seq", CoalesceUi3dNative.ZTURN_ASSISTANT, d, streaming = true))
+                        if (workbenchView.voiceCallOpen) {
+                            workbenchView.voiceCallPhase = "speaking"
+                            workbenchView.voiceCallCaption = (workbenchView.nodes.lastOrNull { it.kind == CoalesceUi3dNative.ZTURN_ASSISTANT }?.text ?: d)
+                            duplexHost.recordSpeakerPlaybackRmsQ15(2400)
+                        }
                     }
                 }
                 "Done" -> {
@@ -254,6 +259,11 @@ internal fun PureGpuZeratulHost.SessionController.applyEntry(entry: JSONObject) 
                         lastA.streaming = false
                     } else if (full.isNotEmpty()) {
                         workbenchView.nodes.add(PureGpuZeratulHost.TranscriptNode("a_$seq", CoalesceUi3dNative.ZTURN_ASSISTANT, full))
+                    }
+                    if (workbenchView.voiceCallOpen && full.isNotEmpty()) {
+                        workbenchView.voiceCallPhase = "speaking"
+                        workbenchView.voiceCallCaption = full
+                        duplexHost.recordSpeakerPlaybackRmsQ15(2400)
                     }
                     if (workbenchView.approvals.isEmpty()) workbenchView.sessionStatus = "idle"
                 }
@@ -538,10 +548,17 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
             workbenchView.zeratulSession.ingestVoicePcm(1800, ByteArray(16) { 64 }, CoalesceUi3dNative.ZVOICE_LISTENING, workbenchView.voiceModeOpen)
             workbenchView.syncComposerLayout()
             workbenchView.wakeRenderLoop()
+            val (repoTerms, wsPaths) = collectActiveAndroidWorkspaceVocab()
             voiceJob?.cancel()
             voiceJob = activity.lifecycleScope.launch {
                 runCatching {
-                    voiceHost.startDictation(gesture = "tap", language = "auto", voiceStyle = "code")
+                    voiceHost.startDictation(
+                        gesture = "tap",
+                        language = "auto",
+                        voiceStyle = "code",
+                        repoTerms = repoTerms,
+                        workspacePaths = wsPaths
+                    )
                 }.onFailure { err ->
                     if (!closed) {
                         workbenchView.isVoiceListening = false
@@ -639,6 +656,44 @@ internal fun PureGpuZeratulHost.SessionController.handleUserAction(action: Strin
             }
         }
     }
+}
+
+internal fun PureGpuZeratulHost.SessionController.collectActiveAndroidWorkspaceVocab(): Pair<List<String>, List<String>> {
+    val terms = ArrayList<String>(64)
+    val paths = ArrayList<String>(64)
+    val seenTerms = HashSet<String>()
+    val seenPaths = HashSet<String>()
+    fun addTerm(raw: String) {
+        val t = raw.trim()
+        if (t.isEmpty() || terms.size >= 64) return
+        val key = t.substringBefore('\t').trim().lowercase()
+        if (key.isEmpty() || !seenTerms.add(key)) return
+        terms.add(t)
+    }
+    for (node in workbenchView.nodes.takeLast(32).asReversed()) {
+        if (node.diffFilePath.isNotEmpty() && seenPaths.add(node.diffFilePath) && paths.size < 128) {
+            paths.add(node.diffFilePath)
+            addTerm(node.diffFilePath.substringAfterLast('/'))
+        }
+        for (tok in node.text.split(Regex("[^A-Za-z0-9_.]+"))) {
+            if (tok.length in 4..48) {
+                val hasCamel = tok.any { it.isUpperCase() } && tok.any { it.isLowerCase() }
+                if (hasCamel || tok.contains('_') || tok.endsWith(".coax") || tok.endsWith(".ts") || tok.endsWith(".swift") || tok.endsWith(".kt")) {
+                    addTerm(tok)
+                }
+            }
+        }
+    }
+    listOf(
+        "Coax\tcokes|cox|coaks|coke",
+        "Psionic\tsionic|cyonic|sigh onic|sonic",
+        "Fenwick\tfen wick|fenwick|fen wick tree",
+        "Coalesce\tco less|coal s|coalesce",
+        "CoalesceGpuCompositor\tcoalesce gpu compositor|co less gpu compositor",
+        "zeratul_scene.coax\tzeratul scene coax|zeratul scene cokes",
+        "Zeratul\tzera tool|zeratul"
+    ).forEach(::addTerm)
+    return Pair(terms, paths)
 }
 
 internal fun PureGpuZeratulHost.SessionController.applyAndroidVoiceStatus(status: JSONObject) {

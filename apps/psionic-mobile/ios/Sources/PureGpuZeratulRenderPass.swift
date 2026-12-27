@@ -1444,7 +1444,7 @@ extension PureGpuZeratulViewController {
         let hasUndo = (undoSnapshot != nil && !menuOpen && !zealotGymSheetOpen && !isVoiceDictating)
         let lastNodeText = nodes.last?.text ?? ""
         let expandedCount = nodes.reduce(0) { $0 + ($1.expanded ? 1 : 0) }
-        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(zealotGymSheetOpen)|\(voiceCallOpen)|\(voiceCallPhase)|\(voiceCallMuted)|\(voiceCallVisualConsentKind ?? "")|\(Int((menuAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
+        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(zealotGymSheetOpen)|\(voiceCallOpen)|\(voiceCallPhase)|\(voiceCallMuted)|\(voiceCallVisualConsentKind ?? "")|\(voiceCallUserCaption.count)|\(voiceCallAssistantCaption.count)|\(voiceCallBargeCount)|\(voicePartialPreview.count)|\(voiceActiveModelShort)|\(Int((menuAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
         guard sig != lastA11ySignature else { return }
         lastA11ySignature = sig
 
@@ -1462,7 +1462,11 @@ extension PureGpuZeratulViewController {
         if voiceCallOpen {
             let phaseLbl = voiceCallMuted ? "Muted" : (voiceCallPhase == "speaking" ? "Speaking" : (voiceCallPhase == "thinking" ? "Thinking" : "Listening"))
             els.append(makeEl(label: "Zeratul", id: "zeratul-call-heading", rect: CGRect(x: 20, y: 48, width: 120, height: 28), traits: [.header, .staticText]))
-            els.append(makeEl(label: phaseLbl, id: "zeratul-call-phase", rect: CGRect(x: CGFloat(vw - 110), y: 48, width: 90, height: 28), traits: .staticText))
+            els.append(makeEl(label: phaseLbl, id: "zeratul-call-phase", rect: CGRect(x: CGFloat(vw - 110), y: 48, width: 90, height: 28), traits: .staticText, value: "barge=\(voiceCallBargeCount)"))
+            let activeCaption = !voiceCallAssistantCaption.isEmpty ? voiceCallAssistantCaption : voiceCallUserCaption
+            if !activeCaption.isEmpty {
+                els.append(makeEl(label: activeCaption, id: "zeratul-call-caption", rect: CGRect(x: 20, y: CGFloat(vh * 0.62), width: CGFloat(vw - 40), height: 32), traits: .staticText))
+            }
             if let vKind = voiceCallVisualConsentKind {
                 let titleTxt = vKind == "camera" ? "Share camera once?" : "Share screen once?"
                 els.append(makeEl(label: titleTxt, id: "zeratul-call-consent-title", rect: CGRect(x: 32, y: CGFloat(vh - 230), width: 220, height: 28), traits: .staticText))
@@ -1561,6 +1565,9 @@ extension PureGpuZeratulViewController {
         }
 
         if isVoiceDictating {
+            if !voicePartialPreview.isEmpty {
+                els.append(makeEl(label: voicePartialPreview, id: "zeratul-voice-partial", rect: CGRect(x: 68, y: CGFloat(vh - 90), width: CGFloat(max(140, vw - 136)), height: 44), traits: .staticText))
+            }
             els.append(makeEl(label: "Cancel", id: "zeratul-voice-cancel", rect: hitVoiceCancelRect))
             els.append(makeEl(label: "Done", id: "zeratul-voice-done", rect: hitVoiceDoneRect))
         } else {

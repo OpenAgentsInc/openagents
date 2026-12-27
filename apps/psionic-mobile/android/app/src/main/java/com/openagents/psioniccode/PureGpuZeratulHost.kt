@@ -1607,7 +1607,7 @@ class PureGpuZeratulHost {
                     drawRing(canvas, 24f, 28f, 6f, orbCol)
                     drawText(canvas, "Zeratul", 40f, 16f, false, 19f, 600, cInk)
                     addA11y(6001, "Zeratul", 16f, 12f, 120f, 30f, heading = true)
-                    drawText(canvas, phaseLbl, vwPt - 24f, 19f, false, 13f, 550, orbCol, true)
+                    drawText(canvas, phaseLbl, vwPt - 52f, 19f, false, 13f, 550, orbCol, true)
                     addA11y(6002, phaseLbl, vwPt - 104f, 12f, 88f, 28f)
 
                     val orbDiam = min(vwPt * 0.60f, 240f)
@@ -1616,6 +1616,7 @@ class PureGpuZeratulHost {
                     drawSlab(canvas, orbX, orbY, orbDiam, orbDiam, orbDiam * 0.5f, cBtnPrim, orbCol)
                     if (voiceCallCaption.isNotEmpty()) {
                         drawText(canvas, voiceCallCaption.takeLast(48), vwPt * 0.5f, orbY + orbDiam + 18f, false, 14f, 500, cIce, true)
+                        addA11y(6003, voiceCallCaption, 16f, orbY + orbDiam + 8f, vwPt - 32f, 30f)
                     }
 
                     val vKind = voiceCallVisualConsentKind
@@ -1623,7 +1624,7 @@ class PureGpuZeratulHost {
                         val cw = min(vwPt - 36f, 320f)
                         val ch = 96f
                         val cx = (vwPt - cw) * 0.5f
-                        val cy = vhPt - 190f
+                        val cy = vhPt - 236f
                         drawSlab(canvas, cx, cy, cw, ch, 16f, cCard, cAccent)
                         val cTitle = if (vKind == "camera") "Share camera once?" else "Share screen once?"
                         drawText(canvas, cTitle, cx + 18f, cy + 14f, false, 14.5f, 600, cInk)

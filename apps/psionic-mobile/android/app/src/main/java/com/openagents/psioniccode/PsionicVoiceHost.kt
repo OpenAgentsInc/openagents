@@ -905,6 +905,21 @@ class PsionicVoiceHost(
         }
     }
 
+    private fun buildMergedVocabTsv(repoTerms: List<String>): String {
+        val lines = ArrayList<String>(MAX_VOCABULARY_ENTRIES)
+        val seen = HashSet<String>()
+        val customLines = synchronized(lock) { vocabularyEntries.toList() }
+        for (raw in customLines + repoTerms) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val termKey = trimmed.substringBefore('\t').trim().lowercase()
+            if (termKey.isEmpty() || !seen.add(termKey)) continue
+            lines.add(trimmed)
+            if (lines.size >= MAX_VOCABULARY_ENTRIES) break
+        }
+        return lines.joinToString("\n")
+    }
+
     private fun buildVocabWordsCsv(repoTerms: List<String>): String {
         val customTerms = synchronized(lock) {
             vocabularyEntries.map { line -> line.substringBefore('\t').trim() }.filter { it.isNotEmpty() }
@@ -1055,6 +1070,10 @@ class PsionicVoiceHost(
         val resolvedStyle = styleCode(voiceStyle)
         val clampedNoise = noiseFloorRms.coerceIn(0, 16_384).toLong()
         val vocabCsv = buildVocabWordsCsv(repoTerms)
+        val mergedVocabTsv = buildMergedVocabTsv(repoTerms)
+        if (mergedVocabTsv.isNotEmpty()) {
+            PmcNativeBridge.voiceSetVocabularyTsv(mergedVocabTsv)
+        }
         val pathsNl = workspacePaths.map { it.trim() }.filter { it.isNotEmpty() }.take(128).joinToString("\n")
 
         synchronized(lock) {
@@ -1112,6 +1131,38 @@ class PsionicVoiceHost(
                         .put("micRmsQ15", rmsOut[0]),
                     coalesceTelemetry = false
                 )
+                if (durMs >= 900L) {
+                    workerScope.launch {
+                        runCatching {
+                            val partialRaw = PmcNativeBridge.voicePollPartialJson(epoch)
+                            if (!partialRaw.isNullOrEmpty()) {
+                                val pObj = JSONObject(partialRaw)
+                                val stable = pObj.optString("stable", "")
+                                val tentative = pObj.optString("tentative", "")
+                                if (stable.isNotEmpty() || tentative.isNotEmpty()) {
+                                    var shouldEmit = false
+                                    synchronized(lock) {
+                                        if (epoch == activeEpoch && epoch > cancelledEpoch && dictationState == "listening") {
+                                            lastStablePartial = stable
+                                            lastTentativePartial = tentative
+                                            shouldEmit = true
+                                        }
+                                    }
+                                    if (shouldEmit) {
+                                        emitVoiceEvent(
+                                            JSONObject()
+                                                .put("kind", "dictation_partial")
+                                                .put("epoch", epoch)
+                                                .put("stable", stable)
+                                                .put("tentative", tentative),
+                                            coalesceTelemetry = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
                 val opened = openBestAudioRecord()
                 val inputRateHz = opened?.second ?: 16_000

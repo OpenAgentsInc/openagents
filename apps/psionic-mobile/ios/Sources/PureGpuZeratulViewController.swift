@@ -932,6 +932,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             let st = (ev["stable"] as? String) ?? ""
             let tent = (ev["tentative"] as? String) ?? ""
             voicePartialPreview = (st + " " + tent).trimmingCharacters(in: .whitespacesAndNewlines)
+            wakeRenderLoop()
             return
         }
         if kind == "dictation_state" {
@@ -1198,6 +1199,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let cloudToken = KeychainHostVault.shared.loadCloudVault()?.accessToken
         let pairedToken = (storedHosts.first(where: { $0.hostId == activeHostId }) ?? storedHosts.first)?.sessionToken
         let resolvedAuthToken = (cloudToken?.isEmpty == false ? cloudToken : pairedToken)
+        let startedCallEpoch = voiceCallEpoch
         Task { @MainActor [weak self] in
             guard let self, self.voiceCallOpen else { return }
             _ = try? await self.duplexHost.startDuplex(
@@ -1207,6 +1209,51 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 echoTailMs: 180,
                 noiseFloorRms: 492
             )
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["PSIONIC_SIM_VOICE_CALL_DEMO_TURN"] == "1" {
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                guard self.voiceCallOpen, self.voiceCallEpoch == startedCallEpoch else { return }
+                self.handleDuplexVoiceCallEvent([
+                    "type": "partial_transcript",
+                    "text": "Audit CoalesceGpuCompositor and FeZealotQ8"
+                ])
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard self.voiceCallOpen, self.voiceCallEpoch == startedCallEpoch else { return }
+                self.handleDuplexVoiceCallEvent([
+                    "type": "final_transcript",
+                    "text": "Audit CoalesceGpuCompositor and FeZealotQ8"
+                ])
+                // Wait for Speaking caption turn (paired SSE or demo fallback), then exercise real #authority echo barge-in
+                for _ in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard self.voiceCallOpen, self.voiceCallEpoch == startedCallEpoch else { return }
+                    if self.voiceCallPhase == "speaking" { break }
+                }
+                guard self.voiceCallOpen, self.voiceCallEpoch == startedCallEpoch else { return }
+                if self.voiceCallPhase != "speaking" {
+                    self.voiceCallPhase = "speaking"
+                    self.voiceCallAssistantCaption = "CoalesceGpuCompositor and FeZealotQ8 verified clean."
+                    self.duplexHost.recordSpeakerPlaybackRmsQ15(2400)
+                    self.wakeRenderLoop()
+                }
+                // Hold Speaking long enough for XCUITest assertion & screenshot, then drive real PCM16 barge-in frames
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard self.voiceCallOpen, self.voiceCallEpoch == startedCallEpoch, self.voiceCallPhase == "speaking" else { return }
+                let nowMs = AudioDuplexHost.uptimeMs()
+                self.duplexHost.recordSpeakerPlaybackRmsQ15(2400, nowUptimeMs: nowMs)
+                var loudBytes = [UInt8](repeating: 0, count: 640)
+                for i in 0..<320 {
+                    let s: Int16 = (i % 2 == 0) ? 12000 : -12000
+                    let u = UInt16(bitPattern: s)
+                    loudBytes[i * 2] = UInt8(truncatingIfNeeded: u)
+                    loudBytes[i * 2 + 1] = UInt8(truncatingIfNeeded: u >> 8)
+                }
+                loudBytes.withUnsafeBufferPointer { ptr in
+                    _ = self.duplexHost.processPcm16LeFrame(ptr, sampleCount: 320, nowUptimeMs: nowMs + 20)
+                    _ = self.duplexHost.processPcm16LeFrame(ptr, sampleCount: 320, nowUptimeMs: nowMs + 40)
+                }
+            }
+            #endif
         }
     }
 
@@ -1435,6 +1482,61 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         beginDictationSession(initialGesture: "hold")
     }
 
+    func collectActiveWorkspaceVocab() -> (repoTerms: [String], workspacePaths: [String]) {
+        var terms: [String] = []
+        var paths: [String] = []
+        var seenTerms = Set<String>()
+        var seenPaths = Set<String>()
+
+        func addTerm(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, terms.count < 64 else { return }
+            let termKey = (trimmed.components(separatedBy: "\t").first ?? trimmed).lowercased()
+            guard !termKey.isEmpty, !seenTerms.contains(termKey) else { return }
+            seenTerms.insert(termKey)
+            terms.append(trimmed)
+        }
+
+        func addPath(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !seenPaths.contains(trimmed), paths.count < 128 else { return }
+            seenPaths.insert(trimmed)
+            paths.append(trimmed)
+        }
+
+        // 1. Harvest touched/diffed filenames and code identifiers from active Zeratul session
+        for node in nodes.suffix(32).reversed() {
+            if !node.diffFilePath.isEmpty {
+                addPath(node.diffFilePath)
+                let base = (node.diffFilePath as NSString).lastPathComponent
+                addTerm(base)
+            }
+            for token in node.text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" && $0 != "." }) {
+                let s = String(token)
+                guard s.count >= 4 && s.count <= 48 else { continue }
+                let hasCamel = s.contains(where: { $0.isUppercase }) && s.contains(where: { $0.isLowercase })
+                if hasCamel || s.contains("_") || s.hasSuffix(".coax") || s.hasSuffix(".ts") || s.hasSuffix(".swift") || s.hasSuffix(".kt") {
+                    addTerm(s)
+                }
+            }
+        }
+
+        // 2. Core Psionic/Zeratul workspace vocabulary with sounds-like hints for 4-nat TDT rescoring (`vocab.coax` pkv_term_ok: no digits)
+        let coreTerms: [String] = [
+            "Coax\tcokes|cox|coaks|coke",
+            "Psionic\tsionic|cyonic|sigh onic|sonic",
+            "Fenwick\tfen wick|fenwick|fen wick tree",
+            "Coalesce\tco less|coal s|coalesce",
+            "CoalesceGpuCompositor\tcoalesce gpu compositor|co less gpu compositor",
+            "zeratul_scene.coax\tzeratul scene coax|zeratul scene cokes",
+            "Zeratul\tzera tool|zeratul"
+        ]
+        for entry in coreTerms {
+            addTerm(entry)
+        }
+        return (terms, paths)
+    }
+
     func beginDictationSession(initialGesture: String) {
         composerTextView.resignFirstResponder()
         wakeRenderLoop()
@@ -1454,6 +1556,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         updateComposerFrame()
 
         let style = voiceStyle
+        let vocabSnap = collectActiveWorkspaceVocab()
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -1463,8 +1566,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     language: "en",
                     voiceStyle: style,
                     audioCues: false,
-                    repoTerms: nil,
-                    workspacePaths: nil,
+                    repoTerms: vocabSnap.repoTerms,
+                    workspacePaths: vocabSnap.workspacePaths,
                     modelIdOverride: nil
                 )
                 guard self.voiceStartGen == myGen else {

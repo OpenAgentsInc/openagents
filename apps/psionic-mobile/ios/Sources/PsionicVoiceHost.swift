@@ -1364,7 +1364,7 @@ final class PsionicVoiceHost: @unchecked Sendable {
         } ?? "en"
         let cues = audioCues ?? false
 
-        let (epoch, mergedVocab, mergedPathsNl, chosenModelId) = stateLock.withLock { () -> (UInt64, [String], String, String) in
+        let (epoch, mergedVocab, mergedVocabTsv, mergedPathsNl, chosenModelId) = stateLock.withLock { () -> (UInt64, [String], String, String, String) in
             let nextEp: UInt64
             if let req = requestedEpoch, req > epochCounter {
                 nextEp = req
@@ -1385,13 +1385,19 @@ final class PsionicVoiceHost: @unchecked Sendable {
             lastTentativePartial = ""
 
             var terms = customVocabularyTerms
+            var tsvLines = customVocabularyLines
             if let repoTerms {
                 var existing = Set(terms.map { $0.lowercased() })
-                for t in repoTerms {
-                    let clean = t.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty, !existing.contains(clean.lowercased()), terms.count < 64 {
-                        existing.insert(clean.lowercased())
-                        terms.append(clean)
+                for rawLine in repoTerms {
+                    let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    let cols = trimmed.components(separatedBy: "\t")
+                    let term = (cols.first ?? trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let sounds = cols.count >= 2 ? cols[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                    if !term.isEmpty, term.count <= 64, !existing.contains(term.lowercased()), terms.count < 64 {
+                        existing.insert(term.lowercased())
+                        terms.append(term)
+                        tsvLines.append(sounds.isEmpty ? term : "\(term)\t\(sounds)")
                     }
                 }
             }
@@ -1399,7 +1405,13 @@ final class PsionicVoiceHost: @unchecked Sendable {
             let chosen = (modelIdOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
                 ($0.isEmpty || $0.lowercased() == "auto") ? nil : $0
             } ?? selectedModelId
-            return (nextEp, terms, paths.joined(separator: "\n"), chosen)
+            return (nextEp, terms, tsvLines.joined(separator: "\n"), paths.joined(separator: "\n"), chosen)
+        }
+        if !mergedVocabTsv.isEmpty {
+            var droppedVocab: Int32 = 0
+            _ = mergedVocabTsv.withCString { cStr in
+                pmc_voice_set_vocabulary_tsv(cStr, &droppedVocab)
+            }
         }
 
         setIdleTimerDisabledOnMain(true)
@@ -1555,6 +1567,41 @@ final class PsionicVoiceHost: @unchecked Sendable {
                 ],
                 coalesceKey: nil
             )
+            if !useAppleSpeech && durMs >= 900 {
+                workerQueue.async { [weak self] in
+                    guard let self else { return }
+                    var pPtr: UnsafeMutablePointer<CChar>?
+                    var pLen: Int = 0
+                    let rc = pmc_voice_poll_partial_json(epoch, &pPtr, &pLen)
+                    guard rc == 0, let validPtr = pPtr, pLen > 0 else {
+                        if let validPtr = pPtr { pmc_voice_free_string(validPtr) }
+                        return
+                    }
+                    defer { pmc_voice_free_string(validPtr) }
+                    let data = Data(bytes: validPtr, count: pLen)
+                    guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                    let stable = (obj["stable"] as? String) ?? ""
+                    let tentative = (obj["tentative"] as? String) ?? ""
+                    guard !stable.isEmpty || !tentative.isEmpty else { return }
+                    let shouldEmit = self.stateLock.withLock { () -> Bool in
+                        guard self.activeEpoch == epoch, self.dictationState == "listening" else { return false }
+                        self.lastStablePartial = stable
+                        self.lastTentativePartial = tentative
+                        return true
+                    }
+                    if shouldEmit {
+                        self.emitVoiceEvent(
+                            [
+                                "kind": "dictation_partial",
+                                "epoch": epoch,
+                                "stable": stable,
+                                "tentative": tentative
+                            ],
+                            coalesceKey: nil
+                        )
+                    }
+                }
+            }
             let snap = await getStatus()
             return (epoch, dictationMode, snap)
         }

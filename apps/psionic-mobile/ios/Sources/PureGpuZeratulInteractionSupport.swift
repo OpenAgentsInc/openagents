@@ -852,6 +852,13 @@ extension PureGpuZeratulViewController {
                     }
                     isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
                     if isFollowingTail { scrollToBottomActive = true }
+                    if voiceCallOpen && !isInitialHydration {
+                        voiceCallPhase = "speaking"
+                        if let lastA = nodes.last(where: { $0.kind == .assistant }) {
+                            voiceCallAssistantCaption = lastA.text
+                        }
+                        duplexHost.recordSpeakerPlaybackRmsQ15(2400)
+                    }
                     wakeRenderLoop()
                 } else if tag == "ReasoningDelta" {
                     let rDelta = (ev["text"] as? String) ?? ""
@@ -933,6 +940,11 @@ extension PureGpuZeratulViewController {
                         if !isInitialHydration {
                             requestNextPromptSuggestionForActiveSession()
                         }
+                    }
+                    if voiceCallOpen && !isInitialHydration && !full.isEmpty {
+                        voiceCallPhase = "speaking"
+                        voiceCallAssistantCaption = full
+                        duplexHost.recordSpeakerPlaybackRmsQ15(2400)
                     }
                     wakeRenderLoop()
                 } else if tag == "Metrics" || tag == "Usage" {
