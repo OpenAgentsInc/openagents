@@ -6,21 +6,10 @@ using namespace metal;
 // Passes 1, 2, and 3 (`hud_backdrop.metallib`, `hud_slab.metallib`,
 // `hud_glyph.metallib`) are compiled directly from single-source Coax
 // (`runtime/local/ui/ui3d/shaders/{hud_backdrop,hud_slab,hud_glyph}.coax`).
+// GPU ABI struct layouts (`ThemeGpuGlobals`, `Ui3dInstance`, `GlyphQuadInstance`)
+// are auto-generated from single-source Coax with `static_assert` parity checks.
 // ---------------------------------------------------------------------------
-struct ThemeGpuGlobals {
-    float4 viewport_and_dpr; // (width_phys, height_phys, dpr, reduced_motion)
-    float4 timing_and_theme; // (time_sec, delta_sec, theme_code, voice_energy)
-    float4 camera_pos_focal;
-    float4 canvas_ground;
-    float4 ink_primary;
-    float4 ink_muted;
-    float4 accent_tint;
-    float4 frame_line;
-    float4 sem_ok;
-    float4 sem_alert;
-    float4 sem_warn;
-    float4 sem_info;
-};
+#include "coalesce_ui3d_types.metal.inc"
 
 struct OnboardingBgVertOut {
     float4 position [[position]];

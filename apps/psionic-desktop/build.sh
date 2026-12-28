@@ -113,7 +113,10 @@ clang -std=c11 -O2 -Wall -Wextra \
   -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-zeron-bridge.c" \
   -o "$obj_dir/coalesce-ui3d-zeron-bridge.o"
 
-echo "==> [2/4] Compiling single-source Coax HUD shaders (Metal / SPIR-V / WGSL) + onboarding JPEG blit..."
+echo "==> [2/4] Verifying UI3D ABI parity & compiling single-source Coax HUD shaders (Metal / SPIR-V / WGSL)..."
+if command -v node >/dev/null 2>&1 && [[ -f "$repo_dir/scripts/gen-ui3d-abi.mjs" ]]; then
+  node "$repo_dir/scripts/gen-ui3d-abi.mjs" --check
+fi
 COAX="$coax_bin" bash "$repo_dir/runtime/local/ui/ui3d/shaders/compile-shaders.sh" "$gen_dir/shaders"
 for shader_name in hud_backdrop hud_slab hud_glyph; do
   if [[ -f "$gen_dir/shaders/${shader_name}.metallib" ]]; then
@@ -123,9 +126,10 @@ for shader_name in hud_backdrop hud_slab hud_glyph; do
     cp "$gen_dir/shaders/${shader_name}.metal" "$resources_dir/${shader_name}.metal"
   fi
 done
+cp "$repo_dir/runtime/local/ui/ui3d/generated/coalesce_ui3d_types.metal.inc" "$resources_dir/coalesce_ui3d_types.metal.inc"
 cp "$macos_dir/Shaders/PureGpuDesktopShaders.metal" "$resources_dir/PureGpuDesktopShaders.metal"
 if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
-  xcrun -sdk macosx metal -O2 -c "$macos_dir/Shaders/PureGpuDesktopShaders.metal" -o "$obj_dir/PureGpuDesktopShaders.air"
+  xcrun -sdk macosx metal -O2 -I"$repo_dir/runtime/local/ui/ui3d/generated" -c "$macos_dir/Shaders/PureGpuDesktopShaders.metal" -o "$obj_dir/PureGpuDesktopShaders.air"
   xcrun -sdk macosx metallib "$obj_dir/PureGpuDesktopShaders.air" -o "$resources_dir/default.metallib"
 fi
 

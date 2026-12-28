@@ -1,0 +1,244 @@
+// Workstream 1 (#15157): Single-Source `@repr(C, nopad)` GPU/Bridge ABI Layout
+// Verifier modeled on Blood `pkg/ui/gpu/abi.blood`.
+//
+// Enforces:
+//   - Zero `bool` fields (E0707)
+//   - Zero implicit inter-field padding holes and zero tail padding (`nopad`)
+//   - Exact byte sizes, alignments, and field offsets across C11, Metal, and WGSL
+
+#authority;
+
+ABI_KIND_F32     :: 0;
+ABI_KIND_U32     :: 1;
+ABI_KIND_S32     :: 2;
+ABI_KIND_U64     :: 3;
+ABI_KIND_V2      :: 4;
+ABI_KIND_V3      :: 5;
+ABI_KIND_V4      :: 6;
+ABI_KIND_AIRLOCK :: 7; // InputAirlockRect (32 B, align 4 in C / 4 in GPU)
+ABI_KIND_BOOL    :: 8; // Forbidden in GPU/bridge structs (E0707)
+
+ABI_TARGET_C11   :: 0;
+ABI_TARGET_METAL :: 1;
+ABI_TARGET_WGSL  :: 2;
+
+AbiLayoutResult :: struct {
+  size_bytes: u32;
+  align_bytes: u32;
+  pad_bytes: u32;
+  has_forbidden_type: u32;
+}
+
+abi_type_size :: (kind: u32) -> u32 #pure {
+  if kind == ABI_KIND_F32 || kind == ABI_KIND_U32 || kind == ABI_KIND_S32 {
+    return 4;
+  }
+  if kind == ABI_KIND_U64 || kind == ABI_KIND_V2 {
+    return 8;
+  }
+  if kind == ABI_KIND_V3 {
+    return 12;
+  }
+  if kind == ABI_KIND_V4 {
+    return 16;
+  }
+  if kind == ABI_KIND_AIRLOCK {
+    return 32;
+  }
+  return 0;
+}
+
+abi_type_align :: (kind: u32, target: u32) -> u32 #pure {
+  if kind == ABI_KIND_F32 || kind == ABI_KIND_U32 || kind == ABI_KIND_S32 || kind == ABI_KIND_AIRLOCK {
+    return 4;
+  }
+  if kind == ABI_KIND_U64 {
+    return 8;
+  }
+  if kind == ABI_KIND_V2 {
+    return ifx target == ABI_TARGET_C11 then 4 else 8;
+  }
+  if kind == ABI_KIND_V3 || kind == ABI_KIND_V4 {
+    return ifx target == ABI_TARGET_C11 then 4 else 16;
+  }
+  return 0;
+}
+
+abi_align_up :: (offset: u32, align: u32) -> u32 #effects(traps) {
+  if align <= 1 { // mutant: equivalent // align == 1 has rem == 0 so both branches return offset unchanged
+    return offset;
+  }
+  rem := offset % align;
+  if rem == 0 {
+    return offset;
+  }
+  return offset + (align - rem);
+}
+
+abi_compute_layout :: (fields: [] const u32, target: u32) -> AbiLayoutResult #effects(reads, traps) #budget(heap_allocs = 0) {
+  offset: u32 = 0;
+  max_align: u32 = 1;
+  pad_total: u32 = 0;
+  forbidden: u32 = 0;
+
+  for i: 0..<fields.count {
+    k := fields[i];
+    sz := abi_type_size(k);
+    al := abi_type_align(k, target);
+    if sz == 0 {
+      forbidden = 1;
+    } else {
+      aligned := abi_align_up(offset, al);
+      pad_total = pad_total + (aligned - offset);
+      offset = aligned + sz;
+      if al > max_align { // mutant: equivalent // assigning max_align = al when al == max_align is a no-op
+        max_align = al;
+      }
+    }
+  }
+
+  final_size := abi_align_up(offset, max_align);
+  pad_total = pad_total + (final_size - offset);
+  return AbiLayoutResult.{
+    size_bytes = final_size,
+    align_bytes = max_align,
+    pad_bytes = pad_total,
+    has_forbidden_type = forbidden
+  };
+}
+
+abi_is_strict_nopad :: (res: AbiLayoutResult, expected_size: u32, expected_align: u32) -> bool #pure {
+  return res.has_forbidden_type == 0
+    && res.pad_bytes == 0
+    && res.size_bytes == expected_size
+    && res.align_bytes == expected_align;
+}
+
+#test "all canonical Coalesce UI3D structs are strict nopad across C11, Metal, and WGSL" {
+  // ThemeGpuGlobals: 12 x V4 = 192 B (align 4 in C11, 16 in Metal/WGSL)
+  tgg: [12] u32;
+  for i: 0..<12 { tgg[i] = ABI_KIND_V4; }
+  #assert abi_is_strict_nopad(abi_compute_layout(tgg[..], ABI_TARGET_C11), 192, 4);
+  #assert abi_is_strict_nopad(abi_compute_layout(tgg[..], ABI_TARGET_METAL), 192, 16);
+  #assert abi_is_strict_nopad(abi_compute_layout(tgg[..], ABI_TARGET_WGSL), 192, 16);
+
+  // Ui3dInstance: 6 x V4 = 96 B
+  inst: [6] u32;
+  for i: 0..<6 { inst[i] = ABI_KIND_V4; }
+  #assert abi_is_strict_nopad(abi_compute_layout(inst[..], ABI_TARGET_C11), 96, 4);
+  #assert abi_is_strict_nopad(abi_compute_layout(inst[..], ABI_TARGET_METAL), 96, 16);
+  #assert abi_is_strict_nopad(abi_compute_layout(inst[..], ABI_TARGET_WGSL), 96, 16);
+
+  // GlyphQuadInstance: 4 x V4 = 64 B
+  glyph: [4] u32;
+  for i: 0..<4 { glyph[i] = ABI_KIND_V4; }
+  #assert abi_is_strict_nopad(abi_compute_layout(glyph[..], ABI_TARGET_C11), 64, 4);
+  #assert abi_is_strict_nopad(abi_compute_layout(glyph[..], ABI_TARGET_METAL), 64, 16);
+  #assert abi_is_strict_nopad(abi_compute_layout(glyph[..], ABI_TARGET_WGSL), 64, 16);
+
+  // InputAirlockRect: 6 x f32 + 2 x u32 = 32 B
+  air: [8] u32;
+  for i: 0..<6 { air[i] = ABI_KIND_F32; }
+  air[6] = ABI_KIND_U32;
+  air[7] = ABI_KIND_U32;
+  #assert abi_is_strict_nopad(abi_compute_layout(air[..], ABI_TARGET_C11), 32, 4);
+
+  // A11yNodeRect: 4 x f32 + 4 x u32 + 2 x u64 = 48 B (align 8 in C11)
+  a11y: [10] u32;
+  for i: 0..<4 { a11y[i] = ABI_KIND_F32; }
+  for i: 4..<8 { a11y[i] = ABI_KIND_U32; }
+  a11y[8] = ABI_KIND_U64;
+  a11y[9] = ABI_KIND_U64;
+  #assert abi_is_strict_nopad(abi_compute_layout(a11y[..], ABI_TARGET_C11), 48, 8);
+
+  // GpuDrawSlabHeader: 8 x u32 + InputAirlockRect = 64 B
+  hdr: [9] u32;
+  for i: 0..<8 { hdr[i] = ABI_KIND_U32; }
+  hdr[8] = ABI_KIND_AIRLOCK;
+  #assert abi_is_strict_nopad(abi_compute_layout(hdr[..], ABI_TARGET_C11), 64, 4);
+
+  // Ui3dTextRun: 2 x f32 + 2 x u32 + 2 x V4 + 4 x u32 = 64 B
+  trun: [10] u32;
+  trun[0] = ABI_KIND_F32; trun[1] = ABI_KIND_F32;
+  trun[2] = ABI_KIND_U32; trun[3] = ABI_KIND_U32;
+  trun[4] = ABI_KIND_V4;  trun[5] = ABI_KIND_V4;
+  trun[6] = ABI_KIND_U32; trun[7] = ABI_KIND_U32;
+  trun[8] = ABI_KIND_U32; trun[9] = ABI_KIND_U32;
+  #assert abi_is_strict_nopad(abi_compute_layout(trun[..], ABI_TARGET_C11), 64, 4);
+  #assert abi_is_strict_nopad(abi_compute_layout(trun[..], ABI_TARGET_METAL), 64, 16);
+
+  // Ui3dHitRect: V4 + u64 + u32 + s32 + 4 x u32 = 48 B
+  hit: [8] u32;
+  hit[0] = ABI_KIND_V4;  hit[1] = ABI_KIND_U64;
+  hit[2] = ABI_KIND_U32; hit[3] = ABI_KIND_S32;
+  hit[4] = ABI_KIND_U32; hit[5] = ABI_KIND_U32;
+  hit[6] = ABI_KIND_U32; hit[7] = ABI_KIND_U32;
+  #assert abi_is_strict_nopad(abi_compute_layout(hit[..], ABI_TARGET_C11), 48, 8);
+
+  // Ui3dAction: u32 + s32 + u32 + u32 + u64 = 24 B
+  act: [5] u32;
+  act[0] = ABI_KIND_U32; act[1] = ABI_KIND_S32;
+  act[2] = ABI_KIND_U32; act[3] = ABI_KIND_U32;
+  act[4] = ABI_KIND_U64;
+  #assert abi_is_strict_nopad(abi_compute_layout(act[..], ABI_TARGET_C11), 24, 8);
+
+  // Ui3dPalette: 33 x V4 = 528 B
+  pal: [33] u32;
+  for i: 0..<33 { pal[i] = ABI_KIND_V4; }
+  #assert abi_is_strict_nopad(abi_compute_layout(pal[..], ABI_TARGET_C11), 528, 4);
+  #assert abi_is_strict_nopad(abi_compute_layout(pal[..], ABI_TARGET_METAL), 528, 16);
+}
+
+#test "abi verifier rejects bool fields, implicit padding holes, and tail padding" {
+  // Forbidden bool field
+  bad_bool: [2] u32;
+  bad_bool[0] = ABI_KIND_U32;
+  bad_bool[1] = ABI_KIND_BOOL;
+  r_bool := abi_compute_layout(bad_bool[..], ABI_TARGET_C11);
+  #assert r_bool.has_forbidden_type == 1;
+  #assert !abi_is_strict_nopad(r_bool, 4, 4);
+
+  // Implicit inter-field padding: u32 followed by u64 adds 4 B hole
+  bad_hole: [2] u32;
+  bad_hole[0] = ABI_KIND_U32;
+  bad_hole[1] = ABI_KIND_U64;
+  r_hole := abi_compute_layout(bad_hole[..], ABI_TARGET_C11);
+  #assert r_hole.size_bytes == 16 && r_hole.pad_bytes == 4 && r_hole.align_bytes == 8;
+  #assert !abi_is_strict_nopad(r_hole, 16, 8);
+
+  // Tail padding: u64 followed by u32 adds 4 B tail pad
+  bad_tail: [2] u32;
+  bad_tail[0] = ABI_KIND_U64;
+  bad_tail[1] = ABI_KIND_U32;
+  r_tail := abi_compute_layout(bad_tail[..], ABI_TARGET_C11);
+  #assert r_tail.size_bytes == 16 && r_tail.pad_bytes == 4;
+  #assert !abi_is_strict_nopad(r_tail, 16, 8);
+
+  // V2 and V3 size/align coverage
+  v2v3: [2] u32;
+  v2v3[0] = ABI_KIND_V2;
+  v2v3[1] = ABI_KIND_V3;
+  r_c := abi_compute_layout(v2v3[..], ABI_TARGET_C11);
+  #assert r_c.size_bytes == 20 && r_c.align_bytes == 4 && r_c.pad_bytes == 0;
+  r_m := abi_compute_layout(v2v3[..], ABI_TARGET_METAL);
+  #assert r_m.size_bytes == 32 && r_m.align_bytes == 16 && r_m.pad_bytes == 12;
+
+  // Direct size/align assertions & empty struct align = 1
+  #assert abi_type_size(ABI_KIND_BOOL) == 0;
+  #assert abi_type_align(ABI_KIND_BOOL, ABI_TARGET_C11) == 0;
+  #assert abi_type_align(ABI_KIND_F32, ABI_TARGET_C11) == 4;
+  #assert abi_type_align(ABI_KIND_U32, ABI_TARGET_C11) == 4;
+  #assert abi_type_align(ABI_KIND_S32, ABI_TARGET_C11) == 4;
+  #assert abi_type_align(ABI_KIND_V2, ABI_TARGET_METAL) == 8;
+  #assert abi_type_align(ABI_KIND_V2, ABI_TARGET_C11) == 4;
+  empty_arr: [1] u32;
+  r_empty := abi_compute_layout(empty_arr[0 ..< 0], ABI_TARGET_C11);
+  #assert r_empty.size_bytes == 0 && r_empty.align_bytes == 1 && r_empty.pad_bytes == 0;
+
+  // align_up edge cases (align <= 1, align == 2, already aligned, unaligned)
+  #assert abi_align_up(7, 0) == 7;
+  #assert abi_align_up(7, 1) == 7;
+  #assert abi_align_up(7, 2) == 8;
+  #assert abi_align_up(16, 16) == 16;
+  #assert abi_align_up(13, 16) == 16;
+}

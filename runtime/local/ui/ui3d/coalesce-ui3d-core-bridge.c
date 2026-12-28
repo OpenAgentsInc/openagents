@@ -17,66 +17,8 @@
   #include "coalesce_ui3d_core.h"
 #endif
 
-// ---- Compile-Time ABI Layout Locks ----
-
-_Static_assert(sizeof(cui3d_core_v4_t) == 16, "cui3d_core_v4_t == 16 B");
-_Static_assert(sizeof(coax_t_V4) == 16, "coax_t_V4 == 16 B");
-
-_Static_assert(sizeof(cui3d_core_instance_t) == 96, "cui3d_core_instance_t == 96 B");
-_Static_assert(sizeof(coax_t_Ui3dInstance) == 96, "coax_t_Ui3dInstance == 96 B");
-
-_Static_assert(sizeof(cui3d_core_airlock_rect_t) == 32, "cui3d_core_airlock_rect_t == 32 B");
-_Static_assert(sizeof(coax_t_InputAirlockRect) == 32, "coax_t_InputAirlockRect == 32 B");
-
-_Static_assert(sizeof(cui3d_core_a11y_node_t) == 48, "cui3d_core_a11y_node_t == 48 B");
-_Static_assert(sizeof(coax_t_A11yNodeRect) == 48, "coax_t_A11yNodeRect == 48 B");
-_Static_assert(offsetof(cui3d_core_a11y_node_t, node_id) == offsetof(coax_t_A11yNodeRect, node_id), "A11yNodeRect.node_id offset");
-
-_Static_assert(sizeof(cui3d_core_slab_header_t) == 64, "cui3d_core_slab_header_t == 64 B");
-_Static_assert(sizeof(coax_t_GpuDrawSlabHeader) == 64, "coax_t_GpuDrawSlabHeader == 64 B");
-_Static_assert(offsetof(cui3d_core_slab_header_t, input_airlock) == offsetof(coax_t_GpuDrawSlabHeader, input_airlock), "GpuDrawSlabHeader.input_airlock offset");
-
-_Static_assert(sizeof(cui3d_palette_t) == 528, "cui3d_palette_t == 528 B");
-_Static_assert(sizeof(coax_t_Ui3dPalette) == 528, "coax_t_Ui3dPalette == 528 B");
-_Static_assert(offsetof(cui3d_palette_t, text_primary) == offsetof(coax_t_Ui3dPalette, text_primary), "Ui3dPalette.text_primary offset");
-_Static_assert(offsetof(cui3d_palette_t, info) == offsetof(coax_t_Ui3dPalette, info), "Ui3dPalette.info offset");
-
-_Static_assert(sizeof(cui3d_text_run_t) == 64, "cui3d_text_run_t == 64 B");
-_Static_assert(sizeof(coax_t_Ui3dTextRun) == 64, "coax_t_Ui3dTextRun == 64 B");
-_Static_assert(offsetof(cui3d_text_run_t, utf8_offset) == offsetof(coax_t_Ui3dTextRun, utf8_offset), "Ui3dTextRun.utf8_offset offset");
-_Static_assert(offsetof(cui3d_text_run_t, clip_rect) == offsetof(coax_t_Ui3dTextRun, clip_rect), "Ui3dTextRun.clip_rect offset");
-_Static_assert(offsetof(cui3d_text_run_t, color) == offsetof(coax_t_Ui3dTextRun, color), "Ui3dTextRun.color offset");
-_Static_assert(offsetof(cui3d_text_run_t, style_id) == offsetof(coax_t_Ui3dTextRun, style_id), "Ui3dTextRun.style_id offset");
-_Static_assert(offsetof(cui3d_text_run_t, pad1) == offsetof(coax_t_Ui3dTextRun, pad1), "Ui3dTextRun.pad1 offset");
-
-_Static_assert(sizeof(cui3d_hit_rect_t) == 48, "cui3d_hit_rect_t == 48 B");
-_Static_assert(sizeof(coax_t_Ui3dHitRect) == 48, "coax_t_Ui3dHitRect == 48 B");
-_Static_assert(offsetof(cui3d_hit_rect_t, target_id_hash) == offsetof(coax_t_Ui3dHitRect, target_id_hash), "Ui3dHitRect.target_id_hash offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, target_kind) == offsetof(coax_t_Ui3dHitRect, target_kind), "Ui3dHitRect.target_kind offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, target_index) == offsetof(coax_t_Ui3dHitRect, target_index), "Ui3dHitRect.target_index offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, cursor_kind) == offsetof(coax_t_Ui3dHitRect, cursor_kind), "Ui3dHitRect.cursor_kind offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, a11y_role) == offsetof(coax_t_Ui3dHitRect, a11y_role), "Ui3dHitRect.a11y_role offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, label_offset) == offsetof(coax_t_Ui3dHitRect, label_offset), "Ui3dHitRect.label_offset offset");
-_Static_assert(offsetof(cui3d_hit_rect_t, label_len) == offsetof(coax_t_Ui3dHitRect, label_len), "Ui3dHitRect.label_len offset");
-
-_Static_assert(sizeof(cui3d_frame_cursors_t) == 32, "cui3d_frame_cursors_t == 32 B");
-_Static_assert(sizeof(coax_t_Ui3dFrameCursors) == 32, "coax_t_Ui3dFrameCursors == 32 B");
-_Static_assert(offsetof(cui3d_frame_cursors_t, utf8_bytes_used) == offsetof(coax_t_Ui3dFrameCursors, utf8_bytes_used), "Ui3dFrameCursors.utf8_bytes_used offset");
-_Static_assert(offsetof(cui3d_frame_cursors_t, frame_seq) == offsetof(coax_t_Ui3dFrameCursors, frame_seq), "Ui3dFrameCursors.frame_seq offset");
-
-_Static_assert(sizeof(cui3d_input_event_t) == 32, "cui3d_input_event_t == 32 B");
-_Static_assert(offsetof(cui3d_input_event_t, x_pt) == 4, "cui3d_input_event_t.x_pt offset");
-_Static_assert(offsetof(cui3d_input_event_t, delta_y_pt) == 12, "cui3d_input_event_t.delta_y_pt offset");
-_Static_assert(offsetof(cui3d_input_event_t, viewport_w_pt) == 16, "cui3d_input_event_t.viewport_w_pt offset");
-_Static_assert(offsetof(cui3d_input_event_t, key_code) == 24, "cui3d_input_event_t.key_code offset");
-_Static_assert(offsetof(cui3d_input_event_t, modifiers) == 28, "cui3d_input_event_t.modifiers offset");
-
-_Static_assert(sizeof(cui3d_ui_action_t) == 24, "cui3d_ui_action_t == 24 B");
-_Static_assert(sizeof(coax_t_Ui3dAction) == 24, "coax_t_Ui3dAction == 24 B");
-_Static_assert(offsetof(cui3d_ui_action_t, index_arg) == offsetof(coax_t_Ui3dAction, index_arg), "Ui3dAction.index_arg offset");
-_Static_assert(offsetof(cui3d_ui_action_t, cursor_kind) == offsetof(coax_t_Ui3dAction, cursor_kind), "Ui3dAction.cursor_kind offset");
-_Static_assert(offsetof(cui3d_ui_action_t, flags) == offsetof(coax_t_Ui3dAction, flags), "Ui3dAction.flags offset");
-_Static_assert(offsetof(cui3d_ui_action_t, id_hash) == offsetof(coax_t_Ui3dAction, id_hash), "Ui3dAction.id_hash offset");
+// ---- Compile-Time ABI Layout Locks (auto-generated from single-source Coax) ----
+#include "generated/coalesce_ui3d_abi_asserts.h"
 
 static inline coax_t_V4 cui3d_to_coax_v4(cui3d_core_v4_t v) {
     return (coax_t_V4){v.x, v.y, v.z, v.w};
