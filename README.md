@@ -2,128 +2,135 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-OpenAgents builds open coding agents, apps, and protocols that people can own, inspect, self-host, and extend across macOS, Linux, Windows, Web, iOS, Android, and the CLI.
+OpenAgents builds **Psionic Code** — a vertically co-designed, 100% open-source coding agent, multi-surface app suite, ML runtime, and contributor economy that developers can own, inspect, self-host, and extend across **Terminal, Pure-GPU Desktop (macOS & Linux), Web, and Mobile (iOS & Android)**.
 
-[openagents.com](https://openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Encryption & PQC](docs/encryption/README.md) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
+[**Master Plan**](docs/master-plan/README.md) · [openagents.com](https://openagents.com/) · [Effuse](https://effuse.openagents.com/) · [Coalesce](https://coalesce.openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
 
-## Architecture & Repository Layout
+---
 
-This repository is organized into 8 top-level directories combining a unified `MITNC-1.0` **TypeScript / Effect v4 / `@effect/ui`** `pnpm` workspace (`apps/` + `packages/`) with deterministic **Coax** runtime, CLI, and protocol libraries (`runtime/` + `protocols/`):
+## The OpenAgents Master Plan
 
-| Directory | Purpose |
-| --- | --- |
-| `apps/` | Shipped product apps: [Desktop](apps/desktop/README.md) (Electron), [Web & Control Plane](apps/web/README.md), [iOS](apps/ios/README.md), [Android](apps/android/README.md), [CLI](apps/cli/README.md), and `apps/daemon/` (`openagents-host`) |
-| `packages/` | Shared `MITNC-1.0` Effect v4 workspace packages under `@openagentsinc/*` |
-| `runtime/` | OpenAgents product Coax libraries (`agent/`, `dictation/`, `inky/`, `microcoder/`, `workos/`, `cloud/`, `local/`, `project/`, `repo/`, `boat/`, `access/`, `convex-sync/`, `gateway/`, and `#authority` money/policy rules in [`runtime/pay/`](runtime/pay/INVARIANTS.md)) |
-| `protocols/` | [Bitcoin](protocols/bitcoin/README.md), [Nostr](protocols/nostr/README.md) (pinned NIPs, relay, examples, harnesses), and [Protocol schemas & wire registry](protocols/proto/README.md) |
-| `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [Encryption & Post-Quantum Spec](docs/encryption/README.md) ([current implementation](docs/encryption/05-implementation-reference.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
-| `evals/` | Automated evaluation suites (`session-history/` ATIF-v2.0 friction pipeline, `terminal-bench/`, `subagent-bench/`, `paper-lab/`) |
-| `scripts/` | Repo entrypoints (`check.sh`, `check-books.sh`, `proto.sh`, `bump-vendor.sh`, `join-pylon.sh`, NIP sync) |
-| `vendor/` | Pinned open-source git submodules resolved via [`coax.toml`](coax.toml) (`@coax` → [`OpenAgentsInc/coax`](https://github.com/OpenAgentsInc/coax), `@psionic` → [`OpenAgentsInc/psionic`](https://github.com/OpenAgentsInc/psionic)) |
+Start with [**`docs/master-plan/`**](docs/master-plan/README.md) for the complete architecture, verified benchmarks, and active execution roadmap uniting all four pillars:
 
-### Companion Open-Source Repositories
+1. [**Intelligence & `Zeratul`**](docs/master-plan/01-intelligence-and-zeratul.md) — **Psionic Agent `Zeratul`** (`/agent zeratul`): breaks append-only KV-cache bloat with manually crafted `1K–4K` micro-contexts, millisecond on-device **System One** encoders (**`Zealot-96M`/`350M`** + orthogonal `ZCT1` cartridges + `Zealot-PRM`), exact in-weights/C11 execution (**`Fenix × Tassadar`** `FTE-v1.1` `/dev/tassadar` + `<1 ms` `cowfs`), fast **`Dragoon-300M`** specialists (`DFlash2`, `Compact`, `Apply`, `Think`, `Repair`, `Eval`, `UI-Jarvis`), local **`PQ4A`**, and proactive hybrid System Two escalation (`Neon`/`Carbon` via `https://openagents.com/api/v1`).
+2. [**100% Coalesce 4-Surface Continuum**](docs/master-plan/02-surfaces-and-coalesce.md) — One open-source stack (`Effect 4.2.0` + `@openagentsinc/ui` + `#authority` Coax C11 + multi-target shaders) across **OpenTUI CLI**, **Pure-GPU Zero-WebKit Desktop**, **React-free Web**, and **Dual-Plane Mobile** (`psionic://shm/`, `120 Hz` on-device voice), with `< 50 ms` zero-flash returning launch and `bypassPermissions` default everywhere.
+3. [**USD → Bitcoin Contributor Flywheel**](docs/master-plan/03-economy-and-bitcoin-flywheel.md) — Strict two-ledger currency boundary: mainstream **USD subscriptions & PAYG credits** (`$0 / $20 / $100 / $200`, zero per-seat tax) for buyers, funding an automated **`25%` gross-margin `L0` treasury**, open **`70/20/10` plugin royalties**, and **5 live Bitcoin Earn lanes** settled via zero-fee **Breez Spark `0.32.0` L2** and audited publicly on `openagents.com/explorer`.
+4. [**Effuse + Coalesce Stack Sovereignty**](docs/master-plan/04-infrastructure-effuse-sovereignty.md) — Retiring self-hosted Convex/Confect onto our own **`@openagentsinc/effuse`** + **`@openagentsinc/coalesce`** framework backed directly by PostgreSQL 17 (`khala-sync-pg`) in prod, `node:sqlite` locally, and a single stateful Cloud Run origin.
+5. [**Execution Roadmap & Open-Issue Ledger**](docs/master-plan/05-execution-roadmap-and-gates.md) — Cross-program parallelism DAG, live GitHub issue tracker, and explicit [`NEEDS_OWNER.md`](NEEDS_OWNER.md) hardware/credential gates.
 
-- [**OpenAgentsInc/coax**](https://github.com/OpenAgentsInc/coax) (`vendor/coax`, `@coax`) — The Coax systems programming language and compiler: bounded compile-time verification (`#test`, `#forall`), `#authority` mutation checking, and C11 / Wasm / Metal / CUDA / WGSL backends.
-- [**OpenAgentsInc/psionic**](https://github.com/OpenAgentsInc/psionic) (`vendor/psionic`, `@psionic`) — Pure-Coax machine-learning inference and training engine for Metal, CUDA, and CPU.
+---
 
-## Apps
+## Core Product Surfaces (`apps/`)
 
-All graphical product surfaces share one Effect v4 / `@effect/ui` frontend (`apps/web/` + `packages/@openagentsinc/*`):
+| Surface | Path | Description |
+| --- | --- | --- |
+| **Psionic Code CLI & Daemon** | [`apps/psionic-code/`](apps/psionic-code/README.md) | Core product (`psi` / `psionic-code`): Effect `4.2.0` + `@opentui/core` terminal coding agent & ACP/HTTP/SSE daemon supporting `Zeratul`, Mode-1 `--local` zero-cloud-bytes purity, OpenAgents Cloud, `/goal` & `/persistent` loops, MCP, and Earn Mode. |
+| **Psionic Code Desktop (Pure-GPU)** | [`apps/psionic-desktop/`](apps/psionic-desktop/README.md) | **Coalesce Tier-3 Pure-GPU** native desktop client for **macOS (Metal + CoreText)** and **Linux (SDL3 + OpenGL 3.3 + FreeType2)** — `0` Electron, `0` WebKit/JSC, `0.0%` idle CPU/GPU, `#authority` Coax C11 UI/3D kernel, instant zero-loader boot. |
+| **Psionic Code Mobile** | `apps/psionic-mobile/` ([spec](docs/mobile/psionic-code-mobile-spec.md)) | **Coalesce** iOS (`18+`) & Android (`10+`) app with dual-plane typed RPC + zero-copy `psionic://shm/` bridge, 3-tier `PsionicService` (`LocalOnDevice` / `PairedHost` / `CloudGateway`), Fenix `OARP1` offline repo sandbox, and `120 Hz` on-device voice ([TestFlight](https://testflight.apple.com/join/dvQdns5B)). |
+| **Web & Control Plane** | [`apps/web/`](apps/web/README.md) | React-free `CoalescePage` / `@effect/ui` web app, Effect MCP 2026 server, public `/explorer`, remote GPU `DesktopHostHub`, and open sandbox runtime (`Dockerfile.sandbox`). |
+| **Framework Sites & Supporting Apps** | `apps/effuse-site/`, `apps/coalesce-site/`, [`apps/desktop/`](apps/desktop/README.md), `apps/storybook/` | Docs & showcase portals for [Effuse](https://effuse.openagents.com/) and [Coalesce](https://coalesce.openagents.com/), Electron cross-platform Desktop client (`apps/desktop/`), and `@effect/ui` Storybook. |
 
-- **Desktop ([`apps/desktop/`](apps/desktop/README.md)):** Cross-platform Electron app (`electron-vite`, `electron-builder`) embedding `@openagentsinc/agent` (`@opencode/sdk/effect`), `@openagentsinc/ui`, WorkOS auth, and Convex sync across macOS, Linux, and Windows.
-- **Web & Control Plane ([`apps/web/`](apps/web/README.md)):** Self-hostable `@effect/ui` Agent Development Environment (ADE), mobile WebView SPA (`pnpm build:mobile`), Effect MCP 2026 server, Confect/Convex control plane, and open sandbox runtime (`Dockerfile.sandbox`).
-- **iOS ([`apps/ios/`](apps/ios/README.md)):** Thin native SwiftUI shell hosting the bundled `@effect/ui` mobile SPA (`WKWebView`, zero `.wasm`), native auth/Keychain vault, voice dictation, and headless Coax policy bridge (`ios-app.coax`). Available on [TestFlight](https://testflight.apple.com/join/dvQdns5B).
-- **Android ([`apps/android/`](apps/android/README.md)):** Native Kotlin shell hosting the same bundled `@effect/ui` mobile SPA (`WebView`, zero `.wasm`), Android Keystore encrypted auth vault, Cloud sessions, and voice.
-- **CLI & Daemon ([`apps/cli/`](apps/cli/README.md), `apps/daemon/`):** Native Coax `openagents` CLI (`nostr`, `pylon`, `projects`, `chat`, `transcribe`, `dictate`, `mcp`) and `openagents-host` daemon.
+---
 
-## Shared `@openagentsinc/*` Packages
+## Shared `@openagentsinc/*` Packages (`packages/`)
 
 | Package | Path | Description |
 | --- | --- | --- |
-| `@openagentsinc/shared` | `packages/shared/` | Shared schemas, provider catalogs, and turn decision router |
-| `@openagentsinc/ui` | `packages/ui/` | OpenAgents Design System & `@effect/ui` agent components and themes |
-| `@openagentsinc/agent` | `packages/agent/` | `@opencode/sdk/effect` embedded coding-agent engine and provider plugins |
-| `@openagentsinc/voice` | `packages/voice/` | Real-time cloud voice client, Gemini Live WebSocket protocol, and PCM16/WebAudio engine |
-| `@openagentsinc/effect-acp` | `packages/effect-acp/` | Pure Effect v4 Agent Client Protocol (ACP) v1 & v2 SDK (Stdio / HTTP / WebSocket) |
-| `@openagentsinc/effect-3d` | `packages/effect-3d/` | Declarative Effect v4 3D engine (WebGPU / Canvas & headless) |
+| `@openagentsinc/effuse` & `effuse-cli` | [`packages/effuse/`](packages/effuse/README.md), `packages/effuse-cli/` | Greenfield Effect `4.2.0` full-stack web, SQL/ORM (`postgres`/`sqlite`/`mysql`), 5-table durable workflows, realtime WS/LiveQuery, storage, and AI framework (`0` Coax/Psionic deps). |
+| `@openagentsinc/coalesce` & `coalesce-cli` | `packages/coalesce/`, `packages/coalesce-cli/` | Layer-2 framework atop Effuse adding Tier 1–3 GPU surfaces, `#authority` Coax C11/shader compilation, 3-tier `PsionicService` ML, and native mobile/desktop bridges ([spec](docs/mobile/coalesce-spec.md)). |
+| `@openagentsinc/agent` | `packages/agent/` | `PsionicEngine`, `Zeratul` System-One controller, tool/MCP/sandbox runtime, `70/20/10` clearing, `ComputeGovernor`, and local/cloud provider plugins. |
+| `@openagentsinc/ui` | `packages/ui/` | React-free `@effect/ui` component library (`Psionic`, `Darklit`, `Arcade` themes), `<GpuCanvas>`, and self-hosted `Psionic Sans` & `Psionic Mono` variable fonts. |
+| `@openagentsinc/shared` | `packages/shared/` | Shared Effect `Schema` contracts, wire types, provider/model catalogs, and turn routing primitives. |
+| `@openagentsinc/wallet` | `packages/wallet/` | Self-custodial **Breez Spark `0.32.0`** Bitcoin / Lightning / Spark L2 wallet (`bun:sqlite`, lazy WASM boot, spend policies). |
+| `@openagentsinc/trace-seller` | `packages/trace-seller/` | Opt-in ATIF-v2.0 verified trajectory seller ("Dave") MCP/CLI/skill plugin. |
+| `@openagentsinc/voice` | `packages/voice/` | Realtime voice client, audio/screen capture, and live streaming pipeline. |
+| `@openagentsinc/effect-acp` | `packages/effect-acp/` | Pure Effect v4 Agent Client Protocol (ACP) SDK & TCK conformance suite. |
+| `@openagentsinc/storybook-effect-ui` | `packages/storybook-effect-ui/` | Storybook renderer and tooling for `@effect/ui`. |
+
+---
+
+## Repository Layout & Companion Repositories
+
+This monorepo maintains **8 root directories** (plus `.agents/`):
+
+| Directory | Purpose |
+| --- | --- |
+| `apps/` | Shipped Psionic Code apps (CLI/daemon, Pure-GPU Desktop, Mobile, Web, Electron Desktop, Effuse/Coalesce sites) |
+| `packages/` | Shared `MITNC-1.0` / `MIT` Effect `4.2.0` packages under `@openagentsinc/*` |
+| `runtime/` | `runtime/local/` — BEP-52 `openagents-swarm` model pack seeder (`runtime/local/swarm-build.sh`) and single-source `#authority` Coax mobile/desktop GPU UI kernels |
+| `protocols/` | `protocols/proto/` — Protobuf wire schemas, descriptors, and `registry.json` (`tool.sh wire-check`) |
+| `docs/` | [**Master Plan**](docs/master-plan/README.md), [Repository Map](docs/REPO-MAP.md), [Psionic & Zeratul specs](docs/psionic/README.md), [Coalesce & Mobile specs](docs/mobile/README.md), [Earn specs](docs/earn/README.md), [Design Bible](docs/design/DESIGN-BIBLE.md), [Cross-Cutting Invariants](docs/INVARIANTS-CROSS-CUTTING.md), and [Books](docs/books/README.md) |
+| `evals/` | Automated evals: `terminal-bench/`, `day-to-day/` (`DayToDay-24`), `real-repo/`, `zealot-gate/`, `session-history/` (`ATIF-v2.0`), `inference-bench/` |
+| `scripts/` | Repo gates & tooling (`check.sh`, `check-books.sh`, `proto.sh`, `tear-runner.mjs`, `psionic-perf-guard.mjs`, `bump-vendor.sh`, `join-pylon.sh`) |
+| `vendor/` | Pinned git submodules resolved via [`coax.toml`](coax.toml): `vendor/coax` (`@coax`) & `vendor/psionic` (`@psionic`) |
+
+### Companion Open-Source Repositories
+
+- [**OpenAgentsInc/coax**](https://github.com/OpenAgentsInc/coax) (`vendor/coax`) — Coax systems & GPU programming language: bounded compile-time verification (`#test`, `#forall`), `#authority` mutation testing, and C11 / Wasm / Metal / CUDA / WGSL / SPIR-V backends.
+- [**OpenAgentsInc/psionic**](https://github.com/OpenAgentsInc/psionic) (`vendor/psionic`) — Pure-Coax ML inference & training engine for Apple Silicon Metal 4, NVIDIA Hopper/Blackwell CUDA (`NVFP4`/`MXFP8`), Cloud TPU PJRT, and CPU.
+- Standalone extracted Coax repos: [**coax-runtime**](https://github.com/OpenAgentsInc/coax-runtime) · [**coax-bitcoin**](https://github.com/OpenAgentsInc/coax-bitcoin) · [**coax-nostr**](https://github.com/OpenAgentsInc/coax-nostr) · [**coax-coder**](https://github.com/OpenAgentsInc/coax-coder).
+
+---
 
 ## Quick Start
 
-Prerequisites: **Node `>= 24`** and **`pnpm` `12.14.0`** (for Web, Desktop, and shared packages); **Xcode** on macOS (for iOS); **Android SDK / Gradle** (for Android); and a C/C++ compiler + submodules initialized (for Coax CLI/runtime targets).
-
-### Web & Desktop
+Prerequisites: **Node `>= 24`** and **`pnpm` `12.14.0`**; C/C++ compiler + submodules for Coax/Desktop native builds; Xcode (iOS) or Android SDK (Android) for Mobile.
 
 ```sh
-pnpm install
+pnpm install && pnpm build:packages
 
-# Self-hosted web app & control plane (http://127.0.0.1:5173):
-pnpm dev:web
+# Run Psionic Code CLI / TUI (interactive, local-only $0 mode, or Zeratul):
+pnpm dev:psionic-code
+# or with global `psi` installed:
+psi --local
+psi --agent zeratul
 
-# OpenAgents Desktop with Vite HMR:
-pnpm dev:desktop
-
-# Build and launch packaged OpenAgents Desktop:
-apps/desktop/build.sh --open
-```
-
-### iOS & Android
-
-```sh
-# iOS Simulator (macOS + Xcode):
-apps/ios/build.sh && apps/ios/check.sh
-
-# Android debug APK:
-apps/android/build.sh
-```
-
-### Coax Compiler, CLI & Runtime
-
-```sh
+# Build & launch Pure-GPU Psionic Code Desktop (macOS Metal or Linux SDL3/OpenGL):
 git submodule update --init vendor/coax vendor/psionic
-vendor/coax/coax/build.sh              # installs published compiler (or COAX_MUTATION=0 to bootstrap)
-apps/cli/build.sh                      # writes apps/cli/build/openagents
+vendor/coax/coax/build.sh
+pnpm --dir apps/psionic-desktop build
+
+# Run local web app (with WorkOS auth on :5179 — see AGENTS.md for staging env):
+pnpm dev:web
 ```
 
-## Verification & Checks
+---
+
+## Verification & Quality Gates
 
 ```sh
-# TypeScript / Effect packages, Web & Desktop:
-pnpm check                             # check:packages + web check + desktop typecheck
-pnpm test:packages                     # @openagentsinc/{ui,effect-acp,effect-3d,voice} tests
-pnpm --dir apps/desktop test           # Electron desktop unit tests
-pnpm --dir apps/web verify             # full web gate (ui, arch, boundary, bridges, tests, web/mobile builds)
+# Packages, TypeScript / Effect diagnostics, Lint & Tear PBT/DST:
+pnpm check:packages && pnpm test:packages
+pnpm test:tear && pnpm test:tear:dst && pnpm test:tear:pins:check
+pnpm lint && pnpm perf:psionic:check
 
-# Coax protocols, books & contributor check:
-scripts/proto.sh check                 # validate protobuf schemas & descriptors
-scripts/check-books.sh --check         # validate repository books & route metadata
-scripts/check.sh                       # outside-contributor local check suite
+# Psionic Code CLI & Local Purity Gate:
+pnpm --dir apps/psionic-code check
+pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud
+pnpm --dir apps/psionic-code verify:purity
+
+# Pure-GPU Desktop, Web & Contributor Suite:
+pnpm --dir apps/psionic-desktop self-test && pnpm --dir apps/psionic-desktop test
+pnpm --dir apps/web verify
+scripts/proto.sh check && scripts/check-books.sh --check
+scripts/check.sh
 ```
 
-See [docs/REPO-MAP.md](docs/REPO-MAP.md) for the full command reference, bounded-context architecture ([contexts.txt](contexts.txt)), and Coax test/mutation workflows.
+See [**docs/REPO-MAP.md**](docs/REPO-MAP.md) for the full command reference and bounded-context layout ([contexts.txt](contexts.txt)).
 
-## Security & Post-Quantum Encryption
-
-OpenAgents ships hybrid post-quantum transport (`TLS 1.3 X25519MLKEM768`, `Ed25519 + ML-DSA-65` release signing), hardware-backed local disk encryption (`oa_loc1:` / `oa_wloc1:`), GCP Cloud KMS + Enterprise BYOK/CMEK envelope encryption (`oa_v2:`), and zero-knowledge multi-device post-quantum sync (`OA3E` / `X25519 + ML-KEM-768` with Passkey PRF, 256-bit Recovery Kits, and 6-digit SAS pairing):
-
-- [**Current Encryption Implementation & Source Reference**](docs/encryption/05-implementation-reference.md) — live production status matrix, envelope formats, and clickable links to every cryptographic, KMS, Convex, mobile, and UI module + test suite.
-- [**RFC-001 · Securing OpenAgents**](docs/encryption/RFC-001-openagents-encryption-and-pqc.md) ([index](docs/encryption/README.md)) — threat model, assurance levels (`L0`–`L3`), honest trust-boundary tiers (`e2ee_pq`, `pro_cloud_cmek`, `pro_tee`), and public review guide.
+---
 
 ## Books
 
-[The OpenAgents Books](docs/books/README.md) ([glossary](docs/books/glossary.md)) document the systems built across this workspace and its companion repositories:
+[The OpenAgents Books](docs/books/README.md) ([glossary](docs/books/glossary.md)):
 
-**In this repository (`docs/books/`):**
-- [**Coder: Coding Agents From Scratch**](docs/books/coder/README.md) ([GitBook](https://openagents.gitbook.io/coder-coding-agents-from-scratch)) — coding agents, harnesses, and verification loops.
-- [**Bitcoin From Scratch**](docs/books/bitcoin/README.md) ([GitBook](https://openagents.gitbook.io/bitcoin-from-scratch)) — Bitcoin and Lightning in Coax, from SHA-256 and secp256k1 to transactions, Taproot, wallets, and channels.
-- [**Nostr From Scratch**](docs/books/nostr/README.md) ([GitBook](https://openagents.gitbook.io/nostr-from-scratch)) — Nostr event model, clients, relays, and NIPs in Coax.
-- [**Reverse Engineering Claude Code**](docs/books/claude-code/README.md) — bottom-up reverse-engineering reference of a production TypeScript coding-agent harness.
+- **In this repository (`docs/books/`):** [*Pretraining Uncensored*](docs/books/pretraining-uncensored/README.md) · [*Reverse Engineering Claude Code*](docs/books/claude-code/README.md)
+- **In companion repositories:** [*The Coax Programming Language*](https://github.com/OpenAgentsInc/coax) · [*Psionic: ML From Scratch*](https://github.com/OpenAgentsInc/psionic) · [*Bitcoin From Scratch*](https://github.com/OpenAgentsInc/coax-bitcoin) · [*Nostr From Scratch*](https://github.com/OpenAgentsInc/coax-nostr) · [*Coder: Coding Agents From Scratch*](https://github.com/OpenAgentsInc/coax-coder)
 
-**In companion repositories:**
-- [**The Coax Programming Language**](https://github.com/OpenAgentsInc/coax) ([GitBook](https://openagents.gitbook.io/the-coax-programming-language))
-- [**Psionic: ML From Scratch**](https://github.com/OpenAgentsInc/psionic) ([GitBook](https://openagents.gitbook.io/psionic-ml-from-scratch))
+---
 
 ## Contributing & License
 
 - **Contributors:** See [CONTRIBUTING.md](CONTRIBUTING.md) and run `scripts/check.sh` before opening a pull request.
-- **Agents working in this repo:** Start with [AGENTS.md](AGENTS.md), [INVARIANTS.md](INVARIANTS.md), and [docs/REPO-MAP.md](docs/REPO-MAP.md).
+- **Agents working in this repo:** Start with [AGENTS.md](AGENTS.md), [INVARIANTS.md](INVARIANTS.md), [docs/master-plan/README.md](docs/master-plan/README.md), and [docs/REPO-MAP.md](docs/REPO-MAP.md).
 - **License:** MIT + NO CLAUDE License (`MITNC-1.0`, `LicenseRef-MITNC-1.0`) — see [LICENSE](LICENSE).

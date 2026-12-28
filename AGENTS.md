@@ -1,6 +1,6 @@
 # AGENTS
 
-Read [INVARIANTS.md](INVARIANTS.md) (+ area invariants; add new ones there), [DEPLOY.md](DEPLOY.md) (npm `staging`→verify→atomic `dist-tag` for `psionic-code`, Convex-before-Vercel, TEE fleet, Desktop), [docs/books/glossary.md](docs/books/glossary.md) (new IDs/tables/wire fields), and [docs/REPO-MAP.md](docs/REPO-MAP.md) (full layout/commands).
+Read [docs/master-plan/README.md](docs/master-plan/README.md) (Master Plan), [INVARIANTS.md](INVARIANTS.md) (+ area invariants; add new ones there), [DEPLOY.md](DEPLOY.md) (npm `staging`→verify→atomic `dist-tag` for `psionic-code`, Convex-before-Vercel, TEE fleet, Desktop), [docs/books/glossary.md](docs/books/glossary.md) (new IDs/tables/wire fields), and [docs/REPO-MAP.md](docs/REPO-MAP.md) (full layout/commands).
 
 ## Critical Contract
 
