@@ -381,6 +381,8 @@ export const TBenchWorkbenchSessionTelemetry = Schema.Struct({
   criteriaTotal: Schema.Number,
   s1Rounds: Schema.Number,
   s2Escalations: Schema.Number,
+  roundCount: Schema.optional(Schema.Number),
+  activeBackend: Schema.optional(Schema.Literals(["local", "cloud-tee"])),
   gaListCostUsd: Schema.Number,
   dragoonCompactAccepted: Schema.Number,
   dragoonCompactFallback: Schema.Number,

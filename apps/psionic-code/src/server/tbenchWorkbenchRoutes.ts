@@ -147,6 +147,8 @@ export class TBenchWorkbenchService {
       criteriaTotal: prev?.criteriaTotal ?? 0,
       s1Rounds: prev?.s1Rounds ?? 0,
       s2Escalations: prev?.s2Escalations ?? 0,
+      ...(prev?.roundCount !== undefined ? { roundCount: prev.roundCount } : {}),
+      ...(prev?.activeBackend !== undefined ? { activeBackend: prev.activeBackend } : {}),
       gaListCostUsd: prev?.gaListCostUsd ?? 0,
       dragoonCompactAccepted: prev?.dragoonCompactAccepted ?? 0,
       dragoonCompactFallback: prev?.dragoonCompactFallback ?? 0,

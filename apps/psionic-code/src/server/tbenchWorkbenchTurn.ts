@@ -5,6 +5,8 @@
  */
 import * as Effect from "effect/Effect"
 import { getLatestSessionZeratulTelemetry } from "@openagentsinc/agent/psionic-engine/zeratul/index.ts"
+import { DEFAULT_TBENCH_TURN_TIMEOUT_SEC } from "@openagentsinc/agent/psionic-engine/turn/stallWatchdog.ts"
+import { resolveTBenchModelPricing } from "@openagentsinc/agent/tbench/tbenchPareto.ts"
 import {
   formatTBenchWorkbenchPickerMarkdown,
   parseTBenchWorkbenchChatCommand
@@ -60,40 +62,304 @@ export function createDaemonSessionTBenchBinding(input: {
   }
 }
 
+export interface TBenchTurnDeadline {
+  readonly signal: AbortSignal
+  readonly timeoutMs: number
+  readonly timedOut: () => boolean
+  readonly dispose: () => void
+}
+
+/**
+ * Enforces a hard wall-clock deadline (default 720s, clamped to [60s, 1800s]) for Terminal-Bench
+ * Workbench turns so a single turn can never run unbounded for hours.
+ */
+export function createTBenchTurnDeadline(input: {
+  readonly parentSignal: AbortSignal
+  readonly timeoutSec?: number | undefined
+}): TBenchTurnDeadline {
+  const rawSec =
+    input.timeoutSec !== undefined && Number.isFinite(input.timeoutSec) && input.timeoutSec > 0
+      ? Math.floor(input.timeoutSec)
+      : DEFAULT_TBENCH_TURN_TIMEOUT_SEC
+  const clampedSec = Math.max(60, Math.min(1800, rawSec))
+  const timeoutMs = clampedSec * 1000
+  const ac = new AbortController()
+  let didTimeout = false
+
+  const onParentAbort = () => {
+    if (!ac.signal.aborted) {
+      ac.abort(input.parentSignal.reason ?? "parent_aborted")
+    }
+  }
+  if (input.parentSignal.aborted) {
+    onParentAbort()
+  } else {
+    input.parentSignal.addEventListener("abort", onParentAbort, { once: true })
+  }
+
+  const timer = setTimeout(() => {
+    didTimeout = true
+    if (!ac.signal.aborted) {
+      ac.abort(`tbench_wall_clock_timeout_${clampedSec}s`)
+    }
+  }, timeoutMs)
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    ;(timer as { unref?: () => void }).unref?.()
+  }
+
+  return {
+    signal: ac.signal,
+    timeoutMs,
+    timedOut: () => didTimeout,
+    dispose: () => {
+      clearTimeout(timer)
+      input.parentSignal.removeEventListener("abort", onParentAbort)
+    }
+  }
+}
+
+export function resolveTBenchActiveBackend(
+  provider: string | undefined,
+  model: string | undefined
+): "local" | "cloud-tee" {
+  const p = (provider ?? "").trim().toLowerCase()
+  const m = (model ?? "").trim().toLowerCase()
+  if (p === "openagents" || m.startsWith("openagents/") || m.startsWith("google/")) {
+    return "cloud-tee"
+  }
+  return "local"
+}
+
 export interface DaemonTBenchTurnMetrics {
   readonly agentTurnStartMs: number
+  s1Rounds: number
+  s2Escalations: number
+  roundCount: number
+  duplicateProbesBlocked: number
+  activeBackend: "local" | "cloud-tee"
+  gaListCostUsd: number
   dragoonCompactAccepted: number
   dragoonCompactFallback: number
   totalInputTokens: number
+  totalOutputTokens: number
   totalCachedInputTokens: number
   sawCachedTokens: boolean
-  readonly observe: (ev: ChatTurnEvent) => void
+  readonly observe: (
+    ev: ChatTurnEvent,
+    endpoint?: { readonly provider: string; readonly model: string }
+  ) => boolean
+  readonly flushLiveTelemetry: (input: {
+    readonly sessionId: string
+    readonly binding: DaemonSessionTBenchBinding
+    readonly provider?: string | undefined
+    readonly model?: string | undefined
+  }) => string | undefined
 }
 
-export function createDaemonTBenchTurnMetrics(): DaemonTBenchTurnMetrics {
+export function createDaemonTBenchTurnMetrics(initial?: {
+  readonly provider?: string | undefined
+  readonly model?: string | undefined
+}): DaemonTBenchTurnMetrics {
   const m: DaemonTBenchTurnMetrics = {
     agentTurnStartMs: Date.now(),
+    s1Rounds: 0,
+    s2Escalations: 0,
+    roundCount: 0,
+    duplicateProbesBlocked: 0,
+    activeBackend: resolveTBenchActiveBackend(initial?.provider, initial?.model),
+    gaListCostUsd: 0,
     dragoonCompactAccepted: 0,
     dragoonCompactFallback: 0,
     totalInputTokens: 0,
+    totalOutputTokens: 0,
     totalCachedInputTokens: 0,
     sawCachedTokens: false,
-    observe(ev) {
+    observe(ev, endpoint) {
+      if (endpoint) {
+        m.activeBackend = resolveTBenchActiveBackend(endpoint.provider, endpoint.model)
+      }
       if (ChatTurnEvent.guards.SystemOneNotice(ev)) {
-        if (ev.component.toLowerCase().includes("compact")) {
+        const comp = ev.component.toLowerCase()
+        if (comp.includes("compact")) {
           if (ev.fallback) m.dragoonCompactFallback += 1
           else m.dragoonCompactAccepted += 1
+          return true
         }
+        if (comp === "zeratul:status") {
+          if (ev.summary.includes("Cloud PQ4A") || ev.summary.includes("openagents/pq4a")) {
+            m.activeBackend = "cloud-tee"
+          } else if (ev.summary.includes("S1") || ev.summary.includes("craft=")) {
+            m.s1Rounds += 1
+            m.roundCount = Math.max(m.roundCount, m.s1Rounds)
+          }
+          return true
+        }
+        if (comp === "zeratul:escalate") {
+          m.s2Escalations += 1
+          return true
+        }
+      } else if (ChatTurnEvent.guards.ToolCallStart(ev)) {
+        if (ev.name.trim().toLowerCase() === "agent") {
+          m.s2Escalations += 1
+          return true
+        }
+      } else if (ChatTurnEvent.guards.ToolCallResult(ev)) {
+        if (
+          ev.preview.includes("DUPLICATE_PROBE_BLOCKED") ||
+          ev.preview.toLowerCase().includes("duplicate") ||
+          ev.summary.toLowerCase().includes("duplicate")
+        ) {
+          m.duplicateProbesBlocked += 1
+        }
+        if (m.s1Rounds === 0) {
+          m.s1Rounds = 1
+        }
+        m.roundCount = Math.max(m.roundCount, m.s1Rounds)
+        return true
       } else if (ChatTurnEvent.guards.Done(ev) && ev.usage) {
-        m.totalInputTokens += Math.max(0, ev.usage.inputTokens)
+        const inTok = Math.max(0, ev.usage.inputTokens)
+        const outTok = Math.max(0, ev.usage.outputTokens)
+        const cachedTok = Math.max(0, ev.usage.cachedInputTokens ?? 0)
+        m.totalInputTokens += inTok
+        m.totalOutputTokens += outTok
         if (ev.usage.cachedInputTokens !== undefined) {
           m.sawCachedTokens = true
-          m.totalCachedInputTokens += Math.max(0, ev.usage.cachedInputTokens)
+          m.totalCachedInputTokens += cachedTok
         }
+        const modelId = endpoint?.model ?? (m.activeBackend === "cloud-tee" ? "openagents/pq4a" : "local/pq4a")
+        const providerId = endpoint?.provider ?? (m.activeBackend === "cloud-tee" ? "openagents" : "psionic-local")
+        const rates = resolveTBenchModelPricing({ model: modelId, provider: providerId })
+        const uncachedIn = Math.max(0, inTok - cachedTok)
+        const deltaUsd =
+          (uncachedIn * rates.inputPerMillionUsd +
+            cachedTok * rates.cachedInputPerMillionUsd +
+            outTok * rates.outputPerMillionUsd) /
+          1_000_000
+        if (Number.isFinite(deltaUsd) && deltaUsd > 0) {
+          m.gaListCostUsd = Number((m.gaListCostUsd + deltaUsd).toFixed(6))
+        }
+        return true
       }
+      return false
+    },
+    flushLiveTelemetry(input) {
+      const active = input.binding.getLoadedController()?.getActiveSession() ?? null
+      if (!active) return undefined
+      if (input.provider || input.model) {
+        m.activeBackend = resolveTBenchActiveBackend(input.provider, input.model)
+      }
+      const zFrame = getLatestSessionZeratulTelemetry(input.sessionId)
+      const s1Rounds = Math.max(m.s1Rounds, zFrame?.roundsExecuted ?? 0)
+      const s2Escalations = Math.max(m.s2Escalations, zFrame?.system2Escalations ?? 0)
+      const roundCount = Math.max(m.roundCount, s1Rounds)
+      const gaListCostUsd = Math.max(m.gaListCostUsd, zFrame?.cloudUsd ?? 0)
+      const duplicateProbesBlocked = Math.max(
+        m.duplicateProbesBlocked,
+        zFrame?.duplicateProbesBlocked ?? 0
+      )
+      const prefixCacheHitPct =
+        m.sawCachedTokens && m.totalInputTokens > 0
+          ? Number(((m.totalCachedInputTokens / m.totalInputTokens) * 100).toFixed(1))
+          : undefined
+      const tAgentSec = Number(((Date.now() - m.agentTurnStartMs) / 1000).toFixed(2))
+      input.binding.workbench.upsertSessionTelemetry(input.sessionId, {
+        activeTaskSlug: active.task.slug,
+        activeTaskSuite: active.task.suite,
+        activeTaskDomain: active.task.category,
+        containerId: active.containerId,
+        containerState: "running",
+        s1Rounds,
+        s2Escalations,
+        roundCount,
+        activeBackend: m.activeBackend,
+        gaListCostUsd,
+        dragoonCompactAccepted: m.dragoonCompactAccepted,
+        dragoonCompactFallback: m.dragoonCompactFallback,
+        duplicateProbesBlocked,
+        ...(prefixCacheHitPct !== undefined ? { prefixCacheHitPct } : {}),
+        tAgentSec
+      })
+      return `S1:${s1Rounds} S2:${s2Escalations} · R${roundCount} · ${m.activeBackend} · $${gaListCostUsd.toFixed(3)}`
     }
   }
   return m
+}
+
+export interface ActiveDaemonTBenchTurnState {
+  readonly active: boolean
+  readonly signal: AbortSignal
+  readonly turnBudgetMs?: number | undefined
+  readonly metrics: DaemonTBenchTurnMetrics
+  readonly observeAndEmitLiveTelemetry: (
+    ev: ChatTurnEvent,
+    endpoint: { readonly provider: string; readonly model: string },
+    emitTurnEvent: (event: unknown) => Effect.Effect<void>
+  ) => Effect.Effect<void>
+  readonly cleanup: (endpoint: { readonly provider: string; readonly model: string }) => void
+}
+
+export function beginDaemonTBenchTurnState(input: {
+  readonly sessionId: string
+  readonly binding: DaemonSessionTBenchBinding
+  readonly parentSignal: AbortSignal
+  readonly endpoint: { readonly provider: string; readonly model: string }
+}): ActiveDaemonTBenchTurnState {
+  const activeSession = input.binding.getLoadedController()?.getActiveSession() ?? null
+  const deadline = activeSession
+    ? createTBenchTurnDeadline({
+        parentSignal: input.parentSignal,
+        timeoutSec: activeSession.task.agentTimeoutSec
+      })
+    : undefined
+  const metrics = createDaemonTBenchTurnMetrics({
+    provider: input.endpoint.provider,
+    model: input.endpoint.model
+  })
+  if (activeSession) {
+    input.binding.workbench.upsertSessionTelemetry(input.sessionId, {
+      activeBackend: resolveTBenchActiveBackend(input.endpoint.provider, input.endpoint.model)
+    })
+  }
+  let lastLiveSummary: string | undefined
+  return {
+    active: activeSession !== null,
+    signal: deadline?.signal ?? input.parentSignal,
+    ...(deadline ? { turnBudgetMs: deadline.timeoutMs } : {}),
+    metrics,
+    observeAndEmitLiveTelemetry: (ev, endpoint, emitTurnEvent) =>
+      Effect.gen(function* () {
+        const changed = metrics.observe(ev, endpoint)
+        if (!changed || !activeSession) return
+        const liveSum = metrics.flushLiveTelemetry({
+          sessionId: input.sessionId,
+          binding: input.binding,
+          provider: endpoint.provider,
+          model: endpoint.model
+        })
+        if (liveSum && liveSum !== lastLiveSummary) {
+          lastLiveSummary = liveSum
+          yield* emitTurnEvent(
+            ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "tbench:telemetry",
+              summary: liveSum,
+              latencyMs: 0,
+              fallback: false
+            })
+          )
+        }
+      }),
+    cleanup: (endpoint) => {
+      deadline?.dispose()
+      if (activeSession) {
+        metrics.flushLiveTelemetry({
+          sessionId: input.sessionId,
+          binding: input.binding,
+          provider: endpoint.provider,
+          model: endpoint.model
+        })
+      }
+    }
+  }
 }
 
 export type DaemonTBenchPreTurnOutcome =
@@ -287,19 +553,29 @@ export function finalizeDaemonTBenchTurnEffect(input: {
     const tAgentSec = Number(((Date.now() - input.metrics.agentTurnStartMs) / 1000).toFixed(2))
 
     const activeInstruction = active.task.instruction.trim().slice(0, 8000)
+    const finalS1Rounds = Math.max(input.metrics.s1Rounds, zFrame?.roundsExecuted ?? 0)
+    const finalS2Escalations = Math.max(input.metrics.s2Escalations, zFrame?.system2Escalations ?? 0)
+    const finalRoundCount = Math.max(input.metrics.roundCount, finalS1Rounds)
+    const finalGaListCostUsd = Math.max(input.metrics.gaListCostUsd, zFrame?.cloudUsd ?? 0)
+    const finalDuplicateProbesBlocked = Math.max(
+      input.metrics.duplicateProbesBlocked,
+      zFrame?.duplicateProbesBlocked ?? 0
+    )
     input.binding.workbench.upsertSessionTelemetry(input.sessionId, {
       activeTaskSlug: active.task.slug,
       activeTaskSuite: active.task.suite,
       activeTaskDomain: active.task.category,
       ...(activeInstruction ? { activeTaskInstruction: activeInstruction } : {}),
       containerId: active.containerId,
-      containerState: input.pendingBenchAutoVerify ? "verifying" : "running",
-      s1Rounds: zFrame?.roundsExecuted ?? 0,
-      s2Escalations: zFrame?.system2Escalations ?? 0,
-      gaListCostUsd: zFrame?.cloudUsd ?? 0,
+      containerState: input.pendingBenchAutoVerify && !input.aborted ? "verifying" : "running",
+      s1Rounds: finalS1Rounds,
+      s2Escalations: finalS2Escalations,
+      roundCount: finalRoundCount,
+      activeBackend: input.metrics.activeBackend,
+      gaListCostUsd: finalGaListCostUsd,
       dragoonCompactAccepted: input.metrics.dragoonCompactAccepted,
       dragoonCompactFallback: input.metrics.dragoonCompactFallback,
-      duplicateProbesBlocked: zFrame?.duplicateProbesBlocked ?? 0,
+      duplicateProbesBlocked: finalDuplicateProbesBlocked,
       ...(prefixCacheHitPct !== undefined ? { prefixCacheHitPct } : {}),
       tAgentSec
     })

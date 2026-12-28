@@ -871,6 +871,51 @@ export function makeTranscriptWriter(
       }
       pendingPrefixSnapshot = entry
     },
+    recordEndpointSwitch(nextEp) {
+      if (pendingStartRecord !== undefined && pendingStartRecord.type === "session_start") {
+        pendingStartRecord = {
+          ...pendingStartRecord,
+          provider: nextEp.provider,
+          model: nextEp.model,
+          baseUrl: nextEp.baseUrl
+        }
+        return
+      }
+      if (pendingChunks.length > 0 && pendingChunks[0]!.startsWith('{"type":"session_start"')) {
+        try {
+          const parsedStart = JSON.parse(pendingChunks[0]!) as Record<string, unknown>
+          pendingChunks[0] = `${JSON.stringify({
+            ...parsedStart,
+            provider: nextEp.provider,
+            model: nextEp.model,
+            baseUrl: nextEp.baseUrl
+          })}\n`
+          return
+        } catch {}
+      }
+      // If session_start was already flushed to disk, patch line 1 atomically in-place
+      // so the JSONL session_start record stays the single source of truth for active backend.
+      if (materialized) {
+        try {
+          if (fs.existsSync(filePath)) {
+            const raw = fs.readFileSync(filePath, "utf8")
+            const nl = raw.indexOf("\n")
+            const firstLine = nl >= 0 ? raw.slice(0, nl) : raw
+            if (firstLine.startsWith('{"type":"session_start"')) {
+              const parsed = JSON.parse(firstLine) as Record<string, unknown>
+              const patchedFirst = JSON.stringify({
+                ...parsed,
+                provider: nextEp.provider,
+                model: nextEp.model,
+                baseUrl: nextEp.baseUrl
+              })
+              const rest = nl >= 0 ? raw.slice(nl) : ""
+              fs.writeFileSync(filePath, `${patchedFirst}${rest}`, { mode: 0o600 })
+            }
+          }
+        } catch {}
+      }
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()

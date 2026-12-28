@@ -106,7 +106,11 @@ import type {
 import type { CommandSessionAdapter } from "./commandRegistry.ts"
 import type { CompactionHostState, MidTurnCompactionOptions } from "./compaction.ts"
 import type { EditAutoRepairCaller } from "./editAutoRepair.ts"
-import { normalizeConfiguredRoundCeiling, type StallWatchdogOptions } from "./stallWatchdog.ts"
+import {
+  DEFAULT_MAX_TOOL_ROUNDS,
+  normalizeConfiguredRoundCeiling,
+  type StallWatchdogOptions
+} from "./stallWatchdog.ts"
 import type { TtsrCoordinatorOptions } from "./ttsrRules.ts"
 import type { ContextBreakdownReport } from "./contextBreakdown.ts"
 import {
@@ -1071,7 +1075,7 @@ export function initSessionCoreStores(deps: {
     envAllowlist: sessionOptions?.envAllowlist ?? cascadedSettings.envAllowlist,
     maxToolRounds: normalizeConfiguredRoundCeiling(
       sessionOptions?.maxToolRounds ?? cascadedSettings.maxToolRounds,
-      Number.POSITIVE_INFINITY
+      DEFAULT_MAX_TOOL_ROUNDS
     ),
     maxGoalContinuations: normalizeConfiguredRoundCeiling(
       sessionOptions?.maxGoalContinuations ?? cascadedSettings.maxContinuations,

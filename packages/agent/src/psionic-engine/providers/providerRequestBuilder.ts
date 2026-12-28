@@ -392,15 +392,24 @@ export function buildProviderRequestSpec(
   } else {
     if (isCloudPq4aModelId(endpoint.model)) {
       openAiPayload.preserve_thinking = true
+      if (isZeratulCloudPq4a) {
+        // Zeratul System-One fast contract on Cloud TEE PQ4A: cap per-round thinking budget
+        // at <= 1024 tokens so rounds never devolve into 4096-token hand-simulation walls.
+        openAiPayload.thinking_budget = 1024
+      }
     }
     const effectiveCloudReasoningEffort = isCloudPq4aModelId(endpoint.model)
       ? reasoningEffort === "off"
         ? "off"
-        : reasoningEffort === undefined || reasoningEffort === "auto" || reasoningEffort === "low"
+        : isZeratulCloudPq4a
           ? tools.length > 0
             ? "medium"
             : "low"
-          : reasoningEffort
+          : reasoningEffort === undefined || reasoningEffort === "auto" || reasoningEffort === "low"
+            ? tools.length > 0
+              ? "medium"
+              : "low"
+            : reasoningEffort
       : reasoningEffort
     const cloudEffort = runtimeAdapter.cloud.resolveCloudOpenAiReasoningEffort(
       normalizedBaseUrl,

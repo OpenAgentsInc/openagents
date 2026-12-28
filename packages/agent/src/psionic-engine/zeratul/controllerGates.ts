@@ -246,6 +246,307 @@ export function canonicalizeZeratulProbeSignature(
   return undefined
 }
 
+export interface NormalizedInlineScriptProbe {
+  readonly isInlineHeredoc: boolean
+  readonly interpreter: string
+  readonly targetFiles: ReadonlyArray<string>
+  readonly targetFilesKey: string
+  readonly opTokens: ReadonlySet<string>
+  readonly summary: string
+}
+
+const INLINE_SCRIPT_INTERPRETER_RE =
+  /\b(python3?|perl|node|ruby|bash|sh)\b(?:\s+-[A-Za-z0-9]*)*\s*(?:<<\s*-?\s*['"]?[A-Za-z0-9_]+['"]?|-(?:c|e)\s+['"])/i
+
+const INLINE_HEREDOC_RE = /<<\s*-?\s*['"]?[A-Za-z0-9_]+['"]?/
+
+const INLINE_SCRIPT_WRITE_OUTSIDE_TMP_RE =
+  /\bopen\(\s*['"](?!\/tmp\/)[^'"]+['"]\s*,\s*['"][wa+]/i
+
+const GENERIC_PATH_LITERAL_RE =
+  /(?:['"`])([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?:['"`])|(?:^|\s)((?:\/|\.\.?\/|[A-Za-z0-9_-]+\/)[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?=\s|$|[;|&),])/g
+
+const INLINE_OP_KEYWORD_SET = new Set([
+  "import",
+  "from",
+  "for",
+  "while",
+  "if",
+  "elif",
+  "else",
+  "def",
+  "class",
+  "return",
+  "try",
+  "except",
+  "with",
+  "open",
+  "read",
+  "readlines",
+  "split",
+  "splitlines",
+  "join",
+  "print",
+  "len",
+  "range",
+  "sum",
+  "zip",
+  "enumerate",
+  "sorted",
+  "set",
+  "dict",
+  "list",
+  "tuple",
+  "int",
+  "ord",
+  "chr",
+  "abs",
+  "min",
+  "max",
+  "map",
+  "filter",
+  "any",
+  "all",
+  "re",
+  "finditer",
+  "findall",
+  "search",
+  "match",
+  "sub",
+  "compile",
+  "collections",
+  "counter",
+  "defaultdict",
+  "most_common",
+  "struct",
+  "unpack",
+  "zlib",
+  "gzip",
+  "lzma",
+  "json",
+  "loads",
+  "load",
+  "isalpha",
+  "isdigit",
+  "lower",
+  "upper",
+  "strip",
+  "encode",
+  "decode",
+  "startswith",
+  "endswith",
+  "count",
+  "index",
+  "append",
+  "items",
+  "values",
+  "keys"
+])
+
+/**
+ * Extracts a task-neutral structural fingerprint for inline script / heredoc probes
+ * (`python3 - <<'EOF'`, `perl -e`, `node -e`, etc.) so renamed local variables or
+ * tweaked numeric bounds (`range(1, 40)` vs `range(1, 300)`) still match as near-duplicate probes.
+ */
+export function extractNormalizedInlineScriptProbe(
+  rawCommand: string
+): NormalizedInlineScriptProbe | undefined {
+  const trimmed = rawCommand.trim()
+  if (trimmed.length === 0) return undefined
+  const interpMatch = INLINE_SCRIPT_INTERPRETER_RE.exec(trimmed)
+  if (!interpMatch || !interpMatch[1]) return undefined
+
+  const isInlineHeredoc = INLINE_HEREDOC_RE.test(trimmed)
+  // Do not treat commands that explicitly write non-/tmp files as read-only probes
+  if (INLINE_SCRIPT_WRITE_OUTSIDE_TMP_RE.test(trimmed)) return undefined
+  const strippedLeading = trimmed.replace(LEADING_CD_OR_SET_RE, "")
+  if (
+    /\b(?:rm|mv|cp|chmod|chown|patch|git\s+(?:add|commit|push|reset|checkout)|sed\s+-i|perl\s+-i)\b/i.test(
+      strippedLeading.split(/\r?\n/, 1)[0] ?? ""
+    )
+  ) {
+    return undefined
+  }
+
+  // Extract sorted unique referenced file paths
+  const files = new Set<string>()
+  for (const m of trimmed.matchAll(GENERIC_PATH_LITERAL_RE)) {
+    const candidate = (m[1] ?? m[2] ?? "").trim().replace(/^\.\//, "")
+    if (candidate.length >= 3 && !candidate.startsWith("http")) {
+      files.add(candidate.toLowerCase())
+    }
+  }
+  const targetFiles = [...files].sort()
+  const targetFilesKey = targetFiles.join(",")
+
+  // Strip comments, canonicalize heredoc delimiters, and normalize numeric literals
+  const noComments = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*#.*$/, "").replace(/^\s*\/\/.*$/, ""))
+    .join("\n")
+    .replace(/<<\s*-?\s*['"]?([A-Za-z0-9_]+)['"]?/g, "<<HEREDOC")
+    .replace(/\b\d+(?:\.\d+)?\b/g, "#N")
+
+  // Build structural token set: referenced files + language/stdlib ops + operator patterns
+  const opTokens = new Set<string>()
+  for (const f of targetFiles) {
+    opTokens.add(`file:${f}`)
+  }
+  const wordMatches = noComments.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []
+  for (const w of wordMatches) {
+    if (INLINE_OP_KEYWORD_SET.has(w)) {
+      opTokens.add(`kw:${w}`)
+    }
+  }
+  // Structural operator motifs (modulo, slicing, indexing, comparisons, bit ops)
+  const opMotifs = noComments.match(/%[A-Za-z0-9_#]+|==|!=|<=|>=|\[:#N\]|\[#N:#N\]|\[\w+-\w+\]|\+=|-=|\*\*|\/\/|<<|>>/g) ?? []
+  for (const op of opMotifs) {
+    opTokens.add(`op:${op.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, "v")}`)
+  }
+
+  if (opTokens.size < 3) return undefined
+  const firstLine = (trimmed.split(/\r?\n/, 1)[0] ?? trimmed).replace(/\s+/g, " ").trim()
+  const summary =
+    targetFiles.length > 0
+      ? `${interpMatch[1].toLowerCase()} inline(${targetFiles.slice(0, 2).join(", ")})`
+      : firstLine.slice(0, 90)
+
+  return {
+    isInlineHeredoc,
+    interpreter: interpMatch[1].toLowerCase(),
+    targetFiles,
+    targetFilesKey,
+    opTokens,
+    summary
+  }
+}
+
+export function computeTokenJaccardSimilarity(
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>
+): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let intersection = 0
+  const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a]
+  for (const tok of smaller) {
+    if (larger.has(tok)) intersection += 1
+  }
+  const union = a.size + b.size - intersection
+  return union <= 0 ? 0 : intersection / union
+}
+
+export interface InlineProbeHistoryEntry {
+  readonly round: number
+  readonly editEpoch: number
+  readonly isInlineHeredoc: boolean
+  readonly targetFiles: ReadonlyArray<string>
+  readonly targetFilesKey: string
+  readonly opTokens: ReadonlySet<string>
+  readonly summary: string
+  readonly outputExcerpt: string
+}
+
+export function extractBashCommandFromRawToolArgs(rawArgs: string | undefined): string {
+  if (!rawArgs) return ""
+  try {
+    const parsed = JSON.parse(rawArgs) as Record<string, unknown>
+    return String(parsed["command"] ?? parsed["cmd"] ?? "")
+  } catch {
+    return ""
+  }
+}
+
+export function evaluateInlineProbeLoopBlock(input: {
+  readonly inlineProbe: NormalizedInlineScriptProbe
+  readonly recentInlineProbes: ReadonlyArray<InlineProbeHistoryEntry>
+  readonly consecutiveInlineHeredocs: number
+  readonly currentRound: number
+  readonly editEpoch: number
+}):
+  | {
+      readonly blocked: true
+      readonly priorRound: number
+      readonly signature: string
+      readonly summary: string
+      readonly message: string
+    }
+  | { readonly blocked: false } {
+  const recentWindow = input.recentInlineProbes.filter(
+    (p) => p.editEpoch === input.editEpoch && input.currentRound - p.round <= 6
+  )
+  const nearDups = recentWindow.filter((p) => {
+    const sameTargets =
+      input.inlineProbe.targetFiles.length === 0 ||
+      p.targetFiles.length === 0 ||
+      input.inlineProbe.targetFilesKey === p.targetFilesKey ||
+      input.inlineProbe.targetFiles.some((f) => p.targetFiles.includes(f))
+    if (!sameTargets) return false
+    return computeTokenJaccardSimilarity(input.inlineProbe.opTokens, p.opTokens) >= 0.75
+  })
+  if (nearDups.length >= 3) {
+    const prior = nearDups[nearDups.length - 1]!
+    return {
+      blocked: true,
+      priorRound: prior.round,
+      signature: `inline_probe_loop:${input.inlineProbe.interpreter}:${input.inlineProbe.targetFilesKey || "stdin"}`,
+      summary: input.inlineProbe.summary,
+      message: formatDuplicateProbeBlockedMessage({
+        priorRound: prior.round,
+        summary: input.inlineProbe.summary,
+        outputExcerpt: prior.outputExcerpt,
+        continuationHint:
+          `MANDATORY PIVOT: ${nearDups.length} near-duplicate inline script probes ran in the last 6 rounds (${input.inlineProbe.summary}). ` +
+          `STOP pasting inline heredocs — use \`write\` to create a single persistent reusable analysis script at \`/tmp/analyze.py\` (testing a genuinely NEW hypothesis) or edit the target deliverable directly.`
+      })
+    }
+  }
+  if (input.inlineProbe.isInlineHeredoc && input.consecutiveInlineHeredocs >= 5) {
+    const prior = input.recentInlineProbes[input.recentInlineProbes.length - 1]
+    const priorRound = prior?.round ?? Math.max(1, input.currentRound - 1)
+    return {
+      blocked: true,
+      priorRound,
+      signature: `inline_heredoc_streak:${input.inlineProbe.interpreter}`,
+      summary: input.inlineProbe.summary,
+      message: formatDuplicateProbeBlockedMessage({
+        priorRound,
+        summary: input.inlineProbe.summary,
+        outputExcerpt: prior?.outputExcerpt,
+        continuationHint:
+          `MANDATORY PIVOT: ${input.consecutiveInlineHeredocs} consecutive inline heredoc probes executed without editing the target deliverable. ` +
+          `Write a persistent script under \`/tmp/analyze.py\` via \`write\` or apply your changes to the target file now.`
+      })
+    }
+  }
+  return { blocked: false }
+}
+
+/**
+ * Extracts a task-neutral numeric accuracy / pass-ratio (0..1) from verification output.
+ */
+export function extractVerificationScoreRatio(prunedOutput: string, passed: boolean): number {
+  const ratioMatch =
+    /\b(?:match(?:es|ed)?|pass(?:ed)?|score|accuracy|correct|criteria)[:=\s]+(\d+)\s*\/\s*(\d+)/i.exec(
+      prunedOutput
+    )
+  if (ratioMatch && ratioMatch[1] && ratioMatch[2]) {
+    const num = Number(ratioMatch[1])
+    const den = Number(ratioMatch[2])
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0 && num <= den) {
+      return num / den
+    }
+  }
+  const pctMatch =
+    /\b(?:accuracy|score|match(?:es|ed)?|pass(?:\s*rate)?)[:=\s]+(\d+(?:\.\d+)?)\s*%/i.exec(
+      prunedOutput
+    )
+  if (pctMatch && pctMatch[1]) {
+    const pct = Number(pctMatch[1])
+    if (Number.isFinite(pct) && pct >= 0 && pct <= 100) return pct / 100
+  }
+  return passed ? 1.0 : 0.0
+}
+
 export function formatDuplicateProbeBlockedMessage(input: {
   readonly priorRound: number
   readonly summary: string

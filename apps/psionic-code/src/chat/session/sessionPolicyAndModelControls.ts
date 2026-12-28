@@ -1120,6 +1120,11 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       baseUrl: "http://127.0.0.1:8093/v1",
       model: "local/pq4a"
     }
+    this.transcript?.recordEndpointSwitch?.({
+      provider: this.endpoint.provider,
+      model: this.endpoint.model,
+      baseUrl: this.endpoint.baseUrl
+    })
     if (
       this.subagentModel !== undefined &&
       isLocalSubagentEndpoint(endpoint) &&

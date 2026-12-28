@@ -12,9 +12,14 @@
  */
 import crypto from "node:crypto"
 import {
+  extractNormalizedInlineScriptProbe,
+  extractBashCommandFromRawToolArgs,
+  evaluateInlineProbeLoopBlock,
+  extractVerificationScoreRatio,
   canonicalizeZeratulProbeSignature,
   formatDuplicateProbeBlockedMessage,
-  isPostEditTestOrTypecheckCommand
+  isPostEditTestOrTypecheckCommand,
+  type InlineProbeHistoryEntry
 } from "./controllerGates.ts"
 import * as Schema from "effect/Schema"
 import { formatHashline } from "../../tools/workspace/hashline.ts"
@@ -568,6 +573,9 @@ export class ZeratulWorkingMemory {
   private readonly verificationHistory: Array<ZeratulVerificationRecord> = []
   private readonly recentToolOutputs: Array<ZeratulToolOutputRecord> = []
   private readonly verifiedFacts: Array<{ readonly key: string; readonly text: string }> = []
+  private readonly attemptedAndFalsified: Array<{ readonly key: string; readonly text: string }> = []
+  private readonly recentInlineProbes: Array<InlineProbeHistoryEntry> = []
+  private consecutiveInlineHeredocsCounter = 0
   private readonly priorReadOnlyProbes = new Map<
     string,
     { readonly round: number; readonly outputHash: string }
@@ -603,6 +611,9 @@ export class ZeratulWorkingMemory {
   >()
   private roundsExecutedCounter = 0
   private consecutiveReadOnlyRoundsCounter = 0
+  private roundsSinceLastMutationCounter = 0
+  private lastVerifyScoreValue: number | undefined
+  private roundsSinceVerifyProgressCounter = 0
   private duplicateOutputStreakCounter = 0
   private consecutiveDataAssetReads = 0
   private consecutiveBlindGreps = 0
@@ -676,6 +687,11 @@ export class ZeratulWorkingMemory {
     this.system2EscalatedAtRound = undefined
     this.system2SpecialistVerifiedCompleteFlag = false
     this.consecutiveReadOnlyRoundsCounter = 0
+    this.roundsSinceLastMutationCounter = 0
+    this.lastVerifyScoreValue = undefined
+    this.roundsSinceVerifyProgressCounter = 0
+    this.consecutiveInlineHeredocsCounter = 0
+    this.recentInlineProbes.length = 0
     this.duplicateOutputStreakCounter = 0
     this.consecutiveDataAssetReads = 0
     this.consecutiveBlindGreps = 0
@@ -757,6 +773,65 @@ export class ZeratulWorkingMemory {
 
   getVerifiedFacts(): ReadonlyArray<string> {
     return this.verifiedFacts.map((f) => f.text)
+  }
+
+  getAttemptedAndFalsified(): ReadonlyArray<string> {
+    return this.attemptedAndFalsified.map((e) => e.text)
+  }
+
+  recordAttemptedAndFalsified(input: {
+    readonly round?: number | undefined
+    readonly target: string
+    readonly outcome: string
+  }): void {
+    const r = Math.max(1, Math.floor(input.round ?? this.roundsExecutedCounter + 1))
+    const target = input.target.replace(/\s+/g, " ").trim().slice(0, 80)
+    const outcome = input.outcome.replace(/\s+/g, " ").trim().slice(0, 140)
+    if (!target || !outcome) return
+    const key = `${target.toLowerCase()}::${outcome.toLowerCase().replace(/\b\d+(?:\.\d+)?\b/g, "#")}`
+    const line = `R${r}: ${target} -> ${outcome}`
+    const existingIdx = this.attemptedAndFalsified.findIndex((e) => e.key === key)
+    if (existingIdx >= 0) {
+      this.attemptedAndFalsified.splice(existingIdx, 1)
+    }
+    this.attemptedAndFalsified.push({ key, text: line })
+    if (this.attemptedAndFalsified.length > 12) {
+      this.attemptedAndFalsified.splice(0, this.attemptedAndFalsified.length - 12)
+    }
+  }
+
+  getRoundsSinceLastMutation(): number {
+    return this.roundsSinceLastMutationCounter
+  }
+
+  getLastVerifyScore(): number | undefined {
+    return this.lastVerifyScoreValue
+  }
+
+  getRoundsSinceVerifyProgress(): number {
+    return this.roundsSinceVerifyProgressCounter
+  }
+
+  getConsecutiveInlineHeredocs(): number {
+    return this.consecutiveInlineHeredocsCounter
+  }
+
+  getPostEditStagnationNudge(): string | undefined {
+    if (
+      this.editEpochCounter >= 1 &&
+      this.roundsSinceLastMutationCounter >= 8 &&
+      !this.isVerifiedGreen()
+    ) {
+      const scorePart =
+        this.lastVerifyScoreValue !== undefined
+          ? ` (latest verify score=${(this.lastVerifyScoreValue * 100).toFixed(1)}%, ${this.roundsSinceVerifyProgressCounter} rounds without score gain)`
+          : ""
+      return (
+        `POST-EDIT STAGNATION WATCHDOG: ${this.roundsSinceLastMutationCounter} rounds elapsed since your last edit (e${this.editEpochCounter}) without passing verification${scorePart}. ` +
+        `STOP repeating exploratory probes — review [AttemptedAndFalsified], write a single focused diagnostic script under /tmp/analyze.py if needed, and update the target deliverable directly.`
+      )
+    }
+    return undefined
   }
 
   private captureVerifiedFactsFromToolOutput(rec: ZeratulToolOutputRecord): void {
@@ -904,51 +979,78 @@ export class ZeratulWorkingMemory {
       }
     | { readonly blocked: false } {
     const canonical = canonicalizeZeratulProbeSignature(toolName, rawArgs)
-    if (!canonical) return { blocked: false }
-    const existing = this.probeSignatureCache.get(canonical.signature)
-    if (!existing || existing.editEpoch !== this.editEpochCounter) {
-      return { blocked: false }
-    }
-    this.duplicateProbesBlockedCounter += 1
-    this.duplicateOutputStreakCounter += 1
-    this.lastDuplicateProbeDetail = {
-      command: canonical.summary,
-      priorRound: existing.round
-    }
-    let continuationHint: string | undefined
-    if (canonical.toolName === "read" && canonical.readTarget) {
-      const cached = this.fileCache.get(normalizeRepoPathKey(canonical.readTarget))
-      if (cached && cached.totalLines > 0) {
-        const coveredMax = cached.slicesRead.reduce(
-          (mx, r) => Math.max(mx, r.endLine),
-          canonical.readEnd ?? 0
-        )
-        const rangesStr =
-          cached.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(", ") ||
-          `${canonical.readStart ?? 1}-${canonical.readEnd ?? coveredMax}`
-        if (coveredMax < cached.totalLines) {
-          continuationHint =
-            `Hint: \`${canonical.readTarget}\` has ${cached.totalLines} lines (already read: ${rangesStr}). ` +
-            `Pass \`offset: ${coveredMax + 1}\` (or call \`grep\` on \`${canonical.readTarget}\`) to read later lines.`
-        } else {
-          continuationHint =
-            `Hint: all ${cached.totalLines} lines of \`${canonical.readTarget}\` are already cached in [RecalledFileSlices]; ` +
-            `edit the target lines directly or synthesize your final answer.`
+    if (canonical) {
+      const existing = this.probeSignatureCache.get(canonical.signature)
+      if (existing && existing.editEpoch === this.editEpochCounter) {
+        this.duplicateProbesBlockedCounter += 1
+        this.duplicateOutputStreakCounter += 1
+        this.lastDuplicateProbeDetail = {
+          command: canonical.summary,
+          priorRound: existing.round
+        }
+        let continuationHint: string | undefined
+        if (canonical.toolName === "read" && canonical.readTarget) {
+          const cached = this.fileCache.get(normalizeRepoPathKey(canonical.readTarget))
+          if (cached && cached.totalLines > 0) {
+            const coveredMax = cached.slicesRead.reduce(
+              (mx, r) => Math.max(mx, r.endLine),
+              canonical.readEnd ?? 0
+            )
+            const rangesStr =
+              cached.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(", ") ||
+              `${canonical.readStart ?? 1}-${canonical.readEnd ?? coveredMax}`
+            if (coveredMax < cached.totalLines) {
+              continuationHint =
+                `Hint: \`${canonical.readTarget}\` has ${cached.totalLines} lines (already read: ${rangesStr}). ` +
+                `Pass \`offset: ${coveredMax + 1}\` (or call \`grep\` on \`${canonical.readTarget}\`) to read later lines.`
+            } else {
+              continuationHint =
+                `Hint: all ${cached.totalLines} lines of \`${canonical.readTarget}\` are already cached in [RecalledFileSlices]; ` +
+                `edit the target lines directly or synthesize your final answer.`
+            }
+          }
+        }
+        return {
+          blocked: true,
+          priorRound: existing.round,
+          signature: canonical.signature,
+          summary: canonical.summary,
+          message: formatDuplicateProbeBlockedMessage({
+            priorRound: existing.round,
+            summary: canonical.summary,
+            outputExcerpt: existing.outputExcerpt,
+            ...(continuationHint ? { continuationHint } : {})
+          })
         }
       }
     }
-    return {
-      blocked: true,
-      priorRound: existing.round,
-      signature: canonical.signature,
-      summary: canonical.summary,
-      message: formatDuplicateProbeBlockedMessage({
-        priorRound: existing.round,
-        summary: canonical.summary,
-        outputExcerpt: existing.outputExcerpt,
-        ...(continuationHint ? { continuationHint } : {})
-      })
+
+    const lowerTool = toolName.trim().toLowerCase()
+    if ((lowerTool === "bash" || lowerTool === "shell") && rawArgs) {
+      const inlineProbe = extractNormalizedInlineScriptProbe(
+        extractBashCommandFromRawToolArgs(rawArgs)
+      )
+      if (inlineProbe) {
+        const loopHit = evaluateInlineProbeLoopBlock({
+          inlineProbe,
+          recentInlineProbes: this.recentInlineProbes,
+          consecutiveInlineHeredocs: this.consecutiveInlineHeredocsCounter,
+          currentRound: this.roundsExecutedCounter + 1,
+          editEpoch: this.editEpochCounter
+        })
+        if (loopHit.blocked) {
+          this.duplicateProbesBlockedCounter += 1
+          this.duplicateOutputStreakCounter += 1
+          this.lastDuplicateProbeDetail = {
+            command: loopHit.summary,
+            priorRound: loopHit.priorRound
+          }
+          return loopHit
+        }
+      }
     }
+
+    return { blocked: false }
   }
 
   /**
@@ -961,6 +1063,33 @@ export class ZeratulWorkingMemory {
     round: number,
     outputExcerpt: string
   ): void {
+    const lowerTool = toolName.trim().toLowerCase()
+    if ((lowerTool === "bash" || lowerTool === "shell") && rawArgs) {
+      const inlineProbe = extractNormalizedInlineScriptProbe(
+        extractBashCommandFromRawToolArgs(rawArgs)
+      )
+      if (inlineProbe) {
+        this.recentInlineProbes.push({
+          round: Math.max(1, Math.floor(round)),
+          editEpoch: this.editEpochCounter,
+          isInlineHeredoc: inlineProbe.isInlineHeredoc,
+          targetFiles: inlineProbe.targetFiles,
+          targetFilesKey: inlineProbe.targetFilesKey,
+          opTokens: inlineProbe.opTokens,
+          summary: inlineProbe.summary,
+          outputExcerpt: outputExcerpt.trim().slice(0, 600)
+        })
+        if (this.recentInlineProbes.length > 10) {
+          this.recentInlineProbes.splice(0, this.recentInlineProbes.length - 10)
+        }
+        if (inlineProbe.isInlineHeredoc) {
+          this.consecutiveInlineHeredocsCounter += 1
+        }
+      } else {
+        this.consecutiveInlineHeredocsCounter = 0
+      }
+    }
+
     const canonical = canonicalizeZeratulProbeSignature(toolName, rawArgs)
     if (!canonical) return
     const existing = this.probeSignatureCache.get(canonical.signature)
@@ -1411,6 +1540,8 @@ export class ZeratulWorkingMemory {
       this.solutionEditEpochCounter += 1
       this.consecutiveDataAssetReads = 0
       this.consecutiveBlindGreps = 0
+      this.roundsSinceLastMutationCounter = 0
+      this.consecutiveInlineHeredocsCounter = 0
     }
     this.consecutiveReadOnlyRoundsCounter = 0
     this.duplicateOutputStreakCounter = 0
@@ -1499,7 +1630,19 @@ export class ZeratulWorkingMemory {
     this.verifyEpochCounter += 1
     const maskedFailure = detectMaskedVerificationCommand(input.command)
     const passed = input.exitCode === 0 && !maskedFailure
-    if (passed) {
+    const extractedScore = extractVerificationScoreRatio(input.prunedOutput, passed)
+    const improved =
+      this.lastVerifyScoreValue === undefined
+        ? passed && extractedScore >= 0.99
+        : extractedScore > this.lastVerifyScoreValue + 0.01
+    this.lastVerifyScoreValue = extractedScore
+    if (improved) {
+      this.roundsSinceVerifyProgressCounter = 0
+    } else {
+      this.roundsSinceVerifyProgressCounter += 1
+    }
+    const lowAccuracyFailure = passed && extractedScore < 0.95 && extractedScore >= 0
+    if (passed && !lowAccuracyFailure) {
       this.lastCleanVerifyEditEpoch = this.editEpochCounter
       if (isComprehensiveSelftestCommand(input.command)) {
         this.lastSelftestVerifyEditEpoch = this.editEpochCounter
@@ -1512,6 +1655,19 @@ export class ZeratulWorkingMemory {
     } else {
       this.lastVerifiedGreenEditEpoch = -1
       this.lastVerifiedGreenCommand = undefined
+      const firstDiagLine =
+        input.prunedOutput
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 0 && !l.startsWith("[container ")) ?? `exit=${input.exitCode}`
+      const scoreSummary = lowAccuracyFailure
+        ? `low score ${(extractedScore * 100).toFixed(1)}% (${firstDiagLine.slice(0, 90)})`
+        : `exit ${input.exitCode} (${firstDiagLine.slice(0, 90)})`
+      this.recordAttemptedAndFalsified({
+        round: this.roundsExecutedCounter + 1,
+        target: input.command.slice(0, 64),
+        outcome: scoreSummary
+      })
     }
 
     const rec: ZeratulVerificationRecord = {
@@ -1615,6 +1771,37 @@ export class ZeratulWorkingMemory {
       this.recentToolOutputs.splice(0, this.recentToolOutputs.length - 4)
     }
     this.captureVerifiedFactsFromToolOutput(rec)
+    // Persist compact 1-line summary in [AttemptedAndFalsified] whenever a probe fails, returns empty/done-only,
+    // or reports low/zero match ratios so Zeratul does not forget and re-test falsified hypotheses after 3 rounds.
+    const cleanOutLines = rec.prunedOutput
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith("[container "))
+    const firstNonHeader = cleanOutLines[0] ?? "(empty)"
+    const lastNonHeader = cleanOutLines[cleanOutLines.length - 1] ?? firstNonHeader
+    const isEmptyOrDone =
+      cleanOutLines.length === 0 ||
+      (cleanOutLines.length <= 2 && /^(?:done|\(empty output\)|0|none|\[\])$/i.test(lastNonHeader))
+    const hasLowMetric =
+      /\b(?:0\s*hits|no\s+match(?:es)?|not\s+periodic|mismatch|failed|error|match\s+\d+\/\d+\s*=\s*0\.[0-4])/i.test(
+        rec.prunedOutput
+      )
+    if (!rec.ok || isEmptyOrDone || hasLowMetric || adjacentDuplicate || crossRoundDuplicate) {
+      const targetLabel = rec.commandOrTarget
+        .replace(/^\s*cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*/i, "")
+        .split(/\r?\n/, 1)[0]!
+        .slice(0, 64)
+      const outcomeLabel = !rec.ok
+        ? `err (exit=${rec.exitCode ?? 1}): ${firstNonHeader.slice(0, 90)}`
+        : isEmptyOrDone
+          ? `no matches / empty output (${lastNonHeader.slice(0, 50)})`
+          : cleanOutLines.slice(0, 2).join(" | ").slice(0, 120)
+      this.recordAttemptedAndFalsified({
+        round: rec.round,
+        target: targetLabel || rec.toolName,
+        outcome: outcomeLabel
+      })
+    }
     return rec
   }
 
@@ -1651,6 +1838,8 @@ export class ZeratulWorkingMemory {
     )
     if (allReadOnly) {
       this.consecutiveReadOnlyRoundsCounter += 1
+      this.roundsSinceLastMutationCounter += 1
+      this.roundsSinceVerifyProgressCounter += 1
     } else {
       this.consecutiveReadOnlyRoundsCounter = 0
     }

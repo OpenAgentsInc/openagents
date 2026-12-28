@@ -27,8 +27,8 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
 import type { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
+  beginDaemonTBenchTurnState,
   createDaemonSessionTBenchBinding,
-  createDaemonTBenchTurnMetrics,
   finalizeDaemonTBenchTurnEffect,
   handleDaemonTBenchPreTurnEffect
 } from "./tbenchWorkbenchTurn.ts"
@@ -1788,11 +1788,15 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                       session.getCloudAuth() ??
                       cloudCapabilities.readStoredCloudAuth(effectiveHomeDir)
                     if (storedAuth) {
-                      session.setEndpoint({
+                      const cloudEp = {
                         ...buildOpenAgentsCloudEndpoint(storedAuth, OPENAGENTS_PQ4A_MODEL_ID),
                         ...(activeEp.executionStrategy !== undefined
                           ? { executionStrategy: activeEp.executionStrategy }
                           : {})
+                      }
+                      session.setEndpoint(cloudEp)
+                      tbenchBinding.workbench.upsertSessionTelemetry(ctx.sessionID, {
+                        activeBackend: "cloud-tee"
                       })
                       yield* turnCtx.emitTurnEvent(
                         ChatTurnEvent.cases.SystemOneNotice.make({
@@ -1812,18 +1816,23 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 }
               }
 
-              const tbenchMetrics = createDaemonTBenchTurnMetrics()
+              const tbenchTurn = beginDaemonTBenchTurnState({
+                sessionId: ctx.sessionID,
+                binding: tbenchBinding,
+                parentSignal: turnCtx.signal,
+                endpoint: session.getEndpoint()
+              })
               const normalizedTurnImages = normalizeTurnImagesToChatAttachments(turnCtx.images)
               const stream = session.streamTurn(tbenchPreTurn.prompt, {
-                signal: turnCtx.signal,
+                signal: tbenchTurn.signal,
                 fetchImpl: options.fetchImpl,
                 onApprovalRequestEffect,
+                ...(tbenchTurn.turnBudgetMs !== undefined ? { turnBudgetMs: tbenchTurn.turnBudgetMs } : {}),
                 ...(normalizedTurnImages ? { images: normalizedTurnImages } : {})
               })
 
               yield* Stream.runForEach(stream, (ev) =>
                 Effect.gen(function* () {
-                  tbenchMetrics.observe(ev)
                   if (ChatTurnEvent.guards.Delta(ev)) {
                     finalText += ev.text
                   } else if (ChatTurnEvent.guards.Done(ev)) {
@@ -1837,23 +1846,25 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     const fileDiff = rich?.diff
                       ? persistedDiffToEngineFileDiff(cwd, rich.diff)
                       : undefined
-                    if (fileDiff || rich?.fullOutput) {
-                      yield* turnCtx.emitTurnEvent({
-                        ...ev,
-                        ...(rich?.fullOutput ? { content: rich.fullOutput } : {}),
-                        ...(fileDiff ? { fileDiff } : {})
-                      })
-                      return
-                    }
+                    yield* turnCtx.emitTurnEvent(
+                      fileDiff || rich?.fullOutput
+                        ? {
+                            ...ev,
+                            ...(rich?.fullOutput ? { content: rich.fullOutput } : {}),
+                            ...(fileDiff ? { fileDiff } : {})
+                          }
+                        : ev
+                    )
+                  } else {
+                    yield* turnCtx.emitTurnEvent(ev)
                   }
-                  yield* turnCtx.emitTurnEvent(ev)
+                  yield* tbenchTurn.observeAndEmitLiveTelemetry(ev, session.getEndpoint(), turnCtx.emitTurnEvent)
                 })
               ).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
-                    if (activeTurnCtx === turnCtx) {
-                      activeTurnCtx = undefined
-                    }
+                    tbenchTurn.cleanup(session.getEndpoint())
+                    if (activeTurnCtx === turnCtx) activeTurnCtx = undefined
                     flushTranscriptSync()
                   })
                 )
@@ -1863,8 +1874,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 sessionId: ctx.sessionID,
                 binding: tbenchBinding,
                 pendingBenchAutoVerify: tbenchPreTurn.pendingBenchAutoVerify,
-                aborted: turnCtx.signal.aborted,
-                metrics: tbenchMetrics,
+                aborted: tbenchTurn.signal.aborted,
+                metrics: tbenchTurn.metrics,
                 emitTurnEvent: turnCtx.emitTurnEvent
               })
 

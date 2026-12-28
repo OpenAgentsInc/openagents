@@ -8,6 +8,8 @@ import {
   ZeratulTurnController,
   ZeratulWorkingMemory,
   canonicalizeZeratulProbeSignature,
+  extractNormalizedInlineScriptProbe,
+  computeTokenJaccardSimilarity,
   compileZeratulRoundContext,
   detectIncompleteActionAnnouncement,
   detectStreamDecodeRepetitionLoop,
@@ -559,5 +561,121 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
         }
       )
     )
+  })
+
+  describe("Gate 6: Normalized inline heredoc / semantic probe loop detection", () => {
+    propTest(
+      "fingerprints variable-renamed and constant-tweaked inline python heredoc probes with Jaccard >= 0.75",
+      property(
+        gen.tuple(
+          gen.constantFrom("a", "buf", "src_text", "raw_in"),
+          gen.constantFrom("b", "out", "ref_text", "raw_ref"),
+          gen.int({ min: 10, max: 500 }),
+          gen.constantFrom("EOF", "'EOF'", '"PY"', "SCRIPT")
+        ),
+        ([v1, v2, bound, delim]) => {
+          const cmdA = [
+            "cd /app && python3 - <<'EOF'",
+            "d1 = open('data/input.txt').read()",
+            "d2 = open('data/expected.txt').read()",
+            "vals = [(ord(x)-ord(y))%26 for x,y in zip(d1,d2) if x.isalpha()]",
+            "for m in range(1, 40):",
+            "    cnt = sum(1 for i in range(m, len(vals)) if vals[i] == vals[i-m])",
+            "    print(m, cnt)",
+            "EOF"
+          ].join("\n")
+          const cmdB = [
+            `cd /app && python3 - <<${delim}`,
+            "# renamed vars and tweaked numeric bound",
+            `${v1} = open('data/input.txt').read()`,
+            `${v2} = open('data/expected.txt').read()`,
+            `arr = [(ord(x)-ord(y))%26 for x,y in zip(${v1},${v2}) if x.isalpha()]`,
+            `for k in range(1, ${bound}):`,
+            `    hits = sum(1 for idx in range(k, len(arr)) if arr[idx] == arr[idx-k])`,
+            `    print(k, hits)`,
+            delim.replace(/^['"]|['"]$/g, "")
+          ].join("\n")
+
+          const pA = extractNormalizedInlineScriptProbe(cmdA)
+          const pB = extractNormalizedInlineScriptProbe(cmdB)
+          expect(pA).toBeDefined()
+          expect(pB).toBeDefined()
+          expect(pA!.isInlineHeredoc).toBe(true)
+          expect(pB!.isInlineHeredoc).toBe(true)
+          expect(pA!.targetFilesKey).toBe(pB!.targetFilesKey)
+          expect(computeTokenJaccardSimilarity(pA!.opTokens, pB!.opTokens)).toBeGreaterThanOrEqual(0.75)
+        }
+      )
+    )
+
+    it("blocks after >= 3 near-duplicate inline heredoc probes in a 6-round window and resets after target edit", () => {
+      const mem = new ZeratulWorkingMemory("Implement /app/solver.py and verify it passes.")
+      const makeProbe = (varName: string, limit: number) =>
+        JSON.stringify({
+          command: [
+            "cd /app && python3 - <<'EOF'",
+            `${varName} = open('data/sample_a.txt').read()`,
+            `ref = open('data/sample_b.txt').read()`,
+            `arr = [(ord(c)-ord(p))%26 for c,p in zip(${varName},ref) if c.isalpha()]`,
+            `for m in range(1, ${limit}):`,
+            `    print(m, sum(1 for i in range(m, len(arr)) if arr[i]==arr[i-m]))`,
+            "EOF"
+          ].join("\n")
+        })
+
+      // First 3 variations execute
+      for (let i = 1; i <= 3; i += 1) {
+        const raw = makeProbe(`buf_${i}`, 20 * i)
+        expect(mem.checkDuplicateProbe("bash", raw).blocked).toBe(false)
+        mem.recordExecutedProbe("bash", raw, i, `m=10 hits=300`)
+        mem.noteRoundCompleted([{ name: "bash", ok: true, summary: `probe ${i}`, readOnly: true }])
+      }
+
+      // 4th near-duplicate variation in the 6-round window MUST be blocked with mandatory pivot
+      const fourth = mem.checkDuplicateProbe("bash", makeProbe("buf_4", 99))
+      expect(fourth.blocked).toBe(true)
+      if (fourth.blocked) {
+        expect(fourth.message).toContain("MANDATORY PIVOT")
+        expect(fourth.message).toContain("/tmp/analyze.py")
+      }
+
+      // Editing the target file advances editEpoch and clears the heredoc streak
+      mem.recordEdit({
+        path: "solver.py",
+        toolName: "write",
+        addedLines: 40,
+        removedLines: 0,
+        diffSummary: "create solver.py",
+        diffExcerpt: "+def solve(): pass"
+      })
+      expect(mem.checkDuplicateProbe("bash", makeProbe("buf_5", 120)).blocked).toBe(false)
+    })
+
+    it("blocks >= 5 consecutive distinct inline heredoc probes without editing a target deliverable", () => {
+      const mem = new ZeratulWorkingMemory("Implement /app/tool.py.")
+      const distinctScripts = [
+        "cd /app && python3 - <<'EOF'\nimport json\nprint(len(json.load(open('data/a.json'))))\nEOF",
+        "cd /app && python3 - <<'EOF'\nimport struct\nprint(struct.unpack('>I', open('data/b.bin','rb').read(4)))\nEOF",
+        "cd /app && python3 - <<'EOF'\nimport zlib\nprint(len(zlib.compress(open('data/c.txt','rb').read())))\nEOF",
+        "cd /app && python3 - <<'EOF'\nimport re\nprint(len(re.findall('[a-z]+', open('data/d.txt').read())))\nEOF",
+        "cd /app && python3 - <<'EOF'\nimport collections\nprint(collections.Counter(open('data/e.txt').read()).most_common(5))\nEOF"
+      ]
+      for (let i = 0; i < distinctScripts.length; i += 1) {
+        const raw = JSON.stringify({ command: distinctScripts[i] })
+        expect(mem.checkDuplicateProbe("bash", raw).blocked).toBe(false)
+        mem.recordExecutedProbe("bash", raw, i + 1, "ok")
+        mem.noteRoundCompleted([{ name: "bash", ok: true, summary: `heredoc ${i + 1}`, readOnly: true }])
+      }
+      const sixth = mem.checkDuplicateProbe(
+        "bash",
+        JSON.stringify({
+          command: "cd /app && python3 - <<'EOF'\nimport gzip\nprint(len(open('data/f.txt').read()))\nEOF"
+        })
+      )
+      expect(sixth.blocked).toBe(true)
+      if (sixth.blocked) {
+        expect(sixth.message).toContain("5 consecutive inline heredoc probes")
+      }
+    })
   })
 })

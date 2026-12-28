@@ -1656,4 +1656,104 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     })
     expect(String(codeCompiled.messages[1]?.content ?? "")).toContain("TRANSITION CUE (#13444)")
   })
+
+  it("catches post-edit stagnation (EditEpoch >= 1): watchdog at >=8 read-only rounds and forced S2 escalation at >=14 rounds (never loops to R150)", async () => {
+    const wm = new ZeratulWorkingMemory("Implement /app/tool.py and verify it passes tests.")
+    const ctrl = new ZeratulTurnController({
+      sessionId: "ses_post_edit_stagnation",
+      turnId: "ses_post_edit_stagnation:turn_1",
+      turnNumber: 1,
+      cwd: process.cwd(),
+      prompt: "Implement /app/tool.py and verify it passes tests.",
+      memory: wm,
+      autoBootZealot: false
+    })
+
+    // Simulate R1 edit + R2 low-score verification (2.7%)
+    wm.recordEdit({
+      path: "tool.py",
+      toolName: "write",
+      addedLines: 50,
+      removedLines: 0,
+      diffSummary: "initial write",
+      diffExcerpt: "+def run(): pass"
+    })
+    wm.recordVerification({
+      command: "python3 /app/tool.py data/input.txt",
+      exitCode: 0,
+      prunedOutput: "match 68/2537 = 0.0268",
+      rawLineCount: 1,
+      keptLineCount: 1
+    })
+    expect(wm.getLastVerifyScore()).toBeCloseTo(68 / 2537, 4)
+    expect(wm.isVerifiedGreen()).toBe(false)
+
+    // Advance 8 read-only probe rounds after the edit -> watchdog pivot fires
+    for (let r = 1; r <= 8; r += 1) {
+      wm.noteRoundCompleted([{ name: "bash", ok: true, summary: `probe ${r}`, readOnly: true }])
+    }
+    expect(wm.getRoundsSinceLastMutation()).toBe(8)
+    expect(wm.getPostEditStagnationNudge()).toContain("POST-EDIT STAGNATION WATCHDOG")
+
+    // Advance to 14 rounds since last mutation -> forced System-Two escalation fires even with EditEpoch >= 1
+    for (let r = 9; r <= 14; r += 1) {
+      wm.noteRoundCompleted([{ name: "bash", ok: true, summary: `probe ${r}`, readOnly: true }])
+    }
+    expect(wm.getRoundsSinceLastMutation()).toBe(14)
+
+    const decision = await Effect.runPromise(
+      ctrl.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 14,
+        routeDecision: {
+          route: "THINK_LOCAL",
+          confidence: 0.8,
+          recommendedEffort: "low",
+          thrashRisk: 0.7,
+          latencyMs: 1,
+          source: "layer1"
+        }
+      })
+    )
+    expect(decision).toBeDefined()
+    expect(decision?.trigger).toBe("post_edit_stagnation")
+    expect(decision?.reason).toContain("14 rounds elapsed since last target mutation")
+  })
+
+  propTest(
+    "AttemptedAndFalsified ring buffer persists across >10 rounds beyond the 3-slot RecentToolOutputs cap and renders in crafted context",
+    property(gen.int({ min: 11, max: 18 }), (totalRounds) => {
+      const wm = new ZeratulWorkingMemory("Fix /app/runner.py and verify output.")
+      for (let r = 1; r <= totalRounds; r += 1) {
+        wm.recordToolOutput({
+          round: r,
+          toolName: "bash",
+          commandOrTarget: `python3 /tmp/check_${r}.py`,
+          ok: true,
+          exitCode: 0,
+          prunedOutput: `no matches for hypothesis_${r}`,
+          rawLineCount: 1,
+          keptLineCount: 1
+        })
+        wm.noteRoundCompleted([{ name: "bash", ok: true, summary: `check_${r}`, readOnly: true }])
+      }
+      // RecentToolOutputs is strictly capped (<= 4 stored, 3 shown), while AttemptedAndFalsified keeps up to 12!
+      expect(wm.getRecentToolOutputs().length).toBeLessThanOrEqual(4)
+      const attempted = wm.getAttemptedAndFalsified()
+      expect(attempted.length).toBe(Math.min(12, totalRounds))
+      // Earlier round well outside the 3-slot RecentToolOutputs window is STILL retained
+      const retainedEarlierRound = Math.max(1, totalRounds - 8)
+      expect(attempted.some((line) => line.includes(`check_${retainedEarlierRound}.py`))).toBe(true)
+
+      const compiled = compileZeratulRoundContext({
+        memory: wm,
+        cwd: "/app",
+        route: "THINK_LOCAL",
+        roundIndex: totalRounds,
+        maxCraftedTokens: 4_000
+      })
+      const contextText = compiled.messages.map((m) => m.content).join("\n")
+      expect(contextText).toContain("[AttemptedAndFalsified]")
+      expect(contextText).toContain(`check_${retainedEarlierRound}.py`)
+    })
+  )
 })

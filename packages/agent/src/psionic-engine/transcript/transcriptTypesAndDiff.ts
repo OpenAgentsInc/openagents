@@ -452,6 +452,11 @@ export interface SessionTranscriptWriter {
   readonly getLastUuid?: () => string | null
   readonly recordSessionRename?: (name: string | undefined) => void
   readonly recordSessionTags?: (tags: ReadonlyArray<string>) => void
+  readonly recordEndpointSwitch?: (endpoint: {
+    readonly provider: string
+    readonly model: string
+    readonly baseUrl: string
+  }) => void
   readonly recordFork?: (parentSessionId: SessionId | string) => void
   readonly recordContextNotes?: (entry: {
     readonly version: 1

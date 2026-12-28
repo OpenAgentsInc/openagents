@@ -1225,6 +1225,7 @@ export interface OpenAiRequestBody {
   preserve_thinking?: boolean
   decoder_harness?: "off" | "fast" | "balanced" | "peak" | "auto"
   reasoning_effort?: ReasoningEffortProfile | "max"
+  thinking_budget?: number
   in_place_effort?: boolean
   anchor_effort?: ReasoningEffortProfile
   coax_symbols?: PsionicCoaxSymbolsPayload

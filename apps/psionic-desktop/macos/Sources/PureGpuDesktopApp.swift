@@ -1562,6 +1562,8 @@ private func runSelfTest(args: [String]) -> Int32 {
                 criteriaTotal: 6,
                 s1Rounds: 8,
                 s2Escalations: 1,
+                roundCount: 8,
+                activeBackend: "local",
                 gaListCostUsd: 0.042,
                 dragoonCompactAccepted: 2,
                 dragoonCompactFallback: 0,

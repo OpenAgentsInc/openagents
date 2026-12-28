@@ -416,6 +416,8 @@ extension PureGpuDesktopEngine {
                         criteriaTotal: 0,
                         s1Rounds: 0,
                         s2Escalations: 0,
+                        roundCount: 0,
+                        activeBackend: activeSessionProvider == "openagents" ? "cloud-tee" : "local",
                         gaListCostUsd: 0,
                         dragoonCompactAccepted: 0,
                         dragoonCompactFallback: 0,
@@ -1130,6 +1132,12 @@ extension PureGpuDesktopEngine {
                 statParts.append(tel.containerState)
             }
             statParts.append("S1:\(tel.s1Rounds) S2:\(tel.s2Escalations)")
+            if let rc = tel.roundCount, rc > 0 {
+                statParts.append("R\(rc)")
+            }
+            if let backend = tel.activeBackend, !backend.isEmpty {
+                statParts.append(backend == "cloud-tee" ? "CLOUD TEE" : "LOCAL")
+            }
             statParts.append(String(format: "$%.3f", tel.gaListCostUsd))
             if tel.dragoonCompactAccepted + tel.dragoonCompactFallback > 0 {
                 statParts.append("C:\(tel.dragoonCompactAccepted)/\(tel.dragoonCompactAccepted + tel.dragoonCompactFallback)")

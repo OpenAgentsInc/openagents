@@ -185,10 +185,13 @@ export {
   stripRawXmlToolCallSpills,
   recoverRawXmlToolCallSpill,
   canonicalizeZeratulProbeSignature,
+  extractNormalizedInlineScriptProbe,
+  computeTokenJaccardSimilarity,
   formatDuplicateProbeBlockedMessage,
   isPostEditTestOrTypecheckCommand,
   formatVerifiedGreenBanner,
   type CanonicalZeratulProbe,
+  type NormalizedInlineScriptProbe,
   type RawXmlToolCallRecoveryResult
 } from "./controllerGates.ts"
 

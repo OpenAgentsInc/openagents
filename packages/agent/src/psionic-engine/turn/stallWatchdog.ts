@@ -51,10 +51,12 @@ export const DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS = Number.POSITIVE_INFINITY
 export const DEFAULT_LEVEL3_CONSECUTIVE_DEDUP_BLOCKS = 4
 export const DEFAULT_LEVEL3_DECODER_RETRACTIONS = 6
 export const DEFAULT_LEVEL3_DECODER_EOS_FALLBACKS = 4
+export const DEFAULT_MAX_TOOL_ROUNDS = 40
+export const DEFAULT_TBENCH_TURN_TIMEOUT_SEC = 720
 export type ConfigurableRoundLimit = number | "infinite" | "unlimited" | null | undefined
 export function normalizeConfiguredRoundCeiling(
   raw: ConfigurableRoundLimit,
-  defaultCeiling: number = Number.POSITIVE_INFINITY
+  defaultCeiling: number = DEFAULT_MAX_TOOL_ROUNDS
 ): number {
   if (raw === undefined) return defaultCeiling
   if (raw === null) return Number.POSITIVE_INFINITY

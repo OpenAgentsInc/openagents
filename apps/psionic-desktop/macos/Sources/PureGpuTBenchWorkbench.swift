@@ -125,6 +125,8 @@ struct TBenchWorkbenchSessionTelemetry: Codable, Sendable, Equatable {
     let criteriaTotal: Int
     let s1Rounds: Int
     let s2Escalations: Int
+    let roundCount: Int?
+    let activeBackend: String?
     let gaListCostUsd: Double
     let dragoonCompactAccepted: Int
     let dragoonCompactFallback: Int

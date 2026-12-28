@@ -909,14 +909,29 @@ extension PureGpuDesktopEngine {
             if comp == "zeratul:status" && !sum.isEmpty {
                 stackStatus.lastSystemOneSummary = sum
                 zeratulActivity = sum
-                if sum.contains("Cloud PQ4A") || sum.contains("openagents/pq4a") {
+                if sum.contains("Cloud PQ4A") || sum.contains("openagents/pq4a") || sum.contains("cloud-tee") {
                     activeSessionProvider = "openagents"
                     activeSessionModel = sum.contains("pq4a-confidential")
                         ? "openagents/pq4a-confidential"
                         : "openagents/pq4a"
+                } else if sum.contains("Local PQ4A") || sum.contains("127.0.0.1:8093") {
+                    activeSessionProvider = "psionic-local"
                 }
+            } else if comp == "tbench:telemetry" && !sum.isEmpty {
+                if sum.contains("cloud-tee") {
+                    activeSessionProvider = "openagents"
+                    if !activeSessionModel.hasPrefix("openagents/") {
+                        activeSessionModel = "openagents/pq4a"
+                    }
+                }
+                if zeratulActivity.hasPrefix("Preparing") || zeratulActivity.hasPrefix("Routing") {
+                    zeratulActivity = ""
+                }
+                refreshActiveTBenchSessionTelemetryAsync()
             } else if !sum.isEmpty {
-                zeratulActivity = sum
+                if !sum.hasPrefix("Preparing") || zeratulItems.isEmpty {
+                    zeratulActivity = sum
+                }
                 if comp.hasPrefix("tbench:") {
                     refreshActiveTBenchSessionTelemetryAsync()
                 }
@@ -926,8 +941,14 @@ extension PureGpuDesktopEngine {
             let delta = (ev["text"] as? String) ?? ""
             settleStreamingAssistantNodes()
             zeratulTurnStatus = "running"
-            if zeratulActivity.isEmpty || zeratulActivity.hasPrefix("Routing") {
-                zeratulActivity = "Reasoning · Local Zeratul..."
+            if zeratulActivity.isEmpty ||
+               zeratulActivity.hasPrefix("Routing") ||
+               zeratulActivity.hasPrefix("Preparing") ||
+               zeratulActivity.hasPrefix("Starting")
+            {
+                zeratulActivity = (activeSessionProvider == "openagents")
+                    ? "Reasoning · Cloud TEE..."
+                    : "Reasoning · Local Metal..."
             }
             guard !delta.isEmpty else { return }
             if currentTurnFirstTokenTsMs == 0 && eventTsMs > 0 {
@@ -961,7 +982,9 @@ extension PureGpuDesktopEngine {
             }
             settleStreamingThinkingNodes()
             zeratulTurnStatus = "running"
-            zeratulActivity = "Streaming · Zeratul..."
+            zeratulActivity = (activeSessionProvider == "openagents")
+                ? "Streaming · Cloud TEE..."
+                : "Streaming · Local Metal..."
             // Strictly append ONLY to an active streaming assistant card at the tail of the transcript
             // so intermediate assistant text before a tool call / reasoning block is NEVER mutated off-screen!
             if let lastIdx = zeratulItems.indices.last,

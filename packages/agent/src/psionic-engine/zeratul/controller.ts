@@ -331,6 +331,7 @@ export interface ZeratulProactiveEscalationDecision {
   readonly trigger:
     | "deep_frontier_route"
     | "zero_edit_stagnation"
+    | "post_edit_stagnation"
     | "verification_or_readonly_stall"
     | "repeated_verify_rejects"
     | "horizon_thrash"
@@ -1112,6 +1113,10 @@ export class ZeratulTurnController {
       }
 
       self.memory.noteRoundCompleted(stepSummaries)
+      const postEditStagnationNudge = self.memory.getPostEditStagnationNudge()
+      if (postEditStagnationNudge && !self.memory.getPendingVerifyDirective()) {
+        self.memory.setPendingVerifyDirective(postEditStagnationNudge)
+      }
     })
   }
 
@@ -1191,16 +1196,22 @@ export class ZeratulTurnController {
       const failedVerifies = self.memory
         .getVerificationHistory()
         .filter((v) => !v.passed).length
+      const roundsSinceLastMutation = self.memory.getRoundsSinceLastMutation()
+      const lastVerifyScore = self.memory.getLastVerifyScore()
+      const hasLowVerifyScore = lastVerifyScore !== undefined && lastVerifyScore < 0.95
       const hasCleanPostEditVerify =
         solutionEditsThisTurn > 0 &&
         !self.memory.hasUnverifiedEdits() &&
         Boolean(latestVer?.passed) &&
+        !hasLowVerifyScore &&
         self.promptGate.isSatisfied()
 
       const activelyVerifyingLocalEdits =
         solutionEditsThisTurn > 0 &&
         failedVerifies === 0 &&
+        !hasLowVerifyScore &&
         self.memory.getConsecutiveReadOnlyRounds() < 4 &&
+        roundsSinceLastMutation < 4 &&
         self.verifyRejects === 0
       const deepFrontierMinRound = activelyVerifyingLocalEdits
         ? 7
@@ -1250,6 +1261,9 @@ export class ZeratulTurnController {
         } else if (input.roundIndex >= 6 && solutionEditsThisTurn === 0) {
           trigger = "zero_edit_stagnation"
           reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
+        } else if (roundsSinceLastMutation >= 14 && !hasCleanPostEditVerify) {
+          trigger = "post_edit_stagnation"
+          reason = `${roundsSinceLastMutation} rounds elapsed since last target mutation without verified green completion (editEpoch=${self.memory.getEditEpoch()})`
         } else if (
           input.roundIndex >= 5 &&
           (failedVerifies >= 3 ||
@@ -1264,6 +1278,8 @@ export class ZeratulTurnController {
           trigger = "repeated_verify_rejects"
           reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
         } else if (
+          ((input.roundIndex >= 19 || self.memory.getRoundsExecuted() >= 20) &&
+            !hasCleanPostEditVerify) ||
           (input.roundIndex >= horizonRoundFloor && !hasCleanPostEditVerify) ||
           input.roundIndex >= 15 ||
           (input.elapsedFraction !== undefined &&

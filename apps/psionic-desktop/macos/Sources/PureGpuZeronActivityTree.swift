@@ -462,27 +462,30 @@ extension PureGpuDesktopEngine {
         )
     }
 
-    /// Fixed-height viewport calculation for a thought row (compact 5-line or expanded 15-line scrollable box).
+    /// Fixed-height viewport calculation for a thought row (explicit collapsible Thought header + optional body).
+    /// Keeps assistant `<think>` strictly separated from bash command stdout rows.
     func measureZeronThoughtViewportHeight(_ row: ZeronActivityRowData) -> (viewportH: Float, contentH: Float, hasControls: Bool) {
         let total = row.thoughtAllLines.count
         guard total > 0 else { return (0, 0, false) }
         let contentH = Float(total) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
         let compactMaxH = Float(ZeronTreeMetrics.thoughtCompactLines) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
         let expandedMaxH = Float(ZeronTreeMetrics.thoughtExpandedLines) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
-        let compactH = min(contentH, compactMaxH)
+        // Collapsed settled thought rows render strictly as a clean 22pt "Thought · N lines" header
+        // so reasoning NEVER masquerades as tool stdout under the preceding `Ran ...` row!
+        let showBody = row.isRunning || row.expandAnim > 0.01
+        let compactH = row.isRunning ? min(contentH, compactMaxH) : 0.0
         let expandedH = min(contentH, expandedMaxH)
-        let viewportH = compactH + (expandedH - compactH) * row.expandAnim
-        let hasControls = total > ZeronTreeMetrics.thoughtCompactLines
-        return (viewportH, contentH, hasControls)
+        let viewportH = showBody ? (compactH + (expandedH - compactH) * row.expandAnim) : 0.0
+        return (viewportH, contentH, true)
     }
 
     /// Exact height measurement for a single row inside a Zeron Activity Group.
     func measureZeronActivityRow(_ row: ZeronActivityRowData) -> Float {
         if row.nodeKind == .thinking {
             let m = measureZeronThoughtViewportHeight(row)
-            guard m.viewportH > 0 else { return 0 }
-            let extraBtn: Float = m.hasControls ? (ZeronTreeMetrics.thoughtFoldBtnH + 4.0) : 0.0
-            return m.viewportH + extraBtn
+            guard row.thoughtAllLines.count > 0 else { return 0 }
+            let headerH: Float = ZeronTreeMetrics.thoughtFoldBtnH + 4.0
+            return headerH + (m.viewportH > 0.5 ? (m.viewportH + 4.0) : 0.0)
         }
 
         // Standard tool / diff row: strictly 28pt collapsed!
@@ -620,7 +623,7 @@ extension PureGpuDesktopEngine {
             }
 
             if row.nodeKind == .thinking {
-                // ---- Thought Row: Fixed-Height Tail-Following Scrollable Viewport (scroll up breaks autoscroll!) ----
+                // ---- Thought Row: Strictly labeled collapsible Thought block (never looks like command stdout!) ----
                 if hasBranchBelow {
                     pushSlab(colX, rowY, ZeronTreeMetrics.tip, rowH, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, treeA), 0, 0, 0, 14, 2.0, 14.0, 0, 0)
                 }
@@ -628,77 +631,69 @@ extension PureGpuDesktopEngine {
                 let m = measureZeronThoughtViewportHeight(row)
                 let textX = colX + ZeronTreeMetrics.gutter
                 let vpW = colW - ZeronTreeMetrics.gutter
-                let vpTop = rowY
-                let vpH = m.viewportH
-                let vpHitRect = CGRect(x: CGFloat(textX - 6), y: CGFloat(vpTop), width: CGFloat(vpW + 6), height: CGFloat(vpH))
-                let inner = syncZeronInnerScroll(
-                    itemId: row.itemId,
-                    contentH: m.contentH,
-                    viewportH: vpH,
-                    hitRect: vpHitRect,
-                    defaultFollowTail: true
-                )
-
-                // Subtle recessed Psionic switchglass well when scrollable
-                if inner.maxScrollY > 0.5 {
-                    pushSlab(textX - 6, vpTop + 1, vpW + 6, max(1, vpH - 2), treeClip, ZeronDark.withAlpha(ZeronDark.wellSunken, 0.80 * treeA), ZeronDark.withAlpha(ZeronDark.border, treeA), 6, 0, 0, 12, 0, 0, 0.85, 0)
-                }
-
-                let thoughtClip = SIMD4<Float>(
-                    max(treeClip.x, textX - 2),
-                    max(treeClip.y, vpTop + 1),
-                    min(treeClip.z, colX + colW - 10),
-                    min(treeClip.w, vpTop + vpH - 1)
-                )
-
-                // Draw ONLY the visible slice of wrapped lines (O(visible lines) = 120 FPS even at 4,000 lines!)
-                let lineH = ZeronTreeMetrics.thoughtLineH
-                let firstIdx = max(0, Int(floor((inner.scrollY - ZeronTreeMetrics.thoughtPadY) / lineH)) - 1)
-                let lastIdx = min(row.thoughtAllLines.count, Int(ceil((inner.scrollY + vpH) / lineH)) + 1)
-                if thoughtClip.w > thoughtClip.y && firstIdx < lastIdx {
-                    for li in firstIdx..<lastIdx {
-                        let ly = vpTop + ZeronTreeMetrics.thoughtPadY + 13.0 + Float(li) * lineH - inner.scrollY
-                        if ly < thoughtClip.y - 16.0 || ly - 16.0 > thoughtClip.w { continue }
-                        pushText(
-                            row.thoughtAllLines[li],
-                            textX,
-                            ly,
-                            .sansSmall,
-                            ZeronDark.withAlpha(ZeronDark.textSecondary, 0.92 * treeA),
-                            thoughtClip,
-                            0
-                        )
-                    }
-                }
-
-                // Crisp 3px Zeron scrollbar thumb when reasoning exceeds fixed height
-                if inner.maxScrollY > 0.5 && thoughtClip.w > thoughtClip.y + 12.0 {
-                    let trackTop = vpTop + 5.0
-                    let trackH = max(8.0, vpH - 10.0)
-                    let thumbH = max(16.0, trackH * (vpH / max(m.contentH, 1.0)))
-                    let scrollFrac = inner.scrollY / max(inner.maxScrollY, 0.001)
-                    let thumbY = trackTop + (trackH - thumbH) * scrollFrac
-                    let thumbCol = inner.isFollowingTail ? ZeronDark.accent : ZeronDark.accentBright
-                    pushSlab(colX + colW - 5.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(thumbCol, 0.75 * treeA), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
-                }
-
+                let hdrY = rowY + 1.0
                 let isHov = (currentHoveredHit == .zeratulToggle(row.itemIndex))
-                if m.hasControls {
-                    let btnY = vpTop + vpH + 2.0
-                    let scrollStatus = (!inner.isFollowingTail && inner.maxScrollY > 0.5) ? " · scroll paused" : ""
-                    let btnLbl = row.expanded
-                        ? "Compact (\(row.thoughtAllLines.count) lines)\(scrollStatus)"
-                        : "Expand (\(row.thoughtAllLines.count) lines)\(scrollStatus)"
-                    let btnW = atlas.measureWidth(btnLbl, style: .sansSmall) + 22.0
-                    if isHov {
-                        pushSlab(textX - 4, btnY, btnW, ZeronTreeMetrics.thoughtFoldBtnH, treeClip, ZeronDark.withAlpha(ZeronDark.hoverWash, treeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                let thoughtTitle = row.isRunning
+                    ? "Thinking · \(row.thoughtAllLines.count) lines"
+                    : "Thought · \(row.thoughtAllLines.count) lines"
+                let hdrW = atlas.measureWidth(thoughtTitle, style: .sansSmall) + 24.0
+                if isHov {
+                    pushSlab(textX - 4, hdrY, hdrW, ZeronTreeMetrics.thoughtFoldBtnH, treeClip, ZeronDark.withAlpha(ZeronDark.hoverWash, treeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+                }
+                pushText(thoughtTitle, textX, hdrY + 14.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, treeA), treeClip, 0)
+                let chevAngle: Float = (row.isRunning || row.expanded ? 1.0 : row.expandAnim) * (Float.pi * 0.5)
+                pushSlab(textX + hdrW - 18, hdrY + 5, 11, 11, treeClip, .zero, ZeronDark.withAlpha(isHov ? ZeronDark.textSecondary : ZeronDark.textTertiary, treeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
+                registerHit(.zeratulToggle(row.itemIndex), textX - 4, hdrY, hdrW, ZeronTreeMetrics.thoughtFoldBtnH, .button, thoughtTitle)
+
+                if m.viewportH > 0.5 {
+                    let vpTop = hdrY + ZeronTreeMetrics.thoughtFoldBtnH + 3.0
+                    let vpH = m.viewportH
+                    let vpHitRect = CGRect(x: CGFloat(textX - 6), y: CGFloat(vpTop), width: CGFloat(vpW + 6), height: CGFloat(vpH))
+                    let inner = syncZeronInnerScroll(
+                        itemId: row.itemId,
+                        contentH: m.contentH,
+                        viewportH: vpH,
+                        hitRect: vpHitRect,
+                        defaultFollowTail: true
+                    )
+
+                    pushSlab(textX - 6, vpTop + 1, vpW + 6, max(1, vpH - 2), treeClip, ZeronDark.withAlpha(ZeronDark.wellSunken, 0.72 * treeA), ZeronDark.withAlpha(ZeronDark.border, 0.75 * treeA), 6, 0, 0, 12, 0, 0, 0.85, 0)
+
+                    let thoughtClip = SIMD4<Float>(
+                        max(treeClip.x, textX - 2),
+                        max(treeClip.y, vpTop + 1),
+                        min(treeClip.z, colX + colW - 10),
+                        min(treeClip.w, vpTop + vpH - 1)
+                    )
+
+                    let lineH = ZeronTreeMetrics.thoughtLineH
+                    let firstIdx = max(0, Int(floor((inner.scrollY - ZeronTreeMetrics.thoughtPadY) / lineH)) - 1)
+                    let lastIdx = min(row.thoughtAllLines.count, Int(ceil((inner.scrollY + vpH) / lineH)) + 1)
+                    if thoughtClip.w > thoughtClip.y && firstIdx < lastIdx {
+                        for li in firstIdx..<lastIdx {
+                            let ly = vpTop + ZeronTreeMetrics.thoughtPadY + 13.0 + Float(li) * lineH - inner.scrollY
+                            if ly < thoughtClip.y - 16.0 || ly - 16.0 > thoughtClip.w { continue }
+                            pushText(
+                                row.thoughtAllLines[li],
+                                textX,
+                                ly,
+                                .sansSmall,
+                                ZeronDark.withAlpha(ZeronDark.textSecondary, 0.90 * treeA),
+                                thoughtClip,
+                                0
+                            )
+                        }
                     }
-                    pushText(btnLbl, textX, btnY + 14.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, treeA), treeClip, 0)
-                    let chevAngle: Float = row.expandAnim * (Float.pi * 0.5)
-                    pushSlab(textX + btnW - 18, btnY + 5, 11, 11, treeClip, .zero, ZeronDark.withAlpha(isHov ? ZeronDark.textSecondary : ZeronDark.textTertiary, treeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, chevAngle, 0, 0)
-                    registerHit(.zeratulToggle(row.itemIndex), textX - 4, btnY, btnW, ZeronTreeMetrics.thoughtFoldBtnH, .button, btnLbl)
-                } else {
-                    registerHit(.zeratulToggle(row.itemIndex), textX - 4, rowY, colW - ZeronTreeMetrics.gutter, rowH, .button, "Toggle thought")
+
+                    if inner.maxScrollY > 0.5 && thoughtClip.w > thoughtClip.y + 12.0 {
+                        let trackTop = vpTop + 5.0
+                        let trackH = max(8.0, vpH - 10.0)
+                        let thumbH = max(16.0, trackH * (vpH / max(m.contentH, 1.0)))
+                        let scrollFrac = inner.scrollY / max(inner.maxScrollY, 0.001)
+                        let thumbY = trackTop + (trackH - thumbH) * scrollFrac
+                        let thumbCol = inner.isFollowingTail ? ZeronDark.accent : ZeronDark.accentBright
+                        pushSlab(colX + colW - 5.0, thumbY, 3.0, thumbH, treeClip, ZeronDark.withAlpha(thumbCol, 0.75 * treeA), .zero, 1.5, 0, 0, 12, 0, 0, 0, 0)
+                    }
                 }
 
                 rowY += rowH

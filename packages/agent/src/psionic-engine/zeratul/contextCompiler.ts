@@ -556,6 +556,16 @@ export function compileZeratulRoundContext(
     )
   }
 
+  // 3c. Persistent AttemptedAndFalsified ring buffer (12 concise entries; never evicted by RecentToolOutputs)
+  const attempted = input.memory.getAttemptedAndFalsified()
+  if (attempted.length > 0 && remainingBudget > 140) {
+    pushBoundedSection(
+      "AttemptedAndFalsified",
+      `Do NOT re-run these already-falsified probes or low-scoring attempts:\n${attempted.map((a) => `- ${a}`).join("\n")}`,
+      Math.min(360, Math.floor(remainingBudget * 0.24))
+    )
+  }
+
   // 4. Recalled File Slices (placed BEFORE RecentToolOutputs with a guaranteed multi-file floor so source files are NEVER starved into keyhole ping-pong!)
   const rawCachedFiles = [...input.memory.listCachedFiles()].sort(
     (a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound
