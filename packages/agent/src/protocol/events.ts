@@ -118,7 +118,10 @@ export const PsionicServerEventType = Schema.Literals([
   "session.log",
   "catalog.updated",
   "client_mcp.request",
-  "client_mcp.settled"
+  "client_mcp.settled",
+  "setup.updated",
+  "auth.attempt",
+  "local_models.job"
 ])
 export type PsionicServerEventType = typeof PsionicServerEventType.Type
 

@@ -14,6 +14,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./server": "./src/server/index.ts",
+    "./server/page": "./src/server/page.ts",
+    "./server/page.ts": "./src/server/page.ts",
     "./server/*.ts": "./src/server/*.ts",
     "./server/*": "./src/server/*.ts",
     "./ai": "./src/ai/index.ts",
