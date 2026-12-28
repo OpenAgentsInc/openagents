@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "psionic.perf-receipt.v1",
+  "title": "psionic.perf-receipt.v1",
+  "note": "Unified cold-start, zero-loader, and 120Hz keystroke responsiveness receipt across Psionic Code Desktop, OpenTUI, and Mobile (#15119).",
+  "type": "object",
+  "required": [
+    "schema",
+    "surface",
+    "ok",
+    "platform",
+    "permissionMode",
+    "initialScreen",
+    "initialRevealAnim",
+    "initialComposerFocused",
+    "composerReadyOnFirstFrame",
+    "loadingIndicatorsVisible",
+    "firstKeystrokeVerified",
+    "ttffMs",
+    "ttftMs",
+    "phasesMs"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "psionic.perf-receipt.v1"
+    },
+    "surface": {
+      "type": "string",
+      "enum": [
+        "desktop",
+        "tui",
+        "mobile"
+      ]
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "platform": {
+      "type": "string"
+    },
+    "permissionMode": {
+      "type": "string"
+    },
+    "initialScreen": {
+      "type": "string"
+    },
+    "initialRevealAnim": {
+      "type": "number"
+    },
+    "initialComposerFocused": {
+      "type": "boolean"
+    },
+    "composerReadyOnFirstFrame": {
+      "type": "boolean"
+    },
+    "loadingIndicatorsVisible": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "firstKeystrokeVerified": {
+      "type": "boolean"
+    },
+    "ttffMs": {
+      "type": "number"
+    },
+    "ttftMs": {
+      "type": "number"
+    },
+    "phasesMs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  }
+}

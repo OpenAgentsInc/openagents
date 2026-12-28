@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.lane2.dragoon-eval-v2-bench.v1",
+  "title": "zealot.lane2.dragoon-eval-v2-bench.v1",
+  "note": "Non-blocking Dragoon-Eval 300M v2 ATIF-v2.0 post-turn regression test synthesis and Vitest execution receipt profile (#15072).",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "dragoonHealth",
+    "corpus",
+    "nonBlockingActiveTurn",
+    "safetyAndSchemaGates",
+    "synthesisAndVitestExecution"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "zealot.lane2.dragoon-eval-v2-bench.v1"
+    },
+    "generatedAt": {
+      "type": "string"
+    },
+    "dragoonHealth": {
+      "type": "object"
+    },
+    "corpus": {
+      "type": "object"
+    },
+    "nonBlockingActiveTurn": {
+      "type": "object"
+    },
+    "safetyAndSchemaGates": {
+      "type": "object"
+    },
+    "synthesisAndVitestExecution": {
+      "type": "object"
+    }
+  }
+}

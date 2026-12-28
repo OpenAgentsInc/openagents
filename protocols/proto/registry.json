@@ -3553,6 +3553,77 @@
         "evals/zealot-gate/eval-cascade-96m-350m.ts"
       ],
       "note": "Paired 96M -> 350M conformal cascade held-out evaluation receipt profile (#15071)."
+    },
+    {
+      "id": "psionic.perf-receipt.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/psionic-perf-receipt-v1.json",
+      "codec": "protocols/proto/coder/psionic-perf-receipt-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-perf-receipt-v1.json",
+      "step": "new",
+      "files": [
+        "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
+        "apps/psionic-desktop/linux/src/main.cpp",
+        "apps/psionic-desktop/macos/Sources/PureGpuDesktopPerfBench.swift",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
+        "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
+        "scripts/psionic-perf-guard.mjs"
+      ],
+      "tests": [
+        "protocols/proto/coder/psionic-perf-receipt-v1.json",
+        "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
+        "apps/psionic-desktop/linux/src/main.cpp",
+        "apps/psionic-desktop/macos/Sources/PureGpuDesktopPerfBench.swift",
+        "apps/psionic-desktop/tests/pureGpuDesktop.test.ts",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/ZeratulPureGpuTest.kt",
+        "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
+        "scripts/psionic-perf-guard.mjs",
+        "scripts/tests/psionic-perf-guard.test.mjs"
+      ],
+      "note": "Unified cold-start, zero-loader, and 120Hz keystroke responsiveness receipt across Psionic Code Desktop, OpenTUI, and Mobile (#15119)."
+    },
+    {
+      "id": "openagents.psionic-mobile.physical-voice-bench.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/psionic-mobile-physical-voice-bench-v1.json",
+      "codec": "protocols/proto/coder/psionic-mobile-physical-voice-bench-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-mobile-physical-voice-bench-v1.json",
+      "step": "new",
+      "files": [
+        "apps/psionic-mobile/native-voice/pmc_voice.c",
+        "apps/psionic-mobile/native-voice/pmc_voice.h",
+        "apps/psionic-mobile/ios/Tests/VoiceWavesV2ToV4Tests.swift",
+        "apps/psionic-mobile/android/app/src/androidTest/java/com/openagents/psioniccode/VoiceWavesV2ToV4InstrumentedTest.kt"
+      ],
+      "tests": [
+        "protocols/proto/coder/psionic-mobile-physical-voice-bench-v1.json",
+        "apps/psionic-mobile/native-voice/pmc_voice.c",
+        "apps/psionic-mobile/native-voice/pmc_voice.h",
+        "apps/psionic-mobile/ios/Tests/VoiceWavesV2ToV4Tests.swift",
+        "apps/psionic-mobile/android/app/src/androidTest/java/com/openagents/psioniccode/VoiceWavesV2ToV4InstrumentedTest.kt"
+      ],
+      "note": "On-device physical mobile voice benchmark receipt for Parakeet 110M latency/RSS/drain (#15074) and Nemotron 13-case causal streaming (#15076)."
+    },
+    {
+      "id": "zealot.lane2.dragoon-eval-v2-bench.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-dragoon-eval-v2-bench-v1.json",
+      "codec": "protocols/proto/coder/zealot-dragoon-eval-v2-bench-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-dragoon-eval-v2-bench-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/bench-dragoon-eval-v2.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/zealot-dragoon-eval-v2-bench-v1.json",
+        "evals/zealot-gate/bench-dragoon-eval-v2.ts",
+        "evals/zealot-gate/receipts/lane2-dragoon-eval-v2-bench.json"
+      ],
+      "note": "Non-blocking Dragoon-Eval 300M v2 ATIF-v2.0 post-turn regression test synthesis and Vitest execution receipt profile (#15072)."
     }
   ]
 }

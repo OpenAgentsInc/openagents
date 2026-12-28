@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.psionic-mobile.physical-voice-bench.v1",
+  "title": "openagents.psionic-mobile.physical-voice-bench.v1",
+  "note": "On-device physical mobile voice benchmark receipt for Parakeet 110M latency/RSS/drain (#15074) and Nemotron 13-case causal streaming (#15076).",
+  "type": "object",
+  "required": [
+    "schema",
+    "device",
+    "overallPassed"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "openagents.psionic-mobile.physical-voice-bench.v1"
+    },
+    "device": {
+      "type": "object"
+    },
+    "waveV2_15074_box3": {
+      "type": "object"
+    },
+    "waveV4_15076_box3": {
+      "type": "object"
+    },
+    "waveV4_nemotron": {
+      "type": "object"
+    },
+    "overallPassed": {
+      "type": "boolean"
+    }
+  }
+}
