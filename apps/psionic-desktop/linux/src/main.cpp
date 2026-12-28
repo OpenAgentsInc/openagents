@@ -728,8 +728,12 @@ int main(int argc, char **argv) {
                 }
                 case SDL_EVENT_TEXT_INPUT:
                     if (engine.activeScreen() != DesktopScreen::Onboarding) {
-                        engine.setComposerFocused(true);
-                        engine.composerInsertText(ev.text.text);
+                        if (engine.isCommandPaletteOpen()) {
+                            engine.setCommandPaletteQuery(engine.commandPaletteQuery() + std::string(ev.text.text));
+                        } else {
+                            engine.setComposerFocused(true);
+                            engine.composerInsertText(ev.text.text);
+                        }
                     }
                     break;
                 case SDL_EVENT_KEY_DOWN: {
@@ -740,6 +744,36 @@ int main(int argc, char **argv) {
 
                     if (ctrl && key == SDLK_Q) {
                         running = false;
+                    } else if (ctrl && key == SDLK_K) {
+                        engine.toggleCommandPalette();
+                    } else if (engine.isCommandPaletteOpen()) {
+                        if (key == SDLK_ESCAPE) {
+                            engine.toggleCommandPalette();
+                        } else if (key == SDLK_DOWN) {
+                            engine.stepCommandPaletteSelection(1);
+                        } else if (key == SDLK_UP) {
+                            engine.stepCommandPaletteSelection(-1);
+                        } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+                            engine.executeSelectedCommandPaletteItem();
+                        } else if (key == SDLK_BACKSPACE) {
+                            std::string q = engine.commandPaletteQuery();
+                            if (!q.empty()) {
+                                q.pop_back();
+                                engine.setCommandPaletteQuery(q);
+                            }
+                        }
+                    } else if (engine.isSlashMenuOpen() && (key == SDLK_DOWN || key == SDLK_UP || key == SDLK_TAB || key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_ESCAPE)) {
+                        if (key == SDLK_DOWN) {
+                            engine.stepSlashMenuSelection(1);
+                        } else if (key == SDLK_UP) {
+                            engine.stepSlashMenuSelection(-1);
+                        } else if (key == SDLK_ESCAPE) {
+                            engine.dismissSlashMenu();
+                        } else if (key == SDLK_TAB) {
+                            engine.applySlashCommandSelection(-1, true);
+                        } else {
+                            engine.applySlashCommandSelection(-1, false);
+                        }
                     } else if (key == SDLK_ESCAPE) {
                         if (engine.zeratulTurnStatus() == "running") engine.abortLiveTurn();
                         else engine.setComposerFocused(false);
@@ -776,6 +810,18 @@ int main(int argc, char **argv) {
                         }
                     } else if (ctrl && key == SDLK_N) {
                         engine.startFreshLiveSession();
+                    } else if (ctrl && shift && key == SDLK_D) {
+                        engine.toggleZeronDiffViewer();
+                    } else if (ctrl && key == SDLK_D) {
+                        engine.toggleZeronSplitPanes();
+                    } else if (ctrl && shift && key == SDLK_E) {
+                        engine.setSidebarTab(engine.sidebarState().activeTab == 1 ? 0 : 1);
+                    } else if (ctrl && key == SDLK_1) {
+                        engine.setTheme(DesktopTheme::Psionic);
+                    } else if (ctrl && key == SDLK_2) {
+                        engine.setTheme(DesktopTheme::Darklit);
+                    } else if (ctrl && key == SDLK_3) {
+                        engine.setTheme(DesktopTheme::Arcade);
                     } else if (ctrl && key == SDLK_BACKSLASH) {
                         engine.cycleSidebarOpenMode();
                     } else if (ctrl && key == SDLK_COMMA) {

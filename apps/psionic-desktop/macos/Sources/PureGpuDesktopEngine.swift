@@ -98,6 +98,7 @@ final class PureGpuDesktopEngine {
         case zeronComposerContext
         case zeronJumpLatest
         case zeronPopoverAction(Int)
+        case zeronSlashCommandRow(Int)
         case zeronCodeWrap(Int)
         case zeronActivityGroup(String)
         case tbenchChip
@@ -189,6 +190,7 @@ final class PureGpuDesktopEngine {
             case .zeronComposerContext: return "zeronComposerContext"
             case .zeronJumpLatest: return "zeronJumpLatest"
             case .zeronPopoverAction(let i): return "zeronPopoverAction_\(i)"
+            case .zeronSlashCommandRow(let i): return "zeronSlashCommandRow_\(i)"
             case .zeronCodeWrap(let i): return "zeronCodeWrap_\(i)"
             case .zeronActivityGroup(let k): return "zeronActivityGroup_\(k)"
             case .tbenchChip: return "tbenchChip"
@@ -363,6 +365,7 @@ final class PureGpuDesktopEngine {
     var lastStaticPauseEligible: Bool = false
     var lastDirtyFlags: UInt32 = CUI3D_DIRTY_NEEDS_REDRAW
     let tbenchWorkbench = TBenchWorkbenchPickerState()
+    let slashMenu = PureGpuSlashMenuState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
     let loadedPrecompiledMetallib: Bool
     var fenixSandbox: DesktopFenixSandbox
@@ -1028,6 +1031,7 @@ final class PureGpuDesktopEngine {
         if activeScreen == .minimalChat {
             let anyPopoverOpen =
                 tbenchWorkbench.isOpen ||
+                slashMenu.isOpen ||
                 minimalChat.zeronRepoMenuOpen ||
                 minimalChat.zeronAddMenuOpen ||
                 minimalChat.zeronModelMenuOpen ||
@@ -1042,13 +1046,14 @@ final class PureGpuDesktopEngine {
                     }
                 }()
                 if !isPopoverToggleChip {
-                    let keepTBenchForTyping = (tbenchWorkbench.isOpen && hit == .composerInput)
+                    let keepTBenchForTyping = ((tbenchWorkbench.isOpen || slashMenu.isOpen) && hit == .composerInput)
                     minimalChat.zeronRepoMenuOpen = false
                     minimalChat.zeronAddMenuOpen = false
                     minimalChat.zeronModelMenuOpen = false
                     minimalChat.zeronContextHoverOpen = false
                     if !keepTBenchForTyping {
                         tbenchWorkbench.close()
+                        slashMenu.close(dismissDraft: composerText)
                         minimalChat.zeronActivePopoverRect = .zero
                         activeHit = .none
                         return .none
@@ -1228,6 +1233,8 @@ final class PureGpuDesktopEngine {
             minimalChat.scrollY = minimalChat.maxScrollY
         case .zeronPopoverAction(let idx):
             handleZeronPopoverAction(index: idx)
+        case .zeronSlashCommandRow(let idx):
+            _ = applySlashCommandSelection(at: idx, fillOnly: false)
         case .zeronCodeWrap(let slot):
             minimalChat.toggleCodeWrap(slot: slot)
         case .zeronActivityGroup(let groupKey):

@@ -350,12 +350,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let hit = engine.handleMouseUp(at: pt)
         engine.handleMouseMoved(at: pt)
         updateCursor(for: engine.currentHoveredHit)
-        if hit == .sendButton && prevComposer != engine.composerText {
+        if (hit == .sendButton || { if case .zeronSlashCommandRow = hit { return true }; return false }()) && prevComposer != engine.composerText {
             composerField.stringValue = engine.composerText
+            let endLoc = (engine.composerText as NSString).length
             if let editor = composerField.currentEditor() as? NSTextView {
                 editor.string = engine.composerText
-                editor.setSelectedRange(NSRange(location: 0, length: 0))
+                editor.setSelectedRange(NSRange(location: endLoc, length: 0))
             }
+            engine.syncComposerState(text: engine.composerText, selection: NSRange(location: endLoc, length: 0), focused: true)
+            engine.handleComposerTextChangedForTBench()
         }
     }
 
@@ -661,6 +664,44 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if engine.activeScreen == .minimalChat && engine.slashMenu.isOpen && !engine.tbenchWorkbench.isOpen {
+            if commandSelector == #selector(NSResponder.moveDown(_:)) {
+                engine.slashMenu.moveSelection(delta: 1)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.moveUp(_:)) {
+                engine.slashMenu.moveSelection(delta: -1)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                engine.slashMenu.close(dismissDraft: textView.string)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                let res = engine.applySlashCommandSelection(at: engine.slashMenu.selectedIndex, fillOnly: true)
+                if let next = res.nextText {
+                    let endLoc = (next as NSString).length
+                    textView.string = next
+                    textView.setSelectedRange(NSRange(location: endLoc, length: 0))
+                    composerField.stringValue = next
+                    engine.syncComposerState(text: next, selection: NSRange(location: endLoc, length: 0), focused: true)
+                    engine.handleComposerTextChangedForTBench()
+                    return true
+                }
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let res = engine.applySlashCommandSelection(at: engine.slashMenu.selectedIndex, fillOnly: false)
+                if let next = res.nextText {
+                    let endLoc = (next as NSString).length
+                    textView.string = next
+                    textView.setSelectedRange(NSRange(location: endLoc, length: 0))
+                    composerField.stringValue = next
+                    engine.syncComposerState(text: next, selection: NSRange(location: endLoc, length: 0), focused: true)
+                    engine.handleComposerTextChangedForTBench()
+                    return true
+                }
+            }
+        }
         if engine.activeScreen == .minimalChat && engine.tbenchWorkbench.isOpen {
             if commandSelector == #selector(NSResponder.moveDown(_:)) {
                 engine.tbenchWorkbench.moveSelection(delta: 1)
@@ -1083,6 +1124,8 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outMinimalChatPng = ""
     var outLiveMinimalPng = ""
     var outTBenchPickerPng = ""
+    var outTBenchBriefPng = ""
+    var outSlashMenuPng = ""
     var outFenixPng = ""
     var outCmdPalettePng = ""
     var outFileTreePng = ""
@@ -1112,6 +1155,10 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outLiveMinimalPng = args[idx + 1]; idx += 1 }
         case "--out-tbench-picker-png":
             if idx + 1 < args.count { outTBenchPickerPng = args[idx + 1]; idx += 1 }
+        case "--out-tbench-brief-png":
+            if idx + 1 < args.count { outTBenchBriefPng = args[idx + 1]; idx += 1 }
+        case "--out-slash-menu-png":
+            if idx + 1 < args.count { outSlashMenuPng = args[idx + 1]; idx += 1 }
         case "--out-fenix-png":
             if idx + 1 < args.count { outFenixPng = args[idx + 1]; idx += 1 }
         case "--out-cmd-palette-png":
@@ -1796,7 +1843,33 @@ private func runSelfTest(args: [String]) -> Int32 {
                 activeTaskSlug: "interleaved-vigenere",
                 activeTaskSuite: "tb4",
                 activeTaskDomain: "Security",
-                activeTaskInstruction: "You are given an interleaved Vigenere cipher in /app/data/sample_ciphertext.txt and /app/data/sample_plaintext.txt.\nRecover the interleaved key structure and implement /app/crack.py so it decrypts /app/data/target_ciphertext.txt cleanly while preserving case and all non-alphabetic characters.\nVerify your output passes all checks before finishing.",
+                activeTaskInstruction: """
+**Input data:**
+
+All data live in two files under `/app/data/`:
+
+- **`sample_ciphertext.txt`** — encrypted interleaved Vigenere sample ciphertext.
+- **`sample_plaintext.txt`** — matching reference plaintext preserving case and punctuation.
+
+**What to determine:**
+
+1. **Key period** — recover the interleaved key count and shift sequence modulo 26.
+2. **Decoder** — implement `/app/crack.py` to decrypt `/app/data/target_ciphertext.txt`.
+
+**Output:**
+
+Save your answer to `/results/output.json` with this structure:
+
+```json
+{
+  "key_count": 2,
+  "keys": ["ALPHA", "BETA"],
+  "verified": true
+}
+```
+
+Verify your output passes all checks before finishing.
+""",
                 containerId: "cid-selftest",
                 containerState: "verified",
                 passed: true,
@@ -1825,7 +1898,30 @@ private func runSelfTest(args: [String]) -> Int32 {
             let outsideDismissOk = !liveMc.tbenchWorkbench.isOpen
             liveMc.minimalChat.isFollowingTail = false
             liveMc.minimalChat.scrollY = 0
-            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
+            let briefRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
+            if !outTBenchBriefPng.isEmpty, let briefRender {
+                try? writeBGRA8ToPNG(rawBGRA: briefRender.rawBGRA, widthPx: briefRender.widthPx, heightPx: briefRender.heightPx, outPath: outTBenchBriefPng)
+            }
+
+            // Verify markdown-formatted Task Brief renders inside capped scrollable inner viewport
+            var briefScrollOk = false
+            if let briefInner = liveMc.minimalChat.zeronInnerScrolls["tbench_brief:interleaved-vigenere"],
+               briefInner.maxScrollY > 40.0,
+               !briefInner.rect.isEmpty,
+               briefInner.rect.height <= 245.0,
+               briefInner.scrollY < 1.0
+            {
+                let bCenter = CGPoint(x: briefInner.rect.midX, y: briefInner.rect.midY)
+                liveMc.handleScroll(deltaYPt: -80.0, at: bCenter, viewportWidthPt: Float(viewport.width))
+                let scrolledDown = (liveMc.minimalChat.zeronInnerScrolls["tbench_brief:interleaved-vigenere"]?.scrollY ?? 0) > 20.0
+                liveMc.handleScroll(deltaYPt: 120.0, at: bCenter, viewportWidthPt: Float(viewport.width))
+                let scrolledTop = (liveMc.minimalChat.zeronInnerScrolls["tbench_brief:interleaved-vigenere"]?.scrollY ?? 99) < 1.0
+                let hasParsedCode = liveMc.minimalChat.parsedLiveCache["tbench_brief:interleaved-vigenere"]?.blocks.contains(where: {
+                    if case .code(_, let fn, _, _) = $0 { return fn == "json" }
+                    return false
+                }) == true
+                briefScrollOk = scrolledDown && scrolledTop && hasParsedCode
+            }
 
             let briefToggleRect = liveMc.rect(for: .tbenchTaskBriefToggle)
             var briefToggleOk = !briefToggleRect.isEmpty && liveMc.tbenchWorkbench.taskBriefExpanded
@@ -1838,10 +1934,30 @@ private func runSelfTest(args: [String]) -> Int32 {
                 liveMc.handleMouseUp(at: pt)
                 briefToggleOk = briefToggleOk && liveMc.tbenchWorkbench.taskBriefExpanded
             }
+            // Verify OpenAgents Desktop slash command preview box above composer (`/`, `/mo`, selection & fill)
+            liveMc.syncComposerState(text: "/", selection: NSRange(location: 1, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let slashOpenAllOk = liveMc.slashMenu.isOpen && liveMc.slashMenu.filteredCommands.count >= 12
+            let slashRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
+            if !outSlashMenuPng.isEmpty, let slashRender {
+                try? writeBGRA8ToPNG(rawBGRA: slashRender.rawBGRA, widthPx: slashRender.widthPx, heightPx: slashRender.heightPx, outPath: outSlashMenuPng)
+            }
+            let slashRectOk = !liveMc.slashMenu.popoverRect.isEmpty && liveMc.slashMenu.popoverRect.height >= 180
+            liveMc.slashMenu.moveSelection(delta: 1)
+            let slashMoveOk = liveMc.slashMenu.selectedIndex == 1
+            liveMc.syncComposerState(text: "/mo", selection: NSRange(location: 3, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let slashFilterOk = liveMc.slashMenu.isOpen && liveMc.slashMenu.filteredCommands.first?.id == "model"
+            let slashFillRes = liveMc.applySlashCommandSelection(at: 0, fillOnly: true)
+            let slashFillOk = slashFillRes.nextText == "/model " && !liveMc.slashMenu.isOpen
+            liveMc.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let slashMenuOk = slashOpenAllOk && slashRectOk && slashMoveOk && slashFilterOk && slashFillOk
+
             if !outTBenchPickerPng.isEmpty, let tbRender {
                 try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
             }
-            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefToggleOk && (tbRender != nil)
+            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefScrollOk && briefToggleOk && slashMenuOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk

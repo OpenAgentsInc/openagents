@@ -103,6 +103,7 @@ enum class HitKind {
     MinimalSidebarThemeCycle,
     ZeronCmdScopeTab,
     ZeronCmdPaletteRow,
+    ZeronSlashCommandRow,
     ZeronSidebarTab,
     ZeronFileTreeRow,
     ZeronDiffToggle,
@@ -202,6 +203,14 @@ struct ZeronCommandEntry {
     std::string label;
     std::string shortcut;
     uint64_t hash = 0;
+};
+
+struct SlashCommandEntry {
+    std::string id;
+    std::string label;
+    std::string usage;
+    std::string description;
+    bool insertsWithSpace = false;
 };
 
 struct ZeronDiffRowMeta {
@@ -437,6 +446,8 @@ public:
     const ZeronSuiteState &zeronSuite() const { return zeronSuite_; }
 
     // Wave C11 Coax Zeron Component Suite API
+    bool isCommandPaletteOpen() const { return zeronSuite_.cmdOpen; }
+    const std::string &commandPaletteQuery() const { return zeronSuite_.cmdQuery; }
     void toggleCommandPalette();
     void setCommandPaletteQuery(const std::string &q);
     void setCommandPaletteScope(uint32_t scope);
@@ -475,6 +486,10 @@ public:
     void composerClear();
     bool composerAcceptSuggestion();
     void submitCurrentComposer();
+    bool isSlashMenuOpen() const { return slashMenuOpen_; }
+    void stepSlashMenuSelection(int32_t delta);
+    void dismissSlashMenu();
+    bool applySlashCommandSelection(int index, bool fillOnly);
 
     // Workbench / Demo actions
     void replayStream();
@@ -598,6 +613,12 @@ private:
         float vw, float vh,
         std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
     );
+    void updateSlashMenuForComposer();
+    float computeSlashPopoverHeight(float vh) const;
+    void renderSlashCommandPopover(
+        float colX, float colW, float anchorBottomY, float vh,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
     void drainZeronDrawList(
         const cui3d_frame_cursors_t &cur, FontStyle monoStyle, bool slabsUseXywhClip,
         std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
@@ -677,6 +698,17 @@ private:
     std::string composerSuggestion_;
     RectF hitComposerRect_{};
     RectF lastComposerCaretRect_{};
+
+    // Modal Pass-3 glyph occlusion & OA Desktop slash command preview popover
+    bool modalOccludeActive_ = false;
+    bool modalOccludeDim_ = false;
+    Vec4 modalOccludeRect_{0, 0, 0, 0};
+    bool slashMenuOpen_ = false;
+    std::string slashQuery_;
+    std::string slashDismissedDraft_;
+    int slashSelectedIndex_ = 0;
+    RectF slashPopoverRect_{};
+    std::vector<SlashCommandEntry> slashFiltered_;
 
     // Hover & hits
     HitEntry hoveredHit_{};

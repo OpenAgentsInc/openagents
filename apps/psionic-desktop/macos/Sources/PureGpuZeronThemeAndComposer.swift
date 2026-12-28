@@ -182,6 +182,7 @@ extension PureGpuDesktopEngine {
                 tbenchWorkbench.close()
             }
         }
+        updateSlashMenuForComposerText()
     }
 
     func refreshTBenchWorkbenchCatalogAsync(refresh: Bool = false) {
@@ -312,6 +313,12 @@ extension PureGpuDesktopEngine {
             ensureTBenchCatalogPopulated()
             kind = CUI3D_DESKTOP_POPOVER_TBENCH
             taskCount = UInt32(max(tbenchWorkbench.filteredTasks.count, 1))
+        } else if slashMenu.isOpen && !slashMenu.filteredCommands.isEmpty {
+            let footerH: Float = 26.0
+            let bottomMargin: Float = 12.0
+            let pillY = vh - bottomMargin - footerH - 8.0 - minimalChat.zeronComposerH
+            let popH = computeSlashPopoverHeight(vh: vh)
+            return max(Self.windowDragBarHeightPt + 8.0, pillY - 8.0 - popH)
         } else if minimalChat.zeronAddMenuOpen {
             kind = CUI3D_DESKTOP_POPOVER_ADD
         } else if minimalChat.zeronModelMenuOpen {
@@ -388,7 +395,7 @@ extension PureGpuDesktopEngine {
         let pillY = footerY - 8 - pillH
 
         // Floating Jump-to-Latest circular button (`↓`) when scrolled up
-        if !minimalChat.isFollowingTail && minimalChat.maxScrollY > 40 && !tbenchWorkbench.isOpen {
+        if !minimalChat.isFollowingTail && minimalChat.maxScrollY > 40 && !tbenchWorkbench.isOpen && !slashMenu.isOpen {
             let jSz: Float = 32
             let jX = colX + (colW - jSz) * 0.5
             let jY = pillY - jSz - 10
@@ -735,6 +742,18 @@ extension PureGpuDesktopEngine {
                 colW: colW,
                 anchorBottomY: pillY - 10,
                 maxTopY: Self.windowDragBarHeightPt + 12,
+                fadeA: fadeA,
+                fullClip: fullClip,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
+        } else if slashMenu.isOpen {
+            renderZeronSlashCommandPreviewPopover(
+                colX: colX,
+                colW: colW,
+                anchorBottomY: pillY - 8,
+                vh: vh,
                 fadeA: fadeA,
                 fullClip: fullClip,
                 pushSlab: pushSlab,

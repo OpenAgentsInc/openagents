@@ -1395,6 +1395,7 @@ void DesktopEngine::composerInsertText(const std::string &utf8) {
     composerAnchor_ = composerCursor_;
     composerSuggestion_.clear();
     lastCaretActivityAt_ = simClock_;
+    updateSlashMenuForComposer();
 }
 
 void DesktopEngine::composerBackspace() {
@@ -1410,6 +1411,7 @@ void DesktopEngine::composerBackspace() {
     }
     if (composerText_.empty()) composerScrollX_ = 0.0f;
     lastCaretActivityAt_ = simClock_;
+    updateSlashMenuForComposer();
 }
 
 void DesktopEngine::composerDeleteForward() {
@@ -1423,6 +1425,7 @@ void DesktopEngine::composerDeleteForward() {
         composerText_.erase(composerCursor_, nxt - composerCursor_);
     }
     lastCaretActivityAt_ = simClock_;
+    updateSlashMenuForComposer();
 }
 
 void DesktopEngine::composerMoveCursor(int dir, bool select, bool toEdge) {
@@ -1455,6 +1458,7 @@ void DesktopEngine::composerClear() {
     composerAnchor_ = 0;
     composerScrollX_ = 0.0f;
     lastCaretActivityAt_ = simClock_;
+    updateSlashMenuForComposer();
 }
 
 bool DesktopEngine::composerAcceptSuggestion() {
@@ -1728,6 +1732,9 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
         case HitKind::ZeronCmdPaletteRow:
             executeCommandPaletteRow(hit.index);
             break;
+        case HitKind::ZeronSlashCommandRow:
+            applySlashCommandSelection(hit.index, false);
+            break;
         case HitKind::ZeronSidebarTab:
             setSidebarTab(hit.index);
             break;
@@ -1827,6 +1834,9 @@ void DesktopEngine::pushText(
     std::vector<GlyphInstance> &glyphs,
     float liftPt
 ) {
+    Vec4 drawCol = modalOccludeDim_
+        ? Vec4{color.x, color.y, color.z, color.w * 0.34f}
+        : color;
     float cx = x;
     size_t pos = 0;
     while (pos < text.size() && glyphs.size() < GlRenderer::kMaxGlyphs) {
@@ -1835,12 +1845,23 @@ void DesktopEngine::pushText(
         if (e.sizePt.x > 0.0f && e.sizePt.y > 0.0f) {
             float gx = std::floor((cx + e.bearingPt.x) * dpr_ + 0.5f) / dpr_;
             float gy = std::floor((y - e.bearingPt.y - liftPt) * dpr_ + 0.5f) / dpr_;
-            glyphs.push_back({
-                {gx, gy, e.sizePt.x, e.sizePt.y},
-                e.uvRect,
-                color,
-                clip,
-            });
+            bool occluded = false;
+            if (modalOccludeActive_) {
+                float gx2 = gx + e.sizePt.x;
+                float gy2 = gy + e.sizePt.y;
+                if (gx2 > modalOccludeRect_.x && gx < modalOccludeRect_.z &&
+                    gy2 > modalOccludeRect_.y && gy < modalOccludeRect_.w) {
+                    occluded = true;
+                }
+            }
+            if (!occluded) {
+                glyphs.push_back({
+                    {gx, gy, e.sizePt.x, e.sizePt.y},
+                    e.uvRect,
+                    drawCol,
+                    clip,
+                });
+            }
         }
         cx += e.advancePt;
     }
@@ -2355,9 +2376,22 @@ void DesktopEngine::renderMinimalChat(
     float composerH = 48.0f;
     float composerY = vh - composerH - 18.0f;
     float streamTop = topH + 14.0f;
-    float streamBottom = composerY - 14.0f;
+    float slashH = (slashMenuOpen_ && !zeronSuite_.cmdOpen) ? (computeSlashPopoverHeight(vh) + 12.0f) : 0.0f;
+    float streamBottom = std::max(streamTop + 40.0f, composerY - 14.0f - slashH);
     float streamH = std::max(100.0f, streamBottom - streamTop);
     Vec4 streamClip{colX - 8.0f, streamTop, colX + colW + 8.0f, streamBottom};
+
+    if (zeronSuite_.cmdOpen) {
+        refreshCommandPaletteResults();
+        uint32_t vis = static_cast<uint32_t>(std::max<size_t>(1, std::min<size_t>(zeronSuite_.cmdFiltered.size(), 8)));
+        cui3d_core_v4_t modal = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, vis);
+        modalOccludeActive_ = true;
+        modalOccludeDim_ = true;
+        modalOccludeRect_ = {modal.x - 2.0f, modal.y - 2.0f, modal.x + modal.z + 2.0f, modal.y + modal.w + 2.0f};
+    } else {
+        modalOccludeActive_ = false;
+        modalOccludeDim_ = false;
+    }
 
     // Assemble display messages
     struct DisplayEntry {
@@ -2567,10 +2601,14 @@ void DesktopEngine::renderMinimalChat(
     renderComposerBar(
         colX, composerY, colW, composerH, fullClip,
         cAccent, cIce, cInk, cMuted, cWell, cBtnPrim,
-        "Ask Zeratul anything...",
+        "Ask Zeratul or type / for commands...",
         zeratulTurnStatus_ == "running",
         slabs, glyphs
     );
+
+    if (slashMenuOpen_ && !zeronSuite_.cmdOpen) {
+        renderSlashCommandPopover(colX, colW, composerY - 8.0f, vh, slabs, glyphs);
+    }
 
     if (zeronSuite_.splitEnabled && !zeronSuite_.diffOpen) {
         cui3d_core_v4_t splitVp{canvasCol.canvas_left + 12.0f, topH + 10.0f, std::max(200.0f, canvasCol.canvas_w - 24.0f), std::max(180.0f, composerY - topH - 22.0f)};
@@ -2582,6 +2620,9 @@ void DesktopEngine::renderMinimalChat(
     }
 
     renderMinimalChatSidebar(vw, vh, topH, 1.0f, slabs, glyphs);
+
+    modalOccludeActive_ = false;
+    modalOccludeDim_ = false;
 
     if (zeronSuite_.cmdOpen) {
         renderZeronCommandPalette(vw, vh, slabs, glyphs);
@@ -2717,7 +2758,9 @@ void DesktopEngine::renderMinimalChatSidebar(
         m, pal, vw, curY, sidebar_.triageFilter, hovTriage,
         packedT6.data(), packedT6.size(), t6Offs, t6Lens, t6Widths, winAct
     );
-    effectiveListTop = curY + 30.0f;
+    float tabY = curY + 2.0f;
+    float tabH = 24.0f;
+    effectiveListTop = tabY + tabH + 6.0f;
     m.list_top = effectiveListTop;
     listH = std::max(0.0f, m.list_bottom - effectiveListTop);
     sidebar_.scrollAreaRect = {m.panel_x, effectiveListTop, m.panel_w, listH};
@@ -2874,8 +2917,6 @@ void DesktopEngine::renderMinimalChatSidebar(
 
     // Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content
     Vec4 sbClip{std::max(0.0f, m.panel_x), m.panel_y, std::min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h};
-    float tabY = m.list_top;
-    float tabH = 24.0f;
     float tabGap = 4.0f;
     float tabW = std::max(48.0f, std::floor((m.inner_w - tabGap) * 0.5f));
     static const char *kTabLabels[2] = {"Threads", "Files"};
@@ -3362,7 +3403,211 @@ void DesktopEngine::renderZeronCommandPalette(
             it.label.data(), it.label.size(), it.shortcut.data(), it.shortcut.size(), it.hash
         );
     }
+    if (cur.slab_count >= 1) {
+        zeronSuite_.coaxSlabs[0].fill_color.w = 0.78f;
+    }
+    if (cur.slab_count >= 2) {
+        zeronSuite_.coaxSlabs[1].fill_color = {0.024f, 0.048f, 0.092f, 1.0f};
+    }
     drainZeronDrawList(cur, FontStyle::MonoStat, true, slabs, glyphs);
+}
+
+// ---------------------------------------------------------------------------
+// OpenAgents Desktop Slash Command Preview Box Above Composer
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::updateSlashMenuForComposer() {
+    if (activeScreen_ != DesktopScreen::MinimalChat || zeronSuite_.cmdOpen) {
+        slashMenuOpen_ = false;
+        slashPopoverRect_ = {};
+        return;
+    }
+    if (!slashDismissedDraft_.empty() && slashDismissedDraft_ != composerText_) {
+        slashDismissedDraft_.clear();
+    }
+    if (composerText_.find('\n') != std::string::npos || composerText_ == slashDismissedDraft_) {
+        slashMenuOpen_ = false;
+        slashPopoverRect_ = {};
+        return;
+    }
+    size_t start = 0;
+    while (start < composerText_.size() && (composerText_[start] == ' ' || composerText_[start] == '\t')) ++start;
+    if (start >= composerText_.size() || composerText_[start] != '/') {
+        slashMenuOpen_ = false;
+        slashPopoverRect_ = {};
+        return;
+    }
+    std::string tok = composerText_.substr(start);
+    if (tok.find(' ') != std::string::npos || tok.find('\t') != std::string::npos) {
+        slashMenuOpen_ = false;
+        slashPopoverRect_ = {};
+        return;
+    }
+    std::string q = tok.substr(1);
+    std::string qLow = q;
+    for (char &ch : qLow) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+    static const std::vector<SlashCommandEntry> kSlashCatalog = {
+        {"tbench",   "/tbench",   "[task | verify | stop]", "Load a Terminal-Bench container task with live verifier", true},
+        {"plan",     "/plan",     "[task]",                 "Switch to Plan mode for read-only exploration & planning", true},
+        {"compact",  "/compact",  "[focus]",                "Summarize and compact conversation context", true},
+        {"model",    "/model",    "[name]",                 "Switch active model (Local CUDA PQ4A or Cloud TEE)", true},
+        {"diff",     "/diff",     "",                       "Open unified or split workspace diff viewer", false},
+        {"split",    "/split",    "",                       "Toggle binary split chat panes", false},
+        {"files",    "/files",    "",                       "Toggle workspace file tree in sidebar", false},
+        {"settings", "/settings", "",                       "Open desktop settings and sidebar preferences", false},
+        {"infer",    "/infer",    "[local | cloud]",        "Route inference to Local CUDA PQ4A or Cloud TEE", true},
+        {"rsi",      "/rsi",      "[goal | status]",        "Recursively self-improve a repo, agent, or workflow", true},
+        {"clear",    "/clear",    "",                       "Clear draft and start a fresh conversation", false},
+        {"docs",     "/docs",     "[prompt]",               "Open or draft a living team doc alongside this thread", true},
+        {"remember", "/remember", "<instruction>",          "Save a standing instruction across sessions", true},
+        {"help",     "/help",     "",                       "Open command palette and keyboard shortcuts", false},
+    };
+
+    std::vector<SlashCommandEntry> prefix;
+    std::vector<SlashCommandEntry> sub;
+    for (const auto &c : kSlashCatalog) {
+        if (qLow.empty() || c.id.rfind(qLow, 0) == 0) {
+            prefix.push_back(c);
+        } else {
+            std::string dl = c.description;
+            for (char &ch : dl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (c.id.find(qLow) != std::string::npos || dl.find(qLow) != std::string::npos) {
+                sub.push_back(c);
+            }
+        }
+    }
+    slashFiltered_.clear();
+    slashFiltered_.insert(slashFiltered_.end(), prefix.begin(), prefix.end());
+    slashFiltered_.insert(slashFiltered_.end(), sub.begin(), sub.end());
+
+    if (slashFiltered_.empty()) {
+        slashMenuOpen_ = false;
+        slashPopoverRect_ = {};
+        return;
+    }
+    bool changed = (!slashMenuOpen_ || slashQuery_ != q);
+    slashQuery_ = q;
+    slashMenuOpen_ = true;
+    if (changed) slashSelectedIndex_ = 0;
+    else slashSelectedIndex_ = std::clamp(slashSelectedIndex_, 0, static_cast<int>(slashFiltered_.size()) - 1);
+}
+
+void DesktopEngine::stepSlashMenuSelection(int32_t delta) {
+    if (!slashMenuOpen_ || slashFiltered_.empty()) return;
+    int n = static_cast<int>(slashFiltered_.size());
+    slashSelectedIndex_ = ((slashSelectedIndex_ + delta) % n + n) % n;
+}
+
+void DesktopEngine::dismissSlashMenu() {
+    slashMenuOpen_ = false;
+    slashDismissedDraft_ = composerText_;
+    slashPopoverRect_ = {};
+}
+
+bool DesktopEngine::applySlashCommandSelection(int index, bool fillOnly) {
+    if (index < 0) index = slashSelectedIndex_;
+    if (index < 0 || static_cast<size_t>(index) >= slashFiltered_.size()) return false;
+    SlashCommandEntry cmd = slashFiltered_[static_cast<size_t>(index)];
+    slashMenuOpen_ = false;
+    slashPopoverRect_ = {};
+    if (fillOnly || cmd.insertsWithSpace) {
+        if (!fillOnly && cmd.id == "plan") permissionMode_ = PermissionMode::Plan;
+        composerText_ = cmd.label + " ";
+        composerCursor_ = composerAnchor_ = composerText_.size();
+        lastCaretActivityAt_ = simClock_;
+        return true;
+    }
+    composerClear();
+    if (cmd.id == "diff") toggleZeronDiffViewer();
+    else if (cmd.id == "split") toggleZeronSplitPanes();
+    else if (cmd.id == "files") { sidebar_.isOpen = true; setSidebarTab(1); }
+    else if (cmd.id == "settings") toggleSettingsSubnav();
+    else if (cmd.id == "clear") startFreshLiveSession();
+    else if (cmd.id == "help") toggleCommandPalette();
+    else submitPrompt(cmd.label);
+    return true;
+}
+
+float DesktopEngine::computeSlashPopoverHeight(float vh) const {
+    if (!slashMenuOpen_ || slashFiltered_.empty()) return 0.0f;
+    int vis = std::min<int>(static_cast<int>(slashFiltered_.size()), 7);
+    float rawH = 30.0f + static_cast<float>(vis) * 34.0f + 6.0f;
+    return std::min(rawH, std::max(120.0f, vh - 160.0f));
+}
+
+void DesktopEngine::renderSlashCommandPopover(
+    float colX, float colW, float anchorBottomY, float vh,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    if (!slashMenuOpen_ || slashFiltered_.empty()) {
+        slashPopoverRect_ = {};
+        return;
+    }
+    int total = static_cast<int>(slashFiltered_.size());
+    int maxVis = 7;
+    int vis = std::min(total, maxVis);
+    float popH = computeSlashPopoverHeight(vh);
+    float popW = colW;
+    float popX = colX;
+    float popY = anchorBottomY - popH;
+    slashPopoverRect_ = {popX, popY, popW, popH};
+    Vec4 fullClip{0.0f, 0.0f, popX + popW + 40.0f, vh};
+
+    pushSlab(slabs, popX, popY, popW, popH, fullClip,
+             {0.024f, 0.048f, 0.092f, 1.0f}, {0.498f, 0.847f, 1.0f, 0.82f},
+             10.0f, 22.0f, 0.0f, 12.0f, 1.0f, 0.0f, 0.92f, 0.0f);
+
+    std::string hdrLeft = slashQuery_.empty() ? "Commands" : ("Commands · " + std::to_string(total));
+    pushText(hdrLeft, popX + 14.0f, popY + 19.5f, FontStyle::SansBold, {0.686f, 0.816f, 0.910f, 0.95f}, fullClip, glyphs);
+    const char *hdrHint = "Up/Down move · Tab fill · Enter pick";
+    float hintW = atlas_.measureWidth(hdrHint, FontStyle::MonoStat);
+    if (popW > hintW + 130.0f) {
+        pushText(hdrHint, popX + popW - 14.0f - hintW, popY + 19.5f, FontStyle::MonoStat, {0.478f, 0.651f, 0.780f, 0.75f}, fullClip, glyphs);
+    }
+    pushSlab(slabs, popX + 10.0f, popY + 29.0f, popW - 20.0f, 1.0f, fullClip, {0.420f, 0.765f, 0.847f, 0.16f}, {0, 0, 0, 0}, 0, 0, 0, 6, 0, 0, 0, 0);
+
+    int sel = std::clamp(slashSelectedIndex_, 0, total - 1);
+    int startIdx = (total <= maxVis) ? 0 : std::clamp(sel - maxVis / 2, 0, total - maxVis);
+    float listTopY = popY + 32.0f;
+    float rowH = 34.0f;
+    Vec4 listClip{popX + 6.0f, listTopY, popX + popW - 8.0f, popY + popH - 4.0f};
+
+    for (int off = 0; off < vis; ++off) {
+        int idx = startIdx + off;
+        const auto &cmd = slashFiltered_[static_cast<size_t>(idx)];
+        float ry = listTopY + static_cast<float>(off) * rowH;
+        bool isSel = (idx == sel);
+        bool isHov = (hoveredHit_.kind == HitKind::ZeronSlashCommandRow && hoveredHit_.index == idx);
+        if (isSel || isHov) {
+            pushSlab(slabs, popX + 8.0f, ry + 1.0f, popW - 16.0f, rowH - 2.0f, listClip,
+                     isSel ? Vec4{0.220f, 0.741f, 0.973f, 0.21f} : Vec4{0.220f, 0.741f, 0.973f, 0.12f},
+                     isSel ? Vec4{0.498f, 0.847f, 1.0f, 0.85f} : Vec4{0.420f, 0.765f, 0.847f, 0.35f},
+                     5.0f, 0.0f, 0.0f, 12.0f, 2.0f, isSel ? 1.0f : 0.0f, isSel ? 0.78f : 0.40f, 0.0f);
+        }
+        float lblX = popX + 18.0f;
+        float lblW = atlas_.measureWidth(cmd.label, FontStyle::SansBold);
+        pushText(cmd.label, lblX, ry + 21.5f, FontStyle::SansBold,
+                 isSel ? Vec4{0.498f, 0.847f, 1.0f, 1.0f} : Vec4{0.945f, 0.965f, 0.985f, 1.0f}, listClip, glyphs);
+
+        float detailX = lblX + lblW + 8.0f;
+        if (!cmd.usage.empty()) {
+            float uw = atlas_.measureWidth(cmd.usage, FontStyle::MonoStat);
+            Vec4 uClip{detailX, ry, std::min(popX + popW * 0.56f, detailX + uw + 4.0f), ry + rowH};
+            if (uClip.z > uClip.x + 12.0f) {
+                pushText(cmd.usage, detailX, ry + 21.0f, FontStyle::MonoStat, {0.478f, 0.651f, 0.780f, 0.78f}, uClip, glyphs);
+                detailX = uClip.z + 10.0f;
+            }
+        } else {
+            detailX = std::max(detailX, popX + 116.0f);
+        }
+        Vec4 dClip{detailX, ry, popX + popW - 18.0f, ry + rowH};
+        if (dClip.z > dClip.x + 30.0f) {
+            pushText(cmd.description, detailX, ry + 21.5f, FontStyle::SansSmall,
+                     isSel ? Vec4{0.945f, 0.965f, 0.985f, 0.95f} : Vec4{0.686f, 0.816f, 0.910f, 0.82f}, dClip, glyphs);
+        }
+        registerHit(HitKind::ZeronSlashCommandRow, idx, popX + 8.0f, ry + 1.0f, popW - 16.0f, rowH - 2.0f, cmd.label);
+    }
 }
 
 // ---------------------------------------------------------------------------

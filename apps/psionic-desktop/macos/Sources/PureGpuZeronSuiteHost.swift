@@ -464,6 +464,14 @@ extension PureGpuDesktopEngine {
             }
         }
 
+        // Enforce crisp backdrop dimming (0.78) and 100% opaque obsidian modal backing so Pass-2 slabs never ghost through.
+        if cur.slab_count >= 1 {
+            zeronSuite.coaxSlabs[0].fill_color.w = 0.78
+        }
+        if cur.slab_count >= 2 {
+            zeronSuite.coaxSlabs[1].fill_color = cui3d_core_v4_t(x: 0.024, y: 0.048, z: 0.092, w: 1.0)
+        }
+
         drainZeronDrawList(
             cur: cur,
             monoStyle: .monoStat,

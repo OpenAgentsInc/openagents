@@ -380,10 +380,14 @@ extension PureGpuDesktopEngine {
                 return
             }
             tbenchWorkbench.close()
+            slashMenu.close()
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
             minimalChat.zeronRepoMenuOpen = false
+            if tryHandleDesktopSlashCommand(trimmed) {
+                return
+            }
             if tryHandleFenixSandboxCommand(trimmed) {
                 return
             }
@@ -399,6 +403,7 @@ extension PureGpuDesktopEngine {
                     let curated = tbenchWorkbench.catalog.tasks.first { $0.slug.lowercased() == candidateSlug }
                     tbenchWorkbench.taskBriefExpanded = true
                     minimalChat.zeronInnerScrolls.removeValue(forKey: "tbench_task_brief")
+                    minimalChat.zeronInnerScrolls.removeValue(forKey: "tbench_brief:\(curated?.slug ?? candidateSlug)")
                     tbenchWorkbench.sessionTelemetry = TBenchWorkbenchSessionTelemetry(
                         schema: "openagents.tbench.workbench-telemetry.v1",
                         sessionId: activeSessionId ?? "starting",
@@ -488,7 +493,10 @@ extension PureGpuDesktopEngine {
         for (li, rawLine) in lines.enumerated() {
             var line = rawLine
             var forceBoldLine = false
-            if line.hasPrefix("### ") {
+            if line.hasPrefix("#### ") {
+                line = String(line.dropFirst(5))
+                forceBoldLine = true
+            } else if line.hasPrefix("### ") {
                 line = String(line.dropFirst(4))
                 forceBoldLine = true
             } else if line.hasPrefix("## ") {
@@ -497,7 +505,7 @@ extension PureGpuDesktopEngine {
             } else if line.hasPrefix("# ") {
                 line = String(line.dropFirst(2))
                 forceBoldLine = true
-            } else if line.hasPrefix("- ") {
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 line = "• " + String(line.dropFirst(2))
             }
 
@@ -1196,7 +1204,7 @@ extension PureGpuDesktopEngine {
             refreshCommandPaletteResults()
             let visU32 = UInt32(max(min(zeronSuite.cmdFilteredItems.count, 8), 1))
             let mv = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, visU32)
-            occludeBoxes.append(SIMD4<Float>(mv.x, mv.y, mv.x + mv.z, mv.y + mv.w))
+            occludeBoxes.append(SIMD4<Float>(mv.x - 2.0, mv.y - 2.0, mv.x + mv.z + 2.0, mv.y + mv.w + 2.0))
             dimBgForCmd = true
         }
         if sidebarErgo.openMode == .hidden && sidebarErgo.peekAnim > 0.01 && vw >= CUI3D_SIDEBAR_NARROW_VW_PT {
@@ -1218,10 +1226,10 @@ extension PureGpuDesktopEngine {
                 pushText(str, x, y, style, col, clip, lift)
                 return
             }
-            let drawCol = dimBgForCmd ? SIMD4<Float>(col.x, col.y, col.z, col.w * 0.42) : col
+            let drawCol = dimBgForCmd ? SIMD4<Float>(col.x, col.y, col.z, col.w * 0.34) : col
             var curClip = clip
-            let lineTop = y - 16.0
-            let lineBot = y + 5.0
+            let lineTop = y - 18.0
+            let lineBot = y + 6.0
             for oc in occludeBoxes {
                 if lineBot <= oc.y || lineTop >= oc.w { continue }
                 if curClip.z <= oc.x || curClip.x >= oc.z { continue }
@@ -1247,15 +1255,15 @@ extension PureGpuDesktopEngine {
             }
             return ""
         }()
-        let briefLines: [String] = (hasActiveTelemetryBar && !resolvedBriefText.isEmpty)
-            ? cachedZeronWrappedLines(
-                cacheKey: "tbench_brief:\(activeTelemetry?.activeTaskSlug ?? "")",
-                text: resolvedBriefText,
-                maxW: max(colW - 28, 160),
-                style: .sansSmall,
-                maxLines: 600
-            )
+        let briefSlugForParse = activeTelemetry?.activeTaskSlug ?? "task"
+        let briefBlocks: [MinimalChatBlock] = (hasActiveTelemetryBar && !resolvedBriefText.isEmpty)
+            ? parseLiveMarkdownIntoMinimalBlocks(itemId: "tbench_brief:\(briefSlugForParse)", text: resolvedBriefText)
             : []
+        let briefRawLineCount: Int = resolvedBriefText.isEmpty
+            ? 0
+            : resolvedBriefText.split(separator: "\n", omittingEmptySubsequences: false).count
+        let briefMaxViewportH: Float = 240.0
+        let briefInnerW: Float = max(colW - 30.0, 160.0)
         let activePopoverTopY = computeZeronActivePopoverTopY(vh: vh, colW: colW)
         let effectiveStreamClipBottom = cui3d_desktop_bridge_composer_stream_clip_bottom(
             streamTop,
@@ -1278,11 +1286,11 @@ extension PureGpuDesktopEngine {
             let verX = stopX - 6 - verW
 
             pushSlab(verX, barY + 5, verW, 22, fullClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), ZeronDark.withAlpha(ZeronDark.accent, 0.65 * fadeA), 4, 0, currentHoveredHit == .tbenchQuickVerify ? 0.35 : 0, 12, 2.0, 0, 0.85, 0)
-            pushText("Verify", verX + (verW - atlas.measureWidth("Verify", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), fullClip, 0)
+            bgPushText("Verify", verX + (verW - atlas.measureWidth("Verify", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), fullClip, 0)
             registerHit(.tbenchQuickVerify, verX, barY + 5, verW, 22, .button, "Verify Terminal-Bench container")
 
             pushSlab(stopX, barY + 5, stopW, 22, fullClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.55 * fadeA), 4, 0, currentHoveredHit == .tbenchQuickStop ? 0.35 : 0, 12, 2.0, 0, 0.85, 0)
-            pushText("Stop", stopX + (stopW - atlas.measureWidth("Stop", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
+            bgPushText("Stop", stopX + (stopW - atlas.measureWidth("Stop", style: .sansSmall)) * 0.5, barY + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
             registerHit(.tbenchQuickStop, stopX, barY + 5, stopW, 22, .button, "Stop Terminal-Bench container")
 
             // Compact Andor S2 Segmented Tick-Bar Meter right of telemetry readout
@@ -1318,53 +1326,19 @@ extension PureGpuDesktopEngine {
             }
             let statLine = statParts.joined(separator: " · ")
             let statClip = SIMD4<Float>(colX + 30, barY, meterX - 6, barY + hdrH)
-            pushText(statLine, colX + 30, barY + 20, .monoStat, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), statClip, 0)
+            bgPushText(statLine, colX + 30, barY + 20, .monoStat, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), statClip, 0)
         }
 
         func syntaxColor(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
-            ZeronDark.syntax(c, alpha: alpha)
+            minimalSyntaxColor(c, alpha: alpha)
         }
 
         func proseColor(_ k: TokenColorKind, alpha: Float) -> SIMD4<Float> {
-            switch k {
-            case .ink:    return ZeronDark.withAlpha(ZeronDark.textPrimary, alpha)
-            case .muted:  return ZeronDark.withAlpha(ZeronDark.textSecondary, alpha)
-            case .accent: return ZeronDark.withAlpha(ZeronDark.accent, alpha)
-            case .ice:    return ZeronDark.withAlpha(ZeronDark.info, alpha)
-            case .ok:     return ZeronDark.withAlpha(ZeronDark.success, alpha)
-            case .warn:   return ZeronDark.withAlpha(ZeronDark.warning, alpha)
-            }
+            minimalProseColor(k, alpha: alpha)
         }
 
         func layoutProse(_ tokens: [StyledToken], maxW: Float, revealedLimit: Int, startUnit: Int) -> (lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]], height: Float) {
-            var lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]] = [[]]
-            var x: Float = 0
-            var y: Float = 16
-            let lineH: Float = 22.0
-            let limit = min(tokens.count, max(0, revealedLimit - startUnit))
-
-            for ti in 0..<limit {
-                let tok = tokens[ti]
-                if tok.isNewline {
-                    x = 0
-                    y += lineH
-                    lines.append([])
-                    continue
-                }
-                let tw = atlas.measureWidth(tok.text, style: tok.style)
-                let padX: Float = tok.isPill ? 5.0 : 0.0
-                let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
-                if !isSpace && x > 0 && (x + tw + padX * 2) > maxW {
-                    x = 0
-                    y += lineH
-                    lines.append([])
-                }
-                if isSpace && x == 0 { continue }
-                let drawX = x + padX
-                lines[lines.count - 1].append((tok: tok, x: drawX, y: y, unitIdx: startUnit + ti))
-                x += tw + padX * 2
-            }
-            return (lines, y + 6)
+            minimalLayoutProse(tokens, maxW: maxW, revealedLimit: revealedLimit, startUnit: startUnit)
         }
 
         func wrapHighlightedCodeLines(
@@ -1373,62 +1347,7 @@ extension PureGpuDesktopEngine {
             revealedLimit: Int,
             startUnit: Int
         ) -> [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] {
-            var out: [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] = []
-            var cursor = startUnit
-            for line in lines {
-                if cursor >= revealedLimit { break }
-                if line.tokens.isEmpty {
-                    out.append((number: line.number, tokens: []))
-                    cursor += 1
-                    continue
-                }
-                var curRow: [(tok: MinimalCodeToken, unitIdx: Int)] = []
-                var curW: Float = 0
-                var isFirstVisualRow = true
-                for tok in line.tokens {
-                    if cursor >= revealedLimit { break }
-                    let tw = atlas.measureWidth(tok.text, style: .monoCode)
-                    if !curRow.isEmpty && curW + tw > maxCodeW {
-                        out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
-                        curRow = []
-                        curW = 0
-                        isFirstVisualRow = false
-                    }
-                    if tw > maxCodeW {
-                        // Break extra-long unspaced paths/tokens cleanly across visual lines
-                        var chunk = ""
-                        var chunkW: Float = 0
-                        for ch in tok.text {
-                            let chStr = String(ch)
-                            let cw = atlas.measureWidth(chStr, style: .monoCode)
-                            if !chunk.isEmpty && curW + chunkW + cw > maxCodeW {
-                                curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
-                                out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
-                                curRow = []
-                                curW = 0
-                                isFirstVisualRow = false
-                                chunk = chStr
-                                chunkW = cw
-                            } else {
-                                chunk.append(ch)
-                                chunkW += cw
-                            }
-                        }
-                        if !chunk.isEmpty {
-                            curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
-                            curW += chunkW
-                        }
-                    } else {
-                        curRow.append((tok: tok, unitIdx: cursor))
-                        curW += tw
-                    }
-                    cursor += 1
-                }
-                if !curRow.isEmpty || isFirstVisualRow {
-                    out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
-                }
-            }
-            return out
+            minimalWrapHighlightedCodeLines(lines, maxCodeW: maxCodeW, revealedLimit: revealedLimit, startUnit: startUnit)
         }
 
         // Helper to build readable body text for collapsible Thinking / Tool / Diff items
@@ -1506,7 +1425,7 @@ extension PureGpuDesktopEngine {
                 copiedAt: Double?
             )
             case activityGroup(ZeronActivityGroupData)
-            case tbenchTaskBrief(slug: String, domain: String?, lines: [String], expanded: Bool)
+            case tbenchTaskBrief(slug: String, domain: String?, blocks: [MinimalChatBlock], rawLineCount: Int, contentH: Float, expanded: Bool)
             case errorLine(text: String)
             case lockPrompt(ZeratulLockConflictPrompt)
             case approvalCard(index: Int, approval: ZeratulLiveApproval)
@@ -1554,16 +1473,19 @@ extension PureGpuDesktopEngine {
                 nodes.append(.lockPrompt(lp))
             }
             var insertedTaskBrief = false
-            let canInsertTaskBrief = (hasActiveTelemetryBar && !briefLines.isEmpty && activeTelemetry?.activeTaskSlug != nil)
+            let canInsertTaskBrief = (hasActiveTelemetryBar && !briefBlocks.isEmpty && activeTelemetry?.activeTaskSlug != nil)
             let briefSlug = activeTelemetry?.activeTaskSlug ?? ""
             let briefDomain = activeTelemetry?.activeTaskDomain
+            let briefContentH: Float = canInsertTaskBrief
+                ? measureTBenchBriefContentHeight(slug: briefSlugForParse, blocks: briefBlocks, innerW: briefInnerW)
+                : 0.0
             let lastTBenchUserIdx: Int? = canInsertTaskBrief ? zeratulItems.lastIndex(where: {
                 guard $0.kind == .user else { return false }
                 let lt = $0.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 return lt.hasPrefix("/tbench ") || lt.hasPrefix("/bench ") || lt.hasPrefix("tbench ")
             }) : nil
             if canInsertTaskBrief && lastTBenchUserIdx == nil {
-                nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, lines: briefLines, expanded: tbenchWorkbench.taskBriefExpanded))
+                nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, blocks: briefBlocks, rawLineCount: briefRawLineCount, contentH: briefContentH, expanded: tbenchWorkbench.taskBriefExpanded))
                 insertedTaskBrief = true
             }
 
@@ -1574,7 +1496,7 @@ extension PureGpuDesktopEngine {
                 case .user:
                     nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
                     if canInsertTaskBrief && !insertedTaskBrief && zIdx == lastTBenchUserIdx {
-                        nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, lines: briefLines, expanded: tbenchWorkbench.taskBriefExpanded))
+                        nodes.append(.tbenchTaskBrief(slug: briefSlug, domain: briefDomain, blocks: briefBlocks, rawLineCount: briefRawLineCount, contentH: briefContentH, expanded: tbenchWorkbench.taskBriefExpanded))
                         insertedTaskBrief = true
                     }
                     zIdx += 1
@@ -1687,9 +1609,10 @@ extension PureGpuDesktopEngine {
                 let h = measureZeronActivityGroup(group)
                 measuredHeights.append(h)
                 totalContentH += h + 12
-            case .tbenchTaskBrief(_, _, let lines, let expanded):
+            case .tbenchTaskBrief(_, _, let blocks, _, let contentH, let expanded):
                 let hdrH: Float = 32.0
-                let bodyH: Float = (expanded && !lines.isEmpty) ? (1.0 + Float(lines.count) * 18.0 + 18.0) : 0.0
+                let viewportH: Float = (expanded && !blocks.isEmpty) ? min(contentH, briefMaxViewportH) : 0.0
+                let bodyH: Float = viewportH > 0 ? (1.0 + viewportH) : 0.0
                 let h = hdrH + bodyH
                 measuredHeights.append(h)
                 totalContentH += h + 14
@@ -1905,7 +1828,7 @@ extension PureGpuDesktopEngine {
                         for g in laid.placed {
                             let a = alphaForTok(g.tokenIndex)
                             guard a > 0.004 else { continue }
-                            pushText(String(g.scalar), colX + g.x, tableY + g.y, g.style, proseColor(g.colorKind, alpha: a), streamClip, 0)
+                            bgPushText(String(g.scalar), colX + g.x, tableY + g.y, g.style, proseColor(g.colorKind, alpha: a), streamClip, 0)
                         }
                         blockY = tableY + laid.height + 10
                         unitCursor += tokenCount
@@ -1949,7 +1872,7 @@ extension PureGpuDesktopEngine {
                     if infoClip.w > infoClip.y {
                         let ia = infoExpandAnim * fadeA
                         pushSlab(colX, infoY, colW, max(infoH, 1), streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, ia), ZeronDark.withAlpha(ZeronDark.border, ia), 8, 0, 0, 12, 0, 0, 0.85, 0)
-                        pushText(metricsSummary, colX + 12, infoY + 19.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, ia), infoClip, 0)
+                        bgPushText(metricsSummary, colX + 12, infoY + 19.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, ia), infoClip, 0)
                     }
                 }
 
@@ -1962,49 +1885,31 @@ extension PureGpuDesktopEngine {
                     fadeA: fadeA,
                     streamClip: streamClip,
                     pushSlab: pushSlab,
-                    pushText: pushText,
+                    pushText: bgPushText,
                     registerHit: registerHit
                 )
 
-            case .tbenchTaskBrief(let slug, let domain, let lines, let expanded):
-                // In-stream collapsible Psionic Corner-Bracket Task Brief Card (scrolls naturally with chat; NOT stickied!)
-                let hdrH: Float = 32.0
-                let isHov = (currentHoveredHit == .tbenchTaskBriefToggle)
-                pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(isHov ? ZeronDark.borderStrong : ZeronDark.border, fadeA), 8, 0, isHov ? 0.12 : 0, 12, 1.0, 0, 0.88, 0)
-                if expanded {
-                    pushSlab(colX + 1, curY + 1, colW - 2, hdrH - 1, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
-                }
-                pushSlab(colX + 10, curY + 9, 14, 14, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.document.rawValue, 0, 0, 0)
-
-                let domSuffix = domain.map { " · \($0)" } ?? ""
-                let hdrTitle = "Task prompt · \(slug)\(domSuffix)"
-                let lineCountLbl = "\(lines.count) lines"
-                let countW = atlas.measureWidth(lineCountLbl, style: .monoStat)
-                let chevX = colX + colW - 20.0
-                let countX = chevX - 8.0 - countW
-                let hdrClip = SIMD4<Float>(max(streamClip.x, colX + 28), max(streamClip.y, curY), min(streamClip.z, countX - 8), min(streamClip.w, curY + hdrH))
-                pushText(hdrTitle, colX + 30, curY + 20.0, .sansSmall, ZeronDark.withAlpha(isHov || expanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), hdrClip, 0)
-                let countClip = SIMD4<Float>(max(streamClip.x, countX - 2), max(streamClip.y, curY), min(streamClip.z, chevX - 4), min(streamClip.w, curY + hdrH))
-                pushText(lineCountLbl, countX, curY + 20.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), countClip, 0)
-                pushSlab(chevX, curY + 10, 12, 12, streamClip, .zero, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, expanded ? (Float.pi * 0.5) : 0, 0, 0)
-                registerHit(.tbenchTaskBriefToggle, colX, curY, colW, hdrH, .button, "Toggle task prompt brief")
-
-                if expanded && !lines.isEmpty {
-                    let divY = curY + hdrH
-                    pushSlab(colX + 1, divY, colW - 2, 1, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
-                    let bodyClip = SIMD4<Float>(
-                        max(streamClip.x, colX + 10),
-                        max(streamClip.y, divY + 4),
-                        min(streamClip.z, colX + colW - 10),
-                        min(streamClip.w, curY + nodeH - 4)
-                    )
-                    for (li, line) in lines.enumerated() {
-                        let ly = divY + 22.0 + Float(li) * 18.0
-                        if ly < bodyClip.y - 18.0 { continue }
-                        if ly - 18.0 > bodyClip.w { break }
-                        pushText(line, colX + 14, ly, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, 0.94 * fadeA), bodyClip, 0)
-                    }
-                }
+            case .tbenchTaskBrief(let slug, let domain, let blocks, let rawLineCount, let contentH, let expanded):
+                renderTBenchBriefCard(
+                    slug: slug,
+                    domain: domain,
+                    blocks: blocks,
+                    rawLineCount: rawLineCount,
+                    contentH: contentH,
+                    expanded: expanded,
+                    maxViewportH: briefMaxViewportH,
+                    innerW: briefInnerW,
+                    colX: colX,
+                    colW: colW,
+                    curY: curY,
+                    nodeH: nodeH,
+                    fadeA: fadeA,
+                    streamClip: streamClip,
+                    nextCopySlot: &nextCopySlot,
+                    pushSlab: pushSlab,
+                    pushText: bgPushText,
+                    registerHit: registerHit
+                )
 
             case .errorLine(let txt):
                 pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.65 * fadeA), 8, 0, 0, 12, 2.0, 1.0, 0.88, 0)
@@ -2012,7 +1917,7 @@ extension PureGpuDesktopEngine {
                 let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
                 for line in res.lines {
                     for item in line {
-                        pushText(item.tok.text, colX + 14 + item.x, curY + 8 + item.y, item.tok.style, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
+                        bgPushText(item.tok.text, colX + 14 + item.x, curY + 8 + item.y, item.tok.style, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
                     }
                 }
 
@@ -2029,42 +1934,42 @@ extension PureGpuDesktopEngine {
                 }
                 if lp.inProgress {
                     pushSlab(colX + 16, curY + 11, 15, 15, cardTextClip, .zero, ZeronDark.withAlpha(ZeronDark.warning, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
-                    pushText(title, colX + 38, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
+                    bgPushText(title, colX + 38, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
                 } else {
-                    pushText(title, colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
+                    bgPushText(title, colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), cardTextClip, 0)
                 }
                 let subtitle = lp.inProgress && !lp.progressLabel.isEmpty ? lp.progressLabel : lp.reason
-                pushText(subtitle, colX + 16, curY + 44, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), cardTextClip, 0)
+                bgPushText(subtitle, colX + 16, curY + 44, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), cardTextClip, 0)
                 let bw = floor((colW - 48) / 3.0)
                 let by = curY + 62
                 pushSlab(colX + 16, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), 6, 0, currentHoveredHit == .lockUseCloud ? 0.3 : 0, 12, 2.0, 0, 0.90, 0)
-                pushText("Use Cloud PQ4A", colX + 16 + (bw - atlas.measureWidth("Use Cloud PQ4A", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
+                bgPushText("Use Cloud PQ4A", colX + 16 + (bw - atlas.measureWidth("Use Cloud PQ4A", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
                 registerHit(.lockUseCloud, colX + 16, by, bw, 30, .button, "Use Cloud PQ4A")
 
                 let wx = colX + 24 + bw
                 pushSlab(wx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 6, 0, currentHoveredHit == .lockWaitLocal ? 0.3 : 0, 12, 2.0, 0, 0.80, 0)
-                pushText("Wait", wx + (bw - atlas.measureWidth("Wait", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), streamClip, 0)
+                bgPushText("Wait", wx + (bw - atlas.measureWidth("Wait", style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), streamClip, 0)
                 registerHit(.lockWaitLocal, wx, by, bw, 30, .button, "Wait for local Metal")
 
                 let tx = wx + bw + 8
                 let takeLbl = lp.inProgress ? "Taking Over…" : "Take Over"
                 let takeAlpha: Float = lp.inProgress ? 0.55 * fadeA : fadeA
                 pushSlab(tx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, takeAlpha), ZeronDark.withAlpha(ZeronDark.danger, 0.60 * takeAlpha), 6, 0, (!lp.inProgress && currentHoveredHit == .lockTakeOver) ? 0.3 : 0, 12, 2.0, 0, 0.85, 0)
-                pushText(takeLbl, tx + (bw - atlas.measureWidth(takeLbl, style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, takeAlpha), streamClip, 0)
+                bgPushText(takeLbl, tx + (bw - atlas.measureWidth(takeLbl, style: .sansSmall)) * 0.5, by + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, takeAlpha), streamClip, 0)
                 registerHit(.lockTakeOver, tx, by, bw, 30, .button, "Take over local Metal lock")
 
             case .approvalCard(let ai, let appr):
                 pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.warning, 0.72 * fadeA), 8, 0, 0, 12, 1.0, 0, 0.90, 0)
-                pushText("Allow \(appr.toolName)?", colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), streamClip, 0)
-                pushText(appr.summary, colX + 16, curY + 44, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
+                bgPushText("Allow \(appr.toolName)?", colX + 16, curY + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.warning, fadeA), streamClip, 0)
+                bgPushText(appr.summary, colX + 16, curY + 44, .monoStat, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
                 let bw = floor((colW - 40) * 0.5)
                 let by = curY + 60
                 pushSlab(colX + 16, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.primaryBg, fadeA), .zero, 8, 0, 0, 12, 0, 0, 0, 0)
-                pushText("Allow", colX + 16 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
+                bgPushText("Allow", colX + 16 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.primaryInk, fadeA), streamClip, 0)
                 registerHit(.liveApprove(ai), colX + 16, by, bw, 30, .button, "Allow \(appr.toolName)")
                 let dx = colX + 24 + bw
                 pushSlab(dx, by, bw, 30, streamClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.5 * fadeA), 8, 0, 0, 12, 0, 0, 0.8, 0)
-                pushText("Deny", dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
+                bgPushText("Deny", dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, by + 19.5, .sansButton, ZeronDark.withAlpha(ZeronDark.danger, fadeA), streamClip, 0)
                 registerHit(.liveDeny(ai), dx, by, bw, 30, .button, "Deny \(appr.toolName)")
             }
 
@@ -2089,10 +1994,10 @@ extension PureGpuDesktopEngine {
                     ZeronDark.withAlpha(isHov ? ZeronDark.borderStrong : ZeronDark.border, fadeA),
                     7, 0, isHov ? 0.20 : 0.0, 12, 2.0, isHov ? 1.0 : 0.0, 0.85, 0
                 )
-                pushText(chip.label, cx + 14, cy + 22.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), streamClip, 0)
+                bgPushText(chip.label, cx + 14, cy + 22.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), streamClip, 0)
                 let arrow = "→"
                 let aw = atlas.measureWidth(arrow, style: .sansSmall)
-                pushText(arrow, cx + chipW - 14 - aw, cy + 22.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.accentBright : ZeronDark.accent, fadeA), streamClip, 0)
+                bgPushText(arrow, cx + chipW - 14 - aw, cy + 22.5, .sansSmall, ZeronDark.withAlpha(isHov ? ZeronDark.accentBright : ZeronDark.accent, fadeA), streamClip, 0)
                 registerHit(.fenixDemoChip(ci), cx, cy, chipW, chipH, .button, chip.label)
             }
             curY += 86
@@ -2101,7 +2006,7 @@ extension PureGpuDesktopEngine {
         if showLiveWorkingPulse && !zeronSuite.diffOpen {
             pushSlab(colX, curY + 2, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
             let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Thinking…"
-            pushText(actLbl, colX + 24, curY + 14.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
+            bgPushText(actLbl, colX + 24, curY + 14.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
         }
 
         // ---- Wave C11: Binary Split Chat Secondary Pane + Coax Sash Chrome ----
@@ -2110,7 +2015,7 @@ extension PureGpuDesktopEngine {
                 fadeA: fadeA,
                 fullClip: fullClip,
                 pushSlab: pushSlab,
-                pushText: pushText,
+                pushText: bgPushText,
                 registerHit: registerHit
             )
         }
@@ -2125,7 +2030,7 @@ extension PureGpuDesktopEngine {
                 fadeA: fadeA,
                 fullClip: fullClip,
                 pushSlab: pushSlab,
-                pushText: pushText,
+                pushText: bgPushText,
                 registerHit: registerHit
             )
         }
@@ -2134,22 +2039,23 @@ extension PureGpuDesktopEngine {
         let overflowOcclude: SIMD4<Float>? = sidebarErgo.overflowSessionId != nil
             ? {
                 let om = cui3d_desktop_bridge_ergo_overflow_menu_rect(Float(sidebarErgo.overflowAnchorPt.x), Float(sidebarErgo.overflowAnchorPt.y), vw, vh)
-                return SIMD4<Float>(om.x, om.y, om.x + om.z, om.y + om.w)
+                return SIMD4<Float>(om.x - 2, om.y - 2, om.x + om.z + 2, om.y + om.w + 2)
             }()
             : nil
+        let cmdOccludeForSidebar: SIMD4<Float>? = zeronSuite.cmdOpen ? occludeBoxes.first : nil
         func sbPushText(_ str: String, _ x: Float, _ y: Float, _ st: Cui3dGlyphAtlas.Style, _ col: SIMD4<Float>, _ cl: SIMD4<Float>, _ lift: Float) {
-            if let om = overflowOcclude {
-                var c = cl
-                let lineTop = y - 16.0
-                let lineBot = y + 5.0
-                if lineBot > om.y && lineTop < om.w && c.z > om.x && c.x < om.z {
-                    if x < om.x { c.z = min(c.z, om.x - 2.0) } else { c.x = max(c.x, om.z + 2.0) }
-                }
-                if c.z > c.x + 1.0 {
-                    pushText(str, x, y, st, col, c, lift)
-                }
-            } else {
-                pushText(str, x, y, st, col, cl, lift)
+            var c = cl
+            let lineTop = y - 18.0
+            let lineBot = y + 6.0
+            if let om = overflowOcclude, lineBot > om.y && lineTop < om.w && c.z > om.x && c.x < om.z {
+                if x < om.x { c.z = min(c.z, om.x - 2.0) } else { c.x = max(c.x, om.z + 2.0) }
+            }
+            if let cm = cmdOccludeForSidebar, lineBot > cm.y && lineTop < cm.w && c.z > cm.x && c.x < cm.z {
+                if x < cm.x { c.z = min(c.z, cm.x - 2.0) } else { c.x = max(c.x, cm.z + 2.0) }
+            }
+            let drawCol = dimBgForCmd ? SIMD4<Float>(col.x, col.y, col.z, col.w * 0.34) : col
+            if c.z > c.x + 1.0 {
+                pushText(str, x, y, st, drawCol, c, lift)
             }
         }
         renderMinimalChatSidebar(
@@ -2198,6 +2104,349 @@ extension PureGpuDesktopEngine {
                 pushText: pushText,
                 registerHit: registerHit
             )
+        }
+    }
+
+    // MARK: - Extracted Markdown Layout & Capped Scrollable TBench Brief Helpers (fast swiftc -O)
+
+    private func minimalSyntaxColor(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
+        ZeronDark.syntax(c, alpha: alpha)
+    }
+
+    private func minimalProseColor(_ k: TokenColorKind, alpha: Float) -> SIMD4<Float> {
+        switch k {
+        case .ink:    return ZeronDark.withAlpha(ZeronDark.textPrimary, alpha)
+        case .muted:  return ZeronDark.withAlpha(ZeronDark.textSecondary, alpha)
+        case .accent: return ZeronDark.withAlpha(ZeronDark.accent, alpha)
+        case .ice:    return ZeronDark.withAlpha(ZeronDark.info, alpha)
+        case .ok:     return ZeronDark.withAlpha(ZeronDark.success, alpha)
+        case .warn:   return ZeronDark.withAlpha(ZeronDark.warning, alpha)
+        }
+    }
+
+    private func minimalLayoutProse(
+        _ tokens: [StyledToken],
+        maxW: Float,
+        revealedLimit: Int,
+        startUnit: Int
+    ) -> (lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]], height: Float) {
+        var lines: [[(tok: StyledToken, x: Float, y: Float, unitIdx: Int)]] = [[]]
+        var x: Float = 0
+        var y: Float = 16
+        let lineH: Float = 22.0
+        let limit = min(tokens.count, max(0, revealedLimit - startUnit))
+
+        for ti in 0..<limit {
+            let tok = tokens[ti]
+            if tok.isNewline {
+                x = 0
+                y += lineH
+                lines.append([])
+                continue
+            }
+            let tw = atlas.measureWidth(tok.text, style: tok.style)
+            let padX: Float = tok.isPill ? 5.0 : 0.0
+            let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+            if !isSpace && x > 0 && (x + tw + padX * 2) > maxW {
+                x = 0
+                y += lineH
+                lines.append([])
+            }
+            if isSpace && x == 0 { continue }
+            let drawX = x + padX
+            lines[lines.count - 1].append((tok: tok, x: drawX, y: y, unitIdx: startUnit + ti))
+            x += tw + padX * 2
+        }
+        return (lines, y + 6)
+    }
+
+    private func minimalWrapHighlightedCodeLines(
+        _ lines: [MinimalCodeLine],
+        maxCodeW: Float,
+        revealedLimit: Int,
+        startUnit: Int
+    ) -> [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] {
+        var out: [(number: Int?, tokens: [(tok: MinimalCodeToken, unitIdx: Int)])] = []
+        var cursor = startUnit
+        for line in lines {
+            if cursor >= revealedLimit { break }
+            if line.tokens.isEmpty {
+                out.append((number: line.number, tokens: []))
+                cursor += 1
+                continue
+            }
+            var curRow: [(tok: MinimalCodeToken, unitIdx: Int)] = []
+            var curW: Float = 0
+            var isFirstVisualRow = true
+            for tok in line.tokens {
+                if cursor >= revealedLimit { break }
+                let tw = atlas.measureWidth(tok.text, style: .monoCode)
+                if !curRow.isEmpty && curW + tw > maxCodeW {
+                    out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+                    curRow = []
+                    curW = 0
+                    isFirstVisualRow = false
+                }
+                if tw > maxCodeW {
+                    var chunk = ""
+                    var chunkW: Float = 0
+                    for ch in tok.text {
+                        let chStr = String(ch)
+                        let cw = atlas.measureWidth(chStr, style: .monoCode)
+                        if !chunk.isEmpty && curW + chunkW + cw > maxCodeW {
+                            curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
+                            out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+                            curRow = []
+                            curW = 0
+                            isFirstVisualRow = false
+                            chunk = chStr
+                            chunkW = cw
+                        } else {
+                            chunk.append(ch)
+                            chunkW += cw
+                        }
+                    }
+                    if !chunk.isEmpty {
+                        curRow.append((tok: MinimalCodeToken(text: chunk, color: tok.color), unitIdx: cursor))
+                        curW += chunkW
+                    }
+                } else {
+                    curRow.append((tok: tok, unitIdx: cursor))
+                    curW += tw
+                }
+                cursor += 1
+            }
+            if !curRow.isEmpty || isFirstVisualRow {
+                out.append((number: isFirstVisualRow ? line.number : nil, tokens: curRow))
+            }
+        }
+        return out
+    }
+
+    private func measureTBenchBriefContentHeight(slug: String, blocks: [MinimalChatBlock], innerW: Float) -> Float {
+        var bh: Float = 10.0
+        for (bi, block) in blocks.enumerated() {
+            switch block {
+            case .prose(let toks):
+                let res = minimalLayoutProse(toks, maxW: innerW, revealedLimit: toks.count, startUnit: 0)
+                bh += res.height + 6.0
+            case .code(let codeId, _, _, let lines):
+                let isWrapDisabled = minimalChat.codeWrapDisabled.contains(codeId)
+                let wrappedCode = minimalWrapHighlightedCodeLines(
+                    lines,
+                    maxCodeW: isWrapDisabled ? 10000 : max(innerW - 58.0, 100.0),
+                    revealedLimit: Int.max / 4,
+                    startUnit: 0
+                )
+                if !wrappedCode.isEmpty {
+                    bh += (30.0 + Float(wrappedCode.count) * 18.0 + 14.0) + 10.0
+                }
+            case .table(let table, _):
+                let laid = cachedMinimalTableLayout(msgId: "tbench_brief:\(slug)", blockIdx: bi, table: table, width: innerW)
+                bh += laid.height + 12.0
+            }
+        }
+        return bh + 6.0
+    }
+
+    private func renderTBenchBriefCard(
+        slug: String,
+        domain: String?,
+        blocks: [MinimalChatBlock],
+        rawLineCount: Int,
+        contentH: Float,
+        expanded: Bool,
+        maxViewportH: Float,
+        innerW: Float,
+        colX: Float,
+        colW: Float,
+        curY: Float,
+        nodeH: Float,
+        fadeA: Float,
+        streamClip: SIMD4<Float>,
+        nextCopySlot: inout Int,
+        pushSlab: (Float, Float, Float, Float, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, Float, Float, Float, Float, Float, Float, Float, Float) -> Void,
+        pushText: (String, Float, Float, Cui3dGlyphAtlas.Style, SIMD4<Float>, SIMD4<Float>, Float) -> Void,
+        registerHit: (HitTarget, Float, Float, Float, Float, NSAccessibility.Role, String) -> Void
+    ) {
+        let hdrH: Float = 32.0
+        let isHov = (currentHoveredHit == .tbenchTaskBriefToggle)
+        let viewportH: Float = (expanded && !blocks.isEmpty) ? min(contentH, maxViewportH) : 0.0
+        let briefScrollKey = "tbench_brief:\(slug)"
+        let briefMaxScroll = max(0.0, contentH - viewportH)
+
+        pushSlab(colX, curY, colW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(isHov ? ZeronDark.borderStrong : ZeronDark.border, fadeA), 8, 0, isHov ? 0.12 : 0, 12, 1.0, 0, 0.88, 0)
+        if expanded {
+            pushSlab(colX + 1, curY + 1, colW - 2, hdrH - 1, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+        }
+        pushSlab(colX + 10, curY + 9, 14, 14, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.document.rawValue, 0, 0, 0)
+
+        let domSuffix = domain.map { " · \($0)" } ?? ""
+        let hdrTitle = "Task prompt · \(slug)\(domSuffix)"
+        let lineCountLbl = briefMaxScroll > 2.0 ? "\(rawLineCount) lines · scroll" : "\(rawLineCount) lines"
+        let countW = atlas.measureWidth(lineCountLbl, style: .monoStat)
+        let chevX = colX + colW - 20.0
+        let countX = chevX - 8.0 - countW
+        let hdrClip = SIMD4<Float>(max(streamClip.x, colX + 28), max(streamClip.y, curY), min(streamClip.z, countX - 8), min(streamClip.w, curY + hdrH))
+        pushText(hdrTitle, colX + 30, curY + 20.0, .sansSmall, ZeronDark.withAlpha(isHov || expanded ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), hdrClip, 0)
+        let countClip = SIMD4<Float>(max(streamClip.x, countX - 2), max(streamClip.y, curY), min(streamClip.z, chevX - 4), min(streamClip.w, curY + hdrH))
+        pushText(lineCountLbl, countX, curY + 20.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), countClip, 0)
+        pushSlab(chevX, curY + 10, 12, 12, streamClip, .zero, ZeronDark.withAlpha(isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary, fadeA), 0, 0, 0, 15, ZeronIconId.chevron.rawValue, expanded ? (Float.pi * 0.5) : 0, 0, 0)
+        registerHit(.tbenchTaskBriefToggle, colX, curY, colW, hdrH, .button, "Toggle task prompt brief")
+
+        guard expanded && !blocks.isEmpty && viewportH > 4.0 else { return }
+
+        let divY = curY + hdrH
+        pushSlab(colX + 1, divY, colW - 2, 1, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+
+        var inner = minimalChat.zeronInnerScrolls[briefScrollKey] ?? PureGpuMinimalChatState.ZeronInnerScrollState(
+            scrollY: 0,
+            maxScrollY: briefMaxScroll,
+            isFollowingTail: false,
+            rect: .zero
+        )
+        inner.maxScrollY = briefMaxScroll
+        inner.scrollY = max(0, min(briefMaxScroll, inner.scrollY))
+
+        let bodyTop = divY + 1.0
+        let bodyBottom = curY + nodeH - 1.0
+        let bodyClip = SIMD4<Float>(
+            max(streamClip.x, colX + 8.0),
+            max(streamClip.y, bodyTop),
+            min(streamClip.z, colX + colW - 10.0),
+            min(streamClip.w, bodyBottom)
+        )
+        if bodyClip.w > bodyClip.y + 4.0 {
+            inner.rect = CGRect(
+                x: CGFloat(colX),
+                y: CGFloat(bodyClip.y),
+                width: CGFloat(colW),
+                height: CGFloat(bodyClip.w - bodyClip.y)
+            )
+        } else {
+            inner.rect = .zero
+        }
+        minimalChat.zeronInnerScrolls[briefScrollKey] = inner
+
+        let innerX = colX + 14.0
+        var blockY = bodyTop + 10.0 - inner.scrollY
+
+        for (bi, block) in blocks.enumerated() {
+            switch block {
+            case .prose(let toks):
+                let res = minimalLayoutProse(toks, maxW: innerW, revealedLimit: toks.count, startUnit: 0)
+                if blockY + res.height >= bodyClip.y - 4.0 && blockY <= bodyClip.w + 4.0 {
+                    for line in res.lines {
+                        for item in line {
+                            let py = blockY + item.y
+                            if py < bodyClip.y - 18.0 || py - 18.0 > bodyClip.w { continue }
+                            if item.tok.isPill {
+                                let pw = atlas.measureWidth(item.tok.text, style: item.tok.style) + 10.0
+                                pushSlab(innerX + item.x - 5.0, py - 13.5, pw, 18.5, bodyClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 5, 0, 0, 12, 0, 0, 0.75, 0)
+                            }
+                            pushText(item.tok.text, innerX + item.x, py, item.tok.style, minimalProseColor(item.tok.colorKind, alpha: fadeA), bodyClip, 0)
+                        }
+                    }
+                }
+                blockY += res.height + 6.0
+
+            case .code(let codeId, let filename, let rawCode, let lines):
+                let gutterW: Float = 34.0
+                let isWrapDisabled = minimalChat.codeWrapDisabled.contains(codeId)
+                let wrappedCode = minimalWrapHighlightedCodeLines(
+                    lines,
+                    maxCodeW: isWrapDisabled ? 10000 : max(innerW - gutterW - 24.0, 100.0),
+                    revealedLimit: Int.max / 4,
+                    startUnit: 0
+                )
+                guard !wrappedCode.isEmpty else { continue }
+
+                let headerStripH: Float = 30.0
+                let lineH: Float = 18.0
+                let codeH: Float = headerStripH + Float(wrappedCode.count) * lineH + 14.0
+                let codeY = blockY + 2.0
+
+                if codeY + codeH >= bodyClip.y - 4.0 && codeY <= bodyClip.w + 4.0 {
+                    pushSlab(innerX, codeY, innerW, codeH, bodyClip, ZeronDark.withAlpha(ZeronDark.wellSunken, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 7, 0, 0, 12, 1.0, 0, 0.85, 0)
+                    pushSlab(innerX + 1, codeY + 1, innerW - 2, headerStripH - 1, bodyClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+                    pushSlab(innerX + 1, codeY + headerStripH, innerW - 2, 1, bodyClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+                    pushText(filename, innerX + 12, codeY + 19.5, .monoStat, ZeronDark.withAlpha(ZeronDark.accent, fadeA), bodyClip, 0)
+
+                    let copySlot = nextCopySlot
+                    nextCopySlot += 1
+                    minimalChat.liveCopyPayloads[copySlot] = (codeId: codeId, rawCode: rawCode)
+
+                    let copiedAt = minimalChat.copiedCodeAt[codeId]
+                    let copiedRecent = (copiedAt != nil && (simClock - (copiedAt ?? 0)) < 1.8)
+                    let copyW: Float = 24
+                    let copyX = innerX + innerW - copyW - 6
+                    let copyY = codeY + 3
+                    let copyHov = currentHoveredHit == .minimalChatCopyCode(copySlot)
+                    if copyHov || copiedRecent {
+                        pushSlab(copyX, copyY, copyW, 24, bodyClip, ZeronDark.withAlpha(copiedRecent ? ZeronDark.successWash : ZeronDark.hoverWash, fadeA), .zero, 5, 0, 0, 12, 0, 0, 0, 0)
+                    }
+                    pushSlab(copyX + 5, copyY + 5, 14, 14, bodyClip, .zero, ZeronDark.withAlpha(copiedRecent ? ZeronDark.success : (copyHov ? ZeronDark.textPrimary : ZeronDark.textTertiary), fadeA), 0, 0, 0, 15, ZeronIconId.copyCheck.rawValue, copiedRecent ? 1.0 : 0.0, 0, 0)
+                    if copyY >= bodyClip.y && copyY + 24 <= bodyClip.w {
+                        registerHit(.minimalChatCopyCode(copySlot), copyX, copyY, copyW, 24, .button, "Copy \(filename)")
+                    }
+
+                    pushSlab(innerX + gutterW, codeY + headerStripH + 1, 1, codeH - headerStripH - 2, bodyClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
+                    let codeClip = SIMD4<Float>(max(bodyClip.x, innerX + 4), max(bodyClip.y, codeY + headerStripH + 2), min(bodyClip.z, innerX + innerW - 6), min(bodyClip.w, codeY + codeH - 4))
+                    for (li, row) in wrappedCode.enumerated() {
+                        let ly = codeY + headerStripH + 18.0 + Float(li) * lineH
+                        if ly < codeClip.y - 18.0 || ly - 18.0 > codeClip.w { continue }
+                        if let lineNum = row.number {
+                            let numStr = "\(lineNum)"
+                            let numW = atlas.measureWidth(numStr, style: .monoStat)
+                            pushText(numStr, innerX + gutterW - 8 - numW, ly, .monoStat, ZeronDark.withAlpha(ZeronDark.textDisabled, fadeA), codeClip, 0)
+                        }
+                        var cx = innerX + gutterW + 10
+                        for entry in row.tokens {
+                            pushText(entry.tok.text, cx, ly, .monoCode, minimalSyntaxColor(entry.tok.color, alpha: fadeA), codeClip, 0)
+                            cx += atlas.measureWidth(entry.tok.text, style: .monoCode)
+                        }
+                    }
+                }
+                blockY = codeY + codeH + 8.0
+
+            case .table(let table, _):
+                let laid = cachedMinimalTableLayout(msgId: briefScrollKey, blockIdx: bi, table: table, width: innerW)
+                let tableY = blockY + 4.0
+                if tableY + laid.height >= bodyClip.y - 4.0 && tableY <= bodyClip.w + 4.0 {
+                    emitGpuMarkdownTableSlabs(
+                        laid.decorRects,
+                        offsetX: innerX,
+                        offsetY: tableY,
+                        clip: bodyClip,
+                        cAccent: ZeronDark.accent,
+                        psionicHud: true,
+                        alphaForToken: { _ in fadeA },
+                        pushSlab: pushSlab
+                    )
+                    for pr in laid.pillRects {
+                        pushSlab(innerX + pr.rect.x, tableY + pr.rect.y, pr.rect.z, pr.rect.w, bodyClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), PureGpuTableTheme.codePillRadius, 0, 0, 12, 0, 0, 0.75 * fadeA, 0)
+                    }
+                    for g in laid.placed {
+                        pushText(String(g.scalar), innerX + g.x, tableY + g.y, g.style, minimalProseColor(g.colorKind, alpha: fadeA), bodyClip, 0)
+                    }
+                }
+                blockY = tableY + laid.height + 8.0
+            }
+        }
+
+        let chromeClip = SIMD4<Float>(max(streamClip.x, colX + 1), max(streamClip.y, bodyTop), min(streamClip.z, colX + colW - 1), min(streamClip.w, bodyBottom))
+        if inner.scrollY > 2.0 {
+            pushSlab(colX + 2, bodyTop, colW - 4, 22, chromeClip, ZeronDark.withAlpha(ZeronDark.cardBg, 0.98 * fadeA), .zero, 0, 0, 0, 12, 0, 0, 0, 1.0)
+        }
+        if briefMaxScroll - inner.scrollY > 2.0 {
+            pushSlab(colX + 2, bodyBottom - 26, colW - 4, 26, chromeClip, ZeronDark.withAlpha(ZeronDark.cardBg, 0.98 * fadeA), .zero, 0, 0, 0, 12, 0, 0, 0, 2.0)
+        }
+        if briefMaxScroll > 2.0 && viewportH > 32.0 {
+            let trackH = viewportH - 12.0
+            let thumbH = max(24.0, trackH * (viewportH / max(contentH, viewportH + 1.0)))
+            let thumbFrac = inner.scrollY / max(briefMaxScroll, 1.0)
+            let thumbY = bodyTop + 6.0 + thumbFrac * (trackH - thumbH)
+            pushSlab(colX + colW - 6.0, thumbY, 3.0, thumbH, chromeClip, ZeronDark.withAlpha(ZeronDark.accent, 0.58 * fadeA), .zero, 1.5, 0, 0, 6, 0, 0, 0, 0)
         }
     }
 }

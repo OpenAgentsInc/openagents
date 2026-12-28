@@ -249,7 +249,7 @@ SWIFT
 fi
 
 echo "==> [4/4] Compiling Swift 6 AppKit + MetalKit Pure-GPU binary (0 WebKit / 0 Electron)..."
-swiftc -O \
+swiftc -O -wmo -num-threads 8 \
   -parse-as-library \
   -import-objc-header "$macos_dir/Bridge.h" \
   -I "$macos_dir" \
@@ -266,6 +266,7 @@ swiftc -O \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuTBenchWorkbench.swift" \
+  "$macos_dir/Sources/PureGpuSlashCommands.swift" \
   "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
   "$macos_dir/Sources/PureGpuZeronActivityTree.swift" \
   "$macos_dir/Sources/PureGpuZeronSidebar.swift" \
