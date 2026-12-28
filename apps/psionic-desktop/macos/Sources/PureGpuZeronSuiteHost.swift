@@ -218,33 +218,53 @@ extension PureGpuDesktopEngine {
 
     func buildCommandPaletteCatalog() -> [ZeronCommandItem] {
         var items: [ZeronCommandItem] = [
-            ZeronCommandItem(id: "tbench:open", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Terminal-Bench", shortcut: "^T", hash: Self.zeronHash("tbench:open")),
-            ZeronCommandItem(id: "tbench:verify", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Verify Terminal-Bench", shortcut: "", hash: Self.zeronHash("tbench:verify")),
-            ZeronCommandItem(id: "tbench:stop", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Stop Terminal-Bench", shortcut: "", hash: Self.zeronHash("tbench:stop")),
-            ZeronCommandItem(id: "action:diff", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Open Diff Viewer", shortcut: "Cmd+Shift+D", hash: Self.zeronHash("action:diff")),
-            ZeronCommandItem(id: "action:split", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Split Chat Pane", shortcut: "Cmd+D", hash: Self.zeronHash("action:split")),
-            ZeronCommandItem(id: "action:files", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Toggle File Tree", shortcut: "Cmd+Shift+E", hash: Self.zeronHash("action:files")),
-            ZeronCommandItem(id: "action:sidebar", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Toggle Sidebar", shortcut: "Cmd+\\", hash: Self.zeronHash("action:sidebar")),
+            // Irreducible Host Kernel Commands (always available)
+            ZeronCommandItem(id: "kernel:plugins", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Plugins", shortcut: "Cmd+Shift+P", hash: Self.zeronHash("kernel:plugins")),
             ZeronCommandItem(id: "action:new-session", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "New session", shortcut: "Cmd+N", hash: Self.zeronHash("action:new-session")),
-            ZeronCommandItem(id: "repo:fenix-menu", scope: CUI3D_CMD_SCOPE_REPOS, label: "Fenix Repo Sandbox", shortcut: "", hash: Self.zeronHash("repo:fenix-menu")),
-            ZeronCommandItem(id: "repo:fenix-diff", scope: CUI3D_CMD_SCOPE_REPOS, label: "Fenix CoW Diff", shortcut: "", hash: Self.zeronHash("repo:fenix-diff")),
-            ZeronCommandItem(id: "repo:fenix-reset", scope: CUI3D_CMD_SCOPE_REPOS, label: "Reset Fenix CoW Overlay", shortcut: "", hash: Self.zeronHash("repo:fenix-reset")),
-            ZeronCommandItem(id: "theme:psionic", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Psionic", shortcut: "Cmd+1", hash: Self.zeronHash("theme:psionic")),
-            ZeronCommandItem(id: "theme:darklit", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Darklit", shortcut: "Cmd+2", hash: Self.zeronHash("theme:darklit")),
-            ZeronCommandItem(id: "theme:arcade", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Arcade", shortcut: "Cmd+3", hash: Self.zeronHash("theme:arcade")),
+            ZeronCommandItem(id: "action:sidebar", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Toggle Sidebar", shortcut: "Cmd+\\", hash: Self.zeronHash("action:sidebar")),
         ]
-        // Include sidebar mock & live sessions under Sessions scope
-        for grp in minimalChatSidebar.mockGroups {
-            for sess in grp.items {
-                let id = "session:\(sess.id)"
-                let cmdLbl = (sess.id == "mock-oa-tbench") ? "vllm-deepseek TB 4.1 loop" : sess.title
-                items.append(ZeronCommandItem(
-                    id: id,
-                    scope: CUI3D_CMD_SCOPE_SESSIONS,
-                    label: cmdLbl,
-                    shortcut: grp.name,
-                    hash: Self.zeronHash(id)
-                ))
+        if isPluginEnabled(DesktopPluginId.tbench) {
+            items.append(ZeronCommandItem(id: "tbench:open", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Terminal-Bench", shortcut: "^T", hash: Self.zeronHash("tbench:open")))
+            items.append(ZeronCommandItem(id: "tbench:verify", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Verify Terminal-Bench", shortcut: "", hash: Self.zeronHash("tbench:verify")))
+            items.append(ZeronCommandItem(id: "tbench:stop", scope: CUI3D_CMD_SCOPE_TBENCH, label: "Stop Terminal-Bench", shortcut: "", hash: Self.zeronHash("tbench:stop")))
+        }
+        if isPluginEnabled(DesktopPluginId.files) {
+            items.append(ZeronCommandItem(id: "action:diff", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Open Diff Viewer", shortcut: "Cmd+Shift+D", hash: Self.zeronHash("action:diff")))
+            items.append(ZeronCommandItem(id: "action:files", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Toggle File Tree", shortcut: "Cmd+Shift+E", hash: Self.zeronHash("action:files")))
+        }
+        if isPluginEnabled(DesktopPluginId.split) {
+            items.append(ZeronCommandItem(id: "action:split", scope: CUI3D_CMD_SCOPE_ACTIONS, label: "Split Chat Pane", shortcut: "Cmd+D", hash: Self.zeronHash("action:split")))
+        }
+        if isPluginEnabled(DesktopPluginId.fenixSandbox) {
+            items.append(ZeronCommandItem(id: "repo:fenix-menu", scope: CUI3D_CMD_SCOPE_REPOS, label: "Fenix Repo Sandbox", shortcut: "", hash: Self.zeronHash("repo:fenix-menu")))
+            items.append(ZeronCommandItem(id: "repo:fenix-diff", scope: CUI3D_CMD_SCOPE_REPOS, label: "Fenix CoW Diff", shortcut: "", hash: Self.zeronHash("repo:fenix-diff")))
+            items.append(ZeronCommandItem(id: "repo:fenix-reset", scope: CUI3D_CMD_SCOPE_REPOS, label: "Reset Fenix CoW Overlay", shortcut: "", hash: Self.zeronHash("repo:fenix-reset")))
+        }
+        if isPluginEnabled(DesktopPluginId.coreSessionCommands) {
+            items.append(ZeronCommandItem(id: "theme:psionic", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Psionic", shortcut: "Cmd+1", hash: Self.zeronHash("theme:psionic")))
+            items.append(ZeronCommandItem(id: "theme:darklit", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Darklit", shortcut: "Cmd+2", hash: Self.zeronHash("theme:darklit")))
+            items.append(ZeronCommandItem(id: "theme:arcade", scope: CUI3D_CMD_SCOPE_THEMES, label: "Theme: Arcade", shortcut: "Cmd+3", hash: Self.zeronHash("theme:arcade")))
+        }
+        // Include live daemon sessions (and demo mock sessions only in demo mode)
+        if minimalChat.mode == .live {
+            for (idx, sess) in recentSessions.prefix(12).enumerated() {
+                let id = "live-session:\(idx)"
+                let lbl = sess.title.isEmpty ? "Psionic Code Session" : sess.title
+                items.append(ZeronCommandItem(id: id, scope: CUI3D_CMD_SCOPE_SESSIONS, label: lbl, shortcut: "\(sess.turns)t", hash: Self.zeronHash(id)))
+            }
+        } else {
+            for grp in minimalChatSidebar.mockGroups {
+                for sess in grp.items {
+                    let id = "session:\(sess.id)"
+                    let cmdLbl = (sess.id == "mock-oa-tbench") ? "vllm-deepseek TB 4.1 loop" : sess.title
+                    items.append(ZeronCommandItem(
+                        id: id,
+                        scope: CUI3D_CMD_SCOPE_SESSIONS,
+                        label: cmdLbl,
+                        shortcut: grp.name,
+                        hash: Self.zeronHash(id)
+                    ))
+                }
             }
         }
         return items
@@ -337,6 +357,8 @@ extension PureGpuDesktopEngine {
         zeronSuite.cmdLastExecutedId = item.id
         closeCommandPalette()
         switch item.id {
+        case "kernel:plugins":
+            openPluginsControlCenter()
         case "tbench:open":
             openTBenchWorkbenchPicker(query: "")
         case "tbench:verify":
@@ -373,7 +395,12 @@ extension PureGpuDesktopEngine {
             theme = .arcade
             resetDesktopJarvisAccentToDefault()
         default:
-            if item.id.hasPrefix("session:") {
+            if item.id.hasPrefix("live-session:"), let idx = Int(item.id.dropFirst("live-session:".count)), idx < recentSessions.count {
+                let realId = recentSessions[idx].id
+                Task { @MainActor [weak self] in
+                    await self?.openExistingZeratulSession(sessionId: realId)
+                }
+            } else if item.id.hasPrefix("session:") {
                 let sid = String(item.id.dropFirst("session:".count))
                 selectMockSidebarSession(id: sid)
             }

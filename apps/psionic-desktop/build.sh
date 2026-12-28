@@ -266,6 +266,7 @@ swiftc -O -wmo -num-threads 8 \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuTBenchWorkbench.swift" \
+  "$macos_dir/Sources/PureGpuPluginRegistry.swift" \
   "$macos_dir/Sources/PureGpuSlashCommands.swift" \
   "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
   "$macos_dir/Sources/PureGpuZeronActivityTree.swift" \

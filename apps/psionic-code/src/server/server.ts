@@ -63,6 +63,7 @@ import {
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
 import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoutes.ts"
+import { handleDaemonPluginRequest } from "./pluginRoutes.ts"
 import { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
   DAEMON_SCHEMA_VERSION,
@@ -555,6 +556,10 @@ export class PsionicDaemonServer {
               const walletRes = await walletCapabilities.handleDaemonRequest(req)
               if (walletRes !== null) return walletRes
             }
+            const pluginRes = await handleDaemonPluginRequest(req, {
+              homeDir: self.options.homeDir
+            })
+            if (pluginRes !== null) return pluginRes
             const tbenchRes = await tbenchWorkbench.handleRequest(req)
             if (tbenchRes !== null) return tbenchRes
             const zealotRes = await runBoundary(

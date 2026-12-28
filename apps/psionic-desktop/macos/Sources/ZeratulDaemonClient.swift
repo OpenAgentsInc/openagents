@@ -782,6 +782,60 @@ actor ZeratulDaemonClient {
         return out
     }
 
+    // MARK: - Zero-Core Daemon Plugin Sync (`/api/plugins`)
+
+    func fetchEnabledPluginIds() async -> [String]? {
+        guard let reg = cachedReg ?? readServiceRegistrationFromDisk(),
+              let url = URL(string: "\(reg.url)/api/plugins")
+        else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 2.0
+        req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await urlSession.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              http.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ids = obj["enabledPluginIds"] as? [String]
+        else { return nil }
+        return ids
+    }
+
+    func postPluginToggle(pluginId: String, enabled: Bool) async {
+        guard let reg = cachedReg ?? readServiceRegistrationFromDisk(),
+              let url = URL(string: "\(reg.url)/api/plugins/toggle")
+        else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 2.5
+        req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pluginId": pluginId, "enabled": enabled])
+        _ = try? await urlSession.data(for: req)
+    }
+
+    func postPluginsDisableAll() async {
+        guard let reg = cachedReg ?? readServiceRegistrationFromDisk(),
+              let url = URL(string: "\(reg.url)/api/plugins/disable-all")
+        else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 2.5
+        req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
+        _ = try? await urlSession.data(for: req)
+    }
+
+    func postPluginsResetDefaults() async {
+        guard let reg = cachedReg ?? readServiceRegistrationFromDisk(),
+              let url = URL(string: "\(reg.url)/api/plugins/reset-defaults")
+        else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 2.5
+        req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
+        _ = try? await urlSession.data(for: req)
+    }
+
     private static func extractErrorMessage(from data: Data) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         for k in ["message", "error", "detail"] {

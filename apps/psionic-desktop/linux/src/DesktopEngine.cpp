@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sys/stat.h>
 #include <unordered_set>
 #include <unistd.h>
 
@@ -584,6 +586,7 @@ bool DesktopEngine::init(const std::string &resourcesDir, float dpr) {
             workspaceCwd_ = std::filesystem::exists(cand, ec) ? cand : (home ? home : "/tmp");
         }
     }
+    loadPluginLedgerFastSync();
     bootPhases_.engineTotalInitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tInit0).count();
     return true;
 }
@@ -817,14 +820,7 @@ void DesktopEngine::stepOnboardingPhase() {
 }
 
 void DesktopEngine::appendLiveGreeting() {
-    std::string greeting;
-    if (stackStatus_.qwen4WarmOn8093 && !stackStatus_.qwen4Contested) {
-        greeting = "I'm **Zeratul** — local Linux CUDA stack online (`RTX 4080` · `:8093`). What are we building?";
-    } else if (stackStatus_.daemonConnected) {
-        greeting = "I'm **Zeratul** — Psionic daemon online with local Zealot & Dragoon. What are we building?";
-    } else {
-        greeting = "I'm **Zeratul** — Pure-GPU Linux client ready. What are we building?";
-    }
+    std::string greeting = "What are we building?";
     MinimalMessage m{};
     m.id = "mc_live_intro";
     m.isUser = false;
@@ -1591,6 +1587,10 @@ void DesktopEngine::handleMouseUp() {
 }
 
 HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const std::string &)> setClipboard) {
+    if (plugins_.modalOpen && plugins_.modalRect.w > 0.0f && !plugins_.modalRect.contains(x, y)) {
+        closePluginsModal();
+        return {};
+    }
     HitEntry hit = hitTest(x, y);
     if (hit.kind == HitKind::ComposerInput) {
         composerFocused_ = true;
@@ -1691,7 +1691,9 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
             } else if (hit.index == 1) {
                 toggleCommandPalette();
             } else if (hit.index == 2) {
-                enterWorkbench(runMode_ == DesktopRunMode::Live);
+                if (isPluginEnabled("psionic/oa-tbench")) enterWorkbench(runMode_ == DesktopRunMode::Live);
+            } else if (hit.index == 4) {
+                togglePluginsModal();
             }
             break;
         case HitKind::MinimalSidebarTriage:
@@ -1826,12 +1828,40 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
         case HitKind::ZeronSplitPaneFocus:
             zeronSuite_.splitFocusedPaneId = static_cast<uint32_t>(std::max(1, hit.index));
             break;
+        case HitKind::PluginsOpenButton:
+            togglePluginsModal();
+            break;
+        case HitKind::PluginsModalClose:
+            closePluginsModal();
+            break;
+        case HitKind::PluginsDisableAll:
+            disableAllPlugins();
+            break;
+        case HitKind::PluginsResetDefaults:
+            resetDefaultPlugins();
+            break;
+        case HitKind::PluginsFilterTab:
+            setPluginsModalFilter(hit.index);
+            break;
+        case HitKind::PluginToggleRow: {
+            auto items = filteredPluginDescriptors();
+            if (hit.index >= 0 && static_cast<size_t>(hit.index) < items.size()) {
+                togglePlugin(items[static_cast<size_t>(hit.index)].id);
+            }
+            break;
+        }
         default: break;
     }
     return hit;
 }
 
 void DesktopEngine::handleScroll(float deltaY, float x, float y, float) {
+    if (plugins_.modalOpen && plugins_.modalRect.contains(x, y)) {
+        if (plugins_.modalMaxScrollY > 0.5f) {
+            plugins_.modalScrollY = std::clamp(plugins_.modalScrollY - deltaY * 32.0f, 0.0f, plugins_.modalMaxScrollY);
+        }
+        return;
+    }
     if (activeScreen_ == DesktopScreen::MinimalChat) {
         if (zeronSuite_.diffOpen && zeronSuite_.diffPanelRect.contains(x, y)) {
             zeronSuite_.diffScrollY = std::clamp<int64_t>(zeronSuite_.diffScrollY - static_cast<int64_t>(deltaY * 32.0f), 0, zeronSuite_.diffMaxScrollY);
@@ -2349,36 +2379,52 @@ void DesktopEngine::renderMinimalChat(
     pushSlab(slabs, 46, 9, 24, 24, fullClip, {0.01f, 0.03f, 0.08f, 1.0f}, cAccent, 6, 0.5f, 0, 9, 0, 0, 0.4f);
     pushText("Psionic Code", 78, 26, FontStyle::SansBold, cIce, fullClip, glyphs);
 
-    // Right controls: Permission chip, Workbench, + New / Replay
+    // Right controls (Zero-Core: show + New only when sidebar not expanded or Demo; Workbench only when oa-tbench ON)
     float rx = vw - 14.0f;
-    std::string actLbl = (runMode_ == DesktopRunMode::Live) ? "+ New" : "Replay";
-    float actW = atlas_.measureWidth(actLbl, FontStyle::SansSmall) + 18.0f;
-    rx -= actW;
-    pushSlab(slabs, rx, 9, actW, 24, fullClip, cBtn, cAccent, 7, 0.45f, 0, 2, 0, 0, 0.30f);
-    pushText(actLbl, rx + 9, 25, FontStyle::SansSmall, cIce, fullClip, glyphs);
-    registerHit(runMode_ == DesktopRunMode::Live ? HitKind::NewSession : HitKind::MinimalChatReplay, 0, rx, 9, actW, 24, actLbl);
+    bool showTopNew = (runMode_ == DesktopRunMode::Demo) || (sidebar_.openMode != CUI3D_SIDEBAR_OPEN_EXPANDED);
+    if (showTopNew) {
+        std::string actLbl = (runMode_ == DesktopRunMode::Live) ? "+ New" : "Replay";
+        float actW = atlas_.measureWidth(actLbl, FontStyle::SansSmall) + 18.0f;
+        rx -= actW;
+        pushSlab(slabs, rx, 9, actW, 24, fullClip, cBtn, cAccent, 7, 0.45f, 0, 2, 0, 0, 0.30f);
+        pushText(actLbl, rx + 9, 25, FontStyle::SansSmall, cIce, fullClip, glyphs);
+        registerHit(runMode_ == DesktopRunMode::Live ? HitKind::NewSession : HitKind::MinimalChatReplay, 0, rx, 9, actW, 24, actLbl);
+        rx -= 8.0f;
+    }
 
-    float wbW = atlas_.measureWidth("Workbench", FontStyle::SansSmall) + 18.0f;
-    rx -= (wbW + 8.0f);
-    pushSlab(slabs, rx, 9, wbW, 24, fullClip, cBtn, cAccent, 7, 0.45f, hoveredHit_.kind == HitKind::ScreenWorkbench ? 0.30f : 0.0f, 2, 0, 0, 0.30f);
-    pushText("Workbench", rx + 9, 25, FontStyle::SansSmall, cMuted, fullClip, glyphs);
-    registerHit(HitKind::ScreenWorkbench, 0, rx, 9, wbW, 24, "Workbench");
+    if (isPluginEnabled("psionic/oa-tbench")) {
+        float wbW = atlas_.measureWidth("Workbench", FontStyle::SansSmall) + 18.0f;
+        rx -= wbW;
+        pushSlab(slabs, rx, 9, wbW, 24, fullClip, cBtn, cAccent, 7, 0.45f, hoveredHit_.kind == HitKind::ScreenWorkbench ? 0.30f : 0.0f, 2, 0, 0, 0.30f);
+        pushText("Workbench", rx + 9, 25, FontStyle::SansSmall, cMuted, fullClip, glyphs);
+        registerHit(HitKind::ScreenWorkbench, 0, rx, 9, wbW, 24, "Workbench");
+        rx -= 8.0f;
+    }
 
-    std::string permLbl = permissionModeLabel();
-    float permW = atlas_.measureWidth(permLbl, FontStyle::SansSmall) + 18.0f;
-    rx -= (permW + 8.0f);
-    Vec4 permAcc = (permissionMode_ == PermissionMode::BypassPermissions) ? cOk : cWarn;
-    pushSlab(slabs, rx, 9, permW, 24, fullClip, cBtn, permAcc, 7, 0.45f, hoveredHit_.kind == HitKind::PermissionChip ? 0.30f : 0.0f, 2, 0, 0, 0.44f);
-    pushText(permLbl, rx + 9, 25, FontStyle::SansSmall, permAcc, fullClip, glyphs);
-    registerHit(HitKind::PermissionChip, 0, rx, 9, permW, 24, "Permission mode");
+    if (isBareModelMode()) {
+        std::string bareLbl = "Bare model · Plugins";
+        float bareW = atlas_.measureWidth(bareLbl, FontStyle::SansSmall) + 18.0f;
+        rx -= bareW;
+        pushSlab(slabs, rx, 9, bareW, 24, fullClip, cBtn, cAccent, 7, 0.45f, hoveredHit_.kind == HitKind::PluginsOpenButton ? 0.30f : 0.0f, 2, 0, 0, 0.44f);
+        pushText(bareLbl, rx + 9, 25, FontStyle::SansSmall, cIce, fullClip, glyphs);
+        registerHit(HitKind::PluginsOpenButton, 0, rx, 9, bareW, 24, "Plugins");
+    } else {
+        std::string permLbl = permissionModeLabel();
+        float permW = atlas_.measureWidth(permLbl, FontStyle::SansSmall) + 18.0f;
+        rx -= permW;
+        Vec4 permAcc = (permissionMode_ == PermissionMode::BypassPermissions) ? cOk : cWarn;
+        pushSlab(slabs, rx, 9, permW, 24, fullClip, cBtn, permAcc, 7, 0.45f, hoveredHit_.kind == HitKind::PermissionChip ? 0.30f : 0.0f, 2, 0, 0, 0.44f);
+        pushText(permLbl, rx + 9, 25, FontStyle::SansSmall, permAcc, fullClip, glyphs);
+        registerHit(HitKind::PermissionChip, 0, rx, 9, permW, 24, "Permission mode");
+    }
 
     // Centered canvas column via shared Coax C11 `sidebar_ergonomics.coax` (zero chat shift on hover-peek!)
     float resAnim = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED) ? sidebar_.openAnim : ((sidebar_.openMode == CUI3D_SIDEBAR_OPEN_RAIL) ? 1.0f : 0.0f);
     cui3d_canvas_col_t canvasCol = cui3d_desktop_bridge_ergo_canvas_col(
         vw, sidebar_.openMode, sidebar_.widthPt, resAnim, 740.0f
     );
-    // Top-bar Wave C12 < > history arrows + [Chat | Code | Workbench] mode switcher via Coax C11
-    {
+    // Top-bar Wave C12 < > history arrows + [Chat | Code | Workbench] mode switcher (Zero-Core gated!)
+    if (isPluginEnabled("psionic/desktop-files") || isPluginEnabled("psionic/oa-tbench")) {
         cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
         cui3d_core_v4_t fcV4{0.0f, 0.0f, vw, vh};
         cui3d_frame_cursors_t eCur{};
@@ -2438,7 +2484,15 @@ void DesktopEngine::renderMinimalChat(
     float streamH = std::max(100.0f, streamBottom - streamTop);
     Vec4 streamClip{colX - 8.0f, streamTop, colX + colW + 8.0f, streamBottom};
 
-    if (zeronSuite_.cmdOpen) {
+    if (plugins_.modalOpen) {
+        float mw = std::min(660.0f, std::max(400.0f, vw - 80.0f));
+        float mh = std::min(580.0f, std::max(340.0f, vh - 96.0f));
+        float mx = std::floor((vw - mw) * 0.5f);
+        float my = std::floor((vh - mh) * 0.5f);
+        modalOccludeActive_ = true;
+        modalOccludeDim_ = true;
+        modalOccludeRect_ = {mx - 2.0f, my - 2.0f, mx + mw + 2.0f, my + mh + 2.0f};
+    } else if (zeronSuite_.cmdOpen) {
         refreshCommandPaletteResults();
         uint32_t vis = static_cast<uint32_t>(std::max<size_t>(1, std::min<size_t>(zeronSuite_.cmdFiltered.size(), 8)));
         cui3d_core_v4_t modal = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, vis);
@@ -2658,21 +2712,21 @@ void DesktopEngine::renderMinimalChat(
     renderComposerBar(
         colX, composerY, colW, composerH, fullClip,
         cAccent, cIce, cInk, cMuted, cWell, cBtnPrim,
-        "Ask Zeratul or type / for commands...",
+        "Ask anything…",
         zeratulTurnStatus_ == "running",
         slabs, glyphs
     );
 
-    if (slashMenuOpen_ && !zeronSuite_.cmdOpen) {
+    if (slashMenuOpen_ && !zeronSuite_.cmdOpen && !plugins_.modalOpen) {
         renderSlashCommandPopover(colX, colW, composerY - 8.0f, vh, slabs, glyphs);
     }
 
-    if (zeronSuite_.splitEnabled && !zeronSuite_.diffOpen) {
+    if (isPluginEnabled("psionic/desktop-split") && zeronSuite_.splitEnabled && !zeronSuite_.diffOpen) {
         cui3d_core_v4_t splitVp{canvasCol.canvas_left + 12.0f, topH + 10.0f, std::max(200.0f, canvasCol.canvas_w - 24.0f), std::max(180.0f, composerY - topH - 22.0f)};
         computeZeronSplitLayout(splitVp);
         renderZeronSplitChrome(vw, vh, slabs, glyphs);
     }
-    if (zeronSuite_.diffOpen) {
+    if (isPluginEnabled("psionic/desktop-files") && zeronSuite_.diffOpen) {
         renderZeronDiffViewer(canvasCol.canvas_left, canvasCol.canvas_w, topH + 6.0f, composerY - 6.0f, slabs, glyphs);
     }
 
@@ -2683,6 +2737,9 @@ void DesktopEngine::renderMinimalChat(
 
     if (zeronSuite_.cmdOpen) {
         renderZeronCommandPalette(vw, vh, slabs, glyphs);
+    }
+    if (plugins_.modalOpen) {
+        renderPluginsControlCenterModal(vw, vh, slabs, glyphs);
     }
 }
 
@@ -2759,18 +2816,20 @@ void DesktopEngine::renderMinimalChatSidebar(
         &cur, &hdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(), m, pal, fullClipV4
     );
 
-    struct NavDef { float icon; const char *label; const char *badge; };
-    const NavDef navs[4] = {
-        {0.0f,  "New session", "Ctrl+N"},
-        {8.0f,  "Search",      "Ctrl+K"},
-        {5.0f,  "Workbench",   "15"},
-        {11.0f, "Fenix repo",  "demo"},
-    };
-    for (int ni = 0; ni < 4; ++ni) {
-        bool hov = (hoveredHit_.kind == HitKind::MinimalSidebarNav && hoveredHit_.index == ni);
-        std::string lbl(navs[ni].label);
-        std::string bdg(navs[ni].badge);
-        float bw = atlas_.measureWidth(bdg, FontStyle::MonoStat);
+    struct NavDef { int navIdx; float icon; std::string label; std::string badge; };
+    std::vector<NavDef> navs;
+    navs.push_back({0, 0.0f, "New session", "Ctrl+N"});
+    navs.push_back({1, 8.0f, "Search",      "Ctrl+K"});
+    navs.push_back({4, 7.0f, "Plugins",     std::to_string(enabledPluginCount()) + "/" + std::to_string(totalPluginCount())});
+    if (isPluginEnabled("psionic/oa-tbench")) {
+        navs.push_back({2, 5.0f, "Workbench", "15"});
+    }
+    if (isPluginEnabled("psionic/oa-fenix-sandbox")) {
+        navs.push_back({3, 11.0f, "Fenix repo", "demo"});
+    }
+    for (const auto &nv : navs) {
+        bool hov = (hoveredHit_.kind == HitKind::MinimalSidebarNav && hoveredHit_.index == nv.navIdx);
+        float bw = atlas_.measureWidth(nv.badge, FontStyle::MonoStat);
         curY = cui3d_desktop_bridge_sidebar_emit_nav_row(
             &cur, &hdr,
             sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
@@ -2778,46 +2837,75 @@ void DesktopEngine::renderMinimalChatSidebar(
             sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
             sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
             sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
-            m, pal, vw, curY, ni, navs[ni].icon, 0u, hov ? 1u : 0u, 0u, bw,
-            lbl.data(), lbl.size(), bdg.data(), bdg.size()
+            m, pal, vw, curY, nv.navIdx, nv.icon, (nv.navIdx == 4 && plugins_.modalOpen) ? 1u : 0u, hov ? 1u : 0u, 0u, bw,
+            nv.label.data(), nv.label.size(), nv.badge.data(), nv.badge.size()
         );
     }
 
-    static const char *kT6Short[6] = {"All", "Input", "Review", "Work", "Done", "Arch"};
-    uint32_t t6Counts[6] = {0, 0, 0, 0, 0, 0};
-    for (const auto &g : sidebar_.mockGroups) {
-        for (const auto &it : g.items) {
-            if (sidebar_.deletedIds.count(it.id)) continue;
-            uint32_t isArch = sidebar_.archivedIds.count(it.id) ? 1u : 0u;
-            for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
-                if (cui3d_desktop_bridge_ergo_triage6_matches(fi, it.urgency, isArch) != 0u) t6Counts[fi]++;
+    // Build thread groups: live daemon sessions in Live mode (0 fake rows!), demo groups in Demo mode
+    std::vector<SidebarMockRepoGroup> displayGroups;
+    if (runMode_ == DesktopRunMode::Demo) {
+        displayGroups = sidebar_.mockGroups;
+    } else if (!recentSessions_.empty()) {
+        SidebarMockRepoGroup liveGrp{};
+        liveGrp.id = "live-workspace";
+        liveGrp.name = "Sessions";
+        liveGrp.branch = "live";
+        for (size_t i = 0; i < recentSessions_.size(); ++i) {
+            const auto &rs = recentSessions_[i];
+            SidebarMockSession row{};
+            row.id = rs.id;
+            row.repoId = liveGrp.id;
+            row.title = rs.title.empty() ? "Session" : rs.title;
+            row.subtitle = rs.model.empty() ? "zeratul" : rs.model;
+            row.badge = (rs.id == activeSessionId_) ? "LIVE" : "";
+            row.urgency = (rs.id == activeSessionId_ && zeratulTurnStatus_ == "running")
+                ? CUI3D_CORE_URGENCY_WORKING : CUI3D_CORE_URGENCY_IDLE;
+            row.liveSessionIndex = static_cast<int>(i);
+            liveGrp.items.push_back(std::move(row));
+        }
+        displayGroups.push_back(std::move(liveGrp));
+    }
+
+    if (isPluginEnabled("psionic/desktop-triage")) {
+        static const char *kT6Short[6] = {"All", "Input", "Review", "Work", "Done", "Arch"};
+        uint32_t t6Counts[6] = {0, 0, 0, 0, 0, 0};
+        for (const auto &g : displayGroups) {
+            for (const auto &it : g.items) {
+                if (sidebar_.deletedIds.count(it.id)) continue;
+                uint32_t isArch = sidebar_.archivedIds.count(it.id) ? 1u : 0u;
+                for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
+                    if (cui3d_desktop_bridge_ergo_triage6_matches(fi, it.urgency, isArch) != 0u) t6Counts[fi]++;
+                }
             }
         }
+        std::string packedT6;
+        uint32_t t6Offs[6]{}, t6Lens[6]{};
+        float t6Widths[6]{};
+        for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
+            std::string l = (t6Counts[fi] > 0) ? (std::string(kT6Short[fi]) + " " + std::to_string(t6Counts[fi])) : std::string(kT6Short[fi]);
+            t6Offs[fi] = static_cast<uint32_t>(packedT6.size());
+            t6Lens[fi] = static_cast<uint32_t>(l.size());
+            t6Widths[fi] = atlas_.measureWidth(l, FontStyle::MonoStat);
+            packedT6 += l;
+        }
+        int32_t hovTriage = (hoveredHit_.kind == HitKind::MinimalSidebarTriage) ? hoveredHit_.index : -1;
+        curY = cui3d_desktop_bridge_ergo_emit_triage6_bar(
+            &cur, &hdr,
+            sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            m, pal, vw, curY, sidebar_.triageFilter, hovTriage,
+            packedT6.data(), packedT6.size(), t6Offs, t6Lens, t6Widths, winAct
+        );
     }
-    std::string packedT6;
-    uint32_t t6Offs[6]{}, t6Lens[6]{};
-    float t6Widths[6]{};
-    for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
-        std::string l = (t6Counts[fi] > 0) ? (std::string(kT6Short[fi]) + " " + std::to_string(t6Counts[fi])) : std::string(kT6Short[fi]);
-        t6Offs[fi] = static_cast<uint32_t>(packedT6.size());
-        t6Lens[fi] = static_cast<uint32_t>(l.size());
-        t6Widths[fi] = atlas_.measureWidth(l, FontStyle::MonoStat);
-        packedT6 += l;
-    }
-    int32_t hovTriage = (hoveredHit_.kind == HitKind::MinimalSidebarTriage) ? hoveredHit_.index : -1;
-    curY = cui3d_desktop_bridge_ergo_emit_triage6_bar(
-        &cur, &hdr,
-        sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
-        sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
-        sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
-        sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
-        sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
-        m, pal, vw, curY, sidebar_.triageFilter, hovTriage,
-        packedT6.data(), packedT6.size(), t6Offs, t6Lens, t6Widths, winAct
-    );
+    bool showFilesTabs = isPluginEnabled("psionic/desktop-files");
+    if (!showFilesTabs && sidebar_.activeTab != 0) sidebar_.activeTab = 0;
     float tabY = curY + 2.0f;
     float tabH = 24.0f;
-    effectiveListTop = tabY + tabH + 6.0f;
+    effectiveListTop = showFilesTabs ? (tabY + tabH + 6.0f) : (tabY + 2.0f);
     m.list_top = effectiveListTop;
     listH = std::max(0.0f, m.list_bottom - effectiveListTop);
     sidebar_.scrollAreaRect = {m.panel_x, effectiveListTop, m.panel_w, listH};
@@ -2826,8 +2914,8 @@ void DesktopEngine::renderMinimalChatSidebar(
     float startContentY = contentY;
     float rowW = m.inner_w - 6.0f;
     if (sidebar_.activeTab == 0) {
-    for (size_t gi = 0; gi < sidebar_.mockGroups.size(); ++gi) {
-        const auto &grp = sidebar_.mockGroups[gi];
+    for (size_t gi = 0; gi < displayGroups.size(); ++gi) {
+        const auto &grp = displayGroups[gi];
         std::vector<const SidebarMockSession *> filtered;
         for (const auto &it : grp.items) {
             if (sidebar_.deletedIds.count(it.id)) continue;
@@ -2900,8 +2988,10 @@ void DesktopEngine::renderMinimalChatSidebar(
     sidebar_.maxScrollY = std::max(0.0f, totalContentH - listH);
     sidebar_.scrollY = std::clamp(sidebar_.scrollY, 0.0f, sidebar_.maxScrollY);
 
-    std::string stackTitle = "Linux CUDA PQ4A";
-    std::string permSub = permissionModeLabel() + " · " + (runMode_ == DesktopRunMode::Live ? "Live" : "Demo");
+    std::string stackTitle = "Psionic Code";
+    std::string permSub = isBareModelMode()
+        ? "Bare Model"
+        : (std::to_string(enabledPluginCount()) + "/" + std::to_string(totalPluginCount()) + " plugins");
     std::string themeLbl = themeName();
     if (!themeLbl.empty()) themeLbl[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(themeLbl[0])));
     cui3d_desktop_bridge_sidebar_emit_footer_and_sash(
@@ -2972,25 +3062,27 @@ void DesktopEngine::renderMinimalChatSidebar(
         }
     }
 
-    // Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content
-    Vec4 sbClip{std::max(0.0f, m.panel_x), m.panel_y, std::min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h};
-    float tabGap = 4.0f;
-    float tabW = std::max(48.0f, std::floor((m.inner_w - tabGap) * 0.5f));
-    static const char *kTabLabels[2] = {"Threads", "Files"};
-    for (int ti = 0; ti < 2; ++ti) {
-        float tx = m.inner_x + static_cast<float>(ti) * (tabW + tabGap);
-        bool active = (sidebar_.activeTab == ti);
-        pushSlab(slabs, tx, tabY, tabW, tabH, sbClip,
-                 active ? Vec4{0.05f, 0.16f, 0.24f, 0.85f} : Vec4{0.04f, 0.05f, 0.07f, 0.65f},
-                 active ? Vec4{0.25f, 0.78f, 0.98f, 0.90f} : Vec4{0.20f, 0.24f, 0.30f, 0.45f},
-                 5.0f, 0.0f, 0.0f, 12.0f, 0.0f, 0.0f, active ? 0.75f : 0.35f, 0.0f);
-        float lw = atlas_.measureWidth(kTabLabels[ti], FontStyle::SansSmall);
-        pushText(kTabLabels[ti], tx + (tabW - lw) * 0.5f, tabY + 16.0f, FontStyle::SansSmall,
-                 active ? Vec4{0.78f, 0.95f, 1.0f, 1.0f} : Vec4{0.62f, 0.68f, 0.76f, 1.0f}, sbClip, glyphs);
-        registerHit(HitKind::ZeronSidebarTab, ti, tx, tabY, tabW, tabH, kTabLabels[ti]);
-    }
-    if (sidebar_.activeTab == 1) {
-        renderZeronFileTreeSidebarContent(m, pal, vw, effectiveListTop, slabs, glyphs);
+    // Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content (Zero-Core gated!)
+    if (showFilesTabs) {
+        Vec4 sbClip{std::max(0.0f, m.panel_x), m.panel_y, std::min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h};
+        float tabGap = 4.0f;
+        float tabW = std::max(48.0f, std::floor((m.inner_w - tabGap) * 0.5f));
+        static const char *kTabLabels[2] = {"Threads", "Files"};
+        for (int ti = 0; ti < 2; ++ti) {
+            float tx = m.inner_x + static_cast<float>(ti) * (tabW + tabGap);
+            bool active = (sidebar_.activeTab == ti);
+            pushSlab(slabs, tx, tabY, tabW, tabH, sbClip,
+                     active ? Vec4{0.05f, 0.16f, 0.24f, 0.85f} : Vec4{0.04f, 0.05f, 0.07f, 0.65f},
+                     active ? Vec4{0.25f, 0.78f, 0.98f, 0.90f} : Vec4{0.20f, 0.24f, 0.30f, 0.45f},
+                     5.0f, 0.0f, 0.0f, 12.0f, 0.0f, 0.0f, active ? 0.75f : 0.35f, 0.0f);
+            float lw = atlas_.measureWidth(kTabLabels[ti], FontStyle::SansSmall);
+            pushText(kTabLabels[ti], tx + (tabW - lw) * 0.5f, tabY + 16.0f, FontStyle::SansSmall,
+                     active ? Vec4{0.78f, 0.95f, 1.0f, 1.0f} : Vec4{0.62f, 0.68f, 0.76f, 1.0f}, sbClip, glyphs);
+            registerHit(HitKind::ZeronSidebarTab, ti, tx, tabY, tabW, tabH, kTabLabels[ti]);
+        }
+        if (sidebar_.activeTab == 1) {
+            renderZeronFileTreeSidebarContent(m, pal, vw, effectiveListTop, slabs, glyphs);
+        }
     }
 
     // Secondary Settings 220pt inner sub-nav & Row Overflow Menu emitted via Coax C11
@@ -3094,19 +3186,21 @@ bool DesktopEngine::commitTailDraft(uint32_t finalHeightPx, uint32_t foldedRowHe
 }
 
 void DesktopEngine::refreshCommandPaletteResults() {
-    static const struct { const char *id; uint32_t scope; const char *label; const char *sc; } kCatalog[] = {
-        {"tbench:open",   CUI3D_CMD_SCOPE_TBENCH,   "Terminal-Bench",     "^T"},
-        {"action:diff",   CUI3D_CMD_SCOPE_ACTIONS,  "Open Diff Viewer",   "Ctrl+Shift+D"},
-        {"action:split",  CUI3D_CMD_SCOPE_ACTIONS,  "Split Chat Pane",    "Ctrl+D"},
-        {"action:files",  CUI3D_CMD_SCOPE_ACTIONS,  "Toggle File Tree",   "Ctrl+Shift+E"},
-        {"action:sidebar",CUI3D_CMD_SCOPE_ACTIONS,  "Toggle Sidebar",     "Ctrl+\\"},
-        {"theme:psionic", CUI3D_CMD_SCOPE_THEMES,   "Theme: Psionic",     "Ctrl+1"},
-        {"theme:darklit", CUI3D_CMD_SCOPE_THEMES,   "Theme: Darklit",     "Ctrl+2"},
-        {"theme:arcade",  CUI3D_CMD_SCOPE_THEMES,   "Theme: Arcade",      "Ctrl+3"},
+    static const struct { const char *id; uint32_t scope; const char *label; const char *sc; const char *pluginId; } kCatalog[] = {
+        {"kernel:plugins",CUI3D_CMD_SCOPE_ACTIONS,  "Plugins",            "Ctrl+Shift+P", ""},
+        {"tbench:open",   CUI3D_CMD_SCOPE_TBENCH,   "Terminal-Bench",     "^T",           "psionic/oa-tbench"},
+        {"action:diff",   CUI3D_CMD_SCOPE_ACTIONS,  "Open Diff Viewer",   "Ctrl+Shift+D", "psionic/desktop-files"},
+        {"action:split",  CUI3D_CMD_SCOPE_ACTIONS,  "Split Chat Pane",    "Ctrl+D",       "psionic/desktop-split"},
+        {"action:files",  CUI3D_CMD_SCOPE_ACTIONS,  "Toggle File Tree",   "Ctrl+Shift+E", "psionic/desktop-files"},
+        {"action:sidebar",CUI3D_CMD_SCOPE_ACTIONS,  "Toggle Sidebar",     "Ctrl+\\",      ""},
+        {"theme:psionic", CUI3D_CMD_SCOPE_THEMES,   "Theme: Psionic",     "Ctrl+1",       ""},
+        {"theme:darklit", CUI3D_CMD_SCOPE_THEMES,   "Theme: Darklit",     "Ctrl+2",       ""},
+        {"theme:arcade",  CUI3D_CMD_SCOPE_THEMES,   "Theme: Arcade",      "Ctrl+3",       ""},
     };
     struct Scored { ZeronCommandEntry e; int32_t score; size_t ord; };
     std::vector<Scored> scored;
     for (size_t i = 0; i < sizeof(kCatalog) / sizeof(kCatalog[0]); ++i) {
+        if (kCatalog[i].pluginId[0] != '\0' && !isPluginEnabled(kCatalog[i].pluginId)) continue;
         if (zeronSuite_.cmdScope != CUI3D_CMD_SCOPE_ALL && kCatalog[i].scope != zeronSuite_.cmdScope) continue;
         std::string lbl(kCatalog[i].label);
         int32_t sc = cui3d_zeron_bridge_cmd_fuzzy_score(
@@ -3163,7 +3257,8 @@ bool DesktopEngine::executeCommandPaletteRow(int rowIndex) {
     std::string id = zeronSuite_.cmdFiltered[static_cast<size_t>(rowIndex)].id;
     zeronSuite_.cmdLastExecutedId = id;
     zeronSuite_.cmdOpen = false;
-    if (id == "action:diff") toggleZeronDiffViewer();
+    if (id == "kernel:plugins") togglePluginsModal();
+    else if (id == "action:diff") toggleZeronDiffViewer();
     else if (id == "action:split") toggleZeronSplitPanes();
     else if (id == "action:files") setSidebarTab(sidebar_.activeTab == 1 ? 0 : 1);
     else if (id == "action:sidebar") sidebar_.isOpen = !sidebar_.isOpen;
@@ -3505,25 +3600,28 @@ void DesktopEngine::updateSlashMenuForComposer() {
     for (char &ch : qLow) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 
     static const std::vector<SlashCommandEntry> kSlashCatalog = {
-        {"tbench",   "/tbench",   "[task | verify | stop]", "Load a Terminal-Bench container task with live verifier", true},
-        {"plan",     "/plan",     "[task]",                 "Switch to Plan mode for read-only exploration & planning", true},
-        {"compact",  "/compact",  "[focus]",                "Summarize and compact conversation context", true},
-        {"model",    "/model",    "[name]",                 "Switch active model (Local CUDA PQ4A or Cloud TEE)", true},
-        {"diff",     "/diff",     "",                       "Open unified or split workspace diff viewer", false},
-        {"split",    "/split",    "",                       "Toggle binary split chat panes", false},
-        {"files",    "/files",    "",                       "Toggle workspace file tree in sidebar", false},
-        {"settings", "/settings", "",                       "Open desktop settings and sidebar preferences", false},
-        {"infer",    "/infer",    "[local | cloud]",        "Route inference to Local CUDA PQ4A or Cloud TEE", true},
-        {"rsi",      "/rsi",      "[goal | status]",        "Recursively self-improve a repo, agent, or workflow", true},
-        {"clear",    "/clear",    "",                       "Clear draft and start a fresh conversation", false},
-        {"docs",     "/docs",     "[prompt]",               "Open or draft a living team doc alongside this thread", true},
-        {"remember", "/remember", "<instruction>",          "Save a standing instruction across sessions", true},
-        {"help",     "/help",     "",                       "Open command palette and keyboard shortcuts", false},
+        {"plugins",  "/plugins",  "",                       "Open Plugins Control Center (toggle any plugin live)", false, ""},
+        {"exit",     "/exit",     "",                       "Close the current session", false, ""},
+        {"tbench",   "/tbench",   "[task | verify | stop]", "Load a Terminal-Bench container task with live verifier", true, "psionic/oa-tbench"},
+        {"plan",     "/plan",     "[task]",                 "Switch to Plan mode for read-only exploration & planning", true, "psionic/core-coding-harness"},
+        {"compact",  "/compact",  "[focus]",                "Summarize and compact conversation context", true, "psionic/core-session-commands"},
+        {"model",    "/model",    "[name]",                 "Switch active model (Local CUDA PQ4A or Cloud TEE)", true, "psionic/core-session-commands"},
+        {"diff",     "/diff",     "",                       "Open unified or split workspace diff viewer", false, "psionic/desktop-files"},
+        {"split",    "/split",    "",                       "Toggle binary split chat panes", false, "psionic/desktop-split"},
+        {"files",    "/files",    "",                       "Toggle workspace file tree in sidebar", false, "psionic/desktop-files"},
+        {"settings", "/settings", "",                       "Open desktop settings and sidebar preferences", false, "psionic/core-session-commands"},
+        {"infer",    "/infer",    "[local | cloud]",        "Route inference to Local CUDA PQ4A or Cloud TEE", true, "psionic/core-session-commands"},
+        {"rsi",      "/rsi",      "[goal | status]",        "Recursively self-improve a repo, agent, or workflow", true, "psionic/oa-goals-rsi"},
+        {"clear",    "/clear",    "",                       "Clear draft and start a fresh conversation", false, "psionic/core-session-commands"},
+        {"docs",     "/docs",     "[prompt]",               "Open or draft a living team doc alongside this thread", true, "psionic/core-filesystem"},
+        {"remember", "/remember", "<instruction>",          "Save a standing instruction across sessions", true, "psionic/core-memory"},
+        {"help",     "/help",     "",                       "Open command palette and keyboard shortcuts", false, "psionic/core-session-commands"},
     };
 
     std::vector<SlashCommandEntry> prefix;
     std::vector<SlashCommandEntry> sub;
     for (const auto &c : kSlashCatalog) {
+        if (!c.ownerPluginId.empty() && !isPluginEnabled(c.ownerPluginId)) continue;
         if (qLow.empty() || c.id.rfind(qLow, 0) == 0) {
             prefix.push_back(c);
         } else {
@@ -3576,7 +3674,9 @@ bool DesktopEngine::applySlashCommandSelection(int index, bool fillOnly) {
         return true;
     }
     composerClear();
-    if (cmd.id == "diff") toggleZeronDiffViewer();
+    if (cmd.id == "plugins") togglePluginsModal();
+    else if (cmd.id == "exit") { /* no-op in headless; interactive host exits via Ctrl+Q */ }
+    else if (cmd.id == "diff") toggleZeronDiffViewer();
     else if (cmd.id == "split") toggleZeronSplitPanes();
     else if (cmd.id == "files") { sidebar_.isOpen = true; setSidebarTab(1); }
     else if (cmd.id == "settings") toggleSettingsSubnav();
@@ -3898,6 +3998,358 @@ void DesktopEngine::renderWorkbench(
         pushText(voiceSpectrumLive_ ? "120 Hz Spectrum · Active" : "120 Hz Spectrum · Standby", rightX + 14, ry + 20, FontStyle::MonoStat, voiceSpectrumLive_ ? cIce : cMuted, rightClip, glyphs);
         registerHit(HitKind::VoiceRibbon, 0, rightX, ry, rightW, voiceH, "Voice spectrum ribbon");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Core Plugin Registry & Pure-GPU Plugins Control Center
+// ---------------------------------------------------------------------------
+
+static const std::vector<DesktopPluginDescriptor> &desktopPluginCatalog() {
+    static const std::vector<DesktopPluginDescriptor> kCatalog = {
+        {"psionic/oa-tbench",        "Terminal-Bench",          "Workbench nav, /tbench picker, task brief, telemetry",  true,  false},
+        {"psionic/oa-fenix-sandbox", "Fenix Repo Sandbox",      "Repo nav, CoW diff/reset bar, starter cards, /fenix",   true,  false},
+        {"psionic/desktop-files",    "File Tree & Diff Viewer", "Sidebar Threads/Files tabs, file tree, Diff viewer",    true,  false},
+        {"psionic/desktop-split",    "Split Chat Panes",        "Top-bar Split toggle and binary split sash panes",      true,  false},
+        {"psionic/desktop-triage",   "Sidebar Triage Filters",  "6-state urgency filter bar in left sidebar",            true,  false},
+        {"psionic/oa-voice",         "Voice & Audio",           "Composer microphone button and voice spectrum ribbon",  true,  false},
+        {"psionic/desktop-perf-hud", "GPU Frame HUD",           "Corner FPS and idle telemetry badge",                   true,  false},
+        {"psionic/core-shell",            "Shell Execution",         "Run bash commands in the active workspace",             false, true},
+        {"psionic/core-filesystem",       "File Operations",         "Read, write, and edit workspace files",                 false, true},
+        {"psionic/core-search",           "Code Search",             "Glob and grep workspace files",                         false, true},
+        {"psionic/core-web",              "Web Search & Fetch",      "Search the web and read documentation pages",           false, true},
+        {"psionic/core-subagents",        "Subagents",               "Delegate parallel work to specialist subagents",        false, true},
+        {"psionic/core-coding-harness",   "Coding Harness & Plan",   "Read-only planning, patches, and verification (/plan)", false, true},
+        {"psionic/core-mcp",              "MCP Servers",             "Connect external Model Context Protocol tools",         false, true},
+        {"psionic/oa-goals-rsi",          "Goals & RSI",             "Autonomous experiment loops (/rsi, /goal)",             false, true},
+        {"psionic/core-memory",           "Session Memory",          "Standing instructions across sessions (/remember)",     false, true},
+        {"psionic/core-session-commands", "Session Commands",        "Model switch, compact, infer, clear, and help",         false, true},
+    };
+    return kCatalog;
+}
+
+static std::string resolveDefaultPluginLedgerPath() {
+    const char *home = std::getenv("HOME");
+    return std::string(home && *home ? home : "/tmp") + "/.openagents/plugins/trust-ledger.json";
+}
+
+static void parseJsonStringArrayAfterKey(const std::string &json, const std::string &key, size_t startPos, std::set<std::string> &out) {
+    size_t kPos = json.find("\"" + key + "\"", startPos);
+    if (kPos == std::string::npos) return;
+    size_t openBr = json.find('[', kPos);
+    size_t closeBr = (openBr != std::string::npos) ? json.find(']', openBr) : std::string::npos;
+    if (openBr == std::string::npos || closeBr == std::string::npos) return;
+    size_t p = openBr + 1;
+    while (p < closeBr) {
+        size_t q1 = json.find('"', p);
+        if (q1 == std::string::npos || q1 >= closeBr) break;
+        size_t q2 = json.find('"', q1 + 1);
+        if (q2 == std::string::npos || q2 >= closeBr) break;
+        std::string item = json.substr(q1 + 1, q2 - q1 - 1);
+        if (!item.empty()) out.insert(item);
+        p = q2 + 1;
+    }
+}
+
+void DesktopEngine::loadPluginLedgerFastSync() {
+    plugins_.enabledIds.clear();
+    plugins_.disabledIds.clear();
+    plugins_.disableAllDefaults = false;
+
+    std::string path = plugins_.ledgerPathOverride.empty() ? resolveDefaultPluginLedgerPath() : plugins_.ledgerPathOverride;
+    std::ifstream ifs(path);
+    if (!ifs.is_open()) return;
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (raw.empty()) return;
+
+    size_t daPos = raw.find("\"disableAllDefaults\"");
+    if (daPos != std::string::npos) {
+        size_t tPos = raw.find("true", daPos);
+        size_t nlPos = raw.find('\n', daPos);
+        if (tPos != std::string::npos && (nlPos == std::string::npos || tPos < nlPos)) {
+            plugins_.disableAllDefaults = true;
+        }
+    }
+    size_t userPos = raw.find("\"user\"");
+    size_t searchFrom = (userPos != std::string::npos) ? userPos : 0;
+    parseJsonStringArrayAfterKey(raw, "enabled", searchFrom, plugins_.enabledIds);
+    parseJsonStringArrayAfterKey(raw, "disabled", searchFrom, plugins_.disabledIds);
+}
+
+void DesktopEngine::savePluginLedgerAtomicSync() const {
+    std::string path = plugins_.ledgerPathOverride.empty() ? resolveDefaultPluginLedgerPath() : plugins_.ledgerPathOverride;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path p(path);
+    if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
+
+    auto writeSet = [](std::string &s, const std::set<std::string> &items) {
+        s += "[";
+        bool first = true;
+        for (const auto &it : items) {
+            if (!first) s += ", ";
+            first = false;
+            s += "\"" + jsonEscape(it) + "\"";
+        }
+        s += "]";
+    };
+
+    std::string out = "{\n";
+    out += "  \"schemaVersion\": 1,\n";
+    out += "  \"disableAllDefaults\": ";
+    out += plugins_.disableAllDefaults ? "true" : "false";
+    out += ",\n";
+    out += "  \"scopedRules\": {\n";
+    out += "    \"user\": {\n";
+    out += "      \"enabled\": ";
+    writeSet(out, plugins_.enabledIds);
+    out += ",\n      \"disabled\": ";
+    writeSet(out, plugins_.disabledIds);
+    out += "\n    }\n  }\n}\n";
+
+    std::string tmpPath = path + ".tmp";
+    {
+        std::ofstream ofs(tmpPath, std::ios::trunc);
+        if (!ofs.is_open()) return;
+        ofs << out;
+    }
+    ::chmod(tmpPath.c_str(), 0600);
+    ::rename(tmpPath.c_str(), path.c_str());
+}
+
+void DesktopEngine::setPluginLedgerPathOverride(const std::string &path) {
+    plugins_.ledgerPathOverride = path;
+    loadPluginLedgerFastSync();
+    reconcileUiAfterPluginChange();
+}
+
+bool DesktopEngine::isPluginEnabled(const std::string &pluginId) const {
+    if (plugins_.disabledIds.count(pluginId) > 0) return false;
+    if (plugins_.enabledIds.count(pluginId) > 0) return true;
+    if (plugins_.disableAllDefaults) return false;
+    for (const auto &d : desktopPluginCatalog()) {
+        if (d.id == pluginId) return d.defaultEnabled;
+    }
+    return false;
+}
+
+int DesktopEngine::enabledPluginCount() const {
+    int n = 0;
+    for (const auto &d : desktopPluginCatalog()) {
+        if (isPluginEnabled(d.id)) ++n;
+    }
+    return n;
+}
+
+int DesktopEngine::totalPluginCount() const {
+    return static_cast<int>(desktopPluginCatalog().size());
+}
+
+bool DesktopEngine::isBareModelMode() const {
+    return enabledPluginCount() == 0;
+}
+
+void DesktopEngine::reconcileUiAfterPluginChange() {
+    if (!isPluginEnabled("psionic/desktop-files")) {
+        if (sidebar_.activeTab == 1) sidebar_.activeTab = 0;
+        zeronSuite_.diffOpen = false;
+        zeronSuite_.diffPanelRect = {};
+    }
+    if (!isPluginEnabled("psionic/desktop-split")) {
+        zeronSuite_.splitEnabled = false;
+    }
+    if (!isPluginEnabled("psionic/desktop-triage")) {
+        sidebar_.triageFilter = CUI3D_DESKTOP_TRIAGE_ALL;
+    }
+    if (!isPluginEnabled("psionic/oa-tbench") && activeScreen_ == DesktopScreen::Workbench) {
+        activeScreen_ = DesktopScreen::MinimalChat;
+    }
+    if (slashMenuOpen_) updateSlashMenuForComposer();
+    if (zeronSuite_.cmdOpen) refreshCommandPaletteResults();
+}
+
+void DesktopEngine::setPluginEnabled(const std::string &pluginId, bool enabled) {
+    bool isDefaultOn = false;
+    for (const auto &d : desktopPluginCatalog()) {
+        if (d.id == pluginId) { isDefaultOn = d.defaultEnabled; break; }
+    }
+    if (enabled) {
+        plugins_.disabledIds.erase(pluginId);
+        if (!isDefaultOn || plugins_.disableAllDefaults) plugins_.enabledIds.insert(pluginId);
+        else plugins_.enabledIds.erase(pluginId);
+    } else {
+        plugins_.enabledIds.erase(pluginId);
+        if (isDefaultOn && !plugins_.disableAllDefaults) plugins_.disabledIds.insert(pluginId);
+        else plugins_.disabledIds.erase(pluginId);
+    }
+    reconcileUiAfterPluginChange();
+    savePluginLedgerAtomicSync();
+}
+
+void DesktopEngine::togglePlugin(const std::string &pluginId) {
+    setPluginEnabled(pluginId, !isPluginEnabled(pluginId));
+}
+
+void DesktopEngine::disableAllPlugins() {
+    plugins_.disableAllDefaults = true;
+    plugins_.enabledIds.clear();
+    plugins_.disabledIds.clear();
+    reconcileUiAfterPluginChange();
+    savePluginLedgerAtomicSync();
+}
+
+void DesktopEngine::resetDefaultPlugins() {
+    plugins_.disableAllDefaults = false;
+    plugins_.enabledIds.clear();
+    plugins_.disabledIds.clear();
+    reconcileUiAfterPluginChange();
+    savePluginLedgerAtomicSync();
+}
+
+void DesktopEngine::enableAllUiPluginsForTesting() {
+    plugins_.disableAllDefaults = false;
+    plugins_.disabledIds.clear();
+    for (const auto &d : desktopPluginCatalog()) {
+        if (d.isUi) plugins_.enabledIds.insert(d.id);
+    }
+    reconcileUiAfterPluginChange();
+}
+
+void DesktopEngine::togglePluginsModal() {
+    plugins_.modalOpen = !plugins_.modalOpen;
+    if (plugins_.modalOpen) {
+        zeronSuite_.cmdOpen = false;
+        slashMenuOpen_ = false;
+        plugins_.modalScrollY = 0.0f;
+    } else {
+        plugins_.modalRect = {};
+    }
+}
+
+void DesktopEngine::closePluginsModal() {
+    plugins_.modalOpen = false;
+    plugins_.modalRect = {};
+}
+
+void DesktopEngine::setPluginsModalFilter(int filterIdx) {
+    plugins_.modalFilter = std::clamp(filterIdx, 0, 2);
+    plugins_.modalScrollY = 0.0f;
+}
+
+std::vector<DesktopPluginDescriptor> DesktopEngine::filteredPluginDescriptors() const {
+    std::vector<DesktopPluginDescriptor> out;
+    for (const auto &d : desktopPluginCatalog()) {
+        if (plugins_.modalFilter == 1 && !d.isUi) continue;
+        if (plugins_.modalFilter == 2 && d.isUi) continue;
+        out.push_back(d);
+    }
+    return out;
+}
+
+void DesktopEngine::renderPluginsControlCenterModal(
+    float vw, float vh,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    Vec4 fullClip{0.0f, 0.0f, vw, vh};
+    float mw = std::min(660.0f, std::max(400.0f, vw - 80.0f));
+    float mh = std::min(580.0f, std::max(340.0f, vh - 96.0f));
+    float mx = std::floor((vw - mw) * 0.5f);
+    float my = std::floor((vh - mh) * 0.5f);
+    plugins_.modalRect = {mx, my, mw, mh};
+
+    // Full-screen obsidian scrim + opaque obsidian card
+    pushSlab(slabs, 0.0f, 0.0f, vw, vh, fullClip, {0.010f, 0.015f, 0.025f, 0.78f}, {0, 0, 0, 0}, 0, 0, 0, 6);
+    pushSlab(slabs, mx, my, mw, mh, fullClip, {0.024f, 0.048f, 0.092f, 1.0f}, {0.498f, 0.847f, 1.0f, 0.85f}, 12.0f, 22.0f, 0.0f, 12.0f, 1.0f, 0.0f, 0.92f, 0.0f);
+
+    std::string hdr = "Plugins · " + std::to_string(enabledPluginCount()) + "/" + std::to_string(totalPluginCount()) + " enabled";
+    pushText(hdr, mx + 18.0f, my + 28.0f, FontStyle::SansBold, {0.945f, 0.965f, 0.985f, 1.0f}, fullClip, glyphs);
+
+    // Header action buttons: Close (x), Defaults, Bare Model
+    float bx = mx + mw - 16.0f;
+    float closeW = 26.0f;
+    bx -= closeW;
+    pushSlab(slabs, bx, my + 12.0f, closeW, 24.0f, fullClip, {0.05f, 0.08f, 0.13f, 0.95f}, {0.42f, 0.76f, 0.85f, 0.45f}, 6.0f, 0, 0, 12.0f, 0, 0, 0.45f);
+    pushText("x", bx + 9.5f, my + 27.5f, FontStyle::SansSmall, {0.75f, 0.86f, 0.95f, 1.0f}, fullClip, glyphs);
+    registerHit(HitKind::PluginsModalClose, 0, bx, my + 12.0f, closeW, 24.0f, "Close plugins");
+
+    float defW = atlas_.measureWidth("Defaults", FontStyle::SansSmall) + 16.0f;
+    bx -= (defW + 8.0f);
+    pushSlab(slabs, bx, my + 12.0f, defW, 24.0f, fullClip, {0.05f, 0.08f, 0.13f, 0.95f}, {0.42f, 0.76f, 0.85f, 0.55f}, 6.0f, 0, 0, 12.0f, 0, 0, 0.55f);
+    pushText("Defaults", bx + 8.0f, my + 27.5f, FontStyle::SansSmall, {0.78f, 0.92f, 1.0f, 1.0f}, fullClip, glyphs);
+    registerHit(HitKind::PluginsResetDefaults, 0, bx, my + 12.0f, defW, 24.0f, "Reset default plugins");
+
+    float bareW = atlas_.measureWidth("Bare Model", FontStyle::SansSmall) + 16.0f;
+    bx -= (bareW + 8.0f);
+    bool bareActive = isBareModelMode();
+    pushSlab(slabs, bx, my + 12.0f, bareW, 24.0f, fullClip,
+             bareActive ? Vec4{0.20f, 0.07f, 0.08f, 0.95f} : Vec4{0.05f, 0.08f, 0.13f, 0.95f},
+             bareActive ? Vec4{0.96f, 0.45f, 0.45f, 0.85f} : Vec4{0.96f, 0.65f, 0.35f, 0.55f},
+             6.0f, 0, 0, 12.0f, 0, 0, 0.60f);
+    pushText("Bare Model", bx + 8.0f, my + 27.5f, FontStyle::SansSmall,
+             bareActive ? Vec4{1.0f, 0.72f, 0.72f, 1.0f} : Vec4{0.96f, 0.78f, 0.52f, 1.0f}, fullClip, glyphs);
+    registerHit(HitKind::PluginsDisableAll, 0, bx, my + 12.0f, bareW, 24.0f, "Disable all plugins (Bare Model)");
+
+    // Filter tabs: All | UI & Workspace | Core Tools
+    static const char *kTabs[3] = {"All", "UI & Workspace", "Core Tools"};
+    float tx = mx + 18.0f;
+    float ty = my + 48.0f;
+    for (int ti = 0; ti < 3; ++ti) {
+        float tw = atlas_.measureWidth(kTabs[ti], FontStyle::SansSmall) + 18.0f;
+        bool active = (plugins_.modalFilter == ti);
+        pushSlab(slabs, tx, ty, tw, 24.0f, fullClip,
+                 active ? Vec4{0.06f, 0.20f, 0.30f, 0.95f} : Vec4{0.04f, 0.06f, 0.10f, 0.85f},
+                 active ? Vec4{0.498f, 0.847f, 1.0f, 0.90f} : Vec4{0.25f, 0.35f, 0.45f, 0.45f},
+                 6.0f, 0, 0, 12.0f, 0, 0, active ? 0.80f : 0.35f);
+        pushText(kTabs[ti], tx + 9.0f, ty + 16.0f, FontStyle::SansSmall,
+                 active ? Vec4{0.84f, 0.96f, 1.0f, 1.0f} : Vec4{0.62f, 0.72f, 0.82f, 1.0f}, fullClip, glyphs);
+        registerHit(HitKind::PluginsFilterTab, ti, tx, ty, tw, 24.0f, kTabs[ti]);
+        tx += tw + 8.0f;
+    }
+
+    pushSlab(slabs, mx + 14.0f, my + 80.0f, mw - 28.0f, 1.0f, fullClip, {0.42f, 0.76f, 0.85f, 0.18f}, {0, 0, 0, 0}, 0, 0, 0, 6);
+
+    auto items = filteredPluginDescriptors();
+    float listTop = my + 88.0f;
+    float listBottom = my + mh - 36.0f;
+    float listH = std::max(80.0f, listBottom - listTop);
+    float rowH = 48.0f;
+    float totalH = static_cast<float>(items.size()) * rowH;
+    plugins_.modalMaxScrollY = std::max(0.0f, totalH - listH);
+    plugins_.modalScrollY = std::clamp(plugins_.modalScrollY, 0.0f, plugins_.modalMaxScrollY);
+    Vec4 listClip{mx + 12.0f, listTop, mx + mw - 12.0f, listBottom};
+
+    for (size_t i = 0; i < items.size(); ++i) {
+        float ry = listTop + static_cast<float>(i) * rowH - plugins_.modalScrollY;
+        if (ry + rowH < listTop || ry > listBottom) continue;
+        const auto &d = items[i];
+        bool on = isPluginEnabled(d.id);
+        bool hov = (hoveredHit_.kind == HitKind::PluginToggleRow && hoveredHit_.index == static_cast<int>(i));
+        pushSlab(slabs, mx + 16.0f, ry + 2.0f, mw - 32.0f, rowH - 5.0f, listClip,
+                 hov ? Vec4{0.06f, 0.12f, 0.19f, 0.95f} : Vec4{0.032f, 0.056f, 0.095f, 0.90f},
+                 on ? Vec4{0.25f, 0.82f, 0.56f, 0.55f} : Vec4{0.26f, 0.34f, 0.44f, 0.35f},
+                 7.0f, 0, 0, 12.0f, 0, 0, on ? 0.55f : 0.30f);
+
+        pushText(d.title, mx + 28.0f, ry + 20.0f, FontStyle::SansBold, {0.93f, 0.96f, 0.99f, 1.0f}, listClip, glyphs);
+        float titleW = atlas_.measureWidth(d.title, FontStyle::SansBold);
+        pushText(d.id, mx + 36.0f + titleW, ry + 20.0f, FontStyle::MonoStat, {0.48f, 0.65f, 0.78f, 0.78f}, listClip, glyphs);
+        pushText(d.summary, mx + 28.0f, ry + 36.0f, FontStyle::SansSmall, {0.64f, 0.74f, 0.84f, 0.85f}, listClip, glyphs);
+
+        // ON / OFF pill
+        float pillW = 46.0f;
+        float pillX = mx + mw - 28.0f - pillW;
+        float pillY = ry + 11.0f;
+        pushSlab(slabs, pillX, pillY, pillW, 24.0f, listClip,
+                 on ? Vec4{0.06f, 0.24f, 0.17f, 0.98f} : Vec4{0.06f, 0.08f, 0.12f, 0.95f},
+                 on ? Vec4{0.25f, 0.88f, 0.58f, 0.90f} : Vec4{0.35f, 0.42f, 0.52f, 0.50f},
+                 12.0f, 0, 0, 12.0f, 0, 0, on ? 0.85f : 0.35f);
+        const char *stLbl = on ? "ON" : "OFF";
+        float stW = atlas_.measureWidth(stLbl, FontStyle::MonoStat);
+        pushText(stLbl, pillX + (pillW - stW) * 0.5f, pillY + 15.5f, FontStyle::MonoStat,
+                 on ? Vec4{0.58f, 0.98f, 0.76f, 1.0f} : Vec4{0.62f, 0.70f, 0.80f, 0.90f}, listClip, glyphs);
+        registerHit(HitKind::PluginToggleRow, static_cast<int>(i), mx + 16.0f, ry + 2.0f, mw - 32.0f, rowH - 5.0f, d.title);
+    }
+
+    pushSlab(slabs, mx + 14.0f, my + mh - 32.0f, mw - 28.0f, 1.0f, fullClip, {0.42f, 0.76f, 0.85f, 0.15f}, {0, 0, 0, 0}, 0, 0, 0, 6);
+    pushText("Synced to ~/.openagents/plugins/trust-ledger.json  ·  Esc to close", mx + 18.0f, my + mh - 12.0f, FontStyle::MonoStat, {0.48f, 0.65f, 0.78f, 0.80f}, fullClip, glyphs);
 }
 
 TelemetrySnapshot DesktopEngine::snapshot(int viewportW, int viewportH) const {

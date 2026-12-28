@@ -164,7 +164,9 @@ extension PureGpuDesktopEngine {
 
     func handleComposerTextChangedForTBench() {
         guard activeScreen == .minimalChat else { return }
-        if let trigger = TBenchWorkbenchPickerState.detectComposerTrigger(composerText) {
+        if isPluginEnabled(DesktopPluginId.tbench),
+           let trigger = TBenchWorkbenchPickerState.detectComposerTrigger(composerText)
+        {
             let wasOpen = tbenchWorkbench.isOpen
             ensureTBenchCatalogPopulated()
             tbenchWorkbench.isOpen = true
@@ -177,8 +179,7 @@ extension PureGpuDesktopEngine {
                 refreshTBenchWorkbenchCatalogAsync(refresh: false)
             }
         } else if tbenchWorkbench.isOpen {
-            // Keep open only if opened via chip (empty composerText); close when user types unrelated text
-            if !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !isPluginEnabled(DesktopPluginId.tbench) || !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 tbenchWorkbench.close()
             }
         }
@@ -230,15 +231,32 @@ extension PureGpuDesktopEngine {
         }
     }
 
+    private func buildComposerAddMenuItems() -> [(id: String, icon: ZeronIconId, label: String)] {
+        var items: [(id: String, icon: ZeronIconId, label: String)] = []
+        if isPluginEnabled(DesktopPluginId.tbench) {
+            items.append(("tbench", .terminal, "Terminal-Bench tasks (/tbench)"))
+        }
+        if isPluginEnabled(DesktopPluginId.fenixSandbox) {
+            items.append(("fenix", .gitBranch, "Fenix repo status"))
+        }
+        items.append(("plugins", .sparkle, "Manage plugins (/plugins)"))
+        items.append(("new", .plus, "New chat session"))
+        return items
+    }
+
     func handleZeronPopoverAction(index: Int) {
         if minimalChat.zeronAddMenuOpen {
             minimalChat.zeronAddMenuOpen = false
-            switch index {
-            case 0:
+            let items = buildComposerAddMenuItems()
+            guard index >= 0 && index < items.count else { return }
+            switch items[index].id {
+            case "tbench":
                 openTBenchWorkbenchPicker(query: "")
-            case 1:
+            case "fenix":
                 _ = tryHandleFenixSandboxCommand("fenix")
-            case 2:
+            case "plugins":
+                openPluginsControlCenter()
+            case "new":
                 startNewLiveMinimalChatSession()
             default:
                 break
@@ -448,7 +466,8 @@ extension PureGpuDesktopEngine {
         let leadX = colX + inset
         let sendX = colX + colW - inset - sendSz
         let sendY = pillY + pillH - (inset - 2) - sendSz
-        let micX = sendX - 6 - ctrlSz
+        let showVoice = isPluginEnabled(DesktopPluginId.voice)
+        let micX = showVoice ? (sendX - 6 - ctrlSz) : sendX
 
         // Leading `+` button
         let addHov: Float = (currentHoveredHit == .zeronComposerAdd || minimalChat.zeronAddMenuOpen) ? 1.0 : 0.0
@@ -458,15 +477,17 @@ extension PureGpuDesktopEngine {
         pushSlab(leadX + 6, bottomRowY + 6, 16, 16, fullClip, .zero, ZeronDark.withAlpha(addHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), 0, 0, 0, 15, ZeronIconId.plus.rawValue, 0, 0, 0)
         registerHit(.zeronComposerAdd, leadX, bottomRowY, ctrlSz, ctrlSz, .button, "Composer menu")
 
-        // Trailing Mic button
-        let micHov: Float = (currentHoveredHit == .zeronComposerVoice || voiceSpectrumLive) ? 1.0 : 0.0
-        if micHov > 0.1 {
-            let mFill = voiceSpectrumLive ? ZeronDark.accentWash : ZeronDark.hoverWash
-            pushSlab(micX, bottomRowY, ctrlSz, ctrlSz, fullClip, ZeronDark.withAlpha(mFill, fadeA), .zero, ctrlSz * 0.5, 0, 0, 12, 0, 0, 0, 0)
+        // Trailing Mic button (ONLY when `psionic/oa-voice` plugin is enabled)
+        if showVoice {
+            let micHov: Float = (currentHoveredHit == .zeronComposerVoice || voiceSpectrumLive) ? 1.0 : 0.0
+            if micHov > 0.1 {
+                let mFill = voiceSpectrumLive ? ZeronDark.accentWash : ZeronDark.hoverWash
+                pushSlab(micX, bottomRowY, ctrlSz, ctrlSz, fullClip, ZeronDark.withAlpha(mFill, fadeA), .zero, ctrlSz * 0.5, 0, 0, 12, 0, 0, 0, 0)
+            }
+            let micInk = voiceSpectrumLive ? ZeronDark.accent : (micHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary)
+            pushSlab(micX + 6, bottomRowY + 6, 16, 16, fullClip, .zero, ZeronDark.withAlpha(micInk, fadeA), 0, 0, 0, 15, ZeronIconId.microphone.rawValue, 0, 0, 0)
+            registerHit(.zeronComposerVoice, micX, bottomRowY, ctrlSz, ctrlSz, .button, "Toggle voice input")
         }
-        let micInk = voiceSpectrumLive ? ZeronDark.accent : (micHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary)
-        pushSlab(micX + 6, bottomRowY + 6, 16, 16, fullClip, .zero, ZeronDark.withAlpha(micInk, fadeA), 0, 0, 0, 15, ZeronIconId.microphone.rawValue, 0, 0, 0)
-        registerHit(.zeronComposerVoice, micX, bottomRowY, ctrlSz, ctrlSz, .button, "Toggle voice input")
 
         // Trailing Psionic Cyan-Glass Send / Crimson Stop Tactical Action Button (`PSIONIC_TOKENS.sendBg/sendFg`)
         let showStop = (minimalChat.mode == .live && zeratulTurnStatus == "running" && !hasText)
@@ -518,7 +539,8 @@ extension PureGpuDesktopEngine {
 
         if composerText.isEmpty {
             let hasGhost = (minimalChat.mode == .live && !composerSuggestion.isEmpty)
-            let ghostText = hasGhost ? composerSuggestion : "Ask Zeratul or type /tbench…"
+            let defaultPh = isPluginEnabled(DesktopPluginId.tbench) ? "Ask Zeratul or type /tbench…" : "Ask anything…"
+            let ghostText = hasGhost ? composerSuggestion : defaultPh
             let tabBadgeW: Float = hasGhost ? 44 : 0
             let ghostClip = hasGhost
                 ? SIMD4<Float>(textClip.x, textClip.y, max(textClip.x + 20, textRightEdge - tabBadgeW - 10), textClip.w)
@@ -551,7 +573,7 @@ extension PureGpuDesktopEngine {
         }
 
         let inputHitW = max(40, micX - (leadX + ctrlSz + 2))
-        registerHit(.composerInput, leadX + ctrlSz + 2, pillY, inputHitW, pillH, .textField, "Ask Zeratul or type /tbench")
+        registerHit(.composerInput, leadX + ctrlSz + 2, pillY, inputHitW, pillH, .textField, "Ask anything")
         hitComposerInputRect = CGRect(x: CGFloat(leadX + ctrlSz + 2), y: CGFloat(pillY), width: CGFloat(inputHitW), height: CGFloat(pillH))
         let editorHeight: Float = max(ceil(bodyMetrics.ascent + bodyMetrics.descent + 4.0), 20.0)
         let airlockRect = cui3d_desktop_bridge_composer_airlock_rect(
@@ -571,71 +593,91 @@ extension PureGpuDesktopEngine {
             height: CGFloat(airlockRect.h_pt)
         )
 
-        // ---- Zeron Composer Footer Toolbar (below pill) ----
+        // ---- Plugin-Gated Composer Footer Toolbar (below pill) ----
         var leftX = colX + 4
 
-        // 1. Permission Chip (Shield icon + Allow all / mode)
-        let permLbl = permissionMode.uiLabel
-        let permW = atlas.measureWidth(permLbl, style: .sansSmall) + 28
-        let permHov: Float = currentHoveredHit == .zeronComposerPermission ? 1.0 : 0.0
-        if permHov > 0.1 {
-            pushSlab(leftX, footerY + 1, permW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+        if pluginRegistry.bareModelMode {
+            // Unbreakable Zero-Core Bare Model escape hatch (`04-zero-core-all-plugins-audit.md` §2.3)
+            let bareLbl = "Bare model · Plugins"
+            let bareW = atlas.measureWidth(bareLbl, style: .sansSmall) + 28
+            let bareHov: Float = currentHoveredHit == .pluginsOpenButton ? 1.0 : 0.0
+            pushSlab(leftX, footerY + 1, bareW, 24, fullClip, ZeronDark.withAlpha(bareHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.warning, 0.48 * fadeA), 6, 0, 0, 12, 0, 0, 0.75, 0)
+            pushSlab(leftX + 6, footerY + 6, 13, 13, fullClip, .zero, ZeronDark.withAlpha(ZeronDark.warning, fadeA), 0, 0, 0, 15, ZeronIconId.sparkle.rawValue, 0, 0, 0)
+            pushText(bareLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.warning, fadeA), fullClip, 0)
+            registerHit(.pluginsOpenButton, leftX, footerY + 1, bareW, 24, .button, "Open Plugins Control Center")
+            leftX += bareW + 6
+        } else if pluginRegistry.hasAnyToolPlugin {
+            // 1. Permission Chip (ONLY when tool-bearing plugins are enabled; defaults to Allow all)
+            let permLbl = permissionMode.uiLabel
+            let permW = atlas.measureWidth(permLbl, style: .sansSmall) + 28
+            let permHov: Float = currentHoveredHit == .zeronComposerPermission ? 1.0 : 0.0
+            if permHov > 0.1 {
+                pushSlab(leftX, footerY + 1, permW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+            }
+            pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 15, ZeronIconId.shield.rawValue, 0, 0, 0)
+            pushText(permLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(permHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
+            registerHit(.zeronComposerPermission, leftX, footerY + 1, permW, 24, .button, "Permission mode \(permLbl)")
+            leftX += permW + 6
         }
-        pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), 0, 0, 0, 15, ZeronIconId.shield.rawValue, 0, 0, 0)
-        pushText(permLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(permHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
-        registerHit(.zeronComposerPermission, leftX, footerY + 1, permW, 24, .button, "Permission mode \(permLbl)")
-        leftX += permW + 6
 
-        // 2. Fenix Repo / Branch Chip
-        let repoShort = fenixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
-        let repoLbl = fenixSandbox.hasDirtyOverlay ? "\(repoShort) *" : repoShort
-        let repoW = min(140, atlas.measureWidth(repoLbl, style: .sansSmall) + 28)
-        let repoHov: Float = (currentHoveredHit == .fenixRepoBadge || minimalChat.zeronRepoMenuOpen) ? 1.0 : 0.0
-        if repoHov > 0.1 {
-            pushSlab(leftX, footerY + 1, repoW, 24, fullClip, ZeronDark.withAlpha(minimalChat.zeronRepoMenuOpen ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+        // 2. Fenix Repo / Branch Chip (ONLY when `psionic/oa-fenix-sandbox` is enabled)
+        if isPluginEnabled(DesktopPluginId.fenixSandbox) {
+            let repoShort = fenixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
+            let repoLbl = fenixSandbox.hasDirtyOverlay ? "\(repoShort) *" : repoShort
+            let repoW = min(140, atlas.measureWidth(repoLbl, style: .sansSmall) + 28)
+            let repoHov: Float = (currentHoveredHit == .fenixRepoBadge || minimalChat.zeronRepoMenuOpen) ? 1.0 : 0.0
+            if repoHov > 0.1 {
+                pushSlab(leftX, footerY + 1, repoW, 24, fullClip, ZeronDark.withAlpha(minimalChat.zeronRepoMenuOpen ? ZeronDark.selectedWash : ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+            }
+            let repoInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : (repoHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary)
+            pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(repoInk, fadeA), 0, 0, 0, 15, ZeronIconId.gitBranch.rawValue, 0, 0, 0)
+            pushText(repoLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(repoInk, fadeA), SIMD4<Float>(leftX, footerY, leftX + repoW, footerY + 26), 0)
+            registerHit(.fenixRepoBadge, leftX, footerY + 1, repoW, 24, .button, "Fenix repo \(repoShort)")
+            leftX += repoW + 6
         }
-        let repoInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : (repoHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary)
-        pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(repoInk, fadeA), 0, 0, 0, 15, ZeronIconId.gitBranch.rawValue, 0, 0, 0)
-        pushText(repoLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(repoInk, fadeA), SIMD4<Float>(leftX, footerY, leftX + repoW, footerY + 26), 0)
-        registerHit(.fenixRepoBadge, leftX, footerY + 1, repoW, 24, .button, "Fenix repo \(repoShort)")
-        leftX += repoW + 6
 
-        // 3. Terminal-Bench Workbench Chip (opens /tbench picker; shows warm count or active task!)
-        let warmCount = tbenchWorkbench.catalog.warmCount
-        let totalCount = max(tbenchWorkbench.catalog.totalCount, 15)
-        let tbChipLbl: String
-        if let activeChip = tbenchWorkbench.sessionTelemetry?.compactStatusChip {
-            tbChipLbl = activeChip
-        } else if warmCount > 0 {
-            tbChipLbl = "TBench · \(warmCount)/\(totalCount) warm"
-        } else {
-            tbChipLbl = "TBench"
+        // 3. Terminal-Bench Workbench Chip (ONLY when `psionic/oa-tbench` is enabled)
+        if isPluginEnabled(DesktopPluginId.tbench) {
+            let warmCount = tbenchWorkbench.catalog.warmCount
+            let totalCount = max(tbenchWorkbench.catalog.totalCount, 15)
+            let tbChipLbl: String
+            if let activeChip = tbenchWorkbench.sessionTelemetry?.compactStatusChip {
+                tbChipLbl = activeChip
+            } else if warmCount > 0 {
+                tbChipLbl = "TBench · \(warmCount)/\(totalCount) warm"
+            } else {
+                tbChipLbl = "TBench"
+            }
+            let tbChipW = min(310, atlas.measureWidth(tbChipLbl, style: .sansSmall) + 30)
+            let tbHov: Float = (currentHoveredHit == .tbenchChip || tbenchWorkbench.isOpen) ? 1.0 : 0.0
+            let tbFill = tbenchWorkbench.isOpen ? ZeronDark.selectedWash : (tbHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase)
+            let tbEdge = tbenchWorkbench.isOpen ? ZeronDark.accentBright : (warmCount > 0 ? ZeronDark.withAlpha(ZeronDark.success, 0.45) : ZeronDark.border)
+            pushSlab(leftX, footerY + 1, tbChipW, 24, fullClip, ZeronDark.withAlpha(tbFill, fadeA), ZeronDark.withAlpha(tbEdge, fadeA), 5, 0, tbHov * 0.2, 12, 2.0, 0, 0.85, 0)
+            let tbInk = tbenchWorkbench.isOpen ? ZeronDark.textPrimary : (warmCount > 0 ? ZeronDark.success : ZeronDark.textSecondary)
+            pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(tbInk, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
+            pushText(tbChipLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(tbenchWorkbench.isOpen ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), SIMD4<Float>(leftX, footerY, leftX + tbChipW - 4, footerY + 26), 0)
+            registerHit(.tbenchChip, leftX, footerY + 1, tbChipW, 24, .button, "Open Terminal-Bench Workbench")
         }
-        let tbChipW = min(310, atlas.measureWidth(tbChipLbl, style: .sansSmall) + 30)
-        let tbHov: Float = (currentHoveredHit == .tbenchChip || tbenchWorkbench.isOpen) ? 1.0 : 0.0
-        let tbFill = tbenchWorkbench.isOpen ? ZeronDark.selectedWash : (tbHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase)
-        let tbEdge = tbenchWorkbench.isOpen ? ZeronDark.accentBright : (warmCount > 0 ? ZeronDark.withAlpha(ZeronDark.success, 0.45) : ZeronDark.border)
-        pushSlab(leftX, footerY + 1, tbChipW, 24, fullClip, ZeronDark.withAlpha(tbFill, fadeA), ZeronDark.withAlpha(tbEdge, fadeA), 5, 0, tbHov * 0.2, 12, 2.0, 0, 0.85, 0)
-        let tbInk = tbenchWorkbench.isOpen ? ZeronDark.textPrimary : (warmCount > 0 ? ZeronDark.success : ZeronDark.textSecondary)
-        pushSlab(leftX + 6, footerY + 6, 14, 14, fullClip, .zero, ZeronDark.withAlpha(tbInk, fadeA), 0, 0, 0, 15, ZeronIconId.terminal.rawValue, 0, 0, 0)
-        pushText(tbChipLbl, leftX + 23, footerY + 16.5, .sansSmall, ZeronDark.withAlpha(tbenchWorkbench.isOpen ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), SIMD4<Float>(leftX, footerY, leftX + tbChipW - 4, footerY + 26), 0)
-        registerHit(.tbenchChip, leftX, footerY + 1, tbChipW, 24, .button, "Open Terminal-Bench Workbench")
 
-        // Right Cluster: Context Usage Ring (`12x12` Kind 15 icon 13) + Model Picker Chip
-        let ctxRingSz: Float = 24
-        let ctxX = colX + colW - ctxRingSz - 2
+        // Right Cluster: Context Usage Ring (ONLY when thread has tokens) + Model Picker Chip (irreducible)
         let usedTok = zeratulItems.reduce(0) { $0 + $1.metrics.inputTokens + $1.metrics.outputTokens }
         let ctxFrac = min(max(Float(usedTok) / 128_000.0, usedTok > 0 ? 0.06 : 0.0), 1.0)
         let ctxInk = ctxFrac >= 0.9 ? ZeronDark.danger : (ctxFrac >= 0.75 ? ZeronDark.warning : ZeronDark.textSecondary)
-        if currentHoveredHit == .zeronComposerContext || minimalChat.zeronContextHoverOpen {
-            pushSlab(ctxX, footerY + 1, ctxRingSz, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+        var rightEdgeX = colX + colW - 2
+        if usedTok > 0 {
+            let ctxRingSz: Float = 24
+            let ctxX = rightEdgeX - ctxRingSz
+            if currentHoveredHit == .zeronComposerContext || minimalChat.zeronContextHoverOpen {
+                pushSlab(ctxX, footerY + 1, ctxRingSz, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
+            }
+            pushSlab(ctxX + 6, footerY + 7, 12, 12, fullClip, ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), ZeronDark.withAlpha(ctxInk, fadeA), 0, 0, 0, 15, ZeronIconId.contextRing.rawValue, ctxFrac, 0, 0)
+            registerHit(.zeronComposerContext, ctxX, footerY + 1, ctxRingSz, 24, .button, "Context usage")
+            rightEdgeX = ctxX - 4
         }
-        pushSlab(ctxX + 6, footerY + 7, 12, 12, fullClip, ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), ZeronDark.withAlpha(ctxInk, fadeA), 0, 0, 0, 15, ZeronIconId.contextRing.rawValue, ctxFrac, 0, 0)
-        registerHit(.zeronComposerContext, ctxX, footerY + 1, ctxRingSz, 24, .button, "Context usage")
 
         let modelLbl = activeSessionModel.isEmpty ? "Zeratul · PQ4A" : (activeSessionModel.contains("zeratul") ? "Zeratul · PQ4A" : activeSessionModel)
         let modelW = min(176, atlas.measureWidth(modelLbl, style: .sansSmall) + 42)
-        let modelX = ctxX - modelW - 4
+        let modelX = rightEdgeX - modelW
         let modelHov: Float = (currentHoveredHit == .zeronComposerModel || minimalChat.zeronModelMenuOpen) ? 1.0 : 0.0
         if modelHov > 0.1 {
             pushSlab(modelX, footerY + 1, modelW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.hoverWash, fadeA), .zero, 6, 0, 0, 12, 0, 0, 0, 0)
@@ -657,6 +699,7 @@ extension PureGpuDesktopEngine {
             pushSlab(rx, ry, rw, rh, fullClip, ZeronDark.withAlpha(ZeronDark.menuSolid, fadeA), ZeronDark.withAlpha(dirty ? ZeronDark.warning : ZeronDark.borderStrong, fadeA), 10, 22, 0, 12, 1.0, 0, 0.88, 0)
 
             let s = fenixSandbox.summary
+            let repoShort = s.repo.split(separator: "/").last.map(String.init) ?? "openagents"
             let title = "\(repoShort) · \(s.shortSha)"
             pushSlab(rx + 12, ry + 13, 14, 14, fullClip, .zero, ZeronDark.withAlpha(dirty ? ZeronDark.warning : ZeronDark.accent, fadeA), 0, 0, 0, 15, ZeronIconId.gitBranch.rawValue, 0, 0, 0)
             pushText(title, rx + 32, ry + 24, .sansBold, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), popClip, 0)
@@ -705,11 +748,7 @@ extension PureGpuDesktopEngine {
         }
 
         if minimalChat.zeronAddMenuOpen {
-            let items: [(ZeronIconId, String)] = [
-                (.terminal, "Terminal-Bench tasks (/tbench)"),
-                (.gitBranch, "Fenix repo status"),
-                (.plus, "New chat session")
-            ]
+            let items = buildComposerAddMenuItems()
             let mw: Float = 244
             let mh: Float = Float(items.count) * 32 + 12
             let mx = colX
@@ -722,9 +761,9 @@ extension PureGpuDesktopEngine {
                 if hov {
                     pushSlab(mx + 6, ry, mw - 12, 30, fullClip, ZeronDark.withAlpha(ZeronDark.selectedWash, fadeA), .zero, 7, 0, 0, 12, 0, 0, 0, 0)
                 }
-                pushSlab(mx + 14, ry + 7, 15, 15, fullClip, .zero, ZeronDark.withAlpha(idx == 0 ? ZeronDark.accent : ZeronDark.textSecondary, fadeA), 0, 0, 0, 15, entry.0.rawValue, 0, 0, 0)
-                pushText(entry.1, mx + 36, ry + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
-                registerHit(.zeronPopoverAction(idx), mx + 6, ry, mw - 12, 30, .button, entry.1)
+                pushSlab(mx + 14, ry + 7, 15, 15, fullClip, .zero, ZeronDark.withAlpha(entry.id == "plugins" || idx == 0 ? ZeronDark.accent : ZeronDark.textSecondary, fadeA), 0, 0, 0, 15, entry.icon.rawValue, 0, 0, 0)
+                pushText(entry.label, mx + 36, ry + 19.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), fullClip, 0)
+                registerHit(.zeronPopoverAction(idx), mx + 6, ry, mw - 12, 30, .button, entry.label)
             }
         }
 

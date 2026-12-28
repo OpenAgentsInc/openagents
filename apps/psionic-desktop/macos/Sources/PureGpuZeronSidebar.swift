@@ -278,6 +278,9 @@ extension PureGpuDesktopEngine {
             minimalChat.zeronContextHoverOpen = false
             tbenchWorkbench.close()
             minimalChat.zeronRepoMenuOpen.toggle()
+        case 4: // Plugins Control Center (irreducible escape hatch)
+            dismissRowOverflowMenu()
+            togglePluginsControlCenter()
         default:
             break
         }
@@ -299,7 +302,7 @@ extension PureGpuDesktopEngine {
     }
 
     private func buildSidebarGroupsForDisplay() -> [ZeronMockRepoGroup] {
-        var groups = minimalChatSidebar.mockGroups.map { grp in
+        let groups = minimalChatSidebar.mockGroups.map { grp in
             ZeronMockRepoGroup(
                 id: grp.id,
                 name: grp.name,
@@ -307,8 +310,11 @@ extension PureGpuDesktopEngine {
                 items: grp.items.filter { !sidebarErgo.deletedSessionIds.contains($0.id) }
             )
         }
-        guard minimalChat.mode == .live, !recentSessions.isEmpty else {
+        guard minimalChat.mode == .live else {
             return groups
+        }
+        if recentSessions.isEmpty {
+            return []
         }
         var liveItems: [ZeronMockSessionItem] = []
         for (idx, sess) in recentSessions.prefix(12).enumerated() {
@@ -497,19 +503,21 @@ extension PureGpuDesktopEngine {
         let a11yCap = minimalChatSidebar.coaxA11y.count
         let utf8Cap = minimalChatSidebar.coaxUtf8.count
 
-        // 4 Primary Nav Rows (New session, Search ⌘K, Workbench, Fenix repo)
-        let navRows: [(icon: ZeronIconId, label: String, badge: String, badgeW: Float, active: Bool, dirty: Bool)] = [
-            (.plus, "New session", "Cmd+N", atlas.measureWidth("Cmd+N", style: .monoStat), false, false),
-            (.search, "Search", "Cmd+K", atlas.measureWidth("Cmd+K", style: .monoStat), zeronSuite.cmdOpen, false),
-            {
-                let b = "\(max(tbenchWorkbench.catalog.tasks.count, 15))"
-                return (.terminal, "Workbench", b, atlas.measureWidth(b, style: .monoStat), tbenchWorkbench.isOpen || sidebarErgo.workspaceMode == .workbench, false)
-            }(),
-            {
-                let b = fenixSandbox.hasDirtyOverlay ? "dirty" : (fenixSandbox.summary.fileCount > 0 ? "\(fenixSandbox.summary.fileCount)f" : "demo")
-                return (.gitBranch, "Fenix repo", b, atlas.measureWidth(b, style: .monoStat), minimalChat.zeronRepoMenuOpen, b == "dirty")
-            }()
+        // Irreducible Nav Rows (New session, Search ⌘K, Plugins) + Plugin-Gated Rows (Workbench, Fenix repo)
+        let pluginBadge = pluginRegistry.bareModelMode ? "Bare" : "\(pluginRegistry.enabledIds.count)"
+        var navRows: [(actionId: Int, icon: ZeronIconId, label: String, badge: String, badgeW: Float, active: Bool, dirty: Bool)] = [
+            (0, .plus, "New session", "Cmd+N", atlas.measureWidth("Cmd+N", style: .monoStat), false, false),
+            (1, .search, "Search", "Cmd+K", atlas.measureWidth("Cmd+K", style: .monoStat), zeronSuite.cmdOpen, false)
         ]
+        if isPluginEnabled(DesktopPluginId.tbench) {
+            let b = "\(max(tbenchWorkbench.catalog.tasks.count, 15))"
+            navRows.append((2, .terminal, "Workbench", b, atlas.measureWidth(b, style: .monoStat), tbenchWorkbench.isOpen || sidebarErgo.workspaceMode == .workbench, false))
+        }
+        if isPluginEnabled(DesktopPluginId.fenixSandbox) {
+            let b = fenixSandbox.hasDirtyOverlay ? "dirty" : (fenixSandbox.summary.fileCount > 0 ? "\(fenixSandbox.summary.fileCount)f" : "demo")
+            navRows.append((3, .gitBranch, "Fenix repo", b, atlas.measureWidth(b, style: .monoStat), minimalChat.zeronRepoMenuOpen, b == "dirty"))
+        }
+        navRows.append((4, .sparkle, "Plugins", pluginBadge, atlas.measureWidth(pluginBadge, style: .monoStat), pluginRegistry.isControlCenterOpen, pluginRegistry.bareModelMode))
 
         let groups = buildSidebarGroupsForDisplay()
         let allItems = groups.flatMap { $0.items }
@@ -640,9 +648,9 @@ extension PureGpuDesktopEngine {
 
         let isLocalWarm = (activeSessionProvider != "openagents" && stackStatus.qwen4WarmOn8093)
         let isCloud = (activeSessionProvider == "openagents")
-        let stackState: UInt32 = isLocalWarm ? 1 : (isCloud ? 2 : 0)
-        let stackTitle = isLocalWarm ? "Local Metal PQ4A" : (isCloud ? "Cloud PQ4A TEE" : "Zeratul Local")
-        let permSub = "\(permissionMode.uiLabel) · \(minimalChat.mode == .live ? "Live" : "Demo")"
+        let stackState: UInt32 = pluginRegistry.bareModelMode ? 0 : (isLocalWarm ? 1 : (isCloud ? 2 : 0))
+        let stackTitle = pluginRegistry.bareModelMode ? "Bare Model" : (isLocalWarm ? "Local Metal" : (isCloud ? "Cloud TEE" : "Zeratul"))
+        let permSub = pluginRegistry.bareModelMode ? "0 plugins" : "\(pluginRegistry.enabledIds.count) plugins"
         let themeLbl = theme.label
         let themeW = atlas.measureWidth(themeLbl, style: .monoStat)
         let themeHovered: UInt32 = (currentHoveredHit == .minimalSidebarThemeCycle) ? 1 : 0
@@ -669,8 +677,8 @@ extension PureGpuDesktopEngine {
                                 &cur, &hdr, slabBuf.baseAddress, slabCap, m, pal, fullClipV4
                             )
 
-                            for (ni, nav) in navRows.enumerated() {
-                                let isHov = (currentHoveredHit == .minimalSidebarNav(ni))
+                            for nav in navRows {
+                                let isHov = (currentHoveredHit == .minimalSidebarNav(nav.actionId))
                                 curY = nav.label.withCString { lblPtr in
                                     nav.badge.withCString { bdgPtr in
                                         cui3d_desktop_bridge_sidebar_emit_nav_row(
@@ -680,7 +688,7 @@ extension PureGpuDesktopEngine {
                                             hitBuf.baseAddress, hitCap,
                                             a11yBuf.baseAddress, a11yCap,
                                             utf8Buf.baseAddress, utf8Cap,
-                                            m, pal, vw, curY, Int32(ni), nav.icon.rawValue,
+                                            m, pal, vw, curY, Int32(nav.actionId), nav.icon.rawValue,
                                             nav.active ? 1 : 0, isHov ? 1 : 0, nav.dirty ? 1 : 0,
                                             nav.badgeW, lblPtr, strlen(lblPtr), bdgPtr, strlen(bdgPtr)
                                         )
@@ -688,8 +696,11 @@ extension PureGpuDesktopEngine {
                                 }
                             }
 
-                            let showThreadsList = (sidebarErgo.workspaceMode != .workbench && minimalChatSidebar.activeTab == .threads)
-                            if showThreadsList {
+                            let showFilesTab = isPluginEnabled(DesktopPluginId.files)
+                            let showTriageGrid = isPluginEnabled(DesktopPluginId.triage)
+                            let showWorkbenchMode = isPluginEnabled(DesktopPluginId.tbench) && (sidebarErgo.workspaceMode == .workbench)
+                            let showThreadsList = (!showWorkbenchMode && (!showFilesTab || minimalChatSidebar.activeTab == .threads))
+                            if showThreadsList && showTriageGrid {
                                 curY = packedTriageStr.withCString { pkPtr in
                                     triageOffsets.withUnsafeBufferPointer { oBuf in
                                         triageLens.withUnsafeBufferPointer { lBuf in
@@ -713,11 +724,11 @@ extension PureGpuDesktopEngine {
                                     }
                                 }
                             } else {
-                                curY += 10.0
+                                curY += 8.0
                             }
 
                             tabBarY = curY
-                            effectiveListTop = tabBarY + 30.0
+                            effectiveListTop = (showFilesTab || showWorkbenchMode) ? (tabBarY + 30.0) : (tabBarY + 2.0)
                             var mList = m
                             mList.list_top = effectiveListTop
                             let listH = max(0.0, mList.list_bottom - effectiveListTop)
@@ -980,10 +991,10 @@ extension PureGpuDesktopEngine {
             )
         }
 
-        // ---- Compact 2-Tab Switch (`Threads` | `Files`) or In-Place Workbench Mode List ----
+        // ---- Compact 2-Tab Switch (`Threads` | `Files`) or In-Place Workbench Mode List (Plugin-Gated!) ----
         let sbPanelClip = SIMD4<Float>(max(0.0, m.panel_x), m.panel_y, min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h)
         let listClip = SIMD4<Float>(max(0.0, m.panel_x + 2.0), effectiveListTop, min(vw, m.panel_x + m.panel_w - 2.0), m.list_bottom)
-        if sidebarErgo.workspaceMode == .workbench {
+        if isPluginEnabled(DesktopPluginId.tbench) && sidebarErgo.workspaceMode == .workbench {
             pushText(
                 "Workbench tasks · \(max(tbenchWorkbench.catalog.tasks.count, 15))",
                 m.inner_x + 4, tabBarY + 16.0, .monoStat,
@@ -1013,6 +1024,8 @@ extension PureGpuDesktopEngine {
             }
             return
         }
+
+        guard isPluginEnabled(DesktopPluginId.files) else { return }
 
         let tabY = tabBarY
         let tabH: Float = 24.0

@@ -3,8 +3,9 @@ import CoreGraphics
 import Foundation
 
 // MARK: - OpenAgents Desktop Slash Command Preview Box Above Composer
-// Mirrors `packages/shared/src/composer-slash.ts` + `packages/ui/src/ai/composer/mentionPopover.ts`
-// rendered in Psionic × UNN pure-GPU switchglass directly above the floating composer deck.
+// Strictly filtered through `PureGpuPluginRegistryState` (`04-zero-core-all-plugins-audit.md`):
+// only `/plugins` and `/exit` are irreducible kernel commands; every other command appears
+// strictly when its owning `psionic/*` plugin is enabled.
 
 struct ComposerSlashCommandDescriptor: Equatable {
     let id: String
@@ -13,18 +14,42 @@ struct ComposerSlashCommandDescriptor: Equatable {
     let description: String
     let icon: ZeronIconId
     let insertsWithSpace: Bool
+    /// `nil` = irreducible host kernel command (always reachable even in Bare Model Mode).
+    let ownerPluginId: String?
 }
 
 @MainActor
 final class PureGpuSlashMenuState {
     static let catalog: [ComposerSlashCommandDescriptor] = [
+        // Irreducible Host Kernel Commands (always visible, even with 0 plugins enabled)
+        ComposerSlashCommandDescriptor(
+            id: "plugins",
+            label: "/plugins",
+            usage: "",
+            description: "Open Plugins Control Center to enable or disable features",
+            icon: .sparkle,
+            insertsWithSpace: false,
+            ownerPluginId: nil
+        ),
+        ComposerSlashCommandDescriptor(
+            id: "exit",
+            label: "/exit",
+            usage: "",
+            description: "Quit Psionic Code",
+            icon: .closeX,
+            insertsWithSpace: false,
+            ownerPluginId: nil
+        ),
+
+        // Plugin-Owned Commands (only shown when owning plugin is enabled)
         ComposerSlashCommandDescriptor(
             id: "tbench",
             label: "/tbench",
             usage: "[task | verify | stop]",
             description: "Load a Terminal-Bench container task with live status & verifier",
             icon: .terminal,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.tbench
         ),
         ComposerSlashCommandDescriptor(
             id: "plan",
@@ -32,7 +57,8 @@ final class PureGpuSlashMenuState {
             usage: "[task]",
             description: "Switch to Plan mode for read-only exploration and step-by-step planning",
             icon: .checklist,
-            insertsWithSpace: true
+            insertsWithSpace: true,
+            ownerPluginId: DesktopPluginId.coreCodingHarness
         ),
         ComposerSlashCommandDescriptor(
             id: "compact",
@@ -40,7 +66,8 @@ final class PureGpuSlashMenuState {
             usage: "[focus]",
             description: "Summarize and compact conversation context",
             icon: .wrapText,
-            insertsWithSpace: true
+            insertsWithSpace: true,
+            ownerPluginId: DesktopPluginId.coreCodingHarness
         ),
         ComposerSlashCommandDescriptor(
             id: "model",
@@ -48,7 +75,8 @@ final class PureGpuSlashMenuState {
             usage: "[name]",
             description: "Switch the active model (Local Metal PQ4A or Cloud TEE)",
             icon: .sparkle,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.coreSessionCommands
         ),
         ComposerSlashCommandDescriptor(
             id: "diff",
@@ -56,7 +84,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Open unified or split workspace diff viewer",
             icon: .document,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.files
         ),
         ComposerSlashCommandDescriptor(
             id: "split",
@@ -64,7 +93,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Toggle binary split chat panes",
             icon: .panelLeft,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.split
         ),
         ComposerSlashCommandDescriptor(
             id: "files",
@@ -72,7 +102,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Toggle workspace file tree in sidebar",
             icon: .folder,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.files
         ),
         ComposerSlashCommandDescriptor(
             id: "settings",
@@ -80,7 +111,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Open desktop settings and sidebar preferences",
             icon: .infoCircle,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.coreSessionCommands
         ),
         ComposerSlashCommandDescriptor(
             id: "fenix",
@@ -88,15 +120,8 @@ final class PureGpuSlashMenuState {
             usage: "[status | diff | reset]",
             description: "Inspect or reset the Fenix CoW sandbox overlay",
             icon: .gitBranch,
-            insertsWithSpace: true
-        ),
-        ComposerSlashCommandDescriptor(
-            id: "infer",
-            label: "/infer",
-            usage: "[local | cloud | status]",
-            description: "Route inference to Local Metal PQ4A or a connected GPU host",
-            icon: .sparkle,
-            insertsWithSpace: true
+            insertsWithSpace: true,
+            ownerPluginId: DesktopPluginId.fenixSandbox
         ),
         ComposerSlashCommandDescriptor(
             id: "rsi",
@@ -104,7 +129,8 @@ final class PureGpuSlashMenuState {
             usage: "[goal | status]",
             description: "Recursively self-improve a repo, agent, or workflow",
             icon: .terminal,
-            insertsWithSpace: true
+            insertsWithSpace: true,
+            ownerPluginId: DesktopPluginId.goalsRsi
         ),
         ComposerSlashCommandDescriptor(
             id: "clear",
@@ -112,15 +138,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Clear draft and start a fresh conversation",
             icon: .closeX,
-            insertsWithSpace: false
-        ),
-        ComposerSlashCommandDescriptor(
-            id: "docs",
-            label: "/docs",
-            usage: "[prompt]",
-            description: "Open or draft a living team doc alongside this thread",
-            icon: .document,
-            insertsWithSpace: true
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.coreSessionCommands
         ),
         ComposerSlashCommandDescriptor(
             id: "remember",
@@ -128,7 +147,8 @@ final class PureGpuSlashMenuState {
             usage: "<instruction>",
             description: "Save a standing instruction across sessions or project memory",
             icon: .pen,
-            insertsWithSpace: true
+            insertsWithSpace: true,
+            ownerPluginId: DesktopPluginId.coreMemory
         ),
         ComposerSlashCommandDescriptor(
             id: "help",
@@ -136,7 +156,8 @@ final class PureGpuSlashMenuState {
             usage: "",
             description: "Open command palette and keyboard shortcuts",
             icon: .search,
-            insertsWithSpace: false
+            insertsWithSpace: false,
+            ownerPluginId: DesktopPluginId.coreSessionCommands
         )
     ]
 
@@ -145,32 +166,39 @@ final class PureGpuSlashMenuState {
     var selectedIndex: Int = 0
     var dismissedForDraft: String? = nil
     var popoverRect: CGRect = .zero
+    var lastFiltered: [ComposerSlashCommandDescriptor] = []
 
     /// Detects an active leading `/` slash command prefix (mirrors `packages/shared/src/composer.ts`).
-    /// Yields to `TBenchWorkbenchPickerState` once `/tbench` or `/bench` is complete or followed by args.
-    static func detectSlashTrigger(_ text: String) -> String? {
+    static func detectSlashTrigger(_ text: String, tbenchEnabled: Bool) -> String? {
         guard !text.contains("\n") else { return nil }
         let trimmedLeft = text.drop(while: { $0 == " " || $0 == "\t" })
         guard trimmedLeft.hasPrefix("/") else { return nil }
-        // Only trigger while typing the slash command token itself (before first space)
         if trimmedLeft.contains(" ") || trimmedLeft.contains("\t") {
             return nil
         }
         let lower = String(trimmedLeft).lowercased()
-        if lower == "/tbench" || lower == "/bench" {
+        if tbenchEnabled && (lower == "/tbench" || lower == "/bench") {
             return nil
         }
         return String(trimmedLeft.dropFirst())
     }
 
     var filteredCommands: [ComposerSlashCommandDescriptor] {
+        lastFiltered
+    }
+
+    func recomputeFiltered(registry: PureGpuPluginRegistryState) -> [ComposerSlashCommandDescriptor] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty {
-            return Self.catalog
-        }
         var prefixMatches: [ComposerSlashCommandDescriptor] = []
         var subMatches: [ComposerSlashCommandDescriptor] = []
         for cmd in Self.catalog {
+            if let owner = cmd.ownerPluginId, !registry.isEnabled(owner) {
+                continue
+            }
+            if q.isEmpty {
+                prefixMatches.append(cmd)
+                continue
+            }
             let idLower = cmd.id.lowercased()
             if idLower.hasPrefix(q) {
                 prefixMatches.append(cmd)
@@ -178,11 +206,12 @@ final class PureGpuSlashMenuState {
                 subMatches.append(cmd)
             }
         }
-        return prefixMatches + subMatches
+        lastFiltered = prefixMatches + subMatches
+        return lastFiltered
     }
 
     func moveSelection(delta: Int) {
-        let list = filteredCommands
+        let list = lastFiltered
         guard !list.isEmpty else {
             selectedIndex = 0
             return
@@ -213,14 +242,17 @@ extension PureGpuDesktopEngine {
             slashMenu.close()
             return
         }
-        if tbenchWorkbench.isOpen || zeronSuite.cmdOpen {
+        if tbenchWorkbench.isOpen || zeronSuite.cmdOpen || pluginRegistry.isControlCenterOpen {
             slashMenu.close()
             return
         }
         if let dismissed = slashMenu.dismissedForDraft, dismissed != composerText {
             slashMenu.dismissedForDraft = nil
         }
-        guard let q = PureGpuSlashMenuState.detectSlashTrigger(composerText) else {
+        guard let q = PureGpuSlashMenuState.detectSlashTrigger(
+            composerText,
+            tbenchEnabled: isPluginEnabled(DesktopPluginId.tbench)
+        ) else {
             slashMenu.isOpen = false
             slashMenu.popoverRect = .zero
             return
@@ -232,7 +264,7 @@ extension PureGpuDesktopEngine {
         }
         let changed = (slashMenu.query != q || !slashMenu.isOpen)
         slashMenu.query = q
-        let matches = slashMenu.filteredCommands
+        let matches = slashMenu.recomputeFiltered(registry: pluginRegistry)
         if matches.isEmpty {
             slashMenu.isOpen = false
             slashMenu.popoverRect = .zero
@@ -253,17 +285,15 @@ extension PureGpuDesktopEngine {
         return min(rawH, maxAvail)
     }
 
-    /// Applies the selected or clicked slash command.
-    /// Returns `(nextComposerText, shouldClearComposer)` so the Airlock `NSTextField` stays in sync.
     @discardableResult
     func applySlashCommandSelection(at index: Int, fillOnly: Bool) -> (nextText: String?, didExecute: Bool) {
-        let list = slashMenu.filteredCommands
+        let list = slashMenu.recomputeFiltered(registry: pluginRegistry)
         guard index >= 0 && index < list.count else { return (nil, false) }
         let cmd = list[index]
         slashMenu.close()
 
         if fillOnly {
-            if cmd.id == "tbench" {
+            if cmd.id == "tbench" && isPluginEnabled(DesktopPluginId.tbench) {
                 let next = "/tbench "
                 composerText = next
                 openTBenchWorkbenchPicker(query: "")
@@ -274,7 +304,6 @@ extension PureGpuDesktopEngine {
             return (next, false)
         }
 
-        // Enter / Click: immediate local actions execute right away; argument commands prefill `/<cmd> `
         if cmd.insertsWithSpace {
             if cmd.id == "plan" {
                 permissionMode = .plan
@@ -291,21 +320,35 @@ extension PureGpuDesktopEngine {
 
         composerText = ""
         switch cmd.id {
+        case "plugins":
+            openPluginsControlCenter()
+        case "exit":
+            if pluginRegistry.ledgerPathOverride == nil {
+                NSApp.terminate(nil)
+            }
         case "tbench":
-            openTBenchWorkbenchPicker(query: "")
+            if isPluginEnabled(DesktopPluginId.tbench) {
+                openTBenchWorkbenchPicker(query: "")
+            }
         case "model":
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
             minimalChat.zeronRepoMenuOpen = false
             minimalChat.zeronModelMenuOpen = true
         case "diff":
-            openZeronDiffViewer()
+            if isPluginEnabled(DesktopPluginId.files) {
+                openZeronDiffViewer()
+            }
         case "split":
-            toggleZeronSplitPanes()
+            if isPluginEnabled(DesktopPluginId.split) {
+                toggleZeronSplitPanes()
+            }
         case "files":
-            minimalChatSidebar.isOpen = true
-            minimalChatSidebar.activeTab = .files
-            ensureZeronFileTreePopulated(force: false)
+            if isPluginEnabled(DesktopPluginId.files) {
+                minimalChatSidebar.isOpen = true
+                minimalChatSidebar.activeTab = .files
+                ensureZeronFileTreePopulated(force: false)
+            }
         case "settings":
             sidebarErgo.settingsOpen = true
         case "clear":
@@ -318,34 +361,49 @@ extension PureGpuDesktopEngine {
         return ("", true)
     }
 
-    /// Intercepts standalone slash commands submitted directly by pressing Enter in live mode.
     func tryHandleDesktopSlashCommand(_ trimmed: String) -> Bool {
         let lower = trimmed.lowercased()
         switch lower {
+        case "/plugins", "/plugin":
+            openPluginsControlCenter()
+            return true
+        case "/exit", "/quit", "/q":
+            if pluginRegistry.ledgerPathOverride == nil {
+                NSApp.terminate(nil)
+            }
+            return true
         case "/clear":
+            guard isPluginEnabled(DesktopPluginId.coreSessionCommands) else { return false }
             startNewLiveMinimalChatSession()
             return true
         case "/diff":
+            guard isPluginEnabled(DesktopPluginId.files) else { return false }
             openZeronDiffViewer()
             return true
         case "/split":
+            guard isPluginEnabled(DesktopPluginId.split) else { return false }
             toggleZeronSplitPanes()
             return true
         case "/files":
+            guard isPluginEnabled(DesktopPluginId.files) else { return false }
             minimalChatSidebar.isOpen = true
             minimalChatSidebar.activeTab = .files
             ensureZeronFileTreePopulated(force: false)
             return true
         case "/settings":
+            guard isPluginEnabled(DesktopPluginId.coreSessionCommands) else { return false }
             sidebarErgo.settingsOpen = true
             return true
         case "/model":
+            guard isPluginEnabled(DesktopPluginId.coreSessionCommands) else { return false }
             minimalChat.zeronModelMenuOpen = true
             return true
         case "/help":
+            guard isPluginEnabled(DesktopPluginId.coreSessionCommands) else { return false }
             openCommandPalette(query: "")
             return true
         case "/plan":
+            guard isPluginEnabled(DesktopPluginId.coreCodingHarness) else { return false }
             permissionMode = .plan
             if liveZeratulEnabled, let sid = activeSessionId {
                 Task { @MainActor [weak self] in
@@ -354,7 +412,7 @@ extension PureGpuDesktopEngine {
             }
             return true
         default:
-            if lower.hasPrefix("/plan ") {
+            if lower.hasPrefix("/plan ") && isPluginEnabled(DesktopPluginId.coreCodingHarness) {
                 permissionMode = .plan
                 if liveZeratulEnabled, let sid = activeSessionId {
                     Task { @MainActor [weak self] in
@@ -377,7 +435,7 @@ extension PureGpuDesktopEngine {
         pushText: (String, Float, Float, Cui3dGlyphAtlas.Style, SIMD4<Float>, SIMD4<Float>, Float) -> Void,
         registerHit: (HitTarget, Float, Float, Float, Float, NSAccessibility.Role, String) -> Void
     ) {
-        let list = slashMenu.filteredCommands
+        let list = slashMenu.recomputeFiltered(registry: pluginRegistry)
         guard slashMenu.isOpen && !list.isEmpty else {
             slashMenu.popoverRect = .zero
             return
@@ -395,11 +453,9 @@ extension PureGpuDesktopEngine {
         slashMenu.popoverRect = rect
         minimalChat.zeronActivePopoverRect = rect
 
-        // Solid obsidian Mode-1 corner-bracket switchglass card (100% opaque so zero slabs/text bleed through)
         let solidCard = SIMD4<Float>(0.024, 0.048, 0.092, fadeA)
         pushSlab(popX, popY, popW, popH, fullClip, solidCard, ZeronDark.withAlpha(ZeronDark.borderStrong, fadeA), 10, 24, 0, 12, 1.0, 0, 0.92, 0)
 
-        // Header bar matching OA Desktop `oa-mention-popover-header`
         let hdrLeft = slashMenu.query.isEmpty ? "Commands" : "Commands · \(list.count)"
         pushText(hdrLeft, popX + 14, popY + 19.5, .sansBold, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), fullClip, 0)
         let hdrHint = "↑↓ move · Tab fill · Enter pick"
@@ -409,7 +465,6 @@ extension PureGpuDesktopEngine {
         }
         pushSlab(popX + 10, popY + headerH - 1, popW - 20, 1, fullClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
 
-        // Scrolling window keeping selectedIndex centered when list > maxVis
         let sel = min(max(0, slashMenu.selectedIndex), list.count - 1)
         let startIdx: Int
         if list.count <= maxVis {
@@ -441,11 +496,9 @@ extension PureGpuDesktopEngine {
                 )
             }
 
-            // Left SDF vector icon
             let iconCol = isSel ? ZeronDark.accentBright : ZeronDark.textTertiary
             pushSlab(popX + 16, ry + 9.5, 15, 15, listClip, .zero, ZeronDark.withAlpha(iconCol, fadeA), 0, 0, 0, 15, cmd.icon.rawValue, 0, 0, 0)
 
-            // Command label (`/plan`, `/model`, ...) + optional argument hint
             let lblX = popX + 38
             let lblW = atlas.measureWidth(cmd.label, style: .sansBold)
             pushText(cmd.label, lblX, ry + 21.5, .sansBold, ZeronDark.withAlpha(isSel ? ZeronDark.accentBright : ZeronDark.textPrimary, fadeA), listClip, 0)
@@ -462,7 +515,6 @@ extension PureGpuDesktopEngine {
                 detailStartX = max(detailStartX, popX + 132)
             }
 
-            // Right-side description
             let descClip = SIMD4<Float>(detailStartX, ry, popX + popW - 18, ry + rowH)
             if descClip.z > descClip.x + 30 {
                 pushText(cmd.description, detailStartX, ry + 21.5, .sansSmall, ZeronDark.withAlpha(isSel ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), descClip, 0)
@@ -471,7 +523,6 @@ extension PureGpuDesktopEngine {
             registerHit(.zeronSlashCommandRow(idx), popX + 8, ry + 1, popW - 16, rowH - 2, .button, "\(cmd.label) — \(cmd.description)")
         }
 
-        // Scrollbar thumb when more than maxVis commands exist
         if list.count > maxVis {
             let trackH = max(24.0, (listBottomY - listTopY) - 8.0)
             let thumbH = max(20.0, trackH * (Float(maxVis) / Float(list.count)))

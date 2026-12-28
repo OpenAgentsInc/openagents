@@ -316,9 +316,10 @@ extension PureGpuDesktopEngine {
 
         if mode == .live {
             // Instant-boot live mode (#15119): render greeting immediately (zero fade/stream delay)
-            // and kick off Zeratul daemon + Fenix OARP1 pack + TBench catalog hydration asynchronously
+            // and kick off Zeratul daemon + plugin sync + Fenix OARP1 pack asynchronously
             // off the Frame-1 / first-keystroke critical path.
             appendLiveZeratulGreeting(streamed: false)
+            syncPluginsFromDaemonAsync()
             scheduleDeferredLiveHydration()
         } else if !startDemoScript {
             appendZeratulIntroMessage(streamed: true)
@@ -338,6 +339,7 @@ extension PureGpuDesktopEngine {
         }
         tbenchWorkbench.close()
         slashMenu.close()
+        pluginRegistry.isControlCenterOpen = false
         zeronSuite.cmdOpen = false
         zeronSuite.diffOpen = false
         minimalChat.zeronAddMenuOpen = false
@@ -386,7 +388,7 @@ extension PureGpuDesktopEngine {
 
         if minimalChat.mode == .live {
             let lower = trimmed.lowercased()
-            if lower == "/tbench" || lower == "/bench" || lower == "tbench" {
+            if (lower == "/tbench" || lower == "/bench" || lower == "tbench") && isPluginEnabled(DesktopPluginId.tbench) {
                 openTBenchWorkbenchPicker(query: "")
                 return
             }
@@ -399,7 +401,7 @@ extension PureGpuDesktopEngine {
             if tryHandleDesktopSlashCommand(trimmed) {
                 return
             }
-            if tryHandleFenixSandboxCommand(trimmed) {
+            if isPluginEnabled(DesktopPluginId.fenixSandbox) && tryHandleFenixSandboxCommand(trimmed) {
                 return
             }
             let isTBenchCmd = lower.hasPrefix("/tbench ") || lower.hasPrefix("/bench ") || lower.hasPrefix("tbench ")
@@ -677,14 +679,7 @@ extension PureGpuDesktopEngine {
     }
 
     func appendLiveZeratulGreeting(streamed: Bool) {
-        let greeting: String
-        if stackStatus.qwen4WarmOn8093 && !stackStatus.qwen4Contested {
-            greeting = "I'm **Zeratul** — local Metal stack online. What are we building?"
-        } else if stackStatus.daemonConnected {
-            greeting = "I'm **Zeratul** — Cloud PQ4A with local Zealot & Dragoon online. What are we building?"
-        } else {
-            greeting = "I'm **Zeratul** — local stack ready. What are we building?"
-        }
+        let greeting = "What are we building?"
         let introToks = makeProseTokens(greeting)
         let blocks: [MinimalChatBlock] = [.prose(introToks)]
         let total = countBlockUnits(blocks)
@@ -700,7 +695,7 @@ extension PureGpuDesktopEngine {
         )
         minimalChat.messages = [msg]
         minimalChat.nextStreamUnitAt = simClock + 0.04
-        if composerSuggestion.isEmpty && composerText.isEmpty {
+        if composerSuggestion.isEmpty && composerText.isEmpty && isPluginEnabled(DesktopPluginId.fenixSandbox) {
             let repoName = fenixSandbox.summary.repo
             let shortRepo = (!repoName.isEmpty && repoName != "unmounted" && repoName != "default")
                 ? (repoName.split(separator: "/").last.map(String.init) ?? "openagents")
@@ -1020,99 +1015,102 @@ extension PureGpuDesktopEngine {
             topLeftCursorX = togX + togSz + 6.0
         }
 
-        topLeftCursorX = renderErgoTopBarHistoryAndModeSwitcher(
-            startX: topLeftCursorX,
-            topY: 7,
-            vw: vw,
-            fadeA: fadeA,
-            fullClip: fullClip,
-            pushSlab: pushSlab,
-            pushText: pushText,
-            registerHit: registerHit
-        )
-
-        // Quiet left-side HUD telemetry beacon right after mode switcher (clipped cleanly before grabX)
-        if vw > 780 && topLeftCursorX + 80 < grabX - 18 {
-            let isLocalWarm = (activeSessionProvider != "openagents" && stackStatus.qwen4WarmOn8093)
-            let isCloud = (activeSessionProvider == "openagents")
-            let dotCol = lockConflictPrompt != nil ? ZeronDark.warning : (isLocalWarm ? ZeronDark.success : (isCloud ? ZeronDark.accentBright : ZeronDark.accent))
-            pushSlab(topLeftCursorX + 2, 13.5, 11, 11, fullClip, ZeronDark.wellSunken, dimForWindowActive(ZeronDark.withAlpha(dotCol, fadeA)), 0, 0, 0, 3, Float(simClock) * (zeratulTurnStatus == "running" ? 3.0 : 0.0), 0, 0, zeratulTurnStatus == "running" ? 0.68 : 1.0)
-            let hullLabel = isLocalWarm ? "LOCAL METAL" : (isCloud ? "CLOUD TEE" : "ZERATUL")
-            let leftClip = SIMD4<Float>(topLeftCursorX + 16, 0, max(topLeftCursorX + 18, grabX - 20), topH)
-            if leftClip.z > leftClip.x + 40 {
-                pushText(hullLabel, topLeftCursorX + 18, 22.5, .monoStat, dimForWindowActive(ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA)), leftClip, 0)
-            }
+        if isPluginEnabled(DesktopPluginId.files) || isPluginEnabled(DesktopPluginId.tbench) {
+            topLeftCursorX = renderErgoTopBarHistoryAndModeSwitcher(
+                startX: topLeftCursorX,
+                topY: 7,
+                vw: vw,
+                fadeA: fadeA,
+                fullClip: fullClip,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
         }
 
         if minimalChat.mode == .live {
-            let newLbl = "+ New"
-            let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 18
-            let newX = vw - 14 - newW
-            let newHov: Float = currentHoveredHit == .newSessionButton ? 0.45 : 0.0
-            pushSlab(newX, 7, newW, 24, fullClip, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.accentBright : ZeronDark.border, fadeA), 5, 0, newHov, 12, 2.0, 0, 0.85, 0)
-            pushText(newLbl, newX + 9, 22.5, .sansSmall, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
-            registerHit(.newSessionButton, newX, 7, newW, 24, .button, "New Zeratul session")
-
             let safeRightOfGrab: Float = floor((vw + grabW) * 0.5) + 18
-            var rightCursorX = newX - 8
+            var rightCursorX = vw - 14
 
-            // Wave C11 Top-Bar Controls: Split Panes + Diff Viewer toggles
-            let splitLbl = "Split"
-            let splitW = atlas.measureWidth(splitLbl, style: .sansSmall) + 16
-            let splitX = rightCursorX - splitW
-            if splitX >= safeRightOfGrab {
-                let sActive = zeronSuite.splitEnabled
-                let sHov: Float = currentHoveredHit == .zeronSplitToggleButton ? 0.35 : 0.0
-                pushSlab(splitX, 7, splitW, 24, fullClip, ZeronDark.withAlpha(sActive ? ZeronDark.accentWash : (sHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(sActive || sHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, sHov, 12, 2.0, 0, 0.80, 0)
-                pushText(splitLbl, splitX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(sActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
-                registerHit(.zeronSplitToggleButton, splitX, 7, splitW, 24, .button, "Toggle Split Chat Panes")
-                rightCursorX = splitX - 6
+            // Show top-bar `+ New` only when sidebar is collapsed/hidden so it never duplicates `+ New session`
+            let sidebarShowsNew = (sidebarErgo.openMode == .expanded && vw >= CUI3D_SIDEBAR_NARROW_VW_PT)
+            if !sidebarShowsNew {
+                let newLbl = "+ New"
+                let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 18
+                let newX = rightCursorX - newW
+                let newHov: Float = currentHoveredHit == .newSessionButton ? 0.45 : 0.0
+                pushSlab(newX, 7, newW, 24, fullClip, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.accentBright : ZeronDark.border, fadeA), 5, 0, newHov, 12, 2.0, 0, 0.85, 0)
+                pushText(newLbl, newX + 9, 22.5, .sansSmall, ZeronDark.withAlpha(newHov > 0.1 ? ZeronDark.textPrimary : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                registerHit(.newSessionButton, newX, 7, newW, 24, .button, "New Zeratul session")
+                rightCursorX = newX - 8
             }
 
-            let zDiffLbl = "Diff"
-            let zDiffW = atlas.measureWidth(zDiffLbl, style: .sansSmall) + 16
-            let zDiffX = rightCursorX - zDiffW
-            if zDiffX >= safeRightOfGrab && !fenixSandbox.hasDirtyOverlay {
-                let dActive = zeronSuite.diffOpen
-                let dHov: Float = currentHoveredHit == .zeronDiffToggleButton ? 0.35 : 0.0
-                pushSlab(zDiffX, 7, zDiffW, 24, fullClip, ZeronDark.withAlpha(dActive ? ZeronDark.accentWash : (dHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(dActive || dHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, dHov, 12, 2.0, 0, 0.80, 0)
-                pushText(zDiffLbl, zDiffX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(dActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
-                registerHit(.zeronDiffToggleButton, zDiffX, 7, zDiffW, 24, .button, "Toggle Diff Viewer")
-                rightCursorX = zDiffX - 6
-            }
-            if fenixSandbox.hasDirtyOverlay {
-                let rstLbl = "Reset"
-                let rstW = atlas.measureWidth(rstLbl, style: .sansSmall) + 16
-                let rstX = rightCursorX - rstW
-                if rstX >= safeRightOfGrab {
-                    let rstHov: Float = currentHoveredHit == .fenixResetButton ? 0.35 : 0.0
-                    pushSlab(rstX, 7, rstW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.55 * fadeA), 5, 0, rstHov, 12, 2.0, 0, 0.80, 0)
-                    pushText(rstLbl, rstX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
-                    registerHit(.fenixResetButton, rstX, 7, rstW, 24, .button, "Reset Fenix CoW overlay")
-                    rightCursorX = rstX - 6
-                }
-
-                let difLbl = "Diff"
-                let difW = atlas.measureWidth(difLbl, style: .sansSmall) + 16
-                let difX = rightCursorX - difW
-                if difX >= safeRightOfGrab {
-                    let difHov: Float = currentHoveredHit == .fenixDiffButton ? 0.35 : 0.0
-                    pushSlab(difX, 7, difW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.successWash, fadeA), ZeronDark.withAlpha(ZeronDark.success, 0.55 * fadeA), 5, 0, difHov, 12, 2.0, 0, 0.80, 0)
-                    pushText(difLbl, difX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.success, fadeA), fullClip, 0)
-                    registerHit(.fenixDiffButton, difX, 7, difW, 24, .button, "Show Fenix CoW diff")
-                    rightCursorX = difX - 6
+            // Plugin-Gated Top-Bar Controls: Split Panes (`psionic/desktop-split`)
+            if isPluginEnabled(DesktopPluginId.split) {
+                let splitLbl = "Split"
+                let splitW = atlas.measureWidth(splitLbl, style: .sansSmall) + 16
+                let splitX = rightCursorX - splitW
+                if splitX >= safeRightOfGrab {
+                    let sActive = zeronSuite.splitEnabled
+                    let sHov: Float = currentHoveredHit == .zeronSplitToggleButton ? 0.35 : 0.0
+                    pushSlab(splitX, 7, splitW, 24, fullClip, ZeronDark.withAlpha(sActive ? ZeronDark.accentWash : (sHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(sActive || sHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, sHov, 12, 2.0, 0, 0.80, 0)
+                    pushText(splitLbl, splitX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(sActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                    registerHit(.zeronSplitToggleButton, splitX, 7, splitW, 24, .button, "Toggle Split Chat Panes")
+                    rightCursorX = splitX - 6
                 }
             }
-            let badgeLbl = fenixSandbox.compactBadgeLabel
-            let badgeW = min(max(atlas.measureWidth(badgeLbl, style: .monoStat) + 22, 92), max(92, rightCursorX - safeRightOfGrab))
-            let badgeX = rightCursorX - badgeW
-            if badgeX >= safeRightOfGrab && fenixSandbox.summary.fileCount > 0 {
-                let badgeHov: Float = currentHoveredHit == .fenixRepoBadge ? 0.35 : 0.0
-                let bInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.textSecondary
-                pushSlab(badgeX, 7, badgeW, 24, fullClip, ZeronDark.withAlpha(badgeHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.border, fadeA), 5, 0, badgeHov, 12, 2.0, 0, 0.82, 0)
-                let badgeClip = SIMD4<Float>(badgeX + 4, 7, badgeX + badgeW - 4, 31)
-                pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, ZeronDark.withAlpha(bInk, fadeA), badgeClip, 0)
-                registerHit(.fenixRepoBadge, badgeX, 7, badgeW, 24, .button, "Fenix OARP1 repo sandbox status")
+
+            // Plugin-Gated Diff Viewer (`psionic/desktop-files`)
+            if isPluginEnabled(DesktopPluginId.files) && !(isPluginEnabled(DesktopPluginId.fenixSandbox) && fenixSandbox.hasDirtyOverlay) {
+                let zDiffLbl = "Diff"
+                let zDiffW = atlas.measureWidth(zDiffLbl, style: .sansSmall) + 16
+                let zDiffX = rightCursorX - zDiffW
+                if zDiffX >= safeRightOfGrab {
+                    let dActive = zeronSuite.diffOpen
+                    let dHov: Float = currentHoveredHit == .zeronDiffToggleButton ? 0.35 : 0.0
+                    pushSlab(zDiffX, 7, zDiffW, 24, fullClip, ZeronDark.withAlpha(dActive ? ZeronDark.accentWash : (dHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(dActive || dHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, dHov, 12, 2.0, 0, 0.80, 0)
+                    pushText(zDiffLbl, zDiffX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(dActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                    registerHit(.zeronDiffToggleButton, zDiffX, 7, zDiffW, 24, .button, "Toggle Diff Viewer")
+                    rightCursorX = zDiffX - 6
+                }
+            }
+
+            // Plugin-Gated Fenix CoW Sandbox Badge + Diff/Reset (`psionic/oa-fenix-sandbox`)
+            if isPluginEnabled(DesktopPluginId.fenixSandbox) {
+                if fenixSandbox.hasDirtyOverlay {
+                    let rstLbl = "Reset"
+                    let rstW = atlas.measureWidth(rstLbl, style: .sansSmall) + 16
+                    let rstX = rightCursorX - rstW
+                    if rstX >= safeRightOfGrab {
+                        let rstHov: Float = currentHoveredHit == .fenixResetButton ? 0.35 : 0.0
+                        pushSlab(rstX, 7, rstW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.dangerWash, fadeA), ZeronDark.withAlpha(ZeronDark.danger, 0.55 * fadeA), 5, 0, rstHov, 12, 2.0, 0, 0.80, 0)
+                        pushText(rstLbl, rstX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.danger, fadeA), fullClip, 0)
+                        registerHit(.fenixResetButton, rstX, 7, rstW, 24, .button, "Reset Fenix CoW overlay")
+                        rightCursorX = rstX - 6
+                    }
+
+                    let difLbl = "Diff"
+                    let difW = atlas.measureWidth(difLbl, style: .sansSmall) + 16
+                    let difX = rightCursorX - difW
+                    if difX >= safeRightOfGrab {
+                        let difHov: Float = currentHoveredHit == .fenixDiffButton ? 0.35 : 0.0
+                        pushSlab(difX, 7, difW, 24, fullClip, ZeronDark.withAlpha(ZeronDark.successWash, fadeA), ZeronDark.withAlpha(ZeronDark.success, 0.55 * fadeA), 5, 0, difHov, 12, 2.0, 0, 0.80, 0)
+                        pushText(difLbl, difX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.success, fadeA), fullClip, 0)
+                        registerHit(.fenixDiffButton, difX, 7, difW, 24, .button, "Show Fenix CoW diff")
+                        rightCursorX = difX - 6
+                    }
+                }
+                let badgeLbl = fenixSandbox.compactBadgeLabel
+                let badgeW = min(max(atlas.measureWidth(badgeLbl, style: .monoStat) + 22, 92), max(92, rightCursorX - safeRightOfGrab))
+                let badgeX = rightCursorX - badgeW
+                if badgeX >= safeRightOfGrab && fenixSandbox.summary.fileCount > 0 {
+                    let badgeHov: Float = currentHoveredHit == .fenixRepoBadge ? 0.35 : 0.0
+                    let bInk = fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.textSecondary
+                    pushSlab(badgeX, 7, badgeW, 24, fullClip, ZeronDark.withAlpha(badgeHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(fenixSandbox.hasDirtyOverlay ? ZeronDark.warning : ZeronDark.border, fadeA), 5, 0, badgeHov, 12, 2.0, 0, 0.82, 0)
+                    let badgeClip = SIMD4<Float>(badgeX + 4, 7, badgeX + badgeW - 4, 31)
+                    pushText(badgeLbl, badgeX + 10, 22.5, .monoStat, ZeronDark.withAlpha(bInk, fadeA), badgeClip, 0)
+                    registerHit(.fenixRepoBadge, badgeX, 7, badgeW, 24, .button, "Fenix OARP1 repo sandbox status")
+                }
             }
         } else {
             let repLbl = "Replay"
@@ -1182,7 +1180,7 @@ extension PureGpuDesktopEngine {
             return
         }
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
-        let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
+        let hasActiveTelemetryBar = (isPluginEnabled(DesktopPluginId.tbench) && minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
         let telemetryBarH: Float = hasActiveTelemetryBar ? 38.0 : 0
         let composerAreaH: Float = max(106, minimalChat.zeronComposerH + 56)
         let streamTop: Float = topH + 10 + telemetryBarH
@@ -1216,6 +1214,11 @@ extension PureGpuDesktopEngine {
             let visU32 = UInt32(max(min(zeronSuite.cmdFilteredItems.count, 8), 1))
             let mv = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, visU32)
             occludeBoxes.append(SIMD4<Float>(mv.x - 2.0, mv.y - 2.0, mv.x + mv.z + 2.0, mv.y + mv.w + 2.0))
+            dimBgForCmd = true
+        }
+        if pluginRegistry.isControlCenterOpen {
+            let pm = computePluginsControlCenterModalRect(vw: vw, vh: vh)
+            occludeBoxes.append(SIMD4<Float>(pm.x - 2.0, pm.y - 2.0, pm.x + pm.z + 2.0, pm.y + pm.w + 2.0))
             dimBgForCmd = true
         }
         if sidebarErgo.openMode == .hidden && sidebarErgo.peekAnim > 0.01 && vw >= CUI3D_SIDEBAR_NARROW_VW_PT {
@@ -1642,7 +1645,7 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        let showFenixStarterChips = (minimalChat.mode == .live && zeratulItems.isEmpty && fenixSandbox.summary.fileCount > 0)
+        let showFenixStarterChips = (isPluginEnabled(DesktopPluginId.fenixSandbox) && minimalChat.mode == .live && zeratulItems.isEmpty && fenixSandbox.summary.fileCount > 0)
         if showFenixStarterChips && !zeronSuite.diffOpen {
             totalContentH += 94
         }
@@ -2106,7 +2109,7 @@ extension PureGpuDesktopEngine {
             )
         }
 
-        // ---- Wave C11: Centered Coax Command Palette Modal (`⌘K`, Topmost Z-Order) ----
+        // ---- Wave C11: Centered Coax Command Palette Modal (`⌘K`) ----
         if zeronSuite.cmdOpen {
             renderZeronCommandPaletteOverlay(
                 vw: vw,
@@ -2117,17 +2120,30 @@ extension PureGpuDesktopEngine {
             )
         }
 
-        // ---- Compact Corner GPU FPS & Frame-Time Micro-HUD Pill ----
-        renderCornerGpuFpsBadge(
-            vw: vw,
-            vh: vh,
-            topH: topH,
-            colRight: canvasCol.col_x + canvasCol.col_w,
-            fadeA: fadeA,
-            fullClip: fullClip,
-            pushSlab: pushSlab,
-            pushText: pushText
-        )
+        // ---- Wave P3: Zero-Core Plugins Control Center Modal (`Cmd+Shift+P` / `/plugins`) ----
+        if pluginRegistry.isControlCenterOpen {
+            renderPluginsControlCenterModal(
+                vw: vw,
+                vh: vh,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
+        }
+
+        // ---- Plugin-Gated Corner GPU FPS & Frame-Time Micro-HUD Pill (`psionic/desktop-perf-hud`) ----
+        if isPluginEnabled(DesktopPluginId.perfHud) {
+            renderCornerGpuFpsBadge(
+                vw: vw,
+                vh: vh,
+                topH: topH,
+                colRight: canvasCol.col_x + canvasCol.col_w,
+                fadeA: fadeA,
+                fullClip: fullClip,
+                pushSlab: pushSlab,
+                pushText: pushText
+            )
+        }
     }
 
     /// Renders a subtle compact Metal GPU FPS & GPU frame-time indicator in the bottom-right corner

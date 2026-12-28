@@ -519,6 +519,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             }
         }
         if event.modifierFlags.contains([.command, .shift]),
+           event.charactersIgnoringModifiers?.lowercased() == "p"
+        {
+            if engine.activeScreen == .minimalChat {
+                wakeMetalLoop()
+                engine.togglePluginsControlCenter()
+                return true
+            }
+        }
+        if event.modifierFlags.contains([.command, .shift]),
            event.charactersIgnoringModifiers?.lowercased() == "o"
         {
             if engine.activeScreen == .onboarding {
@@ -532,6 +541,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             return true
         }
         if event.keyCode == 53 {
+            if engine.activeScreen == .minimalChat && engine.pluginRegistry.isControlCenterOpen {
+                engine.closePluginsControlCenter()
+                return true
+            }
             if engine.activeScreen == .minimalChat && engine.sidebarErgo.renamingSessionId != nil {
                 engine.cancelInlineRename()
                 return true
@@ -1178,6 +1191,8 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outTBenchPickerPng = ""
     var outTBenchBriefPng = ""
     var outSlashMenuPng = ""
+    var outZeroCoreCleanPng = ""
+    var outPluginsModalPng = ""
     var outFenixPng = ""
     var outCmdPalettePng = ""
     var outFileTreePng = ""
@@ -1211,6 +1226,10 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outTBenchBriefPng = args[idx + 1]; idx += 1 }
         case "--out-slash-menu-png":
             if idx + 1 < args.count { outSlashMenuPng = args[idx + 1]; idx += 1 }
+        case "--out-zero-core-clean-png":
+            if idx + 1 < args.count { outZeroCoreCleanPng = args[idx + 1]; idx += 1 }
+        case "--out-plugins-modal-png":
+            if idx + 1 < args.count { outPluginsModalPng = args[idx + 1]; idx += 1 }
         case "--out-fenix-png":
             if idx + 1 < args.count { outFenixPng = args[idx + 1]; idx += 1 }
         case "--out-cmd-palette-png":
@@ -1633,6 +1652,11 @@ private func runSelfTest(args: [String]) -> Int32 {
     var minimalChatOk = false
     var minimalSidebarOk = false
     if let mcEng = PureGpuDesktopEngine(dpr: dpr) {
+        let tmpMcLedger = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-mc-ledger-\(UUID().uuidString).json").path
+        defer { try? FileManager.default.removeItem(atPath: tmpMcLedger) }
+        mcEng.pluginRegistry.ledgerPathOverride = tmpMcLedger
+        mcEng.pluginRegistry.enableAllUiPluginsForTesting()
         mcEng.windowTrafficLightsInsetPt = 68
         let autoCfg = DesktopLaunchConfig.parse(args: ["--screen", "onboarding", "--mode", "demo"], env: [:])
         mcEng.configureLaunch(autoCfg)
@@ -1862,7 +1886,51 @@ private func runSelfTest(args: [String]) -> Int32 {
                 liveTableParsedOk &&
                 liveCopyOk
 
-            // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip!
+            // Verify Zero-Core default clean boot + live plugin toggling + Bare Model Mode
+            let tmpZcLedger = FileManager.default.temporaryDirectory
+                .appendingPathComponent("psionic-zc-ledger-\(UUID().uuidString).json").path
+            defer { try? FileManager.default.removeItem(atPath: tmpZcLedger) }
+            liveMc.pluginRegistry.ledgerPathOverride = tmpZcLedger
+            liveMc.pluginRegistry.resetDefaults(persist: false)
+            liveMc.reconcileUiAfterPluginChange()
+
+            let cleanRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 4)
+            let defaultTBenchHidden = liveMc.rect(for: .tbenchChip).isEmpty && liveMc.rect(for: .minimalSidebarNav(2)).isEmpty
+            let defaultFenixHidden = liveMc.rect(for: .fenixRepoBadge).isEmpty && liveMc.rect(for: .minimalSidebarNav(3)).isEmpty && liveMc.rect(for: .fenixDemoChip(0)).isEmpty
+            let defaultTriageHidden = liveMc.rect(for: .minimalSidebarTriage(0)).isEmpty
+            let defaultFilesHidden = liveMc.rect(for: .zeronSidebarTab(1)).isEmpty && liveMc.rect(for: .zeronDiffToggleButton).isEmpty
+            let defaultSplitHidden = liveMc.rect(for: .zeronSplitToggleButton).isEmpty
+            let defaultPluginsNavPresent = !liveMc.rect(for: .minimalSidebarNav(4)).isEmpty
+            liveMc.syncComposerState(text: "/", selection: NSRange(location: 1, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let defaultSlashNoTBench = liveMc.slashMenu.isOpen &&
+                !liveMc.slashMenu.filteredCommands.contains(where: { $0.id == "tbench" }) &&
+                liveMc.slashMenu.filteredCommands.contains(where: { $0.id == "plugins" })
+            liveMc.syncComposerState(text: "", selection: NSRange(location: 0, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            if !outZeroCoreCleanPng.isEmpty, let cleanRender {
+                try? writeBGRA8ToPNG(rawBGRA: cleanRender.rawBGRA, widthPx: cleanRender.widthPx, heightPx: cleanRender.heightPx, outPath: outZeroCoreCleanPng)
+            }
+
+            // Open Plugins Control Center modal -> capture PNG -> test Bare Model Mode -> reset -> enable oa-tbench
+            liveMc.openPluginsControlCenter()
+            let pluginsRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
+            let pluginsModalOk = liveMc.pluginRegistry.isControlCenterOpen && !liveMc.pluginRegistry.controlCenterRect.isEmpty && !liveMc.rect(for: .pluginToggleRow(DesktopPluginId.tbench)).isEmpty
+            if !outPluginsModalPng.isEmpty, let pluginsRender {
+                try? writeBGRA8ToPNG(rawBGRA: pluginsRender.rawBGRA, widthPx: pluginsRender.widthPx, heightPx: pluginsRender.heightPx, outPath: outPluginsModalPng)
+            }
+            liveMc.disableAllDesktopPlugins()
+            liveMc.closePluginsControlCenter()
+            liveMc.syncComposerState(text: "/", selection: NSRange(location: 1, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            let bareIds = Set(liveMc.slashMenu.filteredCommands.map(\.id))
+            let bareModelSlashOk = liveMc.pluginRegistry.bareModelMode && bareIds == Set(["plugins", "exit"])
+            liveMc.resetDesktopPluginsToDefaults()
+            liveMc.toggleDesktopPlugin(id: DesktopPluginId.tbench)
+            let tbenchEnabledOk = liveMc.isPluginEnabled(DesktopPluginId.tbench)
+            let zeroCoreOk = defaultTBenchHidden && defaultFenixHidden && defaultTriageHidden && defaultFilesHidden && defaultSplitHidden && defaultPluginsNavPresent && defaultSlashNoTBench && pluginsModalOk && bareModelSlashOk && tbenchEnabledOk
+
+            // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip (now that oa-tbench is enabled!)
             liveMc.syncComposerState(text: "/tbench", selection: NSRange(location: 7, length: 0), focused: true)
             liveMc.handleComposerTextChangedForTBench()
             let fallbackTasks = liveMc.tbenchWorkbench.catalog.tasks.map { t -> TBenchWorkbenchTask in
@@ -1989,7 +2057,7 @@ Verify your output passes all checks before finishing.
             // Verify OpenAgents Desktop slash command preview box above composer (`/`, `/mo`, selection & fill)
             liveMc.syncComposerState(text: "/", selection: NSRange(location: 1, length: 0), focused: true)
             liveMc.handleComposerTextChangedForTBench()
-            let slashOpenAllOk = liveMc.slashMenu.isOpen && liveMc.slashMenu.filteredCommands.count >= 12
+            let slashOpenAllOk = liveMc.slashMenu.isOpen && liveMc.slashMenu.filteredCommands.count >= 6 && liveMc.slashMenu.filteredCommands.contains(where: { $0.id == "tbench" })
             let slashRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
             if !outSlashMenuPng.isEmpty, let slashRender {
                 try? writeBGRA8ToPNG(rawBGRA: slashRender.rawBGRA, widthPx: slashRender.widthPx, heightPx: slashRender.heightPx, outPath: outSlashMenuPng)
@@ -2016,7 +2084,7 @@ Verify your output passes all checks before finishing.
             if !outTBenchPickerPng.isEmpty, let tbRender {
                 try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
             }
-            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefScrollOk && briefToggleOk && slashMenuOk && newChatFocusOk && (tbRender != nil)
+            liveMinimalOk = liveMinimalOk && zeroCoreOk && tbPickerOk && outsideDismissOk && briefScrollOk && briefToggleOk && slashMenuOk && newChatFocusOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk
@@ -2027,7 +2095,10 @@ Verify your output passes all checks before finishing.
     if let wxEng = PureGpuDesktopEngine(dpr: dpr) {
         let tmpWxRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("psionic-desktop-fenix-selftest-\(UUID().uuidString)", isDirectory: true)
+        let tmpWxLedger = tmpWxRoot.appendingPathComponent("trust-ledger.json").path
         defer { try? FileManager.default.removeItem(at: tmpWxRoot) }
+        wxEng.pluginRegistry.ledgerPathOverride = tmpWxLedger
+        wxEng.pluginRegistry.setEnabled(DesktopPluginId.fenixSandbox, enabled: true)
         wxEng.fenixSandbox = DesktopFenixSandbox(
             workspacesRoot: tmpWxRoot.appendingPathComponent("workspaces", isDirectory: true),
             cachesRoot: tmpWxRoot.appendingPathComponent("repo-packs", isDirectory: true),
@@ -2086,6 +2157,11 @@ Verify your output passes all checks before finishing.
     // 3f. Verify Wave C11 (#15117) Coax Zeron ZGX Component Suite (Command Palette, File Tree, Diff Viewer, Split Panes, Tail Streaming)
     var zeronSuiteOk = false
     if let zcEng = PureGpuDesktopEngine(dpr: dpr) {
+        let tmpZcLedger = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-c11-ledger-\(UUID().uuidString).json").path
+        defer { try? FileManager.default.removeItem(atPath: tmpZcLedger) }
+        zcEng.pluginRegistry.ledgerPathOverride = tmpZcLedger
+        zcEng.pluginRegistry.enableAllUiPluginsForTesting()
         zcEng.windowTrafficLightsInsetPt = 68
         zcEng.enterMinimalChat(mode: .demo, startDemoScript: false)
         zcEng.appendMinimalUserMessage("Audit Wave C11 Coax Zeron ZGX components on Metal.")
@@ -2239,8 +2315,15 @@ Verify your output passes all checks before finishing.
     if let eEng = PureGpuDesktopEngine(dpr: dpr) {
         let tmpLayoutPath = FileManager.default.temporaryDirectory
             .appendingPathComponent("psionic-c12-layout-\(UUID().uuidString).json").path
-        defer { try? FileManager.default.removeItem(atPath: tmpLayoutPath) }
+        let tmpErgoLedger = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-c12-ledger-\(UUID().uuidString).json").path
+        defer {
+            try? FileManager.default.removeItem(atPath: tmpLayoutPath)
+            try? FileManager.default.removeItem(atPath: tmpErgoLedger)
+        }
         eEng.sidebarErgo.layoutPathOverride = tmpLayoutPath
+        eEng.pluginRegistry.ledgerPathOverride = tmpErgoLedger
+        eEng.pluginRegistry.enableAllUiPluginsForTesting()
         eEng.windowTrafficLightsInsetPt = 68
         eEng.enterMinimalChat(mode: .demo, startDemoScript: false)
         eEng.appendMinimalUserMessage("Verify Wave C12 Pure-GPU Left Sidebar Ergonomics across all 6 Coax #authority subsystems.")

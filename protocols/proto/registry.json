@@ -3624,6 +3624,26 @@
         "evals/zealot-gate/receipts/lane2-dragoon-eval-v2-bench.json"
       ],
       "note": "Non-blocking Dragoon-Eval 300M v2 ATIF-v2.0 post-turn regression test synthesis and Vitest execution receipt profile (#15072)."
+    },
+    {
+      "id": "openagents.desktop.plugins.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/desktop-plugins-v1.json",
+      "codec": "protocols/proto/coder/desktop-plugins-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-plugins-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/core-plugin-catalog.ts",
+        "apps/psionic-code/src/server/pluginRoutes.ts",
+        "apps/psionic-desktop/macos/Sources/PureGpuPluginRegistry.swift",
+        "apps/psionic-desktop/linux/src/DesktopEngine.cpp"
+      ],
+      "tests": [
+        "protocols/proto/coder/desktop-plugins-v1.json",
+        "apps/psionic-code/tests/daemon-plugin-routes.test.ts"
+      ],
+      "note": "Loopback daemon GET /api/plugins and POST /api/plugins/{toggle,disable-all,reset-defaults} Zero-Core plugin snapshot for Psionic Code Desktop (macOS & Linux)."
     }
   ]
 }

@@ -50,7 +50,105 @@ export const DOMAIN_FIRST_PARTY_PLUGIN_IDS = {
 export type DomainFirstPartyPluginId =
   (typeof DOMAIN_FIRST_PARTY_PLUGIN_IDS)[keyof typeof DOMAIN_FIRST_PARTY_PLUGIN_IDS]
 
-export type AnyFirstPartyPluginId = BundledCorePluginId | DomainFirstPartyPluginId
+/**
+ * First-party toggleable Desktop UI & workbench plugins (`defaultEnabled: false` — opt-in).
+ * Disabling any of these removes 100% of its chrome, chips, sidebar rows, slash commands,
+ * and Command Palette entries from `apps/psionic-desktop` (macOS & Linux).
+ */
+export const DESKTOP_PLUGINS_SCHEMA = "openagents.desktop.plugins.v1" as const
+
+export const DESKTOP_UI_PLUGIN_IDS = {
+  tbench: "psionic/oa-tbench",
+  fenixSandbox: "psionic/oa-fenix-sandbox",
+  files: "psionic/desktop-files",
+  split: "psionic/desktop-split",
+  triage: "psionic/desktop-triage",
+  voice: "psionic/oa-voice",
+  perfHud: "psionic/desktop-perf-hud"
+} as const
+
+export type DesktopUiPluginId = (typeof DESKTOP_UI_PLUGIN_IDS)[keyof typeof DESKTOP_UI_PLUGIN_IDS]
+
+export interface DesktopUiPluginSpec {
+  readonly pluginId: DesktopUiPluginId
+  readonly name: string
+  readonly title: string
+  readonly description: string
+  readonly defaultEnabled: boolean
+  readonly startupEstimatedTokens: number
+}
+
+export const DESKTOP_UI_PLUGIN_SPECS: ReadonlyArray<DesktopUiPluginSpec> = [
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.tbench,
+    name: "oa-tbench",
+    title: "Terminal-Bench",
+    description: "Container benchmark workbench, /tbench picker, task brief, and live verifier.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.fenixSandbox,
+    name: "oa-fenix-sandbox",
+    title: "Fenix CoW Sandbox",
+    description: "OARP1 repository sandbox badge, CoW diff/reset bar, and starter prompts.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.files,
+    name: "desktop-files",
+    title: "File Tree & Diff",
+    description: "Sidebar Files tab, workspace file tree, and unified/split diff viewer.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.split,
+    name: "desktop-split",
+    title: "Split Panes",
+    description: "Binary split chat panes and draggable sash layout (/split, Cmd+D).",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.triage,
+    name: "desktop-triage",
+    title: "Thread Triage",
+    description: "Six-state sidebar urgency filter grid (All, Input, Review, Work, Done, Arch).",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.voice,
+    name: "oa-voice",
+    title: "Voice Input",
+    description: "Composer microphone control and live voice spectrum ribbon.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.perfHud,
+    name: "desktop-perf-hud",
+    title: "GPU Perf HUD",
+    description: "Corner FPS and GPU frame-time telemetry overlay.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 0
+  }
+]
+
+const DESKTOP_UI_PLUGIN_ID_SET: ReadonlySet<string> = new Set<string>(
+  DESKTOP_UI_PLUGIN_SPECS.map((s) => s.pluginId)
+)
+
+export function isDesktopUiPluginId(pluginId: string): pluginId is DesktopUiPluginId {
+  return DESKTOP_UI_PLUGIN_ID_SET.has(pluginId.trim().toLowerCase())
+}
+
+export type AnyFirstPartyPluginId =
+  | BundledCorePluginId
+  | DomainFirstPartyPluginId
+  | DesktopUiPluginId
 
 export interface CanonicalCorePluginSpec {
   readonly pluginId: BundledCorePluginId

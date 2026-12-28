@@ -25,6 +25,7 @@ import {
   validateNipRunRecordV1,
   type NipRunRecordV1
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import { isDesktopUiPluginId } from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { isVirtualBundledPluginId, listVirtualBundledCorePlugins } from "./bundledCoreCatalog.ts"
 
 export { isVirtualBundledPluginId }
@@ -367,7 +368,8 @@ export function setHostPluginEnablement(
   if (
     input.enabled &&
     !current.installed[input.pluginId] &&
-    !isVirtualBundledPluginId(input.pluginId)
+    !isVirtualBundledPluginId(input.pluginId) &&
+    !isDesktopUiPluginId(input.pluginId)
   ) {
     throw new PluginTrustStoreError({
       reason: "plugin_not_installed",
@@ -461,7 +463,11 @@ export function resetDefaultPluginEnablement(
   const current = loadHostTrustLedger(options)
   const virtualIds = new Set(listVirtualBundledCorePlugins().map((p) => p.pluginId as string))
   const isDefaultEntry = (id: string): boolean =>
-    virtualIds.has(id) || id.startsWith("psionic/core-") || id.startsWith("psionic/oa-")
+    virtualIds.has(id) ||
+    isDesktopUiPluginId(id) ||
+    id.startsWith("psionic/core-") ||
+    id.startsWith("psionic/oa-") ||
+    id.startsWith("psionic/desktop-")
   const nextEnabled = current.scopedRules.user.enabled.filter((id) => !isDefaultEntry(id))
   const nextDisabled = current.scopedRules.user.disabled.filter((id) => !isDefaultEntry(id))
   const { disableAllDefaults: _omitted, ...rest } = current

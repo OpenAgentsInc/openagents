@@ -120,6 +120,12 @@ enum class HitKind {
     ErgoRowOverflowAct,
     ErgoSettingsItem,
     ErgoSettingsClose,
+    PluginsOpenButton,
+    PluginsModalClose,
+    PluginsDisableAll,
+    PluginsResetDefaults,
+    PluginsFilterTab,
+    PluginToggleRow,
 };
 
 struct HitEntry {
@@ -211,6 +217,27 @@ struct SlashCommandEntry {
     std::string usage;
     std::string description;
     bool insertsWithSpace = false;
+    std::string ownerPluginId;
+};
+
+struct DesktopPluginDescriptor {
+    std::string id;
+    std::string title;
+    std::string summary;
+    bool isUi = false;
+    bool defaultEnabled = false;
+};
+
+struct DesktopPluginState {
+    std::set<std::string> enabledIds;
+    std::set<std::string> disabledIds;
+    bool disableAllDefaults = false;
+    std::string ledgerPathOverride;
+    bool modalOpen = false;
+    int modalFilter = 0; // 0 = All, 1 = UI & Workspace, 2 = Core Tools
+    float modalScrollY = 0.0f;
+    float modalMaxScrollY = 0.0f;
+    RectF modalRect{};
 };
 
 struct ZeronDiffRowMeta {
@@ -495,6 +522,24 @@ public:
     bool saveLayoutAtomicSync() const;
     void setLayoutPathOverride(const std::string &path) { sidebar_.layoutPathOverride = path; }
 
+    // Zero-Core Plugin Registry & Plugins Control Center
+    bool isPluginEnabled(const std::string &pluginId) const;
+    bool isBareModelMode() const;
+    int enabledPluginCount() const;
+    int totalPluginCount() const;
+    void togglePlugin(const std::string &pluginId);
+    void setPluginEnabled(const std::string &pluginId, bool enabled);
+    void disableAllPlugins();
+    void resetDefaultPlugins();
+    void enableAllUiPluginsForTesting();
+    void setPluginLedgerPathOverride(const std::string &path);
+    bool isPluginsModalOpen() const { return plugins_.modalOpen; }
+    void togglePluginsModal();
+    void closePluginsModal();
+    void setPluginsModalFilter(int filterIdx);
+    const std::vector<SlashCommandEntry> &slashFilteredCommands() const { return slashFiltered_; }
+    void reconcileUiAfterPluginChange();
+
     // Composer editing (UTF-8 byte cursor + selection)
     void composerInsertText(const std::string &utf8);
     void composerBackspace();
@@ -637,6 +682,13 @@ private:
         float vw, float vh,
         std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
     );
+    void loadPluginLedgerFastSync();
+    void savePluginLedgerAtomicSync() const;
+    std::vector<DesktopPluginDescriptor> filteredPluginDescriptors() const;
+    void renderPluginsControlCenterModal(
+        float vw, float vh,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
     void updateSlashMenuForComposer();
     float computeSlashPopoverHeight(float vh) const;
     void renderSlashCommandPopover(
@@ -687,6 +739,7 @@ private:
     // Minimal chat & Coax C11 sidebar + Wave C11 Zeron suite state
     SidebarState sidebar_{};
     ZeronSuiteState zeronSuite_{};
+    DesktopPluginState plugins_{};
     std::vector<MinimalMessage> minimalMessages_;
     float minimalScrollY_ = 0.0f;
     float minimalMaxScrollY_ = 0.0f;

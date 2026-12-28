@@ -99,6 +99,12 @@ final class PureGpuDesktopEngine {
         case zeronJumpLatest
         case zeronPopoverAction(Int)
         case zeronSlashCommandRow(Int)
+        case pluginsOpenButton
+        case pluginsModalClose
+        case pluginsDisableAll
+        case pluginsResetDefaults
+        case pluginsFilterTab(Int)
+        case pluginToggleRow(String)
         case zeronCodeWrap(Int)
         case zeronActivityGroup(String)
         case tbenchChip
@@ -191,6 +197,12 @@ final class PureGpuDesktopEngine {
             case .zeronJumpLatest: return "zeronJumpLatest"
             case .zeronPopoverAction(let i): return "zeronPopoverAction_\(i)"
             case .zeronSlashCommandRow(let i): return "zeronSlashCommandRow_\(i)"
+            case .pluginsOpenButton: return "pluginsOpenButton"
+            case .pluginsModalClose: return "pluginsModalClose"
+            case .pluginsDisableAll: return "pluginsDisableAll"
+            case .pluginsResetDefaults: return "pluginsResetDefaults"
+            case .pluginsFilterTab(let i): return "pluginsFilterTab_\(i)"
+            case .pluginToggleRow(let id): return "pluginToggleRow_\(id)"
             case .zeronCodeWrap(let i): return "zeronCodeWrap_\(i)"
             case .zeronActivityGroup(let k): return "zeronActivityGroup_\(k)"
             case .tbenchChip: return "tbenchChip"
@@ -367,6 +379,7 @@ final class PureGpuDesktopEngine {
     /// Invoked whenever async background hydration, daemon SSE, or stack updates dirty the GPU scene.
     var onNeedsRedraw: (() -> Void)? = nil
     let tbenchWorkbench = TBenchWorkbenchPickerState()
+    let pluginRegistry = PureGpuPluginRegistryState()
     let slashMenu = PureGpuSlashMenuState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
     let loadedPrecompiledMetallib: Bool
@@ -1027,6 +1040,15 @@ final class PureGpuDesktopEngine {
     @discardableResult
     func handleMouseDown(at pt: CGPoint) -> HitTarget {
         let hit = hitTest(pt)
+        if activeScreen == .minimalChat && pluginRegistry.isControlCenterOpen {
+            if !pluginRegistry.controlCenterRect.contains(pt) {
+                closePluginsControlCenter()
+                activeHit = .none
+                return .none
+            }
+            activeHit = hit
+            return hit
+        }
         if activeScreen == .minimalChat && zeronSuite.cmdOpen {
             if !zeronSuite.cmdModalRect.contains(pt) {
                 closeCommandPalette()
@@ -1269,6 +1291,21 @@ final class PureGpuDesktopEngine {
             handleZeronPopoverAction(index: idx)
         case .zeronSlashCommandRow(let idx):
             _ = applySlashCommandSelection(at: idx, fillOnly: false)
+        case .pluginsOpenButton:
+            openPluginsControlCenter()
+        case .pluginsModalClose:
+            closePluginsControlCenter()
+        case .pluginsDisableAll:
+            disableAllDesktopPlugins()
+        case .pluginsResetDefaults:
+            resetDesktopPluginsToDefaults()
+        case .pluginsFilterTab(let raw):
+            if let cat = DesktopPluginCategory(rawValue: raw) {
+                pluginRegistry.controlCenterFilter = cat
+                pluginRegistry.controlCenterScrollY = 0
+            }
+        case .pluginToggleRow(let pluginId):
+            toggleDesktopPlugin(id: pluginId)
         case .zeronCodeWrap(let slot):
             minimalChat.toggleCodeWrap(slot: slot)
         case .zeronActivityGroup(let groupKey):
@@ -1485,6 +1522,13 @@ final class PureGpuDesktopEngine {
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
         if activeScreen == .minimalChat {
+            if pluginRegistry.isControlCenterOpen && pluginRegistry.controlCenterRect.contains(pt) {
+                if pluginRegistry.controlCenterMaxScrollY > 0.5 {
+                    let nextP = pluginRegistry.controlCenterScrollY - deltaYPt
+                    pluginRegistry.controlCenterScrollY = max(0, min(pluginRegistry.controlCenterMaxScrollY, nextP))
+                }
+                return
+            }
             // Route wheel/trackpad scroll to the Diff Viewer when open and hovered
             if zeronSuite.diffOpen && zeronSuite.diffPanelRect.contains(pt) {
                 let nextD = zeronSuite.diffScrollY - Int64(deltaYPt.rounded())

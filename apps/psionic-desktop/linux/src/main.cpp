@@ -274,6 +274,41 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
     renderOffscreenFrames(engine, vpW, vpH, dpr, 8, onbDoneCap);
     if (!outOnbDonePng.empty()) GlRenderer::writeRgbaToPng(onbDoneCap, outOnbDonePng);
 
+    // Verify Zero-Core defaults (opt-in UI plugins OFF, Bare Model Mode keeps only /plugins & /exit, toggle live)
+    bool zeroCoreOk = false;
+    {
+        std::string tmpLedger = "/tmp/psionic-linux-selftest-ledger-" + std::to_string(::getpid()) + ".json";
+        std::remove(tmpLedger.c_str());
+        engine.setPluginLedgerPathOverride(tmpLedger);
+        engine.enterMinimalChat(DesktopRunMode::Live, false);
+        OffscreenCapture cleanCap;
+        renderOffscreenFrames(engine, vpW, vpH, dpr, 4, cleanCap);
+        bool defOffOk = !engine.isPluginEnabled("psionic/oa-tbench") &&
+                        !engine.isPluginEnabled("psionic/oa-fenix-sandbox") &&
+                        !engine.isPluginEnabled("psionic/desktop-files") &&
+                        !engine.isPluginEnabled("psionic/desktop-split") &&
+                        !engine.isPluginEnabled("psionic/desktop-triage") &&
+                        engine.rectForHit(HitKind::MinimalSidebarTriage, 0).w == 0.0f &&
+                        engine.rectForHit(HitKind::ZeronSidebarTab, 1).w == 0.0f &&
+                        engine.rectForHit(HitKind::MinimalSidebarNav, 4).w > 0.0f;
+        engine.togglePluginsModal();
+        OffscreenCapture plugCap;
+        renderOffscreenFrames(engine, vpW, vpH, dpr, 3, plugCap);
+        bool modalOk = engine.isPluginsModalOpen() && engine.rectForHit(HitKind::PluginsDisableAll, 0).w > 0.0f;
+        engine.disableAllPlugins();
+        engine.closePluginsModal();
+        engine.composerClear();
+        engine.composerInsertText("/");
+        bool bareOk = engine.isBareModelMode() && engine.slashFilteredCommands().size() == 2;
+        engine.composerClear();
+        engine.resetDefaultPlugins();
+        engine.togglePlugin("psionic/oa-tbench");
+        bool togOk = engine.isPluginEnabled("psionic/oa-tbench");
+        zeroCoreOk = defOffOk && modalOk && bareOk && togOk;
+        engine.enableAllUiPluginsForTesting();
+        std::remove(tmpLedger.c_str());
+    }
+
     // Verify Minimal Chat showcase screen & Coax C11 Collapsible Left Sidebar
     engine.enterMinimalChat(DesktopRunMode::Demo, true);
     OffscreenCapture minCap;
@@ -408,7 +443,8 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         onbOk &&
         minChatOk &&
         minimalSidebarOk &&
-        zeronSuiteOk;
+        zeronSuiteOk &&
+        zeroCoreOk;
 
     char jsonBuf[4096];
     std::snprintf(
@@ -1134,6 +1170,12 @@ int main(int argc, char **argv) {
 
                     if (ctrl && key == SDLK_Q) {
                         running = false;
+                    } else if (ctrl && shift && key == SDLK_P) {
+                        engine.togglePluginsModal();
+                    } else if (engine.isPluginsModalOpen()) {
+                        if (key == SDLK_ESCAPE) {
+                            engine.closePluginsModal();
+                        }
                     } else if (ctrl && key == SDLK_K) {
                         engine.toggleCommandPalette();
                     } else if (engine.isCommandPaletteOpen()) {

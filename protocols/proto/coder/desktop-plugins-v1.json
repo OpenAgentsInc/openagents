@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "openagents.desktop.plugins.v1",
+  "title": "OpenAgents Desktop Zero-Core Plugins Snapshot v1",
+  "type": "object",
+  "required": ["schema", "ledgerPath", "bareModelMode", "enabledPluginIds", "plugins"],
+  "properties": {
+    "schema": { "const": "openagents.desktop.plugins.v1" },
+    "ledgerPath": { "type": "string" },
+    "bareModelMode": { "type": "boolean" },
+    "enabledPluginIds": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pluginId",
+          "name",
+          "title",
+          "category",
+          "description",
+          "trustTier",
+          "defaultEnabled",
+          "enabled",
+          "startupEstimatedTokens"
+        ],
+        "properties": {
+          "pluginId": { "type": "string" },
+          "name": { "type": "string" },
+          "title": { "type": "string" },
+          "category": { "enum": ["desktop-ui", "core", "installed"] },
+          "description": { "type": "string" },
+          "trustTier": { "type": "string" },
+          "defaultEnabled": { "type": "boolean" },
+          "enabled": { "type": "boolean" },
+          "startupEstimatedTokens": { "type": "number" }
+        }
+      }
+    }
+  }
+}
