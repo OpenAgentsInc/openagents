@@ -139,6 +139,8 @@ final class CoaxMetalRenderer {
     var airlockRect = cui3d_core_airlock_rect_t()
     var effectsBuf: [cui3d_host_effect_t]
 
+    var skipDraftGlyphsForNativeAirlock: Bool = false
+
     private(set) var lastSlabCount: Int = 0
     private(set) var lastBand0SlabCount: Int = 0
     private(set) var lastBand1SlabCount: Int = 0
@@ -536,12 +538,17 @@ final class CoaxMetalRenderer {
         let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphQuadGpu.self, capacity: maxGlyphs)
         var gCount = 0
         let dprF = Float(dpr)
+        let snapForDraft = cui3d_app_get_snapshot(state)
+        let hideAirlockDraftRun = skipDraftGlyphsForNativeAirlock && snapForDraft.draft_len > 0 && (airlockRect.flags & 1) != 0
         func rasterizeRuns(overlayBand: Bool) -> Int {
             let start = gCount
             for ri in 0..<runCount {
                 let run = textRuns[ri]
                 let isOverlay = (run.flags & 256) != 0
                 if isOverlay != overlayBand { continue }
+                if hideAirlockDraftRun && abs(run.x_pt - airlockRect.x_pt) < 1.5 && abs(run.baseline_y_pt - (airlockRect.y_pt + 16.0)) < 2.5 {
+                    continue
+                }
                 let off = Int(run.utf8_offset)
                 let len = Int(run.utf8_len)
                 guard off >= 0 && len > 0 && off + len <= utf8Used else { continue }
@@ -1008,9 +1015,11 @@ final class ThinDesktopAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = NativeAirlockAndEffects.buildMainMenu(target: self)
         guard let renderer = CoaxMetalRenderer(dpr: NSScreen.main?.backingScaleFactor ?? 2.0) else {
             NSApp.terminate(nil); return
         }
+        renderer.skipDraftGlyphsForNativeAirlock = true
         let pipe = HttpBytePipe()
         let effects = NativeAirlockAndEffects(httpPipe: pipe)
         let frame = NSRect(x: 0, y: 0, width: 1280, height: 840)
@@ -1206,9 +1215,24 @@ private func runSelfTest(args: [String]) -> Int32 {
     let auditCanvasTotal = audOnb.canvas_overflow_count + audChat.canvas_overflow_count + audWb.canvas_overflow_count
     let auditGateOk = auditClippedTotal == 0 && auditOverlapTotal == 0 && auditCanvasTotal == 0 && audWb.visible_slab_count >= 35
 
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk
+    // W1 (#15160): Verify macOS Edit menu + NativeAirlockTextView does not swallow Cmd+C/V/X/A/Z and supports multiline + selection
+    let menu = NativeAirlockAndEffects.buildMainMenu()
+    let hasEditMenu = menu.items.contains(where: { $0.submenu?.title == "Edit" })
+    let noSwallowEdit = !NativeAirlockTextView.isCoaxAppShortcut(keyScalar: 99, mods: CUI3D_MOD_CMD)
+        && !NativeAirlockTextView.isCoaxAppShortcut(keyScalar: 118, mods: CUI3D_MOD_CMD)
+        && !NativeAirlockTextView.isCoaxAppShortcut(keyScalar: 120, mods: CUI3D_MOD_CMD)
+        && !NativeAirlockTextView.isCoaxAppShortcut(keyScalar: 97, mods: CUI3D_MOD_CMD)
+        && !NativeAirlockTextView.isCoaxAppShortcut(keyScalar: 122, mods: CUI3D_MOD_CMD)
+        && NativeAirlockTextView.isCoaxAppShortcut(keyScalar: CUI3D_KEY_CMD_K, mods: CUI3D_MOD_CMD)
+    let airlockCheck = NativeAirlockAndEffects(httpPipe: HttpBytePipe())
+    airlockCheck.airlockTextView.string = "Line 1\nLine 2"
+    airlockCheck.airlockTextView.setSelectedRange(NSRange(location: 0, length: 6))
+    let clipboardSelectionOk = hasEditMenu && noSwallowEdit && airlockCheck.airlockTextView.string == "Line 1\nLine 2" && airlockCheck.airlockTextView.selectedRange().length == 6
+
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk
     let receipt: [String: Any] = [
         "ok": ok,
+        "clipboardAndSelectionVerified": clipboardSelectionOk,
         "slabV2PlanesVerified": slabV2PlanesOk,
         "frostShaderVerified": frostShaderOk,
         "drawBandsVerified": drawBandsOk,

@@ -1,39 +1,157 @@
 import AppKit
+import CoreText
 import Foundation
 
-// MARK: - Thin Native IME InputAirlock, A11y Mirror & Host Effect Executor (Wave TD-2 #15151)
-// Translates AppKit IME/keyboard/clipboard/cursor/A11y syscalls 1:1 with Coax `cui3d_app_*`.
+// MARK: - Thin Native Multiline IME InputAirlock, Clipboard, Menu Bar & Host Effect Executor (#15160 W1)
+// Translates AppKit IME/keyboard/clipboard/selection/cursor/A11y syscalls 1:1 with Coax `cui3d_app_*`.
 
 @MainActor
-final class NativeAirlockField: NSTextField {
-    var onKeyAction: ((UInt32, UInt32) -> Bool)?
+final class NativeAirlockTextView: NSTextView {
+    var onAppShortcut: ((UInt32, UInt32) -> Bool)?
+    var onSubmitPrompt: (() -> Void)?
+    var onEscapeKey: (() -> Void)?
+    var onArrowNav: ((UInt32) -> Bool)?
+    var onTabKey: ((UInt32) -> Bool)?
+    var onDraftChanged: ((String) -> Void)?
+
+    /// Returns true ONLY for explicit Coax app shortcuts; NEVER swallows Cmd+C/V/X/A/Z/Q/W/M/H.
+    static func isCoaxAppShortcut(keyScalar: UInt32, mods: UInt32) -> Bool {
+        if (mods & CUI3D_MOD_CMD) == 0 { return false }
+        let hasShift = (mods & CUI3D_MOD_SHIFT) != 0
+        switch keyScalar {
+        case CUI3D_KEY_CMD_K, CUI3D_KEY_CMD_N, CUI3D_KEY_CMD_D, CUI3D_KEY_CMD_BSLSH:
+            return !hasShift
+        case CUI3D_KEY_CMD_P:
+            return hasShift
+        case 102: // 'f' -> Cmd+F Find bar
+            return !hasShift
+        default:
+            return false
+        }
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var mods: UInt32 = (flags.contains(.command) ? CUI3D_MOD_CMD : 0) | (flags.contains(.shift) ? CUI3D_MOD_SHIFT : 0)
+        let mods: UInt32 = (flags.contains(.command) ? CUI3D_MOD_CMD : 0) | (flags.contains(.shift) ? CUI3D_MOD_SHIFT : 0)
         if event.keyCode == 48 && flags.contains(.shift) {
-            if onKeyAction?(CUI3D_KEY_TAB, CUI3D_MOD_SHIFT) == true { return true }
+            if onTabKey?(CUI3D_MOD_SHIFT) == true { return true }
         }
-        if (mods & CUI3D_MOD_CMD) != 0, let first = event.charactersIgnoringModifiers?.lowercased().unicodeScalars.first {
-            if onKeyAction?(first.value, mods) == true { return true }
+        if (mods & CUI3D_MOD_CMD) != 0,
+           let first = event.charactersIgnoringModifiers?.lowercased().unicodeScalars.first
+        {
+            if Self.isCoaxAppShortcut(keyScalar: first.value, mods: mods) {
+                if onAppShortcut?(first.value, mods) == true { return true }
+            }
+            // Explicit responder dispatch for standard Edit commands so Cmd+C/V/X/A/Z always work
+            // even in headless/embedded contexts before menu routing.
+            let hasShift = flags.contains(.shift)
+            switch first.value {
+            case 99 where !hasShift: // Cmd+C
+                copy(nil); return true
+            case 118 where !hasShift: // Cmd+V
+                paste(nil); return true
+            case 120 where !hasShift: // Cmd+X
+                cut(nil); return true
+            case 97 where !hasShift: // Cmd+A
+                selectAll(nil); return true
+            case 122 where !hasShift: // Cmd+Z
+                undoManager?.undo(); onDraftChanged?(string); return true
+            case 122 where hasShift: // Cmd+Shift+Z
+                undoManager?.redo(); onDraftChanged?(string); return true
+            default:
+                break
+            }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty
+        {
+            let refs = urls.map { "@\($0.path)" }.joined(separator: " ") + " "
+            insertText(refs, replacementRange: selectedRange())
+            onDraftChanged?(string)
+            return
+        }
+        // Always paste plain text so formatted HTML/RTF from browsers/IDEs never corrupts Psionic typography.
+        pasteAsPlainText(sender)
+        onDraftChanged?(string)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Return / Numpad Enter: Shift+Enter inserts a multiline newline; plain Enter submits prompt
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if flags.contains(.shift) {
+                super.insertNewline(nil)
+                onDraftChanged?(string)
+                return
+            }
+            if !hasMarkedText() {
+                onSubmitPrompt?()
+                return
+            }
+        }
+        if event.keyCode == 53 && !hasMarkedText() { // Escape
+            onEscapeKey?()
+            return
+        }
+        if event.keyCode == 48 && !hasMarkedText() { // Tab / Shift+Tab
+            let tabMods: UInt32 = flags.contains(.shift) ? CUI3D_MOD_SHIFT : 0
+            if onTabKey?(tabMods) == true { return }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func moveUp(_ sender: Any?) {
+        if string.isEmpty || !string.contains("\n") {
+            if onArrowNav?(CUI3D_KEY_UP) == true { return }
+        }
+        super.moveUp(sender)
+    }
+
+    override func moveDown(_ sender: Any?) {
+        if string.isEmpty || !string.contains("\n") {
+            if onArrowNav?(CUI3D_KEY_DOWN) == true { return }
+        }
+        super.moveDown(sender)
     }
 }
 
 @MainActor
-final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
-    let airlockField: NativeAirlockField
+final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
+    let scrollView: NSScrollView
+    let airlockTextView: NativeAirlockTextView
     let httpPipe: HttpBytePipe
     weak var hostView: NSView?
     var onRequestFrame: (() -> Void)?
     var onPushDraftBytes: ((Data) -> Void)?
     var onPushKey: ((UInt32, UInt32) -> Void)?
     var onPushDaemonBytes: ((UInt32, Data) -> Void)?
+    var onToggleFindBar: (() -> Void)?
     var workspaceCwd: String
 
     private var a11yChildren: [NSAccessibilityElement] = []
     private var lastAirlockFrame: CGRect = .zero
+    private(set) var isMountedInteractive: Bool = false
+
+    private static func loadPsionicComposerFont(size: CGFloat) -> NSFont {
+        let execUrl = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let resUrl = execUrl.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/PsionicSans-Variable.ttf")
+        if FileManager.default.fileExists(atPath: resUrl.path),
+           let descs = CTFontManagerCreateFontDescriptorsFromURL(resUrl as CFURL) as? [CTFontDescriptor],
+           let base = descs.first
+        {
+            let wghtTag = NSNumber(value: 0x77676874 as UInt32)
+            let varied = CTFontDescriptorCreateCopyWithVariation(base, wghtTag, 440.0)
+            let ct = CTFontCreateWithFontDescriptor(varied, size, nil)
+            return ct as NSFont
+        }
+        return NSFont.systemFont(ofSize: size)
+    }
 
     init(httpPipe: HttpBytePipe) {
         self.httpPipe = httpPipe
@@ -41,49 +159,151 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
         let cwd = fm.currentDirectoryPath
         self.workspaceCwd = (cwd.isEmpty || cwd == "/") ? NSHomeDirectory() : cwd
 
-        let tf = NativeAirlockField(frame: NSRect(x: 316, y: 758, width: 610, height: 22))
-        tf.isBezeled = false
-        tf.drawsBackground = false
-        tf.focusRingType = .none
-        tf.textColor = .clear
-        tf.font = NSFont.systemFont(ofSize: 13.5)
-        tf.usesSingleLineMode = true
-        tf.lineBreakMode = .byClipping
-        self.airlockField = tf
+        let sv = NSScrollView(frame: NSRect(x: 316, y: 758, width: 610, height: 26))
+        sv.drawsBackground = false
+        sv.borderType = .noBorder
+        sv.hasVerticalScroller = false
+        sv.hasHorizontalScroller = false
+        sv.autohidesScrollers = true
+
+        let tv = NativeAirlockTextView(frame: NSRect(x: 0, y: 0, width: 610, height: 26))
+        tv.drawsBackground = false
+        tv.backgroundColor = .clear
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainerInset = NSSize(width: 0, height: 2)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = true
+        tv.font = Self.loadPsionicComposerFont(size: 13.5)
+        tv.textColor = NSColor(srgbRed: 0.92, green: 0.95, blue: 0.98, alpha: 1.0)
+        tv.insertionPointColor = NSColor(srgbRed: 0.42, green: 0.85, blue: 0.98, alpha: 1.0)
+        tv.selectedTextAttributes = [
+            .backgroundColor: NSColor(srgbRed: 0.20, green: 0.62, blue: 0.84, alpha: 0.42),
+            .foregroundColor: NSColor(srgbRed: 0.97, green: 0.99, blue: 1.00, alpha: 1.0)
+        ]
+        sv.documentView = tv
+
+        self.scrollView = sv
+        self.airlockTextView = tv
         super.init()
 
-        tf.delegate = self
-        tf.onKeyAction = { [weak self] keyCode, mods in
+        tv.delegate = self
+        tv.onDraftChanged = { [weak self] text in
+            self?.onPushDraftBytes?(Data(text.utf8))
+        }
+        tv.onSubmitPrompt = { [weak self] in
+            self?.onPushKey?(CUI3D_KEY_ENTER, 0)
+        }
+        tv.onEscapeKey = { [weak self] in
+            self?.onPushKey?(CUI3D_KEY_ESCAPE, 0)
+        }
+        tv.onArrowNav = { [weak self] key in
+            self?.onPushKey?(key, 0)
+            return true
+        }
+        tv.onTabKey = { [weak self] mods in
+            self?.onPushKey?(CUI3D_KEY_TAB, mods)
+            return true
+        }
+        tv.onAppShortcut = { [weak self] keyCode, mods in
+            if keyCode == 102 && (mods & CUI3D_MOD_SHIFT) == 0 {
+                self?.onToggleFindBar?()
+                return true
+            }
             self?.onPushKey?(keyCode, mods)
             return true
         }
     }
 
+    /// Builds a complete native macOS menu bar so Cmd+C/V/X/A/Z/Q/W/M/H and Edit/View commands always route cleanly.
+    static func buildMainMenu(target: AnyObject? = nil) -> NSMenu {
+        let mainMenu = NSMenu()
+
+        // 1. Application Menu
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Psionic Code")
+        appMenu.addItem(withTitle: "About Psionic Code", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Psionic Code", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Psionic Code", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        // 2. File Menu
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+        mainMenu.addItem(fileItem)
+
+        // 3. Edit Menu (wires standard responder chain for Copy / Paste / Cut / Select All / Undo / Redo)
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        // 4. Window Menu
+        let winItem = NSMenuItem()
+        let winMenu = NSMenu(title: "Window")
+        winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        winMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        winItem.submenu = winMenu
+        mainMenu.addItem(winItem)
+
+        _ = target
+        return mainMenu
+    }
+
     func mount(in view: NSView) {
         hostView = view
-        if airlockField.superview == nil {
-            view.addSubview(airlockField)
+        if scrollView.superview == nil {
+            view.addSubview(scrollView)
         }
+        isMountedInteractive = true
         focusAirlock()
     }
 
     func focusAirlock() {
-        airlockField.window?.makeFirstResponder(airlockField)
+        airlockTextView.window?.makeFirstResponder(airlockTextView)
     }
 
     func syncAirlockRect(_ rect: cui3d_core_airlock_rect_t, viewportH: CGFloat) {
         let visible = (rect.flags & 1) != 0 && rect.w_pt > 4.0 && rect.h_pt > 4.0
-        airlockField.isHidden = !visible
+        scrollView.isHidden = !visible
         guard visible else { return }
         // Flip top-down Coax coordinates to bottom-up AppKit coordinates
-        let flippedY = max(0, viewportH - CGFloat(rect.y_pt + rect.h_pt))
-        let nextFrame = CGRect(x: CGFloat(rect.x_pt), y: flippedY, width: CGFloat(rect.w_pt), height: CGFloat(rect.h_pt))
+        let h = max(CGFloat(rect.h_pt), 24.0)
+        let flippedY = max(0, viewportH - CGFloat(rect.y_pt) - h)
+        let nextFrame = CGRect(x: CGFloat(rect.x_pt), y: flippedY, width: CGFloat(rect.w_pt), height: h)
         if abs(nextFrame.origin.x - lastAirlockFrame.origin.x) > 0.5 ||
             abs(nextFrame.origin.y - lastAirlockFrame.origin.y) > 0.5 ||
             abs(nextFrame.size.width - lastAirlockFrame.size.width) > 0.5 ||
             abs(nextFrame.size.height - lastAirlockFrame.size.height) > 0.5
         {
-            airlockField.frame = nextFrame
+            scrollView.frame = nextFrame
+            airlockTextView.minSize = NSSize(width: nextFrame.width, height: nextFrame.height)
+            airlockTextView.maxSize = NSSize(width: nextFrame.width, height: CGFloat.greatestFiniteMagnitude)
+            airlockTextView.textContainer?.containerSize = NSSize(width: nextFrame.width, height: CGFloat.greatestFiniteMagnitude)
             lastAirlockFrame = nextFrame
         }
     }
@@ -126,19 +346,8 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
         parent.setAccessibilityChildren(next)
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        let data = Data(airlockField.stringValue.utf8)
-        onPushDraftBytes?(data)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) { onPushKey?(CUI3D_KEY_ENTER, 0); return true }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) { onPushKey?(CUI3D_KEY_ESCAPE, 0); return true }
-        if commandSelector == #selector(NSResponder.moveUp(_:)) { onPushKey?(CUI3D_KEY_UP, 0); return true }
-        if commandSelector == #selector(NSResponder.moveDown(_:)) { onPushKey?(CUI3D_KEY_DOWN, 0); return true }
-        if commandSelector == #selector(NSResponder.insertBacktab(_:)) { onPushKey?(CUI3D_KEY_TAB, CUI3D_MOD_SHIFT); return true }
-        if commandSelector == #selector(NSResponder.insertTab(_:)) { onPushKey?(CUI3D_KEY_TAB, 0); return true }
-        return false
+    func textDidChange(_ notification: Notification) {
+        onPushDraftBytes?(Data(airlockTextView.string.utf8))
     }
 
     func hydrateDaemonInitialState() {
@@ -190,11 +399,11 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
                 focusAirlock()
             case CUI3D_EFFECT_SYNC_AIRLOCK_TEXT:
                 if e.arg1 == 0 {
-                    airlockField.stringValue = ""
+                    airlockTextView.string = ""
                 } else {
                     var buf = [UInt8](repeating: 0, count: Int(e.arg1))
                     let n = cui3d_app_copy_arena(state, e.arg0, e.arg1, &buf, buf.count)
-                    airlockField.stringValue = String(bytes: buf.prefix(n), encoding: .utf8) ?? ""
+                    airlockTextView.string = String(bytes: buf.prefix(n), encoding: .utf8) ?? ""
                 }
             case CUI3D_EFFECT_COPY_CLIPBOARD:
                 var buf = [UInt8](repeating: 0, count: max(1, Int(e.arg1)))

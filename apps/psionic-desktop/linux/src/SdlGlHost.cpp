@@ -790,18 +790,45 @@ static int runInteractive(const std::string &resDir) {
                 needsRedraw = true;
             } else if (e.type == SDL_EVENT_KEY_DOWN) {
                 uint32_t mods = ((e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) ? CUI3D_MOD_CMD : 0u) | ((e.key.mod & SDL_KMOD_SHIFT) ? CUI3D_MOD_SHIFT : 0u);
+                bool hasCmd = (mods & CUI3D_MOD_CMD) != 0u;
+                bool hasShift = (mods & CUI3D_MOD_SHIFT) != 0u;
                 uint32_t kc = 0;
-                if (e.key.key == SDLK_RETURN) { kc = CUI3D_KEY_ENTER; draft.clear(); }
-                else if (e.key.key == SDLK_ESCAPE) kc = CUI3D_KEY_ESCAPE;
+                if (e.key.key == SDLK_RETURN) {
+                    if (hasShift) {
+                        draft.push_back('\n');
+                        cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), draft.size());
+                        needsRedraw = true;
+                    } else {
+                        kc = CUI3D_KEY_ENTER;
+                        draft.clear();
+                    }
+                } else if (hasCmd && !hasShift && e.key.key == SDLK_V) {
+                    if (char *clip = SDL_GetClipboardText()) {
+                        draft += clip;
+                        SDL_free(clip);
+                        cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), draft.size());
+                        needsRedraw = true;
+                    }
+                } else if (hasCmd && !hasShift && e.key.key == SDLK_C) {
+                    if (!draft.empty()) SDL_SetClipboardText(draft.c_str());
+                } else if (hasCmd && !hasShift && e.key.key == SDLK_X) {
+                    if (!draft.empty()) {
+                        SDL_SetClipboardText(draft.c_str());
+                        draft.clear();
+                        cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), 0);
+                        needsRedraw = true;
+                    }
+                } else if (e.key.key == SDLK_ESCAPE) kc = CUI3D_KEY_ESCAPE;
                 else if (e.key.key == SDLK_TAB) kc = CUI3D_KEY_TAB;
                 else if (e.key.key == SDLK_BACKSPACE && !draft.empty()) {
                     draft.pop_back();
                     cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), draft.size());
                     needsRedraw = true;
-                } else if (mods && e.key.key == SDLK_K) kc = CUI3D_KEY_CMD_K;
-                else if (mods && e.key.key == SDLK_N) kc = CUI3D_KEY_CMD_N;
-                else if (mods && e.key.key == SDLK_P) kc = CUI3D_KEY_CMD_P;
-                else if (mods && e.key.key == SDLK_BACKSLASH) kc = CUI3D_KEY_CMD_BSLSH;
+                } else if (hasCmd && e.key.key == SDLK_K) kc = CUI3D_KEY_CMD_K;
+                else if (hasCmd && e.key.key == SDLK_N) kc = CUI3D_KEY_CMD_N;
+                else if (hasCmd && e.key.key == SDLK_D) kc = CUI3D_KEY_CMD_D;
+                else if (hasCmd && e.key.key == SDLK_P) kc = CUI3D_KEY_CMD_P;
+                else if (hasCmd && e.key.key == SDLK_BACKSLASH) kc = CUI3D_KEY_CMD_BSLSH;
                 if (kc) {
                     fxN = cui3d_app_push_input(host.state, {4u, 0, 0, 0, vw, vh, kc, mods}, host.effects, 16);
                     needsRedraw = true;

@@ -44,6 +44,7 @@ interface SelfTestReceipt {
   readonly atlasLruEnabled?: boolean
   readonly v2PlanesLiveVerified?: boolean
   readonly auditGateVerified?: boolean
+  readonly clipboardAndSelectionVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -193,6 +194,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.atlasLruEnabled).toBe(true)
         expect(receipt.v2PlanesLiveVerified).toBe(true)
         expect(receipt.auditGateVerified).toBe(true)
+        expect(receipt.clipboardAndSelectionVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
