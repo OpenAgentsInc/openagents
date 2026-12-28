@@ -1,0 +1,514 @@
+// Wave C11 (#15117): Single-source Coax UI3D Split Panes (`split_panes.coax`).
+// Harvested from Zeron `split.luau` into `#authority` zero-alloc Coax:
+// binary split tree up to 6 active panes, [0.2, 0.8] clamped sash ratios,
+// narrow-viewport (< 700 pt) collapse to focused pane, and cyan sash chrome emission.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+
+SPLIT_MAX_PANES         :: 6;
+SPLIT_MAX_NODES         :: 16;
+SPLIT_MIN_PANE_W        :: 280.0;
+SPLIT_MIN_PANE_H        :: 180.0;
+SPLIT_NARROW_COLLAPSE_W :: 700.0;
+SPLIT_SASH_GAP_PT       :: 6.0;
+SPLIT_RATIO_MIN         :: 0.2;
+SPLIT_RATIO_MAX         :: 0.8;
+
+SPLIT_KIND_EMPTY :: 0;
+SPLIT_KIND_LEAF  :: 1;
+SPLIT_KIND_HORIZ :: 2;
+SPLIT_KIND_VERT  :: 3;
+
+// 32 B exact (2 x u32 + 2 x s32 + f32 + 3 x u32, zero padding holes, zero bool fields)
+SplitNode :: struct {
+  kind: u32;
+  pane_id: u32;
+  left_child: s32;
+  right_child: s32;
+  ratio: f32;
+  session_slot: u32;
+  pad0: u32;
+  pad1: u32;
+}
+
+// 32 B exact (V4 + 4 x u32)
+SplitPaneRect :: struct {
+  rect: V4;
+  pane_id: u32;
+  session_slot: u32;
+  focused: u32;
+  pad0: u32;
+}
+
+// 32 B exact (V4 + s32 + u32 + f32 + u32)
+SplitSashRect :: struct {
+  rect: V4;
+  node_index: s32;
+  axis_kind: u32;
+  ratio: f32;
+  pad0: u32;
+}
+
+split_clamp_ratio :: (ratio: f32) -> f32 #pure {
+  return gpu_clamp_finite_f32(ratio, SPLIT_RATIO_MIN, SPLIT_RATIO_MAX, 0.5);
+}
+
+// Computes clamped split ratio in [0.2, 0.8] from a sash drag pointer coordinate.
+split_drag_sash_ratio :: (parent_origin: f32, parent_extent: f32, pointer_pos: f32) -> f32 #pure {
+  if !gpu_finite_f32(parent_extent) || parent_extent <= 1.0 {
+    return 0.5;
+  }
+  return split_clamp_ratio((pointer_pos - parent_origin) / parent_extent);
+}
+
+split_clamp_nodes :: (count: u32, cap: int) -> int #effects(traps) #budget(heap_allocs = 0) {
+  c := cast(int)count;
+  m := ifx c < cap then c else cap; // mutant: equivalent // min(count, cap) is identical at equality
+  return ifx m < SPLIT_MAX_NODES then m else SPLIT_MAX_NODES; // mutant: equivalent // min(m, 16) is identical at 16
+}
+
+// Zero-alloc iterative split-tree layout solver computing up to `SPLIT_MAX_PANES` (6)
+// non-overlapping leaf rects + sash rects. Automatically collapses to the single focused
+// pane when `viewport.z < SPLIT_NARROW_COLLAPSE_W` (700 pt).
+split_compute_rects :: (
+  nodes: [] const SplitNode,
+  node_count: u32,
+  root_index: s32,
+  viewport: V4,
+  focused_pane_id: u32,
+  out_panes: [] SplitPaneRect,
+  out_sashes: [] SplitSashRect,
+  out_sash_count: [] u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if out_sash_count.count >= 1 {
+    out_sash_count[0] = 0;
+  }
+  n := split_clamp_nodes(node_count, nodes.count);
+  if n == 0 || root_index < 0 || cast(int)root_index >= n || out_panes.count == 0 {
+    return 0;
+  }
+
+  vp := v4(
+    gpu_sanitize_f32(viewport.x, 0.0),
+    gpu_sanitize_f32(viewport.y, 0.0),
+    max_f32(gpu_sanitize_f32(viewport.z, 0.0), 0.0),
+    max_f32(gpu_sanitize_f32(viewport.w, 0.0), 0.0)
+  );
+
+  // Narrow viewport (< 700 pt): collapse cleanly to focused leaf (or first reachable leaf).
+  // Each of the <= 16 nodes expands at most once (pushing <= 2 children), so a 36-slot stack never overflows.
+  if vp.z < SPLIT_NARROW_COLLAPSE_W {
+    stk: [36]s32;
+    vis: [16]bool;
+    sp := 1;
+    stk[0] = root_index;
+    fallback_idx: s32 = -1;
+    found_idx: s32 = -1;
+    while sp > 0 {
+      sp = sp - 1;
+      idx := cast(int)stk[sp];
+      if vis[idx] {
+        continue;
+      }
+      vis[idx] = true;
+      nd := nodes[idx];
+      if nd.kind == SPLIT_KIND_LEAF {
+        if fallback_idx < 0 {
+          fallback_idx = cast(s32)idx;
+        }
+        if nd.pane_id == focused_pane_id {
+          found_idx = cast(s32)idx;
+          break;
+        }
+      } else if nd.kind == SPLIT_KIND_HORIZ || nd.kind == SPLIT_KIND_VERT {
+        ri := cast(int)nd.right_child;
+        if ri >= 0 && ri < n {
+          stk[sp] = nd.right_child;
+          sp = sp + 1;
+        }
+        li := cast(int)nd.left_child;
+        if li >= 0 && li < n {
+          stk[sp] = nd.left_child;
+          sp = sp + 1;
+        }
+      }
+    }
+    chosen := ifx found_idx >= 0 then found_idx else fallback_idx;
+    if chosen < 0 {
+      return 0;
+    }
+    cnd := nodes[cast(int)chosen];
+    out_panes[0] = SplitPaneRect.{
+      rect = vp,
+      pane_id = cnd.pane_id,
+      session_slot = cnd.session_slot,
+      focused = 1,
+      pad0 = 0
+    };
+    return 1;
+  }
+
+  // Standard multi-pane partition traversal (each of <= 16 nodes expands at most once -> <= 33 pushes).
+  stk_idx: [36]s32;
+  stk_rect: [36]V4;
+  vis: [16]bool;
+  sp := 1;
+  stk_idx[0] = root_index;
+  stk_rect[0] = vp;
+
+  pane_count: u32 = 0;
+  sash_count: u32 = 0;
+  max_panes := ifx out_panes.count < SPLIT_MAX_PANES then out_panes.count else SPLIT_MAX_PANES; // mutant: equivalent // min(out_panes.count, 6) is identical at 6
+
+  while sp > 0 {
+    sp = sp - 1;
+    idx := cast(int)stk_idx[sp];
+    rect := stk_rect[sp];
+    if vis[idx] {
+      continue;
+    }
+    vis[idx] = true;
+    nd := nodes[idx];
+    if nd.kind == SPLIT_KIND_LEAF {
+      if cast(int)pane_count < max_panes {
+        out_panes[cast(int)pane_count] = SplitPaneRect.{
+          rect = rect,
+          pane_id = nd.pane_id,
+          session_slot = nd.session_slot,
+          focused = ifx nd.pane_id == focused_pane_id then 1 else 0,
+          pad0 = 0
+        };
+        pane_count = pane_count + 1;
+      }
+    } else if nd.kind == SPLIT_KIND_HORIZ || nd.kind == SPLIT_KIND_VERT {
+      li := cast(int)nd.left_child;
+      ri := cast(int)nd.right_child;
+      l_ok := li >= 0 && li < n && !vis[li];
+      r_ok := ri >= 0 && ri < n && !vis[ri];
+      if l_ok && r_ok {
+        r := split_clamp_ratio(nd.ratio);
+        l_rect := rect;
+        r_rect := rect;
+        s_rect := rect;
+        if nd.kind == SPLIT_KIND_HORIZ {
+          gap := min_f32(SPLIT_SASH_GAP_PT, rect.z);
+          avail := max_f32(0.0, rect.z - gap);
+          lw := avail * r;
+          rw := avail - lw;
+          l_rect = v4(rect.x, rect.y, lw, rect.w);
+          s_rect = v4(rect.x + lw, rect.y, gap, rect.w);
+          r_rect = v4(rect.x + lw + gap, rect.y, rw, rect.w);
+        } else {
+          gap := min_f32(SPLIT_SASH_GAP_PT, rect.w);
+          avail := max_f32(0.0, rect.w - gap);
+          th := avail * r;
+          bh := avail - th;
+          l_rect = v4(rect.x, rect.y, rect.z, th);
+          s_rect = v4(rect.x, rect.y + th, rect.z, gap);
+          r_rect = v4(rect.x, rect.y + th + gap, rect.z, bh);
+        }
+        if cast(int)sash_count < out_sashes.count {
+          out_sashes[cast(int)sash_count] = SplitSashRect.{
+            rect = s_rect,
+            node_index = cast(s32)idx,
+            axis_kind = nd.kind,
+            ratio = r,
+            pad0 = 0
+          };
+          sash_count = sash_count + 1;
+        }
+        stk_idx[sp] = nd.right_child;
+        stk_rect[sp] = r_rect;
+        sp = sp + 1;
+        stk_idx[sp] = nd.left_child;
+        stk_rect[sp] = l_rect;
+        sp = sp + 1;
+      } else if l_ok {
+        stk_idx[sp] = nd.left_child;
+        sp = sp + 1;
+      } else if r_ok {
+        stk_idx[sp] = nd.right_child;
+        sp = sp + 1;
+      }
+    }
+  }
+
+  if out_sash_count.count >= 1 {
+    out_sash_count[0] = sash_count;
+  }
+  return pane_count;
+}
+
+// Emits focus border slabs around active panes and hoverable cyan sash slabs + hit rects.
+split_emit_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  panes: [] const SplitPaneRect,
+  pane_count: u32,
+  sashes: [] const SplitSashRect,
+  sash_count: u32,
+  hovered_sash_node: s32,
+  clip_rect: V4
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  pn := cast(int)pane_count;
+  if pn > panes.count { // mutant: equivalent // min(pane_count, panes.count) is identical at equality
+    pn = panes.count;
+  }
+  for i: 0..<pn {
+    p := panes[i];
+    is_focus := p.focused != 0;
+    frame := Ui3dInstance.{
+      rect = p.rect,
+      clip_rect = clip_rect,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = ifx is_focus then pal.border_strong else pal.border_subtle,
+      params = v4(8.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, ifx is_focus then 0.90 else 0.35, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, frame) {
+      return false;
+    }
+  }
+
+  sn := cast(int)sash_count;
+  if sn > sashes.count { // mutant: equivalent // min(sash_count, sashes.count) is identical at equality
+    sn = sashes.count;
+  }
+  sash_lbl := [4]u8.['S', 'a', 's', 'h'];
+  for i: 0..<sn {
+    s := sashes[i];
+    is_hov := s.node_index == hovered_sash_node;
+    bar_col := ifx is_hov then pal.accent_bright else pal.border;
+    sash_slab := Ui3dInstance.{
+      rect = s.rect,
+      clip_rect = clip_rect,
+      fill_color = ui3d_with_alpha(bar_col, ifx is_hov then 0.85 else 0.35),
+      accent_color = bar_col,
+      params = v4(3.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, ifx is_hov then 1.0 else 0.25, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, sash_slab) {
+      return false;
+    }
+    if !cui3d_emit_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      s.rect, UI3D_HIT_SPLIT_SASH, s.node_index, cast(u64)(s.node_index + 1),
+      UI3D_CURSOR_RESIZE_EW, GPU_A11Y_ROLE_ADJUSTABLE, sash_lbl[..]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+#test "SplitNode 32 B ABI, ratio clamping, 2/3/6-pane partitions, narrow collapse, and chrome emission" #budget(heap_allocs = 0) {
+  #assert size_of(SplitNode) == 32;
+  #assert size_of(SplitPaneRect) == 32;
+  #assert size_of(SplitSashRect) == 32;
+  #assert SPLIT_MAX_PANES == 6 && SPLIT_MIN_PANE_W == 280.0 && SPLIT_MIN_PANE_H == 180.0 && SPLIT_NARROW_COLLAPSE_W == 700.0;
+
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+  #assert split_clamp_ratio(nan_f) == 0.5;
+  #assert split_clamp_ratio(0.05) == 0.2;
+  #assert split_clamp_ratio(0.95) == 0.8;
+  #assert split_clamp_ratio(0.5) == 0.5;
+  #assert split_drag_sash_ratio(nan_f, 100.0, 50.0) == 0.5;
+  #assert split_drag_sash_ratio(0.0, inf_f, 50.0) == 0.5;
+  #assert split_drag_sash_ratio(0.0, nan_f, 50.0) == 0.5;
+  #assert split_drag_sash_ratio(0.0, 100.0, nan_f) == 0.5;
+  #assert split_drag_sash_ratio(0.0, 1.0, 50.0) == 0.5;
+  #assert split_drag_sash_ratio(100.0, 1000.0, 600.0) == 0.5;
+  #assert split_drag_sash_ratio(100.0, 1000.0, 150.0) == 0.2;
+  #assert split_drag_sash_ratio(100.0, 1000.0, 1050.0) == 0.8;
+
+  // 3-pane layout: root HORIZ (0.4) -> left leaf (pane 10), right VERT (0.5) -> leaves (pane 20, pane 30)
+  nodes: [13]SplitNode;
+  nodes[0] = SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 1, right_child = 2, ratio = 0.4, session_slot = 0, pad0 = 0, pad1 = 0 };
+  nodes[1] = SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 10, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 1, pad0 = 0, pad1 = 0 };
+  nodes[2] = SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0,  left_child = 3, right_child = 4, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 };
+  nodes[3] = SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 20, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 2, pad0 = 0, pad1 = 0 };
+  nodes[4] = SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 30, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 3, pad0 = 0, pad1 = 0 };
+
+  panes: [8]SplitPaneRect;
+  sashes: [8]SplitSashRect;
+  sash_n := [1]u32.[0];
+  vp := v4(0.0, 0.0, 1006.0, 606.0);
+
+  // Guard rails (empty, negative root, oob root, empty out_panes, 1-node leaf, node_count > slice, node_count > 16)
+  #assert split_compute_rects(nodes[..], 0, 0, vp, 20, panes[..], sashes[..], sash_n[..]) == 0;
+  #assert split_compute_rects(nodes[..], 5, -1, vp, 20, panes[..], sashes[..], sash_n[..]) == 0;
+  #assert split_compute_rects(nodes[..], 5, 5, vp, 20, panes[..], sashes[..], sash_n[..]) == 0;
+  #assert split_compute_rects(nodes[..], 5, 0, vp, 20, panes[0..<0], sashes[..], sash_n[..]) == 0;
+  single := [1]SplitNode.[SplitNode.{ kind = SPLIT_KIND_LEAF, pane_id = 9, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }];
+  #assert split_compute_rects(single[..], 1, 0, vp, 9, panes[0..<1], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 9 && panes[0].pad0 == 0;
+  #assert split_compute_rects(single[..], 99, 0, v4(0.0, 0.0, 600.0, 400.0), 9, panes[0..<1], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 9 && panes[0].pad0 == 0;
+
+  // 18-node array clamps cleanly to SPLIT_MAX_NODES == 16 (root=16 rejected!)
+  big18: [18]SplitNode;
+  big18[16] = SplitNode.{ kind = SPLIT_KIND_LEAF, pane_id = 99, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 };
+  #assert split_compute_rects(big18[..], 18, 16, vp, 99, panes[..], sashes[..], sash_n[..]) == 0;
+
+  // Exact 700.0 pt boundary does NOT collapse; 699.0 pt DOES collapse
+  #assert split_compute_rects(nodes[..], 5, 0, v4(0.0, 0.0, 700.0, 600.0), 20, panes[..], sashes[..], sash_n[..]) == 3;
+  // Tight out_sashes buffer caps cleanly at 1 without OOB
+  #assert split_compute_rects(nodes[..], 5, 0, vp, 20, panes[..], sashes[0..<1], sash_n[..]) == 3 && sash_n[0] == 1;
+
+  p_cnt := split_compute_rects(nodes[..], 5, 0, vp, 20, panes[..], sashes[..], sash_n[..]);
+  #assert p_cnt == 3 && sash_n[0] == 2;
+  #assert panes[0].pane_id == 10 && abs(panes[0].rect.z - 400.0) < 0.01 && panes[0].rect.w == 606.0 && panes[0].focused == 0 && panes[0].pad0 == 0;
+  #assert panes[1].pane_id == 20 && abs(panes[1].rect.x - 406.0) < 0.01 && abs(panes[1].rect.z - 600.0) < 0.01 && abs(panes[1].rect.w - 300.0) < 0.01 && panes[1].focused == 1;
+  #assert panes[2].pane_id == 30 && abs(panes[2].rect.y - 306.0) < 0.01 && abs(panes[2].rect.w - 300.0) < 0.01 && panes[2].focused == 0;
+  #assert abs(sashes[0].rect.x - 400.0) < 0.01 && sashes[0].rect.z == 6.0 && sashes[0].node_index == 0 && sashes[0].pad0 == 0;
+  #assert abs(sashes[1].rect.y - 300.0) < 0.01 && sashes[1].rect.w == 6.0 && sashes[1].node_index == 2;
+
+  // Non-zero root_index (2 -> VERT of panes 20 & 30) in wide & narrow; searching for pane 10 (outside subtree 2) MUST fallback to 20
+  #assert split_compute_rects(nodes[..], 5, 2, vp, 30, panes[..], sashes[..], sash_n[..]) == 2 && panes[0].pane_id == 20 && panes[1].pane_id == 30;
+  vp_narrow := v4(10.0, 20.0, 699.0, 500.0);
+  #assert split_compute_rects(nodes[..], 5, 2, vp_narrow, 30, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 30;
+  #assert split_compute_rects(nodes[..], 5, 2, vp_narrow, 10, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 20;
+  pn_cnt := split_compute_rects(nodes[..], 5, 0, vp_narrow, 20, panes[..], sashes[..], sash_n[..]);
+  #assert pn_cnt == 1 && sash_n[0] == 0 && panes[0].pane_id == 20 && panes[0].rect.z == 699.0 && panes[0].focused == 1 && panes[0].pad0 == 0;
+  pn_fb := split_compute_rects(nodes[..], 5, 0, vp_narrow, 999, panes[..], sashes[..], sash_n[..]);
+  #assert pn_fb == 1 && panes[0].pane_id == 10 && panes[0].focused == 1;
+
+  // Leaf at index 0 as first fallback AND as found_idx == 0 (kills fallback_idx < 0 & found_idx >= 0 boundary mutants!)
+  leaf0_tree := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 50, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 0,  right_child = 2,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 60, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 1, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(leaf0_tree[..], 3, 1, vp_narrow, 999, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 50;
+  #assert split_compute_rects(leaf0_tree[..], 3, 1, vp_narrow, 50, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 50;
+  // Reversed: index 0 is focused right child while index 2 is left fallback -> found_idx == 0 beats fallback_idx == 2!
+  leaf0_r := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 50, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 2,  right_child = 0,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 60, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 1, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(leaf0_r[..], 3, 1, vp_narrow, 50, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 50;
+
+  // Cyclic, diamond (shared child), and exact-OOB (left_child == n, right_child == n) graphs terminate cleanly without duplicating panes!
+  cyc := [4]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 55, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 1,  right_child = 0,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0,  left_child = 0,  right_child = 4,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 4,  right_child = 0,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(cyc[..], 4, 1, vp_narrow, 55, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55;
+  #assert split_compute_rects(cyc[..], 4, 2, vp_narrow, 999, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55;
+  #assert split_compute_rects(cyc[..], 4, 3, vp_narrow, 55, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55;
+  #assert split_compute_rects(cyc[..], 4, 1, vp, 55, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55 && panes[0].rect.z == 1006.0;
+  #assert split_compute_rects(cyc[..], 4, 2, vp, 55, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55 && panes[0].rect.z == 1006.0;
+  #assert split_compute_rects(cyc[..], 4, 3, vp, 55, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 55 && panes[0].rect.z == 1006.0;
+  // Shared-child diamond + mutual 2-cycle (kills vis[li]/vis[ri] removal in both narrow & wide, including single-child branches!)
+  dia := [4]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0,  left_child = 1,  right_child = 2,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0,  left_child = 3,  right_child = 2,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0,  left_child = 1,  right_child = 3,  ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 88, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(dia[..], 4, 0, vp_narrow, 999, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 88;
+  #assert split_compute_rects(dia[..], 4, 0, vp, 88, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 88;
+  // Single-child mutual 2-cycle (l_ok only & r_ok only)
+  sc_cyc := [2]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0, left_child = -1, right_child = 0, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(sc_cyc[..], 2, 0, vp, 1, panes[..], sashes[..], sash_n[..]) == 0;
+  sc_cyc_l := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0, left_child = 2, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(sc_cyc_l[..], 3, 0, vp, 1, panes[..], sashes[..], sash_n[..]) == 0;
+  sc_cyc_r := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = -1, right_child = 1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0, left_child = -1, right_child = 2, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = -1, right_child = 1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(sc_cyc_r[..], 3, 0, vp, 1, panes[..], sashes[..], sash_n[..]) == 0;
+
+  // Narrow with empty tree (no leaves) returns 0
+  empty_nodes := [1]SplitNode.[SplitNode.{ kind = SPLIT_KIND_EMPTY, pane_id = 0, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 }];
+  #assert split_compute_rects(empty_nodes[..], 1, 0, vp_narrow, 1, panes[..], sashes[..], sash_n[..]) == 0;
+
+  // Single-child fallbacks (only left valid, only right valid) preserve rect
+  one_child := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_VERT,  pane_id = 0, left_child = -1, right_child = 2, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 77, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 7, pad0 = 0, pad1 = 0 }
+  ];
+  #assert split_compute_rects(one_child[..], 3, 0, vp, 77, panes[..], sashes[..], sash_n[..]) == 1 && panes[0].pane_id == 77 && panes[0].rect.z == 1006.0 && panes[0].rect.w == 606.0;
+
+  // 7 leaves in tree -> strictly capped at SPLIT_MAX_PANES == 6
+  nodes7: [13]SplitNode;
+  for k: 0..<6 {
+    nodes7[k] = SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = cast(s32)(k * 2 + 1), right_child = cast(s32)(k * 2 + 2), ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 };
+  }
+  for k: 6..<13 {
+    nodes7[k] = SplitNode.{ kind = SPLIT_KIND_LEAF, pane_id = cast(u32)(k - 5), left_child = -1, right_child = -1, ratio = 0.5, session_slot = cast(u32)k, pad0 = 0, pad1 = 0 };
+  }
+  p7_cnt := split_compute_rects(nodes7[..], 13, 0, v4(0.0, 0.0, 1800.0, 900.0), 1, panes[..], sashes[..], sash_n[..]);
+  #assert p7_cnt == SPLIT_MAX_PANES;
+
+  // Zero-alloc chrome emission (with pane_count & sash_count clamping to slice len + exact hit/label pins)
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [16]Ui3dInstance;
+  hits: [8]Ui3dHitRect;
+  a11y: [8]A11yNodeRect;
+  utf8: [64]u8;
+  p_cnt = split_compute_rects(nodes[..], 5, 0, vp, 20, panes[..], sashes[..], sash_n[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 1, 1);
+  #assert split_emit_chrome(cur[..], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, panes[0..<3], 99, sashes[0..<2], 99, 0, vp);
+  #assert cur[0].slab_count == 5 && cur[0].hit_count == 2;
+  #assert slabs[1].accent_color.x == pal.border_strong.x; // focused pane 20
+  #assert slabs[3].accent_color.x == pal.accent_bright.x; // hovered sash 0
+  #assert hits[0].target_kind == UI3D_HIT_SPLIT_SASH && hits[0].target_index == 0 && hits[0].target_id_hash == 1;
+  #assert hits[0].cursor_kind == UI3D_CURSOR_RESIZE_EW && hits[0].a11y_role == GPU_A11Y_ROLE_ADJUSTABLE;
+  #assert cast(string)utf8[cast(int)hits[0].label_offset ..< cast(int)(hits[0].label_offset + hits[0].label_len)] == "Sash";
+
+  // Chrome guard rails & overflow
+  empty_cur_b: [1]Ui3dFrameCursors;
+  empty_hdr_b: [1]GpuDrawSlabHeader;
+  #assert !split_emit_chrome(empty_cur_b[0..<0], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, panes[..], p_cnt, sashes[..], sash_n[0], 0, vp);
+  #assert !split_emit_chrome(cur[..], empty_hdr_b[0..<0], slabs[..], hits[..], a11y[..], utf8[..], pal, panes[..], p_cnt, sashes[..], sash_n[0], 0, vp);
+  cui3d_frame_begin(cur[..], hdr[..], 2, 1);
+  #assert !split_emit_chrome(cur[..], hdr[..], slabs[0..<1], hits[..], a11y[..], utf8[..], pal, panes[..], p_cnt, sashes[..], sash_n[0], 0, vp);
+  cui3d_frame_begin(cur[..], hdr[..], 3, 1);
+  #assert !split_emit_chrome(cur[..], hdr[..], slabs[0..<3], hits[..], a11y[..], utf8[..], pal, panes[..], p_cnt, sashes[..], sash_n[0], 0, vp);
+  cui3d_frame_begin(cur[..], hdr[..], 4, 1);
+  #assert !split_emit_chrome(cur[..], hdr[..], slabs[..], hits[0..<0], a11y[..], utf8[..], pal, panes[..], p_cnt, sashes[..], sash_n[0], 0, vp);
+}
+
+#forall "2-pane horizontal and vertical splits partition viewport cleanly without overlap across all clamped ratios" r_i: 0..<11 {
+  ratio := cast(f32)r_i * 0.1;
+  clamped := split_clamp_ratio(ratio);
+  #assert clamped >= SPLIT_RATIO_MIN && clamped <= SPLIT_RATIO_MAX;
+
+  nodes := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = 2, ratio = ratio, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 1, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 2, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 1, pad0 = 0, pad1 = 0 }
+  ];
+  panes: [4]SplitPaneRect;
+  sashes: [4]SplitSashRect;
+  sn := [1]u32.[0];
+  vp := v4(0.0, 0.0, 1200.0, 800.0);
+  cnt := split_compute_rects(nodes[..], 3, 0, vp, 1, panes[..], sashes[..], sn[..]);
+  #assert cnt == 2 && sn[0] == 1;
+  // Exact non-overlapping partition: left + sash + right == viewport width
+  #assert panes[0].rect.x + panes[0].rect.z <= sashes[0].rect.x + 0.001;
+  #assert sashes[0].rect.x + sashes[0].rect.z <= panes[1].rect.x + 0.001;
+  #assert abs((panes[0].rect.z + sashes[0].rect.z + panes[1].rect.z) - vp.z) < 0.01;
+}

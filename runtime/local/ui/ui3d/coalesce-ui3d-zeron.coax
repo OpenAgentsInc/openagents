@@ -1,0 +1,389 @@
+// Wave C11 (#15117): Single-source Coax UI3D Zeron ZGX Component Suite Library.
+// Compiles to C11 (`coax c --release --library --header ...`) and exports the
+// Command Palette, File Tree, Diff Viewer, Split Panes, and Dual-Channel Tail
+// Streaming modules with zero heap allocations on all hot paths.
+
+#load "command_palette.coax";
+#load "file_tree.coax";
+#load "diff_viewer.coax";
+#load "split_panes.coax";
+#load "tail_stream.coax";
+#authority;
+#run_steps 100000000;
+
+cui3d_zeron_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.ui3d-zeron.v1";
+}
+
+// ---- Command Palette ----
+
+cui3d_zeron_cmd_fuzzy_score :: (query: [] const u8, label: [] const u8) -> s32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cmd_fuzzy_score(query, label);
+}
+
+cui3d_zeron_cmd_step_selection :: (cur: s32, count: s32, delta: s32) -> s32 #export_c #effects(traps) #budget(heap_allocs = 0) {
+  return cmd_palette_step_selection(cur, count, delta);
+}
+
+cui3d_zeron_cmd_modal_rect :: (vw: f32, vh: f32, visible_rows: u32) -> V4 #export_c #pure {
+  return cmd_palette_modal_rect(vw, vh, visible_rows);
+}
+
+cui3d_zeron_cmd_airlock_rect :: (modal_rect: V4, active: u32) -> InputAirlockRect #export_c #pure {
+  return cmd_palette_airlock_rect(modal_rect, active);
+}
+
+cui3d_zeron_cmd_emit_frame :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  vw: f32,
+  vh: f32,
+  active_scope: u32,
+  visible_rows: u32,
+  query: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cmd_palette_emit_frame(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, vw, vh, active_scope, visible_rows, query
+  );
+}
+
+cui3d_zeron_cmd_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  modal_rect: V4,
+  row_index: u32,
+  selected: u32,
+  label: [] const u8,
+  shortcut: [] const u8,
+  action_hash: u64
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cmd_palette_emit_row(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, modal_rect, row_index, selected, label, shortcut, action_hash
+  );
+}
+
+// ---- File Tree ----
+
+cui3d_zeron_ft_rollup_status :: (entries: [] FileTreeEntry, count: u32) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  file_tree_rollup_status(entries, count);
+}
+
+cui3d_zeron_ft_visible_count :: (entries: [] const FileTreeEntry, count: u32) -> u32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return file_tree_visible_count(entries, count);
+}
+
+cui3d_zeron_ft_nth_visible :: (entries: [] const FileTreeEntry, count: u32, visible_rank: u32) -> s32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return file_tree_nth_visible(entries, count, visible_rank);
+}
+
+cui3d_zeron_ft_sticky_ancestors :: (
+  entries: [] const FileTreeEntry,
+  count: u32,
+  scroll_y: f32,
+  out_indices: [] s32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return file_tree_sticky_ancestors(entries, count, scroll_y, out_indices);
+}
+
+cui3d_zeron_ft_typeahead_should_reset :: (elapsed_ms: f32) -> bool #export_c #pure {
+  return file_tree_typeahead_should_reset(elapsed_ms);
+}
+
+cui3d_zeron_ft_prefix_match :: (prefix: [] const u8, name: [] const u8) -> bool #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return file_tree_prefix_match(prefix, name);
+}
+
+cui3d_zeron_ft_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  entry: FileTreeEntry,
+  row_index: s32,
+  x_pt: f32,
+  y_pt: f32,
+  width_pt: f32,
+  clip_rect: V4,
+  selected: u32,
+  name: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return file_tree_emit_row(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, entry, row_index, x_pt, y_pt, width_pt, clip_rect, selected, name
+  );
+}
+
+// ---- Diff Viewer ----
+
+cui3d_zeron_diff_set_row :: (
+  tree: [] s64,
+  heights: [] s64,
+  row_count: u32,
+  row_idx_0based: u32,
+  height_px: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  diff_fenwick_set_row(tree, heights, row_count, row_idx_0based, height_px);
+}
+
+cui3d_zeron_diff_first_visible :: (
+  tree: [] const s64,
+  row_count: u32,
+  scroll_top_px: s64
+) -> s32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return diff_first_visible_row(tree, row_count, scroll_top_px);
+}
+
+cui3d_zeron_diff_total_height :: (tree: [] const s64, row_count: u32) -> s64 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return diff_total_height_px(tree, row_count);
+}
+
+cui3d_zeron_diff_sticky_header :: (
+  rows: [] const DiffRowSpec,
+  row_count: u32,
+  first_visible_idx: s32
+) -> s32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return diff_sticky_file_header_index(rows, row_count, first_visible_idx);
+}
+
+cui3d_zeron_diff_column_rects :: (x: f32, w: f32, mode: u32) -> V4 #export_c #pure {
+  return diff_column_rects(x, w, mode);
+}
+
+cui3d_zeron_diff_emit_header :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  rect: V4,
+  mode: u32,
+  file_path: [] const u8,
+  stats_label: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return diff_emit_header_bar(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, rect, mode, file_path, stats_label
+  );
+}
+
+cui3d_zeron_diff_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  row: DiffRowSpec,
+  x_pt: f32,
+  y_pt: f32,
+  width_pt: f32,
+  clip_rect: V4,
+  mode: u32,
+  line_num_text: [] const u8,
+  code_text: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return diff_emit_row(
+    cur, hdr, slabs, runs, utf8_buf,
+    pal, row, x_pt, y_pt, width_pt, clip_rect, mode, line_num_text, code_text
+  );
+}
+
+// ---- Split Panes ----
+
+cui3d_zeron_split_clamp_ratio :: (ratio: f32) -> f32 #export_c #pure {
+  return split_clamp_ratio(ratio);
+}
+
+cui3d_zeron_split_drag_ratio :: (parent_origin: f32, parent_extent: f32, pointer_pos: f32) -> f32 #export_c #pure {
+  return split_drag_sash_ratio(parent_origin, parent_extent, pointer_pos);
+}
+
+cui3d_zeron_split_compute_rects :: (
+  nodes: [] const SplitNode,
+  node_count: u32,
+  root_index: s32,
+  viewport: V4,
+  focused_pane_id: u32,
+  out_panes: [] SplitPaneRect,
+  out_sashes: [] SplitSashRect,
+  out_sash_count: [] u32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return split_compute_rects(
+    nodes, node_count, root_index, viewport, focused_pane_id,
+    out_panes, out_sashes, out_sash_count
+  );
+}
+
+cui3d_zeron_split_emit_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  panes: [] const SplitPaneRect,
+  pane_count: u32,
+  sashes: [] const SplitSashRect,
+  sash_count: u32,
+  hovered_sash_node: s32,
+  clip_rect: V4
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return split_emit_chrome(
+    cur, hdr, slabs, hits, a11y, utf8_buf,
+    pal, panes, pane_count, sashes, sash_count, hovered_sash_node, clip_rect
+  );
+}
+
+// ---- Dual-Channel Tail Streaming ----
+
+cui3d_zeron_tail_init :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  window_size: u32
+) #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  tail_stream_init(st, tree, heights, capacity, window_size);
+}
+
+cui3d_zeron_tail_append_delta :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  delta_bytes: u32,
+  delta_lines: u32,
+  new_draft_height_px: u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return tail_stream_append_draft_delta(st, tree, heights, capacity, delta_bytes, delta_lines, new_draft_height_px);
+}
+
+cui3d_zeron_tail_commit_draft :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  final_height_px: u32,
+  folded_row_height_px: u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return tail_stream_commit_draft(st, tree, heights, capacity, final_height_px, folded_row_height_px);
+}
+
+cui3d_zeron_tail_is_folded :: (turn_idx: u32, total_turns: u32, window_size: u32) -> u32 #export_c #effects(traps) #budget(heap_allocs = 0) {
+  return tail_stream_is_turn_folded(turn_idx, total_turns, window_size);
+}
+
+cui3d_zeron_tail_total_height :: (
+  st: [] const TailStreamState,
+  tree: [] const s64,
+  capacity: u32
+) -> s64 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return tail_stream_total_height_px(st, tree, capacity);
+}
+
+#test "coalesce-ui3d-zeron exported C11 suite executes all 5 modules end-to-end with zero heap allocs" #budget(heap_allocs = 0) {
+  #assert cui3d_zeron_schema_id() == "oa.coalesce.ui3d-zeron.v1";
+
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [64]Ui3dInstance;
+  runs: [64]Ui3dTextRun;
+  hits: [32]Ui3dHitRect;
+  a11y: [32]A11yNodeRect;
+  utf8: [1024]u8;
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+
+  // 1. Command Palette
+  q_tb := [2]u8.['t', 'b'];
+  lbl_tb := [14]u8.['T', 'e', 'r', 'm', 'i', 'n', 'a', 'l', '-', 'B', 'e', 'n', 'c', 'h'];
+  sc := [2]u8.['^', 'T'];
+  #assert cui3d_zeron_cmd_fuzzy_score(q_tb[..], lbl_tb[..]) >= 500;
+  #assert cui3d_zeron_cmd_step_selection(0, 4, -1) == 3;
+  mr := cui3d_zeron_cmd_modal_rect(1280.0, 800.0, 4);
+  #assert mr.z == 640.0;
+  #assert cui3d_zeron_cmd_airlock_rect(mr, 1).flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED);
+  #assert cui3d_zeron_cmd_emit_frame(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, CMD_SCOPE_TBENCH, 2, q_tb[..]);
+  #assert cui3d_zeron_cmd_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, mr, 0, 1, lbl_tb[..], sc[..], 901);
+
+  // 2. File Tree
+  ft: [2]FileTreeEntry;
+  ft[0] = FileTreeEntry.{ parent_index = -1, depth = 0, is_dir = 1, expanded = 1, git_status = 0, rollup_status = 0, name_hash = 10 };
+  ft[1] = FileTreeEntry.{ parent_index = 0,  depth = 1, is_dir = 0, expanded = 0, git_status = FILE_GIT_MODIFIED, rollup_status = 0, name_hash = 11 };
+  cui3d_zeron_ft_rollup_status(ft[..], 2);
+  #assert ft[0].rollup_status == FILE_GIT_MODIFIED;
+  #assert cui3d_zeron_ft_visible_count(ft[..], 2) == 2;
+  #assert cui3d_zeron_ft_nth_visible(ft[..], 2, 1) == 1;
+  st_idx: [4]s32;
+  #assert cui3d_zeron_ft_sticky_ancestors(ft[..], 2, FILE_TREE_ROW_H, st_idx[..]) == 1 && st_idx[0] == 0;
+  #assert cui3d_zeron_ft_typeahead_should_reset(750.0);
+  #assert cui3d_zeron_ft_prefix_match(q_tb[0..<1], lbl_tb[..]);
+  #assert cui3d_zeron_ft_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, ft[1], 1, 0.0, 26.0, 240.0, v4(0.0, 0.0, 240.0, 400.0), 1, lbl_tb[0..<4]);
+
+  // 3. Diff Viewer
+  dt: [3]s64;
+  dh: [3]s64;
+  fenwick_clear(dt[..], 2);
+  fenwick_clear(dh[..], 2);
+  dr := [2]DiffRowSpec.[
+    DiffRowSpec.{ kind = DIFF_LINE_FILE_HDR, old_line = 0, new_line = 0, file_index = 0, additions = 1, deletions = 0, height_px = 36, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_ADDED,    old_line = 0, new_line = 1, file_index = 0, additions = 1, deletions = 0, height_px = 20, flags = 0 }
+  ];
+  cui3d_zeron_diff_set_row(dt[..], dh[..], 2, 0, 36);
+  cui3d_zeron_diff_set_row(dt[..], dh[..], 2, 1, 20);
+  #assert cui3d_zeron_diff_total_height(dt[..], 2) == 56;
+  #assert cui3d_zeron_diff_first_visible(dt[..], 2, 40) == 1;
+  #assert cui3d_zeron_diff_sticky_header(dr[..], 2, 1) == 0;
+  #assert cui3d_zeron_diff_column_rects(0.0, 804.0, DIFF_MODE_SPLIT).y == 400.0;
+  #assert cui3d_zeron_diff_emit_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, v4(0.0, 0.0, 804.0, 36.0), DIFF_MODE_SPLIT, lbl_tb[0..<4], sc[..]);
+  #assert cui3d_zeron_diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, dr[1], 0.0, 36.0, 804.0, v4(0.0, 0.0, 804.0, 600.0), DIFF_MODE_SPLIT, sc[0..<1], lbl_tb[0..<4]);
+
+  // 4. Split Panes
+  #assert cui3d_zeron_split_clamp_ratio(0.99) == 0.8;
+  #assert cui3d_zeron_split_drag_ratio(0.0, 1000.0, 500.0) == 0.5;
+  snodes := [3]SplitNode.[
+    SplitNode.{ kind = SPLIT_KIND_HORIZ, pane_id = 0, left_child = 1, right_child = 2, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 1, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 0, pad0 = 0, pad1 = 0 },
+    SplitNode.{ kind = SPLIT_KIND_LEAF,  pane_id = 2, left_child = -1, right_child = -1, ratio = 0.5, session_slot = 1, pad0 = 0, pad1 = 0 }
+  ];
+  panes: [4]SplitPaneRect;
+  sashes: [4]SplitSashRect;
+  sash_n := [1]u32.[0];
+  #assert cui3d_zeron_split_compute_rects(snodes[..], 3, 0, v4(0.0, 0.0, 1006.0, 600.0), 1, panes[..], sashes[..], sash_n[..]) == 2 && sash_n[0] == 1;
+  #assert cui3d_zeron_split_emit_chrome(cur[..], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, panes[..], 2, sashes[..], 1, 0, v4(0.0, 0.0, 1006.0, 600.0));
+
+  // 5. Dual-Channel Tail Streaming
+  ts: [1]TailStreamState;
+  tt: [40]s64;
+  th: [40]s64;
+  ts[0].committed_count = 7;
+  tt[1] = 999;
+  cui3d_zeron_tail_init(ts[..], tt[..], th[..], 39, 32);
+  #assert ts[0].committed_count == 0 && ts[0].window_size == 32 && tt[1] == 0;
+  #assert cui3d_zeron_tail_append_delta(ts[..], tt[..], th[..], 39, 32, 2, 64);
+  #assert ts[0].full_relayout_count == 0 && cui3d_zeron_tail_total_height(ts[..], tt[..], 39) == 64;
+  #assert cui3d_zeron_tail_commit_draft(ts[..], tt[..], th[..], 39, 80, 24);
+  #assert cui3d_zeron_tail_is_folded(0, 33, 32) == 1 && cui3d_zeron_tail_is_folded(1, 33, 32) == 0;
+}

@@ -115,6 +115,16 @@ final class PureGpuDesktopEngine {
         case minimalSidebarRepoToggle(String)
         case minimalSidebarMockRow(String)
         case minimalSidebarThemeCycle
+        case zeronCmdScopeTab(Int)
+        case zeronCmdPaletteRow(Int)
+        case zeronSidebarTab(Int)
+        case zeronFileTreeRow(Int)
+        case zeronDiffToggleButton
+        case zeronDiffModeToggle
+        case zeronDiffClose
+        case zeronSplitToggleButton
+        case zeronSplitSash(Int)
+        case zeronSplitPaneFocus(Int)
 
         var a11yId: String {
             switch self {
@@ -188,6 +198,16 @@ final class PureGpuDesktopEngine {
             case .minimalSidebarRepoToggle(let r): return "minimalSidebarRepoToggle_\(r)"
             case .minimalSidebarMockRow(let id): return "minimalSidebarMockRow_\(id)"
             case .minimalSidebarThemeCycle: return "minimalSidebarThemeCycle"
+            case .zeronCmdScopeTab(let i): return "zeronCmdScopeTab_\(i)"
+            case .zeronCmdPaletteRow(let i): return "zeronCmdPaletteRow_\(i)"
+            case .zeronSidebarTab(let i): return "zeronSidebarTab_\(i)"
+            case .zeronFileTreeRow(let i): return "zeronFileTreeRow_\(i)"
+            case .zeronDiffToggleButton: return "zeronDiffToggleButton"
+            case .zeronDiffModeToggle: return "zeronDiffModeToggle"
+            case .zeronDiffClose: return "zeronDiffClose"
+            case .zeronSplitToggleButton: return "zeronSplitToggleButton"
+            case .zeronSplitSash(let i): return "zeronSplitSash_\(i)"
+            case .zeronSplitPaneFocus(let i): return "zeronSplitPaneFocus_\(i)"
             }
         }
     }
@@ -321,6 +341,7 @@ final class PureGpuDesktopEngine {
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
     let minimalChatSidebar = PureGpuZeronSidebarState()
+    let zeronSuite = PureGpuZeronSuiteState()
     let tbenchWorkbench = TBenchWorkbenchPickerState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
     let loadedPrecompiledMetallib: Bool
@@ -586,9 +607,9 @@ final class PureGpuDesktopEngine {
         guard !onboardingResourcesLoaded else { return }
         onboardingResourcesLoaded = true
         if onboardingBgPipeline == nil,
-           let (obLib, _) = Self.loadShaderLibraryWithProvenance(device: device),
-           let obv = obLib?.makeFunction(name: "cui3dOnboardingBgVertex"),
-           let obf = obLib?.makeFunction(name: "cui3dOnboardingBgFragment")
+           let obLib = Self.loadShaderLibraryWithProvenance(device: device).0,
+           let obv = obLib.makeFunction(name: "cui3dOnboardingBgVertex"),
+           let obf = obLib.makeFunction(name: "cui3dOnboardingBgFragment")
         {
             let obDesc = MTLRenderPipelineDescriptor()
             obDesc.vertexFunction = obv
@@ -931,6 +952,12 @@ final class PureGpuDesktopEngine {
             isHoveringDragBar = false
             return
         }
+        if activeScreen == .minimalChat && zeronSuite.splitDraggingSashNode >= 0 {
+            handleZeronSplitSashDrag(at: pt)
+            hoveredHit = .zeronSplitSash(Int(zeronSuite.splitDraggingSashNode))
+            isHoveringDragBar = false
+            return
+        }
         hoveredHit = hitTest(pt)
         isHoveringDragBar = (hoveredHit == .none && Float(pt.y) <= Self.windowDragBarHeightPt)
     }
@@ -938,8 +965,22 @@ final class PureGpuDesktopEngine {
     @discardableResult
     func handleMouseDown(at pt: CGPoint) -> HitTarget {
         let hit = hitTest(pt)
+        if activeScreen == .minimalChat && zeronSuite.cmdOpen {
+            if !zeronSuite.cmdModalRect.contains(pt) {
+                closeCommandPalette()
+                activeHit = .none
+                return .none
+            }
+            activeHit = hit
+            return hit
+        }
         if activeScreen == .minimalChat && hit == .minimalSidebarResizeSash {
             minimalChatSidebar.isResizing = true
+            activeHit = hit
+            return hit
+        }
+        if activeScreen == .minimalChat, case .zeronSplitSash(let nodeIdx) = hit {
+            zeronSuite.splitDraggingSashNode = Int32(nodeIdx)
             activeHit = hit
             return hit
         }
@@ -995,6 +1036,12 @@ final class PureGpuDesktopEngine {
             minimalChatSidebar.isResizing = false
             activeHit = .none
             return .minimalSidebarResizeSash
+        }
+        if zeronSuite.splitDraggingSashNode >= 0 {
+            let idx = Int(zeronSuite.splitDraggingSashNode)
+            zeronSuite.splitDraggingSashNode = -1
+            activeHit = .none
+            return .zeronSplitSash(idx)
         }
         let releasedOn = hitTest(pt)
         let hit: HitTarget
@@ -1202,6 +1249,32 @@ final class PureGpuDesktopEngine {
                 theme = allThemes[(cur + 1) % allThemes.count]
                 resetDesktopJarvisAccentToDefault()
             }
+        case .zeronCmdScopeTab(let scopeIdx):
+            setCommandPaletteScope(UInt32(max(0, scopeIdx)))
+        case .zeronCmdPaletteRow(let rowIdx):
+            _ = executeCommandPaletteRow(at: rowIdx)
+        case .zeronSidebarTab(let tabIdx):
+            if let tab = ZeronSidebarTab(rawValue: tabIdx) {
+                minimalChatSidebar.activeTab = tab
+                if tab == .files {
+                    ensureZeronFileTreePopulated(force: false)
+                }
+            }
+        case .zeronFileTreeRow(let flatIdx):
+            handleZeronFileTreeRowClick(flatIndex: flatIdx)
+        case .zeronDiffToggleButton:
+            toggleZeronDiffViewer()
+        case .zeronDiffModeToggle:
+            toggleZeronDiffMode()
+        case .zeronDiffClose:
+            zeronSuite.diffOpen = false
+            zeronSuite.diffPanelRect = .zero
+        case .zeronSplitToggleButton:
+            toggleZeronSplitPanes()
+        case .zeronSplitSash:
+            break
+        case .zeronSplitPaneFocus(let paneId):
+            zeronSuite.splitFocusedPaneId = UInt32(max(1, paneId))
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1304,8 +1377,21 @@ final class PureGpuDesktopEngine {
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
         if activeScreen == .minimalChat {
-            // Route wheel/trackpad scroll to the left sidebar list when hovering inside it
+            // Route wheel/trackpad scroll to the Diff Viewer when open and hovered
+            if zeronSuite.diffOpen && zeronSuite.diffPanelRect.contains(pt) {
+                let nextD = zeronSuite.diffScrollY - Int64(deltaYPt.rounded())
+                zeronSuite.diffScrollY = max(0, min(zeronSuite.diffMaxScrollY, nextD))
+                return
+            }
+            // Route wheel/trackpad scroll to the left sidebar list (Threads or Files) when hovering inside it
             if minimalChatSidebar.openAnim > 0.5 && minimalChatSidebar.scrollAreaRect.contains(pt) {
+                if minimalChatSidebar.activeTab == .files {
+                    if zeronSuite.ftMaxScrollY > 0.5 {
+                        let nextFt = zeronSuite.ftScrollY - deltaYPt
+                        zeronSuite.ftScrollY = max(0, min(zeronSuite.ftMaxScrollY, nextFt))
+                    }
+                    return
+                }
                 if minimalChatSidebar.maxScrollY > 0.5 {
                     let nextSb = minimalChatSidebar.scrollY - deltaYPt
                     minimalChatSidebar.scrollY = max(0, min(minimalChatSidebar.maxScrollY, nextSb))

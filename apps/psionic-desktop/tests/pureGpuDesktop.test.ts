@@ -31,6 +31,8 @@ interface SelfTestReceipt {
   readonly onboardingChecklistVerified: boolean
   readonly minimalChatShowcaseVerified: boolean
   readonly minimalSidebarVerified?: boolean
+  readonly fenixSandboxVerified?: boolean
+  readonly zeronSuiteVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -101,6 +103,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         const onboardingPng = join(outDir, "onboarding.png")
         const onboardingDonePng = join(outDir, "onboarding-done.png")
         const minimalChatPng = join(outDir, "minimal-chat.png")
+        const cmdPalettePng = join(outDir, "c11-cmd-palette.png")
+        const fileTreePng = join(outDir, "c11-file-tree.png")
+        const diffViewerPng = join(outDir, "c11-diff-viewer.png")
+        const splitPanesPng = join(outDir, "c11-split-panes.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -119,6 +125,14 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
             onboardingDonePng,
             "--out-minimal-chat-png",
             minimalChatPng,
+            "--out-cmd-palette-png",
+            cmdPalettePng,
+            "--out-file-tree-png",
+            fileTreePng,
+            "--out-diff-viewer-png",
+            diffViewerPng,
+            "--out-split-panes-png",
+            splitPanesPng,
             "--out-json",
             receiptJson,
           ],
@@ -143,6 +157,8 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.onboardingChecklistVerified).toBe(true)
         expect(receipt.minimalChatShowcaseVerified).toBe(true)
         expect(receipt.minimalSidebarVerified).toBe(true)
+        expect(receipt.fenixSandboxVerified).toBe(true)
+        expect(receipt.zeronSuiteVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -155,7 +171,18 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(5000)
         expect(receipt.accentPixels).toBeGreaterThan(5000)
 
-        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng, minimalChatPng]) {
+        for (const p of [
+          psionicPng,
+          darklitPng,
+          arcadePng,
+          onboardingPng,
+          onboardingDonePng,
+          minimalChatPng,
+          cmdPalettePng,
+          fileTreePng,
+          diffViewerPng,
+          splitPanesPng,
+        ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
           const dims = readPngDimensions(bytes)
@@ -231,6 +258,10 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         const onboardingPng = join(outDir, "onboarding.png")
         const onboardingDonePng = join(outDir, "onboarding-done.png")
         const minimalChatPng = join(outDir, "minimal-chat.png")
+        const cmdPalettePng = join(outDir, "c11-cmd-palette.png")
+        const fileTreePng = join(outDir, "c11-file-tree.png")
+        const diffViewerPng = join(outDir, "c11-diff-viewer.png")
+        const splitPanesPng = join(outDir, "c11-split-panes.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -249,6 +280,14 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
             onboardingDonePng,
             "--out-minimal-chat-png",
             minimalChatPng,
+            "--out-cmd-palette-png",
+            cmdPalettePng,
+            "--out-file-tree-png",
+            fileTreePng,
+            "--out-diff-viewer-png",
+            diffViewerPng,
+            "--out-split-panes-png",
+            splitPanesPng,
             "--out-json",
             receiptJson,
           ],
@@ -273,6 +312,7 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         expect(receipt.onboardingChecklistVerified).toBe(true)
         expect(receipt.minimalChatShowcaseVerified).toBe(true)
         expect(receipt.minimalSidebarVerified).toBe(true)
+        expect(receipt.zeronSuiteVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -285,7 +325,18 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(3000)
         expect(receipt.accentPixels).toBeGreaterThan(3000)
 
-        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng, minimalChatPng]) {
+        for (const p of [
+          psionicPng,
+          darklitPng,
+          arcadePng,
+          onboardingPng,
+          onboardingDonePng,
+          minimalChatPng,
+          cmdPalettePng,
+          fileTreePng,
+          diffViewerPng,
+          splitPanesPng,
+        ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
           const dims = readPngDimensions(bytes)

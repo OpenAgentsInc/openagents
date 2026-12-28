@@ -1,0 +1,640 @@
+// Wave C11 (#15117): Single-source Coax UI3D Command Palette (`command_palette.coax`).
+// Harvested from Zeron `command_palette.luau` into `#authority` zero-alloc Coax:
+// 6 scoped pages, pure acronym + subsequence fuzzy matcher, wrap-around keyboard
+// navigation, centered modal + InputAirlockRect geometry, and switchglass draw-list emission.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+
+CMD_PALETTE_WIDTH_PT          :: 640.0;
+CMD_PALETTE_MARGIN_PT         :: 24.0;
+CMD_PALETTE_HEADER_H_PT       :: 88.0;
+CMD_PALETTE_ROW_H_PT          :: 36.0;
+CMD_PALETTE_FOOTER_H_PT       :: 16.0;
+CMD_PALETTE_MAX_VISIBLE_ROWS  :: 8;
+
+CMD_SCOPE_ALL      :: 0;
+CMD_SCOPE_SESSIONS :: 1;
+CMD_SCOPE_REPOS    :: 2;
+CMD_SCOPE_TBENCH   :: 3;
+CMD_SCOPE_THEMES   :: 4;
+CMD_SCOPE_ACTIONS  :: 5;
+CMD_SCOPE_COUNT    :: 6;
+
+cmd_ascii_lower :: (b: u8) -> u8 #pure {
+  if b >= 'A' && b <= 'Z' {
+    return b | 32;
+  }
+  return b;
+}
+
+cmd_is_word_sep :: (b: u8) -> bool #pure {
+  return b == ' ' || b == '-' || b == '_' || b == '/' || b == '.' || b == ':';
+}
+
+cmd_is_word_boundary :: (label: [] const u8, idx: int) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if idx == 0 {
+    return true;
+  }
+  prev := label[idx - 1];
+  cur := label[idx];
+  if cmd_is_word_sep(prev) {
+    return true;
+  }
+  return cur >= 'A' && cur <= 'Z' && prev >= 'a' && prev <= 'z';
+}
+
+// Pure-Coax Acronym + Subsequence Fuzzy Matcher:
+//   - Empty query -> 100
+//   - Exact case-insensitive prefix -> >= 1000 (1500 for exact length match)
+//   - Full word-boundary acronym (e.g. "tb" -> "Terminal-Bench", "ns" -> "New session") -> [600, 750]
+//   - General case-insensitive ASCII subsequence -> [1, 499]
+//   - Non-match -> -1
+cmd_fuzzy_score :: (query: [] const u8, label: [] const u8) -> s32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if query.count == 0 {
+    return 100;
+  }
+  if label.count < query.count {
+    return -1;
+  }
+
+  // Tier 1: Exact case-insensitive prefix match (>= 1000).
+  is_prefix := true;
+  for i: 0..<query.count {
+    if cmd_ascii_lower(query[i]) != cmd_ascii_lower(label[i]) {
+      is_prefix = false;
+      break;
+    }
+  }
+  if is_prefix {
+    if label.count == query.count {
+      return 1500;
+    }
+    extra := cast(s32)(label.count - query.count);
+    bonus: s32 = ifx extra < 200 then 200 - extra else 0; // mutant: equivalent // max(200 - extra, 0) is identical at extra == 200
+    return 1000 + bonus;
+  }
+
+  // Tier 2: Full word-boundary / acronym match (>= 500, strictly < 1000).
+  aq := 0;
+  for j: 0..<label.count {
+    if aq < query.count && cmd_is_word_boundary(label, j) {
+      if cmd_ascii_lower(label[j]) == cmd_ascii_lower(query[aq]) {
+        aq = aq + 1;
+      }
+    }
+  }
+  if aq == query.count {
+    lbl_len := cast(s32)label.count;
+    len_bonus: s32 = ifx lbl_len < 150 then 150 - lbl_len else 0; // mutant: equivalent // max(150 - lbl_len, 0) is identical at lbl_len == 150
+    return 600 + len_bonus;
+  }
+
+  // Tier 3: Case-insensitive ASCII subsequence match in [1, 499].
+  qi := 0;
+  first_match: s32 = -1;
+  prev_match: s32 = -2;
+  boundary_hits: s32 = 0;
+  consecutive_hits: s32 = 0;
+  for j: 0..<label.count {
+    if qi < query.count && cmd_ascii_lower(label[j]) == cmd_ascii_lower(query[qi]) {
+      j32 := cast(s32)j;
+      if first_match < 0 {
+        first_match = j32;
+      }
+      if j32 == prev_match + 1 {
+        consecutive_hits = consecutive_hits + 1;
+      }
+      if cmd_is_word_boundary(label, j) {
+        boundary_hits = boundary_hits + 1;
+      }
+      prev_match = j32;
+      qi = qi + 1;
+    }
+  }
+  if qi < query.count {
+    return -1;
+  }
+  spread := cast(s32)(label.count - query.count);
+  score := 100 + boundary_hits * 25 + consecutive_hits * 15 - first_match * 2 - spread;
+  if score < 1 { // mutant: equivalent // clamping to 1 is identical at score == 1
+    return 1;
+  }
+  if score > 499 { // mutant: equivalent // clamping to 499 is identical at score == 499
+    return 499;
+  }
+  return score;
+}
+
+// Wrap-around keyboard selection step; returns -1 when `count <= 0`.
+cmd_palette_step_selection :: (cur: s32, count: s32, delta: s32) -> s32 #effects(traps) #budget(heap_allocs = 0) {
+  if count <= 0 {
+    return -1;
+  }
+  start := cur;
+  if start < 0 || start >= count { // mutant: equivalent // start == 0 already equals 0; start == count is congruent to 0 mod count
+    start = 0;
+  }
+  step := delta % count;
+  next := start + step;
+  if next < 0 {
+    next = next + count;
+  } else if next >= count {
+    next = next - count;
+  }
+  return next;
+}
+
+// Centered modal geometry `V4(x, y, w, h)` with width `min(640, vw - 48)`.
+cmd_palette_modal_rect :: (vw: f32, vh: f32, visible_rows: u32) -> V4 #pure {
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 800.0), 120.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 600.0), 120.0);
+  avail_w := max_f32(safe_vw - CMD_PALETTE_MARGIN_PT * 2.0, 120.0);
+  modal_w := min_f32(CMD_PALETTE_WIDTH_PT, avail_w);
+  clamped_rows: u32 = ifx visible_rows > CMD_PALETTE_MAX_VISIBLE_ROWS then CMD_PALETTE_MAX_VISIBLE_ROWS else visible_rows; // mutant: equivalent // min(visible_rows, 8) is identical at 8
+  raw_h := CMD_PALETTE_HEADER_H_PT + cast(f32)clamped_rows * CMD_PALETTE_ROW_H_PT + CMD_PALETTE_FOOTER_H_PT;
+  avail_h := max_f32(safe_vh - CMD_PALETTE_MARGIN_PT * 2.0, 104.0);
+  modal_h := min_f32(raw_h, avail_h);
+  x := max_f32(0.0, (safe_vw - modal_w) * 0.5);
+  y := max_f32(CMD_PALETTE_MARGIN_PT, (safe_vh - modal_h) * 0.22);
+  if y + modal_h > safe_vh { // mutant: equivalent // at y + modal_h == safe_vh, safe_vh - modal_h == y
+    y = max_f32(0.0, safe_vh - modal_h);
+  }
+  return v4(x, y, modal_w, modal_h);
+}
+
+// Native text-input airlock well positioned inside the modal query bar.
+cmd_palette_airlock_rect :: (modal_rect: V4, active: u32) -> InputAirlockRect #pure {
+  mx := gpu_sanitize_f32(modal_rect.x, 0.0);
+  my := gpu_sanitize_f32(modal_rect.y, 0.0);
+  mw := max_f32(gpu_sanitize_f32(modal_rect.z, 200.0), 96.0);
+  return InputAirlockRect.{
+    x_pt = mx + 40.0,
+    y_pt = my + 12.0,
+    w_pt = max_f32(40.0, mw - 56.0),
+    h_pt = 32.0,
+    corner_radius_pt = control_nest(14.0, 6.0, 1.0),
+    font_size_pt = 14.0,
+    flags = ifx active != 0 then (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED) else 0,
+    node_slot = 1
+  };
+}
+
+cmd_scope_label :: (scope: u32) -> string #pure {
+  if scope == CMD_SCOPE_SESSIONS {
+    return "Sessions";
+  }
+  if scope == CMD_SCOPE_REPOS {
+    return "Repos";
+  }
+  if scope == CMD_SCOPE_TBENCH {
+    return "TBench";
+  }
+  if scope == CMD_SCOPE_THEMES {
+    return "Themes";
+  }
+  if scope == CMD_SCOPE_ACTIONS {
+    return "Actions";
+  }
+  return "All";
+}
+
+// Emits switchglass backdrop scrim, chamfered Mode-1 modal card, query airlock well,
+// search SDF icon, query text/placeholder, and 6 interactive scope tabs with zero heap allocs.
+cmd_palette_emit_frame :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  vw: f32,
+  vh: f32,
+  active_scope: u32,
+  visible_rows: u32,
+  query: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 800.0), 120.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 600.0), 120.0);
+  vp := v4(0.0, 0.0, safe_vw, safe_vh);
+  modal := cmd_palette_modal_rect(safe_vw, safe_vh, visible_rows);
+
+  // 1. Switchglass backdrop scrim
+  scrim := Ui3dInstance.{
+    rect = vp,
+    clip_rect = vp,
+    fill_color = ui3d_with_alpha(pal.window, 0.62),
+    accent_color = pal.border_subtle,
+    params = v4(0.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, scrim) {
+    return false;
+  }
+
+  // 2. Chamfered Mode-1 modal card
+  card := Ui3dInstance.{
+    rect = modal,
+    clip_rect = vp,
+    fill_color = pal.menu_solid,
+    accent_color = pal.border_strong,
+    params = v4(14.0, 18.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 1.0, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, card) {
+    return false;
+  }
+
+  // 3. Query airlock well + InputAirlockRect registration
+  well_r := control_nest(14.0, 6.0, 1.0);
+  well_rect := v4(modal.x + 12.0, modal.y + 10.0, max_f32(48.0, modal.z - 24.0), 36.0);
+  well := Ui3dInstance.{
+    rect = well_rect,
+    clip_rect = modal,
+    fill_color = pal.well_sunken,
+    accent_color = pal.accent,
+    params = v4(well_r, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.65, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, well) {
+    return false;
+  }
+  air := cmd_palette_airlock_rect(modal, 1); // mutant: equivalent // active != 0 treats 1 and 2 identically
+  slab_set_input_airlock(hdr, air);
+  cur[0].has_airlock = 1;
+
+  // 4. Search magnifying glass SDF icon (Kind 15, iconId 8)
+  search_icon := Ui3dInstance.{
+    rect = v4(modal.x + 20.0, modal.y + 20.0, 14.0, 14.0),
+    clip_rect = modal,
+    fill_color = pal.well_sunken,
+    accent_color = pal.accent,
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(8.0, 0.0, 0.0, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, search_icon) {
+    return false;
+  }
+
+  // 5. Query text run or placeholder
+  if query.count > 0 {
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 21.0, well_rect, pal.text_primary, 0, 0, query) {
+      return false;
+    }
+  } else {
+    ph := [14]u8.['S', 'e', 'a', 'r', 'c', 'h', ' ', 'c', 'o', 'm', 'm', 'a', 'n', 'd'];
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 21.0, well_rect, pal.text_tertiary, 0, 0, ph[..]) {
+      return false;
+    }
+  }
+
+  // 6. 6 Scoped page tabs (0..5)
+  tab_w := max_f32(36.0, (modal.z - 24.0 - 25.0) / 6.0);
+  tab_y := modal.y + 54.0;
+  for s: 0..<CMD_SCOPE_COUNT {
+    su := cast(u32)s;
+    tx := modal.x + 12.0 + cast(f32)s * (tab_w + 5.0);
+    trect := v4(tx, tab_y, tab_w, 24.0);
+    is_active := active_scope == su;
+    if is_active {
+      pill := Ui3dInstance.{
+        rect = trect,
+        clip_rect = modal,
+        fill_color = pal.accent_wash,
+        accent_color = pal.accent,
+        params = v4(UI3D_RADIUS_PILL, 0.0, 0.0, 12.0),
+        extra = v4(0.0, 0.0, 0.75, 0.0)
+      };
+      if !cui3d_emit_slab(cur, hdr, slabs, pill) {
+        return false;
+      }
+    }
+    lbl_str := cmd_scope_label(su);
+    lbl_col := ifx is_active then pal.accent_bright else pal.text_tertiary;
+    lbl_bytes: [8]u8;
+    for k: 0..<lbl_str.count {
+      lbl_bytes[k] = lbl_str[k];
+    }
+    lbl_slice := lbl_bytes[0..<lbl_str.count];
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, tx + 8.0, tab_y + 16.0, trect, lbl_col, 0, 0, lbl_slice) {
+      return false;
+    }
+    tab_hash := cui3d_fnv1a_64(lbl_slice);
+    if !cui3d_emit_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      trect, UI3D_HIT_CMD_PALETTE_ROW, 0 - cast(s32)(s + 1), tab_hash,
+      UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_slice
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Emits one command palette result row: optional Mode-2 selection highlight, label text,
+// optional shortcut badge pill, and `UI3D_HIT_CMD_PALETTE_ROW` hit rect.
+cmd_palette_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  modal_rect: V4,
+  row_index: u32,
+  selected: u32,
+  label: [] const u8,
+  shortcut: [] const u8,
+  action_hash: u64
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  row_y := modal_rect.y + CMD_PALETTE_HEADER_H_PT + cast(f32)row_index * CMD_PALETTE_ROW_H_PT;
+  row_rect := v4(modal_rect.x + 10.0, row_y, max_f32(40.0, modal_rect.z - 20.0), CMD_PALETTE_ROW_H_PT - 2.0);
+  if selected != 0 {
+    sel_slab := Ui3dInstance.{
+      rect = row_rect,
+      clip_rect = modal_rect,
+      fill_color = pal.selected_wash,
+      accent_color = pal.accent,
+      params = v4(control_nest(14.0, 6.0, 1.0), 0.0, 0.0, 12.0),
+      extra = v4(2.0, 1.0, 0.80, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, sel_slab) {
+      return false;
+    }
+  }
+  lbl_col := ifx selected != 0 then pal.text_primary else pal.text_secondary;
+  if !cui3d_emit_text_run(cur, runs, utf8_buf, row_rect.x + 12.0, row_y + 22.0, row_rect, lbl_col, 0, 0, label) {
+    return false;
+  }
+  if shortcut.count > 0 {
+    badge_w := clamp_f32(cast(f32)shortcut.count * 7.5 + 14.0, 28.0, 96.0);
+    badge_rect := v4(row_rect.x + row_rect.z - badge_w - 8.0, row_y + 6.0, badge_w, 22.0);
+    badge := Ui3dInstance.{
+      rect = badge_rect,
+      clip_rect = modal_rect,
+      fill_color = pal.surface_base,
+      accent_color = pal.border,
+      params = v4(5.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.50, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, badge) {
+      return false;
+    }
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, badge_rect.x + 7.0, badge_rect.y + 15.0, badge_rect, pal.text_tertiary, 1, 0, shortcut) {
+      return false;
+    }
+  }
+  return cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    row_rect, UI3D_HIT_CMD_PALETTE_ROW, cast(s32)row_index, action_hash,
+    UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, label
+  );
+}
+
+#test "cmd_fuzzy_score ranking: exact prefix > acronym > subsequence > -1, case-insensitive" {
+  q_empty: [1]u8;
+  lbl_tb := [14]u8.['T', 'e', 'r', 'm', 'i', 'n', 'a', 'l', '-', 'B', 'e', 'n', 'c', 'h'];
+  lbl_ns := [11]u8.['N', 'e', 'w', ' ', 's', 'e', 's', 's', 'i', 'o', 'n'];
+  lbl_cc := [11]u8.['O', 'p', 'e', 'n', 'S', 'e', 's', 's', 'i', 'o', 'n'];
+  lbl_sep := [9]u8.['a', '_', 'b', '/', 'c', '.', 'd', ':', 'e'];
+
+  // Empty query returns 100
+  #assert cmd_fuzzy_score(q_empty[0..<0], lbl_tb[..]) == 100;
+
+  // Query longer than label -> -1
+  q_long := [12]u8.['N', 'e', 'w', ' ', 's', 'e', 's', 's', 'i', 'o', 'n', '!'];
+  #assert cmd_fuzzy_score(q_long[..], lbl_ns[..]) == -1;
+
+  // Exact full match & exact prefix (case-insensitive)
+  q_exact := [11]u8.['n', 'e', 'w', ' ', 'S', 'E', 'S', 'S', 'I', 'O', 'N'];
+  q_pref  := [4]u8.['t', 'e', 'r', 'm'];
+  q_pref_u := [4]u8.['T', 'E', 'R', 'M'];
+  s_exact := cmd_fuzzy_score(q_exact[..], lbl_ns[..]);
+  s_pref  := cmd_fuzzy_score(q_pref[..], lbl_tb[..]);
+  s_pref_u := cmd_fuzzy_score(q_pref_u[..], lbl_tb[..]);
+  #assert s_exact == 1500;
+  #assert s_pref >= 1000 && s_pref == 1190 && s_pref == s_pref_u;
+
+  // Word-boundary acronym matches ("tb" -> "Terminal-Bench", extra trailing word boundary, CamelCase, all separators)
+  q_tb := [2]u8.['t', 'b'];
+  lbl_tbt := [18]u8.['T', 'e', 'r', 'm', 'i', 'n', 'a', 'l', '-', 'B', 'e', 'n', 'c', 'h', '-', 'T', 'w', 'o'];
+  q_ns := [2]u8.['N', 'S'];
+  q_os := [2]u8.['o', 's'];
+  q_seps := [5]u8.['a', 'b', 'c', 'd', 'e'];
+  s_tb := cmd_fuzzy_score(q_tb[..], lbl_tb[..]);
+  s_tbt := cmd_fuzzy_score(q_tb[..], lbl_tbt[..]);
+  s_ns := cmd_fuzzy_score(q_ns[..], lbl_ns[..]);
+  s_os := cmd_fuzzy_score(q_os[..], lbl_cc[..]);
+  s_seps := cmd_fuzzy_score(q_seps[..], lbl_sep[..]);
+  #assert s_tb >= 500 && s_tb < 1000 && s_tb == 736 && s_tbt == 732;
+  #assert s_ns >= 500 && s_ns < 1000 && s_ns == 739;
+  #assert s_os >= 500 && s_os < 1000 && s_os == 739;
+  #assert s_seps >= 500 && s_seps == 741;
+
+  // Subsequence matches (exact Tier-3 formula pins: base 100 + 25*bound + 15*consec - 2*first - spread)
+  q_sub_consec := [3]u8.['b', 'e', 'n'];
+  q_sub_scat   := [3]u8.['e', 'm', 'h'];
+  q_miss       := [2]u8.['z', 'x'];
+  s_consec := cmd_fuzzy_score(q_sub_consec[..], lbl_tb[..]);
+  s_scat   := cmd_fuzzy_score(q_sub_scat[..], lbl_tb[..]);
+  // "ben" in "Terminal-Bench": first=9, bound=1 ('B'), consec=2 ('e','n'), spread=11 -> 100 + 25 + 30 - 18 - 11 = 126
+  #assert s_consec == 126;
+  // "emh" in "Terminal-Bench": first=1, bound=0, consec=0, spread=11 -> 100 - 2 - 11 = 87
+  #assert s_scat == 87;
+  // "xb" in "xab-cd" tests j=0 match, first_match=0, prev_match=-2 (not -1!), bound=1, consec=0, spread=4 -> 100+25-0-4 = 121
+  lbl_t3 := [6]u8.['x', 'a', 'b', '-', 'c', 'd'];
+  q_xb := [2]u8.['x', 'b'];
+  q_ac := [2]u8.['a', 'c'];
+  q_ab2 := [2]u8.['a', 'b'];
+  #assert cmd_fuzzy_score(q_xb[..], lbl_t3[..]) == 121;
+  #assert cmd_fuzzy_score(q_ac[..], lbl_t3[..]) == 119;
+  #assert cmd_fuzzy_score(q_ab2[..], lbl_t3[..]) == 109;
+  #assert s_pref > s_tb && s_tb > s_consec && s_consec > s_scat;
+  #assert cmd_fuzzy_score(q_miss[..], lbl_tb[..]) == -1;
+
+  // Boundary ASCII characters around 'A'..'Z' and 'a'..'z'
+  #assert cmd_ascii_lower('@') == '@' && cmd_ascii_lower('A') == 'a';
+  #assert cmd_ascii_lower('Z') == 'z' && cmd_ascii_lower('[') == '[';
+  lbl_camel_edge := [4]u8.['a', 'Z', 'z', 'A'];
+  #assert cmd_is_word_boundary(lbl_camel_edge[..], 1);
+  #assert cmd_is_word_boundary(lbl_camel_edge[..], 3);
+  lbl_non_camel := [4]u8.['`', 'A', '{', 'Z'];
+  #assert !cmd_is_word_boundary(lbl_non_camel[..], 1);
+  #assert !cmd_is_word_boundary(lbl_non_camel[..], 3);
+  lbl_no_upper := [2]u8.['a', '@'];
+  #assert !cmd_is_word_boundary(lbl_no_upper[..], 1);
+  lbl_no_upper2 := [2]u8.['a', '['];
+  #assert !cmd_is_word_boundary(lbl_no_upper2[..], 1);
+
+  // Very long label clamps prefix/acronym bonuses and Tier-3 floor to >= 1
+  long_lbl: [220]u8;
+  for k: 0..<220 { long_lbl[k] = 'x'; }
+  long_lbl[0] = 'a';
+  long_lbl[200] = 'b';
+  q_a := [1]u8.['a'];
+  q_b := [1]u8.['b'];
+  #assert cmd_fuzzy_score(q_a[..], long_lbl[..]) == 1000;
+  #assert cmd_fuzzy_score(q_b[..], long_lbl[..]) == 1;
+  long_lbl[200] = '-';
+  long_lbl[201] = 'b';
+  q_ab := [2]u8.['a', 'b'];
+  #assert cmd_fuzzy_score(q_ab[..], long_lbl[..]) == 600;
+
+  // Very high Tier-3 consecutive subsequence score clamps at 499
+  many_chars: [32]u8;
+  q_many: [30]u8;
+  many_chars[0] = 'x';
+  for k: 1..<32 { many_chars[k] = 'a'; }
+  for k: 0..<30 { q_many[k] = 'a'; }
+  #assert cmd_fuzzy_score(q_many[..], many_chars[..]) == 499;
+}
+
+#test "cmd_palette_step_selection wraps cleanly and modal + airlock + zero-alloc emission work E2E" #budget(heap_allocs = 0) {
+  #assert CMD_PALETTE_WIDTH_PT == 640.0;
+  #assert cmd_palette_step_selection(0, 0, 1) == -1;
+  #assert cmd_palette_step_selection(0, -3, 1) == -1;
+  #assert cmd_palette_step_selection(0, 5, 1) == 1;
+  #assert cmd_palette_step_selection(4, 5, 1) == 0;
+  #assert cmd_palette_step_selection(0, 5, -1) == 4;
+  #assert cmd_palette_step_selection(1, 5, -12) == 4;
+  #assert cmd_palette_step_selection(1, 5, 12) == 3;
+  #assert cmd_palette_step_selection(1, 5, 0) == 1;
+  #assert cmd_palette_step_selection(-5, 5, 0) == 0;
+  #assert cmd_palette_step_selection(5, 5, 0) == 0;
+
+  // Modal rect geometry: desktop width clamps to 640; narrow clamps to vw - 48; short vh triggers y clamp
+  m_desk := cmd_palette_modal_rect(1280.0, 800.0, 5);
+  #assert m_desk.z == 640.0 && m_desk.x == 320.0;
+  #assert m_desk.w == 88.0 + 5.0 * 36.0 + 16.0;
+  #assert abs(m_desk.y - (800.0 - 284.0) * 0.22) < 0.01;
+  m_narrow := cmd_palette_modal_rect(500.0, 600.0, 20);
+  #assert m_narrow.z == 452.0 && m_narrow.x == 24.0;
+  #assert m_narrow.w == 88.0 + 8.0 * 36.0 + 16.0;
+  m_short := cmd_palette_modal_rect(800.0, 120.0, 6);
+  #assert abs(m_short.w - 104.0) < 0.01 && abs(m_short.y - 16.0) < 0.01;
+
+  // Airlock active vs inactive
+  air_on := cmd_palette_airlock_rect(m_desk, 1);
+  air_off := cmd_palette_airlock_rect(m_desk, 0);
+  #assert air_on.flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED) && air_on.corner_radius_pt == 7.0 && air_on.node_slot == 1;
+  #assert air_on.x_pt == m_desk.x + 40.0 && air_on.y_pt == m_desk.y + 12.0 && air_on.w_pt == 584.0 && air_on.h_pt == 32.0;
+  #assert air_off.flags == 0;
+
+  // Scope labels
+  #assert cmd_scope_label(CMD_SCOPE_ALL) == "All";
+  #assert cmd_scope_label(CMD_SCOPE_SESSIONS) == "Sessions";
+  #assert cmd_scope_label(CMD_SCOPE_REPOS) == "Repos";
+  #assert cmd_scope_label(CMD_SCOPE_TBENCH) == "TBench";
+  #assert cmd_scope_label(CMD_SCOPE_THEMES) == "Themes";
+  #assert cmd_scope_label(CMD_SCOPE_ACTIONS) == "Actions";
+
+  // Zero-alloc frame + row emission
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [32]Ui3dInstance;
+  runs: [32]Ui3dTextRun;
+  hits: [16]Ui3dHitRect;
+  a11y: [16]A11yNodeRect;
+  utf8: [512]u8;
+
+  empty_cur_b: [1]Ui3dFrameCursors;
+  empty_hdr_b: [1]GpuDrawSlabHeader;
+  empty_q: [1]u8;
+  #assert !cmd_palette_emit_frame(empty_cur_b[0..<0], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, empty_q[0..<0]);
+  #assert !cmd_palette_emit_frame(cur[..], empty_hdr_b[0..<0], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, empty_q[0..<0]);
+
+  // Empty query placeholder emission + exact geometry/text/hit pins
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, CMD_SCOPE_TBENCH, 2, empty_q[0..<0]);
+  #assert cur[0].has_airlock == 1 && hdr[0].has_input_airlock == 1;
+  #assert cur[0].slab_count == 5 && cur[0].text_run_count == 7 && cur[0].hit_count == 6;
+  m2 := cmd_palette_modal_rect(1280.0, 800.0, 2);
+  #assert slabs[1].extra.x == 1.0 && slabs[2].rect.x == m2.x + 12.0 && slabs[2].rect.y == m2.y + 10.0 && slabs[2].rect.z == m2.z - 24.0;
+  #assert slabs[3].params.w == 15.0 && slabs[3].extra.x == 8.0 && slabs[3].rect.x == m2.x + 20.0 && slabs[3].rect.y == m2.y + 20.0;
+  #assert runs[0].baseline_y_pt == m2.y + 33.0 && runs[0].style_id == 0 && runs[0].flags == 0;
+  #assert cast(string)utf8[0..<14] == "Search command";
+  expected_tab_w: f32 = (640.0 - 24.0 - 25.0) / 6.0;
+  #assert abs(hits[0].rect.x - (m2.x + 12.0)) < 0.01 && abs(hits[0].rect.y - (m2.y + 54.0)) < 0.01 && abs(hits[0].rect.z - expected_tab_w) < 0.01;
+  #assert abs(hits[1].rect.x - (m2.x + 12.0 + expected_tab_w + 5.0)) < 0.01;
+  #assert abs(runs[1].x_pt - (m2.x + 20.0)) < 0.01 && abs(runs[1].baseline_y_pt - (m2.y + 70.0)) < 0.01 && runs[1].style_id == 0 && runs[1].flags == 0;
+  #assert cast(string)utf8[cast(int)runs[1].utf8_offset ..< cast(int)(runs[1].utf8_offset + runs[1].utf8_len)] == "All";
+  #assert hits[0].target_kind == UI3D_HIT_CMD_PALETTE_ROW && hits[0].target_index == -1 && hits[1].target_index == -2;
+  #assert hits[0].cursor_kind == UI3D_CURSOR_POINTER && hits[0].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Non-empty 1-char query + selected row with 1-char shortcut + unselected row without shortcut
+  q_1  := [1]u8.['t'];
+  q_tb := [2]u8.['t', 'b'];
+  lbl0 := [14]u8.['T', 'e', 'r', 'm', 'i', 'n', 'a', 'l', '-', 'B', 'e', 'n', 'c', 'h'];
+  sc0  := [2]u8.['^', 'T'];
+  sc1  := [1]u8.['K'];
+  lbl1 := [11]u8.['N', 'e', 'w', ' ', 's', 'e', 's', 's', 'i', 'o', 'n'];
+  cui3d_frame_begin(cur[..], hdr[..], 2, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, CMD_SCOPE_ALL, 2, q_1[..]);
+  #assert cast(string)utf8[0..<1] == "t" && runs[0].baseline_y_pt == m2.y + 33.0 && runs[0].style_id == 0 && runs[0].flags == 0;
+  #assert cmd_palette_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 1, lbl0[..], sc0[..], 701);
+  #assert cmd_palette_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 1, 0, lbl1[..], empty_q[0..<0], 702);
+  #assert cmd_palette_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 2, 0, lbl1[..], sc1[..], 703);
+  #assert cur[0].slab_count == 8 && cur[0].text_run_count == 12 && cur[0].hit_count == 9;
+  r0_y := m_desk.y + CMD_PALETTE_HEADER_H_PT;
+  r1_y := r0_y + CMD_PALETTE_ROW_H_PT;
+  #assert slabs[5].rect.x == m_desk.x + 10.0 && slabs[5].rect.y == r0_y && slabs[5].rect.z == m_desk.z - 20.0;
+  #assert runs[7].x_pt == m_desk.x + 22.0 && runs[7].baseline_y_pt == r0_y + 22.0 && runs[7].color.x == pal.text_primary.x && runs[7].style_id == 0 && runs[7].flags == 0;
+  // Shortcut badge for 2-char "^T": badge_w = clamp(2*7.5+14, 28, 96) = 29.0
+  #assert abs(slabs[6].rect.z - 29.0) < 0.01 && abs(slabs[6].rect.x - (m_desk.x + 10.0 + 620.0 - 29.0 - 8.0)) < 0.01 && abs(slabs[6].rect.y - (r0_y + 6.0)) < 0.01;
+  #assert abs(runs[8].x_pt - (slabs[6].rect.x + 7.0)) < 0.01 && abs(runs[8].baseline_y_pt - (slabs[6].rect.y + 15.0)) < 0.01 && runs[8].style_id == 1 && runs[8].flags == 0;
+  #assert runs[9].baseline_y_pt == r1_y + 22.0 && runs[9].color.x == pal.text_secondary.x;
+  #assert hits[6].target_kind == UI3D_HIT_CMD_PALETTE_ROW && hits[6].target_index == 0 && hits[6].target_id_hash == 701;
+  #assert hits[6].cursor_kind == UI3D_CURSOR_POINTER && hits[6].a11y_role == GPU_A11Y_ROLE_BUTTON;
+  #assert hits[7].target_kind == UI3D_HIT_CMD_PALETTE_ROW && hits[7].target_index == 1 && hits[7].target_id_hash == 702;
+
+  // Row guard rails and buffer overflow refusal
+  #assert !cmd_palette_emit_row(empty_cur_b[0..<0], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 1, lbl0[..], sc0[..], 1);
+  #assert !cmd_palette_emit_row(cur[..], empty_hdr_b[0..<0], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 1, lbl0[..], sc0[..], 1);
+  cui3d_frame_begin(cur[..], hdr[..], 3, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 4, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[0..<1], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 5, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[0..<2], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 6, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[0..<3], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 7, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[0..<4], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 8, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[0..<0], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 9, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[0..<0], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, empty_q[0..<0]);
+  cui3d_frame_begin(cur[..], hdr[..], 10, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[0..<2], hits[..], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 11, 1);
+  #assert !cmd_palette_emit_frame(cur[..], hdr[..], slabs[..], runs[..], hits[0..<1], a11y[..], utf8[..], pal, 1280.0, 800.0, 0, 2, q_tb[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 12, 1);
+  #assert !cmd_palette_emit_row(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 1, lbl0[..], sc0[..], 1);
+  cui3d_frame_begin(cur[..], hdr[..], 13, 1);
+  #assert !cmd_palette_emit_row(cur[..], hdr[..], slabs[..], runs[0..<0], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 0, lbl0[..], sc0[..], 1);
+  cui3d_frame_begin(cur[..], hdr[..], 14, 1);
+  #assert !cmd_palette_emit_row(cur[..], hdr[..], slabs[0..<1], runs[..], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 1, lbl0[..], sc0[..], 1);
+  cui3d_frame_begin(cur[..], hdr[..], 15, 1);
+  #assert !cmd_palette_emit_row(cur[..], hdr[..], slabs[..], runs[0..<1], hits[..], a11y[..], utf8[..], pal, m_desk, 0, 0, lbl0[..], sc0[..], 1);
+}
+
+#forall "cmd_palette_step_selection always stays inside [0, count) and exact prefix beats acronym beats subsequence" c_i: 1..<7, cur_i: 0..<6, d_i: -5..<6 {
+  nxt := cmd_palette_step_selection(cast(s32)cur_i, cast(s32)c_i, cast(s32)d_i);
+  #assert nxt >= 0 && nxt < cast(s32)c_i;
+}
+
+#forall "cmd_palette_modal_rect stays inside viewport bounds across desktop and narrow widths" vw_i: 0..<8, rows_i: 0..<10 {
+  vw := cast(f32)(300 + vw_i * 160);
+  vh: f32 = 720.0;
+  m := cmd_palette_modal_rect(vw, vh, cast(u32)rows_i);
+  #assert m.z <= CMD_PALETTE_WIDTH_PT + 0.001 && m.z <= vw;
+  #assert m.x >= 0.0 && m.x + m.z <= vw + 0.001;
+  #assert m.y >= 0.0 && m.y + m.w <= vh + 0.001;
+}

@@ -266,7 +266,11 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     // MARK: - Mouse, Hover, Trackpad Scroll, & Keyboard
 
     private func updateCursor(for hit: PureGpuDesktopEngine.HitTarget) {
-        if engine.minimalChatSidebar.isResizing || hit == .minimalSidebarResizeSash {
+        if engine.minimalChatSidebar.isResizing || hit == .minimalSidebarResizeSash || engine.zeronSuite.splitDraggingSashNode >= 0 {
+            NSCursor.resizeLeftRight.set()
+            return
+        }
+        if case .zeronSplitSash = hit {
             NSCursor.resizeLeftRight.set()
             return
         }
@@ -372,6 +376,41 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
+        if engine.activeScreen == .minimalChat && engine.zeronSuite.cmdOpen {
+            switch event.keyCode {
+            case 126: // Up arrow
+                engine.stepCommandPaletteSelection(delta: -1)
+                return
+            case 125: // Down arrow
+                engine.stepCommandPaletteSelection(delta: 1)
+                return
+            case 36: // Enter
+                _ = engine.executeSelectedCommandPaletteItem()
+                return
+            case 53: // Esc
+                engine.closeCommandPalette()
+                return
+            case 48: // Tab -> next scope
+                let nextScope = (engine.zeronSuite.cmdScope + 1) % CUI3D_CMD_SCOPE_COUNT
+                engine.setCommandPaletteScope(nextScope)
+                return
+            case 51: // Backspace
+                if !engine.zeronSuite.cmdQuery.isEmpty {
+                    var q = engine.zeronSuite.cmdQuery
+                    q.removeLast()
+                    engine.setCommandPaletteQuery(q)
+                }
+                return
+            default:
+                if !event.modifierFlags.contains(.command), let chars = event.characters, !chars.isEmpty {
+                    let filtered = chars.filter { !$0.isNewline && ($0.asciiValue ?? 0) >= 32 }
+                    if !filtered.isEmpty {
+                        engine.setCommandPaletteQuery(engine.zeronSuite.cmdQuery + filtered)
+                        return
+                    }
+                }
+            }
+        }
         if engine.activeScreen == .onboarding {
             switch event.keyCode {
             case 49, 124: // Space or Right Arrow -> step phase
@@ -439,6 +478,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             return true
         }
         if event.keyCode == 53 {
+            if engine.activeScreen == .minimalChat && engine.zeronSuite.cmdOpen {
+                engine.closeCommandPalette()
+                return true
+            }
+            if engine.activeScreen == .minimalChat && engine.zeronSuite.diffOpen {
+                engine.zeronSuite.diffOpen = false
+                engine.zeronSuite.diffPanelRect = .zero
+                return true
+            }
             if engine.liveZeratulEnabled && engine.zeratulTurnStatus == "running" {
                 engine.abortLiveZeratulTurn()
                 return true
@@ -507,10 +555,42 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         case "3":
             engine.theme = .arcade
             return true
-        case "k", "l":
+        case "k":
+            if engine.activeScreen == .minimalChat {
+                engine.toggleCommandPalette()
+                if engine.zeronSuite.cmdOpen {
+                    window?.makeFirstResponder(self)
+                    engine.isComposerFocused = false
+                }
+                return true
+            }
             window?.makeFirstResponder(composerField)
             engine.isComposerFocused = true
             return true
+        case "l":
+            window?.makeFirstResponder(composerField)
+            engine.isComposerFocused = true
+            return true
+        case "d":
+            if engine.activeScreen == .minimalChat {
+                if event.modifierFlags.contains(.shift) {
+                    engine.toggleZeronDiffViewer()
+                } else {
+                    engine.toggleZeronSplitPanes()
+                }
+                return true
+            }
+            return false
+        case "e":
+            if engine.activeScreen == .minimalChat && event.modifierFlags.contains(.shift) {
+                engine.minimalChatSidebar.isOpen = true
+                engine.minimalChatSidebar.activeTab = (engine.minimalChatSidebar.activeTab == .files) ? .threads : .files
+                if engine.minimalChatSidebar.activeTab == .files {
+                    engine.ensureZeronFileTreePopulated(force: false)
+                }
+                return true
+            }
+            return false
         default:
             return super.performKeyEquivalent(with: event)
         }
@@ -787,6 +867,7 @@ struct SelfTestReceipt: Codable {
     let minimalChatShowcaseVerified: Bool
     let minimalSidebarVerified: Bool
     let fenixSandboxVerified: Bool
+    let zeronSuiteVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -904,6 +985,15 @@ private func writeBGRA8ToPNG(rawBGRA: [UInt8], widthPx: Int, heightPx: Int, outP
 }
 
 @MainActor
+private func zeronSuiteSashNonOverlapCheck(_ suite: PureGpuZeronSuiteState) -> Bool {
+    guard suite.splitPaneCount >= 2, suite.splitSashCount >= 1 else { return false }
+    let p0 = suite.splitOutPanes[0].rect
+    let p1 = suite.splitOutPanes[1].rect
+    let s0 = suite.splitOutSashes[0].rect
+    return (p0.x + p0.z <= s0.x + 0.01) && (s0.x + s0.z <= p1.x + 0.01)
+}
+
+@MainActor
 private func runSelfTest(args: [String]) -> Int32 {
     // Strictly prohibited activation policy: 0 Dock bounce, 0 focus stealing, 0 audio!
     _ = NSApplication.shared
@@ -918,6 +1008,10 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outLiveMinimalPng = ""
     var outTBenchPickerPng = ""
     var outFenixPng = ""
+    var outCmdPalettePng = ""
+    var outFileTreePng = ""
+    var outDiffViewerPng = ""
+    var outSplitPanesPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -940,6 +1034,14 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outTBenchPickerPng = args[idx + 1]; idx += 1 }
         case "--out-fenix-png":
             if idx + 1 < args.count { outFenixPng = args[idx + 1]; idx += 1 }
+        case "--out-cmd-palette-png":
+            if idx + 1 < args.count { outCmdPalettePng = args[idx + 1]; idx += 1 }
+        case "--out-file-tree-png":
+            if idx + 1 < args.count { outFileTreePng = args[idx + 1]; idx += 1 }
+        case "--out-diff-viewer-png":
+            if idx + 1 < args.count { outDiffViewerPng = args[idx + 1]; idx += 1 }
+        case "--out-split-panes-png":
+            if idx + 1 < args.count { outSplitPanesPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1708,6 +1810,157 @@ private func runSelfTest(args: [String]) -> Int32 {
             cleanAfterReset
     }
 
+    // 3f. Verify Wave C11 (#15117) Coax Zeron ZGX Component Suite (Command Palette, File Tree, Diff Viewer, Split Panes, Tail Streaming)
+    var zeronSuiteOk = false
+    if let zcEng = PureGpuDesktopEngine(dpr: dpr) {
+        zcEng.windowTrafficLightsInsetPt = 68
+        zcEng.enterMinimalChat(mode: .demo, startDemoScript: false)
+        zcEng.appendMinimalUserMessage("Audit Wave C11 Coax Zeron ZGX components on Metal.")
+        zcEng.appendZeratulCodeShowcaseReply(forPrompt: "Audit Wave C11 Coax Zeron ZGX components on Metal.")
+        zcEng.fastForwardMinimalChatDemoForSnapshot()
+        _ = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 12)
+
+        // (1) Command Palette (`⌘K`): fuzzy query "tb" ranks "Terminal-Bench" ahead of non-acronym matches, keyboard step, PNG, execute & close
+        zcEng.toggleCommandPalette()
+        zcEng.setCommandPaletteQuery("tb")
+        let scoreTb: Int32 = "tb".withCString { q in
+            "Terminal-Bench".withCString { l in cui3d_zeron_bridge_cmd_fuzzy_score(q, strlen(q), l, strlen(l)) }
+        }
+        let scoreNonAcro: Int32 = "tb".withCString { q in
+            "Toggle Sidebar".withCString { l in cui3d_zeron_bridge_cmd_fuzzy_score(q, strlen(q), l, strlen(l)) }
+        }
+        let topIsTb = (zcEng.zeronSuite.cmdFilteredItems.first?.label == "Terminal-Bench") && (scoreTb > scoreNonAcro) && (scoreTb >= 600)
+        let cmdStepBefore = zcEng.zeronSuite.cmdSelectedIndex
+        zcEng.stepCommandPaletteSelection(delta: 1)
+        let cmdStepAfter = zcEng.zeronSuite.cmdSelectedIndex
+        zcEng.stepCommandPaletteSelection(delta: -1)
+        let cmdStepOk = (zcEng.zeronSuite.cmdFilteredItems.count >= 2 ? (cmdStepAfter == 1 && zcEng.zeronSuite.cmdSelectedIndex == cmdStepBefore) : (cmdStepAfter == 0))
+        let cmdRender = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        if !outCmdPalettePng.isEmpty, let cmdRender {
+            try? writeBGRA8ToPNG(rawBGRA: cmdRender.rawBGRA, widthPx: cmdRender.widthPx, heightPx: cmdRender.heightPx, outPath: outCmdPalettePng)
+        }
+        let cmdExecOk = zcEng.executeSelectedCommandPaletteItem() && !zcEng.zeronSuite.cmdOpen && (zcEng.zeronSuite.cmdLastExecutedId == "tbench:open")
+        zcEng.tbenchWorkbench.close()
+        let cmdPaletteOk = topIsTb && cmdStepOk && (cmdRender != nil) && cmdExecOk
+
+        // (2) File Tree (`Threads -> Files`): CoW bottom-up dirty rollup, directory toggle, sticky ancestor headers <= 4, PNG
+        let filesTabRect = zcEng.rect(for: .zeronSidebarTab(1))
+        var fileTreeOk = false
+        if !filesTabRect.isEmpty {
+            let pt = CGPoint(x: filesTabRect.midX, y: filesTabRect.midY)
+            zcEng.handleMouseDown(at: pt)
+            zcEng.handleMouseUp(at: pt)
+            _ = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+            let switchedToFiles = (zcEng.minimalChatSidebar.activeTab == .files)
+            let rootRollupDirty = !zcEng.zeronSuite.ftEntries.isEmpty && (zcEng.zeronSuite.ftEntries[0].rollup_status >= CUI3D_FILE_GIT_MODIFIED)
+
+            // Verify sticky ancestors <= 4 on scrolled deep tree
+            var stickyOut = Array(repeating: Int32(-1), count: 4)
+            let stickyCnt: UInt32 = zcEng.zeronSuite.ftEntries.withUnsafeBufferPointer { eBuf in
+                stickyOut.withUnsafeMutableBufferPointer { sBuf in
+                    cui3d_zeron_bridge_ft_sticky_ancestors(
+                        eBuf.baseAddress, eBuf.count, UInt32(zcEng.zeronSuite.ftEntries.count),
+                        5.0 * CUI3D_FILE_TREE_ROW_H,
+                        sBuf.baseAddress, sBuf.count
+                    )
+                }
+            }
+            let stickyOk = (stickyCnt >= 1 && stickyCnt <= CUI3D_FILE_TREE_MAX_STICKY)
+
+            // Render crisp File Tree PNG with scrolled sticky ancestor headers + rollup dots
+            zcEng.zeronSuite.ftScrollY = 2.0 * CUI3D_FILE_TREE_ROW_H
+            let ftRender = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+            if !outFileTreePng.isEmpty, let ftRender {
+                try? writeBGRA8ToPNG(rawBGRA: ftRender.rawBGRA, widthPx: ftRender.widthPx, heightPx: ftRender.heightPx, outPath: outFileTreePng)
+            }
+            zcEng.zeronSuite.ftScrollY = 0.0
+            _ = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 2)
+
+            // Click a directory row to toggle collapse & verify visible count decreases, then re-expand
+            let visBefore = zcEng.zeronSuite.ftEntries.withUnsafeBufferPointer { eBuf in
+                cui3d_zeron_bridge_ft_visible_count(eBuf.baseAddress, eBuf.count, UInt32(zcEng.zeronSuite.ftEntries.count))
+            }
+            var dirToggleOk = false
+            if let dirIdx = zcEng.zeronSuite.ftEntries.firstIndex(where: { $0.is_dir != 0 && $0.depth == 1 && $0.expanded != 0 }) {
+                let dirRect = zcEng.rect(for: .zeronFileTreeRow(dirIdx))
+                if !dirRect.isEmpty {
+                    let dpt = CGPoint(x: dirRect.midX, y: dirRect.midY)
+                    zcEng.handleMouseDown(at: dpt)
+                    zcEng.handleMouseUp(at: dpt)
+                    let visAfterCollapse = zcEng.zeronSuite.ftEntries.withUnsafeBufferPointer { eBuf in
+                        cui3d_zeron_bridge_ft_visible_count(eBuf.baseAddress, eBuf.count, UInt32(zcEng.zeronSuite.ftEntries.count))
+                    }
+                    zcEng.handleMouseDown(at: dpt)
+                    zcEng.handleMouseUp(at: dpt)
+                    let visAfterExpand = zcEng.zeronSuite.ftEntries.withUnsafeBufferPointer { eBuf in
+                        cui3d_zeron_bridge_ft_visible_count(eBuf.baseAddress, eBuf.count, UInt32(zcEng.zeronSuite.ftEntries.count))
+                    }
+                    dirToggleOk = (visAfterCollapse < visBefore) && (visAfterExpand == visBefore)
+                }
+            }
+            fileTreeOk = switchedToFiles && rootRollupDirty && stickyOk && (ftRender != nil) && dirToggleOk
+        }
+
+        // (3) Unified & Split Diff Viewer: Fenwick O(log N) first-visible lookup, Unified -> Split toggle via hit rect, PNG
+        zcEng.openZeronDiffViewer()
+        _ = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        let diffRowCount = UInt32(zcEng.zeronSuite.diffRows.count)
+        let fv0 = zcEng.zeronSuite.diffFenwickTree.withUnsafeBufferPointer { tBuf in
+            cui3d_zeron_bridge_diff_first_visible(tBuf.baseAddress, tBuf.count, diffRowCount, 0)
+        }
+        let fvScrolled = zcEng.zeronSuite.diffFenwickTree.withUnsafeBufferPointer { tBuf in
+            cui3d_zeron_bridge_diff_first_visible(tBuf.baseAddress, tBuf.count, diffRowCount, 70)
+        }
+        let diffFenwickOk = (fv0 == 0 && fvScrolled >= 2)
+        let modeToggleRect = zcEng.rect(for: .zeronDiffModeToggle)
+        var diffToggleOk = false
+        if !modeToggleRect.isEmpty {
+            let mpt = CGPoint(x: modeToggleRect.midX, y: modeToggleRect.midY)
+            zcEng.handleMouseDown(at: mpt)
+            zcEng.handleMouseUp(at: mpt)
+            diffToggleOk = (zcEng.zeronSuite.diffMode == CUI3D_DIFF_MODE_SPLIT)
+        }
+        let diffRender = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        if !outDiffViewerPng.isEmpty, let diffRender {
+            try? writeBGRA8ToPNG(rawBGRA: diffRender.rawBGRA, widthPx: diffRender.widthPx, heightPx: diffRender.heightPx, outPath: outDiffViewerPng)
+        }
+        zcEng.zeronSuite.diffOpen = false
+        let diffViewerOk = diffFenwickOk && diffToggleOk && (diffRender != nil)
+
+        // (4) Dual-Channel Tail Streaming (ZRN-A2): 200 streaming deltas -> tail_fenwick_updates >= 200, full_relayout_count == 0, N = 32 fold check
+        zcEng.zeronSuite.resetTailStream(windowSize: CUI3D_TAIL_EXPANDED_WINDOW)
+        for d in 0..<200 {
+            _ = zcEng.zeronSuite.appendTailDelta(bytes: 16, lines: 1, draftHeightPx: UInt32(28 + d * 2))
+        }
+        let tailDeltaOk = (zcEng.zeronSuite.tailState.tail_fenwick_updates >= 200 && zcEng.zeronSuite.tailState.full_relayout_count == 0)
+        for _ in 0..<33 {
+            _ = zcEng.zeronSuite.commitTailDraft(finalHeightPx: 96, foldedRowHeightPx: 24)
+        }
+        let tailFoldOk = (zcEng.zeronSuite.tailState.committed_count == 33) &&
+            (zcEng.zeronSuite.tailState.folded_turn_count == 1) &&
+            (zcEng.zeronSuite.tailState.full_relayout_count == 0) &&
+            zcEng.zeronSuite.isTailTurnFolded(turnIdx: 0, totalTurns: 33) &&
+            !zcEng.zeronSuite.isTailTurnFolded(turnIdx: 1, totalTurns: 33)
+        let tailStreamOk = tailDeltaOk && tailFoldOk
+
+        // (5) Binary Split Chat Panes: 2-pane partition, sash drag ratio clamp, narrow < 700 pt auto-collapse, PNG (showing live ZRN-A2 telemetry!)
+        zcEng.minimalChatSidebar.activeTab = .threads
+        zcEng.toggleZeronSplitPanes()
+        let splitRender = renderOffscreenTexture(engine: zcEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        let twoPaneOk = (zcEng.zeronSuite.splitPaneCount == 2 && zeronSuiteSashNonOverlapCheck(zcEng.zeronSuite))
+        let clampedLow = cui3d_zeron_bridge_split_drag_ratio(0.0, 1000.0, 20.0)
+        let clampedHigh = cui3d_zeron_bridge_split_drag_ratio(0.0, 1000.0, 980.0)
+        let sashClampOk = (abs(clampedLow - 0.2) < 0.001 && abs(clampedHigh - 0.8) < 0.001)
+        if !outSplitPanesPng.isEmpty, let splitRender {
+            try? writeBGRA8ToPNG(rawBGRA: splitRender.rawBGRA, widthPx: splitRender.widthPx, heightPx: splitRender.heightPx, outPath: outSplitPanesPng)
+        }
+        let narrowCount = zcEng.computeZeronSplitLayout(viewport: cui3d_core_v4_t(x: 0, y: 0, z: 620.0, w: 600.0))
+        let narrowCollapseOk = (narrowCount == 1 && zcEng.zeronSuite.splitSashCount == 0)
+        let splitPanesOk = twoPaneOk && sashClampOk && narrowCollapseOk && (splitRender != nil)
+
+        zeronSuiteOk = cmdPaletteOk && fileTreeOk && diffViewerOk && splitPanesOk && tailStreamOk
+    }
+
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
     var brightInk = 0
@@ -1793,7 +2046,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         onboardingOk &&
         minimalChatOk &&
         minimalSidebarOk &&
-        fenixOk
+        fenixOk &&
+        zeronSuiteOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -1817,6 +2071,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         minimalChatShowcaseVerified: minimalChatOk,
         minimalSidebarVerified: minimalSidebarOk,
         fenixSandboxVerified: fenixOk,
+        zeronSuiteVerified: zeronSuiteOk,
         telemetry: snap
     )
 

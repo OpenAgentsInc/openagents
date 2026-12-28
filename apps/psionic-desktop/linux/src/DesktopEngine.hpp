@@ -5,6 +5,7 @@
 #include "ZeratulClient.hpp"
 #include "coalesce-ui3d-bridge.h"
 #include "coalesce-ui3d-desktop-bridge.h"
+#include "coalesce-ui3d-zeron-bridge.h"
 
 #include <array>
 #include <cstdint>
@@ -100,6 +101,16 @@ enum class HitKind {
     MinimalSidebarRepoToggle,
     MinimalSidebarMockRow,
     MinimalSidebarThemeCycle,
+    ZeronCmdScopeTab,
+    ZeronCmdPaletteRow,
+    ZeronSidebarTab,
+    ZeronFileTreeRow,
+    ZeronDiffToggle,
+    ZeronDiffModeToggle,
+    ZeronDiffClose,
+    ZeronSplitToggle,
+    ZeronSplitSash,
+    ZeronSplitPaneFocus,
 };
 
 struct HitEntry {
@@ -150,6 +161,78 @@ struct SidebarState {
     std::array<cui3d_hit_rect_t, 128> coaxHits{};
     std::array<cui3d_core_a11y_node_t, 128> coaxA11y{};
     std::array<uint8_t, 8192> coaxUtf8{};
+    int activeTab = 0; // 0 = Threads, 1 = Files
+};
+
+struct ZeronCommandEntry {
+    std::string id;
+    uint32_t scope = CUI3D_CMD_SCOPE_ALL;
+    std::string label;
+    std::string shortcut;
+    uint64_t hash = 0;
+};
+
+struct ZeronDiffRowMeta {
+    std::string lineNum;
+    std::string code;
+    std::string filePath;
+    std::string statsLabel;
+};
+
+struct ZeronSuiteState {
+    static constexpr size_t kDiffCap = 256;
+    static constexpr size_t kTailCap = 256;
+
+    uint32_t coaxFrameSeq = 0;
+    std::array<cui3d_core_instance_t, 512> coaxSlabs{};
+    std::array<cui3d_text_run_t, 512> coaxTextRuns{};
+    std::array<cui3d_hit_rect_t, 192> coaxHits{};
+    std::array<cui3d_core_a11y_node_t, 192> coaxA11y{};
+    std::array<uint8_t, 16384> coaxUtf8{};
+
+    // Command Palette
+    bool cmdOpen = false;
+    std::string cmdQuery;
+    uint32_t cmdScope = CUI3D_CMD_SCOPE_ALL;
+    int32_t cmdSelectedIndex = 0;
+    RectF cmdModalRect{};
+    std::string cmdLastExecutedId;
+    std::vector<ZeronCommandEntry> cmdFiltered;
+
+    // File Tree
+    std::vector<cui3d_file_tree_entry_t> ftEntries;
+    std::vector<std::string> ftNames;
+    std::vector<std::string> ftPaths;
+    std::string ftSelectedPath = "runtime/local/ui/ui3d/coalesce-ui3d-zeron.coax";
+    float ftScrollY = 0.0f;
+    float ftMaxScrollY = 0.0f;
+
+    // Diff Viewer
+    bool diffOpen = false;
+    uint32_t diffMode = CUI3D_DIFF_MODE_UNIFIED;
+    int64_t diffScrollY = 0;
+    int64_t diffMaxScrollY = 0;
+    RectF diffPanelRect{};
+    std::vector<cui3d_diff_row_spec_t> diffRows;
+    std::vector<ZeronDiffRowMeta> diffMeta;
+    std::array<int64_t, kDiffCap + 1> diffFenwickTree{};
+    std::array<int64_t, kDiffCap + 1> diffFenwickHeights{};
+
+    // Split Panes
+    bool splitEnabled = false;
+    std::array<cui3d_split_node_t, 3> splitNodes{};
+    uint32_t splitFocusedPaneId = 1;
+    int32_t splitDraggingSashNode = -1;
+    cui3d_core_v4_t splitViewportV4{};
+    std::array<cui3d_split_pane_rect_t, CUI3D_SPLIT_MAX_PANES> splitOutPanes{};
+    std::array<cui3d_split_sash_rect_t, CUI3D_SPLIT_MAX_PANES> splitOutSashes{};
+    uint32_t splitPaneCount = 0;
+    uint32_t splitSashCount = 0;
+
+    // Dual-Channel Tail Streaming (ZRN-A2)
+    cui3d_tail_stream_state_t tailState{};
+    std::array<int64_t, kTailCap + 1> tailTree{};
+    std::array<int64_t, kTailCap + 1> tailHeights{};
 };
 
 enum class OnboardingStatus : int {
@@ -319,6 +402,23 @@ public:
     void handleScroll(float deltaY, float x, float y, float viewportW);
     RectF rectForHit(HitKind kind, int index = 0, uint64_t idHash = 0) const;
     const SidebarState &sidebarState() const { return sidebar_; }
+    const ZeronSuiteState &zeronSuite() const { return zeronSuite_; }
+
+    // Wave C11 Coax Zeron Component Suite API
+    void toggleCommandPalette();
+    void setCommandPaletteQuery(const std::string &q);
+    void setCommandPaletteScope(uint32_t scope);
+    void stepCommandPaletteSelection(int32_t delta);
+    bool executeCommandPaletteRow(int rowIndex);
+    bool executeSelectedCommandPaletteItem();
+    void setSidebarTab(int tab);
+    void toggleZeronDiffViewer();
+    void toggleZeronDiffMode();
+    void toggleZeronSplitPanes();
+    uint32_t computeZeronSplitLayout(cui3d_core_v4_t vp);
+    void resetTailStream(uint32_t windowSize = CUI3D_TAIL_EXPANDED_WINDOW);
+    bool appendTailDelta(uint32_t deltaBytes, uint32_t deltaLines, uint32_t newDraftHeightPx);
+    bool commitTailDraft(uint32_t finalHeightPx, uint32_t foldedRowHeightPx = 28);
 
     // Composer editing (UTF-8 byte cursor + selection)
     void composerInsertText(const std::string &utf8);
@@ -433,6 +533,30 @@ private:
         float liftPt = 0.0f
     );
     void initDefaultSidebarGroups();
+    void initZeronSuiteDefaults();
+    void refreshCommandPaletteResults();
+    void populateZeronFileTree();
+    void populateZeronDiffViewer();
+    void renderZeronFileTreeSidebarContent(
+        const cui3d_sidebar_metrics_t &m, const cui3d_palette_t &pal, float vw, float listTopY,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
+    void renderZeronDiffViewer(
+        float canvasLeft, float canvasW, float topY, float bottomY,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
+    void renderZeronSplitChrome(
+        float vw, float vh,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
+    void renderZeronCommandPalette(
+        float vw, float vh,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
+    void drainZeronDrawList(
+        const cui3d_frame_cursors_t &cur, FontStyle monoStyle, bool slabsUseXywhClip,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
     void tickMinimalChatSidebar(float dt);
     void renderMinimalChatSidebar(
         float vw, float vh, float topH, float fadeA,
@@ -468,8 +592,9 @@ private:
     std::thread onboardingThread_;
     std::atomic<bool> cancelOnboardingThread_{false};
 
-    // Minimal chat & Coax C11 sidebar state
+    // Minimal chat & Coax C11 sidebar + Wave C11 Zeron suite state
     SidebarState sidebar_{};
+    ZeronSuiteState zeronSuite_{};
     std::vector<MinimalMessage> minimalMessages_;
     float minimalScrollY_ = 0.0f;
     float minimalMaxScrollY_ = 0.0f;

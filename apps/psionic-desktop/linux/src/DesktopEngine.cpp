@@ -352,6 +352,7 @@ static size_t countBlockUnits(const std::vector<MinimalBlock> &blocks) {
 DesktopEngine::DesktopEngine() {
     approvalBroker_ = cui3d_bridge_zeratul_approval_init(1001, 4200);
     initDefaultSidebarGroups();
+    initZeronSuiteDefaults();
     resetOnboardingPhases();
     replayStream();
 }
@@ -1101,6 +1102,10 @@ void DesktopEngine::ingestDaemonEventJson(const std::string &rawJson) {
     }
     if (type == "turn_end" || type == "turn_complete" || type == "turn_aborted") {
         for (auto &it : zeratulItems_) it.isStreaming = false;
+        if (zeronSuite_.tailState.draft_active != 0u) {
+            size_t finalLen = zeratulItems_.empty() ? 40 : zeratulItems_.back().text.size();
+            commitTailDraft(static_cast<uint32_t>(std::max<size_t>(44, finalLen / 3 + 44)), 28u);
+        }
         zeratulTurnStatus_ = "idle";
         zeratulActivity_.clear();
         return;
@@ -1171,6 +1176,9 @@ void DesktopEngine::ingestDaemonEventJson(const std::string &rawJson) {
             a.startedAt = simClock_;
             zeratulItems_.push_back(std::move(a));
         }
+        uint32_t dLines = static_cast<uint32_t>(std::count(delta.begin(), delta.end(), '\n'));
+        uint32_t estH = static_cast<uint32_t>(std::max<size_t>(28, zeratulItems_.back().text.size() / 3 + 28));
+        appendTailDelta(static_cast<uint32_t>(delta.size()), dLines, estH);
         isFollowingTail_ = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail_, true, CUI3D_SCROLL_EVT_STREAM_DELTA);
     } else if (tag == "ToolCall" || tag == "ToolStart") {
         std::string tName, summary;
@@ -1217,6 +1225,8 @@ void DesktopEngine::ingestDaemonEventJson(const std::string &rawJson) {
             a.startedAt = simClock_;
             zeratulItems_.push_back(std::move(a));
         }
+        size_t finalLen = !fullText.empty() ? fullText.size() : (zeratulItems_.empty() ? 40 : zeratulItems_.back().text.size());
+        commitTailDraft(static_cast<uint32_t>(std::max<size_t>(44, finalLen / 3 + 44)), 28u);
         zeratulTurnStatus_ = "idle";
         zeratulActivity_.clear();
     }
@@ -1361,11 +1371,20 @@ void DesktopEngine::handleHover(float x, float y, float viewportW) {
         sidebar_.widthPt = cui3d_desktop_bridge_sidebar_resize_from_pointer(x, viewportW);
         return;
     }
+    if (zeronSuite_.splitDraggingSashNode >= 0 && static_cast<size_t>(zeronSuite_.splitDraggingSashNode) < zeronSuite_.splitNodes.size()) {
+        auto &nd = zeronSuite_.splitNodes[static_cast<size_t>(zeronSuite_.splitDraggingSashNode)];
+        bool isVert = (nd.kind == CUI3D_SPLIT_KIND_VERT);
+        float origin = isVert ? zeronSuite_.splitViewportV4.y : zeronSuite_.splitViewportV4.x;
+        float extent = isVert ? zeronSuite_.splitViewportV4.w : zeronSuite_.splitViewportV4.z;
+        nd.ratio = cui3d_zeron_bridge_split_drag_ratio(origin, extent, isVert ? y : x);
+        return;
+    }
     hoveredHit_ = hitTest(x, y);
 }
 
 void DesktopEngine::handleMouseUp() {
     sidebar_.isResizing = false;
+    zeronSuite_.splitDraggingSashNode = -1;
 }
 
 HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const std::string &)> setClipboard) {
@@ -1499,6 +1518,46 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
             else if (theme_ == DesktopTheme::Darklit) theme_ = DesktopTheme::Arcade;
             else theme_ = DesktopTheme::Psionic;
             break;
+        case HitKind::ZeronCmdScopeTab:
+            setCommandPaletteScope(static_cast<uint32_t>(std::max(0, hit.index)));
+            break;
+        case HitKind::ZeronCmdPaletteRow:
+            executeCommandPaletteRow(hit.index);
+            break;
+        case HitKind::ZeronSidebarTab:
+            setSidebarTab(hit.index);
+            break;
+        case HitKind::ZeronFileTreeRow:
+            if (hit.index >= 0 && static_cast<size_t>(hit.index) < zeronSuite_.ftEntries.size()) {
+                auto &ent = zeronSuite_.ftEntries[static_cast<size_t>(hit.index)];
+                zeronSuite_.ftSelectedPath = zeronSuite_.ftPaths[static_cast<size_t>(hit.index)];
+                if (ent.is_dir != 0u) {
+                    ent.expanded = (ent.expanded != 0u) ? 0u : 1u;
+                } else {
+                    zeronSuite_.diffOpen = true;
+                    populateZeronDiffViewer();
+                }
+            }
+            break;
+        case HitKind::ZeronDiffToggle:
+            toggleZeronDiffViewer();
+            break;
+        case HitKind::ZeronDiffModeToggle:
+            toggleZeronDiffMode();
+            break;
+        case HitKind::ZeronDiffClose:
+            zeronSuite_.diffOpen = false;
+            zeronSuite_.diffPanelRect = {};
+            break;
+        case HitKind::ZeronSplitToggle:
+            toggleZeronSplitPanes();
+            break;
+        case HitKind::ZeronSplitSash:
+            zeronSuite_.splitDraggingSashNode = hit.index;
+            break;
+        case HitKind::ZeronSplitPaneFocus:
+            zeronSuite_.splitFocusedPaneId = static_cast<uint32_t>(std::max(1, hit.index));
+            break;
         default: break;
     }
     return hit;
@@ -1506,7 +1565,17 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
 
 void DesktopEngine::handleScroll(float deltaY, float x, float y, float) {
     if (activeScreen_ == DesktopScreen::MinimalChat) {
+        if (zeronSuite_.diffOpen && zeronSuite_.diffPanelRect.contains(x, y)) {
+            zeronSuite_.diffScrollY = std::clamp<int64_t>(zeronSuite_.diffScrollY - static_cast<int64_t>(deltaY * 32.0f), 0, zeronSuite_.diffMaxScrollY);
+            return;
+        }
         if (sidebar_.openAnim > 0.5f && sidebar_.scrollAreaRect.contains(x, y)) {
+            if (sidebar_.activeTab == 1) {
+                if (zeronSuite_.ftMaxScrollY > 0.5f) {
+                    zeronSuite_.ftScrollY = std::clamp(zeronSuite_.ftScrollY - deltaY * 32.0f, 0.0f, zeronSuite_.ftMaxScrollY);
+                }
+                return;
+            }
             if (sidebar_.maxScrollY > 0.5f) {
                 sidebar_.scrollY = std::clamp(sidebar_.scrollY - deltaY * 32.0f, 0.0f, sidebar_.maxScrollY);
             }
@@ -2247,7 +2316,20 @@ void DesktopEngine::renderMinimalChat(
         slabs, glyphs
     );
 
+    if (zeronSuite_.splitEnabled && !zeronSuite_.diffOpen) {
+        cui3d_core_v4_t splitVp{canvasCol.canvas_left + 12.0f, topH + 10.0f, std::max(200.0f, canvasCol.canvas_w - 24.0f), std::max(180.0f, composerY - topH - 22.0f)};
+        computeZeronSplitLayout(splitVp);
+        renderZeronSplitChrome(vw, vh, slabs, glyphs);
+    }
+    if (zeronSuite_.diffOpen) {
+        renderZeronDiffViewer(canvasCol.canvas_left, canvasCol.canvas_w, topH + 6.0f, composerY - 6.0f, slabs, glyphs);
+    }
+
     renderMinimalChatSidebar(vw, vh, topH, 1.0f, slabs, glyphs);
+
+    if (zeronSuite_.cmdOpen) {
+        renderZeronCommandPalette(vw, vh, slabs, glyphs);
+    }
 }
 
 void DesktopEngine::renderMinimalChatSidebar(
@@ -2263,8 +2345,9 @@ void DesktopEngine::renderMinimalChatSidebar(
     if (m.panel_w <= 0.0f || m.vis_alpha <= 0.0f) return;
 
     sidebar_.sidebarOuterRect = {m.panel_x, m.panel_y, m.panel_w, m.panel_h};
-    float listH = std::max(0.0f, m.list_bottom - m.list_top);
-    sidebar_.scrollAreaRect = {m.panel_x, m.list_top, m.panel_w, listH};
+    float effectiveListTop = m.list_top + 30.0f;
+    float listH = std::max(0.0f, m.list_bottom - effectiveListTop);
+    sidebar_.scrollAreaRect = {m.panel_x, effectiveListTop, m.panel_w, listH};
     sidebar_.repoHashToId.clear();
     sidebar_.sessionHashToId.clear();
 
@@ -2327,9 +2410,10 @@ void DesktopEngine::renderMinimalChatSidebar(
         l2.data(), l2.size(), atlas_.measureWidth(l2, FontStyle::MonoStat)
     );
 
-    float contentY = m.list_top - sidebar_.scrollY;
+    float contentY = effectiveListTop - sidebar_.scrollY;
     float startContentY = contentY;
     float rowW = m.inner_w - 6.0f;
+    if (sidebar_.activeTab == 0) {
     for (size_t gi = 0; gi < sidebar_.mockGroups.size(); ++gi) {
         const auto &grp = sidebar_.mockGroups[gi];
         std::vector<const SidebarMockSession *> filtered;
@@ -2395,6 +2479,7 @@ void DesktopEngine::renderMinimalChatSidebar(
             contentY = startContentY + (contentY - startContentY) - (fullGroupH - visibleGroupH);
         }
         contentY += 8.0f;
+    }
     }
 
     float totalContentH = std::max(0.0f, contentY - startContentY);
@@ -2470,6 +2555,442 @@ void DesktopEngine::renderMinimalChatSidebar(
             registerHit(hk, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
         }
     }
+
+    // Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content
+    Vec4 sbClip{std::max(0.0f, m.panel_x), m.panel_y, std::min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h};
+    float tabY = m.list_top;
+    float tabH = 24.0f;
+    float tabGap = 4.0f;
+    float tabW = std::max(48.0f, std::floor((m.inner_w - tabGap) * 0.5f));
+    static const char *kTabLabels[2] = {"Threads", "Files"};
+    for (int ti = 0; ti < 2; ++ti) {
+        float tx = m.inner_x + static_cast<float>(ti) * (tabW + tabGap);
+        bool active = (sidebar_.activeTab == ti);
+        pushSlab(slabs, tx, tabY, tabW, tabH, sbClip,
+                 active ? Vec4{0.05f, 0.16f, 0.24f, 0.85f} : Vec4{0.04f, 0.05f, 0.07f, 0.65f},
+                 active ? Vec4{0.25f, 0.78f, 0.98f, 0.90f} : Vec4{0.20f, 0.24f, 0.30f, 0.45f},
+                 5.0f, 0.0f, 0.0f, 12.0f, 0.0f, 0.0f, active ? 0.75f : 0.35f, 0.0f);
+        float lw = atlas_.measureWidth(kTabLabels[ti], FontStyle::SansSmall);
+        pushText(kTabLabels[ti], tx + (tabW - lw) * 0.5f, tabY + 16.0f, FontStyle::SansSmall,
+                 active ? Vec4{0.78f, 0.95f, 1.0f, 1.0f} : Vec4{0.62f, 0.68f, 0.76f, 1.0f}, sbClip, glyphs);
+        registerHit(HitKind::ZeronSidebarTab, ti, tx, tabY, tabW, tabH, kTabLabels[ti]);
+    }
+    if (sidebar_.activeTab == 1) {
+        renderZeronFileTreeSidebarContent(m, pal, vw, effectiveListTop, slabs, glyphs);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wave C11 (#15117): Thin Linux C++20 Coax Zeron Component Suite Bindings
+// ---------------------------------------------------------------------------
+
+void DesktopEngine::initZeronSuiteDefaults() {
+    zeronSuite_.splitNodes[0] = {CUI3D_SPLIT_KIND_HORIZ, 0u, 1, 2, 0.5f, 0u, 0u, 0u};
+    zeronSuite_.splitNodes[1] = {CUI3D_SPLIT_KIND_LEAF, 1u, -1, -1, 0.5f, 0u, 0u, 0u};
+    zeronSuite_.splitNodes[2] = {CUI3D_SPLIT_KIND_LEAF, 2u, -1, -1, 0.5f, 1u, 0u, 0u};
+    resetTailStream(CUI3D_TAIL_EXPANDED_WINDOW);
+    populateZeronFileTree();
+    populateZeronDiffViewer();
+    refreshCommandPaletteResults();
+}
+
+void DesktopEngine::resetTailStream(uint32_t windowSize) {
+    cui3d_zeron_bridge_tail_init(
+        &zeronSuite_.tailState,
+        zeronSuite_.tailTree.data(), zeronSuite_.tailTree.size(),
+        zeronSuite_.tailHeights.data(), zeronSuite_.tailHeights.size(),
+        static_cast<uint32_t>(ZeronSuiteState::kTailCap), windowSize
+    );
+}
+
+bool DesktopEngine::appendTailDelta(uint32_t deltaBytes, uint32_t deltaLines, uint32_t newDraftHeightPx) {
+    return cui3d_zeron_bridge_tail_append_delta(
+        &zeronSuite_.tailState,
+        zeronSuite_.tailTree.data(), zeronSuite_.tailTree.size(),
+        zeronSuite_.tailHeights.data(), zeronSuite_.tailHeights.size(),
+        static_cast<uint32_t>(ZeronSuiteState::kTailCap),
+        deltaBytes, deltaLines, std::max<uint32_t>(1u, newDraftHeightPx)
+    );
+}
+
+bool DesktopEngine::commitTailDraft(uint32_t finalHeightPx, uint32_t foldedRowHeightPx) {
+    return cui3d_zeron_bridge_tail_commit_draft(
+        &zeronSuite_.tailState,
+        zeronSuite_.tailTree.data(), zeronSuite_.tailTree.size(),
+        zeronSuite_.tailHeights.data(), zeronSuite_.tailHeights.size(),
+        static_cast<uint32_t>(ZeronSuiteState::kTailCap),
+        std::max<uint32_t>(1u, finalHeightPx), foldedRowHeightPx
+    );
+}
+
+void DesktopEngine::refreshCommandPaletteResults() {
+    static const struct { const char *id; uint32_t scope; const char *label; const char *sc; } kCatalog[] = {
+        {"tbench:open",   CUI3D_CMD_SCOPE_TBENCH,   "Terminal-Bench",     "^T"},
+        {"action:diff",   CUI3D_CMD_SCOPE_ACTIONS,  "Open Diff Viewer",   "Ctrl+Shift+D"},
+        {"action:split",  CUI3D_CMD_SCOPE_ACTIONS,  "Split Chat Pane",    "Ctrl+D"},
+        {"action:files",  CUI3D_CMD_SCOPE_ACTIONS,  "Toggle File Tree",   "Ctrl+Shift+E"},
+        {"action:sidebar",CUI3D_CMD_SCOPE_ACTIONS,  "Toggle Sidebar",     "Ctrl+\\"},
+        {"theme:psionic", CUI3D_CMD_SCOPE_THEMES,   "Theme: Psionic",     "Ctrl+1"},
+        {"theme:darklit", CUI3D_CMD_SCOPE_THEMES,   "Theme: Darklit",     "Ctrl+2"},
+        {"theme:arcade",  CUI3D_CMD_SCOPE_THEMES,   "Theme: Arcade",      "Ctrl+3"},
+    };
+    struct Scored { ZeronCommandEntry e; int32_t score; size_t ord; };
+    std::vector<Scored> scored;
+    for (size_t i = 0; i < sizeof(kCatalog) / sizeof(kCatalog[0]); ++i) {
+        if (zeronSuite_.cmdScope != CUI3D_CMD_SCOPE_ALL && kCatalog[i].scope != zeronSuite_.cmdScope) continue;
+        std::string lbl(kCatalog[i].label);
+        int32_t sc = cui3d_zeron_bridge_cmd_fuzzy_score(
+            zeronSuite_.cmdQuery.data(), zeronSuite_.cmdQuery.size(), lbl.data(), lbl.size()
+        );
+        if (sc >= 0) {
+            ZeronCommandEntry e{
+                kCatalog[i].id, kCatalog[i].scope, lbl, kCatalog[i].sc,
+                cui3d_bridge_fnv1a_64(kCatalog[i].id, std::strlen(kCatalog[i].id))
+            };
+            scored.push_back({std::move(e), sc, i});
+        }
+    }
+    std::sort(scored.begin(), scored.end(), [](const Scored &a, const Scored &b) {
+        return (a.score != b.score) ? (a.score > b.score) : (a.ord < b.ord);
+    });
+    zeronSuite_.cmdFiltered.clear();
+    for (auto &s : scored) zeronSuite_.cmdFiltered.push_back(std::move(s.e));
+    if (zeronSuite_.cmdFiltered.empty()) zeronSuite_.cmdSelectedIndex = -1;
+    else zeronSuite_.cmdSelectedIndex = std::clamp<int32_t>(zeronSuite_.cmdSelectedIndex, 0, static_cast<int32_t>(zeronSuite_.cmdFiltered.size() - 1));
+}
+
+void DesktopEngine::toggleCommandPalette() {
+    zeronSuite_.cmdOpen = !zeronSuite_.cmdOpen;
+    if (zeronSuite_.cmdOpen) {
+        zeronSuite_.cmdQuery.clear();
+        zeronSuite_.cmdScope = CUI3D_CMD_SCOPE_ALL;
+        zeronSuite_.cmdSelectedIndex = 0;
+        refreshCommandPaletteResults();
+    }
+}
+
+void DesktopEngine::setCommandPaletteQuery(const std::string &q) {
+    zeronSuite_.cmdQuery = q;
+    zeronSuite_.cmdSelectedIndex = 0;
+    refreshCommandPaletteResults();
+}
+
+void DesktopEngine::setCommandPaletteScope(uint32_t scope) {
+    zeronSuite_.cmdScope = std::min<uint32_t>(scope, CUI3D_CMD_SCOPE_COUNT - 1u);
+    zeronSuite_.cmdSelectedIndex = 0;
+    refreshCommandPaletteResults();
+}
+
+void DesktopEngine::stepCommandPaletteSelection(int32_t delta) {
+    refreshCommandPaletteResults();
+    int32_t cnt = static_cast<int32_t>(std::min<size_t>(zeronSuite_.cmdFiltered.size(), 8));
+    zeronSuite_.cmdSelectedIndex = cui3d_zeron_bridge_cmd_step_selection(zeronSuite_.cmdSelectedIndex, cnt, delta);
+}
+
+bool DesktopEngine::executeCommandPaletteRow(int rowIndex) {
+    refreshCommandPaletteResults();
+    if (rowIndex < 0 || static_cast<size_t>(rowIndex) >= zeronSuite_.cmdFiltered.size()) return false;
+    std::string id = zeronSuite_.cmdFiltered[static_cast<size_t>(rowIndex)].id;
+    zeronSuite_.cmdLastExecutedId = id;
+    zeronSuite_.cmdOpen = false;
+    if (id == "action:diff") toggleZeronDiffViewer();
+    else if (id == "action:split") toggleZeronSplitPanes();
+    else if (id == "action:files") setSidebarTab(sidebar_.activeTab == 1 ? 0 : 1);
+    else if (id == "action:sidebar") sidebar_.isOpen = !sidebar_.isOpen;
+    else if (id == "theme:psionic") theme_ = DesktopTheme::Psionic;
+    else if (id == "theme:darklit") theme_ = DesktopTheme::Darklit;
+    else if (id == "theme:arcade") theme_ = DesktopTheme::Arcade;
+    return true;
+}
+
+bool DesktopEngine::executeSelectedCommandPaletteItem() {
+    return executeCommandPaletteRow(zeronSuite_.cmdSelectedIndex);
+}
+
+void DesktopEngine::setSidebarTab(int tab) {
+    sidebar_.activeTab = (tab == 1) ? 1 : 0;
+    if (sidebar_.activeTab == 1 && zeronSuite_.ftEntries.empty()) {
+        populateZeronFileTree();
+    }
+}
+
+void DesktopEngine::toggleZeronDiffViewer() {
+    zeronSuite_.diffOpen = !zeronSuite_.diffOpen;
+    if (zeronSuite_.diffOpen && zeronSuite_.diffRows.empty()) populateZeronDiffViewer();
+}
+
+void DesktopEngine::toggleZeronDiffMode() {
+    zeronSuite_.diffMode = (zeronSuite_.diffMode == CUI3D_DIFF_MODE_UNIFIED) ? CUI3D_DIFF_MODE_SPLIT : CUI3D_DIFF_MODE_UNIFIED;
+}
+
+void DesktopEngine::toggleZeronSplitPanes() {
+    zeronSuite_.splitEnabled = !zeronSuite_.splitEnabled;
+    if (zeronSuite_.splitEnabled) zeronSuite_.diffOpen = false;
+}
+
+uint32_t DesktopEngine::computeZeronSplitLayout(cui3d_core_v4_t vp) {
+    zeronSuite_.splitViewportV4 = vp;
+    uint32_t sashCnt = 0;
+    zeronSuite_.splitPaneCount = cui3d_zeron_bridge_split_compute_rects(
+        zeronSuite_.splitNodes.data(), zeronSuite_.splitNodes.size(),
+        static_cast<uint32_t>(zeronSuite_.splitNodes.size()), 0,
+        vp, zeronSuite_.splitFocusedPaneId,
+        zeronSuite_.splitOutPanes.data(), zeronSuite_.splitOutPanes.size(),
+        zeronSuite_.splitOutSashes.data(), zeronSuite_.splitOutSashes.size(),
+        &sashCnt
+    );
+    zeronSuite_.splitSashCount = sashCnt;
+    return zeronSuite_.splitPaneCount;
+}
+
+void DesktopEngine::populateZeronFileTree() {
+    zeronSuite_.ftEntries.clear();
+    zeronSuite_.ftNames.clear();
+    zeronSuite_.ftPaths.clear();
+    auto pushNode = [&](int32_t parent, uint32_t depth, uint32_t isDir, uint32_t exp, uint32_t st, const char *name, const char *path) {
+        cui3d_file_tree_entry_t e{parent, depth, isDir, exp, st, 0u, cui3d_bridge_fnv1a_64(path, std::strlen(path))};
+        zeronSuite_.ftEntries.push_back(e);
+        zeronSuite_.ftNames.emplace_back(name);
+        zeronSuite_.ftPaths.emplace_back(path);
+    };
+    pushNode(-1, 0, 1, 1, CUI3D_FILE_GIT_CLEAN,    "openagents",                "openagents");
+    pushNode( 0, 1, 1, 1, CUI3D_FILE_GIT_CLEAN,    "apps",                      "apps");
+    pushNode( 1, 2, 1, 1, CUI3D_FILE_GIT_CLEAN,    "psionic-desktop",           "apps/psionic-desktop");
+    pushNode( 2, 3, 1, 1, CUI3D_FILE_GIT_CLEAN,    "linux",                     "apps/psionic-desktop/linux");
+    pushNode( 3, 4, 0, 0, CUI3D_FILE_GIT_MODIFIED, "DesktopEngine.cpp",         "apps/psionic-desktop/linux/src/DesktopEngine.cpp");
+    pushNode( 0, 1, 1, 1, CUI3D_FILE_GIT_CLEAN,    "runtime",                   "runtime");
+    pushNode( 5, 2, 1, 1, CUI3D_FILE_GIT_CLEAN,    "ui3d",                      "runtime/local/ui/ui3d");
+    pushNode( 6, 3, 0, 0, CUI3D_FILE_GIT_ADDED,    "coalesce-ui3d-zeron.coax",  "runtime/local/ui/ui3d/coalesce-ui3d-zeron.coax");
+    cui3d_zeron_bridge_ft_rollup_status(
+        zeronSuite_.ftEntries.data(), zeronSuite_.ftEntries.size(), static_cast<uint32_t>(zeronSuite_.ftEntries.size())
+    );
+}
+
+void DesktopEngine::populateZeronDiffViewer() {
+    zeronSuite_.diffRows.clear();
+    zeronSuite_.diffMeta.clear();
+    zeronSuite_.diffFenwickTree.fill(0);
+    zeronSuite_.diffFenwickHeights.fill(0);
+    auto add = [&](uint32_t kind, uint32_t ol, uint32_t nl, uint32_t fi, uint32_t h, const char *ln, const char *code, const char *fp, const char *st) {
+        zeronSuite_.diffRows.push_back({kind, ol, nl, fi, 0u, 0u, h, 0u});
+        zeronSuite_.diffMeta.push_back({ln, code, fp, st});
+    };
+    const char *fp = "runtime/local/ui/ui3d/coalesce-ui3d-zeron.coax";
+    add(CUI3D_DIFF_LINE_FILE_HDR, 0, 0, 0, 36, "",   fp, fp, "+4 -2");
+    add(CUI3D_DIFF_LINE_HUNK,    18,18, 0, 24, "@@", "@@ -18,6 +18,8 @@ cui3d_zeron_cmd_fuzzy_score", fp, "+4 -2");
+    add(CUI3D_DIFF_LINE_REMOVED, 20, 0, 0, 22, "20", "-  return legacy_scan(query, label);", fp, "+4 -2");
+    add(CUI3D_DIFF_LINE_ADDED,    0,20, 0, 22, "20", "+  return cmd_fuzzy_score(query, label);", fp, "+4 -2");
+    add(CUI3D_DIFF_LINE_CONTEXT, 21,21, 0, 22, "21", "}", fp, "+4 -2");
+    uint32_t n = static_cast<uint32_t>(zeronSuite_.diffRows.size());
+    for (uint32_t i = 0; i < n; ++i) {
+        cui3d_zeron_bridge_diff_set_row(
+            zeronSuite_.diffFenwickTree.data(), zeronSuite_.diffFenwickTree.size(),
+            zeronSuite_.diffFenwickHeights.data(), zeronSuite_.diffFenwickHeights.size(),
+            n, i, zeronSuite_.diffRows[i].height_px
+        );
+    }
+}
+
+void DesktopEngine::drainZeronDrawList(
+    const cui3d_frame_cursors_t &cur, FontStyle monoStyle, bool slabsUseXywhClip,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    for (uint32_t i = 0; i < cur.slab_count; ++i) {
+        const auto &s = zeronSuite_.coaxSlabs[i];
+        Vec4 sc = slabsUseXywhClip
+            ? Vec4{s.clip_rect.x, s.clip_rect.y, s.clip_rect.x + s.clip_rect.z, s.clip_rect.y + s.clip_rect.w}
+            : Vec4{s.clip_rect.x, s.clip_rect.y, s.clip_rect.z, s.clip_rect.w};
+        pushSlab(slabs, s.rect.x, s.rect.y, s.rect.z, s.rect.w,
+                 sc,
+                 {s.fill_color.x, s.fill_color.y, s.fill_color.z, s.fill_color.w},
+                 {s.accent_color.x, s.accent_color.y, s.accent_color.z, s.accent_color.w},
+                 s.params.x, s.params.y, s.params.z, s.params.w,
+                 s.extra.x, s.extra.y, s.extra.z, s.extra.w);
+    }
+    for (uint32_t i = 0; i < cur.text_run_count; ++i) {
+        const auto &r = zeronSuite_.coaxTextRuns[i];
+        if (r.utf8_len == 0 || r.utf8_offset + r.utf8_len > zeronSuite_.coaxUtf8.size()) continue;
+        std::string txt(reinterpret_cast<const char *>(zeronSuite_.coaxUtf8.data() + r.utf8_offset), r.utf8_len);
+        FontStyle st = (r.style_id == 0u) ? FontStyle::SansSmall : ((r.style_id == 1u) ? monoStyle : static_cast<FontStyle>(r.style_id));
+        Vec4 rc{r.clip_rect.x, r.clip_rect.y, r.clip_rect.x + r.clip_rect.z, r.clip_rect.y + r.clip_rect.w};
+        pushText(txt, r.x_pt, r.baseline_y_pt, st,
+                 {r.color.x, r.color.y, r.color.z, r.color.w},
+                 rc, glyphs);
+    }
+    for (uint32_t i = 0; i < cur.hit_count; ++i) {
+        const auto &h = zeronSuite_.coaxHits[i];
+        std::string lbl = (h.label_len > 0 && h.label_offset + h.label_len <= zeronSuite_.coaxUtf8.size())
+            ? std::string(reinterpret_cast<const char *>(zeronSuite_.coaxUtf8.data() + h.label_offset), h.label_len)
+            : "Zeron control";
+        switch (h.target_kind) {
+            case CUI3D_CORE_HIT_CMD_PALETTE_ROW:
+                if (h.target_index < 0) registerHit(HitKind::ZeronCmdScopeTab, -h.target_index - 1, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+                else registerHit(HitKind::ZeronCmdPaletteRow, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+                break;
+            case CUI3D_CORE_HIT_FILE_TREE_ROW:
+                registerHit(HitKind::ZeronFileTreeRow, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+                break;
+            case CUI3D_CORE_HIT_DIFF_MODE_TOGGLE:
+                registerHit(HitKind::ZeronDiffModeToggle, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+                break;
+            case CUI3D_CORE_HIT_SPLIT_SASH:
+                registerHit(HitKind::ZeronSplitSash, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+                break;
+            default: break;
+        }
+    }
+}
+
+void DesktopEngine::renderZeronFileTreeSidebarContent(
+    const cui3d_sidebar_metrics_t &m, const cui3d_palette_t &pal, float vw, float listTopY,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    uint32_t count = static_cast<uint32_t>(zeronSuite_.ftEntries.size());
+    if (count == 0) return;
+    uint32_t visCount = cui3d_zeron_bridge_ft_visible_count(zeronSuite_.ftEntries.data(), zeronSuite_.ftEntries.size(), count);
+    float listH = std::max(40.0f, m.list_bottom - listTopY);
+    zeronSuite_.ftMaxScrollY = std::max(0.0f, static_cast<float>(visCount) * CUI3D_FILE_TREE_ROW_H - listH);
+    zeronSuite_.ftScrollY = std::clamp(zeronSuite_.ftScrollY, 0.0f, zeronSuite_.ftMaxScrollY);
+
+    cui3d_frame_cursors_t cur{};
+    cui3d_core_slab_header_t hdr{};
+    zeronSuite_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, zeronSuite_.coaxFrameSeq, 1u);
+    cui3d_core_v4_t clip{std::max(0.0f, m.panel_x + 2.0f), listTopY, std::min(vw, m.panel_x + m.panel_w - 2.0f), m.list_bottom};
+    for (uint32_t rank = 0; rank < visCount; ++rank) {
+        int32_t flatIdx = cui3d_zeron_bridge_ft_nth_visible(zeronSuite_.ftEntries.data(), zeronSuite_.ftEntries.size(), count, rank);
+        if (flatIdx < 0 || static_cast<size_t>(flatIdx) >= zeronSuite_.ftEntries.size()) continue;
+        float ry = listTopY + static_cast<float>(rank) * CUI3D_FILE_TREE_ROW_H - zeronSuite_.ftScrollY;
+        if (ry + CUI3D_FILE_TREE_ROW_H < listTopY || ry > m.list_bottom) continue;
+        const auto &nm = zeronSuite_.ftNames[static_cast<size_t>(flatIdx)];
+        uint32_t sel = (zeronSuite_.ftPaths[static_cast<size_t>(flatIdx)] == zeronSuite_.ftSelectedPath) ? 1u : 0u;
+        cui3d_zeron_bridge_ft_emit_row(
+            &cur, &hdr,
+            zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+            zeronSuite_.coaxTextRuns.data(), zeronSuite_.coaxTextRuns.size(),
+            zeronSuite_.coaxHits.data(), zeronSuite_.coaxHits.size(),
+            zeronSuite_.coaxA11y.data(), zeronSuite_.coaxA11y.size(),
+            zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+            pal, zeronSuite_.ftEntries[static_cast<size_t>(flatIdx)], flatIdx,
+            m.inner_x, ry, m.inner_w, clip, sel, nm.data(), nm.size()
+        );
+    }
+    drainZeronDrawList(cur, FontStyle::MonoStat, false, slabs, glyphs);
+}
+
+void DesktopEngine::renderZeronDiffViewer(
+    float canvasLeft, float canvasW, float topY, float bottomY,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    if (zeronSuite_.diffRows.empty()) populateZeronDiffViewer();
+    float px = canvasLeft + 16.0f, py = topY + 4.0f;
+    float pw = std::max(360.0f, canvasW - 32.0f), ph = std::max(220.0f, bottomY - py - 8.0f);
+    zeronSuite_.diffPanelRect = {px, py, pw, ph};
+    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+    cui3d_frame_cursors_t cur{};
+    cui3d_core_slab_header_t hdr{};
+    zeronSuite_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, zeronSuite_.coaxFrameSeq, 1u);
+    uint32_t rc = static_cast<uint32_t>(zeronSuite_.diffRows.size());
+    int32_t fv = cui3d_zeron_bridge_diff_first_visible(zeronSuite_.diffFenwickTree.data(), zeronSuite_.diffFenwickTree.size(), rc, zeronSuite_.diffScrollY);
+    int32_t sh = cui3d_zeron_bridge_diff_sticky_header(zeronSuite_.diffRows.data(), zeronSuite_.diffRows.size(), rc, std::max(0, fv));
+    const auto &hm = zeronSuite_.diffMeta[sh >= 0 ? static_cast<size_t>(sh) : 0];
+    cui3d_core_v4_t hdrRect{px + 10.0f, py + 10.0f, pw - 20.0f, 36.0f};
+    cui3d_core_v4_t bodyClip{px + 10.0f, py + 52.0f, px + pw - 10.0f, py + ph - 10.0f};
+    cui3d_zeron_bridge_diff_emit_header(
+        &cur, &hdr,
+        zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+        zeronSuite_.coaxTextRuns.data(), zeronSuite_.coaxTextRuns.size(),
+        zeronSuite_.coaxHits.data(), zeronSuite_.coaxHits.size(),
+        zeronSuite_.coaxA11y.data(), zeronSuite_.coaxA11y.size(),
+        zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+        pal, hdrRect, zeronSuite_.diffMode,
+        hm.filePath.data(), hm.filePath.size(), hm.statsLabel.data(), hm.statsLabel.size()
+    );
+    drainZeronDrawList(cur, FontStyle::MonoCode, true, slabs, glyphs);
+
+    zeronSuite_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, zeronSuite_.coaxFrameSeq, 1u);
+    float ry = py + 52.0f - static_cast<float>(zeronSuite_.diffScrollY);
+    for (uint32_t i = 0; i < rc; ++i) {
+        const auto &r = zeronSuite_.diffRows[i];
+        const auto &rm = zeronSuite_.diffMeta[i];
+        cui3d_zeron_bridge_diff_emit_row(
+            &cur, &hdr,
+            zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+            zeronSuite_.coaxTextRuns.data(), zeronSuite_.coaxTextRuns.size(),
+            zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+            pal, r, px + 10.0f, ry, pw - 20.0f, bodyClip, zeronSuite_.diffMode,
+            rm.lineNum.data(), rm.lineNum.size(), rm.code.data(), rm.code.size()
+        );
+        ry += std::max(18.0f, static_cast<float>(r.height_px));
+    }
+    drainZeronDrawList(cur, FontStyle::MonoCode, false, slabs, glyphs);
+}
+
+void DesktopEngine::renderZeronSplitChrome(
+    float vw, float vh,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+    cui3d_frame_cursors_t cur{};
+    cui3d_core_slab_header_t hdr{};
+    zeronSuite_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, zeronSuite_.coaxFrameSeq, 1u);
+    int32_t hovSash = (hoveredHit_.kind == HitKind::ZeronSplitSash) ? hoveredHit_.index : -1;
+    cui3d_zeron_bridge_split_emit_chrome(
+        &cur, &hdr,
+        zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+        zeronSuite_.coaxHits.data(), zeronSuite_.coaxHits.size(),
+        zeronSuite_.coaxA11y.data(), zeronSuite_.coaxA11y.size(),
+        zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+        pal,
+        zeronSuite_.splitOutPanes.data(), zeronSuite_.splitOutPanes.size(), zeronSuite_.splitPaneCount,
+        zeronSuite_.splitOutSashes.data(), zeronSuite_.splitOutSashes.size(), zeronSuite_.splitSashCount,
+        hovSash, {0.0f, 0.0f, vw, vh}
+    );
+    drainZeronDrawList(cur, FontStyle::MonoStat, false, slabs, glyphs);
+}
+
+void DesktopEngine::renderZeronCommandPalette(
+    float vw, float vh,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    refreshCommandPaletteResults();
+    uint32_t vis = static_cast<uint32_t>(std::max<size_t>(1, std::min<size_t>(zeronSuite_.cmdFiltered.size(), 8)));
+    cui3d_core_v4_t modal = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, vis);
+    zeronSuite_.cmdModalRect = {modal.x, modal.y, modal.z, modal.w};
+    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+    cui3d_frame_cursors_t cur{};
+    cui3d_core_slab_header_t hdr{};
+    zeronSuite_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, zeronSuite_.coaxFrameSeq, 1u);
+    cui3d_zeron_bridge_cmd_emit_frame(
+        &cur, &hdr,
+        zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+        zeronSuite_.coaxTextRuns.data(), zeronSuite_.coaxTextRuns.size(),
+        zeronSuite_.coaxHits.data(), zeronSuite_.coaxHits.size(),
+        zeronSuite_.coaxA11y.data(), zeronSuite_.coaxA11y.size(),
+        zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+        pal, vw, vh, zeronSuite_.cmdScope, vis,
+        zeronSuite_.cmdQuery.data(), zeronSuite_.cmdQuery.size()
+    );
+    size_t limit = std::min<size_t>(zeronSuite_.cmdFiltered.size(), 8);
+    for (size_t i = 0; i < limit; ++i) {
+        const auto &it = zeronSuite_.cmdFiltered[i];
+        uint32_t sel = (static_cast<int32_t>(i) == zeronSuite_.cmdSelectedIndex) ? 1u : 0u;
+        cui3d_zeron_bridge_cmd_emit_row(
+            &cur, &hdr,
+            zeronSuite_.coaxSlabs.data(), zeronSuite_.coaxSlabs.size(),
+            zeronSuite_.coaxTextRuns.data(), zeronSuite_.coaxTextRuns.size(),
+            zeronSuite_.coaxHits.data(), zeronSuite_.coaxHits.size(),
+            zeronSuite_.coaxA11y.data(), zeronSuite_.coaxA11y.size(),
+            zeronSuite_.coaxUtf8.data(), zeronSuite_.coaxUtf8.size(),
+            pal, modal, static_cast<uint32_t>(i), sel,
+            it.label.data(), it.label.size(), it.shortcut.data(), it.shortcut.size(), it.hash
+        );
+    }
+    drainZeronDrawList(cur, FontStyle::MonoStat, true, slabs, glyphs);
 }
 
 // ---------------------------------------------------------------------------

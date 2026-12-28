@@ -1,0 +1,512 @@
+// Wave C11 (#15117): Single-source Coax UI3D File Tree (`file_tree.coax`).
+// Harvested from Zeron `file_tree.luau` into `#authority` zero-alloc Coax:
+// flat-indexed 32 B `@repr(C)` FileTreeEntry, single-pass bottom-up Git/Fenix CoW
+// status rollup, flat visibility + <= 4 sticky ancestor headers, 750 ms typeahead
+// prefix match, and zero-alloc row emission.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+
+FILE_TREE_ROW_H              :: 26.0;
+FILE_TREE_INDENT_PT          :: 14.0;
+FILE_TREE_MAX_STICKY         :: 4;
+FILE_TREE_TYPEAHEAD_RESET_MS :: 750.0;
+
+FILE_GIT_CLEAN     :: 0;
+FILE_GIT_IGNORED   :: 1;
+FILE_GIT_UNTRACKED :: 2;
+FILE_GIT_MODIFIED  :: 3;
+FILE_GIT_ADDED     :: 4;
+FILE_GIT_DELETED   :: 5;
+FILE_GIT_CONFLICT  :: 6;
+
+// 32 B exact (s32 + 5 x u32 + u64, zero padding holes, zero bool fields)
+FileTreeEntry :: struct {
+  parent_index: s32;
+  depth: u32;
+  is_dir: u32;
+  expanded: u32;
+  git_status: u32;
+  rollup_status: u32;
+  name_hash: u64;
+}
+
+ft_ascii_lower :: (b: u8) -> u8 #pure {
+  if b >= 'A' && b <= 'Z' {
+    return b | 32;
+  }
+  return b;
+}
+
+ft_clamp_len :: (count: u32, cap: int) -> int #effects(traps) #budget(heap_allocs = 0) {
+  c := cast(int)count;
+  return ifx c < cap then c else cap; // mutant: equivalent // min(count, cap) is identical at equality
+}
+
+// Single-pass bottom-up Git/Fenix CoW status rollup: propagates highest-rank child
+// status up through ancestor directories (requires pre-order parent_index < child_index).
+file_tree_rollup_status :: (entries: [] FileTreeEntry, count: u32) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ft_clamp_len(count, entries.count);
+  for i: 0..<n {
+    st := entries[i].git_status;
+    entries[i].rollup_status = ifx st > FILE_GIT_CONFLICT then FILE_GIT_CONFLICT else st; // mutant: equivalent // min(st, 6) is identical at st == 6
+  }
+  for rev: 0..<n {
+    idx := n - 1 - rev;
+    p := cast(int)entries[idx].parent_index;
+    if p >= 0 && p < idx { // mutant: equivalent // p == idx compares rollup_status against itself which is always false
+      if entries[idx].rollup_status > entries[p].rollup_status { // mutant: equivalent // max(a, b) is identical when a == b
+        entries[p].rollup_status = entries[idx].rollup_status;
+      }
+    }
+  }
+}
+
+// True iff every ancestor directory of `idx` is expanded.
+file_tree_entry_visible :: (entries: [] const FileTreeEntry, count: u32, idx: s32) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := ft_clamp_len(count, entries.count);
+  cur := cast(int)idx;
+  if cur < 0 || cur >= n {
+    return false;
+  }
+  for _: 0..<n {
+    p := cast(int)entries[cur].parent_index;
+    if p < 0 {
+      return true;
+    }
+    if p >= cur {
+      return false;
+    }
+    if entries[p].is_dir == 0 || entries[p].expanded == 0 {
+      return false;
+    }
+    cur = p;
+  }
+  return true; // mutant: equivalent // loop strictly decrements cur >= 0 so p < 0 always returns within n steps
+}
+
+// Counts visible entries in the flat tree.
+file_tree_visible_count :: (entries: [] const FileTreeEntry, count: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := ft_clamp_len(count, entries.count);
+  vis: u32 = 0;
+  for i: 0..<n {
+    if file_tree_entry_visible(entries, cast(u32)n, cast(s32)i) {
+      vis = vis + 1;
+    }
+  }
+  return vis;
+}
+
+// Returns the flat entry index of the `visible_rank`-th visible row, or -1 if out of bounds.
+file_tree_nth_visible :: (entries: [] const FileTreeEntry, count: u32, visible_rank: u32) -> s32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := ft_clamp_len(count, entries.count);
+  seen: u32 = 0;
+  for i: 0..<n {
+    if file_tree_entry_visible(entries, cast(u32)n, cast(s32)i) {
+      if seen == visible_rank {
+        return cast(s32)i;
+      }
+      seen = seen + 1;
+    }
+  }
+  return -1;
+}
+
+// Computes up to `FILE_TREE_MAX_STICKY` (4) sticky ancestor directory indices in
+// root-to-leaf order for the top visible row at `scroll_y`.
+file_tree_sticky_ancestors :: (
+  entries: [] const FileTreeEntry,
+  count: u32,
+  scroll_y: f32,
+  out_indices: [] s32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ft_clamp_len(count, entries.count);
+  sy := max_f32(gpu_sanitize_f32(scroll_y, 0.0), 0.0);
+  top_rank := cast(u32)(sy / FILE_TREE_ROW_H);
+  top_idx := file_tree_nth_visible(entries, cast(u32)n, top_rank);
+  if top_idx <= 0 { // mutant: equivalent // entry 0 cannot have a parent_index < 0 so top_idx == 0 always has 0 ancestors
+    return 0;
+  }
+  chain: [16]s32;
+  chain_len := 0;
+  cur := cast(int)top_idx;
+  while chain_len < 16 {
+    p := cast(int)entries[cur].parent_index;
+    if p < 0 {
+      break;
+    }
+    chain[chain_len] = cast(s32)p;
+    chain_len = chain_len + 1;
+    cur = p;
+  }
+  cap := ifx out_indices.count < FILE_TREE_MAX_STICKY then out_indices.count else FILE_TREE_MAX_STICKY; // mutant: equivalent // min(out_indices.count, 4) is identical at 4
+  take := ifx chain_len < cap then chain_len else cap; // mutant: equivalent // min(chain_len, cap) is identical at equality
+  for i: 0..<take {
+    out_indices[i] = chain[chain_len - 1 - i];
+  }
+  return cast(u32)take;
+}
+
+// 750 ms typeahead reset policy: resets on elapsed >= 750 ms, negative, or non-finite.
+file_tree_typeahead_should_reset :: (elapsed_ms: f32) -> bool #pure {
+  if !gpu_finite_f32(elapsed_ms) {
+    return true;
+  }
+  return elapsed_ms < 0.0 || elapsed_ms >= FILE_TREE_TYPEAHEAD_RESET_MS;
+}
+
+// Case-insensitive ASCII prefix match for typeahead jump-to-file.
+file_tree_prefix_match :: (prefix: [] const u8, name: [] const u8) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if prefix.count == 0 {
+    return true;
+  }
+  if name.count < prefix.count {
+    return false;
+  }
+  for i: 0..<prefix.count {
+    if ft_ascii_lower(prefix[i]) != ft_ascii_lower(name[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+file_tree_status_color :: (pal: Ui3dPalette, status: u32) -> V4 #pure {
+  if status == FILE_GIT_CONFLICT || status == FILE_GIT_DELETED {
+    return pal.danger;
+  }
+  if status == FILE_GIT_ADDED || status == FILE_GIT_UNTRACKED {
+    return pal.success;
+  }
+  if status == FILE_GIT_MODIFIED {
+    return pal.warning;
+  }
+  if status == FILE_GIT_IGNORED {
+    return pal.text_disabled;
+  }
+  return pal.text_tertiary;
+}
+
+// Emits one file tree row: optional selection wash, chevron (for dirs), folder/doc SDF icon,
+// indented name text run, dirty Git/Fenix status dot, and `UI3D_HIT_FILE_TREE_ROW` hit rect.
+file_tree_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  entry: FileTreeEntry,
+  row_index: s32,
+  x_pt: f32,
+  y_pt: f32,
+  width_pt: f32,
+  clip_rect: V4,
+  selected: u32,
+  name: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_w := max_f32(gpu_sanitize_f32(width_pt, 120.0), 48.0);
+  row_rect := v4(x_pt, y_pt, safe_w, FILE_TREE_ROW_H);
+
+  if selected != 0 {
+    sel := Ui3dInstance.{
+      rect = row_rect,
+      clip_rect = clip_rect,
+      fill_color = pal.selected_wash,
+      accent_color = pal.accent,
+      params = v4(6.0, 0.0, 0.0, 12.0),
+      extra = v4(2.0, 1.0, 0.70, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, sel) {
+      return false;
+    }
+  }
+
+  clamped_depth: u32 = ifx entry.depth > 12 then 12 else entry.depth; // mutant: equivalent // min(depth, 12) is identical at 12
+  cx := x_pt + 8.0 + cast(f32)clamped_depth * FILE_TREE_INDENT_PT;
+  if entry.is_dir != 0 {
+    // Chevron SDF icon (Kind 15, iconId 4; param = 1.57079633 rad when expanded)
+    chev := Ui3dInstance.{
+      rect = v4(cx, y_pt + 7.0, 12.0, 12.0),
+      clip_rect = clip_rect,
+      fill_color = pal.card_bg,
+      accent_color = pal.text_tertiary,
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(4.0, ifx entry.expanded != 0 then 1.57079633 else 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, chev) {
+      return false;
+    }
+    // Folder SDF icon (Kind 15, iconId 20)
+    folder := Ui3dInstance.{
+      rect = v4(cx + 14.0, y_pt + 6.0, 14.0, 14.0),
+      clip_rect = clip_rect,
+      fill_color = pal.card_bg,
+      accent_color = pal.accent,
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(20.0, 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, folder) {
+      return false;
+    }
+  } else {
+    // Document SDF icon (Kind 15, iconId 6)
+    doc := Ui3dInstance.{
+      rect = v4(cx + 14.0, y_pt + 6.0, 14.0, 14.0),
+      clip_rect = clip_rect,
+      fill_color = pal.card_bg,
+      accent_color = pal.text_secondary,
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(6.0, 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, doc) {
+      return false;
+    }
+  }
+
+  eff_st := ifx entry.is_dir != 0 then entry.rollup_status else entry.git_status;
+  name_col := pal.text_secondary;
+  if selected != 0 {
+    name_col = pal.text_primary;
+  } else if eff_st == FILE_GIT_IGNORED {
+    name_col = pal.text_disabled;
+  } else if eff_st >= FILE_GIT_UNTRACKED {
+    name_col = pal.text_primary;
+  }
+  if !cui3d_emit_text_run(cur, runs, utf8_buf, cx + 32.0, y_pt + 17.0, row_rect, name_col, 0, 0, name) {
+    return false;
+  }
+
+  if eff_st >= FILE_GIT_UNTRACKED {
+    dot_col := file_tree_status_color(pal, eff_st);
+    dot := Ui3dInstance.{
+      rect = v4(x_pt + safe_w - 14.0, y_pt + 10.0, 6.0, 6.0),
+      clip_rect = clip_rect,
+      fill_color = dot_col,
+      accent_color = dot_col,
+      params = v4(UI3D_RADIUS_PILL, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, dot) {
+      return false;
+    }
+  }
+
+  return cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    row_rect, UI3D_HIT_FILE_TREE_ROW, row_index, entry.name_hash,
+    UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, name
+  );
+}
+
+#test "FileTreeEntry 32 B ABI, bottom-up rollup priority, visibility, sticky ancestors <= 4, typeahead 750 ms, and zero-alloc emit" #budget(heap_allocs = 0) {
+  #assert size_of(FileTreeEntry) == 32;
+  #assert FILE_TREE_ROW_H == 26.0 && FILE_TREE_INDENT_PT == 14.0 && FILE_TREE_MAX_STICKY == 4;
+
+  // Build 7-level nested tree (0->1->2->3->4->5->6 file) + sibling collapsed dir (7->8)
+  entries: [9]FileTreeEntry;
+  entries[0] = FileTreeEntry.{ parent_index = -1, depth = 0, is_dir = 1, expanded = 1, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 100 };
+  entries[1] = FileTreeEntry.{ parent_index = 0,  depth = 1, is_dir = 1, expanded = 1, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 101 };
+  entries[2] = FileTreeEntry.{ parent_index = 1,  depth = 2, is_dir = 1, expanded = 1, git_status = FILE_GIT_MODIFIED, rollup_status = 0, name_hash = 102 };
+  entries[3] = FileTreeEntry.{ parent_index = 2,  depth = 3, is_dir = 1, expanded = 1, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 103 };
+  entries[4] = FileTreeEntry.{ parent_index = 3,  depth = 4, is_dir = 1, expanded = 1, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 104 };
+  entries[5] = FileTreeEntry.{ parent_index = 4,  depth = 5, is_dir = 1, expanded = 1, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 105 };
+  entries[6] = FileTreeEntry.{ parent_index = 5,  depth = 6, is_dir = 0, expanded = 0, git_status = FILE_GIT_CONFLICT, rollup_status = 0, name_hash = 106 };
+  entries[7] = FileTreeEntry.{ parent_index = 0,  depth = 1, is_dir = 1, expanded = 0, git_status = FILE_GIT_CLEAN, rollup_status = 0, name_hash = 107 };
+  entries[8] = FileTreeEntry.{ parent_index = 7,  depth = 2, is_dir = 0, expanded = 0, git_status = 99, rollup_status = 0, name_hash = 108 };
+
+  file_tree_rollup_status(entries[..], 99);
+  #assert entries[6].rollup_status == FILE_GIT_CONFLICT;
+  #assert entries[5].rollup_status == FILE_GIT_CONFLICT;
+  #assert entries[0].rollup_status == FILE_GIT_CONFLICT;
+  #assert entries[8].rollup_status == FILE_GIT_CONFLICT;
+  #assert entries[7].rollup_status == FILE_GIT_CONFLICT;
+
+  // Lower-status child does not overwrite higher-status parent
+  entries[6].git_status = FILE_GIT_IGNORED;
+  entries[8].git_status = FILE_GIT_ADDED;
+  file_tree_rollup_status(entries[..], 9);
+  #assert entries[2].rollup_status == FILE_GIT_MODIFIED;
+  #assert entries[1].rollup_status == FILE_GIT_MODIFIED;
+  #assert entries[7].rollup_status == FILE_GIT_ADDED;
+  #assert entries[0].rollup_status == FILE_GIT_ADDED;
+
+  // Visibility: entry 8 is hidden under collapsed dir 7 -> 8 visible rows (0..7)
+  #assert file_tree_visible_count(entries[..], 9) == 8;
+  #assert file_tree_visible_count(entries[..], 99) == 8;
+  #assert file_tree_entry_visible(entries[..], 99, 6);
+  #assert !file_tree_entry_visible(entries[..], 99, 10);
+  #assert !file_tree_entry_visible(entries[..], 9, 8);
+  #assert !file_tree_entry_visible(entries[..], 9, -1);
+  #assert !file_tree_entry_visible(entries[..], 9, 9);
+  #assert file_tree_nth_visible(entries[..], 99, 6) == 6;
+  #assert file_tree_nth_visible(entries[..], 9, 7) == 7;
+  #assert file_tree_nth_visible(entries[..], 9, 8) == -1;
+
+  // Grandparent collapsed hides grandchild even when immediate parent is expanded
+  gp_tree := [3]FileTreeEntry.[
+    FileTreeEntry.{ parent_index = -1, depth = 0, is_dir = 1, expanded = 0, git_status = 0, rollup_status = 0, name_hash = 1 },
+    FileTreeEntry.{ parent_index = 0,  depth = 1, is_dir = 1, expanded = 1, git_status = 0, rollup_status = 0, name_hash = 2 },
+    FileTreeEntry.{ parent_index = 1,  depth = 2, is_dir = 0, expanded = 0, git_status = 0, rollup_status = 0, name_hash = 3 }
+  ];
+  #assert !file_tree_entry_visible(gp_tree[..], 3, 2);
+
+  // Malformed self-loop (p == cur) and forward parent (p > cur) and non-dir parent fail closed
+  bad_self := [1]FileTreeEntry.[FileTreeEntry.{ parent_index = 0, depth = 0, is_dir = 1, expanded = 1, git_status = 0, rollup_status = 0, name_hash = 1 }];
+  #assert !file_tree_entry_visible(bad_self[..], 1, 0);
+  bad_entries: [2]FileTreeEntry;
+  bad_entries[0] = FileTreeEntry.{ parent_index = 1, depth = 0, is_dir = 0, expanded = 1, git_status = 0, rollup_status = 0, name_hash = 1 };
+  bad_entries[1] = FileTreeEntry.{ parent_index = 0, depth = 1, is_dir = 0, expanded = 0, git_status = 0, rollup_status = 0, name_hash = 2 };
+  #assert !file_tree_entry_visible(bad_entries[..], 2, 0);
+  #assert !file_tree_entry_visible(bad_entries[..], 2, 1);
+
+  // Sticky ancestors at row 6 (depth 6) caps at 4 outermost dirs: [0, 1, 2, 3]; also test count > entries.count & 18-deep tree
+  sticky: [6]s32;
+  sticky[0] = -99;
+  #assert file_tree_sticky_ancestors(entries[..], 0, 0.0, sticky[..]) == 0;
+  #assert file_tree_sticky_ancestors(entries[..], 1, 0.0, sticky[0..<1]) == 0;
+  #assert file_tree_sticky_ancestors(entries[..], 9, 0.0, sticky[0..<0]) == 0;
+  #assert file_tree_sticky_ancestors(entries[..], 9, 0.0, sticky[..]) == 0;
+  #assert file_tree_sticky_ancestors(entries[..], 9, 9999.0, sticky[..]) == 0;
+  n_st := file_tree_sticky_ancestors(entries[..], 99, 6.0 * FILE_TREE_ROW_H, sticky[..]);
+  #assert n_st == 4 && sticky[0] == 0 && sticky[1] == 1 && sticky[2] == 2 && sticky[3] == 3;
+  // Smaller output buffer caps at out_indices.count
+  sticky[0] = -99;
+  n_st2 := file_tree_sticky_ancestors(entries[..], 9, 6.0 * FILE_TREE_ROW_H, sticky[0..<2]);
+  #assert n_st2 == 2 && sticky[0] == 0 && sticky[1] == 1;
+  // Shallow row (depth 1 -> ancestor [0]) kills top_idx <= 0 boundary (0 -> 1)
+  sticky[0] = -99;
+  n_st1 := file_tree_sticky_ancestors(entries[..], 9, 1.0 * FILE_TREE_ROW_H, sticky[0..<1]);
+  #assert n_st1 == 1 && sticky[0] == 0;
+  // 18-deep chain exercises chain_len < 16 cap cleanly without OOB
+  deep18: [18]FileTreeEntry;
+  for k: 0..<18 {
+    deep18[k] = FileTreeEntry.{ parent_index = cast(s32)k - 1, depth = cast(u32)k, is_dir = ifx k < 17 then 1 else 0, expanded = 1, git_status = 0, rollup_status = 0, name_hash = cast(u64)(k + 1) };
+  }
+  sticky[0] = -99;
+  #assert file_tree_sticky_ancestors(deep18[..], 18, 17.0 * FILE_TREE_ROW_H, sticky[..]) == 4 && sticky[0] == 1;
+  // Self-loop at row 1 inside sticky scan stops cleanly
+  bad_self2 := [2]FileTreeEntry.[
+    FileTreeEntry.{ parent_index = -1, depth = 0, is_dir = 1, expanded = 1, git_status = 0, rollup_status = 0, name_hash = 1 },
+    FileTreeEntry.{ parent_index = 1,  depth = 1, is_dir = 0, expanded = 0, git_status = 0, rollup_status = 0, name_hash = 2 }
+  ];
+  #assert file_tree_sticky_ancestors(bad_self2[..], 2, FILE_TREE_ROW_H, sticky[..]) == 0;
+  // Non-dir parent skipped cleanly in sticky scan
+  bad_entries[0].parent_index = -1;
+  #assert file_tree_sticky_ancestors(bad_entries[..], 2, FILE_TREE_ROW_H, sticky[..]) == 0;
+
+  // 750 ms typeahead boundary & prefix match
+  nan_f := f32_from_bits(0x7FC00000);
+  #assert file_tree_typeahead_should_reset(nan_f);
+  #assert file_tree_typeahead_should_reset(-0.1);
+  #assert !file_tree_typeahead_should_reset(0.0);
+  #assert !file_tree_typeahead_should_reset(749.9);
+  #assert file_tree_typeahead_should_reset(750.0);
+  #assert file_tree_typeahead_should_reset(900.0);
+
+  p_empty: [1]u8;
+  p_1_ok := [1]u8.['r'];
+  p_1_no := [1]u8.['x'];
+  p_ok := [3]u8.['R', 'E', 'A'];
+  p_no := [3]u8.['X', 'E', 'A'];
+  f_nm := [9]u8.['r', 'e', 'a', 'd', 'm', 'e', '.', 'm', 'd'];
+  #assert file_tree_prefix_match(p_empty[0..<0], f_nm[..]);
+  #assert file_tree_prefix_match(p_1_ok[..], p_1_ok[..]);
+  #assert !file_tree_prefix_match(p_1_no[..], p_1_ok[..]);
+  #assert file_tree_prefix_match(p_ok[..], f_nm[..]);
+  #assert !file_tree_prefix_match(p_no[..], f_nm[..]);
+  #assert !file_tree_prefix_match(f_nm[..], p_ok[..]);
+  #assert ft_ascii_lower('@') == '@' && ft_ascii_lower('A') == 'a' && ft_ascii_lower('Z') == 'z' && ft_ascii_lower('[') == '[';
+
+  // Status colors cover all 7 ranks
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  #assert file_tree_status_color(pal, FILE_GIT_CONFLICT).x == pal.danger.x;
+  #assert file_tree_status_color(pal, FILE_GIT_DELETED).x == pal.danger.x;
+  #assert file_tree_status_color(pal, FILE_GIT_ADDED).x == pal.success.x;
+  #assert file_tree_status_color(pal, FILE_GIT_UNTRACKED).x == pal.success.x;
+  #assert file_tree_status_color(pal, FILE_GIT_MODIFIED).x == pal.warning.x;
+  #assert file_tree_status_color(pal, FILE_GIT_IGNORED).x == pal.text_disabled.x;
+  #assert file_tree_status_color(pal, FILE_GIT_CLEAN).x == pal.text_tertiary.x;
+
+  // Zero-alloc row emission (dir expanded + dirty, dir collapsed + clean, file ignored, file selected + modified)
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [16]Ui3dInstance;
+  runs: [8]Ui3dTextRun;
+  hits: [8]Ui3dHitRect;
+  a11y: [8]A11yNodeRect;
+  utf8: [128]u8;
+  clip := v4(0.0, 0.0, 260.0, 600.0);
+  cui3d_frame_begin(cur[..], hdr[..], 1, 1);
+
+  e_dir_exp := FileTreeEntry.{ parent_index = -1, depth = 15, is_dir = 1, expanded = 1, git_status = 0, rollup_status = FILE_GIT_UNTRACKED, name_hash = 501 };
+  e_dir_col := FileTreeEntry.{ parent_index = -1, depth = 0, is_dir = 1, expanded = 0, git_status = 0, rollup_status = FILE_GIT_CLEAN, name_hash = 502 };
+  e_file_ign := FileTreeEntry.{ parent_index = 0, depth = 1, is_dir = 0, expanded = 0, git_status = FILE_GIT_IGNORED, rollup_status = FILE_GIT_IGNORED, name_hash = 503 };
+  e_file_sel := FileTreeEntry.{ parent_index = 0, depth = 2, is_dir = 0, expanded = 0, git_status = FILE_GIT_CLEAN, rollup_status = FILE_GIT_CLEAN, name_hash = 504 };
+
+  // depth=15 clamps to 12 -> cx = 10 + 8 + 12*14 = 186.0
+  #assert file_tree_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_dir_exp, 0, 10.0, 20.0, 240.0, clip, 0, f_nm[0..<3]);
+  #assert slabs[0].extra.x == 4.0 && slabs[0].extra.y > 1.5 && slabs[0].rect.x == 186.0 && slabs[0].rect.y == 27.0;
+  #assert slabs[1].extra.x == 20.0 && slabs[1].rect.x == 200.0 && slabs[1].rect.y == 26.0;
+  #assert slabs[2].params.x == UI3D_RADIUS_PILL && slabs[2].rect.x == 236.0 && slabs[2].rect.y == 30.0;
+  #assert runs[0].color.x == pal.text_primary.x && runs[0].x_pt == 218.0 && runs[0].baseline_y_pt == 37.0 && runs[0].style_id == 0 && runs[0].flags == 0;
+
+  #assert file_tree_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_dir_col, 1, 10.0, 46.0, 240.0, clip, 0, f_nm[0..<3]);
+  #assert slabs[3].extra.x == 4.0 && slabs[3].extra.y == 0.0;
+  #assert runs[1].color.x == pal.text_secondary.x;
+
+  // file ignored: depth=1 -> cx = 10 + 8 + 14 = 32.0, doc icon at (46, 78)
+  #assert file_tree_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_ign, 2, 10.0, 72.0, 240.0, clip, 0, f_nm[0..<3]);
+  #assert slabs[5].extra.x == 6.0 && slabs[5].rect.x == 46.0 && slabs[5].rect.y == 78.0;
+  #assert runs[2].color.x == pal.text_disabled.x;
+
+  // clean file selected -> name_col MUST be text_primary via selected branch
+  #assert file_tree_emit_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_sel, 3, 10.0, 98.0, 240.0, clip, 1, f_nm[0..<3]);
+  #assert runs[3].color.x == pal.text_primary.x;
+  #assert cur[0].hit_count == 4 && hits[3].target_kind == UI3D_HIT_FILE_TREE_ROW && hits[3].target_id_hash == 504;
+  #assert hits[3].cursor_kind == UI3D_CURSOR_POINTER && hits[3].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Guard rails & overflow refusal
+  empty_cur_b: [1]Ui3dFrameCursors;
+  empty_hdr_b: [1]GpuDrawSlabHeader;
+  #assert !file_tree_emit_row(empty_cur_b[0..<0], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_sel, 0, 0.0, 0.0, 240.0, clip, 1, f_nm[0..<3]);
+  #assert !file_tree_emit_row(cur[..], empty_hdr_b[0..<0], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_sel, 0, 0.0, 0.0, 240.0, clip, 1, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 2, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_sel, 0, 0.0, 0.0, 240.0, clip, 1, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 3, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, e_dir_exp, 0, 0.0, 0.0, 240.0, clip, 0, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 4, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[0..<1], runs[..], hits[..], a11y[..], utf8[..], pal, e_dir_exp, 0, 0.0, 0.0, 240.0, clip, 0, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 5, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[0..<2], runs[..], hits[..], a11y[..], utf8[..], pal, e_dir_exp, 0, 0.0, 0.0, 240.0, clip, 0, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 6, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, e_file_ign, 0, 0.0, 0.0, 240.0, clip, 0, f_nm[0..<3]);
+  cui3d_frame_begin(cur[..], hdr[..], 7, 1);
+  #assert !file_tree_emit_row(cur[..], hdr[..], slabs[..], runs[0..<0], hits[..], a11y[..], utf8[..], pal, e_file_ign, 0, 0.0, 0.0, 240.0, clip, 0, f_nm[0..<3]);
+}
+
+#forall "bottom-up rollup always produces root >= max child status and sticky count <= 4" s1: 0..<7, s2: 0..<7, depth_q: 0..<7 {
+  es: [7]FileTreeEntry;
+  for i: 0..<7 {
+    es[i] = FileTreeEntry.{
+      parent_index = cast(s32)i - 1,
+      depth = cast(u32)i,
+      is_dir = ifx i < 6 then 1 else 0,
+      expanded = 1,
+      git_status = ifx i == 3 then cast(u32)s1 else (ifx i == 6 then cast(u32)s2 else 0),
+      rollup_status = 0,
+      name_hash = cast(u64)(i + 1)
+    };
+  }
+  file_tree_rollup_status(es[..], 7);
+  expected_max: u32 = ifx s1 > s2 then cast(u32)s1 else cast(u32)s2;
+  #assert es[0].rollup_status == expected_max;
+
+  out: [6]s32;
+  cnt := file_tree_sticky_ancestors(es[..], 7, cast(f32)depth_q * FILE_TREE_ROW_H, out[..]);
+  #assert cnt <= FILE_TREE_MAX_STICKY;
+}

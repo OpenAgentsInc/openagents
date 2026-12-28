@@ -1,0 +1,431 @@
+// Wave C11 (#15117): Single-source Coax UI3D Diff Viewer (`diff_viewer.coax`).
+// Harvested from Zeron `file_viewer.luau` + `git_changes.luau` into `#authority`
+// zero-alloc Coax: unified & side-by-side split modes, 32 B `@repr(C)` DiffRowSpec,
+// Fenwick O(log N) virtualized row lookup, sticky file header lookup, and draw-list emission.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#load "@coax/ui3d/fenwick.coax";
+#authority;
+
+DIFF_MODE_UNIFIED :: 0;
+DIFF_MODE_SPLIT   :: 1;
+
+DIFF_LINE_CONTEXT  :: 0;
+DIFF_LINE_ADDED    :: 1;
+DIFF_LINE_REMOVED  :: 2;
+DIFF_LINE_HUNK     :: 3;
+DIFF_LINE_FILE_HDR :: 4;
+
+DIFF_HEADER_H_PT  :: 36.0;
+DIFF_SPLIT_GAP_PT :: 4.0;
+DIFF_GUTTER_W_PT  :: 44.0;
+
+// 32 B exact (8 x u32, zero padding holes, zero bool fields)
+DiffRowSpec :: struct {
+  kind: u32;
+  old_line: u32;
+  new_line: u32;
+  file_index: u32;
+  additions: u32;
+  deletions: u32;
+  height_px: u32;
+  flags: u32;
+}
+
+// Updates a 0-based diff row height inside the 1-based Fenwick tree in O(log N).
+diff_fenwick_set_row :: (
+  tree: [] s64,
+  heights: [] s64,
+  row_count: u32,
+  row_idx_0based: u32,
+  height_px: u32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  fenwick_set_height(
+    tree, heights,
+    cast(int)row_count,
+    cast(int)row_idx_0based + 1,
+    cast(s64)height_px
+  );
+}
+
+// Returns 0-based first visible row index for `scroll_top_px` in O(log N), or -1 if empty.
+diff_first_visible_row :: (
+  tree: [] const s64,
+  row_count: u32,
+  scroll_top_px: s64
+) -> s32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  idx1 := fenwick_first_visible(tree, cast(int)row_count, scroll_top_px);
+  if idx1 <= 0 { // mutant: equivalent // fenwick_first_visible returns 0 on empty/invalid or >= 1 otherwise
+    return -1;
+  }
+  return cast(s32)(idx1 - 1);
+}
+
+diff_total_height_px :: (tree: [] const s64, row_count: u32) -> s64 #effects(reads, traps) #budget(heap_allocs = 0) {
+  return fenwick_total_height(tree, cast(int)row_count);
+}
+
+// Finds the nearest `DIFF_LINE_FILE_HDR` at or above `first_visible_idx`, or -1 if none.
+diff_sticky_file_header_index :: (
+  rows: [] const DiffRowSpec,
+  row_count: u32,
+  first_visible_idx: s32
+) -> s32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := ifx cast(int)row_count < rows.count then cast(int)row_count else rows.count; // mutant: equivalent // min(row_count, rows.count) is identical at equality
+  start := cast(int)first_visible_idx;
+  if start >= n {
+    start = n - 1;
+  }
+  while start >= 0 {
+    if rows[start].kind == DIFF_LINE_FILE_HDR {
+      return cast(s32)start;
+    }
+    start = start - 1;
+  }
+  return -1;
+}
+
+// Returns `V4(left_x, left_w, right_x, right_w)` for unified (`mode == 0`) or split (`mode == 1`).
+diff_column_rects :: (x: f32, w: f32, mode: u32) -> V4 #pure {
+  sx := gpu_sanitize_f32(x, 0.0);
+  sw := max_f32(gpu_sanitize_f32(w, 0.0), 0.0);
+  if mode == DIFF_MODE_SPLIT {
+    half_w := max_f32(0.0, (sw - DIFF_SPLIT_GAP_PT) * 0.5);
+    right_x := sx + half_w + DIFF_SPLIT_GAP_PT;
+    return v4(sx, half_w, right_x, half_w);
+  }
+  return v4(sx, sw, sx, 0.0);
+}
+
+// Emits the sticky diff file header bar with path, stats, and `UI3D_HIT_DIFF_MODE_TOGGLE` pill.
+diff_emit_header_bar :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  rect: V4,
+  mode: u32,
+  file_path: [] const u8,
+  stats_label: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  bar := Ui3dInstance.{
+    rect = rect,
+    clip_rect = rect,
+    fill_color = pal.card_bg,
+    accent_color = pal.border,
+    params = v4(8.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.65, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, bar) {
+    return false;
+  }
+  // Edit/Diff SDF icon (Kind 15, iconId 7)
+  icon := Ui3dInstance.{
+    rect = v4(rect.x + 10.0, rect.y + 11.0, 14.0, 14.0),
+    clip_rect = rect,
+    fill_color = pal.card_bg,
+    accent_color = pal.accent,
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(7.0, 0.0, 0.0, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, icon) {
+    return false;
+  }
+  if !cui3d_emit_text_run(cur, runs, utf8_buf, rect.x + 30.0, rect.y + 22.0, rect, pal.text_primary, 1, 0, file_path) {
+    return false;
+  }
+  toggle_w: f32 = 72.0;
+  toggle_rect := v4(rect.x + max_f32(rect.z - toggle_w - 8.0, 0.0), rect.y + 6.0, toggle_w, 24.0);
+  if stats_label.count > 0 {
+    stats_x := max_f32(rect.x + 30.0, toggle_rect.x - 84.0);
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, stats_x, rect.y + 22.0, rect, pal.success, 1, 0, stats_label) {
+      return false;
+    }
+  }
+  pill := Ui3dInstance.{
+    rect = toggle_rect,
+    clip_rect = rect,
+    fill_color = pal.accent_wash,
+    accent_color = pal.accent,
+    params = v4(UI3D_RADIUS_PILL, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.70, 0.0)
+  };
+  if !cui3d_emit_slab(cur, hdr, slabs, pill) {
+    return false;
+  }
+  lbl_split := [5]u8.['S', 'p', 'l', 'i', 't'];
+  lbl_unif  := [7]u8.['U', 'n', 'i', 'f', 'i', 'e', 'd'];
+  if mode == DIFF_MODE_SPLIT {
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, toggle_rect.x + 14.0, toggle_rect.y + 16.0, toggle_rect, pal.accent_bright, 0, 0, lbl_split[..]) {
+      return false;
+    }
+    return cui3d_emit_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      toggle_rect, UI3D_HIT_DIFF_MODE_TOGGLE, cast(s32)mode, cui3d_fnv1a_64(lbl_split[..]),
+      UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_split[..]
+    );
+  }
+  if !cui3d_emit_text_run(cur, runs, utf8_buf, toggle_rect.x + 10.0, toggle_rect.y + 16.0, toggle_rect, pal.accent_bright, 0, 0, lbl_unif[..]) {
+    return false;
+  }
+  return cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    toggle_rect, UI3D_HIT_DIFF_MODE_TOGGLE, cast(s32)mode, cui3d_fnv1a_64(lbl_unif[..]),
+    UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_unif[..]
+  );
+}
+
+// Emits one diff row: added green wash / removed red wash / hunk cyan wash, 3px gutter bar,
+// line-number text run, and monospace code text run in unified or side-by-side split column.
+diff_emit_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  row: DiffRowSpec,
+  x_pt: f32,
+  y_pt: f32,
+  width_pt: f32,
+  clip_rect: V4,
+  mode: u32,
+  line_num_text: [] const u8,
+  code_text: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cur.count < 1 || hdr.count < 1 {
+    return false;
+  }
+  h := max_f32(cast(f32)row.height_px, 18.0);
+  cols := diff_column_rects(x_pt, width_pt, mode);
+  col_x := cols.x;
+  col_w := cols.y;
+  if mode == DIFF_MODE_SPLIT && row.kind == DIFF_LINE_ADDED {
+    col_x = cols.z;
+  }
+  row_rect := v4(col_x, y_pt, col_w, h);
+
+  has_wash := row.kind != DIFF_LINE_CONTEXT;
+  wash_col := pal.surface_base;
+  gutter_col := pal.border_subtle;
+  code_col := pal.text_secondary;
+  if row.kind == DIFF_LINE_ADDED {
+    wash_col = pal.success_wash;
+    gutter_col = pal.success;
+    code_col = pal.text_primary;
+  } else if row.kind == DIFF_LINE_REMOVED {
+    wash_col = pal.danger_wash;
+    gutter_col = pal.danger;
+    code_col = pal.text_primary;
+  } else if row.kind == DIFF_LINE_HUNK {
+    wash_col = pal.accent_wash;
+    gutter_col = pal.accent;
+    code_col = pal.info;
+  } else if row.kind == DIFF_LINE_FILE_HDR {
+    wash_col = pal.card_bg;
+    gutter_col = pal.border_strong;
+    code_col = pal.text_primary;
+  }
+
+  if has_wash {
+    wash := Ui3dInstance.{
+      rect = row_rect,
+      clip_rect = clip_rect,
+      fill_color = wash_col,
+      accent_color = gutter_col,
+      params = v4(0.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, wash) {
+      return false;
+    }
+    gutter := Ui3dInstance.{
+      rect = v4(col_x, y_pt, 3.0, h),
+      clip_rect = clip_rect,
+      fill_color = gutter_col,
+      accent_color = gutter_col,
+      params = v4(0.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    };
+    if !cui3d_emit_slab(cur, hdr, slabs, gutter) {
+      return false;
+    }
+  }
+
+  if line_num_text.count > 0 {
+    if !cui3d_emit_text_run(cur, runs, utf8_buf, col_x + 8.0, y_pt + 14.0, row_rect, pal.text_tertiary, 1, 0, line_num_text) {
+      return false;
+    }
+  }
+  return cui3d_emit_text_run(cur, runs, utf8_buf, col_x + DIFF_GUTTER_W_PT, y_pt + 14.0, row_rect, code_col, 1, 0, code_text);
+}
+
+#test "DiffRowSpec 32 B ABI, Fenwick O(log N) lookup, sticky file headers, split symmetry, and zero-alloc emit" #budget(heap_allocs = 0) {
+  #assert size_of(DiffRowSpec) == 32;
+
+  tree: [7]s64;
+  heights: [7]s64;
+  fenwick_clear(tree[..], 6);
+  fenwick_clear(heights[..], 6);
+
+  rows := [6]DiffRowSpec.[
+    DiffRowSpec.{ kind = DIFF_LINE_FILE_HDR, old_line = 0, new_line = 0, file_index = 0, additions = 1, deletions = 1, height_px = 36, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_HUNK,     old_line = 10, new_line = 10, file_index = 0, additions = 0, deletions = 0, height_px = 24, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_REMOVED,  old_line = 11, new_line = 0,  file_index = 0, additions = 0, deletions = 1, height_px = 20, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_ADDED,    old_line = 0,  new_line = 11, file_index = 0, additions = 1, deletions = 0, height_px = 20, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_FILE_HDR, old_line = 0,  new_line = 0,  file_index = 1, additions = 2, deletions = 0, height_px = 36, flags = 0 },
+    DiffRowSpec.{ kind = DIFF_LINE_CONTEXT,  old_line = 1,  new_line = 1,  file_index = 1, additions = 0, deletions = 0, height_px = 20, flags = 0 }
+  ];
+  for i: 0..<6 {
+    diff_fenwick_set_row(tree[..], heights[..], 6, cast(u32)i, rows[i].height_px);
+  }
+  #assert diff_total_height_px(tree[..], 6) == 156;
+  #assert diff_first_visible_row(tree[..], 0, 0) == -1;
+  #assert diff_first_visible_row(tree[..], 6, 0) == 0;
+  #assert diff_first_visible_row(tree[..], 6, 36) == 1;
+  #assert diff_first_visible_row(tree[..], 6, 80) == 3;
+  #assert diff_first_visible_row(tree[..], 6, 136) == 5;
+
+  // Sticky file header lookup
+  #assert diff_sticky_file_header_index(rows[..], 0, 0) == -1;
+  #assert diff_sticky_file_header_index(rows[..], 1, 0) == 0;
+  #assert diff_sticky_file_header_index(rows[..], 6, -1) == -1;
+  #assert diff_sticky_file_header_index(rows[..], 6, 0) == 0;
+  #assert diff_sticky_file_header_index(rows[..], 6, 3) == 0;
+  #assert diff_sticky_file_header_index(rows[..], 6, 4) == 4;
+  #assert diff_sticky_file_header_index(rows[..], 6, 5) == 4;
+  #assert diff_sticky_file_header_index(rows[..], 6, 6) == 4;
+  #assert diff_sticky_file_header_index(rows[0..<5], 99, 99) == 4;
+  #assert diff_sticky_file_header_index(rows[1..<4], 3, 2) == -1;
+
+  // Column geometry: unified vs split symmetry
+  cu := diff_column_rects(20.0, 800.0, DIFF_MODE_UNIFIED);
+  #assert cu.x == 20.0 && cu.y == 800.0 && cu.z == 20.0 && cu.w == 0.0;
+  cs := diff_column_rects(20.0, 804.0, DIFF_MODE_SPLIT);
+  #assert cs.x == 20.0 && cs.y == 400.0 && cs.z == 424.0 && cs.w == 400.0;
+
+  // Zero-alloc header + row emission with exact geometry, color, style & text pins
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [32]Ui3dInstance;
+  runs: [32]Ui3dTextRun;
+  hits: [8]Ui3dHitRect;
+  a11y: [8]A11yNodeRect;
+  utf8: [256]u8;
+  bar_r := v4(10.0, 20.0, 804.0, DIFF_HEADER_H_PT);
+  clip  := v4(0.0, 0.0, 820.0, 600.0);
+  fp    := [8]u8.['m', 'a', 'i', 'n', '.', 'c', 'o', 'a'];
+  st1   := [1]u8.['+'];
+  ln1   := [1]u8.['9'];
+  ln    := [2]u8.['1', '1'];
+  code  := [4]u8.['x', '=', '1', ';'];
+  empty_b: [1]u8;
+
+  cui3d_frame_begin(cur[..], hdr[..], 1, 1);
+  #assert diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, DIFF_MODE_UNIFIED, fp[..], st1[..]);
+  #assert slabs[1].rect.x == 20.0 && slabs[1].rect.y == 31.0;
+  #assert runs[0].x_pt == 40.0 && runs[0].baseline_y_pt == 42.0 && runs[0].style_id == 1 && runs[0].flags == 0;
+  // toggle_rect = (10 + 804 - 72 - 8, 26, 72, 24) = (734, 26, 72, 24); stats_x = 734 - 84 = 650
+  #assert slabs[2].rect.x == 734.0 && slabs[2].rect.y == 26.0;
+  #assert runs[1].x_pt == 650.0 && runs[1].baseline_y_pt == 42.0 && runs[1].style_id == 1 && runs[1].flags == 0;
+  #assert runs[2].x_pt == 744.0 && runs[2].baseline_y_pt == 42.0 && runs[2].style_id == 0 && runs[2].flags == 0;
+  #assert cast(string)utf8[cast(int)runs[2].utf8_offset ..< cast(int)(runs[2].utf8_offset + runs[2].utf8_len)] == "Unified";
+  #assert hits[0].target_kind == UI3D_HIT_DIFF_MODE_TOGGLE && hits[0].target_index == 0;
+  #assert hits[0].cursor_kind == UI3D_CURSOR_POINTER && hits[0].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Narrow header bar pins stats_x clamp to rect.x + 30.0
+  #assert diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, v4(10.0, 20.0, 120.0, 36.0), DIFF_MODE_SPLIT, fp[..], empty_b[0..<0]);
+  #assert cur[0].text_run_count == 5;
+  #assert runs[4].x_pt == 64.0 && runs[4].baseline_y_pt == 42.0 && runs[4].style_id == 0 && runs[4].flags == 0;
+  #assert cast(string)utf8[cast(int)runs[4].utf8_offset ..< cast(int)(runs[4].utf8_offset + runs[4].utf8_len)] == "Split";
+  #assert hits[1].target_kind == UI3D_HIT_DIFF_MODE_TOGGLE && hits[1].target_index == 1;
+  #assert hits[1].cursor_kind == UI3D_CURSOR_POINTER && hits[1].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Emit all 5 line kinds in split & unified modes and verify wash, gutter, code colors & positions
+  #assert diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[2], 10.0, 40.0, 804.0, clip, DIFF_MODE_SPLIT, ln1[..], code[..]);
+  #assert diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[3], 10.0, 40.0, 804.0, clip, DIFF_MODE_SPLIT, ln[..], code[..]);
+  #assert diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[1], 10.0, 60.0, 804.0, clip, DIFF_MODE_UNIFIED, empty_b[0..<0], code[..]);
+  #assert diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[0], 10.0, 84.0, 804.0, clip, DIFF_MODE_UNIFIED, empty_b[0..<0], code[..]);
+  #assert diff_emit_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[5], 10.0, 120.0, 804.0, clip, DIFF_MODE_UNIFIED, ln[..], code[..]);
+  // Removed (left col: x=10, w=400)
+  #assert slabs[6].rect.x == 10.0 && slabs[6].rect.z == 400.0 && slabs[6].fill_color.x == pal.danger_wash.x;
+  #assert slabs[7].fill_color.x == pal.danger.x;
+  #assert runs[5].x_pt == 18.0 && runs[5].baseline_y_pt == 54.0 && runs[5].style_id == 1 && runs[5].flags == 0;
+  #assert runs[6].x_pt == 54.0 && runs[6].baseline_y_pt == 54.0 && runs[6].color.x == pal.text_primary.x && runs[6].style_id == 1 && runs[6].flags == 0;
+  // Added (right col: x=414, w=400)
+  #assert slabs[8].rect.x == 414.0 && slabs[8].rect.z == 400.0 && slabs[8].fill_color.x == pal.success_wash.x;
+  #assert slabs[9].fill_color.x == pal.success.x && runs[8].color.x == pal.text_primary.x;
+  // Hunk (no line num -> 1 run; verify exact accent alpha vs border_subtle alpha)
+  #assert slabs[10].fill_color.x == pal.accent_wash.x && slabs[11].fill_color.w == pal.accent.w && runs[9].color.x == pal.info.x;
+  // File header
+  #assert slabs[12].fill_color.x == pal.card_bg.x && slabs[13].fill_color.x == pal.border_strong.x && runs[10].color.x == pal.text_primary.x;
+  // Context (no wash/gutter slabs, secondary text)
+  #assert cur[0].slab_count == 14 && runs[12].color.x == pal.text_secondary.x;
+
+  // Guard rails & overflow checks (including context row with empty hdr!)
+  empty_cur_b: [1]Ui3dFrameCursors;
+  empty_hdr_b: [1]GpuDrawSlabHeader;
+  #assert !diff_emit_header_bar(empty_cur_b[0..<0], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  #assert !diff_emit_header_bar(cur[..], empty_hdr_b[0..<0], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  #assert !diff_emit_row(empty_cur_b[0..<0], hdr[..], slabs[..], runs[..], utf8[..], pal, rows[5], 0.0, 0.0, 400.0, clip, 0, ln[..], code[..]);
+  #assert !diff_emit_row(cur[..], empty_hdr_b[0..<0], slabs[..], runs[..], utf8[..], pal, rows[5], 0.0, 0.0, 400.0, clip, 0, ln[..], code[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 2, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[0..<0], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 3, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[0..<1], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 4, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[0..<0], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 5, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[0..<1], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 6, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[0..<2], runs[..], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], st1[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 7, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[0..<1], hits[..], a11y[..], utf8[..], pal, bar_r, 1, fp[..], empty_b[0..<0]);
+  cui3d_frame_begin(cur[..], hdr[..], 8, 1);
+  #assert !diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[0..<1], hits[..], a11y[..], utf8[..], pal, bar_r, 0, fp[..], empty_b[0..<0]);
+  cui3d_frame_begin(cur[..], hdr[..], 9, 1);
+  #assert !diff_emit_row(cur[..], hdr[..], slabs[0..<0], runs[..], utf8[..], pal, rows[3], 0.0, 0.0, 400.0, clip, 0, ln[..], code[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 10, 1);
+  #assert !diff_emit_row(cur[..], hdr[..], slabs[0..<1], runs[..], utf8[..], pal, rows[3], 0.0, 0.0, 400.0, clip, 0, ln[..], code[..]);
+  cui3d_frame_begin(cur[..], hdr[..], 11, 1);
+  #assert !diff_emit_row(cur[..], hdr[..], slabs[..], runs[0..<0], utf8[..], pal, rows[3], 0.0, 0.0, 400.0, clip, 0, ln[..], code[..]);
+  // Narrow bar stats_x clamp check
+  cui3d_frame_begin(cur[..], hdr[..], 12, 1);
+  #assert diff_emit_header_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, v4(10.0, 20.0, 120.0, 36.0), DIFF_MODE_UNIFIED, fp[..], st1[..]);
+  #assert runs[1].x_pt == 40.0;
+}
+
+#forall "Fenwick diff_first_visible_row matches linear scan and split columns are symmetric" h0: 1..<4, h1: 1..<4, h2: 1..<4, probe_i: 0..<12, w_i: 1..<6 {
+  tree: [4]s64;
+  heights: [4]s64;
+  fenwick_clear(tree[..], 3);
+  fenwick_clear(heights[..], 3);
+  hs := [3]u32.[cast(u32)(h0 * 18), cast(u32)(h1 * 18), cast(u32)(h2 * 18)];
+  for k: 0..<3 {
+    diff_fenwick_set_row(tree[..], heights[..], 3, cast(u32)k, hs[k]);
+  }
+  probe := cast(s64)(probe_i * 15);
+  expected: s32 = 2;
+  acc: s64 = 0;
+  found := false;
+  for k: 0..<3 {
+    acc = acc + cast(s64)hs[k];
+    if !found && probe < acc {
+      expected = cast(s32)k;
+      found = true;
+    }
+  }
+  #assert diff_first_visible_row(tree[..], 3, probe) == expected;
+
+  w := cast(f32)(w_i * 200);
+  sc := diff_column_rects(10.0, w, DIFF_MODE_SPLIT);
+  #assert abs(sc.y - sc.w) < 0.001;
+  #assert abs((sc.y + sc.w + DIFF_SPLIT_GAP_PT) - w) < 0.001;
+}

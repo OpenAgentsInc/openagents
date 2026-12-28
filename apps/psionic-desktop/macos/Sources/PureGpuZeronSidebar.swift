@@ -57,6 +57,7 @@ final class PureGpuZeronSidebarState {
     var maxScrollY: Float = 0.0
     var scrollAreaRect: CGRect = .zero
     var sidebarOuterRect: CGRect = .zero
+    var activeTab: ZeronSidebarTab = .threads
     var triageFilter: ZeronSidebarTriageFilter = .all
     var collapsedRepoIds: Set<String> = []
     var repoExpandAnim: [String: Float] = [:]
@@ -354,9 +355,10 @@ extension PureGpuDesktopEngine {
             x: CGFloat(m.panel_x), y: CGFloat(m.panel_y),
             width: CGFloat(m.panel_w), height: CGFloat(m.panel_h)
         )
-        let listH = max(0.0, m.list_bottom - m.list_top)
+        let effectiveListTop = m.list_top + 30.0
+        let listH = max(0.0, m.list_bottom - effectiveListTop)
         minimalChatSidebar.scrollAreaRect = CGRect(
-            x: CGFloat(m.panel_x), y: CGFloat(m.list_top),
+            x: CGFloat(m.panel_x), y: CGFloat(effectiveListTop),
             width: CGFloat(m.panel_w), height: CGFloat(listH)
         )
 
@@ -522,87 +524,90 @@ extension PureGpuDesktopEngine {
                                 }
                             }
 
-                            _ = triageLabels[0].0.withCString { l0 in
-                                triageLabels[1].0.withCString { l1 in
-                                    triageLabels[2].0.withCString { l2 in
-                                        cui3d_desktop_bridge_sidebar_emit_triage_bar(
-                                            &cur, &hdr,
-                                            slabBuf.baseAddress, slabCap,
-                                            runBuf.baseAddress, runCap,
-                                            hitBuf.baseAddress, hitCap,
-                                            a11yBuf.baseAddress, a11yCap,
-                                            utf8Buf.baseAddress, utf8Cap,
-                                            m, pal, vw, curY,
-                                            UInt32(minimalChatSidebar.triageFilter.rawValue),
-                                            hoveredTriageIdx,
-                                            l0, strlen(l0), triageLabels[0].1,
-                                            l1, strlen(l1), triageLabels[1].1,
-                                            l2, strlen(l2), triageLabels[2].1
-                                        )
-                                    }
-                                }
-                            }
-
-                            var contentY = m.list_top - minimalChatSidebar.scrollY
-                            let startContentY = contentY
-                            for (gi, grp) in preparedGroups.enumerated() {
-                                contentY = grp.title.withCString { tPtr in
-                                    grp.branch.withCString { bPtr in
-                                        cui3d_desktop_bridge_sidebar_emit_repo_header(
-                                            &cur, &hdr,
-                                            slabBuf.baseAddress, slabCap,
-                                            runBuf.baseAddress, runCap,
-                                            hitBuf.baseAddress, hitCap,
-                                            a11yBuf.baseAddress, a11yCap,
-                                            utf8Buf.baseAddress, utf8Cap,
-                                            m, pal, vw, contentY, Int32(gi), grp.hash,
-                                            grp.expandAnim, grp.hovered ? 1 : 0, grp.branchW,
-                                            tPtr, strlen(tPtr), bPtr, strlen(bPtr)
-                                        )
+                            var totalContentH: Float = 0.0
+                            if minimalChatSidebar.activeTab == .threads {
+                                _ = triageLabels[0].0.withCString { l0 in
+                                    triageLabels[1].0.withCString { l1 in
+                                        triageLabels[2].0.withCString { l2 in
+                                            cui3d_desktop_bridge_sidebar_emit_triage_bar(
+                                                &cur, &hdr,
+                                                slabBuf.baseAddress, slabCap,
+                                                runBuf.baseAddress, runCap,
+                                                hitBuf.baseAddress, hitCap,
+                                                a11yBuf.baseAddress, a11yCap,
+                                                utf8Buf.baseAddress, utf8Cap,
+                                                m, pal, vw, curY,
+                                                UInt32(minimalChatSidebar.triageFilter.rawValue),
+                                                hoveredTriageIdx,
+                                                l0, strlen(l0), triageLabels[0].1,
+                                                l1, strlen(l1), triageLabels[1].1,
+                                                l2, strlen(l2), triageLabels[2].1
+                                            )
+                                        }
                                     }
                                 }
 
-                                if grp.expandAnim > 0.02 {
-                                    let fullGroupH = Float(grp.rows.count) * 40.0
-                                    let visibleGroupH = fullGroupH * grp.expandAnim
-                                    let groupBottom = contentY + visibleGroupH
-                                    let groupClip = cui3d_core_v4_t(
-                                        x: max(0.0, m.panel_x + 2.0),
-                                        y: m.list_top,
-                                        z: min(vw, m.panel_x + m.panel_w - 2.0),
-                                        w: min(m.list_bottom, groupBottom)
-                                    )
-                                    for row in grp.rows {
-                                        let sessIdx: Int32 = row.item.liveSessionIndex.map(Int32.init) ?? -1
-                                        contentY = row.title.withCString { tPtr in
-                                            row.subtitle.withCString { sPtr in
-                                                row.badge.withCString { bPtr in
-                                                    cui3d_desktop_bridge_sidebar_emit_session_row(
-                                                        &cur, &hdr,
-                                                        slabBuf.baseAddress, slabCap,
-                                                        runBuf.baseAddress, runCap,
-                                                        hitBuf.baseAddress, hitCap,
-                                                        a11yBuf.baseAddress, a11yCap,
-                                                        utf8Buf.baseAddress, utf8Cap,
-                                                        m, pal, groupClip, groupBottom, contentY,
-                                                        sessIdx, row.hash,
-                                                        UInt32(row.item.urgency.rawValue),
-                                                        row.selected ? 1 : 0, row.hovered ? 1 : 0,
-                                                        grp.expandAnim, row.badgeW,
-                                                        tPtr, strlen(tPtr), sPtr, strlen(sPtr), bPtr, strlen(bPtr)
-                                                    )
+                                var contentY = effectiveListTop - minimalChatSidebar.scrollY
+                                let startContentY = contentY
+                                for (gi, grp) in preparedGroups.enumerated() {
+                                    contentY = grp.title.withCString { tPtr in
+                                        grp.branch.withCString { bPtr in
+                                            cui3d_desktop_bridge_sidebar_emit_repo_header(
+                                                &cur, &hdr,
+                                                slabBuf.baseAddress, slabCap,
+                                                runBuf.baseAddress, runCap,
+                                                hitBuf.baseAddress, hitCap,
+                                                a11yBuf.baseAddress, a11yCap,
+                                                utf8Buf.baseAddress, utf8Cap,
+                                                m, pal, vw, contentY, Int32(gi), grp.hash,
+                                                grp.expandAnim, grp.hovered ? 1 : 0, grp.branchW,
+                                                tPtr, strlen(tPtr), bPtr, strlen(bPtr)
+                                            )
+                                        }
+                                    }
+
+                                    if grp.expandAnim > 0.02 {
+                                        let fullGroupH = Float(grp.rows.count) * 40.0
+                                        let visibleGroupH = fullGroupH * grp.expandAnim
+                                        let groupBottom = contentY + visibleGroupH
+                                        let groupClip = cui3d_core_v4_t(
+                                            x: max(0.0, m.panel_x + 2.0),
+                                            y: effectiveListTop,
+                                            z: min(vw, m.panel_x + m.panel_w - 2.0),
+                                            w: min(m.list_bottom, groupBottom)
+                                        )
+                                        for row in grp.rows {
+                                            let sessIdx: Int32 = row.item.liveSessionIndex.map(Int32.init) ?? -1
+                                            contentY = row.title.withCString { tPtr in
+                                                row.subtitle.withCString { sPtr in
+                                                    row.badge.withCString { bPtr in
+                                                        cui3d_desktop_bridge_sidebar_emit_session_row(
+                                                            &cur, &hdr,
+                                                            slabBuf.baseAddress, slabCap,
+                                                            runBuf.baseAddress, runCap,
+                                                            hitBuf.baseAddress, hitCap,
+                                                            a11yBuf.baseAddress, a11yCap,
+                                                            utf8Buf.baseAddress, utf8Cap,
+                                                            m, pal, groupClip, groupBottom, contentY,
+                                                            sessIdx, row.hash,
+                                                            UInt32(row.item.urgency.rawValue),
+                                                            row.selected ? 1 : 0, row.hovered ? 1 : 0,
+                                                            grp.expandAnim, row.badgeW,
+                                                            tPtr, strlen(tPtr), sPtr, strlen(sPtr), bPtr, strlen(bPtr)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
+                                        contentY = startContentY + (contentY - startContentY) - (fullGroupH - visibleGroupH)
                                     }
-                                    contentY = startContentY + (contentY - startContentY) - (fullGroupH - visibleGroupH)
+                                    contentY += 8.0
                                 }
-                                contentY += 8.0
-                            }
 
-                            let totalContentH = max(0.0, contentY - startContentY)
-                            minimalChatSidebar.maxScrollY = max(0.0, totalContentH - listH)
-                            minimalChatSidebar.scrollY = max(0.0, min(minimalChatSidebar.maxScrollY, minimalChatSidebar.scrollY))
+                                totalContentH = max(0.0, contentY - startContentY)
+                                minimalChatSidebar.maxScrollY = max(0.0, totalContentH - listH)
+                                minimalChatSidebar.scrollY = max(0.0, min(minimalChatSidebar.maxScrollY, minimalChatSidebar.scrollY))
+                            }
 
                             stackTitle.withCString { stPtr in
                                 permSub.withCString { pmPtr in
@@ -700,6 +705,60 @@ extension PureGpuDesktopEngine {
             if let target {
                 registerHit(target, h.rect.x, h.rect.y, h.rect.z, h.rect.w, role, lbl)
             }
+        }
+
+        // ---- Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content ----
+        let sbPanelClip = SIMD4<Float>(max(0.0, m.panel_x), m.panel_y, min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h)
+        let tabY = m.list_top
+        let tabH: Float = 24.0
+        let tabGap: Float = 4.0
+        let tabW = max(48.0, floor((m.inner_w - tabGap) * 0.5))
+        pushSlab(
+            m.inner_x, tabY, m.inner_w, tabH,
+            sbPanelClip,
+            ZeronDark.withAlpha(ZeronDark.wellSunken, m.vis_alpha),
+            ZeronDark.withAlpha(ZeronDark.borderSubtle, m.vis_alpha),
+            6, 0, 0, 12, 0, 0, 0.55, 0
+        )
+        for tab in ZeronSidebarTab.allCases {
+            let tx = m.inner_x + Float(tab.rawValue) * (tabW + tabGap)
+            let isActive = (minimalChatSidebar.activeTab == tab)
+            let isHov = (currentHoveredHit == .zeronSidebarTab(tab.rawValue))
+            if isActive || isHov {
+                pushSlab(
+                    tx + 1, tabY + 1, tabW - 2, tabH - 2,
+                    sbPanelClip,
+                    ZeronDark.withAlpha(isActive ? ZeronDark.accentWash : ZeronDark.hoverWash, m.vis_alpha),
+                    ZeronDark.withAlpha(isActive ? ZeronDark.accent : ZeronDark.border, m.vis_alpha),
+                    5, 0, 0, 12, 0, 0, isActive ? 0.78 : 0.45, 0
+                )
+            }
+            let lblW = atlas.measureWidth(tab.label, style: .sansSmall)
+            pushText(
+                tab.label,
+                tx + floor((tabW - lblW) * 0.5),
+                tabY + 16.0,
+                .sansSmall,
+                ZeronDark.withAlpha(isActive ? ZeronDark.accentBright : (isHov ? ZeronDark.textPrimary : ZeronDark.textTertiary), m.vis_alpha),
+                sbPanelClip,
+                0
+            )
+            registerHit(.zeronSidebarTab(tab.rawValue), tx, tabY, tabW, tabH, .button, "\(tab.label) sidebar tab")
+        }
+
+        if minimalChatSidebar.activeTab == .files {
+            // Subtle workspace rollup badge in the triage bar slot when Files tab is active
+            let statusLine = "CoW tree · \(zeronSuite.ftEntries.count) nodes"
+            pushText(statusLine, m.inner_x + 4, m.list_top - 14.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, m.vis_alpha), sbPanelClip, 0)
+            renderZeronFileTreeSidebarContent(
+                m: m,
+                pal: pal,
+                vw: vw,
+                listTopY: effectiveListTop,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
         }
     }
 }

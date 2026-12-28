@@ -148,7 +148,7 @@ static bool renderOffscreenFrames(
 // ---------------------------------------------------------------------------
 
 static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
-    std::string outPng, outDarklitPng, outArcadePng, outOnbPng, outOnbDonePng, outMinChatPng, outJson;
+    std::string outPng, outDarklitPng, outArcadePng, outOnbPng, outOnbDonePng, outMinChatPng, outCmdPalPng, outFileTreePng, outDiffPng, outSplitPng, outJson;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--out-png" && i + 1 < argc) outPng = argv[++i];
@@ -157,6 +157,10 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         else if (a == "--out-onboarding-png" && i + 1 < argc) outOnbPng = argv[++i];
         else if (a == "--out-onboarding-done-png" && i + 1 < argc) outOnbDonePng = argv[++i];
         else if (a == "--out-minimal-chat-png" && i + 1 < argc) outMinChatPng = argv[++i];
+        else if (a == "--out-cmd-palette-png" && i + 1 < argc) outCmdPalPng = argv[++i];
+        else if (a == "--out-file-tree-png" && i + 1 < argc) outFileTreePng = argv[++i];
+        else if (a == "--out-diff-viewer-png" && i + 1 < argc) outDiffPng = argv[++i];
+        else if (a == "--out-split-panes-png" && i + 1 < argc) outSplitPng = argv[++i];
         else if (a == "--out-json" && i + 1 < argc) outJson = argv[++i];
     }
 
@@ -332,6 +336,50 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         minimalSidebarOk = sbOuterOk && triageOk && repoToggleOk && rowSelectOk && toggleSlideOk;
     }
 
+    // Verify Wave C11 Coax Zeron ZGX Component Suite
+    bool zeronSuiteOk = false;
+    {
+        engine.toggleCommandPalette();
+        engine.setCommandPaletteQuery("tb");
+        bool cmdRankOk = !engine.zeronSuite().cmdFiltered.empty() && engine.zeronSuite().cmdFiltered[0].label == "Terminal-Bench";
+        engine.stepCommandPaletteSelection(1);
+        engine.stepCommandPaletteSelection(-1);
+        OffscreenCapture cmdCap;
+        bool cmdRenderOk = renderOffscreenFrames(engine, vpW, vpH, dpr, 3, cmdCap);
+        if (!outCmdPalPng.empty() && cmdRenderOk) GlRenderer::writeRgbaToPng(cmdCap, outCmdPalPng);
+        bool cmdExecOk = engine.executeSelectedCommandPaletteItem() && !engine.zeronSuite().cmdOpen;
+
+        engine.setSidebarTab(1);
+        OffscreenCapture ftCap;
+        bool ftRenderOk = renderOffscreenFrames(engine, vpW, vpH, dpr, 3, ftCap);
+        if (!outFileTreePng.empty() && ftRenderOk) GlRenderer::writeRgbaToPng(ftCap, outFileTreePng);
+        bool ftRollupOk = !engine.zeronSuite().ftEntries.empty() && engine.zeronSuite().ftEntries[0].rollup_status >= CUI3D_FILE_GIT_MODIFIED;
+
+        engine.toggleZeronDiffViewer();
+        OffscreenCapture diffCap;
+        renderOffscreenFrames(engine, vpW, vpH, dpr, 2, diffCap);
+        RectF modeRect = engine.rectForHit(HitKind::ZeronDiffModeToggle, 0);
+        if (modeRect.w > 0.0f) engine.handleClick(modeRect.x + modeRect.w * 0.5f, modeRect.y + modeRect.h * 0.5f);
+        bool diffOk = (engine.zeronSuite().diffMode == CUI3D_DIFF_MODE_SPLIT) && renderOffscreenFrames(engine, vpW, vpH, dpr, 2, diffCap);
+        if (!outDiffPng.empty() && diffOk) GlRenderer::writeRgbaToPng(diffCap, outDiffPng);
+        engine.toggleZeronDiffViewer();
+
+        engine.setSidebarTab(0);
+        engine.toggleZeronSplitPanes();
+        OffscreenCapture splitCap;
+        bool splitOk = renderOffscreenFrames(engine, vpW, vpH, dpr, 3, splitCap) && (engine.zeronSuite().splitPaneCount == 2);
+        if (!outSplitPng.empty() && splitOk) GlRenderer::writeRgbaToPng(splitCap, outSplitPng);
+        bool narrowOk = (engine.computeZeronSplitLayout({0.0f, 0.0f, 620.0f, 600.0f}) == 1u);
+
+        engine.resetTailStream(CUI3D_TAIL_EXPANDED_WINDOW);
+        for (uint32_t d = 0; d < 200; ++d) engine.appendTailDelta(16u, 1u, 28u + d * 2u);
+        bool tailOk = (engine.zeronSuite().tailState.tail_fenwick_updates >= 200u && engine.zeronSuite().tailState.full_relayout_count == 0u);
+        for (int t = 0; t < 33; ++t) engine.commitTailDraft(96u, 24u);
+        tailOk = tailOk && (engine.zeronSuite().tailState.folded_turn_count == 1u);
+
+        zeronSuiteOk = cmdRankOk && cmdRenderOk && cmdExecOk && ftRenderOk && ftRollupOk && diffOk && splitOk && narrowOk && tailOk;
+    }
+
     bool allPassed =
         initialTheme == "psionic" &&
         initialPermMode == "bypassPermissions" &&
@@ -354,7 +402,8 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         burstOk &&
         onbOk &&
         minChatOk &&
-        minimalSidebarOk;
+        minimalSidebarOk &&
+        zeronSuiteOk;
 
     char jsonBuf[4096];
     std::snprintf(
@@ -381,6 +430,7 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         "  \"onboardingChecklistVerified\": %s,\n"
         "  \"minimalChatShowcaseVerified\": %s,\n"
         "  \"minimalSidebarVerified\": %s,\n"
+        "  \"zeronSuiteVerified\": %s,\n"
         "  \"telemetry\": {\n"
         "    \"appName\": \"%s\",\n"
         "    \"bundleIdentifier\": \"%s\",\n"
@@ -419,6 +469,7 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         onbOk ? "true" : "false",
         minChatOk ? "true" : "false",
         minimalSidebarOk ? "true" : "false",
+        zeronSuiteOk ? "true" : "false",
         snap.appName.c_str(),
         snap.bundleIdentifier.c_str(),
         jsonEscape(snap.coaxSchemaId).c_str(),

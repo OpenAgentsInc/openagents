@@ -1025,6 +1025,11 @@ extension PureGpuDesktopEngine {
                     deltaChunkCount: 1
                 ))
             }
+            // Wave C11 (ZRN-A2): Dual-channel O(log N) tail Fenwick update (full_relayout_count == 0)
+            let deltaBytes = UInt32(delta.utf8.count)
+            let deltaLines = UInt32(delta.utf8.filter { $0 == 10 }.count)
+            let estDraftH: UInt32 = UInt32(max(28, (zeratulItems.last?.text.count ?? 40) / 3 + 28))
+            zeronSuite.appendTailDelta(bytes: deltaBytes, lines: deltaLines, draftHeightPx: estDraftH)
             isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
             if isFollowingTail { scrollToBottomActive = true }
 
@@ -1101,6 +1106,9 @@ extension PureGpuDesktopEngine {
                 zeratulItems.append(newItem)
                 if isFollowingTail { scrollToBottomActive = true }
             }
+            // Wave C11 (ZRN-A2): Commit completed streaming turn to Fenwick tree (lazy fold > 32 turns)
+            let finalTextLen = max(fullText.count, zeratulItems.last?.text.count ?? 40)
+            zeronSuite.commitTailDraft(finalHeightPx: UInt32(max(44, finalTextLen / 3 + 44)), foldedRowHeightPx: 28)
             if liveApprovals.isEmpty {
                 zeratulTurnStatus = "idle"
                 zeratulActivity = ""

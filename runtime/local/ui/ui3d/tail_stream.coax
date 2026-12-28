@@ -1,0 +1,256 @@
+// Wave C11 (#15117): Single-source Coax UI3D Dual-Channel Tail Streaming (`tail_stream.coax`).
+// Harvested from Zeron `ZRN-A2` dual-channel streaming into `#authority` zero-alloc Coax:
+// O(log N) tail-only Fenwick height updates during streaming drafts (zero full relayouts),
+// atomic draft commit, and lazy folding of turns older than the newest 32-turn window.
+
+#load "@coax/ui3d/fenwick.coax";
+#authority;
+
+TAIL_EXPANDED_WINDOW :: 32;
+
+// 48 B exact (12 x u32, zero padding holes, zero bool fields)
+TailStreamState :: struct {
+  committed_count: u32;
+  draft_active: u32;
+  draft_bytes: u32;
+  draft_lines: u32;
+  draft_height_px: u32;
+  tail_fenwick_updates: u32;
+  full_relayout_count: u32;
+  folded_turn_count: u32;
+  window_size: u32;
+  scroll_follow: u32;
+  pad0: u32;
+  pad1: u32;
+}
+
+tail_stream_init :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  window_size: u32
+) #effects(writes, traps) #budget(heap_allocs = 0) {
+  fenwick_clear(tree, cast(int)capacity);
+  fenwick_clear(heights, cast(int)capacity);
+  if st.count < 1 {
+    return;
+  }
+  win: u32 = ifx window_size == 0 then TAIL_EXPANDED_WINDOW else window_size;
+  st[0] = TailStreamState.{
+    committed_count = 0,
+    draft_active = 0,
+    draft_bytes = 0,
+    draft_lines = 0,
+    draft_height_px = 0,
+    tail_fenwick_updates = 0,
+    full_relayout_count = 0,
+    folded_turn_count = 0,
+    window_size = win,
+    scroll_follow = 1,
+    pad0 = 0,
+    pad1 = 0
+  };
+}
+
+// Returns 1 iff `turn_idx` is older than the newest `window_size` turns (default 32), else 0.
+tail_stream_is_turn_folded :: (turn_idx: u32, total_turns: u32, window_size: u32) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  win: u32 = ifx window_size == 0 then TAIL_EXPANDED_WINDOW else window_size;
+  if total_turns <= win { // mutant: equivalent // at total_turns == win, cutoff == 0 and u32 turn_idx < 0 is always false
+    return 0;
+  }
+  cutoff := total_turns - win;
+  return ifx turn_idx < cutoff then 1 else 0;
+}
+
+// Appends a streaming draft delta, updating ONLY the single tail Fenwick slot in O(log N).
+// Increments `tail_fenwick_updates` and NEVER increments `full_relayout_count`.
+tail_stream_append_draft_delta :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  delta_bytes: u32,
+  delta_lines: u32,
+  new_draft_height_px: u32
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return false;
+  }
+  cap := cast(int)capacity;
+  tail_slot := cast(int)st[0].committed_count + 1;
+  if tail_slot > cap || tree.count <= cap || heights.count <= cap {
+    return false;
+  }
+  safe_h: u32 = ifx new_draft_height_px < 1 then 1 else new_draft_height_px; // mutant: equivalent // max(new_draft_height_px, 1) is identical at 1
+  fenwick_set_height(tree, heights, cap, tail_slot, cast(s64)safe_h);
+  st[0].draft_active = 1;
+  st[0].draft_bytes = st[0].draft_bytes + delta_bytes;
+  st[0].draft_lines = st[0].draft_lines + delta_lines;
+  st[0].draft_height_px = safe_h;
+  st[0].tail_fenwick_updates = st[0].tail_fenwick_updates + 1;
+  return true;
+}
+
+// Commits the active draft as a permanent message row and lazily folds the newly evicted
+// turn once `committed_count > window_size` (default 32).
+tail_stream_commit_draft :: (
+  st: [] TailStreamState,
+  tree: [] s64,
+  heights: [] s64,
+  capacity: u32,
+  final_height_px: u32,
+  folded_row_height_px: u32
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return false;
+  }
+  cap := cast(int)capacity;
+  slot := cast(int)st[0].committed_count + 1;
+  if slot > cap || tree.count <= cap || heights.count <= cap {
+    return false;
+  }
+  safe_h: u32 = ifx final_height_px < 1 then 1 else final_height_px; // mutant: equivalent // max(final_height_px, 1) is identical at 1
+  fenwick_set_height(tree, heights, cap, slot, cast(s64)safe_h);
+  st[0].committed_count = st[0].committed_count + 1;
+  st[0].draft_active = 0;
+  st[0].draft_bytes = 0;
+  st[0].draft_lines = 0;
+  st[0].draft_height_px = 0;
+  st[0].tail_fenwick_updates = st[0].tail_fenwick_updates + 1;
+
+  win: u32 = ifx st[0].window_size == 0 then TAIL_EXPANDED_WINDOW else st[0].window_size;
+  if st[0].committed_count > win {
+    evict_slot := cast(int)(st[0].committed_count - win);
+    if folded_row_height_px > 0 {
+      fenwick_set_height(tree, heights, cap, evict_slot, cast(s64)folded_row_height_px);
+      st[0].tail_fenwick_updates = st[0].tail_fenwick_updates + 1;
+    }
+    st[0].folded_turn_count = st[0].committed_count - win;
+  }
+  return true;
+}
+
+tail_stream_total_height_px :: (
+  st: [] const TailStreamState,
+  tree: [] const s64,
+  capacity: u32
+) -> s64 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return 0;
+  }
+  active := cast(int)st[0].committed_count + (ifx st[0].draft_active != 0 then 1 else 0);
+  if active <= 0 { // mutant: equivalent // fenwick_prefix(..., 0) also returns 0
+    return 0;
+  }
+  return fenwick_prefix(tree, cast(int)capacity, active);
+}
+
+#test "TailStreamState 48 B ABI, 200 streaming deltas keep full_relayout_count == 0, and N = 32 fold boundary" #budget(heap_allocs = 0) {
+  #assert size_of(TailStreamState) == 48;
+  #assert TAIL_EXPANDED_WINDOW == 32;
+
+  st: [1]TailStreamState;
+  tree: [65]s64;
+  heights: [65]s64;
+  empty_st_b: [1]TailStreamState;
+
+  // Empty slice guard rails
+  tail_stream_init(empty_st_b[0..<0], tree[..], heights[..], 64, 0);
+  #assert !tail_stream_append_draft_delta(empty_st_b[0..<0], tree[..], heights[..], 64, 10, 1, 40);
+  #assert !tail_stream_commit_draft(empty_st_b[0..<0], tree[..], heights[..], 64, 40, 24);
+  #assert tail_stream_total_height_px(empty_st_b[0..<0], tree[..], 64) == 0;
+
+  // Pre-dirty tree/heights/state to verify init clears them cleanly
+  tree[1] = 777;
+  heights[1] = 777;
+  st[0].draft_active = 1;
+  st[0].draft_height_px = 99;
+  st[0].pad0 = 1;
+  st[0].pad1 = 1;
+  tail_stream_init(st[..], tree[..], heights[..], 64, 0);
+  #assert tree[1] == 0 && heights[1] == 0;
+  #assert st[0].window_size == 32 && st[0].scroll_follow == 1 && st[0].committed_count == 0;
+  #assert st[0].draft_active == 0 && st[0].draft_height_px == 0 && st[0].pad0 == 0 && st[0].pad1 == 0;
+  #assert st[0].full_relayout_count == 0 && st[0].folded_turn_count == 0;
+  #assert tail_stream_total_height_px(st[..], tree[..], 64) == 0;
+
+  // Exact capacity == 1 boundary succeeds for both append and commit
+  #assert tail_stream_append_draft_delta(st[..], tree[..], heights[..], 1, 8, 1, 30);
+  #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 1, 40, 24);
+  tail_stream_init(st[..], tree[..], heights[..], 64, 0);
+
+  // Buffer overflow guards
+  #assert !tail_stream_append_draft_delta(st[..], tree[0..<64], heights[..], 64, 1, 0, 20);
+  #assert !tail_stream_append_draft_delta(st[..], tree[..], heights[0..<64], 64, 1, 0, 20);
+  #assert !tail_stream_append_draft_delta(st[..], tree[..], heights[..], 0, 1, 0, 20);
+  #assert !tail_stream_commit_draft(st[..], tree[0..<64], heights[..], 64, 20, 16);
+  #assert !tail_stream_commit_draft(st[..], tree[..], heights[0..<64], 64, 20, 16);
+  #assert !tail_stream_commit_draft(st[..], tree[..], heights[..], 0, 20, 16);
+
+  // 200 streaming draft deltas on turn #1 -> 0 full relayouts, exact O(log N) height parity
+  for d: 0..<200 {
+    h: u32 = ifx d == 0 then 0 else cast(u32)(24 + d * 2);
+    #assert tail_stream_append_draft_delta(st[..], tree[..], heights[..], 64, 16, 1, h);
+  }
+  #assert st[0].draft_active == 1 && st[0].draft_bytes == 3200 && st[0].draft_lines == 200;
+  #assert st[0].draft_height_px == 422 && st[0].tail_fenwick_updates == 200;
+  #assert st[0].full_relayout_count == 0;
+  // Pre-seed slot 2 & slot 3 to prove active slot count is exact (committed + 1 when draft_active, + 0 when committed)
+  fenwick_set_height(tree[..], heights[..], 64, 2, 77);
+  #assert tail_stream_total_height_px(st[..], tree[..], 64) == 422;
+
+  // Commit turn #1 with final height 100 px (slot 2 still has 77 -> total_height MUST ignore slot 2 when draft_active == 0)
+  #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 64, 100, 24);
+  #assert st[0].committed_count == 1 && st[0].draft_active == 0 && st[0].draft_bytes == 0;
+  #assert st[0].draft_lines == 0 && st[0].draft_height_px == 0 && st[0].folded_turn_count == 0;
+  #assert st[0].tail_fenwick_updates == 201;
+  #assert tail_stream_total_height_px(st[..], tree[..], 64) == 100;
+
+  // Commit turns #2..#32 (all expanded, 0 folded, exact tail_fenwick_updates == 232)
+  for _: 1..<32 {
+    #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 64, 100, 24);
+  }
+  #assert st[0].committed_count == 32 && st[0].folded_turn_count == 0 && st[0].tail_fenwick_updates == 232;
+  #assert tail_stream_total_height_px(st[..], tree[..], 64) == 3200;
+
+  // Commit turn #33 with st[0].window_size == 0 (verifies default 32 fallback!) -> turn #1 lazily folds to 1 px!
+  st[0].window_size = 0;
+  #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 64, 100, 1);
+  #assert st[0].committed_count == 33 && st[0].folded_turn_count == 1 && st[0].tail_fenwick_updates == 234;
+  #assert heights[1] == 1 && tail_stream_total_height_px(st[..], tree[..], 64) == 3201;
+  #assert st[0].full_relayout_count == 0;
+
+  // Commit turn #34 with folded_row_height_px == 0 leaves evicted row height untouched while incrementing folded_turn_count
+  #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 64, 100, 0);
+  #assert st[0].committed_count == 34 && st[0].folded_turn_count == 2 && heights[2] == 100 && st[0].tail_fenwick_updates == 235;
+
+  // Custom window + final_height clamp to 1
+  tail_stream_init(st[..], tree[..], heights[..], 64, 4);
+  #assert st[0].window_size == 4;
+  #assert tail_stream_commit_draft(st[..], tree[..], heights[..], 64, 0, 24);
+  #assert heights[1] == 1 && st[0].folded_turn_count == 0;
+
+  // Exact N = 32 folding predicate boundaries (including window_size == 0 -> 32)
+  #assert tail_stream_is_turn_folded(0, 32, 0) == 0;
+  #assert tail_stream_is_turn_folded(0, 33, 0) == 1;
+  #assert tail_stream_is_turn_folded(0, 32, 32) == 0;
+  #assert tail_stream_is_turn_folded(0, 33, 32) == 1;
+  #assert tail_stream_is_turn_folded(1, 33, 32) == 0;
+  #assert tail_stream_is_turn_folded(32, 33, 32) == 0;
+}
+
+#forall "tail_stream_is_turn_folded keeps exactly the newest window_size turns expanded" total_i: 1..<45, idx_i: 0..<45 {
+  t := cast(u32)total_i;
+  idx := cast(u32)idx_i;
+  if idx < t {
+    f := tail_stream_is_turn_folded(idx, t, TAIL_EXPANDED_WINDOW);
+    if t <= TAIL_EXPANDED_WINDOW {
+      #assert f == 0;
+    } else if idx < t - TAIL_EXPANDED_WINDOW {
+      #assert f == 1;
+    } else {
+      #assert f == 0;
+    }
+  }
+}

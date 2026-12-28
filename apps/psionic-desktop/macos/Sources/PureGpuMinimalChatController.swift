@@ -852,11 +852,15 @@ extension PureGpuDesktopEngine {
             while simClock >= minimalChat.nextStreamUnitAt && minimalChat.messages[i].revealedUnits < minimalChat.messages[i].totalUnits {
                 minimalChat.messages[i].revealedUnits += 1
                 minimalChat.messages[i].unitTimes.append(simClock)
+                let estH = UInt32(max(40, minimalChat.messages[i].revealedUnits * 2 + 40))
+                zeronSuite.appendTailDelta(bytes: 8, lines: 0, draftHeightPx: estH)
                 let step: Double = (minimalChat.messages[i].totalUnits > 60) ? 0.014 : 0.032
                 minimalChat.nextStreamUnitAt += step
             }
             if minimalChat.messages[i].revealedUnits >= minimalChat.messages[i].totalUnits {
                 minimalChat.messages[i].isStreaming = false
+                let finalH = UInt32(max(64, minimalChat.messages[i].totalUnits * 2 + 40))
+                zeronSuite.commitTailDraft(finalHeightPx: finalH, foldedRowHeightPx: 28)
             }
         }
 
@@ -1018,6 +1022,31 @@ extension PureGpuDesktopEngine {
 
             let safeRightOfGrab: Float = floor((vw + grabW) * 0.5) + 18
             var rightCursorX = newX - 8
+
+            // Wave C11 Top-Bar Controls: Split Panes + Diff Viewer toggles
+            let splitLbl = "Split"
+            let splitW = atlas.measureWidth(splitLbl, style: .sansSmall) + 16
+            let splitX = rightCursorX - splitW
+            if splitX >= safeRightOfGrab {
+                let sActive = zeronSuite.splitEnabled
+                let sHov: Float = currentHoveredHit == .zeronSplitToggleButton ? 0.35 : 0.0
+                pushSlab(splitX, 7, splitW, 24, fullClip, ZeronDark.withAlpha(sActive ? ZeronDark.accentWash : (sHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(sActive || sHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, sHov, 12, 2.0, 0, 0.80, 0)
+                pushText(splitLbl, splitX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(sActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                registerHit(.zeronSplitToggleButton, splitX, 7, splitW, 24, .button, "Toggle Split Chat Panes")
+                rightCursorX = splitX - 6
+            }
+
+            let zDiffLbl = "Diff"
+            let zDiffW = atlas.measureWidth(zDiffLbl, style: .sansSmall) + 16
+            let zDiffX = rightCursorX - zDiffW
+            if zDiffX >= safeRightOfGrab && !fenixSandbox.hasDirtyOverlay {
+                let dActive = zeronSuite.diffOpen
+                let dHov: Float = currentHoveredHit == .zeronDiffToggleButton ? 0.35 : 0.0
+                pushSlab(zDiffX, 7, zDiffW, 24, fullClip, ZeronDark.withAlpha(dActive ? ZeronDark.accentWash : (dHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(dActive || dHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, dHov, 12, 2.0, 0, 0.80, 0)
+                pushText(zDiffLbl, zDiffX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(dActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                registerHit(.zeronDiffToggleButton, zDiffX, 7, zDiffW, 24, .button, "Toggle Diff Viewer")
+                rightCursorX = zDiffX - 6
+            }
             if fenixSandbox.hasDirtyOverlay {
                 let rstLbl = "Reset"
                 let rstW = atlas.measureWidth(rstLbl, style: .sansSmall) + 16
@@ -1060,6 +1089,30 @@ extension PureGpuDesktopEngine {
             pushSlab(repX, 7, repW, 24, fullClip, ZeronDark.withAlpha(repHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 5, 0, repHov, 12, 2.0, 0, 0.85, 0)
             pushText(repLbl, repX + 9, 22.5, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), fullClip, 0)
             registerHit(.minimalChatReplay, repX, 7, repW, 24, .button, "Replay onboarding and chat demo")
+
+            let safeRightOfGrabDemo: Float = floor((vw + grabW) * 0.5) + 18
+            var demoRightX = repX - 8
+            let splitLbl = "Split"
+            let splitW = atlas.measureWidth(splitLbl, style: .sansSmall) + 16
+            let splitX = demoRightX - splitW
+            if splitX >= safeRightOfGrabDemo {
+                let sActive = zeronSuite.splitEnabled
+                let sHov: Float = currentHoveredHit == .zeronSplitToggleButton ? 0.35 : 0.0
+                pushSlab(splitX, 7, splitW, 24, fullClip, ZeronDark.withAlpha(sActive ? ZeronDark.accentWash : (sHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(sActive || sHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, sHov, 12, 2.0, 0, 0.80, 0)
+                pushText(splitLbl, splitX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(sActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                registerHit(.zeronSplitToggleButton, splitX, 7, splitW, 24, .button, "Toggle Split Chat Panes")
+                demoRightX = splitX - 6
+            }
+            let diffLbl = "Diff"
+            let diffW = atlas.measureWidth(diffLbl, style: .sansSmall) + 16
+            let diffX = demoRightX - diffW
+            if diffX >= safeRightOfGrabDemo {
+                let dActive = zeronSuite.diffOpen
+                let dHov: Float = currentHoveredHit == .zeronDiffToggleButton ? 0.35 : 0.0
+                pushSlab(diffX, 7, diffW, 24, fullClip, ZeronDark.withAlpha(dActive ? ZeronDark.accentWash : (dHov > 0.1 ? ZeronDark.hoverWash : ZeronDark.surfaceBase), fadeA), ZeronDark.withAlpha(dActive || dHov > 0.1 ? ZeronDark.accent : ZeronDark.border, fadeA), 5, 0, dHov, 12, 2.0, 0, 0.80, 0)
+                pushText(diffLbl, diffX + 8, 22.5, .sansSmall, ZeronDark.withAlpha(dActive ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA), fullClip, 0)
+                registerHit(.zeronDiffToggleButton, diffX, 7, diffW, 24, .button, "Toggle Diff Viewer")
+            }
         }
 
         // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry via Coax C11 `sidebar.coax` ----
@@ -1069,10 +1122,65 @@ extension PureGpuDesktopEngine {
             vw,
             740.0
         )
-        let colW: Float = canvasCol.col_w
-        let colX: Float = canvasCol.col_x
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
         let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
+        let telemetryBarH: Float = hasActiveTelemetryBar ? 38.0 : 0
+        let composerAreaH: Float = max(106, minimalChat.zeronComposerH + 56)
+        let streamTop: Float = topH + 10 + telemetryBarH
+        let streamBottom: Float = vh - composerAreaH
+        let streamH: Float = max(streamBottom - streamTop, 120)
+
+        var colW: Float = canvasCol.col_w
+        var colX: Float = canvasCol.col_x
+        var effectiveStreamTop: Float = streamTop
+        if zeronSuite.splitEnabled && !zeronSuite.diffOpen {
+            let splitVp = cui3d_core_v4_t(
+                x: canvasCol.canvas_left + 12.0,
+                y: streamTop,
+                z: max(200.0, canvasCol.canvas_w - 24.0),
+                w: streamH
+            )
+            let pCount = computeZeronSplitLayout(viewport: splitVp)
+            if pCount >= 2 {
+                let p0 = zeronSuite.splitOutPanes[0].rect
+                colX = p0.x + 12.0
+                colW = max(180.0, p0.z - 24.0)
+                effectiveStreamTop = p0.y + 38.0
+            }
+        }
+
+        // Precompute Command Palette modal occlusion box so Pass 3 background glyphs never bleed over Pass 2 modal slabs
+        var modalOcclude: SIMD4<Float>? = nil
+        if zeronSuite.cmdOpen {
+            refreshCommandPaletteResults()
+            let visU32 = UInt32(max(min(zeronSuite.cmdFilteredItems.count, 8), 1))
+            let mv = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, visU32)
+            modalOcclude = SIMD4<Float>(mv.x, mv.y, mv.x + mv.z, mv.y + mv.w)
+        }
+        func bgPushText(_ str: String, _ x: Float, _ y: Float, _ style: Cui3dGlyphAtlas.Style, _ col: SIMD4<Float>, _ clip: SIMD4<Float>, _ lift: Float) {
+            guard let oc = modalOcclude else {
+                pushText(str, x, y, style, col, clip, lift)
+                return
+            }
+            let dimCol = SIMD4<Float>(col.x, col.y, col.z, col.w * 0.42)
+            let lineTop = y - 16.0
+            let lineBot = y + 5.0
+            if lineBot <= oc.y || lineTop >= oc.w {
+                pushText(str, x, y, style, dimCol, clip, lift)
+                return
+            }
+            if x >= oc.z {
+                pushText(str, x, y, style, dimCol, clip, lift)
+                return
+            }
+            if x < oc.x {
+                let leftClip = SIMD4<Float>(clip.x, clip.y, min(clip.z, oc.x - 2.0), clip.w)
+                if leftClip.z > leftClip.x {
+                    pushText(str, x, y, style, dimCol, leftClip, lift)
+                }
+            }
+        }
+
         let resolvedBriefText: String = {
             guard hasActiveTelemetryBar, let tel = activeTelemetry else { return "" }
             if let inst = tel.activeTaskInstruction?.trimmingCharacters(in: .whitespacesAndNewlines), !inst.isEmpty {
@@ -1093,18 +1201,13 @@ extension PureGpuDesktopEngine {
                 maxLines: 600
             )
             : []
-        let telemetryBarH: Float = hasActiveTelemetryBar ? 38.0 : 0
-        let composerAreaH: Float = max(106, minimalChat.zeronComposerH + 56)
-        let streamTop: Float = topH + 10 + telemetryBarH
-        let streamBottom: Float = vh - composerAreaH
-        let streamH: Float = max(streamBottom - streamTop, 120)
         let activePopoverTopY = computeZeronActivePopoverTopY(vh: vh, colW: colW)
         let effectiveStreamClipBottom = cui3d_desktop_bridge_composer_stream_clip_bottom(
             streamTop,
             streamBottom,
             activePopoverTopY ?? -1.0
         )
-        let streamClip = SIMD4<Float>(colX - 14, streamTop, colX + colW + 14, effectiveStreamClipBottom)
+        let streamClip = SIMD4<Float>(colX - 14, effectiveStreamTop, colX + colW + 14, effectiveStreamClipBottom)
 
         // Slim 32pt Active Terminal-Bench Tactical Telemetry Strip (Chamfered UNN Deck + Andor S2 Segmented Tick-Bar)
         if hasActiveTelemetryBar, let tel = activeTelemetry, let slug = tel.activeTaskSlug {
@@ -1551,7 +1654,7 @@ extension PureGpuDesktopEngine {
         }
 
         let showFenixStarterChips = (minimalChat.mode == .live && zeratulItems.isEmpty && fenixSandbox.summary.fileCount > 0)
-        if showFenixStarterChips {
+        if showFenixStarterChips && !zeronSuite.diffOpen {
             totalContentH += 94
         }
 
@@ -1562,7 +1665,7 @@ extension PureGpuDesktopEngine {
         let showLiveWorkingPulse =
             (minimalChat.mode == .demo && minimalChat.demoStage == .waitingBeforeCodeReply) ||
             (minimalChat.mode == .live && zeratulTurnStatus == "running" && zeratulItems.last?.isStreaming != true && !trailingIsLiveActivity)
-        if showLiveWorkingPulse {
+        if showLiveWorkingPulse && !zeronSuite.diffOpen {
             totalContentH += 34
         }
 
@@ -1576,9 +1679,9 @@ extension PureGpuDesktopEngine {
             minimalChat.scrollY = max(0, min(minimalChat.maxScrollY, minimalChat.scrollY))
         }
 
-        // Render every node in the centered column
-        var curY: Float = streamTop + 8 - minimalChat.scrollY + (1.0 - reveal) * 14.0
-        for (ni, node) in nodes.enumerated() {
+        // Render every node in the centered column (suppressed when full-canvas Diff Viewer overlay is open)
+        var curY: Float = effectiveStreamTop + 8 - minimalChat.scrollY + (1.0 - reveal) * 14.0
+        for (ni, node) in nodes.enumerated() where !zeronSuite.diffOpen {
             let nodeH = measuredHeights[ni]
             let stepGap: Float
             switch node {
@@ -1610,7 +1713,7 @@ extension PureGpuDesktopEngine {
                 pushSlab(bubbleX, curY, bubbleW, nodeH, streamClip, ZeronDark.withAlpha(ZeronDark.bubbleBg, fadeA), ZeronDark.withAlpha(ZeronDark.accent, 0.55 * fadeA), 9, 0, 0, 12, 2.0, 2.0, 0.85, 0)
                 for line in res.lines {
                     for item in line {
-                        pushText(item.tok.text, bubbleX + 14 + item.x, curY + 10 + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: fadeA), streamClip, 0)
+                        bgPushText(item.tok.text, bubbleX + 14 + item.x, curY + 10 + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: fadeA), streamClip, 0)
                     }
                 }
 
@@ -1636,7 +1739,7 @@ extension PureGpuDesktopEngine {
                                     let pw = atlas.measureWidth(item.tok.text, style: item.tok.style) + 10
                                     pushSlab(colX + item.x - 5, blockY + item.y - 13.5 + lift, pw, 18.5, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, alpha), ZeronDark.withAlpha(ZeronDark.border, alpha), 5, 0, 0, 12, 0, 0, 0.75, 0)
                                 }
-                                pushText(item.tok.text, colX + item.x, blockY + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: alpha), streamClip, lift)
+                                bgPushText(item.tok.text, colX + item.x, blockY + item.y, item.tok.style, proseColor(item.tok.colorKind, alpha: alpha), streamClip, lift)
                             }
                         }
                         blockY += res.height + 6
@@ -1660,7 +1763,7 @@ extension PureGpuDesktopEngine {
                         pushSlab(colX, codeY, colW, codeH, streamClip, ZeronDark.withAlpha(ZeronDark.cardBg, fadeA), ZeronDark.withAlpha(ZeronDark.border, fadeA), 8, 0, 0, 12, 1.0, 0, 0.90, 0)
                         pushSlab(colX + 1, codeY + 1, colW - 2, headerStripH - 1, streamClip, ZeronDark.withAlpha(ZeronDark.surfaceBase, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
                         pushSlab(colX + 1, codeY + headerStripH, colW - 2, 1, streamClip, ZeronDark.withAlpha(ZeronDark.borderSubtle, fadeA), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
-                        pushText(filename, colX + 14, codeY + 21.5, .monoStat, ZeronDark.withAlpha(ZeronDark.accent, fadeA), streamClip, 0)
+                        bgPushText(filename, colX + 14, codeY + 21.5, .monoStat, ZeronDark.withAlpha(ZeronDark.accent, fadeA), streamClip, 0)
 
                         let copySlot = nextCopySlot
                         nextCopySlot += 1
@@ -1695,7 +1798,7 @@ extension PureGpuDesktopEngine {
                             if let lineNum = row.number {
                                 let numStr = "\(lineNum)"
                                 let numW = atlas.measureWidth(numStr, style: .monoStat)
-                                pushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, ZeronDark.withAlpha(ZeronDark.textDisabled, fadeA), codeClip, 0)
+                                bgPushText(numStr, colX + gutterW - 10 - numW, ly, .monoStat, ZeronDark.withAlpha(ZeronDark.textDisabled, fadeA), codeClip, 0)
                             }
                             var cx = colX + gutterW + 12
                             for entry in row.tokens {
@@ -1703,7 +1806,7 @@ extension PureGpuDesktopEngine {
                                 let arrival = hasStamp ? unitTimes[entry.unitIdx] : streamStart
                                 let ageMs = Float(max(0, (simClock - arrival) * 1000.0))
                                 let tokA = ((reducedMotion || !hasStamp) ? 1.0 : cui3d_bridge_stream_token_alpha(ageMs)) * fadeA
-                                pushText(entry.tok.text, cx, ly, .monoCode, syntaxColor(entry.tok.color, alpha: tokA), codeClip, 0)
+                                bgPushText(entry.tok.text, cx, ly, .monoCode, syntaxColor(entry.tok.color, alpha: tokA), codeClip, 0)
                                 cx += atlas.measureWidth(entry.tok.text, style: .monoCode)
                             }
                         }
@@ -1913,7 +2016,7 @@ extension PureGpuDesktopEngine {
             curY += nodeH + stepGap
         }
 
-        if showFenixStarterChips {
+        if showFenixStarterChips && !zeronSuite.diffOpen {
             let chipGapX: Float = 10
             let chipGapY: Float = 10
             let chipW: Float = floor((colW - chipGapX) * 0.5)
@@ -1940,10 +2043,36 @@ extension PureGpuDesktopEngine {
             curY += 86
         }
 
-        if showLiveWorkingPulse {
+        if showLiveWorkingPulse && !zeronSuite.diffOpen {
             pushSlab(colX, curY + 2, 16, 16, streamClip, .zero, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), 0, 0, 0, 13, 0, 0, 0, 0)
             let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Thinking…"
             pushText(actLbl, colX + 24, curY + 14.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
+        }
+
+        // ---- Wave C11: Binary Split Chat Secondary Pane + Coax Sash Chrome ----
+        if zeronSuite.splitEnabled && !zeronSuite.diffOpen {
+            renderZeronSplitSecondaryPaneAndChrome(
+                fadeA: fadeA,
+                fullClip: fullClip,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
+        }
+
+        // ---- Wave C11: Unified & Side-by-Side Split Diff Viewer Overlay ----
+        if zeronSuite.diffOpen {
+            renderZeronDiffViewerPane(
+                canvasLeft: canvasCol.canvas_left,
+                canvasW: canvasCol.canvas_w,
+                topY: topH + 6.0,
+                bottomY: streamBottom + 6.0,
+                fadeA: fadeA,
+                fullClip: fullClip,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
         }
 
         // ---- Left Floating Pure-GPU Sidebar (Zeron `sidebar.luau` + UNN Switchglass Card) ----
@@ -1954,7 +2083,7 @@ extension PureGpuDesktopEngine {
             fadeA: fadeA,
             fullClip: fullClip,
             pushSlab: pushSlab,
-            pushText: pushText,
+            pushText: bgPushText,
             registerHit: registerHit
         )
 
@@ -1963,14 +2092,25 @@ extension PureGpuDesktopEngine {
             vw: vw,
             vh: vh,
             dpr: dpr,
-            colX: colX,
-            colW: colW,
+            colX: canvasCol.col_x,
+            colW: canvasCol.col_w,
             streamBottom: streamBottom,
             fadeA: fadeA,
             fullClip: fullClip,
             pushSlab: pushSlab,
-            pushText: pushText,
+            pushText: bgPushText,
             registerHit: registerHit
         )
+
+        // ---- Wave C11: Centered Coax Command Palette Modal (`⌘K`, Topmost Z-Order) ----
+        if zeronSuite.cmdOpen {
+            renderZeronCommandPaletteOverlay(
+                vw: vw,
+                vh: vh,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
+        }
     }
 }

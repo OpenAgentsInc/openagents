@@ -87,6 +87,22 @@ echo "==> [1.5/4] Compiling #authority Coax UI3D Desktop & Core kernel (coalesce
   -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop-bridge.c" \
   -o "$obj_dir/coalesce-ui3d-desktop-bridge.o"
 
+echo "==> [1.6/4] Compiling #authority Coax UI3D Zeron Component Suite (coalesce-ui3d-zeron.coax -> C11)..."
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-zeron.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_zeron.h" \
+  > "$gen_dir/coalesce_ui3d_zeron.c"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_zeron.c" \
+  -o "$obj_dir/coalesce_ui3d_zeron.o"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-zeron-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-zeron-bridge.o"
+
 echo "==> [2/4] Compiling single-source Coax HUD shaders (SPIR-V / WGSL) + staging GLSL, fonts & assets..."
 COAX="$coax_bin" bash "$repo_dir/runtime/local/ui/ui3d/shaders/compile-shaders.sh" "$gen_dir/shaders"
 mkdir -p "$resources_dir/shaders"
@@ -122,6 +138,8 @@ PKG_LIBS="$(pkg-config --libs sdl3 freetype2 libcurl libpng libjpeg gl egl)"
   "$obj_dir/coalesce_ui3d_desktop.o" \
   "$obj_dir/coalesce-ui3d-core-bridge.o" \
   "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
+  "$obj_dir/coalesce_ui3d_zeron.o" \
+  "$obj_dir/coalesce-ui3d-zeron-bridge.o" \
   $PKG_LIBS -lpthread -lm \
   -o "$out_bin"
 
