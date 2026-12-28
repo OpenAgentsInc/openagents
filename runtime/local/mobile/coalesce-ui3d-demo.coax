@@ -410,6 +410,433 @@ cui3d_zeratul_step_slab :: (
   );
 }
 
+// ---- M1c (#15122) Single-Source Coalesce Tier-3 ProviderSetupSheet & QuickstartRail ----
+
+CUI3D_SETUP_VIEW_CHOICE     :: 0;
+CUI3D_SETUP_VIEW_QUICKSTART :: 1;
+CUI3D_SETUP_VIEW_CONFIRM    :: 2;
+CUI3D_SETUP_VIEW_INLINE     :: 3;
+
+CUI3D_SETUP_HW_PQ4A    :: 0;
+CUI3D_SETUP_HW_COMPACT :: 1;
+CUI3D_SETUP_HW_CLOUD   :: 2;
+
+CUI3D_SETUP_STAGE_ENGINE    :: 0;
+CUI3D_SETUP_STAGE_MODELS    :: 1;
+CUI3D_SETUP_STAGE_READY     :: 2;
+CUI3D_SETUP_STAGE_PAUSED    :: 3;
+CUI3D_SETUP_STAGE_COMPLETED :: 4;
+CUI3D_SETUP_STAGE_FAILED    :: 5;
+
+CUI3D_SETUP_ACT_NONE                :: 0;
+CUI3D_SETUP_ACT_CLOUD_PKCE          :: 1;
+CUI3D_SETUP_ACT_OPEN_EMAIL_CODE     :: 2;
+CUI3D_SETUP_ACT_START_QUICKSTART    :: 3;
+CUI3D_SETUP_ACT_BROWSE_MODELS       :: 4;
+CUI3D_SETUP_ACT_TOGGLE_OTHER        :: 5;
+CUI3D_SETUP_ACT_SKIP_SETUP          :: 6;
+CUI3D_SETUP_ACT_OPEN_API_KEY        :: 7;
+CUI3D_SETUP_ACT_RETRY_CHECK         :: 8;
+CUI3D_SETUP_ACT_TOGGLE_DIAG_DETAILS :: 9;
+CUI3D_SETUP_ACT_PAUSE_JOB           :: 10;
+CUI3D_SETUP_ACT_RESUME_JOB          :: 11;
+CUI3D_SETUP_ACT_SIDELOAD_GGUF       :: 12;
+CUI3D_SETUP_ACT_BACK_TO_CHOICE      :: 13;
+CUI3D_SETUP_ACT_TOGGLE_HYBRID       :: 14;
+CUI3D_SETUP_ACT_PAIR_MOBILE         :: 15;
+CUI3D_SETUP_ACT_START_CHAT          :: 16;
+CUI3D_SETUP_ACT_SUBMIT_INLINE       :: 17;
+CUI3D_SETUP_ACT_FOCUS_INLINE        :: 18;
+
+SetupSheetState :: struct {
+  view_mode: u32;
+  hw_tier: u32;
+  has_diag_error: u32;
+  diag_details_open: u32;
+  other_open: u32;
+  import_sessions: u32;
+  reusable_mib: u32;
+  job_stage: u32;
+  job_percent_bps: u32;
+  both_configured: u32;
+  hybrid_offload: u32;
+  inline_kind: u32;
+  input_focused: u32;
+  active_hit: u32;
+  reveal_pos: f32;
+  frame_seq: u32;
+}
+
+SetupSheetLayout :: struct {
+  card_rect: V4;
+  diag_banner_rect: V4;
+  diag_retry_rect: V4;
+  diag_details_rect: V4;
+  import_pill_rect: V4;
+  hero_cloud_rect: V4;
+  email_code_rect: V4;
+  hero_local_rect: V4;
+  other_toggle_rect: V4;
+  rail_track_rect: V4;
+  primary_btn_rect: V4;
+  secondary_btn_rect: V4;
+  tertiary_btn_rect: V4;
+}
+
+cui3d_setup_should_open_on_boot :: (
+  configured: u32,
+  first_run_skipped: u32,
+  runtime_check_failed: u32,
+  explicit_open: u32
+) -> bool #export_c #pure {
+  if explicit_open != 0 { return true; }
+  if runtime_check_failed != 0 { return true; }
+  return configured == 0 && first_run_skipped == 0;
+}
+
+cui3d_setup_init :: (hw_tier: u32) -> SetupSheetState #export_c #pure {
+  tier := ifx hw_tier > CUI3D_SETUP_HW_CLOUD then CUI3D_SETUP_HW_CLOUD else hw_tier; // mutant: equivalent // min(hw_tier, 2) is identical at 2
+  return SetupSheetState.{
+    view_mode = CUI3D_SETUP_VIEW_CHOICE,
+    hw_tier = tier,
+    has_diag_error = 0,
+    diag_details_open = 0,
+    other_open = 0,
+    import_sessions = 0,
+    reusable_mib = 0,
+    job_stage = CUI3D_SETUP_STAGE_ENGINE,
+    job_percent_bps = 0,
+    both_configured = 0,
+    hybrid_offload = 0,
+    inline_kind = 0,
+    input_focused = 0,
+    active_hit = 0,
+    reveal_pos = 1.0,
+    frame_seq = 0
+  };
+}
+
+cui3d_setup_progress_width_pt :: (track_w_pt: f32, percent_bps: u32) -> f32 #export_c #pure {
+  if track_w_pt <= 0.0 { return 0.0; } // mutant: equivalent // track_w_pt == 0.0 yields 0.0 * frac == 0.0
+  capped := ifx percent_bps > 10000 then 10000 else percent_bps; // mutant: equivalent // min(percent_bps, 10000) is identical at 10000
+  return track_w_pt * (cast(f32)capped / 10000.0);
+}
+
+cui3d_setup_compute_layout :: (
+  st: SetupSheetState,
+  vw: f32,
+  vh: f32
+) -> SetupSheetLayout #export_c #pure {
+  avail_w := max_f32(vw - 48.0, 320.0);
+  card_w := min_f32(540.0, avail_w);
+  inner_w := card_w - 40.0;
+  diag_h: f32 = ifx st.has_diag_error != 0 then (ifx st.diag_details_open != 0 then 76.0 else 48.0) else 0.0;
+  imp_h: f32 = ifx st.import_sessions > 0 && st.view_mode == CUI3D_SETUP_VIEW_CHOICE then 28.0 else 0.0;
+  other_extra: f32 = ifx st.other_open != 0 && st.view_mode == CUI3D_SETUP_VIEW_CHOICE then 44.0 else 0.0;
+
+  body_h: f32 = ifx st.view_mode == CUI3D_SETUP_VIEW_CHOICE
+    then (244.0 + other_extra)
+    else (ifx st.view_mode == CUI3D_SETUP_VIEW_QUICKSTART then 168.0 else 156.0);
+  card_h := 56.0 + diag_h + imp_h + body_h + 52.0;
+
+  card_x := (vw - card_w) * 0.5;
+  raw_y := (vh - card_h) * 0.5;
+  card_y := max_f32(48.0, raw_y);
+  ix := card_x + 20.0;
+  cur_y := card_y + 56.0;
+
+  zero := v4(0.0, 0.0, 0.0, 0.0);
+  diag_r := ifx st.has_diag_error != 0 then v4(ix, cur_y, inner_w, diag_h - 8.0) else zero;
+  retry_r := ifx st.has_diag_error != 0 then v4(ix + inner_w - 164.0, cur_y + 6.0, 82.0, 28.0) else zero;
+  det_r := ifx st.has_diag_error != 0 then v4(ix + inner_w - 74.0, cur_y + 6.0, 68.0, 28.0) else zero;
+  cur_y = cur_y + diag_h;
+
+  imp_r := ifx imp_h > 0.0 then v4(ix, cur_y, inner_w, 22.0) else zero; // mutant: equivalent // imp_h is strictly 0.0 or 28.0
+  cur_y = cur_y + imp_h;
+
+  footer_y := card_y + card_h - 44.0;
+
+  if st.view_mode == CUI3D_SETUP_VIEW_CHOICE {
+    cloud_r := v4(ix, cur_y, inner_w, 68.0);
+    email_r := v4(ix + inner_w - 124.0, cur_y + 34.0, 112.0, 26.0);
+    local_r := v4(ix, cur_y + 80.0, inner_w, 68.0);
+    other_r := v4(ix, cur_y + 160.0, inner_w, 32.0);
+    skip_r := v4(ix, footer_y, 116.0, 32.0);
+    key_r := v4(ix + inner_w - 116.0, footer_y, 116.0, 32.0);
+    return SetupSheetLayout.{
+      card_rect = v4(card_x, card_y, card_w, card_h),
+      diag_banner_rect = diag_r,
+      diag_retry_rect = retry_r,
+      diag_details_rect = det_r,
+      import_pill_rect = imp_r,
+      hero_cloud_rect = cloud_r,
+      email_code_rect = email_r,
+      hero_local_rect = local_r,
+      other_toggle_rect = other_r,
+      rail_track_rect = zero,
+      primary_btn_rect = key_r,
+      secondary_btn_rect = skip_r,
+      tertiary_btn_rect = zero
+    };
+  }
+
+  if st.view_mode == CUI3D_SETUP_VIEW_QUICKSTART {
+    track_r := v4(ix, cur_y + 54.0, inner_w, 8.0);
+    pause_r := v4(ix, cur_y + 84.0, 112.0, 32.0);
+    side_r := v4(ix + 124.0, cur_y + 84.0, 148.0, 32.0);
+    back_r := v4(ix + inner_w - 124.0, footer_y, 124.0, 32.0);
+    return SetupSheetLayout.{
+      card_rect = v4(card_x, card_y, card_w, card_h),
+      diag_banner_rect = diag_r,
+      diag_retry_rect = retry_r,
+      diag_details_rect = det_r,
+      import_pill_rect = zero,
+      hero_cloud_rect = zero,
+      email_code_rect = zero,
+      hero_local_rect = zero,
+      other_toggle_rect = zero,
+      rail_track_rect = track_r,
+      primary_btn_rect = pause_r,
+      secondary_btn_rect = side_r,
+      tertiary_btn_rect = back_r
+    };
+  }
+
+  if st.view_mode == CUI3D_SETUP_VIEW_CONFIRM {
+    chg_r := v4(ix + inner_w - 88.0, cur_y + 8.0, 88.0, 28.0);
+    hyb_r := ifx st.both_configured != 0 then v4(ix, cur_y + 48.0, inner_w, 34.0) else zero;
+    pair_r := v4(ix, footer_y, 116.0, 32.0);
+    chat_r := v4(ix + inner_w - 136.0, footer_y, 136.0, 32.0);
+    return SetupSheetLayout.{
+      card_rect = v4(card_x, card_y, card_w, card_h),
+      diag_banner_rect = diag_r,
+      diag_retry_rect = retry_r,
+      diag_details_rect = det_r,
+      import_pill_rect = zero,
+      hero_cloud_rect = chg_r,
+      email_code_rect = zero,
+      hero_local_rect = hyb_r,
+      other_toggle_rect = zero,
+      rail_track_rect = zero,
+      primary_btn_rect = chat_r,
+      secondary_btn_rect = pair_r,
+      tertiary_btn_rect = zero
+    };
+  }
+
+  inp_r := v4(ix, cur_y + 24.0, inner_w, 38.0);
+  sub_r := v4(ix + inner_w - 116.0, footer_y, 116.0, 32.0);
+  bck_r := v4(ix, footer_y, 96.0, 32.0);
+  return SetupSheetLayout.{
+    card_rect = v4(card_x, card_y, card_w, card_h),
+    diag_banner_rect = diag_r,
+    diag_retry_rect = retry_r,
+    diag_details_rect = det_r,
+    import_pill_rect = zero,
+    hero_cloud_rect = zero,
+    email_code_rect = zero,
+    hero_local_rect = zero,
+    other_toggle_rect = zero,
+    rail_track_rect = inp_r,
+    primary_btn_rect = sub_r,
+    secondary_btn_rect = bck_r,
+    tertiary_btn_rect = zero
+  };
+}
+
+cui3d_setup_hit_test :: (
+  st: SetupSheetState,
+  vw: f32,
+  vh: f32,
+  tx: f32,
+  ty: f32
+) -> u32 #export_c #effects(traps) {
+  lay := cui3d_setup_compute_layout(st, vw, vh);
+  pt := v2(tx, ty);
+  if st.has_diag_error != 0 {
+    if hit_test_screen_rect(pt, lay.diag_retry_rect, 0.0) { return CUI3D_SETUP_ACT_RETRY_CHECK; }
+    if hit_test_screen_rect(pt, lay.diag_details_rect, 0.0) { return CUI3D_SETUP_ACT_TOGGLE_DIAG_DETAILS; }
+  }
+  if st.view_mode == CUI3D_SETUP_VIEW_CHOICE {
+    if hit_test_screen_rect(pt, lay.email_code_rect, 0.0) { return CUI3D_SETUP_ACT_OPEN_EMAIL_CODE; }
+    if hit_test_screen_rect(pt, lay.hero_cloud_rect, 0.0) { return CUI3D_SETUP_ACT_CLOUD_PKCE; }
+    if hit_test_screen_rect(pt, lay.hero_local_rect, 0.0) {
+      return ifx st.hw_tier == CUI3D_SETUP_HW_CLOUD
+        then CUI3D_SETUP_ACT_BROWSE_MODELS
+        else CUI3D_SETUP_ACT_START_QUICKSTART;
+    }
+    if hit_test_screen_rect(pt, lay.other_toggle_rect, 0.0) { return CUI3D_SETUP_ACT_TOGGLE_OTHER; }
+    if hit_test_screen_rect(pt, lay.secondary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_SKIP_SETUP; }
+    if hit_test_screen_rect(pt, lay.primary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_OPEN_API_KEY; }
+    return CUI3D_SETUP_ACT_NONE;
+  }
+  if st.view_mode == CUI3D_SETUP_VIEW_QUICKSTART {
+    if hit_test_screen_rect(pt, lay.primary_btn_rect, 0.0) {
+      return ifx st.job_stage == CUI3D_SETUP_STAGE_PAUSED
+        then CUI3D_SETUP_ACT_RESUME_JOB
+        else CUI3D_SETUP_ACT_PAUSE_JOB;
+    }
+    if hit_test_screen_rect(pt, lay.secondary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_SIDELOAD_GGUF; }
+    if hit_test_screen_rect(pt, lay.tertiary_btn_rect, 0.0) {
+      return ifx st.job_stage == CUI3D_SETUP_STAGE_READY || st.job_stage == CUI3D_SETUP_STAGE_COMPLETED
+        then CUI3D_SETUP_ACT_START_CHAT
+        else CUI3D_SETUP_ACT_BACK_TO_CHOICE;
+    }
+    return CUI3D_SETUP_ACT_NONE;
+  }
+  if st.view_mode == CUI3D_SETUP_VIEW_CONFIRM {
+    if hit_test_screen_rect(pt, lay.hero_cloud_rect, 0.0) { return CUI3D_SETUP_ACT_BACK_TO_CHOICE; }
+    if st.both_configured != 0 && hit_test_screen_rect(pt, lay.hero_local_rect, 0.0) {
+      return CUI3D_SETUP_ACT_TOGGLE_HYBRID;
+    }
+    if hit_test_screen_rect(pt, lay.secondary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_PAIR_MOBILE; }
+    if hit_test_screen_rect(pt, lay.primary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_START_CHAT; }
+    return CUI3D_SETUP_ACT_NONE;
+  }
+  if hit_test_screen_rect(pt, lay.rail_track_rect, 0.0) { return CUI3D_SETUP_ACT_FOCUS_INLINE; }
+  if hit_test_screen_rect(pt, lay.primary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_SUBMIT_INLINE; }
+  if hit_test_screen_rect(pt, lay.secondary_btn_rect, 0.0) { return CUI3D_SETUP_ACT_BACK_TO_CHOICE; }
+  return CUI3D_SETUP_ACT_NONE;
+}
+
+cui3d_setup_apply_click :: (
+  st: [] SetupSheetState,
+  vw: f32,
+  vh: f32,
+  tx: f32,
+  ty: f32
+) -> u32 #export_c #effects(reads, writes, traps) {
+  if st.count < 1 { return CUI3D_SETUP_ACT_NONE; }
+  act := cui3d_setup_hit_test(st[0], vw, vh, tx, ty);
+  st[0].active_hit = act;
+  if act == CUI3D_SETUP_ACT_TOGGLE_DIAG_DETAILS {
+    st[0].diag_details_open = ifx st[0].diag_details_open != 0 then 0 else 1;
+  } else if act == CUI3D_SETUP_ACT_TOGGLE_OTHER {
+    st[0].other_open = ifx st[0].other_open != 0 then 0 else 1;
+  } else if act == CUI3D_SETUP_ACT_START_QUICKSTART {
+    st[0].view_mode = CUI3D_SETUP_VIEW_QUICKSTART;
+    st[0].job_stage = CUI3D_SETUP_STAGE_ENGINE;
+  } else if act == CUI3D_SETUP_ACT_OPEN_EMAIL_CODE {
+    st[0].view_mode = CUI3D_SETUP_VIEW_INLINE;
+    st[0].inline_kind = 0;
+    st[0].input_focused = 1;
+  } else if act == CUI3D_SETUP_ACT_OPEN_API_KEY {
+    st[0].view_mode = CUI3D_SETUP_VIEW_INLINE;
+    st[0].inline_kind = 1;
+    st[0].input_focused = 1;
+  } else if act == CUI3D_SETUP_ACT_BACK_TO_CHOICE {
+    st[0].view_mode = CUI3D_SETUP_VIEW_CHOICE;
+    st[0].input_focused = 0;
+  } else if act == CUI3D_SETUP_ACT_PAUSE_JOB {
+    st[0].job_stage = CUI3D_SETUP_STAGE_PAUSED;
+  } else if act == CUI3D_SETUP_ACT_RESUME_JOB {
+    st[0].job_stage = CUI3D_SETUP_STAGE_MODELS;
+  } else if act == CUI3D_SETUP_ACT_TOGGLE_HYBRID {
+    st[0].hybrid_offload = ifx st[0].hybrid_offload != 0 then 0 else 1;
+  } else if act == CUI3D_SETUP_ACT_FOCUS_INLINE {
+    st[0].input_focused = 1;
+  }
+  return act;
+}
+
+cui3d_setup_step_slab :: (
+  st: [] SetupSheetState,
+  vw: f32,
+  vh: f32,
+  dpr: f32,
+  theme_code: u32,
+  dt_raw: f32,
+  hdr: [] GpuDrawSlabHeader,
+  insts: [] Ui3dInstance,
+  a11y: [] A11yNodeRect,
+  label_buf: [] u8,
+  label_used: [] u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || hdr.count < 1 || label_used.count < 1 {
+    return false;
+  }
+  st[0].frame_seq = st[0].frame_seq + 1;
+  label_used[0] = 0;
+  g := gpu_theme_globals(theme_code, vw, vh, dpr, dt_raw, dt_raw, st[0].diag_details_open, dt_raw);
+  lay := cui3d_setup_compute_layout(st[0], vw, vh);
+  clip := v4(0.0, 0.0, vw, vh);
+
+  is_working := st[0].view_mode == CUI3D_SETUP_VIEW_QUICKSTART
+    && (st[0].job_stage == CUI3D_SETUP_STAGE_ENGINE || st[0].job_stage == CUI3D_SETUP_STAGE_MODELS);
+  dirty: u32 = ifx is_working then GPU_DIRTY_NEEDS_REDRAW else GPU_DIRTY_STATIC_PAUSE_ELIGIBLE;
+  slab_begin(hdr, st[0].frame_seq, dirty);
+
+  // Scrim + 540px outer card
+  if !slab_push_instance(hdr, insts, pair_make_inst(clip, clip, g.canvas_ground, g.frame_line, 0.0, 0.0, 0.0, GPU_KIND_PANEL, 0.0, 0.0, 0.0, 0.0)) {
+    return false;
+  }
+  if !slab_push_instance(hdr, insts, pair_make_inst(lay.card_rect, clip, g.canvas_ground, g.accent_tint, 12.0, 0.02, 0.0, GPU_KIND_PANEL, 0.0, 0.0, 0.16, 0.0)) {
+    return false;
+  }
+  if !slab_push_a11y(hdr, a11y, label_buf, label_used, lay.card_rect, GPU_A11Y_ROLE_HEADING, 0, 9001, "Model setup") {
+    return false;
+  }
+
+  if st[0].has_diag_error != 0 {
+    if !slab_push_instance(hdr, insts, pair_make_inst(lay.diag_banner_rect, clip, g.canvas_ground, g.sem_alert, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.45, 0.0)) {
+      return false;
+    }
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.diag_retry_rect, GPU_A11Y_ROLE_BUTTON, 0, 9002, "Try again");
+  }
+
+  if st[0].view_mode == CUI3D_SETUP_VIEW_CHOICE {
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.hero_cloud_rect, clip, g.canvas_ground, g.accent_tint, 12.0, 0.02, 0.0, GPU_KIND_PRIMARY_BTN, 0.0, 0.0, 0.28, 0.0));
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.hero_local_rect, clip, g.canvas_ground, g.sem_info, 12.0, 0.02, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.22, 0.0));
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.secondary_btn_rect, clip, g.canvas_ground, g.frame_line, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.18, 0.0));
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.primary_btn_rect, clip, g.canvas_ground, g.accent_tint, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.24, 0.0));
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.hero_cloud_rect, GPU_A11Y_ROLE_BUTTON, 0, 9010, "Log in");
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.hero_local_rect, GPU_A11Y_ROLE_BUTTON, 0, 9011, "Run locally");
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.secondary_btn_rect, GPU_A11Y_ROLE_BUTTON, 0, 9012, "Choose later");
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.primary_btn_rect, GPU_A11Y_ROLE_BUTTON, 0, 9013, "Use API key");
+    return true;
+  }
+
+  if st[0].view_mode == CUI3D_SETUP_VIEW_QUICKSTART {
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.rail_track_rect, clip, g.canvas_ground, g.frame_line, 4.0, 0.0, 0.0, GPU_KIND_PANEL, 0.0, 0.0, 0.12, 0.0));
+    fill_w := cui3d_setup_progress_width_pt(lay.rail_track_rect.z, st[0].job_percent_bps);
+    if fill_w > 0.0 { // mutant: equivalent // 0-width slab emits 0 visible pixels
+      fill_r := v4(lay.rail_track_rect.x, lay.rail_track_rect.y, fill_w, lay.rail_track_rect.w);
+      _ = slab_push_instance(hdr, insts, pair_make_inst(fill_r, clip, g.accent_tint, g.accent_tint, 4.0, 0.0, 0.0, GPU_KIND_PRIMARY_BTN, 0.0, 0.0, 0.0, 0.0));
+    }
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.primary_btn_rect, clip, g.canvas_ground, g.accent_tint, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.24, 0.0));
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.secondary_btn_rect, clip, g.canvas_ground, g.frame_line, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.18, 0.0));
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.primary_btn_rect, GPU_A11Y_ROLE_BUTTON, 0, 9020, "Pause");
+    return true;
+  }
+
+  if st[0].view_mode == CUI3D_SETUP_VIEW_INLINE {
+    _ = slab_push_instance(hdr, insts, pair_make_inst(lay.rail_track_rect, clip, g.canvas_ground, g.accent_tint, 8.0, 0.0, 0.0, GPU_KIND_INPUT_BOX, 0.0, 0.0, 0.35, 0.0));
+    base_flags: u32 = ifx st[0].input_focused != 0
+      then (GPU_AIRLOCK_VISIBLE + GPU_AIRLOCK_FOCUSED)
+      else GPU_AIRLOCK_VISIBLE;
+    air_flags: u32 = ifx st[0].inline_kind == 1
+      then (base_flags + GPU_AIRLOCK_SECURE)
+      else base_flags;
+    a11y_foc: u32 = ifx st[0].input_focused != 0 then GPU_A11Y_FLAG_FOCUSED else 0;
+    slab_set_input_airlock(hdr, InputAirlockRect.{
+      x_pt = lay.rail_track_rect.x,
+      y_pt = lay.rail_track_rect.y,
+      w_pt = lay.rail_track_rect.z,
+      h_pt = lay.rail_track_rect.w,
+      corner_radius_pt = 8.0,
+      font_size_pt = 13.0,
+      flags = air_flags,
+      node_slot = 1
+    });
+    _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.rail_track_rect, GPU_A11Y_ROLE_TEXTFIELD, a11y_foc, 9030, "Credential input");
+  }
+
+  _ = slab_push_instance(hdr, insts, pair_make_inst(lay.primary_btn_rect, clip, g.ink_primary, g.accent_tint, 8.0, 0.02, 0.0, GPU_KIND_PRIMARY_BTN, 0.0, 0.0, 0.0, 0.0));
+  _ = slab_push_instance(hdr, insts, pair_make_inst(lay.secondary_btn_rect, clip, g.canvas_ground, g.frame_line, 8.0, 0.0, 0.0, GPU_KIND_SECONDARY_BTN, 0.0, 0.0, 0.18, 0.0));
+  _ = slab_push_a11y(hdr, a11y, label_buf, label_used, lay.primary_btn_rect, GPU_A11Y_ROLE_BUTTON, 0, 9040, "Start chatting");
+  return true;
+}
+
 #test "spring settles cleanly to target and clamps extreme dt" {
   p: f32 = 0.0;
   v: f32 = 0.0;
@@ -593,4 +1020,195 @@ cui3d_zeratul_step_slab :: (
     hdr[..], insts[..], a11y[..], labels[..], lu[..]
   );
   #assert hdr[0].instance_count > 4 && hdr[0].has_input_airlock == 1;
+}
+
+#test "M1c ProviderSetupSheet zero-flash boot gate, 540px layout, QuickstartRail, and slab emission" {
+  // 1. Zero-Flash #15119 boot gate
+  #assert cui3d_setup_should_open_on_boot(0, 0, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(1, 0, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(0, 1, 0, 0);
+  #assert cui3d_setup_should_open_on_boot(1, 1, 1, 0);
+  #assert cui3d_setup_should_open_on_boot(1, 1, 0, 1);
+
+  // 2. Init & progress width bounds (all 16 SetupSheetState fields verified)
+  s_over := cui3d_setup_init(99);
+  #assert s_over.view_mode == CUI3D_SETUP_VIEW_CHOICE && s_over.hw_tier == CUI3D_SETUP_HW_CLOUD;
+  #assert s_over.has_diag_error == 0 && s_over.diag_details_open == 0 && s_over.other_open == 0;
+  #assert s_over.import_sessions == 0 && s_over.reusable_mib == 0 && s_over.job_stage == CUI3D_SETUP_STAGE_ENGINE;
+  #assert s_over.job_percent_bps == 0 && s_over.both_configured == 0 && s_over.hybrid_offload == 0;
+  #assert s_over.inline_kind == 0 && s_over.input_focused == 0 && s_over.active_hit == 0;
+  #assert s_over.reveal_pos == 1.0 && s_over.frame_seq == 0;
+  #assert cui3d_setup_progress_width_pt(-10.0, 5000) == 0.0;
+  #assert cui3d_setup_progress_width_pt(0.0, 5000) == 0.0;
+  #assert cui3d_setup_progress_width_pt(400.0, 2500) == 100.0;
+  #assert cui3d_setup_progress_width_pt(400.0, 15000) == 400.0;
+
+  // 3. 540px desktop layout & narrow clamping
+  st := [1]SetupSheetState.[cui3d_setup_init(CUI3D_SETUP_HW_PQ4A)];
+  lay_wide := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_wide.card_rect.x == 370.0 && lay_wide.card_rect.y == 244.0 && lay_wide.card_rect.z == 540.0 && lay_wide.card_rect.w == 352.0;
+  #assert lay_wide.diag_banner_rect.z == 0.0 && lay_wide.import_pill_rect.z == 0.0 && lay_wide.import_pill_rect.w == 0.0;
+  #assert lay_wide.hero_cloud_rect.x == 390.0 && lay_wide.hero_cloud_rect.y == 300.0 && lay_wide.hero_cloud_rect.z == 500.0 && lay_wide.hero_cloud_rect.w == 68.0;
+  #assert lay_wide.email_code_rect.x == 766.0 && lay_wide.email_code_rect.y == 334.0 && lay_wide.email_code_rect.z == 112.0 && lay_wide.email_code_rect.w == 26.0;
+  #assert lay_wide.hero_local_rect.x == 390.0 && lay_wide.hero_local_rect.y == 380.0 && lay_wide.hero_local_rect.z == 500.0 && lay_wide.hero_local_rect.w == 68.0;
+  #assert lay_wide.other_toggle_rect.x == 390.0 && lay_wide.other_toggle_rect.y == 460.0 && lay_wide.other_toggle_rect.z == 500.0 && lay_wide.other_toggle_rect.w == 32.0;
+  #assert lay_wide.secondary_btn_rect.x == 390.0 && lay_wide.secondary_btn_rect.y == 552.0 && lay_wide.secondary_btn_rect.z == 116.0 && lay_wide.secondary_btn_rect.w == 32.0;
+  #assert lay_wide.primary_btn_rect.x == 774.0 && lay_wide.primary_btn_rect.y == 552.0 && lay_wide.primary_btn_rect.z == 116.0 && lay_wide.primary_btn_rect.w == 32.0;
+
+  lay_narrow := cui3d_setup_compute_layout(st[0], 340.0, 300.0);
+  #assert lay_narrow.card_rect.z == 320.0 && lay_narrow.card_rect.y == 48.0;
+
+  // Empty slice guard
+  empty_st := st[0..<0];
+  #assert cui3d_setup_apply_click(empty_st, 1280.0, 840.0, 400.0, 400.0) == CUI3D_SETUP_ACT_NONE;
+
+  // Diagnostic banner + details toggle + import pill (import_sessions == 1 boundary!)
+  st[0].has_diag_error = 1;
+  st[0].import_sessions = 1;
+  lay_err := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_err.card_rect.w == 428.0 && lay_err.card_rect.y == 206.0;
+  #assert lay_err.diag_banner_rect.x == 390.0 && lay_err.diag_banner_rect.y == 262.0 && lay_err.diag_banner_rect.w == 40.0;
+  #assert lay_err.diag_retry_rect.x == 726.0 && lay_err.diag_retry_rect.y == 268.0 && lay_err.diag_retry_rect.z == 82.0 && lay_err.diag_retry_rect.w == 28.0;
+  #assert lay_err.diag_details_rect.x == 816.0 && lay_err.diag_details_rect.y == 268.0 && lay_err.diag_details_rect.z == 68.0 && lay_err.diag_details_rect.w == 28.0;
+  #assert lay_err.import_pill_rect.x == 390.0 && lay_err.import_pill_rect.y == 310.0 && lay_err.import_pill_rect.w == 22.0;
+  #assert lay_err.hero_cloud_rect.y == 338.0;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_err.diag_retry_rect.x + 4.0, lay_err.diag_retry_rect.y + 4.0) == CUI3D_SETUP_ACT_RETRY_CHECK;
+  det_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_err.diag_details_rect.x + 4.0, lay_err.diag_details_rect.y + 4.0);
+  #assert det_act == CUI3D_SETUP_ACT_TOGGLE_DIAG_DETAILS && st[0].active_hit == CUI3D_SETUP_ACT_TOGGLE_DIAG_DETAILS && st[0].diag_details_open == 1;
+  lay_det := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_det.diag_banner_rect.w == 68.0;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_det.diag_details_rect.x + 4.0, lay_det.diag_details_rect.y + 4.0);
+  #assert st[0].diag_details_open == 0;
+
+  // Choice view hits: Other toggle, Cloud PKCE, Skip, Email code, API key, Browse models (cloud-only)
+  lay_c := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert cui3d_setup_apply_click(st[..], 1280.0, 840.0, 10.0, 10.0) == CUI3D_SETUP_ACT_NONE && st[0].active_hit == CUI3D_SETUP_ACT_NONE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_c.hero_cloud_rect.x + 10.0, lay_c.hero_cloud_rect.y + 10.0) == CUI3D_SETUP_ACT_CLOUD_PKCE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_c.secondary_btn_rect.x + 10.0, lay_c.secondary_btn_rect.y + 10.0) == CUI3D_SETUP_ACT_SKIP_SETUP;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_c.other_toggle_rect.x + 10.0, lay_c.other_toggle_rect.y + 10.0);
+  #assert st[0].other_open == 1;
+  lay_co := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_co.card_rect.w == lay_c.card_rect.w + 44.0;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_co.other_toggle_rect.x + 10.0, lay_co.other_toggle_rect.y + 10.0);
+  #assert st[0].other_open == 0;
+
+  st[0].hw_tier = CUI3D_SETUP_HW_CLOUD;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_c.hero_local_rect.x + 10.0, lay_c.hero_local_rect.y + 10.0) == CUI3D_SETUP_ACT_BROWSE_MODELS;
+  st[0].hw_tier = CUI3D_SETUP_HW_PQ4A;
+
+  // Email code -> Inline view -> Back -> API key -> Focus & Submit
+  st[0].inline_kind = 1;
+  em_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_c.email_code_rect.x + 4.0, lay_c.email_code_rect.y + 4.0);
+  #assert em_act == CUI3D_SETUP_ACT_OPEN_EMAIL_CODE && st[0].view_mode == CUI3D_SETUP_VIEW_INLINE && st[0].inline_kind == 0 && st[0].input_focused == 1;
+  lay_in := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_in.card_rect.w == 312.0 && lay_in.card_rect.y == 264.0;
+  #assert lay_in.rail_track_rect.x == 390.0 && lay_in.rail_track_rect.y == 392.0 && lay_in.rail_track_rect.z == 500.0 && lay_in.rail_track_rect.w == 38.0;
+  #assert lay_in.primary_btn_rect.x == 774.0 && lay_in.primary_btn_rect.y == 532.0 && lay_in.secondary_btn_rect.x == 390.0 && lay_in.secondary_btn_rect.y == 532.0;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, 10.0, 10.0) == CUI3D_SETUP_ACT_NONE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_in.primary_btn_rect.x + 4.0, lay_in.primary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_SUBMIT_INLINE;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_in.secondary_btn_rect.x + 4.0, lay_in.secondary_btn_rect.y + 4.0);
+  #assert st[0].view_mode == CUI3D_SETUP_VIEW_CHOICE && st[0].input_focused == 0;
+
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_c.primary_btn_rect.x + 4.0, lay_c.primary_btn_rect.y + 4.0);
+  #assert st[0].view_mode == CUI3D_SETUP_VIEW_INLINE && st[0].inline_kind == 1 && st[0].input_focused == 1;
+  st[0].input_focused = 0;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_in.rail_track_rect.x + 4.0, lay_in.rail_track_rect.y + 4.0);
+  #assert st[0].input_focused == 1;
+
+  // Slab emission across Inline, Choice, Quickstart, Confirm, and buffer guards
+  hdr: [1]GpuDrawSlabHeader;
+  insts: [24]Ui3dInstance;
+  a11y: [16]A11yNodeRect;
+  labels: [512]u8;
+  lu := [1]u32.[99];
+  #assert !cui3d_setup_step_slab(empty_st, 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[0..<0], insts[..], a11y[..], labels[..], lu[..]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[0..<0]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[0..<0], a11y[..], labels[..], lu[..]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[0..<1], a11y[..], labels[..], lu[..]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[0..<2], a11y[..], labels[..], lu[..]);
+  #assert !cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[0..<0], labels[..], lu[..]);
+
+  lu[0] = 99;
+  seq_before := st[0].frame_seq;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert st[0].frame_seq == seq_before + 1 && hdr[0].frame_seq == st[0].frame_seq;
+  #assert insts[0].params.w == cast(f32)GPU_KIND_PANEL && insts[1].params.w == cast(f32)GPU_KIND_PANEL && insts[2].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert insts[3].params.w == cast(f32)GPU_KIND_INPUT_BOX && insts[4].params.w == cast(f32)GPU_KIND_PRIMARY_BTN && insts[5].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert a11y[0].role == GPU_A11Y_ROLE_HEADING && a11y[0].flags == 0 && a11y[0].node_id == 9001 && a11y[0].label_offset == 0;
+  #assert a11y[1].role == GPU_A11Y_ROLE_BUTTON && a11y[1].flags == 0 && a11y[1].node_id == 9002;
+  #assert a11y[2].role == GPU_A11Y_ROLE_TEXTFIELD && a11y[2].flags == GPU_A11Y_FLAG_FOCUSED && a11y[2].node_id == 9030;
+  #assert a11y[3].role == GPU_A11Y_ROLE_BUTTON && a11y[3].flags == 0 && a11y[3].node_id == 9040;
+  #assert hdr[0].has_input_airlock == 1 && hdr[0].input_airlock.node_slot == 1;
+  #assert hdr[0].input_airlock.flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED | GPU_AIRLOCK_SECURE);
+  st[0].inline_kind = 0;
+  st[0].input_focused = 0;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].input_airlock.flags == GPU_AIRLOCK_VISIBLE && a11y[2].flags == 0;
+
+  // Back to Choice -> verify Choice slab kinds & a11y -> Start Quickstart
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_in.secondary_btn_rect.x + 4.0, lay_in.secondary_btn_rect.y + 4.0);
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_DARKLIT, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].instance_count == 7 && hdr[0].a11y_count == 6 && hdr[0].dirty_flags == GPU_DIRTY_STATIC_PAUSE_ELIGIBLE;
+  #assert insts[3].params.w == cast(f32)GPU_KIND_PRIMARY_BTN && insts[4].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert insts[5].params.w == cast(f32)GPU_KIND_SECONDARY_BTN && insts[6].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert a11y[2].role == GPU_A11Y_ROLE_BUTTON && a11y[2].flags == 0 && a11y[2].node_id == 9010;
+  #assert a11y[3].role == GPU_A11Y_ROLE_BUTTON && a11y[3].flags == 0 && a11y[3].node_id == 9011;
+  #assert a11y[4].role == GPU_A11Y_ROLE_BUTTON && a11y[4].flags == 0 && a11y[4].node_id == 9012;
+  #assert a11y[5].role == GPU_A11Y_ROLE_BUTTON && a11y[5].flags == 0 && a11y[5].node_id == 9013;
+
+  st[0].job_stage = CUI3D_SETUP_STAGE_PAUSED;
+  qs_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_c.hero_local_rect.x + 10.0, lay_c.hero_local_rect.y + 10.0);
+  #assert qs_act == CUI3D_SETUP_ACT_START_QUICKSTART && st[0].view_mode == CUI3D_SETUP_VIEW_QUICKSTART && st[0].job_stage == CUI3D_SETUP_STAGE_ENGINE;
+  st[0].job_percent_bps = 5000;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_ARCADE, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].dirty_flags == GPU_DIRTY_NEEDS_REDRAW && hdr[0].instance_count == 7 && hdr[0].a11y_count == 3;
+  #assert insts[3].params.w == cast(f32)GPU_KIND_PANEL && insts[4].params.w == cast(f32)GPU_KIND_PRIMARY_BTN;
+  #assert insts[5].params.w == cast(f32)GPU_KIND_SECONDARY_BTN && insts[6].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert a11y[2].role == GPU_A11Y_ROLE_BUTTON && a11y[2].flags == 0 && a11y[2].node_id == 9020;
+
+  lay_q := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_q.card_rect.w == 324.0 && lay_q.card_rect.y == 258.0;
+  #assert lay_q.rail_track_rect.x == 390.0 && lay_q.rail_track_rect.y == 416.0 && lay_q.rail_track_rect.z == 500.0 && lay_q.rail_track_rect.w == 8.0;
+  #assert lay_q.primary_btn_rect.x == 390.0 && lay_q.primary_btn_rect.y == 446.0;
+  #assert lay_q.secondary_btn_rect.x == 514.0 && lay_q.secondary_btn_rect.y == 446.0;
+  #assert lay_q.tertiary_btn_rect.x == 766.0 && lay_q.tertiary_btn_rect.y == 538.0;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, 10.0, 10.0) == CUI3D_SETUP_ACT_NONE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_q.secondary_btn_rect.x + 4.0, lay_q.secondary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_SIDELOAD_GGUF;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_q.tertiary_btn_rect.x + 4.0, lay_q.tertiary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_BACK_TO_CHOICE;
+  p_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_q.primary_btn_rect.x + 4.0, lay_q.primary_btn_rect.y + 4.0);
+  #assert p_act == CUI3D_SETUP_ACT_PAUSE_JOB && st[0].job_stage == CUI3D_SETUP_STAGE_PAUSED;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].dirty_flags == GPU_DIRTY_STATIC_PAUSE_ELIGIBLE;
+  r_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_q.primary_btn_rect.x + 4.0, lay_q.primary_btn_rect.y + 4.0);
+  #assert r_act == CUI3D_SETUP_ACT_RESUME_JOB && st[0].job_stage == CUI3D_SETUP_STAGE_MODELS;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].dirty_flags == GPU_DIRTY_NEEDS_REDRAW;
+  st[0].job_stage = CUI3D_SETUP_STAGE_READY;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_q.tertiary_btn_rect.x + 4.0, lay_q.tertiary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_START_CHAT;
+  st[0].job_stage = CUI3D_SETUP_STAGE_COMPLETED;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_q.tertiary_btn_rect.x + 4.0, lay_q.tertiary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_START_CHAT;
+
+  // Confirm view
+  st[0].view_mode = CUI3D_SETUP_VIEW_CONFIRM;
+  st[0].both_configured = 1;
+  lay_cf := cui3d_setup_compute_layout(st[0], 1280.0, 840.0);
+  #assert lay_cf.card_rect.w == 312.0 && lay_cf.hero_cloud_rect.x == 802.0 && lay_cf.hero_cloud_rect.y == 376.0;
+  #assert lay_cf.hero_local_rect.x == 390.0 && lay_cf.hero_local_rect.y == 416.0;
+  #assert lay_cf.secondary_btn_rect.x == 390.0 && lay_cf.secondary_btn_rect.y == 532.0;
+  #assert lay_cf.primary_btn_rect.x == 754.0 && lay_cf.primary_btn_rect.y == 532.0;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, 10.0, 10.0) == CUI3D_SETUP_ACT_NONE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_cf.hero_cloud_rect.x + 4.0, lay_cf.hero_cloud_rect.y + 4.0) == CUI3D_SETUP_ACT_BACK_TO_CHOICE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_cf.secondary_btn_rect.x + 4.0, lay_cf.secondary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_PAIR_MOBILE;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_cf.primary_btn_rect.x + 4.0, lay_cf.primary_btn_rect.y + 4.0) == CUI3D_SETUP_ACT_START_CHAT;
+  h_act := cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_cf.hero_local_rect.x + 4.0, lay_cf.hero_local_rect.y + 4.0);
+  #assert h_act == CUI3D_SETUP_ACT_TOGGLE_HYBRID && st[0].hybrid_offload == 1;
+  _ = cui3d_setup_apply_click(st[..], 1280.0, 840.0, lay_cf.hero_local_rect.x + 4.0, lay_cf.hero_local_rect.y + 4.0);
+  #assert st[0].hybrid_offload == 0;
+  st[0].both_configured = 0;
+  #assert cui3d_setup_hit_test(st[0], 1280.0, 840.0, lay_cf.hero_local_rect.x + 4.0, lay_cf.hero_local_rect.y + 4.0) == CUI3D_SETUP_ACT_NONE;
+  #assert cui3d_setup_step_slab(st[..], 1280.0, 840.0, 2.0, GPU_THEME_PSIONIC, 0.016, hdr[..], insts[..], a11y[..], labels[..], lu[..]);
+  #assert hdr[0].instance_count == 5 && hdr[0].a11y_count == 3;
+  #assert insts[3].params.w == cast(f32)GPU_KIND_PRIMARY_BTN && insts[4].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
+  #assert a11y[2].role == GPU_A11Y_ROLE_BUTTON && a11y[2].flags == 0 && a11y[2].node_id == 9040;
 }

@@ -66,6 +66,38 @@ export function createChatAppSelectionBootstrapper(
   let showingIdlePrewarmSpinner = false
   let appliedInitialResume = false
   let appliedInitialGoal = false
+  let runtimeGateFailed = false
+
+  const onRuntimeGateKeypress = (key: {
+    readonly name?: string
+    readonly sequence?: string
+    readonly ctrl?: boolean
+    readonly meta?: boolean
+    readonly preventDefault?: () => void
+  }): void => {
+    if (!runtimeGateFailed || ctx.isClosing() || modalCoordinator.isOpen()) return
+    if (key.ctrl || key.meta) return
+    if (ctx.input.plainText.trim().length > 0) return
+    const ch = (key.name ?? key.sequence ?? "").toLowerCase()
+    if (ch === "r") {
+      key.preventDefault?.()
+      runtimeGateFailed = false
+      void refreshSelection(ctx.getActiveMode())
+    } else if (ch === "k") {
+      key.preventDefault?.()
+      runtimeGateFailed = false
+      const prefix = cloudCapabilities.cloudEnabled ? "/login key " : "/model "
+      composer.setComposerText(prefix)
+      renderer.requestRender()
+    } else if (ch === "l") {
+      key.preventDefault?.()
+      runtimeGateFailed = false
+      void wave3Modals.openModalAsync("models")
+    }
+  }
+  if (!isInjectedRenderer) {
+    renderer.keyInput.on("keypress", onRuntimeGateKeypress)
+  }
 
   if (!ctx.getActiveServerBridge() && !options.resolveServerBridge && !getSharedHostMemoryGuard()) {
     uiEffectRunner.runFireAndForget(
@@ -403,6 +435,27 @@ export function createChatAppSelectionBootstrapper(
       if (fallbackNotice) {
         transcript.appendNotice(fallbackNotice, theme.feedback.warning)
       }
+      runtimeGateFailed = false
+      if (!options.bare && !isInjectedRenderer && ctx.getTurnCounter() === 0) {
+        void import("../daemonSetupClient.ts")
+          .then(async (daemonMod) => {
+            const bridge = ctx.getActiveServerBridge()
+            const daemonEp = await daemonMod.resolveActiveDaemonEndpoint({
+              noDaemon: Boolean(bridge?.inProcess)
+            })
+            if (!daemonEp || ctx.isClosing()) return
+            const rc = await daemonMod.postDaemonRuntimeCheck(daemonEp)
+            if (rc && !rc.ok && !ctx.isClosing()) {
+              runtimeGateFailed = true
+              transcript.appendNotice(
+                `${rc.failure?.message ?? "Selected model runtime is unavailable."}  [r] Retry · [k] API key · [l] Run locally`,
+                ctx.getTheme().feedback.warning
+              )
+              renderer.requestRender()
+            }
+          })
+          .catch(() => {})
+      }
       composer.refreshAutocomplete()
       if (
         !options.bare &&
@@ -444,19 +497,20 @@ export function createChatAppSelectionBootstrapper(
       }
     } else {
       const isMetalBusy = resolved.error.message.startsWith("Local Metal GPU busy:")
+      runtimeGateFailed = true
       chrome.updateChrome(undefined, isMetalBusy ? "Local Metal busy" : "Not connected")
       chrome.stopSpinner(
         isMetalBusy
           ? cloudCapabilities.cloudEnabled
-            ? "Local Metal slot busy — run /mode cloud, or retry /mode local once the other model finishes"
-            : "Local Metal slot busy — retry /mode local once the other model finishes"
+            ? "Local Metal slot busy — [r] Retry · [k] API key · [l] Run locally"
+            : "Local Metal slot busy — [r] Retry · [l] Run locally"
           : cloudCapabilities.cloudEnabled
-            ? "Run /login for OpenAgents Cloud or /mode local for local Psionic"
-            : "No local Psionic server found. Run 'psionic-code setup' or 'psionic-code models install pq4a'.",
+            ? "Runtime unavailable — [r] Retry · [k] API key · [l] Run locally (or /login)"
+            : "No local Psionic server found — [r] Retry · [l] Run locally (or 'psionic-code models quickstart')",
         isMetalBusy ? theme.feedback.warning : theme.feedback.error
       )
       transcript.appendNotice(
-        resolved.error.message,
+        `${resolved.error.message}\nRecovery: [r] Retry · [k] API key · [l] Run locally`,
         isMetalBusy ? theme.feedback.warning : theme.feedback.error
       )
     }
@@ -467,6 +521,10 @@ export function createChatAppSelectionBootstrapper(
     refreshSelection,
     clearIdlePrewarmTimers,
     disposePrewarmAndSubagents: () => {
+      runtimeGateFailed = false
+      if (!isInjectedRenderer) {
+        renderer.keyInput.off("keypress", onRuntimeGateKeypress)
+      }
       clearIdlePrewarmTimers(false)
       unsubscribePrewarm?.()
       unsubscribePrewarm = undefined

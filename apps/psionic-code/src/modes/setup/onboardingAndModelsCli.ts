@@ -33,6 +33,14 @@ import {
   renderPsionicPylonAnsi,
   supportsAnsiColor
 } from "../../tui/psionicLoader.ts"
+import {
+  controlDaemonLocalJob,
+  fetchDaemonSetupStatus,
+  postDaemonSetupSkip,
+  resolveActiveDaemonEndpoint,
+  startDaemonLocalQuickstart,
+  streamDaemonLocalJobEvents
+} from "../../tui/daemonSetupClient.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../../version.ts"
 import {
   formatHardwareLine,
@@ -224,10 +232,22 @@ export async function runFirstRunOnboarding(
       }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
-        writeOut("  [2] OpenAgents Cloud  (Gemini Helium · free after login)\n\n")
+        writeOut("  [2] OpenAgents Cloud  (Gemini Helium · $5.00 credit after login)\n")
+        writeOut("  [3] Choose later      (open chat immediately; configure anytime)\n\n")
         raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
-        if (raw === "s" || raw === "skip" || raw === "cloud" || raw === "2") {
+        if (raw === "3" || raw === "later" || raw === "skip" || raw === "s") {
+          saveStoredPreferences({ firstRunSkipped: true }, homeDir)
+          const daemonEp = await resolveActiveDaemonEndpoint({
+            homeDir,
+            daemonDir: options.daemonDir,
+            env,
+            noDaemon: options.noDaemon
+          })
+          if (daemonEp) await postDaemonSetupSkip(daemonEp, true)
+          return { action: "cloud-ready", mode: "auto" }
+        }
+        if (raw === "cloud" || raw === "2") {
           return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
         }
       } else {
@@ -308,6 +328,8 @@ export async function runModelsCli(options: {
   readonly subcommand?: string | undefined
   readonly packId?: string | undefined
   readonly homeDir?: string | undefined
+  readonly daemonDir?: string | undefined
+  readonly noDaemon?: boolean | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly writeOut?: ((chunk: string) => void) | undefined
   readonly writeErr?: ((chunk: string) => void) | undefined
@@ -316,7 +338,84 @@ export async function runModelsCli(options: {
   const env = options.env ?? process.env
   const writeOut = options.writeOut ?? ((chunk: string) => process.stdout.write(chunk))
   const writeErr = options.writeErr ?? ((chunk: string) => process.stderr.write(chunk))
-  const action = (options.subcommand ?? "list").trim().toLowerCase()
+  const rawSub = (options.subcommand ?? "list").trim().toLowerCase()
+  const action =
+    rawSub === "install" && options.packId?.trim().toLowerCase() === "quickstart"
+      ? "quickstart"
+      : rawSub
+
+  if (action === "quickstart") {
+    const daemonEp = await resolveActiveDaemonEndpoint({
+      homeDir,
+      daemonDir: options.daemonDir,
+      env,
+      noDaemon: options.noDaemon
+    })
+    if (daemonEp) {
+      const existing = await fetchDaemonSetupStatus(daemonEp)
+      let job = existing?.activeJob
+      if (!job || job.status === "completed" || job.status === "failed") {
+        const started = await startDaemonLocalQuickstart(daemonEp)
+        if (!started.ok || !started.job) {
+          writeErr(`Quickstart failed: ${started.error ?? "unknown error"}\n`)
+          return 1
+        }
+        job = started.job
+      } else {
+        writeOut(`Attaching to active local-models job ${job.jobId} (${job.stage} · ${job.percent.toFixed(0)}%)…\n`)
+      }
+      const jobId = job.jobId
+      const abortCtrl = new AbortController()
+      let onKey: ((chunk: Buffer) => void) | undefined
+      if (process.stdin.isTTY && options.writeOut === undefined) {
+        writeOut("Controls: [p] Pause · [r] Resume · [Ctrl+C] Detach (transfer continues in daemon)\n")
+        process.stdin.setRawMode?.(true)
+        process.stdin.resume()
+        onKey = (chunk: Buffer) => {
+          const k = chunk.toString("utf8")
+          if (k === "\u0003") {
+            abortCtrl.abort()
+            return
+          }
+          if (k.toLowerCase() === "p") {
+            void controlDaemonLocalJob(daemonEp, jobId, "pause")
+          } else if (k.toLowerCase() === "r") {
+            void controlDaemonLocalJob(daemonEp, jobId, "resume")
+          }
+        }
+        process.stdin.on("data", onKey)
+      }
+      try {
+        const finalJob = await streamDaemonLocalJobEvents(
+          daemonEp,
+          jobId,
+          (next) => {
+            const mbps = (next.speedBytesPerSec / (1024 * 1024)).toFixed(1)
+            const eta = next.etaSeconds !== undefined ? ` · ${next.etaSeconds}s left` : ""
+            writeOut(
+              `\r  [${next.stage.toUpperCase()}] ${next.percent.toFixed(0)}% · ${mbps} MB/s${eta} (${next.status})    `
+            )
+          },
+          abortCtrl.signal
+        )
+        writeOut("\n")
+        if (finalJob?.status === "failed") {
+          writeErr(`Local quickstart failed: ${finalJob.error ?? "unknown"}\n`)
+          return 1
+        }
+        writeOut("✓ Local runtime & weights ready.\n")
+        return 0
+      } finally {
+        if (onKey) {
+          process.stdin.off("data", onKey)
+          process.stdin.setRawMode?.(false)
+          process.stdin.pause()
+        }
+      }
+    }
+    // Standalone (`--standalone` / `--no-daemon`) fallback: run local pack install in-process
+    return runModelsCli({ ...options, subcommand: "install", packId: "pq4a" })
+  }
 
   if (action === "list" || action === "status" || action === "check") {
     const snap = await inspectLocalModelsCatalog({ homeDir, env })

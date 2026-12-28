@@ -14,18 +14,37 @@ import {
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
 import { discoverAvailableModelsDetailed } from "../chat/provider.ts"
+import {
+  isHeadlessOrSshEnv,
+  pollDaemonCloudAuthAttempt,
+  resolveActiveDaemonEndpoint,
+  saveDaemonCloudApiKey,
+  startDaemonCloudAuth
+} from "../tui/daemonSetupClient.ts"
 
 export interface LoginCliOptions {
   readonly email?: string | undefined
   readonly provider?: string | undefined
   readonly apiKey?: string | undefined
   readonly noBrowser?: boolean | undefined
+  readonly noDaemon?: boolean | undefined
+  readonly daemonDir?: string | undefined
 }
 
 export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
   options: LoginCliOptions = {}
 ) {
+  const daemonEp = yield* Effect.promise(() =>
+    resolveActiveDaemonEndpoint({
+      daemonDir: options.daemonDir,
+      noDaemon: options.noDaemon
+    })
+  )
+
   if (options.apiKey) {
+    if (daemonEp) {
+      yield* Effect.promise(() => saveDaemonCloudApiKey(daemonEp, options.apiKey!))
+    }
     const res = yield* loginWithApiKey(options.apiKey).pipe(
       Effect.match({
         onSuccess: (auth) => ({ ok: true as const, auth }),
@@ -87,14 +106,53 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
     return 0
   }
 
+  const sshOrHeadless = isHeadlessOrSshEnv(process.env)
+  if ((sshOrHeadless || options.noBrowser === true) && daemonEp) {
+    const attempt = yield* Effect.promise(() =>
+      startDaemonCloudAuth(daemonEp, {
+        method: "device_code",
+        provider: options.provider,
+        openBrowser: false
+      })
+    )
+    if (attempt && attempt.status === "pending") {
+      const verifyUrl = attempt.verificationUri ?? attempt.authorizeUrl ?? ""
+      const codeLine = attempt.userCode ? `\n  Code: ${attempt.userCode}\n` : ""
+      process.stdout.write(
+        `\nSSH / headless session detected — using RFC 8628 Device Flow (zero browser hang):\n\n  URL:  ${verifyUrl}${codeLine}\nWaiting for approval (Ctrl+C to cancel)…\n`
+      )
+      const pollMs = Math.max(1_500, (attempt.pollIntervalSeconds ?? 3) * 1_000)
+      const deadline = Date.now() + (attempt.expiresInSeconds ?? 300) * 1_000
+      while (Date.now() < deadline) {
+        yield* Effect.promise(() => new Promise((r) => setTimeout(r, pollMs)))
+        const next = yield* Effect.promise(() => pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId))
+        if (!next) break
+        if (next.status === "completed") {
+          const whoami = yield* Effect.promise(() => fetchOpenAgentsWhoami())
+          const creditsNote =
+            whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
+          process.stdout.write(
+            `\nLogged in as ${next.email || whoami.email || "OpenAgents user"}${creditsNote}.\n`
+          )
+          return 0
+        }
+        if (next.status === "failed" || next.status === "expired") {
+          process.stderr.write(`Device login ${next.status}: ${next.error ?? "cancelled"}\n`)
+          return 1
+        }
+      }
+    }
+  }
+
+  const allowOpenBrowser = options.noBrowser !== true && !sshOrHeadless
   const res = yield* loginWithBrowserOAuth({
     provider: options.provider,
-    openBrowser: options.noBrowser !== true,
+    openBrowser: allowOpenBrowser,
     onUrlReady: (url, opened) => {
       process.stdout.write(
         opened
           ? `\nOpened OpenAgents login in your browser.\nIf it did not open, visit:\n\n  ${url}\n\nWaiting for browser approval (Ctrl+C to cancel)…\n`
-          : `\nOpen this URL in your browser to log in to OpenAgents:\n\n  ${url}\n\nWaiting for browser approval (Ctrl+C to cancel)…\n`
+          : `\n${sshOrHeadless ? "SSH / headless session detected — open" : "Open"} this URL in any browser to log in to OpenAgents:\n\n  ${url}\n\nWaiting for browser approval (or run 'psi login --email you@domain.com' for a 6-digit code)…\n`
       )
     }
   }).pipe(

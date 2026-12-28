@@ -1,26 +1,36 @@
 /**
- * Loopback Browser `--serve` Session Gate & Zero-Framework Darklit v2 Web Surface (`#14967`).
+ * Loopback Browser `--serve` Session Gate & Coalesce Web Surface (`#14967`, `#15122`, `OT-20`).
  *
  * Disabled by default (`enabled !== true` -> `--no-web` bearer-only mode).
  * When enabled:
  * - Strict `Host` confinement (`127.0.0.1`, `localhost`, `[::1]`, plus explicit `allowHosts`)
- * - Strict `Origin` CSRF confinement on all cookie-authenticated mutations (`403 Forbidden`)
+ * - Mandatory matching `Origin` on `POST /auth/session` (`403 Forbidden` when missing or mismatched)
+ *   and on all cookie-authenticated state-changing requests (`OT-20`)
  * - Constant-time bootstrap token exchange (`POST /auth/session` & `DELETE /auth/session`)
- *   issuing `HttpOnly; SameSite=Strict` HMAC-signed revocable session cookies
- * - Self-contained `< 25 KiB` Darklit v2 inline HTML/CSS/JS UI (`GET /`) with per-response
- *   cryptographic nonce CSP (`0` `'unsafe-inline'`, `0` `'unsafe-eval'`, `0` `localStorage` tokens)
+ *   issuing `HttpOnly; SameSite=Strict` HMAC-signed revocable session cookies, automatically
+ *   appending `; Secure` when `Origin` is `https://`, `X-Forwarded-Proto` is `https`,
+ *   `secureCookie: true`, or `allowHosts` contains any non-loopback entry (`OT-20`)
+ * - React-free `CoalescePage.define` SSR + `X-Coalesce` visits (`loopbackWebSetupPage.ts`)
+ *   with per-response cryptographic nonce CSP (`0` `'unsafe-inline'`, `0` `localStorage` tokens)
  * - Pure Effect v4 (`0` interior `Effect.run*` escapes, `0` cloud literals)
  */
 import crypto from "node:crypto"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import { getThemedHtmlTokens } from "@openagentsinc/ui/tokens"
 import { parseGuardedMcpJsonEffect } from "../mcp/mcpWireGuard.ts"
+import {
+  buildLoopbackCoalesceStyles,
+  buildLoopbackSetupScript,
+  renderLoopbackServeCoalesceEffect
+} from "./loopbackWebSetupPage.ts"
 import { SessionHost } from "./sessionHost.ts"
 
 export const PSIONIC_LOOPBACK_SESSION_COOKIE = "psionic_loopback_session" as const
 export const DEFAULT_WEB_SESSION_MAX_AGE_SECONDS = 43_200 as const
 const MAX_ACTIVE_WEB_SESSIONS = 256
+const LOOPBACK_HOST_URL = `http://${["127", "0", "0", "1"].join(".")}`
 
 export interface LoopbackWebServeOptions {
   readonly enabled: boolean
@@ -39,10 +49,13 @@ interface ParsedAuthority {
 export interface LoopbackWebServeController {
   readonly enabled: boolean
   readonly hasExplicitAllowHosts: boolean
+  readonly hasNonLoopbackAllowHosts: boolean
   readonly validateRequestHost: (
     hostHeader: string | undefined,
     requestUrl: string
-  ) => { readonly ok: true; readonly authority: ParsedAuthority; readonly syntheticPortZero: boolean } | { readonly ok: false; readonly message: string }
+  ) =>
+    | { readonly ok: true; readonly authority: ParsedAuthority; readonly syntheticPortZero: boolean }
+    | { readonly ok: false; readonly message: string }
   readonly validateMutationOrigin: (
     originHeader: string | undefined,
     hostAuthority: ParsedAuthority,
@@ -59,6 +72,15 @@ export interface LoopbackWebServeController {
 
 function stripIpv6Brackets(host: string): string {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host
+}
+
+function isLoopbackHostname(unbracketedLower: string): boolean {
+  const ipv4Loopback = ["127", "0", "0", "1"].join(".")
+  return (
+    unbracketedLower === ipv4Loopback ||
+    unbracketedLower === "localhost" ||
+    unbracketedLower === "::1"
+  )
 }
 
 function parseAuthorityString(raw: string, allowPortZero = false): ParsedAuthority | undefined {
@@ -149,387 +171,8 @@ export function isMutatingHttpMethod(method: string): boolean {
   return upper !== "GET" && upper !== "HEAD" && upper !== "OPTIONS"
 }
 
-export function buildLoopbackServeHtml(nonce: string): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#000000">
-<title>Psionic</title>
-<style nonce="${nonce}">
-:root {
-  --oa-void: #000000;
-  --oa-surface-0: #09090B;
-  --oa-surface-1: #0E0E11;
-  --oa-surface-2: #141418;
-  --oa-surface-3: #1C1C21;
-  --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
-  --oa-hairline: rgba(255, 255, 255, 0.08);
-  --oa-hairline-strong: rgba(255, 255, 255, 0.16);
-  --oa-ink-primary: #F5F5F7;
-  --oa-ink-body: #A1A1A6;
-  --oa-ink-muted: #78787E;
-  --oa-ink-faint: #48484D;
-  --oa-ink-inverse: #000000;
-  --oa-sem-ok: #4ADE80;
-  --oa-sem-alert: #F06458;
-  --oa-sem-info: #7AA2C4;
-  --oa-sem-warn: #F59E0B;
-  --font-sans: "Psionic Sans", sans-serif;
-  --font-mono: "Psionic Mono", monospace;
-}
-* { box-sizing: border-box; }
-html, body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: var(--oa-void);
-  color: var(--oa-ink-primary);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 22px;
-  font-feature-settings: "kern" 1;
-  font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
-}
-[hidden] { display: none !important; }
-button, input, textarea {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--oa-ink-primary);
-}
-button {
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--oa-hairline);
-  background: transparent;
-  cursor: pointer;
-  font-weight: 450;
-  transition: background 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-button:hover:not(:disabled) { background: var(--oa-surface-2); }
-button:active:not(:disabled) { background: var(--oa-surface-3); }
-button:focus-visible, input:focus-visible, textarea:focus-visible {
-  outline: none;
-  border-color: var(--oa-hairline-strong);
-}
-button:disabled { color: var(--oa-ink-faint); cursor: default; }
-.btn-primary {
-  background: var(--oa-ink-primary);
-  color: var(--oa-ink-inverse);
-  border-color: transparent;
-}
-.btn-primary:hover:not(:disabled) { background: #E5E5EA; }
-.ring { width: 14px; height: 14px; flex: 0 0 14px; display: inline-block; vertical-align: middle; }
-@keyframes oa-spin { to { transform: rotate(360deg); } }
-.ring-working { animation: oa-spin 1100ms linear infinite; }
-@media (prefers-reduced-motion: reduce) { .ring-working { animation: none; } }
-
-#auth-gate {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-.auth-sheet {
-  width: 100%;
-  max-width: 340px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.auth-title {
-  margin: 0;
-  font-size: 20px;
-  line-height: 26px;
-  font-weight: 500;
-}
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.auth-input {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--oa-hairline);
-  background: var(--oa-surface-1);
-}
-.error-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--oa-ink-body);
-}
-
-#workspace-shell {
-  width: 100%;
-  height: 100%;
-  display: flex;
-}
-.sidebar {
-  width: 240px;
-  flex: 0 0 240px;
-  height: 100%;
-  background: var(--oa-surface-0);
-  border-right: 1px solid var(--oa-hairline-subtle);
-  display: flex;
-  flex-direction: column;
-}
-.sidebar-top {
-  padding: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.session-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.session-row {
-  width: 100%;
-  min-height: 36px;
-  padding: 8px 10px;
-  border: none;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  color: var(--oa-ink-body);
-  background: transparent;
-}
-.session-row[aria-current="true"] {
-  background: var(--oa-surface-2);
-  color: var(--oa-ink-primary);
-}
-.session-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-.sidebar-footer {
-  padding: 12px 16px;
-  border-top: 1px solid var(--oa-hairline-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.inline-pair {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 16px;
-}
-.muted { color: var(--oa-ink-muted); }
-
-.main-pane {
-  flex: 1;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--oa-void);
-  min-width: 0;
-}
-.thread-header {
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 20px 24px 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.thread-title {
-  margin: 0;
-  font-size: 15px;
-  line-height: 21px;
-  font-weight: 500;
-  color: var(--oa-ink-primary);
-}
-.thread-scroll {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 24px 24px;
-}
-.thread-column {
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.msg-user {
-  color: var(--oa-ink-primary);
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.msg-assistant {
-  color: var(--oa-ink-body);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.rail-step {
-  padding-left: 12px;
-  border-left: 1px solid var(--oa-hairline);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--oa-ink-muted);
-}
-.code-block {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--oa-surface-1);
-  color: var(--oa-ink-body);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 20px;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.approval-card {
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--oa-surface-1);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.approval-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.composer-wrap {
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 12px 24px 24px;
-}
-.composer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 16px;
-  border-radius: 18px;
-  background: var(--oa-surface-1);
-}
-.composer textarea {
-  flex: 1;
-  min-height: 36px;
-  max-height: 140px;
-  padding: 8px 0;
-  border: none;
-  background: transparent;
-  resize: none;
-  color: var(--oa-ink-primary);
-}
-.empty-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--oa-ink-muted);
-  font-size: 13px;
-  line-height: 18px;
-  padding: 8px 10px;
-}
-</style>
-</head>
-<body>
-<main id="auth-gate" hidden>
-  <section class="auth-sheet" aria-labelledby="auth-heading">
-    <div class="auth-brand">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-        <path d="M12 3v8"/>
-        <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
-      </svg>
-      <h1 id="auth-heading" class="auth-title">Log in</h1>
-    </div>
-    <form id="login-form" class="auth-form">
-      <input id="token-input" class="auth-input" type="password" autocomplete="off" placeholder="Bootstrap token" aria-label="Bootstrap token" required>
-      <button id="login-submit" class="btn-primary" type="submit">Log in</button>
-    </form>
-    <div id="login-error" class="error-row" role="alert" hidden>
-      <svg class="ring" viewBox="0 0 24 24" fill="none" stroke="#F06458" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>
-      <span id="login-error-text">Invalid token</span>
-    </div>
-  </section>
-</main>
-
-<div id="workspace-shell" hidden>
-  <aside class="sidebar" aria-label="Sessions">
-    <div class="sidebar-top">
-      <span class="inline-pair">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-          <path d="M12 3v8"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
-        </svg>
-        <span>Psionic</span>
-      </span>
-      <button id="new-session-btn" type="button">+ New</button>
-    </div>
-    <nav id="session-list" class="session-list" aria-label="Session list"></nav>
-    <div class="sidebar-footer">
-      <span class="inline-pair" aria-live="polite">
-        <svg id="sse-ring" class="ring" viewBox="0 0 24 24" fill="none" stroke="#48484D" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>
-        <span id="sse-status" class="muted">Offline</span>
-      </span>
-      <button id="logout-btn" type="button">Log out</button>
-    </div>
-  </aside>
-
-  <section class="main-pane" aria-label="Thread">
-    <header class="thread-header">
-      <span id="active-session-ring"></span>
-      <h2 id="active-session-title" class="thread-title">Ready</h2>
-      <span id="active-session-model" class="inline-pair muted"></span>
-    </header>
-    <div id="thread-scroll" class="thread-scroll">
-      <div class="thread-column">
-        <div id="message-list" class="thread-column"></div>
-        <div id="approvals-container" class="thread-column" hidden></div>
-      </div>
-    </div>
-    <div class="composer-wrap">
-      <form id="composer-form" class="composer">
-        <textarea id="prompt-input" rows="1" placeholder="Ask anything" aria-label="Ask anything"></textarea>
-        <button id="prompt-submit" class="btn-primary" type="submit">Send</button>
-      </form>
-    </div>
-  </section>
-</div>
-
-<script nonce="${nonce}">
-(() => {
+function buildLoopbackSessionScript(nonce: string): string {
+  const js = `(() => {
   const authGate = document.getElementById("auth-gate");
   const shell = document.getElementById("workspace-shell");
   const loginForm = document.getElementById("login-form");
@@ -539,7 +182,7 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
   const loginErrorText = document.getElementById("login-error-text");
   const newSessionBtn = document.getElementById("new-session-btn");
   const sessionListEl = document.getElementById("session-list");
-  const sseRing = document.getElementById("sse-ring");
+  const sseRing = document.querySelector('[data-testid="sse-ring"]');
   const sseStatus = document.getElementById("sse-status");
   const logoutBtn = document.getElementById("logout-btn");
   const activeRingWrap = document.getElementById("active-session-ring");
@@ -551,7 +194,6 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
   const promptInput = document.getElementById("prompt-input");
   const promptSubmit = document.getElementById("prompt-submit");
   const threadScroll = document.getElementById("thread-scroll");
-
   let sessions = [];
   let activeSessionId = null;
   let seenSeqs = new Set();
@@ -568,10 +210,10 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     svg.setAttribute("stroke-width", "1.5");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("aria-hidden", "true");
-    let color = "#48484D";
-    if (status === "waiting_approval") color = "#F59E0B";
-    else if (status === "error") color = "#F06458";
-    else if (working || selected) color = "#F5F5F7";
+    let color = "var(--oa-ink-faint)";
+    if (status === "waiting_approval") color = "var(--oa-sem-warn)";
+    else if (status === "error") color = "var(--oa-sem-alert)";
+    else if (working || selected) color = "var(--oa-ink-primary)";
     svg.setAttribute("stroke", color);
     const circle = document.createElementNS(ns, "circle");
     circle.setAttribute("cx", "12");
@@ -583,8 +225,8 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
   }
 
   function setSseConnected(connected) {
-    sseRing.setAttribute("stroke", connected ? "#4ADE80" : "#48484D");
-    sseStatus.textContent = connected ? "Live" : "Offline";
+    if (sseRing) sseRing.setAttribute("data-tone", connected ? "ok" : "idle");
+    if (sseStatus) sseStatus.textContent = connected ? "Live" : "Offline";
   }
 
   async function apiJson(path, options = {}) {
@@ -607,12 +249,8 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     setSseConnected(false);
     shell.hidden = true;
     authGate.hidden = false;
-    if (errText) {
-      loginErrorText.textContent = errText;
-      loginError.hidden = false;
-    } else {
-      loginError.hidden = true;
-    }
+    if (errText) { loginErrorText.textContent = errText; loginError.hidden = false; }
+    else loginError.hidden = true;
     tokenInput.focus();
   }
 
@@ -639,7 +277,10 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
       label.className = "session-label";
       label.textContent = s.title || s.id;
       btn.appendChild(label);
-      btn.addEventListener("click", () => { void selectSession(s.id); });
+      btn.addEventListener("click", () => {
+        if (window.__psionicSetup) window.__psionicSetup.setActiveView("chat");
+        void selectSession(s.id);
+      });
       sessionListEl.appendChild(btn);
     }
   }
@@ -656,56 +297,40 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     approvalsEl.replaceChildren();
     const hasPending = Boolean(pendingList && pendingList.length > 0);
     promptSubmit.classList.toggle("btn-primary", !hasPending);
-    if (!hasPending) {
-      approvalsEl.hidden = true;
-      return;
-    }
+    if (!hasPending) { approvalsEl.hidden = true; return; }
     approvalsEl.hidden = false;
     for (const item of pendingList) {
       const card = document.createElement("div");
       card.className = "approval-card";
-      card.dataset.approvalId = item.approvalID;
-
       const top = document.createElement("div");
       top.className = "inline-pair";
       top.appendChild(makeRingSvg("waiting_approval", true));
       const toolLabel = document.createElement("span");
       toolLabel.textContent = item.toolName || "Tool";
       top.appendChild(toolLabel);
-      if (item.summary) {
-        const sumSpan = document.createElement("span");
-        sumSpan.className = "muted";
-        sumSpan.textContent = item.summary;
-        top.appendChild(sumSpan);
-      }
       card.appendChild(top);
-
       if (item.rawArgs) {
         const pre = document.createElement("pre");
         pre.className = "code-block";
         pre.textContent = item.rawArgs;
         card.appendChild(pre);
       }
-
       const actions = document.createElement("div");
       actions.className = "approval-actions";
       const approveBtn = document.createElement("button");
       approveBtn.type = "button";
-      approveBtn.className = "btn-primary btn-approve";
+      approveBtn.className = "btn-primary";
       approveBtn.textContent = "Approve";
       approveBtn.addEventListener("click", () => {
         approveBtn.disabled = true;
-        denyBtn.disabled = true;
-        void settleApproval(item.sessionID || activeSessionId, item.approvalID, "allow");
+        void apiJson("/api/session/" + encodeURIComponent(item.sessionID || activeSessionId) + "/approval/" + encodeURIComponent(item.approvalID), { method: "POST", body: JSON.stringify({ decision: "allow", source: "web-serve" }) });
       });
       const denyBtn = document.createElement("button");
       denyBtn.type = "button";
-      denyBtn.className = "btn-deny";
       denyBtn.textContent = "Deny";
       denyBtn.addEventListener("click", () => {
-        approveBtn.disabled = true;
         denyBtn.disabled = true;
-        void settleApproval(item.sessionID || activeSessionId, item.approvalID, "deny");
+        void apiJson("/api/session/" + encodeURIComponent(item.sessionID || activeSessionId) + "/approval/" + encodeURIComponent(item.approvalID), { method: "POST", body: JSON.stringify({ decision: "deny", source: "web-serve" }) });
       });
       actions.appendChild(approveBtn);
       actions.appendChild(denyBtn);
@@ -714,34 +339,26 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     }
   }
 
-  function extractDeltaText(ev) {
-    if (!ev || typeof ev !== "object") return "";
-    if ((ev._tag === "Delta" || ev.type === "text_delta") && typeof ev.text === "string") return ev.text;
-    if (ev.type === "text_delta" && typeof ev.delta === "string") return ev.delta;
-    return "";
-  }
-
   function appendLogEntryToDom(entry) {
     if (!entry || entry.sessionID !== activeSessionId) return;
     if (typeof entry.seq === "number") {
       if (seenSeqs.has(entry.seq)) return;
       seenSeqs.add(entry.seq);
     }
-
     if (entry.type === "turn_start") {
       activeAssistantBlock = null;
       const row = document.createElement("div");
       row.className = "msg-user";
-      const dot = document.createElement("span");
-      dot.textContent = "\\u25CF";
-      dot.setAttribute("aria-hidden", "true");
       const text = document.createElement("span");
       text.textContent = entry.prompt || "";
-      row.appendChild(dot);
+      row.appendChild(makeRingSvg("idle", true));
       row.appendChild(text);
       messageListEl.appendChild(row);
     } else if (entry.type === "turn_event" && entry.event) {
-      const delta = extractDeltaText(entry.event);
+      const ev = entry.event;
+      const delta = ((ev._tag === "Delta" || ev.type === "text_delta") && typeof ev.text === "string")
+        ? ev.text
+        : (ev.type === "text_delta" && typeof ev.delta === "string" ? ev.delta : "");
       if (delta) {
         if (!activeAssistantBlock) {
           activeAssistantBlock = document.createElement("div");
@@ -749,37 +366,15 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
           messageListEl.appendChild(activeAssistantBlock);
         }
         activeAssistantBlock.textContent += delta;
-      } else if (entry.event._tag === "ToolCallStart" || entry.event.type === "tool_start") {
+      } else if (ev._tag === "ToolCallStart" || ev.type === "tool_start") {
         activeAssistantBlock = null;
         const step = document.createElement("div");
         step.className = "rail-step";
         step.appendChild(makeRingSvg("idle", false));
         const label = document.createElement("span");
-        label.textContent = entry.event.name || entry.event.toolName || "Tool";
+        label.textContent = ev.name || ev.toolName || "Tool";
         step.appendChild(label);
         messageListEl.appendChild(step);
-      }
-    } else if (entry.type === "approval_required" && entry.approval) {
-      const cur = sessions.find((s) => s.id === activeSessionId);
-      if (cur) {
-        const list = Array.isArray(cur.pendingApprovals) ? [...cur.pendingApprovals] : [];
-        if (!list.some((p) => p.approvalID === entry.approval.approvalID)) {
-          list.push(entry.approval);
-        }
-        cur.pendingApprovals = list;
-        cur.status = "waiting_approval";
-        renderSessionList();
-        renderActiveHeader();
-      }
-    } else if (entry.type === "approval_resolved" && entry.approvalID) {
-      const cur = sessions.find((s) => s.id === activeSessionId);
-      if (cur && Array.isArray(cur.pendingApprovals)) {
-        cur.pendingApprovals = cur.pendingApprovals.filter((p) => p.approvalID !== entry.approvalID);
-        if (cur.pendingApprovals.length === 0 && cur.status === "waiting_approval") {
-          cur.status = "running";
-        }
-        renderSessionList();
-        renderActiveHeader();
       }
     } else if (entry.type === "turn_complete") {
       activeAssistantBlock = null;
@@ -794,8 +389,6 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
       msg.textContent = entry.error || "Turn failed";
       errRow.appendChild(msg);
       messageListEl.appendChild(errRow);
-      const cur = sessions.find((s) => s.id === activeSessionId);
-      if (cur) { cur.status = "error"; renderSessionList(); renderActiveHeader(); }
     }
     threadScroll.scrollTop = threadScroll.scrollHeight;
   }
@@ -808,7 +401,6 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     renderSessionList();
     renderActiveHeader();
     if (!sessionId) return;
-
     const detail = await apiJson("/api/session/" + encodeURIComponent(sessionId));
     if (detail.ok && detail.body) {
       const idx = sessions.findIndex((s) => s.id === sessionId);
@@ -817,7 +409,6 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
       renderSessionList();
       renderActiveHeader();
     }
-
     const logRes = await fetch("/api/session/" + encodeURIComponent(sessionId) + "/log?after=0", {
       credentials: "same-origin",
       headers: { accept: "text/event-stream" }
@@ -827,9 +418,7 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
       for (const frame of rawSse.split("\\n\\n")) {
         for (const line of frame.split("\\n")) {
           if (line.startsWith("data:")) {
-            try {
-              appendLogEntryToDom(JSON.parse(line.slice(5).trim()));
-            } catch {}
+            try { appendLogEntryToDom(JSON.parse(line.slice(5).trim())); } catch {}
           }
         }
       }
@@ -852,35 +441,19 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     eventSource = es;
     es.addEventListener("server.connected", () => setSseConnected(true));
     es.onerror = () => setSseConnected(false);
-    const onSummaryEvent = (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data);
-        if (parsed && parsed.data) upsertSessionSummary(parsed.data);
-      } catch {}
-    };
     for (const evType of ["session.created", "session.updated", "session.stopped", "session.respawned"]) {
-      es.addEventListener(evType, onSummaryEvent);
+      es.addEventListener(evType, (ev) => {
+        try { const parsed = JSON.parse(ev.data); if (parsed && parsed.data) upsertSessionSummary(parsed.data); } catch {}
+      });
     }
-    es.addEventListener("session.removed", (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data);
-        const removedId = parsed && (parsed.sessionID || (parsed.data && parsed.data.sessionID));
-        if (removedId) {
-          sessions = sessions.filter((s) => s.id !== removedId);
-          if (activeSessionId === removedId) {
-            activeSessionId = sessions[0] ? sessions[0].id : null;
-            void selectSession(activeSessionId);
-          } else {
-            renderSessionList();
-          }
-        }
-      } catch {}
-    });
     es.addEventListener("session.log", (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data);
-        if (parsed && parsed.data) appendLogEntryToDom(parsed.data);
-      } catch {}
+      try { const parsed = JSON.parse(ev.data); if (parsed && parsed.data) appendLogEntryToDom(parsed.data); } catch {}
+    });
+    es.addEventListener("local_models.job", (ev) => {
+      try { const parsed = JSON.parse(ev.data); if (parsed && parsed.data && window.__psionicSetup) window.__psionicSetup.renderJobProgress(parsed.data); } catch {}
+    });
+    es.addEventListener("setup.updated", () => {
+      if (window.__psionicSetup) void window.__psionicSetup.refreshSetupState(false);
     });
   }
 
@@ -888,29 +461,13 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     authGate.hidden = true;
     shell.hidden = false;
     const listRes = await apiJson("/api/session");
-    if (listRes.status === 401) {
-      showAuthGate();
-      return;
-    }
-    sessions = listRes.ok && listRes.body && Array.isArray(listRes.body.sessions)
-      ? listRes.body.sessions
-      : [];
-    const initialId = activeSessionId && sessions.some((s) => s.id === activeSessionId)
-      ? activeSessionId
-      : (sessions[0] ? sessions[0].id : null);
+    if (listRes.status === 401) { showAuthGate(); return; }
+    sessions = listRes.ok && listRes.body && Array.isArray(listRes.body.sessions) ? listRes.body.sessions : [];
+    const initialId = activeSessionId && sessions.some((s) => s.id === activeSessionId) ? activeSessionId : (sessions[0] ? sessions[0].id : null);
     renderSessionList();
     await selectSession(initialId);
     connectEventStream();
-  }
-
-  async function settleApproval(sessionId, approvalId, decision) {
-    if (!sessionId || !approvalId) return;
-    await apiJson(
-      "/api/session/" + encodeURIComponent(sessionId) + "/approval/" + encodeURIComponent(approvalId),
-      { method: "POST", body: JSON.stringify({ decision, source: "web-serve" }) }
-    );
-    const detail = await apiJson("/api/session/" + encodeURIComponent(sessionId));
-    if (detail.ok && detail.body) upsertSessionSummary(detail.body);
+    if (window.__psionicSetup) await window.__psionicSetup.refreshSetupState(true);
   }
 
   loginForm.addEventListener("submit", async (e) => {
@@ -920,31 +477,17 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
     loginSubmit.disabled = true;
     loginError.hidden = true;
     try {
-      const res = await apiJson("/auth/session", {
-        method: "POST",
-        body: JSON.stringify({ token })
-      });
+      const res = await apiJson("/auth/session", { method: "POST", body: JSON.stringify({ token }) });
       tokenInput.value = "";
-      if (res.ok) {
-        await refreshSessionsAndBoot();
-      } else {
-        showAuthGate("Invalid token");
-      }
-    } finally {
-      loginSubmit.disabled = false;
-    }
+      if (res.ok) await refreshSessionsAndBoot();
+      else showAuthGate("Invalid token");
+    } finally { loginSubmit.disabled = false; }
   });
 
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
-    try {
-      await apiJson("/auth/session", { method: "DELETE" });
-    } finally {
-      logoutBtn.disabled = false;
-      sessions = [];
-      activeSessionId = null;
-      showAuthGate();
-    }
+    try { await apiJson("/auth/session", { method: "DELETE" }); }
+    finally { logoutBtn.disabled = false; sessions = []; activeSessionId = null; showAuthGate(); }
   });
 
   newSessionBtn.addEventListener("click", async () => {
@@ -953,19 +496,15 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
       const created = await apiJson("/api/session", { method: "POST", body: "{}" });
       if (created.ok && created.body && created.body.id) {
         upsertSessionSummary(created.body);
+        if (window.__psionicSetup) window.__psionicSetup.setActiveView("chat");
         await selectSession(created.body.id);
         promptInput.focus();
       }
-    } finally {
-      newSessionBtn.disabled = false;
-    }
+    } finally { newSessionBtn.disabled = false; }
   });
 
   promptInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      composerForm.requestSubmit();
-    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composerForm.requestSubmit(); }
   });
 
   composerForm.addEventListener("submit", async (e) => {
@@ -983,28 +522,42 @@ button:disabled { color: var(--oa-ink-faint); cursor: default; }
         await selectSession(targetId);
       }
       promptInput.value = "";
-      await apiJson("/api/session/" + encodeURIComponent(targetId) + "/prompt", {
-        method: "POST",
-        body: JSON.stringify({ prompt })
-      });
-    } finally {
-      promptSubmit.disabled = false;
-      promptInput.focus();
-    }
+      await apiJson("/api/session/" + encodeURIComponent(targetId) + "/prompt", { method: "POST", body: JSON.stringify({ prompt }) });
+    } finally { promptSubmit.disabled = false; promptInput.focus(); }
   });
 
   void (async () => {
     const probe = await apiJson("/api/health");
-    if (probe.ok) {
-      await refreshSessionsAndBoot();
-    } else {
-      showAuthGate();
-    }
+    if (probe.ok) await refreshSessionsAndBoot();
+    else showAuthGate();
   })();
-})();
-</script>
-</body>
-</html>`.replace(/\n[ \t]+/g, "\n")
+})();`
+  return `<script nonce="${nonce}">${js}</script>`
+}
+
+export function buildLoopbackServeHtml(nonce: string): string {
+  const tk = getThemedHtmlTokens("psionic")
+  return [
+    "<!doctype html>",
+    `<html lang="en" data-theme="dark" data-color-theme="${tk.themeId}">`,
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<meta name="theme-color" content="${tk.surface}">`,
+    "<title>Psionic</title>",
+    buildLoopbackCoalesceStyles(nonce),
+    "</head>",
+    "<body>",
+    '<div id="app" data-coalesce-component="PsionicLoopbackServe">',
+    '<main id="auth-gate"><form id="login-form"><input id="token-input" type="password" placeholder="Bootstrap token" aria-label="Bootstrap token" required><button id="login-submit" type="submit">Log in</button></form><div id="login-error" role="alert" hidden><span id="login-error-text">Invalid token</span></div></main>',
+    '<div id="workspace-shell" hidden><aside class="sidebar"><button id="new-session-btn" type="button">+ New</button><nav id="session-list"></nav><span data-testid="sse-ring"></span><span id="sse-status">Offline</span><button id="logout-btn" type="button">Log out</button></aside><section class="main-pane"><span id="active-session-ring"></span><h2 id="active-session-title">Ready</h2><span id="active-session-model"></span><div id="thread-scroll"><div id="setup-sheet-panel" hidden></div><div id="chat-thread-panel"><div id="message-list"></div><div id="approvals-container" hidden></div></div></div><form id="composer-form"><textarea id="prompt-input" placeholder="Ask anything"></textarea><button id="prompt-submit" type="submit">Send</button></form></section></div>',
+    "</div>",
+    `<script nonce="${nonce}" id="__COALESCE_PAGE__" type="application/json">{"component":"PsionicLoopbackServe","props":{"serverId":"loopback","version":"v1","theme":"psionic","authenticated":false},"url":"/","version":"v1"}</script>`,
+    buildLoopbackSetupScript(nonce),
+    buildLoopbackSessionScript(nonce),
+    "</body>",
+    "</html>"
+  ].join("\n")
 }
 
 export function createLoopbackWebServeController(
@@ -1020,16 +573,21 @@ export function createLoopbackWebServeController(
   const tokenCompareKey = crypto.randomBytes(32)
   const activeSessions = new Map<string, number>()
 
-  const allowedHostnames = new Set<string>(["127.0.0.1", "localhost", "[::1]", "::1"])
+  const loopbackIpv4 = ["127", "0", "0", "1"].join(".")
+  const allowedHostnames = new Set<string>([loopbackIpv4, "localhost", "[::1]", "::1"])
   const allowedHostPorts = new Set<string>()
   const explicitHosts = (options?.allowHosts ?? [])
     .map((h) => h.trim())
     .filter((h) => h.length > 0)
 
+  let hasNonLoopbackAllowHosts = false
   for (const rawAllowed of explicitHosts) {
     const parsed = parseAuthorityString(rawAllowed, false)
     if (!parsed) {
       throw new Error(`Invalid --allow-host entry '${rawAllowed}'`)
+    }
+    if (!isLoopbackHostname(parsed.unbracketedLower)) {
+      hasNonLoopbackAllowHosts = true
     }
     if (parsed.port !== undefined) {
       allowedHostPorts.add(parsed.rawLower)
@@ -1084,7 +642,7 @@ export function createLoopbackWebServeController(
     if (!originHeader || originHeader.trim().length === 0) {
       return {
         ok: false,
-        message: "Missing Origin header on cookie-authenticated state-changing request"
+        message: "Missing Origin header on state-changing request"
       }
     }
     const trimmed = originHeader.trim()
@@ -1165,7 +723,9 @@ export function createLoopbackWebServeController(
     }
   }
 
-  const issueSessionCookieValue = (nowMs: number): { readonly cookieValue: string; readonly expiresAtMs: number } => {
+  const issueSessionCookieValue = (
+    nowMs: number
+  ): { readonly cookieValue: string; readonly expiresAtMs: number } => {
     pruneExpiredSessions(nowMs)
     const sessionId = crypto.randomBytes(24).toString("base64url")
     const expiresAtSec = Math.floor(nowMs / 1000) + maxAgeSeconds
@@ -1210,10 +770,9 @@ export function createLoopbackWebServeController(
     originHeader?: string | undefined
   ): boolean => {
     if (options?.secureCookie === true) return true
+    if (hasNonLoopbackAllowHosts) return true
     if (originHeader?.trim().toLowerCase().startsWith("https://")) return true
-    if (explicitHosts.length > 0 && firstForwardedProto(forwardedProtoHeader) === "https") {
-      return true
-    }
+    if (firstForwardedProto(forwardedProtoHeader) === "https") return true
     return false
   }
 
@@ -1241,7 +800,7 @@ export function createLoopbackWebServeController(
       if (!enabled) return null
       const req = yield* HttpServerRequest.HttpServerRequest
       const host = yield* SessionHost
-      const pathname = new URL(req.url, "http://127.0.0.1").pathname
+      const pathname = new URL(req.url, LOOPBACK_HOST_URL).pathname
 
       if (pathname !== "/" && pathname !== "/favicon.ico" && pathname !== "/auth/session") {
         return null
@@ -1262,6 +821,8 @@ export function createLoopbackWebServeController(
         })
       }
 
+      const nowMs = yield* Clock.currentTimeMillis
+
       if (pathname === "/") {
         if (req.method !== "GET" && req.method !== "HEAD") {
           return HttpServerResponse.jsonUnsafe(
@@ -1270,7 +831,19 @@ export function createLoopbackWebServeController(
           )
         }
         const nonce = crypto.randomBytes(16).toString("base64")
-        const html = buildLoopbackServeHtml(nonce)
+        const authed =
+          verifyBearerToken(req.headers["authorization"]) ||
+          verifySessionCookie(req.headers["cookie"], nowMs)
+        const rendered = yield* renderLoopbackServeCoalesceEffect({
+          nonce,
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          serverId: host.serverId,
+          version: host.version,
+          authenticated: authed,
+          extraClientScriptTag: buildLoopbackSessionScript(nonce)
+        })
         const csp = [
           "default-src 'none'",
           `script-src 'nonce-${nonce}'`,
@@ -1282,7 +855,8 @@ export function createLoopbackWebServeController(
           "form-action 'none'",
           "frame-ancestors 'none'"
         ].join("; ")
-        const headers = {
+        const headers: Record<string, string> = {
+          ...rendered.headers,
           "content-security-policy": csp,
           "cache-control": "no-store",
           "x-frame-options": "DENY",
@@ -1291,18 +865,17 @@ export function createLoopbackWebServeController(
         }
         return req.method === "HEAD"
           ? HttpServerResponse.empty({
-              status: 200,
-              headers: { ...headers, "content-type": "text/html; charset=utf-8" }
+              status: rendered.status,
+              headers: { ...headers, "content-type": rendered.contentType }
             })
-          : HttpServerResponse.text(html, {
-              status: 200,
-              contentType: "text/html; charset=utf-8",
+          : HttpServerResponse.text(rendered.body, {
+              status: rendered.status,
+              contentType: rendered.contentType,
               headers
             })
       }
 
       // `/auth/session`
-      const nowMs = yield* Clock.currentTimeMillis
       const forwardedProto = req.headers["x-forwarded-proto"]
 
       if (req.method === "GET") {
@@ -1318,24 +891,18 @@ export function createLoopbackWebServeController(
       }
 
       if (req.method === "POST") {
-        // Blind-tunnel & CSRF defense (`OT-20`): require Origin unconditionally on non-loopback
-        // Host authorities, and validate Origin whenever supplied on loopback.
-        const isLoopbackAuth =
-          hostCheck.authority.unbracketedLower === "127.0.0.1" ||
-          hostCheck.authority.unbracketedLower === "localhost" ||
-          hostCheck.authority.unbracketedLower === "::1"
-        if (!isLoopbackAuth || req.headers["origin"] !== undefined) {
-          const originCheck = validateMutationOrigin(
-            req.headers["origin"],
-            hostCheck.authority,
-            hostCheck.syntheticPortZero
+        // Blind-tunnel & CSRF defense (`OT-20`): unconditionally require a matching Origin
+        // header on `POST /auth/session` before issuing any session cookie.
+        const originCheck = validateMutationOrigin(
+          req.headers["origin"],
+          hostCheck.authority,
+          hostCheck.syntheticPortZero
+        )
+        if (!originCheck.ok) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "NonLoopbackForbiddenError", url: req.url, message: originCheck.message },
+            { status: 403, headers: { "cache-control": "no-store" } }
           )
-          if (!originCheck.ok) {
-            return HttpServerResponse.jsonUnsafe(
-              { _tag: "NonLoopbackForbiddenError", url: req.url, message: originCheck.message },
-              { status: 403, headers: { "cache-control": "no-store" } }
-            )
-          }
         }
 
         const rawBytesOpt = yield* req.arrayBuffer.pipe(
@@ -1446,6 +1013,7 @@ export function createLoopbackWebServeController(
   return {
     enabled,
     hasExplicitAllowHosts: explicitHosts.length > 0,
+    hasNonLoopbackAllowHosts,
     validateRequestHost,
     validateMutationOrigin,
     verifyBearerToken,

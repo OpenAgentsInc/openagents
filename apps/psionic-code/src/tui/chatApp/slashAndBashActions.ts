@@ -259,16 +259,64 @@ export function createChatAppActionHandlers(
         }
         let loggedIn = false
         await runBusyTask(
-          "Starting OpenAgents browser login…",
+          "Starting OpenAgents login…",
           async () => {
+            const {
+              isHeadlessOrSshEnv,
+              pollDaemonCloudAuthAttempt,
+              resolveActiveDaemonEndpoint,
+              startDaemonCloudAuth
+            } = await import("../daemonSetupClient.ts")
+            const sshOrHeadless = isHeadlessOrSshEnv(process.env)
+            const bridge = ctx.getActiveServerBridge()
+            const daemonEp = await resolveActiveDaemonEndpoint({
+              noDaemon: Boolean(bridge?.inProcess)
+            })
+            if (sshOrHeadless && daemonEp) {
+              const attempt = await startDaemonCloudAuth(daemonEp, {
+                method: "device_code",
+                provider: action.provider,
+                openBrowser: false
+              })
+              if (attempt && attempt.status === "pending") {
+                const verifyUrl = attempt.verificationUri ?? attempt.authorizeUrl ?? ""
+                const codeNote = attempt.userCode ? `\nCode: ${attempt.userCode}` : ""
+                transcript.appendNotice(
+                  `SSH / headless session detected — RFC 8628 Device Flow:\nURL:  ${verifyUrl}${codeNote}\nWaiting for approval (or use /login email <you@domain.com>)…`,
+                  ctx.getTheme().feedback.info
+                )
+                chrome.updateSpinnerVerb("Waiting for device approval…")
+                const pollMs = Math.max(1_500, (attempt.pollIntervalSeconds ?? 3) * 1_000)
+                const deadline = Date.now() + (attempt.expiresInSeconds ?? 300) * 1_000
+                while (Date.now() < deadline && !ctx.isClosing()) {
+                  await new Promise((r) => setTimeout(r, pollMs))
+                  const next = await pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId)
+                  if (!next) break
+                  if (next.status === "completed") {
+                    loggedIn = true
+                    transcript.appendNotice(
+                      `Logged in as ${next.email || "OpenAgents user"}. Refreshing cloud models…`,
+                      ctx.getTheme().feedback.success
+                    )
+                    const curMode = ctx.getActiveMode()
+                    await hooks.refreshSelection(curMode === "local" ? "auto" : curMode)
+                    return
+                  }
+                  if (next.status === "failed" || next.status === "expired") {
+                    throw new Error(next.error ?? `Device login ${next.status}`)
+                  }
+                }
+              }
+            }
             const { loginWithBrowserOAuth } = await import("../../auth/openagentsAuth.ts")
             const auth = await uiEffectRunner.run(
               "auth.browserOAuth",
               loginWithBrowserOAuth({
                 provider: action.provider,
+                openBrowser: !sshOrHeadless,
                 onUrlReady: (url, opened) => {
                   transcript.appendNotice(
-                    `${opened ? "Opened OpenAgents login in your browser.\nURL: " : "Open this URL in your browser to log in:\n"}${url}\nWaiting for browser approval…`,
+                    `${opened ? "Opened OpenAgents login in your browser.\nURL: " : `${sshOrHeadless ? "SSH / headless session — open" : "Open"} this URL in your browser to log in:\n`}${url}\nWaiting for browser approval…`,
                     ctx.getTheme().feedback.info
                   )
                   chrome.updateSpinnerVerb("Waiting for browser approval…")

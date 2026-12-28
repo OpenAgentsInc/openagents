@@ -236,6 +236,8 @@ export function mountCoreWave3Modal(
               : undefined
 
       let unsubscribeUpdates: (() => void) | undefined
+      let activeDaemonJobId: string | undefined
+      const daemonStreamAbort = new AbortController()
       const refreshCatalogInto = async (
         ctrl: import("../modals/modelsManagerModal.ts").ModelsManagerModalController,
         statusMessage?: string,
@@ -259,6 +261,7 @@ export function mountCoreWave3Modal(
         initialModelId,
         onCommand: async (cmd, ctrl) => {
           if (cmd.type === "close") {
+            daemonStreamAbort.abort()
             unsubscribeUpdates?.()
             unsubscribeUpdates = undefined
             redraw()
@@ -292,6 +295,16 @@ export function mountCoreWave3Modal(
               return
             }
             if (cmd.type === "download-or-resume") {
+              const daemonMod = await import("../daemonSetupClient.ts")
+              const daemonEp = await daemonMod.resolveActiveDaemonEndpoint({ homeDir })
+              if (daemonEp) {
+                if (activeDaemonJobId) {
+                  await daemonMod.controlDaemonLocalJob(daemonEp, activeDaemonJobId, "resume")
+                } else {
+                  const res = await daemonMod.startDaemonLocalQuickstart(daemonEp, { packId: cmd.modelId })
+                  if (res.job) activeDaemonJobId = res.job.jobId
+                }
+              }
               mgr.startBackgroundModelPackDownload(cmd.modelId, {
                 homeDir,
                 onCompleted: async () => {
@@ -307,6 +320,11 @@ export function mountCoreWave3Modal(
               return
             }
             if (cmd.type === "pause-download") {
+              const daemonMod = await import("../daemonSetupClient.ts")
+              const daemonEp = await daemonMod.resolveActiveDaemonEndpoint({ homeDir })
+              if (daemonEp && activeDaemonJobId) {
+                await daemonMod.controlDaemonLocalJob(daemonEp, activeDaemonJobId, "pause")
+              }
               mgr.pauseBackgroundModelDownload(cmd.modelId)
               await refreshCatalogInto(
                 ctrl,
@@ -393,6 +411,29 @@ export function mountCoreWave3Modal(
           lastTick = now
           void refreshCatalogInto(controller)
         })
+      })
+      void import("../daemonSetupClient.ts").then(async (daemonMod) => {
+        const daemonEp = await daemonMod.resolveActiveDaemonEndpoint({ homeDir })
+        if (!daemonEp || daemonStreamAbort.signal.aborted) return
+        const st = await daemonMod.fetchDaemonSetupStatus(daemonEp)
+        if (st?.activeJob) {
+          activeDaemonJobId = st.activeJob.jobId
+          await daemonMod.streamDaemonLocalJobEvents(
+            daemonEp,
+            st.activeJob.jobId,
+            (job) => {
+              activeDaemonJobId = job.jobId
+              const mbps = (job.speedBytesPerSec / (1024 * 1024)).toFixed(1)
+              const eta = job.etaSeconds !== undefined ? ` · ${job.etaSeconds}s left` : ""
+              controller.setStatus(
+                `[${job.stage.toUpperCase()}] ${job.percent.toFixed(0)}% · ${mbps} MB/s${eta} (${job.status})`,
+                job.status === "failed" ? "error" : job.status === "paused" ? "warning" : "info"
+              )
+              redraw()
+            },
+            daemonStreamAbort.signal
+          )
+        }
       })
 
       const wrappedDescriptor: typeof descriptor = {

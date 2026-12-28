@@ -529,7 +529,7 @@ async function runChatOrPrint(
               runPromiseInScope((await import("./modes/authCli.ts")).runLoginCliEffect(opts))
           : undefined
       const onboarding = await runFirstRunOnboarding({
-        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined,
+        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined, noDaemon: parsed.standalone, daemonDir: parsed.daemonDir,
         runCloudLoginFn
       })
       if (onboarding.action === "cancelled") {
@@ -738,7 +738,7 @@ const modelsSubHandler = (subPath: ReadonlyArray<string>) =>
   routeHandler(subPath, async (p) =>
     (await import("./modes/setupCli.ts")).runModelsCli({
       subcommand: p.modelsSubcommand,
-      packId: p.modelsPackId
+      packId: p.modelsPackId, noDaemon: p.standalone, daemonDir: p.daemonDir
     })
   )
 const providerSubHandler = (subPath: ReadonlyArray<string>) =>
@@ -899,7 +899,7 @@ export const Handlers = Runtime.handlers(Commands, {
             : undefined
         const outcome = yield* Effect.promise(async () =>
           (await import("./modes/setupCli.ts")).runFirstRunOnboarding({
-            force: true,
+            force: true, noDaemon: p.standalone, daemonDir: p.daemonDir,
             requestedMode: p.explicitMode ? p.executionMode : undefined,
             runCloudLoginFn
           })
@@ -949,7 +949,7 @@ export const Handlers = Runtime.handlers(Commands, {
               email: p.email,
               provider: p.oauthProvider,
               apiKey: p.apiKey,
-              noBrowser: p.noBrowser
+              noBrowser: p.noBrowser, noDaemon: p.standalone, daemonDir: p.daemonDir
             })
           })
         ),
@@ -1386,7 +1386,8 @@ function buildCliEffect(
       state.code = 2
       return
     }
-    const normalized = state.profiler.measureSync("parse-args", () => normalizeCliArgv(argv))
+    const normalizedRaw = state.profiler.measureSync("parse-args", () => normalizeCliArgv(argv))
+    const normalized = normalizedRaw[0] === "models" && normalizedRaw[1] === "quickstart" ? ["models", "install", "quickstart", ...normalizedRaw.slice(2)] : normalizedRaw
     yield* Runtime.runWith(Commands, Handlers, {
       version: PSIONIC_CODE_VERSION,
       renderErrors: true

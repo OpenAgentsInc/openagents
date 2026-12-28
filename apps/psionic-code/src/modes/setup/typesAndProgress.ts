@@ -106,7 +106,7 @@ export function needsFirstRunOnboarding(options: FirstRunCheckOptions = {}): boo
   }
 
   const prefs = readStoredPreferences(homeDir)
-  if (prefs?.onboardingCompleted === true) {
+  if (prefs?.onboardingCompleted === true || prefs?.firstRunSkipped === true) {
     return false
   }
 
@@ -273,6 +273,8 @@ export interface CreateOnboardingWizardOptions {
 
 export interface RunFirstRunOnboardingOptions {
   readonly force?: boolean | undefined
+  readonly noDaemon?: boolean | undefined
+  readonly daemonDir?: string | undefined
   readonly requestedMode?: ExecutionMode | undefined
   readonly homeDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined

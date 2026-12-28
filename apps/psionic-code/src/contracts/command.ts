@@ -106,7 +106,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description:
       "Open Local Models Manager (load, unload, download, resume partial, upgrade, re-verify, delete)",
     argumentHint: "[status|upgrade|ignore|reset]",
-    aliases: ["upgrade-model", "model-upgrade"],
+    aliases: ["local-models", "upgrade-model", "model-upgrade"],
     submitImmediately: true,
     modal: "models"
   },
