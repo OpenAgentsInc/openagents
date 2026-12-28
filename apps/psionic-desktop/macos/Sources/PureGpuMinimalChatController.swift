@@ -336,8 +336,19 @@ extension PureGpuDesktopEngine {
             replayFullOnboardingToMinimalChat()
             return
         }
+        tbenchWorkbench.close()
+        slashMenu.close()
+        zeronSuite.cmdOpen = false
+        zeronSuite.diffOpen = false
+        minimalChat.zeronAddMenuOpen = false
+        minimalChat.zeronModelMenuOpen = false
+        minimalChat.zeronContextHoverOpen = false
+        minimalChat.zeronRepoMenuOpen = false
         composerText = ""
+        composerSelectionUtf16 = NSRange(location: 0, length: 0)
         composerSuggestion = ""
+        isComposerFocused = true
+        minimalChat.needsInitialFocus = true
         minimalChat.messages.removeAll(keepingCapacity: true)
         minimalChat.parsedLiveCache.removeAll(keepingCapacity: true)
         minimalChat.tableLayoutCache.removeAll(keepingCapacity: true)

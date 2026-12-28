@@ -211,7 +211,17 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         } else if composerField.frame.isEmpty {
             composerField.frame = NSRect(x: 24, y: max(0, bounds.height - 84), width: max(200, bounds.width - 48), height: 28)
         }
+        if composerField.stringValue != engine.composerText {
+            composerField.stringValue = engine.composerText
+        }
         window?.makeFirstResponder(composerField)
+        let endLoc = (engine.composerText as NSString).length
+        if let editor = composerField.currentEditor() as? NSTextView {
+            if editor.string != engine.composerText {
+                editor.string = engine.composerText
+            }
+            editor.setSelectedRange(NSRange(location: endLoc, length: 0))
+        }
         engine.isComposerFocused = true
         engine.minimalChat.needsInitialFocus = false
     }
@@ -235,9 +245,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             composerField.frame = r
         }
         if engine.activeScreen == .minimalChat && engine.minimalChat.needsInitialFocus {
-            engine.minimalChat.needsInitialFocus = false
-            window?.makeFirstResponder(composerField)
-            engine.isComposerFocused = true
+            focusComposerImmediately()
         }
     }
 
@@ -350,7 +358,9 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let hit = engine.handleMouseUp(at: pt)
         engine.handleMouseMoved(at: pt)
         updateCursor(for: engine.currentHoveredHit)
-        if (hit == .sendButton || { if case .zeronSlashCommandRow = hit { return true }; return false }()) && prevComposer != engine.composerText {
+        if engine.minimalChat.needsInitialFocus {
+            focusComposerImmediately()
+        } else if (hit == .sendButton || { if case .zeronSlashCommandRow = hit { return true }; return false }()) && prevComposer != engine.composerText {
             composerField.stringValue = engine.composerText
             let endLoc = (engine.composerText as NSString).length
             if let editor = composerField.currentEditor() as? NSTextView {
@@ -541,10 +551,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         switch chars {
         case "n":
             if engine.activeScreen == .minimalChat {
+                wakeMetalLoop()
                 engine.startNewLiveMinimalChatSession()
+                focusComposerImmediately()
                 return true
             }
             if engine.liveZeratulEnabled {
+                wakeMetalLoop()
+                engine.composerText = ""
+                focusComposerImmediately()
                 Task { @MainActor [weak self] in
                     await self?.engine.createFreshZeratulSession(andSendPrompt: nil)
                 }
@@ -1954,10 +1969,17 @@ Verify your output passes all checks before finishing.
             liveMc.handleComposerTextChangedForTBench()
             let slashMenuOk = slashOpenAllOk && slashRectOk && slashMoveOk && slashFilterOk && slashFillOk
 
+            // Verify starting a new chat clears draft, closes overlays, and requests immediate composer focus
+            liveMc.isComposerFocused = false
+            liveMc.minimalChat.needsInitialFocus = false
+            liveMc.syncComposerState(text: "stale draft", selection: NSRange(location: 11, length: 0), focused: false)
+            liveMc.startNewLiveMinimalChatSession()
+            let newChatFocusOk = liveMc.composerText.isEmpty && liveMc.isComposerFocused && liveMc.minimalChat.needsInitialFocus && !liveMc.slashMenu.isOpen && !liveMc.tbenchWorkbench.isOpen
+
             if !outTBenchPickerPng.isEmpty, let tbRender {
                 try? writeBGRA8ToPNG(rawBGRA: tbRender.rawBGRA, widthPx: tbRender.widthPx, heightPx: tbRender.heightPx, outPath: outTBenchPickerPng)
             }
-            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefScrollOk && briefToggleOk && slashMenuOk && (tbRender != nil)
+            liveMinimalOk = liveMinimalOk && tbPickerOk && outsideDismissOk && briefScrollOk && briefToggleOk && slashMenuOk && newChatFocusOk && (tbRender != nil)
         }
 
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk

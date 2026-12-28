@@ -1035,6 +1035,13 @@ void DesktopEngine::enableLiveZeratul() {
 void DesktopEngine::startFreshLiveSession() {
     client_.stopLogStream();
     client_.stopDirectStream();
+    zeronSuite_.cmdOpen = false;
+    zeronSuite_.diffOpen = false;
+    slashMenuOpen_ = false;
+    slashPopoverRect_ = {};
+    composerClear();
+    composerFocused_ = true;
+    lastCaretActivityAt_ = simClock_;
     zeratulItems_.clear();
     lastDaemonSeq_ = 0;
     zeratulTurnStatus_ = "idle";
