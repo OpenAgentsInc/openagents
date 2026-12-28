@@ -1,6 +1,8 @@
 // Wave TD-3 (#15152): Thin Linux FreeType2 R8 Shelf-Packed Glyph Atlas & UTF-8 Advance Callback.
 // Platform hardware/font plumbing ONLY — zero UI state, layout, or business logic.
 
+#include "GlyphAtlas.hpp"
+
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #include <GL/glext.h>
@@ -8,6 +10,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_MULTIPLE_MASTERS_H
+#include FT_OUTLINE_H
 
 #include <algorithm>
 #include <cmath>
@@ -21,13 +24,6 @@
 #include <vector>
 
 namespace psionic {
-
-struct AtlasGlyphEntry {
-    float uv[4]{};
-    float sizePt[2]{};
-    float bearingPt[2]{};
-    float advancePt = 0.0f;
-};
 
 struct FaceSpec {
     float sizePt;
@@ -166,9 +162,10 @@ struct LinuxGlyphAtlas {
         }
     }
 
-    const AtlasGlyphEntry &entry(uint32_t cp, uint32_t styleId) {
+    const AtlasGlyphEntry &entry(uint32_t cp, uint32_t styleId, uint32_t subpixelBin = 0u) {
         uint32_t sid = styleId < 9u ? styleId : 2u;
-        uint64_t key = (static_cast<uint64_t>(sid) << 32) | static_cast<uint64_t>(cp);
+        uint32_t bin = subpixelBin < kGlyphSubpixelBins ? subpixelBin : (kGlyphSubpixelBins - 1u);
+        uint64_t key = glyph_atlas_make_key(sid, cp, bin);
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
 
@@ -183,9 +180,24 @@ struct LinuxGlyphAtlas {
         else if (gi == 0 && cp == 0x2022u) gi = FT_Get_Char_Index(face, '*');
         else if (gi == 0 && cp == 0x2014u) gi = FT_Get_Char_Index(face, '-');
 
-        if (FT_Load_Glyph(face, gi, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL) != 0) {
-            e.advancePt = kFaceSpecs[sid].sizePt * 0.55f;
-            return cache.emplace(key, e).first->second;
+        if (bin == 0u) {
+            if (FT_Load_Glyph(face, gi, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL) != 0) {
+                e.advancePt = kFaceSpecs[sid].sizePt * 0.55f;
+                return cache.emplace(key, e).first->second;
+            }
+        } else {
+            if (FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL) != 0) {
+                e.advancePt = kFaceSpecs[sid].sizePt * 0.55f;
+                return cache.emplace(key, e).first->second;
+            }
+            if (face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+                // Translate outline by `bin * 0.25 px` in FreeType 26.6 fixed-point coordinates (`16 == 0.25 * 64`).
+                FT_Outline_Translate(&face->glyph->outline, static_cast<FT_Pos>(bin) * 16, 0);
+            }
+            if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0) {
+                e.advancePt = kFaceSpecs[sid].sizePt * 0.55f;
+                return cache.emplace(key, e).first->second;
+            }
         }
         FT_GlyphSlot g = face->glyph;
         int bw = static_cast<int>(g->bitmap.width);
@@ -309,13 +321,14 @@ float glyph_atlas_measure_utf8(void *ctx, uint32_t styleId, const uint8_t *ptr, 
     return a ? a->measureAdvance(styleId, ptr, len) : 0.0f;
 }
 
-size_t glyph_atlas_rasterize_run(
+size_t glyph_atlas_rasterize_run_subpixel(
     void *raw,
     uint32_t styleId,
     const uint8_t *utf8,
     size_t len,
     float xPt,
     float baseYPt,
+    uint32_t subpixelBin,
     const float color[4],
     const float clip[4],
     float *outQuadsF32,
@@ -328,7 +341,7 @@ size_t glyph_atlas_rasterize_run(
     float penX = xPt;
     while (pos < len && written < maxQuads) {
         uint32_t cp = decodeUtf8(utf8, len, pos);
-        const auto &e = a->entry(cp, styleId);
+        const auto &e = a->entry(cp, styleId, subpixelBin);
         if (e.sizePt[0] > 0.1f && e.sizePt[1] > 0.1f) {
             float *dst = outQuadsF32 + written * 16;
             dst[0] = penX + e.bearingPt[0];
@@ -343,6 +356,23 @@ size_t glyph_atlas_rasterize_run(
         penX += e.advancePt;
     }
     return written;
+}
+
+size_t glyph_atlas_rasterize_run(
+    void *raw,
+    uint32_t styleId,
+    const uint8_t *utf8,
+    size_t len,
+    float xPt,
+    float baseYPt,
+    const float color[4],
+    const float clip[4],
+    float *outQuadsF32,
+    size_t maxQuads
+) {
+    return glyph_atlas_rasterize_run_subpixel(
+        raw, styleId, utf8, len, xPt, baseYPt, 0u, color, clip, outQuadsF32, maxQuads
+    );
 }
 
 } // namespace psionic

@@ -19,9 +19,18 @@ final class Cui3dGlyphAtlas {
         case monoStat = 8      // Psionic Mono 11.0pt wght=490
     }
 
+    static let subpixelBinCount: Int = 4
+
     struct GlyphKey: Hashable {
         let style: Style
         let scalar: UInt32
+        let subpixelBin: Int
+
+        init(style: Style, scalar: UInt32, subpixelBin: Int = 0) {
+            self.style = style
+            self.scalar = scalar
+            self.subpixelBin = subpixelBin
+        }
     }
 
     struct GlyphEntry {
@@ -29,6 +38,21 @@ final class Cui3dGlyphAtlas {
         let sizePt: SIMD2<Float>
         let bearingPt: SIMD2<Float>
         let advancePt: Float
+        let isColor: Bool
+
+        init(
+            uvRect: SIMD4<Float>,
+            sizePt: SIMD2<Float>,
+            bearingPt: SIMD2<Float>,
+            advancePt: Float,
+            isColor: Bool = false
+        ) {
+            self.uvRect = uvRect
+            self.sizePt = sizePt
+            self.bearingPt = bearingPt
+            self.advancePt = advancePt
+            self.isColor = isColor
+        }
     }
 
     let atlasSize: Int = 1024
@@ -47,7 +71,9 @@ final class Cui3dGlyphAtlas {
     private var cursorY: Int = 2
     private var shelfH: Int = 0
     private var scratch: [UInt8]
+    private var colorScratch: [UInt8] = []
     private let graySpace = CGColorSpaceCreateDeviceGray()
+    private let rgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     var glyphCount: Int { cache.count }
     var fillPercent: Int {
@@ -133,22 +159,54 @@ final class Cui3dGlyphAtlas {
         return created
     }
 
-    func entry(for scalar: Unicode.Scalar, style: Style) -> GlyphEntry {
-        let key = GlyphKey(style: style, scalar: scalar.value)
+    /// Quantizes a fractional physical-pixel X position into 4 subpixel buckets `0..<4`
+    /// (matching `subpixel_quantize_bin` in `runtime/local/ui/ui3d/odometer.coax`).
+    static func subpixelBin(forXPt xPt: Float, dpr: CGFloat) -> Int {
+        guard xPt.isFinite, dpr.isFinite, dpr > 0 else { return 0 }
+        let px = Double(xPt) * Double(dpr)
+        let frac = px - floor(px)
+        return max(0, min(Int(floor(frac * 4.0)), subpixelBinCount - 1))
+    }
+
+    private static func isColorEmojiScalar(_ value: UInt32) -> Bool {
+        if value >= 0x1F000 { return true }
+        // Emoji presentation variation selector (`U+FE0F`) and common dingbat/symbol emoji blocks.
+        if value == 0xFE0F || (value >= 0x2600 && value <= 0x27BF) { return true }
+        return false
+    }
+
+    func entry(for scalar: Unicode.Scalar, style: Style, subpixelBin: Int = 0) -> GlyphEntry {
+        let bin = max(0, min(subpixelBin, Self.subpixelBinCount - 1))
+        let key = GlyphKey(style: style, scalar: scalar.value, subpixelBin: bin)
         if let existing = cache[key] { return existing }
 
-        let ctFont = font(for: style)
+        let baseFont = font(for: style)
+        var drawFont = baseFont
         let str = String(scalar)
         let utf16 = Array(str.utf16)
         var glyphs = [CGGlyph](repeating: 0, count: utf16.count)
-        let ok = CTFontGetGlyphsForCharacters(ctFont, utf16, &glyphs, utf16.count)
+        var ok = CTFontGetGlyphsForCharacters(drawFont, utf16, &glyphs, utf16.count)
+
+        let scalarLooksEmoji = Self.isColorEmojiScalar(scalar.value)
+        if !ok || scalarLooksEmoji {
+            let fallbackFont = CTFontCreateForString(baseFont, str as CFString, CFRange(location: 0, length: utf16.count))
+            var fallbackGlyphs = [CGGlyph](repeating: 0, count: utf16.count)
+            if CTFontGetGlyphsForCharacters(fallbackFont, utf16, &fallbackGlyphs, utf16.count) {
+                drawFont = fallbackFont
+                glyphs = fallbackGlyphs
+                ok = true
+            }
+        }
+
+        let isColor = ok && (CTFontGetSymbolicTraits(drawFont).contains(.traitColorGlyphs) || scalarLooksEmoji)
+
         var adv = CGSize.zero
         if ok && !glyphs.isEmpty {
-            CTFontGetAdvancesForGlyphs(ctFont, .horizontal, glyphs, &adv, 1)
+            CTFontGetAdvancesForGlyphs(drawFont, .horizontal, glyphs, &adv, 1)
         }
         var bbox = CGRect.zero
         if ok && !glyphs.isEmpty {
-            CTFontGetBoundingRectsForGlyphs(ctFont, .horizontal, glyphs, &bbox, 1)
+            CTFontGetBoundingRectsForGlyphs(drawFont, .horizontal, glyphs, &bbox, 1)
         }
 
         if !ok || glyphs.isEmpty || bbox.width <= 0.05 || bbox.height <= 0.05 {
@@ -156,21 +214,29 @@ final class Cui3dGlyphAtlas {
                 uvRect: .zero,
                 sizePt: .zero,
                 bearingPt: .zero,
-                advancePt: Float(max(adv.width, scalar.value == 32 ? 4.0 : 0.0))
+                advancePt: Float(max(adv.width, scalar.value == 32 ? 4.0 : 0.0)),
+                isColor: false
             )
             cache[key] = empty
             return empty
         }
 
+        let xOffsetPt = CGFloat(bin) * 0.25 / dpr
         let padPx = 2
         let minXPx = Int(floor(bbox.minX * dpr)) - padPx
-        let maxXPx = Int(ceil(bbox.maxX * dpr)) + padPx
+        let maxXPx = Int(ceil(bbox.maxX * dpr)) + padPx + (bin > 0 ? 1 : 0)
         let minYPx = Int(floor(bbox.minY * dpr)) - padPx
         let maxYPx = Int(ceil(bbox.maxY * dpr)) + padPx
         let gw = max(maxXPx - minXPx, 1)
         let gh = max(maxYPx - minYPx, 1)
         if gw > 152 || gh > 152 {
-            let fallback = GlyphEntry(uvRect: .zero, sizePt: .zero, bearingPt: .zero, advancePt: Float(adv.width))
+            let fallback = GlyphEntry(
+                uvRect: .zero,
+                sizePt: .zero,
+                bearingPt: .zero,
+                advancePt: Float(adv.width),
+                isColor: isColor
+            )
             cache[key] = fallback
             return fallback
         }
@@ -181,7 +247,13 @@ final class Cui3dGlyphAtlas {
             shelfH = 0
         }
         if cursorY + gh + 2 > atlasSize {
-            let full = GlyphEntry(uvRect: .zero, sizePt: .zero, bearingPt: .zero, advancePt: Float(adv.width))
+            let full = GlyphEntry(
+                uvRect: .zero,
+                sizePt: .zero,
+                bearingPt: .zero,
+                advancePt: Float(adv.width),
+                isColor: isColor
+            )
             cache[key] = full
             return full
         }
@@ -191,37 +263,95 @@ final class Cui3dGlyphAtlas {
         cursorX += gw + 2
         shelfH = max(shelfH, gh)
 
-        scratch.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress else { return }
-            memset(ptr, 0, gw * gh)
-            guard let ctx = CGContext(
-                data: ptr,
-                width: gw,
-                height: gh,
-                bitsPerComponent: 8,
-                bytesPerRow: gw,
-                space: graySpace,
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            ) else { return }
-            ctx.setShouldAntialias(true)
-            ctx.setAllowsAntialiasing(true)
-            ctx.setShouldSmoothFonts(false)
-            ctx.setFillColor(gray: 1.0, alpha: 1.0)
-            ctx.scaleBy(x: dpr, y: dpr)
+        if isColor {
+            let needed = gw * gh * 4
+            if colorScratch.count < needed {
+                colorScratch = [UInt8](repeating: 0, count: max(needed, 160 * 160 * 4))
+            }
+            colorScratch.withUnsafeMutableBytes { raw in
+                guard let ptr = raw.baseAddress else { return }
+                memset(ptr, 0, needed)
+                let bgraInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+                guard let ctx = CGContext(
+                    data: ptr,
+                    width: gw,
+                    height: gh,
+                    bitsPerComponent: 8,
+                    bytesPerRow: gw * 4,
+                    space: rgbSpace,
+                    bitmapInfo: bgraInfo
+                ) else { return }
+                ctx.setShouldAntialias(true)
+                ctx.setAllowsAntialiasing(true)
+                ctx.setShouldSmoothFonts(false)
+                ctx.interpolationQuality = .high
+                ctx.scaleBy(x: dpr, y: dpr)
 
-            var pos = CGPoint(
-                x: -CGFloat(minXPx) / dpr,
-                y: -CGFloat(minYPx) / dpr
-            )
-            CTFontDrawGlyphs(ctFont, glyphs, &pos, 1, ctx)
+                var pos = CGPoint(
+                    x: -CGFloat(minXPx) / dpr + xOffsetPt,
+                    y: -CGFloat(minYPx) / dpr
+                )
+                CTFontDrawGlyphs(drawFont, glyphs, &pos, 1, ctx)
 
-            // Sync into Coax `hud_glyph.metallib` packed `1024x1024` R8-in-RGBA8 `u32` storage buffer (zero bilinear halo)
-            let srcBytes = ptr.assumingMemoryBound(to: UInt8.self)
-            for row in 0..<gh {
-                let dstRow = (oy + row) * atlasSize + ox
-                let srcRow = row * gw
-                for col in 0..<gw {
-                    u32Ptr[dstRow + col] = UInt32(srcBytes[srcRow + col])
+                // Pack BGRA8 premultiplied raster into Coax `hud_glyph.metallib` straight RGBA8 `u32` buffer
+                // (low byte = R, byte 1 = G, byte 2 = B, byte 3 = A).
+                let srcBytes = ptr.assumingMemoryBound(to: UInt8.self)
+                for row in 0..<gh {
+                    let dstRow = (oy + row) * atlasSize + ox
+                    let srcRow = row * gw * 4
+                    for col in 0..<gw {
+                        let base = srcRow + col * 4
+                        let a = Int(srcBytes[base + 3])
+                        if a == 0 {
+                            u32Ptr[dstRow + col] = 0
+                        } else if a == 255 {
+                            let r = max(1, Int(srcBytes[base + 2]))
+                            let g = max(1, Int(srcBytes[base + 1]))
+                            let b = max(1, Int(srcBytes[base]))
+                            u32Ptr[dstRow + col] = UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (255 << 24)
+                        } else {
+                            let half = a >> 1
+                            let r = max(1, min(255, (Int(srcBytes[base + 2]) * 255 + half) / a))
+                            let g = max(1, min(255, (Int(srcBytes[base + 1]) * 255 + half) / a))
+                            let b = max(1, min(255, (Int(srcBytes[base]) * 255 + half) / a))
+                            u32Ptr[dstRow + col] = UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
+                        }
+                    }
+                }
+            }
+        } else {
+            scratch.withUnsafeMutableBytes { raw in
+                guard let ptr = raw.baseAddress else { return }
+                memset(ptr, 0, gw * gh)
+                guard let ctx = CGContext(
+                    data: ptr,
+                    width: gw,
+                    height: gh,
+                    bitsPerComponent: 8,
+                    bytesPerRow: gw,
+                    space: graySpace,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                ) else { return }
+                ctx.setShouldAntialias(true)
+                ctx.setAllowsAntialiasing(true)
+                ctx.setShouldSmoothFonts(false)
+                ctx.setFillColor(gray: 1.0, alpha: 1.0)
+                ctx.scaleBy(x: dpr, y: dpr)
+
+                var pos = CGPoint(
+                    x: -CGFloat(minXPx) / dpr + xOffsetPt,
+                    y: -CGFloat(minYPx) / dpr
+                )
+                CTFontDrawGlyphs(drawFont, glyphs, &pos, 1, ctx)
+
+                // Sync into Coax `hud_glyph.metallib` packed `1024x1024` R8-in-RGBA8 `u32` storage buffer (zero bilinear halo)
+                let srcBytes = ptr.assumingMemoryBound(to: UInt8.self)
+                for row in 0..<gh {
+                    let dstRow = (oy + row) * atlasSize + ox
+                    let srcRow = row * gw
+                    for col in 0..<gw {
+                        u32Ptr[dstRow + col] = UInt32(srcBytes[srcRow + col])
+                    }
                 }
             }
         }
@@ -240,7 +370,8 @@ final class Cui3dGlyphAtlas {
                 Float(CGFloat(minXPx) / dpr),
                 Float(CGFloat(maxYPx) / dpr)
             ),
-            advancePt: Float(adv.width)
+            advancePt: Float(adv.width),
+            isColor: isColor
         )
         cache[key] = entry
         return entry

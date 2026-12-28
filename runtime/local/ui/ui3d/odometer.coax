@@ -1,0 +1,518 @@
+// Workstream 6 (#15157): Subpixel Spring Typography (`TextRun.shifted` + `loose` + `fade_y`)
+// & Pure-Coax `Odometer` / `rolling_number` GPU Counter.
+//
+// Modeled on Blood `pkg/ui/gpu/abi.blood:244-258` and `pkg/ui/kit/rolling_number.blood`:
+//   - Zero `bool` fields in `@repr(C)` structs (E0707), zero implicit padding
+//   - Zero heap allocations (`#budget(heap_allocs = 0)`) on all hot-path kernels
+//   - 4-bin subpixel X quantization (`0..3`, quarter-pixel phases) during spring motion,
+//     snapping to exact `shift = 0, loose = 0, subpixel_bin_x = 0` at rest
+//   - Soft vertical clip feathering (`fade_y`) for tabular-mono odometer wheel drums
+
+#authority;
+#load "@coax/gpu/shader.coax";
+
+SUBPIXEL_BIN_COUNT  :: 4;
+SUBPIXEL_REST_EPS   :: 0.0005;
+ODOMETER_LAMBDA     :: 14.0;
+ODOMETER_SNAP_EPS   :: 0.001;
+ODOMETER_CARRY_EPS  :: 0.00048828125; // exact 1/2048 in binary f32
+ODOMETER_MAX_VALUE  :: 9999999.0;
+
+// 28 B (6 x f32 + 1 x u32, zero bool fields, zero padding)
+SubpixelRunShift :: struct {
+  rest_x_pt: f32;
+  rest_y_pt: f32;
+  shift_x_pt: f32;
+  shift_y_pt: f32;
+  loose: f32;
+  fade_y_pt: f32;
+  subpixel_bin_x: u32;
+}
+
+// 16 B (2 x u32 + 2 x f32, zero bool fields, zero padding)
+OdometerWheel :: struct {
+  current_digit: u32;
+  next_digit: u32;
+  offset_frac: f32;
+  reveal: f32;
+}
+
+odo_is_finite_f32 :: (x: f32) -> bool #pure #budget(heap_allocs = 0) {
+  return x == x && x > -3.4e38 && x < 3.4e38; // mutant: equivalent // +-3.4e38 exceeds max finite UI coordinate; +-Inf fails both < and <=
+}
+
+odo_finite_or :: (x: f32, fallback: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if !odo_is_finite_f32(x) {
+    return fallback;
+  }
+  return x;
+}
+
+odo_clamp_finite_f32 :: (x: f32, lo: f32, hi: f32, fallback: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if !odo_is_finite_f32(x) {
+    return fallback;
+  }
+  return clamp_f32(x, lo, hi);
+}
+
+// Quantizes a fractional physical-pixel X phase `frac` into 4 subpixel buckets `0..3`
+// (`floor(frac * 4)`), matching macOS CoreText & Linux FreeType2 4-bin atlases.
+subpixel_quantize_bin :: (frac: f32) -> u32 #pure #budget(heap_allocs = 0) {
+  if !odo_is_finite_f32(frac) || frac < 0.25 {
+    return 0;
+  }
+  if frac < 0.5 {
+    return 1;
+  }
+  if frac < 0.75 {
+    return 2;
+  }
+  return 3;
+}
+
+// Computes rest-grid-snapped origin blended by `loose` in `[0, 1]` toward exact `(rest + shift)`
+// plus 4-bin subpixel X bucket `0..3`, snapping exact `shift = 0, loose = 0, bin = 0` at rest.
+subpixel_compute_shift :: (
+  rest_x: f32,
+  rest_y: f32,
+  dx: f32,
+  dy: f32,
+  loose: f32,
+  dpr: f32
+) -> SubpixelRunShift #pure #budget(heap_allocs = 0) {
+  safe_dpr := odo_clamp_finite_f32(dpr, 1.0, 4.0, 1.0);
+  safe_loose := odo_clamp_finite_f32(loose, 0.0, 1.0, 0.0);
+  rx := odo_finite_or(rest_x, 0.0);
+  ry := odo_finite_or(rest_y, 0.0);
+  sx := odo_finite_or(dx, 0.0);
+  sy := odo_finite_or(dy, 0.0);
+
+  rest_gx := floor(rx * safe_dpr + 0.5) / safe_dpr;
+  rest_gy := floor(ry * safe_dpr + 0.5) / safe_dpr;
+
+  if abs(sx) <= SUBPIXEL_REST_EPS && abs(sy) <= SUBPIXEL_REST_EPS {
+    return SubpixelRunShift.{
+      rest_x_pt = rest_gx,
+      rest_y_pt = rest_gy,
+      shift_x_pt = 0.0,
+      shift_y_pt = 0.0,
+      loose = 0.0,
+      fade_y_pt = 0.0,
+      subpixel_bin_x = 0
+    };
+  }
+
+  exact_x := rx + sx;
+  exact_y := ry + sy;
+  grid_x := floor(exact_x * safe_dpr + 0.5) / safe_dpr;
+  grid_y := floor(exact_y * safe_dpr + 0.5) / safe_dpr;
+
+  if safe_loose == 0.0 {
+    return SubpixelRunShift.{
+      rest_x_pt = rest_gx,
+      rest_y_pt = rest_gy,
+      shift_x_pt = grid_x - rest_gx,
+      shift_y_pt = grid_y - rest_gy,
+      loose = 0.0,
+      fade_y_pt = 0.0,
+      subpixel_bin_x = 0
+    };
+  }
+
+  draw_x := lerp_f32(grid_x, exact_x, safe_loose);
+  draw_y := lerp_f32(grid_y, exact_y, safe_loose);
+  px := draw_x * safe_dpr;
+  bin_x := subpixel_quantize_bin(px - floor(px));
+
+  return SubpixelRunShift.{
+    rest_x_pt = rest_gx,
+    rest_y_pt = rest_gy,
+    shift_x_pt = draw_x - rest_gx,
+    shift_y_pt = draw_y - rest_gy,
+    loose = safe_loose,
+    fade_y_pt = 0.0,
+    subpixel_bin_x = bin_x
+  };
+}
+
+// Soft vertical clip feathering in `[0, 1]` for rolling odometer drums and sliding text.
+// Returns exact sharp clip (`0.0` outside `[clip_y0, clip_y1]`, `1.0` inside) when `fade_y <= 0.0`.
+subpixel_vertical_fade :: (
+  frag_y: f32,
+  clip_y0: f32,
+  clip_y1: f32,
+  fade_y: f32
+) -> f32 #pure #budget(heap_allocs = 0) {
+  if !odo_is_finite_f32(frag_y)
+    || !odo_is_finite_f32(clip_y0)
+    || !odo_is_finite_f32(clip_y1)
+    || !odo_is_finite_f32(fade_y) {
+    return 0.0;
+  }
+  if clip_y1 <= clip_y0 || frag_y < clip_y0 || frag_y > clip_y1 {
+    return 0.0;
+  }
+  if fade_y <= 0.0 {
+    return 1.0;
+  }
+  edge_dist := min_f32(frag_y - clip_y0, clip_y1 - frag_y);
+  return smoothstep_f32(0.0, fade_y, edge_dist);
+}
+
+// Computes vertical feather height in points for an odometer wheel cell.
+// Matches Blood `rolling_number`: `min(max(0, 0.5*(h - 0.73*sz) - 0.5), max(0.12*sz, 2.5))`.
+odometer_compute_fade_pt :: (font_size_pt: f32, cell_h_pt: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if !odo_is_finite_f32(font_size_pt) || !odo_is_finite_f32(cell_h_pt) {
+    return 0.0;
+  }
+  if font_size_pt <= 0.0 {
+    return 0.0;
+  }
+  headroom := 0.5 * (cell_h_pt - 0.73 * font_size_pt) - 0.5;
+  lo := max_f32(0.0, headroom);
+  hi := max_f32(0.12 * font_size_pt, 2.5);
+  return min_f32(lo, hi);
+}
+
+// Frame-rate-independent exponential odometer counter step toward `target_value`.
+// Snaps immediately when `reduced_motion != 0` or within `ODOMETER_SNAP_EPS`.
+odometer_step_value :: (
+  cur_display: f32,
+  target_value: f32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #pure #budget(heap_allocs = 0) {
+  cur := odo_clamp_finite_f32(cur_display, 0.0, ODOMETER_MAX_VALUE, 0.0);
+  target := odo_clamp_finite_f32(target_value, 0.0, ODOMETER_MAX_VALUE, 0.0);
+
+  if reduced_motion != 0 {
+    return target;
+  }
+
+  safe_dt := odo_clamp_finite_f32(dt, 0.0, 0.25, 0.0);
+  if safe_dt <= 0.0 {
+    return cur;
+  }
+
+  if abs(target - cur) <= ODOMETER_SNAP_EPS {
+    return target;
+  }
+
+  alpha := 1.0 - exp(-ODOMETER_LAMBDA * safe_dt);
+  return lerp_f32(cur, target, alpha);
+}
+
+// Decomposes a non-negative counter into right-aligned decimal wheels (`out_wheels[cap - 1]` = ones)
+// with smooth cascade carry roll-over (`9 -> 10`, `99 -> 100`) and leading-digit reveal opacity.
+// Returns the number of active/visible wheels (`0` iff `out_wheels.count == 0`).
+odometer_decompose_wheels :: (
+  display_val: f32,
+  out_wheels: [] OdometerWheel
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cap := out_wheels.count;
+  if cap == 0 {
+    return 0;
+  }
+
+  for i: 0..<cap {
+    out_wheels[i] = OdometerWheel.{
+      current_digit = 0,
+      next_digit = 0,
+      offset_frac = 0.0,
+      reveal = 0.0
+    };
+  }
+
+  clamped := odo_clamp_finite_f32(display_val, 0.0, ODOMETER_MAX_VALUE, 0.0);
+  base_f := floor(clamped);
+  base_int := cast(u32)base_f;
+  frac := clamp_f32(clamped - base_f, 0.0, 0.999999);
+  if frac < ODOMETER_CARRY_EPS {
+    frac = 0.0;
+  }
+
+  rem := base_int;
+  carrying := frac > 0.0;
+  active_count: u32 = 0;
+
+  for p: 0..<cap {
+    slot := cap - 1 - p;
+    cur_d := rem % 10;
+    rem = rem / 10;
+
+    had_digit := p == 0 || cur_d > 0 || rem > 0;
+    if !had_digit && !carrying {
+      break;
+    }
+
+    wheel_off: f32 = 0.0;
+    next_d := cur_d;
+    next_carry := false;
+    if carrying {
+      wheel_off = frac;
+      next_d = (cur_d + 1) % 10;
+      if cur_d == 9 {
+        next_carry = true;
+      }
+    }
+
+    reveal_a: f32 = ifx had_digit then 1.0 else frac;
+
+    out_wheels[slot] = OdometerWheel.{
+      current_digit = cur_d,
+      next_digit = next_d,
+      offset_frac = wheel_off,
+      reveal = reveal_a
+    };
+    active_count = active_count + 1;
+    carrying = next_carry;
+  }
+
+  return active_count;
+}
+
+// ---- Exhaustive Zero-Alloc CPU Verification ----
+
+#test "ABI sizes, subpixel bin quantization, and SubpixelRunShift rest vs loose blending" #budget(heap_allocs = 0) {
+  #assert size_of(SubpixelRunShift) == 28;
+  #assert size_of(OdometerWheel) == 16;
+
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+  ninf_f := f32_from_bits(0xFF800000);
+
+  // Finite guards
+  #assert odo_is_finite_f32(0.0) && odo_is_finite_f32(-123.5);
+  #assert !odo_is_finite_f32(nan_f) && !odo_is_finite_f32(inf_f) && !odo_is_finite_f32(ninf_f);
+  #assert odo_finite_or(nan_f, 7.0) == 7.0 && odo_finite_or(3.5, 7.0) == 3.5;
+  #assert odo_clamp_finite_f32(nan_f, 1.0, 4.0, 2.0) == 2.0;
+  #assert odo_clamp_finite_f32(0.5, 1.0, 4.0, 2.0) == 1.0;
+  #assert odo_clamp_finite_f32(9.0, 1.0, 4.0, 2.0) == 4.0;
+
+  // 4-bin subpixel X quantization across boundaries + NaN/out-of-range
+  #assert subpixel_quantize_bin(nan_f) == 0;
+  #assert subpixel_quantize_bin(-0.25) == 0;
+  #assert subpixel_quantize_bin(0.0) == 0;
+  #assert subpixel_quantize_bin(0.249) == 0;
+  #assert subpixel_quantize_bin(0.25) == 1;
+  #assert subpixel_quantize_bin(0.499) == 1;
+  #assert subpixel_quantize_bin(0.50) == 2;
+  #assert subpixel_quantize_bin(0.749) == 2;
+  #assert subpixel_quantize_bin(0.75) == 3;
+  #assert subpixel_quantize_bin(0.999) == 3;
+  #assert subpixel_quantize_bin(1.5) == 3;
+
+  // At rest (exact 0 and sub-epsilon residual): exact shift=0, loose=0, bin=0, grid-snapped rest
+  r0 := subpixel_compute_shift(10.3, 20.6, 0.0, 0.0, 1.0, 2.0);
+  #assert r0.rest_x_pt == 10.5 && r0.rest_y_pt == 20.5;
+  #assert r0.shift_x_pt == 0.0 && r0.shift_y_pt == 0.0;
+  #assert r0.loose == 0.0 && r0.fade_y_pt == 0.0 && r0.subpixel_bin_x == 0;
+
+  r_eps := subpixel_compute_shift(10.0, 20.0, 0.0005, -0.0005, 1.0, 2.0);
+  #assert r_eps.shift_x_pt == 0.0 && r_eps.shift_y_pt == 0.0 && r_eps.loose == 0.0 && r_eps.subpixel_bin_x == 0;
+
+  // Just past rest epsilon on X only or Y only leaves rest state
+  r_x_move := subpixel_compute_shift(10.0, 20.0, 0.001, 0.0, 1.0, 2.0);
+  #assert abs(r_x_move.shift_x_pt - 0.001) < 0.00001 && r_x_move.loose == 1.0;
+  r_y_move := subpixel_compute_shift(10.0, 20.0, 0.0, -0.001, 1.0, 2.0);
+  #assert abs(r_y_move.shift_y_pt + 0.001) < 0.00001 && r_y_move.loose == 1.0;
+
+  // Loose = 0.0 snaps shifted origin onto physical pixel grid with bin = 0
+  r_snap := subpixel_compute_shift(10.0, 20.0, 0.25, 0.3, 0.0, 2.0);
+  #assert r_snap.rest_x_pt == 10.0 && r_snap.rest_y_pt == 20.0;
+  #assert r_snap.shift_x_pt == 0.5 && r_snap.shift_y_pt == 0.5;
+  #assert r_snap.loose == 0.0 && r_snap.subpixel_bin_x == 0;
+
+  // Loose = 1.0 preserves exact subpixel displacement and picks 4-bin X bucket
+  // At dpr = 2.0: 10.125 * 2 = 20.25 -> bin 1; 10.25 * 2 = 20.5 -> bin 2; 10.375 * 2 = 20.75 -> bin 3
+  r_b1 := subpixel_compute_shift(10.0, 20.0, 0.125, 1.25, 1.0, 2.0);
+  #assert abs(r_b1.shift_x_pt - 0.125) < 0.0001 && abs(r_b1.shift_y_pt - 1.25) < 0.0001;
+  #assert r_b1.loose == 1.0 && r_b1.subpixel_bin_x == 1;
+
+  r_b2 := subpixel_compute_shift(10.0, 20.0, 0.25, 0.0, 1.0, 2.0);
+  #assert abs(r_b2.shift_x_pt - 0.25) < 0.0001 && r_b2.subpixel_bin_x == 2;
+
+  r_b3 := subpixel_compute_shift(10.0, 20.0, 0.375, 0.0, 1.0, 2.0);
+  #assert abs(r_b3.shift_x_pt - 0.375) < 0.0001 && r_b3.subpixel_bin_x == 3;
+
+  // Loose = 0.5 blends halfway between grid-snapped (10.5) and exact (10.25) -> 10.375 -> 20.75 px -> bin 3
+  r_mid := subpixel_compute_shift(10.0, 20.0, 0.25, 0.25, 0.5, 2.0);
+  #assert abs(r_mid.shift_x_pt - 0.375) < 0.0001 && abs(r_mid.shift_y_pt - 0.375) < 0.0001;
+  #assert r_mid.loose == 0.5 && r_mid.subpixel_bin_x == 3;
+
+  // NaN / invalid DPR clamping falls back safely to dpr = 1.0, loose = 0.0, origin = 0
+  r_nan := subpixel_compute_shift(nan_f, nan_f, nan_f, nan_f, nan_f, nan_f);
+  #assert r_nan.rest_x_pt == 0.0 && r_nan.rest_y_pt == 0.0 && r_nan.shift_x_pt == 0.0 && r_nan.subpixel_bin_x == 0;
+  r_dpr := subpixel_compute_shift(1.0, 1.0, 0.125, 0.0, 1.0, 10.0);
+  // dpr clamped to 4.0 -> 1.125 * 4 = 4.5 -> bin 2
+  #assert r_dpr.subpixel_bin_x == 2;
+}
+
+#test "subpixel_vertical_fade sharp clip, smooth feathering, and NaN/degenerate bounds" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+
+  // NaN inputs always reject to 0.0
+  #assert subpixel_vertical_fade(nan_f, 10.0, 30.0, 2.0) == 0.0;
+  #assert subpixel_vertical_fade(20.0, nan_f, 30.0, 2.0) == 0.0;
+  #assert subpixel_vertical_fade(20.0, 10.0, nan_f, 2.0) == 0.0;
+  #assert subpixel_vertical_fade(20.0, 10.0, 30.0, nan_f) == 0.0;
+
+  // Degenerate or inverted clip rejects to 0.0
+  #assert subpixel_vertical_fade(10.0, 10.0, 10.0, 0.0) == 0.0;
+  #assert subpixel_vertical_fade(15.0, 20.0, 10.0, 2.0) == 0.0;
+
+  // Sharp clip when fade_y <= 0.0
+  #assert subpixel_vertical_fade(9.99, 10.0, 30.0, 0.0) == 0.0;
+  #assert subpixel_vertical_fade(10.0, 10.0, 30.0, 0.0) == 1.0;
+  #assert subpixel_vertical_fade(20.0, 10.0, 30.0, -3.0) == 1.0;
+  #assert subpixel_vertical_fade(30.0, 10.0, 30.0, 0.0) == 1.0;
+  #assert subpixel_vertical_fade(30.01, 10.0, 30.0, 0.0) == 0.0;
+
+  // Soft vertical feathering with fade_y = 4.0 over [10.0, 30.0]
+  #assert subpixel_vertical_fade(10.0, 10.0, 30.0, 4.0) == 0.0;
+  #assert abs(subpixel_vertical_fade(12.0, 10.0, 30.0, 4.0) - 0.5) < 0.0001;
+  #assert subpixel_vertical_fade(14.0, 10.0, 30.0, 4.0) == 1.0;
+  #assert subpixel_vertical_fade(20.0, 10.0, 30.0, 4.0) == 1.0;
+  #assert subpixel_vertical_fade(26.0, 10.0, 30.0, 4.0) == 1.0;
+  #assert abs(subpixel_vertical_fade(28.0, 10.0, 30.0, 4.0) - 0.5) < 0.0001;
+  #assert subpixel_vertical_fade(30.0, 10.0, 30.0, 4.0) == 0.0;
+  #assert subpixel_vertical_fade(31.0, 10.0, 30.0, 4.0) == 0.0;
+}
+
+#test "odometer_compute_fade_pt and odometer_step_value verify Blood formula and convergence" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+
+  // Blood formula: min(max(0, 0.5*(h - 0.73*sz) - 0.5), max(0.12*sz, 2.5))
+  #assert odometer_compute_fade_pt(nan_f, 18.0) == 0.0;
+  #assert odometer_compute_fade_pt(12.0, nan_f) == 0.0;
+  #assert odometer_compute_fade_pt(0.0, 18.0) == 0.0;
+  #assert odometer_compute_fade_pt(12.0, 0.0) == 0.0;
+  #assert odometer_compute_fade_pt(-12.0, 18.0) == 0.0;
+
+  // Tight cell where headroom < 0 -> clamped to 0.0
+  #assert odometer_compute_fade_pt(12.0, 9.0) == 0.0;
+  // Intermediate cell where 0 < headroom < 2.5: 0.5*(12 - 8.76) - 0.5 = 1.12
+  #assert abs(odometer_compute_fade_pt(12.0, 12.0) - 1.12) < 0.001;
+  // Generous cell capped at max(0.12*12, 2.5) = 2.5
+  #assert abs(odometer_compute_fade_pt(12.0, 20.0) - 2.5) < 0.001;
+  // Large hero font capped at 0.12*30 = 3.6 (> 2.5)
+  #assert abs(odometer_compute_fade_pt(30.0, 40.0) - 3.6) < 0.001;
+
+  // odometer_step_value: reduced motion snaps immediately
+  #assert odometer_step_value(12.0, 99.0, 0.016, 1) == 99.0;
+  #assert odometer_step_value(nan_f, -5.0, 0.016, 1) == 0.0;
+
+  // dt <= 0 holds current display value (even when within snap epsilon)
+  #assert odometer_step_value(42.0, 100.0, 0.0, 0) == 42.0;
+  #assert odometer_step_value(99.9995, 100.0, 0.0, 0) == 99.9995;
+  #assert odometer_step_value(42.0, 100.0, -0.1, 0) == 42.0;
+
+  // Exact boundary & interior snap epsilon settles immediately to target
+  #assert odometer_step_value(0.0, ODOMETER_SNAP_EPS, 0.016, 0) == ODOMETER_SNAP_EPS;
+  #assert odometer_step_value(10.0, 10.0005, 0.016, 0) == 10.0005;
+
+  // Smooth monotonic progression up and down without overshoot
+  s1 := odometer_step_value(0.0, 100.0, 0.016, 0);
+  #assert s1 > 15.0 && s1 < 25.0;
+  s2 := odometer_step_value(s1, 100.0, 0.016, 0);
+  #assert s2 > s1 && s2 < 100.0;
+
+  sd := odometer_step_value(100.0, 20.0, 0.016, 0);
+  #assert sd < 100.0 && sd > 20.0;
+
+  // Large dt is clamped to 0.25s so step stays bounded below target
+  s_big := odometer_step_value(0.0, 100.0, 10.0, 0);
+  #assert s_big > 96.0 && s_big < 98.0;
+
+  // Multi-frame convergence settles to exact target
+  cur: f32 = 0.0;
+  for i: 0..<120 {
+    cur = odometer_step_value(cur, 42.0, 0.016, 0);
+  }
+  #assert cur == 42.0;
+}
+
+#test "odometer_decompose_wheels handles zero, exact ints, cascade carry 99->100, dirty buffers, and tight buffers" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+  wheels: [5] OdometerWheel;
+
+  // Empty slice returns 0; single-slot slice returns 1
+  #assert odometer_decompose_wheels(42.0, wheels[0 ..< 0]) == 0;
+  one: [1] OdometerWheel;
+  #assert odometer_decompose_wheels(7.0, one[..]) == 1 && one[0].current_digit == 7 && one[0].reveal == 1.0;
+
+  // Zero and negative/NaN display single right-aligned '0' wheel
+  c0 := odometer_decompose_wheels(0.0, wheels[..]);
+  #assert c0 == 1;
+  #assert wheels[4].current_digit == 0 && wheels[4].next_digit == 0 && wheels[4].offset_frac == 0.0 && wheels[4].reveal == 1.0;
+  #assert wheels[3].reveal == 0.0 && wheels[0].reveal == 0.0;
+
+  c_nan := odometer_decompose_wheels(nan_f, wheels[..]);
+  #assert c_nan == 1 && wheels[4].current_digit == 0 && wheels[4].reveal == 1.0;
+
+  c_neg := odometer_decompose_wheels(-12.5, wheels[..]);
+  #assert c_neg == 1 && wheels[4].current_digit == 0 && wheels[4].reveal == 1.0;
+
+  // Fill all 5 slots, then decompose a 1-digit value to verify dirty-slot clearing at index 0
+  #assert odometer_decompose_wheels(98765.0, wheels[..]) == 5;
+  #assert wheels[0].current_digit == 9 && wheels[0].next_digit == 9;
+  #assert odometer_decompose_wheels(3.0, wheels[..]) == 1;
+  #assert wheels[0].current_digit == 0 && wheels[0].next_digit == 0 && wheels[0].offset_frac == 0.0 && wheels[0].reveal == 0.0;
+  #assert wheels[1].current_digit == 0 && wheels[1].next_digit == 0 && wheels[1].reveal == 0.0;
+  #assert wheels[4].current_digit == 3 && wheels[4].next_digit == 3 && wheels[4].reveal == 1.0;
+
+  // Exact integer 104: 3 right-aligned wheels [1, 0, 4] with zero carry
+  c_104 := odometer_decompose_wheels(104.0, wheels[..]);
+  #assert c_104 == 3;
+  #assert wheels[0].reveal == 0.0 && wheels[1].reveal == 0.0;
+  #assert wheels[2].current_digit == 1 && wheels[2].next_digit == 1 && wheels[2].offset_frac == 0.0 && wheels[2].reveal == 1.0;
+  #assert wheels[3].current_digit == 0 && wheels[3].next_digit == 0 && wheels[3].offset_frac == 0.0 && wheels[3].reveal == 1.0;
+  #assert wheels[4].current_digit == 4 && wheels[4].next_digit == 4 && wheels[4].offset_frac == 0.0 && wheels[4].reveal == 1.0;
+
+  // Exact boundary vs sub-epsilon fractional carry threshold
+  c_dust := odometer_decompose_wheels(7.0002, wheels[..]);
+  #assert c_dust == 1 && wheels[4].current_digit == 7 && wheels[4].next_digit == 7 && wheels[4].offset_frac == 0.0;
+  c_edge := odometer_decompose_wheels(ODOMETER_CARRY_EPS, wheels[..]);
+  #assert c_edge == 1 && wheels[4].current_digit == 0 && wheels[4].next_digit == 1 && wheels[4].offset_frac == ODOMETER_CARRY_EPS;
+
+  // Single-wheel roll without carry (12.4 -> ones rolls 2->3, tens stays fixed at 1)
+  c_12 := odometer_decompose_wheels(12.4, wheels[..]);
+  #assert c_12 == 2;
+  #assert wheels[4].current_digit == 2 && wheels[4].next_digit == 3 && abs(wheels[4].offset_frac - 0.4) < 0.001 && wheels[4].reveal == 1.0;
+  #assert wheels[3].current_digit == 1 && wheels[3].next_digit == 1 && wheels[3].offset_frac == 0.0 && wheels[3].reveal == 1.0;
+  #assert wheels[2].reveal == 0.0;
+
+  // Cascade carry 99.6 -> 100: hundreds wheel emerges with reveal = 0.6!
+  c_99 := odometer_decompose_wheels(99.6, wheels[..]);
+  #assert c_99 == 3;
+  #assert wheels[4].current_digit == 9 && wheels[4].next_digit == 0 && abs(wheels[4].offset_frac - 0.6) < 0.001 && wheels[4].reveal == 1.0;
+  #assert wheels[3].current_digit == 9 && wheels[3].next_digit == 0 && abs(wheels[3].offset_frac - 0.6) < 0.001 && wheels[3].reveal == 1.0;
+  #assert wheels[2].current_digit == 0 && wheels[2].next_digit == 1 && abs(wheels[2].offset_frac - 0.6) < 0.001 && abs(wheels[2].reveal - 0.6) < 0.001;
+  #assert wheels[1].reveal == 0.0 && wheels[0].reveal == 0.0;
+
+  // Partial carry 109.25 -> 110: ones & tens roll, hundreds stays still at 1
+  c_109 := odometer_decompose_wheels(109.25, wheels[..]);
+  #assert c_109 == 3;
+  #assert wheels[4].current_digit == 9 && wheels[4].next_digit == 0 && abs(wheels[4].offset_frac - 0.25) < 0.001;
+  #assert wheels[3].current_digit == 0 && wheels[3].next_digit == 1 && abs(wheels[3].offset_frac - 0.25) < 0.001 && wheels[3].reveal == 1.0;
+  #assert wheels[2].current_digit == 1 && wheels[2].next_digit == 1 && wheels[2].offset_frac == 0.0 && wheels[2].reveal == 1.0;
+
+  // Tight buffer clamps cleanly to available wheel capacity
+  small: [2] OdometerWheel;
+  c_small := odometer_decompose_wheels(54321.0, small[..]);
+  #assert c_small == 2;
+  #assert small[0].current_digit == 2 && small[1].current_digit == 1;
+}
+
+#forall "subpixel_compute_shift and subpixel_vertical_fade are NaN-free and bounded" bi: 0..<4, li: 0..<3, yi: 0..<5 {
+  dx := 0.125 * cast(f32)bi + 0.0625;
+  loose := 0.5 * cast(f32)li;
+  sh := subpixel_compute_shift(12.25, 24.75, dx, 0.5, loose, 2.0);
+  #assert sh.subpixel_bin_x < SUBPIXEL_BIN_COUNT;
+  #assert sh.loose >= 0.0 && sh.loose <= 1.0;
+  #assert sh.rest_x_pt == sh.rest_x_pt && sh.shift_x_pt == sh.shift_x_pt;
+
+  fy := 8.0 + cast(f32)yi * 5.0;
+  a := subpixel_vertical_fade(fy, 10.0, 26.0, 3.0);
+  #assert a == a && a >= 0.0 && a <= 1.0;
+}
