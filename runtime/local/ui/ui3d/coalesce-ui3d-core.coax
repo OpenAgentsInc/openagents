@@ -1,0 +1,206 @@
+// Wave C8 (#15114): Single-source Coax UI3D Core Foundation Library.
+// Compiles to C11 (`coax c --release --library --header ...`) and exports the
+// unified token palettes, WCAG 2.1 contrast math, concentric corner algebra,
+// drawer motion curves, zero-allocation frame draw-list emitter, hit-testing,
+// FNV-1a 64-bit ID hashing, nested scroll bubbling, and input->action dispatch.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+#run_steps 100000000;
+
+cui3d_core_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.ui3d-core.v1";
+}
+
+// ---- Design Tokens & WCAG 2.1 Contrast ----
+
+cui3d_core_palette :: (theme_code: u32) -> Ui3dPalette #export_c #pure {
+  return ui3d_palette_for_theme(theme_code);
+}
+
+cui3d_core_with_alpha :: (c: V4, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_with_alpha(c, alpha);
+}
+
+cui3d_core_syntax_color :: (kind: u32, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_syntax_color(kind, alpha);
+}
+
+cui3d_core_urgency_color :: (urgency: u32, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_urgency_color(urgency, alpha);
+}
+
+cui3d_core_rel_luminance :: (rgb: V4) -> f32 #export_c #pure {
+  return ui3d_rel_luminance(rgb);
+}
+
+cui3d_core_contrast_ratio :: (fg: V4, bg: V4) -> f32 #export_c #pure {
+  return ui3d_contrast_ratio(fg, bg);
+}
+
+// ---- Concentric Corner Algebra & Drawer Motion ----
+
+cui3d_core_control_nest :: (outer_radius_pt: f32, inset_pt: f32, border_pt: f32) -> f32 #export_c #pure {
+  return control_nest(outer_radius_pt, inset_pt, border_pt);
+}
+
+cui3d_core_control_contain_radius :: (
+  outer_radius_pt: f32,
+  inset_pt: f32,
+  border_pt: f32,
+  fallback_pt: f32
+) -> f32 #export_c #pure {
+  return control_contain_radius(outer_radius_pt, inset_pt, border_pt, fallback_pt);
+}
+
+cui3d_core_motion_sidebar_rate :: (width_pt: f32) -> f32 #export_c #pure {
+  return motion_sidebar_rate(width_pt);
+}
+
+cui3d_core_motion_exp_step :: (
+  cur: f32,
+  target: f32,
+  rate: f32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #export_c #pure {
+  return motion_exp_step(cur, target, rate, dt, reduced_motion);
+}
+
+// ---- Zero-Allocation Frame Emitter, Hit-Test, Hash, Scroll Bubbling & Dispatch ----
+
+cui3d_core_frame_begin :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  frame_seq: u32,
+  dirty_flags: u32
+) #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  cui3d_frame_begin(cur, hdr, frame_seq, dirty_flags);
+}
+
+cui3d_core_emit_slab :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  inst: Ui3dInstance
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_emit_slab(cur, hdr, slabs, inst);
+}
+
+cui3d_core_emit_text_run :: (
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  x_pt: f32,
+  baseline_y_pt: f32,
+  clip_rect: V4,
+  color: V4,
+  style_id: u32,
+  flags: u32,
+  text: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_emit_text_run(cur, runs, utf8_buf, x_pt, baseline_y_pt, clip_rect, color, style_id, flags, text);
+}
+
+cui3d_core_emit_hit :: (
+  cur: [] Ui3dFrameCursors,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  hdr: [] GpuDrawSlabHeader,
+  utf8_buf: [] u8,
+  rect: V4,
+  target_kind: u32,
+  target_index: s32,
+  target_id_hash: u64,
+  cursor_kind: u32,
+  a11y_role: u32,
+  label: [] const u8
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    rect, target_kind, target_index, target_id_hash, cursor_kind, a11y_role, label
+  );
+}
+
+cui3d_core_hit_test_point :: (
+  hits: [] const Ui3dHitRect,
+  hit_count: u32,
+  px: f32,
+  py: f32,
+  pad_pt: f32
+) -> s32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_hit_test_point(hits, hit_count, px, py, pad_pt);
+}
+
+cui3d_core_fnv1a_64 :: (bytes: [] const u8) -> u64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_fnv1a_64(bytes);
+}
+
+cui3d_core_scroll_bubble_step :: (
+  inner_scroll: f32,
+  inner_max: f32,
+  outer_scroll: f32,
+  outer_max: f32,
+  delta_y: f32
+) -> V4 #export_c #pure {
+  return cui3d_scroll_bubble_step(inner_scroll, inner_max, outer_scroll, outer_max, delta_y);
+}
+
+cui3d_core_dispatch_hit_action :: (hit: Ui3dHitRect, event_kind: u32) -> Ui3dAction #export_c #pure {
+  return cui3d_dispatch_hit_action(hit, event_kind);
+}
+
+#test "coalesce-ui3d-core exported C11 entrypoints execute end-to-end with zero heap allocations" #budget(heap_allocs = 0) {
+  #assert cui3d_core_schema_id() == "oa.coalesce.ui3d-core.v1";
+
+  pal := cui3d_core_palette(UI3D_THEME_PSIONIC_UNN);
+  #assert cui3d_core_contrast_ratio(pal.text_primary, pal.card_bg) >= 4.5;
+  #assert cui3d_core_rel_luminance(pal.text_primary) > 0.8;
+  #assert cui3d_core_with_alpha(pal.accent, 0.5).w == 0.5;
+  #assert cui3d_core_syntax_color(UI3D_SYN_KEYWORD, 1.0).x == 0.769;
+  #assert cui3d_core_urgency_color(UI3D_URGENCY_READY, 1.0).x == 0.290;
+
+  #assert cui3d_core_control_nest(16.0, 4.0, 1.0) == 11.0;
+  #assert cui3d_core_control_contain_radius(0.0, 4.0, 1.0, 8.0) == 8.0;
+  #assert cui3d_core_motion_sidebar_rate(256.0) == 18.0;
+  #assert cui3d_core_motion_exp_step(0.0, 240.0, 18.0, 0.016, 1) == 240.0;
+
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [4]Ui3dInstance;
+  runs: [4]Ui3dTextRun;
+  hits: [4]Ui3dHitRect;
+  a11y: [4]A11yNodeRect;
+  utf8: [64]u8;
+
+  cui3d_core_frame_begin(cur[..], hdr[..], 7, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cur[0].frame_seq == 7 && cur[0].dirty_flags == GPU_DIRTY_NEEDS_REDRAW;
+  #assert hdr[0].magic == GPU_SLAB_MAGIC && hdr[0].frame_seq == 7;
+  inst := Ui3dInstance.{
+    rect = v4(0.0, 0.0, 260.0, 48.0),
+    clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+    fill_color = pal.card_bg,
+    accent_color = pal.border,
+    params = v4(12.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 1.0, 0.0)
+  };
+  #assert cui3d_core_emit_slab(cur[..], hdr[..], slabs[..], inst);
+
+  title := [7]u8.['P', 's', 'i', 'o', 'n', 'i', 'c'];
+  #assert cui3d_core_emit_text_run(cur[..], runs[..], utf8[..], 16.0, 30.0, inst.clip_rect, pal.text_primary, 0, 0, title[..]);
+
+  id_h := cui3d_core_fnv1a_64(title[..]);
+  #assert cui3d_core_emit_hit(
+    cur[..], hits[..], a11y[..], hdr[..], utf8[..],
+    inst.rect, UI3D_HIT_SIDEBAR_TOGGLE, 0, id_h, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, title[..]
+  );
+  #assert cui3d_core_hit_test_point(hits[..], cur[0].hit_count, 20.0, 20.0, 0.0) == 0;
+
+  act := cui3d_core_dispatch_hit_action(hits[0], UI3D_EVT_MOUSE_UP);
+  #assert act.action_kind == UI3D_ACT_TOGGLE_SIDEBAR && act.id_hash == id_h;
+
+  sb := cui3d_core_scroll_bubble_step(100.0, 100.0, 0.0, 300.0, 24.0);
+  #assert sb.x == 100.0 && sb.y == 24.0 && sb.z == 0.0 && sb.w == 0.0;
+}

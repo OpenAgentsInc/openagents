@@ -1,0 +1,222 @@
+// Pass 3: Single-Source Coax Desktop HUD Glyph Atlas Quad Shader (`hud_glyph.coax`, Wave C9 #15115).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` + `#forall` checks.
+//
+// Zero `bool` fields in GPU structs (E0707); exact ABI parity with `ThemeGpuGlobals` (192 B),
+// `GlyphQuadInstance` (64 B), and packed RGBA8/R8 glyph atlas buffer (`[] u32`).
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+
+HudGlyphVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = reserved
+  uv: V4;
+}
+
+HUD_GLYPH_ATLAS_DIM :: 1024;
+
+hg_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+hg_unpack_rgba8 :: (packed: u32) -> V4 #effects(traps) {
+  r := cast(f32)(packed & 255) / 255.0;
+  g := cast(f32)((packed >> 8) & 255) / 255.0;
+  b := cast(f32)((packed >> 16) & 255) / 255.0;
+  a := cast(f32)((packed >> 24) & 255) / 255.0;
+  return v4(r, g, b, a);
+}
+
+hg_sample_bilinear :: (atlas: [] u32, dim_u: u32, u: f32, v: f32) -> V4 #effects(reads, traps) {
+  safe_dim: u32 = ifx dim_u > 1 then dim_u else 1;
+  dim_f := cast(f32)safe_dim;
+  max_c: u32 = safe_dim - 1;
+
+  su := saturate_f32(u);
+  sv := saturate_f32(v);
+  fx := clamp_f32(su * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  fy := clamp_f32(sv * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  ix0 := cast(u32)fx;
+  iy0 := cast(u32)fy;
+  ix1: u32 = ifx ix0 < max_c then ix0 + 1 else max_c;
+  iy1: u32 = ifx iy0 < max_c then iy0 + 1 else max_c;
+  sx := saturate_f32(fx - cast(f32)ix0);
+  sy := saturate_f32(fy - cast(f32)iy0);
+
+  c00 := hg_unpack_rgba8(atlas[iy0 * safe_dim + ix0]);
+  c10 := hg_unpack_rgba8(atlas[iy0 * safe_dim + ix1]);
+  c01 := hg_unpack_rgba8(atlas[iy1 * safe_dim + ix0]);
+  c11 := hg_unpack_rgba8(atlas[iy1 * safe_dim + ix1]);
+
+  top := v4(
+    lerp_f32(c00.x, c10.x, sx),
+    lerp_f32(c00.y, c10.y, sx),
+    lerp_f32(c00.z, c10.z, sx),
+    lerp_f32(c00.w, c10.w, sx)
+  );
+  bot := v4(
+    lerp_f32(c01.x, c11.x, sx),
+    lerp_f32(c01.y, c11.y, sx),
+    lerp_f32(c01.z, c11.z, sx),
+    lerp_f32(c01.w, c11.w, sx)
+  );
+  return v4(
+    lerp_f32(top.x, bot.x, sy),
+    lerp_f32(top.y, bot.y, sy),
+    lerp_f32(top.z, bot.z, sy),
+    lerp_f32(top.w, bot.w, sy)
+  );
+}
+
+hud_glyph_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  quads: [] GlyphQuadInstance
+) -> HudGlyphVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  q := quads[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  c := hg_quad_corner(vid);
+  px := q.dst_rect.x + c.x * max_f32(q.dst_rect.z, 0.0);
+  py := q.dst_rect.y + c.y * max_f32(q.dst_rect.w, 0.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return HudGlyphVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, 0.0)
+  };
+}
+
+hud_glyph_fs :: (
+  vin: HudGlyphVaryings,
+  globals: [] ThemeGpuGlobals,
+  quads: [] GlyphQuadInstance,
+  atlas: [] u32
+) -> V4 #effects(reads, traps) {
+  z0: u32 = 0;
+  if vin.uv.z < 0.0 || globals[z0].viewport_and_dpr.x <= 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  q := quads[idx];
+
+  // Scissor clip_rect enforcement + degenerate quad guard
+  if q.dst_rect.z <= 0.0 || q.dst_rect.w <= 0.0
+    || vin.uv.x < q.clip_rect.x || vin.uv.x > q.clip_rect.z
+    || vin.uv.y < q.clip_rect.y || vin.uv.y > q.clip_rect.w {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  tx := saturate_f32((vin.uv.x - q.dst_rect.x) / max_f32(q.dst_rect.z, 0.001));
+  ty := saturate_f32((vin.uv.y - q.dst_rect.y) / max_f32(q.dst_rect.w, 0.001));
+  u := lerp_f32(q.uv_rect.x, q.uv_rect.z, tx);
+  v := lerp_f32(q.uv_rect.y, q.uv_rect.w, ty);
+
+  texel := hg_sample_bilinear(atlas, HUD_GLYPH_ATLAS_DIM, u, v);
+
+  // Support both RGBA8 alpha-mask / color-emoji tiles (coverage in .w) and R8-in-RGBA8 masks (coverage in .x when .w == 0)
+  cov := saturate_f32(ifx texel.w > 0.0001 then texel.w else texel.x);
+  alpha := saturate_f32(cov * saturate_f32(q.color.w));
+  if alpha <= 0.001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  is_rgba_mask := texel.w > 0.0001;
+  r := saturate_f32(q.color.x) * saturate_f32(ifx is_rgba_mask && texel.x > 0.0 then texel.x else 1.0);
+  gr := saturate_f32(q.color.y) * saturate_f32(ifx is_rgba_mask && texel.y > 0.0 then texel.y else 1.0);
+  b := saturate_f32(q.color.z) * saturate_f32(ifx is_rgba_mask && texel.z > 0.0 then texel.z else 1.0);
+  premul := v3_scale(v3(r, gr, b), alpha);
+  return v4(
+    clamp_f32(premul.x, 0.0, alpha),
+    clamp_f32(premul.y, 0.0, alpha),
+    clamp_f32(premul.z, 0.0, alpha),
+    alpha
+  );
+}
+
+#test "hud_glyph_vs and hud_glyph_fs verify ABI size, scissor clip discard, and R8/RGBA8 atlas masks" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(GlyphQuadInstance) == 64;
+  #assert size_of(HudGlyphVaryings) == 32;
+
+  g := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.0, 0.016, 0, 0.0)];
+  qs := [2]GlyphQuadInstance.[
+    GlyphQuadInstance.{
+      dst_rect = v4(40.0, 80.0, 14.0, 20.0),
+      uv_rect = v4(0.0, 0.0, 0.002, 0.002),
+      color = g[0].ink_primary,
+      clip_rect = v4(20.0, 60.0, 200.0, 140.0)
+    },
+    GlyphQuadInstance.{
+      dst_rect = v4(10.0, 10.0, 0.0, 0.0),
+      uv_rect = v4(0.0, 0.0, 0.002, 0.002),
+      color = g[0].accent_tint,
+      clip_rect = v4(0.0, 0.0, 400.0, 300.0)
+    }
+  ];
+
+  v0 := hud_glyph_vs(0, 0, g[..], qs[..]);
+  v5 := hud_glyph_vs(5, 0, g[..], qs[..]);
+  #assert v5.pos.x > v0.pos.x && v5.pos.y < v0.pos.y;
+
+  // RGBA8 white glyph mask
+  tex_rgba: [4096]u32;
+  for ti: 0..<4096 {
+    tex_rgba[ti] = 4294967295;
+  }
+  inside := hud_glyph_fs(v5, g[..], qs[..], tex_rgba[..]);
+  clipped := hud_glyph_fs(HudGlyphVaryings.{
+    pos = v4(0.0, 0.0, 0.0, 1.0),
+    uv = v4(10.0, 10.0, 0.0, 0.0)
+  }, g[..], qs[..], tex_rgba[..]);
+  degen := hud_glyph_fs(HudGlyphVaryings.{
+    pos = v4(0.0, 0.0, 0.0, 1.0),
+    uv = v4(10.0, 10.0, 1.0, 0.0)
+  }, g[..], qs[..], tex_rgba[..]);
+  #assert inside.w > 0.9 && clipped.w == 0.0 && degen.w == 0.0;
+
+  // R8-in-RGBA8 glyph mask (coverage in low byte, alpha byte 0)
+  tex_r8: [4096]u32;
+  for ti: 0..<4096 {
+    tex_r8[ti] = 200;
+  }
+  r8_out := hud_glyph_fs(v5, g[..], qs[..], tex_r8[..]);
+  #assert r8_out.w > 0.7 && r8_out.w < 0.85;
+}
+
+#forall "hud_glyph_fs is NaN-free and premultiplied RGBA stays in [0, 1]" ui: 0..<4, vi: 0..<4, ai: 0..<3, clip_i: 0..<2 {
+  g := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 800.0, 600.0, 2.0, 0.0, 0.016, 0, 0.0)];
+  clip := ifx clip_i == 0 then v4(0.0, 0.0, 400.0, 300.0) else v4(100.0, 100.0, 200.0, 200.0);
+  qs := [1]GlyphQuadInstance.[GlyphQuadInstance.{
+    dst_rect = v4(10.0, 10.0, 20.0, 20.0),
+    uv_rect = v4(0.0, 0.0, 0.002, 0.002),
+    color = v4(0.42, 0.765, 0.847, cast(f32)ai * 0.5),
+    clip_rect = clip
+  }];
+  tex_buf: [4096]u32;
+  for ti: 0..<4096 {
+    tex_buf[ti] = 4294967295;
+  }
+  vin := HudGlyphVaryings.{
+    pos = v4(0.0, 0.0, 0.0, 1.0),
+    uv = v4(10.0 + cast(f32)ui * 5.0, 10.0 + cast(f32)vi * 5.0, 0.0, 0.0)
+  };
+  c := hud_glyph_fs(vin, g[..], qs[..], tex_buf[..]);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
+  if clip_i == 1 {
+    #assert c.w == 0.0;
+  }
+}

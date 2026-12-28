@@ -1,0 +1,284 @@
+// Pass 1: Single-Source Coax Desktop HUD Backdrop Shader (`hud_backdrop.coax`, Wave C9 #15115).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` + `#forall` checks.
+//
+// Zero `bool` fields in GPU structs (E0707); all palette colors arrive via
+// `ThemeGpuGlobals` (192 bytes, `viewport_and_dpr.w` = reduced_motion,
+// `timing_and_theme` = (time_sec, delta_sec, theme_code, voice_energy)).
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+
+BackdropVaryings :: struct {
+  pos: V4;
+  // x = uv_x [0..1], y = uv_y [0..1] (bottom-left origin), z = screen_uv_y (top=0, bottom=1), w = reserved
+  uv: V4;
+}
+
+hb_fract :: (x: f32) -> f32 #pure {
+  return x - floor(x);
+}
+
+hb_fmod_pos :: (x: f32, p: f32) -> f32 #pure {
+  safe_p := max_f32(p, 0.0001);
+  return x - floor(x / safe_p) * safe_p;
+}
+
+hb_step :: (edge: f32, x: f32) -> f32 #pure {
+  return ifx x < edge then 0.0 else 1.0;
+}
+
+hb_hash21 :: (p: V2) -> f32 #pure {
+  px := hb_fract(p.x * 123.34);
+  py := hb_fract(p.y * 456.21);
+  d := px * (px + 45.32) + py * (py + 45.32);
+  return hb_fract((px + d) * (py + d));
+}
+
+hb_v3_clamp01 :: (c: V3) -> V3 #pure {
+  return v3(saturate_f32(c.x), saturate_f32(c.y), saturate_f32(c.z));
+}
+
+hb_corner_ticks :: (px_pt: V2, res: V2) -> f32 #pure {
+  tlx := abs(px_pt.x - 14.0);
+  tly := abs(px_pt.y - 48.0);
+  trx := abs(px_pt.x - (res.x - 14.0));
+  blx := abs(px_pt.x - 14.0);
+  bly := abs(px_pt.y - (res.y - 14.0));
+  brx := abs(px_pt.x - (res.x - 14.0));
+
+  t_tl := (1.0 - smoothstep_f32(0.0, 1.1, tlx)) * hb_step(48.0, px_pt.y) * hb_step(px_pt.y, 58.0)
+        + (1.0 - smoothstep_f32(0.0, 1.1, tly)) * hb_step(14.0, px_pt.x) * hb_step(px_pt.x, 24.0);
+  t_tr := (1.0 - smoothstep_f32(0.0, 1.1, trx)) * hb_step(48.0, px_pt.y) * hb_step(px_pt.y, 58.0)
+        + (1.0 - smoothstep_f32(0.0, 1.1, tly)) * hb_step(res.x - 24.0, px_pt.x) * hb_step(px_pt.x, res.x - 14.0);
+  t_bl := (1.0 - smoothstep_f32(0.0, 1.1, blx)) * hb_step(res.y - 24.0, px_pt.y) * hb_step(px_pt.y, res.y - 14.0)
+        + (1.0 - smoothstep_f32(0.0, 1.1, bly)) * hb_step(14.0, px_pt.x) * hb_step(px_pt.x, 24.0);
+  t_br := (1.0 - smoothstep_f32(0.0, 1.1, brx)) * hb_step(res.y - 24.0, px_pt.y) * hb_step(px_pt.y, res.y - 14.0)
+        + (1.0 - smoothstep_f32(0.0, 1.1, bly)) * hb_step(res.x - 24.0, px_pt.x) * hb_step(px_pt.x, res.x - 14.0);
+
+  return saturate_f32(max_f32(max_f32(t_tl, t_tr), max_f32(t_bl, t_br)));
+}
+
+hb_hex_visor :: (px_pt: V2, screen_uv: V2) -> f32 #pure {
+  edge_rad := v2_len(v2((screen_uv.x - 0.5) * 1.72, (screen_uv.y - 0.5) * 1.85));
+  edge_mask := smoothstep_f32(0.56, 1.18, edge_rad);
+  if edge_mask <= 0.002 {
+    return 0.0;
+  }
+  hp := v2(px_pt.x / 24.0, px_pt.y / 24.0);
+  hr_x: f32 = 1.0;
+  hr_y: f32 = 1.7320508;
+  hh_x := hr_x * 0.5;
+  hh_y := hr_y * 0.5;
+  ha := v2(hb_fmod_pos(hp.x + 1000.0, hr_x) - hh_x, hb_fmod_pos(hp.y + 1000.0, hr_y) - hh_y);
+  hb := v2(hb_fmod_pos(hp.x + 1000.0 - hh_x, hr_x) - hh_x, hb_fmod_pos(hp.y + 1000.0 - hh_y, hr_y) - hh_y);
+  hgv := ifx dot2(ha, ha) < dot2(hb, hb) then ha else hb;
+  // normalize(hr) = (0.5, 0.8660254)
+  hex_dist := max_f32(abs(hgv.x), abs(hgv.x) * 0.5 + abs(hgv.y) * 0.8660254);
+  hex_line := smoothstep_f32(0.452, 0.494, hex_dist);
+  return hex_line * edge_mask;
+}
+
+hb_eval_backdrop :: (uv_in: V2, g: ThemeGpuGlobals) -> V4 #pure {
+  uv := v2(saturate_f32(uv_in.x), saturate_f32(uv_in.y));
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  res_x := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  res_y := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+  res := v2(res_x, res_y);
+  aspect := clamp_f32(res_x / res_y, 0.25, 4.0);
+
+  reduced := g.viewport_and_dpr.w;
+  raw_time := max_f32(g.timing_and_theme.x, 0.0);
+  t: f32 = ifx reduced >= 0.5 then 1.0 else raw_time;
+  theme_code := g.timing_and_theme.z;
+  voice_energy := saturate_f32(g.timing_and_theme.w);
+
+  ground := v3(saturate_f32(g.canvas_ground.x), saturate_f32(g.canvas_ground.y), saturate_f32(g.canvas_ground.z));
+  ink := v3(saturate_f32(g.ink_primary.x), saturate_f32(g.ink_primary.y), saturate_f32(g.ink_primary.z));
+  muted := v3(saturate_f32(g.ink_muted.x), saturate_f32(g.ink_muted.y), saturate_f32(g.ink_muted.z));
+  accent := v3(saturate_f32(g.accent_tint.x), saturate_f32(g.accent_tint.y), saturate_f32(g.accent_tint.z));
+  info := v3(saturate_f32(g.sem_info.x), saturate_f32(g.sem_info.y), saturate_f32(g.sem_info.z));
+  deep_tone := v3_lerp(ground, v3_scale(accent, 0.12), 0.15);
+
+  p := v2((uv.x - 0.5) * 2.0 * aspect, (uv.y - 0.5) * 2.0);
+  screen_uv := v2(uv.x, 1.0 - uv.y);
+  px_pt := v2(screen_uv.x * res_x, screen_uv.y * res_y);
+
+  // Perspective camera ray matching stationary 3D deck (focal = 1.92)
+  ro := v3(0.0, 0.34, 5.35);
+  ta := v3(0.0, 0.0, 0.0);
+  fwd := v3_norm(v3_sub(ta, ro));
+  rgt := v3_norm(v3_cross(fwd, v3(0.0, 1.0, 0.0)));
+  upv := v3_cross(rgt, fwd);
+  focal := clamp_f32(g.camera_pos_focal.w, 1.0, 4.0);
+  rd := v3_norm(v3_add(v3_add(v3_scale(rgt, p.x), v3_scale(upv, p.y)), v3_scale(fwd, focal)));
+
+  is_darklit: f32 = ifx theme_code < 0.5 then 1.0 else 0.0;
+  is_psionic: f32 = ifx theme_code >= 1.5 then 1.0 else 0.0;
+  glow_scale := lerp_f32(0.42, 0.18, is_darklit);
+
+  // Subtle electrochromic center reading lane (Psionic preserves quiet prose legibility)
+  center_dist_x := abs(px_pt.x - res_x * 0.5);
+  in_read_lane := 1.0 - smoothstep_f32(320.0, 460.0, center_dist_x);
+  obsidian_flank := v3_lerp(ground, v3_scale(accent, 0.06), 0.35 * is_psionic);
+  col := v3_lerp(obsidian_flank, ground, in_read_lane * is_psionic);
+
+  // Subtle top atmospheric zenith glow + sky/center ambient
+  top_breath := exp(-v2_len(v2((screen_uv.x - 0.5) * 1.05, screen_uv.y * 2.35)) * 1.55);
+  sky_arg := max_f32(rd.y + 0.03, 0.0) * 2.4;
+  sky_glow := exp(-(sky_arg * sky_arg));
+  center_glow := exp(-v2_len(v2(p.x * 0.65, p.y * 1.18)) * 1.48);
+
+  atm_tint := v3_lerp(deep_tone, accent, 0.18 + 0.28 * is_psionic);
+  col = v3_add(col, v3_scale(atm_tint, (sky_glow * 0.075 + center_glow * 0.062) * glow_scale));
+  col = v3_add(col, v3_scale(v3_lerp(accent, info, 0.45), top_breath * (0.045 + 0.040 * is_psionic) * (1.0 - is_darklit * 0.65)));
+
+  // Structural micro-dot lattice (24pt on Psionic, 26pt on Darklit/Arcade)
+  dot_pitch: f32 = ifx is_psionic > 0.5 then 24.0 else 26.0;
+  dot_cell := v2(hb_fract(px_pt.x / dot_pitch) - 0.5, hb_fract(px_pt.y / dot_pitch) - 0.5);
+  dot_dist := v2_len(v2_scale(dot_cell, dot_pitch));
+  dot_mask := 1.0 - smoothstep_f32(0.32, 1.15, dot_dist);
+  dot_vis := ifx is_psionic > 0.5
+    then lerp_f32(0.105, 0.026, in_read_lane)
+    else (0.048 * glow_scale + 0.012);
+  dot_col := v3_lerp(v3_scale(muted, 0.42), accent, 0.22 + 0.68 * is_psionic);
+  col = v3_add(col, v3_scale(dot_col, dot_mask * dot_vis));
+
+  // Peripheral hex-mesh visor on Psionic outer viewport flanks
+  if is_psionic > 0.5 {
+    hex_a := hb_hex_visor(px_pt, screen_uv);
+    col = v3_add(col, v3_scale(info, hex_a * 0.075));
+  }
+
+  // 3D perspective horizon deck (plane y = -1.32) with major/minor lines & traveling pulse
+  plane_y: f32 = -1.32;
+  if rd.y < -0.002 {
+    tp := (plane_y - ro.y) / rd.y;
+    if tp > 0.0 && tp < 56.0 {
+      gp := v3_add(ro, v3_scale(rd, tp));
+      grid_u := gp.x * 0.72;
+      grid_v := gp.z * 0.72 + t * 0.14;
+
+      // Combine hardware fragment derivatives on GPU with analytical distance fallback on CPU
+      fw_u := max_f32(gpu_fwidth(grid_u), 0.0025 + tp * 0.0018);
+      fw_v := max_f32(gpu_fwidth(grid_v), 0.0025 + tp * 0.0018);
+      cell_x := abs(hb_fract(grid_u - 0.5) - 0.5) / fw_u;
+      cell_y := abs(hb_fract(grid_v - 0.5) - 0.5) / fw_v;
+      major_line := 1.0 - min_f32(min_f32(cell_x, cell_y), 1.0);
+
+      sub_u := grid_u * 2.0;
+      sub_v := grid_v * 2.0;
+      sfw_u := max_f32(gpu_fwidth(sub_u), 0.005 + tp * 0.0036);
+      sfw_v := max_f32(gpu_fwidth(sub_v), 0.005 + tp * 0.0036);
+      sub_x := abs(hb_fract(sub_u - 0.5) - 0.5) / sfw_u;
+      sub_y := abs(hb_fract(sub_v - 0.5) - 0.5) / sfw_v;
+      minor_line := (1.0 - min_f32(min_f32(sub_x, sub_y), 1.0)) * 0.24;
+
+      dist_fade := exp(-tp * 0.105);
+      radial := v2_len(v2(gp.x, gp.z + 0.8));
+      wave := 1.0 - smoothstep_f32(0.0, 0.11, abs(hb_fract(radial * 0.09 - t * 0.12) - 0.5));
+      pulse := wave * exp(-radial * 0.068) * (1.0 + voice_energy * 0.45);
+
+      grid_base := v3_lerp(v3_scale(muted, 0.22), accent, 0.20 + 0.30 * is_psionic);
+      theme_grid_scale := lerp_f32(1.0, 0.45, is_darklit);
+      theme_pulse_scale := lerp_f32(1.0, 0.35, is_darklit);
+      col = v3_add(col, v3_scale(grid_base, (major_line * 0.18 + minor_line * 0.07) * dist_fade * theme_grid_scale));
+      pulse_col := v3_lerp(accent, ink, 0.30);
+      col = v3_add(col, v3_scale(pulse_col, major_line * pulse * 0.20 * dist_fade * theme_pulse_scale));
+    }
+  }
+
+  // Electrochromic horizontal cyan sweep scanline (strictly disabled under reducedMotion)
+  if reduced < 0.5 {
+    scan_y := hb_fract(t * 0.062);
+    scan_line := exp(-abs(screen_uv.y - scan_y) * 100.0);
+    scan_col := v3_lerp(v3_scale(muted, 0.72), accent, 0.50 + 0.35 * is_psionic);
+    scan_gain := ifx is_psionic > 0.5
+      then lerp_f32(0.028, 0.012, in_read_lane)
+      else (0.026 * glow_scale);
+    col = v3_add(col, v3_scale(scan_col, scan_line * scan_gain));
+  }
+
+  // Subtle corner calibration reticles on Psionic theme
+  if is_psionic > 0.5 && res_x >= 120.0 && res_y >= 120.0 {
+    ticks := hb_corner_ticks(px_pt, res);
+    col = v3_add(col, v3_scale(accent, ticks * 0.24));
+  }
+
+  // Subtle top atmospheric & edge obsidian vignette
+  edge_rad := v2_len(v2(screen_uv.x - 0.5, screen_uv.y - 0.5)) * 2.0;
+  vig := 1.0 - smoothstep_f32(0.24, 1.92, edge_rad);
+  vig_mul := lerp_f32(1.0, 0.62 + 0.38 * vig, 1.0 - is_darklit * 0.55);
+  col = v3_scale(col, vig_mul);
+
+  // Subtle 8-bit anti-banding dither (static seed under reducedMotion)
+  dither_seed := ifx reduced >= 0.5 then 0.0 else hb_fract(raw_time);
+  dither := (hb_hash21(v2(px_pt.x + dither_seed, px_pt.y + dither_seed)) - 0.5) / 255.0;
+  out_rgb := hb_v3_clamp01(v3(col.x + dither, col.y + dither, col.z + dither));
+  return v4(out_rgb.x, out_rgb.y, out_rgb.z, 1.0);
+}
+
+hud_backdrop_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals
+) -> BackdropVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  px: f32 = ifx vid == 1 then 3.0 else -1.0;
+  py: f32 = ifx vid == 2 then 3.0 else -1.0;
+  ux := px * 0.5 + 0.5;
+  uy := py * 0.5 + 0.5;
+  has_vp: f32 = ifx g.viewport_and_dpr.x > 0.0 && iid < 4294967295 then 1.0 else 0.0;
+  return BackdropVaryings.{
+    pos = v4(px, py, 0.0, 1.0),
+    uv = v4(ux, uy, 1.0 - uy, has_vp)
+  };
+}
+
+hud_backdrop_fs :: (
+  vin: BackdropVaryings,
+  globals: [] ThemeGpuGlobals
+) -> V4 #effects(reads, traps) {
+  z0: u32 = 0;
+  return hb_eval_backdrop(v2(vin.uv.x, vin.uv.y), globals[z0]);
+}
+
+#test "hud_backdrop_vs covers NDC and hud_backdrop_fs respects reducedMotion across themes" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(BackdropVaryings) == 32;
+
+  g_psi := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 2880.0, 1800.0, 2.0, 1.25, 0.016, 0, 0.4)];
+  v0 := hud_backdrop_vs(0, 0, g_psi[..]);
+  v1 := hud_backdrop_vs(1, 0, g_psi[..]);
+  v2v := hud_backdrop_vs(2, 0, g_psi[..]);
+  #assert v0.pos.x == -1.0 && v0.pos.y == -1.0;
+  #assert v1.pos.x == 3.0 && v1.pos.y == -1.0;
+  #assert v2v.pos.x == -1.0 && v2v.pos.y == 3.0;
+
+  // Reduced motion freezes temporal animation (different times yield bit-identical RGBA)
+  g_rm_a := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 2880.0, 1800.0, 2.0, 0.25, 0.016, 1, 0.5)];
+  g_rm_b := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 2880.0, 1800.0, 2.0, 9.75, 0.016, 1, 0.5)];
+  sample := BackdropVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.5, 0.2, 0.8, 1.0) };
+  ca := hud_backdrop_fs(sample, g_rm_a[..]);
+  cb := hud_backdrop_fs(sample, g_rm_b[..]);
+  #assert ca.x == cb.x && ca.y == cb.y && ca.z == cb.z && ca.w == 1.0;
+
+  // Psionic theme injects more cyan into the backdrop than monochrome Darklit
+  g_dark := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_DARKLIT, 2880.0, 1800.0, 2.0, 1.25, 0.016, 0, 0.0)];
+  c_psi := hud_backdrop_fs(BackdropVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.5, 0.95, 0.05, 1.0) }, g_psi[..]);
+  c_dark := hud_backdrop_fs(BackdropVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.5, 0.95, 0.05, 1.0) }, g_dark[..]);
+  #assert c_psi.z > c_dark.z && c_psi.w == 1.0 && c_dark.w == 1.0;
+}
+
+#forall "hb_eval_backdrop produces finite [0..1] RGBA with zero NaN across all 3 themes, motion modes, and coordinates" theme_i: 0..<3, rm_i: 0..<2, ux_i: 0..<5, uy_i: 0..<5 {
+  g := gpu_theme_globals(cast(u32)theme_i, 2560.0, 1600.0, 2.0, 2.35, 0.0083, cast(u32)rm_i, 0.65);
+  uv := v2(cast(f32)ux_i * 0.25, cast(f32)uy_i * 0.25);
+  c := hb_eval_backdrop(uv, g);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.x >= 0.0 && c.x <= 1.0;
+  #assert c.y >= 0.0 && c.y <= 1.0;
+  #assert c.z >= 0.0 && c.z <= 1.0;
+  #assert c.w == 1.0;
+}

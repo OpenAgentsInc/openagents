@@ -1,0 +1,195 @@
+// Wave C8 (#15114): Single-source Coax UI3D Concentric Corner Algebra & Drawer Motion.
+// Harvested from Zeron `control.luau` and `motion.luau` into `#authority` Coax.
+
+#load "@coax/gpu/shader.coax";
+#authority;
+
+UI3D_RADIUS_PILL           :: 9999.0;
+UI3D_RADIUS_PILL_THRESHOLD :: 9000.0;
+UI3D_MOTION_SETTLE_EPS     :: 0.003;
+UI3D_MOTION_MAX_DT         :: 0.1;
+
+control_finite_f32 :: (x: f32) -> bool #pure {
+  return x == x && x > -3.4e38 && x < 3.4e38; // mutant: equivalent // +-3.4e38 exceeds finite UI coordinates; +-Inf fails both < and <=
+}
+
+// Concentric inner corner radius: preserves pill radii (`>= 9000.0`), subtracts
+// non-negative `inset_pt + border_pt`, clamps `>= 0.0`, and is NaN/Inf-safe.
+control_nest :: (outer_radius_pt: f32, inset_pt: f32, border_pt: f32) -> f32 #pure {
+  if !control_finite_f32(outer_radius_pt) {
+    return 0.0;
+  }
+  if outer_radius_pt >= UI3D_RADIUS_PILL_THRESHOLD {
+    return outer_radius_pt;
+  }
+  safe_inset := ifx control_finite_f32(inset_pt) then max_f32(inset_pt, 0.0) else 0.0;
+  safe_border := ifx control_finite_f32(border_pt) then max_f32(border_pt, 0.0) else 0.0;
+  return max_f32(0.0, outer_radius_pt - safe_inset - safe_border);
+}
+
+// Contained child corner radius: uses concentric `control_nest` when `outer_radius_pt > 0`
+// and finite; otherwise falls back to non-negative finite `fallback_pt`.
+control_contain_radius :: (
+  outer_radius_pt: f32,
+  inset_pt: f32,
+  border_pt: f32,
+  fallback_pt: f32
+) -> f32 #pure {
+  if !control_finite_f32(outer_radius_pt) || outer_radius_pt <= 0.0 {
+    return ifx control_finite_f32(fallback_pt) then max_f32(fallback_pt, 0.0) else 0.0;
+  }
+  return control_nest(outer_radius_pt, inset_pt, border_pt);
+}
+
+// Distance-scaled sidebar/drawer exponential fold rate:
+// `18.0 / clamp(sqrt(max(1, width_pt) / 256.0), 1.0, 240.0 / 180.0)`.
+motion_sidebar_rate :: (width_pt: f32) -> f32 #pure {
+  safe_w := ifx control_finite_f32(width_pt) then max_f32(1.0, width_pt) else 256.0;
+  scale := clamp_f32(sqrt(safe_w / 256.0), 1.0, 240.0 / 180.0);
+  return 18.0 / scale;
+}
+
+// Frame-rate-independent exponential fold step with instant snap on `reduced_motion != 0`
+// or `|target - cur| < 0.003` and finite `dt` clamped to `[0.0, 0.1]`.
+motion_exp_step :: (
+  cur: f32,
+  target: f32,
+  rate: f32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #pure {
+  safe_target := ifx control_finite_f32(target) then target else 0.0;
+  if !control_finite_f32(cur) || reduced_motion != 0 {
+    return safe_target;
+  }
+  diff := safe_target - cur;
+  if abs(diff) < UI3D_MOTION_SETTLE_EPS {
+    return safe_target;
+  }
+  safe_dt := ifx control_finite_f32(dt) then clamp_f32(dt, 0.0, UI3D_MOTION_MAX_DT) else 0.0;
+  safe_rate := ifx control_finite_f32(rate) then clamp_f32(rate, 0.0, 1000.0) else 0.0;
+  alpha := 1.0 - exp(0.0 - safe_rate * safe_dt);
+  next := cur + diff * alpha;
+  if abs(safe_target - next) < UI3D_MOTION_SETTLE_EPS {
+    return safe_target;
+  }
+  return next;
+}
+
+#test "concentric corner algebra preserves pills, handles NaN/negatives, and falls back cleanly" {
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+  ninf_f := f32_from_bits(0xFF800000);
+
+  #assert !control_finite_f32(nan_f) && !control_finite_f32(inf_f) && !control_finite_f32(ninf_f);
+  #assert control_finite_f32(0.0) && control_finite_f32(UI3D_RADIUS_PILL);
+
+  // Pill threshold preservation (>= 9000.0)
+  #assert control_nest(UI3D_RADIUS_PILL, 12.0, 2.0) == UI3D_RADIUS_PILL;
+  #assert control_nest(9000.0, 12.0, 2.0) == 9000.0;
+  #assert control_nest(8999.0, 12.0, 2.0) == 8985.0;
+
+  // Normal nesting & clamping >= 0
+  #assert control_nest(16.0, 6.0, 1.0) == 9.0;
+  #assert control_nest(6.0, 8.0, 1.0) == 0.0;
+  #assert control_nest(-4.0, 2.0, 1.0) == 0.0;
+  #assert control_nest(12.0, -5.0, -2.0) == 12.0;
+
+  // NaN / Inf safety
+  #assert control_nest(nan_f, 4.0, 1.0) == 0.0;
+  #assert control_nest(inf_f, 4.0, 1.0) == 0.0;
+  #assert control_nest(12.0, nan_f, 2.0) == 10.0;
+  #assert control_nest(12.0, 2.0, nan_f) == 10.0;
+
+  // Containment radius with fallback
+  #assert control_contain_radius(14.0, 4.0, 1.0, 6.0) == 9.0;
+  #assert control_contain_radius(0.0, 4.0, 1.0, 6.0) == 6.0;
+  #assert control_contain_radius(-2.0, 4.0, 1.0, 6.0) == 6.0;
+  #assert control_contain_radius(nan_f, 4.0, 1.0, 6.0) == 6.0;
+  #assert control_contain_radius(0.0, 4.0, 1.0, -3.0) == 0.0;
+  #assert control_contain_radius(0.0, 4.0, 1.0, nan_f) == 0.0;
+  #assert control_contain_radius(UI3D_RADIUS_PILL, 8.0, 1.0, 6.0) == UI3D_RADIUS_PILL;
+}
+
+#test "distance-scaled sidebar rate and exponential fold settle cleanly" {
+  nan_f := f32_from_bits(0x7FC00000);
+
+  // Sidebar rate anchors
+  #assert motion_sidebar_rate(1.0) == 18.0;
+  #assert motion_sidebar_rate(0.0) == 18.0;
+  #assert motion_sidebar_rate(-100.0) == 18.0;
+  #assert motion_sidebar_rate(256.0) == 18.0;
+  #assert motion_sidebar_rate(nan_f) == 18.0;
+  r_mid := motion_sidebar_rate(360.0);
+  #assert r_mid < 18.0 && r_mid > 13.5;
+  #assert abs(motion_sidebar_rate(1024.0) - 13.5) < 0.001;
+
+  // Reduced motion and epsilon instant snap
+  #assert motion_exp_step(0.0, 260.0, 18.0, 0.016, 1) == 260.0;
+  #assert motion_exp_step(259.998, 260.0, 18.0, 0.016, 0) == 260.0;
+  #assert motion_exp_step(260.002, 260.0, 18.0, 0.016, 0) == 260.0;
+  // Exact boundary |diff| == 0.003 does NOT instant-snap when dt == 0
+  #assert motion_exp_step(0.0, 0.003, 18.0, 0.0, 0) == 0.0;
+
+  // Non-finite inputs heal cleanly
+  #assert motion_exp_step(nan_f, 100.0, 18.0, 0.016, 0) == 100.0;
+  #assert motion_exp_step(50.0, nan_f, 18.0, 0.016, 1) == 0.0;
+  #assert motion_exp_step(0.0, 100.0, nan_f, 0.016, 0) == 0.0;
+  #assert motion_exp_step(0.0, 100.0, 18.0, nan_f, 0) == 0.0;
+
+  // Clamped dt in [0, 0.1] prevents huge jumps on frame drops and rejects negative dt
+  #assert motion_exp_step(0.0, 100.0, 18.0, -1.0, 0) == 0.0;
+  step_cap := motion_exp_step(0.0, 100.0, 18.0, 5.0, 0);
+  step_01  := motion_exp_step(0.0, 100.0, 18.0, 0.1, 0);
+  #assert step_cap == step_01 && step_01 > 80.0 && step_01 < 85.0;
+
+  // Rate clamped to [0, 1000]
+  #assert motion_exp_step(0.0, 100.0, -10.0, 0.016, 0) == 0.0;
+  #assert motion_exp_step(0.0, 100.0, 5000.0, 0.016, 0) == 100.0;
+
+  // Post-step snap when next lands within 0.003 of target
+  near_snap := motion_exp_step(0.0, 0.004, 18.0, 0.05, 0);
+  #assert near_snap == 0.004;
+
+  // Monotonic convergence over 60 frames at 60Hz
+  x: f32 = 0.0;
+  rate := motion_sidebar_rate(280.0);
+  for _: 0..<60 {
+    prev := x;
+    x = motion_exp_step(x, 280.0, rate, 0.016, 0);
+    #assert x >= prev && x <= 280.0;
+  }
+  #assert x == 280.0;
+}
+
+#forall "control_nest is monotonic, non-negative, and preserves pill radii" o_i: 0..<12, in_i: 0..<6, bd_i: 0..<3 {
+  outer := cast(f32)(o_i * 3);
+  inset := cast(f32)(in_i * 2);
+  border := cast(f32)bd_i;
+  r0 := control_nest(outer, inset, border);
+  r1 := control_nest(outer + 3.0, inset, border);
+  r_in := control_nest(outer, inset + 2.0, border);
+  #assert r0 >= 0.0 && r1 >= r0 && r_in <= r0;
+  #assert control_nest(UI3D_RADIUS_PILL, inset, border) == UI3D_RADIUS_PILL;
+}
+
+#forall "motion_sidebar_rate is bounded in [13.5, 18.0] and non-increasing with width" w_i: 0..<12 {
+  w0 := cast(f32)(100 + w_i * 60);
+  w1 := w0 + 60.0;
+  r0 := motion_sidebar_rate(w0);
+  r1 := motion_sidebar_rate(w1);
+  #assert r0 >= 13.499 && r0 <= 18.001;
+  #assert r1 >= 13.499 && r1 <= r0 + 0.0001;
+}
+
+#forall "motion_exp_step respects reduced_motion and advances monotonically toward target" s_i: -4..<5 {
+  cur := cast(f32)(s_i * 25);
+  target: f32 = 40.0;
+  #assert motion_exp_step(cur, target, 18.0, 0.016, 1) == target;
+  nxt := motion_exp_step(cur, target, 18.0, 0.016, 0);
+  if cur < target {
+    #assert nxt >= cur && nxt <= target;
+  } else {
+    #assert nxt <= cur && nxt >= target;
+  }
+}

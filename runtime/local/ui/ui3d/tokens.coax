@@ -1,0 +1,382 @@
+// Wave C8 (#15114): Single-source Coax UI3D Design Tokens & WCAG 2.1 Contrast Gate.
+// Canonical palettes for Darklit, Arcade, Psionic, and Psionic x UNN switchglass
+// (matching `ZeronDark` in `apps/psionic-desktop/macos/Sources/PureGpuZeronThemeAndComposer.swift`
+// and `packages/ui/src/Theme.ts`).
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#authority;
+
+UI3D_THEME_DARKLIT     :: 0;
+UI3D_THEME_ARCADE      :: 1;
+UI3D_THEME_PSIONIC     :: 2;
+UI3D_THEME_PSIONIC_UNN :: 3;
+
+UI3D_SYN_KEYWORD  :: 0;
+UI3D_SYN_FUNCTION :: 1;
+UI3D_SYN_TYPE     :: 2;
+UI3D_SYN_STRING   :: 3;
+UI3D_SYN_NUMBER   :: 4;
+UI3D_SYN_COMMENT  :: 5;
+UI3D_SYN_PUNCT    :: 6;
+UI3D_SYN_PLAIN    :: 7;
+
+UI3D_URGENCY_WORKING :: 0;
+UI3D_URGENCY_REVIEW  :: 1;
+UI3D_URGENCY_READY   :: 2;
+UI3D_URGENCY_IDLE    :: 3;
+
+// 528 B (33 x V4, zero bool fields)
+Ui3dPalette :: struct {
+  window: V4;
+  composer_bg: V4;
+  composer_edge: V4;
+  menu_solid: V4;
+  overlay: V4;
+  card_bg: V4;
+  well_sunken: V4;
+  bubble_bg: V4;
+  surface_base: V4;
+  hover_wash: V4;
+  selected_wash: V4;
+  border: V4;
+  border_subtle: V4;
+  border_strong: V4;
+  tree_line: V4;
+  text_primary: V4;
+  text_secondary: V4;
+  text_tertiary: V4;
+  text_disabled: V4;
+  primary_bg: V4;
+  primary_hover: V4;
+  primary_ink: V4;
+  accent: V4;
+  accent_bright: V4;
+  accent_wash: V4;
+  violet: V4;
+  success: V4;
+  success_wash: V4;
+  warning: V4;
+  warning_wash: V4;
+  danger: V4;
+  danger_wash: V4;
+  info: V4;
+}
+
+ui3d_with_alpha :: (c: V4, alpha: f32) -> V4 #pure {
+  safe_a := gpu_clamp_finite_f32(alpha, 0.0, 1.0, 0.0);
+  return v4(c.x, c.y, c.z, c.w * safe_a);
+}
+
+// Canonical Psionic x UNN switchglass palette (`ZeronDark` 1:1).
+ui3d_palette_psionic_unn :: () -> Ui3dPalette #pure {
+  return Ui3dPalette.{
+    window        = v4(0.012, 0.022, 0.042, 1.000),
+    composer_bg   = v4(0.027, 0.055, 0.102, 0.930),
+    composer_edge = v4(0.420, 0.765, 0.847, 0.360),
+    menu_solid    = v4(0.031, 0.059, 0.110, 0.960),
+    overlay       = v4(0.027, 0.052, 0.098, 0.940),
+    card_bg       = v4(0.025, 0.049, 0.092, 0.900),
+    well_sunken   = v4(0.014, 0.028, 0.054, 0.950),
+    bubble_bg     = v4(0.051, 0.114, 0.196, 0.760),
+    surface_base  = v4(0.220, 0.741, 0.973, 0.060),
+    hover_wash    = v4(0.220, 0.741, 0.973, 0.125),
+    selected_wash = v4(0.220, 0.741, 0.973, 0.210),
+    border        = v4(0.420, 0.765, 0.847, 0.280),
+    border_subtle = v4(0.420, 0.765, 0.847, 0.140),
+    border_strong = v4(0.498, 0.847, 1.000, 0.780),
+    tree_line     = v4(0.420, 0.765, 0.847, 0.340),
+    text_primary  = v4(0.945, 0.965, 0.985, 1.000),
+    text_secondary= v4(0.686, 0.816, 0.910, 0.800),
+    text_tertiary = v4(0.478, 0.651, 0.780, 0.620),
+    text_disabled = v4(0.360, 0.502, 0.620, 0.420),
+    primary_bg    = v4(0.055, 0.145, 0.208, 0.980),
+    primary_hover = v4(0.086, 0.220, 0.314, 1.000),
+    primary_ink   = v4(0.624, 0.859, 0.929, 1.000),
+    accent        = v4(0.420, 0.765, 0.847, 1.000),
+    accent_bright = v4(0.498, 0.847, 1.000, 1.000),
+    accent_wash   = v4(0.420, 0.765, 0.847, 0.180),
+    violet        = v4(0.769, 0.655, 0.906, 1.000),
+    success       = v4(0.290, 0.871, 0.502, 1.000),
+    success_wash  = v4(0.290, 0.871, 0.502, 0.150),
+    warning       = v4(0.898, 0.663, 0.298, 1.000),
+    warning_wash  = v4(0.898, 0.663, 0.298, 0.160),
+    danger        = v4(0.941, 0.392, 0.345, 1.000),
+    danger_wash   = v4(0.941, 0.392, 0.345, 0.170),
+    info          = v4(0.447, 0.812, 0.894, 1.000)
+  };
+}
+
+// Canonical Psionic OLED theme (`PSIONIC_TOKENS`).
+ui3d_palette_psionic :: () -> Ui3dPalette #pure {
+  return Ui3dPalette.{
+    window        = v4(0.000, 0.000, 0.000, 1.000),
+    composer_bg   = v4(0.039, 0.039, 0.047, 0.940),
+    composer_edge = v4(0.420, 0.765, 0.847, 0.240),
+    menu_solid    = v4(0.063, 0.063, 0.075, 0.960),
+    overlay       = v4(0.039, 0.039, 0.047, 0.920),
+    card_bg       = v4(0.039, 0.039, 0.047, 0.940),
+    well_sunken   = v4(0.020, 0.020, 0.024, 0.960),
+    bubble_bg     = v4(0.063, 0.063, 0.075, 0.920),
+    surface_base  = v4(1.000, 1.000, 1.000, 0.030),
+    hover_wash    = v4(0.420, 0.765, 0.847, 0.100),
+    selected_wash = v4(0.420, 0.765, 0.847, 0.180),
+    border        = v4(0.420, 0.765, 0.847, 0.240),
+    border_subtle = v4(1.000, 1.000, 1.000, 0.050),
+    border_strong = v4(0.420, 0.765, 0.847, 0.640),
+    tree_line     = v4(1.000, 1.000, 1.000, 0.090),
+    text_primary  = v4(0.961, 0.961, 0.969, 1.000),
+    text_secondary= v4(0.639, 0.639, 0.671, 1.000),
+    text_tertiary = v4(0.463, 0.463, 0.494, 1.000),
+    text_disabled = v4(0.286, 0.286, 0.318, 1.000),
+    primary_bg    = v4(0.051, 0.102, 0.122, 1.000),
+    primary_hover = v4(0.078, 0.157, 0.192, 1.000),
+    primary_ink   = v4(0.624, 0.859, 0.929, 1.000),
+    accent        = v4(0.420, 0.765, 0.847, 1.000),
+    accent_bright = v4(0.498, 0.847, 1.000, 1.000),
+    accent_wash   = v4(0.420, 0.765, 0.847, 0.160),
+    violet        = v4(0.769, 0.655, 0.906, 1.000),
+    success       = v4(0.290, 0.871, 0.502, 1.000),
+    success_wash  = v4(0.290, 0.871, 0.502, 0.150),
+    warning       = v4(0.898, 0.663, 0.298, 1.000),
+    warning_wash  = v4(0.898, 0.663, 0.298, 0.160),
+    danger        = v4(0.941, 0.392, 0.345, 1.000),
+    danger_wash   = v4(0.941, 0.392, 0.345, 0.170),
+    info          = v4(0.420, 0.765, 0.847, 1.000)
+  };
+}
+
+// Canonical Darklit monochrome OLED theme (`DARKLIT_TOKENS`).
+ui3d_palette_darklit :: () -> Ui3dPalette #pure {
+  return Ui3dPalette.{
+    window        = v4(0.000, 0.000, 0.000, 1.000),
+    composer_bg   = v4(0.055, 0.055, 0.067, 0.950),
+    composer_edge = v4(1.000, 1.000, 1.000, 0.160),
+    menu_solid    = v4(0.078, 0.078, 0.094, 0.970),
+    overlay       = v4(0.055, 0.055, 0.067, 0.940),
+    card_bg       = v4(0.055, 0.055, 0.067, 0.950),
+    well_sunken   = v4(0.035, 0.035, 0.043, 0.960),
+    bubble_bg     = v4(0.078, 0.078, 0.094, 0.920),
+    surface_base  = v4(1.000, 1.000, 1.000, 0.040),
+    hover_wash    = v4(1.000, 1.000, 1.000, 0.080),
+    selected_wash = v4(1.000, 1.000, 1.000, 0.140),
+    border        = v4(1.000, 1.000, 1.000, 0.080),
+    border_subtle = v4(1.000, 1.000, 1.000, 0.050),
+    border_strong = v4(1.000, 1.000, 1.000, 0.160),
+    tree_line     = v4(1.000, 1.000, 1.000, 0.120),
+    text_primary  = v4(0.961, 0.961, 0.969, 1.000),
+    text_secondary= v4(0.631, 0.631, 0.651, 1.000),
+    text_tertiary = v4(0.471, 0.471, 0.494, 1.000),
+    text_disabled = v4(0.282, 0.282, 0.302, 1.000),
+    primary_bg    = v4(0.961, 0.961, 0.969, 1.000),
+    primary_hover = v4(1.000, 1.000, 1.000, 1.000),
+    primary_ink   = v4(0.035, 0.035, 0.043, 1.000),
+    accent        = v4(0.961, 0.961, 0.969, 1.000),
+    accent_bright = v4(1.000, 1.000, 1.000, 1.000),
+    accent_wash   = v4(1.000, 1.000, 1.000, 0.120),
+    violet        = v4(0.769, 0.655, 0.906, 1.000),
+    success       = v4(0.290, 0.871, 0.502, 1.000),
+    success_wash  = v4(0.290, 0.871, 0.502, 0.150),
+    warning       = v4(0.961, 0.620, 0.043, 1.000),
+    warning_wash  = v4(0.961, 0.620, 0.043, 0.160),
+    danger        = v4(0.941, 0.392, 0.345, 1.000),
+    danger_wash   = v4(0.941, 0.392, 0.345, 0.170),
+    info          = v4(0.478, 0.635, 0.769, 1.000)
+  };
+}
+
+// Canonical Arcade HUD theme (`ARCADE_TOKENS`).
+ui3d_palette_arcade :: () -> Ui3dPalette #pure {
+  return Ui3dPalette.{
+    window        = v4(0.012, 0.012, 0.012, 1.000),
+    composer_bg   = v4(0.039, 0.125, 0.161, 0.940),
+    composer_edge = v4(0.357, 0.776, 0.878, 0.450),
+    menu_solid    = v4(0.055, 0.173, 0.220, 0.960),
+    overlay       = v4(0.027, 0.078, 0.102, 0.920),
+    card_bg       = v4(0.039, 0.125, 0.161, 0.940),
+    well_sunken   = v4(0.027, 0.078, 0.102, 0.960),
+    bubble_bg     = v4(0.055, 0.173, 0.220, 0.840),
+    surface_base  = v4(0.271, 0.824, 1.000, 0.050),
+    hover_wash    = v4(0.271, 0.824, 1.000, 0.110),
+    selected_wash = v4(0.271, 0.824, 1.000, 0.200),
+    border        = v4(0.086, 0.306, 0.388, 1.000),
+    border_subtle = v4(0.271, 0.824, 1.000, 0.110),
+    border_strong = v4(0.357, 0.776, 0.878, 1.000),
+    tree_line     = v4(0.357, 0.776, 0.878, 0.380),
+    text_primary  = v4(0.957, 0.949, 0.945, 1.000),
+    text_secondary= v4(0.843, 0.808, 0.788, 1.000),
+    text_tertiary = v4(0.592, 0.561, 0.541, 1.000),
+    text_disabled = v4(0.337, 0.306, 0.290, 1.000),
+    primary_bg    = v4(0.031, 0.569, 0.698, 1.000),
+    primary_hover = v4(0.024, 0.714, 0.831, 1.000),
+    primary_ink   = v4(0.812, 0.980, 0.996, 1.000),
+    accent        = v4(0.357, 0.776, 0.878, 1.000),
+    accent_bright = v4(0.404, 0.910, 0.976, 1.000),
+    accent_wash   = v4(0.357, 0.776, 0.878, 0.180),
+    violet        = v4(0.769, 0.655, 0.906, 1.000),
+    success       = v4(0.133, 0.827, 0.933, 1.000),
+    success_wash  = v4(0.133, 0.827, 0.933, 0.160),
+    warning       = v4(1.000, 0.733, 0.314, 1.000),
+    warning_wash  = v4(1.000, 0.733, 0.314, 0.160),
+    danger        = v4(0.941, 0.392, 0.345, 1.000),
+    danger_wash   = v4(0.941, 0.392, 0.345, 0.170),
+    info          = v4(0.357, 0.776, 0.878, 1.000)
+  };
+}
+
+ui3d_palette_for_theme :: (theme_code: u32) -> Ui3dPalette #pure {
+  if theme_code == UI3D_THEME_DARKLIT {
+    return ui3d_palette_darklit();
+  }
+  if theme_code == UI3D_THEME_ARCADE {
+    return ui3d_palette_arcade();
+  }
+  if theme_code == UI3D_THEME_PSIONIC {
+    return ui3d_palette_psionic();
+  }
+  return ui3d_palette_psionic_unn();
+}
+
+// Syntax palette (kinds 0..7 matching `ZeronDark.syntax` in PureGpuZeronThemeAndComposer.swift).
+ui3d_syntax_color :: (kind: u32, alpha: f32) -> V4 #pure {
+  a := gpu_clamp_finite_f32(alpha, 0.0, 1.0, 1.0);
+  if kind == UI3D_SYN_KEYWORD {
+    return v4(0.769, 0.655, 0.906, a);
+  }
+  if kind == UI3D_SYN_FUNCTION {
+    return v4(0.659, 0.835, 0.898, a);
+  }
+  if kind == UI3D_SYN_TYPE {
+    return v4(0.447, 0.812, 0.894, a);
+  }
+  if kind == UI3D_SYN_STRING {
+    return v4(0.525, 0.831, 0.643, a);
+  }
+  if kind == UI3D_SYN_NUMBER {
+    return v4(0.910, 0.690, 0.329, a);
+  }
+  if kind == UI3D_SYN_COMMENT {
+    return v4(0.478, 0.608, 0.710, 0.680 * a);
+  }
+  if kind == UI3D_SYN_PUNCT {
+    return v4(0.560, 0.720, 0.830, 0.620 * a);
+  }
+  return v4(0.918, 0.945, 0.972, 0.920 * a);
+}
+
+// Session urgency badge color (0=working accentBright, 1=review warning, 2=ready success, 3=idle textDisabled).
+ui3d_urgency_color :: (urgency: u32, alpha: f32) -> V4 #pure {
+  a := gpu_clamp_finite_f32(alpha, 0.0, 1.0, 1.0);
+  if urgency == UI3D_URGENCY_WORKING {
+    return v4(0.498, 0.847, 1.000, a);
+  }
+  if urgency == UI3D_URGENCY_REVIEW {
+    return v4(0.898, 0.663, 0.298, a);
+  }
+  if urgency == UI3D_URGENCY_READY {
+    return v4(0.290, 0.871, 0.502, a);
+  }
+  return v4(0.360, 0.502, 0.620, 0.420 * a);
+}
+
+ui3d_srgb_to_linear :: (c: f32) -> f32 #pure {
+  s := gpu_clamp_finite_f32(c, 0.0, 1.0, 0.0);
+  if s <= 0.04045 { // mutant: equivalent // WCAG 2.1 sRGB transfer is C0-continuous at 0.04045 (both branches = 0.0031308)
+    return s / 12.92;
+  }
+  return pow((s + 0.055) / 1.055, 2.4);
+}
+
+// WCAG 2.1 relative luminance over RGB channels of `rgb`.
+ui3d_rel_luminance :: (rgb: V4) -> f32 #pure {
+  r := ui3d_srgb_to_linear(rgb.x);
+  g := ui3d_srgb_to_linear(rgb.y);
+  b := ui3d_srgb_to_linear(rgb.z);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// WCAG 2.1 contrast ratio `(L1 + 0.05) / (L2 + 0.05)` in `[1.0, 21.0]`.
+ui3d_contrast_ratio :: (fg: V4, bg: V4) -> f32 #pure {
+  l1 := ui3d_rel_luminance(fg);
+  l2 := ui3d_rel_luminance(bg);
+  hi := max_f32(l1, l2);
+  lo := min_f32(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+#test "Ui3dPalette exact C size, 4 theme lookup, syntax/urgency tables, and WCAG 2.1 luminance anchors" {
+  #assert size_of(Ui3dPalette) == 528;
+
+  p_dark := ui3d_palette_for_theme(UI3D_THEME_DARKLIT);
+  p_arc  := ui3d_palette_for_theme(UI3D_THEME_ARCADE);
+  p_psi  := ui3d_palette_for_theme(UI3D_THEME_PSIONIC);
+  p_unn  := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  p_over := ui3d_palette_for_theme(99);
+
+  #assert p_dark.window.x == 0.0 && p_dark.accent.x == 0.961;
+  #assert p_arc.window.x == 0.012 && p_arc.accent.x == 0.357;
+  #assert p_psi.window.x == 0.0 && p_psi.accent.x == 0.420;
+  #assert p_unn.window.x == 0.012 && p_unn.window.z == 0.042 && p_unn.composer_bg.w == 0.930;
+  #assert p_over.window.z == p_unn.window.z && p_over.composer_bg.w == p_unn.composer_bg.w;
+
+  // Alpha helper clamps NaN/negative/excess cleanly
+  nan_f := f32_from_bits(0x7FC00000);
+  c_half := ui3d_with_alpha(p_unn.composer_bg, 0.5);
+  #assert abs(c_half.w - 0.465) < 0.001 && c_half.x == p_unn.composer_bg.x;
+  #assert ui3d_with_alpha(p_unn.accent, nan_f).w == 0.0;
+  #assert ui3d_with_alpha(p_unn.accent, -1.0).w == 0.0;
+  #assert ui3d_with_alpha(p_unn.accent, 2.0).w == 1.0;
+
+  // Syntax colors 0..7 + fallback
+  #assert ui3d_syntax_color(UI3D_SYN_KEYWORD, 1.0).x == 0.769;
+  #assert ui3d_syntax_color(UI3D_SYN_FUNCTION, 1.0).x == 0.659;
+  #assert ui3d_syntax_color(UI3D_SYN_TYPE, 1.0).x == 0.447;
+  #assert ui3d_syntax_color(UI3D_SYN_STRING, 1.0).x == 0.525;
+  #assert ui3d_syntax_color(UI3D_SYN_NUMBER, 1.0).x == 0.910;
+  #assert abs(ui3d_syntax_color(UI3D_SYN_COMMENT, 0.5).w - 0.340) < 0.001;
+  #assert abs(ui3d_syntax_color(UI3D_SYN_PUNCT, 0.5).w - 0.310) < 0.001;
+  #assert abs(ui3d_syntax_color(UI3D_SYN_PLAIN, 1.0).w - 0.920) < 0.001;
+  #assert ui3d_syntax_color(99, nan_f).x == 0.918 && abs(ui3d_syntax_color(99, nan_f).w - 0.920) < 0.001;
+
+  // Urgency colors 0..3 + fallback
+  #assert ui3d_urgency_color(UI3D_URGENCY_WORKING, 1.0).x == 0.498 && ui3d_urgency_color(UI3D_URGENCY_WORKING, 0.5).w == 0.5;
+  #assert ui3d_urgency_color(UI3D_URGENCY_REVIEW, 1.0).x == 0.898;
+  #assert ui3d_urgency_color(UI3D_URGENCY_READY, 1.0).x == 0.290;
+  #assert ui3d_urgency_color(UI3D_URGENCY_IDLE, 1.0).x == 0.360 && abs(ui3d_urgency_color(UI3D_URGENCY_IDLE, 0.5).w - 0.210) < 0.001;
+  #assert ui3d_urgency_color(99, nan_f).x == 0.360 && abs(ui3d_urgency_color(99, nan_f).w - 0.420) < 0.001;
+
+  // WCAG 2.1 exact boundary anchors
+  black := v4(0.0, 0.0, 0.0, 1.0);
+  white := v4(1.0, 1.0, 1.0, 1.0);
+  #assert ui3d_rel_luminance(black) == 0.0;
+  #assert abs(ui3d_rel_luminance(white) - 1.0) < 0.0001;
+  #assert abs(ui3d_contrast_ratio(white, black) - 21.0) < 0.001;
+  #assert abs(ui3d_contrast_ratio(black, white) - 21.0) < 0.001;
+  #assert ui3d_contrast_ratio(white, white) == 1.0;
+  // Verify linear segment (<= 0.04045) vs gamma segment (> 0.04045) and NaN clamping
+  #assert abs(ui3d_srgb_to_linear(0.025) - (0.025 / 12.92)) < 0.00001;
+  #assert ui3d_srgb_to_linear(0.5) > 0.20 && ui3d_srgb_to_linear(0.5) < 0.23;
+  #assert ui3d_srgb_to_linear(nan_f) == 0.0;
+  #assert ui3d_rel_luminance(v4(1.0, 0.0, 0.0, 1.0)) > 0.21 && ui3d_rel_luminance(v4(1.0, 0.0, 0.0, 1.0)) < 0.22;
+  #assert ui3d_rel_luminance(v4(0.0, 1.0, 0.0, 1.0)) > 0.71 && ui3d_rel_luminance(v4(0.0, 1.0, 0.0, 1.0)) < 0.72;
+  #assert ui3d_rel_luminance(v4(0.0, 0.0, 1.0, 1.0)) > 0.07 && ui3d_rel_luminance(v4(0.0, 0.0, 1.0, 1.0)) < 0.08;
+}
+
+#forall "all 4 themes satisfy WCAG AA >= 4.5:1 primary text and >= 3.0:1 semantic accents" theme_i: 0..<4 {
+  p := ui3d_palette_for_theme(cast(u32)theme_i);
+  #assert ui3d_contrast_ratio(p.text_primary, p.card_bg) >= 4.5;
+  #assert ui3d_contrast_ratio(p.text_primary, p.well_sunken) >= 4.5;
+  #assert ui3d_contrast_ratio(p.text_primary, p.window) >= 4.5;
+  #assert ui3d_contrast_ratio(p.accent, p.card_bg) >= 3.0;
+  #assert ui3d_contrast_ratio(p.warning, p.card_bg) >= 3.0;
+  #assert ui3d_contrast_ratio(p.success, p.card_bg) >= 3.0;
+  #assert ui3d_contrast_ratio(p.danger, p.card_bg) >= 3.0;
+}
+
+#forall "all 8 syntax colors satisfy WCAG AA >= 4.5:1 over card_bg, well_sunken, and window across all themes" theme_i: 0..<4, syn_i: 0..<8 {
+  p := ui3d_palette_for_theme(cast(u32)theme_i);
+  c := ui3d_syntax_color(cast(u32)syn_i, 1.0);
+  #assert ui3d_contrast_ratio(c, p.card_bg) >= 4.5;
+  #assert ui3d_contrast_ratio(c, p.well_sunken) >= 4.5;
+  #assert ui3d_contrast_ratio(c, p.window) >= 4.5;
+}

@@ -1,0 +1,636 @@
+// Wave C8 (#15114): Single-source Zero-Allocation `@repr(C)` UI3D Frame Draw-List
+// Emitter, Reverse-Order Hit-Testing, FNV-1a 64-bit ID Hash, Nested Scroll Bubbling,
+// and Canonical Input->Action Dispatch.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/slab.coax";
+#authority;
+
+// ---- Cursor Kinds ----
+UI3D_CURSOR_ARROW     :: 0;
+UI3D_CURSOR_POINTER   :: 1;
+UI3D_CURSOR_IBEAM     :: 2;
+UI3D_CURSOR_RESIZE_EW :: 3;
+
+// ---- Input Event Kinds ----
+UI3D_EVT_MOUSE_MOVE   :: 0;
+UI3D_EVT_MOUSE_DOWN   :: 1;
+UI3D_EVT_MOUSE_UP     :: 2;
+UI3D_EVT_SCROLL_WHEEL :: 3;
+UI3D_EVT_KEY_DOWN     :: 4;
+
+// ---- Canonical UI Actions ----
+UI3D_ACT_NONE                 :: 0;
+UI3D_ACT_NEW_SESSION          :: 1;
+UI3D_ACT_OPEN_SESSION         :: 2;
+UI3D_ACT_TOGGLE_SIDEBAR       :: 3;
+UI3D_ACT_TOGGLE_TBENCH        :: 4;
+UI3D_ACT_TOGGLE_FENIX_REPO    :: 5;
+UI3D_ACT_CYCLE_THEME          :: 6;
+UI3D_ACT_CYCLE_PERMISSION     :: 7;
+UI3D_ACT_FOCUS_AIRLOCK        :: 8;
+UI3D_ACT_SELECT_MOCK_SESSION  :: 9;
+UI3D_ACT_SET_TRIAGE_FILTER    :: 10;
+UI3D_ACT_TOGGLE_REPO_GROUP    :: 11;
+UI3D_ACT_OPEN_COMMAND_PALETTE :: 12;
+UI3D_ACT_SWITCH_SIDEBAR_TAB   :: 13;
+UI3D_ACT_SELECT_FILE          :: 14;
+UI3D_ACT_SPLIT_PANE_ACTION    :: 15;
+UI3D_ACT_DISMISS_POPOVERS     :: 16;
+
+// ---- Hit Target Kinds ----
+UI3D_HIT_NONE                :: 0;
+UI3D_HIT_SIDEBAR_TOGGLE      :: 1;
+UI3D_HIT_SIDEBAR_RESIZE_SASH :: 2;
+UI3D_HIT_SIDEBAR_NAV         :: 3;
+UI3D_HIT_SIDEBAR_TRIAGE      :: 4;
+UI3D_HIT_SIDEBAR_REPO_TOGGLE :: 5;
+UI3D_HIT_SIDEBAR_SESSION_ROW :: 6;
+UI3D_HIT_SIDEBAR_THEME_CYCLE :: 7;
+UI3D_HIT_SIDEBAR_TAB         :: 8;
+UI3D_HIT_COMPOSER_INPUT      :: 9;
+UI3D_HIT_SEND_BUTTON         :: 10;
+UI3D_HIT_ACTIVITY_GROUP      :: 11;
+UI3D_HIT_CMD_PALETTE_ROW     :: 12;
+UI3D_HIT_FILE_TREE_ROW       :: 13;
+UI3D_HIT_DIFF_MODE_TOGGLE    :: 14;
+UI3D_HIT_SPLIT_SASH          :: 15;
+
+// ---- FNV-1a 64-bit constants ----
+UI3D_FNV1A_64_OFFSET :: cast(u64)0xcbf29ce484222325;
+UI3D_FNV1A_64_PRIME  :: cast(u64)0x00000100000001b3;
+
+// 64 B exact (zero padding holes, zero bool fields)
+Ui3dTextRun :: struct {
+  x_pt: f32;
+  baseline_y_pt: f32;
+  utf8_offset: u32;
+  utf8_len: u32;
+  clip_rect: V4;
+  color: V4;
+  style_id: u32;
+  flags: u32;
+  pad0: u32;
+  pad1: u32;
+}
+
+// 48 B exact (16 B V4 + 8 B u64 + 6 x 4 B = 48 B, zero padding holes)
+Ui3dHitRect :: struct {
+  rect: V4;
+  target_id_hash: u64;
+  target_kind: u32;
+  target_index: s32;
+  cursor_kind: u32;
+  a11y_role: u32;
+  label_offset: u32;
+  label_len: u32;
+}
+
+// 32 B exact (8 x u32)
+Ui3dFrameCursors :: struct {
+  slab_count: u32;
+  text_run_count: u32;
+  hit_count: u32;
+  a11y_count: u32;
+  utf8_bytes_used: u32;
+  has_airlock: u32;
+  dirty_flags: u32;
+  frame_seq: u32;
+}
+
+// 32 B exact (u32 + 5 x f32 + 2 x u32)
+Ui3dInputEvent :: struct {
+  event_kind: u32;
+  x_pt: f32;
+  y_pt: f32;
+  delta_y_pt: f32;
+  viewport_w_pt: f32;
+  viewport_h_pt: f32;
+  key_code: u32;
+  modifiers: u32;
+}
+
+// 24 B exact (u32 + s32 + 2 x u32 + u64)
+Ui3dAction :: struct {
+  action_kind: u32;
+  index_arg: s32;
+  cursor_kind: u32;
+  flags: u32;
+  id_hash: u64;
+}
+
+// Resets both the Wave C8 frame cursors and the underlying 4-target GPU slab header.
+cui3d_frame_begin :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  frame_seq: u32,
+  dirty_flags: u32
+) #effects(writes, traps) #budget(heap_allocs = 0) {
+  slab_begin(hdr, frame_seq, dirty_flags);
+  if cur.count < 1 {
+    return;
+  }
+  cur[0] = Ui3dFrameCursors.{
+    slab_count = 0,
+    text_run_count = 0,
+    hit_count = 0,
+    a11y_count = 0,
+    utf8_bytes_used = 0,
+    has_airlock = 0,
+    dirty_flags = dirty_flags & 3,
+    frame_seq = frame_seq
+  };
+}
+
+// Emits one `Ui3dInstance` into the caller-owned slab buffer without heap allocation.
+cui3d_emit_slab :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  inst: Ui3dInstance
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cur.count < 1 {
+    return false;
+  }
+  if !slab_push_instance(hdr, slabs, inst) {
+    return false;
+  }
+  cur[0].slab_count = hdr[0].instance_count;
+  return true;
+}
+
+// Emits one `Ui3dTextRun` + copies its UTF-8 bytes into `utf8_buf` atomically.
+cui3d_emit_text_run :: (
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  x_pt: f32,
+  baseline_y_pt: f32,
+  clip_rect: V4,
+  color: V4,
+  style_id: u32,
+  flags: u32,
+  text: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cur.count < 1 {
+    return false;
+  }
+  idx := cast(int)cur[0].text_run_count;
+  if idx >= runs.count {
+    return false;
+  }
+  off := cast(int)cur[0].utf8_bytes_used;
+  n := text.count;
+  if off + n > utf8_buf.count {
+    return false;
+  }
+  for i: 0..<n {
+    utf8_buf[off + i] = text[i];
+  }
+  runs[idx] = Ui3dTextRun.{
+    x_pt = x_pt,
+    baseline_y_pt = baseline_y_pt,
+    utf8_offset = cast(u32)off,
+    utf8_len = cast(u32)n,
+    clip_rect = clip_rect,
+    color = color,
+    style_id = style_id,
+    flags = flags,
+    pad0 = 0,
+    pad1 = 0
+  };
+  cur[0].utf8_bytes_used = cast(u32)(off + n);
+  cur[0].text_run_count = cur[0].text_run_count + 1;
+  return true;
+}
+
+// Emits paired `Ui3dHitRect` + `A11yNodeRect` + shared UTF-8 label slice atomically.
+cui3d_emit_hit :: (
+  cur: [] Ui3dFrameCursors,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  hdr: [] GpuDrawSlabHeader,
+  utf8_buf: [] u8,
+  rect: V4,
+  target_kind: u32,
+  target_index: s32,
+  target_id_hash: u64,
+  cursor_kind: u32,
+  a11y_role: u32,
+  label: [] const u8
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cur.count < 1 || hdr.count < 1 {
+    return false;
+  }
+  hit_idx := cast(int)cur[0].hit_count;
+  a11y_idx := cast(int)hdr[0].a11y_count;
+  if hit_idx >= hits.count || a11y_idx >= a11y.count {
+    return false;
+  }
+  off := cast(int)cur[0].utf8_bytes_used;
+  n := label.count;
+  if off + n > utf8_buf.count {
+    return false;
+  }
+  for i: 0..<n {
+    utf8_buf[off + i] = label[i];
+  }
+  hits[hit_idx] = Ui3dHitRect.{
+    rect = rect,
+    target_id_hash = target_id_hash,
+    target_kind = target_kind,
+    target_index = target_index,
+    cursor_kind = cursor_kind,
+    a11y_role = a11y_role,
+    label_offset = cast(u32)off,
+    label_len = cast(u32)n
+  };
+  a11y[a11y_idx] = A11yNodeRect.{
+    x_pt = rect.x,
+    y_pt = rect.y,
+    w_pt = rect.z,
+    h_pt = rect.w,
+    role = a11y_role,
+    flags = 0,
+    label_offset = cast(u32)off,
+    label_len = cast(u32)n,
+    node_id = target_id_hash,
+    pad0 = 0
+  };
+  cur[0].utf8_bytes_used = cast(u32)(off + n);
+  cur[0].hit_count = cur[0].hit_count + 1;
+  hdr[0].a11y_count = hdr[0].a11y_count + 1;
+  cur[0].a11y_count = hdr[0].a11y_count;
+  return true;
+}
+
+// Reverse-order point hit test so topmost registered control wins; returns index or -1.
+cui3d_hit_test_point :: (
+  hits: [] const Ui3dHitRect,
+  hit_count: u32,
+  px: f32,
+  py: f32,
+  pad_pt: f32
+) -> s32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if !gpu_finite_f32(px) || !gpu_finite_f32(py) { // mutant: equivalent // non-finite px/py also fails every rect bounds test in the loop and returns -1
+    return -1;
+  }
+  pad := ifx gpu_finite_f32(pad_pt) then max_f32(pad_pt, 0.0) else 0.0;
+  n := cast(int)hit_count;
+  if n > hits.count { // mutant: equivalent // min(hit_count, hits.count) is identical at hit_count == hits.count
+    n = hits.count;
+  }
+  for rev: 0..<n {
+    idx := n - 1 - rev;
+    r := hits[idx].rect;
+    if r.z <= 0.0 || r.w <= 0.0 {
+      continue;
+    }
+    if px >= r.x - pad && px <= r.x + r.z + pad && py >= r.y - pad && py <= r.y + r.w + pad {
+      return cast(s32)idx;
+    }
+  }
+  return -1;
+}
+
+// Deterministic 64-bit FNV-1a hash for stable string IDs (repo IDs, session IDs, paths).
+cui3d_fnv1a_64 :: (bytes: [] const u8) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h := UI3D_FNV1A_64_OFFSET;
+  for i: 0..<bytes.count {
+    h = mul_wrap(h ^ cast(u64)bytes[i], UI3D_FNV1A_64_PRIME);
+  }
+  return h;
+}
+
+// Deterministic nested scroll bubbling:
+// returns `(next_inner, next_outer, consumed_by_inner_0_or_1, inner_broke_follow_0_or_1)`.
+cui3d_scroll_bubble_step :: (
+  inner_scroll: f32,
+  inner_max: f32,
+  outer_scroll: f32,
+  outer_max: f32,
+  delta_y: f32
+) -> V4 #pure {
+  i_max := max_f32(gpu_sanitize_f32(inner_max, 0.0), 0.0);
+  o_max := max_f32(gpu_sanitize_f32(outer_max, 0.0), 0.0);
+  i_cur := clamp_f32(gpu_sanitize_f32(inner_scroll, 0.0), 0.0, i_max);
+  o_cur := clamp_f32(gpu_sanitize_f32(outer_scroll, 0.0), 0.0, o_max);
+  dy := gpu_sanitize_f32(delta_y, 0.0);
+
+  i_next := clamp_f32(i_cur + dy, 0.0, i_max);
+  i_delta := i_next - i_cur;
+  rem := dy - i_delta;
+  o_next := clamp_f32(o_cur + rem, 0.0, o_max);
+
+  consumed: f32 = ifx abs(i_delta) > 0.0001 then 1.0 else 0.0;
+  broke_follow: f32 = ifx i_delta < -0.0001 then 1.0 else 0.0;
+  return v4(i_next, o_next, consumed, broke_follow);
+}
+
+// Pure helper constructor for building a `Ui3dHitRect`.
+cui3d_make_hit_rect :: (
+  rect: V4,
+  target_kind: u32,
+  target_index: s32,
+  cursor_kind: u32,
+  target_id_hash: u64
+) -> Ui3dHitRect #pure {
+  return Ui3dHitRect.{
+    rect = rect,
+    target_id_hash = target_id_hash,
+    target_kind = target_kind,
+    target_index = target_index,
+    cursor_kind = cursor_kind,
+    a11y_role = GPU_A11Y_ROLE_BUTTON,
+    label_offset = 0,
+    label_len = 0
+  };
+}
+
+// Maps a hit target + mouse event into canonical `Ui3dAction` + hover cursor.
+cui3d_dispatch_hit_action :: (hit: Ui3dHitRect, event_kind: u32) -> Ui3dAction #pure {
+  act: u32 = UI3D_ACT_NONE;
+  flags: u32 = 0;
+
+  if event_kind == UI3D_EVT_MOUSE_DOWN {
+    if hit.target_kind == UI3D_HIT_COMPOSER_INPUT {
+      act = UI3D_ACT_FOCUS_AIRLOCK;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_RESIZE_SASH {
+      act = UI3D_ACT_SPLIT_PANE_ACTION;
+      flags = 1;
+    } else if hit.target_kind == UI3D_HIT_SPLIT_SASH {
+      act = UI3D_ACT_SPLIT_PANE_ACTION;
+      flags = 2;
+    } else if hit.target_kind == UI3D_HIT_NONE {
+      act = UI3D_ACT_DISMISS_POPOVERS;
+    }
+  } else if event_kind == UI3D_EVT_MOUSE_UP {
+    if hit.target_kind == UI3D_HIT_SIDEBAR_TOGGLE {
+      act = UI3D_ACT_TOGGLE_SIDEBAR;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_NAV {
+      if hit.target_index == 0 {
+        act = UI3D_ACT_NEW_SESSION;
+      } else if hit.target_index == 1 {
+        act = UI3D_ACT_TOGGLE_TBENCH;
+      } else if hit.target_index == 2 {
+        act = UI3D_ACT_TOGGLE_FENIX_REPO;
+      } else if hit.target_index == 3 {
+        act = UI3D_ACT_CYCLE_PERMISSION;
+      } else {
+        act = UI3D_ACT_OPEN_COMMAND_PALETTE;
+      }
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_TRIAGE {
+      act = UI3D_ACT_SET_TRIAGE_FILTER;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_REPO_TOGGLE {
+      act = UI3D_ACT_TOGGLE_REPO_GROUP;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_SESSION_ROW {
+      act = ifx hit.target_index < 0 then UI3D_ACT_SELECT_MOCK_SESSION else UI3D_ACT_OPEN_SESSION;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_THEME_CYCLE {
+      act = UI3D_ACT_CYCLE_THEME;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_TAB {
+      act = UI3D_ACT_SWITCH_SIDEBAR_TAB;
+    } else if hit.target_kind == UI3D_HIT_COMPOSER_INPUT {
+      act = UI3D_ACT_FOCUS_AIRLOCK;
+    } else if hit.target_kind == UI3D_HIT_SEND_BUTTON {
+      act = UI3D_ACT_FOCUS_AIRLOCK;
+      flags = 1;
+    } else if hit.target_kind == UI3D_HIT_ACTIVITY_GROUP {
+      act = UI3D_ACT_TOGGLE_REPO_GROUP;
+      flags = 1;
+    } else if hit.target_kind == UI3D_HIT_CMD_PALETTE_ROW {
+      act = UI3D_ACT_OPEN_COMMAND_PALETTE;
+      flags = 1;
+    } else if hit.target_kind == UI3D_HIT_FILE_TREE_ROW {
+      act = UI3D_ACT_SELECT_FILE;
+    } else if hit.target_kind == UI3D_HIT_DIFF_MODE_TOGGLE {
+      act = UI3D_ACT_SPLIT_PANE_ACTION;
+      flags = 3;
+    } else if hit.target_kind == UI3D_HIT_SPLIT_SASH {
+      act = UI3D_ACT_SPLIT_PANE_ACTION;
+      flags = 4;
+    } else if hit.target_kind == UI3D_HIT_SIDEBAR_RESIZE_SASH {
+      act = UI3D_ACT_SPLIT_PANE_ACTION;
+      flags = 5;
+    }
+  }
+
+  return Ui3dAction.{
+    action_kind = act,
+    index_arg = hit.target_index,
+    cursor_kind = hit.cursor_kind,
+    flags = flags,
+    id_hash = hit.target_id_hash
+  };
+}
+
+#test "Wave C8 @repr(C) struct byte sizes match ABI contract exactly" {
+  #assert size_of(Ui3dTextRun) == 64;
+  #assert size_of(Ui3dHitRect) == 48;
+  #assert size_of(Ui3dFrameCursors) == 32;
+  #assert size_of(Ui3dInputEvent) == 32;
+  #assert size_of(Ui3dAction) == 24;
+}
+
+#test "zero-alloc frame emission, atomic overflow refusal, and reverse-order hit priority" #budget(heap_allocs = 0) {
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [2]Ui3dInstance;
+  runs: [2]Ui3dTextRun;
+  hits: [2]Ui3dHitRect;
+  a11y: [2]A11yNodeRect;
+  utf8: [16]u8;
+
+  empty_cur_b: [1]Ui3dFrameCursors;
+  empty_cur := empty_cur_b[0..<0];
+  empty_hdr_b: [1]GpuDrawSlabHeader;
+  empty_hdr := empty_hdr_b[0..<0];
+
+  // Empty cursor/header safety
+  cui3d_frame_begin(empty_cur, empty_hdr, 1, 1);
+
+  cui3d_frame_begin(cur[..], hdr[..], 42, 7);
+  #assert cur[0].frame_seq == 42 && cur[0].dirty_flags == 3 && cur[0].slab_count == 0;
+  #assert cur[0].text_run_count == 0 && cur[0].hit_count == 0 && cur[0].a11y_count == 0;
+  #assert cur[0].utf8_bytes_used == 0 && cur[0].has_airlock == 0;
+  #assert hdr[0].magic == GPU_SLAB_MAGIC && hdr[0].frame_seq == 42 && hdr[0].dirty_flags == 3;
+
+  inst := Ui3dInstance.{
+    rect = v4(10.0, 20.0, 100.0, 40.0),
+    clip_rect = v4(0.0, 0.0, 800.0, 600.0),
+    fill_color = v4(0.02, 0.05, 0.09, 0.9),
+    accent_color = v4(0.42, 0.765, 0.847, 1.0),
+    params = v4(8.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 1.0, 0.0)
+  };
+  #assert !cui3d_emit_slab(empty_cur, hdr[..], slabs[..], inst);
+  #assert !cui3d_emit_slab(cur[..], empty_hdr, slabs[..], inst);
+  #assert cui3d_emit_slab(cur[..], hdr[..], slabs[..], inst);
+  #assert cui3d_emit_slab(cur[..], hdr[..], slabs[..], inst);
+  #assert !cui3d_emit_slab(cur[..], hdr[..], slabs[..], inst);
+  #assert cur[0].slab_count == 2 && hdr[0].instance_count == 2;
+
+  hello := [5]u8.['H', 'e', 'l', 'l', 'o'];
+  world := [5]u8.['W', 'o', 'r', 'l', 'd'];
+  too_big := [12]u8.['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+
+  #assert !cui3d_emit_text_run(empty_cur, runs[..], utf8[..], 1.0, 2.0, v4(0.0, 0.0, 100.0, 100.0), v4(1.0, 1.0, 1.0, 1.0), 0, 0, hello[..]);
+  #assert cui3d_emit_text_run(cur[..], runs[..], utf8[..], 12.0, 28.0, v4(0.0, 0.0, 100.0, 100.0), v4(1.0, 1.0, 1.0, 1.0), 2, 1, hello[..]);
+  #assert cur[0].text_run_count == 1 && cur[0].utf8_bytes_used == 5;
+  #assert runs[0].x_pt == 12.0 && runs[0].baseline_y_pt == 28.0 && runs[0].utf8_offset == 0 && runs[0].utf8_len == 5;
+  #assert runs[0].style_id == 2 && runs[0].flags == 1 && runs[0].pad0 == 0 && runs[0].pad1 == 0;
+  #assert cast(string)utf8[0..<5] == "Hello";
+
+  // UTF-8 overflow refusal leaves cursors unchanged; exact-fit UTF-8 succeeds
+  #assert !cui3d_emit_text_run(cur[..], runs[..], utf8[..], 0.0, 0.0, v4(0.0, 0.0, 10.0, 10.0), v4(1.0, 1.0, 1.0, 1.0), 0, 0, too_big[..]);
+  #assert cur[0].text_run_count == 1 && cur[0].utf8_bytes_used == 5;
+  #assert cui3d_emit_text_run(cur[..], runs[..], utf8[0..<10], 12.0, 48.0, v4(0.0, 0.0, 100.0, 100.0), v4(1.0, 1.0, 1.0, 1.0), 0, 0, world[..]);
+  #assert cur[0].text_run_count == 2 && cur[0].utf8_bytes_used == 10 && runs[1].utf8_offset == 5;
+  // Text run slot overflow refusal
+  #assert !cui3d_emit_text_run(cur[..], runs[..], utf8[..], 0.0, 0.0, v4(0.0, 0.0, 10.0, 10.0), v4(1.0, 1.0, 1.0, 1.0), 0, 0, hello[0..<1]);
+
+  // Hit + A11y emission with overlapping rects
+  a11y_extra: [3]A11yNodeRect;
+  lbl_a := [3]u8.['N', 'a', 'v'];
+  lbl_b := [3]u8.['T', 'o', 'p'];
+  h_a := cui3d_fnv1a_64(lbl_a[..]);
+  h_b := cui3d_fnv1a_64(lbl_b[..]);
+  #assert !cui3d_emit_hit(empty_cur, hits[..], a11y[..], hdr[..], utf8[..], v4(0.0, 0.0, 50.0, 50.0), UI3D_HIT_SIDEBAR_NAV, 0, h_a, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[..]);
+  #assert !cui3d_emit_hit(cur[..], hits[..], a11y[..], empty_hdr, utf8[..], v4(0.0, 0.0, 50.0, 50.0), UI3D_HIT_SIDEBAR_NAV, 0, h_a, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[..]);
+  #assert !cui3d_emit_hit(cur[..], hits[..], a11y[..], hdr[..], utf8[0..<12], v4(0.0, 0.0, 50.0, 50.0), UI3D_HIT_SIDEBAR_NAV, 0, h_a, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[..]);
+  #assert !cui3d_emit_hit(cur[..], hits[..], a11y[0..<0], hdr[..], utf8[..], v4(0.0, 0.0, 50.0, 50.0), UI3D_HIT_SIDEBAR_NAV, 0, h_a, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[..]);
+
+  #assert cui3d_emit_hit(cur[..], hits[..], a11y[..], hdr[..], utf8[..], v4(10.0, 10.0, 100.0, 100.0), UI3D_HIT_SIDEBAR_NAV, 0, h_a, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[..]);
+  #assert cui3d_emit_hit(cur[..], hits[..], a11y[..], hdr[..], utf8[..], v4(20.0, 20.0, 40.0, 40.0), UI3D_HIT_SEND_BUTTON, 1, h_b, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_b[..]);
+  // Hit capacity refusal even when a11y has spare room
+  #assert !cui3d_emit_hit(cur[..], hits[..], a11y_extra[..], hdr[..], utf8[..], v4(0.0, 0.0, 5.0, 5.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, 1, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl_a[0..<0]);
+  #assert cur[0].hit_count == 2 && cur[0].a11y_count == 2 && hdr[0].a11y_count == 2 && cur[0].utf8_bytes_used == 16;
+  #assert hits[0].label_offset == 10 && hits[0].label_len == 3 && a11y[0].node_id == h_a && a11y[0].x_pt == 10.0 && a11y[0].w_pt == 100.0 && a11y[0].flags == 0 && a11y[0].pad0 == 0;
+  #assert hits[1].label_offset == 13 && hits[1].label_len == 3 && a11y[1].node_id == h_b && a11y[1].y_pt == 20.0 && a11y[1].h_pt == 40.0 && a11y[1].flags == 0 && a11y[1].pad0 == 0;
+  #assert cast(string)utf8[10..<16] == "NavTop";
+
+  // Reverse-order hit test: overlap point hits index 1 (topmost), outer hits index 0, outside on each axis hits -1
+  #assert cui3d_hit_test_point(hits[..], 2, 30.0, 30.0, 0.0) == 1;
+  #assert cui3d_hit_test_point(hits[..], 2, 15.0, 15.0, 0.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 2, 10.0, 10.0, 0.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 2, 110.0, 110.0, 0.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 2, 5.0, 5.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 30.0, 5.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 30.0, 120.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 5.0, 30.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 120.0, 30.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 6.0, 10.0, 4.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 2, 114.0, 114.0, 4.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 2, 10.0, 10.0, -5.0) == 0;
+  #assert cui3d_hit_test_point(hits[..], 99, 30.0, 30.0, 0.0) == 1;
+
+  nan_f := f32_from_bits(0x7FC00000);
+  #assert cui3d_hit_test_point(hits[..], 2, nan_f, 30.0, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 30.0, nan_f, 0.0) == -1;
+  #assert cui3d_hit_test_point(hits[..], 2, 30.0, 30.0, nan_f) == 1;
+
+  // Degenerate zero-width/zero-height rects are skipped
+  degen := [2]Ui3dHitRect.[
+    Ui3dHitRect.{ rect = v4(10.0, 10.0, 0.0, 20.0), target_id_hash = 1, target_kind = 1, target_index = 0, cursor_kind = 1, a11y_role = 0, label_offset = 0, label_len = 0 },
+    Ui3dHitRect.{ rect = v4(10.0, 10.0, 20.0, 0.0), target_id_hash = 2, target_kind = 1, target_index = 1, cursor_kind = 1, a11y_role = 0, label_offset = 0, label_len = 0 }
+  ];
+  #assert cui3d_hit_test_point(degen[..], 2, 10.0, 10.0, 5.0) == -1;
+}
+
+#test "FNV-1a 64-bit matches standard test vectors, scroll bubbling hands off edges, and input dispatch maps all controls" {
+  // Standard FNV-1a 64-bit vectors (IETF draft-eastlake-fnv)
+  empty_b: [1]u8;
+  #assert cui3d_fnv1a_64(empty_b[0..<0]) == cast(u64)0xcbf29ce484222325;
+  b_a := [1]u8.['a'];
+  #assert cui3d_fnv1a_64(b_a[..]) == cast(u64)0xaf63dc4c8601ec8c;
+  b_foobar := [6]u8.['f', 'o', 'o', 'b', 'a', 'r'];
+  #assert cui3d_fnv1a_64(b_foobar[..]) == cast(u64)0x85944171f73967e8;
+
+  // Nested scroll bubbling
+  // 1. Inner consumes scroll down
+  s1 := cui3d_scroll_bubble_step(50.0, 200.0, 10.0, 500.0, 30.0);
+  #assert s1.x == 80.0 && s1.y == 10.0 && s1.z == 1.0 && s1.w == 0.0;
+  // 2. Inner consumes scroll up -> breaks follow
+  s2 := cui3d_scroll_bubble_step(50.0, 200.0, 10.0, 500.0, -20.0);
+  #assert s2.x == 30.0 && s2.y == 10.0 && s2.z == 1.0 && s2.w == 1.0;
+  // 3. Partial edge handoff at bottom
+  s3 := cui3d_scroll_bubble_step(190.0, 200.0, 10.0, 500.0, 30.0);
+  #assert s3.x == 200.0 && s3.y == 30.0 && s3.z == 1.0 && s3.w == 0.0;
+  // 4. Full bubble when inner already at bottom
+  s4 := cui3d_scroll_bubble_step(200.0, 200.0, 10.0, 500.0, 30.0);
+  #assert s4.x == 200.0 && s4.y == 40.0 && s4.z == 0.0 && s4.w == 0.0;
+  // 5. Full bubble when inner already at top
+  s5 := cui3d_scroll_bubble_step(0.0, 200.0, 50.0, 500.0, -25.0);
+  #assert s5.x == 0.0 && s5.y == 25.0 && s5.z == 0.0 && s5.w == 0.0;
+  // 6. Clamping & NaN resilience
+  nan_f := f32_from_bits(0x7FC00000);
+  s_nan := cui3d_scroll_bubble_step(nan_f, -10.0, nan_f, -20.0, nan_f);
+  #assert s_nan.x == 0.0 && s_nan.y == 0.0 && s_nan.z == 0.0 && s_nan.w == 0.0;
+  // 7. Exact epsilon boundary (0.0001 / -0.0001) does not flag consumed/broke_follow
+  s_eps_pos := cui3d_scroll_bubble_step(0.0, 200.0, 10.0, 500.0, 0.0001);
+  #assert s_eps_pos.z == 0.0 && s_eps_pos.w == 0.0;
+  s_eps_neg := cui3d_scroll_bubble_step(0.0001, 200.0, 10.0, 500.0, -0.0001);
+  #assert s_eps_neg.z == 0.0 && s_eps_neg.w == 0.0;
+
+  // Input -> Action dispatch coverage
+  r0 := v4(0.0, 0.0, 10.0, 10.0);
+  h_sample := cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_RESIZE_SASH, 0, UI3D_CURSOR_RESIZE_EW, 77);
+  #assert h_sample.a11y_role == GPU_A11Y_ROLE_BUTTON && h_sample.label_offset == 0 && h_sample.label_len == 0;
+
+  // Mouse move updates cursor without firing action
+  mv := cui3d_dispatch_hit_action(h_sample, UI3D_EVT_MOUSE_MOVE);
+  #assert mv.action_kind == UI3D_ACT_NONE && mv.cursor_kind == UI3D_CURSOR_RESIZE_EW && mv.flags == 0 && mv.id_hash == 77;
+
+  // Mouse down events
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_COMPOSER_INPUT, 0, UI3D_CURSOR_IBEAM, 1), UI3D_EVT_MOUSE_DOWN).action_kind == UI3D_ACT_FOCUS_AIRLOCK;
+  d_sb := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_RESIZE_SASH, 0, UI3D_CURSOR_RESIZE_EW, 2), UI3D_EVT_MOUSE_DOWN);
+  #assert d_sb.action_kind == UI3D_ACT_SPLIT_PANE_ACTION && d_sb.flags == 1;
+  d_sp := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SPLIT_SASH, 1, UI3D_CURSOR_RESIZE_EW, 3), UI3D_EVT_MOUSE_DOWN);
+  #assert d_sp.action_kind == UI3D_ACT_SPLIT_PANE_ACTION && d_sp.flags == 2;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_NONE, 0, UI3D_CURSOR_ARROW, 0), UI3D_EVT_MOUSE_DOWN).action_kind == UI3D_ACT_DISMISS_POPOVERS;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_DOWN).action_kind == UI3D_ACT_NONE;
+
+  // Mouse up events for every hit kind
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_TOGGLE_SIDEBAR;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_NAV, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_NEW_SESSION;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_NAV, 1, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_TOGGLE_TBENCH;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_NAV, 2, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_TOGGLE_FENIX_REPO;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_NAV, 3, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_CYCLE_PERMISSION;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_NAV, 4, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_OPEN_COMMAND_PALETTE;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_TRIAGE, 2, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_SET_TRIAGE_FILTER;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_REPO_TOGGLE, 0, UI3D_CURSOR_POINTER, 9), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_TOGGLE_REPO_GROUP;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_SESSION_ROW, -1, UI3D_CURSOR_POINTER, 9), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_SELECT_MOCK_SESSION;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_SESSION_ROW, 0, UI3D_CURSOR_POINTER, 9), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_OPEN_SESSION;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_THEME_CYCLE, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_CYCLE_THEME;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_TAB, 1, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_SWITCH_SIDEBAR_TAB;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_COMPOSER_INPUT, 0, UI3D_CURSOR_IBEAM, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_FOCUS_AIRLOCK;
+  u_send := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SEND_BUTTON, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_send.action_kind == UI3D_ACT_FOCUS_AIRLOCK && u_send.flags == 1;
+  u_act := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_ACTIVITY_GROUP, 3, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_act.action_kind == UI3D_ACT_TOGGLE_REPO_GROUP && u_act.flags == 1 && u_act.index_arg == 3;
+  u_cmd := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_CMD_PALETTE_ROW, 5, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_cmd.action_kind == UI3D_ACT_OPEN_COMMAND_PALETTE && u_cmd.flags == 1;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_FILE_TREE_ROW, 7, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_SELECT_FILE;
+  u_diff := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_DIFF_MODE_TOGGLE, 0, UI3D_CURSOR_POINTER, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_diff.action_kind == UI3D_ACT_SPLIT_PANE_ACTION && u_diff.flags == 3;
+  u_ss := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SPLIT_SASH, 0, UI3D_CURSOR_RESIZE_EW, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_ss.action_kind == UI3D_ACT_SPLIT_PANE_ACTION && u_ss.flags == 4;
+  u_sb := cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_SIDEBAR_RESIZE_SASH, 0, UI3D_CURSOR_RESIZE_EW, 0), UI3D_EVT_MOUSE_UP);
+  #assert u_sb.action_kind == UI3D_ACT_SPLIT_PANE_ACTION && u_sb.flags == 5;
+  #assert cui3d_dispatch_hit_action(cui3d_make_hit_rect(r0, UI3D_HIT_NONE, 0, UI3D_CURSOR_ARROW, 0), UI3D_EVT_MOUSE_UP).action_kind == UI3D_ACT_NONE;
+}
+
+#forall "scroll_bubble_step keeps inner and outer within [0, max] and conserves scroll delta inside bounds" is_i: 0..<5, dy_i: -4..<5 {
+  inner_s := cast(f32)(is_i * 25);
+  inner_m: f32 = 100.0;
+  outer_s: f32 = 100.0;
+  outer_m: f32 = 400.0;
+  dy := cast(f32)(dy_i * 20);
+  res := cui3d_scroll_bubble_step(inner_s, inner_m, outer_s, outer_m, dy);
+  #assert res.x >= 0.0 && res.x <= inner_m;
+  #assert res.y >= 0.0 && res.y <= outer_m;
+  total_moved := (res.x - inner_s) + (res.y - outer_s);
+  #assert abs(total_moved - dy) < 0.001;
+}

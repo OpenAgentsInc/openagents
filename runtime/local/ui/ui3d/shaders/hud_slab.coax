@@ -1,0 +1,1362 @@
+// Pass 2: Single-Source Coax Desktop HUD Slab Shader (`hud_slab.coax`, Wave C9 #15115).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` + `#forall` checks.
+//
+// Zero `bool` fields in GPU structs (E0707); exact ABI parity with `ThemeGpuGlobals` (192 B)
+// and `Ui3dInstance` (96 B). Implements the full Psionic Code Desktop slab vocabulary
+// (Kinds 0..15, including Switchglass Deck, 8-Dash Elastic Spinner, Circuit-Node Tree
+// Connectors, and all 21 Retina SDF Vector Icons).
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+
+HudSlabVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = kind_f32
+  uv: V4;
+}
+
+HS_PI      :: 3.14159265;
+HS_HALF_PI :: 1.57079633;
+HS_TWO_PI  :: 6.28318531;
+HS_RAD2DEG :: 57.2957795;
+HS_DEG2RAD :: 0.0174532925;
+
+// ---- Portable math helpers (strictly within the Metal/SPIR-V/WGSL subset) ----
+
+hs_fract :: (x: f32) -> f32 #pure {
+  return x - floor(x);
+}
+
+hs_round :: (x: f32) -> f32 #pure {
+  return floor(x + 0.5);
+}
+
+hs_fmod_pos :: (x: f32, period: f32) -> f32 #pure {
+  p := max_f32(period, 0.0001);
+  return x - floor(x / p) * p;
+}
+
+hs_step :: (edge: f32, x: f32) -> f32 #pure {
+  return ifx x < edge then 0.0 else 1.0;
+}
+
+hs_atan_unit :: (z: f32) -> f32 #pure {
+  z2 := z * z;
+  return z * (0.9998660 + z2 * (-0.3302995 + z2 * (0.1801410 + z2 * (-0.0851330 + z2 * 0.0208351))));
+}
+
+hs_atan2 :: (y: f32, x: f32) -> f32 #pure {
+  ax := abs(x);
+  ay := abs(y);
+  if ax < 0.000001 && ay < 0.000001 {
+    return 0.0;
+  }
+  a: f32 = ifx ax >= ay
+    then hs_atan_unit(ay / max_f32(ax, 0.000001))
+    else (HS_HALF_PI - hs_atan_unit(ax / max_f32(ay, 0.000001)));
+  if x < 0.0 {
+    a = HS_PI - a;
+  }
+  if y < 0.0 {
+    a = -a;
+  }
+  return a;
+}
+
+hs_v2_norm :: (a: V2) -> V2 #pure {
+  mag := v2_len(a);
+  if mag <= 0.0000001 {
+    return v2(0.0, 0.0);
+  }
+  return v2_scale(a, 1.0 / mag);
+}
+
+hs_premul :: (rgb: V3, alpha: f32) -> V4 #pure {
+  a := saturate_f32(alpha);
+  if a <= 0.0001 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  r := clamp_f32(saturate_f32(rgb.x) * a, 0.0, a);
+  gr := clamp_f32(saturate_f32(rgb.y) * a, 0.0, a);
+  b := clamp_f32(saturate_f32(rgb.z) * a, 0.0, a);
+  return v4(r, gr, b, a);
+}
+
+// ---- Core 2D SDF primitives (1:1 parity with PureGpuDesktopShaders.metal) ----
+
+hs_sd_round_box :: (p: V2, b: V2, r: f32) -> f32 #pure {
+  qx := abs(p.x) - b.x;
+  qy := abs(p.y) - b.y;
+  out_d := v2_len(v2(max_f32(qx, 0.0), max_f32(qy, 0.0)));
+  in_d := min_f32(max_f32(qx, qy), 0.0);
+  return out_d + in_d - r;
+}
+
+hs_sd_chamfer_box :: (p: V2, b: V2, c: f32) -> f32 #pure {
+  qx := abs(p.x) - b.x;
+  qy := abs(p.y) - b.y;
+  d_box := max_f32(qx, qy);
+  d_diag := (qx + qy + c) * 0.70710678;
+  return max_f32(d_box, d_diag);
+}
+
+hs_corner_brackets :: (lp: V2, half_box: V2, arm_len: f32, thick: f32) -> f32 #pure {
+  qx := abs(lp.x);
+  qy := abs(lp.y);
+  on_v := (1.0 - smoothstep_f32(0.0, thick, abs(qx - half_box.x + 0.6)))
+        * hs_step(half_box.y - arm_len, qy) * hs_step(qy, half_box.y + 0.6);
+  on_h := (1.0 - smoothstep_f32(0.0, thick, abs(qy - half_box.y + 0.6)))
+        * hs_step(half_box.x - arm_len, qx) * hs_step(qx, half_box.x + 0.6);
+  return max_f32(on_v, on_h);
+}
+
+hs_sd_seg :: (p: V2, a: V2, b: V2) -> f32 #pure {
+  pa := v2_sub(p, a);
+  ba := v2_sub(b, a);
+  denom := max_f32(dot2(ba, ba), 0.000001);
+  h := clamp_f32(dot2(pa, ba) / denom, 0.0, 1.0);
+  return v2_len(v2_sub(pa, v2_scale(ba, h)));
+}
+
+hs_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+// ---- Kind 3: Animated SDF RingGlyph ----
+
+hs_eval_kind3_ring :: (lp: V2, half_sz: V2, aa: f32, fill_col: V3, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
+  r_outer := max_f32(min_f32(half_sz.x, half_sz.y) - 1.5, 1.0);
+  thick := max_f32(1.6, r_outer * 0.24);
+  d_ring := abs(v2_len(lp) - r_outer) - thick * 0.5;
+  ring_cov := 1.0 - smoothstep_f32(-aa, aa, d_ring);
+  track_a := ring_cov * 0.24;
+
+  angle := hs_atan2(lp.y, lp.x);
+  phase := inst.extra.x;
+  progress := saturate_f32(inst.extra.w);
+  arc_a: f32 = 0.0;
+  if progress < 0.99 {
+    rel := hs_fract((angle - phase) / HS_TWO_PI);
+    arc_mask := hs_step(rel, max_f32(progress, 0.14));
+    arc_a = ring_cov * arc_mask;
+  } else {
+    arc_a = ring_cov;
+  }
+  glow_scale: f32 = ifx progress < 0.99 then 1.0 else 0.65;
+  glow := exp(-max_f32(d_ring, 0.0) * 0.55) * 0.26 * glow_scale;
+  alpha := saturate_f32(max_f32(track_a, arc_a) + glow) * accent_a;
+  if alpha < 0.003 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  rgb := v3_lerp(fill_col, accent_col, saturate_f32(arc_a + glow * 1.4));
+  return hs_premul(rgb, alpha);
+}
+
+// ---- Kind 4: Copy -> Checkmark morph icon ----
+
+hs_eval_kind4_copy :: (lp: V2, half_sz: V2, fill_col: V3, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2(lp.x / scale, -lp.y / scale);
+  morph := saturate_f32(inst.extra.x);
+
+  back_sq := abs(hs_sd_round_box(v2_sub(np, v2(-0.10, 0.10)), v2(0.18, 0.18), 0.05)) - 0.042;
+  front_sq := abs(hs_sd_round_box(v2_sub(np, v2(0.10, -0.10)), v2(0.18, 0.18), 0.05)) - 0.042;
+  d_copy := min_f32(back_sq, front_sq);
+
+  c1 := hs_sd_seg(np, v2(-0.26, -0.02), v2(-0.06, -0.22)) - 0.060;
+  c2 := hs_sd_seg(np, v2(-0.06, -0.22), v2(0.30, 0.22)) - 0.060;
+  d_check := min_f32(c1, c2);
+
+  a_copy := (1.0 - smoothstep_f32(-0.02, 0.04, d_copy)) * (1.0 - smoothstep_f32(0.0, 0.45, morph));
+  a_check := (1.0 - smoothstep_f32(-0.02, 0.04, d_check)) * smoothstep_f32(0.35, 0.85, morph);
+  a := max_f32(a_copy, a_check);
+  if a < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  rgb := v3_lerp(fill_col, accent_col, morph);
+  return hs_premul(rgb, a * accent_a);
+}
+
+// ---- Kind 5: 16-bar 120 Hz Voice/Activity Spectrum Ribbon ----
+
+hs_eval_kind5_wave :: (pt: V2, lp: V2, half_sz: V2, d: f32, aa: f32, fill_col: V3, fill_a: f32, accent_col: V3, ink_col: V3, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  body_a := 1.0 - smoothstep_f32(-aa, aa, d);
+  if body_a < 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  uv_x := saturate_f32((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0));
+  uv_y := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
+  bar_count: f32 = 16.0;
+  bx := uv_x * bar_count;
+  idx := clamp_f32(floor(bx), 0.0, 15.0);
+  fbx := hs_fract(bx) - 0.5;
+  reduced := g.viewport_and_dpr.w;
+  t: f32 = ifx reduced >= 0.5 then 0.8 else max_f32(g.timing_and_theme.x, 0.0);
+
+  h1 := 0.5 + 0.5 * sin(t * 4.2 + idx * 0.72);
+  h2 := 0.5 + 0.5 * sin(t * 6.9 - idx * 1.15);
+  env := sin(saturate_f32((idx + 0.5) / bar_count) * HS_PI);
+  synth := 0.14 + 0.72 * (h1 * 0.62 + h2 * 0.38) * (0.35 + 0.65 * env);
+
+  energy := clamp_f32(saturate_f32(inst.extra.x) + saturate_f32(g.timing_and_theme.w), 0.22, 1.0);
+  bar_h := clamp_f32(synth * energy, 0.08, 0.92);
+
+  dist_y := abs(uv_y - 0.5) * 2.0;
+  in_bar_x := 1.0 - smoothstep_f32(0.22, 0.34, abs(fbx));
+  in_bar_y := 1.0 - smoothstep_f32(max_f32(bar_h - 0.10, 0.0), bar_h, dist_y);
+  bar := in_bar_x * in_bar_y;
+  bar_glow := in_bar_x * exp(-max_f32(dist_y - bar_h, 0.0) * 6.5) * 0.30;
+
+  bright_ice := v3_lerp(accent_col, ink_col, 0.62);
+  top_shadow := smoothstep_f32(-half_sz.y, -half_sz.y + 14.0, lp.y);
+  rgb := v3_scale(fill_col, 0.80 + 0.20 * top_shadow);
+  bar_tint := v3_lerp(accent_col, bright_ice, saturate_f32(1.0 - dist_y) * 0.55);
+  rgb = v3_add(rgb, v3_scale(bar_tint, bar * 0.92 + bar_glow));
+  if inst.extra.z > 0.01 {
+    border := 1.0 - smoothstep_f32(0.0, 1.25, abs(d + 0.65));
+    rgb = v3_add(rgb, v3_scale(accent_col, border * saturate_f32(inst.extra.z)));
+  }
+  return hs_premul(rgb, body_a * fill_a);
+}
+
+// ---- Kind 6: Crisp solid/rounded bar ----
+
+hs_eval_kind6_bar :: (d: f32, aa: f32, fill_col: V3, fill_a: f32, accent_col: V3, inst: Ui3dInstance) -> V4 #pure {
+  a := (1.0 - smoothstep_f32(-aa, aa, d)) * fill_a;
+  if a < 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  c := fill_col;
+  if inst.extra.z > 0.01 {
+    border := 1.0 - smoothstep_f32(0.0, 1.2, abs(d + 0.5));
+    c = v3_lerp(c, accent_col, border * saturate_f32(inst.extra.z));
+  }
+  return hs_premul(c, a);
+}
+
+// ---- Kind 7: 4-tile Coalesce component grid glyph / chevron ----
+
+hs_eval_kind7_grid :: (lp: V2, half_sz: V2, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+  a: f32 = 0.0;
+  if inst.extra.x > 0.5 {
+    d1 := hs_sd_seg(np, v2(0.16, -0.32), v2(-0.18, 0.0)) - 0.075;
+    d2 := hs_sd_seg(np, v2(-0.18, 0.0), v2(0.16, 0.32)) - 0.075;
+    a = 1.0 - smoothstep_f32(-0.02, 0.04, min_f32(d1, d2));
+  } else {
+    q := v2(abs(np.x) - 0.17, abs(np.y) - 0.17);
+    d_tile := hs_sd_round_box(q, v2(0.10, 0.10), 0.04);
+    a = 1.0 - smoothstep_f32(-0.015, 0.03, d_tile);
+  }
+  if a < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return hs_premul(accent_col, a * accent_a);
+}
+
+// ---- Helper for unrolled 5-bar waveform icon (used by Kind 8 & Kind 11) ----
+
+hs_wave_bar_sdf :: (np: V2, bx: f32, base_h: f32, t: f32, freq: f32, phase: f32, active_anim: f32, amp: f32, stroke: f32) -> f32 #pure {
+  anim := active_anim * amp * sin(t * freq + phase);
+  h_bar := clamp_f32(base_h + anim, 0.06, 0.36);
+  return hs_sd_seg(np, v2(bx, -h_bar), v2(bx, h_bar)) - stroke;
+}
+
+// ---- Kind 8: Analytic SDF Voice & Action Icons ----
+
+hs_eval_kind8_voice_icon :: (lp: V2, half_sz: V2, fill_col: V3, accent_col: V3, accent_a: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+  d_icon: f32 = 1.0;
+
+  if inst.extra.x < 0.5 {
+    d_cap := hs_sd_round_box(v2_sub(np, v2(0.0, -0.105)), v2(0.0, 0.085), 0.108);
+    cp := v2_sub(np, v2(0.0, -0.055));
+    d_cradle: f32 = ifx cp.y >= 0.0
+      then (abs(v2_len(cp) - 0.205) - 0.034)
+      else (v2_len(v2(abs(cp.x) - 0.205, cp.y - clamp_f32(cp.y, -0.065, 0.0))) - 0.034);
+    d_stem := hs_sd_seg(np, v2(0.0, 0.155), v2(0.0, 0.295)) - 0.034;
+    d_foot := hs_sd_seg(np, v2(-0.125, 0.295), v2(0.125, 0.295)) - 0.034;
+    d_icon = min_f32(min_f32(d_cap, d_cradle), min_f32(d_stem, d_foot));
+  } else if inst.extra.x < 1.5 {
+    d1 := hs_sd_seg(np, v2(-0.25, 0.02), v2(-0.06, 0.21)) - 0.056;
+    d2 := hs_sd_seg(np, v2(-0.06, 0.21), v2(0.27, -0.19)) - 0.056;
+    d_icon = min_f32(d1, d2);
+  } else if inst.extra.x < 2.5 {
+    d1 := hs_sd_seg(np, v2(-0.21, -0.21), v2(0.21, 0.21)) - 0.054;
+    d2 := hs_sd_seg(np, v2(-0.21, 0.21), v2(0.21, -0.21)) - 0.054;
+    d_icon = min_f32(d1, d2);
+  } else {
+    t: f32 = ifx g.viewport_and_dpr.w >= 0.5 then 0.0 else max_f32(g.timing_and_theme.x, 0.0);
+    act := saturate_f32(inst.extra.y);
+    b0 := hs_wave_bar_sdf(np, -0.26, 0.09, t, 6.4, 0.00, act, 0.06, 0.036);
+    b1 := hs_wave_bar_sdf(np, -0.13, 0.20, t, 6.4, 1.15, act, 0.06, 0.036);
+    b2 := hs_wave_bar_sdf(np,  0.00, 0.30, t, 6.4, 2.30, act, 0.06, 0.036);
+    b3 := hs_wave_bar_sdf(np,  0.13, 0.18, t, 6.4, 3.45, act, 0.06, 0.036);
+    b4 := hs_wave_bar_sdf(np,  0.26, 0.10, t, 6.4, 4.60, act, 0.06, 0.036);
+    d_icon = min_f32(min_f32(min_f32(b0, b1), min_f32(b2, b3)), b4);
+  }
+
+  a := 1.0 - smoothstep_f32(-0.016, 0.032, d_icon);
+  glow := exp(-max_f32(d_icon, 0.0) * 14.0) * 0.22;
+  out_a := saturate_f32(a + glow) * accent_a;
+  if out_a < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  rgb := v3_lerp(fill_col, accent_col, saturate_f32(a + glow * 0.6));
+  return hs_premul(rgb, out_a);
+}
+
+// ---- Kind 9: Psionic Code Brand Emblem ----
+
+hs_eval_kind9_emblem :: (lp: V2, half_sz: V2, d: f32, aa: f32, ground_col: V3, accent_col: V3, info_col: V3, ink_col: V3) -> V4 #pure {
+  body_a := 1.0 - smoothstep_f32(-aa, aa, d);
+  if body_a < 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+
+  rad := v2_len(np);
+  inner_bg := v3_lerp(ground_col, info_col, 0.10);
+  outer_bg := v3_lerp(ground_col, info_col, 0.018);
+  bg := v3_lerp(inner_bg, outer_bg, smoothstep_f32(0.0, 0.68, rad));
+
+  gx := abs(hs_fract((np.x + 0.5) * 6.0) - 0.5);
+  gy := abs(hs_fract((np.y + 0.5) * 6.0) - 0.5);
+  g_line := smoothstep_f32(0.42, 0.495, max_f32(gx, gy));
+  g_fade := 1.0 - smoothstep_f32(0.18, 0.66, rad);
+  bg = v3_add(bg, v3_scale(v3_lerp(accent_col, info_col, 0.5), g_line * (0.16 + 0.22 * g_fade)));
+
+  ap := v2(np.x, np.y - 0.055);
+  arc_r: f32 = 0.255;
+  stroke_r: f32 = 0.052;
+  open_half: f32 = 0.74;
+  ang_from_top := hs_atan2(abs(ap.x), -ap.y);
+  d_arc: f32 = 0.0;
+  if ang_from_top >= open_half {
+    d_arc = abs(v2_len(ap) - arc_r) - stroke_r;
+  } else {
+    cap_pt := v2(sin(open_half) * arc_r, -cos(open_half) * arc_r);
+    d_arc = v2_len(v2(abs(ap.x) - cap_pt.x, ap.y - cap_pt.y)) - stroke_r;
+  }
+  d_bar := hs_sd_seg(np, v2(0.0, -0.310), v2(0.0, 0.015)) - stroke_r;
+  d_mark := min_f32(d_arc, d_bar);
+
+  mark_core := 1.0 - smoothstep_f32(-0.016, 0.022, d_mark);
+  mark_glow := exp(-max_f32(d_mark, 0.0) * 11.5) * 0.62;
+  mark_halo := exp(-max_f32(d_mark, 0.0) * 4.5) * 0.24;
+
+  core_col := v3_lerp(accent_col, ink_col, 0.35);
+  glow_col := v3_lerp(accent_col, info_col, 0.65);
+  rgb := v3_add(bg, v3_scale(glow_col, mark_glow + mark_halo));
+  rgb = v3_lerp(rgb, core_col, mark_core);
+
+  border := 1.0 - smoothstep_f32(0.0, 1.25, abs(d + 0.65));
+  rgb = v3_add(rgb, v3_scale(accent_col, border * 0.42));
+  return hs_premul(rgb, body_a);
+}
+
+// ---- Kind 10: Onboarding Checkbox Status Indicator ----
+
+hs_eval_kind10_status :: (lp: V2, half_sz: V2, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, ink_col: V3, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+  state := inst.extra.x;
+  anim := saturate_f32(inst.extra.y);
+
+  if state < 0.5 {
+    // 0: Pending empty rounded checkbox
+    d_box := hs_sd_round_box(np, v2(0.31, 0.31), 0.10);
+    fill_mask := 1.0 - smoothstep_f32(-0.025, 0.025, d_box);
+    border_mask := 1.0 - smoothstep_f32(0.008, 0.048, abs(d_box));
+    alpha := max_f32(fill_mask * fill_a, border_mask * 0.78);
+    if alpha < 0.004 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    rgb := v3_lerp(fill_col, accent_col, border_mask * 0.75);
+    return hs_premul(rgb, alpha);
+  }
+  if state < 1.5 {
+    // 1: Loading cyan circular spinner arc + faint track
+    r_ring: f32 = 0.34;
+    thick: f32 = 0.088;
+    d_ring := abs(v2_len(np) - r_ring) - thick * 0.5;
+    ring_cov := 1.0 - smoothstep_f32(-0.015, 0.030, d_ring);
+    track_a := ring_cov * 0.22;
+
+    angle := hs_atan2(np.y, np.x);
+    spin: f32 = ifx g.viewport_and_dpr.w >= 0.5 then 0.6 else (max_f32(g.timing_and_theme.x, 0.0) * 5.2);
+    rel := hs_fract((angle - spin) / HS_TWO_PI);
+    arc_tail := smoothstep_f32(0.0, 0.72, rel) * hs_step(rel, 0.74);
+    head_ang := spin + 0.74 * HS_TWO_PI;
+    head_pt := v2(cos(head_ang) * r_ring, sin(head_ang) * r_ring);
+    head_cap := 1.0 - smoothstep_f32(0.0, 0.08, v2_len(v2_sub(np, head_pt)) - thick * 0.45);
+    arc_mask := max_f32(arc_tail, head_cap);
+    arc_a := ring_cov * arc_mask;
+    glow := exp(-max_f32(d_ring, 0.0) * 10.0) * 0.34 * (0.25 + 0.75 * arc_mask);
+    alpha := saturate_f32(max_f32(track_a, arc_a) + glow) * accent_a;
+    if alpha < 0.004 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    rgb := v3_lerp(fill_col, accent_col, saturate_f32(arc_a + glow * 1.3));
+    return hs_premul(rgb, alpha);
+  }
+  if state < 2.5 {
+    // 2: Done emerald green checkmark
+    pop := 0.86 + 0.14 * anim;
+    sp := v2_scale(np, 1.0 / max_f32(pop, 0.5));
+    d_box := hs_sd_round_box(sp, v2(0.32, 0.32), 0.11);
+    box_fill := 1.0 - smoothstep_f32(-0.025, 0.025, d_box);
+    box_border := 1.0 - smoothstep_f32(0.006, 0.044, abs(d_box));
+
+    c1 := hs_sd_seg(sp, v2(-0.18, 0.01), v2(-0.04, 0.15)) - 0.058;
+    c2 := hs_sd_seg(sp, v2(-0.04, 0.15), v2(0.20, -0.14)) - 0.058;
+    d_check := min_f32(c1, c2);
+    check_a := 1.0 - smoothstep_f32(-0.014, 0.028, d_check);
+    check_glow := exp(-max_f32(d_check, 0.0) * 13.0) * 0.32 * box_fill;
+
+    bg_col := v3_lerp(fill_col, accent_col, 0.18 + 0.52 * box_border);
+    bright_ok := v3_lerp(accent_col, ink_col, 0.30);
+    rgb := v3_lerp(bg_col, bright_ok, saturate_f32(check_a + check_glow));
+    alpha := saturate_f32(max_f32(box_fill * 0.92, max_f32(box_border * 0.95, check_a))) * accent_a;
+    if alpha < 0.004 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    return hs_premul(rgb, alpha);
+  }
+  // 3: Amber fallback / contested indicator
+  d_box := hs_sd_round_box(np, v2(0.32, 0.32), 0.11);
+  box_fill := 1.0 - smoothstep_f32(-0.025, 0.025, d_box);
+  box_border := 1.0 - smoothstep_f32(0.006, 0.044, abs(d_box));
+  d_stem := hs_sd_seg(np, v2(0.0, -0.16), v2(0.0, 0.04)) - 0.048;
+  d_dot := v2_len(v2_sub(np, v2(0.0, 0.17))) - 0.050;
+  d_mark := min_f32(d_stem, d_dot);
+  mark_a := 1.0 - smoothstep_f32(-0.014, 0.026, d_mark);
+  bg_col := v3_lerp(fill_col, accent_col, 0.16 + 0.48 * box_border);
+  rgb := v3_lerp(bg_col, accent_col, mark_a);
+  alpha := saturate_f32(max_f32(box_fill * 0.90, max_f32(box_border * 0.92, mark_a))) * accent_a;
+  if alpha < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return hs_premul(rgb, alpha);
+}
+
+// ---- Kind 11: Onboarding Subsystem Table Icons ----
+
+hs_eval_kind11_subsys :: (lp: V2, half_sz: V2, fill_col: V3, accent_col: V3, accent_a: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+  icon_idx := inst.extra.x;
+  d_icon: f32 = 1.0;
+
+  if icon_idx < 0.5 {
+    // 0: Daemon / Terminal (>_)
+    frame := abs(hs_sd_round_box(np, v2(0.34, 0.28), 0.08)) - 0.032;
+    p1 := hs_sd_seg(np, v2(-0.18, -0.08), v2(-0.06, 0.01)) - 0.032;
+    p2 := hs_sd_seg(np, v2(-0.06, 0.01), v2(-0.18, 0.10)) - 0.032;
+    p3 := hs_sd_seg(np, v2(0.02, 0.10), v2(0.18, 0.10)) - 0.032;
+    d_icon = min_f32(frame, min_f32(min_f32(p1, p2), p3));
+  } else if icon_idx < 1.5 {
+    // 1: PQ4A Neural Weights Silicon Chip
+    outer := abs(hs_sd_round_box(np, v2(0.24, 0.24), 0.06)) - 0.030;
+    core := hs_sd_round_box(np, v2(0.10, 0.10), 0.03);
+    qabs := v2(abs(np.x), abs(np.y));
+    pin_v := min_f32(
+      hs_sd_seg(qabs, v2(0.10, 0.26), v2(0.10, 0.38)) - 0.026,
+      hs_sd_seg(qabs, v2(0.26, 0.10), v2(0.38, 0.10)) - 0.026
+    );
+    d_icon = min_f32(min_f32(outer, core), pin_v);
+  } else if icon_idx < 2.5 {
+    // 2: Zealot Gate Shield + Psionic Diamond Core
+    q := v2(abs(np.x), np.y);
+    s_top := hs_sd_seg(q, v2(0.0, -0.35), v2(0.29, -0.22)) - 0.030;
+    s_side := hs_sd_seg(q, v2(0.29, -0.22), v2(0.26, 0.06)) - 0.030;
+    s_bot := hs_sd_seg(q, v2(0.26, 0.06), v2(0.0, 0.35)) - 0.030;
+    d_dia := (abs(np.x) + abs(np.y + 0.01) - 0.11) * 0.7071;
+    d_icon = min_f32(min_f32(s_top, min_f32(s_side, s_bot)), d_dia);
+  } else if icon_idx < 3.5 {
+    // 3: Dragoon Dual Specialists (Stacked Isometric Layers)
+    q := v2(abs(np.x), np.y);
+    t1 := hs_sd_seg(q, v2(0.0, -0.27), v2(0.32, -0.11)) - 0.028;
+    t2 := hs_sd_seg(q, v2(0.32, -0.11), v2(0.0, 0.05)) - 0.028;
+    b1 := hs_sd_seg(q, v2(0.30, 0.05), v2(0.0, 0.20)) - 0.028;
+    b2 := hs_sd_seg(q, v2(0.30, 0.18), v2(0.0, 0.33)) - 0.028;
+    d_icon = min_f32(min_f32(t1, t2), min_f32(b1, b2));
+  } else if icon_idx < 4.5 {
+    // 4: Native Voice & 120 Hz Carrier (5-bar waveform, unrolled)
+    t: f32 = ifx g.viewport_and_dpr.w >= 0.5 then 0.0 else max_f32(g.timing_and_theme.x, 0.0);
+    act := saturate_f32(inst.extra.y);
+    b0 := hs_wave_bar_sdf(np, -0.28, 0.10, t, 7.0, 0.0, act, 0.07, 0.034);
+    b1 := hs_wave_bar_sdf(np, -0.14, 0.22, t, 7.0, 1.2, act, 0.07, 0.034);
+    b2 := hs_wave_bar_sdf(np,  0.00, 0.33, t, 7.0, 2.4, act, 0.07, 0.034);
+    b3 := hs_wave_bar_sdf(np,  0.14, 0.20, t, 7.0, 3.6, act, 0.07, 0.034);
+    b4 := hs_wave_bar_sdf(np,  0.28, 0.11, t, 7.0, 4.8, act, 0.07, 0.034);
+    d_icon = min_f32(min_f32(min_f32(b0, b1), min_f32(b2, b3)), b4);
+  } else {
+    // 5: 3D Spatial Cube
+    q := v2(abs(np.x), np.y);
+    e1 := hs_sd_seg(q, v2(0.0, -0.34), v2(0.30, -0.17)) - 0.028;
+    e2 := hs_sd_seg(q, v2(0.30, -0.17), v2(0.30, 0.17)) - 0.028;
+    e3 := hs_sd_seg(q, v2(0.30, 0.17), v2(0.0, 0.34)) - 0.028;
+    e4 := hs_sd_seg(q, v2(0.0, 0.0), v2(0.30, -0.17)) - 0.026;
+    e5 := hs_sd_seg(np, v2(0.0, 0.0), v2(0.0, 0.34)) - 0.026;
+    d_icon = min_f32(min_f32(e1, e2), min_f32(e3, min_f32(e4, e5)));
+  }
+
+  a := 1.0 - smoothstep_f32(-0.014, 0.030, d_icon);
+  glow := exp(-max_f32(d_icon, 0.0) * 14.0) * 0.22;
+  out_a := saturate_f32(a + glow) * accent_a;
+  if out_a < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  rgb := v3_lerp(fill_col, accent_col, saturate_f32(a + glow * 0.5));
+  return hs_premul(rgb, out_a);
+}
+
+// ---- Kind 12: Psionic x UNN Switchglass Deck ----
+
+hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round: f32, aa_base: f32, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, ink_col: V3, ground_col: V3, inst: Ui3dInstance) -> V4 #pure {
+  // Optional vertical scroll fade scrim: extra.w >= 0.5 (1.0 = top-to-bottom, 2.0 = bottom-to-top)
+  if inst.extra.w >= 0.5 {
+    uv_y := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
+    grad: f32 = ifx inst.extra.w > 1.5 then uv_y else (1.0 - uv_y);
+    a := (1.0 - smoothstep_f32(-aa_base, aa_base, d_round)) * fill_a * (grad * grad);
+    if a < 0.002 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    return hs_premul(fill_col, a);
+  }
+
+  hud_mode := inst.extra.x;
+
+  // Mode 3: Segmented Tick-Bar Meter (extra.y = fill fraction 0..1)
+  if hud_mode >= 2.5 {
+    uv_x := (pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0);
+    uv_y := (pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0);
+    if uv_x < 0.0 || uv_x > 1.0 || uv_y < 0.0 || uv_y > 1.0 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    seg_count := clamp_f32(floor(inst.rect.z / 6.5), 8.0, 20.0);
+    sx := uv_x * seg_count;
+    idx := floor(sx);
+    fx := hs_fract(sx);
+    fill_frac := saturate_f32(inst.extra.y);
+    seg_mask := smoothstep_f32(0.11, 0.17, fx) * (1.0 - smoothstep_f32(0.83, 0.89, fx))
+              * smoothstep_f32(0.14, 0.22, uv_y) * (1.0 - smoothstep_f32(0.78, 0.86, uv_y));
+    is_lit := hs_step((idx + 0.35) / seg_count, fill_frac);
+    box_edge := 1.0 - smoothstep_f32(0.0, 1.1, abs(d_round + 0.5));
+    track_bg := v3_lerp(ground_col, accent_col, 0.05);
+    lit_col := v3_lerp(accent_col, ink_col, 0.22);
+    rgb := v3_lerp(track_bg, v3_lerp(fill_col, lit_col, is_lit), seg_mask);
+    rgb = v3_add(rgb, v3_scale(accent_col, box_edge * 0.26));
+    out_a := max_f32(0.82, max_f32(seg_mask, box_edge * 0.6)) * accent_a;
+    if out_a < 0.003 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    return hs_premul(rgb, out_a);
+  }
+
+  // Shape SDF: Mode 0 rounded, Mode 1 crisp tactical bracket box, Mode 2 45-deg chamfered deck
+  d_shape := d_round;
+  chamfer_cut: f32 = 0.0;
+  min_half := min_f32(half_sz.x, half_sz.y);
+  if hud_mode >= 1.5 {
+    chamfer_cut = clamp_f32(radius * 0.78, 3.0, min_f32(11.0, min_half * 0.42));
+    d_shape = hs_sd_chamfer_box(lp, half_sz, chamfer_cut);
+  } else if hud_mode >= 0.5 {
+    sharp_r := min_f32(2.0, min_half);
+    d_shape = hs_sd_round_box(lp, v2(half_sz.x - sharp_r, half_sz.y - sharp_r), sharp_r);
+  }
+  aa_s := max_f32(gpu_fwidth(d_shape), aa_base);
+  fill_mask := 1.0 - smoothstep_f32(-aa_s, aa_s, d_shape);
+
+  shadow_blur := max_f32(inst.params.y, 0.0);
+  shadow_a: f32 = 0.0;
+  if shadow_blur > 0.5 {
+    sp := v2(lp.x, lp.y - shadow_blur * 0.28);
+    ds: f32 = ifx chamfer_cut > 0.5
+      then hs_sd_chamfer_box(sp, half_sz, chamfer_cut)
+      else hs_sd_round_box(sp, v2(half_sz.x - radius, half_sz.y - radius), radius);
+    shadow_a = exp(-max_f32(ds, 0.0) / max_f32(shadow_blur * 0.40, 1.0)) * (1.0 - fill_mask) * 0.46 * fill_a;
+  }
+
+  // Z-elevation outer cyan bloom
+  press := saturate_f32(inst.params.z);
+  border_param := saturate_f32(inst.extra.z);
+  bloom_strength: f32 = ifx hud_mode >= 0.5
+    then (0.08 + 0.14 * press + 0.07 * smoothstep_f32(0.84, 1.0, border_param))
+    else (0.06 * press);
+  outer_glow := exp(-max_f32(d_shape, 0.0) * 0.24) * (1.0 - fill_mask) * bloom_strength * accent_a;
+
+  // Top-to-bottom electrochromic glass sheen inside the card
+  top_grad := 1.0 - smoothstep_f32(-half_sz.y, half_sz.y, lp.y);
+  rgb := v3_add(v3_scale(fill_col, 0.94 + 0.10 * top_grad), v3_scale(accent_col, press * 0.08));
+  body_a := fill_mask * fill_a;
+
+  // Uniform 1px structural hairline border
+  border_a: f32 = 0.0;
+  if border_param > 0.005 {
+    inner_edge := 1.0 - smoothstep_f32(0.0, 0.95, abs(d_shape + 0.5));
+    border_a = inner_edge * border_param * accent_a;
+  }
+
+  // Ice-cyan top specular catchlight rim
+  if border_param > 0.08 && half_sz.x > 16.0 && half_sz.y > 10.0 {
+    edge_inset := max_f32(chamfer_cut + 1.5, radius * 0.65);
+    top_rim := (1.0 - smoothstep_f32(0.0, 1.25, abs(lp.y + half_sz.y - 0.85)))
+             * (1.0 - smoothstep_f32(half_sz.x - edge_inset - 4.0, half_sz.x - edge_inset + 3.0, abs(lp.x)))
+             * fill_mask;
+    spec_ice := v3_lerp(accent_col, ink_col, 0.55);
+    rim_gain: f32 = ifx hud_mode >= 0.5 then 0.34 else 0.16;
+    rgb = v3_add(rgb, v3_scale(spec_ice, top_rim * rim_gain));
+  }
+
+  // Mode 1: Luminous L-shaped corner brackets (arm <= 10pt)
+  if hud_mode >= 0.5 && hud_mode < 1.5 && half_sz.x > 26.0 && half_sz.y > 16.0 {
+    arm := min_f32(10.0, min_half * 0.42);
+    br := hs_corner_brackets(lp, half_sz, arm, 1.35) * fill_mask;
+    br_col := v3_lerp(accent_col, ink_col, 0.35);
+    rgb = v3_lerp(rgb, br_col, br * 0.78);
+  }
+
+  // Mode 2: Optional 3px active left (extra.y == 1) or right (extra.y == 2) cyan edge bar + corner focus ticks
+  if hud_mode >= 1.5 && half_sz.y > 12.0 {
+    bar_tint := v3_lerp(accent_col, ink_col, 0.30);
+    in_bar_y := hs_step(abs(lp.y), max_f32(half_sz.y - chamfer_cut - 1.5, 0.0));
+    if inst.extra.y > 0.5 && inst.extra.y < 1.5 {
+      left_bar := (1.0 - smoothstep_f32(0.8, 2.6, lp.x + half_sz.x)) * in_bar_y * fill_mask;
+      rgb = v3_lerp(rgb, bar_tint, left_bar * 0.92);
+    } else if inst.extra.y >= 1.5 {
+      right_bar := (1.0 - smoothstep_f32(0.8, 2.6, half_sz.x - lp.x)) * in_bar_y * fill_mask;
+      rgb = v3_lerp(rgb, bar_tint, right_bar * 0.88);
+    }
+    if border_param >= 0.88 && half_sz.x > 80.0 && half_sz.y > 18.0 {
+      arm2 := min_f32(9.0, half_sz.y * 0.36);
+      br2 := hs_corner_brackets(lp, half_sz, arm2, 1.25) * fill_mask;
+      rgb = v3_lerp(rgb, v3_lerp(accent_col, ink_col, 0.42), br2 * 0.55);
+    }
+  }
+
+  // Alpha-over composite: shadow/glow behind body, border over body
+  bg_a := max_f32(shadow_a, outer_glow);
+  bg_rgb := ifx outer_glow > shadow_a * 0.35
+    then v3_scale(accent_col, outer_glow / max_f32(bg_a, 0.001))
+    else v3(0.0, 0.0, 0.0);
+  out_a := saturate_f32(body_a + bg_a * (1.0 - body_a));
+  out_rgb := ifx out_a > 0.001
+    then v3_scale(v3_add(v3_scale(rgb, body_a), v3_scale(bg_rgb, bg_a * (1.0 - body_a))), 1.0 / out_a)
+    else v3(0.0, 0.0, 0.0);
+  if border_a > 0.002 {
+    next_a := saturate_f32(border_a + out_a * (1.0 - border_a));
+    out_rgb = v3_scale(v3_add(v3_scale(accent_col, border_a), v3_scale(out_rgb, out_a * (1.0 - border_a))), 1.0 / max_f32(next_a, 0.001));
+    out_a = next_a;
+  }
+  if out_a < 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return hs_premul(out_rgb, out_a);
+}
+
+// ---- Kind 13: Psionic Entity-Core + 8-Dash Elastic Working Spinner (unrolled) ----
+
+hs_spinner_dash :: (lp: V2, lp_len: f32, th_deg: f32, r_ring: f32, hw: f32, aa: f32, pull: f32, amp: f32, c_deg: f32) -> V2 #pure {
+  dl_raw := pull - c_deg;
+  dl := dl_raw - 360.0 * hs_round(dl_raw / 360.0);
+  sig: f32 = ifx dl < 0.0 then 26.0 else 40.0;
+  g := amp * exp(-(dl * dl) / (sig * sig));
+  sgn_dl: f32 = ifx dl >= 0.0 then 1.0 else -1.0;
+  center_deg := c_deg + sgn_dl * 9.0 * g;
+  ha := 10.95 * (1.0 + 1.3 * g);
+  da_raw := th_deg - center_deg;
+  da := da_raw - 360.0 * hs_round(da_raw / 360.0);
+
+  d_arc: f32 = 0.0;
+  if abs(da) <= ha {
+    d_arc = abs(lp_len - r_ring) - hw;
+  } else {
+    sgn_da: f32 = ifx da >= 0.0 then 1.0 else -1.0;
+    e_rad := (center_deg + sgn_da * ha) * HS_DEG2RAD;
+    end_pt := v2(sin(e_rad) * r_ring, -cos(e_rad) * r_ring);
+    d_arc = v2_len(v2_sub(lp, end_pt)) - hw;
+  }
+  cov := 1.0 - smoothstep_f32(-aa, aa, d_arc);
+  return v2(cov, g * cov);
+}
+
+hs_eval_kind13_spinner :: (lp: V2, half_sz: V2, aa: f32, accent_col: V3, accent_a: f32, ink_col: V3, g: ThemeGpuGlobals) -> V4 #pure {
+  u_scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0 / 24.0, 0.25);
+  r_ring := 10.0 * u_scale;
+  hw := max_f32(0.85, u_scale);
+  run_s: f32 = 3.9;
+  period_s: f32 = 4.8;
+  reduced := g.viewport_and_dpr.w;
+  raw_time := max_f32(g.timing_and_theme.x, 0.0);
+  t_mod: f32 = ifx reduced >= 0.5 then 0.0 else hs_fmod_pos(raw_time, period_s);
+  ph := clamp_f32(t_mod, 0.0, run_s);
+  amp := smoothstep_f32(0.0, 0.55, ph) * (1.0 - smoothstep_f32(run_s - 0.75, run_s, ph));
+  tau := saturate_f32(ph / run_s);
+  lead := 720.0 * (0.5 - 0.5 * cos(HS_PI * tau));
+  speed := sin(HS_PI * tau);
+  pull := lead - 14.0 * speed;
+
+  lp_len := v2_len(lp);
+  th_deg := hs_atan2(lp.x, -lp.y) * HS_RAD2DEG;
+
+  d0 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,   0.0);
+  d1 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,  45.0);
+  d2 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,  90.0);
+  d3 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 135.0);
+  d4 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 180.0);
+  d5 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 225.0);
+  d6 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 270.0);
+  d7 := hs_spinner_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 315.0);
+
+  a := max_f32(
+    max_f32(max_f32(d0.x, d1.x), max_f32(d2.x, d3.x)),
+    max_f32(max_f32(d4.x, d5.x), max_f32(d6.x, d7.x))
+  );
+  lit := max_f32(
+    max_f32(max_f32(d0.y, d1.y), max_f32(d2.y, d3.y)),
+    max_f32(max_f32(d4.y, d5.y), max_f32(d6.y, d7.y))
+  );
+
+  // Glowing Entity AI core dot at center (static when reducedMotion >= 0.5)
+  d_core := lp_len - 2.35 * u_scale;
+  core_pulse: f32 = ifx reduced >= 0.5 then 0.85 else (0.76 + 0.24 * sin(raw_time * 4.2));
+  core_a := (1.0 - smoothstep_f32(-aa, aa, d_core)) * 0.92 * core_pulse;
+  core_glow := exp(-max_f32(d_core, 0.0) * 0.65) * 0.34 * core_pulse;
+
+  out_a := saturate_f32(max_f32(a, core_a) + core_glow) * accent_a;
+  if out_a < 0.003 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  lift_t := saturate_f32((0.6 * lit / max_f32(a, 0.001)) + core_a * 0.55);
+  rgb := v3_lerp(accent_col, ink_col, lift_t);
+  return hs_premul(rgb, out_a);
+}
+
+// ---- Kind 14: Circuit-Node Activity Tree Branch Connector ----
+
+hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, ink_col: V3, inst: Ui3dInstance) -> V4 #pure {
+  p_local := v2(pt.x - inst.rect.x, pt.y - inst.rect.y);
+  mode := inst.extra.x; // 0 = L-bend (last), 1 = T-branch (continuing), 2 = vertical trunk
+  trunk_x: f32 = 8.5;
+  mid_y: f32 = ifx inst.extra.y > 0.5 then inst.extra.y else 14.0;
+  bend: f32 = 6.0;
+  tip_x := min_f32(inst.rect.z, 20.0);
+  d_line: f32 = 1000000.0;
+  d_pip: f32 = 1000000.0;
+
+  if mode > 1.5 {
+    // Pure vertical trunk
+    d_line = hs_sd_seg(p_local, v2(trunk_x, 0.0), v2(trunk_x, inst.rect.w));
+  } else {
+    bend_top := max_f32(0.0, mid_y - bend);
+    d_line = min_f32(d_line, hs_sd_seg(p_local, v2(trunk_x, 0.0), v2(trunk_x, bend_top)));
+
+    // Smooth circular quarter-arc bend from (trunk_x, mid_y - bend) to (trunk_x + bend, mid_y)
+    arc_c := v2(trunk_x + bend, mid_y - bend);
+    rel := v2_sub(p_local, arc_c);
+    if rel.x <= 0.0 && rel.y >= 0.0 {
+      d_line = min_f32(d_line, abs(v2_len(rel) - bend));
+    } else {
+      d_line = min_f32(d_line, v2_len(v2_sub(p_local, v2(trunk_x, mid_y - bend))));
+      d_line = min_f32(d_line, v2_len(v2_sub(p_local, v2(trunk_x + bend, mid_y))));
+    }
+
+    // Horizontal tip + glowing terminal pip
+    d_line = min_f32(d_line, hs_sd_seg(p_local, v2(trunk_x + bend, mid_y), v2(tip_x - 1.2, mid_y)));
+    d_pip = v2_len(v2_sub(p_local, v2(tip_x - 1.0, mid_y))) - 1.35;
+
+    if mode > 0.5 {
+      // Continuing lower vertical trunk
+      d_line = min_f32(d_line, hs_sd_seg(p_local, v2(trunk_x, bend_top), v2(trunk_x, inst.rect.w)));
+    }
+  }
+
+  stroke_a := (1.0 - smoothstep_f32(0.15, 0.95, d_line)) * accent_a;
+  pip_a := (1.0 - smoothstep_f32(-0.15, 0.75, d_pip)) * min_f32(1.0, accent_a * 1.9);
+  out_a := max_f32(stroke_a, pip_a);
+  if out_a < 0.003 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  rgb := v3_lerp(accent_col, ink_col, pip_a * 0.65);
+  return hs_premul(rgb, out_a);
+}
+
+// ---- Kind 15: ALL 21 Crisp Retina SDF Vector Icons (iconId 0..20) ----
+
+hs_icon_sdf_0_to_10 :: (np: V2, icon_id: f32, param: f32) -> f32 #pure {
+  sw: f32 = 0.044;
+  if icon_id < 0.5 {
+    // 0: Plus (+)
+    return min_f32(
+      hs_sd_seg(np, v2(-0.26, 0.0), v2(0.26, 0.0)),
+      hs_sd_seg(np, v2(0.0, -0.26), v2(0.0, 0.26))
+    ) - sw;
+  }
+  if icon_id < 1.5 {
+    // 1: Arrow Up
+    stem := hs_sd_seg(np, v2(0.0, 0.27), v2(0.0, -0.25));
+    lh := hs_sd_seg(np, v2(0.0, -0.27), v2(-0.21, -0.05));
+    rh := hs_sd_seg(np, v2(0.0, -0.27), v2(0.21, -0.05));
+    return min_f32(stem, min_f32(lh, rh)) - 0.052;
+  }
+  if icon_id < 2.5 {
+    // 2: Stop Rounded Square (filled)
+    return hs_sd_round_box(np, v2(0.18, 0.18), 0.08);
+  }
+  if icon_id < 3.5 {
+    // 3: Microphone (outline)
+    cap := abs(hs_sd_round_box(v2_sub(np, v2(0.0, -0.10)), v2(0.01, 0.085), 0.105)) - 0.036;
+    cp := v2_sub(np, v2(0.0, -0.04));
+    cradle: f32 = ifx cp.y >= 0.0
+      then (abs(v2_len(cp) - 0.21) - 0.036)
+      else (v2_len(v2(abs(cp.x) - 0.21, cp.y - clamp_f32(cp.y, -0.06, 0.0))) - 0.036);
+    stem := hs_sd_seg(np, v2(0.0, 0.17), v2(0.0, 0.30)) - 0.036;
+    foot := hs_sd_seg(np, v2(-0.12, 0.30), v2(0.12, 0.30)) - 0.036;
+    return min_f32(min_f32(cap, cradle), min_f32(stem, foot));
+  }
+  if icon_id < 4.5 {
+    // 4: Chevron (rotated by param radians)
+    ca := cos(param);
+    sa := sin(param);
+    rp := v2(np.x * ca + np.y * sa, -np.x * sa + np.y * ca);
+    c1 := hs_sd_seg(rp, v2(-0.10, -0.22), v2(0.13, 0.0));
+    c2 := hs_sd_seg(rp, v2(0.13, 0.0), v2(-0.10, 0.22));
+    return min_f32(c1, c2) - 0.050;
+  }
+  if icon_id < 5.5 {
+    // 5: Terminal (>_)
+    frame := abs(hs_sd_round_box(np, v2(0.32, 0.25), 0.08)) - 0.036;
+    p1 := hs_sd_seg(np, v2(-0.17, -0.08), v2(-0.05, 0.02)) - 0.036;
+    p2 := hs_sd_seg(np, v2(-0.05, 0.02), v2(-0.17, 0.11)) - 0.036;
+    p3 := hs_sd_seg(np, v2(0.03, 0.11), v2(0.18, 0.11)) - 0.036;
+    return min_f32(frame, min_f32(min_f32(p1, p2), p3));
+  }
+  if icon_id < 6.5 {
+    // 6: Document (read)
+    doc := abs(hs_sd_round_box(np, v2(0.24, 0.31), 0.07)) - 0.036;
+    l1 := hs_sd_seg(np, v2(-0.11, -0.10), v2(0.11, -0.10)) - 0.032;
+    l2 := hs_sd_seg(np, v2(-0.11, 0.02), v2(0.11, 0.02)) - 0.032;
+    l3 := hs_sd_seg(np, v2(-0.11, 0.14), v2(0.04, 0.14)) - 0.032;
+    return min_f32(doc, min_f32(l1, min_f32(l2, l3)));
+  }
+  if icon_id < 7.5 {
+    // 7: Pen (edit/diff)
+    body := hs_sd_seg(np, v2(-0.22, 0.22), v2(0.20, -0.20)) - 0.048;
+    base := hs_sd_seg(np, v2(-0.28, 0.28), v2(-0.14, 0.26)) - 0.036;
+    under := hs_sd_seg(np, v2(-0.02, 0.30), v2(0.28, 0.30)) - 0.034;
+    return min_f32(min_f32(body, base), under);
+  }
+  if icon_id < 8.5 {
+    // 8: Search magnifying glass
+    circ := abs(v2_len(v2_sub(np, v2(-0.05, -0.05))) - 0.22) - 0.038;
+    handle := hs_sd_seg(np, v2(0.11, 0.11), v2(0.29, 0.29)) - 0.044;
+    return min_f32(circ, handle);
+  }
+  // 10: Shield (access/permissions) (icon 9 is handled directly in hs_eval_kind15_icon)
+  q := v2(abs(np.x), np.y);
+  s1 := hs_sd_seg(q, v2(0.0, -0.33), v2(0.28, -0.21)) - 0.038;
+  s2 := hs_sd_seg(q, v2(0.28, -0.21), v2(0.25, 0.06)) - 0.038;
+  s3 := hs_sd_seg(q, v2(0.25, 0.06), v2(0.0, 0.34)) - 0.038;
+  ck1 := hs_sd_seg(np, v2(-0.11, 0.02), v2(-0.02, 0.11)) - 0.036;
+  ck2 := hs_sd_seg(np, v2(-0.02, 0.11), v2(0.13, -0.07)) - 0.036;
+  return min_f32(min_f32(s1, min_f32(s2, s3)), min_f32(ck1, ck2));
+}
+
+hs_icon_sdf_11_to_20 :: (np: V2, icon_id: f32) -> f32 #pure {
+  if icon_id < 11.5 {
+    // 11: Git branch
+    stem := hs_sd_seg(np, v2(-0.16, -0.20), v2(-0.16, 0.20)) - 0.038;
+    d1 := abs(v2_len(v2_sub(np, v2(-0.16, -0.24))) - 0.09) - 0.036;
+    d2 := abs(v2_len(v2_sub(np, v2(-0.16, 0.24))) - 0.09) - 0.036;
+    d3 := abs(v2_len(v2_sub(np, v2(0.18, -0.10))) - 0.09) - 0.036;
+    curve := hs_sd_seg(np, v2(0.18, 0.0), v2(-0.16, 0.18)) - 0.036;
+    return min_f32(min_f32(stem, curve), min_f32(d1, min_f32(d2, d3)));
+  }
+  if icon_id < 12.5 {
+    // 12: 4-point Sparkle (strictly positive pow base for 100% cross-backend safety)
+    qx := max_f32(abs(np.x), 0.0001);
+    qy := max_f32(abs(np.y), 0.0001);
+    return (pow(qx, 0.58) + pow(qy, 0.58) - 0.58) * 0.26;
+  }
+  if icon_id < 14.5 {
+    // 14: Arrow Down (icon 13 contextRing is handled directly in hs_eval_kind15_icon)
+    stem := hs_sd_seg(np, v2(0.0, -0.26), v2(0.0, 0.24));
+    lh := hs_sd_seg(np, v2(0.0, 0.26), v2(-0.20, 0.06));
+    rh := hs_sd_seg(np, v2(0.0, 0.26), v2(0.20, 0.06));
+    return min_f32(stem, min_f32(lh, rh)) - 0.048;
+  }
+  if icon_id < 15.5 {
+    // 15: Info circle (i)
+    circ := abs(v2_len(np) - 0.34) - 0.038;
+    dot_top := v2_len(v2_sub(np, v2(0.0, -0.14))) - 0.042;
+    stem := hs_sd_seg(np, v2(0.0, -0.02), v2(0.0, 0.17)) - 0.038;
+    return min_f32(circ, min_f32(dot_top, stem));
+  }
+  if icon_id < 16.5 {
+    // 16: Close (x)
+    c1 := hs_sd_seg(np, v2(-0.21, -0.21), v2(0.21, 0.21));
+    c2 := hs_sd_seg(np, v2(-0.21, 0.21), v2(0.21, -0.21));
+    return min_f32(c1, c2) - 0.046;
+  }
+  if icon_id < 17.5 {
+    // 17: Wrap text (CodeBlock wrap toggle)
+    l1 := hs_sd_seg(np, v2(-0.28, -0.20), v2(0.28, -0.20)) - 0.036;
+    l2 := hs_sd_seg(np, v2(-0.28, 0.0), v2(0.20, 0.0)) - 0.036;
+    l3 := hs_sd_seg(np, v2(-0.28, 0.20), v2(0.06, 0.20)) - 0.036;
+    hook := hs_sd_seg(np, v2(0.22, 0.0), v2(0.22, 0.20)) - 0.036;
+    return min_f32(min_f32(l1, l2), min_f32(l3, hook));
+  }
+  if icon_id < 18.5 {
+    // 18: Checklist (todo)
+    l1 := hs_sd_seg(np, v2(-0.04, -0.18), v2(0.28, -0.18)) - 0.036;
+    l2 := hs_sd_seg(np, v2(-0.04, 0.02), v2(0.28, 0.02)) - 0.036;
+    l3 := hs_sd_seg(np, v2(-0.04, 0.22), v2(0.28, 0.22)) - 0.036;
+    b1 := hs_sd_round_box(v2_sub(np, v2(-0.22, -0.18)), v2(0.06, 0.06), 0.02);
+    b2 := hs_sd_round_box(v2_sub(np, v2(-0.22, 0.02)), v2(0.06, 0.06), 0.02);
+    return min_f32(min_f32(l1, min_f32(l2, l3)), min_f32(b1, b2));
+  }
+  if icon_id < 19.5 {
+    // 19: Panel Left (Sidebar toggle)
+    frame := abs(hs_sd_round_box(np, v2(0.32, 0.26), 0.08)) - 0.036;
+    rail := hs_sd_seg(np, v2(-0.10, -0.25), v2(-0.10, 0.25)) - 0.034;
+    r1 := hs_sd_seg(np, v2(-0.23, -0.11), v2(-0.17, -0.11)) - 0.028;
+    r2 := hs_sd_seg(np, v2(-0.23, 0.01), v2(-0.17, 0.01)) - 0.028;
+    return min_f32(min_f32(frame, rail), min_f32(r1, r2));
+  }
+  // 20: Folder (Repo/Project group)
+  body := abs(hs_sd_round_box(v2_sub(np, v2(0.0, 0.05)), v2(0.32, 0.21), 0.06)) - 0.036;
+  tab := hs_sd_seg(np, v2(-0.28, -0.17), v2(-0.04, -0.17)) - 0.036;
+  tab_step := hs_sd_seg(np, v2(-0.04, -0.17), v2(0.04, -0.10)) - 0.034;
+  return min_f32(body, min_f32(tab, tab_step));
+}
+
+hs_eval_kind15_icon :: (lp: V2, half_sz: V2, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
+  scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  np := v2_scale(lp, 1.0 / scale);
+  icon_id := inst.extra.x;
+  param := inst.extra.y;
+
+  // 9: Copy / Check morph (param 0..1)
+  if icon_id >= 8.5 && icon_id < 9.5 {
+    m := saturate_f32(param);
+    back_sq := abs(hs_sd_round_box(v2_sub(np, v2(-0.10, -0.10)), v2(0.16, 0.16), 0.05)) - 0.038;
+    front_sq := abs(hs_sd_round_box(v2_sub(np, v2(0.10, 0.10)), v2(0.16, 0.16), 0.05)) - 0.038;
+    d_copy := min_f32(back_sq, front_sq);
+    c1 := hs_sd_seg(np, v2(-0.24, 0.02), v2(-0.06, 0.20)) - 0.052;
+    c2 := hs_sd_seg(np, v2(-0.06, 0.20), v2(0.28, -0.20)) - 0.052;
+    d_check := min_f32(c1, c2);
+    a_copy := (1.0 - smoothstep_f32(-0.015, 0.035, d_copy)) * (1.0 - smoothstep_f32(0.0, 0.45, m));
+    a_check := (1.0 - smoothstep_f32(-0.015, 0.035, d_check)) * smoothstep_f32(0.35, 0.85, m);
+    a := max_f32(a_copy, a_check) * accent_a;
+    if a < 0.004 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    return hs_premul(accent_col, a);
+  }
+
+  // 13: Context Usage Ring (track = fill_color, clockwise progress arc = accent_color)
+  if icon_id >= 12.5 && icon_id < 13.5 {
+    r_ring: f32 = 0.41;
+    thick: f32 = 0.115;
+    d_ring := abs(v2_len(np) - r_ring) - thick * 0.5;
+    ring_cov := 1.0 - smoothstep_f32(-0.018, 0.038, d_ring);
+    track_a := ring_cov * fill_a;
+    frac := saturate_f32(param);
+    ang := hs_atan2(np.x, -np.y);
+    if ang < 0.0 {
+      ang = ang + HS_TWO_PI;
+    }
+    rel := ang / HS_TWO_PI;
+    arc_mask: f32 = ifx frac > 0.005 then hs_step(rel, frac) else 0.0;
+    arc_a := ring_cov * arc_mask * accent_a;
+    out_a := max_f32(track_a, arc_a);
+    if out_a < 0.004 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    rgb := v3_lerp(fill_col, accent_col, saturate_f32(arc_a / max_f32(out_a, 0.001)));
+    return hs_premul(rgb, out_a);
+  }
+
+  d_icon: f32 = ifx icon_id < 10.5
+    then hs_icon_sdf_0_to_10(np, icon_id, param)
+    else hs_icon_sdf_11_to_20(np, icon_id);
+
+  a := (1.0 - smoothstep_f32(-0.016, 0.034, d_icon)) * accent_a;
+  if a < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return hs_premul(accent_col, a);
+}
+
+// ---- Kinds 0..2: Standard 3D Beveled / Chamfered Slabs ----
+
+hs_eval_standard_slab :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d: f32, aa: f32, fill_col: V3, fill_a: f32, accent_col: V3, ink_col: V3, muted_col: V3, inst: Ui3dInstance) -> V4 #pure {
+  bevel := clamp_f32(inst.params.y, 0.0, 12.0);
+  press := saturate_f32(inst.params.z);
+  kind := inst.params.w;
+
+  fill_cov := 1.0 - smoothstep_f32(-aa, aa, d);
+  border_amt: f32 = ifx inst.extra.z > 0.0
+    then saturate_f32(inst.extra.z)
+    else (ifx kind > 1.5 then 0.42 else 0.24);
+  is_active := smoothstep_f32(0.42, 0.62, border_amt + press * 0.65);
+  glow_gain: f32 = ifx kind > 1.5 then (0.08 + 0.12 * press) else 0.055;
+  outer_glow := exp(-max_f32(d, 0.0) * 0.34) * is_active * glow_gain;
+  if fill_cov < 0.002 && outer_glow < 0.004 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  // Sculpted 3D bevel normal & directional specular highlight
+  bevel_n := v2(0.0, 0.0);
+  edge_dist := saturate_f32(-d / max_f32(radius * 0.55 + 6.0, 6.0));
+  if edge_dist < 1.0 {
+    bevel_n = v2_scale(hs_v2_norm(v2(lp.x, lp.y + 0.0001)), (1.0 - edge_dist) * min_f32(bevel, 1.5));
+  }
+  n := v3_norm(v3(bevel_n.x * 0.55, -bevel_n.y * 0.55, 1.0));
+  key_dir := v3_norm(v3(0.20, 0.65, 0.90));
+  ndl := max_f32(dot3(n, key_dir), 0.0);
+  half_dir := v3_norm(v3_add(key_dir, v3(0.0, 0.0, 1.0)));
+  spec_dot := max_f32(dot3(half_dir, n), 0.0001);
+  spec := pow(spec_dot, 28.0);
+
+  spec_neutral := v3_lerp(muted_col, ink_col, 0.85);
+  neutral_border := v3_scale(muted_col, 0.78);
+  rgb := fill_col;
+
+  if kind < 0.5 {
+    // Kind 0: 45-deg chamfered / rounded glass card
+    top_grad := 1.0 - smoothstep_f32(-half_sz.y, half_sz.y, lp.y);
+    rgb = v3_scale(rgb, 0.86 + 0.22 * ndl + 0.08 * top_grad);
+    rgb = v3_add(rgb, v3_scale(spec_neutral, spec * 0.12 * min_f32(bevel, 1.5)));
+    scan := 0.5 + 0.5 * sin(pt.y * 1.5708);
+    rgb = v3_scale(rgb, 0.985 + 0.015 * scan);
+    rgb = v3_add(rgb, v3_scale(accent_col, press * 0.08));
+  } else if kind < 1.5 {
+    // Kind 1: Recessed well
+    top_shadow := smoothstep_f32(-half_sz.y, -half_sz.y + 18.0, lp.y);
+    rgb = v3_scale(rgb, 0.76 + 0.24 * top_shadow);
+    rgb = v3_add(rgb, v3_scale(accent_col, is_active * 0.025));
+  } else {
+    // Kind 2: Bevel button with press depression
+    rgb = v3_scale(rgb, 0.82 + 0.28 * ndl);
+    rgb = v3_add(rgb, v3_scale(accent_col, 0.015 + 0.14 * press + 0.04 * is_active));
+    rgb = v3_add(rgb, v3_scale(spec_neutral, spec * 0.16 * (1.0 - 0.35 * press)));
+  }
+
+  border := 1.0 - smoothstep_f32(0.0, 1.25, abs(d + 0.65));
+  top_rim := (1.0 - smoothstep_f32(-half_sz.y, 0.0, lp.y)) * 0.32;
+  accent_mix := lerp_f32(ifx kind > 1.5 then 0.14 else 0.08, 0.92, is_active);
+  rim_tint := v3_lerp(neutral_border, accent_col, accent_mix);
+  rgb = v3_add(rgb, v3_scale(v3_lerp(rim_tint, spec_neutral, top_rim * 0.45), border * (border_amt * 0.78 + 0.34 * press)));
+
+  // Specular top rim catchlight for cards & buttons
+  if kind < 0.5 || kind > 1.5 {
+    top_edge := (1.0 - smoothstep_f32(0.0, 1.3, abs(lp.y + half_sz.y - 0.8)))
+              * (1.0 - smoothstep_f32(half_sz.x - 10.0, half_sz.x, abs(lp.x)));
+    edge_gain: f32 = ifx kind < 0.5 then 0.10 else 0.14;
+    rgb = v3_add(rgb, v3_scale(spec_neutral, top_edge * edge_gain));
+  }
+
+  // Optional corner brackets & active left accent bar on Kind 0 cards
+  if kind < 0.5 && border_amt >= 0.48 && half_sz.x > 40.0 && half_sz.y > 24.0 {
+    br := hs_corner_brackets(lp, half_sz, 11.0, 1.35);
+    rgb = v3_lerp(rgb, v3_lerp(accent_col, spec_neutral, 0.30), br * 0.58);
+  }
+  if kind < 0.5 && border_amt >= 0.54 && half_sz.x > 50.0 {
+    left_bar := (1.0 - smoothstep_f32(0.8, 2.4, lp.x + half_sz.x)) * hs_step(abs(lp.y), half_sz.y - 8.0);
+    rgb = v3_lerp(rgb, v3_lerp(accent_col, spec_neutral, 0.25), left_bar * 0.85);
+  }
+
+  // Optional electrochromic horizontal sheen sweep
+  sweep_pos := inst.extra.y;
+  if sweep_pos > 0.01 && sweep_pos < 0.99 {
+    sx := ((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0)) - lerp_f32(-0.35, 1.35, sweep_pos);
+    sweep := exp(-(sx * sx) * 22.0);
+    rgb = v3_add(rgb, v3_scale(v3_lerp(accent_col, ink_col, 0.45), sweep * 0.28));
+  }
+
+  out_a := saturate_f32(fill_cov * fill_a + outer_glow * (1.0 - fill_cov));
+  out_rgb := v3_lerp(v3_scale(accent_col, 0.85), rgb, fill_cov);
+  return hs_premul(out_rgb, out_a);
+}
+
+// ---- Unified fragment dispatcher ----
+
+hs_eval_fragment :: (pt: V2, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  // Degenerate zero-size rect or scissor clip guard
+  if inst.rect.z <= 0.0 || inst.rect.w <= 0.0 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  if pt.x < inst.clip_rect.x || pt.x > inst.clip_rect.z || pt.y < inst.clip_rect.y || pt.y > inst.clip_rect.w {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  aa_dpr := clamp_f32(0.85 / dpr, 0.35, 0.95);
+  reduced := g.viewport_and_dpr.w;
+  kind := inst.params.w;
+
+  // Tactile press depression on Kind 2 bevel buttons (zeroed under reducedMotion)
+  press := saturate_f32(inst.params.z);
+  press_sink_pt: f32 = ifx reduced >= 0.5 || kind < 1.5 || kind >= 2.5 then 0.0 else press * 1.25;
+
+  half_sz := v2(max_f32(inst.rect.z * 0.5, 0.5), max_f32(inst.rect.w * 0.5, 0.5));
+  center := v2(inst.rect.x + half_sz.x, inst.rect.y + half_sz.y + press_sink_pt);
+  lp := v2_sub(pt, center);
+  radius := clamp_f32(inst.params.x, 0.0, min_f32(half_sz.x, half_sz.y));
+
+  d_round := hs_sd_round_box(lp, v2(half_sz.x - radius, half_sz.y - radius), radius);
+  d := d_round;
+  if kind < 0.5 {
+    ch := min_f32(radius * 0.68, 9.0);
+    if ch >= 3.0 {
+      d = hs_sd_chamfer_box(lp, half_sz, ch);
+    }
+  } else if kind < 1.5 {
+    ch := min_f32(radius * 0.48, 5.5);
+    if ch >= 2.5 {
+      d = hs_sd_chamfer_box(lp, half_sz, ch);
+    }
+  } else if kind < 2.5 {
+    ch := min_f32(radius * 0.62, 6.5);
+    if ch >= 2.5 && half_sz.x > 16.0 && half_sz.y > 10.0 {
+      d = hs_sd_chamfer_box(lp, half_sz, ch);
+    }
+  }
+  aa := max_f32(gpu_fwidth(d), aa_dpr);
+
+  ground_col := v3(saturate_f32(g.canvas_ground.x), saturate_f32(g.canvas_ground.y), saturate_f32(g.canvas_ground.z));
+  ink_col := v3(saturate_f32(g.ink_primary.x), saturate_f32(g.ink_primary.y), saturate_f32(g.ink_primary.z));
+  muted_col := v3(saturate_f32(g.ink_muted.x), saturate_f32(g.ink_muted.y), saturate_f32(g.ink_muted.z));
+  info_col := v3(saturate_f32(g.sem_info.x), saturate_f32(g.sem_info.y), saturate_f32(g.sem_info.z));
+  fill_col := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  fill_a := saturate_f32(inst.fill_color.w);
+  accent_col := v3(saturate_f32(inst.accent_color.x), saturate_f32(inst.accent_color.y), saturate_f32(inst.accent_color.z));
+  accent_a := saturate_f32(inst.accent_color.w);
+
+  if kind > 14.5 && kind < 15.5 {
+    return hs_eval_kind15_icon(lp, half_sz, fill_col, fill_a, accent_col, accent_a, inst);
+  }
+  if kind > 13.5 && kind < 14.5 {
+    return hs_eval_kind14_tree(pt, accent_col, accent_a, ink_col, inst);
+  }
+  if kind > 12.5 && kind < 13.5 {
+    return hs_eval_kind13_spinner(lp, half_sz, aa, accent_col, accent_a, ink_col, g);
+  }
+  if kind > 11.5 && kind < 12.5 {
+    return hs_eval_kind12_switchglass(pt, lp, half_sz, radius, d_round, aa_dpr, fill_col, fill_a, accent_col, accent_a, ink_col, ground_col, inst);
+  }
+  if kind > 10.5 && kind < 11.5 {
+    return hs_eval_kind11_subsys(lp, half_sz, fill_col, accent_col, accent_a, g, inst);
+  }
+  if kind > 9.5 && kind < 10.5 {
+    return hs_eval_kind10_status(lp, half_sz, fill_col, fill_a, accent_col, accent_a, ink_col, g, inst);
+  }
+  if kind > 8.5 && kind < 9.5 {
+    return hs_eval_kind9_emblem(lp, half_sz, d, aa, ground_col, accent_col, info_col, ink_col);
+  }
+  if kind > 7.5 && kind < 8.5 {
+    return hs_eval_kind8_voice_icon(lp, half_sz, fill_col, accent_col, accent_a, g, inst);
+  }
+  if kind > 6.5 && kind < 7.5 {
+    return hs_eval_kind7_grid(lp, half_sz, accent_col, accent_a, inst);
+  }
+  if kind > 5.5 && kind < 6.5 {
+    return hs_eval_kind6_bar(d, aa, fill_col, fill_a, accent_col, inst);
+  }
+  if kind > 4.5 && kind < 5.5 {
+    return hs_eval_kind5_wave(pt, lp, half_sz, d, aa, fill_col, fill_a, accent_col, ink_col, g, inst);
+  }
+  if kind > 3.5 && kind < 4.5 {
+    return hs_eval_kind4_copy(lp, half_sz, fill_col, accent_col, accent_a, inst);
+  }
+  if kind > 2.5 && kind < 3.5 {
+    return hs_eval_kind3_ring(lp, half_sz, aa, fill_col, accent_col, accent_a, inst);
+  }
+  return hs_eval_standard_slab(pt, lp, half_sz, radius, d, aa, fill_col, fill_a, accent_col, ink_col, muted_col, inst);
+}
+
+hud_slab_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  instances: [] Ui3dInstance
+) -> HudSlabVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  inst := instances[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  c := hs_quad_corner(vid);
+  kind := inst.params.w;
+  pad: f32 = ifx kind > 11.5 && kind < 12.5
+    then clamp_f32(max_f32(8.0, inst.params.y * 1.65), 8.0, 48.0)
+    else 8.0;
+  rw := max_f32(inst.rect.z, 0.0);
+  rh := max_f32(inst.rect.w, 0.0);
+  px := (inst.rect.x - pad) + c.x * (rw + pad * 2.0);
+  py := (inst.rect.y - pad) + c.y * (rh + pad * 2.0);
+
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return HudSlabVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, kind)
+  };
+}
+
+hud_slab_fs :: (
+  vin: HudSlabVaryings,
+  globals: [] ThemeGpuGlobals,
+  instances: [] Ui3dInstance
+) -> V4 #effects(reads, traps) {
+  if vin.uv.z < 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  z0: u32 = 0;
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  out := hs_eval_fragment(v2(vin.uv.x, vin.uv.y), globals[z0], instances[idx]);
+  if out.w <= 0.0001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return out;
+}
+
+#test "hud_slab ABI sizes, hs_atan2 quadrants, vertex projection, and key kinds evaluate cleanly" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(Ui3dInstance) == 96;
+  #assert size_of(HudSlabVaryings) == 32;
+
+  // Verify portable hs_atan2 across compass directions + zero safety
+  #assert hs_atan2(0.0, 0.0) == 0.0;
+  #assert abs(hs_atan2(0.0, 1.0)) < 0.001;
+  #assert abs(hs_atan2(1.0, 0.0) - HS_HALF_PI) < 0.001;
+  #assert abs(hs_atan2(0.0, -1.0) - HS_PI) < 0.001;
+  #assert abs(hs_atan2(-1.0, 0.0) + HS_HALF_PI) < 0.001;
+  #assert abs(hs_atan2(1.0, 1.0) - HS_PI * 0.25) < 0.001;
+
+  g := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 2880.0, 1800.0, 2.0, 1.4, 0.016, 0, 0.6)];
+  insts := [4]Ui3dInstance.[
+    // Kind 12 Switchglass Mode 2 chamfered deck with left edge bar
+    Ui3dInstance.{
+      rect = v4(40.0, 80.0, 420.0, 120.0),
+      clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+      fill_color = v4(0.02, 0.04, 0.07, 0.94),
+      accent_color = g[0].accent_tint,
+      params = v4(12.0, 8.0, 0.2, 12.0),
+      extra = v4(2.0, 1.0, 0.92, 0.0)
+    },
+    // Kind 13 8-dash spinner + center core
+    Ui3dInstance.{
+      rect = v4(100.0, 100.0, 24.0, 24.0),
+      clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+      fill_color = g[0].canvas_ground,
+      accent_color = g[0].accent_tint,
+      params = v4(0.0, 0.0, 0.0, 13.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    },
+    // Kind 14 Circuit-node L-bend connector
+    Ui3dInstance.{
+      rect = v4(20.0, 20.0, 24.0, 28.0),
+      clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+      fill_color = g[0].canvas_ground,
+      accent_color = g[0].accent_tint,
+      params = v4(0.0, 0.0, 0.0, 14.0),
+      extra = v4(0.0, 14.0, 0.0, 0.0)
+    },
+    // Kind 15 Icon 0 (Plus)
+    Ui3dInstance.{
+      rect = v4(60.0, 60.0, 20.0, 20.0),
+      clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+      fill_color = g[0].ink_muted,
+      accent_color = g[0].accent_tint,
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    }
+  ];
+
+  v0 := hud_slab_vs(0, 0, g[..], insts[..]);
+  v5 := hud_slab_vs(5, 0, g[..], insts[..]);
+  #assert v5.pos.x > v0.pos.x && v5.pos.y < v0.pos.y;
+
+  // Kind 12 center pixel is opaque; outside clip is transparent
+  k12_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(250.0, 140.0, 0.0, 12.0) }, g[..], insts[..]);
+  k12_out := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(-20.0, -20.0, 0.0, 12.0) }, g[..], insts[..]);
+  #assert k12_in.w > 0.85 && k12_out.w == 0.0;
+
+  // Kind 13 spinner center core is visible
+  k13_core := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(112.0, 112.0, 1.0, 13.0) }, g[..], insts[..]);
+  #assert k13_core.w > 0.5;
+
+  // Kind 14 trunk at x = 28.5, y = 4.0 is visible
+  k14_trunk := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(28.5, 24.0, 2.0, 14.0) }, g[..], insts[..]);
+  #assert k14_trunk.w > 0.5;
+
+  // Kind 15 Plus icon center (70, 70) is visible
+  k15_plus := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(70.0, 70.0, 3.0, 15.0) }, g[..], insts[..]);
+  #assert k15_plus.w > 0.5;
+}
+
+#forall "hs_eval_fragment is NaN-free and premultiplied RGBA stays in [0..1] across ALL kinds 0..15 and all 3 themes" kind_i: 0..<16, theme_i: 0..<3, ex_i: 0..<4, px_i: 0..<3 {
+  g := gpu_theme_globals(cast(u32)theme_i, 1600.0, 1000.0, 2.0, 1.85, 0.016, 0, 0.55);
+  extra_w: f32 = ifx kind_i == 12 && ex_i == 3 then 1.0 else 0.65;
+  inst := Ui3dInstance.{
+    rect = v4(40.0, 40.0, 180.0, 64.0),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    fill_color = v4(0.03, 0.05, 0.08, 0.94),
+    accent_color = g.accent_tint,
+    params = v4(10.0, 4.0, 0.25, cast(f32)kind_i),
+    extra = v4(cast(f32)ex_i, 0.5, 0.90, extra_w)
+  };
+  pt := v2(40.0 + cast(f32)px_i * 90.0, 72.0);
+  c := hs_eval_fragment(pt, g, inst);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
+}
+
+#forall "Kind 15 evaluates all 21 Retina SDF Vector Icons (0..20) cleanly without NaN" icon_i: 0..<21, param_i: 0..<3, pt_i: 0..<3 {
+  g := gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.5, 0.016, 0, 0.0);
+  param := cast(f32)param_i * 0.5;
+  inst := Ui3dInstance.{
+    rect = v4(20.0, 20.0, 24.0, 24.0),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    fill_color = g.ink_muted,
+    accent_color = g.accent_tint,
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(cast(f32)icon_i, param, 0.0, 0.0)
+  };
+  pt := v2(24.0 + cast(f32)pt_i * 8.0, 24.0 + cast(f32)pt_i * 8.0);
+  c := hs_eval_fragment(pt, g, inst);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
+}
+
+#forall "Degenerate zero-size rects return transparent zero without NaN across all kinds 0..15" kind_i: 0..<16, deg_i: 0..<3 {
+  g := gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 1.0, 0.016, 0, 0.0);
+  rw: f32 = ifx deg_i == 0 then 0.0 else (ifx deg_i == 1 then -4.0 else 20.0);
+  rh: f32 = ifx deg_i == 2 then 0.0 else 0.0;
+  inst := Ui3dInstance.{
+    rect = v4(50.0, 50.0, rw, rh),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    fill_color = v4(0.04, 0.06, 0.08, 1.0),
+    accent_color = g.accent_tint,
+    params = v4(8.0, 4.0, 0.0, cast(f32)kind_i),
+    extra = v4(1.0, 0.5, 0.9, 1.0)
+  };
+  c := hs_eval_fragment(v2(50.0, 50.0), g, inst);
+  #assert c.x == 0.0 && c.y == 0.0 && c.z == 0.0 && c.w == 0.0;
+}
