@@ -1189,6 +1189,59 @@ export const CLOUD_MIRROR_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object
 )
 
 /**
+ * Registered static authorization policy for Effuse Sync HTTP RPC & Blob routes
+ * (`src/server/routes/effuseSyncRpcRoutes.ts`, `#15135`).
+ */
+export const EFFUSE_SYNC_RPC_ROUTE_AUTH_SPECS = {
+  query: {
+    method: "POST",
+    path: "/api/sync/query",
+    authScope: "authenticated",
+    summary: "Execute an authenticated Effuse sync query across D1-D8 SQL repositories"
+  },
+  mutate: {
+    method: "POST",
+    path: "/api/sync/mutate",
+    authScope: "authenticated",
+    summary: "Execute an authenticated, idempotency-keyed Effuse sync mutation across D1-D8 SQL repositories"
+  },
+  mutationAlias: {
+    method: "POST",
+    path: "/api/sync/mutation",
+    authScope: "authenticated",
+    summary: "Compatibility alias for POST /api/sync/mutate"
+  },
+  generateUploadUrl: {
+    method: "POST",
+    path: "/api/sync/blobs/upload-url",
+    authScope: "authenticated",
+    summary: "Mint a short-lived HMAC-signed blob upload URL backed by BlobRegistryService"
+  },
+  putBlobUpload: {
+    method: "PUT",
+    path: "/api/sync/blobs/upload/:blobId",
+    authScope: "public",
+    summary: "Upload binary blob bytes via HMAC-signed upload ticket or authenticated session/bearer credentials"
+  },
+  postBlobUpload: {
+    method: "POST",
+    path: "/api/sync/blobs/upload/:blobId",
+    authScope: "public",
+    summary: "POST upload alias for binary blob bytes via HMAC-signed upload ticket or authenticated credentials"
+  },
+  getBlob: {
+    method: "GET",
+    path: "/api/sync/blobs/:blobId",
+    authScope: "public",
+    summary: "Download stored blob bytes via HMAC-signed download ticket or owner-authenticated credentials"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const EFFUSE_SYNC_RPC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  EFFUSE_SYNC_RPC_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1203,6 +1256,9 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "declaudeRoutes",
   "desktopHostRoutes",
   "diagnosticsRoutes",
+  "effuseSyncRpcDispatch",
+  "effuseSyncRpcDispatchPart2",
+  "effuseSyncRpcRoutes",
   "effuseTpsRoutes",
   "embeddingsRoutes",
   "encryptionRoutes",

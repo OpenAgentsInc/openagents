@@ -99,6 +99,9 @@ import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MeshRoutes } from "./routes/meshRoutes.ts"
 import { StatusRoutes } from "./routes/statusRoutes.ts"
 import { DeclaudeRoutes } from "./routes/declaudeRoutes.ts"
+import { dispatchEffuseSyncRpc } from "./routes/effuseSyncRpcDispatch.ts"
+import { SyncRpcHttpError } from "./routes/effuseSyncRpcDispatchPart2.ts"
+import { EffuseSyncRpcRoutes } from "./routes/effuseSyncRpcRoutes.ts"
 import { EffuseTpsRoutes } from "./routes/effuseTpsRoutes.ts"
 import { StatusTelemetryServiceLive } from "./StatusTelemetryService.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
@@ -142,6 +145,14 @@ import { SyncTokenService } from "./SyncTokenService.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { DevSeedFixtureLayer } from "./devSeedFixtureHelpers.ts"
+import {
+  attachOpenAgentsEffuseWebSocket,
+  bindServerLayerEffuseRuntime,
+  createEffuseWebSyncRuntime,
+  EffuseWebSyncRuntimeService,
+  getServerLayerEffuseRuntime,
+  type EffuseWebSyncRuntime
+} from "./effuseRealtimeRuntime.ts"
 import { CloudMirrorStore } from "./CloudMirrorStore.ts"
 import { SharedSessionStore } from "./SharedSessionStore.ts"
 import { TraceArchiveStore } from "./TraceArchiveStore.ts"
@@ -150,7 +161,19 @@ import { WorkOSService } from "./WorkOSContract.ts"
 import { WorkspaceBrowserCdpRunner } from "./WorkspaceBrowserCdpRunner.ts"
 import { WorkspaceService } from "./WorkspaceService.ts"
 
+export {
+  attachOpenAgentsEffuseWebSocket,
+  createEffuseWebSyncRuntime,
+  dispatchEffuseSyncRpc,
+  EffuseWebSyncRuntimeService,
+  getServerLayerEffuseRuntime,
+  SyncRpcHttpError,
+  type EffuseWebSyncRuntime
+}
+
 export interface OpenAgentsServerOverrides {
+  readonly effuseRuntime?: EffuseWebSyncRuntime | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly workosLayer?: Layer.Layer<WorkOSService> | undefined
   readonly teamEmailLayer?: Layer.Layer<TeamEmailService> | undefined
   readonly authProviderLayer?: Layer.Layer<AuthProviderService> | undefined
@@ -163,6 +186,9 @@ export interface OpenAgentsServerOverrides {
 }
 
 export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides = {}) => {
+  const effuseSyncRuntime =
+    overrides.effuseRuntime ?? createEffuseWebSyncRuntime({ env: overrides.env })
+  const SharedEffuseSyncLayer = effuseSyncRuntime.layer
   const workosLayer = overrides.workosLayer ?? WorkOSService.layerFromEnv
   const teamEmailLayer = overrides.teamEmailLayer ?? TeamEmailService.layerFromEnv
   const authProviderLayer =
@@ -172,21 +198,30 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const quotaPolicyLayer = overrides.quotaPolicyLayer ?? HostedQuotaAndAbusePolicy.layerSelfHost
   const catalogOverlayLayer = overrides.catalogOverlayLayer ?? HostedCatalogOverlay.layerSelfHost
 
-  const ExplorerLedgerServiceLive = ExplorerLedgerService.layerFromEnv
+  const ExplorerLedgerServiceLive = ExplorerLedgerService.layerFromEnv.pipe(
+    Layer.provide(SharedEffuseSyncLayer)
+  )
   const ExplorerRelayIngestorLive = ExplorerRelayIngestor.layerFromEnv.pipe(
-    Layer.provide(ExplorerLedgerServiceLive)
+    Layer.provide(Layer.mergeAll(ExplorerLedgerServiceLive, SharedEffuseSyncLayer))
   )
   const CreditLedgerServiceLive = CreditLedgerService.layerFromEnv.pipe(
-    Layer.provide(ExplorerLedgerServiceLive)
+    Layer.provide(Layer.mergeAll(ExplorerLedgerServiceLive, SharedEffuseSyncLayer))
   )
-  const GitHubConnectionStoreLive = GitHubConnectionStore.layerFromEnv
-  const EncryptionKeyServiceLive = EncryptionKeyService.layerFromEnv
-  const SyncTokenServiceLive = SyncTokenService.layerFromEnv
+  const GitHubConnectionStoreLive = GitHubConnectionStore.layerFromEnv.pipe(
+    Layer.provide(SharedEffuseSyncLayer)
+  )
+  const EncryptionKeyServiceLive = EncryptionKeyService.layerFromEnv.pipe(
+    Layer.provide(SharedEffuseSyncLayer)
+  )
+  const SyncTokenServiceLive = SyncTokenService.layerFromEnv.pipe(
+    Layer.provide(SharedEffuseSyncLayer)
+  )
   const DesktopHostHubLive = DesktopHostHub.layerFromEnv.pipe(
-    Layer.provideMerge(SyncTokenServiceLive)
+    Layer.provideMerge(SyncTokenServiceLive),
+    Layer.provide(SharedEffuseSyncLayer)
   )
   const GatewayV1ServiceLive = GatewayV1Service.layer.pipe(
-    Layer.provide(CreditLedgerServiceLive)
+    Layer.provide(Layer.mergeAll(CreditLedgerServiceLive, SharedEffuseSyncLayer))
   )
   const MeshServiceLive = MeshService.layerFromEnv.pipe(
     Layer.provideMerge(
@@ -194,20 +229,41 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         CreditLedgerServiceLive,
         DesktopHostHubLive
       )
-    )
+    ),
+    Layer.provide(SharedEffuseSyncLayer)
   )
   const AuthLive = Layer.effect(
     Auth,
     Effect.gen(function*() {
       const mesh = yield* MeshService
-      return Auth.make({
-        ...Auth.resolveConfigFromEnv(),
+      const booted = yield* effuseSyncRuntime.ensureBooted.pipe(Effect.orDie)
+      return Auth.makeEffuseDb({
+        ...Auth.resolveConfigFromEnv(overrides.env),
+        db: booted.db,
         meshApiKeyVerifier: mesh.asApiKeyVerifier()
       })
     })
   ).pipe(Layer.provide(MeshServiceLive))
 
+  const TeamProjectStoreLive = TeamProjectStore.layerFromEnv.pipe(
+    Layer.provideMerge(EncryptionKeyServiceLive),
+    Layer.provide(SharedEffuseSyncLayer)
+  )
+
+  const BindEffuseAuthLayer = Layer.effectDiscard(
+    Effect.gen(function*() {
+      const auth = yield* Auth
+      const syncTokens = yield* SyncTokenService
+      const encryption = yield* EncryptionKeyService
+      effuseSyncRuntime.bindAuthServices({ auth, syncTokens, encryption })
+    })
+  ).pipe(
+    Layer.provide(Layer.mergeAll(AuthLive, SyncTokenServiceLive, EncryptionKeyServiceLive))
+  )
+
   const BaseStores = Layer.mergeAll(
+    SharedEffuseSyncLayer,
+    BindEffuseAuthLayer,
     AuthLive,
     MeshServiceLive,
     DocumentText.layer,
@@ -230,7 +286,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       MemoryLedgerStore.layerFromEnv,
       DataBrokerService.layerFromEnv.pipe(
         Layer.provideMerge(
-          Layer.mergeAll(TraceArchiveStore.layerFromEnv, ExplorerLedgerServiceLive)
+          Layer.mergeAll(
+            TraceArchiveStore.layerFromEnv.pipe(Layer.provide(SharedEffuseSyncLayer)),
+            ExplorerLedgerServiceLive
+          )
         )
       ),
       ConversationImportUploadStore.layerFromEnv
@@ -243,13 +302,14 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     catalogOverlayLayer,
     WorkerBackend.layerFromEnv,
     DesktopHostHubLive,
-    TeamProjectStore.layerFromEnv.pipe(Layer.provideMerge(EncryptionKeyServiceLive)),
+    TeamProjectStoreLive,
     AgentDeviceAuthService.layerFromEnv.pipe(
       Layer.provide(
         Layer.mergeAll(
+          SharedEffuseSyncLayer,
           AuthLive,
           SyncTokenServiceLive,
-          TeamProjectStore.layerFromEnv,
+          TeamProjectStoreLive,
           EncryptionKeyServiceLive
         )
       )
@@ -257,6 +317,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AgentSelfRegistrationService.layerFromEnv.pipe(
       Layer.provide(
         Layer.mergeAll(
+          SharedEffuseSyncLayer,
           GitHubConnectionStoreLive,
           CreditLedgerServiceLive,
           MeshServiceLive,
@@ -264,7 +325,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         )
       )
     )
-  )
+  ).pipe(Layer.provideMerge(SharedEffuseSyncLayer))
 
   const CoreStoresWithGitHub = GitHubPrService.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(BaseStores, McpGatewayServicesLive))
@@ -283,7 +344,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
 
   const ManagedPolicyLive = ManagedPolicy.layerFromEnv.pipe(Layer.orDie)
   const BrowserSessionVaultLive = BrowserSessionVault.layerFromEnv.pipe(
-    Layer.provide(ManagedPolicyLive)
+    Layer.provide(Layer.mergeAll(ManagedPolicyLive, SharedEffuseSyncLayer))
   )
   const AcpRegistryLive = AcpRegistryService.layerFromEnv
   const AgentRuntimeStoreLive = AgentRuntimeStore.layerFromEnv.pipe(
@@ -722,66 +783,70 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     })
   ).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
 
-  return Layer.mergeAll(
-    DevSeedFixtureLayer,
-    AgentReadyRoutes,
-    makeChatAuthGuard({
-      prereleaseDefault: overrides.prereleaseDefault,
-      apiConsoleDefault: overrides.apiConsoleDefault,
-      simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
-    }),
-    HomeSsrRoute,
-    ApiRoutes,
-    AuthWorkosRoutes,
-    GithubAuthRoutes,
-    ConversationSyncRoutes,
-    SessionControlRoutes,
-    CloudMirrorRoutes,
-    ShareRoutes,
-    TeamsRoutes,
-    ProjectsRoutes,
-    PublicProjectRoutes,
-    DesktopHostRoutes,
-    MemoryChatInternalRoutes,
-    TraceRoutes,
-    DataBrokerRoutes,
-    ExplorerRoutes,
-    PluginClearingRoutes,
-    StripeCreditsRoutes,
-    VoiceClusterRoutes,
-    EmbeddingsRoutes,
-    ImageGenerationRoutes,
-    GatewayV1Routes,
-    SyncPromoteRoutes,
-    ComposerRoutes,
-    HandoffRoutes,
-    OpenAgentsHandoffRoutes,
-    ThreadHygieneRoutes,
-    ProviderAccountRoutes,
-    RuntimeRoutes,
-    RemoteRuntimeRoutes,
-    BrowserSessionRoutes,
-    NostrIdentityRoutes,
-    WorkspaceProxyRoutes,
-    WorkbenchRoutes,
-    ProviderExecutionRoutes,
-    SecretRoutes,
-    DiagnosticsRoutes,
-    EncryptionRoutes,
-    MeshRoutes,
-    StatusRoutes,
-    DeclaudeRoutes,
-    EffuseTpsRoutes,
-    AgentDeviceAuthRoutes,
-    AgentSelfRegistrationRoutes,
-    WebReaderRoutes,
-    InferenceRoutes,
-    UpdateRoutes,
-    McpHttpRoutes,
-    McpGatewayRoutes,
-    layerHttp(App, {
-      routes: AppRoute,
-      document
-    }).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
-  ).pipe(Layer.provide([ControlPlaneServices, HttpServer.layerServices]))
+  return bindServerLayerEffuseRuntime(
+    Layer.mergeAll(
+      DevSeedFixtureLayer,
+      AgentReadyRoutes,
+      makeChatAuthGuard({
+        prereleaseDefault: overrides.prereleaseDefault,
+        apiConsoleDefault: overrides.apiConsoleDefault,
+        simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
+      }),
+      HomeSsrRoute,
+      ApiRoutes,
+      AuthWorkosRoutes,
+      GithubAuthRoutes,
+      ConversationSyncRoutes,
+      EffuseSyncRpcRoutes,
+      SessionControlRoutes,
+      CloudMirrorRoutes,
+      ShareRoutes,
+      TeamsRoutes,
+      ProjectsRoutes,
+      PublicProjectRoutes,
+      DesktopHostRoutes,
+      MemoryChatInternalRoutes,
+      TraceRoutes,
+      DataBrokerRoutes,
+      ExplorerRoutes,
+      PluginClearingRoutes,
+      StripeCreditsRoutes,
+      VoiceClusterRoutes,
+      EmbeddingsRoutes,
+      ImageGenerationRoutes,
+      GatewayV1Routes,
+      SyncPromoteRoutes,
+      ComposerRoutes,
+      HandoffRoutes,
+      OpenAgentsHandoffRoutes,
+      ThreadHygieneRoutes,
+      ProviderAccountRoutes,
+      RuntimeRoutes,
+      RemoteRuntimeRoutes,
+      BrowserSessionRoutes,
+      NostrIdentityRoutes,
+      WorkspaceProxyRoutes,
+      WorkbenchRoutes,
+      ProviderExecutionRoutes,
+      SecretRoutes,
+      DiagnosticsRoutes,
+      EncryptionRoutes,
+      MeshRoutes,
+      StatusRoutes,
+      DeclaudeRoutes,
+      EffuseTpsRoutes,
+      AgentDeviceAuthRoutes,
+      AgentSelfRegistrationRoutes,
+      WebReaderRoutes,
+      InferenceRoutes,
+      UpdateRoutes,
+      McpHttpRoutes,
+      McpGatewayRoutes,
+      layerHttp(App, {
+        routes: AppRoute,
+        document
+      }).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
+    ).pipe(Layer.provide([ControlPlaneServices, HttpServer.layerServices])),
+    effuseSyncRuntime
+  )
 }

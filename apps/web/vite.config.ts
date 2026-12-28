@@ -1,11 +1,51 @@
 import fs from "node:fs"
+import type http from "node:http"
 import path from "node:path"
+import type { Duplex } from "node:stream"
 import { DevToolsVite } from "@effect/ui-devtools/node"
 import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
-import { defineConfig, loadEnv } from "vite"
+import { defineConfig, loadEnv, type Plugin } from "vite"
 import { coaxWgslPlugin } from "../../scripts/vite-plugin-coax-wgsl.mjs"
 import { resolveBuildDefines } from "./vite.shared.ts"
+
+const effuseRealtimeWsDevPlugin = (): Plugin => ({
+  name: "openagents-effuse-ws-dev",
+  configureServer(server) {
+    const httpServer = server.httpServer as http.Server | null
+    if (!httpServer) return
+    let attached = false
+    let attaching: Promise<void> | null = null
+    const bootstrapUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+      const rawUrl = req.url ?? "/"
+      if (!rawUrl.startsWith("/_effuse/ws") || attached) return
+      const ssrRunner = (
+        server.environments["ssr"] as unknown as {
+          readonly runner?: { readonly import: (id: string) => Promise<Record<string, unknown>> }
+        }
+      )?.runner
+      if (!ssrRunner) return
+      attaching ??= (async () => {
+        await ssrRunner.import("/src/server/entry.server.ts")
+        const rtMod = await ssrRunner.import("/src/server/effuseRealtimeRuntime.ts")
+        const attachFn = rtMod["attachOpenAgentsEffuseWebSocket"] as
+          | ((s: http.Server) => unknown)
+          | undefined
+        httpServer.off("upgrade", bootstrapUpgrade)
+        if (typeof attachFn === "function") {
+          attachFn(httpServer)
+        }
+        attached = true
+      })()
+      void attaching.then(() => {
+        if (!socket.destroyed) {
+          httpServer.emit("upgrade", req, socket, head)
+        }
+      })
+    }
+    httpServer.on("upgrade", bootstrapUpgrade)
+  }
+})
 
 const SSR_NATIVE_EXTERNALS = [
   "ffi-rs",
@@ -97,6 +137,7 @@ export default defineConfig(({ command, mode }) => {
       entry: "/src/server/entry.server.ts",
       serverOutDir: "dist/server"
     }),
+    effuseRealtimeWsDevPlugin(),
     ...(process.env["EFFECT_UI_DEVTOOLS"] === "1" || process.env["VITE_EFFECT_UI_DEVTOOLS"] === "1"
       ? [DevToolsVite.plugin({ dispatch: true })]
       : [])

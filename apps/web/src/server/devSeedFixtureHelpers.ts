@@ -1,4 +1,5 @@
-import { Data, Effect, Layer } from "effect"
+import { Db } from "@openagentsinc/effuse/server"
+import { Config, ConfigProvider, Data, Effect, Layer, Option } from "effect"
 import {
   DEV_SEED_ACCOUNT_ID,
   DEV_SEED_APPROVAL_THREAD_ID,
@@ -77,9 +78,24 @@ export const seedLocalDevFixture = Effect.gen(function*() {
   const gitHubStore = yield* GitHubConnectionStore
   const nostrIdentity = yield* NostrIdentityService
 
+  const ambientDbOpt = yield* Effect.serviceOption(Db)
+  const configuredDbUrl = (
+    yield* Config.withDefault(Config.String("DATABASE_URL"), "")
+      .parse(ConfigProvider.fromEnv())
+      .pipe(Effect.orElseSucceed(() => ""))
+  ).trim() || (
+    yield* Config.withDefault(Config.String("OA_DATABASE_URL"), "")
+      .parse(ConfigProvider.fromEnv())
+      .pipe(Effect.orElseSucceed(() => ""))
+  ).trim()
+  const isSharedEphemeralSqlite =
+    Option.isSome(ambientDbOpt) &&
+    ambientDbOpt.value.dialect === "sqlite" &&
+    (configuredDbUrl.length === 0 || configuredDbUrl.includes(":memory:"))
+
   if (
     teamProjectStore.mode !== "memory" ||
-    eventStore.mode !== "memory" ||
+    (eventStore.mode !== "memory" && !isSharedEphemeralSqlite) ||
     creditLedger.mode !== "memory"
   ) {
     return yield* Effect.die(
