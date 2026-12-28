@@ -11,6 +11,10 @@
  * - `EXT-S4`: 100% network egress routed through `LastHopCredentialProxy` (zero raw `allowedHosts` SSRF)
  */
 import crypto from "node:crypto"
+import net from "node:net"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
 import type { PluginGrantRecord } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
   createOpaqueHandleTable,
@@ -22,12 +26,22 @@ import {
   FENIX_MOUNT_DENY,
   FENIX_MOUNT_RW,
   FenixNamespace,
+  fenixNsCheckHalfOpenSlice,
   fenixNsParseMountMode,
   fenixNsPathSafe,
   fenixNsStripMountPrefix,
   fenixNsValidateBudgets,
   type FenixMountMode
 } from "./fenixPolicy.ts"
+
+export class FenixPluginSandboxError extends Schema.TaggedError<FenixPluginSandboxError>()(
+  "FenixPluginSandboxError",
+  {
+    code: Schema.String,
+    pluginId: Schema.optional(Schema.String),
+    message: Schema.String
+  }
+) {}
 
 export const FENIX_PMW1_MAGIC = Buffer.from("PMW1", "ascii")
 export const FENIX_PMW1_VERSION = 1
@@ -224,22 +238,68 @@ export function buildFenixPluginHttpEgressPolicy(
 }
 
 // ---------------------------------------------------------------------------
-// EXT-A6: Per-Call OpaqueHandleTable Host Context Cleared in `finally`
+// EXT-A6: Guest-Inaccessible Per-Call Host Context Cleared in Effect `Scope`
 // ---------------------------------------------------------------------------
 
+interface HostPrivateContextEntry {
+  sessionId: string
+  pluginId: string
+  releaseDigest: string
+  handles: OpaqueHandleTable | null
+  egress: FenixPluginHttpEgressPolicy | null
+}
+
 export interface FenixPluginCallContext {
+  readonly callContextId: string
   readonly pluginId: string
+  readonly releaseDigest: string
   readonly namespace: FenixNamespace
   readonly mounts: ReadonlyArray<FenixGrantMountRule>
   readonly handles: OpaqueHandleTable
   readonly egress: FenixPluginHttpEgressPolicy
+  readonly hasLiveHostContext: () => boolean
   readonly disposed: () => boolean
   readonly dispose: () => void
+}
+
+export interface Tier2ModWorkerFenixSpec {
+  readonly pluginId: string
+  readonly releaseDigest: string
+  readonly namespace: FenixNamespace
+  readonly mounts: ReadonlyArray<FenixGrantMountRule>
+  readonly rejectedScopes: ReadonlyArray<string>
+  readonly egress: FenixPluginHttpEgressPolicy
+  readonly budgets: FenixWasiDualBudgets
+}
+
+/**
+ * Builds a unified deny-by-default (`ro:`-by-default) Tier-2 `ModWorker` FenixNS execution spec
+ * aligned with `PluginGrantRecord`, `LastHopCredentialProxy`, and dual `init`/`call` budgets.
+ */
+export function buildTier2ModWorkerFenixSpec(input: {
+  readonly grant: PluginGrantRecord
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null
+  readonly budgets?: FenixWasiDualBudgets | undefined
+}): Tier2ModWorkerFenixSpec {
+  const budgets = input.budgets ?? DEFAULT_FENIX_WASI_BUDGETS
+  assertValidFenixWasiBudgets(budgets)
+  const projection = buildFenixNamespaceFromPluginGrant(input.grant)
+  const egress = buildFenixPluginHttpEgressPolicy(input.grant, input.proxyHandle)
+  return {
+    pluginId: input.grant.pluginId,
+    releaseDigest: input.grant.releaseDigest,
+    namespace: projection.namespace,
+    mounts: projection.mounts,
+    rejectedScopes: projection.rejectedScopes,
+    egress,
+    budgets
+  }
 }
 
 export function createFenixPluginCallContext(input: {
   readonly workspaceRoot: string
   readonly grant: PluginGrantRecord
+  readonly sessionId?: string | undefined
   readonly proxyHandle?: LastHopCredentialProxyHandle | null
 }): FenixPluginCallContext {
   const projection = buildFenixNamespaceFromPluginGrant(input.grant)
@@ -249,21 +309,83 @@ export function createFenixPluginCallContext(input: {
     allowedHosts: egress.allowedHosts,
     ...(input.proxyHandle ? { proxy: input.proxyHandle } : {})
   })
+  const callContextId = `fctx_${crypto.randomBytes(16).toString("hex")}`
+  const hostRegistry = new Map<string, HostPrivateContextEntry>([
+    [
+      callContextId,
+      {
+        sessionId: input.sessionId ?? "ephemeral",
+        pluginId: input.grant.pluginId,
+        releaseDigest: input.grant.releaseDigest,
+        handles,
+        egress
+      }
+    ]
+  ])
   let isDisposed = false
 
   return {
+    callContextId,
     pluginId: input.grant.pluginId,
+    releaseDigest: input.grant.releaseDigest,
     namespace: projection.namespace,
     mounts: projection.mounts,
     handles,
     egress,
+    hasLiveHostContext: () => hostRegistry.has(callContextId),
     disposed: () => isDisposed,
     dispose: () => {
       if (isDisposed) return
       isDisposed = true
+      const entry = hostRegistry.get(callContextId)
+      if (entry) {
+        entry.handles = null
+        entry.egress = null
+        entry.sessionId = ""
+      }
+      hostRegistry.clear()
       handles.revokeAll("scope_closed")
     }
   }
+}
+
+/**
+ * Pure Effect v4 `Scope`-backed host context resource (`EXT-A6`):
+ * Unconditionally clears guest-inaccessible host state & revokes `OpaqueHandleTable` handles
+ * inside the Effect `Scope` finalizer on success, typed failure, defect, or fiber interruption.
+ */
+export const acquireFenixPluginCallContextEffect = Effect.fn(
+  "FenixPlugin.acquireCallContext"
+)(function* (input: {
+  readonly workspaceRoot: string
+  readonly grant: PluginGrantRecord
+  readonly sessionId?: string | undefined
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null
+}): Effect.fn.Return<FenixPluginCallContext, FenixPluginSandboxError, Scope.Scope> {
+  return yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => createFenixPluginCallContext(input),
+      catch: (err) =>
+        new FenixPluginSandboxError({
+          code: "context_init_failed",
+          pluginId: input.grant.pluginId,
+          message: err instanceof Error ? err.message : String(err)
+        })
+    }),
+    (ctx) => Effect.sync(() => ctx.dispose())
+  )
+})
+
+export function withScopedFenixPluginCallEffect<A, E, R>(
+  input: {
+    readonly workspaceRoot: string
+    readonly grant: PluginGrantRecord
+    readonly sessionId?: string | undefined
+    readonly proxyHandle?: LastHopCredentialProxyHandle | null
+  },
+  fn: (ctx: FenixPluginCallContext) => Effect.Effect<A, E, R>
+): Effect.Effect<A, E | FenixPluginSandboxError, Exclude<R, Scope.Scope>> {
+  return Effect.scoped(Effect.flatMap(acquireFenixPluginCallContextEffect(input), fn))
 }
 
 /**
@@ -297,6 +419,13 @@ export interface Pmw1CartridgeMetadata {
   readonly requiredExports: ReadonlyArray<string>
   readonly maxMemoryPages?: number | undefined
   readonly abi: "wasi_snapshot_preview1"
+  readonly inputSchemaSha256?: string | undefined
+  readonly outputSchemaSha256?: string | undefined
+}
+
+export interface FenixCartridgeSchemaCheck {
+  readonly inputSchemaSha256?: string | undefined
+  readonly outputSchemaSha256?: string | undefined
 }
 
 export interface VerifiedWasmCartridge {
@@ -360,6 +489,8 @@ export function encodeSignedPmw1Cartridge(input: {
     sha256: input.metadata.sha256 ?? actualSha,
     requiredExports: input.metadata.requiredExports,
     ...(input.metadata.maxMemoryPages !== undefined ? { maxMemoryPages: input.metadata.maxMemoryPages } : {}),
+    ...(input.metadata.inputSchemaSha256 !== undefined ? { inputSchemaSha256: input.metadata.inputSchemaSha256 } : {}),
+    ...(input.metadata.outputSchemaSha256 !== undefined ? { outputSchemaSha256: input.metadata.outputSchemaSha256 } : {}),
     abi: input.metadata.abi
   }
   const metaBytes = Buffer.from(JSON.stringify(fullMeta), "utf8")
@@ -385,16 +516,18 @@ export function encodeSignedPmw1Cartridge(input: {
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
 }
 
-export async function readBoundedArtifactBytes(
+export async function streamBoundedArtifactWithSha256(
   source: Uint8Array | AsyncIterable<Uint8Array>,
   maxArtifactBytes: number = FENIX_DEFAULT_MAX_ARTIFACT_BYTES
-): Promise<Uint8Array> {
+): Promise<{ readonly bytes: Uint8Array; readonly streamSha256: string }> {
   const cap = Math.min(Math.max(1, maxArtifactBytes), FENIX_HARD_MAX_ARTIFACT_BYTES)
+  const hasher = crypto.createHash("sha256")
   if (source instanceof Uint8Array) {
     if (source.byteLength > cap) {
       throw new Error(`artifact_too_large: ${source.byteLength} B exceeds maxArtifactBytes (${cap} B)`)
     }
-    return source
+    hasher.update(source)
+    return { bytes: source, streamSha256: hasher.digest("hex") }
   }
 
   const chunks: Uint8Array[] = []
@@ -404,9 +537,140 @@ export async function readBoundedArtifactBytes(
     if (total > cap) {
       throw new Error(`artifact_too_large: streamed ${total} B exceeds maxArtifactBytes (${cap} B)`)
     }
+    hasher.update(chunk)
     chunks.push(chunk)
   }
-  return new Uint8Array(Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))))
+  const bytes = new Uint8Array(
+    Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)))
+  )
+  return { bytes, streamSha256: hasher.digest("hex") }
+}
+
+export async function readBoundedArtifactBytes(
+  source: Uint8Array | AsyncIterable<Uint8Array>,
+  maxArtifactBytes: number = FENIX_DEFAULT_MAX_ARTIFACT_BYTES
+): Promise<Uint8Array> {
+  const { bytes } = await streamBoundedArtifactWithSha256(source, maxArtifactBytes)
+  return bytes
+}
+
+export function isPrivateOrReservedIp(hostOrIp: string): boolean {
+  const clean = hostOrIp.replace(/^\[|\]$/g, "").trim().toLowerCase()
+  if (clean === "localhost" || clean.endsWith(".localhost") || clean.endsWith(".internal")) {
+    return true
+  }
+  const ver = net.isIP(clean)
+  if (ver === 4) {
+    const parts = clean.split(".").map((x) => Number.parseInt(x, 10))
+    const a = parts[0] ?? 0
+    const b = parts[1] ?? 0
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    return false
+  }
+  if (ver === 6) {
+    if (clean === "::" || clean === "::1") return true
+    if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) return true
+    if (clean.startsWith("::ffff:")) {
+      return isPrivateOrReservedIp(clean.slice(7))
+    }
+  }
+  return false
+}
+
+/**
+ * Fetches a WASI/Class-E cartridge strictly via `LastHopCredentialProxy` (`EXT-A3`, `EXT-S4`),
+ * blocking private/metadata/loopback target hosts, rejecting 30x redirects, enforcing
+ * `maxArtifactBytes` during download, and verifying streaming SHA-256 before returning bytes.
+ */
+export async function fetchPinnedCartridgeViaLastHopProxy(input: {
+  readonly url: string
+  readonly expectedSha256: string
+  readonly proxyHandle: LastHopCredentialProxyHandle
+  readonly maxArtifactBytes?: number | undefined
+  readonly pinnedResolvedIp?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly signal?: AbortSignal | undefined
+}): Promise<Uint8Array> {
+  const normalizedExpected = input.expectedSha256.trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(normalizedExpected)) {
+    throw new Error("invalid_expected_sha256: expected 64-hex lowercase SHA-256 digest")
+  }
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(input.url)
+  } catch {
+    throw new Error(`invalid_cartridge_url: ${input.url}`)
+  }
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error(`insecure_cartridge_url: only https:// cartridge URLs are permitted (${parsedUrl.protocol})`)
+  }
+  if (isPrivateOrReservedIp(parsedUrl.hostname)) {
+    throw new Error(`ssrf_blocked_host: cartridge host "${parsedUrl.hostname}" is private or reserved`)
+  }
+  if (input.pinnedResolvedIp !== undefined) {
+    if (net.isIP(input.pinnedResolvedIp) === 0 || isPrivateOrReservedIp(input.pinnedResolvedIp)) {
+      throw new Error(`ssrf_blocked_pinned_ip: pinned IP "${input.pinnedResolvedIp}" is invalid or private`)
+    }
+  }
+
+  const cap = Math.min(
+    Math.max(1, input.maxArtifactBytes ?? FENIX_DEFAULT_MAX_ARTIFACT_BYTES),
+    FENIX_HARD_MAX_ARTIFACT_BYTES
+  )
+  const proxyEndpoint = `${input.proxyHandle.baseUrl.replace(/\/+$/, "")}/fenix-artifact`
+  const doFetch = input.fetchImpl ?? globalThis.fetch
+  const resp = await doFetch(proxyEndpoint, {
+    method: "GET",
+    redirect: "error",
+    headers: {
+      "X-Fenix-Target-Url": parsedUrl.toString(),
+      ...(input.pinnedResolvedIp ? { "X-Fenix-Pinned-Ip": input.pinnedResolvedIp } : {})
+    },
+    ...(input.signal ? { signal: input.signal } : {})
+  })
+  if (resp.status >= 300 && resp.status < 400) {
+    throw new Error(`redirect_rejected: HTTP ${resp.status} redirects require re-pinned IP validation`)
+  }
+  if (!resp.ok) {
+    throw new Error(`cartridge_fetch_failed: HTTP ${resp.status}`)
+  }
+  const declaredLen = resp.headers.get("content-length")
+  if (declaredLen !== null) {
+    const parsedLen = Number.parseInt(declaredLen, 10)
+    if (Number.isFinite(parsedLen) && parsedLen > cap) {
+      throw new Error(`artifact_too_large: Content-Length ${parsedLen} B exceeds maxArtifactBytes (${cap} B)`)
+    }
+  }
+
+  async function* bodyChunks(): AsyncGenerator<Uint8Array> {
+    if (!resp.body) {
+      const ab = await resp.arrayBuffer()
+      yield new Uint8Array(ab)
+      return
+    }
+    const reader = resp.body.getReader()
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) yield value
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
+  const { bytes, streamSha256 } = await streamBoundedArtifactWithSha256(bodyChunks(), cap)
+  if (streamSha256 !== normalizedExpected) {
+    throw new Error(
+      `sha256_mismatch: streamed cartridge digest ${streamSha256} != expected ${normalizedExpected}`
+    )
+  }
+  return bytes
 }
 
 /**
@@ -422,6 +686,7 @@ export async function verifyWasmCartridgeArtifact(input: {
   readonly expectedSha256: string
   readonly maxArtifactBytes?: number | undefined
   readonly requiredExports?: ReadonlyArray<string> | undefined
+  readonly expectedSchema?: FenixCartridgeSchemaCheck | undefined
   readonly trustedEd25519PubkeysHex?: ReadonlyArray<string> | undefined
   readonly requireSignedPmw1?: boolean | undefined
 }): Promise<VerifiedWasmCartridge> {
@@ -457,17 +722,25 @@ export async function verifyWasmCartridgeArtifact(input: {
     const sigRaw = buf.subarray(40, 104)
     const metaLen = buf.readUInt32LE(104)
     const metaStart = 108
-    const metaEnd = metaStart + metaLen
-    if (metaLen === 0 || metaLen > 65_536 || metaEnd + 4 > buf.byteLength) {
+    if (
+      metaLen === 0 ||
+      metaLen > 65_536 ||
+      fenixNsCheckHalfOpenSlice(metaStart, metaLen + 4, buf.byteLength) !== "ok"
+    ) {
       throw new Error(`invalid_pmw1_metadata_len: ${metaLen}`)
     }
+    const metaEnd = metaStart + metaLen
     const metaBytes = buf.subarray(metaStart, metaEnd)
     const wasmLen = buf.readUInt32LE(metaEnd)
     const wasmStart = metaEnd + 4
-    const wasmEnd = wasmStart + wasmLen
-    if (wasmLen < 8 || wasmEnd !== buf.byteLength) {
+    if (
+      wasmLen < 8 ||
+      fenixNsCheckHalfOpenSlice(wasmStart, wasmLen, buf.byteLength) !== "ok" ||
+      wasmStart + wasmLen !== buf.byteLength
+    ) {
       throw new Error(`invalid_pmw1_wasm_len: ${wasmLen} (envelope ${buf.byteLength} B)`)
     }
+    const wasmEnd = wasmStart + wasmLen
     wasmBytes = new Uint8Array(buf.subarray(wasmStart, wasmEnd))
     signerPubkeyHex = Buffer.from(pubkeyRaw).toString("hex")
 
@@ -495,6 +768,22 @@ export async function verifyWasmCartridgeArtifact(input: {
     if (metadata.sha256.toLowerCase() !== normalizedExpectedSha) {
       throw new Error(
         `pmw1_sha256_mismatch: metadata sha256 ${metadata.sha256} != expected ${normalizedExpectedSha}`
+      )
+    }
+    if (
+      input.expectedSchema?.inputSchemaSha256 &&
+      metadata.inputSchemaSha256?.toLowerCase() !== input.expectedSchema.inputSchemaSha256.toLowerCase()
+    ) {
+      throw new Error(
+        `schema_signature_mismatch: inputSchemaSha256 ${String(metadata.inputSchemaSha256)} != expected ${input.expectedSchema.inputSchemaSha256}`
+      )
+    }
+    if (
+      input.expectedSchema?.outputSchemaSha256 &&
+      metadata.outputSchemaSha256?.toLowerCase() !== input.expectedSchema.outputSchemaSha256.toLowerCase()
+    ) {
+      throw new Error(
+        `schema_signature_mismatch: outputSchemaSha256 ${String(metadata.outputSchemaSha256)} != expected ${input.expectedSchema.outputSchemaSha256}`
       )
     }
     if (Array.isArray(metadata.requiredExports) && metadata.requiredExports.length > 0) {

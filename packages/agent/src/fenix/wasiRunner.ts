@@ -31,10 +31,20 @@ import {
   assertValidFenixWasiBudgets,
   buildSanitizedWasiTrapDump,
   verifyWasmCartridgeArtifact,
+  type FenixCartridgeSchemaCheck,
   type FenixWasiDualBudgets,
   type FenixWasiTrapDump,
   type VerifiedWasmCartridge
 } from "./pluginUnification.ts"
+
+export const FENIX_WASI_DEFAULT_ENGINE_ABI = "node-wasi-preview1-v1" as const
+
+export interface FenixWasiInstancePre {
+  readonly cacheKey: string
+  readonly releaseDigest: string
+  readonly engineAbi: string
+  readonly cartridge: VerifiedWasmCartridge
+}
 
 export interface FenixWasiCacheStats {
   readonly hits: number
@@ -43,12 +53,13 @@ export interface FenixWasiCacheStats {
 }
 
 /**
- * Bounded LRU cache of verified `WebAssembly.Module` objects (`CompiledModule` pattern, `EXT-A4`).
+ * Bounded LRU cache of verified `WebAssembly.Module` / `InstancePre` descriptors
+ * keyed strictly by `(releaseDigest, engineAbi)` (`EXT-A4`).
  * Never shares a mutable epoch counter across instances.
  */
 export class FenixWasiModuleCache {
   private readonly maxEntries: number
-  private readonly map = new Map<string, VerifiedWasmCartridge>()
+  private readonly map = new Map<string, FenixWasiInstancePre>()
   private hits = 0
   private misses = 0
 
@@ -60,28 +71,43 @@ export class FenixWasiModuleCache {
     readonly cartridgeId: string
     readonly source: Uint8Array | AsyncIterable<Uint8Array>
     readonly expectedSha256: string
+    readonly releaseDigest?: string | undefined
+    readonly engineAbi?: string | undefined
     readonly maxArtifactBytes?: number | undefined
     readonly requiredExports?: ReadonlyArray<string> | undefined
+    readonly expectedSchema?: FenixCartridgeSchemaCheck | undefined
     readonly trustedEd25519PubkeysHex?: ReadonlyArray<string> | undefined
     readonly requireSignedPmw1?: boolean | undefined
-  }): Promise<{ readonly cartridge: VerifiedWasmCartridge; readonly cacheHit: boolean }> {
-    const key = `${input.expectedSha256.trim().toLowerCase()}:wasi_snapshot_preview1`
+  }): Promise<{
+    readonly cartridge: VerifiedWasmCartridge
+    readonly instancePre: FenixWasiInstancePre
+    readonly cacheHit: boolean
+  }> {
+    const releaseDigest = (input.releaseDigest ?? input.expectedSha256).trim().toLowerCase()
+    const engineAbi = (input.engineAbi ?? FENIX_WASI_DEFAULT_ENGINE_ABI).trim()
+    const key = `${releaseDigest}:${engineAbi}`
     const existing = this.map.get(key)
     if (existing) {
       this.hits += 1
       // Refresh LRU position
       this.map.delete(key)
       this.map.set(key, existing)
-      return { cartridge: existing, cacheHit: true }
+      return { cartridge: existing.cartridge, instancePre: existing, cacheHit: true }
     }
     this.misses += 1
     const verified = await verifyWasmCartridgeArtifact(input)
+    const instancePre: FenixWasiInstancePre = {
+      cacheKey: key,
+      releaseDigest,
+      engineAbi,
+      cartridge: verified
+    }
     if (this.map.size >= this.maxEntries) {
       const oldestKey = this.map.keys().next().value
       if (oldestKey !== undefined) this.map.delete(oldestKey)
     }
-    this.map.set(key, verified)
-    return { cartridge: verified, cacheHit: false }
+    this.map.set(key, instancePre)
+    return { cartridge: verified, instancePre, cacheHit: false }
   }
 
   stats(): FenixWasiCacheStats {
@@ -101,8 +127,11 @@ export interface FenixWasiRunRequest {
   readonly cartridgeId: string
   readonly source: Uint8Array | AsyncIterable<Uint8Array>
   readonly expectedSha256: string
+  readonly releaseDigest?: string | undefined
+  readonly engineAbi?: string | undefined
   readonly maxArtifactBytes?: number | undefined
   readonly requiredExports?: ReadonlyArray<string> | undefined
+  readonly expectedSchema?: FenixCartridgeSchemaCheck | undefined
   readonly trustedEd25519PubkeysHex?: ReadonlyArray<string> | undefined
   readonly requireSignedPmw1?: boolean | undefined
   readonly workspace: FenixCowfsWorkspace
@@ -173,6 +202,7 @@ async function main() {
       });
       return;
     }
+    parentPort.postMessage({ phase: "init_ok", initMs });
 
     const exitCode = wasi.start(instance);
     parentPort.postMessage({
@@ -243,8 +273,11 @@ export class FenixWasiRuntime {
       cartridgeId: request.cartridgeId,
       source: request.source,
       expectedSha256: request.expectedSha256,
+      ...(request.releaseDigest !== undefined ? { releaseDigest: request.releaseDigest } : {}),
+      ...(request.engineAbi !== undefined ? { engineAbi: request.engineAbi } : {}),
       maxArtifactBytes: request.maxArtifactBytes,
       requiredExports: request.requiredExports,
+      ...(request.expectedSchema !== undefined ? { expectedSchema: request.expectedSchema } : {}),
       trustedEd25519PubkeysHex: request.trustedEd25519PubkeysHex,
       requireSignedPmw1: request.requireSignedPmw1
     })
@@ -459,6 +492,42 @@ export class FenixWasiRuntime {
         }
       })
 
+      let initTimer: ReturnType<typeof setTimeout> | undefined =
+        input.budgets.initSliceMs > 0
+          ? setTimeout(() => {
+              void worker.terminate()
+              finish({
+                ok: false,
+                exitCode: 124,
+                trapKind: "init_budget_exceeded",
+                error: `Per-branch init deadline exceeded (${input.budgets.initSliceMs} ms)`
+              })
+            }, Math.max(10, input.budgets.initSliceMs))
+          : undefined
+      let callTimer: ReturnType<typeof setTimeout> | undefined =
+        initTimer === undefined
+          ? setTimeout(() => {
+              void worker.terminate()
+              finish({
+                ok: false,
+                exitCode: 124,
+                trapKind: "call_budget_exceeded",
+                error: `Per-branch call deadline exceeded (${input.budgets.callSliceMs} ms)`
+              })
+            }, Math.max(10, input.budgets.callSliceMs))
+          : undefined
+
+      const clearTimers = () => {
+        if (initTimer !== undefined) {
+          clearTimeout(initTimer)
+          initTimer = undefined
+        }
+        if (callTimer !== undefined) {
+          clearTimeout(callTimer)
+          callTimer = undefined
+        }
+      }
+
       const finish = (res: {
         readonly ok: boolean
         readonly exitCode: number
@@ -467,7 +536,7 @@ export class FenixWasiRuntime {
       }) => {
         if (settled) return
         settled = true
-        clearTimeout(timer)
+        clearTimers()
         input.signal?.removeEventListener("abort", onAbort)
         resolve(res)
       }
@@ -482,25 +551,33 @@ export class FenixWasiRuntime {
         })
       }
 
-      const totalBudgetMs = Math.max(10, input.budgets.initSliceMs + input.budgets.callSliceMs)
-      const timer = setTimeout(() => {
-        void worker.terminate()
-        finish({
-          ok: false,
-          exitCode: 124,
-          trapKind: "call_budget_exceeded",
-          error: `Per-branch deadline exceeded (${input.budgets.callSliceMs} ms)`
-        })
-      }, totalBudgetMs)
-
       input.signal?.addEventListener("abort", onAbort, { once: true })
 
-      worker.once("message", (msg: {
+      worker.on("message", (msg: {
+        phase?: string
         ok?: boolean
         exitCode?: number
         trapKind?: string
         error?: string
       }) => {
+        if (msg?.phase === "init_ok") {
+          if (initTimer !== undefined) {
+            clearTimeout(initTimer)
+            initTimer = undefined
+          }
+          if (!settled && callTimer === undefined) {
+            callTimer = setTimeout(() => {
+              void worker.terminate()
+              finish({
+                ok: false,
+                exitCode: 124,
+                trapKind: "call_budget_exceeded",
+                error: `Per-branch call deadline exceeded (${input.budgets.callSliceMs} ms)`
+              })
+            }, Math.max(10, input.budgets.callSliceMs))
+          }
+          return
+        }
         void worker.terminate()
         finish({
           ok: Boolean(msg?.ok),

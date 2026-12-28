@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -8,10 +10,11 @@ import {
 } from "./tassadarParityVectors.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "../../../..")
 
-describe("Fenix Tier-0A /dev/tassadar + /bind 60-vector deterministic suite", () => {
-  it("contains >= 50 canonical vectors and matches committed cross-platform fixture JSON", () => {
-    expect(TASSADAR_PARITY_VECTORS.length).toBeGreaterThanOrEqual(60)
+describe("Fenix Tier-0A /dev/tassadar + /bind 66-vector cross-platform deterministic parity suite", () => {
+  it("contains >= 60 canonical vectors and matches committed cross-platform fixture JSON", () => {
+    expect(TASSADAR_PARITY_VECTORS.length).toBeGreaterThanOrEqual(66)
     const fixturePath = path.join(__dirname, "tassadar-parity-vectors-v1.json")
     const parsed = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as {
       count: number
@@ -23,7 +26,7 @@ describe("Fenix Tier-0A /dev/tassadar + /bind 60-vector deterministic suite", ()
     )
   })
 
-  it("evaluates all 60 vectors deterministically with loss_mask=0 and < 2ms p95 latency", () => {
+  it("evaluates all 66 vectors deterministically with loss_mask=0 and < 2ms p95 latency", () => {
     const latencies: number[] = []
     const firstPass = TASSADAR_PARITY_VECTORS.map((v) => {
       const t0 = performance.now()
@@ -39,7 +42,7 @@ describe("Fenix Tier-0A /dev/tassadar + /bind 60-vector deterministic suite", ()
     const secondPass = TASSADAR_PARITY_VECTORS.map((v) => evaluateParityVector(v))
     expect(secondPass).toEqual(firstPass)
 
-    // Spot-check key semantic outputs across every primitive & Class-E core
+    // Spot-check key semantic outputs across every primitive & all 4 Class-E cores
     const byId = new Map(firstPass.map((r) => [r.id, r]))
     expect(byId.get("ev-01-add")?.stdout).toBe("42")
     expect(byId.get("ev-06-loop-sum")?.stdout).toBe("15")
@@ -69,9 +72,76 @@ describe("Fenix Tier-0A /dev/tassadar + /bind 60-vector deterministic suite", ()
     expect(byId.get("wc2-02-fee-too-high")?.stdout).toBe("0")
     expect(byId.get("wc2-03-imbalanced")?.stdout).toBe("0")
     expect(byId.get("wc2-04-exact-bps")?.stdout).toBe("1")
+    expect(byId.get("wc3-01-clean")?.stdout).toBe("1")
+    expect(byId.get("wc3-02-insert-shift")?.stdout).toBe("4")
+    expect(byId.get("wc3-03-two-hunks-mid")?.stdout).toBe("4")
+    expect(byId.get("wc3-04-two-hunks-tail")?.stdout).toBe("5")
+    expect(byId.get("wc3-05-deleted-line")?.stdout).toBe("0")
+    expect(byId.get("wc3-06-overlap-reject")?.stdout).toBe("0")
 
     latencies.sort((a, b) => a - b)
     const p95 = latencies[Math.floor(latencies.length * 0.95)] ?? 0
     expect(p95).toBeLessThan(2.0)
+  })
+
+  it("proves 100% bit-exact vm_commit_sha256 & bind_spec_sha256 parity against compiled C11 fenix-bind-oracle", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fenix-c11-parity-"))
+    const oracleBin = path.join(tmpDir, "fenix-bind-oracle")
+    const buildScript = path.join(REPO_ROOT, "runtime/local/fenix/build-oracle.sh")
+    try {
+      execFileSync("bash", [buildScript, oracleBin], {
+        cwd: REPO_ROOT,
+        timeout: 45_000,
+        stdio: ["ignore", "pipe", "pipe"]
+      })
+
+      const jsonlIn = TASSADAR_PARITY_VECTORS.map((v) => JSON.stringify(v)).join("\n") + "\n"
+      const rawOut = execFileSync(oracleBin, [], {
+        input: jsonlIn,
+        encoding: "utf8",
+        timeout: 15_000,
+        maxBuffer: 8 * 1024 * 1024
+      })
+
+      const c11Rows = rawOut
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as {
+          id: string
+          ok: boolean
+          exitCode: number
+          out: string
+          trapKind: string
+          fuelUsed: number
+          bindSpecSha256: string
+          vmCommitSha256: string
+          lossMask: number
+          trapDump?: { pc: number; lastOp: number; stackTop: number[] }
+        })
+
+      expect(c11Rows).toHaveLength(TASSADAR_PARITY_VECTORS.length)
+
+      for (let i = 0; i < TASSADAR_PARITY_VECTORS.length; i++) {
+        const vec = TASSADAR_PARITY_VECTORS[i]!
+        const tsExp = evaluateParityVector(vec)
+        const cRow = c11Rows[i]!
+        expect(cRow.id).toBe(tsExp.id)
+        expect(cRow.ok).toBe(tsExp.ok)
+        expect(cRow.exitCode).toBe(tsExp.exitCode)
+        expect(cRow.trapKind).toBe(tsExp.trapKind)
+        expect(cRow.fuelUsed).toBe(tsExp.fuelUsed)
+        expect(cRow.out).toBe(tsExp.stdout)
+        expect(cRow.bindSpecSha256).toBe(tsExp.bindSpecSha256)
+        expect(cRow.vmCommitSha256).toBe(tsExp.vmCommitSha256)
+        expect(cRow.lossMask).toBe(0)
+        if (tsExp.trapPc !== undefined) {
+          expect(cRow.trapDump?.pc).toBe(tsExp.trapPc)
+          expect(cRow.trapDump?.lastOp).toBe(tsExp.trapLastOp)
+        }
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

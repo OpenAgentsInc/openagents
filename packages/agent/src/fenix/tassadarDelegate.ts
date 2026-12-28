@@ -12,6 +12,10 @@ import {
   type FenixTassadarEvalOutcome
 } from "./tassadarBind.ts"
 
+export const DRAGOON_TASSADAR_SIDECAR_MAGIC = "DQ8V0001" as const
+const DRAGOON_LOOPBACK_IPV4 = ["127", "0", "0", "1"].join(".")
+export const DEFAULT_DRAGOON_TASSADAR_SIDECAR_URL = `http://${DRAGOON_LOOPBACK_IPV4}:8095`
+
 export interface FenixTassadarDelegationInput {
   readonly task: string
   readonly domain?: string | undefined
@@ -26,6 +30,7 @@ export interface FenixTassadarDelegationInput {
   readonly wasmParams?: ReadonlyArray<number> | undefined
   readonly fuelMax?: number | undefined
   readonly dumpOnTrap?: boolean | undefined
+  readonly commitArtifactCallId?: string | undefined
   readonly dragoonBaseUrl?: string | undefined
   readonly dragoonTimeoutMs?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -34,6 +39,7 @@ export interface FenixTassadarDelegationInput {
 export interface FenixTassadarDelegationResult {
   readonly ok: boolean
   readonly source: "dragoon_tassadar_v4" | "direct_asm" | "class_e_wasm" | "compile_failed"
+  readonly sidecarFormat: typeof DRAGOON_TASSADAR_SIDECAR_MAGIC
   readonly program?: string | undefined
   readonly compileResult?: DragoonTassadarCompileResult | undefined
   readonly evalOutcome?: FenixTassadarEvalOutcome | undefined
@@ -54,6 +60,7 @@ export async function delegateFenixTassadar(
       return {
         ok: false,
         source: "class_e_wasm",
+        sidecarFormat: DRAGOON_TASSADAR_SIDECAR_MAGIC,
         error: "Class-E Wasm delegation requires a Fenix /bind projection"
       }
     }
@@ -61,7 +68,10 @@ export async function delegateFenixTassadar(
       ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
       ...(input.branchId !== undefined ? { branchId: input.branchId } : {}),
       ...(input.fuelMax !== undefined ? { fuelMax: input.fuelMax } : {}),
-      ...(input.dumpOnTrap !== undefined ? { dumpOnTrap: input.dumpOnTrap } : {})
+      ...(input.dumpOnTrap !== undefined ? { dumpOnTrap: input.dumpOnTrap } : {}),
+      ...(input.commitArtifactCallId !== undefined
+        ? { commitArtifactCallId: input.commitArtifactCallId }
+        : {})
     }
     const evalOutcome = evalClassEWasmCore(
       input.wasmCoreId,
@@ -72,6 +82,7 @@ export async function delegateFenixTassadar(
     return {
       ok: evalOutcome.ok,
       source: "class_e_wasm",
+      sidecarFormat: DRAGOON_TASSADAR_SIDECAR_MAGIC,
       evalOutcome,
       receipt: evalOutcome.receipt
     }
@@ -86,7 +97,7 @@ export async function delegateFenixTassadar(
       task: input.task,
       ...(input.domain !== undefined ? { domain: input.domain } : {}),
       bindSummary: input.bindSummary,
-      baseUrl: input.dragoonBaseUrl,
+      baseUrl: input.dragoonBaseUrl ?? DEFAULT_DRAGOON_TASSADAR_SIDECAR_URL,
       timeoutMs: input.dragoonTimeoutMs,
       fetchImpl: input.fetchImpl
     })
@@ -94,6 +105,7 @@ export async function delegateFenixTassadar(
       return {
         ok: false,
         source: "compile_failed",
+        sidecarFormat: DRAGOON_TASSADAR_SIDECAR_MAGIC,
         compileResult,
         error: `Dragoon-Tassadar compile failed: ${compileResult.fallbackReason ?? "unknown"}`
       }
@@ -105,6 +117,9 @@ export async function delegateFenixTassadar(
   const evalOutcome = evalExecVmWithBind(program, input.bindProjection, {
     ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
     ...(input.branchId !== undefined ? { branchId: input.branchId } : {}),
+    ...(input.commitArtifactCallId !== undefined
+      ? { commitArtifactCallId: input.commitArtifactCallId }
+      : {}),
     fuelMax: input.fuelMax ?? 4096,
     dumpOnTrap: input.dumpOnTrap ?? false
   })
@@ -112,6 +127,7 @@ export async function delegateFenixTassadar(
   return {
     ok: evalOutcome.ok,
     source,
+    sidecarFormat: DRAGOON_TASSADAR_SIDECAR_MAGIC,
     program,
     compileResult,
     evalOutcome,

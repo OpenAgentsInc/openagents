@@ -1,0 +1,5 @@
+{
+  "model": [
+    "packages/agent/src/fenix/fenixNs.tear.ts"
+  ]
+}

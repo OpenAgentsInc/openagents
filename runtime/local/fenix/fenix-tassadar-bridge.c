@@ -10,6 +10,9 @@
 
 #include "fenix-tassadar-bridge.h"
 #include "fenix_ns_policy.h"
+#ifdef FENIX_WITH_WASM_CARTRIDGE_COAX
+#include "fenix_wasm_cartridge.h"
+#endif
 #include "psionic-exec-call.h"
 
 #include <ctype.h>
@@ -199,6 +202,13 @@ int32_t fenix_tassadar_validate_budgets(int32_t init_ms, int32_t call_ms,
                                         int32_t init_fuel, int32_t call_fuel) {
     return (int32_t)fenix_ns_validate_budgets((int64_t)init_ms, (int64_t)call_ms,
                                               (int64_t)init_fuel, (int64_t)call_fuel);
+}
+
+int32_t fenix_tassadar_validate_diff_hunk_step(int64_t old_start, int64_t old_count,
+                                               int64_t new_start, int64_t new_count,
+                                               int64_t min_next_old_start, int64_t running_delta) {
+    return (int32_t)fenix_ns_validate_diff_hunk_step(old_start, old_count, new_start, new_count,
+                                                     min_next_old_start, running_delta);
 }
 
 /* ---- Ch. 226 exec-vm-v1 Parser & Pre-Bound Memory Evaluator ---- */
@@ -596,6 +606,41 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
                     result_val = (a3 <= max_fee) ? 1 : 0;
                 }
             }
+        }
+    } else if (strcmp(cid, "oa.wasm.diff-hunk-offsets.v1") == 0) {
+        int32_t n_hunks = (bind_cells && bind_count > 0) ? bind_cells[0] : -1;
+        int32_t query_line = (params && param_count > 0) ? params[0] : 0;
+        if (n_hunks < 0 || n_hunks > 63 || query_line < 0 || bind_count < (size_t)(1 + n_hunks * 4)) {
+            result_val = 0;
+            fuel_used = 8;
+        } else {
+            fuel_used = 1 + n_hunks * 8;
+            int64_t min_next_old_start = 1;
+            int64_t running_delta = 0;
+            int64_t query_delta = 0;
+            int bad = 0;
+            for (int32_t h = 0; h < n_hunks; h++) {
+                int64_t os = bind_cells[1 + h * 4 + 0];
+                int64_t oc = bind_cells[1 + h * 4 + 1];
+                int64_t ns = bind_cells[1 + h * 4 + 2];
+                int64_t nc = bind_cells[1 + h * 4 + 3];
+                if (fenix_ns_validate_diff_hunk_step(os, oc, ns, nc, min_next_old_start, running_delta) != 0) {
+                    bad = 1;
+                } else {
+                    if (query_line > 0 && query_line >= os) {
+                        if (query_line >= os + oc) {
+                            query_delta += (nc - oc);
+                        } else if (nc == 0) {
+                            bad = 1;
+                        } else {
+                            query_delta = (os + running_delta) - query_line;
+                        }
+                    }
+                    running_delta += (nc - oc);
+                    min_next_old_start = os + (oc > 0 ? oc : 1);
+                }
+            }
+            result_val = (bad != 0) ? 0 : (query_line == 0 ? 1 : (int32_t)(query_line + query_delta));
         }
     } else {
         trap = PS_EXEC_TRAP_UNKNOWN_MODULE;

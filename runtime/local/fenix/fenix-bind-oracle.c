@@ -284,10 +284,16 @@ static void process_line(const char *line) {
         }
     } else if (strcmp(bind_kind_s, "bind_diff_hunks") == 0) {
         bind_code = 2;
-        (void)json_get_string(line, "beforeText", before_s, sizeof(before_s));
-        (void)json_get_string(line, "afterText", after_s, sizeof(after_s));
         int32_t quads[256];
-        int nh = extract_diff_hunks(before_s, after_s, quads, 64);
+        int nq = json_get_int_array(line, "hunkQuads", quads, 256);
+        int nh = 0;
+        if (nq > 0 && (nq % 4) == 0) {
+            nh = nq / 4;
+        } else {
+            (void)json_get_string(line, "beforeText", before_s, sizeof(before_s));
+            (void)json_get_string(line, "afterText", after_s, sizeof(after_s));
+            nh = extract_diff_hunks(before_s, after_s, quads, 64);
+        }
         policy_st = fenix_tassadar_validate_bind_slice((int32_t)target_core, bind_code, 0, nh, nh);
         if (policy_st == 0) {
             cells[cell_count++] = nh;

@@ -1,6 +1,6 @@
 {
   "schema": "fenix_tassadar_parity_v1",
-  "count": 60,
+  "count": 66,
   "vectors": [
     {
       "vector": {
@@ -1461,6 +1461,164 @@
         "stdout": "1",
         "bindSpecSha256": "d81df6271b68fa8761ba22dcdafce4040bd6f625e36305cf1e96bfcc54e11c43",
         "vmCommitSha256": "c1cf43e738fc68a3be251bde00a0bd3fd2c919d22a139cfbc085942bb05444e3",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-01-clean",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "beforeText": "a\nb\nc",
+        "afterText": "a\nb\nc",
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc3-01-clean",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 1,
+        "stdout": "1",
+        "bindSpecSha256": "a7b5f185aee1c8e29b7e2c2bc39f2f83216282354e7a0753fa1263fa399e6c4a",
+        "vmCommitSha256": "97e6a47116e3effa03b86ef35b777f6bc0ee2714683d3ff0d295c41a1724b419",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-02-insert-shift",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "beforeText": "a\nc",
+        "afterText": "a\nb1\nb2\nc",
+        "params": [
+          2
+        ]
+      },
+      "expected": {
+        "id": "wc3-02-insert-shift",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 9,
+        "stdout": "4",
+        "bindSpecSha256": "d4a58cc6e356c7672a5040f5a16b4c33d584e33acafbf4ad7813bb3ace54da99",
+        "vmCommitSha256": "33f432b37e0496b5ad7cf8830dfaca96badc028458ef4d19bbfa1d37b3f2ee95",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-03-two-hunks-mid",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "beforeText": "1\n2\n3\n4\n5",
+        "afterText": "1\nX1\nX2\n3\n5",
+        "params": [
+          3
+        ]
+      },
+      "expected": {
+        "id": "wc3-03-two-hunks-mid",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 17,
+        "stdout": "4",
+        "bindSpecSha256": "af9e51e331c16823441e9570823837879855cd18876cdfb11a924ce071b87712",
+        "vmCommitSha256": "04dabfcc3e0f12c3506564c3dc3c7bd4b5e9fc6cab66c9fe5d40d316d69cff9b",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-04-two-hunks-tail",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "beforeText": "1\n2\n3\n4\n5",
+        "afterText": "1\nX1\nX2\n3\n5",
+        "params": [
+          5
+        ]
+      },
+      "expected": {
+        "id": "wc3-04-two-hunks-tail",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 17,
+        "stdout": "5",
+        "bindSpecSha256": "af9e51e331c16823441e9570823837879855cd18876cdfb11a924ce071b87712",
+        "vmCommitSha256": "b65a73216ed16dac081f49596527149624b64767eea8c987f940c292211cd8a9",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-05-deleted-line",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "beforeText": "1\n2\n3",
+        "afterText": "1\n3",
+        "params": [
+          2
+        ]
+      },
+      "expected": {
+        "id": "wc3-05-deleted-line",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 9,
+        "stdout": "0",
+        "bindSpecSha256": "a19ec9e2bcd3e4efb69fd63d49cd72f30a0ec9fb4b6014f6f7794e3936f9cc48",
+        "vmCommitSha256": "53427e1c2cbc66dda7bdbec1efe862b389c5b3902dbad7ae61fb4002f6f37dce",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-06-overlap-reject",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "hunkQuads": [
+          2,
+          4,
+          2,
+          4,
+          5,
+          1,
+          5,
+          1
+        ],
+        "params": [
+          0
+        ]
+      },
+      "expected": {
+        "id": "wc3-06-overlap-reject",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 17,
+        "stdout": "0",
+        "bindSpecSha256": "cf71f89479717624e9a7faed7461ba8961b2b20267f0201aa411aff53b3af43a",
+        "vmCommitSha256": "c0ea76748aa5454b481ecf435b69fa8f3e1b1f9c5cb5d34c33d359dd5331aade",
         "lossMask": 0
       }
     }

@@ -40,6 +40,8 @@ import {
   type MobileClientMcpBroker
 } from "./mobileClientMcp.ts"
 import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
+import type { FenixCowfsWorkspace } from "../fenix/fenixCowfs.ts"
+import type { FenixNamespace } from "../fenix/fenixPolicy.ts"
 import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
 import {
   extractTrustedGatewayRemoteIp,
@@ -98,7 +100,7 @@ export function getMobileCorsHeaders(originHeader: string | undefined): Record<s
   }
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
+    "access-control-allow-methods": "GET, HEAD, POST, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers":
       "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, x-psionic-challenge, range",
     "access-control-expose-headers": "x-psionic-host-key, x-psionic-host-proof, x-psionic-server-id",
@@ -147,6 +149,8 @@ export interface MobilePairingRouteConfig {
   readonly pairingStateDir?: string | undefined
   readonly uploadsRoot?: string | undefined
   readonly tailnetWhoisRunner?: TailscaleJsonRunner | undefined
+  readonly fenixWorkspace?: FenixCowfsWorkspace | undefined
+  readonly fenixNamespace?: FenixNamespace | undefined
   readonly driverCommandOverrides?: Readonly<
     Partial<
       Record<
@@ -1381,7 +1385,9 @@ export const handleAuthenticatedMobileRoutesEffect = (
       masterSecret: cfg.masterSecret,
       uploadsRoot: cfg.uploadsRoot,
       catalog: cfg.catalog,
-      defaultDirectory: cfg.defaultDirectory
+      defaultDirectory: cfg.defaultDirectory,
+      fenixWorkspace: cfg.fenixWorkspace,
+      fenixNamespace: cfg.fenixNamespace
     })
     if (workbenchRes !== null) {
       return workbenchRes

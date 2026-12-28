@@ -21,6 +21,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { decodeCoalesceShmFrame } from "@openagentsinc/coalesce/CoalesceBinaryPort.ts"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -1192,6 +1193,7 @@ export const handleHandoffBundleRoutesEffect = (options: {
   readonly pathname: string
   readonly defaultDirectory: string
   readonly corsHeaders: Readonly<Record<string, string>>
+  readonly pauseSourceTriggers?: ((sessionId: string) => Effect.Effect<void>) | undefined
 }): Effect.Effect<
   HttpServerResponse.HttpServerResponse | null,
   never,
@@ -1209,11 +1211,23 @@ export const handleHandoffBundleRoutesEffect = (options: {
       })
 
     if (/^\/(?:api\/)?session\/import-bundle$/.test(pathname) && req.method === "POST") {
+      const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"].toLowerCase() : ""
+      const isCshmBody = contentType.includes("application/x-coalesce-cshm")
+      let invalidCshm = false
       const body = yield* req.arrayBuffer.pipe(
         Effect.map((buf) => {
           if (buf.byteLength === 0) return {} as Record<string, unknown>
+          let jsonBytes: Uint8Array = new Uint8Array(buf)
+          if (isCshmBody) {
+            const decoded = decodeCoalesceShmFrame(jsonBytes)
+            if (!decoded) {
+              invalidCshm = true
+              return {} as Record<string, unknown>
+            }
+            jsonBytes = decoded.payload
+          }
           try {
-            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
+            const parsed: unknown = JSON.parse(new TextDecoder().decode(jsonBytes))
             return parsed && typeof parsed === "object" && !Array.isArray(parsed)
               ? (parsed as Record<string, unknown>)
               : ({} as Record<string, unknown>)
@@ -1223,6 +1237,14 @@ export const handleHandoffBundleRoutesEffect = (options: {
         }),
         Effect.orElseSucceed(() => ({} as Record<string, unknown>))
       )
+      if (invalidCshm) {
+        return replyJson(400, {
+          ok: false,
+          _tag: "InvalidRequestError",
+          field: "cshmFrame",
+          message: "Invalid or tampered CoalesceBinaryPort CSHM frame"
+        })
+      }
       const bundleBase64 =
         typeof body["bundleBase64"] === "string" ? body["bundleBase64"].trim() : ""
       const targetCwdRaw = typeof body["cwd"] === "string" ? body["cwd"].trim() : defaultDirectory
@@ -1665,6 +1687,9 @@ export const handleHandoffBundleRoutesEffect = (options: {
         )
       }
       const session = sessionOpt.value
+      if (options.pauseSourceTriggers) {
+        yield* options.pauseSourceTriggers(session.id).pipe(Effect.orElseSucceed(() => undefined))
+      }
       const sessionCwd = fs.existsSync(session.cwd)
         ? fs.realpathSync(session.cwd)
         : path.resolve(session.cwd)

@@ -248,6 +248,28 @@ fenix_ns_validate_budgets :: (
     return FenixNsStatus.ok;
 }
 
+// Validate a single unified diff hunk step `(old_start, old_count, new_start, new_count)`
+// against `min_next_old_start` and `running_delta` (`oa.wasm.diff-hunk-offsets.v1`).
+fenix_ns_validate_diff_hunk_step :: (
+    old_start: int,
+    old_count: int,
+    new_start: int,
+    new_count: int,
+    min_next_old_start: int,
+    running_delta: int
+) -> FenixNsStatus #export_c #effects(all) {
+    if min_next_old_start < 1 {
+        return FenixNsStatus.bad_path;
+    }
+    if old_start < min_next_old_start || old_count < 0 || new_count < 0 {
+        return FenixNsStatus.overflow;
+    }
+    if new_start != old_start + running_delta {
+        return FenixNsStatus.value_range;
+    }
+    return FenixNsStatus.ok;
+}
+
 #test "fenix_ns_path_safe blocks traversal, absolute, NUL, backslash, empty, and oversize paths" {
     #assert fenix_ns_path_safe("a") == FenixNsStatus.ok;
     #assert fenix_ns_path_safe("0/a") == FenixNsStatus.ok;
@@ -393,4 +415,16 @@ fenix_ns_validate_budgets :: (
     #assert fenix_ns_validate_budgets(60001, 250, 8192, 4096) == FenixNsStatus.budget_invalid;
     #assert fenix_ns_validate_budgets(1500, 250, -1, 4096) == FenixNsStatus.budget_invalid;
     #assert fenix_ns_validate_budgets(1500, 250, 262145, 4096) == FenixNsStatus.budget_invalid;
+
+    // Diff hunk step non-overlap & delta conservation checks
+    #assert fenix_ns_validate_diff_hunk_step(1, 0, 1, 2, 1, 0) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_diff_hunk_step(5, 2, 7, 3, 2, 2) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_diff_hunk_step(5, 0, 3, 0, 5, -2) == FenixNsStatus.ok;
+    #assert fenix_ns_validate_diff_hunk_step(1, 0, 1, 0, 0, 0) == FenixNsStatus.bad_path;
+    #assert fenix_ns_validate_diff_hunk_step(1, 0, 1, 0, -5, 0) == FenixNsStatus.bad_path;
+    #assert fenix_ns_validate_diff_hunk_step(4, 1, 4, 1, 5, 0) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_diff_hunk_step(5, -1, 5, 1, 5, 0) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_diff_hunk_step(5, 1, 5, -1, 5, 0) == FenixNsStatus.overflow;
+    #assert fenix_ns_validate_diff_hunk_step(5, 1, 6, 1, 5, 0) == FenixNsStatus.value_range;
+    #assert fenix_ns_validate_diff_hunk_step(5, 1, 4, 1, 5, 0) == FenixNsStatus.value_range;
 }

@@ -5,6 +5,15 @@ import Foundation
 /// `vendor/psionic/psionic/platform/psionic-exec-call.c`, and `runtime/local/fenix/fenix-tassadar-bridge.c`
 /// (`FTE-v1.1`, #15097). Shared verbatim by macOS Desktop (`0 WebKit / 0 JSC`) and iOS Mobile.
 enum FenixTassadarBridge {
+    static let dragoonTassadarSidecarMagic = "DQ8V0001"
+
+    enum ClassECoreId {
+        static let astDelimBalance = "oa.wasm.ast-delim-balance.v1"
+        static let secretEntropyLuhn = "oa.wasm.secret-entropy-luhn.v1"
+        static let conservationCheck = "oa.wasm.conservation-check.v1"
+        static let diffHunkOffsets = "oa.wasm.diff-hunk-offsets.v1"
+    }
+
     enum TargetCore: Int32 {
         case execVmV1 = 0
         case wasmExecV1 = 1
@@ -219,6 +228,53 @@ enum FenixTassadarBridge {
         return encodeProjection(targetCore: targetCore, bindKind: .diffHunks, cells: cells)
     }
 
+    static func validateDiffHunkStep(
+        cursorOld: Int32,
+        cursorNew: Int32,
+        oldStart: Int32,
+        oldCount: Int32,
+        newStart: Int32,
+        newCount: Int32
+    ) -> Int32 {
+        fenix_tassadar_validate_diff_hunk_step(
+            Int64(cursorOld),
+            Int64(cursorNew),
+            Int64(oldStart),
+            Int64(oldCount),
+            Int64(newStart),
+            Int64(newCount)
+        )
+    }
+
+    static func bindDiffHunkQuads(
+        _ quads: [Int32],
+        targetCore: TargetCore = .wasmExecV1
+    ) throws -> BindProjection {
+        guard quads.count % 4 == 0 else {
+            throw NSError(
+                domain: "FenixTassadar",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "bindDiffHunkQuads requires multiple of 4 cells"]
+            )
+        }
+        let hunkCount = quads.count / 4
+        let st = fenix_tassadar_validate_bind_slice(
+            targetCore.rawValue,
+            BindKind.diffHunks.rawValue,
+            0,
+            Int64(hunkCount),
+            Int64(hunkCount)
+        )
+        guard st == 0 else {
+            throw NSError(
+                domain: "FenixTassadar",
+                code: Int(st),
+                userInfo: [NSLocalizedDescriptionKey: "bind_diff_hunks quads rejected (status=\(st))"]
+            )
+        }
+        return encodeProjection(targetCore: targetCore, bindKind: .diffHunks, cells: [Int32(hunkCount)] + quads)
+    }
+
     static func bindInts(
         _ values: [Int32],
         targetCore: TargetCore = .execVmV1
@@ -344,10 +400,11 @@ enum FenixTassadarBridge {
         raw: inout FenixTassadarResult,
         tier: String,
         workspace: RepoPackWorkspace?,
-        branchId: String?
+        branchId: String?,
+        commitArtifactCallId: String? = nil
     ) -> EvalOutcome {
         let packSha = workspace?.packSha256() ?? sha256Hex(Data())
-        let overlaySha = workspace?.overlaySha256(branchId: branchId) ?? sha256Hex(Data())
+        let overlayInSha = workspace?.overlaySha256(branchId: branchId) ?? sha256Hex(Data())
         let trapKind = withUnsafePointer(to: &raw.trap_kind) { cString(from: $0, maxLen: 32) }
         let stdout = withUnsafePointer(to: &raw.stdout_buf) { cString(from: $0, maxLen: Int(raw.stdout_len)) }
         let resultXml = withUnsafePointer(to: &raw.result_xml) { cString(from: $0, maxLen: Int(raw.result_xml_len)) }
@@ -355,6 +412,30 @@ enum FenixTassadarBridge {
         let callSha = withUnsafePointer(to: &raw.call_payload_sha256) { cString(from: $0, maxLen: 64) }
         let bindSha = withUnsafePointer(to: &raw.bind_spec_sha256) { cString(from: $0, maxLen: 64) }
         let commitSha = withUnsafePointer(to: &raw.vm_commit_sha256) { cString(from: $0, maxLen: 64) }
+
+        var overlayOutSha = overlayInSha
+        if raw.ok,
+           let ws = workspace,
+           let callId = commitArtifactCallId,
+           !callId.isEmpty,
+           callId.count <= 64,
+           callId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" })
+        {
+            let outputs = stdout.isEmpty ? [Int32]() : stdout.components(separatedBy: "\n").compactMap { Int32($0) }
+            let artifactDict: [String: Any] = [
+                "schema": "fenix_exec_artifact.v1",
+                "tier": tier,
+                "outputs": outputs,
+                "stdout": stdout,
+                "vm_commit_sha256": commitSha
+            ]
+            if let jsonData = try? JSONSerialization.data(withJSONObject: artifactDict, options: [.sortedKeys]),
+               let jsonStr = String(data: jsonData, encoding: .utf8)
+            {
+                _ = try? ws.writeFile(".fenix/artifacts/\(callId).json", content: jsonStr, branchId: branchId)
+                overlayOutSha = ws.overlaySha256(branchId: branchId)
+            }
+        }
 
         var trapSnap: TrapSnapshot? = nil
         if raw.trap_snapshot_enabled {
@@ -377,7 +458,7 @@ enum FenixTassadarBridge {
             schema: String(cString: fenix_tassadar_receipt_schema_id()),
             tier: tier,
             pack_sha256: packSha,
-            overlay_in_sha256: overlaySha,
+            overlay_in_sha256: overlayInSha,
             bind_spec_sha256: bindSha,
             core_module_sha256: coreSha,
             call_payload_sha256: callSha,
@@ -385,7 +466,7 @@ enum FenixTassadarBridge {
             trap_kind: trapKind,
             fuel_used: raw.fuel_used,
             exec_ms: raw.exec_ms,
-            overlay_out_sha256: overlaySha,
+            overlay_out_sha256: overlayOutSha,
             vm_commit_sha256: commitSha,
             trap_snapshot: trapSnap,
             loss_mask: raw.loss_mask
@@ -399,7 +480,8 @@ enum FenixTassadarBridge {
         fuelMax: Int32 = 4096,
         dumpOnTrap: Bool = false,
         workspace: RepoPackWorkspace? = nil,
-        branchId: String? = nil
+        branchId: String? = nil,
+        commitArtifactCallId: String? = nil
     ) -> EvalOutcome {
         var raw = FenixTassadarResult()
         let progData = Data(program.utf8)
@@ -423,15 +505,24 @@ enum FenixTassadarBridge {
                 }
             }
         }
-        return makeOutcome(raw: &raw, tier: "tier0a_exec_vm_v1", workspace: workspace, branchId: branchId)
+        return makeOutcome(
+            raw: &raw,
+            tier: "tier0a_exec_vm_v1",
+            workspace: workspace,
+            branchId: branchId,
+            commitArtifactCallId: commitArtifactCallId
+        )
     }
 
+    /// Evaluates all 4 Class-E F64 safetensors cores (`oa.wasm.ast-delim-balance.v1`,
+    /// `oa.wasm.secret-entropy-luhn.v1`, `oa.wasm.conservation-check.v1`, `oa.wasm.diff-hunk-offsets.v1`).
     static func evalClassEWasmCore(
         coreId: String,
         projection: BindProjection,
         params: [Int32] = [],
         workspace: RepoPackWorkspace? = nil,
-        branchId: String? = nil
+        branchId: String? = nil,
+        commitArtifactCallId: String? = nil
     ) -> EvalOutcome {
         var raw = FenixTassadarResult()
         coreId.withCString { cidPtr in
@@ -452,7 +543,13 @@ enum FenixTassadarBridge {
                 }
             }
         }
-        return makeOutcome(raw: &raw, tier: "tier0a_wasm_exec_v1", workspace: workspace, branchId: branchId)
+        return makeOutcome(
+            raw: &raw,
+            tier: "tier0a_wasm_exec_v1",
+            workspace: workspace,
+            branchId: branchId,
+            commitArtifactCallId: commitArtifactCallId
+        )
     }
 
     static func evalExecCallXml(
@@ -474,7 +571,7 @@ enum FenixTassadarBridge {
         return makeOutcome(raw: &raw, tier: "tier0a_exec_vm_v1", workspace: workspace, branchId: branchId)
     }
 
-    // MARK: - Cross-Platform 60-Vector Bit-Exact Parity Verifier
+    // MARK: - Cross-Platform 66-Vector Bit-Exact Parity Verifier
 
     struct ParityFixture: Decodable {
         struct StructField: Decodable { let size: Int32; let align: Int32 }
@@ -491,6 +588,7 @@ enum FenixTassadarBridge {
             let len: Int?
             let beforeText: String?
             let afterText: String?
+            let hunkQuads: [Int32]?
             let ints: [Int32]?
             let sourceText: String?
             let structFields: [StructField]?
@@ -553,7 +651,11 @@ enum FenixTassadarBridge {
             case "bind_bytes_packed3":
                 proj = try bindBytes(decodeHex(v.bytesHex ?? ""), off: v.off ?? 0, len: v.len ?? 0, packed3: true, targetCore: core)
             case "bind_diff_hunks":
-                proj = try bindDiffHunks(before: v.beforeText ?? "", after: v.afterText ?? "", targetCore: core)
+                if let quads = v.hunkQuads, !quads.isEmpty, quads.count % 4 == 0 {
+                    proj = try bindDiffHunkQuads(quads, targetCore: core)
+                } else {
+                    proj = try bindDiffHunks(before: v.beforeText ?? "", after: v.afterText ?? "", targetCore: core)
+                }
             case "bind_ints":
                 proj = try bindInts(v.ints ?? [], targetCore: core)
             case "bind_ast_tokens":

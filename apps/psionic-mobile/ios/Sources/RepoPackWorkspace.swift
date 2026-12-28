@@ -134,13 +134,22 @@ final class RepoPackWorkspace: @unchecked Sendable {
     private var currentRepoKey: String = "default"
     private var isDemoPackMounted: Bool = false
     private var whiteouts: Set<String> = []
+    private var mainWrites: [String: Data] = [:]
+    private var mainRenames: [String: String] = [:]
+    private var mainRenameDepths: [String: Int32] = [:]
     private var inMemoryBranches: [String: BranchOverlayState] = [:]
+    private(set) var diskWritesCount: Int = 0
+    /// When `true`, `main` overlay mutations and `commitBranch` stay 100% in memory (`0` disk writes)
+    /// until `flushMainOverlayToDisk()` or `materializeActiveWorkspace()` is explicitly invoked.
+    var lazyInMemoryOverlayOnly: Bool = false
 
     struct BranchOverlayState {
         var writes: [String: Data] = [:]
         var deletes: Set<String> = []
         /// Maps destination relative path -> source relative path prior to rename.
         var renames: [String: String] = [:]
+        /// Cumulative rename hop depth per destination path (`maxHops = 1000`).
+        var renameDepths: [String: Int32] = [:]
     }
 
     struct BranchDiffEntry: Equatable {
@@ -196,6 +205,12 @@ final class RepoPackWorkspace: @unchecked Sendable {
         workspacesRoot
             .appendingPathComponent(currentRepoKey, isDirectory: true)
             .appendingPathComponent("whiteouts.json")
+    }
+
+    private var whDirectoryURL: URL {
+        workspacesRoot
+            .appendingPathComponent(currentRepoKey, isDirectory: true)
+            .appendingPathComponent(".wh", isDirectory: true)
     }
 
     private var activePointerURL: URL {
@@ -281,9 +296,13 @@ final class RepoPackWorkspace: @unchecked Sendable {
         self.isDemoPackMounted = isDemoPack
         lock.unlock()
 
-        try? FileManager.default.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        if !lazyInMemoryOverlayOnly {
+            try? FileManager.default.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        }
         loadWhiteoutsLockedSafe()
-        persistActivePointer(packFileName: packUrl.lastPathComponent, repoKey: repoKey, isDemoPack: isDemoPack)
+        if !lazyInMemoryOverlayOnly {
+            persistActivePointer(packFileName: packUrl.lastPathComponent, repoKey: repoKey, isDemoPack: isDemoPack)
+        }
 
         return currentSummary()
     }
@@ -443,29 +462,100 @@ final class RepoPackWorkspace: @unchecked Sendable {
         return nil
     }
 
-    // MARK: - Whiteouts Persistence
+    // MARK: - Whiteouts & In-Memory Overlay Hydration
 
     private func loadWhiteoutsLockedSafe() {
         let url = whiteoutsFileURL
-        let loaded: Set<String>
+        var loadedDeletes: Set<String> = []
         if let data = try? Data(contentsOf: url),
            let arr = try? JSONDecoder().decode([String].self, from: data)
         {
-            loaded = Set(arr)
-        } else {
-            loaded = []
+            loadedDeletes.formUnion(arr)
         }
+        let whDeletesUrl = whDirectoryURL.appendingPathComponent("deletes")
+        if let text = try? String(contentsOf: whDeletesUrl, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                if let clean = Self.normalizeRelativePath(String(line)) {
+                    loadedDeletes.insert(clean)
+                }
+            }
+        }
+        var loadedRenames: [String: String] = [:]
+        var loadedDepths: [String: Int32] = [:]
+        let whRenamesUrl = whDirectoryURL.appendingPathComponent("renames")
+        if let text = try? String(contentsOf: whRenamesUrl, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                let cols = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                if cols.count == 2,
+                   let dst = Self.normalizeRelativePath(String(cols[0])),
+                   let src = Self.normalizeRelativePath(String(cols[1])),
+                   dst != src
+                {
+                    loadedRenames[dst] = src
+                    loadedDepths[dst] = 1
+                }
+            }
+        }
+        let diskMap = overlayFilesMap()
+        var loadedWrites: [String: Data] = [:]
+        loadedWrites.reserveCapacity(diskMap.count)
+        for (p, fileUrl) in diskMap {
+            if let d = try? Data(contentsOf: fileUrl) {
+                loadedWrites[p] = d
+            }
+        }
+
         lock.lock()
-        whiteouts = loaded
+        whiteouts = loadedDeletes
+        mainWrites = loadedWrites
+        mainRenames = loadedRenames
+        mainRenameDepths = loadedDepths
+        inMemoryBranches.removeAll()
         lock.unlock()
     }
 
     private func saveWhiteoutsLocked() {
-        let sorted = whiteouts.sorted()
+        guard !lazyInMemoryOverlayOnly else { return }
+        let sortedDeletes = whiteouts.sorted()
+        let sortedRenames = mainRenames.keys.sorted().compactMap { dst -> String? in
+            guard let src = mainRenames[dst] else { return nil }
+            return "\(dst)\t\(src)"
+        }
         let url = whiteoutsFileURL
+        let whDir = whDirectoryURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(sorted) {
+        try? FileManager.default.createDirectory(at: whDir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(sortedDeletes) {
             try? data.write(to: url, options: .atomic)
+            diskWritesCount += 1
+        }
+        let delBody = sortedDeletes.isEmpty ? "" : (sortedDeletes.joined(separator: "\n") + "\n")
+        try? delBody.write(to: whDir.appendingPathComponent("deletes"), atomically: true, encoding: .utf8)
+        let renBody = sortedRenames.isEmpty ? "" : (sortedRenames.joined(separator: "\n") + "\n")
+        try? renBody.write(to: whDir.appendingPathComponent("renames"), atomically: true, encoding: .utf8)
+    }
+
+    /// Flushes any lazy in-memory `main` overlay state to `activeOverlayRoot` + `.wh/{deletes,renames}`.
+    func flushMainOverlayToDisk() throws {
+        lock.lock()
+        let writesSnap = mainWrites
+        let wasLazy = lazyInMemoryOverlayOnly
+        lazyInMemoryOverlayOnly = false
+        saveWhiteoutsLocked()
+        lazyInMemoryOverlayOnly = wasLazy
+        lock.unlock()
+
+        let fm = FileManager.default
+        try? fm.removeItem(at: activeOverlayRoot)
+        try fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        for (rel, data) in writesSnap {
+            if let ovUrl = resolveOverlayURL(forNormalizedPath: rel) {
+                try fm.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: ovUrl, options: .atomic)
+                lock.lock()
+                diskWritesCount += 1
+                lock.unlock()
+            }
         }
     }
 
@@ -503,17 +593,18 @@ final class RepoPackWorkspace: @unchecked Sendable {
         let hdr = header
         let baseIdx = baseIndexByPath
         let wh = whiteouts
+        let ovKeys = Array(mainWrites.keys)
         let demo = isDemoPackMounted
         lock.unlock()
 
-        let ov = overlayFilesMap()
         var mod = 0
         var add = 0
-        for p in ov.keys {
+        for p in ovKeys {
             if baseIdx[p] != nil { mod += 1 } else { add += 1 }
         }
+        let ovSet = Set(ovKeys)
         var del = 0
-        for p in wh where baseIdx[p] != nil && ov[p] == nil {
+        for p in wh where baseIdx[p] != nil && !ovSet.contains(p) {
             del += 1
         }
         let totalBaseLines = hdr?.files.reduce(0) { $0 + $1.l } ?? 0
@@ -537,15 +628,15 @@ final class RepoPackWorkspace: @unchecked Sendable {
         lock.lock()
         let baseKeys = Array(baseIndexByPath.keys)
         let wh = whiteouts
+        let ovKeys = Array(mainWrites.keys)
         lock.unlock()
 
-        let ov = overlayFilesMap()
         var all = Set<String>()
-        all.reserveCapacity(baseKeys.count + ov.count)
+        all.reserveCapacity(baseKeys.count + ovKeys.count)
         for p in baseKeys where !wh.contains(p) {
             all.insert(p)
         }
-        for p in ov.keys {
+        for p in ovKeys {
             all.insert(p)
         }
         return all.sorted()
@@ -569,19 +660,8 @@ final class RepoPackWorkspace: @unchecked Sendable {
     }
 
     func readFile(_ rawPath: String) -> String? {
-        guard let rel = Self.normalizeRelativePath(rawPath) else { return nil }
-        if let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
-           FileManager.default.fileExists(atPath: ovUrl.path),
-           let s = try? String(contentsOf: ovUrl, encoding: .utf8)
-        {
-            return s
-        }
-        lock.lock()
-        let isDeleted = whiteouts.contains(rel)
-        lock.unlock()
-        if isDeleted { return nil }
-        guard let baseData = readBaseData(forNormalizedPath: rel) else { return nil }
-        return String(data: baseData, encoding: .utf8)
+        guard let data = readBytes(rawPath, branchId: nil) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     func listDirectory(_ rawPath: String) -> [DirListingItem]? {
@@ -590,9 +670,9 @@ final class RepoPackWorkspace: @unchecked Sendable {
         lock.lock()
         let baseIdx = baseIndexByPath
         let wh = whiteouts
+        let ov = mainWrites
         lock.unlock()
 
-        let ov = overlayFilesMap()
         let prefix = rel.isEmpty ? "" : (rel + "/")
 
         var dirs: [String: Int] = [:]
@@ -615,10 +695,9 @@ final class RepoPackWorkspace: @unchecked Sendable {
         for (p, entry) in baseIdx where !wh.contains(p) && ov[p] == nil {
             consider(path: p, size: entry.n, tag: nil)
         }
-        for (p, url) in ov {
-            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        for (p, data) in ov {
             let tag = baseIdx[p] != nil ? "M" : "A"
-            consider(path: p, size: sz, tag: tag)
+            consider(path: p, size: data.count, tag: tag)
         }
 
         if !rel.isEmpty && dirs.isEmpty && files.isEmpty {
@@ -642,10 +721,20 @@ final class RepoPackWorkspace: @unchecked Sendable {
             throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Path escapes workspace sandbox: \(rawPath)"])
         }
         let previous = readFile(rel) ?? ""
-        try FileManager.default.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try content.write(to: ovUrl, atomically: true, encoding: .utf8)
+        let contentData = Data(content.utf8)
 
         lock.lock()
+        let lazyOnly = lazyInMemoryOverlayOnly
+        lock.unlock()
+
+        if !lazyOnly {
+            try FileManager.default.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try contentData.write(to: ovUrl, options: .atomic)
+        }
+
+        lock.lock()
+        if !lazyOnly { diskWritesCount += 1 }
+        mainWrites[rel] = contentData
         if whiteouts.remove(rel) != nil {
             saveWhiteoutsLocked()
         }
@@ -677,14 +766,24 @@ final class RepoPackWorkspace: @unchecked Sendable {
         guard let previous = readFile(rel) else {
             throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(rel)"])
         }
-        if let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
+        lock.lock()
+        let lazyOnly = lazyInMemoryOverlayOnly
+        lock.unlock()
+
+        if !lazyOnly,
+           let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
            FileManager.default.fileExists(atPath: ovUrl.path)
         {
             try? FileManager.default.removeItem(at: ovUrl)
         }
         lock.lock()
+        mainWrites.removeValue(forKey: rel)
+        let hadRename = mainRenames.removeValue(forKey: rel) != nil
+        mainRenameDepths.removeValue(forKey: rel)
         if baseIndexByPath[rel] != nil {
             whiteouts.insert(rel)
+            saveWhiteoutsLocked()
+        } else if hadRename {
             saveWhiteoutsLocked()
         }
         lock.unlock()
@@ -693,23 +792,35 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     func reset(rawPath: String? = nil) -> String {
         let fm = FileManager.default
+        lock.lock()
+        let lazyOnly = lazyInMemoryOverlayOnly
+        lock.unlock()
         if let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             guard let rel = Self.normalizeRelativePath(raw) else {
                 return "Invalid path: \(raw)"
             }
-            if let ovUrl = resolveOverlayURL(forNormalizedPath: rel), fm.fileExists(atPath: ovUrl.path) {
+            if !lazyOnly, let ovUrl = resolveOverlayURL(forNormalizedPath: rel), fm.fileExists(atPath: ovUrl.path) {
                 try? fm.removeItem(at: ovUrl)
             }
             lock.lock()
+            mainWrites.removeValue(forKey: rel)
+            mainRenames.removeValue(forKey: rel)
+            mainRenameDepths.removeValue(forKey: rel)
             whiteouts.remove(rel)
             saveWhiteoutsLocked()
             lock.unlock()
             return "Reset `\(rel)` to clean base HEAD."
         }
-        try? fm.removeItem(at: activeOverlayRoot)
-        try? fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        if !lazyOnly {
+            try? fm.removeItem(at: activeOverlayRoot)
+            try? fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        }
         lock.lock()
+        mainWrites.removeAll()
+        mainRenames.removeAll()
+        mainRenameDepths.removeAll()
         whiteouts.removeAll()
+        inMemoryBranches.removeAll()
         saveWhiteoutsLocked()
         lock.unlock()
         let s = currentSummary()
@@ -720,10 +831,10 @@ final class RepoPackWorkspace: @unchecked Sendable {
         lock.lock()
         let baseIdx = baseIndexByPath
         let wh = whiteouts
+        let ov = mainWrites
         lock.unlock()
 
         let filterRel = filterPath.flatMap { Self.normalizeRelativePath($0, allowRoot: true) } ?? ""
-        let ov = overlayFilesMap()
 
         var touched = Set<String>()
         for p in ov.keys { touched.insert(p) }
@@ -743,7 +854,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
         for p in sortedPaths {
             let baseText = readBaseData(forNormalizedPath: p).flatMap { String(data: $0, encoding: .utf8) }
-            if let ovUrl = ov[p], let afterText = try? String(contentsOf: ovUrl, encoding: .utf8) {
+            if let afterData = ov[p], let afterText = String(data: afterData, encoding: .utf8) {
                 let tag = baseText == nil ? "A" : "M"
                 summaryLines.append("\(tag) \(p)")
                 patchBlocks.append(Self.buildUnifiedDiff(path: p, before: baseText ?? "", after: afterText, maxLines: 120))
@@ -889,13 +1000,15 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
         // Symbol-annotated file entries
         var matchedFiles: [(path: String, lines: Int, symbols: [String])] = []
-        let ov = overlayFilesMap()
+        lock.lock()
+        let ovKeys = Set(mainWrites.keys)
+        lock.unlock()
         for p in activePaths {
             if !cleanPrefix.isEmpty && p != cleanPrefix && !p.hasPrefix(cleanPrefix + "/") { continue }
             let baseE = baseIdx[p]
             var syms = baseE?.s ?? []
             var lineCount = baseE?.l ?? 0
-            if ov[p] != nil, let txt = readFile(p) {
+            if ovKeys.contains(p), let txt = readFile(p) {
                 lineCount = txt.components(separatedBy: "\n").count
                 syms = Self.extractSymbols(path: p, text: txt)
             }
@@ -1857,16 +1970,14 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     private func snapshotMainOverlayState() -> BranchOverlayState {
         lock.lock()
-        let wh = whiteouts
+        let state = BranchOverlayState(
+            writes: mainWrites,
+            deletes: whiteouts,
+            renames: mainRenames,
+            renameDepths: mainRenameDepths
+        )
         lock.unlock()
-        let ov = overlayFilesMap()
-        var writes: [String: Data] = [:]
-        for (p, url) in ov {
-            if let data = try? Data(contentsOf: url) {
-                writes[p] = data
-            }
-        }
-        return BranchOverlayState(writes: writes, deletes: wh, renames: [:])
+        return state
     }
 
     func snapshotMainOverlayForSync() -> BranchOverlayState {
@@ -1991,17 +2102,28 @@ final class RepoPackWorkspace: @unchecked Sendable {
             lock.unlock()
             return readBaseData(forNormalizedPath: origin)
         }
-        if let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
-           FileManager.default.fileExists(atPath: ovUrl.path),
-           let data = try? Data(contentsOf: ovUrl)
-        {
-            return data
-        }
         lock.lock()
-        let isDeleted = whiteouts.contains(rel)
+        if let direct = mainWrites[rel] {
+            lock.unlock()
+            return direct
+        }
+        if whiteouts.contains(rel) {
+            lock.unlock()
+            return nil
+        }
+        let mainState = BranchOverlayState(
+            writes: mainWrites,
+            deletes: whiteouts,
+            renames: mainRenames,
+            renameDepths: mainRenameDepths
+        )
+        let origin = (try? resolveRenameOriginLocked(rel, state: mainState)) ?? rel
+        if origin != rel, let originWrite = mainWrites[origin] {
+            lock.unlock()
+            return originWrite
+        }
         lock.unlock()
-        if isDeleted { return nil }
-        return readBaseData(forNormalizedPath: rel)
+        return readBaseData(forNormalizedPath: origin)
     }
 
     func readFile(_ rawPath: String, branchId: String?) -> String? {
@@ -2076,10 +2198,23 @@ final class RepoPackWorkspace: @unchecked Sendable {
                 lock.unlock()
                 throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown Fenix branch: \(bid)"])
             }
-            let rootOrigin = try resolveRenameOriginLocked(fromRel, state: br)
+            let priorHops = br.renameDepths[fromRel] ?? 0
+            let nextHops = priorHops + 1
+            if fenix_tassadar_check_rename_hops(nextHops) != 0 {
+                lock.unlock()
+                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Fenix cowfs rename hop limit exceeded (1000)"])
+            }
+            let rootOrigin: String
+            do {
+                rootOrigin = try resolveRenameOriginLocked(fromRel, state: br)
+            } catch {
+                lock.unlock()
+                throw error
+            }
             let existingWrite = br.writes[fromRel]
             br.writes.removeValue(forKey: fromRel)
             br.renames.removeValue(forKey: fromRel)
+            br.renameDepths.removeValue(forKey: fromRel)
             if baseIndexByPath[fromRel] != nil {
                 br.deletes.insert(fromRel)
             }
@@ -2087,16 +2222,51 @@ final class RepoPackWorkspace: @unchecked Sendable {
             br.writes[toRel] = existingWrite ?? existing
             if rootOrigin != toRel && baseIndexByPath[rootOrigin] != nil {
                 br.renames[toRel] = rootOrigin
+                br.renameDepths[toRel] = nextHops
             } else {
                 br.renames.removeValue(forKey: toRel)
+                br.renameDepths.removeValue(forKey: toRel)
             }
             inMemoryBranches[bid] = br
             lock.unlock()
             return "R \(fromRel) -> \(toRel)"
         }
+        lock.lock()
+        let priorMainHops = mainRenameDepths[fromRel] ?? 0
+        let nextMainHops = priorMainHops + 1
+        if fenix_tassadar_check_rename_hops(nextMainHops) != 0 {
+            lock.unlock()
+            throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Fenix cowfs rename hop limit exceeded (1000)"])
+        }
+        let mainState = BranchOverlayState(
+            writes: mainWrites,
+            deletes: whiteouts,
+            renames: mainRenames,
+            renameDepths: mainRenameDepths
+        )
+        let rootOrigin: String
+        do {
+            rootOrigin = try resolveRenameOriginLocked(fromRel, state: mainState)
+        } catch {
+            lock.unlock()
+            throw error
+        }
+        lock.unlock()
+
         let text = String(data: existing, encoding: .utf8) ?? ""
         _ = try writeFile(toRel, content: text)
         _ = try deleteFile(fromRel)
+
+        lock.lock()
+        if rootOrigin != toRel && baseIndexByPath[rootOrigin] != nil {
+            mainRenames[toRel] = rootOrigin
+            mainRenameDepths[toRel] = nextMainHops
+        } else {
+            mainRenames.removeValue(forKey: toRel)
+            mainRenameDepths.removeValue(forKey: toRel)
+        }
+        saveWhiteoutsLocked()
+        lock.unlock()
         return "R \(fromRel) -> \(toRel)"
     }
 
@@ -2155,7 +2325,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     /// Commit an in-memory branch atomically into the main overlay and drop the branch.
     @discardableResult
-    func commitBranch(_ branchId: String) throws -> BranchDiffReport {
+    func commitBranch(_ branchId: String, persistToDisk: Bool? = nil) throws -> BranchDiffReport {
         guard branchId != "main" else {
             throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Cannot commit main onto itself"])
         }
@@ -2165,22 +2335,114 @@ final class RepoPackWorkspace: @unchecked Sendable {
             lock.unlock()
             throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown Fenix branch: \(branchId)"])
         }
+        let shouldPersist = persistToDisk ?? !lazyInMemoryOverlayOnly
         lock.unlock()
 
-        let fm = FileManager.default
-        try? fm.removeItem(at: activeOverlayRoot)
-        try? fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
-        for (rel, data) in br.writes {
-            if let ovUrl = resolveOverlayURL(forNormalizedPath: rel) {
-                try fm.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: ovUrl, options: .atomic)
+        if shouldPersist {
+            let fm = FileManager.default
+            try? fm.removeItem(at: activeOverlayRoot)
+            try? fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+            for (rel, data) in br.writes {
+                if let ovUrl = resolveOverlayURL(forNormalizedPath: rel) {
+                    try fm.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: ovUrl, options: .atomic)
+                    lock.lock()
+                    diskWritesCount += 1
+                    lock.unlock()
+                }
             }
         }
         lock.lock()
+        mainWrites = br.writes
         whiteouts = br.deletes
-        saveWhiteoutsLocked()
+        mainRenames = br.renames
+        mainRenameDepths = br.renameDepths
+        if shouldPersist {
+            let wasLazy = lazyInMemoryOverlayOnly
+            lazyInMemoryOverlayOnly = false
+            saveWhiteoutsLocked()
+            lazyInMemoryOverlayOnly = wasLazy
+        }
         inMemoryBranches.removeValue(forKey: branchId)
         lock.unlock()
         return report
+    }
+
+    /// Exports `.wh/{deletes,renames}` whiteouts in canonical sorted format.
+    func exportWhiteouts(branchId: String? = nil) throws -> (deletes: String, renames: String) {
+        let state: BranchOverlayState
+        if let bid = branchId, bid != "main" {
+            lock.lock()
+            let found = inMemoryBranches[bid]
+            lock.unlock()
+            guard let found else {
+                throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown Fenix branch: \(bid)"])
+            }
+            state = found
+        } else {
+            state = snapshotMainOverlayState()
+        }
+        let delList = state.deletes.sorted()
+        let renList = state.renames.keys.sorted().compactMap { dst -> String? in
+            guard let src = state.renames[dst] else { return nil }
+            return "\(dst)\t\(src)"
+        }
+        return (
+            delList.isEmpty ? "" : (delList.joined(separator: "\n") + "\n"),
+            renList.isEmpty ? "" : (renList.joined(separator: "\n") + "\n")
+        )
+    }
+
+    /// Imports `.wh/{deletes,renames}` whiteouts with strict path confinement and cycle/hop validation.
+    func importWhiteouts(deletes rawDeletes: String, renames rawRenames: String, branchId: String? = nil) throws {
+        var parsedDeletes: Set<String> = []
+        for line in rawDeletes.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            guard let safe = Self.normalizeRelativePath(trimmed) else {
+                throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invalid .wh/deletes path: \(trimmed)"])
+            }
+            parsedDeletes.insert(safe)
+        }
+        var parsedRenames: [String: String] = [:]
+        var parsedDepths: [String: Int32] = [:]
+        for line in rawRenames.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let cols = trimmed.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard cols.count == 2,
+                  let dst = Self.normalizeRelativePath(String(cols[0])),
+                  let src = Self.normalizeRelativePath(String(cols[1])),
+                  dst != src
+            else {
+                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Malformed .wh/renames entry: \(trimmed)"])
+            }
+            parsedRenames[dst] = src
+            parsedDepths[dst] = 1
+        }
+        let probe = BranchOverlayState(writes: [:], deletes: parsedDeletes, renames: parsedRenames, renameDepths: parsedDepths)
+        for dst in parsedRenames.keys {
+            _ = try resolveRenameOriginLocked(dst, state: probe)
+        }
+
+        if let bid = branchId, bid != "main" {
+            lock.lock()
+            guard var br = inMemoryBranches[bid] else {
+                lock.unlock()
+                throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown Fenix branch: \(bid)"])
+            }
+            br.deletes = parsedDeletes
+            br.renames = parsedRenames
+            br.renameDepths = parsedDepths
+            inMemoryBranches[bid] = br
+            lock.unlock()
+        } else {
+            lock.lock()
+            whiteouts = parsedDeletes
+            mainRenames = parsedRenames
+            mainRenameDepths = parsedDepths
+            saveWhiteoutsLocked()
+            lock.unlock()
+        }
     }
 }

@@ -11,7 +11,8 @@ import {
   type FenixTargetCore,
   fenixNsValidateBindInt,
   fenixNsValidateBindSlice,
-  fenixNsValidateBudgets
+  fenixNsValidateBudgets,
+  fenixNsValidateDiffHunkStep
 } from "./fenixPolicy.ts"
 import type { FenixCowfsWorkspace } from "./fenixCowfs.ts"
 
@@ -418,6 +419,7 @@ export interface FenixTassadarEvalOptions {
   readonly dumpOnTrap?: boolean
   readonly workspace?: FenixCowfsWorkspace
   readonly branchId?: string
+  readonly commitArtifactCallId?: string
 }
 
 export interface FenixTassadarEvalOutcome {
@@ -618,6 +620,27 @@ export function evalExecVmWithBind(
   const resultXml = `<exec_result status="${trap}" fuel="${fuelUsed}" exit_code="${exitCode}">${stdout}</exec_result>`
   const execMs = Math.max(0, performance.now() - t0)
 
+  let overlayOutSha = overlaySha
+  if (
+    trap === "ok" &&
+    opts.workspace &&
+    opts.commitArtifactCallId &&
+    /^[a-zA-Z0-9._-]{1,64}$/.test(opts.commitArtifactCallId)
+  ) {
+    opts.workspace.writeFile(
+      `.fenix/artifacts/${opts.commitArtifactCallId}.json`,
+      JSON.stringify({
+        schema: "fenix_exec_artifact.v1",
+        tier: "tier0a_exec_vm_v1",
+        outputs,
+        stdout,
+        vm_commit_sha256: vmCommitSha
+      }),
+      opts.branchId
+    )
+    overlayOutSha = opts.workspace.overlaySha256(opts.branchId)
+  }
+
   const receipt: FenixExecReceiptV1 = {
     schema: "fenix_exec_receipt.v1",
     tier: "tier0a_exec_vm_v1",
@@ -630,7 +653,7 @@ export function evalExecVmWithBind(
     trap_kind: trap,
     fuel_used: fuelUsed,
     exec_ms: execMs,
-    overlay_out_sha256: overlaySha,
+    overlay_out_sha256: overlayOutSha,
     vm_commit_sha256: vmCommitSha,
     ...(dumpOnTrap && trap !== "ok"
       ? {
@@ -653,13 +676,22 @@ export type ClassEWasmCoreId =
   | "oa.wasm.ast-delim-balance.v1"
   | "oa.wasm.secret-entropy-luhn.v1"
   | "oa.wasm.conservation-check.v1"
+  | "oa.wasm.diff-hunk-offsets.v1"
+
+export const CLASS_E_WASM_CORE_IDS: ReadonlyArray<ClassEWasmCoreId> = [
+  "oa.wasm.ast-delim-balance.v1",
+  "oa.wasm.secret-entropy-luhn.v1",
+  "oa.wasm.conservation-check.v1",
+  "oa.wasm.diff-hunk-offsets.v1"
+]
 
 /**
- * Exact 1:1 evaluator for the 3 shipped Class-E Wasm verifiers from
- * `vendor/psionic/psionic/lib/wasm-cartridge.coax`:
+ * Exact 1:1 evaluator for the 4 Class-E Wasm verifiers from
+ * `vendor/psionic/psionic/lib/wasm-cartridge.coax` + `runtime/local/fenix/fenix-wasm-cartridge.coax`:
  *   0: `oa.wasm.ast-delim-balance.v1`
  *   1: `oa.wasm.secret-entropy-luhn.v1`
  *   2: `oa.wasm.conservation-check.v1`
+ *   3: `oa.wasm.diff-hunk-offsets.v1`
  */
 export function evalClassEWasmCore(
   coreId: ClassEWasmCoreId,
@@ -767,6 +799,47 @@ export function evalClassEWasmCore(
         }
       }
     }
+  } else if (coreId === "oa.wasm.diff-hunk-offsets.v1") {
+    // Matches FENIX_WC_DIFF_HUNK_RAW_OPS in runtime/local/fenix/fenix-wasm-cartridge.coax
+    const nHunks = projection.cells[0] ?? -1
+    const queryLine = params[0] ?? 0
+    if (
+      nHunks < 0 ||
+      nHunks > 63 ||
+      queryLine < 0 ||
+      projection.cells.length < 1 + nHunks * 4
+    ) {
+      resultVal = 0
+      fuelUsed = 8
+    } else {
+      fuelUsed = 1 + nHunks * 8
+      let minNextOldStart = 1
+      let runningDelta = 0
+      let queryDelta = 0
+      let bad = 0
+      for (let h = 0; h < nHunks; h++) {
+        const os = projection.cells[1 + h * 4]!
+        const oc = projection.cells[2 + h * 4]!
+        const ns = projection.cells[3 + h * 4]!
+        const nc = projection.cells[4 + h * 4]!
+        if (fenixNsValidateDiffHunkStep(os, oc, ns, nc, minNextOldStart, runningDelta) !== "ok") {
+          bad = 1
+        } else {
+          if (queryLine > 0 && queryLine >= os) {
+            if (queryLine >= os + oc) {
+              queryDelta += nc - oc
+            } else if (nc === 0) {
+              bad = 1
+            } else {
+              queryDelta = os + runningDelta - queryLine
+            }
+          }
+          runningDelta += nc - oc
+          minNextOldStart = os + (oc > 0 ? oc : 1)
+        }
+      }
+      resultVal = bad !== 0 ? 0 : queryLine === 0 ? 1 : queryLine + queryDelta
+    }
   } else {
     trap = "unknown_module"
   }
@@ -798,6 +871,17 @@ export function evalClassEWasmCore(
     exec_ms: execMs,
     overlay_out_sha256: overlaySha,
     vm_commit_sha256: vmCommitSha,
+    ...(opts.dumpOnTrap && trap !== "ok"
+      ? {
+          trap_snapshot: {
+            enabled: true,
+            pc: 0,
+            last_op: 0,
+            stack_top: [],
+            bind_spec_sha256: projection.bindSpecSha256
+          }
+        }
+      : {}),
     loss_mask: 0
   }
 

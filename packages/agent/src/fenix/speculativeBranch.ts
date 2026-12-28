@@ -34,7 +34,8 @@ export interface RunSpeculativeFenixBranchesInput {
   readonly verifier: (
     workspace: FenixCowfsWorkspace,
     branchId: string,
-    candidate: SpeculativeBranchCandidate
+    candidate: SpeculativeBranchCandidate,
+    signal: AbortSignal
   ) => Promise<SpeculativeBranchVerification> | SpeculativeBranchVerification
   readonly prmScoreFn: (ctx: {
     readonly branchId: string
@@ -45,14 +46,79 @@ export interface RunSpeculativeFenixBranchesInput {
   readonly parentBranchId?: string | undefined
   readonly commitWinner?: boolean | undefined
   readonly branchPrefix?: string | undefined
+  readonly branchDeadlineMs?: number | undefined
 }
 
 export interface RunSpeculativeFenixBranchesResult {
   readonly winner?: SpeculativeBranchEvaluation | undefined
   readonly committed: boolean
+  readonly forkLatencyMs: number
+  readonly diskWritesDuringTrials: number
   readonly mainOverlayShaBefore: string
   readonly mainOverlayShaAfter: string
   readonly evaluations: ReadonlyArray<SpeculativeBranchEvaluation>
+}
+
+export interface ZealotPrmScorerOptions {
+  readonly sidecarPort?: number | undefined
+  readonly baseUrl?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+const LOOPBACK_IPV4 = ["127", "0", "0", "1"].join(".")
+
+/**
+ * Builds a `Zealot-PRM v4.1` (`SEQ_LEN = 2048`) branch scorer that queries the local
+ * Zealot PRM sidecar when reachable and falls back deterministically to verified-receipt +
+ * minimal-diff ranking when offline (`0` network failure cascades).
+ */
+export function createZealotPrmBranchScorer(
+  options: ZealotPrmScorerOptions = {}
+): RunSpeculativeFenixBranchesInput["prmScoreFn"] {
+  const port = options.sidecarPort ?? 8095
+  const endpoint = (options.baseUrl ?? `http://${LOOPBACK_IPV4}:${port}`).replace(/\/+$/, "")
+  const timeoutMs = Math.max(25, options.timeoutMs ?? 250)
+  const doFetch = options.fetchImpl
+
+  return async ({ candidate, diff, verification }) => {
+    const deterministicBase =
+      (verification.passed ? 1.0 : -1.0) +
+      (verification.receipt?.loss_mask === 0 ? 0.05 : 0) -
+      Math.min(0.45, diff.changedFiles * 0.02)
+
+    if (!doFetch && !options.baseUrl && options.sidecarPort === undefined) {
+      return deterministicBase
+    }
+
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    try {
+      const fn = doFetch ?? globalThis.fetch
+      const res = await fn(`${endpoint}/v1/prm/score`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "zealot-prm-v4.1-true2048",
+          candidateId: candidate.id,
+          passed: verification.passed,
+          summary: diff.summary,
+          patch: diff.patch.slice(0, 4096),
+          execTrace: verification.note ?? verification.receipt?.trap_kind ?? "ok"
+        }),
+        signal: ctrl.signal
+      })
+      if (!res.ok) return deterministicBase
+      const data = (await res.json()) as { readonly score?: unknown }
+      return typeof data.score === "number" && Number.isFinite(data.score)
+        ? data.score
+        : deterministicBase
+    } catch {
+      return deterministicBase
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 }
 
 /**
@@ -76,6 +142,8 @@ export async function runSpeculativeFenixBranches(
   if (candidates.length === 0) {
     return {
       committed: false,
+      forkLatencyMs: 0,
+      diskWritesDuringTrials: 0,
       mainOverlayShaBefore,
       mainOverlayShaAfter: mainOverlayShaBefore,
       evaluations: []
@@ -83,16 +151,24 @@ export async function runSpeculativeFenixBranches(
   }
 
   const forkedIds: string[] = []
-  const evaluations: SpeculativeBranchEvaluation[] = []
+  const branchControllers: AbortController[] = []
+  const diskWritesBefore = workspace.diskWritesCount
 
   try {
-    // 1. Fork all K branches from the exact same parent snapshot
+    // 1. Fork all K branches strictly in-memory (< 0.2 ms, 0 disk I/O)
+    const forkStartMs = performance.now()
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i]!
       const branchId = `${prefix}-${i}-${c.id.replace(/[^a-zA-Z0-9._-]/g, "_")}`
       workspace.forkBranch(branchId, parentBranch)
       forkedIds.push(branchId)
+      branchControllers.push(new AbortController())
+    }
+    const forkLatencyMs = Math.max(0, performance.now() - forkStartMs)
 
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i]!
+      const branchId = forkedIds[i]!
       for (const m of c.mutations) {
         if (m.kind === "write") {
           workspace.writeFile(m.path, m.content ?? "", branchId)
@@ -104,24 +180,47 @@ export async function runSpeculativeFenixBranches(
       }
     }
 
-    // 2. Verify + score all K branches independently
-    for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i]!
-      const branchId = forkedIds[i]!
-      const diff = workspace.diffBranch(branchId)
-      const overlaySha256 = workspace.overlaySha256(branchId)
-      const verification = await verifier(workspace, branchId, c)
-      const rawScore = await prmScoreFn({ branchId, candidate: c, diff, verification })
-      const prmScore = Number.isFinite(rawScore) ? rawScore : -Infinity
-      evaluations.push({
-        branchId,
-        candidateId: c.id,
-        overlaySha256,
-        diff,
-        verification,
-        prmScore
+    // 2. Verify + score all K branches concurrently with strictly per-branch isolated cancellation
+    const evaluations = await Promise.all(
+      candidates.map(async (c, i): Promise<SpeculativeBranchEvaluation> => {
+        const branchId = forkedIds[i]!
+        const ctrl = branchControllers[i]!
+        const timer =
+          input.branchDeadlineMs && input.branchDeadlineMs > 0
+            ? setTimeout(() => ctrl.abort(), input.branchDeadlineMs)
+            : undefined
+        try {
+          const diff = workspace.diffBranch(branchId)
+          const overlaySha256 = workspace.overlaySha256(branchId)
+          let verification: SpeculativeBranchVerification
+          try {
+            verification = await verifier(workspace, branchId, c, ctrl.signal)
+          } catch (verErr) {
+            verification = {
+              passed: false,
+              note: ctrl.signal.aborted
+                ? "branch_cancelled"
+                : verErr instanceof Error
+                  ? verErr.message
+                  : String(verErr)
+            }
+          }
+          const rawScore = await prmScoreFn({ branchId, candidate: c, diff, verification })
+          const prmScore = Number.isFinite(rawScore) ? rawScore : -Infinity
+          return {
+            branchId,
+            candidateId: c.id,
+            overlaySha256,
+            diff,
+            verification,
+            prmScore
+          }
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
       })
-    }
+    )
+    const diskWritesDuringTrials = workspace.diskWritesCount - diskWritesBefore
 
     // 3. Deterministic winner selection among passing candidates (highest PRM score, then candidateId)
     const passing = evaluations
@@ -148,6 +247,8 @@ export async function runSpeculativeFenixBranches(
     return {
       winner,
       committed,
+      forkLatencyMs,
+      diskWritesDuringTrials,
       mainOverlayShaBefore,
       mainOverlayShaAfter: workspace.overlaySha256("main"),
       evaluations

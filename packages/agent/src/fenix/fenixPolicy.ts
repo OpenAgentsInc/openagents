@@ -212,6 +212,56 @@ export function fenixNsValidateBudgets(
   return "ok"
 }
 
+export function fenixNsValidateDiffHunkStep(
+  oldStart: number,
+  oldCount: number,
+  newStart: number,
+  newCount: number,
+  minNextOldStart: number,
+  runningDelta: number
+): FenixNsStatus {
+  if (
+    !Number.isSafeInteger(oldStart) ||
+    !Number.isSafeInteger(oldCount) ||
+    !Number.isSafeInteger(newStart) ||
+    !Number.isSafeInteger(newCount) ||
+    !Number.isSafeInteger(minNextOldStart) ||
+    !Number.isSafeInteger(runningDelta)
+  ) {
+    return "overflow"
+  }
+  if (minNextOldStart < 1) {
+    return "bad_path"
+  }
+  if (oldStart < minNextOldStart || oldCount < 0 || newCount < 0) {
+    return "overflow"
+  }
+  if (newStart !== oldStart + runningDelta) {
+    return "value_range"
+  }
+  return "ok"
+}
+
+/**
+ * Overflow-safe checked half-open slice guard (`EXT-A7`):
+ * enforces `off >= 0 && len >= 0 && off <= cap && len <= cap - off` without `off + len` wraparound.
+ */
+export function fenixNsCheckHalfOpenSlice(off: number, len: number, cap: number): FenixNsStatus {
+  if (
+    !Number.isSafeInteger(off) ||
+    !Number.isSafeInteger(len) ||
+    !Number.isSafeInteger(cap) ||
+    off < 0 ||
+    len < 0 ||
+    cap < 0 ||
+    off > cap ||
+    len > cap - off
+  ) {
+    return "overflow"
+  }
+  return "ok"
+}
+
 export interface FenixMountEntry {
   readonly dstPrefix: string
   readonly srcSpec: string

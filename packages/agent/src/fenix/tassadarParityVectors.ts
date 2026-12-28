@@ -1,4 +1,5 @@
 import {
+  FENIX_BIND_DIFF_HUNKS,
   FENIX_CORE_EXEC_VM_V1,
   FENIX_CORE_WASM_EXEC_V1
 } from "./fenixPolicy.ts"
@@ -11,6 +12,7 @@ import {
   bindDiffHunks,
   bindInts,
   bindStructLayout,
+  encodeBindProjection,
   evalClassEWasmCore,
   evalExecVmWithBind
 } from "./tassadarBind.ts"
@@ -35,6 +37,7 @@ export interface TassadarParityVector {
   readonly len?: number
   readonly beforeText?: string
   readonly afterText?: string
+  readonly hunkQuads?: ReadonlyArray<number>
   readonly ints?: ReadonlyArray<number>
   readonly sourceText?: string
   readonly structFields?: ReadonlyArray<FenixStructFieldSpec>
@@ -139,7 +142,15 @@ export const TASSADAR_PARITY_VECTORS: ReadonlyArray<TassadarParityVector> = [
   { id: "wc2-01-conserved", kind: "wasm_core", coreId: "oa.wasm.conservation-check.v1", bindKind: "bind_ints", targetCore: 1, ints: [100000, 75000, 24000, 1000, 150] },
   { id: "wc2-02-fee-too-high", kind: "wasm_core", coreId: "oa.wasm.conservation-check.v1", bindKind: "bind_ints", targetCore: 1, ints: [100000, 75000, 20000, 5000, 150] },
   { id: "wc2-03-imbalanced", kind: "wasm_core", coreId: "oa.wasm.conservation-check.v1", bindKind: "bind_ints", targetCore: 1, ints: [100000, 75000, 24001, 1000, 200] },
-  { id: "wc2-04-exact-bps", kind: "wasm_core", coreId: "oa.wasm.conservation-check.v1", bindKind: "bind_ints", targetCore: 1, ints: [50000, 49500, 0, 500, 100] }
+  { id: "wc2-04-exact-bps", kind: "wasm_core", coreId: "oa.wasm.conservation-check.v1", bindKind: "bind_ints", targetCore: 1, ints: [50000, 49500, 0, 500, 100] },
+
+  // --- 61..66: Class-E Wasm Core 3 (`oa.wasm.diff-hunk-offsets.v1`) ---
+  { id: "wc3-01-clean", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "a\nb\nc", afterText: "a\nb\nc", params: [0] },
+  { id: "wc3-02-insert-shift", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "a\nc", afterText: "a\nb1\nb2\nc", params: [2] },
+  { id: "wc3-03-two-hunks-mid", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3\n4\n5", afterText: "1\nX1\nX2\n3\n5", params: [3] },
+  { id: "wc3-04-two-hunks-tail", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3\n4\n5", afterText: "1\nX1\nX2\n3\n5", params: [5] },
+  { id: "wc3-05-deleted-line", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3", afterText: "1\n3", params: [2] },
+  { id: "wc3-06-overlap-reject", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, hunkQuads: [2, 4, 2, 4, 5, 1, 5, 1], params: [0] }
 ]
 
 export function buildProjectionForVector(v: TassadarParityVector): FenixBindProjection | undefined {
@@ -152,6 +163,10 @@ export function buildProjectionForVector(v: TassadarParityVector): FenixBindProj
     case "bind_bytes_packed3":
       return bindBytes(Buffer.from(v.bytesHex ?? "", "hex"), v.off ?? 0, v.len ?? 0, "packed3", core)
     case "bind_diff_hunks":
+      if (v.hunkQuads && v.hunkQuads.length % 4 === 0) {
+        const nHunks = v.hunkQuads.length / 4
+        return encodeBindProjection(core, FENIX_BIND_DIFF_HUNKS, [nHunks, ...v.hunkQuads])
+      }
       return bindDiffHunks(v.beforeText ?? "", v.afterText ?? "", core)
     case "bind_ints":
       return bindInts(v.ints ?? [], core)

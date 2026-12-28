@@ -181,6 +181,64 @@ describe("Fenix cowfs multi-branch & FenixNS policy PBT", () => {
     expect(fenixNsValidateBudgets(1500, 0, 4096, 4096)).toBe("budget_invalid")
     expect(fenixNsValidateBudgets(1500, 250, 8192, 4096)).toBe("ok")
   })
+
+  it("forks K=8 cowfs branches in < 1 ms with 0 disk writes, round-trips .wh/{deletes,renames}, and enforces 1000-hop rename cap", async () => {
+    const base: Record<string, string> = {}
+    for (let i = 0; i < 256; i++) {
+      base[`src/f_${i}.ts`] = `export const v${i} = ${i};\n`
+    }
+    const ws = new FenixCowfsWorkspace(base)
+
+    const t0 = performance.now()
+    for (let k = 0; k < 8; k++) {
+      ws.forkBranch(`fast-${k}`)
+    }
+    const forkElapsedMs = performance.now() - t0
+    expect(forkElapsedMs).toBeLessThan(1.0)
+    expect(ws.diskWritesCount).toBe(0)
+
+    // Whiteout export/import round-trip (.wh/deletes + .wh/renames)
+    ws.deleteFile("src/f_0.ts", "fast-0")
+    ws.renameFile("src/f_1.ts", "src/renamed_1.ts", "fast-0")
+    const wh = ws.exportWhiteouts("fast-0")
+    expect(wh[".wh/deletes"]).toContain("src/f_0.ts")
+    expect(wh[".wh/renames"]).toContain("src/renamed_1.ts")
+
+    const ws2 = new FenixCowfsWorkspace(base)
+    ws2.importWhiteouts(
+      { deletesJson: wh[".wh/deletes"], renamesJson: wh[".wh/renames"] },
+      "main"
+    )
+    expect(ws2.readFile("src/f_0.ts")).toBeUndefined()
+    expect(() =>
+      ws2.importWhiteouts({ renamesJson: JSON.stringify({ "a.ts": "b.ts", "b.ts": "a.ts" }) })
+    ).toThrow(/cycle/i)
+    expect(() =>
+      ws2.importWhiteouts({ deletesJson: JSON.stringify(["../escape.ts"]) })
+    ).toThrow(/Unsafe/i)
+
+    // Cumulative 1000-hop rename chain guard
+    const hopWs = new FenixCowfsWorkspace({ "h0.txt": "seed" })
+    for (let h = 0; h < 1000; h++) {
+      hopWs.renameFile(`h${h}.txt`, `h${h + 1}.txt`)
+    }
+    expect(hopWs.readFile("h1000.txt")).toBe("seed")
+    expect(() => hopWs.renameFile("h1000.txt", "h1001.txt")).toThrow(/hop limit/i)
+
+    // Lazy materialization increments diskWritesCount ONLY when materializeToDirectory is called
+    const os = await import("node:os")
+    const path = await import("node:path")
+    const fsp = await import("node:fs/promises")
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "fenix-cowfs-mat-"))
+    try {
+      expect(ws.diskWritesCount).toBe(0)
+      const mat = await ws.materializeToDirectory(tmpDir, "fast-0")
+      expect(mat.writtenFiles).toBe(255)
+      expect(ws.diskWritesCount).toBe(257) // 255 files + .wh/deletes + .wh/renames
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })
 
 const FENIX_CORE_WASM_EXEC_VM_V1_CONST = FENIX_CORE_WASM_EXEC_V1

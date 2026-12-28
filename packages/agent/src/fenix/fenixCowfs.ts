@@ -1,15 +1,22 @@
 import { createHash } from "node:crypto"
+import fsp from "node:fs/promises"
+import nodePath from "node:path"
 import {
   FENIX_MAX_RENAME_HOPS,
   fenixNsCheckRenameHops,
   fenixNsPathSafe
 } from "./fenixPolicy.ts"
 
+export const FENIX_WHITEOUT_DELETES_PATH = ".wh/deletes" as const
+export const FENIX_WHITEOUT_RENAMES_PATH = ".wh/renames" as const
+
 export interface FenixCowfsOverlayState {
   writes: Map<string, Uint8Array>
   deletes: Set<string>
   /** Maps destination relative path -> source relative path prior to rename. */
   renames: Map<string, string>
+  /** Tracks cumulative rename chain hop counts per destination path (`maxHops = 1000`). */
+  renameDepths?: Map<string, number>
 }
 
 export interface FenixBranchDiffEntry {
@@ -34,7 +41,8 @@ function cloneOverlay(src: FenixCowfsOverlayState): FenixCowfsOverlayState {
   return {
     writes,
     deletes: new Set(src.deletes),
-    renames: new Map(src.renames)
+    renames: new Map(src.renames),
+    renameDepths: new Map(src.renameDepths ?? [])
   }
 }
 
@@ -113,9 +121,11 @@ export class FenixCowfsWorkspace {
   private mainOverlay: FenixCowfsOverlayState = {
     writes: new Map(),
     deletes: new Set(),
-    renames: new Map()
+    renames: new Map(),
+    renameDepths: new Map()
   }
   private readonly branches = new Map<string, FenixCowfsOverlayState>()
+  private materializedDiskWriteCount = 0
 
   constructor(baseFiles: Record<string, string | Uint8Array> = {}, packSha256?: string) {
     const map = new Map<string, Uint8Array>()
@@ -245,6 +255,7 @@ export class FenixCowfsWorkspace {
     if (!existed) return false
     ov.writes.delete(path)
     ov.renames.delete(path)
+    ov.renameDepths?.delete(path)
     if (this.baseFiles.has(path)) {
       ov.deletes.add(path)
     } else {
@@ -265,27 +276,35 @@ export class FenixCowfsWorkspace {
     const ov = this.getOverlay(branchId)
     // Flatten hop count guard while preserving rename lineage to original base path
     const rootOrigin = this.resolveRenameOrigin(fromPath, branchId)
-    // Count current chain depth for explicit hop verification
-    let depth = 1
+    const priorDepth = ov.renameDepths?.get(fromPath) ?? 0
+    let chainDepth = priorDepth + 1
     let cur = fromPath
+    let edgeHops = 0
     while (ov.renames.has(cur)) {
-      depth += 1
-      if (fenixNsCheckRenameHops(depth) !== "ok") {
+      edgeHops += 1
+      if (fenixNsCheckRenameHops(edgeHops) !== "ok") {
         throw new Error(`Fenix cowfs rename hop limit exceeded (${FENIX_MAX_RENAME_HOPS})`)
       }
       cur = ov.renames.get(cur)!
+    }
+    chainDepth = Math.max(chainDepth, edgeHops)
+    if (fenixNsCheckRenameHops(chainDepth) !== "ok") {
+      throw new Error(`Fenix cowfs rename hop limit exceeded (${FENIX_MAX_RENAME_HOPS})`)
     }
 
     // Remove source
     const fromWrite = ov.writes.get(fromPath)
     ov.writes.delete(fromPath)
     ov.renames.delete(fromPath)
+    ov.renameDepths?.delete(fromPath)
     if (this.baseFiles.has(fromPath)) {
       ov.deletes.add(fromPath)
     }
 
     // Install destination
     ov.deletes.delete(toPath)
+    if (!ov.renameDepths) ov.renameDepths = new Map()
+    ov.renameDepths.set(toPath, chainDepth)
     if (fromWrite !== undefined) {
       ov.writes.set(toPath, new Uint8Array(fromWrite))
     } else {
@@ -364,6 +383,114 @@ export class FenixCowfsWorkspace {
       entries,
       summary: summaryLines.join("\n"),
       patch: patchBlocks.join("\n\n")
+    }
+  }
+
+  /** Total disk writes performed by lazy `materializeToDirectory()` (`0` during in-memory `K=8` branching). */
+  get diskWritesCount(): number {
+    return this.materializedDiskWriteCount
+  }
+
+  /**
+   * Serializes `.wh/{deletes,renames}` whiteout metadata for persistent overlay storage or sync.
+   */
+  exportWhiteouts(branchId?: string): {
+    readonly [FENIX_WHITEOUT_DELETES_PATH]: string
+    readonly [FENIX_WHITEOUT_RENAMES_PATH]: string
+  } {
+    const ov = this.getOverlay(branchId)
+    const deletes = Array.from(ov.deletes.values()).sort()
+    const renamesObj: Record<string, string> = {}
+    for (const dst of Array.from(ov.renames.keys()).sort()) {
+      renamesObj[dst] = ov.renames.get(dst)!
+    }
+    return {
+      [FENIX_WHITEOUT_DELETES_PATH]: JSON.stringify(deletes),
+      [FENIX_WHITEOUT_RENAMES_PATH]: JSON.stringify(renamesObj)
+    }
+  }
+
+  /**
+   * Restores `.wh/{deletes,renames}` whiteout metadata with strict `#authority` path & cycle validation.
+   */
+  importWhiteouts(
+    meta: {
+      readonly deletesJson?: string | undefined
+      readonly renamesJson?: string | undefined
+    },
+    branchId?: string
+  ): void {
+    const ov = this.getOverlay(branchId)
+    if (meta.deletesJson) {
+      const parsed = JSON.parse(meta.deletesJson) as unknown
+      if (!Array.isArray(parsed)) {
+        throw new Error("Invalid .wh/deletes JSON payload")
+      }
+      for (const item of parsed) {
+        if (typeof item !== "string" || fenixNsPathSafe(item) !== "ok") {
+          throw new Error(`Unsafe path in .wh/deletes: ${String(item)}`)
+        }
+        ov.deletes.add(item)
+      }
+    }
+    if (meta.renamesJson) {
+      const parsed = JSON.parse(meta.renamesJson) as unknown
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Invalid .wh/renames JSON payload")
+      }
+      for (const [dst, src] of Object.entries(parsed as Record<string, unknown>)) {
+        if (
+          typeof src !== "string" ||
+          fenixNsPathSafe(dst) !== "ok" ||
+          fenixNsPathSafe(src) !== "ok"
+        ) {
+          throw new Error(`Unsafe rename pair in .wh/renames: ${dst} -> ${String(src)}`)
+        }
+        ov.renames.set(dst, src)
+      }
+      // Verify every imported rename chain is cycle-free and within `maxHops = 1000`
+      for (const dst of ov.renames.keys()) {
+        this.resolveRenameOrigin(dst, branchId)
+      }
+    }
+  }
+
+  /**
+   * Lazily materializes the merged `cowfs` branch + `.wh/{deletes,renames}` to an OS directory
+   * (invoked ONLY on explicit commit persistence or when Tier-2 `bash` requires a real `cwd`).
+   */
+  async materializeToDirectory(
+    targetDir: string,
+    branchId?: string
+  ): Promise<{
+    readonly dir: string
+    readonly writtenFiles: number
+    readonly whiteoutFiles: ReadonlyArray<string>
+  }> {
+    const resolvedRoot = nodePath.resolve(targetDir)
+    await fsp.mkdir(resolvedRoot, { recursive: true })
+    const paths = this.listPaths(branchId)
+    let writtenFiles = 0
+    for (const rel of paths) {
+      if (fenixNsPathSafe(rel) !== "ok") continue
+      const data = this.readBytes(rel, branchId)
+      if (!data) continue
+      const dst = nodePath.join(resolvedRoot, rel)
+      await fsp.mkdir(nodePath.dirname(dst), { recursive: true })
+      await fsp.writeFile(dst, data)
+      writtenFiles += 1
+      this.materializedDiskWriteCount += 1
+    }
+    const wh = this.exportWhiteouts(branchId)
+    const whDir = nodePath.join(resolvedRoot, ".wh")
+    await fsp.mkdir(whDir, { recursive: true })
+    await fsp.writeFile(nodePath.join(whDir, "deletes"), wh[FENIX_WHITEOUT_DELETES_PATH], "utf8")
+    await fsp.writeFile(nodePath.join(whDir, "renames"), wh[FENIX_WHITEOUT_RENAMES_PATH], "utf8")
+    this.materializedDiskWriteCount += 2
+    return {
+      dir: resolvedRoot,
+      writtenFiles,
+      whiteoutFiles: [FENIX_WHITEOUT_DELETES_PATH, FENIX_WHITEOUT_RENAMES_PATH]
     }
   }
 }

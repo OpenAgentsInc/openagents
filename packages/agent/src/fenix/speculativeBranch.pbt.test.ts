@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import {
+  DRAGOON_TASSADAR_SIDECAR_MAGIC,
   FENIX_CORE_EXEC_VM_V1,
   FENIX_CORE_WASM_EXEC_V1,
   FenixCowfsWorkspace,
   bindAstTokens,
   bindBytes,
+  createZealotPrmBranchScorer,
   delegateFenixTassadar,
   evalClassEWasmCore,
   runSpeculativeFenixBranches
@@ -65,8 +67,10 @@ describe("Speculative K=4..8 Fenix cowfs branching + Zealot-PRM + Dragoon-Tassad
           }
         })
 
-        // All speculative branches MUST be cleaned up
+        // All speculative branches MUST be cleaned up and perform 0 disk writes
         expect(ws.listBranches()).toEqual(["main"])
+        expect(result.diskWritesDuringTrials).toBe(0)
+        expect(result.forkLatencyMs).toBeLessThan(1.0)
         // Untouched file MUST never bleed
         expect(ws.readFile("src/keep.ts", "main")).toBe("immutable\n")
 
@@ -129,5 +133,35 @@ describe("Speculative K=4..8 Fenix cowfs branching + Zealot-PRM + Dragoon-Tassad
     expect(trapRes.receipt?.trap_kind).toBe("arithmetic")
     expect(trapRes.receipt?.trap_snapshot?.enabled).toBe(true)
     expect(trapRes.receipt?.trap_snapshot?.pc).toBe(2)
+    expect(DRAGOON_TASSADAR_SIDECAR_MAGIC).toBe("DQ8V0001")
+
+    // Zealot-PRM scorer + #commit artifact materialization
+    const prmScorer = createZealotPrmBranchScorer({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ score: 0.92 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        })
+    })
+    const commitWs = new FenixCowfsWorkspace({ "src/val.ts": "export const x = 1;\n" })
+    const specWithPrm = await runSpeculativeFenixBranches({
+      workspace: commitWs,
+      candidates: [
+        { id: "c1", mutations: [{ kind: "write", path: "src/val.ts", content: "export const x = 42;\n" }] }
+      ],
+      verifier: () => ({ passed: true }),
+      prmScoreFn: prmScorer
+    })
+    expect(specWithPrm.committed).toBe(true)
+    expect(specWithPrm.winner?.prmScore).toBeCloseTo(0.92, 4)
+
+    const committedDel = await delegateFenixTassadar({
+      task: "Emit deterministic result and persist #commit artifact",
+      directAsm: "push 7; push 6; mul; out; ret",
+      workspace: commitWs,
+      commitArtifactCallId: "call-42"
+    })
+    expect(committedDel.ok).toBe(true)
+    expect(commitWs.readFile(".fenix/artifacts/call-42.json")).toContain("\"fenix_exec_artifact.v1\"")
   })
 })

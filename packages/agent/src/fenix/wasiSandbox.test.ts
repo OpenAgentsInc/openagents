@@ -17,14 +17,17 @@ import {
   assertValidFenixWasiBudgets,
   buildFenixNamespaceFromPluginGrant,
   buildFenixPluginHttpEgressPolicy,
+  buildTier2ModWorkerFenixSpec,
   buildWasiBranchModeCartridge,
   buildWasiFileWriteCartridge,
   buildWasiStdoutCartridge,
   buildWasiTrapCartridge,
   encodeSignedPmw1Cartridge,
+  fetchPinnedCartridgeViaLastHopProxy,
   getPinnedFenixCartridgeSha256,
   verifyWasmCartridgeArtifact,
-  withFenixPluginCallContext
+  withFenixPluginCallContext,
+  withScopedFenixPluginCallEffect
 } from "./index.ts"
 import { ZeratulTurnController, ZeratulWorkingMemory } from "../psionic-engine/zeratul/index.ts"
 import type { LastHopCredentialProxyHandle } from "../sandbox/lastHopCredentialProxy.ts"
@@ -842,5 +845,141 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
     )
     expect(sqlOut.ok).toBe(true)
     expect(JSON.parse(sqlOut.stdout.trim())).toEqual([{ ans: "42" }])
+  })
+
+  it("enforces Effect Scope host-context clearing, pinned-IP LastHop fetch, (releaseDigest, engineAbi) InstancePre cache, and schema digest checks", async () => {
+    const grant = makeDefaultZeroSpendGrant({
+      pluginId: "openagents/scoped-mod",
+      releaseDigest: "b".repeat(64),
+      grantedAtMs: 1_798_350_100_000,
+      grantedScopes: ["fs:docs", "fs:rw:out->out"],
+      allowedHosts: ["artifacts.example.com"]
+    })
+    const fakeProxy = { baseUrl: "http://127.0.0.1:49998" } as unknown as LastHopCredentialProxyHandle
+
+    // 1. Tier-2 mod worker FenixNS spec unification
+    const spec = buildTier2ModWorkerFenixSpec({ grant, proxyHandle: fakeProxy })
+    expect(spec.egress.enabled).toBe(true)
+    expect(spec.budgets.callSliceMs).toBeGreaterThan(0)
+    expect(spec.namespace.resolve("docs/guide.md", true).status).toBe("readonly")
+    expect(spec.namespace.resolve("out/gen.txt", true).status).toBe("ok")
+
+    // 2. Effect.Scope finalizer clears hostPrivateContext and revokes OpaqueHandleTable on failure
+    const tmpWs = await fsp.mkdtemp(path.join(os.tmpdir(), "fenix-effect-scope-"))
+    try {
+      await fsp.mkdir(path.join(tmpWs, "docs"), { recursive: true })
+      await fsp.writeFile(path.join(tmpWs, "docs/a.md"), "alpha")
+
+      let capturedLiveHostCheck: (() => boolean) | undefined
+      let capturedDisposedCheck: (() => boolean) | undefined
+      const scopedExit = await Effect.runPromiseExit(
+        withScopedFenixPluginCallEffect(
+          {
+            workspaceRoot: tmpWs,
+            grant,
+            proxyHandle: fakeProxy
+          },
+          (ctx) =>
+            Effect.gen(function* () {
+              expect(ctx.hasLiveHostContext()).toBe(true)
+              expect(ctx.disposed()).toBe(false)
+              capturedLiveHostCheck = ctx.hasLiveHostContext
+              capturedDisposedCheck = ctx.disposed
+              return yield* Effect.fail(new Error("guest_abort"))
+            })
+        )
+      )
+      expect(scopedExit._tag).toBe("Failure")
+      expect(capturedLiveHostCheck?.()).toBe(false)
+      expect(capturedDisposedCheck?.()).toBe(true)
+    } finally {
+      await fsp.rm(tmpWs, { recursive: true, force: true })
+    }
+
+    // 3. Pinned-IP LastHopCredentialProxy fetch blocks SSRF private IPs and 30x redirects, and verifies streaming SHA-256
+    const wasm = buildWasiStdoutCartridge("pinned-ok\n")
+    const wasmSha = sha256Hex(wasm)
+
+    await expect(
+      fetchPinnedCartridgeViaLastHopProxy({
+        url: "https://artifacts.example.com/mod.wasm",
+        expectedSha256: wasmSha,
+        proxyHandle: fakeProxy,
+        pinnedResolvedIp: "10.0.0.8",
+        fetchImpl: async () => new Response(Buffer.from(wasm), { status: 200 })
+      })
+    ).rejects.toThrow(/ssrf_blocked_pinned_ip/)
+
+    await expect(
+      fetchPinnedCartridgeViaLastHopProxy({
+        url: "https://artifacts.example.com/mod.wasm",
+        expectedSha256: wasmSha,
+        proxyHandle: fakeProxy,
+        pinnedResolvedIp: "93.184.216.34",
+        fetchImpl: async () =>
+          new Response(null, { status: 302, headers: { Location: "http://169.254.169.254/latest" } })
+      })
+    ).rejects.toThrow(/redirect_rejected/)
+
+    const fetchedBytes = await fetchPinnedCartridgeViaLastHopProxy({
+      url: "https://artifacts.example.com/mod.wasm",
+      expectedSha256: wasmSha,
+      proxyHandle: fakeProxy,
+      pinnedResolvedIp: "93.184.216.34",
+      fetchImpl: async () => new Response(Buffer.from(wasm), { status: 200 })
+    })
+    expect(sha256Hex(fetchedBytes)).toBe(wasmSha)
+
+    // 4. (releaseDigest, engineAbi) InstancePre cache isolation + load-time schema digest verification
+    const cache = new FenixWasiModuleCache(4)
+    const preA = await cache.getOrCompile({
+      cartridgeId: "mod.wasm",
+      source: wasm,
+      expectedSha256: wasmSha,
+      engineAbi: "fenix-wasi-node-v1"
+    })
+    const preA2 = await cache.getOrCompile({
+      cartridgeId: "mod.wasm",
+      source: wasm,
+      expectedSha256: wasmSha,
+      engineAbi: "fenix-wasi-node-v1"
+    })
+    const preB = await cache.getOrCompile({
+      cartridgeId: "mod.wasm",
+      source: wasm,
+      expectedSha256: wasmSha,
+      engineAbi: "fenix-wasi-node-v2"
+    })
+    expect(preA.cacheHit).toBe(false)
+    expect(preA.instancePre.engineAbi).toBe("fenix-wasi-node-v1")
+    expect(preA2.cacheHit).toBe(true)
+    expect(preB.cacheHit).toBe(false)
+    expect(preB.instancePre.engineAbi).toBe("fenix-wasi-node-v2")
+
+    // Schema SHA-256 mismatch rejected at load time
+    const kp = makeEd25519Keypair()
+    const signedSchemaCart = encodeSignedPmw1Cartridge({
+      metadata: {
+        id: "schema-mod.wasm",
+        version: "1.0.0",
+        requiredExports: ["memory", "_start"],
+        abi: "wasi_snapshot_preview1",
+        inputSchemaSha256: "1".repeat(64),
+        outputSchemaSha256: "2".repeat(64)
+      },
+      wasmBytes: wasm,
+      privateKey: kp.privateKey,
+      rawPublicKey32: kp.rawPublicKey32
+    })
+    await expect(
+      verifyWasmCartridgeArtifact({
+        cartridgeId: "schema-mod.wasm",
+        source: signedSchemaCart,
+        expectedSha256: wasmSha,
+        trustedEd25519PubkeysHex: [kp.pubkeyHex],
+        requireSignedPmw1: true,
+        expectedSchema: { inputSchemaSha256: "f".repeat(64) }
+      })
+    ).rejects.toThrow(/schema_signature_mismatch/)
   })
 })

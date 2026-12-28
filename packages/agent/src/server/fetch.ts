@@ -108,6 +108,9 @@ import {
   type MakeLocalModelQuickstartEngineOptions
 } from "./localModelsRoutes.ts"
 import { SetupControlService, type SetupControlServiceShape } from "./setupRoutes.ts"
+import { createDefaultFenixServerMount } from "./mobileWorkspaceFsRoutes.ts"
+import type { FenixCowfsWorkspace } from "../fenix/fenixCowfs.ts"
+import type { FenixNamespace } from "../fenix/fenixPolicy.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -180,6 +183,9 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly setupAuthAdapter?: SetupAuthControlAdapter | undefined
   /** Optional local-models quickstart & hardware override options (`#15121`). */
   readonly localModelsOptions?: MakeLocalModelQuickstartEngineOptions | undefined
+  /** Optional Fenix `cowfs` workspace & Plan 9 capability namespace (`#15125`, default-mounted when omitted). */
+  readonly fenixWorkspace?: FenixCowfsWorkspace | undefined
+  readonly fenixNamespace?: FenixNamespace | undefined
 }
 
 export interface ServerFetchHandle {
@@ -199,6 +205,8 @@ export interface ServerFetchHandle {
   readonly setupService: SetupControlServiceShape
   readonly authService: AuthSetupControlServiceShape
   readonly localModelsEngine: LocalModelQuickstartEngineShape
+  readonly fenixWorkspace: FenixCowfsWorkspace
+  readonly fenixNamespace: FenixNamespace
   readonly hasPairedMobileDevices: () => boolean
 }
 
@@ -755,6 +763,12 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     ),
     scope
   )
+  const defaultFenix =
+    options.fenixWorkspace && options.fenixNamespace
+      ? { workspace: options.fenixWorkspace, namespace: options.fenixNamespace }
+      : createDefaultFenixServerMount()
+  const fenixWorkspace = options.fenixWorkspace ?? defaultFenix.workspace
+  const fenixNamespace = options.fenixNamespace ?? defaultFenix.namespace
   const pairingRouteConfig = {
     masterSecret: options.token,
     coordinator: pairingCoordinator,
@@ -767,6 +781,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     extraCandidateUrls: options.pairingCandidateUrls,
     pairingStateDir: options.pairingStateDir,
     uploadsRoot: options.uploadsRoot,
+    fenixWorkspace,
+    fenixNamespace,
     driverCommandOverrides: options.driverCommandOverrides
   }
   const pushWatcher = yield* startSessionPushWatcher({
@@ -1408,6 +1424,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     setupService,
     authService,
     localModelsEngine,
+    fenixWorkspace,
+    fenixNamespace,
     hasPairedMobileDevices: () => pairingCoordinator.listPairedDevices().length > 0
   } satisfies ServerFetchHandle
 })

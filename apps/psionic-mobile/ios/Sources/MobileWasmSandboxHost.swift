@@ -53,6 +53,7 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
     private var isRunnerLoaded = false
     private var loadContinuations: [CheckedContinuation<Void, Error>] = []
     private var slotGeneration: UInt64 = 1
+    private var cancelledRunIds: Set<String> = []
     private var resignObserver: NSObjectProtocol?
     private let idleTimeoutSeconds: TimeInterval
 
@@ -64,10 +65,28 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                _ = self?.teardown()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    _ = self?.teardown()
+                }
+            } else {
+                Task { @MainActor in
+                    _ = self?.teardown()
+                }
             }
         }
+    }
+
+    /// Marks a single branch/invocation `cancellationId` as cancelled without killing sibling branches (`EXT-A4`).
+    func cancelBranch(cancellationId: String) {
+        cancelledRunIds.insert(cancellationId)
+    }
+
+    private static func scrubSecrets(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "sk-[A-Za-z0-9_-]{8,}", with: "[REDACTED_SECRET]", options: .regularExpression)
+            .replacingOccurrences(of: "pss1\\.[A-Za-z0-9._-]+", with: "[REDACTED_SECRET]", options: .regularExpression)
+            .replacingOccurrences(of: "(?i)bearer\\s+[A-Za-z0-9._~+/=-]+", with: "Bearer [REDACTED_SECRET]", options: .regularExpression)
     }
 
     deinit {
@@ -203,9 +222,29 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         stagedPaths: [String] = ["AGENTS.md", "README.md", "package.json"],
         writablePrefixes: [String] = ["fenix-", "out/"],
         args: [String] = [],
-        commitOnSuccess: Bool = true
+        commitOnSuccess: Bool = true,
+        explicitBranchId: String? = nil,
+        cancellationId: String? = nil,
+        initSliceMs: Int32 = 2_000,
+        initFuel: Int64 = 500_000,
+        callSliceMs: Int32 = 10_000,
+        callFuel: Int64 = 5_000_000,
+        dumpOnTrap: Bool = false
     ) async throws -> ExecutionResult {
         let t0 = CFAbsoluteTimeGetCurrent()
+
+        // 0. Validate dual init/call budgets via `#authority fenix-ns-policy.coax` (`EXT-A2`: init illegal without call)
+        let budgetStatus = fenix_tassadar_validate_budgets(initSliceMs, initFuel, callSliceMs, callFuel)
+        guard budgetStatus == 0 else {
+            throw NSError(
+                domain: "MobileWasmSandbox",
+                code: Int(budgetStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Invalid dual WASI budgets (status=\(budgetStatus))"]
+            )
+        }
+        if let cid = cancellationId, cancelledRunIds.remove(cid) != nil {
+            throw CancellationError()
+        }
 
         // 1. Verify signature, SHA-256, maxArtifactBytes, and load-time exports BEFORE waking WebView
         let verified = try WasmCartridgeStore.verifyCartridge(
@@ -219,11 +258,14 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         // 2. Lazily allocate hidden nonPersistent WKWebView (0 WebViews prior to this call)
         let (wv, handler) = try await ensureWebViewReady()
 
-        // 3. Fork isolated in-memory cowfs branch
-        let branchId = "wasi-\(UUID().uuidString.prefix(8))"
-        try workspace.forkBranch(branchId)
+        // 3. Fork isolated in-memory cowfs branch (or use caller-provided isolated branch)
+        let ownsBranch = (explicitBranchId == nil)
+        let branchId = explicitBranchId ?? "wasi-\(UUID().uuidString.prefix(8))"
+        if ownsBranch {
+            try workspace.forkBranch(branchId)
+        }
 
-        // 4. Build zero-SAB `CSHM` binary slots (`psionic-sandbox://shm/wasm` & `psionic-sandbox://shm/cowfs`)
+        // 4. Build zero-SAB `CSHM` v1 binary slots (`psionic-sandbox://shm/wasm-<gen>` & `cowfs-<gen>`)
         var snapshotFiles: [String: String] = [:]
         for rel in stagedPaths {
             if let content = workspace.readFile(rel, branchId: branchId) {
@@ -231,35 +273,54 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
             }
         }
         let cowfsJson = try JSONSerialization.data(
-            withJSONObject: ["files": snapshotFiles, "args": [cartridgeId] + args],
+            withJSONObject: [
+                "files": snapshotFiles,
+                "args": [cartridgeId] + args,
+                "initSliceMs": Int(initSliceMs),
+                "callSliceMs": Int(callSliceMs)
+            ],
             options: []
         )
 
         slotGeneration &+= 1
         let gen = slotGeneration
-        handler.putCshmSlot(slotId: "wasm", generation: gen, payload: verified.wasmBytes)
-        handler.putCshmSlot(slotId: "cowfs", generation: gen, payload: cowfsJson)
+        let wasmSlotId = "wasm-\(gen)"
+        let cowfsSlotId = "cowfs-\(gen)"
+        handler.putCshmSlot(slotId: wasmSlotId, aliasId: "wasm", generation: gen, payload: verified.wasmBytes)
+        handler.putCshmSlot(slotId: cowfsSlotId, aliasId: "cowfs", generation: gen, payload: cowfsJson)
         defer {
-            handler.clearSlot(slotId: "wasm")
-            handler.clearSlot(slotId: "cowfs")
+            handler.clearSlot(slotId: wasmSlotId)
+            handler.clearSlot(slotId: cowfsSlotId)
+        }
+
+        if let cid = cancellationId, cancelledRunIds.remove(cid) != nil || Task.isCancelled {
+            if ownsBranch { _ = workspace.discardBranch(branchId) }
+            throw CancellationError()
         }
 
         // 5. Execute inside OMG-JIT WASI runtime via `psionic-sandbox://shm/` CSHM loaders
         let jsCall = """
-        return await window.__fenixRunWasiFromCshm(wasmUrl, cowfsUrl);
+        return await window.__fenixRunWasiFromCshm(wasmSlot, wasmUrl, cowfsSlot, cowfsUrl);
         """
         let rawResp = try await wv.callAsyncJavaScript(
             jsCall,
             arguments: [
-                "wasmUrl": "\(Self.schemeName)://shm/wasm?gen=\(gen)&loader=js",
-                "cowfsUrl": "\(Self.schemeName)://shm/cowfs?gen=\(gen)&loader=js"
+                "wasmSlot": wasmSlotId,
+                "wasmUrl": "\(Self.schemeName)://shm/\(wasmSlotId)?gen=\(gen)&loader=js",
+                "cowfsSlot": cowfsSlotId,
+                "cowfsUrl": "\(Self.schemeName)://shm/\(cowfsSlotId)?gen=\(gen)&loader=js"
             ],
             in: nil,
             contentWorld: .page
         )
 
+        if let cid = cancellationId, cancelledRunIds.remove(cid) != nil || Task.isCancelled {
+            if ownsBranch { _ = workspace.discardBranch(branchId) }
+            throw CancellationError()
+        }
+
         guard let dict = rawResp as? [String: Any] else {
-            _ = workspace.discardBranch(branchId)
+            if ownsBranch { _ = workspace.discardBranch(branchId) }
             return ExecutionResult(
                 ok: false,
                 exitCode: 1,
@@ -277,16 +338,17 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         let ok = (dict["ok"] as? Bool) ?? false
         let exitCode = (dict["exitCode"] as? Int) ?? (ok ? 0 : 1)
         let stdout = (dict["stdout"] as? String) ?? ""
-        let stderr = (dict["stderr"] as? String) ?? ""
+        let rawStderr = (dict["stderr"] as? String) ?? ""
+        let stderr = dumpOnTrap ? Self.scrubSecrets(rawStderr) : rawStderr
         let trapKind = dict["trapKind"] as? String
 
         if !ok {
-            _ = workspace.discardBranch(branchId)
+            if ownsBranch { _ = workspace.discardBranch(branchId) }
             return ExecutionResult(
                 ok: false,
                 exitCode: exitCode,
                 stdout: stdout,
-                stderr: stderr,
+                stderr: Self.scrubSecrets(stderr),
                 branchId: branchId,
                 writtenPaths: [],
                 deletedPaths: [],
@@ -405,28 +467,28 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
 private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
     private struct SlotRecord {
         let generation: UInt64
+        let byteLength: Int
         let framedCshm: Data
     }
 
     private let lock = NSLock()
     private var slots: [String: SlotRecord] = [:]
 
-    func putCshmSlot(slotId: String, generation: UInt64, payload: Data) {
-        // 32-byte CSHM header: "CSHM" (4B) | ver u32(1) | gen u64 LE | payloadLen u64 LE | reserved u64(0)
-        var frame = Data(capacity: MobileWasmSandboxHost.cshmHeaderBytes + payload.count)
-        frame.append(MobileWasmSandboxHost.cshmMagic)
-        var ver: UInt32 = UInt32(1).littleEndian
-        frame.append(Data(bytes: &ver, count: 4))
-        var gen = generation.littleEndian
-        frame.append(Data(bytes: &gen, count: 8))
-        var len = UInt64(payload.count).littleEndian
-        frame.append(Data(bytes: &len, count: 8))
-        var reserved: UInt64 = 0
-        frame.append(Data(bytes: &reserved, count: 8))
-        frame.append(payload)
+    func putCshmSlot(slotId: String, aliasId: String? = nil, generation: UInt64, payload: Data) {
+        // Canonical 32-byte CoalesceBinaryPort CSHM v1 frame (`oa.coalesce.shm.v1` + FNV-1a CRC)
+        let frame = (try? FenixHttpfsSyncClient.encodeCshmFrame(
+            payload: payload,
+            generation: max(1, generation),
+            dtype: 0,
+            flags: FenixHttpfsSyncClient.cshmFlagPayloadCrc
+        )) ?? Data()
+        let record = SlotRecord(generation: generation, byteLength: payload.count, framedCshm: frame)
 
         lock.lock()
-        slots[slotId] = SlotRecord(generation: generation, framedCshm: frame)
+        slots[slotId] = record
+        if let aliasId {
+            slots[aliasId] = record
+        }
         lock.unlock()
     }
 
@@ -469,19 +531,38 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
             let rec = slots[slotId]
             lock.unlock()
 
-            guard let rec, reqGen == nil || reqGen == rec.generation else {
+            guard let rec else {
                 respond(task: urlSchemeTask, url: url, status: 404, mime: "text/plain", data: Data("Slot Not Found".utf8))
                 return
             }
+            if let reqGen, reqGen != rec.generation {
+                respond(
+                    task: urlSchemeTask,
+                    url: url,
+                    status: 409,
+                    mime: "text/plain",
+                    data: Data("Stale CSHM Generation".utf8),
+                    extraHeaders: ["X-Coalesce-Shm-Active-Gen": "\(rec.generation)"]
+                )
+                return
+            }
+
+            let shmHeaders: [String: String] = [
+                "X-Coalesce-Shm-Version": "1",
+                "X-Coalesce-Shm-Gen": "\(rec.generation)",
+                "X-Coalesce-Shm-Dtype": "0",
+                "X-Coalesce-Shm-Flags": "4",
+                "X-Coalesce-Shm-Byte-Length": "\(rec.byteLength)"
+            ]
 
             if loader == "js" {
                 // Delivered over script-src psionic-sandbox: so CSP `connect-src 'none'` stays 100% intact!
-                // Carries the exact 32-byte CSHM framed bytes and verifies CSHM magic on the guest side.
+                // Carries the exact 32-byte CoalesceBinaryPort CSHM v1 framed bytes and verifies FNV-1a CRC on the guest side.
                 let b64 = rec.framedCshm.base64EncodedString()
                 let js = "window.__fenixReceiveCshm('\(slotId)', '\(b64)');\n"
-                respond(task: urlSchemeTask, url: url, status: 200, mime: "application/javascript; charset=utf-8", data: Data(js.utf8))
+                respond(task: urlSchemeTask, url: url, status: 200, mime: "application/javascript; charset=utf-8", data: Data(js.utf8), extraHeaders: shmHeaders)
             } else {
-                respond(task: urlSchemeTask, url: url, status: 200, mime: "application/octet-stream", data: rec.framedCshm)
+                respond(task: urlSchemeTask, url: url, status: 200, mime: "application/octet-stream", data: rec.framedCshm, extraHeaders: shmHeaders)
             }
             return
         }
@@ -490,13 +571,21 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 
-    private func respond(task: any WKURLSchemeTask, url: URL, status: Int, mime: String, data: Data) {
-        let headers: [String: String] = [
+    private func respond(
+        task: any WKURLSchemeTask,
+        url: URL,
+        status: Int,
+        mime: String,
+        data: Data,
+        extraHeaders: [String: String] = [:]
+    ) {
+        var headers: [String: String] = [
             "Content-Type": mime,
             "Content-Length": "\(data.count)",
             "Cache-Control": "no-store",
             "Content-Security-Policy": MobileWasmSandboxHost.strictCspHeader
         ]
+        for (k, v) in extraHeaders { headers[k] = v }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         task.didReceive(response)
         task.didReceive(data)
@@ -518,17 +607,33 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
       const enc = new TextEncoder();
       const pendingSlots = new Map();
 
+      function fnv1a32Step(seed, u8) {
+        let h = seed >>> 0;
+        for (let i = 0; i < u8.byteLength; i++) {
+          h = Math.imul((h ^ u8[i]) >>> 0, 0x01000193) >>> 0;
+        }
+        return h >>> 0;
+      }
+
       window.__fenixReceiveCshm = function(slotId, b64) {
         const bin = atob(b64);
         const frame = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) frame[i] = bin.charCodeAt(i);
-        // Verify 32-byte CSHM header magic ("CSHM") and payload length
+        // Verify canonical 32-byte CoalesceBinaryPort CSHM v1 header ("CSHM", version=1, u32 byteLength, FNV-1a CRC)
         if (frame.length < 32 || frame[0] !== 0x43 || frame[1] !== 0x53 || frame[2] !== 0x48 || frame[3] !== 0x4d) {
           throw new Error("invalid_cshm_magic");
         }
         const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-        const payloadLen = Number(dv.getBigUint64(16, true));
+        const ver = dv.getUint16(4, true);
+        if (ver !== 1) throw new Error("invalid_cshm_version");
+        const flags = dv.getUint8(7);
+        const payloadLen = dv.getUint32(16, true);
+        if (frame.byteLength !== 32 + payloadLen) throw new Error("invalid_cshm_length");
+        const wantCrc = dv.getUint32(20, true);
         const payload = frame.subarray(32, 32 + payloadLen);
+        let gotCrc = fnv1a32Step(0x811c9dc5, frame.subarray(0, 20));
+        if ((flags & 4) !== 0) gotCrc = fnv1a32Step(gotCrc, payload);
+        if ((gotCrc >>> 0) !== (wantCrc >>> 0)) throw new Error("invalid_cshm_crc");
         const waiter = pendingSlots.get(slotId);
         if (waiter) {
           pendingSlots.delete(slotId);
@@ -550,11 +655,11 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         });
       }
 
-      window.__fenixRunWasiFromCshm = async function(wasmUrl, cowfsUrl) {
+      window.__fenixRunWasiFromCshm = async function(wasmSlot, wasmUrl, cowfsSlot, cowfsUrl) {
         try {
           const [wasmBytes, cowfsBytes] = await Promise.all([
-            loadCshmSlot("wasm", wasmUrl),
-            loadCshmSlot("cowfs", cowfsUrl)
+            loadCshmSlot(wasmSlot, wasmUrl),
+            loadCshmSlot(cowfsSlot, cowfsUrl)
           ]);
           const snap = JSON.parse(dec.decode(cowfsBytes));
           const initialFiles = snap.files || {};

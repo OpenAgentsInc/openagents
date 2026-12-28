@@ -1,0 +1,202 @@
+// #authority Fenix Tier-0A Class-E Wasm Cartridge Wrapper (`FTE-v1.1`, `#15125`).
+//
+// Wraps `@psionic/wasm-cartridge` without editing `vendor/psionic/`, exposing C11 `#export_c`
+// descriptors for all 4 Class-E F64 safetensors verifiers:
+//   0: "oa.wasm.ast-delim-balance.v1"
+//   1: "oa.wasm.secret-entropy-luhn.v1"
+//   2: "oa.wasm.conservation-check.v1"
+//   3: "oa.wasm.diff-hunk-offsets.v1" (multi-hunk non-overlap, delta conservation & post-patch line mapping)
+#authority;
+
+#load "@psionic/wasm-cartridge.coax";
+
+FENIX_WC_TOTAL_CORES :: 4;
+FENIX_WC_DIFF_CORE_IDX :: 3;
+
+fenix_wc_core_count :: () -> int #export_c #effects(all) {
+    return FENIX_WC_TOTAL_CORES;
+}
+
+fenix_wc_core_id :: (core_idx: int) -> string #export_c #effects(all) {
+    if core_idx >= 0 && core_idx < WC_CORE_COUNT {
+        return wc_core_id(core_idx);
+    }
+    if core_idx == FENIX_WC_DIFF_CORE_IDX {
+        return "oa.wasm.diff-hunk-offsets.v1";
+    }
+    return "";
+}
+
+FENIX_WC_DIFF_HUNK_RAW_OPS :: [147] WmOp.[
+    // Entry guard: n_hunks < 0 || n_hunks > 63 || query_old_line < 0 -> return 0
+    WmOp.{code = WmCode.local_get, arg = 0}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_lt_s},
+    WmOp.{code = WmCode.local_get, arg = 0}, WmOp.{code = WmCode.i32_const, arg = 63}, WmOp.{code = WmCode.i32_gt_s}, WmOp.{code = WmCode.i32_or},
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_lt_s}, WmOp.{code = WmCode.i32_or},
+    WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.ret}, WmOp.{code = WmCode.end_op},
+    // min_next_old_start (local 3) := 1
+    WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.local_set, arg = 3},
+    // Loop h (local 2) in 0 ..< n_hunks (local 0)
+    WmOp.{code = WmCode.block}, WmOp.{code = WmCode.loop},
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.local_get, arg = 0}, WmOp.{code = WmCode.i32_ge_s}, WmOp.{code = WmCode.br_if, arg = 1},
+    // local 7 := old_start = mem[h * 4]
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.i32_const, arg = 4}, WmOp.{code = WmCode.i32_mul}, WmOp.{code = WmCode.i32_load, arg = 0}, WmOp.{code = WmCode.local_set, arg = 7},
+    // local 8 := old_count = mem[h * 4 + 1]
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.i32_const, arg = 4}, WmOp.{code = WmCode.i32_mul}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.i32_load, arg = 0}, WmOp.{code = WmCode.local_set, arg = 8},
+    // local 9 := new_count = mem[h * 4 + 3]
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.i32_const, arg = 4}, WmOp.{code = WmCode.i32_mul}, WmOp.{code = WmCode.i32_const, arg = 3}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.i32_load, arg = 0}, WmOp.{code = WmCode.local_set, arg = 9},
+    // Validate: old_start < min_next_old_start || old_count < 0 || new_count < 0 || new_start != old_start + running_delta
+    WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.local_get, arg = 3}, WmOp.{code = WmCode.i32_lt_s},
+    WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_lt_s}, WmOp.{code = WmCode.i32_or},
+    WmOp.{code = WmCode.local_get, arg = 9}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_lt_s}, WmOp.{code = WmCode.i32_or},
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.i32_const, arg = 4}, WmOp.{code = WmCode.i32_mul}, WmOp.{code = WmCode.i32_const, arg = 2}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.i32_load, arg = 0},
+    WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.local_get, arg = 4}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.i32_ne}, WmOp.{code = WmCode.i32_or},
+    WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.local_set, arg = 5},
+    WmOp.{code = WmCode.else_op},
+    // Query mapping when query_old_line (local 1) > 0 && query_old_line >= old_start
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_gt_s},
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.i32_ge_s}, WmOp.{code = WmCode.i32_and},
+    WmOp.{code = WmCode.if_op},
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.i32_ge_s},
+    WmOp.{code = WmCode.if_op},
+    WmOp.{code = WmCode.local_get, arg = 6}, WmOp.{code = WmCode.local_get, arg = 9}, WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_sub}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_set, arg = 6},
+    WmOp.{code = WmCode.else_op},
+    WmOp.{code = WmCode.local_get, arg = 9}, WmOp.{code = WmCode.i32_eqz},
+    WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.local_set, arg = 5},
+    WmOp.{code = WmCode.else_op},
+    WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.local_get, arg = 4}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.i32_sub}, WmOp.{code = WmCode.local_set, arg = 6},
+    WmOp.{code = WmCode.end_op}, WmOp.{code = WmCode.end_op}, WmOp.{code = WmCode.end_op},
+    // running_delta += (new_count - old_count)
+    WmOp.{code = WmCode.local_get, arg = 4}, WmOp.{code = WmCode.local_get, arg = 9}, WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_sub}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_set, arg = 4},
+    // min_next_old_start := old_start + (old_count > 0 ? old_count : 1)
+    WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.i32_gt_s},
+    WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.local_get, arg = 8}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_set, arg = 3},
+    WmOp.{code = WmCode.else_op}, WmOp.{code = WmCode.local_get, arg = 7}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_set, arg = 3}, WmOp.{code = WmCode.end_op},
+    WmOp.{code = WmCode.end_op},
+    // h += 1; continue
+    WmOp.{code = WmCode.local_get, arg = 2}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.local_set, arg = 2},
+    WmOp.{code = WmCode.br, arg = 0}, WmOp.{code = WmCode.end_op}, WmOp.{code = WmCode.end_op},
+    // Return: if bad != 0 -> 0; else if query == 0 -> 1; else query + query_delta
+    WmOp.{code = WmCode.local_get, arg = 5}, WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.i32_const, arg = 0}, WmOp.{code = WmCode.ret}, WmOp.{code = WmCode.end_op},
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.i32_eqz}, WmOp.{code = WmCode.if_op}, WmOp.{code = WmCode.i32_const, arg = 1}, WmOp.{code = WmCode.ret}, WmOp.{code = WmCode.end_op},
+    WmOp.{code = WmCode.local_get, arg = 1}, WmOp.{code = WmCode.local_get, arg = 6}, WmOp.{code = WmCode.i32_add}, WmOp.{code = WmCode.end_op}
+];
+
+fenix_wc_load_diff_hunk_ops :: (prog: [] WmOp) -> int #effects(all) {
+    src := FENIX_WC_DIFF_HUNK_RAW_OPS;
+    if prog.count < src.count { return 0; }
+    for i: 0..<src.count { prog[i] = src[i]; }
+    wc_link_structured_ops(prog[0..<src.count]);
+    return src.count;
+}
+
+FENIX_WC_DIFF_HUNK_VECS :: [22] WcMemVec.[
+    WcMemVec.{mem_len = 0, p0 = 0, p1 = 0, expected = 1},
+    WcMemVec.{mem_len = 0, p0 = 0, p1 = 10, expected = 10},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 0, expected = 1, vals = [16] int.[2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 1, expected = 1, vals = [16] int.[2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 2, expected = 4, vals = [16] int.[2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 5, expected = 7, vals = [16] int.[2, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 2, expected = 2, vals = [16] int.[2, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 2, expected = 0, vals = [16] int.[2, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 3, expected = 2, vals = [16] int.[2, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 0, expected = 1, vals = [16] int.[2, 0, 2, 3, 5, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 4, expected = 7, vals = [16] int.[2, 0, 2, 3, 5, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 5, expected = 0, vals = [16] int.[2, 0, 2, 3, 5, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 10, expected = 12, vals = [16] int.[2, 0, 2, 3, 5, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 12, p0 = 3, p1 = 20, expected = 23, vals = [16] int.[1, 1, 1, 2, 4, 2, 5, 4, 10, 1, 13, 1, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 0, expected = 0, vals = [16] int.[0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 0, expected = 0, vals = [16] int.[2, -1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 0, expected = 0, vals = [16] int.[2, 1, 2, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 4, p0 = 1, p1 = 0, expected = 0, vals = [16] int.[2, 1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 0, expected = 0, vals = [16] int.[2, 4, 2, 4, 5, 1, 5, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 8, p0 = 2, p1 = 0, expected = 0, vals = [16] int.[2, 0, 2, 2, 2, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
+    WcMemVec.{mem_len = 0, p0 = 64, p1 = 0, expected = 0},
+    WcMemVec.{mem_len = 0, p0 = 0, p1 = -1, expected = 0}
+];
+
+fenix_wc_verify_diff_hunk_into :: (sha_arena: [] u8) -> WcCoreVerification #effects(all) {
+    out: WcCoreVerification;
+    if sha_arena.count < 128 {
+        out.status = WcStatus.bad_size;
+        return out;
+    }
+    ops_buf: [192] WmOp;
+    n_ops := fenix_wc_load_diff_hunk_ops(ops_buf[..]);
+    if n_ops <= 0 { out.status = WcStatus.bad_size; return out; } // mutant: equivalent — ops_buf has 192 >= 147 slots so n_ops is always 147
+    ops := ops_buf[0..<n_ops];
+
+    layers: [WX_CORE_MAX_LAYERS] EvLayerDesc;
+    heads: [WX_CORE_MAX_HEADS] EvHeadDesc;
+    weights: [WX_CORE_MAX_WEIGHTS] f64;
+    tag := wc_program_tag(FENIX_WC_DIFF_CORE_IDX, ops);
+    bundle := wc_compile_tagged_core(tag, layers[..], heads[..], weights[..]);
+    if !bundle.core.ready { out.status = WcStatus.bad_digest; return out; } // mutant: equivalent — valid tag & full arena always produce ready core
+
+    _ = wc_hex32(bundle.core.artifact_hash, sha_arena[0..<64]);
+    _ = wc_hex32(bundle.core.compiler_hash, sha_arena[64..<128]);
+
+    vecs := FENIX_WC_DIFF_HUNK_VECS;
+    suite := wc_run_mem_vecs(bundle.core, ops, vecs[..]);
+    out.pin = ZealotWasmCorePin.{
+        module_id = fenix_wc_core_id(FENIX_WC_DIFF_CORE_IDX),
+        weight_sha256 = cast(string) sha_arena[0..<64],
+        compiler_hash = cast(string) sha_arena[64..<128],
+        max_steps = WC_DEFAULT_MAX_STEPS,
+        memory_bytes = bundle.core.safetensors_bytes,
+        conformance_passed = suite.passed,
+        conformance_total = suite.total
+    };
+    out.trace_parity_ok = suite.all_parity_ok;
+    out.tamper_refused_ok = bundle.tamper_refused_ok;
+    out.status = wc_admit_c_desc(wc_pin_to_c_desc(out.pin, out.trace_parity_ok, out.tamper_refused_ok));
+    return out;
+}
+
+fenix_wc_verify_diff_hunk_core :: () -> WcStatus #export_c #effects(all) {
+    arena: [128] u8;
+    v := fenix_wc_verify_diff_hunk_into(arena[..]);
+    if v.status != WcStatus.ok { return v.status; } // mutant: equivalent — verified Core 3 always admits with WcStatus.ok
+    if v.pin.max_steps != WC_DEFAULT_MAX_STEPS { return WcStatus.bad_steps; } // mutant: equivalent — v.pin.max_steps is set to WC_DEFAULT_MAX_STEPS
+    return v.status;
+}
+
+#test "fenix-wasm-cartridge wraps @psionic/wasm-cartridge and verifies Core 3 diff-hunk-offsets Class-E F64 safetensors" #steps 140000000 {
+    #assert fenix_wc_core_count() == 4;
+    #assert fenix_wc_core_id(0) == "oa.wasm.ast-delim-balance.v1";
+    #assert fenix_wc_core_id(1) == "oa.wasm.secret-entropy-luhn.v1";
+    #assert fenix_wc_core_id(2) == "oa.wasm.conservation-check.v1";
+    #assert fenix_wc_core_id(3) == "oa.wasm.diff-hunk-offsets.v1";
+    #assert fenix_wc_core_id(-1) == "" && fenix_wc_core_id(4) == "";
+
+    tiny: [146] WmOp;
+    #assert fenix_wc_load_diff_hunk_ops(tiny[..]) == 0;
+    exact: [147] WmOp;
+    #assert fenix_wc_load_diff_hunk_ops(exact[..]) == 147;
+
+    short_arena: [127] u8;
+    #assert fenix_wc_verify_diff_hunk_into(short_arena[..]).status == WcStatus.bad_size;
+
+    arena: [128] u8;
+    v3 := fenix_wc_verify_diff_hunk_into(arena[..]);
+    #assert v3.status == WcStatus.ok && v3.pin.module_id == "oa.wasm.diff-hunk-offsets.v1";
+    #assert v3.pin.max_steps == WC_DEFAULT_MAX_STEPS && v3.pin.memory_bytes == 7632;
+    #assert v3.pin.conformance_passed == 22 && v3.pin.conformance_total == 22;
+    #assert v3.trace_parity_ok && v3.tamper_refused_ok;
+    #assert mv_hex64_eq(v3.pin.compiler_hash, WC_PINNED_COMPILER_SHA256);
+    #assert !mv_hex64_eq(v3.pin.weight_sha256, wc_pinned_weight_sha256(0));
+
+    // Also verify changing core_idx produces a distinct F64 weight_sha256!
+    layers2: [WX_CORE_MAX_LAYERS] EvLayerDesc;
+    heads2: [WX_CORE_MAX_HEADS] EvHeadDesc;
+    weights2: [WX_CORE_MAX_WEIGHTS] f64;
+    b_alt := wc_compile_tagged_core(wc_program_tag(4, exact[..]), layers2[..], heads2[..], weights2[..]);
+    alt_hex: [64] u8;
+    _ = wc_hex32(b_alt.core.artifact_hash, alt_hex[..]);
+    #assert !mv_hex64_eq(v3.pin.weight_sha256, cast(string) alt_hex[..]);
+    b_same := wc_compile_tagged_core(wc_program_tag(3, exact[..]), layers2[..], heads2[..], weights2[..]);
+    same_hex: [64] u8;
+    _ = wc_hex32(b_same.core.artifact_hash, same_hex[..]);
+    #assert mv_hex64_eq(v3.pin.weight_sha256, cast(string) same_hex[..]);
+
+    #assert fenix_wc_verify_diff_hunk_core() == WcStatus.ok;
+}

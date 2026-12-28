@@ -12,17 +12,72 @@
  */
 import crypto from "node:crypto"
 import type http from "node:http"
+import {
+  CSHM_DTYPE_U8,
+  CSHM_FLAG_PAYLOAD_CRC,
+  CSHM_MAX_SLOT_BYTES,
+  decodeCoalesceShmFrame,
+  encodeCoalesceShmFrame,
+  isValidCoalesceShmSlotId,
+  type DecodedCoalesceShmFrame
+} from "@openagentsinc/coalesce/CoalesceBinaryPort.ts"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import {
-  FenixCowfsWorkspace,
-  FenixNamespace,
-  fenixNsPathSafe
-} from "../fenix/index.ts"
+import { FenixCowfsWorkspace } from "../fenix/fenixCowfs.ts"
+import { FenixNamespace, fenixNsPathSafe } from "../fenix/fenixPolicy.ts"
 import { verifyServerBearerToken } from "./pairingAuth.ts"
 
 export const FENIX_HTTPFS_BOUNDARY = "fenix-httpfs-v1"
+export const FENIX_HTTPFS_CSHM_MIME = "application/x-coalesce-cshm"
 export const FENIX_HTTPFS_MAX_TAR_BYTES = 32 * 1024 * 1024
+
+export function encodeHttpfsCshmFrame(payload: Uint8Array, generation = 1n): Uint8Array {
+  return encodeCoalesceShmFrame({
+    dtype: CSHM_DTYPE_U8,
+    flags: CSHM_FLAG_PAYLOAD_CRC,
+    generation: generation >= 1n ? generation : 1n,
+    payload
+  })
+}
+
+export function decodeHttpfsCshmFrame(frame: Uint8Array): DecodedCoalesceShmFrame | null {
+  return decodeCoalesceShmFrame(frame)
+}
+
+function buildHttpfsCshmHeaders(payloadByteLength: number, generation: bigint): Record<string, string> {
+  return {
+    "x-coalesce-shm-version": "1",
+    "x-coalesce-shm-gen": generation.toString(10),
+    "x-coalesce-shm-dtype": String(CSHM_DTYPE_U8),
+    "x-coalesce-shm-flags": String(CSHM_FLAG_PAYLOAD_CRC),
+    "x-coalesce-shm-byte-length": String(payloadByteLength)
+  }
+}
+
+function hasUnsafeRawUrlTraversal(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  const qIdx = rawUrl.indexOf("?")
+  const rawPathPart = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+  if (rawPathPart.includes("\0") || rawPathPart.includes("\\")) return true
+  let decoded = rawPathPart
+  try {
+    decoded = decodeURIComponent(rawPathPart)
+  } catch {
+    return true
+  }
+  if (decoded.includes("\0") || decoded.includes("\\")) return true
+  for (const seg of decoded.split("/")) {
+    if (seg === "." || seg === "..") return true
+  }
+  return false
+}
+
+function isPrefixReadableInNamespace(namespace: FenixNamespace, cleanPrefix: string): boolean {
+  if (!cleanPrefix) return true
+  if (namespace.resolve(cleanPrefix, false).status === "ok") return true
+  const prefixSlash = `${cleanPrefix}/`
+  return namespace.listMounts().some((m) => m.dstPrefix.startsWith(prefixSlash))
+}
 
 export interface FenixTarPatchEntry {
   readonly kind: "write" | "delete" | "rename"
@@ -314,10 +369,12 @@ export function encodeHttpfsMultipartTree(
   workspace: FenixCowfsWorkspace,
   prefix = "",
   branchId?: string,
-  boundary = FENIX_HTTPFS_BOUNDARY
+  boundary = FENIX_HTTPFS_BOUNDARY,
+  namespace?: FenixNamespace
 ): Uint8Array {
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "")
   const allPaths = workspace.listPaths(branchId).filter((p) => {
+    if (namespace && namespace.resolve(p, false).status !== "ok") return false
     if (!cleanPrefix) return true
     return p === cleanPrefix || p.startsWith(`${cleanPrefix}/`)
   })
@@ -515,20 +572,90 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
       return
     }
 
+    if (hasUnsafeRawUrlTraversal(req.url)) {
+      res.writeHead(403, { "content-type": "application/json" })
+      res.end(JSON.stringify({ ok: false, error: "Unsafe path traversal in request URL" }))
+      return
+    }
+
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
     const pathname = url.pathname
+
+    // GET /api/fenix/fs/shm/<slotId>?gen=<u64> (CoalesceBinaryPort CSHM binary slot endpoint)
+    if (req.method === "GET" && pathname.startsWith("/api/fenix/fs/shm/")) {
+      const slotId = decodeURIComponent(pathname.slice("/api/fenix/fs/shm/".length))
+      if (!isValidCoalesceShmSlotId(slotId) || (slotId !== "tree" && slotId !== "dir")) {
+        res.writeHead(404, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: false, error: "CSHM slot not found" }))
+        return
+      }
+      const activeGen = 1n
+      const reqGenRaw = url.searchParams.get("gen")
+      if (reqGenRaw !== null) {
+        if (!/^[0-9]+$/.test(reqGenRaw) || BigInt(reqGenRaw) !== activeGen) {
+          res.writeHead(409, {
+            "content-type": "application/json",
+            "x-coalesce-shm-active-gen": activeGen.toString(10)
+          })
+          res.end(JSON.stringify({ ok: false, error: "Stale CSHM generation" }))
+          return
+        }
+      }
+      const treePayload = encodeHttpfsMultipartTree(
+        options.workspace,
+        "",
+        undefined,
+        FENIX_HTTPFS_BOUNDARY,
+        options.namespace
+      )
+      const cshm = encodeHttpfsCshmFrame(treePayload, activeGen)
+      res.writeHead(200, {
+        "content-type": FENIX_HTTPFS_CSHM_MIME,
+        "content-length": String(cshm.byteLength),
+        "cache-control": "no-store",
+        "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+        ...buildHttpfsCshmHeaders(treePayload.byteLength, activeGen)
+      })
+      res.end(Buffer.from(cshm))
+      return
+    }
 
     // GET /api/fenix/fs/dir or GET /api/fenix/fs/dir/<prefix>
     if (req.method === "GET" && (pathname === "/api/fenix/fs/dir" || pathname.startsWith("/api/fenix/fs/dir/"))) {
       const rawPrefix = pathname.length > "/api/fenix/fs/dir/".length
         ? decodeURIComponent(pathname.slice("/api/fenix/fs/dir/".length))
         : ""
-      if (rawPrefix.length > 0 && fenixNsPathSafe(rawPrefix) !== "ok") {
+      if (
+        rawPrefix.length > 0 &&
+        (fenixNsPathSafe(rawPrefix) !== "ok" || !isPrefixReadableInNamespace(options.namespace, rawPrefix))
+      ) {
         res.writeHead(403, { "content-type": "application/json" })
-        res.end(JSON.stringify({ ok: false, error: "Unsafe directory prefix" }))
+        res.end(JSON.stringify({ ok: false, error: "Unsafe or unmounted directory prefix" }))
         return
       }
-      const body = encodeHttpfsMultipartTree(options.workspace, rawPrefix)
+      const body = encodeHttpfsMultipartTree(
+        options.workspace,
+        rawPrefix,
+        undefined,
+        FENIX_HTTPFS_BOUNDARY,
+        options.namespace
+      )
+      const acceptHdr = typeof req.headers.accept === "string" ? req.headers.accept.toLowerCase() : ""
+      const wantCshm = url.searchParams.get("framed") === "cshm" || acceptHdr.includes(FENIX_HTTPFS_CSHM_MIME)
+      if (wantCshm && body.byteLength <= CSHM_MAX_SLOT_BYTES) {
+        const genRaw = url.searchParams.get("gen")
+        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : 1n
+        const framed = encodeHttpfsCshmFrame(body, gen)
+        res.writeHead(200, {
+          "content-type": FENIX_HTTPFS_CSHM_MIME,
+          "content-length": String(framed.byteLength),
+          "cache-control": "no-store",
+          "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+          ...buildHttpfsCshmHeaders(body.byteLength, gen)
+        })
+        res.end(Buffer.from(framed))
+        return
+      }
       res.writeHead(200, {
         "content-type": `multipart/mixed; boundary=${FENIX_HTTPFS_BOUNDARY}`,
         "content-length": String(body.byteLength),
@@ -539,15 +666,18 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
       return
     }
 
-    // PATCH /api/fenix/fs/tar
+    // PATCH /api/fenix/fs/tar (accepts raw application/x-tar or CoalesceBinaryPort application/x-coalesce-cshm)
     if (req.method === "PATCH" && pathname === "/api/fenix/fs/tar") {
+      const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"].toLowerCase() : ""
+      const isCshmBody = contentType.includes(FENIX_HTTPFS_CSHM_MIME)
+      const maxWireBytes = FENIX_HTTPFS_MAX_TAR_BYTES + (isCshmBody ? 64 : 0)
       const chunks: Buffer[] = []
       let total = 0
       let aborted = false
       req.on("data", (chunk: Buffer) => {
         if (aborted) return
         total += chunk.byteLength
-        if (total > FENIX_HTTPFS_MAX_TAR_BYTES) {
+        if (total > maxWireBytes) {
           aborted = true
           res.writeHead(413, { "content-type": "application/json" })
           res.end(JSON.stringify({ ok: false, error: "Payload too large" }))
@@ -558,7 +688,17 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
       })
       req.on("end", () => {
         if (aborted) return
-        const tarBytes = new Uint8Array(Buffer.concat(chunks))
+        const wireBytes: Uint8Array = new Uint8Array(Buffer.concat(chunks))
+        let tarBytes: Uint8Array = wireBytes
+        if (isCshmBody) {
+          const decoded = decodeHttpfsCshmFrame(wireBytes)
+          if (!decoded) {
+            res.writeHead(400, { "content-type": "application/json" })
+            res.end(JSON.stringify({ ok: false, error: "Invalid or tampered CoalesceBinaryPort CSHM frame" }))
+            return
+          }
+          tarBytes = decoded.payload
+        }
         const applied = applyFenixTarPatchAtomic({
           workspace: options.workspace,
           namespace: options.namespace,
@@ -586,6 +726,29 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
 
 // ---- Effect v4 Route Integration (`mobileWorkbenchRoutes.ts`) ----
 
+export function createDefaultFenixServerMount(): {
+  readonly workspace: FenixCowfsWorkspace
+  readonly namespace: FenixNamespace
+} {
+  const workspace = new FenixCowfsWorkspace()
+  const namespace = new FenixNamespace()
+  for (const rwDir of [
+    "workspace",
+    "src",
+    "apps",
+    "packages",
+    "docs",
+    "scripts",
+    "tests",
+    "lib",
+    "tmp"
+  ]) {
+    namespace.mount(`rw:${rwDir}`, rwDir)
+  }
+  namespace.mount("ro:readonly", "readonly")
+  return { workspace, namespace }
+}
+
 export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
   readonly corsHeaders: Readonly<Record<string, string>>
   readonly workspace?: FenixCowfsWorkspace | undefined
@@ -593,6 +756,12 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
 }): Effect.Effect<HttpServerResponse.HttpServerResponse | null, never, HttpServerRequest.HttpServerRequest> {
   return Effect.gen(function* () {
     const req = yield* HttpServerRequest.HttpServerRequest
+    if (req.url.includes("/api/fenix/fs/") && hasUnsafeRawUrlTraversal(req.url)) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: "Unsafe path traversal in request URL" },
+        { status: 403, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+      )
+    }
     const url = new URL(req.url, "http://127.0.0.1")
     const pathname = url.pathname
     if (!pathname.startsWith("/api/fenix/fs/")) {
@@ -614,17 +783,86 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
       )
     }
 
+    if (req.method === "GET" && pathname.startsWith("/api/fenix/fs/shm/")) {
+      const slotId = decodeURIComponent(pathname.slice("/api/fenix/fs/shm/".length))
+      if (!isValidCoalesceShmSlotId(slotId) || (slotId !== "tree" && slotId !== "dir")) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "CSHM slot not found" },
+          { status: 404, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+        )
+      }
+      const activeGen = 1n
+      const reqGenRaw = url.searchParams.get("gen")
+      if (reqGenRaw !== null && (!/^[0-9]+$/.test(reqGenRaw) || BigInt(reqGenRaw) !== activeGen)) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "Stale CSHM generation" },
+          {
+            status: 409,
+            headers: {
+              "cache-control": "no-store",
+              "x-coalesce-shm-active-gen": activeGen.toString(10),
+              ...options.corsHeaders
+            }
+          }
+        )
+      }
+      const treePayload = encodeHttpfsMultipartTree(
+        options.workspace,
+        "",
+        undefined,
+        FENIX_HTTPFS_BOUNDARY,
+        options.namespace
+      )
+      const cshm = encodeHttpfsCshmFrame(treePayload, activeGen)
+      return HttpServerResponse.uint8Array(cshm, {
+        status: 200,
+        contentType: FENIX_HTTPFS_CSHM_MIME,
+        headers: {
+          "cache-control": "no-store",
+          "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+          ...buildHttpfsCshmHeaders(treePayload.byteLength, activeGen),
+          ...options.corsHeaders
+        }
+      })
+    }
+
     if (req.method === "GET" && (pathname === "/api/fenix/fs/dir" || pathname.startsWith("/api/fenix/fs/dir/"))) {
       const rawPrefix = pathname.length > "/api/fenix/fs/dir/".length
         ? decodeURIComponent(pathname.slice("/api/fenix/fs/dir/".length))
         : ""
-      if (rawPrefix.length > 0 && fenixNsPathSafe(rawPrefix) !== "ok") {
+      if (
+        rawPrefix.length > 0 &&
+        (fenixNsPathSafe(rawPrefix) !== "ok" || !isPrefixReadableInNamespace(options.namespace, rawPrefix))
+      ) {
         return HttpServerResponse.jsonUnsafe(
-          { ok: false, error: "Unsafe directory prefix" },
+          { ok: false, error: "Unsafe or unmounted directory prefix" },
           { status: 403, headers: { "cache-control": "no-store", ...options.corsHeaders } }
         )
       }
-      const body = encodeHttpfsMultipartTree(options.workspace, rawPrefix)
+      const body = encodeHttpfsMultipartTree(
+        options.workspace,
+        rawPrefix,
+        undefined,
+        FENIX_HTTPFS_BOUNDARY,
+        options.namespace
+      )
+      const acceptHdr = typeof req.headers["accept"] === "string" ? req.headers["accept"].toLowerCase() : ""
+      const wantCshm = url.searchParams.get("framed") === "cshm" || acceptHdr.includes(FENIX_HTTPFS_CSHM_MIME)
+      if (wantCshm && body.byteLength <= CSHM_MAX_SLOT_BYTES) {
+        const genRaw = url.searchParams.get("gen")
+        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : 1n
+        const framed = encodeHttpfsCshmFrame(body, gen)
+        return HttpServerResponse.uint8Array(framed, {
+          status: 200,
+          contentType: FENIX_HTTPFS_CSHM_MIME,
+          headers: {
+            "cache-control": "no-store",
+            "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+            ...buildHttpfsCshmHeaders(body.byteLength, gen),
+            ...options.corsHeaders
+          }
+        })
+      }
       return HttpServerResponse.uint8Array(body, {
         status: 200,
         contentType: `multipart/mixed; boundary=${FENIX_HTTPFS_BOUNDARY}`,
@@ -640,10 +878,22 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
       const arrBuf = yield* req.arrayBuffer.pipe(
         Effect.orElseSucceed(() => new ArrayBuffer(0))
       )
+      const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"].toLowerCase() : ""
+      let tarBytes: Uint8Array = new Uint8Array(arrBuf)
+      if (contentType.includes(FENIX_HTTPFS_CSHM_MIME)) {
+        const decoded = decodeHttpfsCshmFrame(tarBytes)
+        if (!decoded) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: "Invalid or tampered CoalesceBinaryPort CSHM frame" },
+            { status: 400, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+          )
+        }
+        tarBytes = decoded.payload
+      }
       const applied = applyFenixTarPatchAtomic({
         workspace: options.workspace,
         namespace: options.namespace,
-        tarBytes: new Uint8Array(arrBuf)
+        tarBytes
       })
       if (!applied.ok) {
         return HttpServerResponse.jsonUnsafe(

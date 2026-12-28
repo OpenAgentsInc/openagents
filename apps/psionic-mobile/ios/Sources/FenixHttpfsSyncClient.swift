@@ -7,6 +7,127 @@ import Foundation
 /// Shared verbatim across macOS Desktop (`0 WebKit / 0 JSC`) and iOS Mobile (`ServerLinkManager`).
 enum FenixHttpfsSyncClient {
     static let defaultBoundary = "fenix-httpfs-v1"
+    static let cshmMagic: [UInt8] = [0x43, 0x53, 0x48, 0x4D] // "CSHM"
+    static let cshmVersion: UInt16 = 1
+    static let cshmHeaderBytes = 32
+    static let cshmFlagPayloadCrc: UInt8 = 4
+    static let cshmMaxSlotBytes = 67_108_864 // 64 MiB
+
+    struct CshmHeader: Equatable {
+        let version: UInt16
+        let dtype: UInt8
+        let flags: UInt8
+        let generation: UInt64
+        let byteLength: UInt32
+        let fnv1a32: UInt32
+        let dim0: UInt32
+        let dim1: UInt32
+    }
+
+    static func fnv1a32Step(seed: UInt32, bytes: Data) -> UInt32 {
+        var h = seed
+        for b in bytes {
+            h ^= UInt32(b)
+            h = h &* 0x0100_0193
+        }
+        return h
+    }
+
+    static func fnv1a32(_ bytes: Data) -> UInt32 {
+        fnv1a32Step(seed: 0x811C_9DC5, bytes: bytes)
+    }
+
+    /// Encodes a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame (`oa.coalesce.shm.v1`).
+    static func encodeCshmFrame(
+        payload: Data,
+        generation: UInt64 = 1,
+        dtype: UInt8 = 0,
+        flags: UInt8 = cshmFlagPayloadCrc,
+        dim0: UInt32 = 0,
+        dim1: UInt32 = 0
+    ) throws -> Data {
+        guard generation >= 1 else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM generation must be >= 1"])
+        }
+        guard payload.count <= cshmMaxSlotBytes else {
+            throw NSError(domain: "FenixHttpfs", code: 413, userInfo: [NSLocalizedDescriptionKey: "CSHM payload exceeds 64 MiB"])
+        }
+        var header = Data(capacity: cshmHeaderBytes + payload.count)
+        header.append(contentsOf: cshmMagic)
+        var verLE = cshmVersion.littleEndian
+        withUnsafeBytes(of: &verLE) { header.append(contentsOf: $0) }
+        header.append(dtype)
+        header.append(flags & 0x07)
+        var genLE = generation.littleEndian
+        withUnsafeBytes(of: &genLE) { header.append(contentsOf: $0) }
+        var lenLE = UInt32(payload.count).littleEndian
+        withUnsafeBytes(of: &lenLE) { header.append(contentsOf: $0) }
+
+        var crc = fnv1a32(header) // header is currently 20 bytes [0..<20]
+        if (flags & cshmFlagPayloadCrc) != 0 {
+            crc = fnv1a32Step(seed: crc, bytes: payload)
+        }
+        var crcLE = crc.littleEndian
+        withUnsafeBytes(of: &crcLE) { header.append(contentsOf: $0) }
+        var d0LE = dim0.littleEndian
+        withUnsafeBytes(of: &d0LE) { header.append(contentsOf: $0) }
+        var d1LE = dim1.littleEndian
+        withUnsafeBytes(of: &d1LE) { header.append(contentsOf: $0) }
+        header.append(payload)
+        return header
+    }
+
+    /// Decodes and verifies a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame.
+    static func decodeCshmFrame(_ frame: Data) throws -> (header: CshmHeader, payload: Data) {
+        guard frame.count >= cshmHeaderBytes else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Truncated CSHM frame"])
+        }
+        let raw = [UInt8](frame.prefix(cshmHeaderBytes))
+        guard Array(raw[0..<4]) == cshmMagic else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid CSHM magic"])
+        }
+        let version = UInt16(raw[4]) | (UInt16(raw[5]) << 8)
+        guard version == cshmVersion else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unsupported CSHM version \(version)"])
+        }
+        let dtype = raw[6]
+        let flags = raw[7]
+        guard dtype <= 5, flags <= 7 else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid CSHM dtype/flags"])
+        }
+        var gen: UInt64 = 0
+        for b in (0..<8).reversed() { gen = (gen << 8) | UInt64(raw[8 + b]) }
+        guard gen >= 1 else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM generation must be >= 1"])
+        }
+        let byteLen = UInt32(raw[16]) | (UInt32(raw[17]) << 8) | (UInt32(raw[18]) << 16) | (UInt32(raw[19]) << 24)
+        guard Int(byteLen) <= cshmMaxSlotBytes, frame.count == cshmHeaderBytes + Int(byteLen) else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM byteLength mismatch"])
+        }
+        let wantCrc = UInt32(raw[20]) | (UInt32(raw[21]) << 8) | (UInt32(raw[22]) << 16) | (UInt32(raw[23]) << 24)
+        let dim0 = UInt32(raw[24]) | (UInt32(raw[25]) << 8) | (UInt32(raw[26]) << 16) | (UInt32(raw[27]) << 24)
+        let dim1 = UInt32(raw[28]) | (UInt32(raw[29]) << 8) | (UInt32(raw[30]) << 16) | (UInt32(raw[31]) << 24)
+
+        let payload = frame.subdata(in: cshmHeaderBytes..<(cshmHeaderBytes + Int(byteLen)))
+        var gotCrc = fnv1a32(frame.subdata(in: 0..<20))
+        if (flags & cshmFlagPayloadCrc) != 0 {
+            gotCrc = fnv1a32Step(seed: gotCrc, bytes: payload)
+        }
+        guard gotCrc == wantCrc else {
+            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM FNV-1a checksum mismatch"])
+        }
+        let hdr = CshmHeader(
+            version: version,
+            dtype: dtype,
+            flags: flags,
+            generation: gen,
+            byteLength: byteLen,
+            fnv1a32: wantCrc,
+            dim0: dim0,
+            dim1: dim1
+        )
+        return (hdr, payload)
+    }
 
     struct TreeManifest: Decodable, Equatable {
         let fileCount: Int
@@ -175,28 +296,44 @@ enum FenixHttpfsSyncClient {
     static func fetchTree(
         baseURL: URL,
         token: String,
-        prefix: String = ""
+        prefix: String = "",
+        useCshmFraming: Bool = false
     ) async throws -> (manifest: TreeManifest, files: [TreeFile]) {
         let cleanPrefix = prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let endpoint = cleanPrefix.isEmpty
+        var endpoint = cleanPrefix.isEmpty
             ? baseURL.appendingPathComponent("api/fenix/fs/dir")
             : baseURL.appendingPathComponent("api/fenix/fs/dir/\(cleanPrefix)")
+        if useCshmFraming, var comps = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            var q = comps.queryItems ?? []
+            q.append(URLQueryItem(name: "framed", value: "cshm"))
+            comps.queryItems = q
+            if let u = comps.url { endpoint = u }
+        }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "GET"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("multipart/mixed", forHTTPHeaderField: "Accept")
+        req.setValue(useCshmFraming ? "application/x-coalesce-cshm" : "multipart/mixed", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
             throw NSError(domain: "FenixHttpfs", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTPFS GET /dir failed (HTTP \(code))"])
         }
-        return try parseMultipartTree(data)
+        let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let multipartBytes: Data
+        if useCshmFraming || ct.contains("x-coalesce-cshm") {
+            multipartBytes = try decodeCshmFrame(data).payload
+        } else {
+            multipartBytes = data
+        }
+        return try parseMultipartTree(multipartBytes)
     }
 
     static func pushCoWOverlayPatch(
         workspace: RepoPackWorkspace,
         baseURL: URL,
-        token: String
+        token: String,
+        useCshmFraming: Bool = false,
+        generation: UInt64 = 1
     ) async throws -> TarPatchResponse {
         let snap = workspace.snapshotMainOverlayForSync()
         let tarData = try encodeTarPatch(writes: snap.writes, deletes: snap.deletes, renames: snap.renames)
@@ -204,8 +341,14 @@ enum FenixHttpfsSyncClient {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "PATCH"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/x-tar", forHTTPHeaderField: "Content-Type")
-        req.httpBody = tarData
+        if useCshmFraming {
+            req.setValue("application/x-coalesce-cshm", forHTTPHeaderField: "Content-Type")
+            req.setValue("\(generation)", forHTTPHeaderField: "X-Coalesce-Shm-Gen")
+            req.httpBody = try encodeCshmFrame(payload: tarData, generation: generation)
+        } else {
+            req.setValue("application/x-tar", forHTTPHeaderField: "Content-Type")
+            req.httpBody = tarData
+        }
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
