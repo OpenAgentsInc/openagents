@@ -386,8 +386,8 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_complete") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_aborted") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnCompleted") || dw_bytes_eq_str(bytes, e_off, e_len, "Done") {
     st[0].turn_running = 0;
-    if st[0].msg_count > 0 {
-      st[0].msgs[cast(int)st[0].msg_count - 1].flags = st[0].msgs[cast(int)st[0].msg_count - 1].flags & 0xFFFFFFFE;
+    for mi: 0..<cast(int)st[0].msg_count {
+      st[0].msgs[mi].flags = st[0].msgs[mi].flags & 0xFFFFFFFE;
     }
     return;
   }
@@ -451,6 +451,12 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "assistant_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "text_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "Delta") {
     st[0].turn_running = 1;
+    // Mark prior streaming thinking rows complete so they fold cleanly into Zeron's "Thought" row
+    for mi: 0..<cast(int)st[0].msg_count {
+      if st[0].msgs[mi].kind == UI3D_MSG_THINKING {
+        st[0].msgs[mi].flags = st[0].msgs[mi].flags & 0xFFFFFFFE;
+      }
+    }
     sp := dw_find_json_str(bytes, 0, n, "delta");
     if sp.found == 0 {
       sp = dw_find_json_str(bytes, 0, n, "text");
@@ -472,12 +478,42 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "tool_start") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallStart") {
     sp := dw_find_json_str(bytes, 0, n, "toolName");
-    if sp.found == 0 {
-      sp = dw_find_json_str(bytes, 0, n, "name");
-    }
+    if sp.found == 0 { sp = dw_find_json_str(bytes, 0, n, "name"); }
+    sum_sp := dw_find_json_str(bytes, 0, n, "summary");
+    if sum_sp.found == 0 { sum_sp = dw_find_json_str(bytes, 0, n, "command"); }
+    if sum_sp.found == 0 { sum_sp = dw_find_json_str(bytes, 0, n, "path"); }
     if sp.found != 0 && sp.len > 0 {
-      lbl := [4]u8.['T', 'o', 'o', 'l'];
-      _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, lbl[..], bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)], 0, 0, 1);
+      t_off := app_arena_push(st, bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)]);
+      b_off := st[0].arena_used;
+      b_len: u32 = 0;
+      if sum_sp.found != 0 && sum_sp.len > 0 {
+        b_len = dw_arena_push_unescaped_json(st, bytes[cast(int)sum_sp.off..<cast(int)(sum_sp.off + sum_sp.len)]);
+      } else {
+        b_off = t_off;
+        b_len = sp.len;
+      }
+      if cast(int)st[0].msg_count < UI3D_APP_MAX_MSGS {
+        mi := cast(int)st[0].msg_count;
+        st[0].msgs[mi] = Ui3dAppMessage.{
+          kind = UI3D_MSG_TOOL, title_off = t_off, title_len = sp.len,
+          text_off = b_off, text_len = b_len, diff_added = 0, diff_removed = 0, flags = 1
+        };
+        st[0].msg_count = st[0].msg_count + 1;
+      }
+    }
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "tool_end") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallEnd") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallResult") || dw_bytes_eq_str(bytes, e_off, e_len, "tool_result") {
+    failed := dw_find_json_bool(bytes, 0, n, "isError", 0);
+    if failed == 0 && dw_find_json_bool(bytes, 0, n, "ok", 1) == 0 { failed = 1; }
+    mi := cast(int)st[0].msg_count - 1;
+    for back: 0..<8 {
+      if mi < 0 { break; }
+      if st[0].msgs[mi].kind == UI3D_MSG_TOOL && (st[0].msgs[mi].flags & 1) != 0 {
+        st[0].msgs[mi].flags = (st[0].msgs[mi].flags & 0xFFFFFFFE) | (ifx failed != 0 then cast(u32)4 else cast(u32)0);
+        break;
+      }
+      mi = mi - 1;
     }
     return;
   }

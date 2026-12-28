@@ -127,8 +127,10 @@ UI3D_HIT_APP_SPLIT_TOGGLE        :: 54;
 UI3D_HIT_APP_MODEL_CHOICE        :: 55;
 UI3D_HIT_APP_ADD_CHOICE            :: 56;
 UI3D_HIT_APP_DIFF_CARD_TOGGLE      :: 57;
-UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE :: 58;
-UI3D_HIT_APP_DAYTODAY_COST_CHIP    :: 59;
+UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE    :: 58;
+UI3D_HIT_APP_DAYTODAY_COST_CHIP       :: 59;
+UI3D_HIT_APP_MSG_TOGGLE               :: 60;
+UI3D_HIT_APP_ACTIVITY_GROUP_TOGGLE    :: 61;
 
 // ---- Keyboard Key Codes (cross-platform normalized) ----
 UI3D_KEY_ESCAPE    :: 27;
@@ -957,6 +959,12 @@ cui3d_app_push_input :: (
       if st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY {
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       }
+    } else if h_kind == UI3D_HIT_APP_MSG_TOGGLE && h_index >= 0 && cast(u32)h_index < st[0].msg_count {
+      mi := cast(int)h_index;
+      st[0].msgs[mi].flags = st[0].msgs[mi].flags ^ 2;
+    } else if h_kind == UI3D_HIT_APP_ACTIVITY_GROUP_TOGGLE && h_index >= 0 && cast(u32)h_index < st[0].msg_count {
+      mi := cast(int)h_index;
+      st[0].msgs[mi].flags = st[0].msgs[mi].flags ^ 8;
     } else if h_kind == UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE {
       st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY_SUITE;
       st[0].bare_model_mode = 0;
