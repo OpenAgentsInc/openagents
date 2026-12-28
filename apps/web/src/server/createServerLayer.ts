@@ -90,6 +90,7 @@ import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DataBrokerRoutes } from "./routes/dataBrokerRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
+import { EarnBugReportService } from "./routes/earnBugReportRoutes.ts"
 import { EncryptionRoutes } from "./routes/encryptionRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
@@ -402,6 +403,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     MeshServiceLive,
     PluginClearingService.layerFromEnv.pipe(Layer.provide(BaseStores)),
+    EarnBugReportService.layerFromEnv.pipe(Layer.provide(BaseStores)),
     ManagedToolGatewayService.layerFromEnv.pipe(
       Layer.provide(Layer.mergeAll(BaseStores, WorkspaceBrowserCdpRunnerLive))
     ),

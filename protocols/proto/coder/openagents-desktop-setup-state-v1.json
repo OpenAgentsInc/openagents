@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.desktop.setup-state.v1",
+  "title": "Psionic Code Desktop Zero-Flash Boot Setup State (v1)",
+  "note": "Persisted local setup-readiness cache under ~/.openagents/psionic-code/desktop-setup.json preventing cold-boot modal flash for configured or skipped users (#15122).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "lastKnownConfigured",
+    "firstRunSkipped"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.desktop.setup-state.v1" },
+    "lastKnownConfigured": { "type": "boolean" },
+    "firstRunSkipped": { "type": "boolean" }
+  },
+  "golden": {
+    "schema": "openagents.desktop.setup-state.v1",
+    "lastKnownConfigured": true,
+    "firstRunSkipped": false
+  }
+}

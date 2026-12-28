@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "fenix_exec_artifact.v1",
+  "title": "Fenix-Tassadar Cowfs Execution Artifact Record (FTE-v1.1)",
+  "note": "Deterministic execution output artifact committed into .fenix/artifacts/<callId>.json inside a Fenix cowfs branch (#15125).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tier",
+    "outputs",
+    "stdout",
+    "vm_commit_sha256"
+  ],
+  "properties": {
+    "schema": { "const": "fenix_exec_artifact.v1" },
+    "tier": {
+      "enum": [
+        "tier0a_exec_vm_v1",
+        "tier0a_wasm_exec_v1",
+        "tier1_wasi_pmw1"
+      ]
+    },
+    "outputs": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "type": "integer" }
+    },
+    "stdout": { "type": "string" },
+    "vm_commit_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "golden": {
+    "schema": "fenix_exec_artifact.v1",
+    "tier": "tier0a_exec_vm_v1",
+    "outputs": [42],
+    "stdout": "42",
+    "vm_commit_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+  }
+}

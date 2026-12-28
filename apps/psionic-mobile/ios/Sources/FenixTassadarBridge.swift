@@ -423,7 +423,7 @@ enum FenixTassadarBridge {
         {
             let outputs = stdout.isEmpty ? [Int32]() : stdout.components(separatedBy: "\n").compactMap { Int32($0) }
             let artifactDict: [String: Any] = [
-                "schema": "fenix_exec_artifact.v1",
+                "schema": String(cString: fenix_tassadar_artifact_schema_id()),
                 "tier": tier,
                 "outputs": outputs,
                 "stdout": stdout,

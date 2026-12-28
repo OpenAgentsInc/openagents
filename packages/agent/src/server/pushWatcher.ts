@@ -30,6 +30,7 @@ import * as Fiber from "effect/Fiber"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/events.ts"
+import type { LocalModelJobProgressEvent } from "../protocol/localModelsSchemas.ts"
 import type { EventFeedShape } from "./eventFeed.ts"
 import {
   isAdmittedPushNotifyUrl,
@@ -40,6 +41,46 @@ import {
 import type { SessionHostShape } from "./sessionTypes.ts"
 
 export { shouldSuppressRemoteNotification }
+
+const MAX_TRACKED_TERMINAL_LOCAL_JOBS = 256
+
+function shortenHostForPush(rawHostName: string): string {
+  const clean = sanitizePairingHostName(rawHostName).replace(/\.local$/iu, "").trim()
+  if (!clean) return "your computer"
+  const words = clean.split(/\s+/u).filter(Boolean).slice(0, 3)
+  return words.join(" ").slice(0, 28).trim() || "your computer"
+}
+
+function classifyLocalPackLabel(packId: string): string {
+  const lower = packId.trim().toLowerCase()
+  if (lower.includes("pq4a") || lower.includes("qwen4") || lower.includes("zeratul")) {
+    return "PQ4A"
+  }
+  if (lower.includes("zealot")) {
+    return "Zealot"
+  }
+  if (lower.includes("dragoon")) {
+    return "Dragoon"
+  }
+  return "Local model"
+}
+
+/**
+ * Formats a crisp single-sentence push summary strictly `<= 10` words (`DESIGN-BIBLE.md` §8)
+ * with zero raw job IDs or hashes.
+ */
+export function formatLocalModelJobPushSummary(input: {
+  readonly stage: "completed" | "failed"
+  readonly packId: string
+  readonly hostName: string
+}): string {
+  const label = classifyLocalPackLabel(input.packId)
+  const host = shortenHostForPush(input.hostName)
+  if (input.stage === "failed") {
+    return `${label} setup failed on ${host}.`
+  }
+  return `${label} ready on ${host}.`
+}
 
 export interface SessionPushWatcherOptions {
   readonly host: SessionHostShape
@@ -125,6 +166,7 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
   const pushedApprovalIdsBySession = new Map<string, Set<string>>()
   const unreadCollapseIdsBySession = new Map<string, Set<string>>()
   const viewedClearTimers = new Map<string, Fiber.Fiber<void, never>>()
+  const pushedTerminalLocalJobs = new Set<string>()
 
   const getEffectiveLastLocalActivityMs = (): number | undefined => {
     const external = options.getLastLocalActivityAtMs?.()
@@ -458,9 +500,64 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
       }
     })
 
-  const sub = yield* options.feed.subscribe(["session.log"])
+  const handleLocalModelJobEvent = (
+    job: LocalModelJobProgressEvent,
+    eventCreatedAtMs: number
+  ): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (!job || typeof job.jobId !== "string" || job.jobId.trim().length === 0) {
+        return
+      }
+      if (job.stage !== "completed" && job.stage !== "failed") {
+        return
+      }
+      const dedupeKey = `${job.jobId.trim()}:${job.stage}`
+      if (pushedTerminalLocalJobs.has(dedupeKey)) {
+        return
+      }
+      if (pushedTerminalLocalJobs.size >= MAX_TRACKED_TERMINAL_LOCAL_JOBS) {
+        const oldest = pushedTerminalLocalJobs.values().next().value
+        if (oldest !== undefined) {
+          pushedTerminalLocalJobs.delete(oldest)
+        }
+      }
+      pushedTerminalLocalJobs.add(dedupeKey)
+
+      if (listPushCapableDevices().length === 0) {
+        return
+      }
+
+      const isErr = job.stage === "failed"
+      const collapseId = `local_models:${job.jobId.trim()}`
+      const summary = formatLocalModelJobPushSummary({
+        stage: job.stage,
+        packId: typeof job.packId === "string" ? job.packId : "",
+        hostName: hostDisplayName
+      })
+
+      yield* dispatchEncryptedPush({
+        payload: {
+          v: 2,
+          kind: isErr ? "error" : "ready",
+          hostId: options.host.serverId,
+          hostName: hostDisplayName,
+          sessionId: "local-models",
+          collapseId,
+          title: isErr ? "Model setup failed" : "Model ready",
+          summary,
+          createdAtMs: eventCreatedAtMs
+        },
+        collapseId,
+        priority: "normal",
+        envelopeKind: isErr ? "error" : "ready"
+      })
+    })
+
+  const sub = yield* options.feed.subscribe(["session.log", "local_models.job"])
   yield* Stream.runForEach(sub.events, (ev) =>
-    handleSessionLogEntry(ev.data as unknown as SessionLogEntry, ev.createdAt)
+    ev.type === "local_models.job"
+      ? handleLocalModelJobEvent(ev.data as unknown as LocalModelJobProgressEvent, ev.createdAt)
+      : handleSessionLogEntry(ev.data as unknown as SessionLogEntry, ev.createdAt)
   ).pipe(
     Effect.catchTag("SubscriberOverflowError", () => Effect.void),
     withoutParentSpan,

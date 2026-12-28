@@ -13,8 +13,13 @@ import {
   ArcadeButton,
   ArcadeFrame,
   InlinePair,
+  ThemeSwitcher,
+  UiColorThemeId,
   WordSwitcher
 } from "@openagentsinc/ui"
+import {
+  createInitialMobileOnboardingState
+} from "./coalesceMobileOnboarding.ts"
 import {
   type CatalogSessionRowView,
   type LiveApprovalView,
@@ -1185,11 +1190,106 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
     model: basePresetModel({
       activeTab: "gym",
       hosts: [STUDIO_HOST],
-      zealotGym: createInitialZealotGymState({
-        subView: "bench",
-        status: SAMPLE_ZEALOT_STATUS,
-        benchReceipt: SAMPLE_BENCH_RECEIPT,
-        leakDrillReceipt: SAMPLE_BENCH_RECEIPT.leakDrill
+    zealotGym: createInitialZealotGymState({
+      subView: "bench",
+      status: SAMPLE_ZEALOT_STATUS,
+      benchReceipt: SAMPLE_BENCH_RECEIPT,
+      leakDrillReceipt: SAMPLE_BENCH_RECEIPT.leakDrill
+    })
+  })
+  },
+  // 7. COALESCE 3-PATH ONBOARDING, REMOTE QUICKSTART & OFFLINE WI-FI (#15127 — 6 states)
+  {
+    id: "onboarding-cloud",
+    group: "pairing",
+    title: "Cloud setup",
+    stateLabel: "$5.00 free credits",
+    model: basePresetModel({
+      coalesceOnboardingOpen: true,
+      coalesceOnboarding: createInitialMobileOnboardingState({ selectedPath: "cloud" })
+    })
+  },
+  {
+    id: "onboarding-pair",
+    group: "pairing",
+    title: "Pair computer",
+    stateLabel: "LAN + QR + Quickstart",
+    model: basePresetModel({
+      coalesceOnboardingOpen: true,
+      lanDiscoveredHosts: [...SAMPLE_LAN_HOSTS],
+      coalesceOnboarding: createInitialMobileOnboardingState({ selectedPath: "pair" })
+    })
+  },
+  {
+    id: "onboarding-remote-quickstart",
+    group: "hosts",
+    title: "Remote Quickstart",
+    stateLabel: "Downloading PQ4A 58%",
+    model: basePresetModel({
+      activeTab: "hosts",
+      hosts: [STUDIO_HOST],
+      inspectedHostId: "host_studio",
+      coalesceOnboarding: createInitialMobileOnboardingState({
+        selectedPath: "pair",
+        remoteQuickstart: {
+          hostId: "host_studio",
+          hostName: "Studio Mac",
+          hardwareTier: "pq4a-ready",
+          recommendedPackId: "pq4a-1224-zeratul-3tier",
+          recommendedPackName: "PQ4A 1224",
+          netDownloadGiB: 7.4,
+          reusableSavedGiB: 1.2,
+          s2Loaded: false,
+          activeJobId: "job_qs_1",
+          jobStage: "models",
+          jobPercent: 58,
+          pushArmed: true,
+          busy: false,
+          error: null
+        }
+      })
+    })
+  },
+  {
+    id: "onboarding-offline-wifi",
+    group: "pairing",
+    title: "Offline Wi-Fi",
+    stateLabel: "Wi-Fi ready (919 MiB)",
+    model: basePresetModel({
+      coalesceOnboardingOpen: true,
+      coalesceOnboarding: createInitialMobileOnboardingState({
+        selectedPath: "offline",
+        network: "wifi",
+        offlineInstalled: false
+      })
+    })
+  },
+  {
+    id: "onboarding-offline-cellular",
+    group: "pairing",
+    title: "Cellular guard",
+    stateLabel: "Wi-Fi required",
+    model: basePresetModel({
+      coalesceOnboardingOpen: true,
+      coalesceOnboarding: createInitialMobileOnboardingState({
+        selectedPath: "offline",
+        network: "cellular",
+        allowCellularOverride: false,
+        offlineInstalled: false
+      })
+    })
+  },
+  {
+    id: "onboarding-offline-ready",
+    group: "pairing",
+    title: "Offline ready",
+    stateLabel: "Airplane S1+S1.5+S2",
+    model: basePresetModel({
+      coalesceOnboardingOpen: true,
+      coalesceOnboarding: createInitialMobileOnboardingState({
+        selectedPath: "offline",
+        network: "airplane",
+        offlineInstalled: true
       })
     })
   }
@@ -1217,12 +1317,14 @@ const GROUP_HEADINGS: ReadonlyArray<{
 const AtlasModel = Schema.Struct({
   group: AtlasGroupSchema,
   scale: AtlasScaleSchema,
+  theme: UiColorThemeId,
   focusedPresetId: Schema.optional(Schema.String)
 })
 
 const AtlasMsg = UiSchema.TaggedEnum({
   SelectGroup: { group: AtlasGroupSchema },
   SelectScale: { scale: AtlasScaleSchema },
+  SelectTheme: { theme: UiColorThemeId },
   FocusPreset: { presetId: Schema.optional(Schema.String) }
 })
 
@@ -1357,11 +1459,13 @@ export const PsionicMobileScreenAtlas = Html.component({
     $.set({
       group: "all",
       scale: "55",
+      theme: "psionic",
       focusedPresetId: undefined
     }),
   update: {
     SelectGroup: ($, { group }) => $.set({ ...$.model, group, focusedPresetId: undefined }),
     SelectScale: ($, { scale }) => $.set({ ...$.model, scale }),
+    SelectTheme: ($, { theme }) => $.set({ ...$.model, theme }),
     FocusPreset: ($, { presetId }) => $.set({ ...$.model, focusedPresetId: presetId })
   },
   view: (h, model) => {
@@ -1436,7 +1540,7 @@ export const PsionicMobileScreenAtlas = Html.component({
     return h.div
       .class("pm-atlas-root")
       .attrs({
-        "data-color-theme": "arcade",
+        "data-color-theme": model.theme,
         "data-scale": model.scale,
         "data-testid": "psionic-mobile-atlas"
       })
@@ -1493,6 +1597,16 @@ export const PsionicMobileScreenAtlas = Html.component({
               value: model.scale,
               onSelect: (scale) => AtlasMsg.SelectScale({ scale }),
               testId: "atlas-scale-switcher"
+            }),
+            ThemeSwitcher(h, {
+              key: "atlas-theme-switcher",
+              value: model.theme,
+              size: "sm",
+              syncDocument: false,
+              persist: false,
+              label: "Color theme",
+              testId: "atlas-theme-switcher",
+              onChange: (theme) => AtlasMsg.SelectTheme({ theme })
             })
           )
         ),

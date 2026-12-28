@@ -226,15 +226,15 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         explicitBranchId: String? = nil,
         cancellationId: String? = nil,
         initSliceMs: Int32 = 2_000,
-        initFuel: Int64 = 500_000,
+        initFuel: Int32 = 65_536,
         callSliceMs: Int32 = 10_000,
-        callFuel: Int64 = 5_000_000,
+        callFuel: Int32 = 32_768,
         dumpOnTrap: Bool = false
     ) async throws -> ExecutionResult {
         let t0 = CFAbsoluteTimeGetCurrent()
 
         // 0. Validate dual init/call budgets via `#authority fenix-ns-policy.coax` (`EXT-A2`: init illegal without call)
-        let budgetStatus = fenix_tassadar_validate_budgets(initSliceMs, initFuel, callSliceMs, callFuel)
+        let budgetStatus = fenix_tassadar_validate_budgets(initSliceMs, callSliceMs, initFuel, callFuel)
         guard budgetStatus == 0 else {
             throw NSError(
                 domain: "MobileWasmSandbox",

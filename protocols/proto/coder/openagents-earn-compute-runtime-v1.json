@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.psionic-code.earn-compute-runtime.v1",
+  "title": "Psionic Code Earn Spare-Compute Runtime Lease State (v1)",
+  "note": "Persisted local runtime state under ~/.openagents/psionic-code/earn-compute-runtime.json tracking psi earn compute start|stop role selection (#15126).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "running",
+    "requestedRole",
+    "effectiveRole",
+    "startedAtMs",
+    "stoppedAtMs"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.psionic-code.earn-compute-runtime.v1" },
+    "running": { "type": "boolean" },
+    "requestedRole": {
+      "enum": ["validator", "rollout", "seed", "train", "auto"]
+    },
+    "effectiveRole": {
+      "enum": ["validator", "rollout", "seed", "train"]
+    },
+    "startedAtMs": { "type": ["integer", "null"] },
+    "stoppedAtMs": { "type": ["integer", "null"] }
+  },
+  "golden": {
+    "schema": "openagents.psionic-code.earn-compute-runtime.v1",
+    "running": true,
+    "requestedRole": "auto",
+    "effectiveRole": "validator",
+    "startedAtMs": 1780000000000,
+    "stoppedAtMs": null
+  }
+}

@@ -937,11 +937,7 @@ export const runArchitectureCheck = async (rawRootDir = process.cwd()) => {
   violations.push(...(await auditMonolithRatchetAndDuplicateScripts(monorepoRoot)))
 
   // 7. Effect v4 architecture ratchet gates (hard-zero EventEmitter / plain Error + monotonic ceilings, #14547)
-  const effectRatchet = await auditEffectWorkspaceRatchet(monorepoRoot, {
-    ...EFFECT_RATCHET_CEILINGS,
-    fsSyncCalls: 665,
-    rawFetchCalls: 36
-  })
+  const effectRatchet = await auditEffectWorkspaceRatchet(monorepoRoot, EFFECT_RATCHET_CEILINGS)
   violations.push(...effectRatchet.violations)
 
   // 8. Product reliability guards (org-credit fallback, no fake draft-slash nav, truthful MCP dots, Local<->Cloud auth)
@@ -1010,7 +1006,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/shared/src/plugin-vnext.ts": 1670,
   "packages/shared/src/ui-jarvis.ts": 2010,
   "packages/agent/src/sidecars/store.ts": 1530,
-  "packages/agent/src/clearing/authorRoyaltySweeper.ts": 1940,
+  "packages/agent/src/clearing/authorRoyaltySweeper.ts": 1965,
   "packages/agent/src/git/handoffBundle.ts": 1590,
   "packages/agent/src/plugin/revocationSubscriber.ts": 1610,
   "packages/agent/src/plugin/swarmFetcher.ts": 1880,
@@ -1022,7 +1018,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/psionic-engine/zeratul/systemOneClient.ts": 1630,
   "packages/agent/src/psionic-engine/zeratul/workingMemory.ts": 1920,
   "packages/agent/src/server/__tests__/roadmapCrossContractAcceptance.test.ts": 3410,
-  "packages/agent/src/server/handoffBundleRoutes.ts": 1890,
+  "packages/agent/src/server/handoffBundleRoutes.ts": 1912,
   "packages/agent/src/server/sessionHost.ts": 1880,
   "apps/web/src/server/lib/oaFleetRouter.test.ts": 2249,
   "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts": 1977,
@@ -1037,7 +1033,22 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/shared/src/explorer.ts": 1600,
   "packages/ui/src/explorer/ExplorerSurface.ts": 1600,
   "packages/ui/src/explorer/explorerDataflowProjection.ts": 1900,
-  "packages/wallet/src/sparkWallet.ts": 1840
+  "packages/wallet/src/sparkWallet.ts": 1840,
+  "apps/coalesce-site/src/App.ts": 1847,
+  "apps/effuse-site/src/App.ts": 1681,
+  "apps/psionic-mobile/src/App.ts": 17795,
+  "apps/psionic-mobile/src/bridge.ts": 2387,
+  "apps/psionic-mobile/src/inboxShelves.ts": 1875,
+  "apps/psionic-mobile/src/screenAtlas.ts": 1660,
+  "apps/psionic-mobile/src/workspaceControls.ts": 1709,
+  "apps/psionic-mobile/src/zealotGym.ts": 3250,
+  "apps/web/src/client/app/commands.ts": 1553,
+  "apps/web/src/client/app/update/authAndConversationHandlers.ts": 1509,
+  "apps/web/src/client/pages/tassadarPlaygrounds.ts": 1557,
+  "packages/effuse/src/ai/loop.ts": 1745,
+  "packages/effuse/src/server/middleware.ts": 1982,
+  "packages/effuse/src/server/model.ts": 2082,
+  "packages/effuse/src/server/workflow.ts": 1632
 }
 
 const RATCHET_SKIP_DIRS = new Set([

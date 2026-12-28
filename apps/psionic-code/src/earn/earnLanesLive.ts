@@ -14,6 +14,7 @@ import {
   type SpareComputeGovernorInput,
   type SyncedEarnGovernorSettings
 } from "@openagentsinc/agent/earn/computeGovernor.ts"
+import { EARN_COMPUTE_RUNTIME_SCHEMA_ID } from "@openagentsinc/shared/earn-concierge.ts"
 import { extractScrubbedAtifBugSlice } from "./bugSlice.ts"
 import {
   notifyEarnStateChanged,
@@ -30,7 +31,7 @@ export function isValidEarnComputeRole(raw: string): raw is EarnComputeRole {
 }
 
 export interface EarnComputeRuntimeFile {
-  readonly schema: "openagents.psionic-code.earn-compute-runtime.v1"
+  readonly schema: typeof EARN_COMPUTE_RUNTIME_SCHEMA_ID
   readonly running: boolean
   readonly requestedRole: EarnComputeRole
   readonly effectiveRole: Exclude<EarnComputeRole, "auto">
@@ -46,13 +47,13 @@ function readComputeRuntimeSync(homeDir: string): EarnComputeRuntimeFile {
   try {
     const raw = JSON.parse(fs.readFileSync(resolveComputeRuntimePath(homeDir), "utf8")) as Partial<EarnComputeRuntimeFile>
     if (
-      raw.schema === "openagents.psionic-code.earn-compute-runtime.v1" &&
+      raw.schema === EARN_COMPUTE_RUNTIME_SCHEMA_ID &&
       typeof raw.running === "boolean" &&
       typeof raw.requestedRole === "string" &&
       isValidEarnComputeRole(raw.requestedRole)
     ) {
       return {
-        schema: "openagents.psionic-code.earn-compute-runtime.v1",
+        schema: EARN_COMPUTE_RUNTIME_SCHEMA_ID,
         running: raw.running,
         requestedRole: raw.requestedRole,
         effectiveRole:
@@ -70,7 +71,7 @@ function readComputeRuntimeSync(homeDir: string): EarnComputeRuntimeFile {
     // default idle state
   }
   return {
-    schema: "openagents.psionic-code.earn-compute-runtime.v1",
+    schema: EARN_COMPUTE_RUNTIME_SCHEMA_ID,
     running: false,
     requestedRole: "auto",
     effectiveRole: "validator",
@@ -124,7 +125,7 @@ export function controlEarnComputeRuntime(input: {
       governorOverrides: input.governorOverrides
     })
     const stopped: EarnComputeRuntimeFile = {
-      schema: "openagents.psionic-code.earn-compute-runtime.v1",
+      schema: EARN_COMPUTE_RUNTIME_SCHEMA_ID,
       running: false,
       requestedRole,
       effectiveRole: resolveEffectiveComputeRole(requestedRole, readiness),
@@ -163,7 +164,7 @@ export function controlEarnComputeRuntime(input: {
     const effectiveRole = resolveEffectiveComputeRole(requestedRole, readiness)
     const admitted = readiness.governorDecision.admitted
     const nextRuntime: EarnComputeRuntimeFile = {
-      schema: "openagents.psionic-code.earn-compute-runtime.v1",
+      schema: EARN_COMPUTE_RUNTIME_SCHEMA_ID,
       running: admitted,
       requestedRole,
       effectiveRole,

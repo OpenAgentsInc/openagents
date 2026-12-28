@@ -12,19 +12,16 @@ import * as Schema from "effect/Schema"
 import { InvalidRequestError, NonLoopbackForbiddenError } from "../protocol/errors.ts"
 import { isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import type { ServerHealthInfo } from "../protocol/session.ts"
-import {
-  makeWithContext,
-  type ServerFetchHandle,
-  type ServerFetchOptions
-} from "../server/fetch.ts"
+import type { ServerFetchHandle, ServerFetchOptions } from "../server/fetch.ts"
+import type {
+  StartedServerProcess,
+  StartServerProcessOptions
+} from "../server/serverProcess.ts"
 import {
   readServiceRegistrationSync,
   resolveServiceFilePath,
-  start as startServerProcess,
-  type ServiceRegistration,
-  type StartedServerProcess,
-  type StartServerProcessOptions
-} from "../server/serverProcess.ts"
+  type ServiceRegistration
+} from "../server/serviceRegistration.ts"
 import {
   makePsionicClient,
   type FetchLike,
@@ -387,6 +384,7 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
         strictLoopback
       })
     }
+    const { makeWithContext } = yield* Effect.promise(() => import("../server/fetch.ts"))
     const fetchHandle = yield* makeWithContext({
       ...options.serverOptions,
       ...(options.version !== undefined ? { version: options.version } : {}),
@@ -486,6 +484,9 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
         strictLoopback
       })
     }
+    const { start: startServerProcess } = yield* Effect.promise(
+      () => import("../server/serverProcess.ts")
+    )
     const started = yield* startServerProcess({
       ...options.serverOptions,
       ...(options.version !== undefined ? { version: options.version } : {}),
@@ -514,6 +515,7 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
   }
 
   // 5. `autostart: false` (default for `-p` & `acp`) -> 0-TCP in-process `ServerFetch`
+  const { makeWithContext } = yield* Effect.promise(() => import("../server/fetch.ts"))
   const fetchHandle = yield* makeWithContext({
     ...options.serverOptions,
     ...(options.version !== undefined ? { version: options.version } : {}),

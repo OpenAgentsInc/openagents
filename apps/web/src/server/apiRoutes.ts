@@ -16,6 +16,7 @@ import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { CloudAgentRoutes } from "./routes/cloudAgentRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
+import { EarnBugReportRoutes } from "./routes/earnBugReportRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import {
   ManagedToolGatewayRoutes,
@@ -344,6 +345,7 @@ export const ApiRoutes = Layer.mergeAll(
   DesktopHostRoutes,
   MemoryChatInternalRoutes,
   TraceRoutes,
+  EarnBugReportRoutes,
   ManagedToolGatewayRoutes.pipe(Layer.provide(ManagedToolGatewayFallbackLayer)),
   CloudAgentRoutes.pipe(Layer.provide(CloudAgentFallbackLayer))
 )

@@ -185,6 +185,8 @@ export function validateEarnConciergeGatewayRequest(
 // ---------------------------------------------------------------------------
 
 export const EARN_STATE_SCHEMA_ID = "openagents.psionic-code.earn-state.v1" as const
+export const EARN_COMPUTE_RUNTIME_SCHEMA_ID =
+  "openagents.psionic-code.earn-compute-runtime.v1" as const
 
 export const EarnSettledReceiptEntrySchema = Schema.Struct({
   purchaseId: Schema.String,

@@ -14,8 +14,8 @@ import {
   type ResolvedConnectionMode,
   type SharedEventsHandle
 } from "@openagentsinc/agent/client/index.ts"
-import type { SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
-import { waitForStdinClose } from "@openagentsinc/agent/server/index.ts"
+import type { SessionSummaryInfo } from "@openagentsinc/agent/protocol/session.ts"
+import { waitForStdinClose } from "@openagentsinc/agent/server/standaloneLease.ts"
 import {
   getSharedHostMemoryGuard,
   makeHostMemoryGuardScoped

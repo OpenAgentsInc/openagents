@@ -60,6 +60,10 @@ import {
   renderComposerProviderSetupBanner,
   renderLocalAgentQReadinessBanner
 } from "./composerProviderBannersView.ts"
+import {
+  INITIAL_APP_REMOTE_HOST_GPU_STATE,
+  renderSavedUsdOffloadPill
+} from "../hostedRemoteGpu.ts"
 
 const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
   const voice = model.voice
@@ -955,7 +959,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 RequestedBrowse: () => AppMsg.RequestedPickCwd(),
                                 SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
                               }
-                            })
+                            }),
+                            renderSavedUsdOffloadPill(
+                              h,
+                              (model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE).savedUsdMicros
+                            )
                           ),
                         (() => {
                           const providerBanner = renderComposerProviderSetupBanner(h, model, {

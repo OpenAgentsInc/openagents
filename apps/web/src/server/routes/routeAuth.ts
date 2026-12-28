@@ -1357,6 +1357,64 @@ export const CLOUD_AGENT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.
 )
 
 /**
+ * Registered static authorization policy for Lane 4 (`/earn bug`) Wasm-scrubbed ATIF bug reports,
+ * clean-room `--network=none` reproduction, and `SO-09` `hard-negatives.jsonl` export (`#15126`).
+ */
+export const EARN_BUG_REPORT_ROUTE_AUTH_SPECS = {
+  submitBugReport: { method: "POST", path: "/api/v1/earn/bug-reports", authScope: "authenticated", summary: "Submit a Wasm-scrubbed openagents.bug-report.v1 slice for faultSignature dedupe, --network=none clean-room repro, and 50-500 sat Spark L2 bounty settlement" },
+  exportHardNegatives: { method: "GET", path: "/api/v1/earn/bug-reports/hard-negatives.jsonl", authScope: "authenticated", summary: "Export verified SO-09 hard-negatives.jsonl training lines from reproduced bug reports" }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const EARN_BUG_REPORT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  EARN_BUG_REPORT_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for Connected Desktop Hosts, Coalesce Onboarding Sheet,
+ * Remote GPU Quickstart Proxy, Hybrid Offload USD Savings & Opt-In CloudMirror Preferences (`#15127`).
+ */
+export const DESKTOP_HOST_ROUTE_AUTH_SPECS = {
+  listHosts: { method: "GET", path: "/api/desktop/hosts", authScope: "authenticated", summary: "List connected desktop workstation hosts and control audit summary" },
+  chatEnvironmentsV1: { method: "GET", path: "/api/chat/environments/v1", authScope: "authenticated", summary: "Project connected desktop hosts into mobile/chat environment descriptors" },
+  mintDesktopToken: { method: "POST", path: "/api/desktop/token", authScope: "authenticated", summary: "Mint a 14-day workstation bridge token and bootstrap CLI command" },
+  pairInit: { method: "POST", path: "/api/desktop/pair/init", authScope: "public", summary: "Initialize a short-lived 6-digit / QR desktop machine pairing session" },
+  pairApprove: { method: "POST", path: "/api/desktop/pair/approve", authScope: "authenticated", summary: "Approve a 6-digit desktop pairing code from an authenticated phone or browser" },
+  pairClaim: { method: "POST", path: "/api/desktop/pair/claim", authScope: "public", summary: "Poll or claim an approved desktop pairing session with its single-use poll token" },
+  registerHost: { method: "POST", path: "/api/desktop/hosts/register", authScope: "authenticated", summary: "Register or refresh a connected desktop workstation host" },
+  issueGrant: { method: "POST", path: "/api/desktop/hosts/:id/grants", authScope: "authenticated", summary: "Issue a capability grant for a connected desktop host" },
+  revokeHost: { method: "POST", path: "/api/desktop/hosts/:id/revoke", authScope: "authenticated", summary: "Revoke a connected desktop host and invalidate active grants" },
+  heartbeatHost: { method: "POST", path: "/api/desktop/hosts/:id/heartbeat", authScope: "authenticated", summary: "Record a desktop host heartbeat, telemetry snapshot, and pending control command" },
+  pollExec: { method: "GET", path: "/api/desktop/hosts/:id/poll", authScope: "authenticated", summary: "Long-poll pending remote command execution requests for a desktop host" },
+  submitExecResult: { method: "POST", path: "/api/desktop/hosts/:id/results/:requestId", authScope: "authenticated", summary: "Submit stdout/stderr/exitCode completion result for a desktop exec request" },
+  execStart: { method: "POST", path: "/api/desktop/hosts/:id/exec/start", authScope: "authenticated", summary: "Start a detached resumable execution operation on a desktop host" },
+  execPoll: { method: "POST", path: "/api/desktop/hosts/:id/exec/poll", authScope: "authenticated", summary: "Poll incremental output chunks for a detached desktop execution operation" },
+  execKill: { method: "POST", path: "/api/desktop/hosts/:id/exec/kill", authScope: "authenticated", summary: "Terminate a detached execution operation on a desktop host" },
+  submitExecOpResult: { method: "POST", path: "/api/desktop/hosts/:id/exec-results/:requestId", authScope: "authenticated", summary: "Submit detached exec operation status/chunk result from desktop host daemon" },
+  dispatchControl: { method: "POST", path: "/api/desktop/hosts/:id/control", authScope: "authenticated", summary: "Dispatch an audited remote control action to a desktop host" },
+  submitControlResult: { method: "POST", path: "/api/desktop/hosts/:id/control-results/:commandId", authScope: "authenticated", summary: "Submit audited remote control action completion result from desktop host" },
+  listControlAudit: { method: "GET", path: "/api/desktop/hosts/:id/control-audit", authScope: "authenticated", summary: "List audited remote control actions executed on a desktop host" },
+  internalListHosts: { method: "GET", path: "/api/internal/desktop/hosts", authScope: "internal_secret", summary: "List connected desktop hosts for sandbox bridge or authenticated account" },
+  internalExec: { method: "POST", path: "/api/internal/desktop/exec", authScope: "internal_secret", summary: "Execute a command on a connected desktop host with side-effect outbox protection" },
+  hostedOnboardingCoalesce: { method: "GET", path: "/api/desktop/onboarding", authScope: "public", summary: "Render the React-free CoalescePage HostedOnboardingSheet SSR and X-Coalesce JSON visit envelope" },
+  hostSetupStatus: { method: "GET", path: "/api/desktop/hosts/:id/setup/status", authScope: "authenticated", summary: "Proxy GET /api/setup/status to an authenticated paired desktop host daemon" },
+  hostLocalModelsCatalog: { method: "GET", path: "/api/desktop/hosts/:id/local-models/catalog", authScope: "authenticated", summary: "Proxy GET /api/local-models/catalog to an authenticated paired desktop host daemon" },
+  hostLocalModelsStatus: { method: "GET", path: "/api/desktop/hosts/:id/local-models/status", authScope: "authenticated", summary: "Proxy GET /api/local-models/status to an authenticated paired desktop host daemon" },
+  hostLocalModelsJobs: { method: "GET", path: "/api/desktop/hosts/:id/local-models/jobs", authScope: "authenticated", summary: "Proxy GET /api/local-models/jobs to an authenticated paired desktop host daemon" },
+  hostLocalModelsQuickstart: { method: "POST", path: "/api/desktop/hosts/:id/local-models/quickstart", authScope: "authenticated", summary: "Start 1-click Zeratul/PQ4A Quickstart remotely on an authenticated paired desktop host" },
+  hostLocalModelsPause: { method: "POST", path: "/api/desktop/hosts/:id/local-models/jobs/:jobId/pause", authScope: "authenticated", summary: "Pause an active Quickstart or pack download job on a paired desktop host" },
+  hostLocalModelsResume: { method: "POST", path: "/api/desktop/hosts/:id/local-models/jobs/:jobId/resume", authScope: "authenticated", summary: "Resume a paused Quickstart or pack download job on a paired desktop host" },
+  hostLocalModelsEject: { method: "POST", path: "/api/desktop/hosts/:id/local-models/eject", authScope: "authenticated", summary: "Eject active S2 local model weights from VRAM on a paired desktop host" },
+  getOffloadSavings: { method: "GET", path: "/api/desktop/offload-savings", authScope: "authenticated", summary: "Read live HybridOffloadRouter local-GPU USD credit savings summary" },
+  recordOffloadSavings: { method: "POST", path: "/api/desktop/offload-savings/record", authScope: "authenticated", summary: "Record a paired-host GPU turn offload and return updated Saved $X.XX USD summary" },
+  getMirroredPreferences: { method: "GET", path: "/api/desktop/preferences/mirror", authScope: "authenticated", summary: "Fetch opt-in CloudMirrorStore synced pinned model defaults and firstRunSkipped flag" },
+  putMirroredPreferences: { method: "PUT", path: "/api/desktop/preferences/mirror", authScope: "authenticated", summary: "Persist opt-in CloudMirrorStore pinned defaults while rejecting raw BYOK credentials" }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const DESKTOP_HOST_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  DESKTOP_HOST_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1372,6 +1430,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "declaudeRoutes",
   "desktopHostRoutes",
   "diagnosticsRoutes",
+  "earnBugReportRoutes",
   "effuseSyncRpcDispatch",
   "effuseSyncRpcDispatchPart2",
   "effuseSyncRpcRoutes",

@@ -9,10 +9,8 @@ import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
 import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
-import {
-  startSessionHostCloudMirrorEffect,
-  type PsionicSessionDriver
-} from "@openagentsinc/agent/server/index.ts"
+import { startSessionHostCloudMirrorEffect } from "@openagentsinc/agent/server/cloudMirror.ts"
+import type { PsionicSessionDriver } from "@openagentsinc/agent/server/sessionTypes.ts"
 import { decodeMirrorBase64Url } from "@openagentsinc/shared/cloud-mirror.ts"
 import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
 import {

@@ -1,9 +1,20 @@
 /**
  * Connected Desktop Hosts (NIP-HOST + NIP-REACH + NIP-TERM) & Detached Resumable Exec HTTP routes.
  */
-import { Effect, Layer, Schema } from "effect"
-import { HttpRouter } from "effect/http"
+import { CoalesceApp, CoalescePage } from "@openagentsinc/coalesce/server"
+import { Effect, Layer, Option, Schema } from "effect"
+import { HttpRouter, HttpServerResponse } from "effect/http"
+import {
+  DEFAULT_HOSTED_ONBOARDING_PROPS,
+  HostedOnboardingPropsSchema,
+  renderHostedOnboardingCoalesceView
+} from "../../client/components/HostedOnboardingSheet.ts"
+import { CloudMirrorStore } from "../CloudMirrorStore.ts"
 import { defaultDesktopPairingStore } from "../DesktopPairingStore.ts"
+import {
+  formatOffloadSavedUsd,
+  HybridOffloadRouter
+} from "../HybridOffloadRouter.ts"
 import {
   DesktopHostControlRequest,
   ExecDesktopCommandRequest,
@@ -198,6 +209,126 @@ const ROUTE_INTERNAL_EXEC: DeclaredRouteSpec = {
   summary: "Execute a command on a connected desktop host with side-effect outbox protection"
 }
 
+const ROUTE_HOSTED_ONBOARDING_COALESCE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/onboarding",
+  authScope: "public",
+  summary: "Render the React-free CoalescePage HostedOnboardingSheet SSR and X-Coalesce JSON visit envelope"
+}
+
+const ROUTE_HOST_SETUP_STATUS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/hosts/:id/setup/status",
+  authScope: "authenticated",
+  summary: "Proxy GET /api/setup/status to an authenticated paired desktop host daemon"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_CATALOG: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/hosts/:id/local-models/catalog",
+  authScope: "authenticated",
+  summary: "Proxy GET /api/local-models/catalog to an authenticated paired desktop host daemon"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_STATUS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/hosts/:id/local-models/status",
+  authScope: "authenticated",
+  summary: "Proxy GET /api/local-models/status to an authenticated paired desktop host daemon"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_JOBS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/hosts/:id/local-models/jobs",
+  authScope: "authenticated",
+  summary: "Proxy GET /api/local-models/jobs to an authenticated paired desktop host daemon"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_QUICKSTART: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/hosts/:id/local-models/quickstart",
+  authScope: "authenticated",
+  summary: "Start 1-click Zeratul/PQ4A Quickstart remotely on an authenticated paired desktop host"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_PAUSE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/hosts/:id/local-models/jobs/:jobId/pause",
+  authScope: "authenticated",
+  summary: "Pause an active Quickstart or pack download job on a paired desktop host"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_RESUME: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/hosts/:id/local-models/jobs/:jobId/resume",
+  authScope: "authenticated",
+  summary: "Resume a paused Quickstart or pack download job on a paired desktop host"
+}
+
+const ROUTE_HOST_LOCAL_MODELS_EJECT: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/hosts/:id/local-models/eject",
+  authScope: "authenticated",
+  summary: "Eject active S2 local model weights from VRAM on a paired desktop host"
+}
+
+const ROUTE_GET_OFFLOAD_SAVINGS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/offload-savings",
+  authScope: "authenticated",
+  summary: "Read live HybridOffloadRouter local-GPU USD credit savings summary"
+}
+
+const ROUTE_RECORD_OFFLOAD_SAVINGS: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/offload-savings/record",
+  authScope: "authenticated",
+  summary: "Record a paired-host GPU turn offload and return updated Saved $X.XX USD summary"
+}
+
+const ROUTE_GET_MIRRORED_PREFERENCES: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/desktop/preferences/mirror",
+  authScope: "authenticated",
+  summary: "Fetch opt-in CloudMirrorStore synced pinned model defaults and firstRunSkipped flag"
+}
+
+const ROUTE_PUT_MIRRORED_PREFERENCES: DeclaredRouteSpec = {
+  method: "PUT",
+  path: "/api/desktop/preferences/mirror",
+  authScope: "authenticated",
+  summary: "Persist opt-in CloudMirrorStore pinned defaults while rejecting raw BYOK credentials"
+}
+
+export const HostedOnboardingCoalescePage = CoalescePage.define({
+  component: "HostedOnboardingSheet",
+  theme: "psionic",
+  title: "OpenAgents",
+  propsSchema: HostedOnboardingPropsSchema,
+  render: renderHostedOnboardingCoalesceView
+})
+
+const RemoteQuickstartBodySchema = Schema.Struct({
+  packId: Schema.optional(Schema.String),
+  preferHighQuality: Schema.optional(Schema.Boolean)
+})
+
+const RecordOffloadTurnBodySchema = Schema.Struct({
+  desktopHostId: Schema.String,
+  modelLabel: Schema.optional(Schema.String),
+  estimatedTokens: Schema.Number
+})
+
+const MirroredPreferencesBodySchema = Schema.Struct({
+  syncMode: Schema.Literals(["cloud_sync", "local_only"]),
+  pinnedProvider: Schema.NullOr(Schema.String),
+  pinnedModel: Schema.NullOr(Schema.String),
+  firstRunSkipped: Schema.Boolean,
+  hybridOffload: Schema.optional(Schema.Boolean),
+  apiKey: Schema.optional(Schema.String),
+  byokApiKey: Schema.optional(Schema.String)
+})
+
 export const DESKTOP_HOST_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_HOSTS,
   ROUTE_CHAT_ENVIRONMENTS_V1,
@@ -219,7 +350,20 @@ export const DESKTOP_HOST_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_SUBMIT_CONTROL_RESULT,
   ROUTE_LIST_CONTROL_AUDIT,
   ROUTE_INTERNAL_LIST_HOSTS,
-  ROUTE_INTERNAL_EXEC
+  ROUTE_INTERNAL_EXEC,
+  ROUTE_HOSTED_ONBOARDING_COALESCE,
+  ROUTE_HOST_SETUP_STATUS,
+  ROUTE_HOST_LOCAL_MODELS_CATALOG,
+  ROUTE_HOST_LOCAL_MODELS_STATUS,
+  ROUTE_HOST_LOCAL_MODELS_JOBS,
+  ROUTE_HOST_LOCAL_MODELS_QUICKSTART,
+  ROUTE_HOST_LOCAL_MODELS_PAUSE,
+  ROUTE_HOST_LOCAL_MODELS_RESUME,
+  ROUTE_HOST_LOCAL_MODELS_EJECT,
+  ROUTE_GET_OFFLOAD_SAVINGS,
+  ROUTE_RECORD_OFFLOAD_SAVINGS,
+  ROUTE_GET_MIRRORED_PREFERENCES,
+  ROUTE_PUT_MIRRORED_PREFERENCES
 ]
 
 const readDesktopHostId = Effect.gen(function*() {
@@ -253,6 +397,20 @@ const readDesktopCommandId = Effect.gen(function*() {
   return cmdId
 })
 
+const readLocalModelJobId = Effect.gen(function*() {
+  const params = yield* HttpRouter.params
+  const jobId = (params["jobId"] ?? "").trim()
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/u.test(jobId)) {
+    return yield* Effect.fail(
+      new DesktopHostError("malformed", "Invalid local-model job id", 400)
+    )
+  }
+  return jobId
+})
+
+const MIRROR_PREFS_HOST_ID = "prefs_sync_v1"
+const MIRROR_PREFS_SESSION_ID = "setup_defaults"
+
 export const DesktopHostRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const {
@@ -261,6 +419,14 @@ export const DesktopHostRoutes = HttpRouter.addAll(
       desktopHub,
       authenticate
     } = yield* ApiRouteSharedContext
+    const offloadOpt = yield* Effect.serviceOption(HybridOffloadRouter)
+    const offloadRouter = Option.isSome(offloadOpt)
+      ? offloadOpt.value
+      : HybridOffloadRouter.make({ desktopHub })
+    const mirrorOpt = yield* Effect.serviceOption(CloudMirrorStore)
+    const cloudMirror = Option.isSome(mirrorOpt)
+      ? mirrorOpt.value
+      : CloudMirrorStore.makeMemory()
 
     return [
       declareRoute(
@@ -733,6 +899,415 @@ export const DesktopHostRoutes = HttpRouter.addAll(
                     ...(explicitIdemKey !== undefined ? { idempotencyKey: explicitIdemKey } : {})
                   })
             return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOSTED_ONBOARDING_COALESCE,
+        (req) =>
+          Effect.gen(function*() {
+            const urlObj = new URL(req.url, "http://localhost")
+            const rawTheme = urlObj.searchParams.get("theme")
+            const activeTheme =
+              rawTheme === "darklit" || rawTheme === "arcade" ? rawTheme : "psionic"
+            const rawPath = urlObj.searchParams.get("path")
+            const selectedPath = rawPath === "machine" ? "machine" : "cloud"
+            const principalOpt = yield* authenticate(req).pipe(Effect.option)
+            let pairedHostName: string | null = null
+            let savedUsdLabel: string | null = null
+            let cloudMirrorEnabled = false
+            if (Option.isSome(principalOpt)) {
+              const acctId = principalOpt.value.accountId
+              const hostsData = yield* desktopHub.listHosts(acctId).pipe(
+                Effect.orElseSucceed(() => ({ hosts: [], audit: [] }))
+              )
+              const onlineHost = hostsData.hosts.find((h) => h.online) ?? hostsData.hosts[0]
+              if (onlineHost) {
+                pairedHostName = onlineHost.label || onlineHost.hostname || onlineHost.id
+              }
+              const savings = yield* offloadRouter.getOffloadSavingsSummary(acctId)
+              if (savings.totalEstimatedSavedUsdMicros > 0) {
+                savedUsdLabel = formatOffloadSavedUsd(savings.totalEstimatedSavedUsdMicros)
+              }
+              const mirrored = yield* cloudMirror
+                .getMirroredSession({
+                  ownerAccountId: acctId,
+                  originHostId: MIRROR_PREFS_HOST_ID,
+                  originSessionId: MIRROR_PREFS_SESSION_ID
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+              cloudMirrorEnabled = mirrored !== null
+            }
+
+            const coalesceApp = CoalesceApp.define({
+              name: "openagents-hosted-onboarding",
+              config: { assetVersion: "v1" },
+              routes: (router) => {
+                router.get("/api/desktop/onboarding", (ctx) =>
+                  HostedOnboardingCoalescePage.render(ctx, {
+                    ...DEFAULT_HOSTED_ONBOARDING_PROPS,
+                    activeTheme,
+                    selectedPath,
+                    pairedHostName,
+                    savedUsdLabel,
+                    cloudMirrorEnabled
+                  })
+                )
+              }
+            })
+            const webHeaders = new Headers()
+            for (const [k, v] of Object.entries(req.headers)) {
+              if (typeof v === "string") webHeaders.set(k, v)
+            }
+            const fullUrl = req.url.startsWith("http") ? req.url : `http://localhost${req.url}`
+            const webRes = yield* Effect.promise(() =>
+              coalesceApp.handle(new Request(fullUrl, { method: "GET", headers: webHeaders }))
+            )
+            const textBody = yield* Effect.promise(() => webRes.text())
+            const outHeaders: Record<string, string> = {}
+            webRes.headers.forEach((val, key) => {
+              outHeaders[key] = val
+            })
+            return HttpServerResponse.text(textBody, {
+              status: webRes.status,
+              headers: outHeaders
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_SETUP_STATUS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: { method: "GET", path: "/api/setup/status" }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_CATALOG,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: { method: "GET", path: "/api/local-models/catalog" }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_STATUS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: { method: "GET", path: "/api/local-models/status" }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_JOBS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: { method: "GET", path: "/api/local-models/jobs" }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_QUICKSTART,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const body = yield* decodeJsonBody(RemoteQuickstartBodySchema, req).pipe(
+              Effect.orElseSucceed(() => ({}) as typeof RemoteQuickstartBodySchema.Type)
+            )
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: {
+                method: "POST",
+                path: "/api/local-models/quickstart",
+                body: {
+                  ...(body.packId !== undefined ? { packId: body.packId } : {}),
+                  ...(body.preferHighQuality !== undefined
+                    ? { preferHighQuality: body.preferHighQuality }
+                    : {})
+                }
+              }
+            })
+            if (out.response.status >= 200 && out.response.status < 300) {
+              yield* offloadRouter.recordDesktopLocalModels(
+                principal.accountId,
+                out.hostId,
+                [
+                  {
+                    runtimeKind: "inkling",
+                    baseUrl: "http://127.0.0.1:8093",
+                    models: [body.packId ?? "pq4a-1224-zeratul-3tier"],
+                    gpuLabel: "Paired Host GPU",
+                    available: true,
+                    desktopHostId: out.hostId,
+                    latencyMs: 12,
+                    checkedAtMs: Date.now()
+                  }
+                ],
+                { hostOnline: true }
+              )
+            }
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_PAUSE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const jobId = yield* readLocalModelJobId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: {
+                method: "POST",
+                path: `/api/local-models/jobs/${jobId}/pause`,
+                body: {}
+              }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_RESUME,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const jobId = yield* readLocalModelJobId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: {
+                method: "POST",
+                path: `/api/local-models/jobs/${jobId}/resume`,
+                body: {}
+              }
+            })
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_HOST_LOCAL_MODELS_EJECT,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const hostId = yield* readDesktopHostId
+            const out = yield* desktopHub.proxyLocalModelsDaemon(principal.accountId, {
+              hostId,
+              request: {
+                method: "POST",
+                path: "/api/local-models/eject",
+                body: {}
+              }
+            })
+            if (out.response.status >= 200 && out.response.status < 300) {
+              yield* offloadRouter.setDesktopHostAvailability(
+                principal.accountId,
+                out.hostId,
+                false
+              )
+            }
+            return yield* jsonResponse(out.response.body, out.response.status, {
+              "cache-control": "no-store"
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_GET_OFFLOAD_SAVINGS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const summary = yield* offloadRouter.getOffloadSavingsSummary(principal.accountId)
+            return yield* jsonResponse(
+              {
+                summary,
+                savedUsdLabel: formatOffloadSavedUsd(summary.totalEstimatedSavedUsdMicros)
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_RECORD_OFFLOAD_SAVINGS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const body = yield* decodeJsonBody(RecordOffloadTurnBodySchema, req)
+            const decision = yield* offloadRouter.recordPairedHostTurnOffload(
+              principal.accountId,
+              {
+                desktopHostId: body.desktopHostId,
+                modelLabel: body.modelLabel ?? "psionic/pq4a-1224",
+                estimatedTokens: body.estimatedTokens
+              }
+            )
+            const summary = yield* offloadRouter.getOffloadSavingsSummary(principal.accountId)
+            return yield* jsonResponse(
+              {
+                decision,
+                summary,
+                savedUsdLabel: formatOffloadSavedUsd(summary.totalEstimatedSavedUsdMicros)
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_GET_MIRRORED_PREFERENCES,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const stored = yield* cloudMirror.getMirroredSession({
+              ownerAccountId: principal.accountId,
+              originHostId: MIRROR_PREFS_HOST_ID,
+              originSessionId: MIRROR_PREFS_SESSION_ID
+            })
+            if (!stored) {
+              return yield* jsonResponse(
+                {
+                  synced: false,
+                  syncMode: "local_only",
+                  pinnedProvider: null,
+                  pinnedModel: null,
+                  firstRunSkipped: false,
+                  hybridOffload: false
+                },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            let decoded: Record<string, unknown> = {}
+            try {
+              decoded = JSON.parse(stored.oa3eSummaryWire) as Record<string, unknown>
+            } catch {
+              decoded = {}
+            }
+            return yield* jsonResponse(
+              {
+                synced: true,
+                syncMode: "cloud_sync",
+                pinnedProvider:
+                  typeof decoded["pinnedProvider"] === "string" ? decoded["pinnedProvider"] : null,
+                pinnedModel:
+                  typeof decoded["pinnedModel"] === "string" ? decoded["pinnedModel"] : null,
+                firstRunSkipped: decoded["firstRunSkipped"] === true,
+                hybridOffload: decoded["hybridOffload"] === true,
+                updatedAtMs: stored.updatedAtMs
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PUT_MIRRORED_PREFERENCES,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const body = yield* decodeJsonBody(MirroredPreferencesBodySchema, req)
+            if (
+              (body.apiKey !== undefined && body.apiKey.trim().length > 0) ||
+              (body.byokApiKey !== undefined && body.byokApiKey.trim().length > 0)
+            ) {
+              return yield* jsonError(
+                422,
+                "BYOK API keys must stay client-encrypted in BrowserSessionVault and are never stored in CloudMirrorStore."
+              )
+            }
+            if (body.syncMode === "local_only") {
+              yield* cloudMirror.deleteMirroredSession({
+                ownerAccountId: principal.accountId,
+                originHostId: MIRROR_PREFS_HOST_ID,
+                originSessionId: MIRROR_PREFS_SESSION_ID
+              })
+              return yield* jsonResponse(
+                { ok: true, synced: false, syncMode: "local_only" },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            const payloadJson = JSON.stringify({
+              pinnedProvider: body.pinnedProvider,
+              pinnedModel: body.pinnedModel,
+              firstRunSkipped: body.firstRunSkipped,
+              hybridOffload: body.hybridOffload === true
+            })
+            const nowMs = Date.now()
+            yield* cloudMirror.upsertMirroredSession({
+              ownerAccountId: principal.accountId,
+              originHostId: MIRROR_PREFS_HOST_ID,
+              originSessionId: MIRROR_PREFS_SESSION_ID,
+              hostName: "Preferences Mirror",
+              platform: "web",
+              harness: "psionic-code",
+              keyEpoch: 1,
+              latestSeq: 1,
+              updatedAtMs: nowMs,
+              oa3eSummaryWire: payloadJson,
+              oa3eTranscriptWire: "{}"
+            })
+            return yield* jsonResponse(
+              {
+                ok: true,
+                synced: true,
+                syncMode: "cloud_sync",
+                pinnedProvider: body.pinnedProvider,
+                pinnedModel: body.pinnedModel,
+                firstRunSkipped: body.firstRunSkipped,
+                hybridOffload: body.hybridOffload === true,
+                updatedAtMs: nowMs
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
           }).pipe(Effect.catch(mapAnyError))
       )
     ]

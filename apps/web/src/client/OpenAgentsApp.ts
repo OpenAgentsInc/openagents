@@ -124,6 +124,14 @@ import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
 import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
 import {
+  formatClientSavedUsdPill,
+  hostedRemoteGpuHandlers,
+  INITIAL_APP_REMOTE_HOST_GPU_STATE,
+  openBrowserByokSecret,
+  sealBrowserByokSecret
+} from "./app/hostedRemoteGpu.ts"
+import { HostedOnboardingSheet } from "./components/HostedOnboardingSheet.ts"
+import {
   appChatInfoDiffKey,
   makeAppChatInfoDiffSubscription
 } from "./app/views/chatInfoView.ts"
@@ -179,6 +187,8 @@ export {
   ensureNativeDispatchers,
   focusAppInput,
   formatAppMessageMetricsText,
+  formatClientSavedUsdPill,
+  HostedOnboardingSheet,
   HydrateAppConvex,
   installThreadScrollTracking,
   InterruptAppTurn,
@@ -196,6 +206,8 @@ export {
   resetAppNativeBridgeForTests,
   SaveAppAssistantTurn,
   SaveAppUserMessage,
+  sealBrowserByokSecret,
+  openBrowserByokSecret,
   ScheduleAppFadeSettle,
   ScheduleAppStreamFlush,
   scrollThreadToBottom,
@@ -279,6 +291,7 @@ export const OpenAgentsApp = Html.component({
       favoriteModels: [...readStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY)],
       recentModels: [...readStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY)],
       localModel: null,
+      remoteGpu: INITIAL_APP_REMOTE_HOST_GPU_STATE,
       localSetupRequested: false,
       localModelActionBusy: false,
       localModelError: null,
@@ -406,7 +419,8 @@ export const OpenAgentsApp = Html.component({
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
-    ...chatInfoHandlers
+    ...chatInfoHandlers,
+    ...hostedRemoteGpuHandlers
   },
   view: renderAppAppView
 })

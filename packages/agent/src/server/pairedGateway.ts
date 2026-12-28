@@ -21,8 +21,10 @@ import {
   createGatewayInternalSecret,
   registerTrustedGatewaySecret
 } from "./tailnetAdmission.ts"
-import { DEFAULT_MAX_REQUEST_BODY_BYTES } from "./serverProcess.ts"
-import { resolveMaxRequestBodyBytes } from "./mobileAttachmentUpload.ts"
+import {
+  DEFAULT_MAX_REQUEST_BODY_BYTES,
+  resolveMaxRequestBodyBytes
+} from "./mobileAttachmentUpload.ts"
 import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
 
 export interface PairedGatewayMdnsOptions {

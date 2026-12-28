@@ -142,6 +142,19 @@ mhp_select_execution_tier :: (
   return 255;
 }
 
+// Wi-Fi-guarded offline LocalOnDevice pack download admission (#15127):
+// Enforces Wi-Fi (or explicit cellular override) and >= 256 MiB post-download disk reserve.
+mhp_admit_wifi_offline_download :: (
+  is_wifi: bool,
+  allow_cellular_override: bool,
+  free_disk_bytes: s64,
+  pack_download_bytes: s64
+) -> bool #export_c #effects(traps) #stack_bound(1024) {
+  if pack_download_bytes <= 0 || pack_download_bytes > MHP_MAX_MODEL_BYTES { return false; }
+  if !is_wifi && !allow_cellular_override { return false; }
+  return free_disk_bytes >= pack_download_bytes + MHP_DEFAULT_RESERVE_BYTES;
+}
+
 #test "mhp_admit_model_load enforces 45% Jetsam - 256 MiB reserve, max_safe_ctx, thermal refusal, and input bounds" {
   #assert mhp_schema_id() == "oa.coalesce.mobile-hw-policy.v1";
   #assert mhp_max_bg_drain_ms() == 150;
@@ -233,4 +246,15 @@ mhp_select_execution_tier :: (
   #assert mhp_select_execution_tier(false, true, true) == 1;
   #assert mhp_select_execution_tier(false, false, true) == 2;
   #assert mhp_select_execution_tier(false, false, false) == 255;
+
+  // Wi-Fi-guarded offline pack download admission (#15127)
+  #assert mhp_admit_wifi_offline_download(true, false, MHP_DEFAULT_RESERVE_BYTES + 1, 1);
+  #assert !mhp_admit_wifi_offline_download(true, false, MHP_DEFAULT_RESERVE_BYTES, 1);
+  #assert !mhp_admit_wifi_offline_download(false, false, MHP_DEFAULT_RESERVE_BYTES + 1048576, 1048576);
+  #assert mhp_admit_wifi_offline_download(false, true, MHP_DEFAULT_RESERVE_BYTES + 1048576, 1048576);
+  #assert !mhp_admit_wifi_offline_download(true, true, MHP_DEFAULT_RESERVE_BYTES - 1, 1);
+  #assert !mhp_admit_wifi_offline_download(true, true, MHP_DEFAULT_RESERVE_BYTES + 1024, 0);
+  #assert !mhp_admit_wifi_offline_download(true, true, MHP_DEFAULT_RESERVE_BYTES + 1024, -1);
+  #assert mhp_admit_wifi_offline_download(true, false, MHP_MAX_MODEL_BYTES + MHP_DEFAULT_RESERVE_BYTES, MHP_MAX_MODEL_BYTES);
+  #assert !mhp_admit_wifi_offline_download(true, false, MHP_MAX_MODEL_BYTES + MHP_DEFAULT_RESERVE_BYTES + 1, MHP_MAX_MODEL_BYTES + 1);
 }

@@ -20,6 +20,7 @@ import { issueSessionFileTicket } from "./pairingAuth.ts"
 import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 
+export const DEFAULT_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024
 export const UPLOAD_MAX_REQUEST_BODY_BYTES = 36 * 1024 * 1024
 export const MAX_ATTACHMENT_DECODED_BYTES = 25 * 1024 * 1024
 const MAX_MANIFEST_ENTRIES = 100

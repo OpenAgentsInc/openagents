@@ -127,6 +127,81 @@ export interface DesktopHostControlDispatchResponse {
   readonly result?: DesktopHostControlResult | undefined
 }
 
+export interface DesktopLocalModelsProxyRequest {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly body?: Record<string, unknown> | undefined
+}
+
+export interface DesktopLocalModelsProxyResponse {
+  readonly status: number
+  readonly body: unknown
+}
+
+export const DESKTOP_LOCAL_MODELS_PROXY_PREFIX = "__oa_desktop_local_models_v1__:"
+
+export const isAdmittedDesktopLocalModelsProxyRoute = (
+  method: "GET" | "POST",
+  rawPath: string
+): boolean => {
+  const path = rawPath.trim()
+  if (!path.startsWith("/api/") || path.includes("..") || path.includes("?") || path.includes("#")) {
+    return false
+  }
+  if (method === "GET") {
+    return (
+      path === "/api/setup/status" ||
+      path === "/api/local-models/catalog" ||
+      path === "/api/local-models/status" ||
+      path === "/api/local-models/jobs" ||
+      path === "/api/local-models/hardware"
+    )
+  }
+  if (
+    path === "/api/local-models/quickstart" ||
+    path === "/api/local-models/eject" ||
+    path === "/api/local-models/download/pause" ||
+    path === "/api/local-models/download/resume"
+  ) {
+    return true
+  }
+  return /^\/api\/local-models\/jobs\/[A-Za-z0-9_.:-]{1,128}\/(?:pause|resume)$/u.test(path)
+}
+
+export const encodeDesktopLocalModelsProxyCommand = (
+  req: DesktopLocalModelsProxyRequest
+): string =>
+  `${DESKTOP_LOCAL_MODELS_PROXY_PREFIX}${Buffer.from(JSON.stringify(req), "utf8").toString("base64url")}`
+
+export const decodeDesktopLocalModelsProxyCommand = (
+  command: string
+): DesktopLocalModelsProxyRequest | null => {
+  const trimmed = command.trim()
+  if (!trimmed.startsWith(DESKTOP_LOCAL_MODELS_PROXY_PREFIX)) return null
+  try {
+    const raw = Buffer.from(
+      trimmed.slice(DESKTOP_LOCAL_MODELS_PROXY_PREFIX.length),
+      "base64url"
+    ).toString("utf8")
+    const parsed = JSON.parse(raw) as Partial<DesktopLocalModelsProxyRequest>
+    if (
+      (parsed.method !== "GET" && parsed.method !== "POST") ||
+      typeof parsed.path !== "string"
+    ) {
+      return null
+    }
+    return {
+      method: parsed.method,
+      path: parsed.path,
+      ...(typeof parsed.body === "object" && parsed.body !== null && !Array.isArray(parsed.body)
+        ? { body: parsed.body as Record<string, unknown> }
+        : {})
+    }
+  } catch {
+    return null
+  }
+}
+
 export interface DesktopHostHubApi {
   readonly mode: "effuse" | "convex" | "memory"
   readonly registerHost: (
@@ -375,6 +450,14 @@ export interface DesktopHostHubApi {
     { readonly hostId: string; readonly response: DesktopConsultReadResponse },
     DesktopHostError
   >
+  readonly proxyLocalModelsDaemon: (
+    accountId: string,
+    opts: {
+      readonly hostId: string
+      readonly request: DesktopLocalModelsProxyRequest
+      readonly timeoutMs?: number | undefined
+    }
+  ) => Effect.Effect<{ readonly hostId: string; readonly response: DesktopLocalModelsProxyResponse }, DesktopHostError>
 }
 
 const mapDesktopHostErrorToWorkspaceError = (err: DesktopHostError): WorkspaceError => {
@@ -863,7 +946,78 @@ const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): Desktop
       listHosts: base.listHosts,
       execCommand: base.execCommand,
       makeHostError: makeHostErrorInstance
-    })
+    }),
+    proxyLocalModelsDaemon: (accountId, opts) =>
+      Effect.gen(function* () {
+        if (
+          !isAdmittedDesktopLocalModelsProxyRoute(opts.request.method, opts.request.path)
+        ) {
+          return yield* Effect.fail(
+            new DesktopHostError(
+              "forbidden",
+              `Forbidden local-models daemon proxy route '${opts.request.method} ${opts.request.path}'.`,
+              403
+            )
+          )
+        }
+        const listed = yield* base.listHosts(accountId)
+        const resolved = resolveDesktopHostSelector(listed.hosts, opts.hostId)
+        if (!resolved.ok) {
+          return yield* Effect.fail(
+            new DesktopHostError(
+              resolved.reason === "ambiguous" ? "malformed" : "not_found",
+              resolved.reason === "ambiguous"
+                ? `Ambiguous desktop host selector '${opts.hostId}'.`
+                : `Connected desktop host '${opts.hostId}' not found.`,
+              resolved.reason === "ambiguous" ? 400 : 404
+            )
+          )
+        }
+        const host = resolved.host
+        if (!host.online) {
+          return yield* Effect.fail(
+            new DesktopHostError(
+              "offline",
+              `Desktop host '${host.label || host.hostname || host.id.slice(0, 12)}' is offline.`,
+              503
+            )
+          )
+        }
+        const execResult = yield* base.execCommand(accountId, {
+          hostId: host.id,
+          command: encodeDesktopLocalModelsProxyCommand(opts.request),
+          readOnly: opts.request.method === "GET",
+          timeoutMs: opts.timeoutMs ?? 15_000
+        })
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(execResult.stdout.trim())
+        } catch {
+          return yield* Effect.fail(
+            new DesktopHostError(
+              "malformed",
+              "Desktop host returned malformed local-models proxy JSON.",
+              502
+            )
+          )
+        }
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const rec = parsed as Record<string, unknown>
+          if (typeof rec["status"] === "number" && "body" in rec) {
+            return {
+              hostId: host.id,
+              response: { status: rec["status"], body: rec["body"] }
+            }
+          }
+        }
+        return {
+          hostId: host.id,
+          response: {
+            status: execResult.exitCode === 0 || execResult.exitCode === null ? 200 : 502,
+            body: parsed
+          }
+        }
+      })
   })
 
 const readEnvCfg = (key: string): Effect.Effect<string> =>

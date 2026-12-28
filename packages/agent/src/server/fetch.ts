@@ -91,6 +91,7 @@ import {
 } from "./pushWatcher.ts"
 import {
   createMobileClientMcpBroker,
+  type MobileCapabilityGrant,
   type MobileClientMcpBroker
 } from "./mobileClientMcp.ts"
 import type { SetupAuthControlAdapter } from "../protocol/setupAuthSchemas.ts"
@@ -162,8 +163,10 @@ export interface ServerFetchOptions extends SessionHostOptions {
   /** Optional localhost dev-server preview tunnel coordinator & forbidden daemon ports (`#15049`). */
   readonly previewCoordinator?: BrowserPreviewTunnelCoordinator | undefined
   readonly forbiddenPreviewPorts?: ReadonlyArray<number> | undefined
-  /** Optional reverse mobile client MCP timeout override (`#15047`). */
+  /** Optional reverse mobile client MCP timeout & opt-in capability grants (`#15047`, `#15127`). */
   readonly clientMcpDefaultTimeoutMs?: number | undefined
+  readonly clientMcpGrants?: ReadonlyArray<MobileCapabilityGrant> | undefined
+  readonly clientMcpDefaultVia?: ReadonlyArray<string> | undefined
   /** Optional SQLite session catalog for FTS5 snippet search & archive routes (`#15064`). */
   readonly sessionCatalog?: SessionCatalogServiceShape | undefined
   /** Optional host resource / memory pressure telemetry callback (`#15068`). */
@@ -739,7 +742,9 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const fullWebContext = Context.merge(context, controlPlanesCtx)
   const clientMcp = createMobileClientMcpBroker({
     feed,
-    defaultTimeoutMs: options.clientMcpDefaultTimeoutMs
+    defaultTimeoutMs: options.clientMcpDefaultTimeoutMs,
+    grants: options.clientMcpGrants,
+    defaultVia: options.clientMcpDefaultVia
   })
   clientMcpRef = clientMcp
   const feedSub = yield* feed.subscribe()

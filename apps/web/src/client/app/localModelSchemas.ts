@@ -301,3 +301,56 @@ export const AppLocalModelSnapshot = Schema.Struct({
   swarmSeeding: Schema.optional(AppLocalModelSwarmSeeding)
 })
 export type AppLocalModelSnapshot = typeof AppLocalModelSnapshot.Type
+
+export const AppRemoteHostGpuState = Schema.Struct({
+  hostId: Schema.NullOr(Schema.String),
+  hostName: Schema.NullOr(Schema.String),
+  hardwareTier: Schema.Literals(["pq4a-ready", "compact-only", "cloud-only"]),
+  recommendedPackId: Schema.String,
+  recommendedPackName: Schema.String,
+  s2Loaded: Schema.Boolean,
+  activeJobId: Schema.NullOr(Schema.String),
+  jobStage: Schema.Literals([
+    "idle",
+    "engine",
+    "models",
+    "paused",
+    "ready",
+    "completed",
+    "failed"
+  ]),
+  jobPercent: Schema.Number,
+  savedUsdMicros: Schema.Number,
+  cloudMirrorSyncMode: Schema.Literals(["local_only", "cloud_sync"]),
+  firstRunSkipped: Schema.Boolean,
+  onboardingOpen: Schema.Boolean,
+  onboardingPath: Schema.Literals(["cloud", "machine"]),
+  onboardingPairCodeDraft: Schema.String,
+  onboardingAdvancedOpen: Schema.Boolean,
+  byokEncryptedEnvelopeCount: Schema.Number,
+  busy: Schema.Boolean,
+  error: Schema.NullOr(Schema.String)
+})
+export type AppRemoteHostGpuState = typeof AppRemoteHostGpuState.Type
+
+export const INITIAL_APP_REMOTE_HOST_GPU_STATE: AppRemoteHostGpuState = {
+  hostId: null,
+  hostName: null,
+  hardwareTier: "pq4a-ready",
+  recommendedPackId: "pq4a-1224-zeratul-3tier",
+  recommendedPackName: "PQ4A 1224",
+  s2Loaded: false,
+  activeJobId: null,
+  jobStage: "idle",
+  jobPercent: 0,
+  savedUsdMicros: 0,
+  cloudMirrorSyncMode: "local_only",
+  firstRunSkipped: false,
+  onboardingOpen: false,
+  onboardingPath: "cloud",
+  onboardingPairCodeDraft: "",
+  onboardingAdvancedOpen: false,
+  byokEncryptedEnvelopeCount: 0,
+  busy: false,
+  error: null
+}

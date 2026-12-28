@@ -41,6 +41,16 @@ export {
 }
 
 /**
+ * Formats estimated local-GPU offload savings strictly as USD credits (`"Saved $X.XX"`,
+ * `0` crypto nouns, integer `usd_micros`, `$1 = 1_000_000`).
+ */
+export const formatOffloadSavedUsd = (savedUsdMicros: number): string => {
+  const clamped = Number.isFinite(savedUsdMicros) ? Math.max(0, Math.round(savedUsdMicros)) : 0
+  const dollars = clamped / 1_000_000
+  return `Saved $${dollars.toFixed(2)}`
+}
+
+/**
  * Tiered System-One Hybrid Offload Router (`HybridOffloadRouter`) — ADE-6 (#54).
  *
  * Pairs a frontier primary runtime (e.g., Neon) with local open-weight / Desktop GPU
@@ -123,6 +133,16 @@ export interface HybridOffloadRouterApi {
   readonly routeSubTask: (
     accountId: string,
     input: RouteSubTaskInput
+  ) => Effect.Effect<OffloadDecision>
+  readonly recordPairedHostTurnOffload: (
+    accountId: string,
+    input: {
+      readonly desktopHostId: string
+      readonly modelLabel: string
+      readonly estimatedTokens: number
+      readonly taskKind?: SystemOneTaskKind | undefined
+      readonly nowMs?: number | undefined
+    }
   ) => Effect.Effect<OffloadDecision>
   readonly getOffloadSavingsSummary: (
     accountId: string
@@ -821,6 +841,34 @@ export const makeHybridOffloadRouter = (
           fallbackUsed: true,
           estimatedTokens,
           estimatedSavedUsdMicros: 0,
+          decidedAtMs: nowMs
+        }
+        recordDecision(cleanAcct, decision)
+        return decision
+      }),
+
+    recordPairedHostTurnOffload: (accountId, input) =>
+      Effect.sync(() => {
+        const cleanAcct = accountId.trim()
+        const policy = getOrInitPolicy(cleanAcct)
+        const nowMs = input.nowMs ?? Date.now()
+        const estimatedTokens = Math.max(0, Math.trunc(input.estimatedTokens))
+        const savedMicros = computeEstimatedSavedUsdMicros({
+          estimatedTokens,
+          frontierBaselineCostPer1kMicros: policy.frontierBaselineCostPer1kMicros,
+          targetCostPer1kMicros: policy.localCostPer1kMicros
+        })
+        const taskKind: SystemOneTaskKind = input.taskKind ?? "btw_question"
+        const decision: OffloadDecision = {
+          taskKind,
+          routedTo: "local_open_weight",
+          targetRuntimeId: `desktop:${input.desktopHostId}`,
+          modelLabel: input.modelLabel.trim() || "psionic/pq4a-1224",
+          reason: `Routed turn to paired host ${input.desktopHostId} (${input.modelLabel}).`,
+          fallbackUsed: false,
+          estimatedTokens,
+          estimatedSavedUsdMicros: savedMicros,
+          desktopHostId: input.desktopHostId,
           decidedAtMs: nowMs
         }
         recordDecision(cleanAcct, decision)

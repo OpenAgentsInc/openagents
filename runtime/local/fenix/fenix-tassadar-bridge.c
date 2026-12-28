@@ -170,6 +170,15 @@ const char *fenix_tassadar_receipt_schema_id(void) {
     return buf;
 }
 
+const char *fenix_tassadar_artifact_schema_id(void) {
+    static char buf[64];
+    coax_string s = fenix_ns_artifact_schema_id();
+    size_t n = (s.count > 0 && (size_t)s.count < sizeof(buf)) ? (size_t)s.count : 0u;
+    if (n > 0 && s.data) memcpy(buf, s.data, n);
+    buf[n] = '\0';
+    return buf;
+}
+
 int32_t fenix_tassadar_path_safe(const char *path, size_t len) {
     coax_string s = { path ? path : "", (int64_t)len };
     return (int32_t)fenix_ns_path_safe(s);

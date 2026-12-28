@@ -3641,6 +3641,62 @@
         "protocols/proto/coder/declaude-v1.json"
       ],
       "note": "Declaude DC-1 generated .psionic/config.json workspace bridge manifest."
+    },
+    {
+      "id": "openagents.desktop.setup-state.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/openagents-desktop-setup-state-v1.json",
+      "codec": "runtime/local/mobile/coalesce-ui3d-demo.coax",
+      "check": "./vendor/coax/coax/bin/coax test runtime/local/mobile/coalesce-ui3d-demo.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/mobile/coalesce-ui3d-demo.coax",
+        "apps/psionic-desktop/macos/coalesce-ui3d-bridge.c",
+        "apps/psionic-desktop/macos/Sources/PureGpuOnboardingController.swift"
+      ],
+      "tests": [
+        "protocols/proto/coder/openagents-desktop-setup-state-v1.json",
+        "apps/psionic-desktop/tests/pureGpuDesktop.test.ts"
+      ],
+      "note": "Zero-flash local setup-readiness state persisted by Psionic Code Desktop (#15122)."
+    },
+    {
+      "id": "fenix_exec_artifact.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/fenix/fenix-exec-artifact-v1.json",
+      "codec": "runtime/local/fenix/fenix-ns-policy.coax",
+      "check": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax",
+      "step": "new",
+      "files": [
+        "runtime/local/fenix/fenix-ns-policy.coax",
+        "runtime/local/fenix/fenix-tassadar-bridge.c",
+        "apps/psionic-mobile/ios/Sources/FenixTassadarBridge.swift"
+      ],
+      "tests": [
+        "protocols/proto/fenix/fenix-exec-artifact-v1.json",
+        "packages/agent/src/fenix/tassadarParity.test.ts"
+      ],
+      "note": "Deterministic execution output artifact committed into .fenix/artifacts/<callId>.json inside a Fenix cowfs branch (#15125)."
+    },
+    {
+      "id": "openagents.psionic-code.earn-compute-runtime.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-earn-compute-runtime-v1.json",
+      "codec": "protocols/proto/coder/openagents-earn-compute-runtime-v1.json",
+      "check": "test -f protocols/proto/coder/openagents-earn-compute-runtime-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/earn-concierge.ts",
+        "apps/psionic-code/src/earn/earnLanesLive.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/openagents-earn-compute-runtime-v1.json",
+        "apps/psionic-code/tests/earn-post-e1-lanes.test.ts"
+      ],
+      "note": "Local psi earn compute runtime lease state persisted under ~/.openagents/psionic-code/earn-compute-runtime.json (#15126)."
     }
   ]
 }

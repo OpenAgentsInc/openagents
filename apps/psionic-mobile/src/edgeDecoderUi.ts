@@ -125,3 +125,142 @@ export function buildEdgeDecoderInspectorRows(options: {
     { label: "Context", value: `${options.preview.maxSafeCtxTokens} tok` }
   ]
 }
+
+export const OFFLINE_S1_ZEALOT_MMAP_BYTES = 109_051_904 as const // 104 MiB
+export const OFFLINE_S15_DRAGOON_NEON_BYTES = 305_135_616 as const // 291 MiB
+export const OFFLINE_S2_COMPACT_PQ4A_BYTES = 549_453_824 as const // 524 MiB
+export const OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES =
+  OFFLINE_S1_ZEALOT_MMAP_BYTES +
+  OFFLINE_S15_DRAGOON_NEON_BYTES +
+  OFFLINE_S2_COMPACT_PQ4A_BYTES
+
+export type OfflineDownloadNetworkState = "wifi" | "cellular" | "airplane"
+
+export type OfflineOnDeviceReadinessState =
+  | "offline_ready"
+  | "downloading"
+  | "wifi_ready"
+  | "cellular_blocked"
+  | "disk_blocked"
+  | "headroom_blocked"
+
+export interface OfflineOnDeviceEvaluation {
+  readonly state: OfflineOnDeviceReadinessState
+  readonly tier: "LocalOnDevice"
+  readonly downloadAdmitted: boolean
+  readonly jetsamAdmitted: boolean
+  readonly clampedBgDrainMs: number
+  readonly totalDownloadBytes: number
+  readonly safeBudgetBytes: number
+  readonly maxSafeCtxTokens: number
+  readonly networkCallsRequired: 0
+}
+
+/**
+ * Mirrors `#authority` `mhp_admit_wifi_offline_download` & `mhp_admit_model_load`
+ * (`runtime/local/coalesce/mobile-hw-policy.coax`) for `LocalOnDevice` (`S1 + S1.5 + S2`).
+ */
+export function evaluateOfflineOnDeviceReadiness(options: {
+  readonly network: OfflineDownloadNetworkState
+  readonly allowCellularOverride?: boolean | undefined
+  readonly installed: boolean
+  readonly downloading?: boolean | undefined
+  readonly freeDiskBytes: number
+  readonly availableJetsamBytes: number
+  readonly workingSetBytes: number
+  readonly thermalState?: 0 | 1 | 2 | 3 | undefined
+  readonly requestedBgDrainMs?: number | undefined
+}): OfflineOnDeviceEvaluation {
+  const rawDrain = options.requestedBgDrainMs ?? EDGE_DECODER_MAX_BG_DRAIN_MS
+  const clampedBgDrainMs = Math.max(
+    1,
+    Math.min(EDGE_DECODER_MAX_BG_DRAIN_MS, Math.trunc(rawDrain))
+  )
+  const preview = previewEdgeDecoderAdmission({
+    spec: {
+      modelId: "zeratul-edge-s1-s15-s2",
+      quantFormat: "PQ4A",
+      trunkGpuBytes: 335_544_320, // 320 MiB wired GPU trunk; S1 + PLE stay clean mmap
+      pleMmapBytes: OFFLINE_S1_ZEALOT_MMAP_BYTES + 213_909_504,
+      kvBytesPerToken: 32_768,
+      requestedCtxTokens: 4_096
+    },
+    availableJetsamBytes: options.availableJetsamBytes,
+    workingSetBytes: options.workingSetBytes,
+    thermalState: options.thermalState ?? 0
+  })
+
+  if (!preview.admitted) {
+    return {
+      state: "headroom_blocked",
+      tier: "LocalOnDevice",
+      downloadAdmitted: false,
+      jetsamAdmitted: false,
+      clampedBgDrainMs,
+      totalDownloadBytes: OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES,
+      safeBudgetBytes: preview.safeBudgetBytes,
+      maxSafeCtxTokens: preview.maxSafeCtxTokens,
+      networkCallsRequired: 0
+    }
+  }
+
+  if (options.installed) {
+    return {
+      state: "offline_ready",
+      tier: "LocalOnDevice",
+      downloadAdmitted: true,
+      jetsamAdmitted: true,
+      clampedBgDrainMs,
+      totalDownloadBytes: OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES,
+      safeBudgetBytes: preview.safeBudgetBytes,
+      maxSafeCtxTokens: preview.maxSafeCtxTokens,
+      networkCallsRequired: 0
+    }
+  }
+
+  if (options.downloading === true) {
+    return {
+      state: "downloading",
+      tier: "LocalOnDevice",
+      downloadAdmitted: true,
+      jetsamAdmitted: true,
+      clampedBgDrainMs,
+      totalDownloadBytes: OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES,
+      safeBudgetBytes: preview.safeBudgetBytes,
+      maxSafeCtxTokens: preview.maxSafeCtxTokens,
+      networkCallsRequired: 0
+    }
+  }
+
+  const diskOk =
+    Number.isFinite(options.freeDiskBytes) &&
+    options.freeDiskBytes >= OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES + EDGE_DECODER_MIN_RESERVE_BYTES
+  if (!diskOk) {
+    return {
+      state: "disk_blocked",
+      tier: "LocalOnDevice",
+      downloadAdmitted: false,
+      jetsamAdmitted: true,
+      clampedBgDrainMs,
+      totalDownloadBytes: OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES,
+      safeBudgetBytes: preview.safeBudgetBytes,
+      maxSafeCtxTokens: preview.maxSafeCtxTokens,
+      networkCallsRequired: 0
+    }
+  }
+
+  const wifiOrOverride =
+    options.network === "wifi" ||
+    (options.network === "cellular" && options.allowCellularOverride === true)
+  return {
+    state: wifiOrOverride ? "wifi_ready" : "cellular_blocked",
+    tier: "LocalOnDevice",
+    downloadAdmitted: wifiOrOverride,
+    jetsamAdmitted: true,
+    clampedBgDrainMs,
+    totalDownloadBytes: OFFLINE_LOCAL_ON_DEVICE_TOTAL_BYTES,
+    safeBudgetBytes: preview.safeBudgetBytes,
+    maxSafeCtxTokens: preview.maxSafeCtxTokens,
+    networkCallsRequired: 0
+  }
+}

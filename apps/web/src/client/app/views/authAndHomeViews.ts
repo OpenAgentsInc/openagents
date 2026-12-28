@@ -12,6 +12,14 @@ import {
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
+import {
+  DEFAULT_HOSTED_ONBOARDING_PROPS,
+  renderHostedOnboardingSheet
+} from "../../components/HostedOnboardingSheet.ts"
+import {
+  formatClientSavedUsdPill,
+  INITIAL_APP_REMOTE_HOST_GPU_STATE
+} from "../hostedRemoteGpu.ts"
 
 export const getAppAccountInitials = (who: string): string => {
   const cleaned = who.trim()
@@ -24,6 +32,49 @@ export const getAppAccountInitials = (who: string): string => {
 }
 
 export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
+  const remoteGpu = model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE
+  if (remoteGpu.onboardingOpen) {
+    return h.main
+      .class("lw-page")
+      .attrs({ "data-testid": "app-login-gate" })
+      .children(
+        renderHostedOnboardingSheet(
+          h,
+          {
+            ...DEFAULT_HOSTED_ONBOARDING_PROPS,
+            activeTheme: model.colorTheme,
+            selectedPath: remoteGpu.onboardingPath,
+            emailDraft: model.loginEmail,
+            pairCodeDraft: remoteGpu.onboardingPairCodeDraft,
+            submittingGoogle: model.loginPendingAction === "google",
+            submittingApple: model.loginPendingAction === "apple",
+            submittingEmail: model.loginPendingAction === "email",
+            submittingPair: remoteGpu.busy,
+            pairedHostName: remoteGpu.hostName,
+            savedUsdLabel: formatClientSavedUsdPill(remoteGpu.savedUsdMicros),
+            cloudMirrorEnabled: remoteGpu.cloudMirrorSyncMode === "cloud_sync",
+            byokVaultConfigured: remoteGpu.byokEncryptedEnvelopeCount > 0,
+            advancedOpen: remoteGpu.onboardingAdvancedOpen,
+            errorMessage: model.loginError ?? remoteGpu.error
+          },
+          {
+            onThemeChange: (theme) => AppMsg.RemoteGpuChangedTheme({ theme }),
+            onSelectPath: (path) =>
+              AppMsg.RemoteGpuToggledOnboardingSheet({ open: true, path }),
+            onEmailInput: (value) => AppMsg.LoginEmailChanged({ value }),
+            onPairCodeInput: (value) => AppMsg.RemoteGpuPairCodeChanged({ value }),
+            onClickGoogle: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
+            onClickApple: AppMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
+            onSubmitEmail: AppMsg.LoginSubmittedEmail(),
+            onSubmitPairCode: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
+            onToggleCloudMirror: (enabled) => AppMsg.RemoteGpuToggledCloudMirror({ enabled }),
+            onToggleAdvanced: (open) => AppMsg.RemoteGpuToggledAdvanced({ open }),
+            onSkip: AppMsg.RemoteGpuSkippedOnboarding()
+          }
+        )
+      )
+  }
+
   const pending = model.loginPendingAction
   const anyBusy = pending !== "none"
   const title = model.loginScreen === "code" ? "Enter code" : "Log in"
@@ -196,7 +247,21 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                 children: "Use local"
               })
             )
-          : null
+          : h.div.class("lw-local-only-wrap").children(
+              Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                disabled: anyBusy,
+                className: "lw-local-only-link",
+                attrs: { "data-testid": "app-open-hosted-onboarding-btn" },
+                onClick: AppMsg.RemoteGpuToggledOnboardingSheet({
+                  open: true,
+                  path: "machine"
+                }),
+                children: "Connect machine"
+              })
+            )
       )
     )
 }

@@ -29,6 +29,10 @@ import {
   formatSubagentElapsed,
   formatSubagentStatusLabel
 } from "./subagentsAndJobsViews.ts"
+import {
+  INITIAL_APP_REMOTE_HOST_GPU_STATE,
+  renderRemoteHostGpuInspectorSection
+} from "../hostedRemoteGpu.ts"
 
 const inferOutputFileKind = (
   rawPath: string
@@ -563,6 +567,10 @@ export const renderAppChatInfoSidebar = (
         }
       : {}),
     extraSections: [
+      renderRemoteHostGpuInspectorSection(
+        h,
+        model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE
+      ),
       ActiveSurgicalLoraSection(h, {
         activeLoraPath: model.localModel?.qwen4?.server.activeLoraPath,
         scorecard: model.localModel?.qwen4?.server.activeSurgicalScorecard

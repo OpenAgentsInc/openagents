@@ -51,6 +51,10 @@ fenix_ns_receipt_schema_id :: () -> string #export_c #effects(all) {
     return "fenix_exec_receipt.v1";
 }
 
+fenix_ns_artifact_schema_id :: () -> string #export_c #effects(all) {
+    return "fenix_exec_artifact.v1";
+}
+
 fenix_ns_path_safe :: (path: string) -> FenixNsStatus #export_c #effects(all) {
     n := path.count;
     if n <= 0 || n > FENIX_MAX_PATH_BYTES {
@@ -404,6 +408,7 @@ fenix_ns_validate_diff_hunk_step :: (
 
 #test "fenix_ns_validate_budgets enforces dual init and call compute limits" {
     #assert fenix_ns_receipt_schema_id() == "fenix_exec_receipt.v1";
+    #assert fenix_ns_artifact_schema_id() == "fenix_exec_artifact.v1";
     #assert fenix_ns_validate_budgets(0, 1, 0, 1) == FenixNsStatus.ok;
     #assert fenix_ns_validate_budgets(60000, 30000, 262144, 65536) == FenixNsStatus.ok;
     #assert fenix_ns_validate_budgets(1500, 250, 8192, 4096) == FenixNsStatus.ok;

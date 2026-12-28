@@ -767,6 +767,47 @@ export const AppMsg = UiSchema.TaggedEnum({
     snapshot: Schema.NullOr(AppLocalModelSnapshot),
     error: Schema.NullOr(Schema.String)
   },
+  RemoteGpuToggledOnboardingSheet: {
+    open: Schema.Boolean,
+    path: Schema.optional(Schema.Literals(["cloud", "machine"]))
+  },
+  RemoteGpuChangedTheme: {
+    theme: Schema.Literals(["psionic", "darklit", "arcade"])
+  },
+  RemoteGpuPairCodeChanged: { value: Schema.String },
+  RemoteGpuToggledAdvanced: { open: Schema.Boolean },
+  RemoteGpuToggledCloudMirror: { enabled: Schema.Boolean },
+  RemoteGpuSkippedOnboarding: {},
+  RemoteGpuRequestedRefresh: { hostId: Schema.String, hostName: Schema.String },
+  RemoteGpuRequestedOp: {
+    op: Schema.Literals(["quickstart", "pause", "resume", "eject"]),
+    jobId: Schema.optional(Schema.String)
+  },
+  RemoteGpuStateSynced: {
+    hostId: Schema.String,
+    hostName: Schema.String,
+    hardwareTier: Schema.Literals(["pq4a-ready", "compact-only", "cloud-only"]),
+    recommendedPackId: Schema.String,
+    recommendedPackName: Schema.String,
+    s2Loaded: Schema.Boolean,
+    activeJobId: Schema.NullOr(Schema.String),
+    jobStage: Schema.Literals([
+      "idle",
+      "engine",
+      "models",
+      "paused",
+      "ready",
+      "completed",
+      "failed"
+    ]),
+    jobPercent: Schema.Number,
+    savedUsdMicros: Schema.Number
+  },
+  RemoteGpuMirrorSynced: {
+    syncMode: Schema.Literals(["local_only", "cloud_sync"]),
+    firstRunSkipped: Schema.Boolean
+  },
+  RemoteGpuOpFailed: { error: Schema.String },
   DismissedToast: { gen: Schema.optional(Schema.Number) }
 })
 export type AppMsg = typeof AppMsg.Type

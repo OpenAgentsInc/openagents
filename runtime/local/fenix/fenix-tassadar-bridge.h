@@ -38,6 +38,7 @@ typedef struct {
 
 /* ---- #authority FenixNS Policy C-ABI Wrappers ---- */
 const char *fenix_tassadar_receipt_schema_id(void);
+const char *fenix_tassadar_artifact_schema_id(void);
 int32_t fenix_tassadar_path_safe(const char *path, size_t len);
 int32_t fenix_tassadar_parse_mount_mode(const char *spec, size_t len);
 int32_t fenix_tassadar_check_mount_access(int32_t mode, bool want_write, const char *path, size_t len);

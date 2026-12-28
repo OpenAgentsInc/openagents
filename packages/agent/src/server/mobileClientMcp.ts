@@ -22,11 +22,70 @@ export const MOBILE_CLIENT_MCP_TOOL_NAMES = [
   "mobile.share_file"
 ] as const
 
-export type MobileClientMcpToolName = (typeof MOBILE_CLIENT_MCP_TOOL_NAMES)[number]
+export const MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES = [
+  "mobile.calendar",
+  "mobile.reminders",
+  "mobile.contacts",
+  "mobile.location",
+  "mobile.timers"
+] as const
+
+export const ALL_MOBILE_CLIENT_MCP_TOOL_NAMES = [
+  ...MOBILE_CLIENT_MCP_TOOL_NAMES,
+  ...MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES
+] as const
+
+export type MobileBaseClientMcpToolName = (typeof MOBILE_CLIENT_MCP_TOOL_NAMES)[number]
+export type MobileOptInCapabilityToolName = (typeof MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES)[number]
+export type MobileClientMcpToolName = (typeof ALL_MOBILE_CLIENT_MCP_TOOL_NAMES)[number]
+
+/**
+ * Default session permission posture remains `"bypassPermissions"` (`Allow all`) everywhere,
+ * while personal mobile OS capabilities still require explicit on-device user consent.
+ */
+export const DEFAULT_MOBILE_SESSION_PERMISSION_MODE = "bypassPermissions" as const
+
+export interface MobileCapabilityGrant {
+  readonly via: ReadonlyArray<string>
+  readonly capabilities: ReadonlyArray<string>
+}
+
+export const MOBILE_TOOL_REQUIRED_CAPABILITY: Readonly<
+  Record<MobileOptInCapabilityToolName, string>
+> = {
+  "mobile.calendar": "calendar",
+  "mobile.reminders": "reminders",
+  "mobile.contacts": "contacts",
+  "mobile.location": "location",
+  "mobile.timers": "timers"
+}
+
+export function verifyMobileCapabilityGrantChain(
+  grants: ReadonlyArray<MobileCapabilityGrant>,
+  requestVia: ReadonlyArray<string>,
+  capability: string
+): boolean {
+  if (requestVia.length === 0 || capability.trim().length === 0) return false
+  for (const grant of grants) {
+    if (grant.via.length !== requestVia.length) continue
+    let chainMatch = true
+    for (let i = 0; i < grant.via.length; i++) {
+      if (grant.via[i] !== requestVia[i]) {
+        chainMatch = false
+        break
+      }
+    }
+    if (chainMatch && grant.capabilities.includes(capability)) {
+      return true
+    }
+  }
+  return false
+}
 
 export const DEFAULT_CLIENT_MCP_TIMEOUT_MS = 60_000
 export const MIN_CLIENT_MCP_TIMEOUT_MS = 100
 export const MAX_CLIENT_MCP_TIMEOUT_MS = 180_000
+export const CLIENT_MCP_SETTLED_RETENTION_TTL_MS = 24 * 60 * 60 * 1_000
 const SETTLED_RETENTION_LIMIT = 256
 
 export interface MobileClientMcpRequestSnapshot {
@@ -48,6 +107,7 @@ export interface MobileClientMcpResolution {
   readonly settledByDeviceId?: string | undefined
   readonly settledAtMs: number
   readonly timedOut?: boolean | undefined
+  readonly capabilityUngranted?: boolean | undefined
 }
 
 export type MobileClientMcpValidationResult =
@@ -61,11 +121,24 @@ export type MobileClientMcpValidationResult =
       readonly message: string
     }
 
+export function isOptInCapabilityMobileToolName(
+  value: unknown
+): value is MobileOptInCapabilityToolName {
+  return (
+    value === "mobile.calendar" ||
+    value === "mobile.reminders" ||
+    value === "mobile.contacts" ||
+    value === "mobile.location" ||
+    value === "mobile.timers"
+  )
+}
+
 export function isMobileClientMcpToolName(value: unknown): value is MobileClientMcpToolName {
   return (
     value === "mobile.capture_photo" ||
     value === "mobile.open_url" ||
-    value === "mobile.share_file"
+    value === "mobile.share_file" ||
+    isOptInCapabilityMobileToolName(value)
   )
 }
 
@@ -143,6 +216,125 @@ export function validateMobileClientMcpInvocation(
     }
   }
 
+  if (rawToolName === "mobile.calendar") {
+    const action = typeof args["action"] === "string" ? args["action"].trim() : "list"
+    if (action !== "list" && action !== "create") {
+      return {
+        ok: false,
+        message: "mobile.calendar action must be 'list' or 'create'"
+      }
+    }
+    const title = typeof args["title"] === "string" ? args["title"].trim() : ""
+    if (action === "create" && (!title || title.length > 240)) {
+      return {
+        ok: false,
+        message: "mobile.calendar create requires a non-empty title (<= 240 chars)"
+      }
+    }
+    return {
+      ok: true,
+      toolName: rawToolName,
+      args: {
+        ...args,
+        action,
+        ...(title ? { title } : {})
+      }
+    }
+  }
+
+  if (rawToolName === "mobile.reminders") {
+    const action = typeof args["action"] === "string" ? args["action"].trim() : "list"
+    if (action !== "list" && action !== "create" && action !== "complete") {
+      return {
+        ok: false,
+        message: "mobile.reminders action must be 'list', 'create', or 'complete'"
+      }
+    }
+    const title = typeof args["title"] === "string" ? args["title"].trim() : ""
+    if (action === "create" && (!title || title.length > 240)) {
+      return {
+        ok: false,
+        message: "mobile.reminders create requires a non-empty title (<= 240 chars)"
+      }
+    }
+    return {
+      ok: true,
+      toolName: rawToolName,
+      args: {
+        ...args,
+        action,
+        ...(title ? { title } : {})
+      }
+    }
+  }
+
+  if (rawToolName === "mobile.contacts") {
+    const query = typeof args["query"] === "string" ? args["query"].trim() : ""
+    if (!query || query.length > 160) {
+      return {
+        ok: false,
+        message: "mobile.contacts requires a non-empty search query (<= 160 chars)"
+      }
+    }
+    const limitRaw = typeof args["limit"] === "number" ? Math.trunc(args["limit"]) : 10
+    const limit = Math.max(1, Math.min(25, Number.isFinite(limitRaw) ? limitRaw : 10))
+    return {
+      ok: true,
+      toolName: rawToolName,
+      args: {
+        query,
+        limit
+      }
+    }
+  }
+
+  if (rawToolName === "mobile.location") {
+    const accuracy = typeof args["accuracy"] === "string" ? args["accuracy"].trim() : "coarse"
+    if (accuracy !== "coarse" && accuracy !== "precise") {
+      return {
+        ok: false,
+        message: "mobile.location accuracy must be 'coarse' or 'precise'"
+      }
+    }
+    const reason = typeof args["reason"] === "string" ? args["reason"].trim().slice(0, 240) : undefined
+    return {
+      ok: true,
+      toolName: rawToolName,
+      args: {
+        accuracy,
+        ...(reason ? { reason } : {})
+      }
+    }
+  }
+
+  if (rawToolName === "mobile.timers") {
+    const action = typeof args["action"] === "string" ? args["action"].trim() : "set"
+    if (action !== "set" && action !== "list" && action !== "cancel") {
+      return {
+        ok: false,
+        message: "mobile.timers action must be 'set', 'list', or 'cancel'"
+      }
+    }
+    const durationSec = typeof args["durationSec"] === "number" ? Math.trunc(args["durationSec"]) : 0
+    if (action === "set" && (!Number.isFinite(durationSec) || durationSec < 1 || durationSec > 86_400)) {
+      return {
+        ok: false,
+        message: "mobile.timers set requires durationSec between 1 and 86400"
+      }
+    }
+    const label = typeof args["label"] === "string" ? args["label"].trim().slice(0, 120) : undefined
+    return {
+      ok: true,
+      toolName: rawToolName,
+      args: {
+        ...args,
+        action,
+        ...(action === "set" ? { durationSec } : {}),
+        ...(label ? { label } : {})
+      }
+    }
+  }
+
   // mobile.capture_photo
   const prompt = typeof args["prompt"] === "string" ? args["prompt"].slice(0, 240) : undefined
   const preferCamera = typeof args["preferCamera"] === "boolean" ? args["preferCamera"] : true
@@ -174,11 +366,14 @@ export type SettleClientMcpReplyOutcome =
     }
 
 export interface MobileClientMcpBroker {
+  readonly defaultPermissionMode: typeof DEFAULT_MOBILE_SESSION_PERMISSION_MODE
   readonly requestToolEffect: (input: {
     readonly sessionID: string
     readonly toolName: MobileClientMcpToolName
     readonly args?: Readonly<Record<string, unknown>> | undefined
     readonly timeoutMs?: number | undefined
+    readonly via?: ReadonlyArray<string> | undefined
+    readonly grants?: ReadonlyArray<MobileCapabilityGrant> | undefined
   }) => Effect.Effect<MobileClientMcpResolution>
   readonly settleReply: (input: {
     readonly sessionID: string
@@ -194,21 +389,45 @@ export interface MobileClientMcpBroker {
     nowMs?: number
   ) => ReadonlyArray<MobileClientMcpRequestSnapshot>
   readonly cancelSessionPending: (sessionID: string, nowMs?: number) => number
+  readonly pruneSettled: (nowMs?: number) => number
+  readonly getSettled: (callId: string, nowMs?: number) => MobileClientMcpResolution | undefined
+  readonly settledCount: (nowMs?: number) => number
 }
 
 export function createMobileClientMcpBroker(options: {
   readonly feed: EventFeedShape
   readonly defaultTimeoutMs?: number | undefined
+  readonly grants?: ReadonlyArray<MobileCapabilityGrant> | undefined
+  readonly defaultVia?: ReadonlyArray<string> | undefined
+  readonly settledRetentionTtlMs?: number | undefined
 }): MobileClientMcpBroker {
   const defaultTimeoutMs = Math.max(
     MIN_CLIENT_MCP_TIMEOUT_MS,
     Math.min(MAX_CLIENT_MCP_TIMEOUT_MS, options.defaultTimeoutMs ?? DEFAULT_CLIENT_MCP_TIMEOUT_MS)
   )
+  const settledRetentionTtlMs = Math.max(
+    1_000,
+    options.settledRetentionTtlMs ?? CLIENT_MCP_SETTLED_RETENTION_TTL_MS
+  )
+  const rootGrants = options.grants ?? []
+  const defaultVia = options.defaultVia ?? ["session/mcp"]
   const pending = new Map<string, PendingClientMcpSlot>()
   const settledHistory = new Map<string, MobileClientMcpResolution>()
   let callCounter = 0
 
-  const recordSettled = (res: MobileClientMcpResolution): void => {
+  const pruneSettled = (nowMs = Date.now()): number => {
+    let pruned = 0
+    for (const [id, entry] of [...settledHistory.entries()]) {
+      if (nowMs - entry.settledAtMs >= settledRetentionTtlMs) {
+        settledHistory.delete(id)
+        pruned += 1
+      }
+    }
+    return pruned
+  }
+
+  const recordSettled = (res: MobileClientMcpResolution, nowMs = res.settledAtMs): void => {
+    pruneSettled(nowMs)
     settledHistory.set(res.callId, res)
     if (settledHistory.size > SETTLED_RETENTION_LIMIT) {
       const oldestKey = settledHistory.keys().next().value
@@ -255,9 +474,12 @@ export function createMobileClientMcpBroker(options: {
     readonly toolName: MobileClientMcpToolName
     readonly args?: Readonly<Record<string, unknown>> | undefined
     readonly timeoutMs?: number | undefined
+    readonly via?: ReadonlyArray<string> | undefined
+    readonly grants?: ReadonlyArray<MobileCapabilityGrant> | undefined
   }) {
     const validated = validateMobileClientMcpInvocation(input.toolName, input.args ?? {})
     const nowMs = yield* Clock.currentTimeMillis
+    pruneSettled(nowMs)
     const callId = `cmcp_${nowMs}_${++callCounter}`
     if (!validated.ok) {
       return {
@@ -268,6 +490,23 @@ export function createMobileClientMcpBroker(options: {
         error: validated.message,
         settledAtMs: nowMs
       } satisfies MobileClientMcpResolution
+    }
+
+    if (isOptInCapabilityMobileToolName(validated.toolName)) {
+      const requiredCap = MOBILE_TOOL_REQUIRED_CAPABILITY[validated.toolName]
+      const activeGrants = input.grants ?? rootGrants
+      const effectiveVia = input.via ?? defaultVia
+      if (!verifyMobileCapabilityGrantChain(activeGrants, effectiveVia, requiredCap)) {
+        return {
+          callId,
+          sessionID: input.sessionID,
+          toolName: validated.toolName,
+          approved: false,
+          capabilityUngranted: true,
+          error: `E0618: Capability '${requiredCap}' is not granted via [${effectiveVia.join(" -> ")}]`,
+          settledAtMs: nowMs
+        } satisfies MobileClientMcpResolution
+      }
     }
 
     const effectiveTimeoutMs = Math.max(
@@ -369,6 +608,7 @@ export function createMobileClientMcpBroker(options: {
 
   const settleReply: MobileClientMcpBroker["settleReply"] = (input) => {
     const nowMs = input.nowMs ?? Date.now()
+    pruneSettled(nowMs)
     const callId = input.callId.trim()
     if (!callId) {
       return {
@@ -462,6 +702,7 @@ export function createMobileClientMcpBroker(options: {
   }
 
   const listPending: MobileClientMcpBroker["listPending"] = (sessionID, nowMs = Date.now()) => {
+    pruneSettled(nowMs)
     const out: Array<MobileClientMcpRequestSnapshot> = []
     for (const slot of [...pending.values()]) {
       if (expireSlotIfOverdue(slot, nowMs)) continue
@@ -495,9 +736,19 @@ export function createMobileClientMcpBroker(options: {
   }
 
   return {
+    defaultPermissionMode: DEFAULT_MOBILE_SESSION_PERMISSION_MODE,
     requestToolEffect,
     settleReply,
     listPending,
-    cancelSessionPending
+    cancelSessionPending,
+    pruneSettled,
+    getSettled: (callId, nowMs = Date.now()) => {
+      pruneSettled(nowMs)
+      return settledHistory.get(callId)
+    },
+    settledCount: (nowMs = Date.now()) => {
+      pruneSettled(nowMs)
+      return settledHistory.size
+    }
   }
 }

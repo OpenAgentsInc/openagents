@@ -20,6 +20,10 @@ cui3d_schema_id :: () -> string #export_c #pure {
   return "oa.coalesce.ui3d-demo.v1";
 }
 
+cui3d_setup_state_schema_id :: () -> string #export_c #pure {
+  return "openagents.desktop.setup-state.v1";
+}
+
 SpringStep :: struct {
   pos: f32;
   vel: f32;
@@ -492,6 +496,21 @@ cui3d_setup_should_open_on_boot :: (
   if explicit_open != 0 { return true; }
   if runtime_check_failed != 0 { return true; }
   return configured == 0 && first_run_skipped == 0;
+}
+
+// Shared zero-WebKit mobile cold-boot HUD route selector (#15127):
+//   0 = open_3path_setup_hud, 1 = paired_host_inbox, 2 = cloud_inbox, 3 = offline_local_device
+cui3d_mobile_cold_boot_path :: (
+  paired_host_count: u32,
+  cloud_signed_in: u32,
+  offline_ready: u32,
+  explicit_setup: u32
+) -> u32 #export_c #pure {
+  if explicit_setup != 0 { return 0; }
+  if paired_host_count != 0 { return 1; }
+  if cloud_signed_in != 0 { return 2; }
+  if offline_ready != 0 { return 3; }
+  return 0;
 }
 
 cui3d_setup_init :: (hw_tier: u32) -> SetupSheetState #export_c #pure {
@@ -1211,4 +1230,12 @@ cui3d_setup_step_slab :: (
   #assert hdr[0].instance_count == 5 && hdr[0].a11y_count == 3;
   #assert insts[3].params.w == cast(f32)GPU_KIND_PRIMARY_BTN && insts[4].params.w == cast(f32)GPU_KIND_SECONDARY_BTN;
   #assert a11y[2].role == GPU_A11Y_ROLE_BUTTON && a11y[2].flags == 0 && a11y[2].node_id == 9040;
+
+  // Shared zero-WebKit mobile cold-boot HUD selector (#15127)
+  #assert cui3d_setup_state_schema_id() == "openagents.desktop.setup-state.v1";
+  #assert cui3d_mobile_cold_boot_path(0, 0, 0, 0) == 0;
+  #assert cui3d_mobile_cold_boot_path(2, 1, 1, 1) == 0;
+  #assert cui3d_mobile_cold_boot_path(1, 1, 1, 0) == 1;
+  #assert cui3d_mobile_cold_boot_path(0, 1, 1, 0) == 2;
+  #assert cui3d_mobile_cold_boot_path(0, 0, 1, 0) == 3;
 }

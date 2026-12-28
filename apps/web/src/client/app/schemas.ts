@@ -1319,7 +1319,16 @@ export const AppQueuedFollowUp = Schema.Struct({
 export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
 
 import { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE } from "./dictationSchemas.ts"
-export { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE }
+import {
+  AppRemoteHostGpuState,
+  INITIAL_APP_REMOTE_HOST_GPU_STATE
+} from "./localModelSchemas.ts"
+export {
+  AppLocalDictationState,
+  AppRemoteHostGpuState,
+  INITIAL_APP_REMOTE_HOST_GPU_STATE,
+  INITIAL_LOCAL_DICTATION_STATE
+}
 
 export const AppModel = Schema.Struct({
   authState: AppAuthState,
@@ -1381,6 +1390,7 @@ export const AppModel = Schema.Struct({
   favoriteModels: Schema.Array(Schema.String),
   recentModels: Schema.Array(Schema.String),
   localModel: Schema.NullOr(AppLocalModelSnapshot),
+  remoteGpu: Schema.optional(AppRemoteHostGpuState),
   localSetupRequested: Schema.Boolean,
   localModelActionBusy: Schema.Boolean,
   localModelError: Schema.NullOr(Schema.String),

@@ -18,8 +18,19 @@ import {
   Row,
   RowList,
   SciFiFrame,
+  UiColorThemeId,
   WordSwitcher
 } from "@openagentsinc/ui"
+import {
+  coerceMobileOnboardingState,
+  controlRemoteHostQuickstartJob,
+  ejectRemoteHostModel,
+  fetchRemoteHostQuickstartView,
+  type MobileOnboardingPath,
+  renderCoalesceMobileOnboardingSheet,
+  renderRemoteHostQuickstartRail,
+  triggerRemoteHostQuickstart
+} from "./coalesceMobileOnboarding.ts"
 import {
   type DiscoveredLanHost,
   type HostDoctorReport,
@@ -611,6 +622,9 @@ export const MobileModel = Schema.Struct({
   activeZeratulStatus: Schema.optional(Schema.String),
   activeTurnActivity: Schema.optional(Schema.String),
   pendingUserPrompt: Schema.optional(Schema.String),
+  colorTheme: Schema.optional(UiColorThemeId),
+  coalesceOnboardingOpen: Schema.optional(Schema.Boolean),
+  coalesceOnboarding: Schema.optional(Schema.Unknown),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
 })
@@ -1168,6 +1182,21 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ZealotExportReceiptRequested: {},
   ZealotReceiptExported: { shared: Schema.Boolean },
   ZealotOperationFailed: { message: Schema.String },
+  OpenCoalesceOnboardingRequested: {},
+  CloseCoalesceOnboardingRequested: {},
+  OnboardingSelectedPath: { path: Schema.Literals(["cloud", "pair", "offline"]) },
+  OnboardingSelectedTheme: { theme: UiColorThemeId },
+  OnboardingToggledCellular: { allow: Schema.Boolean },
+  OnboardingToggledAdvanced: { open: Schema.Boolean },
+  RemoteQuickstartRequested: { hostId: Schema.String, hostName: Schema.String },
+  RemoteQuickstartJobActionRequested: {
+    hostId: Schema.String,
+    hostName: Schema.String,
+    jobId: Schema.String,
+    action: Schema.Literals(["pause", "resume"])
+  },
+  RemoteQuickstartEjectRequested: { hostId: Schema.String, hostName: Schema.String },
+  RemoteQuickstartSynced: { view: Schema.Unknown },
   OperationFailed: {
     message: Schema.String,
     restoredDraft: Schema.optional(Schema.String)
@@ -8293,6 +8322,38 @@ const ZealotExportReceiptCommand = Command.make(
     )
 )
 
+const RemoteHostQuickstartCommand = Command.make(
+  "psionic-mobile/RemoteHostQuickstart",
+  {
+    args: {
+      hostId: Schema.String,
+      hostName: Schema.String,
+      op: Schema.Literals(["status", "start", "pause", "resume", "eject"]),
+      jobId: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ hostId, hostName, op, jobId }) =>
+    Effect.tryPromise(async () => {
+      if (op === "start") {
+        await triggerRemoteHostQuickstart(hostId)
+      } else if ((op === "pause" || op === "resume") && jobId) {
+        await controlRemoteHostQuickstartJob(hostId, jobId, op)
+      } else if (op === "eject") {
+        await ejectRemoteHostModel(hostId)
+      }
+      return await fetchRemoteHostQuickstartView({ hostId, displayName: hostName })
+    }).pipe(
+      Effect.match({
+        onSuccess: (view) => MobileMsg.RemoteQuickstartSynced({ view }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Remote host setup failed")
+          })
+      })
+    )
+)
+
 function readInitialGymQueryIntent(): {
   readonly openGym: boolean
   readonly subView?: ZealotGymSubView | undefined
@@ -13492,6 +13553,59 @@ export const PsionicMobileApp = Html.component({
         }
       })
     },
+    OpenCoalesceOnboardingRequested: ($) =>
+      $.set({
+        ...$.model,
+        coalesceOnboardingOpen: true,
+        coalesceOnboarding: coerceMobileOnboardingState($.model.coalesceOnboarding)
+      }),
+    CloseCoalesceOnboardingRequested: ($) =>
+      $.set({ ...$.model, coalesceOnboardingOpen: false }),
+    OnboardingSelectedPath: ($, { path }) => {
+      const prev = coerceMobileOnboardingState($.model.coalesceOnboarding)
+      return $.set({
+        ...$.model,
+        coalesceOnboarding: { ...prev, selectedPath: path as MobileOnboardingPath }
+      })
+    },
+    OnboardingSelectedTheme: ($, { theme }) => {
+      const prev = coerceMobileOnboardingState($.model.coalesceOnboarding)
+      return $.set({
+        ...$.model,
+        colorTheme: theme,
+        coalesceOnboarding: { ...prev, colorTheme: theme }
+      })
+    },
+    OnboardingToggledCellular: ($, { allow }) => {
+      const prev = coerceMobileOnboardingState($.model.coalesceOnboarding)
+      return $.set({
+        ...$.model,
+        coalesceOnboarding: { ...prev, allowCellularOverride: allow }
+      })
+    },
+    OnboardingToggledAdvanced: ($, { open }) => {
+      const prev = coerceMobileOnboardingState($.model.coalesceOnboarding)
+      return $.set({
+        ...$.model,
+        coalesceOnboarding: { ...prev, advancedOpen: open }
+      })
+    },
+    RemoteQuickstartRequested: ($, { hostId, hostName }) =>
+      $.run(RemoteHostQuickstartCommand.make({ hostId, hostName, op: "start" })),
+    RemoteQuickstartJobActionRequested: ($, { hostId, hostName, jobId, action }) =>
+      $.run(RemoteHostQuickstartCommand.make({ hostId, hostName, op: action, jobId })),
+    RemoteQuickstartEjectRequested: ($, { hostId, hostName }) =>
+      $.run(RemoteHostQuickstartCommand.make({ hostId, hostName, op: "eject" })),
+    RemoteQuickstartSynced: ($, { view }) => {
+      const prev = coerceMobileOnboardingState($.model.coalesceOnboarding)
+      return $.set({
+        ...$.model,
+        coalesceOnboarding: {
+          ...prev,
+          remoteQuickstart: view as typeof prev.remoteQuickstart
+        }
+      })
+    },
     OperationFailed: ($, { message, restoredDraft }) =>
       $.set({
         ...$.model,
@@ -13520,6 +13634,9 @@ export const PsionicMobileApp = Html.component({
   },
   view: (h, model) => {
     const uiMode: MobileUiMode = model.uiMode ?? DEFAULT_MOBILE_UI_MODE
+    const onboardingState = coerceMobileOnboardingState(model.coalesceOnboarding)
+    const activeColorTheme: UiColorThemeId =
+      model.colorTheme ?? onboardingState.colorTheme ?? "psionic"
     const isZeratulMode = uiMode === "zeratul"
     const hosts = model.hosts as ReadonlyArray<PairedHostSummary>
     const liveSessions = model.liveSessions as ReadonlyArray<LiveSessionRowView>
@@ -16610,6 +16727,12 @@ export const PsionicMobileApp = Html.component({
                         onClick: MobileMsg.OpenUnpairedGymRequested(),
                         testId: "open-zealot-gym-btn",
                         label: "Zealot Gym"
+                      }),
+                      renderActionButton({
+                        block: true,
+                        onClick: MobileMsg.OpenCoalesceOnboardingRequested(),
+                        testId: "open-coalesce-onboarding-btn",
+                        label: "Setup options"
                       })
                     ),
                     model.errorNotice
@@ -16722,6 +16845,34 @@ export const PsionicMobileApp = Html.component({
                       label: "Remove"
                     })
                   ),
+                  onboardingState.remoteQuickstart &&
+                  onboardingState.remoteQuickstart.hostId === inspectedHost.hostId
+                    ? renderRemoteHostQuickstartRail(h, {
+                        view: onboardingState.remoteQuickstart,
+                        onStartQuickstart: MobileMsg.RemoteQuickstartRequested({
+                          hostId: inspectedHost.hostId,
+                          hostName: inspectedHost.displayName
+                        }),
+                        onPauseJob: (jobId) =>
+                          MobileMsg.RemoteQuickstartJobActionRequested({
+                            hostId: inspectedHost.hostId,
+                            hostName: inspectedHost.displayName,
+                            jobId,
+                            action: "pause"
+                          }),
+                        onResumeJob: (jobId) =>
+                          MobileMsg.RemoteQuickstartJobActionRequested({
+                            hostId: inspectedHost.hostId,
+                            hostName: inspectedHost.displayName,
+                            jobId,
+                            action: "resume"
+                          }),
+                        onEjectModel: MobileMsg.RemoteQuickstartEjectRequested({
+                          hostId: inspectedHost.hostId,
+                          hostName: inspectedHost.displayName
+                        })
+                      })
+                    : null,
                   doctor && doctor.hostId === inspectedHost.hostId
                     ? RowList(h, {
                         label: "Doctor report",
@@ -16947,7 +17098,7 @@ export const PsionicMobileApp = Html.component({
         return h.main
           .class("pm-shell pm-zmode-shell")
           .attrs({
-            "data-color-theme": "psionic",
+            "data-color-theme": activeColorTheme,
             "data-ui-mode": "zeratul",
             "data-testid": "psionic-mobile-root"
           })
@@ -16959,7 +17110,7 @@ export const PsionicMobileApp = Html.component({
         return h.main
           .class("pm-shell pm-zmode-shell")
           .attrs({
-            "data-color-theme": "psionic",
+            "data-color-theme": activeColorTheme,
             "data-ui-mode": "zeratul",
             "data-testid": "psionic-mobile-root"
           })
@@ -17059,7 +17210,7 @@ export const PsionicMobileApp = Html.component({
         return h.main
           .class("pm-shell")
           .attrs({
-            "data-color-theme": "psionic",
+            "data-color-theme": activeColorTheme,
             "data-ui-mode": "full",
             "data-testid": "psionic-mobile-root"
           })
@@ -17077,7 +17228,7 @@ export const PsionicMobileApp = Html.component({
       return h.main
         .class("pm-shell")
         .attrs({
-          "data-color-theme": "psionic",
+          "data-color-theme": activeColorTheme,
           "data-ui-mode": "full",
           "data-testid": "psionic-mobile-root"
         })
@@ -17104,7 +17255,58 @@ export const PsionicMobileApp = Html.component({
                 renderOtaUpdatePill()
               )
             : null,
-          bootChecking ? null : renderPairingGate()
+          bootChecking
+            ? null
+            : model.coalesceOnboardingOpen === true
+              ? renderCoalesceMobileOnboardingSheet(h, {
+                  state: onboardingState,
+                  cloudBusy: model.cloudAuthBusy,
+                  pairingBusy: model.pairingBusy,
+                  lanHosts: model.lanDiscoveredHosts as ReadonlyArray<DiscoveredLanHost>,
+                  errorNotice: model.errorNotice,
+                  directLinkSlot: renderDirectLinkForm(),
+                  lanDiscoverySlot: renderLanSection(),
+                  onSelectPath: (path) => MobileMsg.OnboardingSelectedPath({ path }),
+                  onSelectTheme: (theme) => MobileMsg.OnboardingSelectedTheme({ theme }),
+                  onCloudPasskeyLogin: MobileMsg.CloudLoginRequested(),
+                  onCloudOAuthLogin: () => MobileMsg.CloudLoginRequested(),
+                  onScanQr: MobileMsg.ScanQrRequested(),
+                  onSelectLanHost: (serverId) => MobileMsg.SelectDiscoveredLanHost({ serverId }),
+                  onOfflineAction: MobileMsg.ZealotDownloadRequested(),
+                  onAllowCellularToggle: (allow) => MobileMsg.OnboardingToggledCellular({ allow }),
+                  onToggleAdvanced: (open) => MobileMsg.OnboardingToggledAdvanced({ open }),
+                  onOpenOfflineGym: MobileMsg.OpenUnpairedGymRequested(),
+                  ...(onboardingState.remoteQuickstart
+                    ? {
+                        remoteQuickstartProps: {
+                          view: onboardingState.remoteQuickstart,
+                          onStartQuickstart: MobileMsg.RemoteQuickstartRequested({
+                            hostId: onboardingState.remoteQuickstart.hostId,
+                            hostName: onboardingState.remoteQuickstart.hostName
+                          }),
+                          onPauseJob: (jobId) =>
+                            MobileMsg.RemoteQuickstartJobActionRequested({
+                              hostId: onboardingState.remoteQuickstart!.hostId,
+                              hostName: onboardingState.remoteQuickstart!.hostName,
+                              jobId,
+                              action: "pause"
+                            }),
+                          onResumeJob: (jobId) =>
+                            MobileMsg.RemoteQuickstartJobActionRequested({
+                              hostId: onboardingState.remoteQuickstart!.hostId,
+                              hostName: onboardingState.remoteQuickstart!.hostName,
+                              jobId,
+                              action: "resume"
+                            }),
+                          onEjectModel: MobileMsg.RemoteQuickstartEjectRequested({
+                            hostId: onboardingState.remoteQuickstart.hostId,
+                            hostName: onboardingState.remoteQuickstart.hostName
+                          })
+                        }
+                      }
+                    : {})
+                })
+              : renderPairingGate()
         )
     }
 
@@ -17116,7 +17318,7 @@ export const PsionicMobileApp = Html.component({
         h.main
           .class("pm-shell")
           .attrs({
-            "data-color-theme": "psionic",
+            "data-color-theme": activeColorTheme,
             "data-ui-mode": "full",
             "data-testid": "psionic-mobile-root"
           })

@@ -28,6 +28,11 @@ export type MobileClientMcpTool =
   | "mobile.capture_photo"
   | "mobile.open_url"
   | "mobile.share_file"
+  | "mobile.calendar"
+  | "mobile.reminders"
+  | "mobile.contacts"
+  | "mobile.location"
+  | "mobile.timers"
 
 export interface PendingClientMcpConsentItem {
   readonly callId: string
@@ -841,6 +846,16 @@ function describeClientMcpAction(toolName: MobileClientMcpTool): string {
       return "Open link"
     case "mobile.share_file":
       return "Share item"
+    case "mobile.calendar":
+      return "Calendar access"
+    case "mobile.reminders":
+      return "Reminders"
+    case "mobile.contacts":
+      return "Contacts lookup"
+    case "mobile.location":
+      return "Current location"
+    case "mobile.timers":
+      return "Device timer"
   }
 }
 
@@ -854,6 +869,26 @@ function summarizeClientMcpTarget(item: PendingClientMcpConsentItem): string {
       : typeof item.args["fileName"] === "string"
         ? item.args["fileName"]
         : "Session artifact"
+  }
+  if (item.toolName === "mobile.calendar") {
+    const action = typeof item.args["action"] === "string" ? item.args["action"] : "list"
+    const title = typeof item.args["title"] === "string" ? item.args["title"].trim() : ""
+    return action === "create" && title ? `Add ${title}` : "Read upcoming events"
+  }
+  if (item.toolName === "mobile.reminders") {
+    const title = typeof item.args["title"] === "string" ? item.args["title"].trim() : ""
+    return title ? title : "Read active reminders"
+  }
+  if (item.toolName === "mobile.contacts") {
+    const query = typeof item.args["query"] === "string" ? item.args["query"].trim() : ""
+    return query ? `Find ${query}` : "Search device contacts"
+  }
+  if (item.toolName === "mobile.location") {
+    return item.args["accuracy"] === "precise" ? "Share precise location" : "Share coarse location"
+  }
+  if (item.toolName === "mobile.timers") {
+    const sec = typeof item.args["durationSec"] === "number" ? item.args["durationSec"] : 0
+    return sec > 0 ? `Set ${Math.max(1, Math.round(sec / 60))}m timer` : "Manage device timers"
   }
   return typeof item.args["prompt"] === "string" && item.args["prompt"].trim().length > 0
     ? item.args["prompt"]
