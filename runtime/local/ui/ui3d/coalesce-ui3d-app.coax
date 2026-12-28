@@ -1,0 +1,115 @@
+// Wave TD-2 (#15151): Single-Source Coax Desktop App Kernel Library.
+// Exports the 4 coarse C-ABI entrypoints (`cui3d_desktop_app_init`, `cui3d_desktop_app_push_input`,
+// `cui3d_desktop_app_push_daemon_bytes`, `cui3d_desktop_app_render`) + snapshot/view helpers
+// shared by macOS Metal and Linux OpenGL thin OS host shells.
+// All money/admission/policy rules delegate to `#authority` `app_policy.coax` (0 surviving mutants).
+
+#load "frame_orchestrator.coax";
+#run_steps 100000000;
+
+cui3d_desktop_app_init :: (
+  st: [] Ui3dAppState,
+  viewport_w: f32,
+  viewport_h: f32,
+  dpr: f32,
+  theme_code: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_app_init(st, viewport_w, viewport_h, dpr, theme_code);
+}
+
+cui3d_desktop_app_push_input :: (
+  st: [] Ui3dAppState,
+  evt: Ui3dInputEvent,
+  out_effects: [] Ui3dHostEffect
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_app_push_input(st, evt, out_effects);
+}
+
+cui3d_desktop_app_push_daemon_bytes :: (
+  st: [] Ui3dAppState,
+  kind: u32,
+  bytes: [] const u8
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_app_push_daemon_bytes(st, kind, bytes);
+}
+
+cui3d_desktop_app_render :: (
+  st: [] Ui3dAppState,
+  dt: f32,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  out_airlock: [] InputAirlockRect
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_app_render_kernel(st, dt, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock);
+}
+
+cui3d_desktop_app_snapshot :: (st: [] const Ui3dAppState) -> Ui3dAppSnapshot #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_app_snapshot(st);
+}
+
+cui3d_desktop_app_set_view :: (
+  st: [] Ui3dAppState,
+  screen: u32,
+  theme_code: u32,
+  modal: u32,
+  sidebar_open_mode: u32,
+  hover_peek: u32,
+  row_menu: u32,
+  split_enabled: u32,
+  diff_open: u32,
+  sidebar_tab: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return;
+  }
+  st[0].screen = screen;
+  st[0].theme_code = ifx theme_code <= UI3D_THEME_PSIONIC_UNN then theme_code else UI3D_THEME_PSIONIC;
+  st[0].active_modal = modal;
+  st[0].sidebar_open_mode = sidebar_open_mode;
+  st[0].sidebar_hover_peek = hover_peek;
+  st[0].row_menu_open = row_menu;
+  st[0].row_menu_anchor_x = 180.0;
+  st[0].row_menu_anchor_y = 260.0;
+  st[0].split_enabled = split_enabled;
+  st[0].diff_open = diff_open;
+  st[0].sidebar_tab = sidebar_tab;
+  st[0].needs_redraw = 1;
+}
+
+cui3d_desktop_app_set_ascii_width :: (st: [] Ui3dAppState, style_id: u32, ascii_code: u32, adv_pt: f32) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count >= 1 && style_id < 9 && ascii_code < 128 {
+    st[0].ascii_adv[cast(int)style_id * 128 + cast(int)ascii_code] = max_f32(gpu_sanitize_f32(adv_pt, 6.0), 1.0);
+  }
+}
+
+#test "coalesce-ui3d-app 4 coarse C-ABI entrypoints run end-to-end with zero heap allocations" #budget(heap_allocs = 0) {
+  ast: [1]Ui3dAppState;
+  aeff: [8]Ui3dHostEffect;
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [256]Ui3dInstance;
+  runs: [128]Ui3dTextRun;
+  hits: [192]Ui3dHitRect;
+  a11y: [192]A11yNodeRect;
+  utf8: [8192]u8;
+  air: [1]InputAirlockRect;
+  lbl := [3]u8.['h', 'i', '!'];
+
+  cui3d_desktop_app_init(ast[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+  cui3d_desktop_app_set_ascii_width(ast[..], 0, 65, 9.5);
+  #assert ast[0].ascii_adv[65] == 9.5;
+  cui3d_desktop_app_push_daemon_bytes(ast[..], UI3D_DAEMON_KIND_DRAFT_UTF8, lbl[..]);
+  #assert cui3d_desktop_app_snapshot(ast[..]).draft_len == 3;
+  #assert cui3d_desktop_app_push_input(ast[..], Ui3dInputEvent.{ event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_ENTER }, aeff[..]) == 3;
+  cui3d_desktop_app_render(ast[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert cur[0].slab_count >= 15 && cur[0].has_airlock == 1;
+
+  cui3d_desktop_app_set_view(ast[..], UI3D_APP_SCREEN_WORKBENCH, UI3D_THEME_DARKLIT, UI3D_MODAL_NONE, SIDEBAR_OPEN_RAIL, 0, 0, 0, 0, 0);
+  cui3d_desktop_app_render(ast[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert cur[0].slab_count >= 35 && cur[0].a11y_count >= 10;
+}

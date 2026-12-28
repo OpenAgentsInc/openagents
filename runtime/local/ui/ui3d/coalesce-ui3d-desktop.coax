@@ -8,6 +8,7 @@
 #load "sidebar_ergonomics.coax";
 #load "activity_tree.coax";
 #load "composer_chrome.coax";
+#load "app_policy.coax";
 #authority;
 #run_steps 100000000;
 
@@ -655,6 +656,28 @@ cui3d_desktop_ergo_emit_settings_row :: (
   );
 }
 
+// ---- Wave TD-2 (#15151): `#authority` Desktop Policy C11 Entrypoints ----
+
+cui3d_desktop_policy_admit_approval :: (pending: u32, settled: u32, winner: u32, allow: u32) -> Ui3dApprovalState #export_c #pure {
+  return cui3d_policy_admit_approval(pending, settled, winner, allow);
+}
+
+cui3d_desktop_policy_next_permission :: (mode: u32) -> u32 #export_c #pure {
+  return cui3d_policy_next_permission(mode);
+}
+
+cui3d_desktop_policy_next_profile :: (code: u32) -> u32 #export_c #pure {
+  return cui3d_policy_next_profile(code);
+}
+
+cui3d_desktop_policy_plugin_admitted :: (bare_model_mode: u32, plugins_mask: u32, bit: u32) -> u32 #export_c #pure {
+  return cui3d_policy_plugin_admitted(bare_model_mode, plugins_mask, bit);
+}
+
+cui3d_desktop_policy_format_usd :: (micros: u32, out: [] u8) -> u32 #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_policy_format_usd(micros, out);
+}
+
 #test "coalesce-ui3d-desktop C11 entrypoints execute end-to-end with zero heap allocations" #budget(heap_allocs = 0) {
   #assert cui3d_desktop_schema_id() == "oa.coalesce.ui3d-desktop.v1";
 
@@ -761,4 +784,12 @@ cui3d_desktop_ergo_emit_settings_row :: (
   cui3d_desktop_ergo_emit_row_decor(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, v4(24.0, 280.0, 230.0, 38.0), full_clip, 1.0, 77, 1, 1, 0, 0, lbl[..], 18.0, 1);
   #assert cur[0].hit_count == 1;
   #assert cui3d_desktop_ergo_emit_settings_row(cur[..], hdr[..], eslabs[..], eruns[..], eutf8[..], pal, sn_d, 1280.0, 108.0, 1.0, 1, lbl[..], lbl[..], 1) == 162.0;
+
+  // Wave TD-2 (#15151): `#authority` Desktop Policy C11 Entrypoints
+  #assert cui3d_desktop_policy_admit_approval(1, 0, 0, 1).winner == 1;
+  #assert cui3d_desktop_policy_next_permission(UI3D_PERM_BYPASS) == UI3D_PERM_AUTO_EDIT;
+  #assert cui3d_desktop_policy_next_profile(UI3D_PROFILE_BALANCED) == UI3D_PROFILE_MAX_SPEED;
+  #assert cui3d_desktop_policy_plugin_admitted(0, 3, 2) == 1;
+  usd_b: [8]u8;
+  #assert cui3d_desktop_policy_format_usd(42000, usd_b[..]) == 6;
 }

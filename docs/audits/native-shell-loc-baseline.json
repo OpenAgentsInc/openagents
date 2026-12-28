@@ -1,7 +1,7 @@
 {
   "schema": "native-shell-loc-baseline/1",
   "epic": "#15148",
-  "updatedAt": "2026-12-28T17:26:43.156Z",
+  "updatedAt": "2026-12-28T17:58:38.978Z",
   "shells": {
     "desktop_macos": {
       "label": "Psionic Desktop (macOS Swift)",
@@ -9,25 +9,15 @@
       "extensions": [
         ".swift"
       ],
-      "baselineLoc": 19277,
-      "maxAllowedLoc": 19277,
+      "baselineLoc": 1635,
+      "maxAllowedLoc": 1635,
       "targetCeilingLoc": 2500,
-      "fileCount": 14,
+      "fileCount": 4,
       "files": {
-        "apps/psionic-desktop/macos/Sources/Cui3dGlyphAtlas.swift": 300,
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift": 807,
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift": 2907,
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopEngine.swift": 3333,
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopPerfBench.swift": 415,
-        "apps/psionic-desktop/macos/Sources/PureGpuMinimalChatController.swift": 2554,
-        "apps/psionic-desktop/macos/Sources/PureGpuOnboardingController.swift": 807,
-        "apps/psionic-desktop/macos/Sources/PureGpuSidebarErgonomicsHost.swift": 958,
-        "apps/psionic-desktop/macos/Sources/PureGpuZeratulController.swift": 2092,
-        "apps/psionic-desktop/macos/Sources/PureGpuZeronActivityTree.swift": 838,
-        "apps/psionic-desktop/macos/Sources/PureGpuZeronSidebar.swift": 1081,
-        "apps/psionic-desktop/macos/Sources/PureGpuZeronSuiteHost.swift": 1437,
-        "apps/psionic-desktop/macos/Sources/PureGpuZeronThemeAndComposer.swift": 900,
-        "apps/psionic-desktop/macos/Sources/ZeratulDaemonClient.swift": 848
+        "apps/psionic-desktop/macos/Sources/Cui3dGlyphAtlas.swift": 302,
+        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift": 197,
+        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift": 829,
+        "apps/psionic-desktop/macos/Sources/NativeAirlockAndEffects.swift": 307
       }
     },
     "desktop_linux": {

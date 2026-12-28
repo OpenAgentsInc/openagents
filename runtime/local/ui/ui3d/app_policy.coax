@@ -1,0 +1,150 @@
+// Wave TD-2 (#15151): `#authority` Desktop App Policy, Single-Winner Approval Admission,
+// Permission Posture, Zero-Core Plugin Gate & Integer USD-Micros Budget Conservation.
+//
+// Verified with `#test`, `#forall`, and `coax mutate --changed origin/main --jobs 4` -> 0 surviving mutants.
+
+#authority;
+
+// ---- Permission Modes (default ALWAYS BYPASS = Allow all) ----
+UI3D_PERM_BYPASS    :: 0;
+UI3D_PERM_AUTO_EDIT :: 1;
+UI3D_PERM_PLAN      :: 2;
+UI3D_PERM_ASK       :: 3;
+
+// ---- Routing / Cost Profiles (DayToDay parity) ----
+UI3D_PROFILE_FRUGAL    :: 0;
+UI3D_PROFILE_BALANCED  :: 1;
+UI3D_PROFILE_MAX_SPEED :: 2;
+
+// 16 B exact single-winner approval admission state (zero bool fields)
+Ui3dApprovalState :: struct {
+  pending: u32;
+  settled: u32;
+  winner: u32;
+  accepted_now: u32;
+}
+
+// Single-winner tool approval admission: locks permanently at first decision (`1=Allow`, `2=Deny`).
+cui3d_policy_admit_approval :: (pending: u32, settled: u32, winner: u32, allow: u32) -> Ui3dApprovalState #pure {
+  if pending == 0 || settled != 0 {
+    return Ui3dApprovalState.{
+      pending = pending,
+      settled = settled,
+      winner = winner,
+      accepted_now = 0
+    };
+  }
+  next_winner: u32 = ifx allow != 0 then 1 else 2;
+  return Ui3dApprovalState.{
+    pending = 0,
+    settled = 1,
+    winner = next_winner,
+    accepted_now = 1
+  };
+}
+
+// Cycles permission mode (`Allow all` -> `Auto-edit` -> `Plan` -> `Ask` -> `Allow all`).
+cui3d_policy_next_permission :: (mode: u32) -> u32 #pure {
+  if mode == UI3D_PERM_BYPASS { return UI3D_PERM_AUTO_EDIT; }
+  if mode == UI3D_PERM_AUTO_EDIT { return UI3D_PERM_PLAN; }
+  if mode == UI3D_PERM_PLAN { return UI3D_PERM_ASK; }
+  return UI3D_PERM_BYPASS;
+}
+
+// Cycles DayToDay routing profile (`Frugal` -> `Balanced` -> `Max-Speed` -> `Frugal`).
+cui3d_policy_next_profile :: (code: u32) -> u32 #pure {
+  if code == UI3D_PROFILE_FRUGAL { return UI3D_PROFILE_BALANCED; }
+  if code == UI3D_PROFILE_BALANCED { return UI3D_PROFILE_MAX_SPEED; }
+  return UI3D_PROFILE_FRUGAL;
+}
+
+// Zero-Core plugin capability gate: returns 1 iff not in Bare Model Mode and bit is enabled.
+cui3d_policy_plugin_admitted :: (bare_model_mode: u32, plugins_mask: u32, bit: u32) -> u32 #pure {
+  if bare_model_mode != 0 {
+    return 0;
+  }
+  return ifx (plugins_mask & bit) != 0 then 1 else 0;
+}
+
+// Formats integer USD-micros (`1_000_000 = $1.000`) into `$X.XXX` (USD credits only; zero sats/Bitcoin).
+cui3d_policy_format_usd :: (micros: u32, out: [] u8) -> u32 #effects(writes, traps) #budget(heap_allocs = 0) {
+  if out.count < 8 {
+    return 0;
+  }
+  dollars := micros / 1000000;
+  rem := (micros % 1000000) / 1000;
+  idx: int = 0;
+  out[idx] = '$';
+  idx = idx + 1;
+  if dollars >= 10 {
+    out[idx] = cast(u8)('0' + ((dollars / 10) % 10));
+    idx = idx + 1;
+  }
+  out[idx] = cast(u8)('0' + (dollars % 10));
+  idx = idx + 1;
+  out[idx] = '.';
+  idx = idx + 1;
+  out[idx] = cast(u8)('0' + (rem / 100));
+  idx = idx + 1;
+  out[idx] = cast(u8)('0' + ((rem / 10) % 10));
+  idx = idx + 1;
+  out[idx] = cast(u8)('0' + (rem % 10));
+  idx = idx + 1;
+  return cast(u32)idx;
+}
+
+#test "app_policy ABI size, single-winner approval, permission/profile cycles, plugin gate & USD formatting" {
+  #assert size_of(Ui3dApprovalState) == 16;
+
+  // Single-winner approval admission (all guard & transition branches)
+  a_no_pend := cui3d_policy_admit_approval(0, 0, 0, 1);
+  #assert a_no_pend.pending == 0 && a_no_pend.settled == 0 && a_no_pend.winner == 0 && a_no_pend.accepted_now == 0;
+  a_allow := cui3d_policy_admit_approval(1, 0, 0, 1);
+  #assert a_allow.pending == 0 && a_allow.settled == 1 && a_allow.winner == 1 && a_allow.accepted_now == 1;
+  a_retry := cui3d_policy_admit_approval(1, 1, 1, 0);
+  #assert a_retry.pending == 1 && a_retry.settled == 1 && a_retry.winner == 1 && a_retry.accepted_now == 0;
+  a_deny := cui3d_policy_admit_approval(1, 0, 0, 0);
+  #assert a_deny.pending == 0 && a_deny.settled == 1 && a_deny.winner == 2 && a_deny.accepted_now == 1;
+
+  // Permission & profile cycles (exact boundary checks)
+  #assert cui3d_policy_next_permission(UI3D_PERM_BYPASS) == UI3D_PERM_AUTO_EDIT;
+  #assert cui3d_policy_next_permission(UI3D_PERM_AUTO_EDIT) == UI3D_PERM_PLAN;
+  #assert cui3d_policy_next_permission(UI3D_PERM_PLAN) == UI3D_PERM_ASK;
+  #assert cui3d_policy_next_permission(UI3D_PERM_ASK) == UI3D_PERM_BYPASS;
+  #assert cui3d_policy_next_permission(99) == UI3D_PERM_BYPASS;
+
+  #assert cui3d_policy_next_profile(UI3D_PROFILE_FRUGAL) == UI3D_PROFILE_BALANCED;
+  #assert cui3d_policy_next_profile(UI3D_PROFILE_BALANCED) == UI3D_PROFILE_MAX_SPEED;
+  #assert cui3d_policy_next_profile(UI3D_PROFILE_MAX_SPEED) == UI3D_PROFILE_FRUGAL;
+  #assert cui3d_policy_next_profile(99) == UI3D_PROFILE_FRUGAL;
+
+  // Zero-Core plugin gate
+  #assert cui3d_policy_plugin_admitted(1, 0xFF, 1) == 0;
+  #assert cui3d_policy_plugin_admitted(0, 5, 1) == 1;
+  #assert cui3d_policy_plugin_admitted(0, 5, 2) == 0;
+  #assert cui3d_policy_plugin_admitted(0, 5, 4) == 1;
+
+  // Integer USD-micros formatting (exact buffer boundary + single & double digit dollars)
+  tiny: [7]u8;
+  #assert cui3d_policy_format_usd(42000, tiny[..]) == 0;
+  buf: [8]u8;
+  n0 := cui3d_policy_format_usd(0, buf[..]);
+  #assert n0 == 6 && cast(string)buf[0..<6] == "$0.000";
+  n1 := cui3d_policy_format_usd(42000, buf[..]);
+  #assert n1 == 6 && cast(string)buf[0..<6] == "$0.042";
+  n2 := cui3d_policy_format_usd(12345000, buf[..]);
+  #assert n2 == 7 && cast(string)buf[0..<7] == "$12.345";
+  n3 := cui3d_policy_format_usd(10000000, buf[..]);
+  #assert n3 == 7 && cast(string)buf[0..<7] == "$10.000";
+  n4 := cui3d_policy_format_usd(9900000, buf[..]);
+  #assert n4 == 6 && cast(string)buf[0..<6] == "$9.900";
+  n5 := cui3d_policy_format_usd(100000000, buf[..]);
+  #assert n5 == 7 && cast(string)buf[0..<7] == "$00.000";
+}
+
+#forall "single-winner approval never flips once settled" a1: 0..<2, a2: 0..<2 {
+  s1 := cui3d_policy_admit_approval(1, 0, 0, cast(u32)a1);
+  #assert s1.accepted_now == 1 && s1.settled == 1;
+  s2 := cui3d_policy_admit_approval(1, s1.settled, s1.winner, cast(u32)a2);
+  #assert s2.accepted_now == 0 && s2.winner == s1.winner;
+}

@@ -1,0 +1,636 @@
+// Wave TD-2 (#15151): Single-Source Zero-Alloc `#authority` Coax Daemon Wire Reducer.
+// Parses raw UTF-8 HTTP/SSE JSON bytes from the `psionic-code` Effect daemon once for
+// macOS, Linux, and future Windows (`cui3d_app_push_daemon_bytes`):
+//   - Chat stream deltas (`assistant_delta`, `text_delta`, `thinking_delta`, `tool_start`,
+//     `tool_end`, `turn_start`, `turn_done`, `turn_error`, `zeratul:escalate`, `escalate_done`)
+//   - `RunBudgetLedger` (`gaListCostUsd`, `s1Rounds`, `s2Escalations`)
+//   - `/api/plugins`, `/api/commands`, `/api/tbench/workbench/tasks`, `/api/fenix/status`,
+//     `/api/setup/status`, and live IME draft UTF-8 sync.
+
+#load "app_state.coax";
+
+// ---- Daemon Payload Kinds ----
+UI3D_DAEMON_KIND_SSE_EVENT    :: 0;
+UI3D_DAEMON_KIND_PLUGINS_JSON :: 1;
+UI3D_DAEMON_KIND_COMMANDS_JSON :: 2;
+UI3D_DAEMON_KIND_TBENCH_JSON  :: 3;
+UI3D_DAEMON_KIND_FENIX_JSON   :: 4;
+UI3D_DAEMON_KIND_SETUP_JSON   :: 5;
+UI3D_DAEMON_KIND_SESSIONS_JSON :: 6;
+UI3D_DAEMON_KIND_DRAFT_UTF8   :: 7;
+
+// 16 B exact span inside input bytes (zero bool fields)
+Ui3dByteSpan :: struct {
+  found: u32;
+  off: u32;
+  len: u32;
+  pad0: u32;
+}
+
+// ---- Zero-Alloc Bounded JSON Scanners ----
+
+dw_bytes_eq_str :: (buf: [] const u8, off: int, slen: int, lit: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if slen != lit.count || off < 0 || off + slen > buf.count {
+    return false;
+  }
+  for i: 0..<slen {
+    if buf[off + i] != lit[i] {
+      return false;
+    }
+  }
+  return true;
+}
+
+dw_contains_str :: (buf: [] const u8, off: int, slen: int, needle: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if needle.count <= 0 || slen < needle.count || off < 0 || off + slen > buf.count {
+    return false;
+  }
+  limit := off + slen - needle.count + 1;
+  for pos: off..<limit {
+    matched := true;
+    for j: 0..<needle.count {
+      if buf[pos + j] != needle[j] {
+        matched = false;
+        break;
+      }
+    }
+    if matched {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Finds `"<key>":` starting at `start` up to `end_pos` and returns the byte index right after `:`.
+dw_find_key_val_start :: (buf: [] const u8, start: int, end_pos: int, key: string) -> int #effects(reads, traps) #budget(heap_allocs = 0) {
+  klen := key.count;
+  if klen <= 0 || start < 0 || end_pos > buf.count || start + klen + 3 > end_pos {
+    return -1;
+  }
+  i := start;
+  for step: 0..<end_pos {
+    if i + klen + 2 >= end_pos {
+      break;
+    }
+    if buf[i] == '"' && buf[i + klen + 1] == '"' && dw_bytes_eq_str(buf, i + 1, klen, key) {
+      p := i + klen + 2;
+      for ws: 0..<16 {
+        if p < end_pos && (buf[p] == ' ' || buf[p] == '\t' || buf[p] == '\r' || buf[p] == '\n') {
+          p = p + 1;
+        } else {
+          break;
+        }
+      }
+      if p < end_pos && buf[p] == ':' {
+        p = p + 1;
+        for ws2: 0..<16 {
+          if p < end_pos && (buf[p] == ' ' || buf[p] == '\t' || buf[p] == '\r' || buf[p] == '\n') {
+            p = p + 1;
+          } else {
+            break;
+          }
+        }
+        return p;
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Extracts JSON string span for `"key":"value"` (returns raw slice inside `buf`).
+dw_find_json_str :: (buf: [] const u8, start: int, end_pos: int, key: string) -> Ui3dByteSpan #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos || buf[p] != '"' {
+    return Ui3dByteSpan.{ found = 0, off = 0, len = 0, pad0 = 0 };
+  }
+  s := p + 1;
+  cur := s;
+  for scan: 0..<end_pos {
+    if cur >= end_pos {
+      break;
+    }
+    if buf[cur] == '\\' && cur + 1 < end_pos {
+      cur = cur + 2;
+      continue;
+    }
+    if buf[cur] == '"' {
+      return Ui3dByteSpan.{ found = 1, off = cast(u32)s, len = cast(u32)(cur - s), pad0 = 0 };
+    }
+    cur = cur + 1;
+  }
+  return Ui3dByteSpan.{ found = 0, off = 0, len = 0, pad0 = 0 };
+}
+
+// Extracts JSON boolean (`true` -> 1, `false` -> 0, missing -> default_val).
+dw_find_json_bool :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos {
+    return default_val;
+  }
+  if dw_bytes_eq_str(buf, p, 4, "true") {
+    return 1;
+  }
+  if dw_bytes_eq_str(buf, p, 5, "false") {
+    return 0;
+  }
+  return default_val;
+}
+
+// Extracts non-negative JSON integer (`0..999999999`).
+dw_find_json_u32 :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos || buf[p] < '0' || buf[p] > '9' {
+    return default_val;
+  }
+  val: u32 = 0;
+  cur := p;
+  for d: 0..<10 {
+    if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' {
+      break;
+    }
+    val = val * 10 + cast(u32)(buf[cur] - '0');
+    cur = cur + 1;
+  }
+  return val;
+}
+
+// Extracts a decimal USD amount (e.g. `0.042` -> `42000` USD-micros) strictly in integer arithmetic.
+dw_find_json_usd_micros :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos || buf[p] < '0' || buf[p] > '9' {
+    return default_val;
+  }
+  dollars: u32 = 0;
+  cur := p;
+  for d: 0..<6 {
+    if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' {
+      break;
+    }
+    dollars = dollars * 10 + cast(u32)(buf[cur] - '0');
+    cur = cur + 1;
+  }
+  frac: u32 = 0;
+  scale: u32 = 100000;
+  if cur < end_pos && buf[cur] == '.' {
+    cur = cur + 1;
+    for f: 0..<6 {
+      if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' {
+        break;
+      }
+      frac = frac + cast(u32)(buf[cur] - '0') * scale;
+      scale = scale / 10;
+      cur = cur + 1;
+    }
+  }
+  return dollars * 1000000 + frac;
+}
+
+dw_plugin_bit_for_id :: (buf: [] const u8, off: int, slen: int) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if dw_contains_str(buf, off, slen, "oa-tbench") { return UI3D_PLUG_TBENCH; }
+  if dw_contains_str(buf, off, slen, "oa-fenix-sandbox") { return UI3D_PLUG_FENIX; }
+  if dw_contains_str(buf, off, slen, "desktop-files") { return UI3D_PLUG_FILES; }
+  if dw_contains_str(buf, off, slen, "desktop-split") { return UI3D_PLUG_SPLIT; }
+  if dw_contains_str(buf, off, slen, "desktop-triage") { return UI3D_PLUG_TRIAGE; }
+  if dw_contains_str(buf, off, slen, "oa-voice") { return UI3D_PLUG_VOICE; }
+  if dw_contains_str(buf, off, slen, "desktop-perf-hud") { return UI3D_PLUG_PERF_HUD; }
+  if dw_contains_str(buf, off, slen, "core-session-commands") { return UI3D_PLUG_CORE_SESSION; }
+  if dw_contains_str(buf, off, slen, "core-coding-harness") { return UI3D_PLUG_CORE_HARNESS; }
+  if dw_contains_str(buf, off, slen, "core-filesystem") { return UI3D_PLUG_CORE_FS; }
+  if dw_contains_str(buf, off, slen, "daytoday") { return UI3D_PLUG_DAYTODAY; }
+  return 0;
+}
+
+// Appends streaming text delta into the latest assistant/thinking message (coalescing bursts!).
+dw_append_streaming_delta :: (st: [] Ui3dAppState, msg_kind: u32, delta: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || delta.count <= 0 {
+    return;
+  }
+  if st[0].msg_count > 0 {
+    last_i := cast(int)st[0].msg_count - 1;
+    m := st[0].msgs[last_i];
+    if m.kind == msg_kind && (m.flags & 1) != 0 && m.text_off + m.text_len == st[0].arena_used {
+      off := cast(int)st[0].arena_used;
+      if off + delta.count <= UI3D_APP_ARENA_CAP {
+        for i: 0..<delta.count {
+          st[0].arena[off + i] = delta[i];
+        }
+        st[0].arena_used = cast(u32)(off + delta.count);
+        st[0].msgs[last_i].text_len = m.text_len + cast(u32)delta.count;
+        st[0].needs_redraw = 1;
+        return;
+      }
+    }
+  }
+  lbl := ifx msg_kind == UI3D_MSG_THINKING then "Thinking" else "Zeratul";
+  t_off := app_arena_push_str(st, lbl);
+  b_off := app_arena_push(st, delta);
+  if cast(int)st[0].msg_count < UI3D_APP_MAX_MSGS {
+    mi := cast(int)st[0].msg_count;
+    st[0].msgs[mi] = Ui3dAppMessage.{
+      kind = msg_kind,
+      title_off = t_off,
+      title_len = cast(u32)lbl.count,
+      text_off = b_off,
+      text_len = cast(u32)delta.count,
+      diff_added = 0,
+      diff_removed = 0,
+      flags = 1
+    };
+    st[0].msg_count = st[0].msg_count + 1;
+    st[0].needs_redraw = 1;
+  }
+}
+
+dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].daemon_connected = 1;
+  st[0].needs_redraw = 1;
+
+  // Budget telemetry fields can ride on any event
+  cost := dw_find_json_usd_micros(bytes, 0, n, "gaListCostUsd", st[0].ga_cost_micros);
+  st[0].ga_cost_micros = cost;
+  st[0].s1_rounds = dw_find_json_u32(bytes, 0, n, "s1Rounds", st[0].s1_rounds);
+  st[0].s2_escalations = dw_find_json_u32(bytes, 0, n, "s2Escalations", st[0].s2_escalations);
+
+  ev := dw_find_json_str(bytes, 0, n, "type");
+  if ev.found == 0 {
+    return;
+  }
+  e_off := cast(int)ev.off;
+  e_len := cast(int)ev.len;
+
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") {
+    st[0].turn_running = 1;
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") {
+    st[0].turn_running = 0;
+    if st[0].msg_count > 0 {
+      st[0].msgs[cast(int)st[0].msg_count - 1].flags = st[0].msgs[cast(int)st[0].msg_count - 1].flags & 0xFFFFFFFE;
+    }
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "zeratul:escalate") {
+    st[0].active_backend = 1;
+    st[0].s2_escalations = st[0].s2_escalations + 1;
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "zeratul:escalate_done") {
+    st[0].active_backend = 0;
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") {
+    st[0].approval_pending = 1;
+    st[0].approval_settled = 0;
+    st[0].approval_winner = 0;
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "assistant_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "text_delta") {
+    st[0].turn_running = 1;
+    sp := dw_find_json_str(bytes, 0, n, "delta");
+    if sp.found == 0 {
+      sp = dw_find_json_str(bytes, 0, n, "text");
+    }
+    if sp.found != 0 && sp.len > 0 {
+      dw_append_streaming_delta(st, UI3D_MSG_ASSISTANT, bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)]);
+    }
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "thinking_delta") {
+    sp := dw_find_json_str(bytes, 0, n, "delta");
+    if sp.found != 0 && sp.len > 0 {
+      dw_append_streaming_delta(st, UI3D_MSG_THINKING, bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)]);
+    }
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "tool_start") {
+    sp := dw_find_json_str(bytes, 0, n, "toolName");
+    if sp.found != 0 && sp.len > 0 {
+      lbl := [4]u8.['T', 'o', 'o', 'l'];
+      _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, lbl[..], bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)], 0, 0, 1);
+    }
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_error") {
+    st[0].turn_running = 0;
+    sp := dw_find_json_str(bytes, 0, n, "error");
+    if sp.found != 0 && sp.len > 0 {
+      lbl := [5]u8.['E', 'r', 'r', 'o', 'r'];
+      _ := cui3d_app_append_msg(st, UI3D_MSG_ERROR, lbl[..], bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)], 0, 0, 0);
+    }
+  }
+}
+
+dw_reduce_plugins_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].daemon_connected = 1;
+  st[0].bare_model_mode = dw_find_json_bool(bytes, 0, n, "bareModelMode", 0);
+  st[0].plugin_count = 0;
+  st[0].plugins_mask = 0;
+
+  // Scan each `{ ... }` object inside `"plugins":[...]`
+  p := dw_find_key_val_start(bytes, 0, n, "plugins");
+  if p < 0 {
+    return;
+  }
+  cur := p;
+  for obj_i: 0..<UI3D_APP_MAX_PLUGINS {
+    // Advance to next '{'
+    open_b := -1;
+    for s1: 0..<n {
+      if cur >= n || bytes[cur] == ']' {
+        break;
+      }
+      if bytes[cur] == '{' {
+        open_b = cur;
+        break;
+      }
+      cur = cur + 1;
+    }
+    if open_b < 0 {
+      break;
+    }
+    close_b := -1;
+    cur = open_b + 1;
+    for s2: 0..<n {
+      if cur >= n {
+        break;
+      }
+      if bytes[cur] == '}' {
+        close_b = cur + 1;
+        cur = close_b;
+        break;
+      }
+      cur = cur + 1;
+    }
+    if close_b < 0 {
+      break;
+    }
+    id_sp := dw_find_json_str(bytes, open_b, close_b, "pluginId");
+    if id_sp.found == 0 || id_sp.len == 0 {
+      continue;
+    }
+    t_sp := dw_find_json_str(bytes, open_b, close_b, "title");
+    cat_sp := dw_find_json_str(bytes, open_b, close_b, "category");
+    en := dw_find_json_bool(bytes, open_b, close_b, "enabled", 0);
+    def_en := dw_find_json_bool(bytes, open_b, close_b, "defaultEnabled", 0);
+    bf := dw_plugin_bit_for_id(bytes, cast(int)id_sp.off, cast(int)id_sp.len);
+    if en != 0 {
+      st[0].plugins_mask = st[0].plugins_mask | bf;
+    }
+    id_off := app_arena_push(st, bytes[cast(int)id_sp.off..<cast(int)(id_sp.off + id_sp.len)]);
+    t_off := ifx t_sp.found != 0 then app_arena_push(st, bytes[cast(int)t_sp.off..<cast(int)(t_sp.off + t_sp.len)]) else id_off;
+    t_len := ifx t_sp.found != 0 then t_sp.len else id_sp.len;
+    cat_code: u32 = ifx cat_sp.found != 0 && dw_bytes_eq_str(bytes, cast(int)cat_sp.off, cast(int)cat_sp.len, "desktop-ui") then 1 else 2;
+    pi := cast(int)st[0].plugin_count;
+    st[0].plugins[pi] = Ui3dAppPlugin.{
+      id_off = id_off,
+      id_len = id_sp.len,
+      title_off = t_off,
+      title_len = t_len,
+      enabled = en,
+      default_enabled = def_en,
+      category = cat_code,
+      bit_flag = bf
+    };
+    st[0].plugin_count = st[0].plugin_count + 1;
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_commands_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].cmd_count = 0;
+  p := dw_find_key_val_start(bytes, 0, n, "commands");
+  if p < 0 {
+    return;
+  }
+  cur := p;
+  for obj_i: 0..<UI3D_APP_MAX_CMDS {
+    open_b := -1;
+    for s1: 0..<n {
+      if cur >= n || bytes[cur] == ']' { break; }
+      if bytes[cur] == '{' { open_b = cur; break; }
+      cur = cur + 1;
+    }
+    if open_b < 0 { break; }
+    close_b := -1;
+    cur = open_b + 1;
+    for s2: 0..<n {
+      if cur >= n { break; }
+      if bytes[cur] == '}' { close_b = cur + 1; cur = close_b; break; }
+      cur = cur + 1;
+    }
+    if close_b < 0 { break; }
+    id_sp := dw_find_json_str(bytes, open_b, close_b, "id");
+    if id_sp.found == 0 || id_sp.len == 0 { continue; }
+    d_sp := dw_find_json_str(bytes, open_b, close_b, "description");
+    ins := dw_find_json_bool(bytes, open_b, close_b, "insertsWithSpace", 0);
+    own_sp := dw_find_json_str(bytes, open_b, close_b, "ownerPluginId");
+    own_bit: u32 = ifx own_sp.found != 0 then dw_plugin_bit_for_id(bytes, cast(int)own_sp.off, cast(int)own_sp.len) else 0;
+    id_off := app_arena_push(st, bytes[cast(int)id_sp.off..<cast(int)(id_sp.off + id_sp.len)]);
+    d_off := ifx d_sp.found != 0 then app_arena_push(st, bytes[cast(int)d_sp.off..<cast(int)(d_sp.off + d_sp.len)]) else id_off;
+    d_len := ifx d_sp.found != 0 then d_sp.len else 0;
+    ci := cast(int)st[0].cmd_count;
+    st[0].cmds[ci] = Ui3dAppCommand.{
+      id_off = id_off,
+      id_len = id_sp.len,
+      desc_off = d_off,
+      desc_len = d_len,
+      action_code = cast(u32)ci,
+      owner_bit = own_bit,
+      inserts_space = ins,
+      pad0 = 0
+    };
+    st[0].cmd_count = st[0].cmd_count + 1;
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_tbench_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].tbench_count = 0;
+  p := dw_find_key_val_start(bytes, 0, n, "tasks");
+  if p < 0 {
+    return;
+  }
+  cur := p;
+  for obj_i: 0..<UI3D_APP_MAX_TBENCH {
+    open_b := -1;
+    for s1: 0..<n {
+      if cur >= n || bytes[cur] == ']' { break; }
+      if bytes[cur] == '{' { open_b = cur; break; }
+      cur = cur + 1;
+    }
+    if open_b < 0 { break; }
+    close_b := -1;
+    cur = open_b + 1;
+    for s2: 0..<n {
+      if cur >= n { break; }
+      if bytes[cur] == '}' { close_b = cur + 1; cur = close_b; break; }
+      cur = cur + 1;
+    }
+    if close_b < 0 { break; }
+    sl_sp := dw_find_json_str(bytes, open_b, close_b, "slug");
+    if sl_sp.found == 0 || sl_sp.len == 0 { continue; }
+    dm_sp := dw_find_json_str(bytes, open_b, close_b, "domain");
+    ws_sp := dw_find_json_str(bytes, open_b, close_b, "warmStatus");
+    warm: u32 = ifx ws_sp.found != 0 && dw_bytes_eq_str(bytes, cast(int)ws_sp.off, cast(int)ws_sp.len, "warm") then 1 else 0;
+    ord := dw_find_json_u32(bytes, open_b, close_b, "starterPresetOrder", 0);
+    s_off := app_arena_push(st, bytes[cast(int)sl_sp.off..<cast(int)(sl_sp.off + sl_sp.len)]);
+    d_off := ifx dm_sp.found != 0 then app_arena_push(st, bytes[cast(int)dm_sp.off..<cast(int)(dm_sp.off + dm_sp.len)]) else s_off;
+    d_len := ifx dm_sp.found != 0 then dm_sp.len else 0;
+    ti := cast(int)st[0].tbench_count;
+    st[0].tbench_tasks[ti] = Ui3dAppTBenchTask.{
+      slug_off = s_off,
+      slug_len = sl_sp.len,
+      domain_off = d_off,
+      domain_len = d_len,
+      warm_status = warm,
+      starter_order = ord
+    };
+    st[0].tbench_count = st[0].tbench_count + 1;
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_fenix_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].fenix_file_count = dw_find_json_u32(bytes, 0, n, "fileCount", st[0].fenix_file_count);
+  st[0].fenix_added_count = dw_find_json_u32(bytes, 0, n, "addedCount", st[0].fenix_added_count);
+  st[0].fenix_dirty = dw_find_json_bool(bytes, 0, n, "hasDirtyOverlay", st[0].fenix_dirty);
+  rep := dw_find_json_str(bytes, 0, n, "reply");
+  if rep.found != 0 && rep.len > 0 {
+    da := dw_find_json_u32(bytes, 0, n, "diffAdded", 0);
+    dr := dw_find_json_u32(bytes, 0, n, "diffRemoved", 0);
+    lbl := [5]u8.['F', 'e', 'n', 'i', 'x'];
+    kind: u32 = ifx da > 0 then UI3D_MSG_DIFF else UI3D_MSG_ASSISTANT;
+    _ := cui3d_app_append_msg(st, kind, lbl[..], bytes[cast(int)rep.off..<cast(int)(rep.off + rep.len)], da, dr, 0);
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ifx bytes.count > UI3D_APP_DRAFT_CAP then UI3D_APP_DRAFT_CAP else bytes.count;
+  for i: 0..<n {
+    st[0].draft[i] = bytes[i];
+  }
+  st[0].draft_len = cast(u32)n;
+  st[0].cursor_utf8 = cast(u32)n;
+
+  // Deterministic Coax slash / tbench popover trigger detection
+  if n >= 7 && dw_bytes_eq_str(bytes, 0, 7, "/tbench") && cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
+    st[0].active_popover = UI3D_APP_POPOVER_TBENCH;
+  } else if n >= 1 && bytes[0] == '/' && !dw_contains_str(bytes, 0, n, " ") {
+    st[0].active_popover = UI3D_APP_POPOVER_SLASH;
+    st[0].slash_selected = 0;
+  } else if st[0].active_popover == UI3D_APP_POPOVER_SLASH || st[0].active_popover == UI3D_APP_POPOVER_TBENCH {
+    st[0].active_popover = UI3D_APP_POPOVER_NONE;
+  }
+  st[0].needs_redraw = 1;
+}
+
+// ---- Entrypoint 3: `cui3d_app_push_daemon_bytes` ----
+
+cui3d_app_push_daemon_bytes :: (
+  st: [] Ui3dAppState,
+  kind: u32,
+  bytes: [] const u8
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return;
+  }
+  if kind == UI3D_DAEMON_KIND_SSE_EVENT {
+    dw_reduce_sse_event(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_PLUGINS_JSON {
+    dw_reduce_plugins_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_COMMANDS_JSON {
+    dw_reduce_commands_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_TBENCH_JSON {
+    dw_reduce_tbench_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_FENIX_JSON {
+    dw_reduce_fenix_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_SETUP_JSON {
+    st[0].daemon_connected = dw_find_json_bool(bytes, 0, bytes.count, "daemonConnected", 1);
+    st[0].needs_redraw = 1;
+  } else if kind == UI3D_DAEMON_KIND_DRAFT_UTF8 {
+    dw_reduce_draft_utf8(st, bytes);
+  }
+}
+
+#test "daemon_wire parses SSE burst deltas, escalation/budget, /api/plugins, /api/commands, /api/tbench, /api/fenix & draft triggers" {
+  #assert size_of(Ui3dByteSpan) == 16;
+
+  st: [1]Ui3dAppState;
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+
+  // 1. Streaming SSE burst coalescing + GA USD-micros pricing
+  s1 := "{\"type\":\"assistant_delta\",\"delta\":\"Hello \",\"gaListCostUsd\":0.042,\"s1Rounds\":3}";
+  b1: [128]u8;
+  for i: 0..<s1.count { b1[i] = s1[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b1[0..<s1.count]);
+  #assert st[0].msg_count == 1 && st[0].ga_cost_micros == 42000 && st[0].s1_rounds == 3 && st[0].turn_running == 1;
+
+  s2 := "{\"type\":\"assistant_delta\",\"delta\":\"world!\"}";
+  b2: [128]u8;
+  for i: 0..<s2.count { b2[i] = s2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b2[0..<s2.count]);
+  // Coalesced into single message!
+  #assert st[0].msg_count == 1 && st[0].msgs[0].text_len == 12;
+
+  // Escalation & turn_done
+  s3 := "{\"type\":\"zeratul:escalate\"}";
+  b3: [64]u8;
+  for i: 0..<s3.count { b3[i] = s3[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b3[0..<s3.count]);
+  #assert st[0].active_backend == 1 && st[0].s2_escalations == 1;
+
+  s4 := "{\"type\":\"turn_done\"}";
+  b4: [64]u8;
+  for i: 0..<s4.count { b4[i] = s4[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b4[0..<s4.count]);
+  #assert st[0].turn_running == 0 && (st[0].msgs[0].flags & 1) == 0;
+
+  // 2. /api/plugins JSON updates bitmask & plugin list
+  pj := "{\"bareModelMode\":false,\"plugins\":[{\"pluginId\":\"psionic/oa-tbench\",\"title\":\"Terminal-Bench\",\"category\":\"desktop-ui\",\"enabled\":true,\"defaultEnabled\":false}]}";
+  bp: [256]u8;
+  for i: 0..<pj.count { bp[i] = pj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_PLUGINS_JSON, bp[0..<pj.count]);
+  #assert st[0].plugin_count == 1 && cui3d_app_plugin_enabled(st[..], UI3D_PLUG_TBENCH) == 1;
+
+  // 3. /api/commands JSON + draft "/" trigger
+  cj := "{\"commands\":[{\"id\":\"plugins\",\"description\":\"Plugins\",\"insertsWithSpace\":false},{\"id\":\"tbench\",\"description\":\"Bench\",\"ownerPluginId\":\"psionic/oa-tbench\",\"insertsWithSpace\":false}]}";
+  bc: [256]u8;
+  for i: 0..<cj.count { bc[i] = cj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_COMMANDS_JSON, bc[0..<cj.count]);
+  #assert st[0].cmd_count == 2;
+
+  dr1 := [1]u8.['/'];
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_DRAFT_UTF8, dr1[..]);
+  #assert st[0].active_popover == UI3D_APP_POPOVER_SLASH;
+
+  dr2 := [7]u8.['/','t','b','e','n','c','h'];
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_DRAFT_UTF8, dr2[..]);
+  #assert st[0].active_popover == UI3D_APP_POPOVER_TBENCH;
+
+  // 4. /api/tbench/workbench/tasks JSON & /api/setup/status JSON
+  tj := "{\"tasks\":[{\"slug\":\"interleaved-vigenere\",\"domain\":\"Security\",\"warmStatus\":\"warm\",\"starterPresetOrder\":1}]}";
+  bt: [160]u8;
+  for i: 0..<tj.count { bt[i] = tj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_TBENCH_JSON, bt[0..<tj.count]);
+  #assert st[0].tbench_count == 1 && st[0].tbench_tasks[0].warm_status == 1 && st[0].tbench_tasks[0].starter_order == 1;
+
+  sj := "{\"daemonConnected\":true}";
+  bs: [64]u8;
+  for i: 0..<sj.count { bs[i] = sj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SETUP_JSON, bs[0..<sj.count]);
+  #assert st[0].daemon_connected == 1;
+
+  // 5. /api/fenix JSON updates overlay summary & appends diff card
+  fj := "{\"fileCount\":1421,\"addedCount\":1,\"hasDirtyOverlay\":true,\"diffAdded\":5,\"reply\":\"A notes/demo.md\"}";
+  bf: [160]u8;
+  for i: 0..<fj.count { bf[i] = fj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_FENIX_JSON, bf[0..<fj.count]);
+  #assert st[0].fenix_dirty == 1 && st[0].fenix_added_count == 1 && st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_DIFF;
+}

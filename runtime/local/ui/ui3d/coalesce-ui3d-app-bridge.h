@@ -1,0 +1,181 @@
+// Firm reason: 6 (C11 ABI bridge exposing the 4 coarse Single-Source Coax Desktop App Kernel entrypoints to macOS Swift & Linux C++).
+#ifndef COALESCE_UI3D_APP_BRIDGE_H
+#define COALESCE_UI3D_APP_BRIDGE_H
+
+#include "coalesce-ui3d-desktop-bridge.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CUI3D_APP_SCREEN_MINIMAL_CHAT 0u
+#define CUI3D_APP_SCREEN_WORKBENCH    1u
+#define CUI3D_APP_SCREEN_ONBOARDING   2u
+
+#define CUI3D_PERM_BYPASS    0u
+#define CUI3D_PERM_AUTO_EDIT 1u
+#define CUI3D_PERM_PLAN      2u
+#define CUI3D_PERM_ASK       3u
+
+#define CUI3D_MODAL_NONE        0u
+#define CUI3D_MODAL_PLUGINS     1u
+#define CUI3D_MODAL_CMD_PALETTE 2u
+#define CUI3D_MODAL_SETTINGS    3u
+#define CUI3D_MODAL_DIFF        4u
+
+#define CUI3D_DAEMON_KIND_SSE_EVENT     0u
+#define CUI3D_DAEMON_KIND_PLUGINS_JSON  1u
+#define CUI3D_DAEMON_KIND_COMMANDS_JSON 2u
+#define CUI3D_DAEMON_KIND_TBENCH_JSON   3u
+#define CUI3D_DAEMON_KIND_FENIX_JSON    4u
+#define CUI3D_DAEMON_KIND_SETUP_JSON    5u
+#define CUI3D_DAEMON_KIND_SESSIONS_JSON 6u
+#define CUI3D_DAEMON_KIND_DRAFT_UTF8    7u
+
+#define CUI3D_EFFECT_NONE               0u
+#define CUI3D_EFFECT_REQUEST_FRAME      1u
+#define CUI3D_EFFECT_SET_CURSOR         2u
+#define CUI3D_EFFECT_FOCUS_AIRLOCK      3u
+#define CUI3D_EFFECT_SYNC_AIRLOCK_TEXT  4u
+#define CUI3D_EFFECT_COPY_CLIPBOARD     5u
+#define CUI3D_EFFECT_HTTP_GET           6u
+#define CUI3D_EFFECT_HTTP_POST          7u
+#define CUI3D_EFFECT_OPEN_FOLDER_PICKER 8u
+#define CUI3D_EFFECT_QUIT_APP           9u
+
+#define CUI3D_HTTP_PLUGINS_LIST    1u
+#define CUI3D_HTTP_PLUGINS_TOGGLE  2u
+#define CUI3D_HTTP_PLUGINS_DISABLE 3u
+#define CUI3D_HTTP_PLUGINS_RESET   4u
+#define CUI3D_HTTP_COMMANDS_LIST   5u
+#define CUI3D_HTTP_TBENCH_LIST     6u
+#define CUI3D_HTTP_FENIX_STATUS    7u
+#define CUI3D_HTTP_FENIX_COMMAND   8u
+#define CUI3D_HTTP_SEND_PROMPT     9u
+#define CUI3D_HTTP_ABORT_TURN      10u
+#define CUI3D_HTTP_NEW_SESSION     11u
+#define CUI3D_HTTP_SET_PERMISSION  12u
+#define CUI3D_HTTP_SET_MODEL       13u
+#define CUI3D_HTTP_SETTLE_APPROVAL 14u
+
+#define CUI3D_KEY_ESCAPE    27u
+#define CUI3D_KEY_ENTER     13u
+#define CUI3D_KEY_TAB       9u
+#define CUI3D_KEY_UP        38u
+#define CUI3D_KEY_DOWN      40u
+#define CUI3D_KEY_CMD_K     107u
+#define CUI3D_KEY_CMD_N     110u
+#define CUI3D_KEY_CMD_D     100u
+#define CUI3D_KEY_CMD_P     112u
+#define CUI3D_KEY_CMD_BSLSH 92u
+#define CUI3D_MOD_CMD       1u
+#define CUI3D_MOD_SHIFT     2u
+
+typedef struct cui3d_app_state_s cui3d_app_state_t;
+
+// 48 B exact (ABI-identical to Ui3dHostEffect)
+typedef struct {
+    uint32_t kind;
+    uint32_t arg0;
+    uint32_t arg1;
+    uint32_t arg2;
+    cui3d_core_v4_t rect;
+    uint64_t id_hash;
+    uint64_t pad0;
+} cui3d_host_effect_t;
+
+// 128 B exact (ABI-identical to Ui3dAppSnapshot)
+typedef struct {
+    uint32_t screen;
+    uint32_t theme_code;
+    uint32_t permission_mode;
+    uint32_t profile_code;
+    uint32_t active_modal;
+    uint32_t active_popover;
+    uint32_t sidebar_open_mode;
+    uint32_t sidebar_tab;
+    uint32_t composer_focused;
+    uint32_t loading_indicators_visible;
+    uint32_t voice_live;
+    uint32_t split_enabled;
+    uint32_t diff_open;
+    uint32_t diff_expanded;
+    uint32_t approval_pending;
+    uint32_t approval_settled;
+    uint32_t approval_winner;
+    uint32_t plugins_mask;
+    uint32_t bare_model_mode;
+    uint32_t daemon_connected;
+    uint32_t turn_running;
+    uint32_t active_backend;
+    uint32_t msg_count;
+    uint32_t plugin_count;
+    uint32_t cmd_count;
+    uint32_t tbench_count;
+    uint32_t draft_len;
+    uint32_t static_pause_eligible;
+    uint32_t ga_cost_micros;
+    uint32_t fenix_dirty;
+    float reveal_anim;
+    float fenwick_total_h;
+} cui3d_app_snapshot_t;
+
+typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
+
+cui3d_app_state_t *cui3d_app_state_alloc(void);
+void cui3d_app_state_free(cui3d_app_state_t *state);
+
+void cui3d_app_init(cui3d_app_state_t *state, float viewport_w, float viewport_h, float dpr, uint32_t theme_code);
+uint32_t cui3d_app_push_input(
+    cui3d_app_state_t *state,
+    cui3d_input_event_t evt,
+    cui3d_host_effect_t *out_effects,
+    size_t effect_cap
+);
+void cui3d_app_push_daemon_bytes(
+    cui3d_app_state_t *state,
+    uint32_t kind,
+    const uint8_t *bytes,
+    size_t len
+);
+void cui3d_app_render(
+    cui3d_app_state_t *state,
+    float dt,
+    cui3d_measure_utf8_fn measure_utf8_fn,
+    void *measure_ctx,
+    cui3d_frame_cursors_t *out_cur,
+    cui3d_core_slab_header_t *out_hdr,
+    cui3d_core_instance_t *out_slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *out_text_runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *out_hit_rects,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *out_a11y,
+    size_t a11y_cap,
+    uint8_t *out_utf8,
+    size_t utf8_cap,
+    cui3d_core_airlock_rect_t *out_airlock_rect
+);
+
+cui3d_app_snapshot_t cui3d_app_get_snapshot(const cui3d_app_state_t *state);
+void cui3d_app_set_view(
+    cui3d_app_state_t *state,
+    uint32_t screen,
+    uint32_t theme_code,
+    uint32_t modal,
+    uint32_t sidebar_open_mode,
+    uint32_t hover_peek,
+    uint32_t row_menu,
+    uint32_t split_enabled,
+    uint32_t diff_open,
+    uint32_t sidebar_tab
+);
+size_t cui3d_app_copy_arena(const cui3d_app_state_t *state, uint32_t offset, uint32_t len, uint8_t *out_buf, size_t out_cap);
+size_t cui3d_app_plugin_id_at(const cui3d_app_state_t *state, uint32_t idx, uint8_t *out_buf, size_t out_cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // COALESCE_UI3D_APP_BRIDGE_H

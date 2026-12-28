@@ -81,7 +81,23 @@ clang -std=c11 -O2 -Wall -Wextra \
   -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop-bridge.c" \
   -o "$obj_dir/coalesce-ui3d-desktop-bridge.o"
 
-echo "==> [1.65/4] Compiling #authority Coax UI3D Zeron Component Suite (coalesce-ui3d-zeron.coax -> C11)..."
+echo "==> [1.65/4] Compiling Single-Source Coax UI3D Desktop App Kernel (coalesce-ui3d-app.coax -> C11)..."
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_app.h" \
+  > "$gen_dir/coalesce_ui3d_app.c"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_app.c" \
+  -o "$obj_dir/coalesce_ui3d_app.o"
+
+clang -std=c11 -O2 -Wall -Wextra \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-app-bridge.o"
+
+echo "==> [1.7/4] Compiling #authority Coax UI3D Zeron Component Suite (coalesce-ui3d-zeron.coax -> C11)..."
 "$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-zeron.coax" \
   --release --library \
   --header "$gen_dir/coalesce_ui3d_zeron.h" \
@@ -229,26 +245,17 @@ swiftc -O -wmo -num-threads 8 \
   -I "$repo_dir/runtime/local/ui/ui3d" \
   -I "$repo_dir/apps/psionic-mobile/ios" \
   -I "$gen_dir" \
-  "$repo_dir/packages/ui/native/PureGpuMarkdownTableCore.swift" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
-  "$macos_dir/Sources/ZeratulDaemonClient.swift" \
-  "$macos_dir/Sources/DaemonOverlayClient.swift" \
-  "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
-  "$macos_dir/Sources/PureGpuZeronActivityTree.swift" \
-  "$macos_dir/Sources/PureGpuZeronSidebar.swift" \
-  "$macos_dir/Sources/PureGpuSidebarErgonomicsHost.swift" \
-  "$macos_dir/Sources/PureGpuZeronSuiteHost.swift" \
-  "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
-  "$macos_dir/Sources/PureGpuMinimalChatController.swift" \
-  "$macos_dir/Sources/PureGpuOnboardingController.swift" \
-  "$macos_dir/Sources/PureGpuZeratulController.swift" \
-  "$macos_dir/Sources/PureGpuDesktopPerfBench.swift" \
-  "$macos_dir/Sources/PureGpuDesktopApp.swift" \
+  "$macos_dir/Sources/HttpBytePipe.swift" \
+  "$macos_dir/Sources/NativeAirlockAndEffects.swift" \
+  "$macos_dir/Sources/MetalAppHost.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \
   "$obj_dir/coalesce_ui3d_desktop.o" \
   "$obj_dir/coalesce-ui3d-core-bridge.o" \
   "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
+  "$obj_dir/coalesce_ui3d_app.o" \
+  "$obj_dir/coalesce-ui3d-app-bridge.o" \
   "$obj_dir/coalesce_ui3d_zeron.o" \
   "$obj_dir/coalesce-ui3d-zeron-bridge.o" \
   "$obj_dir/zeratul_workbench_3d.o" \

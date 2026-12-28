@@ -33,13 +33,14 @@ final class Cui3dGlyphAtlas {
 
     let atlasSize: Int = 1024
     let dpr: CGFloat
-    let texture: MTLTexture
     /// Packed `1024x1024` `u32` glyph coverage buffer consumed by single-source Coax `hud_glyph.metallib` at `buffer(2)`.
     let u32Buffer: MTLBuffer
     private let u32Ptr: UnsafeMutablePointer<UInt32>
     private(set) var loadedPsionicSans: Bool = false
     private(set) var loadedPsionicMono: Bool = false
 
+    private let sansBase: CTFontDescriptor?
+    private let monoBase: CTFontDescriptor?
     private var fonts: [Style: CTFont] = [:]
     private var cache: [GlyphKey: GlyphEntry] = [:]
     private var cursorX: Int = 2
@@ -54,54 +55,23 @@ final class Cui3dGlyphAtlas {
         return Int((Double(usedRows) / Double(atlasSize)) * 100.0)
     }
 
-    private static let emptyAtlasZeroes = [UInt8](repeating: 0, count: 1024 * 1024)
-
     init?(device: MTLDevice, dpr: CGFloat) {
         self.dpr = max(min(dpr, 3.0), 2.0)
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .r8Unorm,
-            width: atlasSize,
-            height: atlasSize,
-            mipmapped: false
-        )
-        desc.usage = .shaderRead
-        guard let tex = device.makeTexture(descriptor: desc),
-              let buf = device.makeBuffer(length: atlasSize * atlasSize * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+        guard let buf = device.makeBuffer(length: atlasSize * atlasSize * MemoryLayout<UInt32>.stride, options: .storageModeShared)
         else { return nil }
-        tex.label = "Cui3dDesktopGlyphAtlas"
         buf.label = "Cui3dDesktopGlyphAtlasU32"
-        self.texture = tex
         self.u32Buffer = buf
         self.u32Ptr = buf.contents().bindMemory(to: UInt32.self, capacity: atlasSize * atlasSize)
-        memset(buf.contents(), 0, atlasSize * atlasSize * MemoryLayout<UInt32>.stride)
         self.scratch = [UInt8](repeating: 0, count: 160 * 160)
 
-        Self.emptyAtlasZeroes.withUnsafeBytes { raw in
-            if let ptr = raw.baseAddress {
-                tex.replace(
-                    region: MTLRegionMake2D(0, 0, atlasSize, atlasSize),
-                    mipmapLevel: 0,
-                    withBytes: ptr,
-                    bytesPerRow: atlasSize
-                )
-            }
-        }
-
         // Parse each variable TTF font descriptor ONCE (2 parses instead of 9, #15119).
-        let sansBase = Self.loadBaseDescriptor(resource: "PsionicSans-Variable")
-        let monoBase = Self.loadBaseDescriptor(resource: "PsionicMono-Variable")
-        self.loadedPsionicSans = (sansBase != nil)
-        self.loadedPsionicMono = (monoBase != nil)
-
-        fonts[.sansHero]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 21.0, weight: 620)
-        fonts[.sansTitle]  = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 16.5, weight: 600)
-        fonts[.sansBody]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 13.5, weight: 440)
-        fonts[.sansBold]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.5, weight: 600)
-        fonts[.sansSmall]  = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 12.0, weight: 500)
-        fonts[.sansButton] = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.0, weight: 580)
-        fonts[.monoCode]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 12.0, weight: 460)
-        fonts[.monoBold]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Bold", size: 12.0, weight: 600)
-        fonts[.monoStat]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 11.0, weight: 490)
+        // Create per-style CTFonts lazily on first use so cold glyphAtlasInitMs stays < 1 ms.
+        let sans = Self.loadBaseDescriptor(resource: "PsionicSans-Variable")
+        let mono = Self.loadBaseDescriptor(resource: "PsionicMono-Variable")
+        self.sansBase = sans
+        self.monoBase = mono
+        self.loadedPsionicSans = (sans != nil)
+        self.loadedPsionicMono = (mono != nil)
     }
 
     private static func resolveResourceURL(name: String, ext: String) -> URL? {
@@ -146,7 +116,21 @@ final class Cui3dGlyphAtlas {
     }
 
     func font(for style: Style) -> CTFont {
-        fonts[style] ?? CTFontCreateWithName("HelveticaNeue" as CFString, 13.5, nil)
+        if let cached = fonts[style] { return cached }
+        let created: CTFont
+        switch style {
+        case .sansHero:   created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 21.0, weight: 620)
+        case .sansTitle:  created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 16.5, weight: 600)
+        case .sansBody:   created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 13.5, weight: 440)
+        case .sansBold:   created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.5, weight: 600)
+        case .sansSmall:  created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 12.0, weight: 500)
+        case .sansButton: created = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.0, weight: 580)
+        case .monoCode:   created = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 12.0, weight: 460)
+        case .monoBold:   created = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Bold", size: 12.0, weight: 600)
+        case .monoStat:   created = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 11.0, weight: 490)
+        }
+        fonts[style] = created
+        return created
     }
 
     func entry(for scalar: Unicode.Scalar, style: Style) -> GlyphEntry {
@@ -231,13 +215,6 @@ final class Cui3dGlyphAtlas {
             )
             CTFontDrawGlyphs(ctFont, glyphs, &pos, 1, ctx)
 
-            texture.replace(
-                region: MTLRegionMake2D(ox, oy, gw, gh),
-                mipmapLevel: 0,
-                withBytes: ptr,
-                bytesPerRow: gw
-            )
-
             // Sync into Coax `hud_glyph.metallib` packed `1024x1024` R8-in-RGBA8 `u32` storage buffer (zero bilinear halo)
             let srcBytes = ptr.assumingMemoryBound(to: UInt8.self)
             for row in 0..<gh {
@@ -267,6 +244,31 @@ final class Cui3dGlyphAtlas {
         )
         cache[key] = entry
         return entry
+    }
+
+    /// Fast non-rasterizing UTF-8 advance query used by Coax `measure_utf8_fn` so Frame 1 never rasterizes unused glyphs.
+    func measureAdvanceUtf8(_ ptr: UnsafePointer<UInt8>, len: Int, style: Style) -> Float {
+        if len <= 0 { return 0 }
+        let ctFont = font(for: style)
+        if len == 1 && ptr[0] < 128 {
+            var ch = UniChar(ptr[0])
+            var glyph: CGGlyph = 0
+            var adv = CGSize.zero
+            if CTFontGetGlyphsForCharacters(ctFont, &ch, &glyph, 1) {
+                CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyph, &adv, 1)
+                return Float(max(adv.width, ptr[0] == 32 ? 4.0 : 0.0))
+            }
+            return ptr[0] == 32 ? 4.0 : 7.0
+        }
+        let str = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        let utf16 = Array(str.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: utf16.count)
+        var advs = [CGSize](repeating: .zero, count: utf16.count)
+        CTFontGetGlyphsForCharacters(ctFont, utf16, &glyphs, utf16.count)
+        CTFontGetAdvancesForGlyphs(ctFont, .horizontal, glyphs, &advs, utf16.count)
+        var sum: Double = 0
+        for a in advs { sum += a.width }
+        return Float(sum)
     }
 
     func measureWidth(_ text: String, style: Style) -> Float {

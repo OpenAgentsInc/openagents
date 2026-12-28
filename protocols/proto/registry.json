@@ -3347,13 +3347,11 @@
       "check": "test -f protocols/proto/coder/tbench-workbench-telemetry-v1.json",
       "step": "new",
       "files": [
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuMinimalChatController.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "tests": [
         "protocols/proto/coder/tbench-workbench-telemetry-v1.json",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuMinimalChatController.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "note": "Psionic Desktop Pure-GPU TBench workbench telemetry snapshot profile."
     },
@@ -3366,14 +3364,11 @@
       "check": "test -f protocols/proto/coder/tbench-workbench-catalog-v1.json",
       "step": "new",
       "files": [
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuZeronThemeAndComposer.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "tests": [
         "protocols/proto/coder/tbench-workbench-catalog-v1.json",
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "note": "Psionic Desktop Pure-GPU TBench workbench task catalog profile."
     },
@@ -3473,7 +3468,7 @@
       "files": [
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
         "apps/psionic-desktop/linux/src/main.cpp",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopPerfBench.swift",
+        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
         "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
         "scripts/psionic-perf-guard.mjs"
@@ -3482,7 +3477,7 @@
         "protocols/proto/coder/psionic-perf-receipt-v1.json",
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
         "apps/psionic-desktop/linux/src/main.cpp",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopPerfBench.swift",
+        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
         "apps/psionic-desktop/tests/pureGpuDesktop.test.ts",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/ZeratulPureGpuTest.kt",
@@ -3544,15 +3539,15 @@
       "files": [
         "packages/shared/src/core-plugin-catalog.ts",
         "apps/psionic-code/src/server/pluginRoutes.ts",
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift",
+        "runtime/local/ui/ui3d/daemon_wire.coax",
+        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift",
         "apps/psionic-desktop/linux/src/DesktopEngine.cpp"
       ],
       "tests": [
         "protocols/proto/coder/desktop-plugins-v1.json",
         "apps/psionic-code/tests/daemon-plugin-routes.test.ts",
         "apps/psionic-code/tests/desktop-daemon-routes.test.ts",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "note": "Loopback daemon GET /api/plugins and POST /api/plugins/{toggle,disable-all,reset-defaults} Zero-Core plugin snapshot for Psionic Code Desktop (macOS & Linux)."
     },
@@ -3566,14 +3561,14 @@
       "step": "new",
       "files": [
         "apps/psionic-code/src/server/commandRoutes.ts",
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax",
+        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift"
       ],
       "tests": [
         "protocols/proto/coder/desktop-commands-v1.json",
         "apps/psionic-code/src/server/commandRoutes.ts",
         "apps/psionic-code/tests/desktop-daemon-routes.test.ts",
-        "apps/psionic-desktop/macos/Sources/PureGpuDesktopApp.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "note": "Loopback daemon GET /api/commands and POST /api/commands/dispatch plugin-gated slash command catalog for Psionic Code Desktop."
     },
@@ -3587,7 +3582,7 @@
       "step": "new",
       "files": [
         "apps/psionic-code/src/server/fenixRoutes.ts",
-        "apps/psionic-desktop/macos/Sources/DaemonOverlayClient.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "tests": [
         "protocols/proto/coder/fenix-status-v1.json",

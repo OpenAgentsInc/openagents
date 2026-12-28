@@ -3,6 +3,7 @@
 
 #include "coalesce-ui3d-bridge.h"
 #include "coalesce-ui3d-desktop-bridge.h"
+#include "coalesce-ui3d-app-bridge.h"
 #include "coalesce-ui3d-zeron-bridge.h"
 #include "zeratul-jarvis-bridge.h"
 
