@@ -974,40 +974,54 @@ extension PureGpuDesktopEngine {
         pushSlab(grabX - 10, grabY + 1, 5, 1, fullClip, ZeronDark.withAlpha(ZeronDark.accent, grabAlpha * 0.8), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
         pushSlab(grabX + grabW + 5, grabY + 1, 5, 1, fullClip, ZeronDark.withAlpha(ZeronDark.accent, grabAlpha * 0.8), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
 
-        // Top-bar Left Sidebar Toggle Button (right beside macOS traffic lights, x=76pt) + HUD telemetry beacon
+        // Top-bar Left Sidebar Toggle Button (x=76pt) + Wave C12 History Arrows (< >) + Mode Switcher ([Chat | Code | Workbench]) + HUD telemetry beacon
+        var topLeftCursorX: Float = 76
         if vw > 440 {
             let togX: Float = 76
             let togY: Float = 7
             let togSz: Float = 24
             let togHov: Float = currentHoveredHit == .minimalSidebarToggle ? 0.45 : 0.0
-            let sbActive = minimalChatSidebar.isOpen
+            let sbActive = (sidebarErgo.openMode != .hidden)
             pushSlab(
                 togX, togY, togSz, togSz,
                 fullClip,
-                ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.hoverWash : (sbActive ? ZeronDark.surfaceBase : SIMD4<Float>(0, 0, 0, 0)), fadeA),
-                ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.accentBright : (sbActive ? ZeronDark.border : ZeronDark.borderSubtle), fadeA),
+                dimForWindowActive(ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.hoverWash : (sbActive ? ZeronDark.surfaceBase : SIMD4<Float>(0, 0, 0, 0)), fadeA)),
+                dimForWindowActive(ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.accentBright : (sbActive ? ZeronDark.border : ZeronDark.borderSubtle), fadeA)),
                 5, 0, togHov, 12, 0, 0, sbActive || togHov > 0.1 ? 0.80 : 0.45, 0
             )
             pushSlab(
                 togX + 5, togY + 5, 14, 14,
                 fullClip,
                 .zero,
-                ZeronDark.withAlpha(sbActive || togHov > 0.1 ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA),
+                dimForWindowActive(ZeronDark.withAlpha(sbActive || togHov > 0.1 ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA)),
                 0, 0, 0, 15, ZeronIconId.panelLeft.rawValue, 0, 0, 0
             )
-            registerHit(.minimalSidebarToggle, togX, togY, togSz, togSz, .button, sbActive ? "Hide sidebar" : "Show sidebar")
+            let togLabel = sidebarErgo.openMode == .expanded ? "Collapse to icon rail" : (sidebarErgo.openMode == .rail ? "Hide sidebar" : "Expand sidebar")
+            registerHit(.minimalSidebarToggle, togX, togY, togSz, togSz, .button, togLabel)
+            topLeftCursorX = togX + togSz + 6.0
         }
 
-        // Quiet left-side HUD telemetry beacon right after sidebar toggle (x=108pt)
-        if vw > 580 {
+        topLeftCursorX = renderErgoTopBarHistoryAndModeSwitcher(
+            startX: topLeftCursorX,
+            topY: 7,
+            vw: vw,
+            fadeA: fadeA,
+            fullClip: fullClip,
+            pushSlab: pushSlab,
+            pushText: pushText,
+            registerHit: registerHit
+        )
+
+        // Quiet left-side HUD telemetry beacon right after mode switcher (clipped cleanly before grabX)
+        if vw > 780 && topLeftCursorX + 80 < grabX - 18 {
             let isLocalWarm = (activeSessionProvider != "openagents" && stackStatus.qwen4WarmOn8093)
             let isCloud = (activeSessionProvider == "openagents")
             let dotCol = lockConflictPrompt != nil ? ZeronDark.warning : (isLocalWarm ? ZeronDark.success : (isCloud ? ZeronDark.accentBright : ZeronDark.accent))
-            pushSlab(110, 13.5, 11, 11, fullClip, ZeronDark.wellSunken, ZeronDark.withAlpha(dotCol, fadeA), 0, 0, 0, 3, Float(simClock) * (zeratulTurnStatus == "running" ? 3.0 : 0.0), 0, 0, zeratulTurnStatus == "running" ? 0.68 : 1.0)
-            let hullLabel = isLocalWarm ? "PSIONIC // LOCAL METAL" : (isCloud ? "PSIONIC // CLOUD TEE" : "PSIONIC // ZERATUL")
-            let leftClip = SIMD4<Float>(124, 0, max(126, grabX - 20), topH)
+            pushSlab(topLeftCursorX + 2, 13.5, 11, 11, fullClip, ZeronDark.wellSunken, dimForWindowActive(ZeronDark.withAlpha(dotCol, fadeA)), 0, 0, 0, 3, Float(simClock) * (zeratulTurnStatus == "running" ? 3.0 : 0.0), 0, 0, zeratulTurnStatus == "running" ? 0.68 : 1.0)
+            let hullLabel = isLocalWarm ? "LOCAL METAL" : (isCloud ? "CLOUD TEE" : "ZERATUL")
+            let leftClip = SIMD4<Float>(topLeftCursorX + 16, 0, max(topLeftCursorX + 18, grabX - 20), topH)
             if leftClip.z > leftClip.x + 40 {
-                pushText(hullLabel, 126, 22.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), leftClip, 0)
+                pushText(hullLabel, topLeftCursorX + 18, 22.5, .monoStat, dimForWindowActive(ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA)), leftClip, 0)
             }
         }
 
@@ -1115,13 +1129,39 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry via Coax C11 `sidebar.coax` ----
-        let canvasCol = cui3d_desktop_bridge_sidebar_canvas_col(
-            minimalChatSidebar.widthPt,
-            minimalChatSidebar.openAnim,
+        // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry via Coax C11 `sidebar_ergonomics.coax` ----
+        let canvasCol = cui3d_desktop_bridge_ergo_canvas_col(
             vw,
+            sidebarErgo.openMode.rawValue,
+            minimalChatSidebar.widthPt,
+            effectiveSidebarOpenAnimForReservation(),
             740.0
         )
+        // Secondary Settings 220pt inner sub-nav replaces main chat canvas cleanly beside primary sidebar
+        if sidebarErgo.settingsOpen {
+            renderMinimalChatSidebar(
+                vw: vw, vh: vh, topH: topH, fadeA: fadeA, fullClip: fullClip,
+                pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+            )
+            renderErgoSettingsSubnavOverlay(
+                canvasLeft: canvasCol.canvas_left,
+                topH: topH, vw: vw, vh: vh, fadeA: fadeA,
+                pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+            )
+            if sidebarErgo.overflowSessionId != nil {
+                renderErgoRowOverflowMenu(
+                    vw: vw, vh: vh,
+                    pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+                )
+            }
+            if zeronSuite.cmdOpen {
+                renderZeronCommandPaletteOverlay(
+                    vw: vw, vh: vh,
+                    pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+                )
+            }
+            return
+        }
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
         let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
         let telemetryBarH: Float = hasActiveTelemetryBar ? 38.0 : 0
@@ -1149,35 +1189,50 @@ extension PureGpuDesktopEngine {
             }
         }
 
-        // Precompute Command Palette modal occlusion box so Pass 3 background glyphs never bleed over Pass 2 modal slabs
-        var modalOcclude: SIMD4<Float>? = nil
+        // Precompute overlay occlusion boxes so Pass 3 background glyphs never bleed over Pass 2 modals/peek drawers/menus
+        var occludeBoxes: [SIMD4<Float>] = []
+        var dimBgForCmd = false
         if zeronSuite.cmdOpen {
             refreshCommandPaletteResults()
             let visU32 = UInt32(max(min(zeronSuite.cmdFilteredItems.count, 8), 1))
             let mv = cui3d_zeron_bridge_cmd_modal_rect(vw, vh, visU32)
-            modalOcclude = SIMD4<Float>(mv.x, mv.y, mv.x + mv.z, mv.y + mv.w)
+            occludeBoxes.append(SIMD4<Float>(mv.x, mv.y, mv.x + mv.z, mv.y + mv.w))
+            dimBgForCmd = true
+        }
+        if sidebarErgo.openMode == .hidden && sidebarErgo.peekAnim > 0.01 && vw >= CUI3D_SIDEBAR_NARROW_VW_PT {
+            let pm = cui3d_desktop_bridge_sidebar_layout(minimalChatSidebar.widthPt, sidebarErgo.peekAnim, vw, vh, topH, fadeA)
+            if pm.panel_w > 0 {
+                occludeBoxes.append(SIMD4<Float>(pm.panel_x - 2, pm.panel_y - 2, pm.panel_x + pm.panel_w + 4, pm.panel_y + pm.panel_h + 4))
+            }
+        }
+        if vw < CUI3D_SIDEBAR_NARROW_VW_PT && sidebarErgo.narrowDrawerAnim > 0.01 {
+            let dr = cui3d_desktop_bridge_ergo_narrow_drawer_rect(vw, vh, topH, sidebarErgo.narrowDrawerAnim)
+            occludeBoxes.append(SIMD4<Float>(dr.x, dr.y, dr.x + dr.z + 2, dr.y + dr.w))
+        }
+        if sidebarErgo.overflowSessionId != nil {
+            let om = cui3d_desktop_bridge_ergo_overflow_menu_rect(Float(sidebarErgo.overflowAnchorPt.x), Float(sidebarErgo.overflowAnchorPt.y), vw, vh)
+            occludeBoxes.append(SIMD4<Float>(om.x - 2, om.y - 2, om.x + om.z + 2, om.y + om.w + 2))
         }
         func bgPushText(_ str: String, _ x: Float, _ y: Float, _ style: Cui3dGlyphAtlas.Style, _ col: SIMD4<Float>, _ clip: SIMD4<Float>, _ lift: Float) {
-            guard let oc = modalOcclude else {
+            if occludeBoxes.isEmpty {
                 pushText(str, x, y, style, col, clip, lift)
                 return
             }
-            let dimCol = SIMD4<Float>(col.x, col.y, col.z, col.w * 0.42)
+            let drawCol = dimBgForCmd ? SIMD4<Float>(col.x, col.y, col.z, col.w * 0.42) : col
+            var curClip = clip
             let lineTop = y - 16.0
             let lineBot = y + 5.0
-            if lineBot <= oc.y || lineTop >= oc.w {
-                pushText(str, x, y, style, dimCol, clip, lift)
-                return
-            }
-            if x >= oc.z {
-                pushText(str, x, y, style, dimCol, clip, lift)
-                return
-            }
-            if x < oc.x {
-                let leftClip = SIMD4<Float>(clip.x, clip.y, min(clip.z, oc.x - 2.0), clip.w)
-                if leftClip.z > leftClip.x {
-                    pushText(str, x, y, style, dimCol, leftClip, lift)
+            for oc in occludeBoxes {
+                if lineBot <= oc.y || lineTop >= oc.w { continue }
+                if curClip.z <= oc.x || curClip.x >= oc.z { continue }
+                if x >= oc.x && x < oc.z {
+                    curClip.x = max(curClip.x, oc.z + 2.0)
+                } else if x < oc.x {
+                    curClip.z = min(curClip.z, oc.x - 2.0)
                 }
+            }
+            if curClip.z > curClip.x + 1.0 {
+                pushText(str, x, y, style, drawCol, curClip, lift)
             }
         }
 
@@ -2076,6 +2131,27 @@ extension PureGpuDesktopEngine {
         }
 
         // ---- Left Floating Pure-GPU Sidebar (Zeron `sidebar.luau` + UNN Switchglass Card) ----
+        let overflowOcclude: SIMD4<Float>? = sidebarErgo.overflowSessionId != nil
+            ? {
+                let om = cui3d_desktop_bridge_ergo_overflow_menu_rect(Float(sidebarErgo.overflowAnchorPt.x), Float(sidebarErgo.overflowAnchorPt.y), vw, vh)
+                return SIMD4<Float>(om.x, om.y, om.x + om.z, om.y + om.w)
+            }()
+            : nil
+        func sbPushText(_ str: String, _ x: Float, _ y: Float, _ st: Cui3dGlyphAtlas.Style, _ col: SIMD4<Float>, _ cl: SIMD4<Float>, _ lift: Float) {
+            if let om = overflowOcclude {
+                var c = cl
+                let lineTop = y - 16.0
+                let lineBot = y + 5.0
+                if lineBot > om.y && lineTop < om.w && c.z > om.x && c.x < om.z {
+                    if x < om.x { c.z = min(c.z, om.x - 2.0) } else { c.x = max(c.x, om.z + 2.0) }
+                }
+                if c.z > c.x + 1.0 {
+                    pushText(str, x, y, st, col, c, lift)
+                }
+            } else {
+                pushText(str, x, y, st, col, cl, lift)
+            }
+        }
         renderMinimalChatSidebar(
             vw: vw,
             vh: vh,
@@ -2083,7 +2159,7 @@ extension PureGpuDesktopEngine {
             fadeA: fadeA,
             fullClip: fullClip,
             pushSlab: pushSlab,
-            pushText: bgPushText,
+            pushText: sbPushText,
             registerHit: registerHit
         )
 
@@ -2101,6 +2177,17 @@ extension PureGpuDesktopEngine {
             pushText: bgPushText,
             registerHit: registerHit
         )
+
+        // ---- Wave C12: Per-Row Overflow Menu (`...`) Popover (Above Sidebar & Composer) ----
+        if sidebarErgo.overflowSessionId != nil {
+            renderErgoRowOverflowMenu(
+                vw: vw,
+                vh: vh,
+                pushSlab: pushSlab,
+                pushText: pushText,
+                registerHit: registerHit
+            )
+        }
 
         // ---- Wave C11: Centered Coax Command Palette Modal (`⌘K`, Topmost Z-Order) ----
         if zeronSuite.cmdOpen {

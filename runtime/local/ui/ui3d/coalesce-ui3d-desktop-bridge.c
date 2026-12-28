@@ -32,6 +32,11 @@ _Static_assert(sizeof(cui3d_onboarding_pop_result_t) == 16, "cui3d_onboarding_po
 _Static_assert(sizeof(coax_t_Ui3dOnboardingPopResult) == 16, "coax_t_Ui3dOnboardingPopResult == 16 B");
 _Static_assert(offsetof(cui3d_onboarding_pop_result_t, highlight_anim) == offsetof(coax_t_Ui3dOnboardingPopResult, highlight_anim), "Ui3dOnboardingPopResult.highlight_anim offset");
 
+_Static_assert(sizeof(cui3d_history_stack_t) == 264, "cui3d_history_stack_t == 264 B");
+_Static_assert(sizeof(coax_t_Ui3dHistoryStack) == 264, "coax_t_Ui3dHistoryStack == 264 B");
+_Static_assert(offsetof(cui3d_history_stack_t, count) == offsetof(coax_t_Ui3dHistoryStack, count), "Ui3dHistoryStack.count offset");
+_Static_assert(offsetof(cui3d_history_stack_t, cursor) == offsetof(coax_t_Ui3dHistoryStack, cursor), "Ui3dHistoryStack.cursor offset");
+
 static inline coax_t_V4 dsk_to_v4(cui3d_core_v4_t v) {
     return (coax_t_V4){v.x, v.y, v.z, v.w};
 }
@@ -494,4 +499,486 @@ cui3d_onboarding_pop_result_t cui3d_desktop_bridge_onboarding_pop_step(
 
 float cui3d_desktop_bridge_onboarding_progress_fraction(uint32_t done_count, uint32_t loading_count, uint32_t total_phases) {
     return cui3d_desktop_onboarding_progress_fraction(done_count, loading_count, total_phases);
+}
+
+// ---- Wave C12 (#15118): Pure-GPU Left Sidebar Ergonomics Bridge ----
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_window_dim_color(cui3d_core_v4_t c, uint32_t window_active) {
+    return dsk_from_v4(cui3d_desktop_ergo_window_dim_color(dsk_to_v4(c), window_active));
+}
+
+uint32_t cui3d_desktop_bridge_ergo_static_pause_eligible(
+    uint32_t springs_moving,
+    uint32_t turn_running,
+    uint32_t working_spinner_visible,
+    uint32_t demo_active,
+    uint32_t voice_live
+) {
+    return cui3d_desktop_ergo_static_pause_eligible(
+        springs_moving, turn_running, working_spinner_visible, demo_active, voice_live
+    );
+}
+
+uint32_t cui3d_desktop_bridge_ergo_cycle_open_mode(uint32_t mode) {
+    return cui3d_desktop_ergo_cycle_open_mode(mode);
+}
+
+uint32_t cui3d_desktop_bridge_ergo_peek_step(
+    uint32_t open_mode,
+    float ptr_x,
+    float ptr_y,
+    float top_h,
+    float panel_w,
+    uint32_t was_peeking
+) {
+    return cui3d_desktop_ergo_peek_step(open_mode, ptr_x, ptr_y, top_h, panel_w, was_peeking);
+}
+
+float cui3d_desktop_bridge_ergo_reserved_width(float vw, uint32_t open_mode, float expanded_w, float open_anim) {
+    return cui3d_desktop_ergo_reserved_width(vw, open_mode, expanded_w, open_anim);
+}
+
+cui3d_canvas_col_t cui3d_desktop_bridge_ergo_canvas_col(
+    float vw,
+    uint32_t open_mode,
+    float expanded_w,
+    float open_anim,
+    float max_col_w_pt
+) {
+    coax_t_Ui3dCanvasColumn c = cui3d_desktop_ergo_canvas_col(vw, open_mode, expanded_w, open_anim, max_col_w_pt);
+    cui3d_canvas_col_t out;
+    memcpy(&out, &c, sizeof(out));
+    return out;
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_narrow_drawer_rect(float vw, float vh, float top_h, float open_anim) {
+    return dsk_from_v4(cui3d_desktop_ergo_narrow_drawer_rect(vw, vh, top_h, open_anim));
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_rail(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float vw,
+    float vh,
+    float top_h,
+    float fade_a,
+    int32_t active_idx,
+    int32_t hovered_idx,
+    uint32_t stack_state,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf) {
+        return (cui3d_core_v4_t){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return dsk_from_v4(cui3d_desktop_ergo_emit_rail(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_pal(pal), vw, vh, top_h, fade_a, active_idx, hovered_idx, stack_state, window_active
+    ));
+}
+
+void cui3d_desktop_bridge_ergo_history_init(cui3d_history_stack_t *stack) {
+    if (!stack) return;
+    coax_v_t_Ui3dHistoryStack sv = {(coax_t_Ui3dHistoryStack *)stack, 1};
+    cui3d_desktop_ergo_history_init(sv);
+}
+
+uint32_t cui3d_desktop_bridge_ergo_history_can_back(const cui3d_history_stack_t *stack) {
+    if (!stack) return 0u;
+    coax_rv_t_Ui3dHistoryStack sv = {(const coax_t_Ui3dHistoryStack *)stack, 1};
+    return cui3d_desktop_ergo_history_can_back(sv);
+}
+
+uint32_t cui3d_desktop_bridge_ergo_history_can_forward(const cui3d_history_stack_t *stack) {
+    if (!stack) return 0u;
+    coax_rv_t_Ui3dHistoryStack sv = {(const coax_t_Ui3dHistoryStack *)stack, 1};
+    return cui3d_desktop_ergo_history_can_forward(sv);
+}
+
+uint32_t cui3d_desktop_bridge_ergo_history_push(cui3d_history_stack_t *stack, uint64_t session_hash) {
+    if (!stack) return 0u;
+    coax_v_t_Ui3dHistoryStack sv = {(coax_t_Ui3dHistoryStack *)stack, 1};
+    return cui3d_desktop_ergo_history_push(sv, session_hash);
+}
+
+uint64_t cui3d_desktop_bridge_ergo_history_back(cui3d_history_stack_t *stack) {
+    if (!stack) return 0u;
+    coax_v_t_Ui3dHistoryStack sv = {(coax_t_Ui3dHistoryStack *)stack, 1};
+    return cui3d_desktop_ergo_history_back(sv);
+}
+
+uint64_t cui3d_desktop_bridge_ergo_history_forward(cui3d_history_stack_t *stack) {
+    if (!stack) return 0u;
+    coax_v_t_Ui3dHistoryStack sv = {(coax_t_Ui3dHistoryStack *)stack, 1};
+    return cui3d_desktop_ergo_history_forward(sv);
+}
+
+float cui3d_desktop_bridge_ergo_emit_history_arrows(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t full_clip,
+    float start_x,
+    float top_y,
+    float fade_a,
+    uint32_t can_back,
+    uint32_t can_fwd,
+    uint32_t hov_back,
+    uint32_t hov_fwd,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !hits || !a11y || !utf8_buf) {
+        return start_x;
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return cui3d_desktop_ergo_emit_history_arrows(
+        cv, hv, sv, htv, av, uv,
+        dsk_to_pal(pal), dsk_to_v4(full_clip), start_x, top_y, fade_a,
+        can_back, can_fwd, hov_back, hov_fwd, window_active
+    );
+}
+
+float cui3d_desktop_bridge_ergo_emit_mode_switcher(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t full_clip,
+    float start_x,
+    float top_y,
+    float fade_a,
+    uint32_t active_mode,
+    int32_t hovered_mode,
+    float w0_pt,
+    float w1_pt,
+    float w2_pt,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf) {
+        return start_x;
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return cui3d_desktop_ergo_emit_mode_switcher(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_pal(pal), dsk_to_v4(full_clip), start_x, top_y, fade_a,
+        active_mode, hovered_mode, w0_pt, w1_pt, w2_pt, window_active
+    );
+}
+
+uint32_t cui3d_desktop_bridge_ergo_triage6_matches(uint32_t filter, uint32_t urgency, uint32_t is_archived) {
+    return cui3d_desktop_ergo_triage6_matches(filter, urgency, is_archived);
+}
+
+float cui3d_desktop_bridge_ergo_emit_triage6_bar(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_sidebar_metrics_t m,
+    cui3d_palette_t pal,
+    float vw,
+    float cur_y,
+    uint32_t selected_filter,
+    int32_t hovered_filter,
+    const char *packed_labels,
+    size_t packed_len,
+    const uint32_t *offsets,
+    const uint32_t *lens,
+    const float *widths,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf || !offsets || !lens || !widths) {
+        return cur_y;
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    coax_rv_u32 ov = {offsets, 6};
+    coax_rv_u32 lv = {lens, 6};
+    coax_rv_f32 wv = {widths, 6};
+    return cui3d_desktop_ergo_emit_triage6_bar(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_sb(m), dsk_to_pal(pal), vw, cur_y, selected_filter, hovered_filter,
+        dsk_rv_u8(packed_labels, packed_len), ov, lv, wv, window_active
+    );
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_overflow_menu_rect(float anchor_x, float anchor_y, float vw, float vh) {
+    return dsk_from_v4(cui3d_desktop_ergo_overflow_menu_rect(anchor_x, anchor_y, vw, vh));
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_overflow_menu(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float anchor_x,
+    float anchor_y,
+    float vw,
+    float vh,
+    uint64_t session_id_hash,
+    uint32_t is_pinned,
+    uint32_t is_archived,
+    int32_t hovered_action,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf) {
+        return (cui3d_core_v4_t){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return dsk_from_v4(cui3d_desktop_ergo_emit_overflow_menu(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_pal(pal), anchor_x, anchor_y, vw, vh, session_id_hash,
+        is_pinned, is_archived, hovered_action, window_active
+    ));
+}
+
+cui3d_core_airlock_rect_t cui3d_desktop_bridge_ergo_inline_rename_airlock(float row_x, float row_y, float row_w, float row_h) {
+    coax_t_InputAirlockRect r = cui3d_desktop_ergo_inline_rename_airlock(row_x, row_y, row_w, row_h);
+    cui3d_core_airlock_rect_t out;
+    memcpy(&out, &r, sizeof(out));
+    return out;
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_settings_layout(float canvas_left, float top_h, float vw, float vh) {
+    return dsk_from_v4(cui3d_desktop_ergo_settings_layout(canvas_left, top_h, vw, vh));
+}
+
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_settings_subnav(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float canvas_left,
+    float top_h,
+    float vw,
+    float vh,
+    float fade_a,
+    uint32_t active_section,
+    int32_t hovered_section,
+    const char *search_query,
+    size_t search_query_len,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf) {
+        return (cui3d_core_v4_t){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return dsk_from_v4(cui3d_desktop_ergo_emit_settings_subnav(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_pal(pal), canvas_left, top_h, vw, vh, fade_a,
+        active_section, hovered_section, dsk_rv_u8(search_query, search_query_len), window_active
+    ));
+}
+
+void cui3d_desktop_bridge_ergo_emit_overlay_chrome(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t panel_rect,
+    cui3d_core_v4_t full_clip,
+    float top_h,
+    float vis_alpha,
+    uint32_t is_scrim,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || slab_cap == 0) return;
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    cui3d_desktop_ergo_emit_overlay_chrome(
+        cv, hv, sv, dsk_to_pal(pal), dsk_to_v4(panel_rect), dsk_to_v4(full_clip),
+        top_h, vis_alpha, is_scrim, window_active
+    );
+}
+
+float cui3d_desktop_bridge_ergo_emit_pinned_header(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_sidebar_metrics_t m,
+    cui3d_palette_t pal,
+    float vw,
+    float pin_y,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !utf8_buf) return pin_y;
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return cui3d_desktop_ergo_emit_pinned_header(
+        cv, hv, sv, rv, uv, dsk_to_sb(m), dsk_to_pal(pal), vw, pin_y, window_active
+    );
+}
+
+void cui3d_desktop_bridge_ergo_emit_row_decor(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t row_rect,
+    cui3d_core_v4_t row_clip,
+    float vis_alpha,
+    uint64_t session_id_hash,
+    uint32_t unread,
+    uint32_t show_overflow_btn,
+    uint32_t overflow_btn_active,
+    uint32_t is_renaming,
+    const char *rename_draft,
+    size_t rename_draft_len,
+    float rename_draft_w_pt,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !hits || !a11y || !utf8_buf) return;
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_t_Ui3dHitRect htv = {(coax_t_Ui3dHitRect *)hits, (int64_t)hit_cap};
+    coax_v_t_A11yNodeRect av = {(coax_t_A11yNodeRect *)a11y, (int64_t)a11y_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    cui3d_desktop_ergo_emit_row_decor(
+        cv, hv, sv, rv, htv, av, uv,
+        dsk_to_pal(pal), dsk_to_v4(row_rect), dsk_to_v4(row_clip), vis_alpha,
+        session_id_hash, unread, show_overflow_btn, overflow_btn_active, is_renaming,
+        dsk_rv_u8(rename_draft, rename_draft_len), rename_draft_w_pt, window_active
+    );
+}
+
+float cui3d_desktop_bridge_ergo_emit_settings_row(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t nav_rect,
+    float vw,
+    float row_y,
+    float fade_a,
+    uint32_t is_accent,
+    const char *key_lbl,
+    size_t key_len,
+    const char *val_lbl,
+    size_t val_len,
+    uint32_t window_active
+) {
+    if (!cur || !hdr || !slabs || !runs || !utf8_buf) return row_y;
+    coax_v_t_Ui3dFrameCursors cv = {(coax_t_Ui3dFrameCursors *)cur, 1};
+    coax_v_t_GpuDrawSlabHeader hv = {(coax_t_GpuDrawSlabHeader *)hdr, 1};
+    coax_v_t_Ui3dInstance sv = {(coax_t_Ui3dInstance *)slabs, (int64_t)slab_cap};
+    coax_v_t_Ui3dTextRun rv = {(coax_t_Ui3dTextRun *)runs, (int64_t)run_cap};
+    coax_v_u8 uv = {utf8_buf, (int64_t)utf8_cap};
+    return cui3d_desktop_ergo_emit_settings_row(
+        cv, hv, sv, rv, uv, dsk_to_pal(pal), dsk_to_v4(nav_rect), vw, row_y, fade_a, is_accent,
+        dsk_rv_u8(key_lbl, key_len), dsk_rv_u8(val_lbl, val_len), window_active
+    );
 }

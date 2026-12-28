@@ -46,6 +46,51 @@ extern "C" {
 #define CUI3D_DESKTOP_ONBOARDING_DONE     2u
 #define CUI3D_DESKTOP_ONBOARDING_FALLBACK 3u
 
+// ---- Wave C12 (#15118): Pure-GPU Left Sidebar Ergonomics Constants ----
+#define CUI3D_SIDEBAR_OPEN_EXPANDED        0u
+#define CUI3D_SIDEBAR_OPEN_RAIL            1u
+#define CUI3D_SIDEBAR_OPEN_HIDDEN          2u
+#define CUI3D_SIDEBAR_RAIL_W_PT            60.0f
+#define CUI3D_SIDEBAR_PEEK_EDGE_PT         8.0f
+#define CUI3D_SIDEBAR_NARROW_VW_PT         700.0f
+#define CUI3D_SETTINGS_SUBNAV_WIDTH_PT     220.0f
+
+#define CUI3D_WORKSPACE_MODE_CHAT          0u
+#define CUI3D_WORKSPACE_MODE_CODE          1u
+#define CUI3D_WORKSPACE_MODE_WORKBENCH     2u
+
+#define CUI3D_HISTORY_STACK_CAP            32u
+
+#define CUI3D_TRIAGE6_ALL                  0u
+#define CUI3D_TRIAGE6_NEEDS_INPUT          1u
+#define CUI3D_TRIAGE6_READY                2u
+#define CUI3D_TRIAGE6_WORKING              3u
+#define CUI3D_TRIAGE6_COMPLETED            4u
+#define CUI3D_TRIAGE6_ARCHIVED             5u
+#define CUI3D_TRIAGE6_COUNT                6u
+
+#define CUI3D_SETTINGS_GENERAL             0u
+#define CUI3D_SETTINGS_LOCAL_STACK         1u
+#define CUI3D_SETTINGS_MODELS              2u
+#define CUI3D_SETTINGS_FENIX               3u
+#define CUI3D_SETTINGS_WORKBENCH           4u
+#define CUI3D_SETTINGS_SHORTCUTS           5u
+#define CUI3D_SETTINGS_THEME               6u
+#define CUI3D_SETTINGS_SECTION_COUNT       7u
+
+#define CUI3D_DIRTY_NEEDS_REDRAW           1u
+#define CUI3D_DIRTY_STATIC_PAUSE_ELIGIBLE  2u
+
+#define CUI3D_HIT_ERGO_RAIL_BTN            16u
+#define CUI3D_HIT_ERGO_HISTORY_BACK        17u
+#define CUI3D_HIT_ERGO_HISTORY_FWD         18u
+#define CUI3D_HIT_ERGO_MODE_SWITCH         19u
+#define CUI3D_HIT_ERGO_TRIAGE6             20u
+#define CUI3D_HIT_ERGO_ROW_MENU_BTN        21u
+#define CUI3D_HIT_ERGO_ROW_MENU_ACT        22u
+#define CUI3D_HIT_ERGO_SETTINGS_ITEM       23u
+#define CUI3D_HIT_ERGO_SETTINGS_CLOSE      24u
+
 // ---- Shared `@repr(C)` Value Types ----
 
 // 48 B exact (ABI-identical to Ui3dSidebarMetrics)
@@ -97,6 +142,13 @@ typedef struct {
     float highlight_anim;
     float pad0;
 } cui3d_onboarding_pop_result_t;
+
+// 264 B exact (ABI-identical to Ui3dHistoryStack)
+typedef struct {
+    uint64_t entries[32];
+    uint32_t count;
+    int32_t cursor;
+} cui3d_history_stack_t;
 
 // ---- C11 Bridge Entrypoints ----
 
@@ -335,6 +387,265 @@ cui3d_onboarding_pop_result_t cui3d_desktop_bridge_onboarding_pop_step(
     uint32_t reduced_motion
 );
 float cui3d_desktop_bridge_onboarding_progress_fraction(uint32_t done_count, uint32_t loading_count, uint32_t total_phases);
+
+// Wave C12 (#15118): Sidebar Ergonomics
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_window_dim_color(cui3d_core_v4_t c, uint32_t window_active);
+uint32_t cui3d_desktop_bridge_ergo_static_pause_eligible(
+    uint32_t springs_moving,
+    uint32_t turn_running,
+    uint32_t working_spinner_visible,
+    uint32_t demo_active,
+    uint32_t voice_live
+);
+uint32_t cui3d_desktop_bridge_ergo_cycle_open_mode(uint32_t mode);
+uint32_t cui3d_desktop_bridge_ergo_peek_step(
+    uint32_t open_mode,
+    float ptr_x,
+    float ptr_y,
+    float top_h,
+    float panel_w,
+    uint32_t was_peeking
+);
+float cui3d_desktop_bridge_ergo_reserved_width(float vw, uint32_t open_mode, float expanded_w, float open_anim);
+cui3d_canvas_col_t cui3d_desktop_bridge_ergo_canvas_col(
+    float vw,
+    uint32_t open_mode,
+    float expanded_w,
+    float open_anim,
+    float max_col_w_pt
+);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_narrow_drawer_rect(float vw, float vh, float top_h, float open_anim);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_rail(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float vw,
+    float vh,
+    float top_h,
+    float fade_a,
+    int32_t active_idx,
+    int32_t hovered_idx,
+    uint32_t stack_state,
+    uint32_t window_active
+);
+void cui3d_desktop_bridge_ergo_history_init(cui3d_history_stack_t *stack);
+uint32_t cui3d_desktop_bridge_ergo_history_can_back(const cui3d_history_stack_t *stack);
+uint32_t cui3d_desktop_bridge_ergo_history_can_forward(const cui3d_history_stack_t *stack);
+uint32_t cui3d_desktop_bridge_ergo_history_push(cui3d_history_stack_t *stack, uint64_t session_hash);
+uint64_t cui3d_desktop_bridge_ergo_history_back(cui3d_history_stack_t *stack);
+uint64_t cui3d_desktop_bridge_ergo_history_forward(cui3d_history_stack_t *stack);
+float cui3d_desktop_bridge_ergo_emit_history_arrows(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t full_clip,
+    float start_x,
+    float top_y,
+    float fade_a,
+    uint32_t can_back,
+    uint32_t can_fwd,
+    uint32_t hov_back,
+    uint32_t hov_fwd,
+    uint32_t window_active
+);
+float cui3d_desktop_bridge_ergo_emit_mode_switcher(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t full_clip,
+    float start_x,
+    float top_y,
+    float fade_a,
+    uint32_t active_mode,
+    int32_t hovered_mode,
+    float w0_pt,
+    float w1_pt,
+    float w2_pt,
+    uint32_t window_active
+);
+uint32_t cui3d_desktop_bridge_ergo_triage6_matches(uint32_t filter, uint32_t urgency, uint32_t is_archived);
+float cui3d_desktop_bridge_ergo_emit_triage6_bar(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_sidebar_metrics_t m,
+    cui3d_palette_t pal,
+    float vw,
+    float cur_y,
+    uint32_t selected_filter,
+    int32_t hovered_filter,
+    const char *packed_labels,
+    size_t packed_len,
+    const uint32_t *offsets,
+    const uint32_t *lens,
+    const float *widths,
+    uint32_t window_active
+);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_overflow_menu_rect(float anchor_x, float anchor_y, float vw, float vh);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_overflow_menu(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float anchor_x,
+    float anchor_y,
+    float vw,
+    float vh,
+    uint64_t session_id_hash,
+    uint32_t is_pinned,
+    uint32_t is_archived,
+    int32_t hovered_action,
+    uint32_t window_active
+);
+cui3d_core_airlock_rect_t cui3d_desktop_bridge_ergo_inline_rename_airlock(float row_x, float row_y, float row_w, float row_h);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_settings_layout(float canvas_left, float top_h, float vw, float vh);
+cui3d_core_v4_t cui3d_desktop_bridge_ergo_emit_settings_subnav(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    float canvas_left,
+    float top_h,
+    float vw,
+    float vh,
+    float fade_a,
+    uint32_t active_section,
+    int32_t hovered_section,
+    const char *search_query,
+    size_t search_query_len,
+    uint32_t window_active
+);
+void cui3d_desktop_bridge_ergo_emit_overlay_chrome(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t panel_rect,
+    cui3d_core_v4_t full_clip,
+    float top_h,
+    float vis_alpha,
+    uint32_t is_scrim,
+    uint32_t window_active
+);
+float cui3d_desktop_bridge_ergo_emit_pinned_header(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_sidebar_metrics_t m,
+    cui3d_palette_t pal,
+    float vw,
+    float pin_y,
+    uint32_t window_active
+);
+void cui3d_desktop_bridge_ergo_emit_row_decor(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    cui3d_hit_rect_t *hits,
+    size_t hit_cap,
+    cui3d_core_a11y_node_t *a11y,
+    size_t a11y_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t row_rect,
+    cui3d_core_v4_t row_clip,
+    float vis_alpha,
+    uint64_t session_id_hash,
+    uint32_t unread,
+    uint32_t show_overflow_btn,
+    uint32_t overflow_btn_active,
+    uint32_t is_renaming,
+    const char *rename_draft,
+    size_t rename_draft_len,
+    float rename_draft_w_pt,
+    uint32_t window_active
+);
+float cui3d_desktop_bridge_ergo_emit_settings_row(
+    cui3d_frame_cursors_t *cur,
+    cui3d_core_slab_header_t *hdr,
+    cui3d_core_instance_t *slabs,
+    size_t slab_cap,
+    cui3d_text_run_t *runs,
+    size_t run_cap,
+    uint8_t *utf8_buf,
+    size_t utf8_cap,
+    cui3d_palette_t pal,
+    cui3d_core_v4_t nav_rect,
+    float vw,
+    float row_y,
+    float fade_a,
+    uint32_t is_accent,
+    const char *key_lbl,
+    size_t key_len,
+    const char *val_lbl,
+    size_t val_len,
+    uint32_t window_active
+);
 
 #ifdef __cplusplus
 }

@@ -358,6 +358,11 @@ DesktopEngine::DesktopEngine() {
 }
 
 void DesktopEngine::initDefaultSidebarGroups() {
+    cui3d_desktop_bridge_ergo_history_init(&sidebar_.historyStack);
+    uint64_t initHash = cui3d_bridge_fnv1a_64(sidebar_.selectedMockSessionId.data(), sidebar_.selectedMockSessionId.size());
+    sidebar_.historyHashToId[initHash] = sidebar_.selectedMockSessionId;
+    cui3d_desktop_bridge_ergo_history_push(&sidebar_.historyStack, initHash);
+    loadLayoutFastSync();
     sidebar_.mockGroups = {
         {
             "openagents", "openagents", "main",
@@ -385,9 +390,17 @@ void DesktopEngine::initDefaultSidebarGroups() {
 }
 
 void DesktopEngine::tickMinimalChatSidebar(float dt) {
+    uint32_t wantOpen = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED && sidebar_.isOpen) ? 1u : 0u;
     sidebar_.openAnim = cui3d_desktop_bridge_sidebar_open_step(
         sidebar_.openAnim,
-        sidebar_.isOpen ? 1u : 0u,
+        wantOpen,
+        sidebar_.widthPt,
+        dt,
+        reducedMotion_ ? 1u : 0u
+    );
+    sidebar_.peekAnim = cui3d_desktop_bridge_sidebar_open_step(
+        sidebar_.peekAnim,
+        (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_HIDDEN && sidebar_.isPeeking) ? 1u : 0u,
         sidebar_.widthPt,
         dt,
         reducedMotion_ ? 1u : 0u
@@ -400,6 +413,124 @@ void DesktopEngine::tickMinimalChatSidebar(float dt) {
             cur, collapsed ? 1u : 0u, dt, reducedMotion_ ? 1u : 0u
         );
     }
+    uint32_t springs = (std::fabs(sidebar_.openAnim - (wantOpen ? 1.0f : 0.0f)) > 0.004f ||
+                        std::fabs(sidebar_.peekAnim - (sidebar_.isPeeking ? 1.0f : 0.0f)) > 0.004f ||
+                        sidebar_.isResizing) ? 1u : 0u;
+    uint32_t turnRun = (zeratulTurnStatus_ == "running") ? 1u : 0u;
+    uint32_t spinnerVis = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED || sidebar_.isPeeking) ? 1u : 0u;
+    uint32_t demoAct = (activeScreen_ == DesktopScreen::Onboarding) ? 1u : 0u;
+    lastStaticPauseEligible_ = (cui3d_desktop_bridge_ergo_static_pause_eligible(
+        springs, turnRun, spinnerVis, demoAct, voiceSpectrumLive_ ? 1u : 0u
+    ) != 0u);
+}
+
+void DesktopEngine::cycleSidebarOpenMode() {
+    sidebar_.openMode = cui3d_desktop_bridge_ergo_cycle_open_mode(sidebar_.openMode);
+    sidebar_.isOpen = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED);
+    sidebar_.isPeeking = false;
+    sidebar_.overflowSessionId.clear();
+    saveLayoutAtomicSync();
+}
+
+void DesktopEngine::setWorkspaceMode(uint32_t mode) {
+    sidebar_.workspaceMode = mode;
+    sidebar_.settingsOpen = false;
+    if (mode == CUI3D_WORKSPACE_MODE_CODE) {
+        setSidebarTab(1);
+    } else {
+        setSidebarTab(0);
+    }
+    saveLayoutAtomicSync();
+}
+
+bool DesktopEngine::navigateSessionHistoryBack() {
+    uint64_t h = cui3d_desktop_bridge_ergo_history_back(&sidebar_.historyStack);
+    if (h == 0) return false;
+    auto it = sidebar_.historyHashToId.find(h);
+    if (it == sidebar_.historyHashToId.end()) return false;
+    sidebar_.selectedMockSessionId = it->second;
+    sidebar_.unreadIds.erase(it->second);
+    return true;
+}
+
+bool DesktopEngine::navigateSessionHistoryForward() {
+    uint64_t h = cui3d_desktop_bridge_ergo_history_forward(&sidebar_.historyStack);
+    if (h == 0) return false;
+    auto it = sidebar_.historyHashToId.find(h);
+    if (it == sidebar_.historyHashToId.end()) return false;
+    sidebar_.selectedMockSessionId = it->second;
+    sidebar_.unreadIds.erase(it->second);
+    return true;
+}
+
+void DesktopEngine::toggleSettingsSubnav() {
+    sidebar_.settingsOpen = !sidebar_.settingsOpen;
+    if (sidebar_.settingsOpen) {
+        sidebar_.overflowSessionId.clear();
+    } else {
+        sidebar_.settingsSubnavRect = {};
+    }
+}
+
+bool DesktopEngine::loadLayoutFastSync() {
+    std::string path = sidebar_.layoutPathOverride;
+    if (path.empty()) {
+        const char *home = std::getenv("HOME");
+        if (!home || !*home) return false;
+        path = std::string(home) + "/.openagents/desktop/layout.json";
+    }
+    std::FILE *fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    char buf[2048];
+    size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+    std::fclose(fp);
+    buf[n] = '\0';
+    std::string s(buf, n);
+    auto parseU32 = [&](const char *key, uint32_t &dst) {
+        auto pos = s.find(std::string("\"") + key + "\":");
+        if (pos != std::string::npos) {
+            dst = static_cast<uint32_t>(std::strtoul(s.c_str() + pos + std::strlen(key) + 3, nullptr, 10));
+        }
+    };
+    auto parseF32 = [&](const char *key, float &dst) {
+        auto pos = s.find(std::string("\"") + key + "\":");
+        if (pos != std::string::npos) {
+            dst = std::strtof(s.c_str() + pos + std::strlen(key) + 3, nullptr);
+        }
+    };
+    parseU32("openMode", sidebar_.openMode);
+    parseF32("widthPt", sidebar_.widthPt);
+    parseU32("workspaceMode", sidebar_.workspaceMode);
+    parseU32("triageFilter", sidebar_.triageFilter);
+    parseU32("settingsSection", sidebar_.settingsSection);
+    sidebar_.widthPt = cui3d_desktop_bridge_sidebar_clamp_width(sidebar_.widthPt, 1280.0f, 0u);
+    sidebar_.isOpen = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED);
+    sidebar_.openAnim = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_HIDDEN) ? 0.0f : 1.0f;
+    return true;
+}
+
+bool DesktopEngine::saveLayoutAtomicSync() const {
+    std::string path = sidebar_.layoutPathOverride;
+    if (path.empty()) {
+        const char *home = std::getenv("HOME");
+        if (!home || !*home) return false;
+        path = std::string(home) + "/.openagents/desktop/layout.json";
+    }
+    std::error_code ec;
+    auto slash = path.find_last_of('/');
+    if (slash != std::string::npos) {
+        std::filesystem::create_directories(path.substr(0, slash), ec);
+    }
+    std::string tmp = path + ".tmp";
+    std::FILE *fp = std::fopen(tmp.c_str(), "wb");
+    if (!fp) return false;
+    std::fprintf(
+        fp,
+        "{\"openMode\":%u,\"widthPt\":%.1f,\"workspaceMode\":%u,\"triageFilter\":%u,\"settingsSection\":%u}\n",
+        sidebar_.openMode, sidebar_.widthPt, sidebar_.workspaceMode, sidebar_.triageFilter, sidebar_.settingsSection
+    );
+    std::fclose(fp);
+    return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
 
 std::string DesktopEngine::truncateSidebarLabel(const std::string &text, float maxWidth, FontStyle style) {
@@ -1380,10 +1511,20 @@ void DesktopEngine::handleHover(float x, float y, float viewportW) {
         return;
     }
     hoveredHit_ = hitTest(x, y);
+    if (activeScreen_ == DesktopScreen::MinimalChat && viewportW >= CUI3D_SIDEBAR_NARROW_VW_PT) {
+        sidebar_.isPeeking = (cui3d_desktop_bridge_ergo_peek_step(
+            sidebar_.openMode, x, y, 42.0f, sidebar_.widthPt, sidebar_.isPeeking ? 1u : 0u
+        ) != 0u);
+    } else {
+        sidebar_.isPeeking = false;
+    }
 }
 
 void DesktopEngine::handleMouseUp() {
-    sidebar_.isResizing = false;
+    if (sidebar_.isResizing) {
+        sidebar_.isResizing = false;
+        saveLayoutAtomicSync();
+    }
     zeronSuite_.splitDraggingSashNode = -1;
 }
 
@@ -1476,7 +1617,7 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
             break;
         }
         case HitKind::MinimalSidebarToggle:
-            sidebar_.isOpen = !sidebar_.isOpen;
+            cycleSidebarOpenMode();
             break;
         case HitKind::MinimalSidebarResizeSash:
             sidebar_.isResizing = true;
@@ -1486,13 +1627,16 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
                 if (runMode_ == DesktopRunMode::Live) startFreshLiveSession();
                 else startOnboarding(runMode_, true);
             } else if (hit.index == 1) {
+                toggleCommandPalette();
+            } else if (hit.index == 2) {
                 enterWorkbench(runMode_ == DesktopRunMode::Live);
             }
             break;
         case HitKind::MinimalSidebarTriage:
-            if (hit.index >= 0 && hit.index <= 2) {
+            if (hit.index >= 0 && hit.index < static_cast<int>(CUI3D_TRIAGE6_COUNT)) {
                 sidebar_.triageFilter = static_cast<uint32_t>(hit.index);
                 sidebar_.scrollY = 0.0f;
+                saveLayoutAtomicSync();
             }
             break;
         case HitKind::MinimalSidebarRepoToggle: {
@@ -1510,9 +1654,68 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
             auto it = sidebar_.sessionHashToId.find(hit.idHash);
             if (it != sidebar_.sessionHashToId.end()) {
                 sidebar_.selectedMockSessionId = it->second;
+                sidebar_.unreadIds.erase(it->second);
+                sidebar_.historyHashToId[hit.idHash] = it->second;
+                cui3d_desktop_bridge_ergo_history_push(&sidebar_.historyStack, hit.idHash);
             }
             break;
         }
+        case HitKind::ErgoRailButton:
+            if (hit.index == 0) startFreshLiveSession();
+            else if (hit.index == 1) toggleCommandPalette();
+            else if (hit.index == 2) { setWorkspaceMode(CUI3D_WORKSPACE_MODE_CODE); sidebar_.openMode = CUI3D_SIDEBAR_OPEN_EXPANDED; sidebar_.isOpen = true; }
+            else if (hit.index == 3) { setWorkspaceMode(CUI3D_WORKSPACE_MODE_WORKBENCH); sidebar_.openMode = CUI3D_SIDEBAR_OPEN_EXPANDED; sidebar_.isOpen = true; }
+            else if (hit.index == 4) toggleSettingsSubnav();
+            break;
+        case HitKind::ErgoHistoryBack:
+            navigateSessionHistoryBack();
+            break;
+        case HitKind::ErgoHistoryForward:
+            navigateSessionHistoryForward();
+            break;
+        case HitKind::ErgoModeSwitch:
+            setWorkspaceMode(static_cast<uint32_t>(std::max(0, hit.index)));
+            break;
+        case HitKind::ErgoRowOverflowBtn: {
+            auto it = sidebar_.sessionHashToId.find(hit.idHash);
+            if (it != sidebar_.sessionHashToId.end()) {
+                sidebar_.overflowSessionId = (sidebar_.overflowSessionId == it->second) ? "" : it->second;
+                sidebar_.overflowAnchorX = x + 6.0f;
+                sidebar_.overflowAnchorY = y;
+            }
+            break;
+        }
+        case HitKind::ErgoRowOverflowAct: {
+            auto it = sidebar_.sessionHashToId.find(hit.idHash);
+            std::string sid = (it != sidebar_.sessionHashToId.end()) ? it->second : sidebar_.overflowSessionId;
+            sidebar_.overflowSessionId.clear();
+            if (!sid.empty()) {
+                if (hit.index == 0) {
+                    sidebar_.renamingSessionId = sid;
+                    sidebar_.renameDraft = sidebar_.renamedTitles.count(sid) ? sidebar_.renamedTitles[sid] : sid;
+                } else if (hit.index == 1) {
+                    if (sidebar_.pinnedIds.count(sid)) sidebar_.pinnedIds.erase(sid);
+                    else sidebar_.pinnedIds.insert(sid);
+                } else if (hit.index == 2) {
+                    if (sidebar_.archivedIds.count(sid)) sidebar_.archivedIds.erase(sid);
+                    else { sidebar_.archivedIds.insert(sid); sidebar_.pinnedIds.erase(sid); }
+                } else if (hit.index == 3) {
+                    sidebar_.deletedIds.insert(sid);
+                    sidebar_.pinnedIds.erase(sid);
+                    sidebar_.archivedIds.erase(sid);
+                }
+                saveLayoutAtomicSync();
+            }
+            break;
+        }
+        case HitKind::ErgoSettingsItem:
+            sidebar_.settingsSection = static_cast<uint32_t>(std::max(0, hit.index));
+            saveLayoutAtomicSync();
+            break;
+        case HitKind::ErgoSettingsClose:
+            sidebar_.settingsOpen = false;
+            sidebar_.settingsSubnavRect = {};
+            break;
         case HitKind::MinimalSidebarThemeCycle:
             if (theme_ == DesktopTheme::Psionic) theme_ = DesktopTheme::Darklit;
             else if (theme_ == DesktopTheme::Darklit) theme_ = DesktopTheme::Arcade;
@@ -2090,10 +2293,62 @@ void DesktopEngine::renderMinimalChat(
     pushText(permLbl, rx + 9, 25, FontStyle::SansSmall, permAcc, fullClip, glyphs);
     registerHit(HitKind::PermissionChip, 0, rx, 9, permW, 24, "Permission mode");
 
-    // Centered canvas column via shared Coax C11 `sidebar.coax`
-    cui3d_canvas_col_t canvasCol = cui3d_desktop_bridge_sidebar_canvas_col(
-        sidebar_.widthPt, sidebar_.openAnim, vw, 740.0f
+    // Centered canvas column via shared Coax C11 `sidebar_ergonomics.coax` (zero chat shift on hover-peek!)
+    float resAnim = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_EXPANDED) ? sidebar_.openAnim : ((sidebar_.openMode == CUI3D_SIDEBAR_OPEN_RAIL) ? 1.0f : 0.0f);
+    cui3d_canvas_col_t canvasCol = cui3d_desktop_bridge_ergo_canvas_col(
+        vw, sidebar_.openMode, sidebar_.widthPt, resAnim, 740.0f
     );
+    // Top-bar Wave C12 < > history arrows + [Chat | Code | Workbench] mode switcher via Coax C11
+    {
+        cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+        cui3d_core_v4_t fcV4{0.0f, 0.0f, vw, vh};
+        cui3d_frame_cursors_t eCur{};
+        cui3d_core_slab_header_t eHdr{};
+        sidebar_.coaxFrameSeq++;
+        cui3d_bridge_frame_begin(&eCur, &eHdr, sidebar_.coaxFrameSeq, 1u);
+        uint32_t winAct = windowIsActive_ ? 1u : 0u;
+        float nx = cui3d_desktop_bridge_ergo_emit_history_arrows(
+            &eCur, &eHdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            pal, fcV4, 186.0f, 9.0f, 1.0f,
+            cui3d_desktop_bridge_ergo_history_can_back(&sidebar_.historyStack),
+            cui3d_desktop_bridge_ergo_history_can_forward(&sidebar_.historyStack),
+            hoveredHit_.kind == HitKind::ErgoHistoryBack ? 1u : 0u,
+            hoveredHit_.kind == HitKind::ErgoHistoryForward ? 1u : 0u,
+            winAct
+        );
+        cui3d_desktop_bridge_ergo_emit_mode_switcher(
+            &eCur, &eHdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            pal, fcV4, nx, 9.0f, 1.0f, sidebar_.workspaceMode,
+            hoveredHit_.kind == HitKind::ErgoModeSwitch ? hoveredHit_.index : -1,
+            atlas_.measureWidth("Chat", FontStyle::SansSmall),
+            atlas_.measureWidth("Code", FontStyle::SansSmall),
+            atlas_.measureWidth("Workbench", FontStyle::SansSmall),
+            winAct
+        );
+        for (uint32_t i = 0; i < eCur.slab_count; ++i) {
+            const auto &s = sidebar_.coaxSlabs[i];
+            pushSlab(slabs, s.rect.x, s.rect.y, s.rect.z, s.rect.w, {s.clip_rect.x, s.clip_rect.y, s.clip_rect.z, s.clip_rect.w}, {s.fill_color.x, s.fill_color.y, s.fill_color.z, s.fill_color.w}, {s.accent_color.x, s.accent_color.y, s.accent_color.z, s.accent_color.w}, s.params.x, s.params.y, s.params.z, s.params.w, s.extra.x, s.extra.y, s.extra.z, s.extra.w);
+        }
+        for (uint32_t i = 0; i < eCur.text_run_count; ++i) {
+            const auto &r = sidebar_.coaxTextRuns[i];
+            if (r.utf8_len == 0 || r.utf8_offset + r.utf8_len > sidebar_.coaxUtf8.size()) continue;
+            std::string txt(reinterpret_cast<const char *>(sidebar_.coaxUtf8.data() + r.utf8_offset), r.utf8_len);
+            pushText(txt, r.x_pt, r.baseline_y_pt, static_cast<FontStyle>(r.style_id), {r.color.x, r.color.y, r.color.z, r.color.w}, {r.clip_rect.x, r.clip_rect.y, r.clip_rect.z, r.clip_rect.w}, glyphs);
+        }
+        for (uint32_t i = 0; i < eCur.hit_count; ++i) {
+            const auto &h = sidebar_.coaxHits[i];
+            HitKind hk = (h.target_kind == CUI3D_HIT_ERGO_HISTORY_BACK) ? HitKind::ErgoHistoryBack
+                : (h.target_kind == CUI3D_HIT_ERGO_HISTORY_FWD ? HitKind::ErgoHistoryForward : HitKind::ErgoModeSwitch);
+            registerHit(hk, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, "Top bar ergonomics", h.target_id_hash);
+        }
+    }
     float colW = canvasCol.col_w;
     float colX = canvasCol.col_x;
     float composerH = 48.0f;
@@ -2338,9 +2593,47 @@ void DesktopEngine::renderMinimalChatSidebar(
 ) {
     sidebar_.scrollAreaRect = {};
     sidebar_.sidebarOuterRect = {};
+    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+    uint32_t winAct = windowIsActive_ ? 1u : 0u;
+    float dimFade = fadeA * (windowIsActive_ ? 1.0f : 0.72f);
 
+    // 60pt Collapsed Icon Rail via Coax C11
+    if (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_RAIL && vw >= CUI3D_SIDEBAR_NARROW_VW_PT) {
+        cui3d_frame_cursors_t rCur{};
+        cui3d_core_slab_header_t rHdr{};
+        sidebar_.coaxFrameSeq++;
+        cui3d_bridge_frame_begin(&rCur, &rHdr, sidebar_.coaxFrameSeq, 1u);
+        cui3d_core_v4_t rr = cui3d_desktop_bridge_ergo_emit_rail(
+            &rCur, &rHdr,
+            sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            pal, vw, vh, topH, fadeA, sidebar_.settingsOpen ? 4 : -1,
+            hoveredHit_.kind == HitKind::ErgoRailButton ? hoveredHit_.index : -1, 1u, winAct
+        );
+        sidebar_.sidebarOuterRect = {rr.x, rr.y, rr.z, rr.w};
+        for (uint32_t i = 0; i < rCur.slab_count; ++i) {
+            const auto &s = sidebar_.coaxSlabs[i];
+            pushSlab(slabs, s.rect.x, s.rect.y, s.rect.z, s.rect.w, {s.clip_rect.x, s.clip_rect.y, s.clip_rect.z, s.clip_rect.w}, {s.fill_color.x, s.fill_color.y, s.fill_color.z, s.fill_color.w}, {s.accent_color.x, s.accent_color.y, s.accent_color.z, s.accent_color.w}, s.params.x, s.params.y, s.params.z, s.params.w, s.extra.x, s.extra.y, s.extra.z, s.extra.w);
+        }
+        for (uint32_t i = 0; i < rCur.text_run_count; ++i) {
+            const auto &r = sidebar_.coaxTextRuns[i];
+            if (r.utf8_len == 0 || r.utf8_offset + r.utf8_len > sidebar_.coaxUtf8.size()) continue;
+            std::string txt(reinterpret_cast<const char *>(sidebar_.coaxUtf8.data() + r.utf8_offset), r.utf8_len);
+            pushText(txt, r.x_pt, r.baseline_y_pt, static_cast<FontStyle>(r.style_id), {r.color.x, r.color.y, r.color.z, r.color.w}, {r.clip_rect.x, r.clip_rect.y, r.clip_rect.z, r.clip_rect.w}, glyphs);
+        }
+        for (uint32_t i = 0; i < rCur.hit_count; ++i) {
+            const auto &h = sidebar_.coaxHits[i];
+            registerHit(HitKind::ErgoRailButton, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, "Rail button", h.target_id_hash);
+        }
+        return;
+    }
+
+    float activeAnim = (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_HIDDEN) ? sidebar_.peekAnim : sidebar_.openAnim;
     cui3d_sidebar_metrics_t m = cui3d_desktop_bridge_sidebar_layout(
-        sidebar_.widthPt, sidebar_.openAnim, vw, vh, topH, fadeA
+        sidebar_.widthPt, activeAnim, vw, vh, topH, dimFade
     );
     if (m.panel_w <= 0.0f || m.vis_alpha <= 0.0f) return;
 
@@ -2351,24 +2644,30 @@ void DesktopEngine::renderMinimalChatSidebar(
     sidebar_.repoHashToId.clear();
     sidebar_.sessionHashToId.clear();
 
-    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
     cui3d_core_v4_t fullClipV4{0.0f, 0.0f, vw, vh};
     cui3d_frame_cursors_t cur{};
     cui3d_core_slab_header_t hdr{};
     sidebar_.coaxFrameSeq++;
     cui3d_bridge_frame_begin(&cur, &hdr, sidebar_.coaxFrameSeq, 1u);
 
+    if (sidebar_.openMode == CUI3D_SIDEBAR_OPEN_HIDDEN) {
+        cui3d_desktop_bridge_ergo_emit_overlay_chrome(
+            &cur, &hdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(), pal,
+            {m.panel_x, m.panel_y, m.panel_w, m.panel_h}, fullClipV4, topH, m.vis_alpha, 0u, winAct
+        );
+    }
     float curY = cui3d_desktop_bridge_sidebar_emit_chrome(
         &cur, &hdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(), m, pal, fullClipV4
     );
 
     struct NavDef { float icon; const char *label; const char *badge; };
-    const NavDef navs[3] = {
+    const NavDef navs[4] = {
         {0.0f,  "New session", "Ctrl+N"},
+        {8.0f,  "Search",      "Ctrl+K"},
         {5.0f,  "Workbench",   "15"},
         {11.0f, "Fenix repo",  "demo"},
     };
-    for (int ni = 0; ni < 3; ++ni) {
+    for (int ni = 0; ni < 4; ++ni) {
         bool hov = (hoveredHit_.kind == HitKind::MinimalSidebarNav && hoveredHit_.index == ni);
         std::string lbl(navs[ni].label);
         std::string bdg(navs[ni].badge);
@@ -2385,19 +2684,29 @@ void DesktopEngine::renderMinimalChatSidebar(
         );
     }
 
-    int totalCnt = 0, activeCnt = 0, reviewCnt = 0;
+    static const char *kT6Short[6] = {"All", "Input", "Review", "Work", "Done", "Arch"};
+    uint32_t t6Counts[6] = {0, 0, 0, 0, 0, 0};
     for (const auto &g : sidebar_.mockGroups) {
         for (const auto &it : g.items) {
-            totalCnt++;
-            if (it.urgency == CUI3D_CORE_URGENCY_WORKING) activeCnt++;
-            if (it.urgency == CUI3D_CORE_URGENCY_REVIEW || it.urgency == CUI3D_CORE_URGENCY_READY) reviewCnt++;
+            if (sidebar_.deletedIds.count(it.id)) continue;
+            uint32_t isArch = sidebar_.archivedIds.count(it.id) ? 1u : 0u;
+            for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
+                if (cui3d_desktop_bridge_ergo_triage6_matches(fi, it.urgency, isArch) != 0u) t6Counts[fi]++;
+            }
         }
     }
-    std::string l0 = "All " + std::to_string(totalCnt);
-    std::string l1 = activeCnt > 0 ? ("Active " + std::to_string(activeCnt)) : "Active";
-    std::string l2 = reviewCnt > 0 ? ("Review " + std::to_string(reviewCnt)) : "Review";
+    std::string packedT6;
+    uint32_t t6Offs[6]{}, t6Lens[6]{};
+    float t6Widths[6]{};
+    for (uint32_t fi = 0; fi < CUI3D_TRIAGE6_COUNT; ++fi) {
+        std::string l = (t6Counts[fi] > 0) ? (std::string(kT6Short[fi]) + " " + std::to_string(t6Counts[fi])) : std::string(kT6Short[fi]);
+        t6Offs[fi] = static_cast<uint32_t>(packedT6.size());
+        t6Lens[fi] = static_cast<uint32_t>(l.size());
+        t6Widths[fi] = atlas_.measureWidth(l, FontStyle::MonoStat);
+        packedT6 += l;
+    }
     int32_t hovTriage = (hoveredHit_.kind == HitKind::MinimalSidebarTriage) ? hoveredHit_.index : -1;
-    cui3d_desktop_bridge_sidebar_emit_triage_bar(
+    curY = cui3d_desktop_bridge_ergo_emit_triage6_bar(
         &cur, &hdr,
         sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
         sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
@@ -2405,10 +2714,12 @@ void DesktopEngine::renderMinimalChatSidebar(
         sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
         sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
         m, pal, vw, curY, sidebar_.triageFilter, hovTriage,
-        l0.data(), l0.size(), atlas_.measureWidth(l0, FontStyle::MonoStat),
-        l1.data(), l1.size(), atlas_.measureWidth(l1, FontStyle::MonoStat),
-        l2.data(), l2.size(), atlas_.measureWidth(l2, FontStyle::MonoStat)
+        packedT6.data(), packedT6.size(), t6Offs, t6Lens, t6Widths, winAct
     );
+    effectiveListTop = curY + 30.0f;
+    m.list_top = effectiveListTop;
+    listH = std::max(0.0f, m.list_bottom - effectiveListTop);
+    sidebar_.scrollAreaRect = {m.panel_x, effectiveListTop, m.panel_w, listH};
 
     float contentY = effectiveListTop - sidebar_.scrollY;
     float startContentY = contentY;
@@ -2418,7 +2729,9 @@ void DesktopEngine::renderMinimalChatSidebar(
         const auto &grp = sidebar_.mockGroups[gi];
         std::vector<const SidebarMockSession *> filtered;
         for (const auto &it : grp.items) {
-            if (cui3d_desktop_bridge_sidebar_matches_triage(sidebar_.triageFilter, it.urgency) != 0u) {
+            if (sidebar_.deletedIds.count(it.id)) continue;
+            uint32_t isArch = sidebar_.archivedIds.count(it.id) ? 1u : 0u;
+            if (cui3d_desktop_bridge_ergo_triage6_matches(sidebar_.triageFilter, it.urgency, isArch) != 0u) {
                 filtered.push_back(&it);
             }
         }
@@ -2544,10 +2857,12 @@ void DesktopEngine::renderMinimalChatSidebar(
         HitKind hk = HitKind::None;
         switch (h.target_kind) {
             case CUI3D_CORE_HIT_SIDEBAR_NAV:          hk = HitKind::MinimalSidebarNav; break;
-            case CUI3D_CORE_HIT_SIDEBAR_TRIAGE:       hk = HitKind::MinimalSidebarTriage; break;
+            case CUI3D_CORE_HIT_SIDEBAR_TRIAGE:
+            case CUI3D_HIT_ERGO_TRIAGE6:              hk = HitKind::MinimalSidebarTriage; break;
             case CUI3D_CORE_HIT_SIDEBAR_REPO_TOGGLE:  hk = HitKind::MinimalSidebarRepoToggle; break;
             case CUI3D_CORE_HIT_SIDEBAR_SESSION_ROW:  hk = HitKind::MinimalSidebarMockRow; break;
             case CUI3D_CORE_HIT_SIDEBAR_THEME_CYCLE:  hk = HitKind::MinimalSidebarThemeCycle; break;
+            case CUI3D_HIT_ERGO_ROW_MENU_BTN:         hk = HitKind::ErgoRowOverflowBtn; break;
             case CUI3D_CORE_HIT_SIDEBAR_RESIZE_SASH:  hk = HitKind::MinimalSidebarResizeSash; break;
             default: break;
         }
@@ -2577,6 +2892,62 @@ void DesktopEngine::renderMinimalChatSidebar(
     }
     if (sidebar_.activeTab == 1) {
         renderZeronFileTreeSidebarContent(m, pal, vw, effectiveListTop, slabs, glyphs);
+    }
+
+    // Secondary Settings 220pt inner sub-nav & Row Overflow Menu emitted via Coax C11
+    if (sidebar_.settingsOpen || !sidebar_.overflowSessionId.empty()) {
+        cui3d_frame_cursors_t oCur{};
+        cui3d_core_slab_header_t oHdr{};
+        sidebar_.coaxFrameSeq++;
+        cui3d_bridge_frame_begin(&oCur, &oHdr, sidebar_.coaxFrameSeq, 1u);
+        if (sidebar_.settingsOpen) {
+            float canvasLeft = cui3d_desktop_bridge_ergo_reserved_width(vw, sidebar_.openMode, sidebar_.widthPt, activeAnim);
+            cui3d_core_v4_t sn = cui3d_desktop_bridge_ergo_emit_settings_subnav(
+                &oCur, &oHdr,
+                sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+                sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+                sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+                sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+                sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+                pal, canvasLeft, topH, vw, vh, fadeA, sidebar_.settingsSection,
+                hoveredHit_.kind == HitKind::ErgoSettingsItem ? hoveredHit_.index : -1,
+                "", 0, winAct
+            );
+            sidebar_.settingsSubnavRect = {sn.x, sn.y, sn.z, sn.w};
+        }
+        if (!sidebar_.overflowSessionId.empty()) {
+            uint64_t sh = cui3d_bridge_fnv1a_64(sidebar_.overflowSessionId.data(), sidebar_.overflowSessionId.size());
+            sidebar_.sessionHashToId[sh] = sidebar_.overflowSessionId;
+            cui3d_core_v4_t om = cui3d_desktop_bridge_ergo_emit_overflow_menu(
+                &oCur, &oHdr,
+                sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+                sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+                sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+                sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+                sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+                pal, sidebar_.overflowAnchorX, sidebar_.overflowAnchorY, vw, vh, sh,
+                sidebar_.pinnedIds.count(sidebar_.overflowSessionId) ? 1u : 0u,
+                sidebar_.archivedIds.count(sidebar_.overflowSessionId) ? 1u : 0u,
+                hoveredHit_.kind == HitKind::ErgoRowOverflowAct ? hoveredHit_.index : -1, winAct
+            );
+            sidebar_.overflowMenuRect = {om.x, om.y, om.z, om.w};
+        }
+        for (uint32_t i = 0; i < oCur.slab_count; ++i) {
+            const auto &s = sidebar_.coaxSlabs[i];
+            pushSlab(slabs, s.rect.x, s.rect.y, s.rect.z, s.rect.w, {s.clip_rect.x, s.clip_rect.y, s.clip_rect.z, s.clip_rect.w}, {s.fill_color.x, s.fill_color.y, s.fill_color.z, s.fill_color.w}, {s.accent_color.x, s.accent_color.y, s.accent_color.z, s.accent_color.w}, s.params.x, s.params.y, s.params.z, s.params.w, s.extra.x, s.extra.y, s.extra.z, s.extra.w);
+        }
+        for (uint32_t i = 0; i < oCur.text_run_count; ++i) {
+            const auto &r = sidebar_.coaxTextRuns[i];
+            if (r.utf8_len == 0 || r.utf8_offset + r.utf8_len > sidebar_.coaxUtf8.size()) continue;
+            std::string txt(reinterpret_cast<const char *>(sidebar_.coaxUtf8.data() + r.utf8_offset), r.utf8_len);
+            pushText(txt, r.x_pt, r.baseline_y_pt, static_cast<FontStyle>(r.style_id), {r.color.x, r.color.y, r.color.z, r.color.w}, {r.clip_rect.x, r.clip_rect.y, r.clip_rect.z, r.clip_rect.w}, glyphs);
+        }
+        for (uint32_t i = 0; i < oCur.hit_count; ++i) {
+            const auto &h = sidebar_.coaxHits[i];
+            HitKind hk = (h.target_kind == CUI3D_HIT_ERGO_SETTINGS_ITEM) ? HitKind::ErgoSettingsItem
+                : (h.target_kind == CUI3D_HIT_ERGO_SETTINGS_CLOSE ? HitKind::ErgoSettingsClose : HitKind::ErgoRowOverflowAct);
+            registerHit(hk, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, "Ergo overlay", h.target_id_hash);
+        }
     }
 }
 

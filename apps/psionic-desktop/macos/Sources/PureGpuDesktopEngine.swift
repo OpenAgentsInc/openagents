@@ -125,6 +125,14 @@ final class PureGpuDesktopEngine {
         case zeronSplitToggleButton
         case zeronSplitSash(Int)
         case zeronSplitPaneFocus(Int)
+        case ergoRailButton(Int)
+        case ergoHistoryBack
+        case ergoHistoryForward
+        case ergoModeSwitch(Int)
+        case ergoRowOverflowBtn(String)
+        case ergoRowOverflowAct(Int, String)
+        case ergoSettingsItem(Int)
+        case ergoSettingsClose
 
         var a11yId: String {
             switch self {
@@ -208,6 +216,14 @@ final class PureGpuDesktopEngine {
             case .zeronSplitToggleButton: return "zeronSplitToggleButton"
             case .zeronSplitSash(let i): return "zeronSplitSash_\(i)"
             case .zeronSplitPaneFocus(let i): return "zeronSplitPaneFocus_\(i)"
+            case .ergoRailButton(let i): return "ergoRailButton_\(i)"
+            case .ergoHistoryBack: return "ergoHistoryBack"
+            case .ergoHistoryForward: return "ergoHistoryForward"
+            case .ergoModeSwitch(let i): return "ergoModeSwitch_\(i)"
+            case .ergoRowOverflowBtn(let id): return "ergoRowOverflowBtn_\(id)"
+            case .ergoRowOverflowAct(let i, let id): return "ergoRowOverflowAct_\(i)_\(id)"
+            case .ergoSettingsItem(let i): return "ergoSettingsItem_\(i)"
+            case .ergoSettingsClose: return "ergoSettingsClose"
             }
         }
     }
@@ -341,7 +357,11 @@ final class PureGpuDesktopEngine {
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
     let minimalChatSidebar = PureGpuZeronSidebarState()
+    let sidebarErgo = PureGpuSidebarErgonomicsState()
     let zeronSuite = PureGpuZeronSuiteState()
+    var windowIsActive: Bool = true
+    var lastStaticPauseEligible: Bool = false
+    var lastDirtyFlags: UInt32 = CUI3D_DIRTY_NEEDS_REDRAW
     let tbenchWorkbench = TBenchWorkbenchPickerState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
     let loadedPrecompiledMetallib: Bool
@@ -587,6 +607,10 @@ final class PureGpuDesktopEngine {
 
         let tJarvis0 = psionicMonotonicRawNs()
         bootstrapDesktopJarvis()
+        if let savedLayout = sidebarErgo.loadLayoutFastSync() {
+            sidebarErgo.applySnapshot(savedLayout, sidebar: minimalChatSidebar)
+        }
+        recordSessionHistory(sessionId: minimalChatSidebar.selectedMockSessionId ?? "mock-oa-sidebar")
         let tJarvis1 = psionicMonotonicRawNs()
 
         let tEngine1 = psionicMonotonicRawNs()
@@ -959,6 +983,7 @@ final class PureGpuDesktopEngine {
             return
         }
         hoveredHit = hitTest(pt)
+        updateSidebarHoverPeek(at: pt, viewportW: max(lastViewportPt.x, 640))
         isHoveringDragBar = (hoveredHit == .none && Float(pt.y) <= Self.windowDragBarHeightPt)
     }
 
@@ -973,6 +998,22 @@ final class PureGpuDesktopEngine {
             }
             activeHit = hit
             return hit
+        }
+        if activeScreen == .minimalChat && sidebarErgo.overflowSessionId != nil {
+            let isRowMenuBtn: Bool = {
+                if case .ergoRowOverflowBtn = hit { return true }
+                return false
+            }()
+            if !sidebarErgo.overflowMenuRect.contains(pt) && !isRowMenuBtn {
+                dismissRowOverflowMenu()
+                activeHit = .none
+                return .none
+            }
+        }
+        if activeScreen == .minimalChat && sidebarErgo.renamingSessionId != nil {
+            if !sidebarErgo.renameAirlockRect.contains(pt) {
+                commitInlineRename()
+            }
         }
         if activeScreen == .minimalChat && hit == .minimalSidebarResizeSash {
             minimalChatSidebar.isResizing = true
@@ -1034,6 +1075,7 @@ final class PureGpuDesktopEngine {
     func handleMouseUp(at pt: CGPoint) -> HitTarget {
         if minimalChatSidebar.isResizing {
             minimalChatSidebar.isResizing = false
+            sidebarErgo.scheduleSaveLayoutAsync(sidebar: minimalChatSidebar)
             activeHit = .none
             return .minimalSidebarResizeSash
         }
@@ -1228,7 +1270,7 @@ final class PureGpuDesktopEngine {
         case .tbenchTaskBriefToggle:
             tbenchWorkbench.taskBriefExpanded.toggle()
         case .minimalSidebarToggle:
-            minimalChatSidebar.isOpen.toggle()
+            cycleSidebarOpenMode()
         case .minimalSidebarResizeSash:
             break
         case .minimalSidebarNav(let idx):
@@ -1238,6 +1280,7 @@ final class PureGpuDesktopEngine {
             if idx >= 0 && idx < all.count {
                 minimalChatSidebar.triageFilter = all[idx]
                 minimalChatSidebar.scrollY = 0
+                sidebarErgo.scheduleSaveLayoutAsync(sidebar: minimalChatSidebar)
             }
         case .minimalSidebarRepoToggle(let repoId):
             minimalChatSidebar.toggleRepo(repoId)
@@ -1275,6 +1318,29 @@ final class PureGpuDesktopEngine {
             break
         case .zeronSplitPaneFocus(let paneId):
             zeronSuite.splitFocusedPaneId = UInt32(max(1, paneId))
+        case .ergoRailButton(let idx):
+            handleErgoRailButton(idx)
+        case .ergoHistoryBack:
+            _ = navigateSessionHistoryBack()
+        case .ergoHistoryForward:
+            _ = navigateSessionHistoryForward()
+        case .ergoModeSwitch(let idx):
+            if let mode = ZeronWorkspaceMode(rawValue: UInt32(max(0, idx))) {
+                setWorkspaceMode(mode)
+            }
+        case .ergoRowOverflowBtn(let sid):
+            let r = rect(for: .ergoRowOverflowBtn(sid))
+            let anchor = r.isEmpty ? pt : CGPoint(x: r.maxX + 6.0, y: r.minY)
+            openRowOverflowMenu(sessionId: sid, anchor: anchor)
+        case .ergoRowOverflowAct(let actIdx, let sid):
+            handleRowOverflowAction(actIdx, sessionId: sid)
+        case .ergoSettingsItem(let idx):
+            if let sec = ZeronSettingsSection(rawValue: UInt32(max(0, idx))) {
+                selectSettingsSection(sec)
+            }
+        case .ergoSettingsClose:
+            sidebarErgo.settingsOpen = false
+            sidebarErgo.settingsSubnavRect = .zero
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1282,6 +1348,7 @@ final class PureGpuDesktopEngine {
         case .sessionRow(let idx):
             if idx >= 0 && idx < recentSessions.count {
                 let sid = recentSessions[idx].id
+                recordSessionHistory(sessionId: "live-\(sid)")
                 if sid != activeSessionId {
                     Task { @MainActor [weak self] in
                         await self?.openExistingZeratulSession(sessionId: sid)
@@ -1800,6 +1867,7 @@ final class PureGpuDesktopEngine {
                 glyphCount: gCount
             )
             enc.endEncoding()
+            computeStaticPauseEligibility()
             return
         }
 
@@ -1859,6 +1927,7 @@ final class PureGpuDesktopEngine {
                 glyphCount: gCount
             )
             enc.endEncoding()
+            computeStaticPauseEligibility()
             return
         }
 

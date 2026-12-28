@@ -33,6 +33,7 @@ interface SelfTestReceipt {
   readonly minimalSidebarVerified?: boolean
   readonly fenixSandboxVerified?: boolean
   readonly zeronSuiteVerified?: boolean
+  readonly sidebarErgonomicsVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -107,6 +108,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         const fileTreePng = join(outDir, "c11-file-tree.png")
         const diffViewerPng = join(outDir, "c11-diff-viewer.png")
         const splitPanesPng = join(outDir, "c11-split-panes.png")
+        const c12IconRailPng = join(outDir, "c12-icon-rail.png")
+        const c12HoverPeekPng = join(outDir, "c12-hover-peek.png")
+        const c12RowMenuPng = join(outDir, "c12-row-menu.png")
+        const c12SettingsSubnavPng = join(outDir, "c12-settings-subnav.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -133,6 +138,14 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
             diffViewerPng,
             "--out-split-panes-png",
             splitPanesPng,
+            "--out-c12-icon-rail-png",
+            c12IconRailPng,
+            "--out-c12-hover-peek-png",
+            c12HoverPeekPng,
+            "--out-c12-row-menu-png",
+            c12RowMenuPng,
+            "--out-c12-settings-subnav-png",
+            c12SettingsSubnavPng,
             "--out-json",
             receiptJson,
           ],
@@ -159,6 +172,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.minimalSidebarVerified).toBe(true)
         expect(receipt.fenixSandboxVerified).toBe(true)
         expect(receipt.zeronSuiteVerified).toBe(true)
+        expect(receipt.sidebarErgonomicsVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -182,6 +196,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
           fileTreePng,
           diffViewerPng,
           splitPanesPng,
+          c12IconRailPng,
+          c12HoverPeekPng,
+          c12RowMenuPng,
+          c12SettingsSubnavPng,
         ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
@@ -262,6 +280,10 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         const fileTreePng = join(outDir, "c11-file-tree.png")
         const diffViewerPng = join(outDir, "c11-diff-viewer.png")
         const splitPanesPng = join(outDir, "c11-split-panes.png")
+        const c12IconRailPng = join(outDir, "c12-icon-rail.png")
+        const c12HoverPeekPng = join(outDir, "c12-hover-peek.png")
+        const c12RowMenuPng = join(outDir, "c12-row-menu.png")
+        const c12SettingsSubnavPng = join(outDir, "c12-settings-subnav.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -288,6 +310,14 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
             diffViewerPng,
             "--out-split-panes-png",
             splitPanesPng,
+            "--out-c12-icon-rail-png",
+            c12IconRailPng,
+            "--out-c12-hover-peek-png",
+            c12HoverPeekPng,
+            "--out-c12-row-menu-png",
+            c12RowMenuPng,
+            "--out-c12-settings-subnav-png",
+            c12SettingsSubnavPng,
             "--out-json",
             receiptJson,
           ],
@@ -336,6 +366,10 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
           fileTreePng,
           diffViewerPng,
           splitPanesPng,
+          c12IconRailPng,
+          c12HoverPeekPng,
+          c12RowMenuPng,
+          c12SettingsSubnavPng,
         ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)

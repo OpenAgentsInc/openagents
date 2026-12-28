@@ -327,11 +327,14 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         if (togRect.w > 0.0f) {
             engine.handleClick(togRect.x + togRect.w * 0.5f, togRect.y + togRect.h * 0.5f);
             OffscreenCapture tmp;
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 10, tmp);
+            bool inRail = (engine.sidebarState().openMode == CUI3D_SIDEBAR_OPEN_RAIL);
+            engine.handleClick(togRect.x + togRect.w * 0.5f, togRect.y + togRect.h * 0.5f);
             renderOffscreenFrames(engine, vpW, vpH, dpr, 35, tmp);
             bool slidClosed = !engine.sidebarState().isOpen && engine.sidebarState().openAnim < 0.05f;
             engine.handleClick(togRect.x + togRect.w * 0.5f, togRect.y + togRect.h * 0.5f);
             renderOffscreenFrames(engine, vpW, vpH, dpr, 35, tmp);
-            toggleSlideOk = slidClosed && engine.sidebarState().isOpen && engine.sidebarState().openAnim > 0.95f;
+            toggleSlideOk = inRail && slidClosed && engine.sidebarState().isOpen && engine.sidebarState().openAnim > 0.95f;
         }
         minimalSidebarOk = sbOuterOk && triageOk && repoToggleOk && rowSelectOk && toggleSlideOk;
     }
@@ -687,6 +690,12 @@ int main(int argc, char **argv) {
                 case SDL_EVENT_QUIT:
                     running = false;
                     break;
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    engine.setWindowActive(true);
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    engine.setWindowActive(false);
+                    break;
                 case SDL_EVENT_MOUSE_MOTION: {
                     int winW = 1280, winH = 840;
                     SDL_GetWindowSize(window, &winW, &winH);
@@ -767,6 +776,14 @@ int main(int argc, char **argv) {
                         }
                     } else if (ctrl && key == SDLK_N) {
                         engine.startFreshLiveSession();
+                    } else if (ctrl && key == SDLK_BACKSLASH) {
+                        engine.cycleSidebarOpenMode();
+                    } else if (ctrl && key == SDLK_COMMA) {
+                        engine.toggleSettingsSubnav();
+                    } else if (ctrl && key == SDLK_LEFTBRACKET) {
+                        engine.navigateSessionHistoryBack();
+                    } else if (ctrl && key == SDLK_RIGHTBRACKET) {
+                        engine.navigateSessionHistoryForward();
                     }
                     break;
                 }

@@ -269,6 +269,7 @@ swiftc -O \
   "$macos_dir/Sources/PureGpuZeronThemeAndComposer.swift" \
   "$macos_dir/Sources/PureGpuZeronActivityTree.swift" \
   "$macos_dir/Sources/PureGpuZeronSidebar.swift" \
+  "$macos_dir/Sources/PureGpuSidebarErgonomicsHost.swift" \
   "$macos_dir/Sources/PureGpuZeronSuiteHost.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \

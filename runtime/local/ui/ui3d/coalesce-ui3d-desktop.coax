@@ -5,6 +5,7 @@
 
 #load "coalesce-ui3d-core.coax";
 #load "sidebar.coax";
+#load "sidebar_ergonomics.coax";
 #load "activity_tree.coax";
 #load "composer_chrome.coax";
 #authority;
@@ -326,6 +327,334 @@ cui3d_desktop_onboarding_progress_fraction :: (done_count: u32, loading_count: u
   return cui3d_onboarding_progress_fraction(done_count, loading_count, total_phases);
 }
 
+// ---- Wave C12 (#15118): Pure-GPU Left Sidebar Ergonomics Entrypoints ----
+
+cui3d_desktop_ergo_window_dim_color :: (c: V4, window_active: u32) -> V4 #export_c #pure {
+  return cui3d_ergo_window_dim_color(c, window_active);
+}
+
+cui3d_desktop_ergo_static_pause_eligible :: (
+  springs_moving: u32,
+  turn_running: u32,
+  working_spinner_visible: u32,
+  demo_active: u32,
+  voice_live: u32
+) -> u32 #export_c #pure {
+  return cui3d_ergo_static_pause_eligible(springs_moving, turn_running, working_spinner_visible, demo_active, voice_live);
+}
+
+cui3d_desktop_ergo_cycle_open_mode :: (mode: u32) -> u32 #export_c #pure {
+  return cui3d_ergo_cycle_open_mode(mode);
+}
+
+cui3d_desktop_ergo_peek_step :: (
+  open_mode: u32,
+  ptr_x: f32,
+  ptr_y: f32,
+  top_h: f32,
+  panel_w: f32,
+  was_peeking: u32
+) -> u32 #export_c #pure {
+  return cui3d_ergo_peek_step(open_mode, ptr_x, ptr_y, top_h, panel_w, was_peeking);
+}
+
+cui3d_desktop_ergo_reserved_width :: (
+  vw: f32,
+  open_mode: u32,
+  expanded_w: f32,
+  open_anim: f32
+) -> f32 #export_c #pure {
+  return cui3d_ergo_reserved_width(vw, open_mode, expanded_w, open_anim);
+}
+
+cui3d_desktop_ergo_canvas_col :: (
+  vw: f32,
+  open_mode: u32,
+  expanded_w: f32,
+  open_anim: f32,
+  max_col_w_pt: f32
+) -> Ui3dCanvasColumn #export_c #pure {
+  return cui3d_ergo_canvas_col(vw, open_mode, expanded_w, open_anim, max_col_w_pt);
+}
+
+cui3d_desktop_ergo_narrow_drawer_rect :: (
+  vw: f32,
+  vh: f32,
+  top_h: f32,
+  open_anim: f32
+) -> V4 #export_c #pure {
+  return cui3d_ergo_narrow_drawer_rect(vw, vh, top_h, open_anim);
+}
+
+cui3d_desktop_ergo_emit_rail :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  vw: f32,
+  vh: f32,
+  top_h: f32,
+  fade_a: f32,
+  active_idx: s32,
+  hovered_idx: s32,
+  stack_state: u32,
+  window_active: u32
+) -> V4 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_rail(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, vw, vh, top_h, fade_a, active_idx, hovered_idx, stack_state, window_active
+  );
+}
+
+cui3d_desktop_ergo_history_init :: (stack: [] Ui3dHistoryStack) #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  cui3d_ergo_history_init(stack);
+}
+
+cui3d_desktop_ergo_history_can_back :: (stack: [] const Ui3dHistoryStack) -> u32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_history_can_back(stack);
+}
+
+cui3d_desktop_ergo_history_can_forward :: (stack: [] const Ui3dHistoryStack) -> u32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_history_can_forward(stack);
+}
+
+cui3d_desktop_ergo_history_push :: (stack: [] Ui3dHistoryStack, session_hash: u64) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_history_push(stack, session_hash);
+}
+
+cui3d_desktop_ergo_history_back :: (stack: [] Ui3dHistoryStack) -> u64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_history_back(stack);
+}
+
+cui3d_desktop_ergo_history_forward :: (stack: [] Ui3dHistoryStack) -> u64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_history_forward(stack);
+}
+
+cui3d_desktop_ergo_emit_history_arrows :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  full_clip: V4,
+  start_x: f32,
+  top_y: f32,
+  fade_a: f32,
+  can_back: u32,
+  can_fwd: u32,
+  hov_back: u32,
+  hov_fwd: u32,
+  window_active: u32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_history_arrows(
+    cur, hdr, slabs, hits, a11y, utf8_buf,
+    pal, full_clip, start_x, top_y, fade_a, can_back, can_fwd, hov_back, hov_fwd, window_active
+  );
+}
+
+cui3d_desktop_ergo_emit_mode_switcher :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  full_clip: V4,
+  start_x: f32,
+  top_y: f32,
+  fade_a: f32,
+  active_mode: u32,
+  hovered_mode: s32,
+  w0_pt: f32,
+  w1_pt: f32,
+  w2_pt: f32,
+  window_active: u32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_mode_switcher(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, full_clip, start_x, top_y, fade_a, active_mode, hovered_mode, w0_pt, w1_pt, w2_pt, window_active
+  );
+}
+
+cui3d_desktop_ergo_triage6_matches :: (filter: u32, urgency: u32, is_archived: u32) -> u32 #export_c #pure {
+  return cui3d_ergo_triage6_matches(filter, urgency, is_archived);
+}
+
+cui3d_desktop_ergo_emit_triage6_bar :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  selected_filter: u32,
+  hovered_filter: s32,
+  packed_labels: [] const u8,
+  offsets: [] const u32,
+  lens: [] const u32,
+  widths: [] const f32,
+  window_active: u32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_triage6_bar(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, vw, cur_y, selected_filter, hovered_filter, packed_labels, offsets, lens, widths, window_active
+  );
+}
+
+cui3d_desktop_ergo_overflow_menu_rect :: (anchor_x: f32, anchor_y: f32, vw: f32, vh: f32) -> V4 #export_c #pure {
+  return cui3d_ergo_overflow_menu_rect(anchor_x, anchor_y, vw, vh);
+}
+
+cui3d_desktop_ergo_emit_overflow_menu :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  anchor_x: f32,
+  anchor_y: f32,
+  vw: f32,
+  vh: f32,
+  session_id_hash: u64,
+  is_pinned: u32,
+  is_archived: u32,
+  hovered_action: s32,
+  window_active: u32
+) -> V4 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_overflow_menu(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, anchor_x, anchor_y, vw, vh, session_id_hash, is_pinned, is_archived, hovered_action, window_active
+  );
+}
+
+cui3d_desktop_ergo_inline_rename_airlock :: (row_x: f32, row_y: f32, row_w: f32, row_h: f32) -> InputAirlockRect #export_c #pure {
+  return cui3d_ergo_inline_rename_airlock(row_x, row_y, row_w, row_h);
+}
+
+cui3d_desktop_ergo_settings_layout :: (canvas_left: f32, top_h: f32, vw: f32, vh: f32) -> V4 #export_c #pure {
+  return cui3d_ergo_settings_layout(canvas_left, top_h, vw, vh);
+}
+
+cui3d_desktop_ergo_emit_settings_subnav :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  canvas_left: f32,
+  top_h: f32,
+  vw: f32,
+  vh: f32,
+  fade_a: f32,
+  active_section: u32,
+  hovered_section: s32,
+  search_query: [] const u8,
+  window_active: u32
+) -> V4 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_settings_subnav(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, canvas_left, top_h, vw, vh, fade_a, active_section, hovered_section, search_query, window_active
+  );
+}
+
+cui3d_desktop_ergo_emit_overlay_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  pal: Ui3dPalette,
+  panel_rect: V4,
+  full_clip: V4,
+  top_h: f32,
+  vis_alpha: f32,
+  is_scrim: u32,
+  window_active: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_ergo_emit_overlay_chrome(cur, hdr, slabs, pal, panel_rect, full_clip, top_h, vis_alpha, is_scrim, window_active);
+}
+
+cui3d_desktop_ergo_emit_pinned_header :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  pin_y: f32,
+  window_active: u32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_pinned_header(cur, hdr, slabs, runs, utf8_buf, m, pal, vw, pin_y, window_active);
+}
+
+cui3d_desktop_ergo_emit_row_decor :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  row_rect: V4,
+  row_clip: V4,
+  vis_alpha: f32,
+  session_id_hash: u64,
+  unread: u32,
+  show_overflow_btn: u32,
+  overflow_btn_active: u32,
+  is_renaming: u32,
+  rename_draft: [] const u8,
+  rename_draft_w_pt: f32,
+  window_active: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_ergo_emit_row_decor(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    pal, row_rect, row_clip, vis_alpha, session_id_hash,
+    unread, show_overflow_btn, overflow_btn_active, is_renaming, rename_draft, rename_draft_w_pt, window_active
+  );
+}
+
+cui3d_desktop_ergo_emit_settings_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  nav_rect: V4,
+  vw: f32,
+  row_y: f32,
+  fade_a: f32,
+  is_accent: u32,
+  key_lbl: [] const u8,
+  val_lbl: [] const u8,
+  window_active: u32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_ergo_emit_settings_row(
+    cur, hdr, slabs, runs, utf8_buf, pal, nav_rect, vw, row_y, fade_a, is_accent, key_lbl, val_lbl, window_active
+  );
+}
+
 #test "coalesce-ui3d-desktop C11 entrypoints execute end-to-end with zero heap allocations" #budget(heap_allocs = 0) {
   #assert cui3d_desktop_schema_id() == "oa.coalesce.ui3d-desktop.v1";
 
@@ -383,4 +712,53 @@ cui3d_desktop_onboarding_progress_fraction :: (done_count: u32, loading_count: u
   op := cui3d_desktop_onboarding_pop_step(0.0, 4.2, 0.0, UI3D_ONBOARDING_DONE, 0.016, 1);
   #assert op.check_pop_anim == 1.0;
   #assert cui3d_desktop_onboarding_progress_fraction(6, 0, 6) == 1.0;
+
+  // Wave C12 (#15118) sidebar ergonomics C11 exports
+  #assert cui3d_desktop_ergo_window_dim_color(pal.accent, 0).w == 0.72;
+  #assert cui3d_desktop_ergo_static_pause_eligible(0, 0, 0, 0, 0) == 1;
+  #assert cui3d_desktop_ergo_cycle_open_mode(SIDEBAR_OPEN_EXPANDED) == SIDEBAR_OPEN_RAIL;
+  #assert cui3d_desktop_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 4.0, 100.0, 38.0, 256.0, 0) == 1;
+  #assert cui3d_desktop_ergo_reserved_width(1280.0, SIDEBAR_OPEN_RAIL, 256.0, 1.0) == 68.0;
+  ecol := cui3d_desktop_ergo_canvas_col(1280.0, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0, 740.0);
+  #assert ecol.col_x == 270.0;
+  #assert cui3d_desktop_ergo_narrow_drawer_rect(640.0, 800.0, 38.0, 1.0).z == 288.0;
+  #assert cui3d_desktop_ergo_triage6_matches(UI3D_TRIAGE6_ARCHIVED, UI3D_URGENCY_IDLE, 1) == 1;
+  #assert cui3d_desktop_ergo_overflow_menu_rect(200.0, 200.0, 1280.0, 840.0).z == 152.0;
+  #assert cui3d_desktop_ergo_inline_rename_airlock(20.0, 200.0, 220.0, 38.0).node_slot == 2;
+  #assert cui3d_desktop_ergo_settings_layout(264.0, 38.0, 1280.0, 840.0).z == 220.0;
+
+  hst: [1]Ui3dHistoryStack;
+  cui3d_desktop_ergo_history_init(hst[..]);
+  #assert hst[0].cursor == -1 && hst[0].count == 0;
+  #assert cui3d_desktop_ergo_history_push(hst[..], 11) == 1;
+  #assert cui3d_desktop_ergo_history_push(hst[..], 22) == 1;
+  #assert cui3d_desktop_ergo_history_can_back(hst[..]) == 1;
+  #assert cui3d_desktop_ergo_history_back(hst[..]) == 11;
+  #assert cui3d_desktop_ergo_history_can_forward(hst[..]) == 1;
+  #assert cui3d_desktop_ergo_history_forward(hst[..]) == 22;
+
+  eslabs: [64]Ui3dInstance;
+  eruns: [48]Ui3dTextRun;
+  ehits: [32]Ui3dHitRect;
+  ea11y: [32]A11yNodeRect;
+  eutf8: [1024]u8;
+  cui3d_core_frame_begin(cur[..], hdr[..], 2, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_desktop_ergo_emit_rail(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, 1280.0, 840.0, 38.0, 1.0, 0, -1, 1, 1).z == 60.0;
+  hx := cui3d_desktop_ergo_emit_history_arrows(cur[..], hdr[..], eslabs[..], ehits[..], ea11y[..], eutf8[..], pal, full_clip, 108.0, 7.0, 1.0, 1, 1, 0, 0, 1);
+  #assert cui3d_desktop_ergo_emit_mode_switcher(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, full_clip, hx, 7.0, 1.0, 0, -1, 26.0, 28.0, 60.0, 1) > hx;
+  pk := [18]u8.['A','l','l','I','n','p','R','e','v','W','r','k','D','o','n','A','r','c'];
+  po := [6]u32.[0, 3, 6, 9, 12, 15];
+  pl := [6]u32.[3, 3, 3, 3, 3, 3];
+  pw := [6]f32.[20.0, 20.0, 20.0, 20.0, 20.0, 20.0];
+  #assert cui3d_desktop_ergo_emit_triage6_bar(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], m, pal, 1280.0, 160.0, 0, -1, pk[..], po[..], pl[..], pw[..], 1) == 230.0;
+  #assert cui3d_desktop_ergo_emit_overflow_menu(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, 240.0, 300.0, 1280.0, 840.0, 99, 0, 0, -1, 1).z == 152.0;
+  sn_d := cui3d_desktop_ergo_emit_settings_subnav(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, 264.0, 38.0, 1280.0, 840.0, 1.0, 0, -1, lbl[0..<0], 1);
+  #assert sn_d.z == 220.0;
+  cui3d_core_frame_begin(cur[..], hdr[..], 3, GPU_DIRTY_NEEDS_REDRAW);
+  cui3d_desktop_ergo_emit_overlay_chrome(cur[..], hdr[..], eslabs[..], pal, v4(8.0, 46.0, 256.0, 786.0), full_clip, 38.0, 1.0, 0, 1);
+  #assert cur[0].slab_count == 1;
+  #assert cui3d_desktop_ergo_emit_pinned_header(cur[..], hdr[..], eslabs[..], eruns[..], eutf8[..], m, pal, 1280.0, 220.0, 1) == 240.0;
+  cui3d_desktop_ergo_emit_row_decor(cur[..], hdr[..], eslabs[..], eruns[..], ehits[..], ea11y[..], eutf8[..], pal, v4(24.0, 280.0, 230.0, 38.0), full_clip, 1.0, 77, 1, 1, 0, 0, lbl[..], 18.0, 1);
+  #assert cur[0].hit_count == 1;
+  #assert cui3d_desktop_ergo_emit_settings_row(cur[..], hdr[..], eslabs[..], eruns[..], eutf8[..], pal, sn_d, 1280.0, 108.0, 1.0, 1, lbl[..], lbl[..], 1) == 162.0;
 }

@@ -111,6 +111,14 @@ enum class HitKind {
     ZeronSplitToggle,
     ZeronSplitSash,
     ZeronSplitPaneFocus,
+    ErgoRailButton,
+    ErgoHistoryBack,
+    ErgoHistoryForward,
+    ErgoModeSwitch,
+    ErgoRowOverflowBtn,
+    ErgoRowOverflowAct,
+    ErgoSettingsItem,
+    ErgoSettingsClose,
 };
 
 struct HitEntry {
@@ -162,6 +170,30 @@ struct SidebarState {
     std::array<cui3d_core_a11y_node_t, 128> coaxA11y{};
     std::array<uint8_t, 8192> coaxUtf8{};
     int activeTab = 0; // 0 = Threads, 1 = Files
+
+    // Wave C12 (#15118) Ergonomics state (driven by Coax `sidebar_ergonomics.coax`)
+    uint32_t openMode = CUI3D_SIDEBAR_OPEN_EXPANDED;
+    bool isPeeking = false;
+    float peekAnim = 0.0f;
+    uint32_t workspaceMode = CUI3D_WORKSPACE_MODE_CHAT;
+    cui3d_history_stack_t historyStack{};
+    std::unordered_map<uint64_t, std::string> historyHashToId;
+    std::set<std::string> pinnedIds = {"mock-oa-sidebar"};
+    std::set<std::string> archivedIds;
+    std::set<std::string> deletedIds;
+    std::set<std::string> unreadIds = {"mock-oa-tbench", "mock-psi-zealot"};
+    std::unordered_map<std::string, std::string> renamedTitles;
+    std::string overflowSessionId;
+    float overflowAnchorX = 0.0f;
+    float overflowAnchorY = 0.0f;
+    RectF overflowMenuRect{};
+    std::string renamingSessionId;
+    std::string renameDraft;
+    RectF renameAirlockRect{};
+    bool settingsOpen = false;
+    uint32_t settingsSection = CUI3D_SETTINGS_GENERAL;
+    RectF settingsSubnavRect{};
+    std::string layoutPathOverride;
 };
 
 struct ZeronCommandEntry {
@@ -420,6 +452,19 @@ public:
     bool appendTailDelta(uint32_t deltaBytes, uint32_t deltaLines, uint32_t newDraftHeightPx);
     bool commitTailDraft(uint32_t finalHeightPx, uint32_t foldedRowHeightPx = 28);
 
+    // Wave C12 (#15118) Sidebar Ergonomics API (thin wrapper over Coax C11)
+    void cycleSidebarOpenMode();
+    void setWorkspaceMode(uint32_t mode);
+    bool navigateSessionHistoryBack();
+    bool navigateSessionHistoryForward();
+    void toggleSettingsSubnav();
+    void setWindowActive(bool active) { windowIsActive_ = active; }
+    bool windowIsActive() const { return windowIsActive_; }
+    bool staticPauseEligible() const { return lastStaticPauseEligible_; }
+    bool loadLayoutFastSync();
+    bool saveLayoutAtomicSync() const;
+    void setLayoutPathOverride(const std::string &path) { sidebar_.layoutPathOverride = path; }
+
     // Composer editing (UTF-8 byte cursor + selection)
     void composerInsertText(const std::string &utf8);
     void composerBackspace();
@@ -575,6 +620,8 @@ private:
     DesktopTheme theme_ = DesktopTheme::Psionic;
     PermissionMode permissionMode_ = PermissionMode::BypassPermissions;
     bool reducedMotion_ = false;
+    bool windowIsActive_ = true;
+    bool lastStaticPauseEligible_ = false;
 
     double simClock_ = 0.0;
     float dpr_ = 2.0f;

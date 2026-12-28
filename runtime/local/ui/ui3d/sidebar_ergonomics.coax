@@ -1,0 +1,1792 @@
+// Wave C12 (#15118): Complete Pure-GPU Left Sidebar Ergonomics.
+// Single-source `#authority` Coax state machines, responsive geometry, 6-state triage,
+// bounded 32-slot session history stack, 60pt collapsed icon rail, 8pt left-edge hover-peek,
+// per-row overflow menu, inline rename InputAirlock, inactive-window dimming,
+// 0% idle GPU static-frame pause eligibility, and 220pt Settings inner sub-nav.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "sidebar.coax";
+#authority;
+
+// ---- Open Mode & Responsive Geometry Constants ----
+SIDEBAR_OPEN_EXPANDED :: 0;
+SIDEBAR_OPEN_RAIL     :: 1;
+SIDEBAR_OPEN_HIDDEN   :: 2;
+
+UI3D_SIDEBAR_RAIL_W_PT          :: 60.0;
+UI3D_SIDEBAR_PEEK_EDGE_PT       :: 8.0;
+UI3D_SIDEBAR_PEEK_HYSTERESIS_PT :: 18.0;
+UI3D_SIDEBAR_NARROW_VW_PT       :: 700.0;
+UI3D_SIDEBAR_NARROW_MAX_W_PT    :: 288.0;
+UI3D_SIDEBAR_NARROW_PEEK_PT     :: 52.0;
+
+// ---- Top-Bar Workspace Mode Switcher ----
+UI3D_WORKSPACE_MODE_CHAT      :: 0;
+UI3D_WORKSPACE_MODE_CODE      :: 1;
+UI3D_WORKSPACE_MODE_WORKBENCH :: 2;
+
+// ---- Bounded Session History Stack ----
+UI3D_HISTORY_STACK_CAP :: 32;
+
+// ---- 6-State Coding Triage Filter ----
+UI3D_TRIAGE6_ALL         :: 0;
+UI3D_TRIAGE6_NEEDS_INPUT :: 1;
+UI3D_TRIAGE6_READY       :: 2;
+UI3D_TRIAGE6_WORKING     :: 3;
+UI3D_TRIAGE6_COMPLETED   :: 4;
+UI3D_TRIAGE6_ARCHIVED    :: 5;
+UI3D_TRIAGE6_COUNT       :: 6;
+
+// ---- Secondary Settings 220pt Inner Sub-Nav ----
+SETTINGS_SUBNAV_WIDTH_PT    :: 220.0;
+UI3D_SETTINGS_GENERAL       :: 0;
+UI3D_SETTINGS_LOCAL_STACK   :: 1;
+UI3D_SETTINGS_MODELS        :: 2;
+UI3D_SETTINGS_FENIX         :: 3;
+UI3D_SETTINGS_WORKBENCH     :: 4;
+UI3D_SETTINGS_SHORTCUTS     :: 5;
+UI3D_SETTINGS_THEME         :: 6;
+UI3D_SETTINGS_SECTION_COUNT :: 7;
+
+// ---- Wave C12 Hit Target Kinds (continuing after UI3D_HIT_SPLIT_SASH == 15) ----
+UI3D_HIT_ERGO_RAIL_BTN       :: 16;
+UI3D_HIT_ERGO_HISTORY_BACK   :: 17;
+UI3D_HIT_ERGO_HISTORY_FWD    :: 18;
+UI3D_HIT_ERGO_MODE_SWITCH    :: 19;
+UI3D_HIT_ERGO_TRIAGE6        :: 20;
+UI3D_HIT_ERGO_ROW_MENU_BTN   :: 21;
+UI3D_HIT_ERGO_ROW_MENU_ACT   :: 22;
+UI3D_HIT_ERGO_SETTINGS_ITEM  :: 23;
+UI3D_HIT_ERGO_SETTINGS_CLOSE :: 24;
+
+// ---- Additional Kind 15 Vector Icon IDs (matching `hud_slab.coax`) ----
+UI3D_ICON_DOC       :: 6.0;
+UI3D_ICON_PEN       :: 7.0;
+UI3D_ICON_SEARCH    :: 8.0;
+UI3D_ICON_SHIELD    :: 10.0;
+UI3D_ICON_SPARKLE   :: 12.0;
+UI3D_ICON_INFO      :: 15.0;
+UI3D_ICON_CLOSE_X   :: 16.0;
+UI3D_ICON_CHECKLIST :: 18.0;
+UI3D_PI             :: 3.14159265;
+
+// 264 B exact (32 x u64 + u32 + s32, zero padding holes, zero bool fields)
+Ui3dHistoryStack :: struct {
+  entries: [32]u64;
+  count: u32;
+  cursor: s32;
+}
+
+// ============================================================================
+// Internal Zero-Alloc String Emit Helpers
+// ============================================================================
+
+ergo_emit_str_run :: (
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  x_pt: f32,
+  baseline_y_pt: f32,
+  clip_rect: V4,
+  color: V4,
+  style_id: u32,
+  s: string
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  tmp: [32]u8;
+  n := ifx s.count > 32 then 32 else s.count; // mutant: equivalent // at s.count == 32 both branches evaluate to 32
+  for i: 0..<n {
+    tmp[i] = s[i];
+  }
+  _ := cui3d_emit_text_run(cur, runs, utf8_buf, x_pt, baseline_y_pt, clip_rect, color, style_id, 0, tmp[0..<n]);
+}
+
+ergo_emit_str_hit :: (
+  cur: [] Ui3dFrameCursors,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  hdr: [] GpuDrawSlabHeader,
+  utf8_buf: [] u8,
+  rect: V4,
+  target_kind: u32,
+  target_index: s32,
+  id_hash_override: u64,
+  cursor_kind: u32,
+  s: string
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  tmp: [32]u8;
+  n := ifx s.count > 32 then 32 else s.count; // mutant: equivalent // at s.count == 32 both branches evaluate to 32
+  for i: 0..<n {
+    tmp[i] = s[i];
+  }
+  sl := tmp[0..<n];
+  h := ifx id_hash_override != 0 then id_hash_override else cui3d_fnv1a_64(sl);
+  _ := cui3d_emit_hit(cur, hits, a11y, hdr, utf8_buf, rect, target_kind, target_index, h, cursor_kind, GPU_A11Y_ROLE_BUTTON, sl);
+}
+
+// ============================================================================
+// 1. Inactive-Window Dimming & 0% Idle GPU Static-Frame Pause Eligibility
+// ============================================================================
+
+// Scales chrome color alpha by 0.72 when the window is inactive (`window_active == 0`).
+cui3d_ergo_window_dim_color :: (c: V4, window_active: u32) -> V4 #pure {
+  if window_active != 0 {
+    return c;
+  }
+  return v4(c.x, c.y, c.z, c.w * 0.72);
+}
+
+// Returns 1 ONLY when all 5 animation / streaming / voice flags are 0 (`GPU_DIRTY_STATIC_PAUSE_ELIGIBLE`).
+cui3d_ergo_static_pause_eligible :: (
+  springs_moving: u32,
+  turn_running: u32,
+  working_spinner_visible: u32,
+  demo_active: u32,
+  voice_live: u32
+) -> u32 #pure {
+  if springs_moving != 0 || turn_running != 0 || working_spinner_visible != 0 || demo_active != 0 || voice_live != 0 {
+    return 0;
+  }
+  return 1;
+}
+
+// ============================================================================
+// 2. 3-State Open Cycle, 60pt Icon Rail, 8pt Hover-Peek & <700pt Slide-Over Drawer
+// ============================================================================
+
+// Cycles sidebar open mode deterministically: Expanded (0) -> Rail (1) -> Hidden (2) -> Expanded (0).
+cui3d_ergo_cycle_open_mode :: (mode: u32) -> u32 #pure {
+  if mode == SIDEBAR_OPEN_EXPANDED {
+    return SIDEBAR_OPEN_RAIL;
+  }
+  if mode == SIDEBAR_OPEN_RAIL {
+    return SIDEBAR_OPEN_HIDDEN;
+  }
+  return SIDEBAR_OPEN_EXPANDED;
+}
+
+// Hysteresis FSM for 8pt left-edge hover-peek when sidebar is in `SIDEBAR_OPEN_HIDDEN`.
+// Enters peek when `ptr_x in [0..8]` and `ptr_y >= top_h`; stays peeking while `ptr_x <= panel_w + 18`.
+cui3d_ergo_peek_step :: (
+  open_mode: u32,
+  ptr_x: f32,
+  ptr_y: f32,
+  top_h: f32,
+  panel_w: f32,
+  was_peeking: u32
+) -> u32 #pure {
+  if open_mode != SIDEBAR_OPEN_HIDDEN {
+    return 0;
+  }
+  if !gpu_finite_f32(ptr_x) || !gpu_finite_f32(ptr_y) {
+    return 0;
+  }
+  safe_top := max_f32(gpu_sanitize_f32(top_h, 0.0), 0.0);
+  if ptr_x < 0.0 || ptr_y < safe_top {
+    return 0;
+  }
+  if was_peeking != 0 {
+    safe_pw := max_f32(gpu_sanitize_f32(panel_w, UI3D_SIDEBAR_DEFAULT_W_PT), UI3D_SIDEBAR_MIN_W_PT);
+    return ifx ptr_x <= safe_pw + UI3D_SIDEBAR_PEEK_HYSTERESIS_PT then 1 else 0;
+  }
+  return ifx ptr_x <= UI3D_SIDEBAR_PEEK_EDGE_PT then 1 else 0;
+}
+
+// Reserved horizontal width for the chat canvas.
+// Always 0 in `HIDDEN` (even during hover-peek!) and on narrow `< 700pt` viewports so chat NEVER shifts.
+// Returns `60 + 8 = 68pt` in `RAIL`, and clamped `expanded_w + 8` in `EXPANDED`.
+cui3d_ergo_reserved_width :: (
+  vw: f32,
+  open_mode: u32,
+  expanded_w: f32,
+  open_anim: f32
+) -> f32 #pure {
+  safe_vw := gpu_sanitize_f32(vw, 0.0);
+  anim := clamp_f32(gpu_sanitize_f32(open_anim, 0.0), 0.0, 1.0);
+  if safe_vw < UI3D_SIDEBAR_NARROW_VW_PT || open_mode == SIDEBAR_OPEN_HIDDEN || anim <= 0.0 { // mutant: equivalent // anim is clamped >= 0.0 and multiplying by 0.0 yields 0.0
+    return 0.0;
+  }
+  if open_mode == SIDEBAR_OPEN_RAIL {
+    return floor((UI3D_SIDEBAR_RAIL_W_PT + UI3D_SIDEBAR_OUTER_INSET_PT) * anim);
+  }
+  clamped_w := cui3d_sidebar_clamp_width(expanded_w, safe_vw, 0);
+  return floor((clamped_w + UI3D_SIDEBAR_OUTER_INSET_PT) * anim);
+}
+
+// Computes optically centered main chat column using the 3-state reserved width.
+cui3d_ergo_canvas_col :: (
+  vw: f32,
+  open_mode: u32,
+  expanded_w: f32,
+  open_anim: f32,
+  max_col_w_pt: f32
+) -> Ui3dCanvasColumn #pure {
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 1280.0), 320.0);
+  outer := cui3d_ergo_reserved_width(safe_vw, open_mode, expanded_w, open_anim);
+  canvas_w := max_f32(320.0, safe_vw - outer);
+  cap_w := gpu_sanitize_f32(max_col_w_pt, 740.0);
+  max_c := ifx cap_w > 280.0 then cap_w else 740.0;
+  col_w := min_f32(max_c, max_f32(canvas_w - 64.0, 280.0));
+  col_x := outer + floor((canvas_w - col_w) * 0.5);
+  return Ui3dCanvasColumn.{
+    canvas_left = outer,
+    canvas_w = canvas_w,
+    col_x = col_x,
+    col_w = col_w
+  };
+}
+
+// Computes mobile / narrow (`< 700pt`) slide-over drawer rect:
+// `width = min(288, vw - 52)` leaving `>= 52pt` right-edge peek of active chat.
+cui3d_ergo_narrow_drawer_rect :: (
+  vw: f32,
+  vh: f32,
+  top_h: f32,
+  open_anim: f32
+) -> V4 #pure {
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 390.0), 120.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 840.0), 200.0);
+  safe_top := max_f32(gpu_sanitize_f32(top_h, 38.0), 0.0);
+  anim := clamp_f32(gpu_sanitize_f32(open_anim, 0.0), 0.0, 1.0);
+  avail_w := max_f32(68.0, safe_vw - UI3D_SIDEBAR_NARROW_PEEK_PT);
+  drawer_w := min_f32(UI3D_SIDEBAR_NARROW_MAX_W_PT, avail_w);
+  drawer_x := -drawer_w * (1.0 - anim);
+  drawer_h := max_f32(160.0, safe_vh - safe_top);
+  return v4(drawer_x, safe_top, drawer_w, drawer_h);
+}
+
+ergo_rail_btn_label :: (idx: s32) -> string #pure {
+  if idx == 0 { return "New"; }
+  if idx == 1 { return "Search"; }
+  if idx == 2 { return "Files"; }
+  if idx == 3 { return "Work"; }
+  return "Setup";
+}
+
+ergo_rail_btn_icon :: (idx: s32) -> f32 #pure {
+  if idx == 0 { return UI3D_ICON_PLUS; }
+  if idx == 1 { return UI3D_ICON_SEARCH; }
+  if idx == 2 { return UI3D_ICON_FOLDER; }
+  if idx == 3 { return UI3D_ICON_TERMINAL; }
+  return UI3D_ICON_SHIELD;
+}
+
+// Emits the 60pt floating switchglass collapsed icon rail:
+// + New, Search (Cmd+K), Files/Repos, Workbench, Settings, and bottom pinned stack status dot.
+cui3d_ergo_emit_rail :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  vw: f32,
+  vh: f32,
+  top_h: f32,
+  fade_a: f32,
+  active_idx: s32,
+  hovered_idx: s32,
+  stack_state: u32,
+  window_active: u32
+) -> V4 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  if safe_a <= 0.01 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 1280.0), 120.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 840.0), 240.0);
+  safe_top := max_f32(gpu_sanitize_f32(top_h, 38.0), 0.0);
+  inset: f32 = UI3D_SIDEBAR_OUTER_INSET_PT;
+  px := inset;
+  py := safe_top + inset;
+  pw: f32 = UI3D_SIDEBAR_RAIL_W_PT;
+  ph := max_f32(220.0, safe_vh - py - inset);
+  full_clip := v4(0.0, 0.0, safe_vw, safe_vh);
+  rail_clip := v4(px, py, px + pw, py + ph);
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(px, py, pw, ph),
+    clip_rect = full_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.card_bg, 0.96 * safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border, safe_a), window_active),
+    params = v4(10.0, 16.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.88, 0.0)
+  });
+
+  btn_x := px + 8.0;
+  btn_w := pw - 16.0;
+  btn_h: f32 = 40.0;
+  btn_rad := control_nest(10.0, 4.0, 0.0);
+  for bi: 0..<5 {
+    by := py + 12.0 + cast(f32)bi * (btn_h + 6.0);
+    is_act := active_idx == cast(s32)bi;
+    is_hov := hovered_idx == cast(s32)bi;
+    if is_act || is_hov {
+      fill := ifx is_act then pal.selected_wash else pal.hover_wash;
+      edge := ifx is_act then pal.border_strong else pal.border;
+      edge_bar: f32 = ifx is_act then 1.0 else 0.0;
+      b_str: f32 = ifx is_act then 0.88 else 0.45;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(btn_x, by, btn_w, btn_h),
+        clip_rect = rail_clip,
+        fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, safe_a), window_active),
+        accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+        params = v4(btn_rad, 0.0, ifx is_hov then 0.18 else 0.0, 12.0),
+        extra = v4(2.0, edge_bar, b_str, 0.0)
+      });
+    }
+
+    icon_col := ifx is_act then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_secondary);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(btn_x + 14.0, by + 6.0, 16.0, 16.0),
+      clip_rect = rail_clip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(icon_col, safe_a), window_active),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(ergo_rail_btn_icon(cast(s32)bi), 0.0, 0.0, 0.0)
+    });
+
+    lbl := ergo_rail_btn_label(cast(s32)bi);
+    approx_w := cast(f32)lbl.count * 5.6;
+    lx := btn_x + max_f32(3.0, (btn_w - approx_w) * 0.5);
+    tcol := ifx is_act then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_tertiary);
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      lx, by + 33.5, rail_clip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(tcol, safe_a), window_active),
+      UI3D_STYLE_MONO_STAT, lbl
+    );
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(btn_x, by, btn_w, btn_h),
+      UI3D_HIT_ERGO_RAIL_BTN, cast(s32)bi, 0,
+      UI3D_CURSOR_POINTER, lbl
+    );
+  }
+
+  div_y := py + ph - 44.0;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(px + 10.0, div_y, pw - 20.0, 1.0),
+    clip_rect = rail_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, safe_a), window_active),
+    accent_color = v4(0.0, 0.0, 0.0, 0.0),
+    params = v4(0.0, 0.0, 0.0, 6.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  dot_col := ifx stack_state == 1 then pal.success else (ifx stack_state == 2 then pal.accent_bright else pal.accent);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(px + 23.0, py + ph - 29.0, 14.0, 14.0),
+    clip_rect = rail_clip,
+    fill_color = pal.well_sunken,
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(dot_col, safe_a), window_active),
+    params = v4(0.0, 0.0, 0.0, 3.0),
+    extra = v4(0.0, 0.0, 0.0, 1.0)
+  });
+
+  return v4(px, py, pw, ph);
+}
+
+// ============================================================================
+// 3. Bounded 32-Slot Session History Stack & Top-Bar History + Mode Switcher
+// ============================================================================
+
+cui3d_ergo_history_init :: (stack: [] Ui3dHistoryStack) #effects(writes, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 {
+    return;
+  }
+  for i: 0..<UI3D_HISTORY_STACK_CAP {
+    stack[0].entries[i] = 0;
+  }
+  stack[0].count = 0;
+  stack[0].cursor = -1;
+}
+
+cui3d_ergo_history_can_back :: (stack: [] const Ui3dHistoryStack) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 {
+    return 0;
+  }
+  if stack[0].cursor > 0 && stack[0].cursor < cast(s32)stack[0].count {
+    return 1;
+  }
+  return 0;
+}
+
+cui3d_ergo_history_can_forward :: (stack: [] const Ui3dHistoryStack) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 {
+    return 0;
+  }
+  if stack[0].cursor >= 0 && stack[0].cursor + 1 < cast(s32)stack[0].count {
+    return 1;
+  }
+  return 0;
+}
+
+// Pushes `session_hash` onto the bounded history stack, truncating forward entries if rewound.
+// Returns 1 if pushed, 0 if invalid or duplicate of current cursor entry.
+cui3d_ergo_history_push :: (stack: [] Ui3dHistoryStack, session_hash: u64) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 || session_hash == 0 {
+    return 0;
+  }
+  cnt := stack[0].count;
+  cur := stack[0].cursor;
+  if cur >= 0 && cur < cast(s32)cnt && stack[0].entries[cur] == session_hash {
+    return 0;
+  }
+  new_cnt: u32 = ifx cur >= 0 then cast(u32)(cur + 1) else 0;
+  if new_cnt >= UI3D_HISTORY_STACK_CAP {
+    for i: 0..<(UI3D_HISTORY_STACK_CAP - 1) {
+      stack[0].entries[i] = stack[0].entries[i + 1];
+    }
+    stack[0].entries[UI3D_HISTORY_STACK_CAP - 1] = session_hash;
+    stack[0].count = UI3D_HISTORY_STACK_CAP;
+    stack[0].cursor = UI3D_HISTORY_STACK_CAP - 1;
+    return 1;
+  }
+  stack[0].entries[new_cnt] = session_hash;
+  stack[0].count = new_cnt + 1;
+  stack[0].cursor = cast(s32)new_cnt;
+  return 1;
+}
+
+// Steps back one entry and returns the target session hash, or 0 if unable.
+cui3d_ergo_history_back :: (stack: [] Ui3dHistoryStack) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 {
+    return 0;
+  }
+  if stack[0].cursor <= 0 || stack[0].cursor >= cast(s32)stack[0].count {
+    return 0;
+  }
+  stack[0].cursor = stack[0].cursor - 1;
+  return stack[0].entries[stack[0].cursor];
+}
+
+// Steps forward one entry and returns the target session hash, or 0 if unable.
+cui3d_ergo_history_forward :: (stack: [] Ui3dHistoryStack) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if stack.count < 1 {
+    return 0;
+  }
+  if stack[0].cursor < 0 || stack[0].cursor + 1 >= cast(s32)stack[0].count {
+    return 0;
+  }
+  stack[0].cursor = stack[0].cursor + 1;
+  return stack[0].entries[stack[0].cursor];
+}
+
+// Emits top-bar `<` and `>` session history navigation buttons right beside the sidebar toggle.
+cui3d_ergo_emit_history_arrows :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  full_clip: V4,
+  start_x: f32,
+  top_y: f32,
+  fade_a: f32,
+  can_back: u32,
+  can_fwd: u32,
+  hov_back: u32,
+  hov_fwd: u32,
+  window_active: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  if safe_a <= 0.01 {
+    return start_x;
+  }
+  sz: f32 = 24.0;
+  gap: f32 = 4.0;
+
+  for bi: 0..<2 {
+    bx := start_x + cast(f32)bi * (sz + gap);
+    en := ifx bi == 0 then (can_back != 0) else (can_fwd != 0);
+    hov := en && (ifx bi == 0 then (hov_back != 0) else (hov_fwd != 0));
+    fill := ifx hov then pal.hover_wash else pal.surface_base;
+    edge := ifx hov then pal.accent_bright else (ifx en then pal.border else pal.border_subtle);
+    ink  := ifx hov then pal.accent_bright else (ifx en then pal.text_secondary else pal.text_disabled);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(bx, top_y, sz, sz),
+      clip_rect = full_clip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, safe_a), window_active),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+      params = v4(5.0, 0.0, ifx hov then 0.25 else 0.0, 12.0),
+      extra = v4(0.0, 0.0, ifx en then 0.72 else 0.35, 0.0)
+    });
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(bx + 6.0, top_y + 6.0, 12.0, 12.0),
+      clip_rect = full_clip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(ink, safe_a), window_active),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(UI3D_ICON_CHEVRON, ifx bi == 0 then UI3D_PI else 0.0, 0.0, 0.0)
+    });
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(bx, top_y, sz, sz),
+      ifx bi == 0 then UI3D_HIT_ERGO_HISTORY_BACK else UI3D_HIT_ERGO_HISTORY_FWD,
+      0, 0,
+      ifx en then UI3D_CURSOR_POINTER else UI3D_CURSOR_ARROW,
+      ifx bi == 0 then "Back" else "Forward"
+    );
+  }
+  return start_x + sz * 2.0 + gap + 8.0;
+}
+
+ergo_mode_label :: (mode: s32) -> string #pure {
+  if mode == 0 { return "Chat"; }
+  if mode == 1 { return "Code"; }
+  return "Workbench";
+}
+
+// Emits the compact `[Chat | Code | Workbench]` top-bar segmented switchglass pill.
+cui3d_ergo_emit_mode_switcher :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  full_clip: V4,
+  start_x: f32,
+  top_y: f32,
+  fade_a: f32,
+  active_mode: u32,
+  hovered_mode: s32,
+  w0_pt: f32,
+  w1_pt: f32,
+  w2_pt: f32,
+  window_active: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  if safe_a <= 0.01 {
+    return start_x;
+  }
+  tw0 := max_f32(0.0, gpu_sanitize_f32(w0_pt, 26.0));
+  tw1 := max_f32(0.0, gpu_sanitize_f32(w1_pt, 28.0));
+  tw2 := max_f32(0.0, gpu_sanitize_f32(w2_pt, 60.0));
+  sw0 := max_f32(42.0, tw0 + 16.0);
+  sw1 := max_f32(44.0, tw1 + 16.0);
+  sw2 := max_f32(72.0, tw2 + 16.0);
+  total_w := sw0 + sw1 + sw2 + 4.0;
+  pill_h: f32 = 24.0;
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(start_x, top_y, total_w, pill_h),
+    clip_rect = full_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.well_sunken, safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, safe_a), window_active),
+    params = v4(6.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.72, 0.0)
+  });
+
+  tab_rad := control_nest(6.0, 1.5, 0.0);
+  sx := start_x + 2.0;
+  for mi: 0..<3 {
+    sw := ifx mi == 0 then sw0 else (ifx mi == 1 then sw1 else sw2);
+    tw := ifx mi == 0 then tw0 else (ifx mi == 1 then tw1 else tw2);
+    is_sel := active_mode == cast(u32)mi;
+    is_hov := hovered_mode == cast(s32)mi;
+    if is_sel || is_hov {
+      fill := ifx is_sel then pal.selected_wash else pal.hover_wash;
+      edge := ifx is_sel then pal.accent else pal.border_subtle;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(sx, top_y + 2.0, sw, pill_h - 4.0),
+        clip_rect = full_clip,
+        fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, safe_a), window_active),
+        accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+        params = v4(tab_rad, 0.0, 0.0, 12.0),
+        extra = v4(0.0, 0.0, ifx is_sel then 0.85 else 0.40, 0.0)
+      });
+    }
+    lbl := ergo_mode_label(cast(s32)mi);
+    lx := sx + max_f32(4.0, (sw - tw) * 0.5);
+    tcol := ifx is_sel then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_tertiary);
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      lx, top_y + 15.5, v4(sx + 1.0, top_y, sx + sw - 1.0, top_y + pill_h),
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(tcol, safe_a), window_active),
+      UI3D_STYLE_SANS_SMALL, lbl
+    );
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(sx, top_y + 2.0, sw, pill_h - 4.0),
+      UI3D_HIT_ERGO_MODE_SWITCH, cast(s32)mi, 0,
+      UI3D_CURSOR_POINTER, lbl
+    );
+    sx = sx + sw;
+  }
+
+  return start_x + total_w + 8.0;
+}
+
+// ============================================================================
+// 4. Full 6-State Coding Triage Filter
+// ============================================================================
+
+// 6-state coding triage filter:
+// 0=All (all non-archived), 1=Needs input (review), 2=Ready for review (ready),
+// 3=Working (working), 4=Completed (idle or ready), 5=Archived (archived only).
+cui3d_ergo_triage6_matches :: (filter: u32, urgency: u32, is_archived: u32) -> u32 #pure {
+  if filter == UI3D_TRIAGE6_ARCHIVED {
+    return ifx is_archived != 0 then 1 else 0;
+  }
+  if is_archived != 0 {
+    return 0;
+  }
+  if filter == UI3D_TRIAGE6_NEEDS_INPUT {
+    return ifx urgency == UI3D_URGENCY_REVIEW then 1 else 0;
+  }
+  if filter == UI3D_TRIAGE6_READY {
+    return ifx urgency == UI3D_URGENCY_READY then 1 else 0;
+  }
+  if filter == UI3D_TRIAGE6_WORKING {
+    return ifx urgency == UI3D_URGENCY_WORKING then 1 else 0;
+  }
+  if filter == UI3D_TRIAGE6_COMPLETED {
+    return ifx urgency == UI3D_URGENCY_IDLE || urgency == UI3D_URGENCY_READY then 1 else 0;
+  }
+  return 1;
+}
+
+// Emits a compact 2-row x 3-col switchglass triage pill grid inside the 256pt sidebar.
+cui3d_ergo_emit_triage6_bar :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  selected_filter: u32,
+  hovered_filter: s32,
+  packed_labels: [] const u8,
+  offsets: [] const u32,
+  lens: [] const u32,
+  widths: [] const f32,
+  window_active: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 || offsets.count < UI3D_TRIAGE6_COUNT || lens.count < UI3D_TRIAGE6_COUNT || widths.count < UI3D_TRIAGE6_COUNT {
+    return cur_y;
+  }
+  pclip := sb_panel_clip(m, vw);
+  y := cur_y + 5.0;
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, y, m.inner_w, 1.0),
+    clip_rect = pclip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, m.vis_alpha), window_active),
+    accent_color = v4(0.0, 0.0, 0.0, 0.0),
+    params = v4(0.0, 0.0, 0.0, 6.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  y = y + 7.0;
+
+  row_h: f32 = 22.0;
+  row_gap: f32 = 3.0;
+  grid_h := row_h * 2.0 + row_gap + 4.0;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, y, m.inner_w, grid_h),
+    clip_rect = pclip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.well_sunken, m.vis_alpha), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, m.vis_alpha), window_active),
+    params = v4(6.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.72, 0.0)
+  });
+
+  seg_w := (m.inner_w - 8.0) / 3.0;
+  tab_rad := control_nest(6.0, 1.5, 0.0);
+  for fi: 0..<UI3D_TRIAGE6_COUNT {
+    col := fi % 3;
+    row := fi / 3;
+    fx := m.inner_x + 2.0 + cast(f32)col * (seg_w + 2.0);
+    fy := y + 2.0 + cast(f32)row * (row_h + row_gap);
+    is_sel := selected_filter == cast(u32)fi;
+    is_hov := hovered_filter == cast(s32)fi;
+    if is_sel || is_hov {
+      fill := ifx is_sel then pal.selected_wash else pal.hover_wash;
+      edge := ifx is_sel then pal.accent else pal.border_subtle;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(fx, fy, seg_w, row_h),
+        clip_rect = pclip,
+        fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, m.vis_alpha), window_active),
+        accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, m.vis_alpha), window_active),
+        params = v4(tab_rad, 0.0, 0.0, 12.0),
+        extra = v4(0.0, 0.0, ifx is_sel then 0.85 else 0.40, 0.0)
+      });
+    }
+    off := cast(int)offsets[fi];
+    ln := cast(int)lens[fi];
+    if ln > 0 && off + ln <= packed_labels.count {
+      lbl := packed_labels[off..<(off + ln)];
+      lw := max_f32(0.0, gpu_sanitize_f32(widths[fi], 36.0));
+      lx := fx + max_f32(3.0, (seg_w - lw) * 0.5);
+      tcol := ifx is_sel then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_tertiary);
+      tclip := v4(fx + 2.0, fy, fx + seg_w - 2.0, fy + row_h);
+      _ := cui3d_emit_text_run(
+        cur, runs, utf8_buf,
+        lx, fy + 14.5, tclip,
+        cui3d_ergo_window_dim_color(ui3d_with_alpha(tcol, m.vis_alpha), window_active),
+        UI3D_STYLE_MONO_STAT, 0, lbl
+      );
+      _ := cui3d_emit_hit(
+        cur, hits, a11y, hdr, utf8_buf,
+        v4(fx, fy, seg_w, row_h),
+        UI3D_HIT_ERGO_TRIAGE6, cast(s32)fi, cui3d_fnv1a_64(lbl),
+        UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl
+      );
+    }
+  }
+  return y + grid_h + 7.0;
+}
+
+// ============================================================================
+// 5. Per-Row Hover Overflow Menu (...) + Inline Rename InputAirlockRect
+// ============================================================================
+
+// Computes viewport-clamped popover rect for a session row `...` overflow menu.
+cui3d_ergo_overflow_menu_rect :: (anchor_x: f32, anchor_y: f32, vw: f32, vh: f32) -> V4 #pure {
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 1280.0), 200.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 840.0), 200.0);
+  ax := gpu_sanitize_f32(anchor_x, 220.0);
+  ay := gpu_sanitize_f32(anchor_y, 200.0);
+  menu_w: f32 = 152.0;
+  menu_h: f32 = 124.0;
+  max_x := max_f32(8.0, safe_vw - menu_w - 8.0);
+  max_y := max_f32(8.0, safe_vh - menu_h - 8.0);
+  mx := clamp_f32(ax, 8.0, max_x);
+  my := clamp_f32(ay, 8.0, max_y);
+  return v4(mx, my, menu_w, menu_h);
+}
+
+ergo_overflow_act_label :: (idx: s32, is_pinned: u32, is_archived: u32) -> string #pure {
+  if idx == 0 { return "Rename"; }
+  if idx == 1 { return ifx is_pinned != 0 then "Unpin" else "Pin"; }
+  if idx == 2 { return ifx is_archived != 0 then "Restore" else "Archive"; }
+  return "Delete";
+}
+
+ergo_overflow_act_icon :: (idx: s32) -> f32 #pure {
+  if idx == 0 { return UI3D_ICON_PEN; }
+  if idx == 1 { return UI3D_ICON_SPARKLE; }
+  if idx == 2 { return UI3D_ICON_FOLDER; }
+  return UI3D_ICON_CLOSE_X;
+}
+
+// Emits the chamfered switchglass row overflow menu (Rename, Pin/Unpin, Archive/Restore, Delete).
+cui3d_ergo_emit_overflow_menu :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  anchor_x: f32,
+  anchor_y: f32,
+  vw: f32,
+  vh: f32,
+  session_id_hash: u64,
+  is_pinned: u32,
+  is_archived: u32,
+  hovered_action: s32,
+  window_active: u32
+) -> V4 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  mr := cui3d_ergo_overflow_menu_rect(anchor_x, anchor_y, vw, vh);
+  full_clip := v4(0.0, 0.0, max_f32(gpu_sanitize_f32(vw, 1280.0), 200.0), max_f32(gpu_sanitize_f32(vh, 840.0), 200.0));
+  mclip := v4(mr.x, mr.y, mr.x + mr.z, mr.y + mr.w);
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = mr,
+    clip_rect = full_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.menu_solid, 0.98), window_active),
+    accent_color = cui3d_ergo_window_dim_color(pal.border_strong, window_active),
+    params = v4(10.0, 16.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.95, 0.0)
+  });
+
+  row_h: f32 = 28.0;
+  row_rad := control_nest(10.0, 4.0, 0.0);
+  for ai: 0..<4 {
+    ry := mr.y + 6.0 + cast(f32)ai * row_h;
+    is_hov := hovered_action == cast(s32)ai;
+    is_danger := ai == 3;
+    if is_hov {
+      fill := ifx is_danger then pal.danger_wash else pal.hover_wash;
+      edge := ifx is_danger then pal.danger else pal.border;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(mr.x + 5.0, ry, mr.z - 10.0, row_h),
+        clip_rect = mclip,
+        fill_color = cui3d_ergo_window_dim_color(fill, window_active),
+        accent_color = cui3d_ergo_window_dim_color(edge, window_active),
+        params = v4(row_rad, 0.0, 0.16, 12.0),
+        extra = v4(0.0, 0.0, 0.65, 0.0)
+      });
+    }
+
+    ink := ifx is_danger then pal.danger else (ifx is_hov then pal.text_primary else pal.text_secondary);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(mr.x + 13.0, ry + 7.5, 13.0, 13.0),
+      clip_rect = mclip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = cui3d_ergo_window_dim_color(ink, window_active),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(ergo_overflow_act_icon(cast(s32)ai), 0.0, 0.0, 0.0)
+    });
+
+    lbl := ergo_overflow_act_label(cast(s32)ai, is_pinned, is_archived);
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      mr.x + 33.0, ry + 18.0, mclip,
+      cui3d_ergo_window_dim_color(ink, window_active),
+      UI3D_STYLE_SANS_SMALL, lbl
+    );
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(mr.x + 5.0, ry, mr.z - 10.0, row_h),
+      UI3D_HIT_ERGO_ROW_MENU_ACT, cast(s32)ai, session_id_hash,
+      UI3D_CURSOR_POINTER, lbl
+    );
+  }
+  return mr;
+}
+
+// Computes exact InputAirlockRect aligned to a session row's title slot for inline renaming.
+cui3d_ergo_inline_rename_airlock :: (
+  row_x: f32,
+  row_y: f32,
+  row_w: f32,
+  row_h: f32
+) -> InputAirlockRect #pure {
+  sx := gpu_sanitize_f32(row_x, 0.0);
+  sy := gpu_sanitize_f32(row_y, 0.0);
+  sw := max_f32(gpu_sanitize_f32(row_w, 200.0), 92.0);
+  sh := max_f32(gpu_sanitize_f32(row_h, 38.0), 26.0);
+  return InputAirlockRect.{
+    x_pt = sx + 25.0,
+    y_pt = sy + 3.0,
+    w_pt = max_f32(60.0, sw - 32.0),
+    h_pt = clamp_f32(sh - 12.0, 20.0, 24.0),
+    corner_radius_pt = 4.0,
+    font_size_pt = 12.0,
+    flags = GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED,
+    node_slot = 2
+  };
+}
+
+// ============================================================================
+// 6. Secondary Settings 220pt Inner Sub-Nav
+// ============================================================================
+
+// Computes the 220pt Settings inner sub-nav column rect immediately beside the primary sidebar.
+cui3d_ergo_settings_layout :: (
+  canvas_left: f32,
+  top_h: f32,
+  vw: f32,
+  vh: f32
+) -> V4 #pure {
+  safe_left := max_f32(gpu_sanitize_f32(canvas_left, 0.0), 0.0);
+  safe_top := max_f32(gpu_sanitize_f32(top_h, 38.0), 0.0);
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 1280.0), 320.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 840.0), 240.0);
+  inset: f32 = UI3D_SIDEBAR_OUTER_INSET_PT;
+  sx := safe_left + inset;
+  sy := safe_top + inset;
+  max_w := max_f32(120.0, safe_vw - sx - 16.0);
+  sw := min_f32(SETTINGS_SUBNAV_WIDTH_PT, max_w);
+  sh := max_f32(200.0, safe_vh - sy - inset);
+  return v4(sx, sy, sw, sh);
+}
+
+ergo_settings_section_label :: (idx: s32) -> string #pure {
+  if idx == 0 { return "General"; }
+  if idx == 1 { return "Local Stack"; }
+  if idx == 2 { return "Models"; }
+  if idx == 3 { return "Fenix"; }
+  if idx == 4 { return "Workbench"; }
+  if idx == 5 { return "Shortcuts"; }
+  return "Theme";
+}
+
+ergo_settings_section_icon :: (idx: s32) -> f32 #pure {
+  if idx == 0 { return UI3D_ICON_INFO; }
+  if idx == 1 { return UI3D_ICON_TERMINAL; }
+  if idx == 2 { return UI3D_ICON_SPARKLE; }
+  if idx == 3 { return UI3D_ICON_GIT_BRANCH; }
+  if idx == 4 { return UI3D_ICON_CHECKLIST; }
+  if idx == 5 { return UI3D_ICON_DOC; }
+  return UI3D_ICON_SHIELD;
+}
+
+// Emits the 220pt inner Settings sub-nav column (Search box + 7 sections + active cyan edge bar)
+// plus the right switchglass detail card shell!
+cui3d_ergo_emit_settings_subnav :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  canvas_left: f32,
+  top_h: f32,
+  vw: f32,
+  vh: f32,
+  fade_a: f32,
+  active_section: u32,
+  hovered_section: s32,
+  search_query: [] const u8,
+  window_active: u32
+) -> V4 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  if safe_a <= 0.01 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  safe_vw := max_f32(gpu_sanitize_f32(vw, 1280.0), 320.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 840.0), 240.0);
+  full_clip := v4(0.0, 0.0, safe_vw, safe_vh);
+  nav := cui3d_ergo_settings_layout(canvas_left, top_h, safe_vw, safe_vh);
+  nclip := v4(nav.x, nav.y, nav.x + nav.z, nav.y + nav.w);
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = nav,
+    clip_rect = full_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.card_bg, 0.97 * safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border, safe_a), window_active),
+    params = v4(10.0, 14.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.88, 0.0)
+  });
+
+  ergo_emit_str_run(
+    cur, runs, utf8_buf,
+    nav.x + 14.0, nav.y + 26.0, nclip,
+    cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_primary, safe_a), window_active),
+    UI3D_STYLE_SANS_BOLD, "Settings"
+  );
+  close_x := nav.x + nav.z - 32.0;
+  close_y := nav.y + 10.0;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(close_x, close_y, 22.0, 22.0),
+    clip_rect = nclip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.surface_base, safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, safe_a), window_active),
+    params = v4(5.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.55, 0.0)
+  });
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(close_x + 5.0, close_y + 5.0, 12.0, 12.0),
+    clip_rect = nclip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_secondary, safe_a), window_active),
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(UI3D_ICON_CLOSE_X, 0.0, 0.0, 0.0)
+  });
+  ergo_emit_str_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    v4(close_x, close_y, 22.0, 22.0),
+    UI3D_HIT_ERGO_SETTINGS_CLOSE, 0, 0,
+    UI3D_CURSOR_POINTER, "Close"
+  );
+
+  sbox := v4(nav.x + 10.0, nav.y + 42.0, nav.z - 20.0, 28.0);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = sbox,
+    clip_rect = nclip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.well_sunken, safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border, safe_a), window_active),
+    params = v4(6.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.65, 0.0)
+  });
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(sbox.x + 8.0, sbox.y + 7.5, 13.0, 13.0),
+    clip_rect = nclip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_tertiary, safe_a), window_active),
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(UI3D_ICON_SEARCH, 0.0, 0.0, 0.0)
+  });
+  sbox_clip := v4(sbox.x + 24.0, sbox.y, sbox.x + sbox.z - 6.0, sbox.y + sbox.w);
+  if search_query.count > 0 {
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      sbox.x + 26.0, sbox.y + 18.0, sbox_clip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_primary, safe_a), window_active),
+      UI3D_STYLE_SANS_SMALL, 0, search_query
+    );
+  } else {
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      sbox.x + 26.0, sbox.y + 18.0, sbox_clip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_tertiary, safe_a), window_active),
+      UI3D_STYLE_SANS_SMALL, "Filter settings"
+    );
+  }
+
+  row_h: f32 = 30.0;
+  row_rad := control_nest(10.0, 4.0, 0.0);
+  for si: 0..<UI3D_SETTINGS_SECTION_COUNT {
+    ry := nav.y + 82.0 + cast(f32)si * (row_h + 3.0);
+    is_act := active_section == cast(u32)si;
+    is_hov := hovered_section == cast(s32)si;
+    if is_act || is_hov {
+      fill := ifx is_act then pal.selected_wash else pal.hover_wash;
+      edge := ifx is_act then pal.border_strong else pal.border;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(nav.x + 10.0, ry, nav.z - 20.0, row_h),
+        clip_rect = nclip,
+        fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, safe_a), window_active),
+        accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+        params = v4(row_rad, 0.0, ifx is_hov then 0.16 else 0.0, 12.0),
+        extra = v4(2.0, ifx is_act then 1.0 else 0.0, ifx is_act then 0.88 else 0.45, 0.0)
+      });
+    }
+    ic_col := ifx is_act then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_secondary);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(nav.x + 18.0, ry + 8.0, 14.0, 14.0),
+      clip_rect = nclip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(ic_col, safe_a), window_active),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(ergo_settings_section_icon(cast(s32)si), 0.0, 0.0, 0.0)
+    });
+
+    lbl := ergo_settings_section_label(cast(s32)si);
+    tcol := ifx is_act || is_hov then pal.text_primary else pal.text_secondary;
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      nav.x + 39.0, ry + 19.0, nclip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(tcol, safe_a), window_active),
+      UI3D_STYLE_SANS_SMALL, lbl
+    );
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(nav.x + 10.0, ry, nav.z - 20.0, row_h),
+      UI3D_HIT_ERGO_SETTINGS_ITEM, cast(s32)si, 0,
+      UI3D_CURSOR_POINTER, lbl
+    );
+  }
+
+  rx := nav.x + nav.z + 10.0;
+  rw := safe_vw - rx - UI3D_SIDEBAR_OUTER_INSET_PT;
+  if rw >= 180.0 {
+    rclip := v4(rx, nav.y, rx + rw, nav.y + nav.w);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(rx, nav.y, rw, nav.w),
+      clip_rect = full_clip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.card_bg, 0.96 * safe_a), window_active),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border, safe_a), window_active),
+      params = v4(10.0, 14.0, 0.0, 12.0),
+      extra = v4(1.0, 0.0, 0.85, 0.0)
+    });
+    sec_idx := ifx active_section < UI3D_SETTINGS_SECTION_COUNT then cast(s32)active_section else 0;
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      rx + 20.0, nav.y + 30.0, rclip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.accent_bright, safe_a), window_active),
+      UI3D_STYLE_SANS_TITLE, ergo_settings_section_label(sec_idx)
+    );
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(rx + 20.0, nav.y + 44.0, rw - 40.0, 1.0),
+      clip_rect = rclip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_subtle, safe_a), window_active),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.0, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+  }
+
+  return nav;
+}
+
+// ============================================================================
+// 7. Shared Zero-Alloc Emitters for Overlay Scrim, Pinned Header, Row Decor & Settings Rows
+// ============================================================================
+
+// Emits narrow-drawer backdrop scrim (`is_scrim != 0`) or floating hover-peek drop shadow (`is_scrim == 0`).
+cui3d_ergo_emit_overlay_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  pal: Ui3dPalette,
+  panel_rect: V4,
+  full_clip: V4,
+  top_h: f32,
+  vis_alpha: f32,
+  is_scrim: u32,
+  window_active: u32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(vis_alpha, 0.0), 0.0, 1.0);
+  if safe_a <= 0.01 {
+    return;
+  }
+  if is_scrim != 0 {
+    safe_top := max_f32(gpu_sanitize_f32(top_h, 0.0), 0.0);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(0.0, safe_top, full_clip.z, max_f32(1.0, full_clip.w - safe_top)),
+      clip_rect = full_clip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.window, 0.45 * safe_a), window_active),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.0, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+    return;
+  }
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(panel_rect.x - 2.0, panel_rect.y - 2.0, panel_rect.z + 4.0, panel_rect.w + 4.0),
+    clip_rect = full_clip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.window, 0.55 * safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.border_strong, 0.60 * safe_a), window_active),
+    params = v4(12.0, 24.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.85, 0.0)
+  });
+}
+
+// Emits the "Pinned" section header inside the sidebar thread list.
+cui3d_ergo_emit_pinned_header :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  pin_y: f32,
+  window_active: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return pin_y;
+  }
+  lclip := sb_list_clip(m, vw);
+  if pin_y + 18.0 >= m.list_top && pin_y <= m.list_bottom {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.inner_x + 6.0, pin_y + 4.0, 10.0, 10.0),
+      clip_rect = lclip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.accent_bright, m.vis_alpha), window_active),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(UI3D_ICON_SPARKLE, 0.0, 0.0, 0.0)
+    });
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      m.inner_x + 20.0, pin_y + 13.0, lclip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.accent, 0.90 * m.vis_alpha), window_active),
+      UI3D_STYLE_MONO_STAT, "Pinned"
+    );
+  }
+  return pin_y + 20.0;
+}
+
+// Emits Wave C12 per-row decorations: unread cyan StatusDot, hover `...` overflow button + hit rect,
+// and inline-rename InputAirlock well + draft text + GPU cyan caret.
+cui3d_ergo_emit_row_decor :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  row_rect: V4,
+  row_clip: V4,
+  vis_alpha: f32,
+  session_id_hash: u64,
+  unread: u32,
+  show_overflow_btn: u32,
+  overflow_btn_active: u32,
+  is_renaming: u32,
+  rename_draft: [] const u8,
+  rename_draft_w_pt: f32,
+  window_active: u32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(vis_alpha, 0.0), 0.0, 1.0);
+  if safe_a <= 0.01 || row_rect.z <= 0.0 {
+    return;
+  }
+  if unread != 0 && is_renaming == 0 {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(row_rect.x + 20.0, row_rect.y + 11.0, 5.0, 5.0),
+      clip_rect = row_clip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.accent_bright, safe_a), window_active),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(2.5, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+  }
+  if show_overflow_btn != 0 && is_renaming == 0 {
+    bx := row_rect.x + row_rect.z - 28.0;
+    by := row_rect.y + 9.0;
+    act := overflow_btn_active != 0;
+    fill := ifx act then pal.selected_wash else pal.well_sunken;
+    edge := ifx act then pal.accent_bright else pal.border;
+    ink  := ifx act then pal.accent_bright else pal.text_primary;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(bx, by, 24.0, 20.0),
+      clip_rect = row_clip,
+      fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(fill, safe_a), window_active),
+      accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+      params = v4(5.0, 0.0, ifx act then 0.20 else 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.78, 0.0)
+    });
+    ergo_emit_str_run(
+      cur, runs, utf8_buf,
+      bx + 3.5, by + 13.5, row_clip,
+      cui3d_ergo_window_dim_color(ui3d_with_alpha(ink, safe_a), window_active),
+      UI3D_STYLE_MONO_STAT, "..."
+    );
+    ergo_emit_str_hit(
+      cur, hits, a11y, hdr, utf8_buf,
+      v4(bx, by, 24.0, 20.0),
+      UI3D_HIT_ERGO_ROW_MENU_BTN, 0, session_id_hash,
+      UI3D_CURSOR_POINTER, "Session options"
+    );
+  }
+  if is_renaming != 0 {
+    air := cui3d_ergo_inline_rename_airlock(row_rect.x, row_rect.y, row_rect.z, row_rect.w);
+    slab_set_input_airlock(hdr, air);
+    cur[0].has_airlock = 1;
+    aclip := v4(air.x_pt + 2.0, air.y_pt, air.x_pt + air.w_pt - 2.0, air.y_pt + air.h_pt);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(air.x_pt, air.y_pt, air.w_pt, air.h_pt),
+      clip_rect = row_clip,
+      fill_color = ui3d_with_alpha(pal.well_sunken, 0.98),
+      accent_color = ui3d_with_alpha(pal.accent_bright, 0.95),
+      params = v4(air.corner_radius_pt, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.90, 0.0)
+    });
+    if rename_draft.count > 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt + 6.0, air.y_pt + 15.5, aclip, pal.text_primary, UI3D_STYLE_SANS_SMALL, 0, rename_draft);
+    } else {
+      ergo_emit_str_run(cur, runs, utf8_buf, air.x_pt + 6.0, air.y_pt + 15.5, aclip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Rename thread...");
+    }
+    dw := max_f32(0.0, gpu_sanitize_f32(rename_draft_w_pt, 0.0));
+    caret_x := min_f32(air.x_pt + air.w_pt - 4.0, air.x_pt + 6.0 + dw);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(caret_x, air.y_pt + 4.0, 1.5, air.h_pt - 8.0),
+      clip_rect = aclip,
+      fill_color = pal.accent_bright,
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.75, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+  }
+}
+
+// Emits one structured key/value switchglass row inside the right Settings detail card.
+cui3d_ergo_emit_settings_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  nav_rect: V4,
+  vw: f32,
+  row_y: f32,
+  fade_a: f32,
+  is_accent: u32,
+  key_lbl: [] const u8,
+  val_lbl: [] const u8,
+  window_active: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  safe_a := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  rx := nav_rect.x + nav_rect.z + 10.0;
+  rw := max_f32(gpu_sanitize_f32(vw, 1280.0), 320.0) - rx - UI3D_SIDEBAR_OUTER_INSET_PT;
+  if safe_a <= 0.01 || rw < 180.0 {
+    return row_y;
+  }
+  rclip := v4(rx, nav_rect.y, rx + rw, nav_rect.y + nav_rect.w);
+  card_h: f32 = 44.0;
+  edge := ifx is_accent != 0 then pal.border else pal.border_subtle;
+  vcol := ifx is_accent != 0 then pal.accent_bright else pal.text_primary;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(rx + 20.0, row_y, rw - 40.0, card_h),
+    clip_rect = rclip,
+    fill_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.well_sunken, safe_a), window_active),
+    accent_color = cui3d_ergo_window_dim_color(ui3d_with_alpha(edge, safe_a), window_active),
+    params = v4(7.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.72, 0.0)
+  });
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    rx + 34.0, row_y + 18.0, rclip,
+    cui3d_ergo_window_dim_color(ui3d_with_alpha(pal.text_secondary, safe_a), window_active),
+    UI3D_STYLE_SANS_SMALL, 0, key_lbl
+  );
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    rx + 34.0, row_y + 34.0, rclip,
+    cui3d_ergo_window_dim_color(ui3d_with_alpha(vcol, safe_a), window_active),
+    UI3D_STYLE_MONO_STAT, 0, val_lbl
+  );
+  return row_y + card_h + 10.0;
+}
+
+// ============================================================================
+// #test & #forall Verification (0 Surviving Mutants)
+// ============================================================================
+
+#test "3-state open mode cycle, 8pt hover-peek FSM, reserved width & narrow drawer geometry" #budget(heap_allocs = 0) {
+  #assert cui3d_ergo_cycle_open_mode(SIDEBAR_OPEN_EXPANDED) == SIDEBAR_OPEN_RAIL;
+  #assert cui3d_ergo_cycle_open_mode(SIDEBAR_OPEN_RAIL) == SIDEBAR_OPEN_HIDDEN;
+  #assert cui3d_ergo_cycle_open_mode(SIDEBAR_OPEN_HIDDEN) == SIDEBAR_OPEN_EXPANDED;
+  #assert cui3d_ergo_cycle_open_mode(99) == SIDEBAR_OPEN_EXPANDED;
+
+  // Hover-peek enters only in HIDDEN, ptr_x in [0..8], ptr_y >= top_h
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_EXPANDED, 2.0, 100.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_RAIL, 2.0, 100.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, -1.0, 100.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 2.0, 37.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 0.0, 38.0, 38.0, 256.0, 0) == 1;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 8.0, 100.0, 38.0, 256.0, 0) == 1;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 8.5, 100.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 274.0, 100.0, 38.0, 256.0, 1) == 1;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 274.5, 100.0, 38.0, 256.0, 1) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 234.0, 100.0, 38.0, 100.0, 1) == 1;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 234.5, 100.0, 38.0, 100.0, 1) == 0;
+  nan: f32 = 0.0 / 0.0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, nan, 100.0, 38.0, 256.0, 0) == 0;
+  #assert cui3d_ergo_peek_step(SIDEBAR_OPEN_HIDDEN, 2.0, nan, 38.0, 256.0, 0) == 0;
+
+  // Reserved width: 0 in HIDDEN, 0 on narrow < 700, 68 in RAIL, layout-clamped (0.36) in EXPANDED
+  #assert cui3d_ergo_reserved_width(1280.0, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0) == 0.0;
+  #assert cui3d_ergo_reserved_width(699.0, SIDEBAR_OPEN_EXPANDED, 256.0, 1.0) == 0.0;
+  #assert cui3d_ergo_reserved_width(700.0, SIDEBAR_OPEN_RAIL, 256.0, 1.0) == 68.0;
+  #assert cui3d_ergo_reserved_width(1280.0, SIDEBAR_OPEN_RAIL, 256.0, 0.5) == 34.0;
+  #assert cui3d_ergo_reserved_width(1280.0, SIDEBAR_OPEN_EXPANDED, 256.0, 1.0) == 264.0;
+  // Verify is_drag==0 (0.36 ratio) vs is_drag==1 (0.44 ratio) at vw=700, raw=320 -> floor(700*0.36 + 8) = 260
+  #assert cui3d_ergo_reserved_width(700.0, SIDEBAR_OPEN_EXPANDED, 320.0, 1.0) == 260.0;
+  #assert cui3d_ergo_reserved_width(1280.0, SIDEBAR_OPEN_EXPANDED, 256.0, 0.0) == 0.0;
+
+  // Canvas col exact centering & cap boundary (cap == 280 -> fallback 740; narrow canvas uses canvas_w - 64)
+  c_hid := cui3d_ergo_canvas_col(1280.0, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0, 740.0);
+  #assert c_hid.canvas_left == 0.0 && c_hid.canvas_w == 1280.0 && c_hid.col_w == 740.0 && c_hid.col_x == 270.0;
+  c_rail := cui3d_ergo_canvas_col(1280.0, SIDEBAR_OPEN_RAIL, 256.0, 1.0, 740.0);
+  #assert c_rail.canvas_left == 68.0 && c_rail.canvas_w == 1212.0 && c_rail.col_x == 304.0;
+  c_fb := cui3d_ergo_canvas_col(1280.0, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0, 280.0);
+  #assert c_fb.col_w == 740.0;
+  c_sm := cui3d_ergo_canvas_col(600.0, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0, 740.0);
+  #assert c_sm.col_w == 536.0 && c_sm.col_x == 32.0;
+
+  // Narrow <700pt mobile slide-over drawer leaves >= 52pt right peek
+  dr_wide := cui3d_ergo_narrow_drawer_rect(640.0, 800.0, 38.0, 1.0);
+  #assert dr_wide.x == 0.0 && dr_wide.y == 38.0 && dr_wide.z == 288.0 && dr_wide.w == 762.0;
+  dr_sm := cui3d_ergo_narrow_drawer_rect(320.0, 640.0, 40.0, 1.0);
+  #assert dr_sm.x == 0.0 && dr_sm.z == 268.0 && (320.0 - dr_sm.z) == 52.0 && dr_sm.w == 600.0;
+  dr_closed := cui3d_ergo_narrow_drawer_rect(640.0, 800.0, 38.0, 0.0);
+  #assert dr_closed.x == -288.0;
+}
+
+#test "bounded 32-slot history stack push, dedup, back, forward, truncate & eviction" #budget(heap_allocs = 0) {
+  st: [1]Ui3dHistoryStack;
+  cui3d_ergo_history_init(st[..]);
+  #assert st[0].count == 0 && st[0].cursor == -1 && st[0].entries[0] == 0;
+  #assert cui3d_ergo_history_can_back(st[..]) == 0;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 0;
+  #assert cui3d_ergo_history_back(st[..]) == 0;
+  #assert cui3d_ergo_history_forward(st[..]) == 0;
+
+  empty_st := st[0..<0];
+  cui3d_ergo_history_init(empty_st);
+  #assert cui3d_ergo_history_can_back(empty_st) == 0;
+  #assert cui3d_ergo_history_can_forward(empty_st) == 0;
+  #assert cui3d_ergo_history_push(empty_st, 1) == 0;
+  #assert cui3d_ergo_history_push(st[..], 0) == 0;
+  #assert cui3d_ergo_history_back(empty_st) == 0;
+  #assert cui3d_ergo_history_forward(empty_st) == 0;
+
+  #assert cui3d_ergo_history_push(st[..], 101) == 1;
+  #assert cui3d_ergo_history_push(st[..], 101) == 0;
+  #assert cui3d_ergo_history_can_back(st[..]) == 0;
+  #assert cui3d_ergo_history_push(st[..], 202) == 1;
+  #assert cui3d_ergo_history_push(st[..], 303) == 1;
+  #assert st[0].count == 3 && st[0].cursor == 2;
+  #assert cui3d_ergo_history_can_back(st[..]) == 1;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 0;
+
+  #assert cui3d_ergo_history_back(st[..]) == 202;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 1;
+  #assert cui3d_ergo_history_back(st[..]) == 101;
+  #assert cui3d_ergo_history_can_back(st[..]) == 0;
+  #assert cui3d_ergo_history_back(st[..]) == 0;
+  #assert cui3d_ergo_history_forward(st[..]) == 202;
+
+  #assert cui3d_ergo_history_push(st[..], 404) == 1;
+  #assert st[0].count == 3 && st[0].cursor == 2 && st[0].entries[2] == 404;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 0;
+  #assert cui3d_ergo_history_forward(st[..]) == 0;
+
+  // Verify boundary guards for corrupted cursor/count
+  st[0].count = 1;
+  st[0].cursor = 1;
+  st[0].entries[1] = 555;
+  #assert cui3d_ergo_history_can_back(st[..]) == 0;
+  #assert cui3d_ergo_history_back(st[..]) == 0;
+  #assert cui3d_ergo_history_push(st[..], 555) == 1;
+  st[0].count = 2;
+  st[0].cursor = -1;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 0;
+  #assert cui3d_ergo_history_forward(st[..]) == 0;
+  // Verify cursor == 0 with count == 2 can forward and cannot back
+  st[0].count = 2;
+  st[0].cursor = 0;
+  st[0].entries[0] = 11;
+  st[0].entries[1] = 22;
+  #assert cui3d_ergo_history_can_back(st[..]) == 0;
+  #assert cui3d_ergo_history_can_forward(st[..]) == 1;
+  #assert cui3d_ergo_history_forward(st[..]) == 22;
+  #assert cui3d_ergo_history_can_back(st[..]) == 1;
+  #assert cui3d_ergo_history_forward(st[..]) == 0;
+
+  // Verify init clears all 32 slots including tail slot 31
+  for k: 1..<41 {
+    #assert cui3d_ergo_history_push(st[..], cast(u64)k) == 1;
+  }
+  #assert st[0].count == 32 && st[0].cursor == 31;
+  #assert st[0].entries[0] == 9 && st[0].entries[30] == 39 && st[0].entries[31] == 40;
+  // Corrupted count/cursor normalized on overflow push
+  st[0].count = 20;
+  st[0].cursor = 32;
+  #assert cui3d_ergo_history_push(st[..], 999) == 1;
+  #assert st[0].count == 32 && st[0].cursor == 31 && st[0].entries[31] == 999;
+  cui3d_ergo_history_init(st[..]);
+  #assert st[0].entries[0] == 0 && st[0].entries[31] == 0 && st[0].count == 0 && st[0].cursor == -1;
+}
+
+#test "6-state triage matching, dimming, static-pause, overflow rect, rename airlock, settings layout & lookup tables" #budget(heap_allocs = 0) {
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_ARCHIVED, UI3D_URGENCY_IDLE, 1) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_ARCHIVED, UI3D_URGENCY_IDLE, 0) == 0;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_ALL, UI3D_URGENCY_WORKING, 1) == 0;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_ALL, UI3D_URGENCY_WORKING, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_NEEDS_INPUT, UI3D_URGENCY_REVIEW, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_NEEDS_INPUT, UI3D_URGENCY_READY, 0) == 0;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_READY, UI3D_URGENCY_READY, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_READY, UI3D_URGENCY_IDLE, 0) == 0;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_WORKING, UI3D_URGENCY_WORKING, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_WORKING, UI3D_URGENCY_IDLE, 0) == 0;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_COMPLETED, UI3D_URGENCY_IDLE, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_COMPLETED, UI3D_URGENCY_READY, 0) == 1;
+  #assert cui3d_ergo_triage6_matches(UI3D_TRIAGE6_COMPLETED, UI3D_URGENCY_WORKING, 0) == 0;
+
+  c := v4(0.4, 0.7, 0.9, 1.0);
+  #assert cui3d_ergo_window_dim_color(c, 1).w == 1.0;
+  #assert cui3d_ergo_window_dim_color(c, 0).w == 0.72;
+  #assert cui3d_ergo_window_dim_color(c, 0).x == 0.4;
+
+  #assert cui3d_ergo_static_pause_eligible(0, 0, 0, 0, 0) == 1;
+  #assert cui3d_ergo_static_pause_eligible(1, 0, 0, 0, 0) == 0;
+  #assert cui3d_ergo_static_pause_eligible(0, 1, 0, 0, 0) == 0;
+  #assert cui3d_ergo_static_pause_eligible(0, 0, 1, 0, 0) == 0;
+  #assert cui3d_ergo_static_pause_eligible(0, 0, 0, 1, 0) == 0;
+  #assert cui3d_ergo_static_pause_eligible(0, 0, 0, 0, 1) == 0;
+
+  mr_in := cui3d_ergo_overflow_menu_rect(220.0, 260.0, 1280.0, 840.0);
+  #assert mr_in.x == 220.0 && mr_in.y == 260.0 && mr_in.z == 152.0 && mr_in.w == 124.0;
+  mr_clamp := cui3d_ergo_overflow_menu_rect(1260.0, 820.0, 1280.0, 840.0);
+  #assert mr_clamp.x == 1120.0 && mr_clamp.y == 708.0;
+  mr_lo := cui3d_ergo_overflow_menu_rect(-20.0, -10.0, 1280.0, 840.0);
+  #assert mr_lo.x == 8.0 && mr_lo.y == 8.0;
+
+  ar := cui3d_ergo_inline_rename_airlock(24.0, 280.0, 230.0, 38.0);
+  #assert ar.x_pt == 49.0 && ar.y_pt == 283.0 && ar.w_pt == 198.0 && ar.h_pt == 24.0 && ar.node_slot == 2 && ar.flags == 3;
+  ar_sm := cui3d_ergo_inline_rename_airlock(10.0, 20.0, 92.0, 34.0);
+  #assert ar_sm.w_pt == 60.0 && ar_sm.h_pt == 22.0;
+
+  sl := cui3d_ergo_settings_layout(264.0, 38.0, 1280.0, 840.0);
+  #assert sl.x == 272.0 && sl.y == 46.0 && sl.z == 220.0 && sl.w == 786.0;
+  sl_sm := cui3d_ergo_settings_layout(200.0, 38.0, 360.0, 840.0);
+  #assert sl_sm.x == 208.0 && sl_sm.z == 136.0;
+
+  // Verify every label & icon lookup table entry explicitly
+  #assert ergo_rail_btn_label(0) == "New" && ergo_rail_btn_icon(0) == UI3D_ICON_PLUS;
+  #assert ergo_rail_btn_label(1) == "Search" && ergo_rail_btn_icon(1) == UI3D_ICON_SEARCH;
+  #assert ergo_rail_btn_label(2) == "Files" && ergo_rail_btn_icon(2) == UI3D_ICON_FOLDER;
+  #assert ergo_rail_btn_label(3) == "Work" && ergo_rail_btn_icon(3) == UI3D_ICON_TERMINAL;
+  #assert ergo_rail_btn_label(4) == "Setup" && ergo_rail_btn_icon(4) == UI3D_ICON_SHIELD;
+
+  #assert ergo_mode_label(0) == "Chat" && ergo_mode_label(1) == "Code" && ergo_mode_label(2) == "Workbench";
+
+  #assert ergo_overflow_act_label(0, 0, 0) == "Rename" && ergo_overflow_act_icon(0) == UI3D_ICON_PEN;
+  #assert ergo_overflow_act_label(1, 0, 0) == "Pin" && ergo_overflow_act_label(1, 1, 0) == "Unpin" && ergo_overflow_act_icon(1) == UI3D_ICON_SPARKLE;
+  #assert ergo_overflow_act_label(2, 0, 0) == "Archive" && ergo_overflow_act_label(2, 0, 1) == "Restore" && ergo_overflow_act_icon(2) == UI3D_ICON_FOLDER;
+  #assert ergo_overflow_act_label(3, 0, 0) == "Delete" && ergo_overflow_act_icon(3) == UI3D_ICON_CLOSE_X;
+
+  #assert ergo_settings_section_label(0) == "General" && ergo_settings_section_icon(0) == UI3D_ICON_INFO;
+  #assert ergo_settings_section_label(1) == "Local Stack" && ergo_settings_section_icon(1) == UI3D_ICON_TERMINAL;
+  #assert ergo_settings_section_label(2) == "Models" && ergo_settings_section_icon(2) == UI3D_ICON_SPARKLE;
+  #assert ergo_settings_section_label(3) == "Fenix" && ergo_settings_section_icon(3) == UI3D_ICON_GIT_BRANCH;
+  #assert ergo_settings_section_label(4) == "Workbench" && ergo_settings_section_icon(4) == UI3D_ICON_CHECKLIST;
+  #assert ergo_settings_section_label(5) == "Shortcuts" && ergo_settings_section_icon(5) == UI3D_ICON_DOC;
+  #assert ergo_settings_section_label(6) == "Theme" && ergo_settings_section_icon(6) == UI3D_ICON_SHIELD;
+}
+
+#test "zero-alloc emitters verify exact geometry, clips, colors, styles, icons & hit rects" #budget(heap_allocs = 0) {
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [96]Ui3dInstance;
+  runs: [64]Ui3dTextRun;
+  hits: [48]Ui3dHitRect;
+  a11y: [48]A11yNodeRect;
+  utf8: [1024]u8;
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  full_clip := v4(0.0, 0.0, 1280.0, 840.0);
+
+  // 0. String helper truncation at 32 bytes (33-byte input kills 32->33 mutant) + flags/a11y/hash checks
+  cui3d_frame_begin(cur[..], hdr[..], 0, GPU_DIRTY_NEEDS_REDRAW);
+  ergo_emit_str_run(cur[..], runs[..], utf8[..], 10.0, 20.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "01234567890123456789012345678901X");
+  ergo_emit_str_hit(cur[..], hits[..], a11y[..], hdr[..], utf8[..], v4(0.0, 0.0, 10.0, 10.0), UI3D_HIT_ERGO_RAIL_BTN, 0, 0, UI3D_CURSOR_POINTER, "01234567890123456789012345678901X");
+  #assert runs[0].utf8_len == 32 && runs[0].flags == 0 && hits[0].label_len == 32 && a11y[0].role == GPU_A11Y_ROLE_BUTTON;
+  #assert utf8[hits[0].label_offset] == '0' && utf8[hits[0].label_offset + 31] == '1';
+  #assert hits[0].target_id_hash == cui3d_fnv1a_64(utf8[hits[0].label_offset..<(hits[0].label_offset + 32)]);
+
+  // 1. Icon rail: fade_a == 0.01 early exit + full render with active=2, hovered=1, stack_state=1/2/0, window_active=0
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_ergo_emit_rail(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 840.0, 38.0, 0.01, 0, -1, 1, 1).z == 0.0;
+  #assert cur[0].slab_count == 0;
+  r1 := cui3d_ergo_emit_rail(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 840.0, 38.0, 0.5, 2, 1, 1, 0);
+  // py = 38+8 = 46, ph = 840-46-8 = 786, rail_clip = (8,46,68,832)
+  #assert r1.x == 8.0 && r1.y == 46.0 && r1.z == 60.0 && r1.w == 786.0;
+  #assert cur[0].slab_count == 10 && cur[0].text_run_count == 5 && cur[0].hit_count == 5;
+  // Shell slab (0): dimmed fill 0.96*0.5*0.72
+  #assert abs(slabs[0].fill_color.w - pal.card_bg.w * 0.96 * 0.5 * 0.72) < 0.002;
+  // Btn 0 (inactive, unhovered): slab[1]=icon at (30, 64), hit[0]=(16, 58, 44, 40)
+  #assert slabs[1].rect.x == 30.0 && slabs[1].rect.y == 64.0 && slabs[1].clip_rect.z == 68.0 && slabs[1].clip_rect.w == 832.0;
+  #assert runs[0].x_pt == 29.6 && runs[0].baseline_y_pt == 91.5 && runs[0].style_id == UI3D_STYLE_MONO_STAT && runs[0].color.x == pal.text_tertiary.x;
+  #assert hits[0].rect.x == 16.0 && hits[0].rect.y == 58.0 && hits[0].rect.z == 44.0 && hits[0].rect.w == 40.0;
+  #assert hits[0].target_kind == UI3D_HIT_ERGO_RAIL_BTN && hits[0].cursor_kind == UI3D_CURSOR_POINTER && hits[0].a11y_role == GPU_A11Y_ROLE_BUTTON;
+  #assert hits[0].target_id_hash == cui3d_fnv1a_64(utf8[hits[0].label_offset..<(hits[0].label_offset + hits[0].label_len)]);
+  #assert utf8[runs[0].utf8_offset] == 'N' && utf8[runs[0].utf8_offset + 2] == 'w';
+  // Btn 1 (hovered): slab[2]=bg (hover_wash, press=0.18), slab[3]=icon (text_primary)
+  #assert slabs[2].rect.y == 104.0 && slabs[2].params.z == 0.18 && slabs[2].extra.y == 0.0 && slabs[2].extra.z == 0.45 && slabs[2].fill_color.w == pal.hover_wash.w * 0.5 * 0.72;
+  #assert slabs[3].accent_color.x == pal.text_primary.x && runs[1].color.x == pal.text_primary.x;
+  // Btn 2 (active): slab[4]=bg (selected_wash, edge_bar=1.0), slab[5]=icon (accent_bright)
+  #assert slabs[4].rect.y == 150.0 && slabs[4].extra.y == 1.0 && slabs[4].extra.z == 0.88 && slabs[4].accent_color.x == pal.border_strong.x;
+  #assert slabs[5].accent_color.x == pal.accent_bright.x && runs[2].color.x == pal.accent_bright.x;
+  // Bottom divider (slab[8]) & status dot (slab[9], success for stack_state=1)
+  #assert slabs[8].rect.x == 18.0 && slabs[8].rect.y == 788.0 && slabs[8].rect.z == 40.0;
+  #assert slabs[9].rect.x == 31.0 && slabs[9].rect.y == 803.0 && slabs[9].accent_color.x == pal.success.x;
+  // Check stack_state=2 (accent_bright) and stack_state=0 (accent)
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_rail(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 840.0, 38.0, 1.0, -1, -1, 2, 1);
+  #assert slabs[cur[0].slab_count - 1].accent_color.x == pal.accent_bright.x;
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_rail(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 1280.0, 840.0, 38.0, 1.0, -1, -1, 0, 1);
+  #assert slabs[cur[0].slab_count - 1].accent_color.x == pal.accent.x;
+
+  // 2. History arrows: fade_a == 0.01 early exit + enabled/hovered back + disabled fwd + enabled/hovered fwd
+  cui3d_frame_begin(cur[..], hdr[..], 2, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_ergo_emit_history_arrows(cur[..], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, full_clip, 108.0, 7.0, 0.01, 1, 1, 0, 0, 1) == 108.0;
+  nx := cui3d_ergo_emit_history_arrows(cur[..], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, full_clip, 108.0, 7.0, 1.0, 1, 0, 1, 1, 1);
+  #assert nx == 168.0 && cur[0].slab_count == 4 && cur[0].hit_count == 2;
+  #assert slabs[0].rect.x == 108.0 && slabs[0].params.z == 0.25 && slabs[0].extra.z == 0.72 && slabs[0].fill_color.w == pal.hover_wash.w;
+  #assert slabs[1].rect.x == 114.0 && slabs[1].rect.y == 13.0 && slabs[1].extra.y == UI3D_PI && slabs[1].accent_color.x == pal.accent_bright.x;
+  #assert hits[0].target_kind == UI3D_HIT_ERGO_HISTORY_BACK && hits[0].target_index == 0 && hits[0].cursor_kind == UI3D_CURSOR_POINTER;
+  #assert utf8[hits[0].label_offset] == 'B' && hits[0].target_id_hash == cui3d_fnv1a_64(utf8[hits[0].label_offset..<(hits[0].label_offset + hits[0].label_len)]);
+  #assert slabs[2].rect.x == 136.0 && slabs[2].params.z == 0.0 && slabs[2].extra.z == 0.35 && slabs[2].accent_color.w == pal.border_subtle.w;
+  #assert slabs[3].rect.x == 142.0 && slabs[3].extra.y == 0.0 && slabs[3].accent_color.x == pal.text_disabled.x;
+  #assert hits[1].target_kind == UI3D_HIT_ERGO_HISTORY_FWD && hits[1].target_index == 0 && hits[1].cursor_kind == UI3D_CURSOR_ARROW && utf8[hits[1].label_offset] == 'F';
+  cui3d_frame_begin(cur[..], hdr[..], 2, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_history_arrows(cur[..], hdr[..], slabs[..], hits[..], a11y[..], utf8[..], pal, full_clip, 108.0, 7.0, 1.0, 1, 1, 0, 1, 1);
+  #assert slabs[1].accent_color.x == pal.text_secondary.x && slabs[0].accent_color.w == pal.border.w;
+  #assert slabs[2].params.z == 0.25 && slabs[3].accent_color.x == pal.accent_bright.x && hits[1].cursor_kind == UI3D_CURSOR_POINTER;
+
+  // 3. Mode switcher: fade_a == 0.01 early exit + exact segment widths, positions, clips, colors & hits
+  cui3d_frame_begin(cur[..], hdr[..], 3, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_ergo_emit_mode_switcher(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, full_clip, 168.0, 7.0, 0.01, 0, -1, 30.0, 34.0, 62.0, 1) == 168.0;
+  // sw0=46, sw1=50, sw2=78 => total_w = 178 => next_x = 168+178+8 = 354
+  mx := cui3d_ergo_emit_mode_switcher(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, full_clip, 168.0, 7.0, 1.0, 1, 2, 30.0, 34.0, 62.0, 1);
+  #assert mx == 354.0 && cur[0].slab_count == 3 && cur[0].text_run_count == 3 && cur[0].hit_count == 3;
+  #assert slabs[0].rect.z == 178.0 && slabs[1].rect.x == 216.0 && slabs[1].rect.y == 9.0 && slabs[1].rect.z == 50.0 && slabs[1].rect.w == 20.0;
+  #assert slabs[1].extra.z == 0.85 && slabs[1].fill_color.w == pal.selected_wash.w && slabs[1].accent_color.x == pal.accent.x;
+  #assert slabs[2].rect.x == 266.0 && slabs[2].extra.z == 0.40 && slabs[2].fill_color.w == pal.hover_wash.w;
+  #assert runs[0].x_pt == 178.0 && runs[0].baseline_y_pt == 22.5 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && runs[0].color.x == pal.text_tertiary.x;
+  #assert runs[0].clip_rect.x == 171.0 && runs[0].clip_rect.z == 215.0 && runs[0].clip_rect.w == 31.0;
+  // Verify tw1 (34.0) vs tw2 (62.0) exact centering: sx1=216 -> lx1=216+8=224; sx2=266 -> lx2=266+8=274
+  #assert runs[1].x_pt == 224.0 && runs[1].color.x == pal.accent_bright.x && runs[2].x_pt == 274.0 && runs[2].color.x == pal.text_primary.x;
+  #assert hits[0].rect.x == 170.0 && hits[0].rect.y == 9.0 && hits[0].rect.w == 20.0 && hits[0].cursor_kind == UI3D_CURSOR_POINTER;
+  #assert hits[0].target_kind == UI3D_HIT_ERGO_MODE_SWITCH && hits[1].target_index == 1 && hits[2].target_index == 2;
+  #assert hits[0].target_id_hash == cui3d_fnv1a_64(utf8[hits[0].label_offset..<(hits[0].label_offset + hits[0].label_len)]);
+
+  // 4. 6-state triage bar: guard paths + exact 2x3 grid geometry, colors, flags, a11y & 1-byte label
+  cui3d_frame_begin(cur[..], hdr[..], 4, GPU_DIRTY_NEEDS_REDRAW);
+  m := cui3d_sidebar_layout(256.0, 1.0, 1280.0, 840.0, 38.0, 1.0);
+  packed := [24]u8.['A','l','l','7','I','n','p','1','R','e','v','2','W','r','k','1','D','o','n','3','A','r','c','1'];
+  offs := [6]u32.[0, 4, 8, 12, 16, 20];
+  lens := [6]u32.[1, 4, 4, 4, 4, 4];
+  ws := [6]f32.[24.0, 24.0, 24.0, 24.0, 24.0, 24.0];
+  ty := cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 160.0, 2, 3, packed[..], offs[..], lens[..], ws[..], 1);
+  // y=165(div), y=172(well), grid_h=51, return 230
+  #assert ty == 230.0 && cur[0].slab_count == 4 && cur[0].text_run_count == 6 && cur[0].hit_count == 6;
+  #assert slabs[0].rect.y == 165.0 && slabs[1].rect.y == 172.0 && slabs[1].rect.w == 51.0;
+  // inner_x = 18, inner_w = 236, seg_w = 228/3 = 76
+  // sel=2 -> col=2, row=0 -> fx = 18+2+2*78 = 176, fy = 174
+  #assert slabs[2].rect.x == 176.0 && slabs[2].rect.y == 174.0 && slabs[2].rect.z == 76.0 && slabs[2].rect.w == 22.0 && slabs[2].extra.z == 0.85;
+  // hov=3 -> col=0, row=1 -> fx = 20, fy = 199
+  #assert slabs[3].rect.x == 20.0 && slabs[3].rect.y == 199.0 && slabs[3].extra.z == 0.40;
+  #assert runs[0].utf8_len == 1 && runs[0].flags == 0 && a11y[0].role == GPU_A11Y_ROLE_BUTTON;
+  #assert runs[2].x_pt == 202.0 && runs[2].baseline_y_pt == 188.5 && runs[2].color.x == pal.accent_bright.x && runs[2].style_id == UI3D_STYLE_MONO_STAT;
+  #assert runs[2].clip_rect.x == 178.0 && runs[2].clip_rect.z == 250.0 && runs[2].clip_rect.w == 196.0;
+  #assert runs[3].color.x == pal.text_primary.x && runs[0].color.x == pal.text_tertiary.x;
+  #assert hits[5].target_kind == UI3D_HIT_ERGO_TRIAGE6 && hits[5].target_index == 5 && hits[5].cursor_kind == UI3D_CURSOR_POINTER;
+  // Guard paths
+  m_zero_w := Ui3dSidebarMetrics.{ panel_x = 0.0, panel_y = 0.0, panel_w = 0.0, panel_h = 0.0, inner_x = 0.0, inner_w = 0.0, vis_alpha = 1.0, outer_reserved_w = 0.0, list_top = 0.0, list_bottom = 0.0, footer_y = 0.0, footer_h = 54.0 };
+  m_zero_a := Ui3dSidebarMetrics.{ panel_x = 8.0, panel_y = 46.0, panel_w = 256.0, panel_h = 400.0, inner_x = 18.0, inner_w = 236.0, vis_alpha = 0.0, outer_reserved_w = 0.0, list_top = 0.0, list_bottom = 0.0, footer_y = 0.0, footer_h = 54.0 };
+  #assert cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, 1280.0, 160.0, 0, -1, packed[..], offs[..], lens[..], ws[..], 1) == 160.0;
+  #assert cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, 1280.0, 160.0, 0, -1, packed[..], offs[..], lens[..], ws[..], 1) == 160.0;
+  #assert cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 160.0, 0, -1, packed[..], offs[0..<5], lens[..], ws[..], 1) == 160.0;
+  #assert cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 160.0, 0, -1, packed[..], offs[..], lens[0..<5], ws[..], 1) == 160.0;
+  #assert cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 160.0, 0, -1, packed[..], offs[..], lens[..], ws[0..<5], 1) == 160.0;
+  bad_lens := [6]u32.[0, 4, 4, 4, 4, 99];
+  cui3d_frame_begin(cur[..], hdr[..], 4, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_triage6_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 160.0, 0, -1, packed[..], offs[..], bad_lens[..], ws[..], 1);
+  #assert cur[0].text_run_count == 4 && cur[0].hit_count == 4;
+
+  // 5. Overflow menu: exact rects, danger tint on row 3, hover wash on row 0 & row 3
+  cui3d_frame_begin(cur[..], hdr[..], 5, GPU_DIRTY_NEEDS_REDRAW);
+  om := cui3d_ergo_emit_overflow_menu(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 240.0, 300.0, 1280.0, 840.0, 777, 1, 1, 3, 1);
+  #assert om.x == 240.0 && om.y == 300.0 && om.z == 152.0 && om.w == 124.0;
+  #assert cur[0].slab_count == 6 && cur[0].text_run_count == 4 && cur[0].hit_count == 4;
+  // slab[0]=shell, slab[1]=ic0, slab[2]=ic1, slab[3]=ic2, slab[4]=hov3(danger_wash), slab[5]=ic3(danger)
+  #assert slabs[1].rect.x == 253.0 && slabs[1].rect.y == 313.5 && slabs[1].clip_rect.z == 392.0 && slabs[1].clip_rect.w == 424.0;
+  #assert slabs[4].rect.x == 245.0 && slabs[4].rect.y == 390.0 && slabs[4].rect.z == 142.0 && slabs[4].fill_color.x == pal.danger_wash.x && slabs[4].accent_color.x == pal.danger.x;
+  #assert slabs[5].accent_color.x == pal.danger.x && runs[3].x_pt == 273.0 && runs[3].baseline_y_pt == 408.0 && runs[3].color.x == pal.danger.x && runs[3].style_id == UI3D_STYLE_SANS_SMALL;
+  #assert hits[3].rect.x == 245.0 && hits[3].rect.z == 142.0 && hits[3].target_kind == UI3D_HIT_ERGO_ROW_MENU_ACT && hits[3].target_id_hash == 777 && hits[3].cursor_kind == UI3D_CURSOR_POINTER;
+  // Hovered row 0 (non-danger hover_wash + text_primary)
+  cui3d_frame_begin(cur[..], hdr[..], 5, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_overflow_menu(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 240.0, 300.0, 1280.0, 840.0, 888, 0, 0, 0, 1);
+  #assert slabs[1].fill_color.w == pal.hover_wash.w && slabs[1].accent_color.w == pal.border.w && runs[0].color.x == pal.text_primary.x && runs[1].color.x == pal.text_secondary.x;
+
+  // 6. Settings 220pt inner sub-nav: fade_a == 0.01 early exit, empty query, 1-byte query, narrow no-right-card boundary
+  cui3d_frame_begin(cur[..], hdr[..], 6, GPU_DIRTY_NEEDS_REDRAW);
+  q := [3]u8.['g', 'p', 'u'];
+  #assert cui3d_ergo_emit_settings_subnav(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 264.0, 38.0, 1280.0, 840.0, 0.01, 0, -1, q[0..<0], 1).z == 0.0;
+  sn := cui3d_ergo_emit_settings_subnav(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 264.0, 38.0, 1280.0, 840.0, 0.5, 2, 4, q[0..<0], 1);
+  // nav = (272, 46, 220, 786), nclip=(272,46,492,832)
+  #assert sn.x == 272.0 && sn.y == 46.0 && sn.z == 220.0 && sn.w == 786.0;
+  #assert cur[0].hit_count == 8 && cur[0].text_run_count == 10 && cur[0].slab_count == 16;
+  #assert abs(slabs[0].fill_color.w - pal.card_bg.w * 0.97 * 0.5) < 0.002;
+  // Header "Settings" at (286, 72)
+  #assert runs[0].x_pt == 286.0 && runs[0].baseline_y_pt == 72.0 && runs[0].style_id == UI3D_STYLE_SANS_BOLD && runs[0].clip_rect.z == 492.0 && runs[0].clip_rect.w == 832.0;
+  // Close button at (460, 56), icon at (465, 61)
+  #assert slabs[1].rect.x == 460.0 && slabs[1].rect.y == 56.0 && slabs[2].rect.x == 465.0 && slabs[2].rect.y == 61.0;
+  #assert hits[0].target_kind == UI3D_HIT_ERGO_SETTINGS_CLOSE && hits[0].target_index == 0 && hits[0].cursor_kind == UI3D_CURSOR_POINTER;
+  #assert hits[0].target_id_hash == cui3d_fnv1a_64(utf8[hits[0].label_offset..<(hits[0].label_offset + hits[0].label_len)]);
+  // Search box at (282, 88, 200, 28), icon at (290, 95.5), placeholder at (308, 106)
+  #assert slabs[3].rect.x == 282.0 && slabs[3].rect.y == 88.0 && slabs[3].rect.z == 200.0;
+  #assert slabs[4].rect.x == 290.0 && slabs[4].rect.y == 95.5;
+  #assert runs[1].x_pt == 308.0 && runs[1].baseline_y_pt == 106.0 && runs[1].style_id == UI3D_STYLE_SANS_SMALL;
+  #assert runs[1].clip_rect.x == 306.0 && runs[1].clip_rect.z == 476.0 && runs[1].clip_rect.w == 116.0 && runs[1].utf8_len == 15;
+  // Section 2 (active) at ry = 46+82+2*33 = 194 -> slab[7] bg (mode=2, edge_bar=1.0), slab[8] icon
+  #assert slabs[7].rect.x == 282.0 && slabs[7].rect.y == 194.0 && slabs[7].rect.z == 200.0 && slabs[7].extra.y == 1.0 && slabs[7].extra.z == 0.88;
+  #assert slabs[8].rect.x == 290.0 && slabs[8].rect.y == 202.0 && slabs[8].accent_color.x == pal.accent_bright.x;
+  // Section 4 (hovered) at ry = 46+82+4*33 = 260 -> slab[10] bg (hover_wash, press=0.16)
+  #assert slabs[10].rect.y == 260.0 && slabs[10].params.z == 0.16 && slabs[10].extra.y == 0.0 && slabs[10].extra.z == 0.45;
+  #assert runs[4].x_pt == 311.0 && runs[4].baseline_y_pt == 213.0 && runs[4].style_id == UI3D_STYLE_SANS_SMALL && runs[4].color.x == pal.text_primary.x;
+  #assert runs[6].color.x == pal.text_primary.x && runs[2].color.x == pal.text_secondary.x;
+  #assert hits[3].rect.x == 282.0 && hits[3].rect.z == 200.0 && hits[3].target_kind == UI3D_HIT_ERGO_SETTINGS_ITEM && hits[3].target_index == 2 && hits[3].cursor_kind == UI3D_CURSOR_POINTER;
+  #assert hits[3].target_id_hash == cui3d_fnv1a_64(utf8[hits[3].label_offset..<(hits[3].label_offset + hits[3].label_len)]);
+  // Right detail card (slab[14], rx=502, rw=770), heading run[9] at (522, 76), divider slab[15] at (522, 90, 730)
+  #assert slabs[14].rect.x == 502.0 && slabs[14].rect.z == 770.0 && abs(slabs[14].fill_color.w - pal.card_bg.w * 0.96 * 0.5) < 0.002;
+  #assert runs[9].x_pt == 522.0 && runs[9].baseline_y_pt == 76.0 && runs[9].style_id == UI3D_STYLE_SANS_TITLE && runs[9].clip_rect.z == 1272.0 && runs[9].clip_rect.w == 832.0;
+  #assert slabs[15].rect.x == 522.0 && slabs[15].rect.y == 90.0 && slabs[15].rect.z == 730.0;
+
+  // 1-byte non-empty query + out-of-range section fallback + narrow rw < 180 (exact boundary rw == 180 draws, rw == 179 skips)
+  cui3d_frame_begin(cur[..], hdr[..], 6, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_settings_subnav(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 264.0, 38.0, 690.0, 840.0, 1.0, 7, -1, q[0..<1], 1);
+  // rx=502, vw=690 -> rw = 690-502-8 = 180 -> draws right card; active_section==7 falls back to 0 ("General", len 7)
+  #assert runs[1].utf8_len == 1 && runs[1].x_pt == 308.0 && runs[1].baseline_y_pt == 106.0 && runs[1].style_id == UI3D_STYLE_SANS_SMALL && runs[1].flags == 0;
+  #assert utf8[runs[1].utf8_offset] == 'g' && runs[1].color.x == pal.text_primary.x;
+  #assert cur[0].text_run_count == 10 && runs[9].utf8_len == 7 && utf8[runs[9].utf8_offset] == 'G';
+
+  cui3d_frame_begin(cur[..], hdr[..], 6, GPU_DIRTY_NEEDS_REDRAW);
+  _ := cui3d_ergo_emit_settings_subnav(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, 264.0, 38.0, 689.0, 840.0, 1.0, 0, -1, q[..], 1);
+  // rw = 179 < 180 -> skips right detail card (only 9 text runs)
+  #assert cur[0].text_run_count == 9;
+
+  // 7. Overlay chrome (scrim & shadow), Pinned header, Row decor (unread, `...`, inline rename) & Settings rows
+  cui3d_frame_begin(cur[..], hdr[..], 7, GPU_DIRTY_NEEDS_REDRAW);
+  cui3d_ergo_emit_overlay_chrome(cur[..], hdr[..], slabs[..], pal, v4(8.0, 46.0, 256.0, 786.0), full_clip, 38.0, 0.01, 1, 1);
+  #assert cur[0].slab_count == 0;
+  cui3d_ergo_emit_overlay_chrome(cur[..], hdr[..], slabs[..], pal, v4(8.0, 46.0, 256.0, 786.0), full_clip, 38.0, 0.5, 1, 1);
+  #assert cur[0].slab_count == 1 && slabs[0].rect.y == 38.0 && slabs[0].rect.w == 802.0 && abs(slabs[0].fill_color.w - pal.window.w * 0.45 * 0.5) < 0.002;
+  cui3d_ergo_emit_overlay_chrome(cur[..], hdr[..], slabs[..], pal, v4(8.0, 46.0, 256.0, 786.0), full_clip, 38.0, 0.5, 0, 1);
+  #assert cur[0].slab_count == 2 && slabs[1].rect.x == 6.0 && slabs[1].rect.y == 44.0 && slabs[1].rect.z == 260.0 && slabs[1].rect.w == 790.0;
+  #assert abs(slabs[1].fill_color.w - pal.window.w * 0.55 * 0.5) < 0.002 && abs(slabs[1].accent_color.w - pal.border_strong.w * 0.60 * 0.5) < 0.002;
+
+  cui3d_frame_begin(cur[..], hdr[..], 8, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m_zero_w, pal, 1280.0, 200.0, 1) == 200.0;
+  #assert cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m_zero_a, pal, 1280.0, 200.0, 1) == 200.0;
+  #assert cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m, pal, 1280.0, 100.0, 1) == 120.0 && cur[0].slab_count == 0;
+  #assert cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m, pal, 1280.0, 800.0, 1) == 820.0 && cur[0].slab_count == 0;
+  #assert cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m, pal, 1280.0, 220.0, 1) == 240.0;
+  #assert cur[0].slab_count == 1 && slabs[0].rect.x == 24.0 && slabs[0].rect.y == 224.0 && runs[0].x_pt == 38.0 && runs[0].baseline_y_pt == 233.0 && runs[0].style_id == UI3D_STYLE_MONO_STAT;
+  #assert abs(runs[0].color.w - pal.accent.w * 0.90) < 0.002;
+  // Exact visibility boundaries: pin_y == list_top - 18.0 and pin_y == list_bottom both emit
+  _ := cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m, pal, 1280.0, m.list_top - 18.0, 1);
+  _ := cui3d_ergo_emit_pinned_header(cur[..], hdr[..], slabs[..], runs[..], utf8[..], m, pal, 1280.0, m.list_bottom, 1);
+  #assert cur[0].slab_count == 3;
+
+  cui3d_frame_begin(cur[..], hdr[..], 9, GPU_DIRTY_NEEDS_REDRAW);
+  rr := v4(24.0, 280.0, 230.0, 38.0);
+  rc := v4(10.0, 200.0, 260.0, 700.0);
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, rr, rc, 0.01, 55, 1, 1, 1, 0, q[..], 18.0, 1);
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, v4(24.0, 280.0, 0.0, 38.0), rc, 1.0, 55, 1, 1, 1, 0, q[..], 18.0, 1);
+  #assert cur[0].slab_count == 0;
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, rr, rc, 1.0, 55, 1, 1, 1, 0, q[..], 18.0, 1);
+  #assert cur[0].slab_count == 2 && cur[0].text_run_count == 1 && cur[0].hit_count == 1;
+  #assert slabs[0].rect.x == 44.0 && slabs[0].rect.y == 291.0;
+  #assert slabs[1].rect.x == 226.0 && slabs[1].rect.y == 289.0 && slabs[1].rect.z == 24.0 && slabs[1].params.z == 0.20 && slabs[1].fill_color.w == pal.selected_wash.w && slabs[1].accent_color.x == pal.accent_bright.x;
+  #assert runs[0].x_pt == 229.5 && runs[0].baseline_y_pt == 302.5 && runs[0].style_id == UI3D_STYLE_MONO_STAT && runs[0].color.x == pal.accent_bright.x;
+  #assert hits[0].rect.x == 226.0 && hits[0].rect.z == 24.0 && hits[0].target_kind == UI3D_HIT_ERGO_ROW_MENU_BTN && hits[0].target_index == 0 && hits[0].target_id_hash == 55 && hits[0].cursor_kind == UI3D_CURSOR_POINTER;
+  cui3d_frame_begin(cur[..], hdr[..], 9, GPU_DIRTY_NEEDS_REDRAW);
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, rr, rc, 1.0, 55, 0, 1, 0, 0, q[..], 18.0, 1);
+  #assert slabs[0].params.z == 0.0 && slabs[0].fill_color.x == pal.well_sunken.x && slabs[0].accent_color.w == pal.border.w && runs[0].color.x == pal.text_primary.x;
+  cui3d_frame_begin(cur[..], hdr[..], 9, GPU_DIRTY_NEEDS_REDRAW);
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, rr, rc, 1.0, 55, 1, 1, 1, 1, q[0..<1], 18.0, 1);
+  // air = (49, 283, 198, 24), caret_x = 49+6+18 = 73, caret_h = 16
+  #assert cur[0].has_airlock == 1 && hdr[0].has_input_airlock == 1 && cur[0].slab_count == 2 && cur[0].hit_count == 0;
+  #assert runs[0].utf8_len == 1 && runs[0].x_pt == 55.0 && runs[0].baseline_y_pt == 298.5 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && runs[0].flags == 0;
+  #assert runs[0].clip_rect.x == 51.0 && runs[0].clip_rect.z == 245.0 && runs[0].clip_rect.w == 307.0;
+  #assert slabs[1].rect.x == 73.0 && slabs[1].rect.y == 287.0 && slabs[1].rect.w == 16.0;
+  cui3d_frame_begin(cur[..], hdr[..], 9, GPU_DIRTY_NEEDS_REDRAW);
+  cui3d_ergo_emit_row_decor(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], pal, rr, rc, 1.0, 55, 0, 0, 0, 1, q[0..<0], 300.0, 1);
+  #assert runs[0].utf8_len == 16 && runs[0].x_pt == 55.0 && runs[0].baseline_y_pt == 298.5 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && slabs[1].rect.x == 243.0;
+
+  cui3d_frame_begin(cur[..], hdr[..], 10, GPU_DIRTY_NEEDS_REDRAW);
+  #assert cui3d_ergo_emit_settings_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, sn, 1280.0, 108.0, 0.01, 1, q[..], q[..], 1) == 108.0;
+  #assert cui3d_ergo_emit_settings_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, sn, 689.0, 108.0, 1.0, 1, q[..], q[..], 1) == 108.0;
+  ny_s := cui3d_ergo_emit_settings_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, sn, 690.0, 108.0, 1.0, 1, q[..], q[..], 1);
+  #assert ny_s == 162.0 && slabs[0].rect.x == 522.0 && slabs[0].rect.z == 140.0 && slabs[0].accent_color.w == pal.border.w;
+  #assert runs[0].x_pt == 536.0 && runs[0].baseline_y_pt == 126.0 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && runs[0].flags == 0;
+  #assert runs[1].x_pt == 536.0 && runs[1].baseline_y_pt == 142.0 && runs[1].style_id == UI3D_STYLE_MONO_STAT && runs[1].flags == 0 && runs[1].color.x == pal.accent_bright.x;
+  #assert runs[0].clip_rect.z == 682.0 && runs[0].clip_rect.w == 832.0;
+  _ := cui3d_ergo_emit_settings_row(cur[..], hdr[..], slabs[..], runs[..], utf8[..], pal, sn, 1280.0, 162.0, 1.0, 0, q[..], q[..], 1);
+  #assert slabs[1].accent_color.w == pal.border_subtle.w && runs[3].color.x == pal.text_primary.x;
+}
+
+#forall "narrow drawer always preserves >= 52pt right peek for viewports 120..700" vw_i: 0..<12 {
+  vw := cast(f32)(120 + vw_i * 52);
+  dr := cui3d_ergo_narrow_drawer_rect(vw, 800.0, 38.0, 1.0);
+  #assert dr.z <= UI3D_SIDEBAR_NARROW_MAX_W_PT;
+  #assert (vw - dr.z) >= UI3D_SIDEBAR_NARROW_PEEK_PT - 0.01;
+}
+
+#forall "reserved width is always 0 when hidden or viewport < 700pt" vw_i: 0..<10 {
+  vw := cast(f32)(200 + vw_i * 150);
+  #assert cui3d_ergo_reserved_width(vw, SIDEBAR_OPEN_HIDDEN, 256.0, 1.0) == 0.0;
+  if vw < UI3D_SIDEBAR_NARROW_VW_PT {
+    #assert cui3d_ergo_reserved_width(vw, SIDEBAR_OPEN_EXPANDED, 256.0, 1.0) == 0.0;
+    #assert cui3d_ergo_reserved_width(vw, SIDEBAR_OPEN_RAIL, 256.0, 1.0) == 0.0;
+  }
+}

@@ -2,18 +2,35 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// MARK: - Psionic Code Pure-GPU Left Sidebar (Coax C11 `sidebar.coax` Zero-Alloc Draw-List Host)
+// MARK: - Psionic Code Pure-GPU Left Sidebar (Coax C11 `sidebar.coax` + `sidebar_ergonomics.coax` Host)
 
 enum ZeronSidebarTriageFilter: Int, CaseIterable {
     case all = 0
-    case active = 1
-    case review = 2
+    case needsInput = 1
+    case readyForReview = 2
+    case working = 3
+    case completed = 4
+    case archived = 5
+
+    var shortLabel: String {
+        switch self {
+        case .all: return "All"
+        case .needsInput: return "Input"
+        case .readyForReview: return "Review"
+        case .working: return "Work"
+        case .completed: return "Done"
+        case .archived: return "Arch"
+        }
+    }
 
     var label: String {
         switch self {
         case .all: return "All"
-        case .active: return "Active"
-        case .review: return "Review"
+        case .needsInput: return "Needs input"
+        case .readyForReview: return "Ready for review"
+        case .working: return "Working"
+        case .completed: return "Completed"
+        case .archived: return "Archived"
         }
     }
 }
@@ -65,11 +82,11 @@ final class PureGpuZeronSidebarState {
 
     // Pre-allocated Coax C11 zero-alloc draw-list buffers (reused every frame)
     var coaxFrameSeq: UInt32 = 0
-    var coaxSlabs: [cui3d_core_instance_t] = Array(repeating: cui3d_core_instance_t(), count: 256)
-    var coaxTextRuns: [cui3d_text_run_t] = Array(repeating: cui3d_text_run_t(), count: 256)
-    var coaxHits: [cui3d_hit_rect_t] = Array(repeating: cui3d_hit_rect_t(), count: 128)
-    var coaxA11y: [cui3d_core_a11y_node_t] = Array(repeating: cui3d_core_a11y_node_t(), count: 128)
-    var coaxUtf8: [UInt8] = Array(repeating: 0, count: 8192)
+    var coaxSlabs: [cui3d_core_instance_t] = Array(repeating: cui3d_core_instance_t(), count: 384)
+    var coaxTextRuns: [cui3d_text_run_t] = Array(repeating: cui3d_text_run_t(), count: 384)
+    var coaxHits: [cui3d_hit_rect_t] = Array(repeating: cui3d_hit_rect_t(), count: 192)
+    var coaxA11y: [cui3d_core_a11y_node_t] = Array(repeating: cui3d_core_a11y_node_t(), count: 192)
+    var coaxUtf8: [UInt8] = Array(repeating: 0, count: 12288)
     var truncateScratch: [CChar] = Array(repeating: 0, count: 256)
 
     var mockGroups: [ZeronMockRepoGroup] = [
@@ -83,7 +100,7 @@ final class PureGpuZeronSidebarState {
                     repoId: "openagents",
                     title: "Pure-GPU ZGX sidebar rail",
                     subtitle: "PQ4A · now",
-                    badge: "+148",
+                    badge: "+148 -12",
                     urgency: .working,
                     liveSessionIndex: nil
                 ),
@@ -92,7 +109,7 @@ final class PureGpuZeronSidebarState {
                     repoId: "openagents",
                     title: "Fenix OARP1 GitHub delta sync",
                     subtitle: "Zeratul · 14m",
-                    badge: "2f",
+                    badge: "+42 -8",
                     urgency: .ready,
                     liveSessionIndex: nil
                 ),
@@ -101,7 +118,7 @@ final class PureGpuZeronSidebarState {
                     repoId: "openagents",
                     title: "TBench vllm-deepseek loop",
                     subtitle: "TB 4.1 · 1h",
-                    badge: "6/7",
+                    badge: "+19 -3",
                     urgency: .review,
                     liveSessionIndex: nil
                 ),
@@ -126,7 +143,7 @@ final class PureGpuZeronSidebarState {
                     repoId: "psionic",
                     title: "Zealot-Gate 96m FeQ8 parity",
                     subtitle: "Metal · 5h",
-                    badge: "PASS",
+                    badge: "+64 -9",
                     urgency: .ready,
                     liveSessionIndex: nil
                 ),
@@ -167,10 +184,11 @@ final class PureGpuZeronSidebarState {
         }
     }
 
-    func matchesFilter(_ urgency: ZeronSidebarUrgency) -> Bool {
-        cui3d_desktop_bridge_sidebar_matches_triage(
+    func matchesFilter(_ urgency: ZeronSidebarUrgency, isArchived: Bool = false) -> Bool {
+        cui3d_desktop_bridge_ergo_triage6_matches(
             UInt32(triageFilter.rawValue),
-            UInt32(urgency.rawValue)
+            UInt32(urgency.rawValue),
+            isArchived ? 1 : 0
         ) != 0
     }
 }
@@ -178,20 +196,36 @@ final class PureGpuZeronSidebarState {
 // MARK: - Sidebar Animation, Interaction & Coax C11 Metal Pass 2/3 Renderer
 
 extension PureGpuDesktopEngine {
-    /// Animated horizontal reservation for the left sidebar via Coax C11 `sidebar.coax`.
+    /// Animated horizontal reservation for the left sidebar via Coax C11 `sidebar_ergonomics.coax`.
     func minimalChatSidebarOuterWidth(vw: Float) -> Float {
-        cui3d_desktop_bridge_sidebar_outer_width(
+        cui3d_desktop_bridge_ergo_reserved_width(
+            vw,
+            sidebarErgo.openMode.rawValue,
             minimalChatSidebar.widthPt,
-            minimalChatSidebar.openAnim,
-            vw
+            effectiveSidebarOpenAnimForReservation()
         )
     }
 
     func tickMinimalChatSidebar(dt: Float) {
+        let wantExpanded: UInt32 = (sidebarErgo.openMode == .expanded && minimalChatSidebar.isOpen) ? 1 : 0
         minimalChatSidebar.openAnim = cui3d_desktop_bridge_sidebar_open_step(
             minimalChatSidebar.openAnim,
-            minimalChatSidebar.isOpen ? 1 : 0,
+            wantExpanded,
             minimalChatSidebar.widthPt,
+            dt,
+            reducedMotion ? 1 : 0
+        )
+        sidebarErgo.peekAnim = cui3d_desktop_bridge_sidebar_open_step(
+            sidebarErgo.peekAnim,
+            (sidebarErgo.openMode == .hidden && sidebarErgo.isPeeking) ? 1 : 0,
+            minimalChatSidebar.widthPt,
+            dt,
+            reducedMotion ? 1 : 0
+        )
+        sidebarErgo.narrowDrawerAnim = cui3d_desktop_bridge_sidebar_open_step(
+            sidebarErgo.narrowDrawerAnim,
+            sidebarErgo.narrowDrawerOpen ? 1 : 0,
+            288.0,
             dt,
             reducedMotion ? 1 : 0
         )
@@ -218,14 +252,17 @@ extension PureGpuDesktopEngine {
 
     func handleSidebarNavAction(_ index: Int) {
         switch index {
-        case 0:
+        case 0: // New session
             if minimalChat.mode == .live {
                 startNewLiveMinimalChatSession()
             } else {
-                minimalChatSidebar.selectedMockSessionId = "mock-oa-sidebar"
+                selectMockSidebarSession(id: "mock-oa-sidebar")
                 replayFullOnboardingToMinimalChat()
             }
-        case 1:
+        case 1: // Search (`⌘K`) -> Command Palette
+            dismissRowOverflowMenu()
+            toggleCommandPalette()
+        case 2: // Workbench
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
@@ -235,7 +272,7 @@ extension PureGpuDesktopEngine {
             } else {
                 openTBenchWorkbenchPicker(query: "")
             }
-        case 2:
+        case 3: // Fenix repo
             minimalChat.zeronAddMenuOpen = false
             minimalChat.zeronModelMenuOpen = false
             minimalChat.zeronContextHoverOpen = false
@@ -248,11 +285,13 @@ extension PureGpuDesktopEngine {
 
     func selectMockSidebarSession(id: String) {
         minimalChatSidebar.selectedMockSessionId = id
+        sidebarErgo.unreadSessionIds.remove(id)
+        recordSessionHistory(sessionId: id)
         for grp in minimalChatSidebar.mockGroups {
             if let item = grp.items.first(where: { $0.id == id }) {
-                activeSessionTitle = item.title
+                activeSessionTitle = sidebarErgo.renamedTitles[id] ?? item.title
                 if minimalChat.mode == .live {
-                    zeratulActivity = "\(grp.name) · \(item.title)"
+                    zeratulActivity = "\(grp.name) · \(activeSessionTitle)"
                 }
                 break
             }
@@ -260,20 +299,29 @@ extension PureGpuDesktopEngine {
     }
 
     private func buildSidebarGroupsForDisplay() -> [ZeronMockRepoGroup] {
-        var groups = minimalChatSidebar.mockGroups
+        var groups = minimalChatSidebar.mockGroups.map { grp in
+            ZeronMockRepoGroup(
+                id: grp.id,
+                name: grp.name,
+                branch: grp.branch,
+                items: grp.items.filter { !sidebarErgo.deletedSessionIds.contains($0.id) }
+            )
+        }
         guard minimalChat.mode == .live, !recentSessions.isEmpty else {
             return groups
         }
         var liveItems: [ZeronMockSessionItem] = []
         for (idx, sess) in recentSessions.prefix(6).enumerated() {
+            let sid = "live-\(sess.id)"
+            if sidebarErgo.deletedSessionIds.contains(sid) { continue }
             let shortModel = sess.model.replacingOccurrences(of: "openagents/", with: "").replacingOccurrences(of: "psionic/", with: "")
             let urg: ZeronSidebarUrgency = (sess.status == "running") ? .working : (sess.id == activeSessionId ? .ready : .idle)
             liveItems.append(ZeronMockSessionItem(
-                id: "live-\(sess.id)",
+                id: sid,
                 repoId: "openagents",
                 title: sess.title.isEmpty ? "Zeratul session" : sess.title,
                 subtitle: "\(shortModel) · \(sess.turns)t",
-                badge: sess.status == "running" ? "LIVE" : nil,
+                badge: sess.status == "running" ? "LIVE" : sidebarErgo.sessionDiffBadges[sid],
                 urgency: urg,
                 liveSessionIndex: idx
             ))
@@ -340,10 +388,46 @@ extension PureGpuDesktopEngine {
     ) {
         minimalChatSidebar.scrollAreaRect = .zero
         minimalChatSidebar.sidebarOuterRect = .zero
+        sidebarErgo.sessionRowRects.removeAll(keepingCapacity: true)
 
+        // 1. Narrow (< 700 pt) Mobile Slide-Over Drawer Mode (scrim + drawer emitted via Coax)
+        let isNarrow = (vw < CUI3D_SIDEBAR_NARROW_VW_PT)
+        if isNarrow {
+            guard sidebarErgo.narrowDrawerAnim > 0.01 else { return }
+            let dr = cui3d_desktop_bridge_ergo_narrow_drawer_rect(vw, vh, topH, sidebarErgo.narrowDrawerAnim)
+            let mNarrow = cui3d_sidebar_metrics_t(
+                panel_x: dr.x, panel_y: dr.y, panel_w: dr.z, panel_h: dr.w,
+                inner_x: dr.x + 10.0, inner_w: max(120.0, dr.z - 20.0),
+                vis_alpha: fadeA * min(1.0, sidebarErgo.narrowDrawerAnim * 1.15),
+                outer_reserved_w: 0.0,
+                list_top: dr.y + 180.0,
+                list_bottom: max(dr.y + 220.0, dr.y + dr.w - 66.0),
+                footer_y: dr.y + dr.w - 62.0,
+                footer_h: 54.0
+            )
+            renderFullSidebarDrawer(
+                mBase: mNarrow, overlayKind: 1, topH: topH,
+                vw: vw, vh: vh, fadeA: fadeA, fullClip: fullClip,
+                pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+            )
+            return
+        }
+
+        // 2. Collapsed 60pt Icon Rail Mode
+        if sidebarErgo.openMode == .rail {
+            renderErgoCollapsedIconRail(
+                vw: vw, vh: vh, topH: topH, fadeA: fadeA,
+                pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+            )
+            return
+        }
+
+        // 3. Hidden Mode with 8pt Left-Edge Floating Hover-Peek Drawer
+        let isHoverPeeking = (sidebarErgo.openMode == .hidden)
+        let activeAnim = isHoverPeeking ? sidebarErgo.peekAnim : minimalChatSidebar.openAnim
         let m = cui3d_desktop_bridge_sidebar_layout(
             minimalChatSidebar.widthPt,
-            minimalChatSidebar.openAnim,
+            activeAnim,
             vw,
             vh,
             topH,
@@ -351,15 +435,36 @@ extension PureGpuDesktopEngine {
         )
         guard m.panel_w > 0.0, m.vis_alpha > 0.0 else { return }
 
+        renderFullSidebarDrawer(
+            mBase: m,
+            overlayKind: isHoverPeeking ? 2 : 0,
+            topH: topH,
+            vw: vw, vh: vh, fadeA: fadeA, fullClip: fullClip,
+            pushSlab: pushSlab, pushText: pushText, registerHit: registerHit
+        )
+    }
+
+    // overlayKind: 0 = docked, 1 = narrow slide-over scrim, 2 = hover-peek drop shadow
+    private func renderFullSidebarDrawer(
+        mBase: cui3d_sidebar_metrics_t,
+        overlayKind: UInt32,
+        topH: Float,
+        vw: Float,
+        vh: Float,
+        fadeA: Float,
+        fullClip: SIMD4<Float>,
+        pushSlab: (Float, Float, Float, Float, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, Float, Float, Float, Float, Float, Float, Float, Float) -> Void,
+        pushText: (String, Float, Float, Cui3dGlyphAtlas.Style, SIMD4<Float>, SIMD4<Float>, Float) -> Void,
+        registerHit: (HitTarget, Float, Float, Float, Float, NSAccessibility.Role, String) -> Void
+    ) {
+        let winAct: UInt32 = windowIsActive ? 1 : 0
+        let dimMul: Float = windowIsActive ? 1.0 : 0.72
+        var m = mBase
+        m.vis_alpha = mBase.vis_alpha * dimMul
+
         minimalChatSidebar.sidebarOuterRect = CGRect(
             x: CGFloat(m.panel_x), y: CGFloat(m.panel_y),
             width: CGFloat(m.panel_w), height: CGFloat(m.panel_h)
-        )
-        let effectiveListTop = m.list_top + 30.0
-        let listH = max(0.0, m.list_bottom - effectiveListTop)
-        minimalChatSidebar.scrollAreaRect = CGRect(
-            x: CGFloat(m.panel_x), y: CGFloat(effectiveListTop),
-            width: CGFloat(m.panel_w), height: CGFloat(listH)
         )
 
         let pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN)
@@ -371,6 +476,7 @@ extension PureGpuDesktopEngine {
 
         var repoHashToId: [UInt64: String] = [:]
         var mockSessionHashToId: [UInt64: String] = [:]
+        var allSessionHashToId: [UInt64: String] = [:]
 
         let slabCap = minimalChatSidebar.coaxSlabs.count
         let runCap = minimalChatSidebar.coaxTextRuns.count
@@ -378,12 +484,13 @@ extension PureGpuDesktopEngine {
         let a11yCap = minimalChatSidebar.coaxA11y.count
         let utf8Cap = minimalChatSidebar.coaxUtf8.count
 
-        // Prepare strings & measurements outside the raw buffer borrows
+        // 4 Primary Nav Rows (New session, Search ⌘K, Workbench, Fenix repo)
         let navRows: [(icon: ZeronIconId, label: String, badge: String, badgeW: Float, active: Bool, dirty: Bool)] = [
             (.plus, "New session", "Cmd+N", atlas.measureWidth("Cmd+N", style: .monoStat), false, false),
+            (.search, "Search", "Cmd+K", atlas.measureWidth("Cmd+K", style: .monoStat), zeronSuite.cmdOpen, false),
             {
                 let b = "\(max(tbenchWorkbench.catalog.tasks.count, 15))"
-                return (.terminal, "Workbench", b, atlas.measureWidth(b, style: .monoStat), tbenchWorkbench.isOpen, false)
+                return (.terminal, "Workbench", b, atlas.measureWidth(b, style: .monoStat), tbenchWorkbench.isOpen || sidebarErgo.workspaceMode == .workbench, false)
             }(),
             {
                 let b = fenixSandbox.hasDirtyOverlay ? "dirty" : (fenixSandbox.summary.fileCount > 0 ? "\(fenixSandbox.summary.fileCount)f" : "demo")
@@ -393,20 +500,34 @@ extension PureGpuDesktopEngine {
 
         let groups = buildSidebarGroupsForDisplay()
         let allItems = groups.flatMap { $0.items }
-        let activeCount = allItems.filter { $0.urgency == .working }.count
-        let reviewCount = allItems.filter { $0.urgency == .review || $0.urgency == .ready }.count
-        let filterCounts = [allItems.count, activeCount, reviewCount]
-        let triageLabels = ZeronSidebarTriageFilter.allCases.enumerated().map { (fi, f) -> (String, Float) in
-            let cnt = filterCounts[fi]
-            let lbl = cnt > 0 ? "\(f.label) \(cnt)" : f.label
-            return (lbl, atlas.measureWidth(lbl, style: .monoStat))
+        var triageCounts = [Int](repeating: 0, count: Int(CUI3D_TRIAGE6_COUNT))
+        for item in allItems {
+            let isArch = sidebarErgo.archivedSessionIds.contains(item.id)
+            for fi in 0..<Int(CUI3D_TRIAGE6_COUNT) {
+                if cui3d_desktop_bridge_ergo_triage6_matches(UInt32(fi), UInt32(item.urgency.rawValue), isArch ? 1 : 0) != 0 {
+                    triageCounts[fi] += 1
+                }
+            }
+        }
+        // Pack 6-state triage labels into flat UTF-8 buffer for zero-alloc Coax emitter
+        var packedTriageStr = ""
+        var triageOffsets = [UInt32](repeating: 0, count: 6)
+        var triageLens = [UInt32](repeating: 0, count: 6)
+        var triageWidths = [Float](repeating: 0, count: 6)
+        for (fi, f) in ZeronSidebarTriageFilter.allCases.enumerated() {
+            let cnt = triageCounts[fi]
+            let lbl = cnt > 0 ? "\(f.shortLabel) \(cnt)" : f.shortLabel
+            triageOffsets[fi] = UInt32(packedTriageStr.utf8.count)
+            triageLens[fi] = UInt32(lbl.utf8.count)
+            triageWidths[fi] = atlas.measureWidth(lbl, style: .monoStat)
+            packedTriageStr += lbl
         }
         let hoveredTriageIdx: Int32 = {
             if case .minimalSidebarTriage(let idx) = currentHoveredHit { return Int32(idx) }
             return -1
         }()
 
-        // Pre-format truncated repo/session labels so Coax emitters remain 100% zero-alloc
+        // Pre-format pinned & repo session rows
         struct PreparedSessionRow {
             let item: ZeronMockSessionItem
             let hash: UInt64
@@ -416,6 +537,9 @@ extension PureGpuDesktopEngine {
             let badgeW: Float
             let selected: Bool
             let hovered: Bool
+            let unread: Bool
+            let showOverflowBtn: Bool
+            let isRenaming: Bool
         }
         struct PreparedRepoGroup {
             let id: String
@@ -428,51 +552,67 @@ extension PureGpuDesktopEngine {
             let rows: [PreparedSessionRow]
         }
 
+        let rowW = m.inner_w - 6.0
+        func prepareRow(_ item: ZeronMockSessionItem) -> PreparedSessionRow {
+            let sHash = Self.hashId(item.id)
+            allSessionHashToId[sHash] = item.id
+            if item.liveSessionIndex == nil {
+                mockSessionHashToId[sHash] = item.id
+            }
+            let displayTitle = sidebarErgo.renamedTitles[item.id] ?? item.title
+            let isUnread = sidebarErgo.unreadSessionIds.contains(item.id)
+            let isRenaming = (sidebarErgo.renamingSessionId == item.id)
+            let target: HitTarget = (item.liveSessionIndex != nil)
+                ? .sessionRow(item.liveSessionIndex!)
+                : .minimalSidebarMockRow(item.id)
+            let isRowOrBtnHov = (currentHoveredHit == target) || (currentHoveredHit == .ergoRowOverflowBtn(item.id)) || (sidebarErgo.overflowSessionId == item.id)
+            let showOverflow = isRowOrBtnHov && !isRenaming
+            let diffOrBadge = sidebarErgo.sessionDiffBadges[item.id] ?? (item.badge ?? "")
+            let bStr = showOverflow ? "" : diffOrBadge
+            let bW: Float = bStr.isEmpty ? 0.0 : atlas.measureWidth(bStr, style: .monoStat)
+            let rightReserve: Float = showOverflow ? 30.0 : ((bW > 0.0) ? (bW + 16.0) : 10.0)
+            let unreadReserve: Float = isUnread ? 10.0 : 0.0
+            let tStr = isRenaming ? "" : truncateSidebarLabel(displayTitle, maxWidth: max(56.0, rowW - 27.0 - unreadReserve - rightReserve), style: .sansSmall)
+            let subStr = truncateSidebarLabel(item.subtitle, maxWidth: max(60.0, rowW - 34.0), style: .monoStat)
+            let isSelected: Bool = {
+                if let liveIdx = item.liveSessionIndex, liveIdx < recentSessions.count {
+                    return recentSessions[liveIdx].id == activeSessionId
+                }
+                return minimalChatSidebar.selectedMockSessionId == item.id
+            }()
+            return PreparedSessionRow(
+                item: item,
+                hash: sHash,
+                title: tStr,
+                subtitle: subStr,
+                badge: bStr,
+                badgeW: bW,
+                selected: isSelected,
+                hovered: isRowOrBtnHov,
+                unread: isUnread,
+                showOverflowBtn: showOverflow,
+                isRenaming: isRenaming
+            )
+        }
+
+        var pinnedRows: [PreparedSessionRow] = []
         var preparedGroups: [PreparedRepoGroup] = []
         preparedGroups.reserveCapacity(groups.count)
-        let rowW = m.inner_w - 6.0
         for grp in groups {
-            let filtered = grp.items.filter { minimalChatSidebar.matchesFilter($0.urgency) }
-            if filtered.isEmpty && minimalChatSidebar.triageFilter != .all { continue }
+            let filtered = grp.items.filter {
+                minimalChatSidebar.matchesFilter($0.urgency, isArchived: sidebarErgo.archivedSessionIds.contains($0.id))
+            }
+            for item in filtered where sidebarErgo.pinnedSessionIds.contains(item.id) {
+                pinnedRows.append(prepareRow(item))
+            }
+            let nonPinned = filtered.filter { !sidebarErgo.pinnedSessionIds.contains($0.id) }
+            if nonPinned.isEmpty && minimalChatSidebar.triageFilter != .all { continue }
             let rHash = Self.hashId(grp.id)
             repoHashToId[rHash] = grp.id
             let expAnim = minimalChatSidebar.repoExpandAnim[grp.id] ?? (minimalChatSidebar.collapsedRepoIds.contains(grp.id) ? 0.0 : 1.0)
             let rTitle = truncateSidebarLabel(grp.name, maxWidth: max(40.0, m.inner_w - 96.0), style: .sansSmall)
             let brW = atlas.measureWidth(grp.branch, style: .monoStat)
             let rHov = (currentHoveredHit == .minimalSidebarRepoToggle(grp.id))
-
-            var prepRows: [PreparedSessionRow] = []
-            prepRows.reserveCapacity(filtered.count)
-            for item in filtered {
-                let sHash = Self.hashId(item.id)
-                if item.liveSessionIndex == nil {
-                    mockSessionHashToId[sHash] = item.id
-                }
-                let bStr = item.badge ?? ""
-                let bW: Float = bStr.isEmpty ? 0.0 : atlas.measureWidth(bStr, style: .monoStat)
-                let badgeReserve: Float = (bW > 0.0) ? (bW + 22.0) : 10.0
-                let tStr = truncateSidebarLabel(item.title, maxWidth: max(60.0, rowW - 27.0 - badgeReserve), style: .sansSmall)
-                let subStr = truncateSidebarLabel(item.subtitle, maxWidth: max(60.0, rowW - 34.0), style: .monoStat)
-                let target: HitTarget = (item.liveSessionIndex != nil)
-                    ? .sessionRow(item.liveSessionIndex!)
-                    : .minimalSidebarMockRow(item.id)
-                let isSelected: Bool = {
-                    if let liveIdx = item.liveSessionIndex, liveIdx < recentSessions.count {
-                        return recentSessions[liveIdx].id == activeSessionId
-                    }
-                    return minimalChatSidebar.selectedMockSessionId == item.id
-                }()
-                prepRows.append(PreparedSessionRow(
-                    item: item,
-                    hash: sHash,
-                    title: tStr,
-                    subtitle: subStr,
-                    badge: bStr,
-                    badgeW: bW,
-                    selected: isSelected,
-                    hovered: currentHoveredHit == target
-                ))
-            }
             preparedGroups.append(PreparedRepoGroup(
                 id: grp.id,
                 hash: rHash,
@@ -481,7 +621,7 @@ extension PureGpuDesktopEngine {
                 branchW: brW,
                 expandAnim: expAnim,
                 hovered: rHov,
-                rows: prepRows
+                rows: nonPinned.map(prepareRow)
             ))
         }
 
@@ -495,12 +635,23 @@ extension PureGpuDesktopEngine {
         let themeHovered: UInt32 = (currentHoveredHit == .minimalSidebarThemeCycle) ? 1 : 0
         let sashActive: UInt32 = (minimalChatSidebar.isResizing || currentHoveredHit == .minimalSidebarResizeSash) ? 1 : 0
 
-        // ---- Emit entire Sidebar draw-list through #authority Coax C11 ----
+        let renameDraftW: Float = sidebarErgo.renameDraft.isEmpty ? 0.0 : atlas.measureWidth(sidebarErgo.renameDraft, style: .sansSmall)
+        var tabBarY: Float = m.panel_y + 138.0
+        var effectiveListTop: Float = m.panel_y + 170.0
+
+        // ---- Emit entire Sidebar draw-list through #authority Coax C11 (zero platform UI drawing!) ----
         minimalChatSidebar.coaxSlabs.withUnsafeMutableBufferPointer { slabBuf in
             minimalChatSidebar.coaxTextRuns.withUnsafeMutableBufferPointer { runBuf in
                 minimalChatSidebar.coaxHits.withUnsafeMutableBufferPointer { hitBuf in
                     minimalChatSidebar.coaxA11y.withUnsafeMutableBufferPointer { a11yBuf in
                         minimalChatSidebar.coaxUtf8.withUnsafeMutableBufferPointer { utf8Buf in
+                            if overlayKind != 0 {
+                                cui3d_desktop_bridge_ergo_emit_overlay_chrome(
+                                    &cur, &hdr, slabBuf.baseAddress, slabCap, pal,
+                                    cui3d_core_v4_t(x: m.panel_x, y: m.panel_y, z: m.panel_w, w: m.panel_h),
+                                    fullClipV4, topH, m.vis_alpha, overlayKind == 1 ? 1 : 0, winAct
+                                )
+                            }
                             var curY = cui3d_desktop_bridge_sidebar_emit_chrome(
                                 &cur, &hdr, slabBuf.baseAddress, slabCap, m, pal, fullClipV4
                             )
@@ -524,31 +675,111 @@ extension PureGpuDesktopEngine {
                                 }
                             }
 
-                            var totalContentH: Float = 0.0
-                            if minimalChatSidebar.activeTab == .threads {
-                                _ = triageLabels[0].0.withCString { l0 in
-                                    triageLabels[1].0.withCString { l1 in
-                                        triageLabels[2].0.withCString { l2 in
-                                            cui3d_desktop_bridge_sidebar_emit_triage_bar(
-                                                &cur, &hdr,
-                                                slabBuf.baseAddress, slabCap,
-                                                runBuf.baseAddress, runCap,
-                                                hitBuf.baseAddress, hitCap,
-                                                a11yBuf.baseAddress, a11yCap,
-                                                utf8Buf.baseAddress, utf8Cap,
-                                                m, pal, vw, curY,
-                                                UInt32(minimalChatSidebar.triageFilter.rawValue),
-                                                hoveredTriageIdx,
-                                                l0, strlen(l0), triageLabels[0].1,
-                                                l1, strlen(l1), triageLabels[1].1,
-                                                l2, strlen(l2), triageLabels[2].1
-                                            )
+                            let showThreadsList = (sidebarErgo.workspaceMode != .workbench && minimalChatSidebar.activeTab == .threads)
+                            if showThreadsList {
+                                curY = packedTriageStr.withCString { pkPtr in
+                                    triageOffsets.withUnsafeBufferPointer { oBuf in
+                                        triageLens.withUnsafeBufferPointer { lBuf in
+                                            triageWidths.withUnsafeBufferPointer { wBuf in
+                                                cui3d_desktop_bridge_ergo_emit_triage6_bar(
+                                                    &cur, &hdr,
+                                                    slabBuf.baseAddress, slabCap,
+                                                    runBuf.baseAddress, runCap,
+                                                    hitBuf.baseAddress, hitCap,
+                                                    a11yBuf.baseAddress, a11yCap,
+                                                    utf8Buf.baseAddress, utf8Cap,
+                                                    m, pal, vw, curY,
+                                                    UInt32(minimalChatSidebar.triageFilter.rawValue),
+                                                    hoveredTriageIdx,
+                                                    pkPtr, strlen(pkPtr),
+                                                    oBuf.baseAddress, lBuf.baseAddress, wBuf.baseAddress,
+                                                    winAct
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            } else {
+                                curY += 10.0
+                            }
 
+                            tabBarY = curY
+                            effectiveListTop = tabBarY + 30.0
+                            var mList = m
+                            mList.list_top = effectiveListTop
+                            let listH = max(0.0, mList.list_bottom - effectiveListTop)
+                            minimalChatSidebar.scrollAreaRect = CGRect(
+                                x: CGFloat(m.panel_x), y: CGFloat(effectiveListTop),
+                                width: CGFloat(m.panel_w), height: CGFloat(listH)
+                            )
+
+                            var totalContentH: Float = 0.0
+                            if showThreadsList {
                                 var contentY = effectiveListTop - minimalChatSidebar.scrollY
                                 let startContentY = contentY
+
+                                // Pinned section at top of thread list (emitted via Coax C11)
+                                if !pinnedRows.isEmpty {
+                                    contentY = cui3d_desktop_bridge_ergo_emit_pinned_header(
+                                        &cur, &hdr,
+                                        slabBuf.baseAddress, slabCap,
+                                        runBuf.baseAddress, runCap,
+                                        utf8Buf.baseAddress, utf8Cap,
+                                        mList, pal, vw, contentY, winAct
+                                    )
+                                    let pinClip = cui3d_core_v4_t(
+                                        x: max(0.0, mList.panel_x + 2.0),
+                                        y: effectiveListTop,
+                                        z: min(vw, mList.panel_x + mList.panel_w - 2.0),
+                                        w: mList.list_bottom
+                                    )
+                                    for row in pinnedRows {
+                                        let rowStartY = contentY
+                                        let sessIdx: Int32 = row.item.liveSessionIndex.map(Int32.init) ?? -1
+                                        contentY = row.title.withCString { tPtr in
+                                            row.subtitle.withCString { sPtr in
+                                                row.badge.withCString { bPtr in
+                                                    cui3d_desktop_bridge_sidebar_emit_session_row(
+                                                        &cur, &hdr,
+                                                        slabBuf.baseAddress, slabCap,
+                                                        runBuf.baseAddress, runCap,
+                                                        hitBuf.baseAddress, hitCap,
+                                                        a11yBuf.baseAddress, a11yCap,
+                                                        utf8Buf.baseAddress, utf8Cap,
+                                                        mList, pal, pinClip, mList.list_bottom, contentY,
+                                                        sessIdx, row.hash,
+                                                        UInt32(row.item.urgency.rawValue),
+                                                        row.selected ? 1 : 0, row.hovered ? 1 : 0,
+                                                        1.0, row.badgeW,
+                                                        tPtr, strlen(tPtr), sPtr, strlen(sPtr), bPtr, strlen(bPtr)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        let rRect = CGRect(x: CGFloat(m.inner_x + 6.0), y: CGFloat(rowStartY), width: CGFloat(rowW), height: 38.0)
+                                        sidebarErgo.sessionRowRects[row.item.id] = rRect
+                                        if rowStartY + 38.0 >= effectiveListTop && rowStartY <= mList.list_bottom {
+                                            let isBtnAct: UInt32 = (currentHoveredHit == .ergoRowOverflowBtn(row.item.id) || sidebarErgo.overflowSessionId == row.item.id) ? 1 : 0
+                                            sidebarErgo.renameDraft.withCString { dPtr in
+                                                cui3d_desktop_bridge_ergo_emit_row_decor(
+                                                    &cur, &hdr,
+                                                    slabBuf.baseAddress, slabCap,
+                                                    runBuf.baseAddress, runCap,
+                                                    hitBuf.baseAddress, hitCap,
+                                                    a11yBuf.baseAddress, a11yCap,
+                                                    utf8Buf.baseAddress, utf8Cap,
+                                                    pal, cui3d_core_v4_t(x: m.inner_x + 6.0, y: rowStartY, z: rowW, w: 38.0),
+                                                    pinClip, m.vis_alpha, row.hash,
+                                                    row.unread ? 1 : 0, row.showOverflowBtn ? 1 : 0, isBtnAct,
+                                                    row.isRenaming ? 1 : 0, dPtr, strlen(dPtr), renameDraftW, winAct
+                                                )
+                                            }
+                                        }
+                                    }
+                                    contentY += 8.0
+                                }
+
+                                // Repo groups
                                 for (gi, grp) in preparedGroups.enumerated() {
                                     contentY = grp.title.withCString { tPtr in
                                         grp.branch.withCString { bPtr in
@@ -559,7 +790,7 @@ extension PureGpuDesktopEngine {
                                                 hitBuf.baseAddress, hitCap,
                                                 a11yBuf.baseAddress, a11yCap,
                                                 utf8Buf.baseAddress, utf8Cap,
-                                                m, pal, vw, contentY, Int32(gi), grp.hash,
+                                                mList, pal, vw, contentY, Int32(gi), grp.hash,
                                                 grp.expandAnim, grp.hovered ? 1 : 0, grp.branchW,
                                                 tPtr, strlen(tPtr), bPtr, strlen(bPtr)
                                             )
@@ -571,12 +802,13 @@ extension PureGpuDesktopEngine {
                                         let visibleGroupH = fullGroupH * grp.expandAnim
                                         let groupBottom = contentY + visibleGroupH
                                         let groupClip = cui3d_core_v4_t(
-                                            x: max(0.0, m.panel_x + 2.0),
+                                            x: max(0.0, mList.panel_x + 2.0),
                                             y: effectiveListTop,
-                                            z: min(vw, m.panel_x + m.panel_w - 2.0),
-                                            w: min(m.list_bottom, groupBottom)
+                                            z: min(vw, mList.panel_x + mList.panel_w - 2.0),
+                                            w: min(mList.list_bottom, groupBottom)
                                         )
                                         for row in grp.rows {
+                                            let rowStartY = contentY
                                             let sessIdx: Int32 = row.item.liveSessionIndex.map(Int32.init) ?? -1
                                             contentY = row.title.withCString { tPtr in
                                                 row.subtitle.withCString { sPtr in
@@ -588,7 +820,7 @@ extension PureGpuDesktopEngine {
                                                             hitBuf.baseAddress, hitCap,
                                                             a11yBuf.baseAddress, a11yCap,
                                                             utf8Buf.baseAddress, utf8Cap,
-                                                            m, pal, groupClip, groupBottom, contentY,
+                                                            mList, pal, groupClip, groupBottom, contentY,
                                                             sessIdx, row.hash,
                                                             UInt32(row.item.urgency.rawValue),
                                                             row.selected ? 1 : 0, row.hovered ? 1 : 0,
@@ -596,6 +828,25 @@ extension PureGpuDesktopEngine {
                                                             tPtr, strlen(tPtr), sPtr, strlen(sPtr), bPtr, strlen(bPtr)
                                                         )
                                                     }
+                                                }
+                                            }
+                                            let rRect = CGRect(x: CGFloat(m.inner_x + 6.0), y: CGFloat(rowStartY), width: CGFloat(rowW), height: 38.0)
+                                            sidebarErgo.sessionRowRects[row.item.id] = rRect
+                                            if rowStartY + 38.0 >= effectiveListTop && rowStartY <= min(mList.list_bottom, groupBottom) && grp.expandAnim > 0.75 {
+                                                let isBtnAct: UInt32 = (currentHoveredHit == .ergoRowOverflowBtn(row.item.id) || sidebarErgo.overflowSessionId == row.item.id) ? 1 : 0
+                                                sidebarErgo.renameDraft.withCString { dPtr in
+                                                    cui3d_desktop_bridge_ergo_emit_row_decor(
+                                                        &cur, &hdr,
+                                                        slabBuf.baseAddress, slabCap,
+                                                        runBuf.baseAddress, runCap,
+                                                        hitBuf.baseAddress, hitCap,
+                                                        a11yBuf.baseAddress, a11yCap,
+                                                        utf8Buf.baseAddress, utf8Cap,
+                                                        pal, cui3d_core_v4_t(x: m.inner_x + 6.0, y: rowStartY, z: rowW, w: 38.0),
+                                                        groupClip, m.vis_alpha, row.hash,
+                                                        row.unread ? 1 : 0, row.showOverflowBtn ? 1 : 0, isBtnAct,
+                                                        row.isRenaming ? 1 : 0, dPtr, strlen(dPtr), renameDraftW, winAct
+                                                    )
                                                 }
                                             }
                                         }
@@ -619,7 +870,7 @@ extension PureGpuDesktopEngine {
                                             hitBuf.baseAddress, hitCap,
                                             a11yBuf.baseAddress, a11yCap,
                                             utf8Buf.baseAddress, utf8Cap,
-                                            m, pal, vw, fullClipV4,
+                                            mList, pal, vw, fullClipV4,
                                             minimalChatSidebar.scrollY,
                                             minimalChatSidebar.maxScrollY,
                                             totalContentH,
@@ -683,7 +934,7 @@ extension PureGpuDesktopEngine {
                 switch h.target_kind {
                 case CUI3D_CORE_HIT_SIDEBAR_NAV:
                     return .minimalSidebarNav(Int(h.target_index))
-                case CUI3D_CORE_HIT_SIDEBAR_TRIAGE:
+                case CUI3D_CORE_HIT_SIDEBAR_TRIAGE, CUI3D_HIT_ERGO_TRIAGE6:
                     return .minimalSidebarTriage(Int(h.target_index))
                 case CUI3D_CORE_HIT_SIDEBAR_REPO_TOGGLE:
                     guard let rid = repoHashToId[h.target_id_hash] else { return nil }
@@ -698,6 +949,9 @@ extension PureGpuDesktopEngine {
                     return .minimalSidebarThemeCycle
                 case CUI3D_CORE_HIT_SIDEBAR_RESIZE_SASH:
                     return .minimalSidebarResizeSash
+                case CUI3D_HIT_ERGO_ROW_MENU_BTN:
+                    guard let sid = allSessionHashToId[h.target_id_hash] else { return nil }
+                    return .ergoRowOverflowBtn(sid)
                 default:
                     return nil
                 }
@@ -706,10 +960,48 @@ extension PureGpuDesktopEngine {
                 registerHit(target, h.rect.x, h.rect.y, h.rect.z, h.rect.w, role, lbl)
             }
         }
+        if hdr.has_input_airlock != 0 && hdr.input_airlock.node_slot == 2 {
+            sidebarErgo.renameAirlockRect = CGRect(
+                x: CGFloat(hdr.input_airlock.x_pt), y: CGFloat(hdr.input_airlock.y_pt),
+                width: CGFloat(hdr.input_airlock.w_pt), height: CGFloat(hdr.input_airlock.h_pt)
+            )
+        }
 
-        // ---- Wave C11: Compact 2-Tab Switch (`Threads` | `Files`) + Coax File Tree Content ----
+        // ---- Compact 2-Tab Switch (`Threads` | `Files`) or In-Place Workbench Mode List ----
         let sbPanelClip = SIMD4<Float>(max(0.0, m.panel_x), m.panel_y, min(vw, m.panel_x + m.panel_w), m.panel_y + m.panel_h)
-        let tabY = m.list_top
+        let listClip = SIMD4<Float>(max(0.0, m.panel_x + 2.0), effectiveListTop, min(vw, m.panel_x + m.panel_w - 2.0), m.list_bottom)
+        if sidebarErgo.workspaceMode == .workbench {
+            pushText(
+                "Workbench tasks · \(max(tbenchWorkbench.catalog.tasks.count, 15))",
+                m.inner_x + 4, tabBarY + 16.0, .monoStat,
+                ZeronDark.withAlpha(ZeronDark.accent, m.vis_alpha), sbPanelClip, 0
+            )
+            var wy = effectiveListTop
+            for (ti, task) in tbenchWorkbench.catalog.tasks.prefix(8).enumerated() {
+                if wy + 34.0 > m.list_bottom { break }
+                let tHov = (currentHoveredHit == .tbenchTaskRow(ti))
+                pushSlab(
+                    m.inner_x, wy, m.inner_w, 32.0, listClip,
+                    ZeronDark.withAlpha(tHov ? ZeronDark.hoverWash : ZeronDark.surfaceBase, m.vis_alpha),
+                    ZeronDark.withAlpha(tHov ? ZeronDark.accent : ZeronDark.borderSubtle, m.vis_alpha),
+                    6, 0, tHov ? 0.14 : 0, 12, 0, 0, 0.55, 0
+                )
+                let slugLbl = truncateSidebarLabel(task.slug, maxWidth: max(80.0, m.inner_w - 54.0), style: .sansSmall)
+                pushText(slugLbl, m.inner_x + 10.0, wy + 15.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textPrimary, m.vis_alpha), listClip, 0)
+                pushText(task.domain, m.inner_x + 10.0, wy + 27.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, m.vis_alpha), listClip, 0)
+                let stLbl = (task.warmStatus == .warm) ? "WARM" : "COLD"
+                let stW = atlas.measureWidth(stLbl, style: .monoStat)
+                pushText(
+                    stLbl, m.inner_x + m.inner_w - 8.0 - stW, wy + 16.0, .monoStat,
+                    ZeronDark.withAlpha(task.warmStatus == .warm ? ZeronDark.success : ZeronDark.textDisabled, m.vis_alpha), listClip, 0
+                )
+                registerHit(.tbenchTaskRow(ti), m.inner_x, wy, m.inner_w, 32.0, .button, "Run \(task.slug)")
+                wy += 36.0
+            }
+            return
+        }
+
+        let tabY = tabBarY
         let tabH: Float = 24.0
         let tabGap: Float = 4.0
         let tabW = max(48.0, floor((m.inner_w - tabGap) * 0.5))
@@ -747,11 +1039,10 @@ extension PureGpuDesktopEngine {
         }
 
         if minimalChatSidebar.activeTab == .files {
-            // Subtle workspace rollup badge in the triage bar slot when Files tab is active
-            let statusLine = "CoW tree · \(zeronSuite.ftEntries.count) nodes"
-            pushText(statusLine, m.inner_x + 4, m.list_top - 14.0, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, m.vis_alpha), sbPanelClip, 0)
+            var mFiles = m
+            mFiles.list_top = effectiveListTop
             renderZeronFileTreeSidebarContent(
-                m: m,
+                m: mFiles,
                 pal: pal,
                 vw: vw,
                 listTopY: effectiveListTop,

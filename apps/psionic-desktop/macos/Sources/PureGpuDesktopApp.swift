@@ -114,6 +114,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     let airlockEditor = AirlockFieldEditor(frame: .zero)
     private var lastFrameTimestamp: CFTimeInterval = CACurrentMediaTime()
     private var trackingAreaRef: NSTrackingArea?
+    private var idleSettledFrames: Int = 0
+
+    func wakeMetalLoop() {
+        idleSettledFrames = 0
+        if metalView.isPaused {
+            lastFrameTimestamp = CACurrentMediaTime()
+            metalView.isPaused = false
+        }
+    }
 
     init?(frame frameRect: NSRect, dpr: CGFloat) {
         guard let eng = PureGpuDesktopEngine(dpr: dpr) else { return nil }
@@ -285,18 +294,21 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        wakeMetalLoop()
         let pt = convert(event.locationInWindow, from: nil)
         engine.handleMouseMoved(at: pt)
         updateCursor(for: engine.currentHoveredHit)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        wakeMetalLoop()
         let pt = convert(event.locationInWindow, from: nil)
         engine.handleMouseMoved(at: pt)
         updateCursor(for: engine.currentHoveredHit)
     }
 
     override func mouseDown(with event: NSEvent) {
+        wakeMetalLoop()
         let pt = convert(event.locationInWindow, from: nil)
         let hit = engine.handleMouseDown(at: pt)
         updateCursor(for: hit)
@@ -332,6 +344,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        wakeMetalLoop()
         let pt = convert(event.locationInWindow, from: nil)
         let prevComposer = engine.composerText
         let hit = engine.handleMouseUp(at: pt)
@@ -347,6 +360,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        wakeMetalLoop()
         let pt = convert(event.locationInWindow, from: nil)
         let mult: Float = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
         engine.handleScroll(
@@ -376,6 +390,12 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
+        wakeMetalLoop()
+        if engine.activeScreen == .minimalChat && engine.sidebarErgo.renamingSessionId != nil {
+            if engine.handleInlineRenameKeyDown(keyCode: event.keyCode, characters: event.characters) {
+                return
+            }
+        }
         if engine.activeScreen == .minimalChat && engine.zeronSuite.cmdOpen {
             switch event.keyCode {
             case 126: // Up arrow
@@ -441,6 +461,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        wakeMetalLoop()
         if engine.activeScreen == .onboarding {
             if !event.modifierFlags.contains(.command) {
                 if event.keyCode == 49 || event.keyCode == 124 {
@@ -478,6 +499,19 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             return true
         }
         if event.keyCode == 53 {
+            if engine.activeScreen == .minimalChat && engine.sidebarErgo.renamingSessionId != nil {
+                engine.cancelInlineRename()
+                return true
+            }
+            if engine.activeScreen == .minimalChat && engine.sidebarErgo.overflowSessionId != nil {
+                engine.dismissRowOverflowMenu()
+                return true
+            }
+            if engine.activeScreen == .minimalChat && engine.sidebarErgo.settingsOpen {
+                engine.sidebarErgo.settingsOpen = false
+                engine.sidebarErgo.settingsSubnavRect = .zero
+                return true
+            }
             if engine.activeScreen == .minimalChat && engine.zeronSuite.cmdOpen {
                 engine.closeCommandPalette()
                 return true
@@ -522,12 +556,28 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             return false
         case "\\":
             if engine.activeScreen == .minimalChat {
-                engine.minimalChatSidebar.isOpen.toggle()
+                engine.cycleSidebarOpenMode()
                 return true
             }
             if engine.liveZeratulEnabled {
                 engine.showRightSidebar.toggle()
                 return true
+            }
+            return false
+        case ",":
+            if engine.activeScreen == .minimalChat {
+                engine.toggleSettingsSubnav()
+                return true
+            }
+            return false
+        case "[":
+            if engine.activeScreen == .minimalChat {
+                return engine.navigateSessionHistoryBack()
+            }
+            return false
+        case "]":
+            if engine.activeScreen == .minimalChat {
+                return engine.navigateSessionHistoryForward()
             }
             return false
         case "r":
@@ -726,6 +776,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         cmd.present(drawable)
         cmd.commit()
         syncAirlockFrame()
+        // 0% idle GPU static-frame pause (`GPU_DIRTY_STATIC_PAUSE_ELIGIBLE`, #15118)
+        if engine.lastStaticPauseEligible {
+            idleSettledFrames += 1
+            if idleSettledFrames >= 4 {
+                mtkView.isPaused = true
+            }
+        } else {
+            idleSettledFrames = 0
+        }
     }
 }
 
@@ -806,6 +865,20 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
         }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        gpuViewRef?.engine.windowIsActive = true
+        gpuViewRef?.wakeMetalLoop()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        gpuViewRef?.engine.windowIsActive = false
+        gpuViewRef?.wakeMetalLoop()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        gpuViewRef?.wakeMetalLoop()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         gpuViewRef?.engine.shutdownLiveZeratul()
     }
@@ -868,6 +941,7 @@ struct SelfTestReceipt: Codable {
     let minimalSidebarVerified: Bool
     let fenixSandboxVerified: Bool
     let zeronSuiteVerified: Bool
+    let sidebarErgonomicsVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -998,6 +1072,8 @@ private func runSelfTest(args: [String]) -> Int32 {
     // Strictly prohibited activation policy: 0 Dock bounce, 0 focus stealing, 0 audio!
     _ = NSApplication.shared
     NSApplication.shared.setActivationPolicy(.prohibited)
+    PureGpuSidebarErgonomicsState.suppressDefaultPersistence = true
+    defer { PureGpuSidebarErgonomicsState.suppressDefaultPersistence = false }
 
     var outPng = ""
     var outDarklitPng = ""
@@ -1012,6 +1088,10 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outFileTreePng = ""
     var outDiffViewerPng = ""
     var outSplitPanesPng = ""
+    var outC12IconRailPng = ""
+    var outC12HoverPeekPng = ""
+    var outC12RowMenuPng = ""
+    var outC12SettingsSubnavPng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -1042,6 +1122,14 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outDiffViewerPng = args[idx + 1]; idx += 1 }
         case "--out-split-panes-png":
             if idx + 1 < args.count { outSplitPanesPng = args[idx + 1]; idx += 1 }
+        case "--out-c12-icon-rail-png":
+            if idx + 1 < args.count { outC12IconRailPng = args[idx + 1]; idx += 1 }
+        case "--out-c12-hover-peek-png":
+            if idx + 1 < args.count { outC12HoverPeekPng = args[idx + 1]; idx += 1 }
+        case "--out-c12-row-menu-png":
+            if idx + 1 < args.count { outC12RowMenuPng = args[idx + 1]; idx += 1 }
+        case "--out-c12-settings-subnav-png":
+            if idx + 1 < args.count { outC12SettingsSubnavPng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1476,8 +1564,11 @@ private func runSelfTest(args: [String]) -> Int32 {
         if !outMinimalChatPng.isEmpty, let mcRender {
             try? writeBGRA8ToPNG(rawBGRA: mcRender.rawBGRA, widthPx: mcRender.widthPx, heightPx: mcRender.heightPx, outPath: outMinimalChatPng)
         }
-        // Verify Pure-GPU Left Sidebar: rendered hit targets, triage filter, repo collapse/expand, row select, and collapse/re-expand toggle
+        // Verify Pure-GPU Left Sidebar: rendered hit targets, 6-state triage filter, repo collapse/expand, row select, and 3-state open cycle
         do {
+            let tmpSbLayout = FileManager.default.temporaryDirectory.appendingPathComponent("psionic-sb-test-\(UUID().uuidString).json").path
+            mcEng.sidebarErgo.layoutPathOverride = tmpSbLayout
+            defer { try? FileManager.default.removeItem(atPath: tmpSbLayout) }
             let sbOuterOk = mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim > 0.95 && mcEng.minimalChatSidebar.sidebarOuterRect.width >= 216
             let reviewTabRect = mcEng.rect(for: .minimalSidebarTriage(2))
             var triageOk = false
@@ -1486,7 +1577,7 @@ private func runSelfTest(args: [String]) -> Int32 {
                 mcEng.handleMouseDown(at: pt)
                 mcEng.handleMouseUp(at: pt)
                 _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 3)
-                let switchedToReview = (mcEng.minimalChatSidebar.triageFilter == .review)
+                let switchedToReview = (mcEng.minimalChatSidebar.triageFilter == .readyForReview)
                 let allTabRect = mcEng.rect(for: .minimalSidebarTriage(0))
                 if !allTabRect.isEmpty {
                     let ptAll = CGPoint(x: allTabRect.midX, y: allTabRect.midY)
@@ -1521,14 +1612,21 @@ private func runSelfTest(args: [String]) -> Int32 {
             var toggleSlideOk = false
             if !togRect.isEmpty {
                 let pt = CGPoint(x: togRect.midX, y: togRect.midY)
+                // Expanded -> Rail (60pt)
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 12)
+                let inRail = (mcEng.sidebarErgo.openMode == .rail) && (abs(mcEng.minimalChatSidebar.sidebarOuterRect.width - 60.0) < 1.0)
+                // Rail -> Hidden (0pt)
                 mcEng.handleMouseDown(at: pt)
                 mcEng.handleMouseUp(at: pt)
                 _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 35)
-                let slidClosed = !mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim < 0.05
+                let slidClosed = (mcEng.sidebarErgo.openMode == .hidden) && !mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim < 0.05
+                // Hidden -> Expanded
                 mcEng.handleMouseDown(at: pt)
                 mcEng.handleMouseUp(at: pt)
                 _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 35)
-                toggleSlideOk = slidClosed && mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim > 0.95
+                toggleSlideOk = inRail && slidClosed && (mcEng.sidebarErgo.openMode == .expanded) && mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim > 0.95
             }
             minimalSidebarOk = sbOuterOk && triageOk && repoToggleOk && rowSelectOk && toggleSlideOk
         }
@@ -1961,6 +2059,236 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeronSuiteOk = cmdPaletteOk && fileTreeOk && diffViewerOk && splitPanesOk && tailStreamOk
     }
 
+    // 3g. Verify Wave C12 (#15118) Complete Pure-GPU Left Sidebar Ergonomics
+    var sidebarErgonomicsOk = false
+    if let eEng = PureGpuDesktopEngine(dpr: dpr) {
+        let tmpLayoutPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-c12-layout-\(UUID().uuidString).json").path
+        defer { try? FileManager.default.removeItem(atPath: tmpLayoutPath) }
+        eEng.sidebarErgo.layoutPathOverride = tmpLayoutPath
+        eEng.windowTrafficLightsInsetPt = 68
+        eEng.enterMinimalChat(mode: .demo, startDemoScript: false)
+        eEng.appendMinimalUserMessage("Verify Wave C12 Pure-GPU Left Sidebar Ergonomics across all 6 Coax #authority subsystems.")
+        eEng.appendZeratulCodeShowcaseReply(forPrompt: "Verify Wave C12 Pure-GPU Left Sidebar Ergonomics across all 6 Coax #authority subsystems.")
+        eEng.fastForwardMinimalChatDemoForSnapshot()
+        _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 12)
+
+        // (1) 3-State Open Cycle (Expanded -> Rail -> Hidden -> Expanded) + 8pt Hover-Peek (0 chat shift!)
+        let togR = eEng.rect(for: .minimalSidebarToggle)
+        var cycleAndPeekOk = false
+        if !togR.isEmpty {
+            let tpt = CGPoint(x: togR.midX, y: togR.midY)
+            // Expanded -> Rail (60pt)
+            eEng.handleMouseDown(at: tpt); eEng.handleMouseUp(at: tpt)
+            let railRender = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 10)
+            let railCol = cui3d_desktop_bridge_ergo_canvas_col(Float(viewport.width), eEng.sidebarErgo.openMode.rawValue, eEng.minimalChatSidebar.widthPt, 1.0, 740.0)
+            let railOk = (eEng.sidebarErgo.openMode == .rail) && (abs(eEng.minimalChatSidebar.sidebarOuterRect.width - 60.0) < 1.0) && (railCol.canvas_left == 68.0) && (railRender != nil)
+            if !outC12IconRailPng.isEmpty, let railRender {
+                try? writeBGRA8ToPNG(rawBGRA: railRender.rawBGRA, widthPx: railRender.widthPx, heightPx: railRender.heightPx, outPath: outC12IconRailPng)
+            }
+
+            // Rail -> Hidden (0pt)
+            eEng.handleMouseDown(at: tpt); eEng.handleMouseUp(at: tpt)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 20)
+            let hiddenColBeforePeek = cui3d_desktop_bridge_ergo_canvas_col(Float(viewport.width), eEng.sidebarErgo.openMode.rawValue, eEng.minimalChatSidebar.widthPt, eEng.effectiveSidebarOpenAnimForReservation(), 740.0)
+
+            // 8pt Left-Edge Hover-Peek while Hidden -> drawer floats over chat, chat colX UNCHANGED!
+            eEng.handleMouseMoved(at: CGPoint(x: 4.0, y: 200.0))
+            let peekRender = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            let hiddenColWhilePeeking = cui3d_desktop_bridge_ergo_canvas_col(Float(viewport.width), eEng.sidebarErgo.openMode.rawValue, eEng.minimalChatSidebar.widthPt, eEng.effectiveSidebarOpenAnimForReservation(), 740.0)
+            let peekEnteredOk = eEng.sidebarErgo.isPeeking && (eEng.sidebarErgo.peekAnim > 0.95) &&
+                (hiddenColBeforePeek.col_x == hiddenColWhilePeeking.col_x) && (hiddenColWhilePeeking.canvas_left == 0.0) && (peekRender != nil)
+            if !outC12HoverPeekPng.isEmpty, let peekRender {
+                try? writeBGRA8ToPNG(rawBGRA: peekRender.rawBGRA, widthPx: peekRender.widthPx, heightPx: peekRender.heightPx, outPath: outC12HoverPeekPng)
+            }
+            // Exit hover-peek cleanly
+            eEng.handleMouseMoved(at: CGPoint(x: 420.0, y: 200.0))
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 30)
+            let peekExitedOk = !eEng.sidebarErgo.isPeeking && (eEng.sidebarErgo.peekAnim < 0.05)
+
+            // Hidden -> Expanded
+            eEng.handleMouseDown(at: tpt); eEng.handleMouseUp(at: tpt)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 35)
+            cycleAndPeekOk = railOk && peekEnteredOk && peekExitedOk && (eEng.sidebarErgo.openMode == .expanded) && (eEng.minimalChatSidebar.openAnim > 0.95)
+        }
+
+        // (2) < / > Session History Navigation
+        eEng.selectMockSidebarSession(id: "mock-oa-fenix")
+        eEng.selectMockSidebarSession(id: "mock-oa-tbench")
+        _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+        let canBackBefore = cui3d_desktop_bridge_ergo_history_can_back(&eEng.sidebarErgo.historyStack) == 1
+        let backR = eEng.rect(for: .ergoHistoryBack)
+        let fwdR = eEng.rect(for: .ergoHistoryForward)
+        var historyOk = false
+        if canBackBefore && !backR.isEmpty && !fwdR.isEmpty {
+            let bpt = CGPoint(x: backR.midX, y: backR.midY)
+            eEng.handleMouseDown(at: bpt); eEng.handleMouseUp(at: bpt)
+            let wentBack = (eEng.minimalChatSidebar.selectedMockSessionId == "mock-oa-fenix")
+            let fpt = CGPoint(x: fwdR.midX, y: fwdR.midY)
+            eEng.handleMouseDown(at: fpt); eEng.handleMouseUp(at: fpt)
+            let wentFwd = (eEng.minimalChatSidebar.selectedMockSessionId == "mock-oa-tbench")
+            historyOk = wentBack && wentFwd
+        }
+
+        // (3) Mode Switcher (Chat -> Code -> Workbench -> Chat)
+        let codeModeR = eEng.rect(for: .ergoModeSwitch(1))
+        let workModeR = eEng.rect(for: .ergoModeSwitch(2))
+        let chatModeR = eEng.rect(for: .ergoModeSwitch(0))
+        var modeSwitchOk = false
+        if !codeModeR.isEmpty && !workModeR.isEmpty && !chatModeR.isEmpty {
+            eEng.handleMouseDown(at: CGPoint(x: codeModeR.midX, y: codeModeR.midY))
+            eEng.handleMouseUp(at: CGPoint(x: codeModeR.midX, y: codeModeR.midY))
+            let isCode = (eEng.sidebarErgo.workspaceMode == .code && eEng.minimalChatSidebar.activeTab == .files)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+
+            eEng.handleMouseDown(at: CGPoint(x: workModeR.midX, y: workModeR.midY))
+            eEng.handleMouseUp(at: CGPoint(x: workModeR.midX, y: workModeR.midY))
+            let isWork = (eEng.sidebarErgo.workspaceMode == .workbench)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+
+            eEng.handleMouseDown(at: CGPoint(x: chatModeR.midX, y: chatModeR.midY))
+            eEng.handleMouseUp(at: CGPoint(x: chatModeR.midX, y: chatModeR.midY))
+            let isChat = (eEng.sidebarErgo.workspaceMode == .chat && eEng.minimalChatSidebar.activeTab == .threads)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+            modeSwitchOk = isCode && isWork && isChat
+        }
+
+        // (4) Full 6-State Triage Filter + Search Nav Row -> Command Palette
+        var triage6Ok = true
+        for fi in [1, 2, 3, 4, 5, 0] {
+            let r = eEng.rect(for: .minimalSidebarTriage(fi))
+            if r.isEmpty {
+                triage6Ok = false
+                break
+            }
+            let pt = CGPoint(x: r.midX, y: r.midY)
+            eEng.handleMouseDown(at: pt); eEng.handleMouseUp(at: pt)
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+            if eEng.minimalChatSidebar.triageFilter.rawValue != fi {
+                triage6Ok = false
+                break
+            }
+        }
+        let searchNavR = eEng.rect(for: .minimalSidebarNav(1))
+        var searchNavOk = false
+        if !searchNavR.isEmpty {
+            let spt = CGPoint(x: searchNavR.midX, y: searchNavR.midY)
+            eEng.handleMouseDown(at: spt); eEng.handleMouseUp(at: spt)
+            searchNavOk = eEng.zeronSuite.cmdOpen
+            eEng.closeCommandPalette()
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+        }
+
+        // (5) Per-Row Hover Overflow Menu (...) -> PNG + Pin, Rename (InputAirlock), Archive, Delete
+        // Keep unread dot visible on mock-psi-zealot and hover mock-oa-fenix to reveal its `...` button
+        eEng.sidebarErgo.unreadSessionIds.insert("mock-oa-tbench")
+        eEng.sidebarErgo.unreadSessionIds.insert("mock-psi-zealot")
+        let fenixRowR = eEng.rect(for: .minimalSidebarMockRow("mock-oa-fenix"))
+        var rowMenuOk = false
+        if !fenixRowR.isEmpty {
+            eEng.handleMouseMoved(at: CGPoint(x: fenixRowR.midX, y: fenixRowR.midY))
+            _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 2)
+            let dotsR = eEng.rect(for: .ergoRowOverflowBtn("mock-oa-fenix"))
+            if !dotsR.isEmpty {
+                let dpt = CGPoint(x: dotsR.midX, y: dotsR.midY)
+                eEng.handleMouseDown(at: dpt); eEng.handleMouseUp(at: dpt)
+                let menuRender = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 3)
+                if !outC12RowMenuPng.isEmpty, let menuRender {
+                    try? writeBGRA8ToPNG(rawBGRA: menuRender.rawBGRA, widthPx: menuRender.widthPx, heightPx: menuRender.heightPx, outPath: outC12RowMenuPng)
+                }
+                // Click Pin (action 1)
+                let pinActR = eEng.rect(for: .ergoRowOverflowAct(1, "mock-oa-fenix"))
+                if !pinActR.isEmpty {
+                    let ppt = CGPoint(x: pinActR.midX, y: pinActR.midY)
+                    eEng.handleMouseDown(at: ppt); eEng.handleMouseUp(at: ppt)
+                }
+                let pinnedOk = eEng.sidebarErgo.pinnedSessionIds.contains("mock-oa-fenix")
+                // Open Rename (action 0) -> verify InputAirlockRect + type + commit
+                eEng.handleRowOverflowAction(0, sessionId: "mock-oa-fenix")
+                let renameAirOk = (eEng.sidebarErgo.renamingSessionId == "mock-oa-fenix") && !eEng.sidebarErgo.renameAirlockRect.isEmpty
+                eEng.sidebarErgo.renameDraft = "Fenix CoW Sync v2"
+                _ = eEng.handleInlineRenameKeyDown(keyCode: 36, characters: "\n")
+                let renamedOk = (eEng.sidebarErgo.renamedTitles["mock-oa-fenix"] == "Fenix CoW Sync v2") && (eEng.sidebarErgo.renamingSessionId == nil)
+                // Archive (action 2) -> verify hidden from All, visible in Archived=5
+                eEng.handleRowOverflowAction(2, sessionId: "mock-oa-metal")
+                let archOk = eEng.sidebarErgo.archivedSessionIds.contains("mock-oa-metal") &&
+                    (cui3d_desktop_bridge_ergo_triage6_matches(CUI3D_TRIAGE6_ALL, CUI3D_CORE_URGENCY_IDLE, 1) == 0) &&
+                    (cui3d_desktop_bridge_ergo_triage6_matches(CUI3D_TRIAGE6_ARCHIVED, CUI3D_CORE_URGENCY_IDLE, 1) == 1)
+                // Delete (action 3) -> verify removed from mockGroups
+                eEng.handleRowOverflowAction(3, sessionId: "mock-mob-cow")
+                let deletedOk = eEng.sidebarErgo.deletedSessionIds.contains("mock-mob-cow") &&
+                    !eEng.minimalChatSidebar.mockGroups.flatMap({ $0.items }).contains(where: { $0.id == "mock-mob-cow" })
+                rowMenuOk = (menuRender != nil) && pinnedOk && renameAirOk && renamedOk && archOk && deletedOk
+            }
+        }
+
+        // (6) layout.json Round-Trip Persistence + Inactive-Window Dimming + Static-Pause Eligibility
+        eEng.minimalChatSidebar.widthPt = 292.0
+        let savedSnap = eEng.sidebarErgo.makeSnapshot(sidebar: eEng.minimalChatSidebar)
+        let savedOk = eEng.sidebarErgo.saveLayoutAtomicSync(snapshot: savedSnap, to: tmpLayoutPath)
+        let loadedSnap = eEng.sidebarErgo.loadLayoutFastSync()
+        let layoutRoundTripOk = savedOk &&
+            loadedSnap != nil &&
+            abs((loadedSnap?.widthPt ?? 0) - 292.0) < 0.1 &&
+            loadedSnap?.renamedTitles["mock-oa-fenix"] == "Fenix CoW Sync v2" &&
+            loadedSnap?.pinnedIds.contains("mock-oa-fenix") == true &&
+            loadedSnap?.archivedIds.contains("mock-oa-metal") == true
+        eEng.minimalChatSidebar.widthPt = 256.0
+
+        // Inactive-window dimming (`0.72` alpha) & static-pause eligibility (`GPU_DIRTY_STATIC_PAUSE_ELIGIBLE`)
+        eEng.windowIsActive = false
+        let dimmedCol = eEng.dimForWindowActive(SIMD4<Float>(0.42, 0.76, 0.85, 1.0))
+        let inactiveDimOk = abs(dimmedCol.w - 0.72) < 0.002
+        eEng.windowIsActive = true
+        // When openMode == .rail and all springs/streams settled, no working spinner is visible -> staticPauseEligible == true!
+        eEng.setSidebarOpenMode(.rail, persist: false)
+        _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 35)
+        let staticPauseOk = eEng.lastStaticPauseEligible && (eEng.lastDirtyFlags == UInt32(CUI3D_DIRTY_STATIC_PAUSE_ELIGIBLE))
+        eEng.setSidebarOpenMode(.expanded, persist: false)
+        _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 35)
+
+        // (7) Secondary Settings 220pt Inner Sub-Nav (`⌘,`) + Section Switch + <700pt Narrow Drawer Peek >= 48pt
+        eEng.toggleSettingsSubnav()
+        _ = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        let localStackSecR = eEng.rect(for: .ergoSettingsItem(1))
+        var settingsSecSwitched = false
+        if !localStackSecR.isEmpty {
+            let spt = CGPoint(x: localStackSecR.midX, y: localStackSecR.midY)
+            eEng.handleMouseDown(at: spt); eEng.handleMouseUp(at: spt)
+            settingsSecSwitched = (eEng.sidebarErgo.settingsSection == .localStack)
+        }
+        let settingsRender = renderOffscreenTexture(engine: eEng, viewportPt: viewport, dpr: dpr, frames: 4)
+        if !outC12SettingsSubnavPng.isEmpty, let settingsRender {
+            try? writeBGRA8ToPNG(rawBGRA: settingsRender.rawBGRA, widthPx: settingsRender.widthPx, heightPx: settingsRender.heightPx, outPath: outC12SettingsSubnavPng)
+        }
+        let settingsOk = eEng.sidebarErgo.settingsOpen &&
+            abs(eEng.sidebarErgo.settingsSubnavRect.width - CGFloat(CUI3D_SETTINGS_SUBNAV_WIDTH_PT)) < 1.0 &&
+            settingsSecSwitched && (settingsRender != nil)
+
+        // Narrow <700pt mobile slide-over drawer geometry (`rightPeek >= 48 pt`)
+        let narrowDr600 = cui3d_desktop_bridge_ergo_narrow_drawer_rect(600.0, 800.0, 38.0, 1.0)
+        let narrowDr360 = cui3d_desktop_bridge_ergo_narrow_drawer_rect(360.0, 740.0, 38.0, 1.0)
+        let narrowDrawerOk = (narrowDr600.z == 288.0) && ((600.0 - narrowDr600.z) >= 48.0) &&
+            ((360.0 - narrowDr360.z) >= 48.0) &&
+            (cui3d_desktop_bridge_ergo_reserved_width(600.0, CUI3D_SIDEBAR_OPEN_EXPANDED, 256.0, 1.0) == 0.0)
+
+        sidebarErgonomicsOk = cycleAndPeekOk &&
+            historyOk &&
+            modeSwitchOk &&
+            triage6Ok &&
+            searchNavOk &&
+            rowMenuOk &&
+            layoutRoundTripOk &&
+            inactiveDimOk &&
+            staticPauseOk &&
+            settingsOk &&
+            narrowDrawerOk
+        if !sidebarErgonomicsOk {
+            let msg = "C12 self-test failure breakdown: cycleAndPeek=\(cycleAndPeekOk) history=\(historyOk) modeSwitch=\(modeSwitchOk) triage6=\(triage6Ok) searchNav=\(searchNavOk) rowMenu=\(rowMenuOk) layoutRoundTrip=\(layoutRoundTripOk) inactiveDim=\(inactiveDimOk) staticPause=\(staticPauseOk) settings=\(settingsOk) narrowDrawer=\(narrowDrawerOk)\n"
+            FileHandle.standardError.write(Data(msg.utf8))
+        }
+    }
+
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
     var brightInk = 0
@@ -2047,7 +2375,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         minimalChatOk &&
         minimalSidebarOk &&
         fenixOk &&
-        zeronSuiteOk
+        zeronSuiteOk &&
+        sidebarErgonomicsOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -2072,6 +2401,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         minimalSidebarVerified: minimalSidebarOk,
         fenixSandboxVerified: fenixOk,
         zeronSuiteVerified: zeronSuiteOk,
+        sidebarErgonomicsVerified: sidebarErgonomicsOk,
         telemetry: snap
     )
 
