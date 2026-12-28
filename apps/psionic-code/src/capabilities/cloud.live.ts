@@ -16,6 +16,7 @@ import {
 import { decodeMirrorBase64Url } from "@openagentsinc/shared/cloud-mirror.ts"
 import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
+  createLiveSetupAuthControlAdapter,
   loadValidOpenAgentsAuth,
   readStoredOpenAgentsAuth,
   resolveOpenAgentsOrigin,
@@ -1120,6 +1121,10 @@ export const cloudCapabilities: CloudCapabilities = {
 
   warmCloudHttpsConnectionBestEffort(endpoint) {
     warmCloudHttpsConnectionImpl(endpoint)
+  },
+
+  createSetupAuthControlAdapter(options) {
+    return createLiveSetupAuthControlAdapter(options)
   }
 }
 

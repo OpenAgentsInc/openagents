@@ -93,6 +93,21 @@ import {
   createMobileClientMcpBroker,
   type MobileClientMcpBroker
 } from "./mobileClientMcp.ts"
+import type { SetupAuthControlAdapter } from "../protocol/setupAuthSchemas.ts"
+import {
+  AuthSetupControlService,
+  handleSetupAndAuthRoutesEffect,
+  makeSetupAndAuthControlLayer,
+  type AuthSetupControlServiceShape
+} from "./authSetupRoutes.ts"
+import {
+  LocalModelQuickstartEngine,
+  handleLocalModelsRoutesEffect,
+  makeLocalModelsControlLayer,
+  type LocalModelQuickstartEngineShape,
+  type MakeLocalModelQuickstartEngineOptions
+} from "./localModelsRoutes.ts"
+import { SetupControlService, type SetupControlServiceShape } from "./setupRoutes.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -161,6 +176,10 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly approveScheduledTask?:
     | ((id: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>)
     | undefined
+  /** Optional injected cloud/BYOK auth adapter (`#15120`, `0` cloud bytes when omitted). */
+  readonly setupAuthAdapter?: SetupAuthControlAdapter | undefined
+  /** Optional local-models quickstart & hardware override options (`#15121`). */
+  readonly localModelsOptions?: MakeLocalModelQuickstartEngineOptions | undefined
 }
 
 export interface ServerFetchHandle {
@@ -177,6 +196,9 @@ export interface ServerFetchHandle {
   readonly pushWatcher: SessionPushWatcherHandle
   readonly mcpUpstreamProxy: UpstreamMcpProxyRegistry
   readonly clientMcp: MobileClientMcpBroker
+  readonly setupService: SetupControlServiceShape
+  readonly authService: AuthSetupControlServiceShape
+  readonly localModelsEngine: LocalModelQuickstartEngineShape
   readonly hasPairedMobileDevices: () => boolean
 }
 
@@ -680,6 +702,33 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const router = Context.get(context, HttpRouter.HttpRouter)
   const host = Context.get(context, SessionHost)
   const feed = Context.get(context, EventFeed)
+  let notifySetupUpdatedRef: (() => Effect.Effect<void>) | undefined
+  const resolvedControlHomeDir =
+    options.localModelsOptions?.homeDir ?? options.externalCatalogHomeDir
+  const localModelsLayer = makeLocalModelsControlLayer({
+    ...(resolvedControlHomeDir !== undefined ? { homeDir: resolvedControlHomeDir } : {}),
+    ...options.localModelsOptions,
+    onSetupUpdatedHook: () =>
+      notifySetupUpdatedRef ? notifySetupUpdatedRef() : Effect.void
+  })
+  const setupAndAuthLayer = makeSetupAndAuthControlLayer({
+    setupAuthAdapter: options.setupAuthAdapter,
+    ...(resolvedControlHomeDir !== undefined ? { homeDir: resolvedControlHomeDir } : {}),
+    externalCatalog
+  })
+  const controlPlanesCtx = yield* Layer.buildWithMemoMap(
+    setupAndAuthLayer.pipe(
+      Layer.provideMerge(localModelsLayer),
+      Layer.provide(Layer.succeed(EventFeed, feed))
+    ),
+    memoMap,
+    scope
+  ).pipe(withoutParentSpan)
+  const setupService = Context.get(controlPlanesCtx, SetupControlService)
+  const authService = Context.get(controlPlanesCtx, AuthSetupControlService)
+  const localModelsEngine = Context.get(controlPlanesCtx, LocalModelQuickstartEngine)
+  notifySetupUpdatedRef = () => setupService.emitSetupUpdated().pipe(Effect.asVoid, Effect.ignore)
+  const fullWebContext = Context.merge(context, controlPlanesCtx)
   const clientMcp = createMobileClientMcpBroker({
     feed,
     defaultTimeoutMs: options.clientMcpDefaultTimeoutMs
@@ -893,6 +942,23 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
 
     const pathname = canonReq.pathname
     const urlObj = new URL(`${canonReq.pathname}${canonReq.search}`, "http://127.0.0.1")
+
+    const setupGuard = {
+      pathname,
+      callerKind,
+      expectedToken: options.token,
+      webController,
+      revokedDeviceIds: () => pairingCoordinator.getRevokedDeviceIds(),
+      corsHeaders: cors
+    }
+    const setupOrAuthRes = yield* handleSetupAndAuthRoutesEffect(setupGuard)
+    if (setupOrAuthRes !== null) return setupOrAuthRes
+
+    const localModelsRes = yield* handleLocalModelsRoutesEffect({
+      ...setupGuard,
+      heartbeatIntervalMs: heartbeatMs
+    })
+    if (localModelsRes !== null) return localModelsRes
 
     // Exact-order authenticated mobile & workbench routes BEFORE `/api/session/:sessionID` router.
     if (/^\/(?:api\/)?host\/resources$/.test(pathname) && req.method === "GET") {
@@ -1175,7 +1241,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     return isMobileCorsOrigin ? HttpServerResponse.setHeaders(routedRes, cors) : routedRes
   })
 
-  const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(fullWebContext))
   const isPublicMobileBootstrapRoute = (pathname: string, method: string, request: Request): boolean => {
     if (method === "OPTIONS") return true
     if (
@@ -1339,6 +1405,9 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     pushWatcher,
     mcpUpstreamProxy,
     clientMcp,
+    setupService,
+    authService,
+    localModelsEngine,
     hasPairedMobileDevices: () => pairingCoordinator.listPairedDevices().length > 0
   } satisfies ServerFetchHandle
 })

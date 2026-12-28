@@ -9,6 +9,8 @@ import type * as Scope from "effect/Scope"
 import type {
   InferenceProviderRegistryShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import type { SetupAuthControlAdapter } from "@openagentsinc/agent/protocol/setupAuthSchemas.ts"
+import type { LiveSetupAuthAdapterOptions } from "@openagentsinc/agent/auth/setupAuthAdapter.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import type {
   EventFeedShape,
@@ -247,6 +249,9 @@ export interface CloudCapabilities {
     readonly model: string
     readonly apiKey?: string | undefined
   }) => void
+  readonly createSetupAuthControlAdapter: (
+    options?: LiveSetupAuthAdapterOptions
+  ) => (SetupAuthControlAdapter & { readonly disposeAttemptsEffect: () => Effect.Effect<void> }) | undefined
 }
 
 export interface AcpSessionDriverFactoryInput {

@@ -97,6 +97,8 @@ export const PsionicPreferences = Schema.Struct({
   todoOverlayMode: Schema.optionalKey(PreferenceTodoOverlayMode),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
+  firstRunSkipped: Schema.optionalKey(Schema.Boolean),
+  hybridOffload: Schema.optionalKey(Schema.Boolean),
   swarmSeeding: Schema.optionalKey(Schema.Boolean),
   strictTools: Schema.optionalKey(Schema.Boolean),
   ignoredModelUpgradeId: Schema.optionalKey(Schema.String)
@@ -241,7 +243,29 @@ export function readStoredPreferencesResult(homeDir: string = os.homedir()): Rea
     }
   }
 
-  const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
+  let normalizedRaw = raw
+  try {
+    const parsedRaw: unknown = JSON.parse(raw)
+    if (typeof parsedRaw === "object" && parsedRaw !== null && !Array.isArray(parsedRaw)) {
+      const rec = parsedRaw as Record<string, unknown>
+      if (rec["mode"] === "hybrid") {
+        normalizedRaw = JSON.stringify({
+          ...rec,
+          mode: "auto",
+          hybridOffload: rec["hybridOffload"] ?? true
+        })
+      } else if (rec["mode"] === "byok") {
+        normalizedRaw = JSON.stringify({
+          ...rec,
+          mode: "cloud"
+        })
+      }
+    }
+  } catch {
+    normalizedRaw = raw
+  }
+
+  const decoded = Schema.decodeOption(PsionicPreferencesJson)(normalizedRaw)
   if (Option.isSome(decoded)) {
     const normalized = normalizeReadPreferences(decoded.value)
     const prefs = cloudCapabilities.cloudEnabled
@@ -353,6 +377,8 @@ interface MutablePreferencesDraft {
   todoOverlayMode?: PreferenceTodoOverlayMode
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
+  firstRunSkipped?: boolean
+  hybridOffload?: boolean
   swarmSeeding?: boolean
   strictTools?: boolean
   ignoredModelUpgradeId?: string
@@ -396,6 +422,8 @@ function buildMergedPreferences(
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const todoOverlayMode = patch.todoOverlayMode ?? existing.todoOverlayMode
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
+  const firstRunSkipped = patch.firstRunSkipped ?? existing.firstRunSkipped
+  const hybridOffload = patch.hybridOffload ?? existing.hybridOffload
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
   const strictTools = patch.strictTools ?? existing.strictTools
   const ignoredModelUpgradeId =
@@ -421,6 +449,8 @@ function buildMergedPreferences(
   if (todoOverlayMode !== undefined) raw.todoOverlayMode = todoOverlayMode
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
+  if (firstRunSkipped !== undefined) raw.firstRunSkipped = firstRunSkipped
+  if (hybridOffload !== undefined) raw.hybridOffload = hybridOffload
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding
   if (strictTools !== undefined) raw.strictTools = strictTools
   if (ignoredModelUpgradeId !== undefined && ignoredModelUpgradeId.length > 0) {

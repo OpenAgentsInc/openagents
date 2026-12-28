@@ -173,5 +173,9 @@ export const cloudCapabilities: CloudCapabilities = {
     return Effect.succeed(undefined)
   },
 
-  warmCloudHttpsConnectionBestEffort() {}
+  warmCloudHttpsConnectionBestEffort() {},
+
+  createSetupAuthControlAdapter() {
+    return undefined
+  }
 }
