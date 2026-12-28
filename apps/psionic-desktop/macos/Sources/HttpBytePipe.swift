@@ -46,6 +46,8 @@ final class HttpBytePipe: @unchecked Sendable {
     private var activeSessionId: String?
     private var sseSession: URLSession?
     private var sseTask: URLSessionDataTask?
+    private var eventSseSession: URLSession?
+    private var eventSseTask: URLSessionDataTask?
     private var lastSeq: Int = 0
 
     init() {
@@ -95,21 +97,27 @@ final class HttpBytePipe: @unchecked Sendable {
         return data
     }
 
-    func postRawBytes(path: String, jsonBody: [String: Any]? = nil, timeoutSec: TimeInterval = 8.0) async -> Data? {
+    func postRawBody(path: String, body: Data? = nil, timeoutSec: TimeInterval = 8.0) async -> Data? {
         guard let reg = currentReg(), let url = URL(string: "\(reg.url)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = timeoutSec
         req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
-        if let jsonBody {
+        if let body, !body.isEmpty {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: jsonBody)
+            req.httpBody = body
         }
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               (200..<300).contains(http.statusCode)
+                || (http.statusCode < 500 && data.first == 0x7B && (path.hasPrefix("/api/auth/") || path.hasPrefix("/api/setup/")))
         else { return nil }
         return data
+    }
+
+    func postRawBytes(path: String, jsonBody: [String: Any]? = nil, timeoutSec: TimeInterval = 8.0) async -> Data? {
+        let body = jsonBody.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        return await postRawBody(path: path, body: body, timeoutSec: timeoutSec)
     }
 
     func ensureSessionAndStream(
@@ -151,17 +159,15 @@ final class HttpBytePipe: @unchecked Sendable {
         openSseStream(sessionId: sessionId, onDataLine: onSseBytes)
     }
 
-    func sendPrompt(
-        prompt: String,
+    func sendPromptBody(
+        _ promptJson: Data,
         cwd: String,
         permissionMode: String,
         onSseBytes: @escaping @Sendable (Data) -> Void
     ) async {
-        guard let sid = await ensureSessionAndStream(cwd: cwd, permissionMode: permissionMode, onSseBytes: onSseBytes) else {
-            return
-        }
+        guard let sid = await ensureSessionAndStream(cwd: cwd, permissionMode: permissionMode, onSseBytes: onSseBytes) else { return }
         let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
-        _ = await postRawBytes(path: "/api/session/\(safe)/prompt", jsonBody: ["prompt": prompt], timeoutSec: 15.0)
+        _ = await postRawBody(path: "/api/session/\(safe)/prompt", body: promptJson, timeoutSec: 15.0)
     }
 
     func abortTurn() async {
@@ -170,18 +176,30 @@ final class HttpBytePipe: @unchecked Sendable {
         _ = await postRawBytes(path: "/api/session/\(safe)/abort", jsonBody: ["stopSession": false], timeoutSec: 8.0)
     }
 
-    func updatePermissionMode(_ mode: String) async {
+    func updatePermissionBody(_ body: Data) async {
         guard let sid = activeSessionId else { return }
         let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
-        _ = await postRawBytes(path: "/api/session/\(safe)/config", jsonBody: ["permissionMode": mode], timeoutSec: 8.0)
+        _ = await postRawBody(path: "/api/session/\(safe)/config", body: body, timeoutSec: 8.0)
+    }
+
+    func openGlobalEventStream(onDataLine: @escaping @Sendable (Data) -> Void) {
+        if eventSseTask != nil { return }
+        if let (ss, task) = startSseTask(path: "/api/event", onDataLine: onDataLine) {
+            eventSseSession = ss; eventSseTask = task
+        }
     }
 
     private func openSseStream(sessionId: String, onDataLine: @escaping @Sendable (Data) -> Void) {
         sseTask?.cancel()
         sseSession?.invalidateAndCancel()
-        guard let reg = currentReg() else { return }
         let safe = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        guard let url = URL(string: "\(reg.url)/api/session/\(safe)/log?after=\(lastSeq)&follow=true") else { return }
+        if let (ss, task) = startSseTask(path: "/api/session/\(safe)/log?after=\(lastSeq)&follow=true", onDataLine: onDataLine) {
+            sseSession = ss; sseTask = task
+        }
+    }
+
+    private func startSseTask(path: String, onDataLine: @escaping @Sendable (Data) -> Void) -> (URLSession, URLSessionDataTask)? {
+        guard let reg = currentReg(), let url = URL(string: "\(reg.url)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = 3600
@@ -193,8 +211,7 @@ final class HttpBytePipe: @unchecked Sendable {
         cfg.timeoutIntervalForResource = 86400
         let ss = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         let task = ss.dataTask(with: req)
-        self.sseSession = ss
-        self.sseTask = task
         task.resume()
+        return (ss, task)
     }
 }

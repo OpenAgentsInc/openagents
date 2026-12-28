@@ -46,6 +46,7 @@ import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../../version.ts"
 import {
   formatHardwareLine,
   installPlannedPack,
+  isProviderlessLocalSlashPrompt,
   MUTED_HEX,
   planFirstRunPq4aPack,
   resolveTerminalColumns,
@@ -72,6 +73,17 @@ export async function runFirstRunOnboarding(
 ): Promise<OnboardingOutcome> {
   const homeDir = options.homeDir ?? os.homedir()
   const env = options.env ?? process.env
+  if (
+    options.force !== true &&
+    (options.bare === true ||
+      env["PSIONIC_BARE"] === "1" ||
+      isProviderlessLocalSlashPrompt(options.prompt))
+  ) {
+    return {
+      action: cloudCapabilities.cloudEnabled ? "cloud-ready" : "local-ready",
+      mode: cloudCapabilities.cloudEnabled ? "auto" : "local"
+    }
+  }
   const writeOut = options.writeOut ?? ((chunk: string) => process.stdout.write(chunk))
   const writeErr = options.writeErr ?? ((chunk: string) => process.stderr.write(chunk))
   const runCloudLoginFn = options.runCloudLoginFn

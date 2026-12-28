@@ -12,6 +12,9 @@ import {
   acquireAmbientOrEnvEffuseDeps,
   createLazyIsolatedEffuseDeps
 } from "./domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
+import { boundedMapSet } from "./lib/managedToolGatewayExec.ts"
+
+export const MAX_TRIGGER_PAUSE_CACHE_ENTRIES = 4_096 as const
 
 export class CloudMirrorStoreError extends Schema.TaggedError<
   CloudMirrorStoreError,
@@ -107,7 +110,7 @@ export const makeEffuseCloudMirrorStore = (deps: {
     mode: deps.mode ?? "memory",
     ...methods,
     setHandoffTriggerPauseState: (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const key = `${input.ownerAccountId.trim()}:${makeCanonicalOriginKey(input.originHostId, input.originSessionId)}`
         const state: HandoffTriggerPauseState = {
           paused: input.paused,
@@ -115,16 +118,29 @@ export const makeEffuseCloudMirrorStore = (deps: {
           activeSurface: input.activeSurface,
           updatedAtMs: input.updatedAtMs ?? Date.now()
         }
-        triggerPauseByKey.set(key, state)
+        boundedMapSet(triggerPauseByKey, key, state, MAX_TRIGGER_PAUSE_CACHE_ENTRIES)
+        yield* methods
+          .upsertHandoffTriggerPauseState({
+            ownerAccountId: input.ownerAccountId,
+            originHostId: input.originHostId,
+            originSessionId: input.originSessionId,
+            state
+          })
+          .pipe(Effect.ignore)
         return state
       }),
     getHandoffTriggerPauseState: ({ ownerAccountId, originHostId, originSessionId }) =>
-      Effect.sync(
-        () =>
-          triggerPauseByKey.get(
-            `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
-          ) ?? null
-      )
+      Effect.gen(function* () {
+        const key = `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
+        const persisted = yield* methods
+          .readHandoffTriggerPauseState({ ownerAccountId, originHostId, originSessionId })
+          .pipe(Effect.orElseSucceed(() => null))
+        if (persisted !== null) {
+          boundedMapSet(triggerPauseByKey, key, persisted, MAX_TRIGGER_PAUSE_CACHE_ENTRIES)
+          return persisted
+        }
+        return triggerPauseByKey.get(key) ?? null
+      })
   }
 }
 
@@ -171,7 +187,7 @@ export const makeMemoryCloudMirrorStore = (): CloudMirrorStoreApi => {
     deleteMirroredSession: (input) =>
       Effect.flatMap(getStore(), (s) => s.deleteMirroredSession(input)),
     setHandoffTriggerPauseState: (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const key = `${input.ownerAccountId.trim()}:${makeCanonicalOriginKey(input.originHostId, input.originSessionId)}`
         const state: HandoffTriggerPauseState = {
           paused: input.paused,
@@ -179,16 +195,30 @@ export const makeMemoryCloudMirrorStore = (): CloudMirrorStoreApi => {
           activeSurface: input.activeSurface,
           updatedAtMs: input.updatedAtMs ?? Date.now()
         }
-        triggerPauseByKey.set(key, state)
+        boundedMapSet(triggerPauseByKey, key, state, MAX_TRIGGER_PAUSE_CACHE_ENTRIES)
+        const storeOpt = yield* Effect.option(getStore())
+        if (storeOpt._tag === "Some") {
+          return yield* storeOpt.value.setHandoffTriggerPauseState(input)
+        }
         return state
       }),
     getHandoffTriggerPauseState: ({ ownerAccountId, originHostId, originSessionId }) =>
-      Effect.sync(
-        () =>
-          triggerPauseByKey.get(
-            `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
-          ) ?? null
-      )
+      Effect.gen(function* () {
+        const key = `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
+        const storeOpt = yield* Effect.option(getStore())
+        if (storeOpt._tag === "Some") {
+          const persisted = yield* storeOpt.value.getHandoffTriggerPauseState({
+            ownerAccountId,
+            originHostId,
+            originSessionId
+          })
+          if (persisted !== null) {
+            boundedMapSet(triggerPauseByKey, key, persisted, MAX_TRIGGER_PAUSE_CACHE_ENTRIES)
+            return persisted
+          }
+        }
+        return triggerPauseByKey.get(key) ?? null
+      })
   }
 }
 

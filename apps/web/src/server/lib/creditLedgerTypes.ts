@@ -533,6 +533,11 @@ export interface CreditLedgerServiceApi {
   readonly listAutoTopUpTriggers?: (
     accountId: string
   ) => Effect.Effect<ReadonlyArray<AutoTopUpTriggerEvent>>
+  readonly sumActorMonthlyDebitMicros?: (
+    accountId: string,
+    actorAccountId: string,
+    sinceMs: number
+  ) => Effect.Effect<number>
 }
 
 export const buildPublicCreditStatus = (input: {

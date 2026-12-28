@@ -13,16 +13,8 @@ import {
   type AuthorPayoutSettlementDriver,
   type SweepSettledRoyaltiesResult
 } from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
-import {
-  computeCapabilityLegSplit,
-  type ComputedCapabilitySplit
-} from "@openagentsinc/agent/clearing/capabilityReceipt.ts"
-import {
-  NipMktClearingError,
-  NipMktSessionLedger,
-  assertCommercialEventNotFrozenNip90,
-  unlockPayToDecryptBundle
-} from "@openagentsinc/agent/clearing/nipMktCodec.ts"
+import { computeCapabilityLegSplit, type ComputedCapabilitySplit } from "@openagentsinc/agent/clearing/capabilityReceipt.ts"
+import { NipMktClearingError, NipMktSessionLedger, assertCommercialEventNotFrozenNip90, unlockPayToDecryptBundle } from "@openagentsinc/agent/clearing/nipMktCodec.ts"
 import {
   DEFAULT_PLUGIN_DEP_SHARE_BPS,
   DEFAULT_PLUGIN_PLATFORM_SHARE_BPS,
@@ -710,6 +702,9 @@ export class PluginClearingService extends Context.Service<
           let refundedUsdMicros = 0
 
           if (outcome !== "served") {
+            if (settledViaX402Preimage && paymentHash) {
+              spentX402PaymentHashes.delete(paymentHash)
+            }
             if (heldUsdMicros > 0 && options.creditLedger?.grantCredits) {
               const grantRes = yield* options.creditLedger.grantCredits({
                 accountId: billingAccountId,
@@ -727,21 +722,11 @@ export class PluginClearingService extends Context.Service<
               refundedUsdMicros = heldUsdMicros
             }
             return {
-              ok: false,
-              pluginId: cleanId,
-              outcome,
-              output: safeOutput,
-              redactedSecretCount: vaultScrubbed.redactedCount,
-              debitedUsdMicros: 0,
-              refundedUsdMicros,
-              formattedDebitedUsd: formatUsdMicrosExact(0),
-              balanceAfterUsdMicros: finalBalanceUsdMicros,
-              receiptId: rcpt.receipt_id,
-              receiptDigest: planned.receiptEnvelope.receiptDigest,
-              receiptJcs: planned.receiptEnvelope.jcs,
-              receipt: rcpt,
-              dagLegs: [],
-              maxHopObserved: 0,
+              ok: false, pluginId: cleanId, outcome, output: safeOutput,
+              redactedSecretCount: vaultScrubbed.redactedCount, debitedUsdMicros: 0, refundedUsdMicros,
+              formattedDebitedUsd: formatUsdMicrosExact(0), balanceAfterUsdMicros: finalBalanceUsdMicros,
+              receiptId: rcpt.receipt_id, receiptDigest: planned.receiptEnvelope.receiptDigest,
+              receiptJcs: planned.receiptEnvelope.jcs, receipt: rcpt, dagLegs: [], maxHopObserved: 0,
               sweep: { entries: [], heldSubSatoshiMsatByAuthor: {} }
             }
           }
@@ -967,7 +952,7 @@ export class PluginClearingService extends Context.Service<
               paymentHash: rcpt.payment_hash,
               pluginId: record.pluginId,
               releaseDigest: rcpt.release_digest,
-              ...(input.requestDigest ? { requestDigest: input.requestDigest } : {}),
+              ...(record.requestDigest ? { requestDigest: record.requestDigest } : {}),
               quotedMsat: rcpt.price_msat,
               settled: true
             })

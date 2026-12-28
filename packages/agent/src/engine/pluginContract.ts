@@ -953,6 +953,24 @@ export interface BridgeSandboxedModPluginOptions {
   readonly onFenixCallContext?: ((ctx: FenixPluginCallContext) => void) | undefined
 }
 
+function normalizeDefaultGrantSlugSegment(raw: string, fallback: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+function normalizeDefaultGrantPluginId(rawPluginId: string, rawNamespace: string): string {
+  const trimmedId = rawPluginId.trim()
+  const slashIdx = trimmedId.indexOf("/")
+  const rawNs = slashIdx >= 0 ? trimmedId.slice(0, slashIdx) : rawNamespace
+  const rawName = slashIdx >= 0 ? trimmedId.slice(slashIdx + 1) : trimmedId
+  return `${normalizeDefaultGrantSlugSegment(rawNs, "mod")}/${normalizeDefaultGrantSlugSegment(rawName, "plugin")}`
+}
+
 /**
  * Bridges an out-of-thread Tier-2 `sandboxed-mod` (`modWorker`) into a host `Plugin.Plugin`
  * without granting Tier-3 host service or memory authority (`SPEC.md` §2.4, `#15125` FenixNS).
@@ -973,29 +991,31 @@ export function bridgeSandboxedModToPlugin(
           })
         }
 
-        const defaultGrantPluginId = options.pluginId.includes("/")
-          ? options.pluginId
-          : `${options.namespace.trim().toLowerCase() || "mod"}/${options.pluginId}`
+        const defaultGrantPluginId = normalizeDefaultGrantPluginId(
+          options.pluginId,
+          options.namespace
+        )
         const defaultReleaseDigest =
           options.releaseDigest && /^[0-9a-f]{64}$/.test(options.releaseDigest) && !/^0+$/.test(options.releaseDigest)
             ? options.releaseDigest
             : nodeCrypto.createHash("sha256").update(options.code, "utf8").digest("hex")
 
-        const effectiveGrant: PluginGrantRecord =
-          options.grant ??
-          makeDefaultZeroSpendGrant({
-            pluginId: defaultGrantPluginId,
-            releaseDigest: defaultReleaseDigest,
-            grantedAtMs: 0
-          })
-
-        const fenixSpec = yield* Effect.try({
-          try: () =>
-            buildTier2ModWorkerFenixSpec({
-              grant: effectiveGrant,
+        const { effectiveGrant, fenixSpec } = yield* Effect.try({
+          try: () => {
+            const resolvedGrant: PluginGrantRecord =
+              options.grant ??
+              makeDefaultZeroSpendGrant({
+                pluginId: defaultGrantPluginId,
+                releaseDigest: defaultReleaseDigest,
+                grantedAtMs: 0
+              })
+            const spec = buildTier2ModWorkerFenixSpec({
+              grant: resolvedGrant,
               proxyHandle: options.proxyHandle,
               budgets: options.fenixBudgets
-            }),
+            })
+            return { effectiveGrant: resolvedGrant, fenixSpec: spec }
+          },
           catch: (err) =>
             new SandboxedModAuthorityError({
               code: "namespace_boundary_violation",

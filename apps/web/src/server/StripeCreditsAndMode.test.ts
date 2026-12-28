@@ -20,10 +20,13 @@ import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { Auth } from "./Auth.ts"
-import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { ImageGenerationService } from "./ImageGenerationService.ts"
-import { evaluateCloudPreFlightCreditGate } from "./lib/creditSubscriptionConvexAdapter.ts"
+import {
+  type CreditSubscriptionRpcTransport,
+  evaluateCloudPreFlightCreditGate
+} from "./lib/creditSubscriptionConvexAdapter.ts"
+import { SUBSCRIPTION_CYCLE_MS } from "@openagentsinc/shared/credits.ts"
 import {
   buildPricingMarkdown,
   PRICING_TIERS,
@@ -1227,11 +1230,9 @@ describe("Two-Track Mode, Subscription Tiers, Overflow & 25% L0 Treasury (#14459
     const now = 1_771_000_000_000
     const explorer = ExplorerLedgerService.makeMemory({ seedGenesis: false })
 
-    // 1. Minimal stateful ConvexAdminClient mock proving makeConvex parity
+    // 1. Minimal stateful CreditSubscriptionRpcTransport mock proving makeConvex parity
     const convexGrants = new Map<string, Array<{ readonly grantId: string; amountMicros: number; remainingMicros: number; readonly expiresAtMs: number; readonly grantType: string }>>()
-    const mockConvex: ConvexAdminClientApi = {
-      url: "https://mock.convex.cloud",
-      watchDesktopExec: () => Effect.succeed(null),
+    const mockConvex: CreditSubscriptionRpcTransport = {
       query: <T = unknown>(fn: string, args: Record<string, unknown> = {}) =>
         Effect.sync(() => {
           const acct = String(args["accountId"] ?? "")
@@ -1294,8 +1295,7 @@ describe("Two-Track Mode, Subscription Tiers, Overflow & 25% L0 Treasury (#14459
             return { ok: deducted >= Number(args["amountMicros"] ?? 0), deductedMicros: deducted, balanceUsdMicros: bal, nearestExpiryMs: null, alreadyDeducted: false } as unknown as T
           }
           return { ok: true } as unknown as T
-        }),
-      action: <T>() => Effect.succeed({} as T)
+        })
     }
 
     const convexLedger = CreditLedgerService.makeConvex(mockConvex, {
@@ -1543,6 +1543,146 @@ describe("Two-Track Mode, Subscription Tiers, Overflow & 25% L0 Treasury (#14459
       expect(coalesceJson["component"]).toBe("PricingPage")
     } finally {
       await readyApp.dispose()
+    }
+  })
+
+  it("prevents Cycle 1 -> Cycle 2 -> mid-cycle upgrade phantom double-rollover, prevents usage-rollup pollution on early grant retirement, and enforces memberSpendCapUsd past 205 team turns (Chal1 R2-BUG-1, R2-BUG-2, Rev3 #2)", async () => {
+    const T0 = Date.UTC(2026, 11, 1, 0, 0, 0)
+    const c1End = T0 + SUBSCRIPTION_CYCLE_MS
+    const c2End = c1End + SUBSCRIPTION_CYCLE_MS
+    const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
+
+    // 1a. Cycle 1 ($17 unused) -> Cycle 2 at c1End ($10 rolled + $22 = $32) -> exhaust $32 -> mid-cycle Super upgrade MUST roll 0!
+    await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "e1",
+        invoiceId: "in1",
+        accountId: "u_roll",
+        planId: "plus",
+        currentPeriodStartMs: T0,
+        currentPeriodEndMs: c1End,
+        nowMs: T0
+      })
+    )
+    await Effect.runPromise(
+      ledger.deduct({ accountId: "u_roll", amountMicros: 5_000_000, reason: "t1", nowMs: T0 + 1_000 })
+    )
+    const c2 = await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "e2",
+        invoiceId: "in2",
+        accountId: "u_roll",
+        planId: "plus",
+        currentPeriodStartMs: c1End,
+        currentPeriodEndMs: c2End,
+        nowMs: c1End
+      })
+    )
+    expect(c2.rolledOverMicros).toBe(10_000_000)
+    await Effect.runPromise(
+      ledger.deduct({ accountId: "u_roll", amountMicros: 32_000_000, reason: "t2", nowMs: c1End + 1_000 })
+    )
+    const up = await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "e3",
+        invoiceId: "in3",
+        accountId: "u_roll",
+        planId: "super",
+        currentPeriodStartMs: c1End,
+        currentPeriodEndMs: c2End,
+        nowMs: c1End + 2_000
+      })
+    )
+    expect(up.rolledOverMicros).toBe(0)
+    expect(up.newSubscriptionBucketMicros).toBe(110_000_000)
+
+    // 1b. Early mid-cycle upgrade must NOT write a customer debit ledger entry or inflate getUsageSummary()!
+    await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "eu1",
+        invoiceId: "inu1",
+        accountId: "u_usage",
+        planId: "plus",
+        currentPeriodStartMs: T0,
+        currentPeriodEndMs: c1End,
+        nowMs: T0
+      })
+    )
+    await Effect.runPromise(
+      ledger.deduct({ accountId: "u_usage", amountMicros: 5_000_000, reason: "real_turn", nowMs: T0 + 1_000 })
+    )
+    await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "eu2",
+        invoiceId: "inu2",
+        accountId: "u_usage",
+        planId: "super",
+        currentPeriodStartMs: T0,
+        currentPeriodEndMs: c1End,
+        nowMs: T0 + 2_000
+      })
+    )
+    const usage = await Effect.runPromise(ledger.getUsageSummary("u_usage", T0 + 3_000))
+    expect(usage.lifetimeUsdMicros).toBe(5_000_000)
+    expect(usage.monthUsdMicros).toBe(5_000_000)
+    const ledgerPage = await Effect.runPromise(ledger.listLedgerEntries("u_usage", { limit: 50 }))
+    const debitEntries = ledgerPage.entries.filter((e) => e.kind === "debit")
+    expect(debitEntries.length).toBe(1)
+    expect(debitEntries[0]?.reason).toBe("real_turn")
+
+    // 2. memberSpendCapUsd must hold past 205 intervening team ledger entries in the same UTC month!
+    await Effect.runPromise(
+      ledger.grantTeamCredits!({
+        teamId: "t_cap",
+        grantId: "gt1",
+        amountMicros: 500_000_000,
+        expiresAtMs: T0 + 365 * 86_400_000,
+        nowMs: T0
+      })
+    )
+    await Effect.runPromise(
+      ledger.updateSubscriptionSettings!({
+        accountId: "owner",
+        teamId: "t_cap",
+        memberSpendCapUsdMicros: 1_000_000,
+        nowMs: T0
+      })
+    )
+    const aliceFirst = await Effect.runPromise(
+      ledger.deduct({ accountId: "alice", teamId: "t_cap", amountMicros: 1_000_000, reason: "a1", nowMs: T0 + 1 })
+    )
+    expect(aliceFirst.ok).toBe(true)
+    for (let i = 1; i <= 205; i += 1) {
+      await Effect.runPromise(
+        ledger.deduct({
+          accountId: `m_${i % 25}`,
+          teamId: "t_cap",
+          amountMicros: 10_000,
+          reason: `m${i}`,
+          nowMs: T0 + 10 + i
+        })
+      )
+    }
+    const after205 = await Effect.runPromise(
+      ledger.deduct({ accountId: "alice", teamId: "t_cap", amountMicros: 750_000, reason: "a2", nowMs: T0 + 500 })
+    )
+    expect(after205.ok).toBe(false)
+    expect(after205.status).toBe(402)
+    expect(after205.code).toBe("member_spend_cap_exceeded")
+
+    const preflightAfter205 = await Effect.runPromise(
+      evaluateCloudPreFlightCreditGate({
+        creditLedger: ledger,
+        billingAccountId: "team:t_cap",
+        billingTeamId: "t_cap",
+        actorAccountId: "alice",
+        requiredMicros: 1_000,
+        nowMs: T0 + 600
+      })
+    )
+    expect(preflightAfter205.blocked).toBe(true)
+    if (preflightAfter205.blocked) {
+      expect(preflightAfter205.body["code"]).toBe("member_spend_cap_exceeded")
     }
   })
 })

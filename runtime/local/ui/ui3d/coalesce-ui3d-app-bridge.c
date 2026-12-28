@@ -9,6 +9,7 @@
 #else
 #include "coalesce_ui3d_app.h"
 #endif
+#include "coalesce_ui3d_app_ext.h"
 
 _Static_assert(sizeof(cui3d_host_effect_t) == 48, "cui3d_host_effect_t == 48 B");
 _Static_assert(sizeof(coax_t_Ui3dHostEffect) == 48, "coax_t_Ui3dHostEffect == 48 B");
@@ -477,4 +478,70 @@ cui3d_rewind_sample_t cui3d_app_rewind_get_age(cui3d_rewind_ring_header_t hdr, c
 uint32_t cui3d_app_disjoint_layer_can_fold(const cui3d_core_v4_t *rects, size_t count) {
     coax_rv_t_V4 rv = {(const coax_t_V4 *)rects, (rects && count > 0) ? (int64_t)count : 0};
     return cui3d_desktop_app_disjoint_layer_can_fold(rv);
+}
+
+uint32_t cui3d_app_resolve_http_effect(
+    cui3d_app_state_t *state,
+    cui3d_host_effect_t fx,
+    cui3d_http_meta_t *out_meta,
+    uint8_t *out_path,
+    size_t path_cap,
+    uint8_t *out_body,
+    size_t body_cap
+) {
+    if (!state || !out_meta || !out_path || path_cap < 2 || !out_body || body_cap < 2) return 0u;
+    memset(out_meta, 0, sizeof(*out_meta));
+    coax_v_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_t_Ui3dHostEffect cf;
+    memcpy(&cf, &fx, sizeof(cf));
+    uint32_t m[4] = {0, 0, 0, 0};
+    coax_v_u32 mv = {m, 4};
+    coax_v_u8 pv = {out_path, (int64_t)(path_cap - 1)};
+    coax_v_u8 bv = {out_body, (int64_t)(body_cap - 1)};
+    uint32_t ok = cui3d_desktop_app_resolve_http(sv, cf, mv, pv, bv);
+    out_meta->method = m[0];
+    out_meta->path_len = m[1];
+    out_meta->body_len = m[2];
+    out_meta->daemon_kind = m[3];
+    out_path[m[1] < path_cap ? m[1] : (path_cap - 1)] = 0u;
+    out_body[m[2] < body_cap ? m[2] : (body_cap - 1)] = 0u;
+    return ok;
+}
+
+size_t cui3d_app_resolve_open_url(
+    const cui3d_app_state_t *state,
+    cui3d_host_effect_t fx,
+    uint8_t *out_url,
+    size_t out_cap
+) {
+    if (!state || !out_url || out_cap < 10) return 0u;
+    coax_rv_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_t_Ui3dHostEffect cf;
+    memcpy(&cf, &fx, sizeof(cf));
+    coax_v_u8 uv = {out_url, (int64_t)(out_cap - 1)};
+    uint32_t n = cui3d_desktop_app_resolve_open_url(sv, cf, uv);
+    out_url[n < out_cap ? n : (out_cap - 1)] = 0u;
+    return (size_t)n;
+}
+
+uint32_t cui3d_app_drain_daemon_effects(
+    cui3d_app_state_t *state,
+    cui3d_host_effect_t *out_effects,
+    size_t effect_cap
+) {
+    if (!state || !out_effects || effect_cap == 0) return 0u;
+    coax_v_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_v_t_Ui3dHostEffect ev = {(coax_t_Ui3dHostEffect *)out_effects, (int64_t)effect_cap};
+    return cui3d_desktop_app_drain_daemon_effects(sv, ev);
+}
+
+void cui3d_app_set_sideload_path(
+    cui3d_app_state_t *state,
+    const uint8_t *path_utf8,
+    size_t len
+) {
+    if (!state) return;
+    coax_v_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_rv_u8 bv = {path_utf8, (path_utf8 && len > 0) ? (int64_t)len : 0};
+    cui3d_desktop_app_set_sideload_path(sv, bv);
 }

@@ -850,6 +850,75 @@ export const atifTraceUploadChunksTable = defineTableCatalogEntry({
   })
 })
 
+export const earnBugReportsTable = defineTableCatalogEntry({
+  sqlName: "earn_bug_reports",
+  domain: "d8_memory_traces",
+  idPrefix: "ebgr",
+  columns: [
+    col.text("reportId"),
+    col.text("faultSignature"),
+    col.text("errorCode"),
+    col.text("subsystem"),
+    col.json("normalizedStackTop3"),
+    col.text("reporterAccountId"),
+    col.text("reporterPubkeyHex", { optional: true }),
+    col.text("psionicCodeVersion"),
+    col.text("buildProfile"),
+    col.text("osGpuFingerprint"),
+    col.text("reproCommand"),
+    col.text("scrubReceiptSha256"),
+    col.text("stepsDigest"),
+    col.text("atifSliceJson"),
+    col.text("so09FrameJson", { optional: true }),
+    col.text("hardNegativeJsonlLine", { optional: true }),
+    col.bool("reproducedCleanRoom"),
+    col.text("status"),
+    col.bigint("awardedSats"),
+    col.text("idempotencyUuidV5"),
+    col.text("sparkTransferId", { optional: true }),
+    col.bool("realBitcoinMoved"),
+    col.bigint("createdAtMs"),
+    col.bigint("settledAtMs", { optional: true })
+  ],
+  indexes: [
+    idx("by_faultSignature", ["faultSignature"], { unique: true }),
+    idx("by_reportId", ["reportId"]),
+    idx("by_reporter_created", ["reporterAccountId", "createdAtMs"]),
+    idx("by_status_created", ["status", "createdAtMs"])
+  ],
+  fieldsSchema: Schema.Struct({
+    reportId: Schema.String,
+    faultSignature: Schema.String,
+    errorCode: Schema.String,
+    subsystem: Schema.String,
+    normalizedStackTop3: Schema.Array(Schema.String),
+    reporterAccountId: Schema.String,
+    reporterPubkeyHex: Schema.optional(Schema.String),
+    psionicCodeVersion: Schema.String,
+    buildProfile: Schema.String,
+    osGpuFingerprint: Schema.String,
+    reproCommand: Schema.String,
+    scrubReceiptSha256: Schema.String,
+    stepsDigest: Schema.String,
+    atifSliceJson: Schema.String,
+    so09FrameJson: Schema.optional(Schema.String),
+    hardNegativeJsonlLine: Schema.optional(Schema.String),
+    reproducedCleanRoom: Schema.Boolean,
+    status: Schema.Literals([
+      "verified_settled",
+      "verified_pending_spark",
+      "duplicate_rejected",
+      "unreproduced_rejected"
+    ]),
+    awardedSats: Schema.Number,
+    idempotencyUuidV5: Schema.String,
+    sparkTransferId: Schema.optional(Schema.String),
+    realBitcoinMoved: Schema.Boolean,
+    createdAtMs: Schema.Number,
+    settledAtMs: Schema.optional(Schema.Number)
+  })
+})
+
 export const DOMAIN_TABLES_PART3: ReadonlyArray<TableCatalogEntry> = [
   // D7 (13)
   agentDeviceCodesTable,
@@ -865,10 +934,11 @@ export const DOMAIN_TABLES_PART3: ReadonlyArray<TableCatalogEntry> = [
   browserSessionsTable,
   webhookDeliveriesTable,
   prFixIterationsTable,
-  // D8 (5)
+  // D8 (6)
   memoryFactsTable,
   memoryEventsTable,
   atifTracesTable,
   atifTraceUploadsTable,
-  atifTraceUploadChunksTable
+  atifTraceUploadChunksTable,
+  earnBugReportsTable
 ]

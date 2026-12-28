@@ -75,8 +75,42 @@ import {
   emitPostDebitMemberSpendThresholdAlerts,
   hasActiveOrPausedRecurringSubscription,
   planSubscriptionRenewal,
+  utcMonthStartMs,
   utcYearMonthKey
 } from "./creditSubscriptionPolicy.ts"
+
+const collectMonthlyLedgerEntriesEffect = (
+  fetchPage: (opts: { readonly limit: number; readonly beforeMs?: number | undefined }) => Effect.Effect<CreditLedgerPage>,
+  monthStartMs: number
+): Effect.Effect<ReadonlyArray<CreditLedgerPage["entries"][number]>> =>
+  Effect.gen(function* () {
+    const collected: Array<CreditLedgerPage["entries"][number]> = []
+    const seenIds = new Set<string>()
+    let cursorBeforeMs: number | undefined = undefined
+    for (let pageIdx = 0; pageIdx < 100; pageIdx += 1) {
+      const page: CreditLedgerPage = yield* fetchPage({
+        limit: 200,
+        ...(cursorBeforeMs !== undefined ? { beforeMs: cursorBeforeMs } : {})
+      })
+      if (page.entries.length === 0) break
+      let oldestMs = Number.POSITIVE_INFINITY
+      for (const entry of page.entries) {
+        if (!seenIds.has(entry.entryId)) {
+          seenIds.add(entry.entryId)
+          collected.push(entry)
+        }
+        if (entry.createdAtMs < oldestMs) oldestMs = entry.createdAtMs
+      }
+      if (!page.hasMore || oldestMs < monthStartMs) break
+      const nextCursor: number =
+        page.nextBeforeMs !== null && Number.isFinite(page.nextBeforeMs)
+          ? Math.min(page.nextBeforeMs, oldestMs)
+          : oldestMs
+      if (cursorBeforeMs !== undefined && nextCursor >= cursorBeforeMs) break
+      cursorBeforeMs = nextCursor
+    }
+    return collected
+  })
 
 const utcDayStartMs = (ms: number): number => {
   const d = new Date(ms)
@@ -141,12 +175,21 @@ export const evaluateCloudPreFlightCreditGate = (input: {
       const teamProfile = yield* input.creditLedger.getAccountProfile(input.billingAccountId)
       const capMicros = teamProfile?.memberSpendCapUsdMicros ?? null
       if (capMicros !== null && capMicros > 0) {
-        const ledgerPage = yield* input.creditLedger.listLedgerEntries(input.billingAccountId, { limit: 200 })
-        const monthSpend = computeMemberMonthSpendMicros({
-          entries: ledgerPage.entries,
-          actorAccountId: cleanActor,
-          monthKey: utcYearMonthKey(now)
-        })
+        const monthStartMs = utcMonthStartMs(now)
+        const monthSpend = input.creditLedger.sumActorMonthlyDebitMicros
+          ? yield* input.creditLedger.sumActorMonthlyDebitMicros(
+              input.billingAccountId,
+              cleanActor,
+              monthStartMs
+            )
+          : computeMemberMonthSpendMicros({
+              entries: yield* collectMonthlyLedgerEntriesEffect(
+                (opts) => input.creditLedger.listLedgerEntries(input.billingAccountId, opts),
+                monthStartMs
+              ),
+              actorAccountId: cleanActor,
+              monthKey: utcYearMonthKey(now)
+            })
         if (monthSpend >= capMicros || (input.requiredMicros !== undefined && monthSpend + minRequired > capMicros)) {
           return {
             blocked: true as const,
@@ -262,6 +305,7 @@ export const createConvexCreditLedgerWithSubscriptions = (
   const emittedMemberAlertKeys = new Set<string>()
   const memberAlertsByTeam = new Map<string, Array<MemberSpendCapAlert>>()
   const autoTopUpsByAccount = new Map<string, Array<AutoTopUpTriggerEvent>>()
+  const retiredSubGrantIdsByAccount = new Map<string, Set<string>>()
 
   const recordAutoTopUp = (accountId: string, sub: AccountSubscriptionRecord | null, reason: string, nowMs: number) => {
     const ev: AutoTopUpTriggerEvent = {
@@ -280,7 +324,12 @@ export const createConvexCreditLedgerWithSubscriptions = (
       .query<ReadonlyArray<RawCreditGrantRecord>>("accounts:listCreditGrantsInternal", { accountId })
       .pipe(
         Effect.orElseSucceed(() => [] as ReadonlyArray<RawCreditGrantRecord>),
-        Effect.map((rows) => (Array.isArray(rows) ? rows : ([] as ReadonlyArray<RawCreditGrantRecord>)))
+        Effect.map((rows) => {
+          const arr = Array.isArray(rows) ? rows : ([] as ReadonlyArray<RawCreditGrantRecord>)
+          const retiredSet = retiredSubGrantIdsByAccount.get(accountId.trim())
+          if (!retiredSet || retiredSet.size === 0) return arr
+          return arr.map((g) => (retiredSet.has(g.grantId) ? { ...g, remainingMicros: 0 } : g))
+        })
       )
 
   const getMergedProfileEffect = (accountId: string) =>
@@ -491,15 +540,31 @@ export const createConvexCreditLedgerWithSubscriptions = (
         if (resolvedTeam.length > 0) {
           const prof = yield* getMergedProfileEffect(billingId)
           if (prof?.memberSpendCapUsdMicros && prof.memberSpendCapUsdMicros > 0) {
-            const page = yield* convex
-              .query<CreditLedgerPage>("accounts:listCreditLedgerInternal", { accountId: billingId, limit: 200 })
-              .pipe(Effect.orElseSucceed(() => ({ accountId: billingId, entries: [], hasMore: false, nextBeforeMs: null })))
+            const monthStartMs = utcMonthStartMs(now)
+            const monthlyEntries = yield* collectMonthlyLedgerEntriesEffect(
+              (pageOpts) =>
+                convex
+                  .query<CreditLedgerPage>("accounts:listCreditLedgerInternal", {
+                    accountId: billingId,
+                    limit: pageOpts.limit,
+                    ...(pageOpts.beforeMs !== undefined ? { beforeMs: pageOpts.beforeMs } : {})
+                  })
+                  .pipe(
+                    Effect.orElseSucceed(() => ({
+                      accountId: billingId,
+                      entries: [],
+                      hasMore: false,
+                      nextBeforeMs: null
+                    }))
+                  ),
+              monthStartMs
+            )
             const teamAlerts = memberAlertsByTeam.get(resolvedTeam) ?? []
             const capRes = checkAndRecordMemberSpendCap({
               teamId: resolvedTeam,
               actorAccountId: dInput.actorAccountId ?? dInput.accountId,
               memberSpendCapUsdMicros: prof.memberSpendCapUsdMicros,
-              existingEntries: page.entries,
+              existingEntries: monthlyEntries,
               requestedMicros: requested,
               nowMs: now,
               emittedAlertKeys: emittedMemberAlertKeys,
@@ -891,19 +956,20 @@ export const createConvexCreditLedgerWithSubscriptions = (
           nowMs: now
         })
 
-        let priorSubRemainingToRetire = 0
+        const retiredGrantIds: Array<string> = []
         for (const g of existingGrants) {
-          if (classifyCreditGrantBucket(g.grantType, g.bucket) === "subscription" && g.remainingMicros > 0 && now < g.expiresAtMs) {
-            priorSubRemainingToRetire += Math.trunc(g.remainingMicros)
+          if (classifyCreditGrantBucket(g.grantType, g.bucket) === "subscription" && g.remainingMicros > 0) {
+            retiredGrantIds.push(g.grantId)
           }
         }
-        if (priorSubRemainingToRetire > 0) {
+        if (retiredGrantIds.length > 0) {
+          const existingSet = retiredSubGrantIdsByAccount.get(billingId) ?? new Set<string>()
+          for (const gid of retiredGrantIds) existingSet.add(gid)
+          retiredSubGrantIdsByAccount.set(billingId, existingSet)
           yield* convex
-            .mutation("accounts:deductCreditsInternal", {
+            .mutation("accounts:retireSubscriptionGrantsInternal", {
               accountId: billingId,
-              amountMicros: priorSubRemainingToRetire,
-              reason: `subscription_cycle_retire:${cleanInvoiceId}`,
-              turnId: `sub_retire_${cleanInvoiceId}`,
+              grantIds: retiredGrantIds,
               nowMs: now
             })
             .pipe(Effect.ignore)

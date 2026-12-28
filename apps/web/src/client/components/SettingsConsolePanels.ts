@@ -83,6 +83,13 @@ const readRequestedPlanFromWindow = (): SubscriptionPlanId | null => {
   }
 }
 
+const computeBillingProfileOverrideStamp = (
+  profile: { readonly updatedMs?: number | undefined; readonly keepGoingOnCredits?: boolean | undefined; readonly memberSpendCapUsdMicros?: number | null | undefined } | null | undefined
+): string =>
+  profile
+    ? `${profile.updatedMs ?? 0}:${String(profile.keepGoingOnCredits ?? "")}:${String(profile.memberSpendCapUsdMicros ?? "")}`
+    : "none"
+
 const BillingSubscriptionModel = Schema.Struct({
   planSelectorOpen: Schema.Boolean,
   selectingPlanBusy: Schema.Boolean,
@@ -91,6 +98,7 @@ const BillingSubscriptionModel = Schema.Struct({
   savingMemberCap: Schema.Boolean,
   localKeepGoingOverride: Schema.NullOr(Schema.Boolean),
   localMemberCapMicrosOverride: Schema.NullOr(Schema.Number),
+  overrideProfileStamp: Schema.NullOr(Schema.String),
   localNotice: Schema.NullOr(Schema.String),
   localError: Schema.NullOr(Schema.String)
 })
@@ -102,6 +110,7 @@ const BillingSubscriptionMsg = UiSchema.TaggedEnum({
   ToggledMemberCap: { open: Schema.Boolean },
   ChangedMemberCapDraft: { value: Schema.String },
   SavedMemberCap: {},
+  ClearedFreshProfileOverrides: {},
   SettledSubMutation: {
     ok: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
@@ -142,8 +151,21 @@ const StartSubscriptionCheckoutCmd = Command.make(
             error: typeof data["error"] === "string" ? data["error"] : `Checkout failed (${res.status}).`
           })
         }
-        const url = typeof data["checkoutUrl"] === "string" ? data["checkoutUrl"] : null
-        if (url && typeof window !== "undefined") {
+        const rawUrl =
+          typeof data["url"] === "string"
+            ? data["url"].trim()
+            : typeof data["checkoutUrl"] === "string"
+              ? data["checkoutUrl"].trim()
+              : ""
+        const url = rawUrl.length > 0 ? rawUrl : null
+        if (!url) {
+          return BillingSubscriptionMsg.SettledSubMutation({
+            ok: false,
+            notice: null,
+            error: "Checkout session missing redirect URL."
+          })
+        }
+        if (typeof window !== "undefined") {
           window.location.assign(url)
         }
         return BillingSubscriptionMsg.SettledSubMutation({
@@ -232,9 +254,26 @@ const BillingSubscriptionSection = Html.component({
       savingMemberCap: false,
       localKeepGoingOverride: null,
       localMemberCapMicrosOverride: null,
+      overrideProfileStamp: null,
       localNotice: null,
       localError: null
     }
+  },
+  subscriptions: ({ model, props }) => {
+    if (
+      model.overrideProfileStamp !== null &&
+      !model.savingMemberCap &&
+      !model.selectingPlanBusy &&
+      computeBillingProfileOverrideStamp(props.parentModel.profile) !== model.overrideProfileStamp
+    ) {
+      return [
+        Subscription.make(
+          `billing-sub/clear-overrides/${computeBillingProfileOverrideStamp(props.parentModel.profile)}`,
+          Stream.make(BillingSubscriptionMsg.ClearedFreshProfileOverrides())
+        )
+      ]
+    }
+    return []
   },
   update: {
     ToggledPlanSelector: ($, { open }) => $.evolve({ planSelectorOpen: open }),
@@ -258,7 +297,11 @@ const BillingSubscriptionSection = Html.component({
       )
     },
     ToggledKeepGoing: ($, { enabled }) =>
-      $.evolve({ localKeepGoingOverride: enabled, localError: null }).run(
+      $.evolve({
+        localKeepGoingOverride: enabled,
+        overrideProfileStamp: computeBillingProfileOverrideStamp($.props.parentModel.profile),
+        localError: null
+      }).run(
         PatchSubscriptionSettingsCmd.make({
           teamId: $.props.activeTeamId,
           keepGoingOnCredits: enabled
@@ -276,6 +319,7 @@ const BillingSubscriptionSection = Html.component({
       return $.evolve({
         savingMemberCap: true,
         localMemberCapMicrosOverride: nextCapMicros,
+        overrideProfileStamp: computeBillingProfileOverrideStamp($.props.parentModel.profile),
         localError: null
       }).run(
         PatchSubscriptionSettingsCmd.make({
@@ -284,21 +328,35 @@ const BillingSubscriptionSection = Html.component({
         })
       )
     },
+    ClearedFreshProfileOverrides: ($) => {
+      const capMicros = $.props.parentModel.profile?.memberSpendCapUsdMicros ?? null
+      return $.evolve({
+        localKeepGoingOverride: null,
+        localMemberCapMicrosOverride: null,
+        overrideProfileStamp: null,
+        memberCapDraft: capMicros !== null && capMicros > 0 ? String(Math.round(capMicros / 1_000_000)) : ""
+      })
+    },
     SettledSubMutation: ($, { ok, notice, error }) => {
+      const capMicros = $.props.parentModel.profile?.memberSpendCapUsdMicros ?? null
       const next = $.evolve({
         selectingPlanBusy: false,
         savingMemberCap: false,
         planSelectorOpen: ok ? false : $.model.planSelectorOpen,
         memberCapOpen: ok ? false : $.model.memberCapOpen,
+        localKeepGoingOverride: ok ? $.model.localKeepGoingOverride : null,
+        localMemberCapMicrosOverride: ok ? $.model.localMemberCapMicrosOverride : null,
+        overrideProfileStamp: ok ? $.model.overrideProfileStamp : null,
+        memberCapDraft: ok
+          ? $.model.memberCapDraft
+          : (capMicros !== null && capMicros > 0 ? String(Math.round(capMicros / 1_000_000)) : ""),
         localNotice: notice,
         localError: error
       })
       return ok
         ? next.emit(
             BillingSubscriptionEmit.ParentMsg({
-              msg: SettingsConsoleMessage.RequestedLoad({
-                key: `billing:${$.props.activeTeamId ?? "personal"}:refresh:${Date.now()}`
-              })
+              msg: SettingsConsoleMessage.ClickedRefreshUsage()
             })
           )
         : next
@@ -314,10 +372,16 @@ const BillingSubscriptionSection = Html.component({
     const subPlanId: SubscriptionPlanId =
       profile?.subscriptionPlanId ?? sub?.planId ?? "payg"
     const planSpec = SUBSCRIPTION_PLANS[subPlanId]
+    const currentStamp = computeBillingProfileOverrideStamp(profile)
+    const honorLocalOverrides =
+      model.overrideProfileStamp !== null && model.overrideProfileStamp === currentStamp
     const keepGoing =
-      model.localKeepGoingOverride ?? profile?.keepGoingOnCredits ?? sub?.keepGoingOnCredits ?? false
+      (honorLocalOverrides ? model.localKeepGoingOverride : null) ??
+      profile?.keepGoingOnCredits ??
+      sub?.keepGoingOnCredits ??
+      false
     const memberCapMicros =
-      model.localMemberCapMicrosOverride !== null
+      honorLocalOverrides && model.localMemberCapMicrosOverride !== null
         ? model.localMemberCapMicrosOverride
         : (profile?.memberSpendCapUsdMicros ?? null)
     const fwd = (msg: SettingsConsoleMessage): BillingSubscriptionMsg =>

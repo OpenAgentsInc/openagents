@@ -9,11 +9,11 @@ import { ServerProcess } from "@openagentsinc/agent/server/index.ts"
 import { BYTES_PER_GIB } from "@openagentsinc/agent/sidecars/memoryEstimator.ts"
 import type { PsionicHardwareReport } from "@openagentsinc/agent/sidecars/hardware.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { BUILTIN_COMMANDS } from "../../contracts/command.ts"
-import { saveStoredPreferences } from "../../chat/preferences.ts"
-import { runModelsCli } from "../../modes/setup/onboardingAndModelsCli.ts"
-import { needsFirstRunOnboarding } from "../../modes/setup/typesAndProgress.ts"
-import { PsionicDaemonServer } from "../../server/server.ts"
+import { BUILTIN_COMMANDS } from "../src/contracts/command.ts"
+import { saveStoredPreferences } from "../src/chat/preferences.ts"
+import { runModelsCli } from "../src/modes/setup/onboardingAndModelsCli.ts"
+import { needsFirstRunOnboarding } from "../src/modes/setup/typesAndProgress.ts"
+import { PsionicDaemonServer } from "../src/server/server.ts"
 import {
   controlDaemonLocalJob,
   fetchDaemonLocalJobs,
@@ -26,7 +26,7 @@ import {
   startDaemonCloudAuth,
   startDaemonLocalQuickstart,
   streamDaemonLocalJobEvents
-} from "../daemonSetupClient.ts"
+} from "../src/tui/daemonSetupClient.ts"
 
 const tempDirs: Array<string> = []
 const activeCleanups: Array<() => Promise<void>> = []
@@ -360,6 +360,7 @@ describe("M1c (#15122) Surface 2 — Real ServerFetch / PsionicDaemonServer Wire
     let outBuf = ""
     const cliAttachPromise = runModelsCli({
       subcommand: "quickstart",
+      homeDir: tmpHome,
       daemonDir: tmpDaemonDir,
       env: {},
       writeOut: (c) => {

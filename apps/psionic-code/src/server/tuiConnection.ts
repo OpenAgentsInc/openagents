@@ -160,6 +160,9 @@ export async function resolveTuiServerConnection(
       if ("fetchHandle" in resolved && resolved.fetchHandle !== undefined) {
         startedAuthService = resolved.fetchHandle.authService
         startedSetupService = resolved.fetchHandle.setupService
+      } else if ("startedProcess" in resolved && resolved.startedProcess !== undefined) {
+        startedAuthService = resolved.startedProcess.handle.authService
+        startedSetupService = resolved.startedProcess.handle.setupService
       }
 
       const sharedEvents = yield* makeSharedEvents(resolved.client).pipe(

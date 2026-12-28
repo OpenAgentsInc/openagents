@@ -21,7 +21,7 @@ import {
   PSIONIC_CLOUD_AGENT_DAEMON_IMAGE,
   type EnvironmentStoreApi
 } from "./EnvironmentStore.ts"
-import { boundedMapSet, executeConfinedShellCommand } from "./lib/managedToolGatewayExec.ts"
+import { boundedMapSet, resolveIsolatedContainerExec } from "./lib/managedToolGatewayExec.ts"
 import { resolveEffectiveBillingTarget } from "./resolveEffectiveBillingTarget.ts"
 import { WorkerBackend, isPsionicBackgroundNoWakeHeader } from "./SandboxBridge.ts"
 import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
@@ -155,7 +155,7 @@ export interface CloudAgentHandoffResult {
 export type CronGateCheckRunner = (ctx: {
   readonly agent: CloudAgentSnapshot
   readonly gateCommand: string
-}) => Effect.Effect<{ readonly exitCode: number; readonly stdout: string }>
+}) => Effect.Effect<{ readonly exitCode: number; readonly stdout: string }, CloudAgentError>
 
 export interface CloudAgentServiceOptions {
   readonly creditLedger?: CreditLedgerServiceApi | undefined
@@ -166,6 +166,7 @@ export interface CloudAgentServiceOptions {
   readonly signingSecret?: string | undefined
   readonly defaultPlanOverride?: SubscriptionPlanId | undefined
   readonly gateCheckRunner?: CronGateCheckRunner | undefined
+  readonly gateCheck?: CronGateCheckRunner | undefined
   readonly nowMs?: (() => number) | undefined
 }
 
@@ -463,16 +464,39 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
     const createIdempotency = new Map<string, CloudAgentSnapshot>()
     const triggerDedupe = new Map<string, CronTriggerDispatchOutcome>()
 
-    const defaultGateCheck: CronGateCheckRunner = ({ agent, gateCommand }) =>
-      executeConfinedShellCommand({
-        sessionId: `gate_${agent.id}`,
+    const runGatePrecheck: CronGateCheckRunner = ({ agent, gateCommand }) => {
+      const explicitGate = options.gateCheck ?? options.gateCheckRunner
+      if (explicitGate) {
+        return explicitGate({ agent, gateCommand })
+      }
+      const isolatedExec = resolveIsolatedContainerExec(options.workerBackend)
+      if (!isolatedExec) {
+        return Effect.fail(
+          new CloudAgentError({
+            status: 503,
+            code: "sandbox_backend_unavailable",
+            message: "Isolated SandboxBridge container backend is unavailable for cron gate execution."
+          })
+        )
+      }
+      return isolatedExec({
+        sessionId: agent.id,
+        accountId: agent.accountId,
         command: gateCommand,
-        virtualCwd: "/workspace",
-        sanitizedEnv: {},
+        cwd: "/workspace",
         timeoutMs: 5_000
-      }).pipe(Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout })))
-
-    const gateRunner = options.gateCheckRunner ?? defaultGateCheck
+      }).pipe(
+        Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout })),
+        Effect.mapError(
+          (err) =>
+            new CloudAgentError({
+              status: err.status ?? 503,
+              code: "sandbox_backend_unavailable",
+              message: err.message
+            })
+        )
+      )
+    }
 
     const hydrateFromEnvStore = (
       accountId: string,
@@ -755,6 +779,13 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
           }
         }
         if (options.workerBackend) {
+          if (options.workerBackend.mode === "unattached") {
+            return yield* new CloudAgentError({
+              status: 503,
+              code: "sandbox_backend_unavailable",
+              message: "SandboxBridge backend is unattached."
+            })
+          }
           yield* options.workerBackend.health().pipe(Effect.ignore)
         }
         if (rec.state === "sleeping") {
@@ -861,7 +892,7 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
         }
 
         // 2. Zero-token `gateCommand` pre-check BEFORE waking or billing the LLM!
-        const gateRes = yield* gateRunner({
+        const gateRes = yield* runGatePrecheck({
           agent: toAgentSnapshot(rec),
           gateCommand: routine.gateCommand
         })
@@ -913,6 +944,13 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
           billedUsdMicros = deducted.deductedMicros
         }
         if (options.workerBackend) {
+          if (options.workerBackend.mode === "unattached") {
+            return yield* new CloudAgentError({
+              status: 503,
+              code: "sandbox_backend_unavailable",
+              message: "SandboxBridge backend is unattached."
+            })
+          }
           yield* options.workerBackend.health().pipe(Effect.ignore)
         }
         if (rec.state === "sleeping") {

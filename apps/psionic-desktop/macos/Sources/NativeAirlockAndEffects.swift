@@ -433,19 +433,24 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
     func hydrateDaemonInitialState() {
         let pipe = httpPipe
         let cwd = workspaceCwd
-        let endpoints: [(String, UInt32)] = [
-            ("/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON),
-            ("/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON),
-            ("/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON),
-            ("/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON),
-            ("/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON),
-            ("/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON)
-        ]
+        pipe.openGlobalEventStream { [weak self] sse in
+            Task { @MainActor in self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, sse) }
+        }
         Task { [weak self] in
-            for (path, kind) in endpoints {
-                if let d = await pipe.getRawBytes(path: path) {
-                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
-                }
+            let gets: [(String, UInt32)] = [
+                ("/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON),
+                ("/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON),
+                ("/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON),
+                ("/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON),
+                ("/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON),
+                ("/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON),
+                ("/api/local-models/jobs", CUI3D_DAEMON_KIND_SETUP_JSON),
+            ]
+            for (p, k) in gets {
+                if let d = await pipe.getRawBytes(path: p) { await MainActor.run { self?.onPushDaemonBytes?(k, d) } }
+            }
+            if let d = await pipe.postRawBody(path: "/api/setup/runtime-check", body: Data("{}".utf8)) {
+                await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SETUP_JSON, d) }
             }
         }
         // W6 (#15160): Async workspace file tree + real `git diff` hydration off main thread
@@ -498,16 +503,6 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
         count: Int,
         state: OpaquePointer
     ) {
-        let snap = cui3d_app_get_snapshot(state)
-        let permWire: String = {
-            switch snap.permission_mode {
-            case CUI3D_PERM_AUTO_EDIT: return "acceptEdits"
-            case CUI3D_PERM_PLAN: return "plan"
-            case CUI3D_PERM_ASK: return "default"
-            default: return "bypassPermissions"
-            }
-        }()
-
         for i in 0..<count {
             let e = effects[i]
             switch e.kind {
@@ -539,118 +534,83 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
                 }
             case CUI3D_EFFECT_OPEN_FOLDER_PICKER:
                 let panel = NSOpenPanel()
-                panel.canChooseFiles = false
-                panel.canChooseDirectories = true
+                panel.canChooseFiles = e.arg0 == 1
+                panel.canChooseDirectories = e.arg0 != 1
                 if panel.runModal() == .OK, let u = panel.url {
-                    workspaceCwd = u.path
+                    if e.arg0 == 1 {
+                        let utf8 = Array(u.path.utf8)
+                        cui3d_app_set_sideload_path(state, utf8, utf8.count)
+                    } else {
+                        workspaceCwd = u.path
+                    }
+                }
+            case CUI3D_EFFECT_OPEN_URL:
+                var uBuf = [UInt8](repeating: 0, count: 512)
+                let n = cui3d_app_resolve_open_url(state, e, &uBuf, uBuf.count)
+                if n >= 9, let s = String(bytes: uBuf.prefix(n), encoding: .utf8), s.hasPrefix("https://"), let u = URL(string: s) {
+                    NSWorkspace.shared.open(u)
                 }
             case CUI3D_EFFECT_QUIT_APP:
                 NSApp.terminate(nil)
-            case CUI3D_EFFECT_HTTP_GET:
-                executeHttpGet(effect: e, state: state)
-            case CUI3D_EFFECT_HTTP_POST:
-                executeHttpPost(effect: e, state: state, permWire: permWire)
+            case CUI3D_EFFECT_HTTP_GET, CUI3D_EFFECT_HTTP_POST:
+                dispatchHttpEffect(e, state: state)
             default:
                 break
             }
         }
     }
 
-    private func executeHttpGet(effect: cui3d_host_effect_t, state: OpaquePointer) {
-        let pipe = httpPipe
-        if effect.arg0 == CUI3D_HTTP_SESSION_LOAD {
-            let sidLen = Int(effect.rect.x)
-            if sidLen > 0 {
-                var buf = [UInt8](repeating: 0, count: sidLen)
-                let n = cui3d_app_copy_arena(state, effect.arg1, UInt32(sidLen), &buf, buf.count)
-                if let sid = String(bytes: buf.prefix(n), encoding: .utf8), !sid.isEmpty {
-                    UserDefaults.standard.set(sid, forKey: "psionic.activeSessionId")
-                    pipe.attachSession(sessionId: sid) { [weak self] data in
-                        DispatchQueue.main.async { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, data) }
-                    }
-                }
+    private func dispatchHttpEffect(_ effect: cui3d_host_effect_t, state: OpaquePointer) {
+        var meta = cui3d_http_meta_t()
+        var pBuf = [UInt8](repeating: 0, count: 128)
+        var bBuf = [UInt8](repeating: 0, count: 1536)
+        guard cui3d_app_resolve_http_effect(state, effect, &meta, &pBuf, pBuf.count, &bBuf, bBuf.count) != 0,
+              let path = String(bytes: pBuf.prefix(Int(meta.path_len)), encoding: .utf8)
+        else { return }
+        let body = Data(bBuf.prefix(Int(meta.body_len)))
+        let kind = meta.daemon_kind, method = meta.method, code = effect.arg0
+        let enableSuite = effect.rect.y > 0.5
+        let pipe = httpPipe, cwd = workspaceCwd
+        if method == CUI3D_HTTP_METHOD_SESSION_ATTACH {
+            UserDefaults.standard.set(path, forKey: "psionic.activeSessionId")
+            pipe.attachSession(sessionId: path) { [weak self] data in
+                DispatchQueue.main.async { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, data) }
             }
             return
         }
-        let path: String
-        let kind: UInt32
-        switch effect.arg0 {
-        case CUI3D_HTTP_PLUGINS_LIST: path = "/api/plugins"; kind = CUI3D_DAEMON_KIND_PLUGINS_JSON
-        case CUI3D_HTTP_COMMANDS_LIST: path = "/api/commands"; kind = CUI3D_DAEMON_KIND_COMMANDS_JSON
-        case CUI3D_HTTP_TBENCH_LIST: path = "/api/tbench/workbench/tasks"; kind = CUI3D_DAEMON_KIND_TBENCH_JSON
-        case CUI3D_HTTP_FENIX_STATUS: path = "/api/fenix/status"; kind = CUI3D_DAEMON_KIND_FENIX_JSON
-        case CUI3D_HTTP_DAYTODAY_GET: path = "/api/plugins/daytoday"; kind = CUI3D_DAEMON_KIND_DAYTODAY_JSON
-        case CUI3D_HTTP_SESSIONS_LIST: path = "/api/sessions"; kind = CUI3D_DAEMON_KIND_SESSIONS_JSON
-        default: return
-        }
         Task { [weak self] in
-            if let data = await pipe.getRawBytes(path: path) {
-                await MainActor.run { self?.onPushDaemonBytes?(kind, data) }
-            }
-        }
-    }
-
-    private func executeHttpPost(effect: cui3d_host_effect_t, state: OpaquePointer, permWire: String) {
-        let pipe = httpPipe
-        let cwd = workspaceCwd
-        switch effect.arg0 {
-        case CUI3D_HTTP_SEND_PROMPT:
-            let len = Int(effect.rect.x)
-            var buf = [UInt8](repeating: 0, count: max(1, len))
-            let n = cui3d_app_copy_arena(state, effect.arg1, UInt32(len), &buf, buf.count)
-            guard let prompt = String(bytes: buf.prefix(n), encoding: .utf8), !prompt.isEmpty else { return }
-            Task { [weak self] in
-                await pipe.sendPrompt(prompt: prompt, cwd: cwd, permissionMode: permWire) { [weak self] sseData in
-                    Task { @MainActor in self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, sseData) }
+            switch method {
+            case CUI3D_HTTP_METHOD_GET:
+                if let d = await pipe.getRawBytes(path: path) {
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
                 }
-            }
-        case CUI3D_HTTP_ABORT_TURN:
-            Task { await pipe.abortTurn() }
-        case CUI3D_HTTP_NEW_SESSION:
-            pipe.resetSession()
-        case CUI3D_HTTP_SET_PERMISSION:
-            Task { await pipe.updatePermissionMode(permWire) }
-        case CUI3D_HTTP_PLUGINS_TOGGLE:
-            var idBuf = [UInt8](repeating: 0, count: 128)
-            let n = cui3d_app_plugin_id_at(state, effect.arg1, &idBuf, idBuf.count)
-            guard let pluginId = String(bytes: idBuf.prefix(n), encoding: .utf8), !pluginId.isEmpty else { return }
-            let enabled = effect.rect.x > 0.5
-            Task { [weak self] in
-                if let d = await pipe.postRawBytes(path: "/api/plugins/toggle", jsonBody: ["pluginId": pluginId, "enabled": enabled]) {
-                    await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, d) }
+            case CUI3D_HTTP_METHOD_POST:
+                if let d = await pipe.postRawBody(path: path, body: body) {
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
                 }
-                if let c = await pipe.getRawBytes(path: "/api/commands") {
+                if code == CUI3D_HTTP_DAYTODAY_SET && enableSuite {
+                    if let p = await pipe.getRawBytes(path: "/api/plugins") {
+                        await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, p) }
+                    }
+                    if let c = await pipe.getRawBytes(path: "/api/commands") {
+                        await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_COMMANDS_JSON, c) }
+                    }
+                } else if code == CUI3D_HTTP_PLUGINS_TOGGLE, let c = await pipe.getRawBytes(path: "/api/commands") {
                     await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_COMMANDS_JSON, c) }
                 }
-            }
-        case CUI3D_HTTP_PLUGINS_DISABLE:
-            Task { [weak self] in
-                if let d = await pipe.postRawBytes(path: "/api/plugins/disable-all") {
-                    await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, d) }
+            case CUI3D_HTTP_METHOD_SESSION_PROMPT:
+                await pipe.sendPromptBody(body, cwd: cwd, permissionMode: path) { [weak self] sse in
+                    Task { @MainActor in self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, sse) }
                 }
+            case CUI3D_HTTP_METHOD_SESSION_ABORT:
+                await pipe.abortTurn()
+            case CUI3D_HTTP_METHOD_SESSION_RESET:
+                pipe.resetSession()
+            case CUI3D_HTTP_METHOD_SESSION_CONFIG:
+                await pipe.updatePermissionBody(body)
+            default:
+                break
             }
-        case CUI3D_HTTP_PLUGINS_RESET:
-            Task { [weak self] in
-                if let d = await pipe.postRawBytes(path: "/api/plugins/reset-defaults") {
-                    await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, d) }
-                }
-            }
-        case CUI3D_HTTP_DAYTODAY_SET:
-            let prof = effect.arg1 == CUI3D_PROFILE_FRUGAL ? "frugal" : (effect.arg1 == CUI3D_PROFILE_MAX_SPEED ? "max-speed" : "balanced")
-            var body: [String: Any] = ["profile": prof]
-            let enableSuite = effect.rect.y > 0.5
-            if enableSuite { body["enabled"] = true; body["enableCompanions"] = true }
-            Task { [weak self] in
-                if let d = await pipe.postRawBytes(path: "/api/plugins/daytoday", jsonBody: body) {
-                    await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_DAYTODAY_JSON, d) }
-                }
-                if enableSuite {
-                    if let p = await pipe.getRawBytes(path: "/api/plugins") { await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, p) } }
-                    if let c = await pipe.getRawBytes(path: "/api/commands") { await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_COMMANDS_JSON, c) } }
-                }
-            }
-        default:
-            break
         }
     }
 }

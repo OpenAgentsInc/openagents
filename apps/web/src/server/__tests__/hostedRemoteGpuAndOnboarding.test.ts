@@ -145,6 +145,13 @@ describe("Issue #15127 Part A — Coalesce HostedOnboardingSheet, DesktopHostHub
         expect(html).toContain("Log in")
         expect(html).not.toContain("Sign in")
         expect(html).not.toMatch(/\b(sats|Bitcoin|Lightning|Wallet)\b/i)
+        expect(html).toContain(".oa-hosted-onboarding-page svg { width: 16px; height: 16px; flex-shrink: 0; }")
+        const siMarkTags = html.match(/<svg[^>]*class="si-mark"[^>]*>/g) ?? []
+        expect(siMarkTags.length).toBeGreaterThanOrEqual(2)
+        for (const tag of siMarkTags) {
+          expect(tag).toContain('width="16"')
+          expect(tag).toContain('height="16"')
+        }
 
         const embedded = readEmbeddedCoalescePage(html)
         expect(Option.isSome(embedded)).toBe(true)

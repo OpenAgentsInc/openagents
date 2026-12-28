@@ -371,6 +371,8 @@ const getHostedOnboardingSsrHeadHtml = async (): Promise<string> => {
 html, body { min-height: 100%; margin: 0; background: var(--oa-void, black); color: var(--oa-ink-primary, white); font-family: "Psionic Sans", sans-serif; -webkit-font-smoothing: antialiased; }
 *, *::before, *::after { box-sizing: border-box; }
 .oa-hosted-onboarding-sheet { max-width: 540px; width: 100%; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 20px; }
+.oa-hosted-onboarding-page svg { width: 16px; height: 16px; flex-shrink: 0; }
+.oa-hosted-onboarding-page .oa-ring-svg { width: 14px; height: 14px; }
 .oa-hosted-onboarding-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .oa-hosted-onboarding-brand, .oa-hosted-onboarding-meta { display: flex; align-items: center; gap: 12px; }
 .oa-hosted-onboarding-title { margin: 0; font-size: 20px; line-height: 26px; font-weight: 500; color: var(--oa-ink-primary); }

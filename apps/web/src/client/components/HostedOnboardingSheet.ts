@@ -139,7 +139,7 @@ export const renderHostedOnboardingSheet = <Msg>(
 
   return h.section
     .class(
-      "oa-page oa-hosted-onboarding-sheet mx-auto flex w-full max-w-[540px] flex-col gap-5 px-6 py-8"
+      "oa-page oa-hosted-onboarding-page oa-hosted-onboarding-sheet mx-auto flex w-full max-w-[540px] flex-col gap-5 px-6 py-8"
     )
     .attrs({
       "data-color-theme": props.activeTheme,
@@ -239,7 +239,7 @@ export const renderHostedOnboardingSheet = <Msg>(
                       ? "login-oauth-google"
                       : "hosted-onboarding-google-btn"
                   },
-                  children: [GoogleMark(h), h.span("Google")]
+                  children: [GoogleMark(h).attrs({ width: "16", height: "16" }), h.span("Google")]
                 }),
                 Button(h, {
                   variant: "outline",
@@ -254,7 +254,7 @@ export const renderHostedOnboardingSheet = <Msg>(
                       ? "login-oauth-apple"
                       : "hosted-onboarding-apple-btn"
                   },
-                  children: [AppleMark(h), h.span("Apple")]
+                  children: [AppleMark(h).attrs({ width: "16", height: "16" }), h.span("Apple")]
                 })
               ),
               h.form

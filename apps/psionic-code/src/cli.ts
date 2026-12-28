@@ -518,7 +518,9 @@ async function runChatOrPrint(
       needsFirstRunOnboarding({
         explicitMode: parsed.explicitMode,
         executionMode: parsed.executionMode,
-        baseUrl: parsed.baseUrl
+        baseUrl: parsed.baseUrl,
+        bare: parsed.bare,
+        prompt: parsed.prompt
       })
     ) {
       const runCloudLoginFn =
@@ -529,7 +531,11 @@ async function runChatOrPrint(
               runPromiseInScope((await import("./modes/authCli.ts")).runLoginCliEffect(opts))
           : undefined
       const onboarding = await runFirstRunOnboarding({
-        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined, noDaemon: parsed.standalone, daemonDir: parsed.daemonDir,
+        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined,
+        bare: parsed.bare,
+        prompt: parsed.prompt,
+        noDaemon: parsed.standalone,
+        daemonDir: parsed.daemonDir,
         runCloudLoginFn
       })
       if (onboarding.action === "cancelled") {

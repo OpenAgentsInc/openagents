@@ -98,6 +98,16 @@ echo "==> [1.55/4] Compiling Single-Source Coax UI3D Desktop App Kernel (coalesc
   -c "$gen_dir/coalesce_ui3d_app.c" \
   -o "$obj_dir/coalesce_ui3d_app.o"
 
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app-ext.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_app_ext.h" \
+  > "$gen_dir/coalesce_ui3d_app_ext.c"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_app_ext.c" \
+  -o "$obj_dir/coalesce_ui3d_app_ext.o"
+
 "$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
   -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
   -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app-bridge.c" \
@@ -154,6 +164,7 @@ PKG_LIBS="$(pkg-config --libs sdl3 freetype2 libcurl libpng libjpeg gl egl)"
   "$obj_dir/coalesce-ui3d-core-bridge.o" \
   "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
   "$obj_dir/coalesce_ui3d_app.o" \
+  "$obj_dir/coalesce_ui3d_app_ext.o" \
   "$obj_dir/coalesce-ui3d-app-bridge.o" \
   "$obj_dir/coalesce_ui3d_zeron.o" \
   "$obj_dir/coalesce-ui3d-zeron-bridge.o" \

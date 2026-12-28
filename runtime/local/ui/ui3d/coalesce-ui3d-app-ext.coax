@@ -1,0 +1,93 @@
+// Single-Source Coax Desktop App Extensions C-ABI Unit (#15160 W4/W5/W7/W8/W9).
+// Separated from `coalesce-ui3d-app.coax` so each Coax translation unit stays cleanly
+// within compiler table bounds while exporting the identical C11 ABI surface.
+
+#load "terminal_cell_art.coax";
+#load "desktop_ext.coax";
+#load "../../coalesce/needs-gpu.coax";
+#run_steps 50000000;
+
+cui3d_desktop_app_term_emit_cell_art :: (
+  codepoint: u32,
+  cell_rect: V4,
+  ink: V4,
+  dpr: f32,
+  strokes: [] StrokeInstance,
+  stroke_count: [] u32,
+  tris: [] TriInstance,
+  tri_count: [] u32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return term_emit_cell_art(codepoint, cell_rect, ink, dpr, strokes, stroke_count, tris, tri_count);
+}
+
+cui3d_desktop_app_term_emit_underline :: (
+  style: u32,
+  x0: f32,
+  y_pt: f32,
+  width_pt: f32,
+  ink: V4,
+  dpr: f32,
+  strokes: [] StrokeInstance,
+  stroke_count: [] u32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return term_emit_underline(style, x0, y_pt, width_pt, ink, dpr, strokes, stroke_count);
+}
+
+cui3d_desktop_app_term_row_cache_update :: (
+  cache: [] TermRowHash,
+  row: u32,
+  new_hash: u64
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return term_row_cache_update(cache, row, new_hash);
+}
+
+cui3d_desktop_app_plugin_shader_admit :: (st: [] PluginShaderQuotaState, wgsl_bytes: u32, entry_len: u32, path: [] const u8) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return plugin_shader_admit(st, wgsl_bytes, entry_len, path);
+}
+cui3d_desktop_app_plugin_uniform_admit :: (st: [] PluginShaderQuotaState) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return plugin_uniform_admit(st);
+}
+cui3d_desktop_app_plugin_uniform_sanitize :: (u: V4) -> V4 #export_c #pure #budget(heap_allocs = 0) {
+  return plugin_uniform_sanitize(u);
+}
+cui3d_desktop_app_sidecar_select_mode :: (has_native_surface: u32, cpu_settled: u32) -> u32 #export_c #pure #budget(heap_allocs = 0) {
+  return sidecar_select_mode(has_native_surface, cpu_settled);
+}
+cui3d_desktop_app_sidecar_publish :: (slots: [] SidecarSlot, idx: u32, device_epoch: u32) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return sidecar_slot_publish(slots, idx, device_epoch);
+}
+cui3d_desktop_app_sidecar_import :: (slots: [] SidecarSlot, idx: u32, current_epoch: u32) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return sidecar_slot_import(slots, idx, current_epoch);
+}
+cui3d_desktop_app_sidecar_retire :: (slots: [] SidecarSlot, idx: u32) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return sidecar_slot_retire(slots, idx);
+}
+cui3d_desktop_app_sidecar_mark_frame_read :: (slots: [] SidecarSlot, idx: u32) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return sidecar_slot_mark_frame_read(slots, idx);
+}
+cui3d_desktop_app_sidecar_invalidate_device :: (slots: [] SidecarSlot, new_epoch: u32) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return sidecar_invalidate_device(slots, new_epoch);
+}
+cui3d_desktop_app_sidecar_vulkan_icd_is_hardware :: (is_lavapipe: u32, is_llvmpipe: u32, is_swiftshader: u32, has_device: u32) -> u32 #export_c #pure #budget(heap_allocs = 0) {
+  return sidecar_vulkan_icd_is_hardware(is_lavapipe, is_llvmpipe, is_swiftshader, has_device);
+}
+cui3d_desktop_app_rewind_init :: (hdr: [] RewindRingHeader, cap: u32) -> u32 #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  return rewind_ring_init(hdr, cap);
+}
+cui3d_desktop_app_rewind_push :: (hdr: [] RewindRingHeader, ring: [] RewindSample, sample: RewindSample) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return rewind_ring_push(hdr, ring, sample);
+}
+cui3d_desktop_app_rewind_get_age :: (hdr: RewindRingHeader, ring: [] const RewindSample, age_from_latest: u32) -> RewindSample #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return rewind_ring_get_age(hdr, ring, age_from_latest);
+}
+cui3d_desktop_app_disjoint_layer_can_fold :: (rects: [] const V4) -> u32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return disjoint_layer_can_fold(rects);
+}
+
+#test "coalesce-ui3d-app-ext C-ABI wrappers delegate cleanly with zero heap allocations" #budget(heap_allocs = 0) {
+  q: [1]PluginShaderQuotaState;
+  p := [12]u8.['f','x','/','g','l','o','w','.','w','g','s','l'];
+  #assert cui3d_desktop_app_plugin_shader_admit(q[..], 1024, 7, p[..]) == 1;
+  #assert cui3d_desktop_app_sidecar_select_mode(1, 0) == 0;
+  #assert cui3d_desktop_app_sidecar_vulkan_icd_is_hardware(0, 0, 0, 1) == 1;
+}

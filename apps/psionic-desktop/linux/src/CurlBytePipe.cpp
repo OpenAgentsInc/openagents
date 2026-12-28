@@ -45,6 +45,8 @@ struct CurlBytePipe {
     std::mutex mu;
     std::vector<QueuedDaemonPayload> inbox;
     std::thread sseThread;
+    std::thread sessionSseThread;
+    std::string sessionSseSid;
 
     void loadServiceJson() {
         const char *envDir = std::getenv("PSIONIC_DAEMON_DIR");
@@ -119,47 +121,47 @@ struct CurlBytePipe {
         return total;
     }
 
-    void requestAsync(const std::string &method, const std::string &path, const std::string &body, uint32_t kind) {
+    bool performSync(const std::string &method, const std::string &path, const std::string &body, std::vector<uint8_t> &resp) {
+        CURL *curl = curl_easy_init();
+        if (!curl) return false;
+        struct curl_slist *hdrs = curl_slist_append(nullptr, "Content-Type: application/json");
+        if (!bearerToken.empty()) hdrs = curl_slist_append(hdrs, ("Authorization: Bearer " + bearerToken).c_str());
         std::string url = baseUrl + path;
-        std::thread([this, method, url, body, kind]() {
-            if (stopFlag.load()) return;
-            CURL *curl = curl_easy_init();
-            if (!curl) return;
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeBufCb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+        if (method == "POST") {
+            curl_easy_setopt(curl, CURLOPT_POST, 1L);
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+        }
+        CURLcode rc = curl_easy_perform(curl);
+        curl_slist_free_all(hdrs);
+        curl_easy_cleanup(curl);
+        return rc == CURLE_OK && !resp.empty();
+    }
+
+    void requestAsync(const std::string &method, const std::string &path, const std::string &body, uint32_t kind) {
+        std::thread([this, method, path, body, kind]() {
             std::vector<uint8_t> resp;
-            struct curl_slist *hdrs = nullptr;
-            hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
-            std::string authHdr = bearerToken.empty() ? std::string{} : ("Authorization: Bearer " + bearerToken);
-            if (!authHdr.empty()) hdrs = curl_slist_append(hdrs, authHdr.c_str());
-            curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
-            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeBufCb);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
-            if (method == "POST") {
-                curl_easy_setopt(curl, CURLOPT_POST, 1L);
-                curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-                curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
-            }
-            CURLcode rc = curl_easy_perform(curl);
-            curl_slist_free_all(hdrs);
-            curl_easy_cleanup(curl);
-            if (rc == CURLE_OK && !resp.empty() && !stopFlag.load()) {
+            if (!stopFlag.load() && performSync(method, path, body, resp) && !stopFlag.load()) {
                 enqueue(kind, resp.data(), resp.size());
             }
         }).detach();
     }
 
-    void startSse(const std::string &path) {
-        if (sseThread.joinable()) return;
+    void spawnSseLoop(std::thread &slot, const std::string &path, bool reconnect) {
+        if (slot.joinable()) slot.join();
         std::string url = baseUrl + path;
-        sseThread = std::thread([this, url]() {
-            while (!stopFlag.load()) {
+        slot = std::thread([this, url, reconnect]() {
+            do {
                 CURL *curl = curl_easy_init();
                 if (!curl) break;
                 SseCtx ctx{this, {}};
-                struct curl_slist *hdrs = nullptr;
-                hdrs = curl_slist_append(hdrs, "Accept: text/event-stream");
+                struct curl_slist *hdrs = curl_slist_append(nullptr, "Accept: text/event-stream");
                 std::string authHdr = bearerToken.empty() ? std::string{} : ("Authorization: Bearer " + bearerToken);
                 if (!authHdr.empty()) hdrs = curl_slist_append(hdrs, authHdr.c_str());
                 curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
@@ -170,11 +172,22 @@ struct CurlBytePipe {
                 curl_easy_perform(curl);
                 curl_slist_free_all(hdrs);
                 curl_easy_cleanup(curl);
-                for (int i = 0; i < 20 && !stopFlag.load(); ++i) {
+                for (int i = 0; reconnect && i < 20 && !stopFlag.load(); ++i) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
-            }
+            } while (reconnect && !stopFlag.load());
         });
+    }
+
+    void startSse(const std::string &path) {
+        if (sseThread.joinable()) return;
+        spawnSseLoop(sseThread, path, true);
+    }
+
+    void startSessionSse(const std::string &sid) {
+        if (sessionSseSid == sid && sessionSseThread.joinable()) return;
+        sessionSseSid = sid;
+        spawnSseLoop(sessionSseThread, "/api/session/" + sid + "/log?after=0&follow=true", false);
     }
 };
 
@@ -196,32 +209,17 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
         if (p->stopFlag.load()) return;
         std::string sid = p->activeSessionId;
         if (sid.empty()) {
-            CURL *c = curl_easy_init();
-            if (!c) return;
             std::vector<uint8_t> resp;
             std::string createBody = std::string("{\"title\":\"Psionic Code Desktop\",\"permissionMode\":\"") + pm + "\",\"executionStrategy\":\"zeratul-crafted\"}";
-            struct curl_slist *h = curl_slist_append(nullptr, "Content-Type: application/json");
-            std::string auth = p->bearerToken.empty() ? std::string{} : ("Authorization: Bearer " + p->bearerToken);
-            if (!auth.empty()) h = curl_slist_append(h, auth.c_str());
-            std::string u = p->baseUrl + "/api/session";
-            curl_easy_setopt(c, CURLOPT_URL, u.c_str());
-            curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
-            curl_easy_setopt(c, CURLOPT_POST, 1L);
-            curl_easy_setopt(c, CURLOPT_POSTFIELDS, createBody.c_str());
-            curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, CurlBytePipe::writeBufCb);
-            curl_easy_setopt(c, CURLOPT_WRITEDATA, &resp);
-            curl_easy_setopt(c, CURLOPT_TIMEOUT, 12L);
-            if (curl_easy_perform(c) == CURLE_OK && !resp.empty()) {
+            if (p->performSync("POST", "/api/session", createBody, resp)) {
                 std::string s(resp.begin(), resp.end());
                 sid = extractJsonStrField(s, "sessionId");
                 if (sid.empty()) sid = extractJsonStrField(s, "id");
                 if (!sid.empty()) {
                     p->activeSessionId = sid;
-                    p->startSse("/api/session/" + sid + "/log?after=0&follow=true");
+                    p->startSessionSse(sid);
                 }
             }
-            curl_slist_free_all(h);
-            curl_easy_cleanup(c);
         }
         if (!sid.empty()) {
             p->requestAsync("POST", "/api/session/" + sid + "/prompt", body, CUI3D_DAEMON_KIND_SSE_EVENT);
@@ -234,7 +232,26 @@ void curl_pipe_destroy(void *raw) {
     if (!p) return;
     p->stopFlag.store(true);
     if (p->sseThread.joinable()) p->sseThread.join();
+    if (p->sessionSseThread.joinable()) p->sessionSseThread.join();
     delete p;
+}
+
+void curl_pipe_session_post(void *raw, const char *suffix, const char *bodyJson) {
+    auto *p = static_cast<CurlBytePipe *>(raw);
+    if (!p || !suffix || p->activeSessionId.empty()) return;
+    p->requestAsync("POST", "/api/session/" + p->activeSessionId + suffix, bodyJson ? bodyJson : "{}", CUI3D_DAEMON_KIND_SSE_EVENT);
+}
+
+void curl_pipe_reset_session(void *raw) {
+    auto *p = static_cast<CurlBytePipe *>(raw);
+    if (p) p->activeSessionId.clear();
+}
+
+void curl_pipe_attach_session(void *raw, const char *sid) {
+    auto *p = static_cast<CurlBytePipe *>(raw);
+    if (!p || !sid || !*sid) return;
+    p->activeSessionId = sid;
+    p->startSessionSse(sid);
 }
 
 void curl_pipe_get(void *raw, const char *path, uint32_t kind) {

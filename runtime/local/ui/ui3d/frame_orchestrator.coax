@@ -2651,6 +2651,7 @@ fo_emit_setup_sheet :: (
   cx := floor((vw - cw) * 0.5);
   cy := max_f32(44.0, floor((vh - ch) * 0.5));
   card_rect := v4(cx, cy, cw, ch);
+  card_clip := v4(cx, cy, cx + cw, cy + ch);
   ix := cx + 20.0;
 
   // 1. Pass-3 background text-run occlusion + clear underlying composer airlock
@@ -2677,15 +2678,15 @@ fo_emit_setup_sheet :: (
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, card_rect, UI3D_HIT_SETUP_CARD_SHIELD, 0, 9001, UI3D_CURSOR_ARROW, GPU_A11Y_ROLE_HEADING, "Model setup");
 
   hdr_title := ifx st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART then "Local quickstart" else (ifx st[0].setup_view == UI3D_SETUP_VIEW_CONFIRM then "Model ready" else "Model setup");
-  fo_emit_str(cur, runs, utf8_buf, ix, cy + 32.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_TITLE, hdr_title);
-  fo_emit_str(cur, runs, utf8_buf, cx + cw - 54.0, cy + 30.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Close");
+  fo_emit_str(cur, runs, utf8_buf, ix, cy + 32.0, card_clip, pal.text_primary, UI3D_STYLE_SANS_TITLE, hdr_title);
+  fo_emit_str(cur, runs, utf8_buf, cx + cw - 54.0, cy + 30.0, card_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Close");
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cx + cw - 62.0, cy + 14.0, 46.0, 24.0), UI3D_HIT_SETUP_CLOSE, 0, 9002, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close");
 
   cur_y := cy + 54.0;
   if st[0].setup_has_diag_error != 0 {
     dh := diag_h - 8.0;
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(ix, cur_y, inner_w, dh), clip_rect = card_rect,
+      rect = v4(ix, cur_y, inner_w, dh), clip_rect = card_clip,
       fill_color = pal.danger_wash, accent_color = pal.danger,
       params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
     });
@@ -2696,22 +2697,22 @@ fo_emit_setup_sheet :: (
       fo_emit_str(cur, runs, utf8_buf, ix + 12.0, cur_y + 24.0, diag_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Provider check failed");
     }
     if st[0].setup_diag_details_open != 0 && st[0].setup_diag_detail_len > 0 {
-      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 48.0, card_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, st[0].setup_diag_detail[0..<cast(int)st[0].setup_diag_detail_len]);
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 48.0, card_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, st[0].setup_diag_detail[0..<cast(int)st[0].setup_diag_detail_len]);
     }
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(ix + inner_w - 156.0, cur_y + 7.0, 82.0, 26.0), clip_rect = card_rect,
+      rect = v4(ix + inner_w - 156.0, cur_y + 7.0, 82.0, 26.0), clip_rect = card_clip,
       fill_color = pal.surface_base, accent_color = pal.danger,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 144.0, cur_y + 24.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Try again");
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 144.0, cur_y + 24.0, card_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Try again");
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 156.0, cur_y + 7.0, 82.0, 26.0), UI3D_HIT_SETUP_DIAG_RETRY, 0, 9004, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Try again");
 
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(ix + inner_w - 68.0, cur_y + 7.0, 60.0, 26.0), clip_rect = card_rect,
+      rect = v4(ix + inner_w - 68.0, cur_y + 7.0, 60.0, 26.0), clip_rect = card_clip,
       fill_color = pal.surface_base, accent_color = pal.border,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 58.0, cur_y + 24.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Details");
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 58.0, cur_y + 24.0, card_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Details");
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 68.0, cur_y + 7.0, 60.0, 26.0), UI3D_HIT_SETUP_DIAG_DETAILS, 0, 9005, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Details");
     cur_y = cur_y + diag_h;
   }
@@ -2721,12 +2722,12 @@ fo_emit_setup_sheet :: (
     ip := fo_append_str(imp_buf[..], 0, "Found ");
     ip = fo_append_u32(imp_buf[..], ip, st[0].setup_import_sessions);
     ip = fo_append_str(imp_buf[..], ip, " local sessions");
-    _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 4.0, cur_y + 17.0, card_rect, pal.accent_bright, UI3D_STYLE_SANS_SMALL, 0, imp_buf[0..<ip]);
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 4.0, cur_y + 17.0, card_clip, pal.accent_bright, UI3D_STYLE_SANS_SMALL, 0, imp_buf[0..<ip]);
     cur_y = cur_y + imp_h;
   }
 
   footer_y := cy + ch - 44.0;
-  fo_emit_setup_body(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock, pal, card_rect, ix, inner_w, cur_y, footer_y);
+  fo_emit_setup_body(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock, pal, card_clip, ix, inner_w, cur_y, footer_y);
 }
 
 fo_emit_setup_body :: (
@@ -2933,6 +2934,7 @@ fo_emit_setup_body :: (
     fo_emit_str(cur, runs, utf8_buf, ix, cur_y + 18.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, hint_lbl);
 
     inp_r := v4(ix, cur_y + 30.0, inner_w, 38.0);
+    inp_clip := v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w);
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = inp_r, clip_rect = card_rect,
       fill_color = pal.well_sunken,
@@ -2941,9 +2943,9 @@ fo_emit_setup_body :: (
     });
     if ik == UI3D_SETUP_INLINE_DEVICE_CODE {
       if st[0].setup_device_code_len > 0 {
-        _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_r, pal.accent_bright, UI3D_STYLE_MONO_BOLD, 0, st[0].setup_device_code[0..<cast(int)st[0].setup_device_code_len]);
+        _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_clip, pal.accent_bright, UI3D_STYLE_MONO_BOLD, 0, st[0].setup_device_code[0..<cast(int)st[0].setup_device_code_len]);
       } else {
-        fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_r, pal.text_secondary, UI3D_STYLE_MONO_BOLD, "Generating code...");
+        fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_clip, pal.text_secondary, UI3D_STYLE_MONO_BOLD, "Generating code...");
       }
     } else {
       if st[0].setup_inline_len > 0 {
@@ -2951,13 +2953,13 @@ fo_emit_setup_body :: (
           mask_b: [32]u8;
           mlen := ifx st[0].setup_inline_len > 32 then 32 else cast(int)st[0].setup_inline_len;
           for mi: 0..<mlen { mask_b[mi] = '*'; }
-          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_primary, UI3D_STYLE_MONO_CODE, 0, mask_b[0..<mlen]);
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, inp_clip, pal.text_primary, UI3D_STYLE_MONO_CODE, 0, mask_b[0..<mlen]);
         } else {
-          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].setup_inline_buf[0..<cast(int)st[0].setup_inline_len]);
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, inp_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].setup_inline_buf[0..<cast(int)st[0].setup_inline_len]);
         }
       } else {
         ph := ifx ik == UI3D_SETUP_INLINE_MAGIC_EMAIL then "you@domain.com" else (ifx ik == UI3D_SETUP_INLINE_MAGIC_CODE then "6-digit code" else (ifx ik == UI3D_SETUP_INLINE_CUSTOM_URL then "http://localhost:11434" else "Paste API key"));
-        fo_emit_str(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_tertiary, UI3D_STYLE_SANS_BODY, ph);
+        fo_emit_str(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, inp_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, ph);
       }
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, inp_r, UI3D_HIT_SETUP_INLINE_INPUT, 0, 9030, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Setup input");
       if st[0].setup_input_focused != 0 {
@@ -3230,10 +3232,10 @@ cui3d_app_render_kernel :: (
   #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 2;
 
   // Multi-message transcript spanning behind the centered 540px modal across all 3 themes
-  t_usr := [3]u8.['Y','o','u'];
-  b_usr := [18]u8.['B','a','c','k','g','r','o','u','n','d',' ','m','e','s','s','a','g','e'];
-  for mi: 0..<6 {
-    _ := cui3d_app_append_msg(st[..], UI3D_MSG_USER, t_usr[..], b_usr[..], 0, 0, 0);
+  t_ast := [7]u8.['P','s','i','o','n','i','c'];
+  b_ast := [44]u8.['B','a','c','k','g','r','o','u','n','d',' ','t','r','a','n','s','c','r','i','p','t',' ','r','o','w',' ','b','e','h','i','n','d',' ','s','e','t','u','p',' ','m','o','d','a','l'];
+  for mi: 0..<10 {
+    _ := cui3d_app_append_msg(st[..], UI3D_MSG_ASSISTANT, t_ast[..], b_ast[..], 0, 0, 0);
   }
   for th: 0..<3 {
     st[0].theme_code = cast(u32)th;

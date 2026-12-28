@@ -29,6 +29,7 @@ import {
 } from "../chat/transcript.ts"
 import { writeCliDebugLog } from "../cliArgs.ts"
 import { McpManager } from "../mcp/client.ts"
+import { isProviderlessLocalSlashPrompt } from "../modes/setup/typesAndProgress.ts"
 import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts"
 import { acquireStandaloneHostMemoryGuardEffect } from "../runtime/hostMemoryGuard.ts"
 import { SIGNAL_EXIT_CODES, ShutdownCoordinator, type ShutdownSignal } from "../runtime/shutdown.ts"
@@ -436,22 +437,37 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
     }
 
-    const resolved = await runHeadlessBoundary(
-      resolveChatSelection({
-        mode: options.mode,
-        baseUrl: options.baseUrl,
-        model: options.model,
-        executionStrategy: options.executionStrategy,
-        apiKey: options.apiKey,
-        homeDir: options.homeDir,
-        fetchImpl: options.fetchImpl
-      }).pipe(
-        Effect.match({
-          onSuccess: (selection) => ({ ok: true as const, selection }),
-          onFailure: (error) => ({ ok: false as const, error })
-        })
-      )
-    )
+    const skipEagerEndpointForProviderlessSlash =
+      allowDeferredEndpointForSlash &&
+      !isBidirectional &&
+      isProviderlessLocalSlashPrompt(combinedPrompt) &&
+      (options.bare === true ||
+        (!options.model &&
+          !options.baseUrl &&
+          options.fetchImpl === undefined &&
+          !/^\/(?:status|model|models|local-models)(?:\s|$)/i.test(combinedPrompt.trim())))
+
+    const resolved = skipEagerEndpointForProviderlessSlash
+      ? ({
+          ok: false as const,
+          error: { message: "No chat-capable inference endpoint configured." }
+        } as const)
+      : await runHeadlessBoundary(
+          resolveChatSelection({
+            mode: options.mode,
+            baseUrl: options.baseUrl,
+            model: options.model,
+            executionStrategy: options.executionStrategy,
+            apiKey: options.apiKey,
+            homeDir: options.homeDir,
+            fetchImpl: options.fetchImpl
+          }).pipe(
+            Effect.match({
+              onSuccess: (selection) => ({ ok: true as const, selection }),
+              onFailure: (error) => ({ ok: false as const, error })
+            })
+          )
+        )
 
     let deferredEndpointError: string | undefined
     if (!resolved.ok && !allowDeferredEndpointForSlash) {

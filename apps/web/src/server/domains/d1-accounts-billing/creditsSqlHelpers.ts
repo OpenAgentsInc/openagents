@@ -216,6 +216,15 @@ export interface D1CreditsRepository {
     model: string,
     nowMs?: number | undefined
   ) => Effect.Effect<ModelDailyNetworkSpendSnapshot, DbError>
+  readonly retireSubscriptionGrants: (
+    accountId: string,
+    nowMs?: number | undefined
+  ) => Effect.Effect<{ readonly retiredMicros: number; readonly retiredGrantCount: number }, DbError>
+  readonly sumActorMonthlyDebitMicros: (
+    accountId: string,
+    actorAccountId: string,
+    sinceMs: number
+  ) => Effect.Effect<number, DbError>
 }
 
 export interface StoredGrantDoc extends RawCreditGrantRecord {

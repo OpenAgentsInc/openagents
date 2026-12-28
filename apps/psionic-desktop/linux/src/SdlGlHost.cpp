@@ -43,13 +43,15 @@ extern size_t glyph_atlas_rasterize_run(
 extern void *curl_pipe_create(const char *baseUrl, cui3d_app_state_t *state);
 extern void curl_pipe_destroy(void *pipe);
 extern void curl_pipe_get(void *pipe, const char *path, uint32_t kind);
+extern void curl_pipe_post(void *pipe, const char *path, const char *bodyJson, uint32_t kind);
 extern void curl_pipe_start_sse(void *pipe, const char *path);
 extern bool curl_pipe_drain_to_coax(void *pipe);
 
 extern void linux_effects_apply(
     SDL_Window *win, cui3d_app_state_t *state, void *curlPipe,
     const cui3d_host_effect_t *effects, uint32_t count,
-    const cui3d_core_airlock_rect_t *airlock, bool *outRequestFrame, bool *outQuit
+    const cui3d_core_airlock_rect_t *airlock, std::string *ioDraft,
+    bool *outRequestFrame, bool *outQuit
 );
 
 struct alignas(16) Cui3dGlUniforms {
@@ -566,23 +568,31 @@ static int runSelfTest(int argc, char **argv, const std::string &resDir) {
     }
     uint32_t promptCards = cui3d_app_get_snapshot(host.state).msg_count;
 
+    auto snapView = [&](uint32_t scr, uint32_t th, uint32_t mod, uint32_t sb, uint32_t pk, uint32_t rm, uint32_t sp, uint32_t df, uint32_t tab, const char *flag) {
+        cui3d_app_set_view(host.state, scr, th, mod, sb, pk, rm, sp, df, tab);
+        host.capturePng(1280, 840, 2.0f, argVal(argc, argv, flag));
+    };
     host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-minimal-chat-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-cmd-palette-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 1);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-file-tree-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 1, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-diff-viewer-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 1, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-split-panes-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 1, 0, 0, 0, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-c12-icon-rail-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 2, 1, 0, 0, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-c12-hover-peek-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 1, 0, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-c12-row-menu-png"));
-    cui3d_app_set_view(host.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETTINGS, 0, 0, 0, 0, 0, 0);
-    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-c12-settings-subnav-png"));
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0, "--out-cmd-palette-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 1, "--out-file-tree-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 1, 0, "--out-diff-viewer-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 1, 0, 0, "--out-split-panes-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 1, 0, 0, 0, 0, 0, "--out-c12-icon-rail-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 2, 1, 0, 0, 0, 0, "--out-c12-hover-peek-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 1, 0, 0, 0, "--out-c12-row-menu-png");
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETTINGS, 0, 0, 0, 0, 0, 0, "--out-c12-settings-subnav-png");
+
+    const char *sFresh = R"({"configured":false,"firstRunSkipped":false,"local":{"hardwareTier":"pq4a-ready","reusableBlobSavedBytes":4294967296}})";
+    const char *sQs = R"({"type":"local_models.job","data":{"jobId":"job_qs","stage":"models","percent":58.5,"bytesPerSec":162400000,"etaSec":11}})";
+    const char *sErr = R"({"configured":true,"ok":false,"code":"cloud_token_expired","message":"Cloud session expired"})";
+    const char *sOk = R"({"configured":true,"ok":true,"code":"ok"})";
+    cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SETUP_JSON, reinterpret_cast<const uint8_t *>(sFresh), std::strlen(sFresh));
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETUP, 0, 0, 0, 0, 0, 0, "--out-setup-sheet-png");
+    cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SSE_EVENT, reinterpret_cast<const uint8_t *>(sQs), std::strlen(sQs));
+    host.capturePng(1280, 840, 2.0f, argVal(argc, argv, "--out-quickstart-rail-png"));
+    cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SETUP_JSON, reinterpret_cast<const uint8_t *>(sErr), std::strlen(sErr));
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0, "--out-runtime-error-banner-png");
+    cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SETUP_JSON, reinterpret_cast<const uint8_t *>(sOk), std::strlen(sOk));
 
     const char *fDirty = R"({"fileCount":1421,"addedCount":1,"hasDirtyOverlay":true})";
     const char *fClean = R"({"fileCount":1420,"addedCount":0,"hasDirtyOverlay":false})";
@@ -751,18 +761,30 @@ static int runInteractive(const std::string &resDir) {
 
     const char *envUrl = std::getenv("PSIONIC_DAEMON_URL");
     void *pipe = curl_pipe_create(envUrl ? envUrl : "http://127.0.0.1:8099", host.state);
-    curl_pipe_start_sse(pipe, "/api/events");
+    curl_pipe_start_sse(pipe, "/api/event");
     curl_pipe_get(pipe, "/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON);
     curl_pipe_get(pipe, "/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON);
     curl_pipe_get(pipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON);
+    curl_pipe_get(pipe, "/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON);
     curl_pipe_get(pipe, "/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON);
+    curl_pipe_get(pipe, "/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON);
+    curl_pipe_post(pipe, "/api/setup/runtime-check", "{}", CUI3D_DAEMON_KIND_SETUP_JSON);
+    curl_pipe_get(pipe, "/api/local-models/jobs", CUI3D_DAEMON_KIND_SETUP_JSON);
     SDL_StartTextInput(win);
 
     std::string draft;
     bool running = true;
     bool needsRedraw = true;
     while (running) {
-        if (curl_pipe_drain_to_coax(pipe)) needsRedraw = true;
+        if (curl_pipe_drain_to_coax(pipe)) {
+            needsRedraw = true;
+            uint32_t dfxN = cui3d_app_drain_daemon_effects(host.state, host.effects, 16);
+            bool quitFromDaemon = false;
+            if (dfxN > 0) {
+                linux_effects_apply(win, host.state, pipe, host.effects, dfxN, &host.airlock, &draft, &needsRedraw, &quitFromDaemon);
+                if (quitFromDaemon) running = false;
+            }
+        }
         cui3d_app_snapshot_t snap = cui3d_app_get_snapshot(host.state);
         SDL_Event e{};
         bool got = (!needsRedraw && snap.static_pause_eligible != 0u)
@@ -800,7 +822,6 @@ static int runInteractive(const std::string &resDir) {
                         needsRedraw = true;
                     } else {
                         kc = CUI3D_KEY_ENTER;
-                        draft.clear();
                     }
                 } else if (hasCmd && !hasShift && e.key.key == SDLK_V) {
                     if (char *clip = SDL_GetClipboardText()) {
@@ -839,7 +860,7 @@ static int runInteractive(const std::string &resDir) {
             }
             bool quitReq = false;
             if (fxN > 0) {
-                linux_effects_apply(win, host.state, pipe, host.effects, fxN, &host.airlock, &needsRedraw, &quitReq);
+                linux_effects_apply(win, host.state, pipe, host.effects, fxN, &host.airlock, &draft, &needsRedraw, &quitReq);
                 if (quitReq) running = false;
             }
             got = SDL_PollEvent(&e);

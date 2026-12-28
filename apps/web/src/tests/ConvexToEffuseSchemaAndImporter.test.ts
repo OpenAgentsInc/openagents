@@ -1,10 +1,10 @@
 /**
  * End-to-End Verification Suite for `#15130` (`EC-M1`) & `#15139` (`EC-M5`):
- *   1. 100% DDL parity of `TABLE_CATALOG` (63 tables, 987 fields, 205 indexes) against committed
+ *   1. 100% DDL parity of `TABLE_CATALOG` (64 tables, 1011 fields, 209 indexes) against committed
  *      `apps/web/database/schema/schema.sql` and live SQLite + PostgreSQL 17 catalog metadata
  *   2. Forward-only `Migrations.run`, `Migrations.fresh`, & `schema.sql` boot on BOTH `node:sqlite`
  *      (`:memory:`) and real PostgreSQL 17 (`initdb` + `postgres` via `PgWireClient`)
- *   3. Representative Effect Schema row codec round-trips across all 63 tables on SQLite + PostgreSQL 17
+ *   3. Representative Effect Schema row codec round-trips across all 64 tables on SQLite + PostgreSQL 17
  *   4. Deterministic `importConvexExportToEffuse` (directory + `.zip` + CLI subprocess + idempotency +
  *      `--since-ms` delta catch-up + `ON DELETE CASCADE` + `BlobRegistryService` + `verifyCoaxPersistedCompat`)
  */
@@ -331,11 +331,11 @@ afterAll(async () => {
   }
 }, 30_000)
 
-describe("EC-M1 (#15130): 63-Table Confect -> Effuse SQL Schema, Codec & Importer", () => {
-  it("registers all 63 TABLE_CATALOG tables, 987 fields, and 205 indexes in parity with schema.sql and live SQLite + PG17 DDL", async () => {
-    expect(TABLE_CATALOG.length).toBe(63)
-    expect(TABLE_CATALOG_BY_CONFECT_NAME.size).toBe(63)
-    expect(ALL_DOMAIN_SQL_INDEXES.length).toBe(205)
+describe("EC-M1 (#15130): 64-Table Confect -> Effuse SQL Schema, Codec & Importer", () => {
+  it("registers all 64 TABLE_CATALOG tables, 1011 fields, and 209 indexes in parity with schema.sql and live SQLite + PG17 DDL", async () => {
+    expect(TABLE_CATALOG.length).toBe(64)
+    expect(TABLE_CATALOG_BY_CONFECT_NAME.size).toBe(64)
+    expect(ALL_DOMAIN_SQL_INDEXES.length).toBe(209)
     expect(fs.existsSync(SCHEMA_SQL_PATH)).toBe(true)
 
     const schemaSql = fs.readFileSync(SCHEMA_SQL_PATH, "utf8")
@@ -409,10 +409,10 @@ describe("EC-M1 (#15130): 63-Table Confect -> Effuse SQL Schema, Codec & Importe
       }
     }
 
-    expect(catalogFieldTotal).toBe(987)
-    expect(catalogIndexTotal).toBe(205)
+    expect(catalogFieldTotal).toBe(1011)
+    expect(catalogIndexTotal).toBe(209)
 
-    // Verify live SQLite & PostgreSQL 17 DDL column sets match schema.sql across all 63 tables
+    // Verify live SQLite & PostgreSQL 17 DDL column sets match schema.sql across all 64 tables
     const verifyLiveColumnSets = async (writeUrl: string) => {
       const layer = makeScopedDbLayer(writeUrl)
       await Effect.runPromise(

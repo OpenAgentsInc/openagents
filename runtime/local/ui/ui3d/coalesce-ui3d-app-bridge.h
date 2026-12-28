@@ -87,6 +87,15 @@ extern "C" {
 #define CUI3D_PROFILE_BALANCED  1u
 #define CUI3D_PROFILE_MAX_SPEED 2u
 
+#define CUI3D_HTTP_METHOD_NONE           0u
+#define CUI3D_HTTP_METHOD_GET            1u
+#define CUI3D_HTTP_METHOD_POST           2u
+#define CUI3D_HTTP_METHOD_SESSION_PROMPT 3u
+#define CUI3D_HTTP_METHOD_SESSION_ABORT  4u
+#define CUI3D_HTTP_METHOD_SESSION_RESET  5u
+#define CUI3D_HTTP_METHOD_SESSION_CONFIG 6u
+#define CUI3D_HTTP_METHOD_SESSION_ATTACH 7u
+
 #define CUI3D_KEY_ESCAPE    27u
 #define CUI3D_KEY_ENTER     13u
 #define CUI3D_KEY_TAB       9u
@@ -463,6 +472,39 @@ uint32_t cui3d_app_rewind_init(cui3d_rewind_ring_header_t *hdr, uint32_t cap);
 uint32_t cui3d_app_rewind_push(cui3d_rewind_ring_header_t *hdr, cui3d_rewind_sample_t *ring, size_t ring_cap, cui3d_rewind_sample_t sample);
 cui3d_rewind_sample_t cui3d_app_rewind_get_age(cui3d_rewind_ring_header_t hdr, const cui3d_rewind_sample_t *ring, size_t ring_cap, uint32_t age_from_latest);
 uint32_t cui3d_app_disjoint_layer_can_fold(const cui3d_core_v4_t *rects, size_t count);
+
+typedef struct {
+    uint32_t method;
+    uint32_t path_len;
+    uint32_t body_len;
+    uint32_t daemon_kind;
+} cui3d_http_meta_t;
+
+uint32_t cui3d_app_resolve_http_effect(
+    cui3d_app_state_t *state,
+    cui3d_host_effect_t fx,
+    cui3d_http_meta_t *out_meta,
+    uint8_t *out_path,
+    size_t path_cap,
+    uint8_t *out_body,
+    size_t body_cap
+);
+size_t cui3d_app_resolve_open_url(
+    const cui3d_app_state_t *state,
+    cui3d_host_effect_t fx,
+    uint8_t *out_url,
+    size_t out_cap
+);
+uint32_t cui3d_app_drain_daemon_effects(
+    cui3d_app_state_t *state,
+    cui3d_host_effect_t *out_effects,
+    size_t effect_cap
+);
+void cui3d_app_set_sideload_path(
+    cui3d_app_state_t *state,
+    const uint8_t *path_utf8,
+    size_t len
+);
 
 #ifdef __cplusplus
 }

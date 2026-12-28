@@ -25,6 +25,14 @@ import {
 
 export const INLINE_MIRROR_TRANSCRIPT_MAX_CHARS = 200_000 as const
 export const MAX_MIRROR_TRANSCRIPT_WIRE_CHARS = 8 * 1024 * 1024
+const PAUSE_ONLY_SUMMARY_SENTINEL = "__oa_pause_only__" as const
+
+export interface StoredHandoffTriggerPauseState {
+  readonly paused: boolean
+  readonly handoffId: string
+  readonly activeSurface: "local" | "cloud"
+  readonly updatedAtMs: number
+}
 
 interface KeyRingSqlDoc extends Record<string, unknown> {
   readonly _id: string
@@ -58,6 +66,58 @@ interface MirroredSessionSqlDoc extends Record<string, unknown> {
 }
 
 const HandoffCheckpointJsonSchema = Schema.fromJsonString(CloudMirrorHandoffCheckpointSchema)
+
+const parseStoredPauseState = (rawJson: string | undefined): StoredHandoffTriggerPauseState | null => {
+  if (!rawJson || rawJson.trim().length === 0) return null
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    const raw = parsed["__triggerPauseState"]
+    if (!raw || typeof raw !== "object") return null
+    const rec = raw as Record<string, unknown>
+    if (
+      typeof rec["paused"] === "boolean" &&
+      typeof rec["handoffId"] === "string" &&
+      (rec["activeSurface"] === "local" || rec["activeSurface"] === "cloud") &&
+      typeof rec["updatedAtMs"] === "number"
+    ) {
+      return {
+        paused: rec["paused"],
+        handoffId: rec["handoffId"],
+        activeSurface: rec["activeSurface"],
+        updatedAtMs: rec["updatedAtMs"]
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+const mergeCheckpointJsonWithPause = (
+  checkpoint: CloudMirrorHandoffCheckpoint | undefined,
+  existingRawJson: string | undefined,
+  nextPause?: StoredHandoffTriggerPauseState | undefined
+): string | undefined => {
+  const effectivePause = nextPause ?? parseStoredPauseState(existingRawJson) ?? undefined
+  if (checkpoint !== undefined) {
+    return JSON.stringify(
+      effectivePause !== undefined ? { ...checkpoint, __triggerPauseState: effectivePause } : checkpoint
+    )
+  }
+  if (effectivePause === undefined) return existingRawJson
+  let baseObj: Record<string, unknown> = {}
+  if (existingRawJson && existingRawJson.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(existingRawJson)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        baseObj = parsed as Record<string, unknown>
+      }
+    } catch {
+      baseObj = {}
+    }
+  }
+  return JSON.stringify({ ...baseObj, __triggerPauseState: effectivePause })
+}
 
 const parseHandoffCheckpoint = (
   rawJson: string | undefined
@@ -256,6 +316,10 @@ export function buildEffuseCloudMirrorMethods<Err>(opts: EffuseCloudMirrorStoreO
                 [ownerAccountId, originHostId, originSessionId]
               )
               const priorBlobId = existing?.transcriptBlobStorageId
+              const mergedCheckpointJson = mergeCheckpointJsonWithPause(
+                input.handoffCheckpoint,
+                existing?.handoffCheckpointJson
+              )
               const saved = yield* upsertCatalogDoc<MirroredSessionSqlDoc>(
                 db,
                 cloudMirroredSessionsTable,
@@ -273,8 +337,8 @@ export function buildEffuseCloudMirrorMethods<Err>(opts: EffuseCloudMirrorStoreO
                   oa3eSummaryWire: input.oa3eSummaryWire.trim(),
                   ...(inlineOa3eTranscriptWire !== undefined ? { inlineOa3eTranscriptWire } : {}),
                   ...(transcriptBlobStorageId !== undefined ? { transcriptBlobStorageId } : {}),
-                  ...(input.handoffCheckpoint !== undefined
-                    ? { handoffCheckpointJson: JSON.stringify(input.handoffCheckpoint) }
+                  ...(mergedCheckpointJson !== undefined
+                    ? { handoffCheckpointJson: mergedCheckpointJson }
                     : {}),
                   ...(existing?.continuedConversationId !== undefined
                     ? { continuedConversationId: existing.continuedConversationId }
@@ -325,11 +389,13 @@ export function buildEffuseCloudMirrorMethods<Err>(opts: EffuseCloudMirrorStoreO
                 [owner, cap]
               ).pipe(Effect.mapError(mapDbFail))
 
-        return docs.map((doc) => {
-          const wire = docToWire(doc)
-          const { oa3eTranscriptWire: _omitHeavy, ...summaryOnly } = wire
-          return summaryOnly
-        })
+        return docs
+          .filter((doc) => doc.oa3eSummaryWire !== PAUSE_ONLY_SUMMARY_SENTINEL)
+          .map((doc) => {
+            const wire = docToWire(doc)
+            const { oa3eTranscriptWire: _omitHeavy, ...summaryOnly } = wire
+            return summaryOnly
+          })
       }),
 
     getMirroredSession: (input: {
@@ -348,7 +414,7 @@ export function buildEffuseCloudMirrorMethods<Err>(opts: EffuseCloudMirrorStoreO
             input.originSessionId.trim()
           ]
         ).pipe(Effect.mapError(mapDbFail))
-        if (!doc) return null
+        if (!doc || doc.oa3eSummaryWire === PAUSE_ONLY_SUMMARY_SENTINEL) return null
 
         let transcript = doc.inlineOa3eTranscriptWire
         if (transcript === undefined && doc.transcriptBlobStorageId !== undefined) {
@@ -438,6 +504,71 @@ export function buildEffuseCloudMirrorMethods<Err>(opts: EffuseCloudMirrorStoreO
           yield* blobReg.deleteBlob(deletedInfo.blobId).pipe(Effect.ignore)
         }
         return deletedInfo.deleted
-      })
+      }),
+
+    upsertHandoffTriggerPauseState: (input: {
+      readonly ownerAccountId: string
+      readonly originHostId: string
+      readonly originSessionId: string
+      readonly state: StoredHandoffTriggerPauseState
+    }): Effect.Effect<void, Err> =>
+      db
+        .transaction(
+          Effect.gen(function* () {
+            const ownerAccountId = input.ownerAccountId.trim()
+            const originHostId = input.originHostId.trim()
+            const originSessionId = input.originSessionId.trim()
+            if (!ownerAccountId || !originHostId || !originSessionId) return
+            const existing = yield* queryFirstCatalogDoc<MirroredSessionSqlDoc>(
+              db,
+              cloudMirroredSessionsTable,
+              `WHERE ${q("owner_account_id")} = ? AND ${q("origin_host_id")} = ? AND ${q("origin_session_id")} = ?`,
+              [ownerAccountId, originHostId, originSessionId]
+            )
+            const handoffCheckpointJson = mergeCheckpointJsonWithPause(
+              undefined,
+              existing?.handoffCheckpointJson,
+              input.state
+            )
+            yield* upsertCatalogDoc<MirroredSessionSqlDoc>(
+              db,
+              cloudMirroredSessionsTable,
+              {
+                ...(existing
+                  ? existing
+                  : {
+                      ownerAccountId,
+                      originHostId,
+                      originSessionId,
+                      hostName: "Psionic Host",
+                      platform: "linux",
+                      harness: "psionic-code",
+                      keyEpoch: 1,
+                      latestSeq: 0,
+                      updatedAtMs: input.state.updatedAtMs,
+                      oa3eSummaryWire: PAUSE_ONLY_SUMMARY_SENTINEL
+                    }),
+                ...(handoffCheckpointJson !== undefined ? { handoffCheckpointJson } : {})
+              },
+              input.state.updatedAtMs
+            )
+          })
+        )
+        .pipe(Effect.mapError(mapDbFail)),
+
+    readHandoffTriggerPauseState: (input: {
+      readonly ownerAccountId: string
+      readonly originHostId: string
+      readonly originSessionId: string
+    }): Effect.Effect<StoredHandoffTriggerPauseState | null, Err> =>
+      queryFirstCatalogDoc<MirroredSessionSqlDoc>(
+        db,
+        cloudMirroredSessionsTable,
+        `WHERE ${q("owner_account_id")} = ? AND ${q("origin_host_id")} = ? AND ${q("origin_session_id")} = ?`,
+        [input.ownerAccountId.trim(), input.originHostId.trim(), input.originSessionId.trim()]
+      ).pipe(
+        Effect.map((doc) => parseStoredPauseState(doc?.handoffCheckpointJson)),
+        Effect.mapError(mapDbFail)
+      )
   }
 }

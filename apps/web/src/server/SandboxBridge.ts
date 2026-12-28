@@ -185,11 +185,31 @@ export interface WorkerBackendHealth {
   readonly cachedRepos?: ReadonlyArray<string> | undefined
 }
 
+export interface SandboxContainerExecRequest {
+  readonly sessionId: string
+  readonly accountId: string
+  readonly command?: string | undefined
+  readonly argv?: ReadonlyArray<string> | undefined
+  readonly cwd?: string | undefined
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly networkMode?: "default" | "none" | undefined
+  readonly files?: Readonly<Record<string, string>> | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+export interface SandboxContainerExecResult {
+  readonly exitCode: number
+  readonly stdout: string
+  readonly stderr: string
+  readonly cwd?: string | undefined
+}
+
 export interface DirectRemoteCommands {
   readonly sendTask: (sessionId: string, req: SandboxTurnDispatchPayload) => Effect.Effect<void, SandboxBridgeError>
   readonly sendAnswer: (sessionId: string, req: ApproveRequest, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
   readonly sendSteer: (sessionId: string, req: SteerRequest & { readonly id: string; readonly turn: number }, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
   readonly sendStop: (sessionId: string, req?: StopRequest | undefined, accountId?: string | undefined) => Effect.Effect<void, SandboxBridgeError>
+  readonly execCommand?: ((req: SandboxContainerExecRequest) => Effect.Effect<SandboxContainerExecResult, SandboxBridgeError>) | undefined
 }
 
 export interface RemoteWorkspaceClient {
@@ -337,6 +357,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
   readonly mode: WorkerBackendMode
   readonly health: () => Effect.Effect<WorkerBackendHealth>
   readonly direct?: DirectRemoteCommands | undefined
+  readonly execContainerCommand?: ((req: SandboxContainerExecRequest) => Effect.Effect<SandboxContainerExecResult, SandboxBridgeError>) | undefined
   readonly workspace?: RemoteWorkspaceClient | undefined
   readonly preview?: RemotePreviewClient | undefined
   readonly handoff?: RemoteHandoffClient | undefined
@@ -1106,7 +1127,42 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       sendSteer: (sessionId, req, accountId) =>
         postJson(`/sessions/${encodeURIComponent(sessionId)}/steer`, req, accountId),
       sendStop: (sessionId, req, accountId) =>
-        postJson(`/sessions/${encodeURIComponent(sessionId)}/stop`, req ?? {}, accountId)
+        postJson(`/sessions/${encodeURIComponent(sessionId)}/stop`, req ?? {}, accountId),
+      execCommand: (req) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const res = await fetchFn(`${base}/sessions/${encodeURIComponent(req.sessionId)}/exec`, {
+              method: "POST",
+              headers: authHeaders(req.accountId),
+              body: JSON.stringify({
+                ...(req.command !== undefined ? { command: req.command } : {}),
+                ...(req.argv !== undefined ? { argv: req.argv } : {}),
+                ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
+                ...(req.env !== undefined ? { env: req.env } : {}),
+                networkMode: req.networkMode ?? "default",
+                ...(req.files !== undefined ? { files: req.files } : {}),
+                timeoutMs: req.timeoutMs ?? 8_000
+              }),
+              signal
+            })
+            if (!res.ok) {
+              const text = await res.text().catch(() => "")
+              const { message } = parseBridgeErrorBody(text, `Sandbox container exec failed (${res.status})`)
+              throw new SandboxBridgeError(message, res.status >= 400 && res.status < 600 ? res.status : 503)
+            }
+            const parsed = (await res.json()) as Record<string, unknown>
+            return {
+              exitCode: typeof parsed["exitCode"] === "number" ? Math.trunc(parsed["exitCode"]) : 1,
+              stdout: typeof parsed["stdout"] === "string" ? parsed["stdout"] : "",
+              stderr: typeof parsed["stderr"] === "string" ? parsed["stderr"] : "",
+              ...(typeof parsed["cwd"] === "string" ? { cwd: parsed["cwd"] } : {})
+            }
+          },
+          catch: (err) =>
+            err instanceof SandboxBridgeError
+              ? err
+              : new SandboxBridgeError(`Sandbox container exec failed: ${String(err)}`, 503)
+        })
     }
 
     const fetchWorkspaceJson = <T>(
@@ -1552,6 +1608,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
     return WorkerBackend.of({
       mode: "remote_sandbox",
       direct: directCommands,
+      execContainerCommand: directCommands.execCommand,
       workspace: workspaceClient,
       preview: previewClient,
       handoff: handoffClient,

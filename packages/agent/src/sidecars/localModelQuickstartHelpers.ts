@@ -1138,14 +1138,15 @@ export const downloadArtifactWithRangeEffect = (input: {
             while (!done) {
               const chunkRes = yield* Effect.tryPromise({
                 try: (signal) => {
-                  signal.addEventListener(
-                    "abort",
-                    () => {
-                      handle.abortController.abort()
-                      void reader.cancel().then(() => true, () => false)
-                    },
-                    { once: true }
-                  )
+                  const onAbort = () => {
+                    handle.abortController.abort()
+                    void reader.cancel().then(() => true, () => false)
+                  }
+                  if (signal.aborted) {
+                    onAbort()
+                  } else {
+                    signal.addEventListener("abort", onAbort, { once: true })
+                  }
                   return reader.read()
                 },
                 catch: (e) => (e instanceof Error ? e.message : String(e))

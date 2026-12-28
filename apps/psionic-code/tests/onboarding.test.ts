@@ -16,6 +16,7 @@ import {
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import {
+  isProviderlessLocalSlashPrompt,
   needsFirstRunOnboarding,
   renderDownloadProgressLine,
   runFirstRunOnboarding,
@@ -391,6 +392,38 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
 
       // Decision-8B is disabled in Psionic Code v0.2 (PQ4A-only)
       expect(discoverInstalledLocalDecisionServer(tmp, {})).toBeUndefined()
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("R2-4: bypasses first-run onboarding when --bare or providerless built-in local slash commands are passed", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-r2-4-bare-"))
+    try {
+      expect(needsFirstRunOnboarding({ homeDir: tmp, env: {}, isTty: true })).toBe(true)
+      expect(needsFirstRunOnboarding({ homeDir: tmp, env: {}, isTty: true, bare: true })).toBe(false)
+      expect(
+        needsFirstRunOnboarding({ homeDir: tmp, env: { PSIONIC_BARE: "1" }, isTty: true })
+      ).toBe(false)
+
+      for (const cmd of ["/bench help", "/bench list", "/help", "/version", "/status", "/doctor", "/clear"]) {
+        expect(isProviderlessLocalSlashPrompt(cmd)).toBe(true)
+        expect(
+          needsFirstRunOnboarding({ homeDir: tmp, env: {}, isTty: true, prompt: cmd })
+        ).toBe(false)
+      }
+      expect(isProviderlessLocalSlashPrompt("/bench solve-real-task")).toBe(false)
+      expect(isProviderlessLocalSlashPrompt("explain main.ts")).toBe(false)
+
+      const skippedOutcome = await runFirstRunOnboarding({
+        homeDir: tmp,
+        env: {},
+        bare: true,
+        askFn: async () => {
+          throw new Error("should not prompt when --bare is set")
+        }
+      })
+      expect(skippedOutcome.action).not.toBe("cancelled")
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

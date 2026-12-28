@@ -1379,15 +1379,21 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       })
     }
 
+    const upperMethod = request.method.toUpperCase()
+    const isPublicWebServeAsset =
+      webController.enabled &&
+      (upperMethod === "GET" || upperMethod === "HEAD") &&
+      (pathname === "/assets/setup.css" || pathname === "/assets/setup.js")
     if (
       options.fallbackWebHandler &&
       pathname !== "/" &&
       pathname !== "/favicon.ico" &&
       pathname !== "/auth/session" &&
+      !isPublicWebServeAsset &&
       pathname !== "/mcp" &&
       pathname !== "/mcp/up" &&
       !pathname.startsWith("/mcp/up/") &&
-      !isPublicMobileBootstrapRoute(pathname, request.method, request)
+      !isPublicMobileBootstrapRoute(pathname, upperMethod, request)
     ) {
       const authReject = authorizeWebRequestSync(
         request,

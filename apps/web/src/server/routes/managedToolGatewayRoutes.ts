@@ -14,10 +14,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import * as path from "node:path"
 import { assertMcpWireJsonSafeEffect } from "@openagentsinc/agent/mcp/mcpWireGuard.ts"
-import {
-  SecretVault,
-  scrubSecretsWithIntervals
-} from "@openagentsinc/agent/sandbox/secretScrubber.ts"
+import { SecretVault, scrubSecretsWithIntervals } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import { formatUsdMicrosExact } from "@openagentsinc/shared/plugin-vnext.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import { validatePublicWebUrl } from "@openagentsinc/shared/web-reader.ts"
@@ -25,29 +22,10 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
-import {
-  ImageGenerationService,
-  type ImageGenerationServiceApi,
-  mapImageGenerationErrorToHttp,
-  normalizeImageGenerationInput
-} from "../ImageGenerationService.ts"
-import {
-  boundedMapSet,
-  cleanupSessionTempWorkspace,
-  executeConfinedShellCommand,
-  mintSignedVoiceGatewayToken,
-  synthesizeDeterministicTtsWavBase64,
-  validateZeroHostCredentialMounts
-} from "../lib/managedToolGatewayExec.ts"
-import {
-  ManagedPolicy,
-  ifNoneMatchMatchesEtag,
-  serveManagedPolicySelfHttp
-} from "../ManagedPolicy.ts"
-import {
-  ProviderAccountService,
-  type ProviderAccountServiceApi
-} from "../ProviderAccountService.ts"
+import { ImageGenerationService, type ImageGenerationServiceApi, mapImageGenerationErrorToHttp, normalizeImageGenerationInput } from "../ImageGenerationService.ts"
+import { boundedMapSet, mintSignedVoiceGatewayToken, resolveIsolatedContainerExec, synthesizeDeterministicTtsWavBase64, validateZeroHostCredentialMounts } from "../lib/managedToolGatewayExec.ts"
+import { ManagedPolicy, ifNoneMatchMatchesEtag, serveManagedPolicySelfHttp } from "../ManagedPolicy.ts"
+import { ProviderAccountService, type ProviderAccountServiceApi } from "../ProviderAccountService.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   decryptProviderSecret,
@@ -59,6 +37,7 @@ import {
 import { createMemoryRateLimiter, type RateLimitPolicy } from "../RateLimitService.ts"
 import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import { WorkerBackend } from "../SandboxBridge.ts"
+import { buildChildProcessEnv } from "../ServerEnvConfig.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "../TeamProjectStore.ts"
 import { UrlReaderService, type UrlReaderServiceApi } from "../UrlReaderService.ts"
 import {
@@ -185,12 +164,17 @@ export interface ManagedToolGatewayServiceOptions {
   readonly teamProjectStore?: TeamProjectStoreApi | undefined
   readonly urlReader?: UrlReaderServiceApi | undefined
   readonly imageGeneration?: ImageGenerationServiceApi | undefined
+  readonly videoGeneration?:
+    | ((input: { readonly prompt: string; readonly model?: string | undefined }) => Effect.Effect<{ readonly artifactUrl: string }, ManagedToolGatewayError>)
+    | undefined
+  readonly allowMockMediaForTesting?: boolean | undefined
   readonly browserRunner?: WorkspaceBrowserCdpRunnerApi | undefined
   readonly providerAccounts?: ProviderAccountServiceApi | undefined
   readonly workerBackend?: Context.Service.Shape<typeof WorkerBackend> | undefined
   readonly vaultKeyRing?: ProviderVaultKeyRing | undefined
   readonly fastSearchLimitPerMin?: number | undefined
   readonly sandboxRunner?: ((input: SandboxExecRunnerInput) => Effect.Effect<SandboxExecRunnerResult, ManagedToolGatewayError>) | undefined
+  readonly sandboxExecRunner?: ((input: SandboxExecRunnerInput) => Effect.Effect<SandboxExecRunnerResult, ManagedToolGatewayError>) | undefined
   readonly nowMs?: (() => number) | undefined
 }
 
@@ -572,9 +556,22 @@ export class ManagedToolGatewayService extends Context.Service<
           return yield* new ManagedToolGatewayError({ status: 400, code: "invalid_prompt", message: "Media prompt must be 1..4000 characters." })
         }
         const safePrompt = scrubForAccount(principal.accountId, prompt).text
-        const digest = createHash("sha256").update(`${kind}:${safePrompt}`).digest("hex").slice(0, 16)
-        let artifactUrl = `https://openagents.com/api/v1/media/artifacts/${kind}_${digest}`
-        if (kind === "image" && options.imageGeneration) {
+        let artifactUrl: string
+        if (kind === "video") {
+          if (options.videoGeneration) {
+            const vid = yield* options.videoGeneration({ prompt: safePrompt, ...(input.model ? { model: input.model } : {}) })
+            artifactUrl = vid.artifactUrl
+          } else if (options.allowMockMediaForTesting === true) {
+            const digest = createHash("sha256").update(`video:${safePrompt}`).digest("hex").slice(0, 16)
+            artifactUrl = `https://openagents.com/api/v1/media/artifacts/video_${digest}`
+          } else {
+            return yield* new ManagedToolGatewayError({
+              status: 501,
+              code: "video_generation_unavailable",
+              message: "Managed video generation backend is not configured."
+            })
+          }
+        } else if (options.imageGeneration) {
           const normalized = yield* normalizeImageGenerationInput({
             prompt: safePrompt,
             ...(input.model ? { model: input.model } : {})
@@ -588,9 +585,19 @@ export class ManagedToolGatewayService extends Context.Service<
               })
             )
           const first = generated.images[0]
-          if (first) {
-            artifactUrl = `data:${first.mimeType};base64,${first.b64Json}`
+          if (!first) {
+            return yield* new ManagedToolGatewayError({ status: 503, code: "media_generation_empty", message: "Image generation returned zero artifacts." })
           }
+          artifactUrl = `data:${first.mimeType};base64,${first.b64Json}`
+        } else if (options.allowMockMediaForTesting === true) {
+          const digest = createHash("sha256").update(`image:${safePrompt}`).digest("hex").slice(0, 16)
+          artifactUrl = `https://openagents.com/api/v1/media/artifacts/image_${digest}`
+        } else {
+          return yield* new ManagedToolGatewayError({
+            status: 503,
+            code: "image_generation_unavailable",
+            message: "ImageGenerationService is not configured."
+          })
         }
         const costMicros = kind === "video" ? 150_000 : 40_000
         const debited = yield* meterPaidToolCall(principal, costMicros, `tools.media.${kind}`, input.requestedTeamId)
@@ -802,10 +809,15 @@ export class ManagedToolGatewayService extends Context.Service<
         }
         const baseCwd = sessionState ? sessionState.cwd : "/workspace"
         const workingCwd = yield* resolveSandboxWorkspaceCwd(baseCwd, input.cwd)
-        if (options.workerBackend) {
-          yield* options.workerBackend.health().pipe(Effect.ignore)
+        const explicitRunner = options.sandboxExecRunner ?? options.sandboxRunner
+        const isolatedExec = resolveIsolatedContainerExec(options.workerBackend)
+        if (!explicitRunner && !isolatedExec) {
+          return yield* new ManagedToolGatewayError({
+            status: 503,
+            code: "sandbox_backend_unavailable",
+            message: "Isolated SandboxBridge container backend is unavailable."
+          })
         }
-        const debited = yield* meterPaidToolCall(principal, 5_000, "tools.sandboxes.exec", input.requestedTeamId, cacheKey ?? undefined)
         const acctConnectors = connectorsByAccount.get(principal.accountId)
         const connectorHandles: Array<string> = []
         for (const cid of input.connectorIds ?? []) {
@@ -815,14 +827,20 @@ export class ManagedToolGatewayService extends Context.Service<
         const vault = vaultsByAccount.get(principal.accountId) ?? new SecretVault()
         const sanitizedEnv = sanitizeGuestSandboxEnv(input.env, vault, connectorHandles)
         const effectiveSessionId = sessionState?.sessionId ?? `sbx_ephemeral_${randomBytes(8).toString("hex")}`
-        const runnerOut: SandboxExecRunnerResult = options.sandboxRunner
-          ? yield* options.sandboxRunner({ sessionId: effectiveSessionId, command, cwd: workingCwd, sanitizedEnv, connectorHandles })
-          : yield* executeConfinedShellCommand({ sessionId: effectiveSessionId, command, virtualCwd: workingCwd, sanitizedEnv }).pipe(
-              Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, nextCwd: r.nextVirtualCwd }))
+        const runnerOut: SandboxExecRunnerResult = explicitRunner
+          ? yield* explicitRunner({ sessionId: effectiveSessionId, command, cwd: workingCwd, sanitizedEnv, connectorHandles })
+          : yield* isolatedExec!({
+              sessionId: effectiveSessionId,
+              accountId: principal.accountId,
+              command,
+              cwd: workingCwd,
+              env: sanitizedEnv,
+              timeoutMs: 8_000
+            }).pipe(
+              Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, nextCwd: r.cwd })),
+              Effect.mapError((err) => new ManagedToolGatewayError({ status: err.status ?? 503, code: "sandbox_backend_unavailable", message: err.message }))
             )
-        if (!sessionState && !options.sandboxRunner) {
-          yield* cleanupSessionTempWorkspace(effectiveSessionId)
-        }
+        const debited = yield* meterPaidToolCall(principal, 5_000, "tools.sandboxes.exec", input.requestedTeamId, cacheKey ?? undefined)
         const cdDelta = runnerOut.nextCwd ?? parseTrailingCdTarget(command)
         const nextCwd = runnerOut.exitCode === 0 && cdDelta ? yield* resolveSandboxWorkspaceCwd(workingCwd, cdDelta) : workingCwd
         if (sessionState) {
@@ -862,7 +880,9 @@ export class ManagedToolGatewayService extends Context.Service<
         session.lastSnapshotId = snapshotId
         session.terminated = true
         session.updatedAtMs = ts
-        yield* cleanupSessionTempWorkspace(session.sessionId)
+        if (options.workerBackend && options.workerBackend.mode !== "unattached" && options.workerBackend.direct) {
+          yield* options.workerBackend.direct.sendStop(session.sessionId, undefined, principal.accountId).pipe(Effect.ignore)
+        }
         return { sessionId: session.sessionId, terminated: true as const, snapshotId, finalCwd: session.cwd, capturedAtMs: ts }
       }),
 
@@ -1080,8 +1100,13 @@ export class ManagedToolGatewayService extends Context.Service<
       const browserRunnerOpt = yield* Effect.serviceOption(WorkspaceBrowserCdpRunner)
       const providerAccountsOpt = yield* Effect.serviceOption(ProviderAccountService)
       const workerBackendOpt = yield* Effect.serviceOption(WorkerBackend)
+      const env = buildChildProcessEnv()
+      const imageGeneration =
+        imageGenOpt._tag === "Some"
+          ? imageGenOpt.value
+          : ImageGenerationService.make({ env })
       const keyRing = yield* Effect.try({
-        try: () => buildProviderVaultKeyRingFromEnv(process.env),
+        try: () => buildProviderVaultKeyRingFromEnv(env),
         catch: () => DEFAULT_DEV_GATEWAY_KEYRING
       }).pipe(Effect.orElseSucceed(() => DEFAULT_DEV_GATEWAY_KEYRING))
 
@@ -1089,7 +1114,7 @@ export class ManagedToolGatewayService extends Context.Service<
         ...(creditLedgerOpt._tag === "Some" ? { creditLedger: creditLedgerOpt.value } : {}),
         ...(teamStoreOpt._tag === "Some" ? { teamProjectStore: teamStoreOpt.value } : {}),
         ...(urlReaderOpt._tag === "Some" ? { urlReader: urlReaderOpt.value } : {}),
-        ...(imageGenOpt._tag === "Some" ? { imageGeneration: imageGenOpt.value } : {}),
+        imageGeneration,
         ...(browserRunnerOpt._tag === "Some" ? { browserRunner: browserRunnerOpt.value } : {}),
         ...(providerAccountsOpt._tag === "Some" ? { providerAccounts: providerAccountsOpt.value } : {}),
         ...(workerBackendOpt._tag === "Some" ? { workerBackend: workerBackendOpt.value } : {}),

@@ -3,6 +3,7 @@
  */
 import {
   AGENT_GITHUB_GRANT_TYPE,
+  classifyCreditGrantBucket,
   type CreditBucketKind,
   evaluateGitHubAccountAge,
   isNonExpiringGrant,
@@ -29,6 +30,7 @@ import {
 import { makeCreditsReservationMethods } from "./creditsReservations.ts"
 import {
   makeCreditsSqlContext,
+  parseCountRow,
   safeNonNegInt,
   toLedgerSnapshot,
   type D1CreditsRepository,
@@ -1044,6 +1046,77 @@ export function makeD1CreditsRepository(options: {
       Effect.gen(function* () {
         const nowMs = yield* ctx.resolveNow(explicitNowMs)
         return yield* queryModelDailyNetworkSpend(db, model, nowMs)
+      }),
+
+    retireSubscriptionGrants: (accountId, explicitNowMs) =>
+      Effect.gen(function* () {
+        const cleanAccount = accountId.trim()
+        const nowMs = yield* ctx.resolveNow(explicitNowMs)
+        if (!cleanAccount) {
+          return { retiredMicros: 0, retiredGrantCount: 0 }
+        }
+        return yield* db.transaction(
+          Effect.gen(function* () {
+            const [grants, existingBalance, starterUsed] = yield* Effect.all([
+              ctx.readAccountGrants(cleanAccount),
+              ctx.readAccountBalance(cleanAccount),
+              ctx.countStarterGrants()
+            ])
+            let retiredMicros = 0
+            let retiredGrantCount = 0
+            const nextGrants: Array<StoredGrantDoc> = []
+            for (const g of grants) {
+              const bucket = classifyCreditGrantBucket(
+                g.grantType,
+                grantBucketOverrides.get(g.grantId) ?? g.bucket
+              )
+              if (bucket === "subscription" && g.remainingMicros > 0) {
+                retiredMicros += Math.trunc(g.remainingMicros)
+                retiredGrantCount += 1
+                const zeroed: StoredGrantDoc = {
+                  ...g,
+                  remainingMicros: 0,
+                  updatedMs: nowMs
+                }
+                yield* ctx.writeGrantRow(g._id, g._creationTime, zeroed, nowMs)
+                nextGrants.push(zeroed)
+              } else {
+                nextGrants.push(g)
+              }
+            }
+            if (retiredGrantCount > 0) {
+              const synced = yield* ctx.syncAccountBalanceInTx(
+                cleanAccount,
+                grants,
+                nextGrants,
+                existingBalance,
+                undefined,
+                starterUsed,
+                nowMs
+              )
+              yield* ctx.emitBalanceChangeAfterCommit({
+                accountId: cleanAccount,
+                prevBalanceMicros: synced.prevBalanceMicros,
+                nextBalanceMicros: synced.summary.balanceUsdMicros,
+                nowMs
+              })
+            }
+            return { retiredMicros, retiredGrantCount }
+          }),
+          { isolationLevel: "serializable", maxConflictRetries: 5 }
+        )
+      }),
+
+    sumActorMonthlyDebitMicros: (accountId, actorAccountId, sinceMs) =>
+      Effect.gen(function* () {
+        const cleanAccount = accountId.trim()
+        const cleanActor = actorAccountId.trim()
+        if (!cleanAccount || !cleanActor) return 0
+        const rows = yield* db.query<{ readonly total: unknown }>(
+          `SELECT COALESCE(SUM(${q("amount_micros")}), 0) AS total FROM ${ledgerSql} WHERE ${q("account_id")} = ? AND ${q("actor_account_id")} = ? AND ${q("kind")} = 'debit' AND ${q("created_at_ms")} >= ?`,
+          [cleanAccount, cleanActor, Math.trunc(sinceMs)]
+        )
+        return Math.max(0, parseCountRow(rows[0]?.total))
       })
   }
 }

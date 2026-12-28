@@ -61,9 +61,77 @@ export interface FirstRunCheckOptions {
   readonly explicitMode?: boolean | undefined
   readonly executionMode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
+  readonly bare?: boolean | undefined
+  readonly prompt?: string | undefined
   readonly homeDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly isTty?: boolean | undefined
+}
+
+const PROVIDERLESS_LOCAL_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  "help",
+  "?",
+  "commands",
+  "version",
+  "status",
+  "doctor",
+  "clear",
+  "reset",
+  "new",
+  "plugins",
+  "plugin",
+  "skills",
+  "permissions",
+  "cost",
+  "usage",
+  "context",
+  "models",
+  "local-models",
+  "theme",
+  "vim",
+  "exit",
+  "quit",
+  "q"
+])
+
+const PROVIDERLESS_BENCH_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "help",
+  "-h",
+  "--help",
+  "list",
+  "ls",
+  "status",
+  "stop",
+  "reset",
+  "sync",
+  "verify",
+  "load"
+])
+
+/**
+ * Pure check for built-in local/diagnostic slash commands that require zero LLM provider.
+ */
+export function isProviderlessLocalSlashPrompt(rawPrompt?: string | undefined): boolean {
+  if (!rawPrompt) return false
+  const trimmed = rawPrompt.trim()
+  if (!trimmed.startsWith("/")) return false
+  const spaceIdx = trimmed.search(/\s/)
+  const commandToken = (
+    spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)
+  )
+    .trim()
+    .toLowerCase()
+  if (!commandToken || commandToken.includes("/")) return false
+  const rawArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx).trim()
+  if (commandToken === "bench" || commandToken === "tbench") {
+    if (rawArgs.length === 0) return true
+    const argsTokens = rawArgs.split(/\s+/).filter(Boolean)
+    const firstSub = argsTokens[0]?.toLowerCase() ?? ""
+    if (PROVIDERLESS_BENCH_SUBCOMMANDS.has(firstSub)) return true
+    if (argsTokens.some((tok) => tok.toLowerCase() === "--load-only")) return true
+    return false
+  }
+  return PROVIDERLESS_LOCAL_SLASH_COMMANDS.has(commandToken)
 }
 
 export function hasByokEnvKey(env: NodeJS.ProcessEnv): boolean {
@@ -86,6 +154,8 @@ export function needsFirstRunOnboarding(options: FirstRunCheckOptions = {}): boo
   const homeDir = options.homeDir ?? os.homedir()
   const isTty = options.isTty ?? Boolean(process.stdin.isTTY && process.stdout.isTTY)
 
+  if (options.bare === true || env["PSIONIC_BARE"] === "1") return false
+  if (isProviderlessLocalSlashPrompt(options.prompt)) return false
   if (!isTty) return false
   if (env["OPENAGENTS_SKIP_ONBOARDING"] === "1" || env["CI"] === "true" || env["CI"] === "1") {
     return false
@@ -273,6 +343,8 @@ export interface CreateOnboardingWizardOptions {
 
 export interface RunFirstRunOnboardingOptions {
   readonly force?: boolean | undefined
+  readonly bare?: boolean | undefined
+  readonly prompt?: string | undefined
   readonly noDaemon?: boolean | undefined
   readonly daemonDir?: string | undefined
   readonly requestedMode?: ExecutionMode | undefined

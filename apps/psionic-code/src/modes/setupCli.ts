@@ -7,6 +7,7 @@
  * - `onboardingAndModelsCli.ts` — `runFirstRunOnboarding` and `runModelsCli` entrypoints
  */
 export {
+  isProviderlessLocalSlashPrompt,
   needsFirstRunOnboarding,
   ONBOARDING_THEME_OPTIONS,
   ONBOARDING_WIZARD_HINTS,

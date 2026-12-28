@@ -220,6 +220,25 @@ cui3d_policy_occlude_text_run :: (
   };
 }
 
+// `#15122` Browser URL admission gate: admits ONLY well-formed `https://<host>...` URLs
+// with non-empty host and printable ASCII (`33..126`, no quotes), rejecting relative paths,
+// `http://`, `javascript:`, `file://`, whitespace, and control characters.
+cui3d_policy_is_https_url :: (bytes: [] const u8) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if bytes.count < 9 {
+    return 0;
+  }
+  if bytes[0] != 'h' || bytes[1] != 't' || bytes[2] != 't' || bytes[3] != 'p' || bytes[4] != 's' || bytes[5] != ':' || bytes[6] != '/' || bytes[7] != '/' || bytes[8] == '/' {
+    return 0;
+  }
+  for i: 0..<bytes.count { // mutant: equivalent // bytes[0..7] are already constrained to literal "https://" above
+    b := bytes[i];
+    if b <= 32 || b >= 127 || b == '"' {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 #test "app_policy ABI size, single-winner approval, permission/profile cycles, plugin gate & USD formatting" {
   #assert size_of(Ui3dApprovalState) == 16;
 
@@ -322,6 +341,31 @@ cui3d_policy_occlude_text_run :: (
   #assert o_in.occluded == 1 && o_in.suppress == 1 && o_in.clip_rect.z == -1.0;
   o_span := cui3d_policy_occlude_text_run(200.0, 920.0, 250.0, 270.0, full_c, card_r);
   #assert o_span.occluded == 1 && o_span.suppress == 1;
+
+  // #15122 Strict https:// URL admission gate
+  u_short := [8]u8.['h','t','t','p','s',':','/','/'];
+  #assert cui3d_policy_is_https_url(u_short[..]) == 0;
+  u_min := [9]u8.['h','t','t','p','s',':','/','/','a'];
+  #assert cui3d_policy_is_https_url(u_min[..]) == 1;
+  u_rel := [20]u8.['/','a','p','i','/','a','u','t','h','/','p','k','c','e','/','s','t','a','r','t'];
+  #assert cui3d_policy_is_https_url(u_rel[..]) == 0;
+  for pi: 0..<8 {
+    u_mut := u_min;
+    u_mut[pi] = 'X';
+    #assert cui3d_policy_is_https_url(u_mut[..]) == 0;
+  }
+  u_slash3 := [10]u8.['h','t','t','p','s',':','/','/','/','a'];
+  #assert cui3d_policy_is_https_url(u_slash3[..]) == 0;
+  u_bang := [10]u8.['h','t','t','p','s',':','/','/','a',33];
+  #assert cui3d_policy_is_https_url(u_bang[..]) == 1;
+  u_tilde := [10]u8.['h','t','t','p','s',':','/','/','a',126];
+  #assert cui3d_policy_is_https_url(u_tilde[..]) == 1;
+  u_sp := [10]u8.['h','t','t','p','s',':','/','/','a',32];
+  #assert cui3d_policy_is_https_url(u_sp[..]) == 0;
+  u_del := [10]u8.['h','t','t','p','s',':','/','/','a',127];
+  #assert cui3d_policy_is_https_url(u_del[..]) == 0;
+  u_qt := [10]u8.['h','t','t','p','s',':','/','/','a','"'];
+  #assert cui3d_policy_is_https_url(u_qt[..]) == 0;
 }
 
 #forall "occluded background text run never admits an interior modal pixel" rx_i: 0..<5, rw_i: 1..<5 {

@@ -92,6 +92,16 @@ clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno
   -c "$gen_dir/coalesce_ui3d_app.c" \
   -o "$obj_dir/coalesce_ui3d_app.o"
 
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app-ext.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_app_ext.h" \
+  > "$gen_dir/coalesce_ui3d_app_ext.c"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_app_ext.c" \
+  -o "$obj_dir/coalesce_ui3d_app_ext.o"
+
 clang -std=c11 -O2 -Wall -Wextra \
   -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
   -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-app-bridge.c" \
@@ -261,6 +271,7 @@ swiftc -O -wmo -num-threads 8 \
   "$obj_dir/coalesce-ui3d-core-bridge.o" \
   "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
   "$obj_dir/coalesce_ui3d_app.o" \
+  "$obj_dir/coalesce_ui3d_app_ext.o" \
   "$obj_dir/coalesce-ui3d-app-bridge.o" \
   "$obj_dir/coalesce_ui3d_zeron.o" \
   "$obj_dir/coalesce-ui3d-zeron-bridge.o" \

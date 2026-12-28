@@ -650,6 +650,7 @@ export const resolveChatSelection = (
   Effect.tryPromise({
     try: async (): Promise<ResolvedChatSelection> => {
       const env = options.env ?? process.env
+      const noAutoStartLocal = readEnv(env, "PSIONIC_CODE_NO_AUTO_START_LOCAL") === "1"
       const homeDir = options.homeDir ?? os.homedir()
       const fetchImpl = options.fetchImpl ?? fetch
       const savedPrefs = readStoredPreferences(homeDir)
@@ -763,7 +764,7 @@ export const resolveChatSelection = (
       ) {
         const fastCloud = await resolveOfflinePreflightChatSelection(options)
         if (fastCloud) {
-          if (fastCloud.endpoint.executionStrategy === "zeratul-crafted") {
+          if (fastCloud.endpoint.executionStrategy === "zeratul-crafted" && !noAutoStartLocal) {
             void ensureZeratulStackReady({
               homeDir,
               env: env as NodeJS.ProcessEnv,
@@ -791,7 +792,7 @@ export const resolveChatSelection = (
         isSupportedLocalZeratulModel(preferredModel)
       ) {
         options.onProgress?.("Connecting Zeratul to Confidential PQ4A (Cloud TEE)…")
-        if (options.fetchImpl === undefined) {
+        if (options.fetchImpl === undefined && !noAutoStartLocal) {
           void ensureZeratulStackReady({
             homeDir,
             env: env as NodeJS.ProcessEnv,
@@ -822,7 +823,7 @@ export const resolveChatSelection = (
           }
         }
       }
-      if (options.executionStrategy === "zeratul-crafted" && options.fetchImpl === undefined) {
+      if (options.executionStrategy === "zeratul-crafted" && options.fetchImpl === undefined && !noAutoStartLocal) {
         void ensureZeratulStackReady({
           homeDir,
           env: env as NodeJS.ProcessEnv,
@@ -854,7 +855,7 @@ export const resolveChatSelection = (
         options.onProgress?.(
           `${reason} — falling back to Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})…`
         )
-        if (options.fetchImpl === undefined) {
+        if (options.fetchImpl === undefined && !noAutoStartLocal) {
           void ensureZeratulStackReady({
             homeDir,
             env: env as NodeJS.ProcessEnv,
@@ -904,8 +905,8 @@ export const resolveChatSelection = (
         const localSpec = matched.localPsionic ?? (options.fetchImpl === undefined && (isZeratulTarget || matched.provider === "psionic-local" || matched.provider === "psionic-pq4a" || matched.provider === "psionic-nemochonk" || matched.provider === "psionic-glimmer") ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id) : undefined)
         let needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
         const stoppedByFence = options.fetchImpl === undefined && isLocalRuntimeStoppedByUserFence(homeDir)
-        if (isZeratulTarget && !stoppedByFence) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
-        const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined && !stoppedByFence
+        if (isZeratulTarget && !stoppedByFence && !noAutoStartLocal) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
+        const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined && !stoppedByFence && !noAutoStartLocal
           ? ensureZeratulStackReady({ homeDir, env: env as NodeJS.ProcessEnv, autoDownload: true, onProgress: options.onProgress }).catch(() => undefined)
           : undefined
 
@@ -939,6 +940,20 @@ export const resolveChatSelection = (
               if (cloudHit) return cloudHit
             }
             throw new ChatProviderError({ message: "Local runtime stopped by user. Run 'psionic-code models start' or choose a Cloud model." })
+          }
+          if (noAutoStartLocal && options.fetchImpl === undefined) {
+            const alreadyListening =
+              (await probePsionicServerProps(localSpec.port, fetchImpl, 300)) !== undefined ||
+              (await probeOpenAiModels(`http://127.0.0.1:${localSpec.port}/v1`, undefined, fetchImpl, 300)).length > 0
+            if (!alreadyListening) {
+              if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
+                const cloudHit = await tryResolveCloudPq4aFallback("Local auto-start disabled", fallbackStrategy)
+                if (cloudHit) return cloudHit
+              }
+              throw new ChatProviderError({
+                message: "No local Psionic model is running (auto-start disabled by PSIONIC_CODE_NO_AUTO_START_LOCAL=1)."
+              })
+            }
           }
           let baseUrl: string
           try {
@@ -1046,7 +1061,7 @@ export const resolveChatSelection = (
               const fallbackStrategy = isSupportedLocalZeratulModel(explicitModel)
                 ? ("zeratul-crafted" as const)
                 : ("kv-append" as const)
-              if (options.fetchImpl === undefined) {
+              if (options.fetchImpl === undefined && !noAutoStartLocal) {
                 void ensureZeratulStackReady({
                   homeDir,
                   env: env as NodeJS.ProcessEnv,

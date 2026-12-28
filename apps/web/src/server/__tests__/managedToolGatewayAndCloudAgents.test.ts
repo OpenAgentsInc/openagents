@@ -168,11 +168,55 @@ const makeTestApp = async (opts?: {
     }
   })
 
+  const mockContainerWorker = WorkerBackend.makeRemote({
+    baseUrl: "https://sandbox-bridge.internal",
+    token: "sbx_bridge_test_token",
+    fetchImpl: (async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly command?: string
+        readonly cwd?: string
+      }
+      const cmd = (body.command ?? "").trim()
+      const cwd = body.cwd ?? "/workspace"
+      if (cmd === "sh -c 'exit 7'") {
+        return new Response(JSON.stringify({ exitCode: 7, stdout: "", stderr: "", cwd }), { status: 200 })
+      }
+      if (cmd === "printf 'sum=%d' $((19 + 23))") {
+        return new Response(JSON.stringify({ exitCode: 0, stdout: "sum=42", stderr: "", cwd }), { status: 200 })
+      }
+      const printfSingle = /^printf '%s' '([^']*)'$/.exec(cmd)
+      if (printfSingle) {
+        return new Response(JSON.stringify({ exitCode: 0, stdout: printfSingle[1]!, stderr: "", cwd }), { status: 200 })
+      }
+      const printfPlain = /^printf '([^']*)'$/.exec(cmd)
+      if (printfPlain) {
+        return new Response(JSON.stringify({ exitCode: 0, stdout: printfPlain[1]!, stderr: "", cwd }), { status: 200 })
+      }
+      return new Response(
+        JSON.stringify({ exitCode: 0, stdout: cmd === "pwd" ? `${cwd}\n` : `${cmd}\n`, stderr: "", cwd }),
+        { status: 200 }
+      )
+    }) as typeof fetch
+  })
+
   const gateway = ManagedToolGatewayService.makeMemory({
     creditLedger,
     fastSearchLimitPerMin: opts?.fastSearchLimitPerMin ?? 3,
+    imageGeneration: {
+      generate: () =>
+        Effect.succeed({
+          backendId: "vertex",
+          images: [
+            {
+              mimeType: "image/png" as const,
+              b64Json: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+              bytes: new Uint8Array([137, 80, 78, 71])
+            }
+          ]
+        })
+    },
     ...(opts?.useRealSandboxShell
-      ? {}
+      ? { workerBackend: mockContainerWorker }
       : {
           sandboxRunner: ({ command, cwd, sanitizedEnv, connectorHandles }) =>
             Effect.succeed({
@@ -192,6 +236,7 @@ const makeTestApp = async (opts?: {
     creditLedger,
     envStore,
     cloudMirror,
+    workerBackend: mockContainerWorker,
     signingSecret: "test-rfc8693-signing-secret-32bytes!"
   })
 
@@ -1291,7 +1336,7 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
       )
       const secHeaders = { authorization: "Bearer tok_sec_user", "content-type": "application/json" }
 
-      // 1. All 9 host-mount bypass vectors fail 403 and bill $0 (`Chal2 P2-F4`)
+      // 1. All host-mount bypass vectors (incl. non-/workspace host bind-mounts & double-encoded `%252e`) fail 403 and bill $0 (`Chal2 P2-F4` + `Rev4 R2-1b`)
       for (const badMount of [
         "/root/.ssh:/workspace/keys",
         "/etc/shadow:/workspace/s:ro",
@@ -1301,7 +1346,11 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
         "//root//.ssh",
         "/./etc/openagents/policy.json",
         "/var/run/docker.sock:/workspace/d",
-        "/proc/1/environ:/workspace/p"
+        "/proc/1/environ:/workspace/p",
+        "/app/.env.local:/workspace/env",
+        "/srv/secrets/jwt.key:/workspace/k",
+        "/srv/%252eaws:/workspace/aws",
+        "/workspace/%252e%252e/.ssh:/workspace/keys"
       ]) {
         const res = await app.handler(
           new Request("http://localhost/api/v1/tools/sandboxes/exec", {
@@ -1567,6 +1616,126 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
       expect(submitting.submitting).toBe(true)
       const settled = reducePluginConsoleState(submitting, { _tag: "SettledTestCall", statusLabel: "Completed" })
       expect(settled.submitting).toBe(false)
+
+      // 9. Unattached `layerFromEnv` fails closed (503) BEFORE billing ($0) with 0 host RCE (`Rev4 R2-1` + `R2-2`)
+      const balBeforeUnattached = (await Effect.runPromise(app.creditLedger.getAccountSummary("sec_user"))).balanceUsdMicros
+      const unattachedLayer = Layer.mergeAll(
+        Layer.succeed(CreditLedgerService, app.creditLedger),
+        WorkerBackend.layerUnattached()
+      )
+      const unattachedGw = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* ManagedToolGatewayService
+        }).pipe(Effect.provide(ManagedToolGatewayService.layerFromEnv.pipe(Layer.provide(unattachedLayer))))
+      )
+      const unattachedExec = await Effect.runPromise(
+        unattachedGw.execSandbox(principal, { command: "uname -a" }).pipe(Effect.result)
+      )
+      expect(unattachedExec._tag).toBe("Failure")
+      if (unattachedExec._tag === "Failure") {
+        expect(unattachedExec.failure.status).toBe(503)
+        expect(unattachedExec.failure.code).toBe("sandbox_backend_unavailable")
+      }
+      const unattachedVideo = await Effect.runPromise(
+        unattachedGw.generateMedia(principal, "video", { prompt: "Test clip" }).pipe(Effect.result)
+      )
+      expect(unattachedVideo._tag).toBe("Failure")
+      if (unattachedVideo._tag === "Failure") {
+        expect(unattachedVideo.failure.status).toBe(501)
+      }
+      const unattachedCa = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* CloudAgentService
+        }).pipe(Effect.provide(CloudAgentService.layerFromEnv.pipe(Layer.provide(unattachedLayer))))
+      )
+      const createdCa = await Effect.runPromise(
+        unattachedCa.createAgent(principal, { name: "Unattached Gate Probe", planOverride: "plus" })
+      )
+      await Effect.runPromise(
+        unattachedCa.registerCronRoutine(principal, createdCa.agent.id, {
+          routineId: "rt_unattached",
+          name: "Gate",
+          cron: "0 * * * *",
+          gateCommand: "uname -a",
+          prompt: "Check"
+        })
+      )
+      const unattachedCron = await Effect.runPromise(
+        unattachedCa.dispatchCronTrigger(principal, createdCa.agent.id, {
+          routineId: "rt_unattached",
+          tickId: "t_unattached_1"
+        }).pipe(Effect.result)
+      )
+      expect(unattachedCron._tag).toBe("Failure")
+      if (unattachedCron._tag === "Failure") {
+        expect(unattachedCron.failure.status).toBe(503)
+        expect(unattachedCron.failure.code).toBe("sandbox_backend_unavailable")
+      }
+      expect((await Effect.runPromise(app.creditLedger.getAccountSummary("sec_user"))).balanceUsdMicros).toBe(
+        balBeforeUnattached
+      )
+
+      // 10. settleX402 normalizes non-hex requestDigest & failed plugin execution unspends X402 preimage (`Rev4 R2-3`)
+      let failOnce = true
+      const retryDigest = HEX("77")
+      const retryPreimage = HEX("88")
+      const retryHash = createHash("sha256").update(Buffer.from(retryPreimage, "hex")).digest("hex")
+      const x402Clearing = PluginClearingService.makeMemory({
+        creditLedger: app.creditLedger,
+        nowSeconds: () => 1_798_000_100,
+        railDriver: {
+          payChallenge: async () => ({ ok: true, preimageHex: retryPreimage, settledAtSeconds: 1_798_000_105 })
+        }
+      })
+      await Effect.runPromise(
+        x402Clearing.registerVerifiedGatewayPlugin({
+          pluginId: "oa/flaky-x402",
+          releaseDigest: retryDigest,
+          authorPubkey: HEX("12"),
+          artifactKind: "class_e_module_stack",
+          pricing: { mode: "per-call", priceMsat: 2_000, priceUsdMicros: 2_000, depShareBps: 2_000, platformShareBps: 1_000 },
+          evalReceipts: [
+            makePassingEvalReceipt({ pluginId: "oa/flaky-x402", releaseDigest: retryDigest, trainerHexByte: "a1", suiteHexByte: "b1", eventHexByte: "c1" }),
+            makePassingEvalReceipt({ pluginId: "oa/flaky-x402", releaseDigest: retryDigest, trainerHexByte: "a2", suiteHexByte: "b2", eventHexByte: "c2" }),
+            makePassingEvalReceipt({ pluginId: "oa/flaky-x402", releaseDigest: retryDigest, trainerHexByte: "a3", suiteHexByte: "b3", eventHexByte: "c3" })
+          ],
+          handler: () => (failOnce ? Effect.fail(new Error("transient boom")) : Effect.succeed({ output: { ok: true } }))
+        })
+      )
+      const settledX402 = await Effect.runPromise(
+        x402Clearing.settleX402("sec_user", {
+          pluginId: "oa/flaky-x402",
+          releaseDigest: retryDigest,
+          authorPubkey: HEX("12"),
+          pricing: { mode: "per-call", priceMsat: 2_000, priceUsdMicros: 2_000, depShareBps: 2_000, platformShareBps: 1_000 },
+          requestDigest: "non-hex-human-request-id-1",
+          challengeHeader: `L402 macaroon="m1", invoice="lnbc20n1test", payment_hash="${retryHash}"`,
+          quotedMsat: 2_000,
+          quotedUsdMicros: 2_000,
+          maxCallMsat: 10_000,
+          maxTurnUsdMicros: 10_000
+        })
+      )
+      expect(settledX402.approved).toBe(true)
+      const firstX402Try = await Effect.runPromise(
+        x402Clearing.invokeVerifiedPluginCapability("sec_user", {
+          pluginId: "oa/flaky-x402",
+          requestDigest: "non-hex-human-request-id-1",
+          paymentHeader: settledX402.paymentHeader
+        })
+      )
+      expect(firstX402Try.ok).toBe(false)
+      expect(firstX402Try.outcome).toBe("failed_before_answer")
+      failOnce = false
+      const secondX402Try = await Effect.runPromise(
+        x402Clearing.invokeVerifiedPluginCapability("sec_user", {
+          pluginId: "oa/flaky-x402",
+          requestDigest: "non-hex-human-request-id-1",
+          paymentHeader: settledX402.paymentHeader
+        })
+      )
+      expect(secondX402Try.ok).toBe(true)
+      expect(secondX402Try.outcome).toBe("served")
     } finally {
       await app.dispose()
     }

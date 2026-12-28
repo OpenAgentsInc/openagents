@@ -723,6 +723,11 @@ export const utcYearMonthKey = (ms: number): string => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
 }
 
+export const utcMonthStartMs = (ms: number): number => {
+  const d = new Date(ms)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 0, 0, 0, 0)
+}
+
 export const computeMemberMonthSpendMicros = (input: {
   readonly entries: ReadonlyArray<CreditLedgerEntrySnapshot>
   readonly actorAccountId: string
@@ -744,7 +749,8 @@ export const checkAndRecordMemberSpendCap = (input: {
   readonly teamId: string
   readonly actorAccountId: string | null | undefined
   readonly memberSpendCapUsdMicros: number | null | undefined
-  readonly existingEntries: ReadonlyArray<CreditLedgerEntrySnapshot>
+  readonly existingEntries?: ReadonlyArray<CreditLedgerEntrySnapshot> | undefined
+  readonly memberMonthSpendBeforeMicros?: number | undefined
   readonly requestedMicros: number
   readonly nowMs: number
   readonly emittedAlertKeys: Set<string>
@@ -777,11 +783,14 @@ export const checkAndRecordMemberSpendCap = (input: {
   }
 
   const monthKey = utcYearMonthKey(input.nowMs)
-  const spentBefore = computeMemberMonthSpendMicros({
-    entries: input.existingEntries,
-    actorAccountId: cleanActor,
-    monthKey
-  })
+  const spentBefore =
+    input.memberMonthSpendBeforeMicros !== undefined && Number.isFinite(input.memberMonthSpendBeforeMicros)
+      ? Math.max(0, Math.trunc(input.memberMonthSpendBeforeMicros))
+      : computeMemberMonthSpendMicros({
+          entries: input.existingEntries ?? [],
+          actorAccountId: cleanActor,
+          monthKey
+        })
   const projected = spentBefore + input.requestedMicros
   const newlyEmitted: Array<MemberSpendCapAlert> = []
 

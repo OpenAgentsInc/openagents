@@ -7,7 +7,6 @@
 import {
   SUBSCRIPTION_MONTHLY_GRANT_TYPE,
   SUBSCRIPTION_ROLLOVER_GRANT_TYPE,
-  classifyCreditGrantBucket,
   isRecurringSubscriptionTier,
   normalizeSubscriptionPlanId,
   parseTeamCreditAccountId,
@@ -61,7 +60,8 @@ import {
   defaultAccountSubscriptionRecord,
   emitPostDebitMemberSpendThresholdAlerts,
   executeThreeBucketDebit,
-  planSubscriptionRenewal
+  planSubscriptionRenewal,
+  utcMonthStartMs
 } from "./creditSubscriptionPolicy.ts"
 
 export interface EffuseCreditLedgerSubscriptionDeps {
@@ -408,24 +408,18 @@ export const makeEffuseCreditLedgerWithSubscriptions = (
           const prof = yield* getMergedProfileSafe(billingId)
           memberCapMicros = prof?.memberSpendCapUsdMicros ?? null
           if (memberCapMicros !== null && memberCapMicros > 0) {
-            const page = yield* creditsRepo
-              .listLedgerEntries(billingId, { limit: 200 })
-              .pipe(
-                Effect.catch(
-                  logAndRecoverDbError("CreditLedgerService.listLedgerEntries", () => ({
-                    accountId: billingId,
-                    entries: [],
-                    hasMore: false,
-                    nextBeforeMs: null
-                  }))
-                )
-              )
+            const monthStartMs = utcMonthStartMs(now)
+            const sqlActorMonthSpend = cleanActorId
+              ? yield* creditsRepo
+                  .sumActorMonthlyDebitMicros(billingId, cleanActorId, monthStartMs)
+                  .pipe(Effect.catch(logAndRecoverDbError("CreditLedgerService.sumActorMonthlyDebitMicros", () => 0)))
+              : 0
             const teamAlerts = memberAlertsByTeam.get(resolvedTeam) ?? []
             const capRes = checkAndRecordMemberSpendCap({
               teamId: resolvedTeam,
               actorAccountId: cleanActorId || null,
               memberSpendCapUsdMicros: memberCapMicros,
-              existingEntries: page.entries,
+              memberMonthSpendBeforeMicros: sqlActorMonthSpend,
               requestedMicros: requested,
               nowMs: now,
               emittedAlertKeys: emittedMemberAlertKeys,
@@ -604,6 +598,11 @@ export const makeEffuseCreditLedgerWithSubscriptions = (
     refundCredits: creditsRepo.refundCredits,
 
     listGrants: listGrantsSafe,
+
+    sumActorMonthlyDebitMicros: (accountId, actorAccountId, sinceMs) =>
+      creditsRepo
+        .sumActorMonthlyDebitMicros(accountId, actorAccountId, sinceMs)
+        .pipe(Effect.catch(logAndRecoverDbError("CreditLedgerService.sumActorMonthlyDebitMicros", () => 0))),
 
     listLedgerEntries: (accountId, listOpts) =>
       creditsRepo
@@ -872,28 +871,9 @@ export const makeEffuseCreditLedgerWithSubscriptions = (
           nowMs: now
         })
 
-        let priorSubRemainingToRetire = 0
-        for (const g of existingGrants) {
-          if (
-            classifyCreditGrantBucket(g.grantType, g.bucket) === "subscription" &&
-            g.remainingMicros > 0 &&
-            now < g.expiresAtMs
-          ) {
-            priorSubRemainingToRetire += Math.trunc(g.remainingMicros)
-          }
-        }
-        if (priorSubRemainingToRetire > 0) {
-          yield* creditsRepo
-            .deduct({
-              accountId: billingId,
-              amountMicros: priorSubRemainingToRetire,
-              reason: `subscription_cycle_retire:${cleanInvoiceId}`,
-              turnId: `sub_retire_${cleanInvoiceId}`,
-              onlySubscriptionBucket: true,
-              nowMs: now
-            })
-            .pipe(Effect.ignore)
-        }
+        yield* creditsRepo
+          .retireSubscriptionGrants(billingId, now)
+          .pipe(Effect.ignore)
 
         for (const g of planned.createdGrants) {
           const label = resolveSubscriptionPlanSpec(rInput.planId).label

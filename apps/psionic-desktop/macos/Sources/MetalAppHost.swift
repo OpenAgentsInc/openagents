@@ -464,6 +464,10 @@ final class CoaxMetalRenderer {
         Int(cui3d_app_push_input(state, evt, &effectsBuf, effectsBuf.count))
     }
 
+    func drainDaemonEffects() -> Int {
+        Int(cui3d_app_drain_daemon_effects(state, &effectsBuf, effectsBuf.count))
+    }
+
     func pushDaemonBytes(kind: UInt32, data: Data) {
         data.withUnsafeBytes { raw in
             let ptr = raw.bindMemory(to: UInt8.self).baseAddress
@@ -1635,8 +1639,11 @@ final class ThinDesktopAppDelegate: NSObject, NSApplicationDelegate {
             }
             mv?.wake()
         }
-        effects.onPushDaemonBytes = { [weak renderer, weak mv] kind, data in
-            renderer?.pushDaemonBytes(kind: kind, data: data)
+        effects.onPushDaemonBytes = { [weak renderer, weak effects, weak mv] kind, data in
+            guard let renderer else { return }
+            renderer.pushDaemonBytes(kind: kind, data: data)
+            let dn = renderer.drainDaemonEffects()
+            if dn > 0 { effects?.executeEffects(renderer.effectsBuf, count: dn, state: renderer.state) }
             mv?.wake()
         }
         effects.onCopyTranscriptSelection = { [weak renderer] in
@@ -1729,26 +1736,34 @@ private func runSelfTest(args: [String]) -> Int32 {
     }
     let promptCardsCount = Int(cui3d_app_get_snapshot(r.state).msg_count)
 
-    // Capture Minimal Chat + Zeron Suite + C12 Ergonomics PNGs
-    if let mcShot = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) {
-        writeBGRA8Png(mcShot.rawBGRA, w: mcShot.wPx, h: mcShot.hPx, path: argVal("--out-minimal-chat-png"))
+    // Capture Minimal Chat + Zeron Suite + C12 Ergonomics + #15122 Setup/Quickstart/Remediation PNGs
+    func snapPng(_ flag: String) {
+        let p = argVal(flag)
+        if !p.isEmpty, let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) {
+            writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: p)
+        }
     }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-cmd-palette-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 1)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-file-tree-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 1, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-diff-viewer-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 1, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-split-panes-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 1, 0, 0, 0, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-c12-icon-rail-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 2, 1, 0, 0, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-c12-hover-peek-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 1, 0, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-c12-row-menu-png")) }
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETTINGS, 0, 0, 0, 0, 0, 0)
-    if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: argVal("--out-c12-settings-subnav-png")) }
+    func snapView(_ screen: UInt32, _ theme: UInt32, _ modal: UInt32, _ sb: UInt32, _ peek: UInt32, _ menu: UInt32, _ split: UInt32, _ diff: UInt32, _ tab: UInt32, _ flag: String) {
+        cui3d_app_set_view(r.state, screen, theme, modal, sb, peek, menu, split, diff, tab)
+        snapPng(flag)
+    }
+    snapPng("--out-minimal-chat-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0, "--out-cmd-palette-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 1, "--out-file-tree-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 1, 0, "--out-diff-viewer-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 1, 0, 0, "--out-split-panes-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 1, 0, 0, 0, 0, 0, "--out-c12-icon-rail-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 2, 1, 0, 0, 0, 0, "--out-c12-hover-peek-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 1, 0, 0, 0, "--out-c12-row-menu-png")
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETTINGS, 0, 0, 0, 0, 0, 0, "--out-c12-settings-subnav-png")
+
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SETUP_JSON, data: Data(#"{"configured":false,"firstRunSkipped":false,"local":{"hardwareTier":"pq4a-ready","reusableBlobSavedBytes":4294967296}}"#.utf8))
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETUP, 0, 0, 0, 0, 0, 0, "--out-setup-sheet-png")
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SSE_EVENT, data: Data(#"{"type":"local_models.job","data":{"jobId":"job_qs","stage":"models","percent":58.5,"bytesPerSec":162400000,"etaSec":11}}"#.utf8))
+    snapPng("--out-quickstart-rail-png")
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SETUP_JSON, data: Data(#"{"configured":true,"ok":false,"code":"cloud_token_expired","message":"Cloud session expired"}"#.utf8))
+    snapView(CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0, "--out-runtime-error-banner-png")
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SETUP_JSON, data: Data(#"{"configured":true,"ok":true,"code":"ok"}"#.utf8))
 
     // 2. Fenix JSON reduction
     r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_FENIX_JSON, data: Data(#"{"fileCount":1421,"addedCount":1,"hasDirtyOverlay":true,"diffAdded":5,"reply":"A notes/demo.md"}"#.utf8))

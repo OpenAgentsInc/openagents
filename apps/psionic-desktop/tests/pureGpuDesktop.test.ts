@@ -99,6 +99,8 @@ interface SetupKernelReceipt {
   readonly deviceCodeFlowVerified: boolean
   readonly customProbeFlowVerified: boolean
   readonly localQuickstartRailVerified: boolean
+  readonly activeJobNullGuardVerified: boolean
+  readonly genericHttpResolverVerified: boolean
   readonly skipForNowVerified: boolean
   readonly runtimeCheckRemediationVerified: boolean
   readonly threeThemesCopyCleanVerified: boolean
@@ -215,21 +217,27 @@ int main(void) {
     cui3d_app_set_view(st, CUI3D_APP_SCREEN_MINIMAL_CHAT, th, CUI3D_MODAL_SETUP, 0u, 0u, 0u, 0u, 0u, 0u);
     render(st, &fb);
     if (fb.cur.has_airlock != 0u || fb.air.w_pt != 0.0f || fb.air.flags != 0u) airZeroed = false;
-    // Find card_rect from hit target 62 (CARD_SHIELD)
+    // Find card_rect from hit target 72 (UI3D_HIT_SETUP_CARD_SHIELD)
     cui3d_core_v4_t card = {370.0f, 264.0f, 540.0f, 312.0f};
     for (uint32_t h = 0; h < fb.cur.hit_count; ++h) {
-      if (fb.hits[h].target_kind == 62u) { card = fb.hits[h].rect; break; }
+      if (fb.hits[h].target_kind == 72u) { card = fb.hits[h].rect; break; }
     }
+    int modalRunsInLowerHalf = 0;
     for (uint32_t r = 0; r < fb.cur.text_run_count; ++r) {
       cui3d_text_run_t tr = fb.runs[r];
       bool isModalRun = tr.clip_rect.x >= card.x - 0.5f && tr.clip_rect.z <= card.x + card.z + 0.5f &&
         tr.clip_rect.y >= card.y - 0.5f && tr.clip_rect.w <= card.y + card.w + 0.5f;
+      if (isModalRun && tr.utf8_len > 0 && tr.baseline_y_pt > card.y + 80.0f &&
+          tr.baseline_y_pt <= tr.clip_rect.w && tr.x_pt + 20.0f <= tr.clip_rect.z) {
+        modalRunsInLowerHalf++;
+      }
       if (!isModalRun && tr.utf8_len > 0) {
         bool vOverlap = (tr.baseline_y_pt + 6.0f > card.y) && (tr.baseline_y_pt - 18.0f < card.y + card.w);
         bool xCanEnter = (tr.x_pt < card.x + card.z) && (tr.clip_rect.z > card.x + 0.5f) && (tr.x_pt + (float)tr.utf8_len * 7.5f > card.x);
         if (vOverlap && xCanEnter) leakedBgRuns++;
       }
     }
+    if (modalRunsInLowerHalf < 6) copyCleanAll3 = false;
     if (!runsContain(&fb, "Log in") || runsContain(&fb, "Sign in") || !runsContain(&fb, "Reuses 4.0 GB on disk") ||
         !runsContain(&fb, "$5.00 credit") || runsContain(&fb, "Bitcoin") || runsContain(&fb, "sats") || runsContain(&fb, "Wallet") ||
         runsContain(&fb, "RECOMMENDED") || runsContain(&fb, "PAUSED")) {
@@ -238,72 +246,135 @@ int main(void) {
   }
   bool occludedOk = cui3d_app_get_setup_snapshot(st).occluded_bg == 1u && leakedBgRuns == 0;
 
-  // Cloud PKCE -> HTTP_POST (19 = PKCE_START) + OPEN_URL (10)
-  uint32_t nPkce = clickKindIdx(st, &fb, 64u, -1);
-  char pkceBuf[64] = {0};
-  if (nPkce >= 1) cui3d_app_copy_arena(st, fb.fx[0].arg1, fb.fx[0].arg2, (uint8_t *)pkceBuf, 63);
-  bool pkceOk = nPkce >= 2 && fb.fx[0].kind == CUI3D_EFFECT_HTTP_POST && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_PKCE_START &&
-    strcmp(pkceBuf, "/api/auth/pkce/start") == 0 && fb.fx[1].kind == CUI3D_EFFECT_OPEN_URL;
+  // Cloud PKCE -> HTTP_POST (CUI3D_HTTP_AUTH_PKCE_START = /api/auth/cloud/start {"method":"browser_pkce"}), NO premature OPEN_URL, then deferred https:// OPEN_URL
+  uint32_t nPkce = clickKindIdx(st, &fb, 74u, -1);
+  cui3d_http_meta_t hm = {0};
+  char hPath[128] = {0}, hBody[1536] = {0}, uOut[256] = {0};
+  bool pkcePostOk = nPkce == 2u && fb.fx[0].kind == CUI3D_EFFECT_HTTP_POST && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_PKCE_START &&
+    fb.fx[1].kind == CUI3D_EFFECT_REQUEST_FRAME &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    hm.method == CUI3D_HTTP_METHOD_POST && strcmp(hPath, "/api/auth/cloud/start") == 0 &&
+    strcmp(hBody, "{\"method\":\"browser_pkce\"}") == 0 && hm.daemon_kind == CUI3D_DAEMON_KIND_SETUP_JSON;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"attemptId\":\"att_bad\",\"status\":\"awaiting_browser\",\"authUrl\":\"/api/auth/pkce/start\"}");
+  bool relRejected = cui3d_app_drain_daemon_effects(st, fb.fx, 16) == 0u;
+  clickKindIdx(st, &fb, 74u, -1);
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"attemptId\":\"att_pkce_42\",\"status\":\"awaiting_browser\",\"authUrl\":\"https://openagents.com/auth/pkce?state=42\"}");
+  uint32_t nDrained = cui3d_app_drain_daemon_effects(st, fb.fx, 16);
+  size_t uLen = nDrained >= 1u ? cui3d_app_resolve_open_url(st, fb.fx[0], (uint8_t *)uOut, sizeof(uOut)) : 0u;
+  bool pkceOk = pkcePostOk && relRejected && nDrained >= 1u && fb.fx[0].kind == CUI3D_EFFECT_OPEN_URL &&
+    uLen > 0u && strcmp(uOut, "https://openagents.com/auth/pkce?state=42") == 0;
 
-  // Magic Code flow
-  clickKindIdx(st, &fb, 65u, -1);
+  // Magic Code flow (attemptId roundtrip + errorMessage parsing + airlock sync)
+  clickKindIdx(st, &fb, 75u, -1);
   render(st, &fb);
   pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "dev@openagents.com");
   uint32_t nM1 = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
-  bool m1Ok = nM1 >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_START && cui3d_app_get_setup_snapshot(st).inline_kind == 1u;
+  bool m1Ok = nM1 >= 2u && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_START && fb.fx[1].kind == CUI3D_EFFECT_SYNC_AIRLOCK_TEXT &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/auth/cloud/magic/start") == 0 && strcmp(hBody, "{\"email\":\"dev@openagents.com\"}") == 0 &&
+    cui3d_app_get_setup_snapshot(st).inline_kind == 1u;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"attemptId\":\"att_magic_77\",\"status\":\"awaiting_magic_code\",\"expiresAtMs\":1900000000}");
+  cui3d_app_drain_daemon_effects(st, fb.fx, 16);
   pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "482910");
   uint32_t nM2 = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
-  bool magicOk = m1Ok && nM2 >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_VERIFY;
+  bool m2PostOk = nM2 >= 2u && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_VERIFY && fb.fx[1].kind == CUI3D_EFFECT_SYNC_AIRLOCK_TEXT &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/auth/cloud/magic/verify") == 0 &&
+    strcmp(hBody, "{\"attemptId\":\"att_magic_77\",\"code\":\"482910\"}") == 0;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"attemptId\":\"att_magic_77\",\"status\":\"error\",\"errorMessage\":\"Magic code expired\"}");
+  render(st, &fb);
+  bool magicOk = m1Ok && m2PostOk && cui3d_app_get_setup_snapshot(st).has_diag_error == 1u && runsContain(&fb, "Magic code expired");
 
   // Device Code flow
-  clickKindIdx(st, &fb, 77u, -1);
-  uint32_t nDev = clickKindIdx(st, &fb, 66u, -1);
-  bool devStarted = nDev >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_DEVICE_START;
+  clickKindIdx(st, &fb, 87u, -1);
+  uint32_t nDev = clickKindIdx(st, &fb, 76u, -1);
+  bool devStarted = nDev >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_DEVICE_START &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/auth/cloud/start") == 0 && strcmp(hBody, "{\"method\":\"device_code\"}") == 0;
   pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"status\":\"polling_device\",\"userCode\":\"ABCD-EFGH\",\"verificationUri\":\"https://openagents.com/activate\"}");
   render(st, &fb);
   bool hasCode = runsContain(&fb, "ABCD-EFGH");
-  uint32_t nOpenDev = clickKindIdx(st, &fb, 79u, -1);
-  bool deviceOk = devStarted && hasCode && nOpenDev >= 1 && fb.fx[0].kind == CUI3D_EFFECT_OPEN_URL;
+  uint32_t nOpenDev = clickKindIdx(st, &fb, 89u, -1);
+  bool deviceOk = devStarted && hasCode && nOpenDev >= 1 && fb.fx[0].kind == CUI3D_EFFECT_OPEN_URL &&
+    cui3d_app_resolve_open_url(st, fb.fx[0], (uint8_t *)uOut, sizeof(uOut)) > 0u &&
+    strcmp(uOut, "https://openagents.com/activate") == 0;
 
-  // BYOK Key (secure airlock + masked glyphs + pin-blamed invalid key)
-  clickKindIdx(st, &fb, 77u, -1);
-  clickKindIdx(st, &fb, 71u, -1);
+  // BYOK Key (secure airlock + masked glyphs + immediate airlock/arena zeroing + pin-blamed invalid key)
+  clickKindIdx(st, &fb, 87u, -1);
+  clickKindIdx(st, &fb, 81u, -1);
   pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "sk-secret-key");
   render(st, &fb);
   bool secureAir = fb.cur.has_airlock == 1u && fb.air.w_pt > 400.0f && (fb.air.flags & 11u) == 11u;
   bool maskedByok = runsContain(&fb, "*************") && !runsContain(&fb, "sk-secret-key");
   uint32_t nByok = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  uint32_t byokOff = fb.fx[0].arg1, byokLen = fb.fx[0].arg2;
+  bool byokSyncCleared = nByok >= 2u && fb.fx[1].kind == CUI3D_EFFECT_SYNC_AIRLOCK_TEXT && fb.fx[1].arg1 == 0u;
+  bool byokResolved = cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/auth/byok") == 0 && strcmp(hBody, "{\"provider\":\"anthropic\",\"apiKey\":\"sk-secret-key\"}") == 0;
+  uint8_t scrubbed[32] = {1};
+  cui3d_app_copy_arena(st, byokOff, byokLen, scrubbed, sizeof(scrubbed));
+  bool arenaScrubbed = true;
+  for (uint32_t si = 0; si < byokLen && si < 32u; ++si) { if (scrubbed[si] != 0u) arenaScrubbed = false; }
+  render(st, &fb);
+  bool inlineCleared = !runsContain(&fb, "*************") && !runsContain(&fb, "sk-secret-key");
   pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"ok\":false,\"runtimeCheck\":{\"ok\":false,\"code\":\"byok_key_invalid\",\"message\":\"Invalid Anthropic key\",\"detail\":\"HTTP 401\"}}");
   render(st, &fb);
-  bool byokDiag = nByok >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_BYOK && cui3d_app_get_setup_snapshot(st).has_diag_error == 1u && runsContain(&fb, "Invalid Anthropic key");
+  bool byokDiag = nByok >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_BYOK && byokSyncCleared && byokResolved && arenaScrubbed && inlineCleared &&
+    cui3d_app_get_setup_snapshot(st).has_diag_error == 1u && runsContain(&fb, "Invalid Anthropic key");
 
   // Custom URL /api/auth/custom-probe
-  clickKindIdx(st, &fb, 77u, -1);
-  clickKindIdx(st, &fb, 68u, -1);
-  clickKindIdx(st, &fb, 69u, 5);
+  clickKindIdx(st, &fb, 87u, -1);
+  clickKindIdx(st, &fb, 78u, -1);
+  clickKindIdx(st, &fb, 79u, 5);
   pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "http://127.0.0.1:11434");
   uint32_t nCust = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
-  bool custPost = nCust >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_CUSTOM_PROBE;
+  bool custPost = nCust >= 2u && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_CUSTOM_PROBE && fb.fx[1].kind == CUI3D_EFFECT_SYNC_AIRLOCK_TEXT;
   pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"reachable\":true,\"selectedModel\":\"qwen3-coder:30b\"}");
   render(st, &fb);
   bool customOk = custPost && cui3d_app_get_setup_snapshot(st).view_mode == 2u && runsContain(&fb, "qwen3-coder:30b");
 
+  // GET /api/local-models/jobs activeJob:null guard vs real activeJob object
+  clickKindIdx(st, &fb, 87u, -1);
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"activeJob\":null,\"recentJobs\":[{\"jobId\":\"j_done\",\"stage\":\"models\",\"percent\":88}]}");
+  bool nullJobGuard = cui3d_app_get_setup_snapshot(st).job_stage == 0u && cui3d_app_get_setup_snapshot(st).view_mode == 0u;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"activeJob\":{\"jobId\":\"j_act\",\"stage\":\"models\",\"percent\":35},\"recentJobs\":[{\"jobId\":\"j_done\",\"stage\":\"completed\",\"percent\":100}]}");
+  bool actJobBound = nullJobGuard && cui3d_app_get_setup_snapshot(st).job_stage == 2u &&
+    cui3d_app_get_setup_snapshot(st).job_percent_bps == 3500u && cui3d_app_get_setup_snapshot(st).view_mode == 1u;
+
   // 1-Click Local Zeratul Quickstart + QuickstartRail + Pause/Resume + Ready -> Confirm -> Start chatting
-  clickKindIdx(st, &fb, 77u, -1);
-  uint32_t nQs = clickKindIdx(st, &fb, 67u, -1);
-  bool qsStart = nQs >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_QUICKSTART;
-  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"models\",\"percent\":50,\"bytesPerSec\":148500000,\"etaSec\":12}}");
+  clickKindIdx(st, &fb, 85u, -1); // Cancel active job back to Choice
+  uint32_t nQs = clickKindIdx(st, &fb, 77u, -1);
+  bool qsStart = nQs >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_QUICKSTART &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/local-models/quickstart") == 0;
+  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"jobId\":\"job_q9\",\"stage\":\"models\",\"percent\":50,\"bytesPerSec\":148500000,\"etaSec\":12}}");
   render(st, &fb);
   bool qsTel = runsContain(&fb, "148.5 MB/s") && runsContain(&fb, "12s left");
-  uint32_t nPause = clickKindIdx(st, &fb, 74u, -1);
-  bool qsPause = nPause >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_JOB_PAUSE && cui3d_app_get_setup_snapshot(st).job_mbps_tenths == 0u;
-  uint32_t nRes = clickKindIdx(st, &fb, 74u, -1);
+  uint32_t nPause = clickKindIdx(st, &fb, 84u, -1);
+  bool qsPause = nPause >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_JOB_PAUSE && cui3d_app_get_setup_snapshot(st).job_mbps_tenths == 0u &&
+    cui3d_app_resolve_http_effect(st, fb.fx[0], &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/local-models/download/pause") == 0 && strcmp(hBody, "{\"jobId\":\"job_q9\"}") == 0;
+  uint32_t nRes = clickKindIdx(st, &fb, 84u, -1);
   bool qsRes = nRes >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_JOB_RESUME;
-  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"ready\",\"percent\":100,\"bytesPerSec\":null,\"etaSec\":null}}");
-  uint32_t nChat = clickKindIdx(st, &fb, 81u, -1);
+  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"jobId\":\"job_q9\",\"stage\":\"ready\",\"percent\":100,\"bytesPerSec\":null,\"etaSec\":null}}");
+  uint32_t nChat = clickKindIdx(st, &fb, 91u, -1);
   render(st, &fb);
   bool qsOk = qsStart && qsTel && qsPause && qsRes && nChat >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_CONFIRM_MODEL &&
     cui3d_app_get_setup_snapshot(st).sheet_open == 0u && fb.air.w_pt > 200.0f;
+
+  // Generic HTTP resolver verification across setup/model/sideload codes
+  const char *sidePath = "/tmp/model.gguf";
+  cui3d_app_set_sideload_path(st, (const uint8_t *)sidePath, strlen(sidePath));
+  cui3d_host_effect_t fxSide = {CUI3D_EFFECT_HTTP_POST, CUI3D_HTTP_LOCAL_SIDELOAD, 0u, 0u, {0}, 0u, 0u};
+  cui3d_host_effect_t fxSetM = {CUI3D_EFFECT_HTTP_POST, CUI3D_HTTP_SET_MODEL, 1u, 0u, {0}, 0u, 0u};
+  cui3d_host_effect_t fxChk = {CUI3D_EFFECT_HTTP_POST, CUI3D_HTTP_SETUP_RUNTIME_CHK, 0u, 0u, {0}, 0u, 0u};
+  bool genSide = cui3d_app_resolve_http_effect(st, fxSide, &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/local-models/sideload") == 0 && strcmp(hBody, "{\"filePath\":\"/tmp/model.gguf\"}") == 0;
+  bool genSetM = cui3d_app_resolve_http_effect(st, fxSetM, &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/auth/confirm-model") == 0;
+  bool genChk = cui3d_app_resolve_http_effect(st, fxChk, &hm, (uint8_t *)hPath, sizeof(hPath), (uint8_t *)hBody, sizeof(hBody)) == 1u &&
+    strcmp(hPath, "/api/setup/runtime-check") == 0;
+  bool genHttpOk = genSide && genSetM && genChk;
 
   // Configured + real runtimeCheck failure -> re-opens sheet & keeps Minimal Chat remediation banner on Esc
   pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"configured\":true,\"ok\":false,\"code\":\"cloud_token_expired\",\"message\":\"Session expired\"}");
@@ -311,28 +382,31 @@ int main(void) {
   sendKey(st, &fb, CUI3D_KEY_ESCAPE, 0u);
   render(st, &fb);
   bool chatBanner = runsContain(&fb, "Fix setup");
-  clickKindIdx(st, &fb, 82u, -1);
+  clickKindIdx(st, &fb, 92u, -1);
   bool bannerReopen = errReopen && chatBanner && cui3d_app_get_setup_snapshot(st).sheet_open == 1u;
 
   // Skip for now (POST /api/setup/skip)
-  clickKindIdx(st, &fb, 77u, -1);
-  uint32_t nSkip = clickKindIdx(st, &fb, 70u, -1);
+  clickKindIdx(st, &fb, 87u, -1);
+  uint32_t nSkip = clickKindIdx(st, &fb, 80u, -1);
   bool skipOk = nSkip >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_SETUP_SKIP && cui3d_app_get_setup_snapshot(st).first_run_skipped == 1u && cui3d_app_get_setup_snapshot(st).sheet_open == 0u;
 
   bool allOk = zeroFlash && notCfgExcl && skippedClosed && openViaSlash && openViaCmdK && escDismiss && backdropDismiss &&
-    occludedOk && airZeroed && secureAir && maskedByok && pkceOk && magicOk && deviceOk && byokDiag && customOk && qsOk && skipOk && bannerReopen && copyCleanAll3;
+    occludedOk && airZeroed && secureAir && maskedByok && pkceOk && magicOk && deviceOk && byokDiag && customOk &&
+    qsOk && actJobBound && genHttpOk && skipOk && bannerReopen && copyCleanAll3;
 
   printf("{\"ok\":%s,\"zeroFlashBootVerified\":%s,\"notConfiguredExcludedVerified\":%s,\"skippedStaysClosedVerified\":%s,"
     "\"explicitModelAndCmdKOpenVerified\":%s,\"escAndBackdropDismissVerified\":%s,\"setupSheetOccludedBackground\":%s,"
     "\"leakedBgGlyphRunsInCard\":%d,\"airlockZeroedWhenCovered\":%s,\"airlockMovedToSecureByokInput\":%s,"
     "\"byokMaskedInGlyphRuns\":%s,\"pkceStartAndOpenUrlVerified\":%s,\"magicCodeFlowVerified\":%s,"
     "\"deviceCodeFlowVerified\":%s,\"customProbeFlowVerified\":%s,\"localQuickstartRailVerified\":%s,"
+    "\"activeJobNullGuardVerified\":%s,\"genericHttpResolverVerified\":%s,"
     "\"skipForNowVerified\":%s,\"runtimeCheckRemediationVerified\":%s,\"threeThemesCopyCleanVerified\":%s}\n",
     allOk ? "true" : "false", zeroFlash ? "true" : "false", notCfgExcl ? "true" : "false", skippedClosed ? "true" : "false",
     (openViaSlash && openViaCmdK) ? "true" : "false", (escDismiss && backdropDismiss) ? "true" : "false",
     occludedOk ? "true" : "false", leakedBgRuns, airZeroed ? "true" : "false", secureAir ? "true" : "false",
     (maskedByok && byokDiag) ? "true" : "false", pkceOk ? "true" : "false", magicOk ? "true" : "false",
     deviceOk ? "true" : "false", customOk ? "true" : "false", qsOk ? "true" : "false",
+    actJobBound ? "true" : "false", genHttpOk ? "true" : "false",
     skipOk ? "true" : "false", bannerReopen ? "true" : "false", copyCleanAll3 ? "true" : "false");
 
   cui3d_app_state_free(st);
@@ -360,6 +434,7 @@ function verifySetupKernelEndToEnd(builtBinary: string, objDir: string): void {
         `-I${ui3dDir}`,
         srcC,
         join(objDir, "coalesce_ui3d_app.o"),
+        join(objDir, "coalesce_ui3d_app_ext.o"),
         join(objDir, "coalesce-ui3d-app-bridge.o"),
         join(objDir, "coalesce_ui3d_desktop.o"),
         join(objDir, "coalesce-ui3d-core-bridge.o"),
@@ -387,6 +462,8 @@ function verifySetupKernelEndToEnd(builtBinary: string, objDir: string): void {
     expect(r.deviceCodeFlowVerified).toBe(true)
     expect(r.customProbeFlowVerified).toBe(true)
     expect(r.localQuickstartRailVerified).toBe(true)
+    expect(r.activeJobNullGuardVerified).toBe(true)
+    expect(r.genericHttpResolverVerified).toBe(true)
     expect(r.skipForNowVerified).toBe(true)
     expect(r.runtimeCheckRemediationVerified).toBe(true)
     expect(r.threeThemesCopyCleanVerified).toBe(true)
@@ -445,6 +522,9 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         const c12HoverPeekPng = join(outDir, "c12-hover-peek.png")
         const c12RowMenuPng = join(outDir, "c12-row-menu.png")
         const c12SettingsSubnavPng = join(outDir, "c12-settings-subnav.png")
+        const setupSheetPng = join(outDir, "m1c-setup-sheet.png")
+        const quickstartRailPng = join(outDir, "m1c-quickstart-rail.png")
+        const runtimeErrorBannerPng = join(outDir, "m1c-runtime-error-banner.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -479,6 +559,12 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
             c12RowMenuPng,
             "--out-c12-settings-subnav-png",
             c12SettingsSubnavPng,
+            "--out-setup-sheet-png",
+            setupSheetPng,
+            "--out-quickstart-rail-png",
+            quickstartRailPng,
+            "--out-runtime-error-banner-png",
+            runtimeErrorBannerPng,
             "--out-json",
             receiptJson,
           ],
@@ -552,12 +638,18 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
           c12HoverPeekPng,
           c12RowMenuPng,
           c12SettingsSubnavPng,
+          setupSheetPng,
+          quickstartRailPng,
+          runtimeErrorBannerPng,
         ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
           const dims = readPngDimensions(bytes)
           expect(dims).toEqual({ width: 2560, height: 1680 })
         }
+        expect(readFileSync(setupSheetPng).byteLength).toBeGreaterThan(220_000)
+        expect(readFileSync(quickstartRailPng).byteLength).toBeGreaterThan(220_000)
+        expect(readFileSync(runtimeErrorBannerPng).byteLength).toBeGreaterThan(200_000)
       } finally {
         rmSync(outDir, { recursive: true, force: true })
       }
@@ -669,6 +761,9 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         const c12HoverPeekPng = join(outDir, "c12-hover-peek.png")
         const c12RowMenuPng = join(outDir, "c12-row-menu.png")
         const c12SettingsSubnavPng = join(outDir, "c12-settings-subnav.png")
+        const setupSheetPng = join(outDir, "m1c-setup-sheet.png")
+        const quickstartRailPng = join(outDir, "m1c-quickstart-rail.png")
+        const runtimeErrorBannerPng = join(outDir, "m1c-runtime-error-banner.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -703,6 +798,12 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
             c12RowMenuPng,
             "--out-c12-settings-subnav-png",
             c12SettingsSubnavPng,
+            "--out-setup-sheet-png",
+            setupSheetPng,
+            "--out-quickstart-rail-png",
+            quickstartRailPng,
+            "--out-runtime-error-banner-png",
+            runtimeErrorBannerPng,
             "--out-json",
             receiptJson,
           ],
@@ -755,6 +856,9 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
           c12HoverPeekPng,
           c12RowMenuPng,
           c12SettingsSubnavPng,
+          setupSheetPng,
+          quickstartRailPng,
+          runtimeErrorBannerPng,
         ]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)

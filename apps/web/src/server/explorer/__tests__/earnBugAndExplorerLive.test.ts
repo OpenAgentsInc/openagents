@@ -4,11 +4,13 @@ import {
   readEmbeddedCoalescePage
 } from "@openagentsinc/coalesce"
 import { CoalesceApp } from "@openagentsinc/coalesce/server"
+import { Db, makeDbService, Migrations } from "@openagentsinc/effuse/server"
 import { BUG_REPORT_V1_SCHEMA_ID } from "@openagentsinc/shared/earn-concierge.ts"
 import { CANONICAL_SOVEREIGN_AGENTS } from "@openagentsinc/shared/explorer.ts"
-import { Effect, Option } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { CreditLedgerService } from "../../CreditLedgerService.ts"
+import { WEB_MIGRATIONS } from "../../db/index.ts"
 import {
   makeSwarmDualLedgerSettler,
   OACI_PQ2_SWARM_SUITE_ID,
@@ -19,6 +21,7 @@ import {
   makeEarnBugReportService,
   type BugReportSubmitBody
 } from "../../routes/earnBugReportRoutes.ts"
+import { WorkerBackend } from "../../SandboxBridge.ts"
 import {
   buildExplorerCoalescePropsFromLedger,
   ExplorerCoalescePage
@@ -275,9 +278,25 @@ describe("Issue #15126 — /earn bug, OACI PQ2 0x0301 & Public /explorer Live Tr
     )
     expect(emptyProps.rows).toEqual([])
 
+    const attachedCleanRoomWorker = WorkerBackend.makeRemote({
+      baseUrl: "https://sandbox-bridge.internal",
+      token: "sbx_earn_test",
+      fetchImpl: (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly argv?: ReadonlyArray<string>
+          readonly networkMode?: string
+        }
+        expect(body.networkMode).toBe("none")
+        const argv = body.argv ?? []
+        const exitCode = argv[0] === "false" ? 1 : 0
+        return new Response(JSON.stringify({ exitCode, stdout: "", stderr: "" }), { status: 200 })
+      }) as typeof fetch
+    })
+
     const liveSvc = await Effect.runPromise(
       makeEarnBugReportService({
         explorerLedger: emptyExplorer,
+        workerBackend: attachedCleanRoomWorker,
         maxFaultSigEntries: 2,
         maxHardNegativeLines: 2,
         sparkPayoutDriver: ({ idempotencyUuidV5 }) =>
@@ -285,9 +304,12 @@ describe("Issue #15126 — /earn bug, OACI PQ2 0x0301 & Public /explorer Live Tr
       })
     )
 
-    // 1. Shell metacharacter injection & echo non-verifier & non-zero exitCode fail closed (0 sats)
+    // 1. Shell metacharacter injection, "true" 0-work bypass, inline eval (-e/-c), & non-zero exitCode fail closed (0 sats)
     for (const [idx, badCmd] of [
       "echo hi",
+      "true",
+      "node -e \"process.exit(0)\"",
+      "python3 -c \"import os\"",
       "node -e 'process.exit(0)'; uname -a",
       "false"
     ].entries()) {
@@ -334,6 +356,91 @@ describe("Issue #15126 — /earn bug, OACI PQ2 0x0301 & Public /explorer Live Tr
     expect(l3Res.ok).toBe(true)
     expect(l3Res.realBitcoinMoved).toBe(true)
     expect(l3Res.explorerTxId).toBeTruthy()
+
+    // 3. Unattached `EarnBugReportService.layerFromEnv` fails closed with 0 host RCE & 0 sats, and Effuse Db persists dedupe + hard-negatives across restarts
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const builtDb = yield* Effect.acquireRelease(
+            makeDbService({ dialect: "sqlite", writeUrl: "sqlite://:memory:" }),
+            (svc) => svc.closeAll
+          )
+          const dbLayer = Layer.succeed(Db, builtDb.api)
+          yield* Migrations.run(WEB_MIGRATIONS, { env: "development" }).pipe(Effect.provide(dbLayer))
+
+          // 3a. Unattached WorkerBackend -> reproduced: false, 0 sats
+          const unattachedSvc = yield* EarnBugReportService.pipe(
+            Effect.provide(
+              EarnBugReportService.layerFromEnv.pipe(
+                Layer.provide(Layer.mergeAll(dbLayer, WorkerBackend.layerUnattached()))
+              )
+            )
+          )
+          const unattachedOut = yield* unattachedSvc.submitReport(
+            "acct_unattached_probe",
+            JSON.stringify(
+              makeValidBugBody({
+                reportId: "bug_unattached_1",
+                reproCommand: "psionic-code --verify-slice"
+              })
+            )
+          )
+          expect(unattachedOut.ok).toBe(false)
+          expect(unattachedOut.code).toBe("sandbox_reproduction_failed")
+          expect(unattachedOut.awardedSats).toBe(0)
+
+          // 3b. Attached WorkerBackend on Restart #1 -> verified_reproduced & persisted to `earn_bug_reports`
+          const restart1Svc = yield* EarnBugReportService.pipe(
+            Effect.provide(
+              EarnBugReportService.layerFromEnv.pipe(
+                Layer.provide(
+                  Layer.mergeAll(dbLayer, Layer.succeed(WorkerBackend, attachedCleanRoomWorker))
+                )
+              )
+            )
+          )
+          const firstSubmit = yield* restart1Svc.submitReport(
+            "acct_persist_1",
+            JSON.stringify(
+              makeValidBugBody({
+                reportId: "bug_persist_1",
+                reproCommand: "psionic-code --verify-slice",
+                requestedSats: 180
+              })
+            )
+          )
+          expect(firstSubmit.ok).toBe(true)
+          expect(firstSubmit.awardedSats).toBe(180)
+
+          // 3c. Fresh service instance (Restart #2, empty RAM LRU) backed by same Effuse SQLite Db -> 409 duplicate (0 sats) & preserves hard-negatives.jsonl!
+          const restart2Svc = yield* EarnBugReportService.pipe(
+            Effect.provide(
+              EarnBugReportService.layerFromEnv.pipe(
+                Layer.provide(
+                  Layer.mergeAll(dbLayer, Layer.succeed(WorkerBackend, attachedCleanRoomWorker))
+                )
+              )
+            )
+          )
+          const dupAfterRestart = yield* restart2Svc.submitReport(
+            "acct_persist_2",
+            JSON.stringify(
+              makeValidBugBody({
+                reportId: "bug_persist_dup_2",
+                reproCommand: "psionic-code --verify-slice"
+              })
+            )
+          )
+          expect(dupAfterRestart.ok).toBe(false)
+          expect(dupAfterRestart.httpStatus).toBe(409)
+          expect(dupAfterRestart.duplicate).toBe(true)
+          expect(dupAfterRestart.awardedSats).toBe(0)
+
+          const persistedJsonl = yield* restart2Svc.exportHardNegativesJsonl(10)
+          expect(persistedJsonl).toContain("bug_persist_1")
+        })
+      )
+    )
   })
 
   it("wires all 5 Earn Lanes, plugin royalty sweeps, M1d treasury earmarks, L0 sovereign floor, and ExplorerCoalescePage SSR", async () => {

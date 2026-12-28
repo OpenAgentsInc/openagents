@@ -66,11 +66,29 @@ function ensureFspTracked(): void {
     activeFsScheduler?.trackLocalIo(p, key)
     return p
   }
+  const origStat = fsp.stat.bind(fsp)
+  const origAccess = fsp.access.bind(fsp)
+  const origReadFile = fsp.readFile.bind(fsp)
+  const origWriteFile = fsp.writeFile.bind(fsp)
+  const origRm = fsp.rm.bind(fsp)
+  const origReaddir = fsp.readdir.bind(fsp)
+  const origLink = fsp.link.bind(fsp)
+  const origCopyFile = fsp.copyFile.bind(fsp)
+  const origChmod = fsp.chmod.bind(fsp)
   const origMkdir = fsp.mkdir.bind(fsp)
   const origUnlink = fsp.unlink.bind(fsp)
   const origRename = fsp.rename.bind(fsp)
   const origLstat = fsp.lstat.bind(fsp)
   const origOpen = fsp.open.bind(fsp)
+  fsp.stat = ((...args: Parameters<typeof fsp.stat>) => track(origStat(...args), "fsp.stat")) as typeof fsp.stat
+  fsp.access = ((...args: Parameters<typeof fsp.access>) => track(origAccess(...args), "fsp.access")) as typeof fsp.access
+  fsp.readFile = ((...args: Parameters<typeof fsp.readFile>) => track(origReadFile(...args), "fsp.readFile")) as typeof fsp.readFile
+  fsp.writeFile = ((...args: Parameters<typeof fsp.writeFile>) => track(origWriteFile(...args), "fsp.writeFile")) as typeof fsp.writeFile
+  fsp.rm = ((...args: Parameters<typeof fsp.rm>) => track(origRm(...args), "fsp.rm")) as typeof fsp.rm
+  fsp.readdir = ((...args: Parameters<typeof fsp.readdir>) => track(origReaddir(...args), "fsp.readdir")) as typeof fsp.readdir
+  fsp.link = ((...args: Parameters<typeof fsp.link>) => track(origLink(...args), "fsp.link")) as typeof fsp.link
+  fsp.copyFile = ((...args: Parameters<typeof fsp.copyFile>) => track(origCopyFile(...args), "fsp.copyFile")) as typeof fsp.copyFile
+  fsp.chmod = ((...args: Parameters<typeof fsp.chmod>) => track(origChmod(...args), "fsp.chmod")) as typeof fsp.chmod
   fsp.mkdir = ((...args: Parameters<typeof fsp.mkdir>) => track(origMkdir(...args), "fsp.mkdir")) as typeof fsp.mkdir
   fsp.unlink = ((...args: Parameters<typeof fsp.unlink>) => track(origUnlink(...args), "fsp.unlink")) as typeof fsp.unlink
   fsp.rename = ((...args: Parameters<typeof fsp.rename>) => track(origRename(...args), "fsp.rename")) as typeof fsp.rename
@@ -329,6 +347,7 @@ class LocalModelsQuickstartTearHarness {
                     )
                     self.releaseAllGates()
                     if (!pauseRes || pauseRes.status !== 200) {
+                      self.chunkReadyWaiter = null
                       self.stalePausedSpeedViolations += 1
                       return
                     }
