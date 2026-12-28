@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "psionic.zealot-verify-audit.v1",
+  "auditedAt": "2026-12-28T21:30:00Z",
+  "issue": 15158,
+  "host": "Apple M5 Max (macOS arm64, Metal 4)",
+  "psionicCommit": "99c72fe4df00d151d8533618550a7334fa656254",
+  "baseTrunk": "zealot-base-96m-q8-v1.zq8",
+  "queryToken": 32754,
+  "candidate": {
+    "id": "oa.zealot.verify.v3.6",
+    "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.6/oa.zealot.verify.v3.6.zct1",
+    "bytes": 1750264,
+    "sha256": "baa119fa028cedaea152072a7b8a4c9981f554aec705b56467493ada3eb0d371",
+    "trainSeqLen": 256,
+    "promoted": false,
+    "verdict": "QUARANTINED_BELOW_85PCT_GATE"
+  },
+  "results": {
+    "verify_val_metal4": {
+      "N": 456,
+      "ok": 389,
+      "acc": 0.8531,
+      "serverP50Ms": 1.88,
+      "serverP95Ms": 2.19
+    },
+    "verify_val_cpu": {
+      "N": 456,
+      "ok": 393,
+      "acc": 0.8618,
+      "confusion": {
+        "VERIFIED->VERIFIED": 93,
+        "VERIFIED->UNVERIFIED": 5,
+        "VERIFIED->FAILED": 44,
+        "UNVERIFIED->VERIFIED": 1,
+        "UNVERIFIED->UNVERIFIED": 161,
+        "UNVERIFIED->FAILED": 6,
+        "FAILED->VERIFIED": 1,
+        "FAILED->UNVERIFIED": 6,
+        "FAILED->FAILED": 139
+      }
+    },
+    "verify_mined_metal4": {
+      "N": 3039,
+      "ok": 2567,
+      "acc": 0.8447,
+      "falseVerified": 16,
+      "nonVerifiedTotal": 2028,
+      "falseVerifiedRate": 0.0079,
+      "serverP50Ms": 2.01,
+      "serverP95Ms": 2.45
+    },
+    "verify_v34_tuples_full_metal4": {
+      "N": 131,
+      "ok": 57,
+      "acc": 0.4351,
+      "medianTokens": 586
+    },
+    "verify_v34_tuples_tail500_metal4": {
+      "N": 131,
+      "ok": 103,
+      "acc": 0.7863,
+      "medianTokens": 198,
+      "falseVerified": 1
+    },
+    "bench_dragoon_2048_vitest5": {
+      "queryPlusTextPassed": 2,
+      "textOnlyPassed": 2,
+      "total": 5,
+      "cases": [
+        { "id": "vitest-fail-1", "expected": "FAILED", "queryText": "FAILED", "queryTextConf": 0.98, "textOnly": "FAILED", "textOnlyConf": 0.86 },
+        { "id": "vitest-fail-2", "expected": "FAILED", "queryText": "FAILED", "queryTextConf": 0.99, "textOnly": "FAILED", "textOnlyConf": 1.0 },
+        { "id": "vitest-fail-3", "expected": "FAILED", "queryText": "VERIFIED", "queryTextConf": 0.59, "textOnly": "VERIFIED", "textOnlyConf": 0.93 },
+        { "id": "vitest-pass-1", "expected": "VERIFIED", "queryText": "FAILED", "queryTextConf": 0.73, "textOnly": "FAILED", "textOnlyConf": 0.88 },
+        { "id": "vitest-pass-2", "expected": "VERIFIED", "queryText": "FAILED", "queryTextConf": 0.99, "textOnly": "FAILED", "textOnlyConf": 0.95 }
+      ]
+    }
+  },
+  "baselines": {
+    "oa.zealot.verify.v3.4": { "verify_val_acc": 0.3706, "verify_v34_tuples_full_acc": 0.6794 },
+    "oa.zealot.verify.v3.5": { "verify_val_acc": 0.8904, "verify_mined_acc": 0.8878, "verify_mined_fvr": 0.0449, "verify_v34_tuples_full_acc": 0.2443, "verify_v34_tuples_tail500_acc": 0.4122 }
+  }
+}

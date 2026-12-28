@@ -1,0 +1,238 @@
+{
+  "schema": "openagents.agent-q.tbench-batch-summary.v1",
+  "expId": "exp-20261228-cleanroom-15070-tb41-abba-v35",
+  "timestamp": "2026-12-28T21:55:36.004Z",
+  "mode": "paired-abba",
+  "split": "tb41_dev_canary8",
+  "blindMode": false,
+  "model": "qwen4-35b-a3b",
+  "effort": "low",
+  "provider": "psionic-pq4a",
+  "pricingRates": {
+    "inputPerMillionUsd": 0,
+    "cachedInputPerMillionUsd": 0,
+    "outputPerMillionUsd": 0,
+    "source": "zero-local"
+  },
+  "kTrials": 1,
+  "totalTasksPlanned": 8,
+  "activeTasks": 8,
+  "infraFaults": 0,
+  "skippedGpuTasks": 0,
+  "passAt1": 0,
+  "passAtK": 0,
+  "basePassAt1": 0,
+  "meanTurns": 24.125,
+  "meanTAgentSec": 248.115125,
+  "meanTSetupSec": 3.3037500000000004,
+  "totalPromptTokens": 3962266,
+  "totalCachedPromptTokens": 3250645,
+  "totalUncachedPromptTokens": 711621,
+  "cacheHitRate": 0.8204004980988152,
+  "totalDecodeTokens": 110476,
+  "totalApiCostUsd": 0,
+  "totalComputeCostUsd": 0,
+  "totalCostUsd": 0,
+  "meanCostPerTaskUsd": 0,
+  "costPerSolvedTaskUsd": null,
+  "snapshotBInvalidations": 0,
+  "candLossUnits": 1012406,
+  "baseLossUnits": 1014906,
+  "discordantRescues": 0,
+  "discordantRegressions": 0,
+  "mcnemarOneSidedPValue": 1,
+  "passDeltaBootstrapCI": {
+    "mean": 0,
+    "stdError": 0,
+    "ci95Low": 0,
+    "ci95High": 0
+  },
+  "lossDeltaBootstrapCI": {
+    "mean": -2500.5,
+    "stdError": 1145.5452598431377,
+    "ci95Low": -4650.625,
+    "ci95High": -238
+  },
+  "sprtStoppedEarly": false,
+  "sprtDockerRolloutsSaved": 0,
+  "domainBreakdown": {
+    "Hardware": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Science": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Security": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Media": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Software": {
+      "total": 2,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Operations": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "ML": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    }
+  },
+  "perTaskResults": [
+    {
+      "taskSlug": "freecad-impeller",
+      "category": "Hardware",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 41,
+      "meanTAgentSec": 287.66,
+      "meanCostUsd": 0,
+      "promptTokens": 758374,
+      "cachedPromptTokens": 691263,
+      "decodeTokens": 15257
+    },
+    {
+      "taskSlug": "gsea-proteomics",
+      "category": "Science",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 35,
+      "meanTAgentSec": 185.489,
+      "meanCostUsd": 0,
+      "promptTokens": 598817,
+      "cachedPromptTokens": 513559,
+      "decodeTokens": 13194
+    },
+    {
+      "taskSlug": "interleaved-vigenere",
+      "category": "Security",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 24,
+      "meanTAgentSec": 250.679,
+      "meanCostUsd": 0,
+      "promptTokens": 501678,
+      "cachedPromptTokens": 396702,
+      "decodeTokens": 19023
+    },
+    {
+      "taskSlug": "layout-config-recreation",
+      "category": "Media",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 13,
+      "meanTAgentSec": 420.151,
+      "meanCostUsd": 0,
+      "promptTokens": 178631,
+      "cachedPromptTokens": 166043,
+      "decodeTokens": 5685
+    },
+    {
+      "taskSlug": "payments-pipeline-fix",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 23,
+      "meanTAgentSec": 196.776,
+      "meanCostUsd": 0,
+      "promptTokens": 591677,
+      "cachedPromptTokens": 507755,
+      "decodeTokens": 14398
+    },
+    {
+      "taskSlug": "production-planning",
+      "category": "Operations",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 11,
+      "meanTAgentSec": 229.648,
+      "meanCostUsd": 0,
+      "promptTokens": 381263,
+      "cachedPromptTokens": 161655,
+      "decodeTokens": 9768
+    },
+    {
+      "taskSlug": "vf2-speedup-networkx",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 17,
+      "meanTAgentSec": 310.345,
+      "meanCostUsd": 0,
+      "promptTokens": 415667,
+      "cachedPromptTokens": 322441,
+      "decodeTokens": 26158
+    },
+    {
+      "taskSlug": "vllm-deepseek-streaming",
+      "category": "ML",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 29,
+      "meanTAgentSec": 104.173,
+      "meanCostUsd": 0,
+      "promptTokens": 536159,
+      "cachedPromptTokens": 491227,
+      "decodeTokens": 6993
+    }
+  ],
+  "dragoonConfig": {
+    "url": "",
+    "mode": "off"
+  },
+  "dragoonTelemetry": {
+    "compactCalls": 0,
+    "compactLatencyP50Ms": 0,
+    "compactTokensSaved": 0,
+    "applyCalls": 0,
+    "applyAstPassed": 0,
+    "applyAstFailed": 0,
+    "applyAstPassRate": 1,
+    "compactFallbacks": 0,
+    "applyFallbacks": 0,
+    "fallbacks": 0
+  },
+  "zealotAbbaComparison": {
+    "modelId": "zealot-gate-96m-q8-v1",
+    "ablateHead": "none",
+    "championPassAt1": 0,
+    "candidatePassAt1": 0,
+    "passLiftPp": 0,
+    "championMeanTokens": 472294,
+    "candidateMeanTokens": 509093,
+    "tokenSavingsPct": -7.79,
+    "championMeanTAgentSec": 298.12,
+    "candidateMeanTAgentSec": 248.12,
+    "wallTimeSavingsPct": 16.77,
+    "championReceiptsCount": 0,
+    "candidateReceiptsCount": 36,
+    "destructiveEscapes": 0,
+    "discordantRescues": 0,
+    "discordantRegressions": 0,
+    "mcnemarOneSidedPValue": 1,
+    "olmicroSidecarGateStatus": "ok",
+    "promotionCriteriaMet": true
+  }
+}
