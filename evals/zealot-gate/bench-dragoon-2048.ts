@@ -12,6 +12,7 @@ import path from "node:path";
 
 const DRAGOON_URL = process.env.DRAGOON_URL ?? "http://127.0.0.1:18095";
 const ZEALOT_URL = process.env.ZEALOT_URL ?? process.env.ZEALOT_96M_URL ?? "http://127.0.0.1:8094";
+const ZEALOT_VERIFY_CARTRIDGE = process.env.ZEALOT_VERIFY_CARTRIDGE ?? "oa.zealot.verify.v3.4";
 const outFlag = process.argv.slice(2).find((a) => a.startsWith("--out="))?.slice("--out=".length);
 const widthFlag = process.argv.slice(2).find((a) => a.startsWith("--ffn-width="))?.slice("--ffn-width=".length);
 const FFN_WIDTH: 1408 | 2816 = widthFlag === "2816" ? 2816 : 1408;
@@ -366,8 +367,9 @@ async function verifyWithZealot(goal: string, output: string): Promise<{ label: 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      cartridge: "oa.zealot.verify.v3.4",
-      text: `Goal: ${goal}\nOutput:\n${output}`,
+      cartridge: ZEALOT_VERIFY_CARTRIDGE,
+      query: goal,
+      text: output,
     }),
     signal: AbortSignal.timeout(10_000),
   });

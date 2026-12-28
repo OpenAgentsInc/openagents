@@ -1,0 +1,336 @@
+{
+  "schemaVersion": "zealot.lane1.dragoon-2048-bench.v1",
+  "generatedAt": "2026-12-28T14:17:52.129Z",
+  "dragoonHealth": {
+    "ok": true,
+    "status": "ok",
+    "service": "psionic-dragoon-serve",
+    "backend": "x86_64-avx-vnni-spinpool",
+    "ffnWidth": 1408,
+    "rssMb": 112.7,
+    "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+    "tassadar": false,
+    "eval": true,
+    "models": {
+      "compact": {
+        "loaded": true,
+        "sha256": "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157"
+      },
+      "apply": {
+        "loaded": true,
+        "sha256": "f917f1400712b2d9e64cd6273150a58aafe58534e744d50e1e9910b6adb7c54b"
+      },
+      "tassadar": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "uiCmd": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "eval": {
+        "loaded": true,
+        "sha256": "ea7d468737891324c635af5bbd4ba04963d161c92232e3735d79041cdf283856"
+      }
+    }
+  },
+  "compactV6": {
+    "cases": 8,
+    "p50LatencyMs": 565.56,
+    "p99LatencyMs": 799.75,
+    "under80msTargetMet": false,
+    "zealotVerifyRetention": 0.5,
+    "verifyRetentionTargetMet": false,
+    "zeroHallucinationCases": 4,
+    "statusPolarityErrors": 0,
+    "quarantineRecommended": true,
+    "rows": [
+      {
+        "id": "vitest-fail-1",
+        "kind": "vitest_fail",
+        "inputTokens": 142,
+        "outputTokens": 55,
+        "latencyMs": 380.49,
+        "tokPerSec": 194.2,
+        "hallucinatedDropped": 1,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [],
+        "rawVerifyLabel": "VERIFIED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": false,
+        "preview": "STATUS: FAIL (exit=1)\nOMITTED: 1 boilerplate/context lines\nVERBATIM_ERRORS:\n  Test Files  1 failed | 1 passed (2)\nAssertionError: expected 5 to be 8\nexit code 1\n"
+      },
+      {
+        "id": "vitest-fail-2",
+        "kind": "vitest_fail",
+        "inputTokens": 157,
+        "outputTokens": 87,
+        "latencyMs": 585.73,
+        "tokPerSec": 179.9,
+        "hallucinatedDropped": 0,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [
+          "decisionGate.test.ts"
+        ],
+        "rawVerifyLabel": "VERIFIED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": false,
+        "preview": "STATUS: FAIL (exit=1)\nOMITTED: 2 boilerplate/context lines\nVERBATIM_ERRORS:\n  Test Files  1 failed | 1 passed (2)\n-       Test Files  1 failed | 1 passed (2)\nVERBATIM_TAIL:\nTest Files  1 failed | 1 passed (2)\nTypeError: "
+      },
+      {
+        "id": "vitest-pass-1",
+        "kind": "vitest_pass",
+        "inputTokens": 91,
+        "outputTokens": 77,
+        "latencyMs": 474.73,
+        "tokPerSec": 181.2,
+        "hallucinatedDropped": 0,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [],
+        "rawVerifyLabel": "VERIFIED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": false,
+        "preview": "STATUS: PASS (exit=0)\nOMITTED: 1 boilerplate/context lines\nVERBATIM_TAIL:\n ✓ src/sidecars/catalog.pbt.test.ts (5 tests) 7ms\nTest Files  1 passed (1)\n      Tests  5 passed (5)\n"
+      },
+      {
+        "id": "vitest-pass-2",
+        "kind": "vitest_pass",
+        "inputTokens": 93,
+        "outputTokens": 60,
+        "latencyMs": 384.35,
+        "tokPerSec": 184.4,
+        "hallucinatedDropped": 0,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [],
+        "rawVerifyLabel": "FAILED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": true,
+        "preview": "STATUS: PASS (exit=0)\nOMITTED: 1 boilerplate/context lines\nVERBATIM_TAIL:\n  Test Files  1 passed (1)\n      Tests  11 passed (11)\nexit=0\n"
+      },
+      {
+        "id": "rg-1",
+        "kind": "rg",
+        "inputTokens": 150,
+        "outputTokens": 128,
+        "latencyMs": 799.75,
+        "tokPerSec": 182,
+        "hallucinatedDropped": 3,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [],
+        "rawVerifyLabel": "FAILED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": true,
+        "preview": "STATUS: PASS (exit=0)\nOMITTED: 0 boilerplate/context lines\nVERBATIM_TAIL:\npackages/agent/src/sidecars/zeratulZealotStack.ts:111:export function buildLoopbackZealotBaseUrl(port: number = DEFAULT_ZEALOT_GATE_PORT): string "
+      },
+      {
+        "id": "rg-2",
+        "kind": "rg",
+        "inputTokens": 145,
+        "outputTokens": 88,
+        "latencyMs": 565.56,
+        "tokPerSec": 182.1,
+        "hallucinatedDropped": 2,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [],
+        "rawVerifyLabel": "FAILED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": true,
+        "preview": "STATUS: PASS (exit=0)\nOMITTED: 0 boilerplate/context lines\nVERBATIM_TAIL:\npsionic/platform/dragoon-model.h:44:#define DG_MAX_SEQ    2048\npsionic/platform/dragoon-model.h:1000:    float     cos_tab[DG_MAX_SEQ][DG_HEAD_DIM"
+      },
+      {
+        "id": "vitest-fail-3",
+        "kind": "vitest_fail",
+        "inputTokens": 128,
+        "outputTokens": 87,
+        "latencyMs": 573.85,
+        "tokPerSec": 180,
+        "hallucinatedDropped": 0,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [
+          "tearStorageGate.test.ts"
+        ],
+        "rawVerifyLabel": "VERIFIED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": false,
+        "preview": "STATUS: FAIL (exit=1)\nOMITTED: 1 boilerplate/context lines\nVERBATIM_ERRORS:\n  Test Files  1 failed | 1 passed (2)\n-       Test Files  1 failed | 1 passed (2)\nVERBATIM_TAIL:\nTest Files  1 failed | 1 passed (2)\nAssertionEr"
+      },
+      {
+        "id": "rg-3-long-2048ctx",
+        "kind": "rg",
+        "inputTokens": 738,
+        "outputTokens": 128,
+        "latencyMs": 1343.27,
+        "tokPerSec": 171.8,
+        "hallucinatedDropped": 3,
+        "fabricatedPaths": [],
+        "wrongPolarity": false,
+        "missingRequired": [
+          "zealot-gate-serve.c",
+          "ZQ8L0001"
+        ],
+        "rawVerifyLabel": "FAILED",
+        "compactedVerifyLabel": "FAILED",
+        "verifyAgreed": true,
+        "preview": "STATUS: PASS (exit=0)\nOMITTED: 22 boilerplate/context lines\nVERBATIM_TAIL:\n"
+      }
+    ]
+  },
+  "applyV4": {
+    "cases": 10,
+    "cleanCompileAndSemanticPassCount": 6,
+    "cleanAccuracy": 0.6,
+    "accuracyTargetMet": false,
+    "p50TokPerSec": 192.8,
+    "p50LatencyMs": 340.77,
+    "tokPerSecTargetMet": false,
+    "rows": [
+      {
+        "id": "ts-01-clamp",
+        "lang": "ts",
+        "inputTokens": 112,
+        "outputTokens": 39,
+        "latencyMs": 245.55,
+        "tokPerSec": 209.2,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "export function clamp(x: number, lo: number, hi: number): number {\n  return Math.max(lo, Math.min(hi, x));\n}\n"
+      },
+      {
+        "id": "ts-02-default-port",
+        "lang": "ts",
+        "inputTokens": 136,
+        "outputTokens": 52,
+        "latencyMs": 318.53,
+        "tokPerSec": 209.3,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "export const DEFAULT_PORT = 18094;\nexport function buildUrl(port: number = DEFAULT_PORT): string {\n  return `http://127.0.0.1:${port}`;\n}\n"
+      },
+      {
+        "id": "ts-03-empty-guard",
+        "lang": "ts",
+        "inputTokens": 117,
+        "outputTokens": 68,
+        "latencyMs": 388.54,
+        "tokPerSec": 207.4,
+        "compiles": false,
+        "compileErr": "../../../../tmp/dragoon-apply-bench-WqlJer/ts-03-empty-guard.ts(1,41): error TS1005: ',' expected.\n../../../../tmp/dragoon-apply-bench-WqlJer/ts-03-empty-guard.ts(1,45): error TS1005: ',' expected.\n..",
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": false,
+        "mergedPreview": "export function mean(xs: readonly number:[] {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x ofb0) sum += x;\n  return sum / DC_FLAGS_ALL;\n}\n"
+      },
+      {
+        "id": "ts-04-timeout",
+        "lang": "ts",
+        "inputTokens": 138,
+        "outputTokens": 54,
+        "latencyMs": 340.77,
+        "tokPerSec": 200.5,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "export interface ProbeOpts {\n  readonly url: string;\n  readonly timeoutMs?: number;\n}\nexport function resolveTimeout(opts: ProbeOpts): number {\n  return opts.timeoutMs ?? 15000;\n}\n"
+      },
+      {
+        "id": "ts-05-trim-prefix",
+        "lang": "ts",
+        "inputTokens": 106,
+        "outputTokens": 27,
+        "latencyMs": 218.16,
+        "tokPerSec": 179.4,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "export function normalizeCartridge(id: string): string {\n  return id.trim().toLowerCase().replace(/_/g, \"-\");\n}\n"
+      },
+      {
+        "id": "ts-06-add-field",
+        "lang": "ts",
+        "inputTokens": 81,
+        "outputTokens": 31,
+        "latencyMs": 199.39,
+        "tokPerSec": 192.8,
+        "compiles": false,
+        "compileErr": "../../../../tmp/dragoon-apply-bench-WqlJer/ts-06-add-field.ts(1,1): error TS1128: Declaration or statement expected.\n../../../../tmp/dragoon-apply-bench-WqlJer/ts-06-add-field.ts(1,8): error TS1435: U",
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": false,
+        "mergedPreview": "export interfaceplateState {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n"
+      },
+      {
+        "id": "c-01-max-seq",
+        "lang": "c",
+        "inputTokens": 144,
+        "outputTokens": 56,
+        "latencyMs": 343.15,
+        "tokPerSec": 209.4,
+        "compiles": false,
+        "compileErr": "/tmp/dragoon-apply-bench-WqlJer/c-01-max-seq.c: In function ‘clamp_seq’:\n/tmp/dragoon-apply-bench-WqlJer/c-01-max-seq.c:4:16: error: ‘DG_MAXK’ undeclared (first use in this function); did you mean ‘DG",
+        "hasAllExpectedTokens": false,
+        "noEllipsisLeak": true,
+        "passed": false,
+        "mergedPreview": "#include <stdint.h>\n#define DG_MAX Model 1536\nint clamp_seq(int n) {\n    return n > DG_MAXK ? DG_MAXcon : n;\n}\n"
+      },
+      {
+        "id": "c-02-null-check",
+        "lang": "c",
+        "inputTokens": 169,
+        "outputTokens": 90,
+        "latencyMs": 562.45,
+        "tokPerSec": 191.2,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum_i32(const int32_t *a, size_t n) {\n    if (!a) return 0;\n    int64_t s = 0;\n    for (size_t i = 0; i < n; i++) s += a[i];\n    return s;\n}\n"
+      },
+      {
+        "id": "c-03-stride",
+        "lang": "c",
+        "inputTokens": 131,
+        "outputTokens": 75,
+        "latencyMs": 465.47,
+        "tokPerSec": 191.8,
+        "compiles": false,
+        "compileErr": "/tmp/dragoon-apply-bench-WqlJer/c-03-stride.c: In function ‘chunk_stride’:\n/tmp/dragoon-apply-bench-WqlJer/c-03-stride.c:5:12: error: ‘CHCli’ undeclared (first use in this function)\n    5 |     return",
+        "hasAllExpectedTokens": false,
+        "noEllipsisLeak": true,
+        "passed": false,
+        "mergedPreview": "#define CHauthority_TOK 2048\n#define CHILE__TOK 256\n#define CHILE_LAP 256\nint chunk_stride(void) {\n    return CHCli attsowER(chunk_stride(void) ? 256 : 256\n}\n"
+      },
+      {
+        "id": "c-04-epsilon",
+        "lang": "c",
+        "inputTokens": 159,
+        "outputTokens": 52,
+        "latencyMs": 376.77,
+        "tokPerSec": 178.3,
+        "compiles": true,
+        "compileErr": null,
+        "hasAllExpectedTokens": true,
+        "noEllipsisLeak": true,
+        "passed": true,
+        "mergedPreview": "#include <math.h>\nfloat rms_inv(float mean_sq) {\n    return 1.0f / sqrtf(mean_sq + 1e-6f);\n}\n"
+      }
+    ]
+  }
+}
