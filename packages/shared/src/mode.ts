@@ -21,11 +21,36 @@ export const USD_MICROS_PER_DOLLAR = 1_000_000 as const
 export const USD_MS_PER_MINUTE = 60_000 as const
 export const USD_CREDIT_TOPUP_PRESETS_USD = [10, 25, 50, 100] as const
 
+import {
+  AccountPlanSchema,
+  isRecurringSubscriptionTier,
+  normalizeAccountPlan,
+  normalizeSubscriptionPlanId,
+  RecurringSubscriptionTierSchema,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type AccountPlan,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId
+} from "./subscriptionPlans.ts"
+
 export const RuntimeTrackSchema = Schema.Literals(["local", "pro"])
 export type RuntimeTrack = typeof RuntimeTrackSchema.Type
 
-export const AccountPlanSchema = Schema.Literals(["local", "pro", "enterprise"])
-export type AccountPlan = typeof AccountPlanSchema.Type
+export {
+  AccountPlanSchema,
+  isRecurringSubscriptionTier,
+  normalizeAccountPlan,
+  normalizeSubscriptionPlanId,
+  RecurringSubscriptionTierSchema,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type AccountPlan,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId
+}
 
 export const EgressPolicySchema = Schema.Literals([
   "strict_local",
@@ -247,12 +272,6 @@ export const DEFAULT_LOCAL_MODE_STATE: ModeState = {
 
 export function normalizeRuntimeTrack(raw: unknown): RuntimeTrack {
   return raw === "pro" ? "pro" : "local"
-}
-
-export function normalizeAccountPlan(raw: unknown): AccountPlan {
-  if (raw === "enterprise") return "enterprise"
-  if (raw === "pro") return "pro"
-  return "local"
 }
 
 export function normalizeEgressPolicy(raw: unknown, track: RuntimeTrack): EgressPolicy {

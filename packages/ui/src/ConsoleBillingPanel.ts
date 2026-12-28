@@ -1,25 +1,31 @@
 import type { Html } from "effect/ui/html"
 import {
   formatBillingAddress,
+  SUBSCRIPTION_PLANS,
   type AutoRechargeSummary,
   type BillingAddress,
   type BillingHistoryRow,
-  type PaymentMethodSummary
+  type PaymentMethodSummary,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId,
+  type SubscriptionSummary
 } from "@openagentsinc/shared/billing.ts"
 import { formatCreditExpiryRemaining, formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { Alert } from "./Alert.ts"
 import { Button, ButtonLink } from "./Button.ts"
 import { Icon } from "./Icon.ts"
+import { InlinePair } from "./InlinePair.ts"
 import { Input } from "./Input.ts"
 import { RingGlyph } from "./RingGlyph.ts"
 import { Switch } from "./Switch.ts"
 
 /**
- * Reusable Darklit v2 Billing & Credits Console Panel (`@openagentsinc/ui`).
+ * Reusable Coalesce Billing, Plan, Rollover & Credits Console Panel (`@openagentsinc/ui`).
  *
- * Covers Available credits (+ Add funds, Redeem code, Auto-recharge),
- * Payment method, Billing email, Billing address, Plan strip, and
- * exportable Billing history table. USD credits only (zero sats/Bitcoin/Wallet).
+ * Covers Available credits (+ Add funds, Redeem code, Keep going on credits overflow,
+ * Auto-recharge), Plan selector + Rollover cap indicator, Member spend cap ($0 seat fee,
+ * 75%/95% alerts), Payment method, Billing email, Billing address, and History table.
+ * Strictly USD credits only in v1 buyer UI.
  */
 
 export interface ConsoleBillingPanelOptions<Msg> {
@@ -30,6 +36,14 @@ export interface ConsoleBillingPanelOptions<Msg> {
   readonly hasExpiringCredits?: boolean | undefined
   readonly monthSpendUsdMicros?: number | undefined
   readonly monthlyBudgetUsdMicros?: number | null | undefined
+  readonly subscriptionPlanId?: SubscriptionPlanId | undefined
+  readonly subscription?: SubscriptionSummary | null | undefined
+  readonly keepGoingOnCredits?: boolean | undefined
+  readonly pausedReason?: SubscriptionPausedReason | null | undefined
+  readonly rolledOverUsdMicros?: number | undefined
+  readonly rolloverCapUsdMicros?: number | undefined
+  readonly memberSpendCapUsdMicros?: number | null | undefined
+  readonly memberMonthSpendUsdMicros?: number | undefined
   readonly topUpPresetsUsd?: ReadonlyArray<number> | undefined
   readonly stripeTopUpConfigured?: boolean | undefined
   readonly stripePortalAvailable?: boolean | undefined
@@ -70,6 +84,11 @@ export interface ConsoleBillingPanelOptions<Msg> {
   readonly savingAddress?: boolean | undefined
 
   readonly portalBusy?: boolean | undefined
+  readonly planSelectorOpen?: boolean | undefined
+  readonly selectingPlanBusy?: boolean | undefined
+  readonly memberCapOpen?: boolean | undefined
+  readonly memberCapDraft?: string | undefined
+  readonly savingMemberCap?: boolean | undefined
   readonly notice?: string | null | undefined
   readonly error?: string | null | undefined
   readonly pricingHref?: string | undefined
@@ -106,7 +125,25 @@ export interface ConsoleBillingPanelOptions<Msg> {
 
   readonly onExportCsv?: Msg | undefined
   readonly onSelectHistoryRow?: ((id: string | null) => Msg) | undefined
+  readonly onTogglePlanSelector?: ((open: boolean) => Msg) | undefined
+  readonly onSelectPlan?: ((planId: SubscriptionPlanId) => Msg) | undefined
+  readonly onToggleKeepGoingOnCredits?: ((enabled: boolean) => Msg) | undefined
+  readonly onToggleMemberCap?: ((open: boolean) => Msg) | undefined
+  readonly onChangeMemberCapDraft?: ((value: string) => Msg) | undefined
+  readonly onSaveMemberCap?: Msg | undefined
 }
+
+const PLAN_SELECTOR_TIERS: ReadonlyArray<{
+  readonly id: SubscriptionPlanId
+  readonly chipLabel: string
+}> = [
+  { id: "free", chipLabel: "Free $0" },
+  { id: "plus", chipLabel: "Plus $20" },
+  { id: "super", chipLabel: "Super $100" },
+  { id: "ultra", chipLabel: "Ultra $200" },
+  { id: "payg", chipLabel: "Prepaid" },
+  { id: "enterprise", chipLabel: "Enterprise" }
+]
 
 const formatUtcDate = (ms: number | null | undefined): string => {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms <= 0) return "—"
@@ -159,10 +196,28 @@ export const ConsoleBillingPanel = <Msg>(
   const selectedTopUp = options.selectedTopUpUsd ?? 25
   const customDraft = (options.customTopUpDraft ?? "").trim()
   const parsedCustom = customDraft.length > 0 ? Math.trunc(Number(customDraft)) : null
-  const effectiveTopUpUsd =
-    parsedCustom !== null && Number.isFinite(parsedCustom) && parsedCustom >= 5
-      ? parsedCustom
-      : selectedTopUp
+    const effectiveTopUpUsd =
+      parsedCustom !== null && Number.isFinite(parsedCustom) && parsedCustom >= 5
+        ? parsedCustom
+        : selectedTopUp
+
+    const sub = options.subscription ?? null
+    const activePlanId: SubscriptionPlanId =
+      options.subscriptionPlanId ?? sub?.planId ?? "payg"
+    const activePlanSpec = SUBSCRIPTION_PLANS[activePlanId]
+    const keepGoingEnabled =
+      options.keepGoingOnCredits ?? sub?.keepGoingOnCredits ?? false
+    const effectivePausedReason = options.pausedReason ?? sub?.pausedReason ?? null
+    const effectiveRolloverCap =
+      options.rolloverCapUsdMicros ?? sub?.rolloverCapMicros ?? activePlanSpec.rolloverCapMicros
+    const effectiveRolledOver =
+      options.rolledOverUsdMicros ?? sub?.rolledOverMicros ?? 0
+    const memberCapMicros = options.memberSpendCapUsdMicros ?? null
+    const memberMonthMicros = Math.max(0, Math.trunc(options.memberMonthSpendUsdMicros ?? 0))
+    const memberAlert95 =
+      memberCapMicros !== null && memberCapMicros > 0 && memberMonthMicros * 100 >= memberCapMicros * 95
+    const memberAlert75 =
+      memberCapMicros !== null && memberCapMicros > 0 && memberMonthMicros * 100 >= memberCapMicros * 75
 
   const selectedRow =
     options.selectedHistoryId !== null && options.selectedHistoryId !== undefined
@@ -211,6 +266,33 @@ export const ConsoleBillingPanel = <Msg>(
                     ? h.span.class("oa-console-muted-meta").children(expiryRemaining)
                     : null
                 )
+              : null,
+
+            effectiveRolloverCap > 0 || effectiveRolledOver > 0
+              ? h.div
+                  .class("oa-console-expiry-note")
+                  .attrs({ "data-testid": "billing-rollover-indicator" })
+                  .children(
+                    InlinePair(h, {
+                      primary: "Rollover credits",
+                      muted: `${formatUsdCredits(effectiveRolledOver)} / ${formatUsdCredits(effectiveRolloverCap)} cap`,
+                      separator: "·"
+                    })
+                  )
+              : null,
+
+            effectivePausedReason === "payment_required"
+              ? h.div
+                  .class("oa-console-expiry-note")
+                  .attrs({ "data-testid": "billing-paused-indicator" })
+                  .children(
+                    RingGlyph(h, { state: "semantic", tone: "warn", size: 10, decorative: true }),
+                    InlinePair(h, {
+                      primary: "Payment required",
+                      muted: "Plan credits paused",
+                      separator: "·"
+                    })
+                  )
               : null,
 
             h.div.class("oa-console-card-actions-col").children(
@@ -325,6 +407,26 @@ export const ConsoleBillingPanel = <Msg>(
             ),
 
             h.div.class("oa-console-card-divider"),
+
+            h.div
+              .class("oa-console-autorecharge-row")
+              .attrs({ "data-testid": "billing-keep-going-row" })
+              .children(
+                h.div.class("oa-console-autorecharge-copy").children(
+                  h.span.class("oa-console-label").children("Keep going on credits"),
+                  h.span.class("oa-console-muted-meta").children(
+                    keepGoingEnabled ? "Prepaid overflow active" : "Pause after plan"
+                  )
+                ),
+                Switch(h, {
+                  checked: keepGoingEnabled,
+                  disabled: options.onToggleKeepGoingOnCredits === undefined,
+                  ariaLabel: "Keep going on credits",
+                  testId: "billing-keep-going-switch",
+                  onCheckedChange:
+                    options.onToggleKeepGoingOnCredits ?? (() => undefined as unknown as Msg)
+                })
+              ),
 
             h.div.class("oa-console-autorecharge-row").children(
               h.div.class("oa-console-autorecharge-copy").children(
@@ -627,18 +729,55 @@ export const ConsoleBillingPanel = <Msg>(
         )
       ),
 
-      // Plan & monthly spend strip
+      // Plan, subscription selector & member spend cap strip
       h.section.class("oa-console-plan-strip").attrs({ "data-testid": "billing-plan-strip" }).children(
         h.div.class("oa-console-plan-strip-left").children(
-          RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+          RingGlyph(h, {
+            state: "semantic",
+            tone: effectivePausedReason === "payment_required" ? "warn" : "ok",
+            size: 10,
+            decorative: true
+          }),
           h.span.class("oa-console-label").children(options.planLabel),
           h.span.class("oa-console-muted-meta").children(
             options.monthlyBudgetUsdMicros !== null && options.monthlyBudgetUsdMicros !== undefined
               ? `${formatUsdCredits(options.monthSpendUsdMicros ?? 0)} / ${formatUsdCredits(options.monthlyBudgetUsdMicros)} cap`
               : `${formatUsdCredits(options.monthSpendUsdMicros ?? 0)} month`
-          )
+          ),
+          memberCapMicros !== null && memberCapMicros > 0
+            ? InlinePair(h, {
+                primary: "Member cap",
+                muted: memberAlert95
+                  ? `${formatUsdCredits(memberCapMicros)} (95% alert)`
+                  : memberAlert75
+                    ? `${formatUsdCredits(memberCapMicros)} (75% alert)`
+                    : formatUsdCredits(memberCapMicros),
+                separator: "·",
+                testId: "billing-member-cap-summary"
+              })
+            : null
         ),
         h.div.class("oa-console-inline-actions").children(
+          options.onTogglePlanSelector !== undefined
+            ? Button(h, {
+                variant: "ghost",
+                color: "secondary",
+                size: "xs",
+                attrs: { "data-testid": "billing-plan-selector-toggle" },
+                onClick: options.onTogglePlanSelector(!(options.planSelectorOpen === true)),
+                children: options.planSelectorOpen === true ? "Close" : "Change plan"
+              })
+            : null,
+          options.onToggleMemberCap !== undefined
+            ? Button(h, {
+                variant: "ghost",
+                color: "secondary",
+                size: "xs",
+                attrs: { "data-testid": "billing-member-cap-toggle" },
+                onClick: options.onToggleMemberCap(!(options.memberCapOpen === true)),
+                children: options.memberCapOpen === true ? "Close" : "Member cap"
+              })
+            : null,
           ButtonLink(h, {
             href: "/settings/rate-limits",
             variant: "ghost",
@@ -656,6 +795,80 @@ export const ConsoleBillingPanel = <Msg>(
           })
         )
       ),
+
+      options.planSelectorOpen === true
+        ? h.section
+            .class("oa-console-card")
+            .attrs({ "data-testid": "billing-plan-selector-sheet" })
+            .children(
+              h.div.class("oa-console-card-head").children(
+                h.h2.class("oa-console-card-title").children("Monthly plan"),
+                InlinePair(h, {
+                  primary: "Zero seat fee",
+                  muted:
+                    activePlanSpec.monthlyCreditsUsd > 0
+                      ? `$${activePlanSpec.monthlyCreditsUsd} credits included`
+                      : "Local $0 runtime",
+                  separator: "·"
+                })
+              ),
+              h.div.class("oa-console-preset-row").children(
+                ...PLAN_SELECTOR_TIERS.map((tier) =>
+                  Button(h, {
+                    key: `plan-${tier.id}`,
+                    variant: activePlanId === tier.id ? "solid" : "outline",
+                    color: activePlanId === tier.id ? "primary" : "secondary",
+                    size: "xs",
+                    loading: options.selectingPlanBusy === true && activePlanId === tier.id,
+                    disabled: options.selectingPlanBusy === true,
+                    attrs: { "data-testid": `billing-plan-option-${tier.id}` },
+                    ...(options.onSelectPlan !== undefined
+                      ? { onClick: options.onSelectPlan(tier.id) }
+                      : {}),
+                    children: tier.chipLabel
+                  })
+                )
+              )
+            )
+        : null,
+
+      options.memberCapOpen === true
+        ? h.section
+            .class("oa-console-card")
+            .attrs({ "data-testid": "billing-member-cap-sheet" })
+            .children(
+              h.div.class("oa-console-card-head").children(
+                h.h2.class("oa-console-card-title").children("Member spend cap"),
+                h.span.class("oa-console-muted-meta").children("75% and 95% alerts")
+              ),
+              h.div.class("oa-console-inline-row").children(
+                Input(h, {
+                  value:
+                    options.memberCapDraft ??
+                    (memberCapMicros !== null ? String(Math.round(memberCapMicros / 1_000_000)) : ""),
+                  placeholder: "$50 monthly",
+                  ariaLabel: "Member spend cap USD",
+                  size: "sm",
+                  testId: "billing-member-cap-input",
+                  ...(options.onChangeMemberCapDraft !== undefined
+                    ? { onInput: options.onChangeMemberCapDraft }
+                    : {})
+                }),
+                Button(h, {
+                  variant: "solid",
+                  color: "primary",
+                  size: "sm",
+                  loading: options.savingMemberCap === true,
+                  disabled: options.savingMemberCap === true,
+                  attrs: { "data-testid": "billing-member-cap-save" },
+                  ...(options.onSaveMemberCap !== undefined
+                    ? { onClick: options.onSaveMemberCap }
+                    : {}),
+                  children: "Save"
+                })
+              )
+            )
+        : null,
 
       // Billing history table
       h.section

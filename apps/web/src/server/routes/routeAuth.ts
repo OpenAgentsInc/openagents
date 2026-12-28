@@ -1242,6 +1242,37 @@ export const EFFUSE_SYNC_RPC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Obj
 )
 
 /**
+ * Registered static authorization policy for recurring Stripe subscription checkout,
+ * rollover webhooks, and overflow settings (`src/server/routes/stripeSubscriptionWebhooks.ts`, `#15123`).
+ */
+export const STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_AUTH_SPECS = {
+  createSubscriptionCheckout: {
+    method: "POST",
+    path: "/api/billing/subscription/checkout",
+    authScope: "authenticated",
+    summary:
+      "Create a Stripe recurring Checkout session for Plus ($20), Super ($100), or Ultra ($200) monthly plans ($0 seat tax)"
+  },
+  patchSubscriptionSettings: {
+    method: "PATCH",
+    path: "/api/billing/subscription",
+    authScope: "authenticated",
+    summary:
+      "Update subscription overflow toggle (keepGoingOnCredits), autoTopUpEnabled, and team memberSpendCapUsd"
+  },
+  stripeSubscriptionWebhook: {
+    method: "POST",
+    path: "/api/webhooks/stripe-subscriptions",
+    authScope: "public",
+    summary:
+      "Verify HMAC-SHA256 Stripe-Signature and idempotently process recurring subscription lifecycle & rollover events"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> =
+  Object.values(STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_AUTH_SPECS)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1285,6 +1316,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "shareRoutes",
   "statusRoutes",
   "stripeCreditsRoutes",
+  "stripeSubscriptionWebhooks",
   "syncPromoteRoutes",
   "teamsRoutes",
   "threadHygieneRoutes",

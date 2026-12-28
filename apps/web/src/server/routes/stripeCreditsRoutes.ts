@@ -23,6 +23,8 @@ import {
 } from "@openagentsinc/shared/billing.ts"
 import {
   evaluateStarterGrant,
+  isRecurringSubscriptionTier,
+  PAYG_NEVER_EXPIRES_AT_MS,
   resolveBillingAccountId,
   teamCreditAccountId
 } from "@openagentsinc/shared/credits.ts"
@@ -32,6 +34,25 @@ import { GatewayV1Service } from "../GatewayV1Service.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
+import {
+  buildStripeSubscriptionCheckoutFormBody,
+  buildSubscriptionRouteHandlers,
+  processVerifiedStripeWebhookEvent,
+  readStripeSubscriptionCatalogEffect,
+  resolveStripeSubscriptionCatalogFromEnv,
+  STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS,
+  StripeSubscriptionWebhookRoutes,
+  type StripeSubscriptionCatalogIds
+} from "./stripeSubscriptionWebhooks.ts"
+
+export {
+  buildStripeSubscriptionCheckoutFormBody,
+  processVerifiedStripeWebhookEvent,
+  resolveStripeSubscriptionCatalogFromEnv,
+  STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS,
+  StripeSubscriptionWebhookRoutes,
+  type StripeSubscriptionCatalogIds
+}
 
 const readOptCfg = (name: string, fallback = "") =>
   Effect.suspend(() =>
@@ -52,7 +73,6 @@ const readStripeCatalogEffect = Effect.gen(function*() {
     OA_STRIPE_PRICE_TOPUP_100_ID: p100
   })
 })
-const STRIPE_TOPUP_TTL_MS = 365 * 24 * 60 * 60 * 1000
 const STRIPE_WEBHOOK_MAX_SKEW_SEC = 300
 
 const ROUTE_GET_MODE: DeclaredRouteSpec = {
@@ -119,7 +139,8 @@ export const STRIPE_CREDITS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_PATCH_BILLING_PROFILE,
   ROUTE_BILLING_PORTAL,
   ROUTE_BILLING_HISTORY,
-  ROUTE_REDEEM_CREDITS
+  ROUTE_REDEEM_CREDITS,
+  ...STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS
 ]
 
 const CheckoutBodySchema = Schema.Struct({
@@ -390,7 +411,10 @@ const buildBillingHistoryRows = (input: {
       typeLabel: grantTypeToBillingLabel(grant.grantType),
       amountUsdMicros: grant.initialMicros,
       remainingUsdMicros: grant.activeMicros,
-      expiresAtMs: grant.expiresAtMs > 0 ? grant.expiresAtMs : null,
+      expiresAtMs:
+        grant.expiresAtMs > 0 && grant.expiresAtMs < PAYG_NEVER_EXPIRES_AT_MS
+          ? grant.expiresAtMs
+          : null,
       createdAtMs: grant.grantedAtMs,
       status: grant.expired ? "expired" : grant.grantType === "stripe_topup" ? "paid" : "active",
       reason: grantTypeToBillingLabel(grant.grantType),
@@ -487,7 +511,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
           return { ok: false as const, status: ctx.status, error: ctx.error }
         }
         const nowMs = Date.now()
-        const [summary, usage, rawGrants, ledgerPage, accountProfile, autoRechargeRes] =
+        const [summary, usage, rawGrants, ledgerPage, accountProfile, billingScopeProfile, autoRechargeRes] =
           yield* Effect.all([
             creditLedger.getAccountSummary(ctx.billingAccountId, nowMs),
             creditLedger.getUsageSummary(ctx.billingAccountId, nowMs),
@@ -497,6 +521,9 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             creditLedger.listLedgerEntries(ctx.billingAccountId, { limit }),
             creditLedger.getAccountProfile
               ? creditLedger.getAccountProfile(principal.accountId)
+              : Effect.succeed(null),
+            ctx.scope === "team" && creditLedger.getAccountProfile
+              ? creditLedger.getAccountProfile(ctx.billingAccountId)
               : Effect.succeed(null),
             gateway
               ? gateway
@@ -560,8 +587,29 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             ? (teamSettings?.monthlyBudgetUsdMicros ?? null)
             : (accountProfile?.monthlyBudgetUsdMicros ?? null)
 
+        const subscriptionPlanId =
+          summary.subscriptionPlanId ??
+          (ctx.scope === "team"
+            ? billingScopeProfile?.subscriptionPlanId
+            : accountProfile?.subscriptionPlanId) ??
+          (entitlement.effectivePlan === "enterprise"
+            ? "enterprise"
+            : entitlement.effectivePlan === "pro"
+              ? "payg"
+              : "free")
+
+        const memberSpendCapUsdMicros =
+          ctx.scope === "team"
+            ? (billingScopeProfile?.memberSpendCapUsdMicros ?? null)
+            : (accountProfile?.memberSpendCapUsdMicros ?? null)
+        const memberSpendCapUsd =
+          memberSpendCapUsdMicros !== null
+            ? Math.round((memberSpendCapUsdMicros / USD_MICROS_PER_DOLLAR) * 100) / 100
+            : null
+
         const rateLimits = resolveRateLimitsForPlan({
           plan: entitlement.effectivePlan,
+          subscriptionPlanId,
           monthlyBudgetUsdMicros,
           monthSpendUsdMicros: usage.monthUsdMicros
         })
@@ -577,8 +625,12 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             : (accountProfile?.billingAddress ?? null)
 
         const hasExpiringCredits = grants.some(
-          (g) => !g.expired && g.activeMicros > 0 && g.expiresAtMs > 0
+          (g) => !g.expired && g.activeMicros > 0 && g.expiresAtMs > 0 && g.expiresAtMs < PAYG_NEVER_EXPIRES_AT_MS
         )
+
+        const labelPlan = isRecurringSubscriptionTier(subscriptionPlanId)
+          ? subscriptionPlanId
+          : entitlement.effectivePlan
 
         const payload: BillingProfileResponse = {
           accountId: principal.accountId,
@@ -589,8 +641,8 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             (accountProfile?.displayName ?? principal.label ?? "").trim() || "Account",
           email: principal.email ?? accountProfile?.email ?? null,
           plan: entitlement.effectivePlan,
-          planLabel: formatPlanLabel(entitlement.effectivePlan),
-          billingModelLabel: formatBillingModelLabel(entitlement.effectivePlan),
+          planLabel: formatPlanLabel(labelPlan),
+          billingModelLabel: formatBillingModelLabel(labelPlan),
           entitledForPro: entitlement.entitled,
           balanceUsdMicros: summary.balanceUsdMicros,
           nearestExpiryMs: summary.nearestExpiryMs,
@@ -600,7 +652,10 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
           billingAddress,
           paymentMethod,
           autoRecharge: {
-            enabled: typeof autoRechargeRes?.enabled === "boolean" ? autoRechargeRes.enabled : false,
+            enabled:
+              typeof autoRechargeRes?.enabled === "boolean"
+                ? autoRechargeRes.enabled
+                : (summary.autoTopUpEnabled ?? false),
             thresholdUsd: autoRechargeRes ? Number(autoRechargeRes.threshold_usd) || 10 : 10,
             rechargeAmountUsd: autoRechargeRes
               ? Number(autoRechargeRes.recharge_amount_usd) || 25
@@ -614,6 +669,13 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
           stripeTopUpConfigured: stripeSecretKey.length > 0 && stripeWebhookSecret.length > 0,
           stripePortalAvailable: stripeSecretKey.length > 0 && stripeCustomerId.length > 0,
           monthlyBudgetUsdMicros,
+          memberSpendCapUsd,
+          memberSpendCapUsdMicros,
+          subscriptionPlanId,
+          ...(summary.subscription ? { subscription: summary.subscription } : {}),
+          keepGoingOnCredits: summary.keepGoingOnCredits ?? false,
+          autoTopUpEnabled: summary.autoTopUpEnabled ?? false,
+          ...(summary.usageWindow ? { usageWindow: summary.usageWindow } : {}),
           zdrPreferred:
             ctx.scope === "team"
               ? (teamSettings?.zdrPreferred ?? accountProfile?.zdrPreferred ?? true)
@@ -771,6 +833,42 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
           }
 
           if (creditLedger.updateAccountProfile) {
+            const resolvedMemberCapMicros =
+              body.memberSpendCapUsdMicros !== undefined
+                ? body.memberSpendCapUsdMicros === null || body.memberSpendCapUsdMicros <= 0
+                  ? null
+                  : Math.trunc(body.memberSpendCapUsdMicros)
+                : body.memberSpendCapUsd !== undefined
+                  ? body.memberSpendCapUsd === null || body.memberSpendCapUsd <= 0
+                    ? null
+                    : Math.round(body.memberSpendCapUsd * USD_MICROS_PER_DOLLAR)
+                  : undefined
+
+            if (
+              cleanTeamId.length > 0 &&
+              (resolvedMemberCapMicros !== undefined ||
+                body.keepGoingOnCredits !== undefined ||
+                body.autoTopUpEnabled !== undefined ||
+                body.subscriptionPlanId !== undefined)
+            ) {
+              yield* creditLedger.updateAccountProfile({
+                accountId: teamCreditAccountId(cleanTeamId),
+                ...(resolvedMemberCapMicros !== undefined
+                  ? { memberSpendCapUsdMicros: resolvedMemberCapMicros }
+                  : {}),
+                ...(body.keepGoingOnCredits !== undefined
+                  ? { keepGoingOnCredits: body.keepGoingOnCredits }
+                  : {}),
+                ...(body.autoTopUpEnabled !== undefined
+                  ? { autoTopUpEnabled: body.autoTopUpEnabled }
+                  : {}),
+                ...(body.subscriptionPlanId !== undefined
+                  ? { subscriptionPlanId: body.subscriptionPlanId }
+                  : {}),
+                updatedMs: nowMs
+              })
+            }
+
             yield* creditLedger.updateAccountProfile({
               accountId: principal.accountId,
               ...(principal.email ? { email: principal.email } : {}),
@@ -790,6 +888,18 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
                         ? null
                         : Math.trunc(body.monthlyBudgetUsdMicros)
                   }
+                : {}),
+              ...(cleanTeamId.length === 0 && resolvedMemberCapMicros !== undefined
+                ? { memberSpendCapUsdMicros: resolvedMemberCapMicros }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.subscriptionPlanId !== undefined
+                ? { subscriptionPlanId: body.subscriptionPlanId }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.keepGoingOnCredits !== undefined
+                ? { keepGoingOnCredits: body.keepGoingOnCredits }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.autoTopUpEnabled !== undefined
+                ? { autoTopUpEnabled: body.autoTopUpEnabled }
                 : {}),
               ...(body.zdrPreferred !== undefined ? { zdrPreferred: body.zdrPreferred } : {}),
               ...(body.encryptionTier !== undefined ? { encryptionTier: body.encryptionTier } : {}),
@@ -1246,100 +1356,22 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             return yield* jsonResponse({ error: "Malformed JSON body.", code: "invalid_json" }, 400)
           }
 
-          const eventType = typeof event?.["type"] === "string" ? event["type"] : ""
-          if (eventType !== "checkout.session.completed") {
-            return yield* jsonResponse({ ok: true, ignored: true, eventType })
-          }
-
-          const dataObj =
-            event && typeof event["data"] === "object" && event["data"] !== null
-              ? ((event["data"] as Record<string, unknown>)["object"] as Record<string, unknown> | undefined)
-              : undefined
-          const sessionId = typeof dataObj?.["id"] === "string" ? dataObj["id"].trim() : ""
-          const stripeCustomerId =
-            typeof dataObj?.["customer"] === "string" ? dataObj["customer"].trim() : ""
-          const paymentStatus =
-            typeof dataObj?.["payment_status"] === "string" ? dataObj["payment_status"].trim() : ""
-          const metadata =
-            dataObj && typeof dataObj["metadata"] === "object" && dataObj["metadata"] !== null
-              ? (dataObj["metadata"] as Record<string, unknown>)
-              : {}
-          const grantType = typeof metadata["grantType"] === "string" ? metadata["grantType"].trim() : ""
-          const accountId =
-            typeof metadata["accountId"] === "string"
-              ? metadata["accountId"].trim()
-              : typeof dataObj?.["client_reference_id"] === "string"
-                ? dataObj["client_reference_id"].trim()
-                : ""
-          const amountMicrosRaw = Number(metadata["usdMicros"] ?? 0)
-          const amountTotalCents = Number(dataObj?.["amount_total"] ?? 0)
-          const derivedMicros =
-            Number.isFinite(amountTotalCents) && amountTotalCents > 0
-              ? Math.trunc(amountTotalCents) * 10_000
-              : Math.trunc(amountMicrosRaw)
-
-          if (paymentStatus !== "paid" || grantType !== "stripe_topup") {
-            return yield* jsonResponse({ ok: true, ignored: true, paymentStatus, grantType })
-          }
-          if (!sessionId || !accountId || !Number.isFinite(derivedMicros) || derivedMicros <= 0) {
-            return yield* jsonResponse(
-              { error: "Missing required Stripe top-up metadata.", code: "invalid_metadata" },
-              400
-            )
-          }
-          if (!creditLedger.grantCredits) {
-            return yield* jsonResponse(
-              { error: "Credit ledger grant handler unavailable.", code: "ledger_unavailable" },
-              503
-            )
-          }
-
-          const metadataTeamId =
-            typeof metadata["teamId"] === "string" ? metadata["teamId"].trim() : ""
-          const metadataActorId =
-            typeof metadata["actorAccountId"] === "string" ? metadata["actorAccountId"].trim() : ""
-          const now = Date.now()
-          const result = yield* creditLedger.grantCredits({
-            accountId: metadataTeamId.length > 0 ? teamCreditAccountId(metadataTeamId) : accountId,
-            ...(metadataTeamId.length > 0 ? { teamId: metadataTeamId } : {}),
-            ...(metadataActorId.length > 0 ? { actorAccountId: metadataActorId } : {}),
-            grantId: `stripe_cs_${sessionId}`,
-            amountMicros: derivedMicros,
-            expiresAtMs: now + STRIPE_TOPUP_TTL_MS,
-            grantType: "stripe_topup",
-            reason:
-              metadataTeamId.length > 0
-                ? `Stripe Team USD credit top-up (${sessionId})`
-                : `Stripe USD credit top-up (${sessionId})`,
-            nowMs: now
+          const catalog = yield* readStripeSubscriptionCatalogEffect
+          const processed = yield* processVerifiedStripeWebhookEvent({
+            event,
+            creditLedger,
+            catalog
           })
-          if (!result.ok) {
-            return yield* jsonResponse(
-              { error: result.message ?? "Credit grant failed.", code: result.code ?? "grant_failed" },
-              500
-            )
-          }
-          if (stripeCustomerId.length > 0 && creditLedger.updateAccountProfile) {
-            const targetAccountId = metadataActorId || accountId
-            if (!targetAccountId.startsWith("team:")) {
-              yield* creditLedger
-                .updateAccountProfile({
-                  accountId: targetAccountId,
-                  stripeCustomerId,
-                  updatedMs: now
-                })
-                .pipe(Effect.ignore)
-            }
-          }
-          return yield* jsonResponse({
-            ok: true,
-            grantId: result.grantId,
-            alreadyGranted: result.alreadyGranted,
-            amountMicros: result.amountMicros,
-            balanceUsdMicros: result.status.balanceUsdMicros
-          })
+          return yield* jsonResponse(processed.body, processed.status)
         })
-      )
+      ),
+
+      ...buildSubscriptionRouteHandlers({
+        authenticate,
+        creditLedger,
+        teamProjectStore,
+        verifySignature: verifyStripeWebhookSignature
+      })
     ]
   })
 )

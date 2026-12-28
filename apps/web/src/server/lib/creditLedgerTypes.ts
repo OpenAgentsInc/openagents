@@ -1,6 +1,16 @@
 import type { Effect } from "effect"
-import type { BillingAddress } from "@openagentsinc/shared/billing.ts"
+import type {
+  BillingAddress,
+  MemberSpendCapAlert,
+  RecurringSubscriptionTier,
+  SubscriptionPausedReason,
+  SubscriptionPlanId,
+  SubscriptionStatus,
+  SubscriptionSummary,
+  UsageWindowSnapshot
+} from "@openagentsinc/shared/billing.ts"
 import {
+  computeInferenceCostMicros,
   evaluateGitHubAccountAge,
   formatUsdCredits,
   HELIUM_DAILY_NETWORK_CAP_MICROS,
@@ -9,7 +19,10 @@ import {
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_MAX_CLAIMS,
+  utcDayStartMs,
   type AccountUsageSummarySnapshot,
+  type CreditBucketKind,
+  type CreditLedgerEntrySnapshot,
   type CreditLedgerPage,
   type CreditStatusSnapshot,
   type NetworkUsageSummarySnapshot,
@@ -173,9 +186,47 @@ export interface ModelDailyNetworkSpendSnapshot {
   readonly requests: number
 }
 
+export interface AccountSubscriptionRecord {
+  readonly accountId: string
+  readonly planId: SubscriptionPlanId
+  readonly status: SubscriptionStatus
+  readonly stripeCustomerId: string | null
+  readonly stripeSubscriptionId: string | null
+  readonly lastPaidInvoiceId: string | null
+  readonly rolledOverMicros: number
+  readonly keepGoingOnCredits: boolean
+  readonly autoTopUpEnabled: boolean
+  readonly autoTopUpThresholdMicros: number
+  readonly autoTopUpAmountMicros: number
+  readonly pausedReason: SubscriptionPausedReason | null
+  readonly currentPeriodStartMs: number | null
+  readonly currentPeriodEndMs: number | null
+  readonly cancelAtPeriodEnd: boolean
+  readonly updatedMs: number
+}
+
+export interface AutoTopUpTriggerEvent {
+  readonly accountId: string
+  readonly amountMicros: number
+  readonly thresholdMicros: number
+  readonly reason: string
+  readonly triggeredAtMs: number
+}
+
 export interface AccountCreditSummary {
   readonly accountId: string
   readonly balanceUsdMicros: number
+  readonly spendableUsdMicros?: number | undefined
+  readonly promoRemainingMicros?: number | undefined
+  readonly subscriptionRemainingMicros?: number | undefined
+  readonly rolledOverMicros?: number | undefined
+  readonly paygRemainingMicros?: number | undefined
+  readonly subscriptionPlanId?: SubscriptionPlanId | undefined
+  readonly subscription?: SubscriptionSummary | undefined
+  readonly pausedReason?: SubscriptionPausedReason | null | undefined
+  readonly keepGoingOnCredits?: boolean | undefined
+  readonly autoTopUpEnabled?: boolean | undefined
+  readonly usageWindow?: UsageWindowSnapshot | undefined
   readonly starterClaimed: boolean
   readonly starterGrant: StarterCreditGrantSnapshot | null
   readonly starterClaimsUsed: number
@@ -201,9 +252,26 @@ export interface ClaimGitHubStarterResult {
 
 export interface DeductCreditsResult {
   readonly ok: boolean
+  readonly status?: number | undefined
+  readonly code?: string | undefined
+  readonly message?: string | undefined
+  readonly actionableGuidance?: string | undefined
+  readonly keepGoingOnCredits?: boolean | undefined
+  readonly pausedReason?: SubscriptionPausedReason | null | undefined
+  readonly autoTopUpTriggered?: boolean | undefined
+  readonly autoTopUpAmountMicros?: number | undefined
+  readonly debitedByBucket?: {
+    readonly promoMicros: number
+    readonly subscriptionMicros: number
+    readonly paygMicros: number
+  } | undefined
+  readonly memberSpendAlerts?: ReadonlyArray<MemberSpendCapAlert> | undefined
+  readonly memberMonthSpendUsdMicros?: number | undefined
+  readonly memberSpendCapUsdMicros?: number | null | undefined
   readonly deductedMicros: number
   readonly alreadyDeducted?: boolean | undefined
   readonly balanceUsdMicros: number
+  readonly spendableUsdMicros?: number | undefined
   readonly nearestExpiryMs: number | null
 }
 
@@ -256,9 +324,15 @@ export interface AccountBillingProfileRecord {
   readonly email?: string | undefined
   readonly displayName?: string | undefined
   readonly plan?: AccountPlan | undefined
+  readonly subscriptionPlanId?: SubscriptionPlanId | undefined
+  readonly keepGoingOnCredits?: boolean | undefined
+  readonly autoTopUpEnabled?: boolean | undefined
+  readonly pausedReason?: SubscriptionPausedReason | null | undefined
+  readonly memberSpendCapUsdMicros?: number | null | undefined
   readonly billingEmail?: string | null | undefined
   readonly billingAddress?: BillingAddress | null | undefined
   readonly stripeCustomerId?: string | undefined
+  readonly stripeSubscriptionId?: string | null | undefined
   readonly monthlyBudgetUsdMicros?: number | null | undefined
   readonly zdrPreferred?: boolean | undefined
   readonly encryptionTier?: EncryptionTier | undefined
@@ -271,15 +345,38 @@ export interface UpdateAccountBillingProfileInput {
   readonly accountId: string
   readonly email?: string | undefined
   readonly displayName?: string | undefined
+  readonly plan?: AccountPlan | undefined
+  readonly subscriptionPlanId?: SubscriptionPlanId | undefined
+  readonly keepGoingOnCredits?: boolean | undefined
+  readonly autoTopUpEnabled?: boolean | undefined
+  readonly pausedReason?: SubscriptionPausedReason | null | undefined
+  readonly memberSpendCapUsdMicros?: number | null | undefined
   readonly billingEmail?: string | null | undefined
   readonly billingAddress?: BillingAddress | null | undefined
   readonly stripeCustomerId?: string | undefined
+  readonly stripeSubscriptionId?: string | null | undefined
   readonly monthlyBudgetUsdMicros?: number | null | undefined
   readonly zdrPreferred?: boolean | undefined
   readonly encryptionTier?: EncryptionTier | undefined
   readonly offlineSyncPreference?: OfflineSyncPreference | undefined
   readonly promptCacheMode?: GatewayPromptCacheMode | undefined
   readonly updatedMs?: number | undefined
+}
+
+export interface ApplySubscriptionWebhookResult {
+  readonly ok: boolean
+  readonly idempotentReplay: boolean
+  readonly eventId: string
+  readonly eventType: string
+  readonly accountId: string
+  readonly planId: SubscriptionPlanId
+  readonly rolledOverMicros: number
+  readonly grantedMonthlyMicros: number
+  readonly newSubscriptionBucketMicros: number
+  readonly pausedReason: SubscriptionPausedReason | null
+  readonly status: AccountCreditSummary
+  readonly code?: string | undefined
+  readonly message?: string | undefined
 }
 
 export interface CreditLedgerServiceApi {
@@ -312,6 +409,7 @@ export interface CreditLedgerServiceApi {
     readonly teamId?: string | undefined
     readonly actorAccountId?: string | undefined
     readonly grantType?: string | undefined
+    readonly bucket?: CreditBucketKind | undefined
     readonly reason?: string | undefined
     readonly githubUserId?: string | undefined
     readonly githubLogin?: string | undefined
@@ -343,6 +441,10 @@ export interface CreditLedgerServiceApi {
     readonly outputTokens?: number | undefined
     readonly cachedTokens?: number | undefined
     readonly reasoningTokens?: number | undefined
+    readonly upstreamCogsMicros?: number | undefined
+    readonly revenueKind?: string | undefined
+    readonly directPluginSplit?: boolean | undefined
+    readonly pylonSwarmSplit?: boolean | undefined
   }) => Effect.Effect<DeductCreditsResult>
   readonly listLedgerEntries: (
     accountId: string,
@@ -373,6 +475,61 @@ export interface CreditLedgerServiceApi {
   readonly updateAccountProfile?: (
     input: UpdateAccountBillingProfileInput
   ) => Effect.Effect<AccountBillingProfileRecord>
+  readonly getSubscriptionState?: (
+    accountId: string,
+    nowMs?: number
+  ) => Effect.Effect<SubscriptionSummary>
+  readonly updateSubscriptionSettings?: (input: {
+    readonly accountId: string
+    readonly teamId?: string | undefined
+    readonly planId?: SubscriptionPlanId | undefined
+    readonly keepGoingOnCredits?: boolean | undefined
+    readonly autoTopUpEnabled?: boolean | undefined
+    readonly autoTopUpThresholdMicros?: number | undefined
+    readonly autoTopUpAmountMicros?: number | undefined
+    readonly memberSpendCapUsdMicros?: number | null | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<SubscriptionSummary>
+  readonly applySubscriptionRenewalWebhook?: (input: {
+    readonly eventId: string
+    readonly invoiceId: string
+    readonly accountId: string
+    readonly teamId?: string | undefined
+    readonly actorAccountId?: string | undefined
+    readonly planId: RecurringSubscriptionTier
+    readonly stripeCustomerId?: string | undefined
+    readonly stripeSubscriptionId?: string | undefined
+    readonly keepGoingOnCredits?: boolean | undefined
+    readonly currentPeriodStartMs?: number | undefined
+    readonly currentPeriodEndMs?: number | undefined
+    readonly upstreamCogsMicros?: number | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<ApplySubscriptionWebhookResult>
+  readonly applySubscriptionStatusWebhook?: (input: {
+    readonly eventId: string
+    readonly eventType:
+      | "checkout.session.completed"
+      | "customer.subscription.updated"
+      | "customer.subscription.deleted"
+      | "invoice.payment_failed"
+    readonly accountId: string
+    readonly teamId?: string | undefined
+    readonly planId?: SubscriptionPlanId | undefined
+    readonly stripeCustomerId?: string | undefined
+    readonly stripeSubscriptionId?: string | undefined
+    readonly pausedReason?: SubscriptionPausedReason | null | undefined
+    readonly keepGoingOnCredits?: boolean | undefined
+    readonly cancelAtPeriodEnd?: boolean | undefined
+    readonly currentPeriodStartMs?: number | undefined
+    readonly currentPeriodEndMs?: number | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<ApplySubscriptionWebhookResult>
+  readonly listMemberSpendAlerts?: (
+    teamId: string
+  ) => Effect.Effect<ReadonlyArray<MemberSpendCapAlert>>
+  readonly listAutoTopUpTriggers?: (
+    accountId: string
+  ) => Effect.Effect<ReadonlyArray<AutoTopUpTriggerEvent>>
 }
 
 export const buildPublicCreditStatus = (input: {
@@ -466,3 +623,149 @@ export const emptyAccountCreditSummary = (
   nearestExpiryMs: null,
   updatedMs: 0
 })
+
+export const aggregateAccountUsageSummaryFromEntries = (
+  entries: ReadonlyArray<CreditLedgerEntrySnapshot>,
+  nowMs: number,
+  rawTimeZone?: string | undefined
+): AccountUsageSummarySnapshot => {
+  const {
+    keyOf,
+    todayKey,
+    monthPrefix,
+    HOUR_MS,
+    HOURLY_BUCKETS,
+    hourlyWindowStartMs,
+    hourlySeries,
+    dailyIndexByKey,
+    dailySeries
+  } = initUsageSeriesWindow(nowMs, rawTimeZone)
+  let todayInputTokens = 0
+  let todayOutputTokens = 0
+  let todayCachedTokens = 0
+  let todayReasoningTokens = 0
+  let todayUsdMicros = 0
+  let monthUsdMicros = 0
+  let lifetimeInputTokens = 0
+  let lifetimeOutputTokens = 0
+  let lifetimeCachedTokens = 0
+  let lifetimeReasoningTokens = 0
+  let lifetimeRequests = 0
+  let lifetimeUsdMicros = 0
+  for (const entry of entries) {
+    if (entry.kind !== "debit") continue
+    const outAndReason = entry.outputTokens + entry.reasoningTokens
+    const total = entry.inputTokens + outAndReason
+    lifetimeInputTokens += entry.inputTokens
+    lifetimeOutputTokens += outAndReason
+    lifetimeCachedTokens += entry.cachedTokens
+    lifetimeReasoningTokens += entry.reasoningTokens
+    lifetimeRequests += 1
+    lifetimeUsdMicros += entry.amountMicros
+    const hourIdx = Math.floor((entry.createdAtMs - hourlyWindowStartMs) / HOUR_MS)
+    if (hourIdx >= 0 && hourIdx < HOURLY_BUCKETS) {
+      const b = hourlySeries[hourIdx]!
+      b.inputTokens += entry.inputTokens
+      b.outputTokens += outAndReason
+      b.cachedTokens += entry.cachedTokens
+      b.reasoningTokens += entry.reasoningTokens
+      b.totalTokens += total
+      b.requests += 1
+      b.usdMicros += entry.amountMicros
+    }
+    const rowDayKey = keyOf(entry.createdAtMs)
+    const dayIdx = dailyIndexByKey.get(rowDayKey)
+    if (dayIdx !== undefined) {
+      const b = dailySeries[dayIdx]!
+      b.inputTokens += entry.inputTokens
+      b.outputTokens += outAndReason
+      b.cachedTokens += entry.cachedTokens
+      b.reasoningTokens += entry.reasoningTokens
+      b.totalTokens += total
+      b.requests += 1
+      b.usdMicros += entry.amountMicros
+    }
+    if (rowDayKey.startsWith(monthPrefix)) {
+      monthUsdMicros += entry.amountMicros
+    }
+    if (rowDayKey === todayKey) {
+      todayUsdMicros += entry.amountMicros
+      todayInputTokens += entry.inputTokens
+      todayOutputTokens += outAndReason
+      todayCachedTokens += entry.cachedTokens
+      todayReasoningTokens += entry.reasoningTokens
+    }
+  }
+  return {
+    todayTokens: todayInputTokens + todayOutputTokens,
+    todayInputTokens,
+    todayOutputTokens,
+    todayCachedTokens,
+    todayReasoningTokens,
+    todayUsdMicros,
+    monthUsdMicros,
+    lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
+    lifetimeInputTokens,
+    lifetimeOutputTokens,
+    lifetimeCachedTokens,
+    lifetimeReasoningTokens,
+    lifetimeRequests,
+    lifetimeUsdMicros,
+    hourlySeries,
+    dailySeries
+  }
+}
+
+export const aggregateNetworkUsageSummaryFromEntries = (
+  ledgerByAccount: ReadonlyMap<string, ReadonlyArray<CreditLedgerEntrySnapshot>>,
+  nowMs: number,
+  rawTimeZone?: string | undefined
+): NetworkUsageSummarySnapshot => {
+  const activeAccounts = new Set<string>()
+  const flattened: Array<CreditLedgerEntrySnapshot> = []
+  for (const [acct, entries] of ledgerByAccount.entries()) {
+    for (const entry of entries) {
+      if (entry.kind !== "debit") continue
+      if (acct.trim().length > 0) activeAccounts.add(acct.trim())
+      flattened.push(entry)
+    }
+  }
+  const agg = aggregateAccountUsageSummaryFromEntries(flattened, nowMs, rawTimeZone)
+  return {
+    ...agg,
+    activeAccounts: activeAccounts.size
+  }
+}
+
+export const computeModelDailyNetworkSpendFromEntries = (
+  ledgerByAccount: ReadonlyMap<string, ReadonlyArray<CreditLedgerEntrySnapshot>>,
+  model: string,
+  nowMs: number
+): ModelDailyNetworkSpendSnapshot => {
+  const dayStartMs = utcDayStartMs(nowMs)
+  const cleanModel = model.trim().toLowerCase()
+  if (cleanModel.length === 0) {
+    return { model: cleanModel, dayStartMs, spendUsdMicros: 0, requests: 0 }
+  }
+  let spendUsdMicros = 0
+  let requests = 0
+  for (const entries of ledgerByAccount.values()) {
+    for (const entry of entries) {
+      if (entry.kind !== "debit") continue
+      if (entry.createdAtMs < dayStartMs || entry.createdAtMs >= dayStartMs + 86_400_000) {
+        continue
+      }
+      const rowModel = (entry.model ?? "").trim().toLowerCase()
+      if (rowModel !== cleanModel) continue
+      requests += 1
+      const computed = computeInferenceCostMicros({
+        model: rowModel,
+        inputTokens: entry.inputTokens,
+        outputTokens: entry.outputTokens + entry.reasoningTokens,
+        cachedInputTokens: entry.cachedTokens
+      })
+      spendUsdMicros += Math.max(computed, Math.max(0, Math.trunc(entry.amountMicros)))
+    }
+  }
+  return { model: cleanModel, dayStartMs, spendUsdMicros, requests }
+}

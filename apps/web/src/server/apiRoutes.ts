@@ -21,6 +21,7 @@ import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
+export { STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS } from "./routes/stripeSubscriptionWebhooks.ts"
 
 
 const CoreApiRoutes = HttpRouter.addAll(

@@ -10,8 +10,221 @@ import {
   resolveImageGenerationModel,
   resolveImageSizeTier
 } from "./image-generation.ts"
+import {
+  isRecurringSubscriptionTier,
+  normalizeAccountPlan,
+  normalizeSubscriptionPlanId,
+  RecurringSubscriptionTierSchema,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type AccountPlan,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId
+} from "./subscriptionPlans.ts"
+
+export {
+  isRecurringSubscriptionTier,
+  normalizeSubscriptionPlanId,
+  RecurringSubscriptionTierSchema,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId
+}
 
 export const USD_MICROS_PER_DOLLAR = 1_000_000
+/** Sentinel timestamp (`3000-01-01T00:00:00.000Z`) for non-expiring PAYG credits. */
+export const PAYG_NEVER_EXPIRES_AT_MS = 32_503_680_000_000 as const
+export const SUBSCRIPTION_CYCLE_DAYS = 30 as const
+export const SUBSCRIPTION_CYCLE_MS = SUBSCRIPTION_CYCLE_DAYS * 24 * 60 * 60 * 1000
+
+export const SUBSCRIPTION_MONTHLY_GRANT_TYPE = "subscription_monthly" as const
+export const SUBSCRIPTION_ROLLOVER_GRANT_TYPE = "subscription_rollover" as const
+export const PAYG_TOPUP_GRANT_TYPE = "stripe_topup" as const
+
+export type CreditBucketKind = "promo" | "subscription" | "payg"
+
+export interface SubscriptionPlanSpec {
+  readonly id: SubscriptionPlanId
+  readonly accountPlan: AccountPlan
+  readonly label: string
+  readonly monthlyPriceUsd: number
+  readonly monthlyPriceMicros: number
+  readonly monthlyCreditsUsd: number
+  readonly monthlyCreditsMicros: number
+  readonly rolloverCapUsd: number
+  readonly rolloverCapMicros: number
+  readonly bonusBps: number
+  readonly includedCloudAgents: number
+  readonly cloudAgentRamGb: number
+  readonly cloudAgentDiskGb: number
+  readonly perSeatFeeMicros: 0
+  readonly recurring: boolean
+}
+
+export const SUBSCRIPTION_PLANS: Readonly<Record<SubscriptionPlanId, SubscriptionPlanSpec>> = {
+  free: {
+    id: "free",
+    accountPlan: "local",
+    label: "Free / Local",
+    monthlyPriceUsd: 0,
+    monthlyPriceMicros: 0,
+    monthlyCreditsUsd: 0,
+    monthlyCreditsMicros: 0,
+    rolloverCapUsd: 0,
+    rolloverCapMicros: 0,
+    bonusBps: 0,
+    includedCloudAgents: 0,
+    cloudAgentRamGb: 0,
+    cloudAgentDiskGb: 0,
+    perSeatFeeMicros: 0,
+    recurring: false
+  },
+  plus: {
+    id: "plus",
+    accountPlan: "pro",
+    label: "Plus",
+    monthlyPriceUsd: 20,
+    monthlyPriceMicros: 20_000_000,
+    monthlyCreditsUsd: 22,
+    monthlyCreditsMicros: 22_000_000,
+    rolloverCapUsd: 10,
+    rolloverCapMicros: 10_000_000,
+    bonusBps: 1_000,
+    includedCloudAgents: 1,
+    cloudAgentRamGb: 4,
+    cloudAgentDiskGb: 25,
+    perSeatFeeMicros: 0,
+    recurring: true
+  },
+  super: {
+    id: "super",
+    accountPlan: "pro",
+    label: "Super",
+    monthlyPriceUsd: 100,
+    monthlyPriceMicros: 100_000_000,
+    monthlyCreditsUsd: 110,
+    monthlyCreditsMicros: 110_000_000,
+    rolloverCapUsd: 50,
+    rolloverCapMicros: 50_000_000,
+    bonusBps: 1_000,
+    includedCloudAgents: 2,
+    cloudAgentRamGb: 4,
+    cloudAgentDiskGb: 100,
+    perSeatFeeMicros: 0,
+    recurring: true
+  },
+  ultra: {
+    id: "ultra",
+    accountPlan: "pro",
+    label: "Ultra",
+    monthlyPriceUsd: 200,
+    monthlyPriceMicros: 200_000_000,
+    monthlyCreditsUsd: 220,
+    monthlyCreditsMicros: 220_000_000,
+    rolloverCapUsd: 100,
+    rolloverCapMicros: 100_000_000,
+    bonusBps: 1_000,
+    includedCloudAgents: 4,
+    cloudAgentRamGb: 8,
+    cloudAgentDiskGb: 100,
+    perSeatFeeMicros: 0,
+    recurring: true
+  },
+  payg: {
+    id: "payg",
+    accountPlan: "pro",
+    label: "PAYG Credits",
+    monthlyPriceUsd: 0,
+    monthlyPriceMicros: 0,
+    monthlyCreditsUsd: 0,
+    monthlyCreditsMicros: 0,
+    rolloverCapUsd: 0,
+    rolloverCapMicros: 0,
+    bonusBps: 0,
+    includedCloudAgents: 0,
+    cloudAgentRamGb: 0,
+    cloudAgentDiskGb: 0,
+    perSeatFeeMicros: 0,
+    recurring: false
+  },
+  enterprise: {
+    id: "enterprise",
+    accountPlan: "enterprise",
+    label: "Enterprise",
+    monthlyPriceUsd: 0,
+    monthlyPriceMicros: 0,
+    monthlyCreditsUsd: 0,
+    monthlyCreditsMicros: 0,
+    rolloverCapUsd: 0,
+    rolloverCapMicros: 0,
+    bonusBps: 0,
+    includedCloudAgents: 16,
+    cloudAgentRamGb: 16,
+    cloudAgentDiskGb: 250,
+    perSeatFeeMicros: 0,
+    recurring: false
+  }
+} as const
+
+export const resolveSubscriptionPlanSpec = (
+  planId: SubscriptionPlanId | AccountPlan | string | null | undefined
+): SubscriptionPlanSpec => {
+  const normalized = normalizeSubscriptionPlanId(planId)
+  return SUBSCRIPTION_PLANS[normalized]
+}
+
+export const subscriptionPlanToAccountPlan = (
+  planId: SubscriptionPlanId | AccountPlan | string | null | undefined
+): AccountPlan => normalizeAccountPlan(planId)
+
+export const classifyCreditGrantBucket = (
+  grantType: string | null | undefined,
+  explicitBucket?: CreditBucketKind | undefined
+): CreditBucketKind => {
+  if (
+    explicitBucket === "promo" ||
+    explicitBucket === "subscription" ||
+    explicitBucket === "payg"
+  ) {
+    return explicitBucket
+  }
+  const clean = (grantType ?? "").trim().toLowerCase()
+  if (
+    clean === SUBSCRIPTION_MONTHLY_GRANT_TYPE ||
+    clean === SUBSCRIPTION_ROLLOVER_GRANT_TYPE ||
+    clean === "monthly_credit" ||
+    clean.startsWith("subscription_") ||
+    clean.startsWith("stripe_sub_")
+  ) {
+    return "subscription"
+  }
+  if (
+    clean === PAYG_TOPUP_GRANT_TYPE ||
+    clean === "payg_credit" ||
+    clean === "team_grant" ||
+    clean === "manual_grant" ||
+    clean.startsWith("payg_") ||
+    clean.startsWith("stripe_topup")
+  ) {
+    return "payg"
+  }
+  return "promo"
+}
+
+export const isNonExpiringGrant = (grant: {
+  readonly expiresAtMs: number
+  readonly grantType?: string | null | undefined
+  readonly bucket?: CreditBucketKind | undefined
+}): boolean => {
+  if (grant.expiresAtMs >= PAYG_NEVER_EXPIRES_AT_MS) return true
+  if (grant.expiresAtMs === 0) {
+    return classifyCreditGrantBucket(grant.grantType, grant.bucket) === "payg"
+  }
+  return false
+}
 export const HELIUM_FREE_MODEL_ID = "google/gemini-helium" as const
 export const HELIUM_DAILY_NETWORK_CAP_DOLLARS = 1000
 export const HELIUM_DAILY_NETWORK_CAP_MICROS =
@@ -163,6 +376,9 @@ export interface CreditStatusSnapshot {
 export interface RawCreditGrantRecord {
   readonly grantId: string
   readonly grantType: string
+  readonly bucket?: CreditBucketKind | undefined
+  readonly subscriptionPlanId?: RecurringSubscriptionTier | undefined
+  readonly invoiceId?: string | undefined
   readonly accountId: string
   readonly teamId?: string | undefined
   readonly allowedModels?: ReadonlyArray<string> | undefined
@@ -217,7 +433,8 @@ export const evaluateStarterGrant = (
 ): StarterCreditGrantSnapshot | null => {
   if (!grant) return null
   const remaining = Math.max(0, Math.trunc(grant.remainingMicros))
-  const expired = nowMs >= grant.expiresAtMs
+  const neverExpires = isNonExpiringGrant(grant)
+  const expired = neverExpires ? false : nowMs >= grant.expiresAtMs
   const activeMicros = expired ? 0 : remaining
   return {
     grantId: grant.grantId,
@@ -227,7 +444,7 @@ export const evaluateStarterGrant = (
     remainingMicros: remaining,
     activeMicros,
     grantedAtMs: grant.grantedAtMs,
-    expiresAtMs: grant.expiresAtMs,
+    expiresAtMs: neverExpires ? PAYG_NEVER_EXPIRES_AT_MS : grant.expiresAtMs,
     expired,
     exhausted: !expired && remaining <= 0
   }
@@ -257,7 +474,10 @@ export const computeActiveBalanceFromRecords = (input: {
     }
     if (evaluated !== null && evaluated.activeMicros > 0) {
       activeGrantTotal += evaluated.activeMicros
-      if (nearestExpiryMs === null || evaluated.expiresAtMs < nearestExpiryMs) {
+      if (
+        !isNonExpiringGrant(grant) &&
+        (nearestExpiryMs === null || evaluated.expiresAtMs < nearestExpiryMs)
+      ) {
         nearestExpiryMs = evaluated.expiresAtMs
       }
     }

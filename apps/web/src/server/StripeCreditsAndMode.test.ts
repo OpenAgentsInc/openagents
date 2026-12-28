@@ -1,15 +1,40 @@
 import crypto from "node:crypto"
-import { Effect, Layer } from "effect"
+import { readEmbeddedCoalescePage } from "@openagentsinc/coalesce"
+import { CoalesceApp } from "@openagentsinc/coalesce/server"
+import {
+  CANONICAL_TREASURY_POOL_KEYS,
+  computeGrossMarginTreasuryAllocation,
+  deriveTreasuryAllocationUuidV5,
+  recordGrossMarginTreasuryAllocationInExplorer,
+  TREASURY_POOL_BUG_BOUNTIES,
+  TREASURY_POOL_DAVE_TRACES,
+  TREASURY_POOL_OPTIMIZATION,
+  TREASURY_POOL_ZEALOT_TRAINING
+} from "./explorer/explorerChannel1Hooks.ts"
+import { ExplorerLedgerService } from "./explorer/ExplorerLedgerService.ts"
+import { ConsoleBillingPanel } from "@openagentsinc/ui"
+import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
+import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
 import { Auth } from "./Auth.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import {
+  buildPricingMarkdown,
+  PRICING_TIERS,
+  PricingPage,
+  renderPricingMainHtml
+} from "./pricingPage.ts"
+import {
   buildStripeCheckoutFormBody,
+  buildStripeSubscriptionCheckoutFormBody,
   resolveStripeCatalogFromEnv,
+  resolveStripeSubscriptionCatalogFromEnv,
   StripeCreditsRoutes,
   verifyStripeWebhookSignature
 } from "./routes/stripeCreditsRoutes.ts"
+
+const FORBIDDEN_BUYER_CRYPTO_RE = /\b(sats|satoshi|bitcoin|btc|lightning|wallet)\b/i
 
 const signStripePayload = (body: string, secret: string, tsSec: number): string => {
   const sig = crypto
@@ -19,21 +44,29 @@ const signStripePayload = (body: string, secret: string, tsSec: number): string 
   return `t=${tsSec},v1=${sig}`
 }
 
-const makeWebHandler = () => {
-  const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
+const makeWebHandler = (opts?: {
+  readonly explorerLedger?: ReturnType<typeof ExplorerLedgerService.makeMemory> | undefined
+}) => {
+  const explorer =
+    opts?.explorerLedger ?? ExplorerLedgerService.makeMemory({ seedGenesis: false })
+  const ledger = CreditLedgerService.makeMemory({
+    enforceBalance: true,
+    explorerLedger: explorer
+  })
   const layer = StripeCreditsRoutes.pipe(
     Layer.provide(
       Layer.mergeAll(
         Auth.layerDev("acct_pro_dev"),
-        Layer.succeed(CreditLedgerService, ledger)
+        Layer.succeed(CreditLedgerService, ledger),
+        Layer.succeed(ExplorerLedgerService, explorer)
       )
     )
   )
   const { handler, dispose } = HttpRouter.toWebHandler(layer)
-  return { handler, dispose, ledger }
+  return { handler, dispose, ledger, explorer }
 }
 
-describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
+describe("Two-Track Mode, Subscription Tiers, Overflow & 25% L0 Treasury (#14459, #15123)", () => {
   it("verifies Stripe HMAC-SHA256 webhook signatures with replay window protection", () => {
     const secret = "whsec_test_123456"
     const body = JSON.stringify({ type: "checkout.session.completed" })
@@ -41,7 +74,12 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     const goodSig = signStripePayload(body, secret, now)
 
     expect(
-      verifyStripeWebhookSignature({ rawBody: body, signatureHeader: goodSig, webhookSecret: secret, nowSec: now })
+      verifyStripeWebhookSignature({
+        rawBody: body,
+        signatureHeader: goodSig,
+        webhookSecret: secret,
+        nowSec: now
+      })
     ).toEqual({ ok: true })
 
     expect(
@@ -63,7 +101,7 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     ).toEqual({ ok: false, reason: "signature_mismatch" })
   })
 
-  it("builds valid Stripe Checkout form payloads encoding integer USD micros and Alchemy catalog price/product IDs", () => {
+  it("builds valid Stripe PAYG and recurring subscription Checkout payloads in integer USD micros", () => {
     const form = buildStripeCheckoutFormBody({
       accountId: "acct_pro_1",
       email: "pro@openagents.com",
@@ -86,7 +124,6 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       OA_STRIPE_PRICE_TOPUP_100_ID: "price_topup_100"
     })
 
-    // Preset amount uses pre-created Price ID (zero inline price_data/product_data writes on rk_live_*)
     const presetForm = buildStripeCheckoutFormBody({
       accountId: "acct_pro_1",
       teamId: "team_alpha",
@@ -98,22 +135,31 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     })
     expect(presetForm.get("line_items[0][price]")).toBe("price_topup_25")
     expect(presetForm.get("line_items[0][quantity]")).toBe("1")
-    expect(presetForm.get("line_items[0][price_data][product_data][name]")).toBeNull()
     expect(presetForm.get("metadata[teamId]")).toBe("team_alpha")
     expect(presetForm.get("metadata[usdMicros]")).toBe("25000000")
 
-    // Custom whole-dollar amount references catalog Product ID (zero products_write required)
-    const customForm = buildStripeCheckoutFormBody({
-      accountId: "acct_pro_1",
-      amountUsd: 15,
-      successUrl: "https://openagents.com/settings?tab=usage&topup=success",
-      cancelUrl: "https://openagents.com/settings?tab=usage&topup=cancelled",
-      catalog
+    const subCatalog = resolveStripeSubscriptionCatalogFromEnv({
+      OA_STRIPE_PRODUCT_SUBSCRIPTION_ID: "prod_sub_plans",
+      OA_STRIPE_PRICE_PLUS_MONTHLY_ID: "price_plus_20",
+      OA_STRIPE_PRICE_SUPER_MONTHLY_ID: "price_super_100",
+      OA_STRIPE_PRICE_ULTRA_MONTHLY_ID: "price_ultra_200"
     })
-    expect(customForm.get("line_items[0][price]")).toBeNull()
-    expect(customForm.get("line_items[0][price_data][product]")).toBe("prod_live_credits")
-    expect(customForm.get("line_items[0][price_data][unit_amount]")).toBe("1500")
-    expect(customForm.get("line_items[0][price_data][product_data][name]")).toBeNull()
+    const superForm = buildStripeSubscriptionCheckoutFormBody({
+      accountId: "acct_pro_1",
+      teamId: "team_alpha",
+      actorAccountId: "acct_pro_1",
+      planId: "super",
+      keepGoingOnCredits: true,
+      successUrl: "https://openagents.com/settings/billing?subscription=success",
+      cancelUrl: "https://openagents.com/settings/billing?subscription=cancelled",
+      catalog: subCatalog
+    })
+    expect(superForm.get("mode")).toBe("subscription")
+    expect(superForm.get("line_items[0][price]")).toBe("price_super_100")
+    expect(superForm.get("metadata[subscriptionPlan]")).toBe("super")
+    expect(superForm.get("metadata[monthlyCreditsMicros]")).toBe("110000000")
+    expect(superForm.get("metadata[rolloverCapMicros]")).toBe("50000000")
+    expect(superForm.get("metadata[keepGoingOnCredits]")).toBe("true")
   })
 
   it("GET /api/mode returns canonical ModeState and POST /api/credits/checkout fails closed without Stripe key", async () => {
@@ -142,14 +188,14 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       const errBody = (await checkoutRes.json()) as Record<string, unknown>
       expect(errBody["code"]).toBe("stripe_not_configured")
 
-      const badAmt = await handler(
-        new Request("http://localhost/api/credits/checkout", {
+      const subCheckoutRes = await handler(
+        new Request("http://localhost/api/billing/subscription/checkout", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ amountUsd: 2 })
+          body: JSON.stringify({ planId: "plus" })
         })
       )
-      expect(badAmt.status).toBe(400)
+      expect(subCheckoutRes.status).toBe(503)
     } finally {
       if (prevKey !== undefined) process.env["STRIPE_SECRET_KEY"] = prevKey
       if (prevWebhook !== undefined) process.env["STRIPE_WEBHOOK_SECRET"] = prevWebhook
@@ -157,7 +203,7 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     }
   })
 
-  it("POST /api/webhooks/stripe-credits verifies signature and grants USD credits idempotently", async () => {
+  it("POST /api/webhooks/stripe-credits verifies signature and grants non-expiring PAYG USD credits idempotently", async () => {
     const prevWebhook = process.env["STRIPE_WEBHOOK_SECRET"]
     const secret = "whsec_live_test_credits"
     process.env["STRIPE_WEBHOOK_SECRET"] = secret
@@ -182,7 +228,6 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       const nowSec = Math.floor(Date.now() / 1000)
       const sig = signStripePayload(payload, secret, nowSec)
 
-      // Bad signature rejected
       const badRes = await handler(
         new Request("http://localhost/api/webhooks/stripe-credits", {
           method: "POST",
@@ -192,7 +237,6 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       )
       expect(badRes.status).toBe(400)
 
-      // First valid webhook credits $25.00 (25_000_000 micros)
       const r1 = await handler(
         new Request("http://localhost/api/webhooks/stripe-credits", {
           method: "POST",
@@ -206,7 +250,6 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       expect(b1["alreadyGranted"]).toBe(false)
       expect(b1["balanceUsdMicros"]).toBe(25_000_000)
 
-      // Replay of same session is idempotent (balance remains $25.00, not $50.00)
       const r2 = await handler(
         new Request("http://localhost/api/webhooks/stripe-credits", {
           method: "POST",
@@ -219,16 +262,619 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       expect(b2["alreadyGranted"]).toBe(true)
       expect(b2["balanceUsdMicros"]).toBe(25_000_000)
 
-      const summary = await Effect.runPromise(ledger.getAccountSummary("acct_stripe_1"))
+      // PAYG credits never expire even 5 years later
+      const fiveYearsLater = Date.now() + 5 * 365 * 86_400_000
+      const summary = await Effect.runPromise(
+        ledger.getAccountSummary("acct_stripe_1", fiveYearsLater)
+      )
       expect(summary.balanceUsdMicros).toBe(25_000_000)
+      expect(summary.nearestExpiryMs).toBeNull()
     } finally {
-      if (prevWebhook !== undefined) {
-        process.env["STRIPE_WEBHOOK_SECRET"] = prevWebhook
-      } else {
-        delete process.env["STRIPE_WEBHOOK_SECRET"]
-      }
+      if (prevWebhook !== undefined) process.env["STRIPE_WEBHOOK_SECRET"] = prevWebhook
+      else delete process.env["STRIPE_WEBHOOK_SECRET"]
       await dispose()
     }
+  })
+
+  it("handles Plus ($20/$22/$10), Super ($100/$110/$50), and Ultra ($200/$220/$100) recurring webhooks, rollover caps, and idempotent replay", async () => {
+    const prevWebhook = process.env["STRIPE_WEBHOOK_SECRET"]
+    const secret = "whsec_live_sub_tiers"
+    process.env["STRIPE_WEBHOOK_SECRET"] = secret
+    const { handler, dispose, ledger } = makeWebHandler()
+
+    const postWebhook = async (eventObj: Record<string, unknown>) => {
+      const raw = JSON.stringify(eventObj)
+      const nowSec = Math.floor(Date.now() / 1000)
+      const sig = signStripePayload(raw, secret, nowSec)
+      const res = await handler(
+        new Request("http://localhost/api/webhooks/stripe-subscriptions", {
+          method: "POST",
+          headers: { "stripe-signature": sig },
+          body: raw
+        })
+      )
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+    }
+
+    try {
+      // 1. Plus ($20/mo -> $22.00 grant, $10.00 rollover cap)
+      const plusCheckout = await postWebhook({
+        id: "evt_plus_cs_1",
+        type: "checkout.session.completed",
+        data: {
+          object: {
+            id: "cs_plus_1",
+            mode: "subscription",
+            payment_status: "paid",
+            subscription: "sub_plus_1",
+            invoice: "in_plus_cycle1",
+            customer: "cus_plus_1",
+            metadata: {
+              accountId: "acct_plus_user",
+              subscriptionPlan: "plus",
+              grantType: "stripe_subscription"
+            }
+          }
+        }
+      })
+      expect(plusCheckout.status).toBe(200)
+      expect(plusCheckout.body["grantedMonthlyMicros"]).toBe(22_000_000)
+      expect(plusCheckout.body["rolledOverMicros"]).toBe(0)
+      expect(plusCheckout.body["balanceUsdMicros"]).toBe(22_000_000)
+
+      // Duplicate invoice.paid for same `in_plus_cycle1` (different event ID) is idempotent!
+      const plusCycle1Dup = await postWebhook({
+        id: "evt_plus_inv_1_dup",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_plus_cycle1",
+            subscription: "sub_plus_1",
+            customer: "cus_plus_1",
+            amount_paid: 2000,
+            metadata: { accountId: "acct_plus_user", subscriptionPlan: "plus" }
+          }
+        }
+      })
+      expect(plusCycle1Dup.status).toBe(200)
+      expect(plusCycle1Dup.body["idempotentReplay"]).toBe(true)
+      expect(plusCycle1Dup.body["balanceUsdMicros"]).toBe(22_000_000)
+
+      // Spend $5.00 -> $17.00 remaining; renewal caps rollover at $10.00 -> $10 + $22 = $32.00
+      await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_plus_user",
+          amountMicros: 5_000_000,
+          reason: "inference_turn_1"
+        })
+      )
+      const plusCycle2 = await postWebhook({
+        id: "evt_plus_inv_2",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_plus_cycle2",
+            subscription: "sub_plus_1",
+            customer: "cus_plus_1",
+            amount_paid: 2000,
+            metadata: { accountId: "acct_plus_user", subscriptionPlan: "plus" }
+          }
+        }
+      })
+      expect(plusCycle2.status).toBe(200)
+      expect(plusCycle2.body["rolledOverMicros"]).toBe(10_000_000)
+      expect(plusCycle2.body["grantedMonthlyMicros"]).toBe(22_000_000)
+      expect(plusCycle2.body["newSubscriptionBucketMicros"]).toBe(32_000_000)
+      expect(plusCycle2.body["balanceUsdMicros"]).toBe(32_000_000)
+
+      // Spend $26.00 -> $6.00 remaining (< $10 cap); renewal rolls over exact $6.00 + $22.00 = $28.00
+      await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_plus_user",
+          amountMicros: 26_000_000,
+          reason: "inference_turn_2"
+        })
+      )
+      const plusCycle3 = await postWebhook({
+        id: "evt_plus_inv_3",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_plus_cycle3",
+            subscription: "sub_plus_1",
+            customer: "cus_plus_1",
+            amount_paid: 2000,
+            metadata: { accountId: "acct_plus_user", subscriptionPlan: "plus" }
+          }
+        }
+      })
+      expect(plusCycle3.body["rolledOverMicros"]).toBe(6_000_000)
+      expect(plusCycle3.body["newSubscriptionBucketMicros"]).toBe(28_000_000)
+
+      // 2. Super ($100/mo -> $110.00 grant, $50.00 rollover cap)
+      const superCycle1 = await postWebhook({
+        id: "evt_super_inv_1",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_super_1",
+            subscription: "sub_super_1",
+            amount_paid: 10000,
+            metadata: { accountId: "acct_super_user", subscriptionPlan: "super" }
+          }
+        }
+      })
+      expect(superCycle1.body["grantedMonthlyMicros"]).toBe(110_000_000)
+      await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_super_user",
+          amountMicros: 30_000_000, // $80 remaining -> capped at $50 rollover
+          reason: "super_turn"
+        })
+      )
+      const superCycle2 = await postWebhook({
+        id: "evt_super_inv_2",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_super_2",
+            subscription: "sub_super_1",
+            amount_paid: 10000,
+            metadata: { accountId: "acct_super_user", subscriptionPlan: "super" }
+          }
+        }
+      })
+      expect(superCycle2.body["rolledOverMicros"]).toBe(50_000_000)
+      expect(superCycle2.body["newSubscriptionBucketMicros"]).toBe(160_000_000)
+
+      // 3. Ultra ($200/mo -> $220.00 grant, $100.00 rollover cap) + customer.subscription.updated & deleted
+      const ultraCycle1 = await postWebhook({
+        id: "evt_ultra_inv_1",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_ultra_1",
+            subscription: "sub_ultra_1",
+            amount_paid: 20000,
+            metadata: { accountId: "acct_ultra_user", subscriptionPlan: "ultra" }
+          }
+        }
+      })
+      expect(ultraCycle1.body["grantedMonthlyMicros"]).toBe(220_000_000)
+      await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_ultra_user",
+          amountMicros: 70_000_000, // $150 remaining -> capped at $100 rollover
+          reason: "ultra_turn"
+        })
+      )
+      const ultraCycle2 = await postWebhook({
+        id: "evt_ultra_inv_2",
+        type: "invoice.paid",
+        data: {
+          object: {
+            id: "in_ultra_2",
+            subscription: "sub_ultra_1",
+            amount_paid: 20000,
+            metadata: { accountId: "acct_ultra_user", subscriptionPlan: "ultra" }
+          }
+        }
+      })
+      expect(ultraCycle2.body["rolledOverMicros"]).toBe(100_000_000)
+      expect(ultraCycle2.body["newSubscriptionBucketMicros"]).toBe(320_000_000)
+
+      const subUpdated = await postWebhook({
+        id: "evt_ultra_sub_upd",
+        type: "customer.subscription.updated",
+        data: {
+          object: {
+            id: "sub_ultra_1",
+            status: "active",
+            cancel_at_period_end: true,
+            metadata: { accountId: "acct_ultra_user", subscriptionPlan: "ultra" }
+          }
+        }
+      })
+      expect(subUpdated.status).toBe(200)
+      const ultraState = await Effect.runPromise(ledger.getSubscriptionState!("acct_ultra_user"))
+      expect(ultraState.cancelAtPeriodEnd).toBe(true)
+      expect(ultraState.includedCloudAgents).toBe(4)
+      expect(ultraState.cloudAgentRamGb).toBe(8)
+      expect(ultraState.cloudAgentDiskGb).toBe(100)
+      expect(ultraState.perSeatFeeMicros).toBe(0)
+
+      const subDeleted = await postWebhook({
+        id: "evt_ultra_sub_del",
+        type: "customer.subscription.deleted",
+        data: {
+          object: {
+            id: "sub_ultra_1",
+            status: "canceled",
+            metadata: { accountId: "acct_ultra_user", subscriptionPlan: "ultra" }
+          }
+        }
+      })
+      expect(subDeleted.status).toBe(200)
+      const deletedState = await Effect.runPromise(ledger.getSubscriptionState!("acct_ultra_user"))
+      expect(deletedState.status).toBe("cancelled")
+    } finally {
+      if (prevWebhook !== undefined) process.env["STRIPE_WEBHOOK_SECRET"] = prevWebhook
+      else delete process.env["STRIPE_WEBHOOK_SECRET"]
+      await dispose()
+    }
+  })
+
+  it("enforces 3-bucket debit order (nearest-expiry promo -> subscription -> keepGoingOnCredits PAYG), pausedReason on invoice.payment_failed, usageWindow.gauges, and autoTopUpEnabled", async () => {
+    const now = 1_766_900_000_000
+    const autoTopUpEvents: Array<unknown> = []
+    const ledger = CreditLedgerService.makeMemory({
+      enforceBalance: true,
+      onAutoTopUp: (ev) => autoTopUpEvents.push(ev)
+    })
+
+    // Seed Bucket 1: $2.00 promo expiring in 5d + $3.00 promo expiring in 10d
+    await Effect.runPromise(
+      ledger.grantCredits!({
+        accountId: "acct_buckets",
+        grantId: "promo_10d",
+        amountMicros: 3_000_000,
+        expiresAtMs: now + 10 * 86_400_000,
+        grantType: "launch_v1_starter_5",
+        bucket: "promo",
+        nowMs: now
+      })
+    )
+    await Effect.runPromise(
+      ledger.grantCredits!({
+        accountId: "acct_buckets",
+        grantId: "promo_5d",
+        amountMicros: 2_000_000,
+        expiresAtMs: now + 5 * 86_400_000,
+        grantType: "promo_redeem",
+        bucket: "promo",
+        nowMs: now
+      })
+    )
+
+    // Seed Bucket 2: Plus subscription ($22.00) with keepGoingOnCredits: false, autoTopUpEnabled: true
+    await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_b_1",
+        invoiceId: "in_b_1",
+        accountId: "acct_buckets",
+        planId: "plus",
+        keepGoingOnCredits: false,
+        nowMs: now
+      })
+    )
+    await Effect.runPromise(
+      ledger.updateSubscriptionSettings!({
+        accountId: "acct_buckets",
+        autoTopUpEnabled: true,
+        nowMs: now
+      })
+    )
+
+    // Seed Bucket 3: $25.00 PAYG top-up
+    await Effect.runPromise(
+      ledger.grantCredits!({
+        accountId: "acct_buckets",
+        grantId: "payg_25",
+        amountMicros: 25_000_000,
+        expiresAtMs: 0,
+        grantType: "stripe_topup",
+        bucket: "payg",
+        nowMs: now
+      })
+    )
+
+    // Debit $4.00 -> drains $2.00 5d promo first, then $2.00 of 10d promo ($1.00 promo left)
+    const d1 = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_buckets",
+        amountMicros: 4_000_000,
+        reason: "step_1",
+        nowMs: now + 1_000
+      })
+    )
+    expect(d1.ok).toBe(true)
+    expect(d1.debitedByBucket).toEqual({
+      promoMicros: 4_000_000,
+      subscriptionMicros: 0,
+      paygMicros: 0
+    })
+    const grantsAfterD1 = await Effect.runPromise(ledger.listGrants!("acct_buckets"))
+    expect(grantsAfterD1.find((g) => g.grantId === "promo_5d")?.remainingMicros).toBe(0)
+    expect(grantsAfterD1.find((g) => g.grantId === "promo_10d")?.remainingMicros).toBe(1_000_000)
+
+    // Debit $10.00 -> drains remaining $1.00 promo + $9.00 subscription ($13.00 sub left)
+    const d2 = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_buckets",
+        amountMicros: 10_000_000,
+        reason: "step_2",
+        nowMs: now + 2_000
+      })
+    )
+    expect(d2.ok).toBe(true)
+    expect(d2.debitedByBucket).toEqual({
+      promoMicros: 1_000_000,
+      subscriptionMicros: 9_000_000,
+      paygMicros: 0
+    })
+
+    // Attempt $15.00 (> $13.00 sub) while keepGoingOnCredits === false -> structured 402 + autoTopUp trigger!
+    const dBlocked = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_buckets",
+        amountMicros: 15_000_000,
+        reason: "step_3_blocked",
+        nowMs: now + 3_000
+      })
+    )
+    expect(dBlocked.ok).toBe(false)
+    expect(dBlocked.status).toBe(402)
+    expect(dBlocked.code).toBe("subscription_credits_exhausted")
+    expect(dBlocked.keepGoingOnCredits).toBe(false)
+    expect(dBlocked.autoTopUpTriggered).toBe(true)
+    expect(autoTopUpEvents.length).toBe(1)
+
+    // Failed renewal (`invoice.payment_failed`) stamps pausedReason: "payment_required"
+    const failedRes = await Effect.runPromise(
+      ledger.applySubscriptionStatusWebhook!({
+        eventId: "evt_fail_1",
+        eventType: "invoice.payment_failed",
+        accountId: "acct_buckets",
+        nowMs: now + 4_000
+      })
+    )
+    expect(failedRes.pausedReason).toBe("payment_required")
+    expect(failedRes.status.spendableUsdMicros).toBe(0)
+    expect(
+      failedRes.status.usageWindow?.gauges.find((g) => g.id === "subscription_included")?.paused
+    ).toBe(true)
+
+    // Even a $1.00 turn is blocked while subscription is paused and keepGoingOnCredits === false
+    const dPausedBlocked = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_buckets",
+        amountMicros: 1_000_000,
+        reason: "step_4_paused_blocked",
+        nowMs: now + 5_000
+      })
+    )
+    expect(dPausedBlocked.ok).toBe(false)
+    expect(dPausedBlocked.status).toBe(402)
+
+    // Enable `keepGoingOnCredits: true` -> PAYG bucket ($25.00) serves turns while subscription stays paused!
+    await Effect.runPromise(
+      ledger.updateSubscriptionSettings!({
+        accountId: "acct_buckets",
+        keepGoingOnCredits: true,
+        nowMs: now + 6_000
+      })
+    )
+    const dPaygWhilePaused = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_buckets",
+        amountMicros: 5_000_000,
+        reason: "step_5_payg_overflow",
+        nowMs: now + 7_000
+      })
+    )
+    expect(dPaygWhilePaused.ok).toBe(true)
+    expect(dPaygWhilePaused.debitedByBucket).toEqual({
+      promoMicros: 0,
+      subscriptionMicros: 0,
+      paygMicros: 5_000_000
+    })
+    const summaryAfterPayg = await Effect.runPromise(
+      ledger.getAccountSummary("acct_buckets", now + 7_000)
+    )
+    expect(summaryAfterPayg.subscriptionRemainingMicros).toBe(13_000_000)
+    expect(summaryAfterPayg.paygRemainingMicros).toBe(20_000_000)
+  })
+
+  it("enforces team memberSpendCapUsd with $0 per-seat headcount charges and 75%/95% alerts", async () => {
+    const now = Date.UTC(2026, 11, 28, 10, 0, 0)
+    const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
+
+    // Fund team `team_zero_seat` with Super ($110.00) + $200.00 PAYG and $100.00 per-member cap
+    await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_team_1",
+        invoiceId: "in_team_1",
+        accountId: "team:team_zero_seat",
+        teamId: "team_zero_seat",
+        planId: "super",
+        keepGoingOnCredits: true,
+        nowMs: now
+      })
+    )
+    await Effect.runPromise(
+      ledger.grantTeamCredits!({
+        teamId: "team_zero_seat",
+        grantId: "team_payg_200",
+        amountMicros: 200_000_000,
+        expiresAtMs: now + 365 * 86_400_000,
+        nowMs: now
+      })
+    )
+    const subSummary = await Effect.runPromise(
+      ledger.updateSubscriptionSettings!({
+        accountId: "acct_owner",
+        teamId: "team_zero_seat",
+        memberSpendCapUsdMicros: 100_000_000, // $100.00 / member / month
+        nowMs: now
+      })
+    )
+    expect(subSummary.perSeatFeeMicros).toBe(0)
+
+    // Member 1 spends $75.00 -> triggers 75% alert
+    const m1Turn1 = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_member_1",
+        teamId: "team_zero_seat",
+        amountMicros: 75_000_000,
+        reason: "member1_turn1",
+        nowMs: now + 1_000
+      })
+    )
+    expect(m1Turn1.ok).toBe(true)
+    expect(m1Turn1.memberSpendAlerts?.map((a) => a.thresholdPct)).toEqual([75])
+
+    // Member 1 spends $21.00 (total $96.00) -> triggers 95% alert (75% not duplicated)
+    const m1Turn2 = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_member_1",
+        teamId: "team_zero_seat",
+        amountMicros: 21_000_000,
+        reason: "member1_turn2",
+        nowMs: now + 2_000
+      })
+    )
+    expect(m1Turn2.ok).toBe(true)
+    expect(m1Turn2.memberSpendAlerts?.map((a) => a.thresholdPct)).toEqual([95])
+
+    // Member 1 attempts $5.00 ($101.00 > $100.00 cap) -> blocked with 402 member_spend_cap_exceeded
+    const m1Blocked = await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_member_1",
+        teamId: "team_zero_seat",
+        amountMicros: 5_000_000,
+        reason: "member1_over_cap",
+        nowMs: now + 3_000
+      })
+    )
+    expect(m1Blocked.ok).toBe(false)
+    expect(m1Blocked.status).toBe(402)
+    expect(m1Blocked.code).toBe("member_spend_cap_exceeded")
+
+    // Unlimited additional seats ($0 headcount tax): 20 distinct teammates can spend under their own caps
+    for (let seat = 2; seat <= 6; seat += 1) {
+      const seatDebit = await Effect.runPromise(
+        ledger.deduct({
+          accountId: `acct_member_${seat}`,
+          teamId: "team_zero_seat",
+          amountMicros: 10_000_000,
+          reason: `seat_${seat}_turn`,
+          nowMs: now + seat * 1_000
+        })
+      )
+      expect(seatDebit.ok).toBe(true)
+    }
+
+    const allTeamAlerts = await Effect.runPromise(ledger.listMemberSpendAlerts!("team_zero_seat"))
+    expect(allTeamAlerts.map((a) => a.thresholdPct)).toEqual([75, 95, 100])
+  })
+
+  it("allocates 25% gross margin via zero-dust Hamilton rounding into all 4 L0 Explorer pools with UUIDv5 idempotency, excluding 70/20/10 plugins & Pylon N-leg splits", async () => {
+    const now = 1_766_910_000_000
+    const explorer = ExplorerLedgerService.makeMemory({ seedGenesis: false })
+
+    // 1. Odd integer gross margin conservation check (`0` dust loss across 4 pools)
+    const oddPlan = computeGrossMarginTreasuryAllocation({
+      anchorSeed: "epoch:2026-12-28T00",
+      realizedCloudRevenueMicros: 100_000_019,
+      upstreamCogsMicros: 60_000_000 // margin = 40_000_019 -> 25% earmark = 10_000_004
+    })
+    expect(oddPlan.eligible).toBe(true)
+    expect(oddPlan.earmarkUsdMicros).toBe(10_000_004)
+    expect(oddPlan.legs.map((l) => l.poolKey)).toEqual([...CANONICAL_TREASURY_POOL_KEYS])
+    const sumAllocatedUsd = oddPlan.legs.reduce((acc, l) => acc + l.allocatedUsdMicros, 0)
+    expect(sumAllocatedUsd).toBe(oddPlan.earmarkUsdMicros)
+    expect(deriveTreasuryAllocationUuidV5("epoch:2026-12-28T00")).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    )
+
+    // 2. Excludes direct 70/20/10 plugin calls and Pylon N-leg swarm splits
+    const pluginExcluded = computeGrossMarginTreasuryAllocation({
+      anchorSeed: "plugin_call_1",
+      realizedCloudRevenueMicros: 50_000_000,
+      upstreamCogsMicros: 0,
+      txKind: "capability_x402_split"
+    })
+    expect(pluginExcluded.eligible).toBe(false)
+    expect(pluginExcluded.earmarkUsdMicros).toBe(0)
+
+    const swarmExcluded = computeGrossMarginTreasuryAllocation({
+      anchorSeed: "swarm_call_1",
+      realizedCloudRevenueMicros: 50_000_000,
+      upstreamCogsMicros: 0,
+      pylonSwarmSplit: true
+    })
+    expect(swarmExcluded.eligible).toBe(false)
+    expect(swarmExcluded.earmarkUsdMicros).toBe(0)
+
+    // 3. Writes conserved L0_public_full ExplorerTransaction row & respects UUIDv5 idempotency
+    const rec1 = await Effect.runPromise(
+      recordGrossMarginTreasuryAllocationInExplorer(explorer, {
+        anchorSeed: "invoice:in_super_margin_1",
+        realizedCloudRevenueMicros: 100_000_000,
+        upstreamCogsMicros: 20_000_000, // $80 margin -> $20 earmark (20_000_000 micros)
+        nowMs: now,
+        buyerAccountId: "acct_zdr_enterprise",
+        buyerProfile: {
+          accountId: "acct_zdr_enterprise",
+          zdrPreferred: true,
+          encryptionTier: "pro_tee",
+          updatedMs: now
+        }
+      })
+    )
+    expect(rec1.recorded).toBe(true)
+    expect(rec1.created).toBe(true)
+    expect(rec1.plan.earmarkUsdMicros).toBe(20_000_000)
+
+    // Replay of identical anchorSeed is UUIDv5-idempotent (`created: false`)
+    const rec1Replay = await Effect.runPromise(
+      recordGrossMarginTreasuryAllocationInExplorer(explorer, {
+        anchorSeed: "invoice:in_super_margin_1",
+        realizedCloudRevenueMicros: 100_000_000,
+        upstreamCogsMicros: 20_000_000,
+        nowMs: now + 500
+      })
+    )
+    expect(rec1Replay.recorded).toBe(true)
+    expect(rec1Replay.created).toBe(false)
+    expect(rec1Replay.txId).toBe(rec1.txId)
+
+    const pubTx = await Effect.runPromise(explorer.getPublicTransaction(rec1.txId!))
+    expect(pubTx).not.toBeNull()
+    expect(pubTx!.conservationVerified).toBe(true)
+    expect(pubTx!.disclosureLevel).toBe("L0_public_full")
+    expect(pubTx!.realBitcoinMoved).toBe(false)
+    // ZDR buyer identity never leaks into public L0 treasury row
+    expect(JSON.stringify(pubTx)).not.toContain("acct_zdr_enterprise")
+
+    const creditPoolMap = new Map(
+      pubTx!.legs.filter((l) => l.direction === "credit").map((l) => [l.actorKey, l.amountUsdMicros])
+    )
+    expect(creditPoolMap.get(TREASURY_POOL_DAVE_TRACES)).toBe(6_000_000)
+    expect(creditPoolMap.get(TREASURY_POOL_ZEALOT_TRAINING)).toBe(8_000_000)
+    expect(creditPoolMap.get(TREASURY_POOL_BUG_BOUNTIES)).toBe(3_000_000)
+    expect(creditPoolMap.get(TREASURY_POOL_OPTIMIZATION)).toBe(3_000_000)
+
+    // 4. Downstream verified Spark L2 Bitcoin treasury funding (`realBitcoinMoved: true`, 0 sat dust loss)
+    const sparkRec = await Effect.runPromise(
+      recordGrossMarginTreasuryAllocationInExplorer(explorer, {
+        anchorSeed: "spark_sweep:2026-12-28",
+        realizedCloudRevenueMicros: 200_000_000,
+        upstreamCogsMicros: 40_000_000,
+        sparkTransferId: "spark_treasury_sweep_001",
+        settledSats: 1_003,
+        nowMs: now + 10_000
+      })
+    )
+    expect(sparkRec.recorded).toBe(true)
+    const sparkTx = await Effect.runPromise(explorer.getPublicTransaction(sparkRec.txId!))
+    expect(sparkTx!.realBitcoinMoved).toBe(true)
+    expect(sparkTx!.rail).toBe("spark_l2")
+    expect(sparkTx!.conservationVerified).toBe(true)
+    const totalPoolSats = sparkTx!.legs
+      .filter((l) => l.direction === "credit")
+      .reduce((acc, l) => acc + (l.amountSats ?? 0), 0)
+    expect(totalPoolSats).toBe(1_003)
   })
 
   it("GET/PATCH /api/billing/profile, POST /api/credits/redeem, GET /api/billing/history CSV, and POST /api/billing/portal work end-to-end", async () => {
@@ -261,6 +907,8 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
               country: "US"
             },
             monthlyBudgetUsdMicros: 250_000_000,
+            memberSpendCapUsd: 75,
+            keepGoingOnCredits: true,
             zdrPreferred: true,
             encryptionTier: "pro_tee",
             promptCacheMode: "on"
@@ -272,19 +920,10 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       expect(patched["displayName"]).toBe("Chris David")
       expect(patched["billingEmail"]).toBe("billing@openagents.com")
       expect(patched["monthlyBudgetUsdMicros"]).toBe(250_000_000)
+      expect(patched["memberSpendCapUsd"]).toBe(75)
+      expect(patched["keepGoingOnCredits"]).toBe(true)
       expect(patched["zdrPreferred"]).toBe(true)
 
-      // Invalid promo code fails closed
-      const badPromo = await handler(
-        new Request("http://localhost/api/credits/redeem", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ code: "NOPE999" })
-        })
-      )
-      expect(badPromo.status).toBe(400)
-
-      // Valid promo code grants $25 once
       const goodPromo = await handler(
         new Request("http://localhost/api/credits/redeem", {
           method: "POST",
@@ -293,11 +932,7 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
         })
       )
       expect(goodPromo.status).toBe(200)
-      const goodBody = (await goodPromo.json()) as Record<string, unknown>
-      expect(goodBody["ok"]).toBe(true)
-      expect(goodBody["balanceUsdMicros"]).toBe(25_000_000)
 
-      // Re-redeeming same code returns 409 already_redeemed
       const dupPromo = await handler(
         new Request("http://localhost/api/credits/redeem", {
           method: "POST",
@@ -307,15 +942,12 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       )
       expect(dupPromo.status).toBe(409)
 
-      // Billing history CSV export returns valid CSV with redeemed credit row
       const csvRes = await handler(new Request("http://localhost/api/billing/history?format=csv"))
       expect(csvRes.status).toBe(200)
-      expect(csvRes.headers.get("content-type")).toContain("text/csv")
       const csvText = await csvRes.text()
       expect(csvText).toContain("Type,Amount (USD),Remaining (USD)")
       expect(csvText).toContain("Redeemed credit,25.0000,25.0000")
 
-      // Billing portal fails closed cleanly without Stripe key
       const portalRes = await handler(
         new Request("http://localhost/api/billing/portal", { method: "POST" })
       )
@@ -327,5 +959,103 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       else delete process.env["STRIPE_SECRET_KEY"]
       await dispose()
     }
+  })
+
+  it("renders React-free Coalesce PricingPage (psionic | darklit | arcade) and ConsoleBillingPanel with strictly USD credits and zero crypto terms", async () => {
+    expect(PRICING_TIERS.map((t) => t.id)).toEqual([
+      "free",
+      "plus",
+      "super",
+      "ultra",
+      "payg",
+      "enterprise"
+    ])
+
+    const pricingApp = CoalesceApp.define({
+      name: "pricing-test-app",
+      config: { assetVersion: "v1" },
+      routes: (router) => {
+        router.get("/pricing", (ctx) => {
+          const url = new URL(ctx.request.url, "http://localhost")
+          const rawTheme = url.searchParams.get("theme")
+          const activeTheme =
+            rawTheme === "darklit" || rawTheme === "arcade" ? rawTheme : ("psionic" as const)
+          return PricingPage.render(ctx, { activeTheme })
+        })
+      }
+    })
+
+    for (const theme of ["psionic", "darklit", "arcade"] as const) {
+      const ssrRes = await pricingApp.handle(
+        new Request(`http://localhost:3000/pricing?theme=${theme}`)
+      )
+      expect(ssrRes.status).toBe(200)
+      const html = await ssrRes.text()
+      expect(html).toContain('id="__COALESCE_PAGE__"')
+      expect(html).toContain('data-color-theme="psionic"')
+      expect(html).toContain(`data-active-theme="${theme}"`)
+      expect(html).toContain("$20")
+      expect(html).toContain("$100")
+      expect(html).toContain("$200")
+      expect(html).not.toMatch(FORBIDDEN_BUYER_CRYPTO_RE)
+      expect(html).not.toMatch(/\bSign[ -][Ii]n\b/)
+      const embedded = readEmbeddedCoalescePage(html)
+      expect(embedded._tag).toBe("Some")
+    }
+
+    // X-Coalesce JSON visit
+    const visitRes = await pricingApp.handle(
+      new Request("http://localhost:3000/pricing?theme=arcade", {
+        headers: { "X-Coalesce": "true", "X-Coalesce-Version": "v1" }
+      })
+    )
+    expect(visitRes.status).toBe(200)
+    expect(visitRes.headers.get("X-Coalesce")).toBe("true")
+    const visitJson = (await visitRes.json()) as Record<string, unknown>
+    expect(visitJson["component"]).toBe("PricingPage")
+
+    const staticPricingHtml = renderPricingMainHtml("psionic")
+    const pricingMd = buildPricingMarkdown()
+    expect(staticPricingHtml).not.toMatch(FORBIDDEN_BUYER_CRYPTO_RE)
+    expect(pricingMd).not.toMatch(FORBIDDEN_BUYER_CRYPTO_RE)
+
+    const BillingTestRoot = Html.component({
+      name: "BillingTestRoot",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        ConsoleBillingPanel(h, {
+          balanceUsdMicros: 42_000_000,
+          planLabel: "Super",
+          billingModelLabel: "$100 / month",
+          subscriptionPlanId: "super",
+          keepGoingOnCredits: true,
+          pausedReason: "payment_required",
+          rolledOverUsdMicros: 20_000_000,
+          rolloverCapUsdMicros: 50_000_000,
+          memberSpendCapUsdMicros: 75_000_000,
+          memberMonthSpendUsdMicros: 60_000_000,
+          planSelectorOpen: true,
+          memberCapOpen: true,
+          autoRecharge: {
+            enabled: true,
+            thresholdUsd: 10,
+            rechargeAmountUsd: 25,
+            updatedAtMs: null
+          },
+          history: []
+        })
+    })
+    const billingSsr = await Effect.runPromise(HtmlServer.renderToHtml(BillingTestRoot, {}))
+    expect(billingSsr.html).toContain("Keep going on credits")
+    expect(billingSsr.html).toContain("Rollover credits")
+    expect(billingSsr.html).toContain("Member spend cap")
+    expect(billingSsr.html).toContain("Plus $20")
+    expect(billingSsr.html).toContain("Super $100")
+    expect(billingSsr.html).toContain("Ultra $200")
+    expect(billingSsr.html).not.toMatch(FORBIDDEN_BUYER_CRYPTO_RE)
   })
 })

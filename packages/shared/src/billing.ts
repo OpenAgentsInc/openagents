@@ -1,11 +1,40 @@
 import * as Schema from "effect/Schema"
 import {
+  resolveSubscriptionPlanSpec,
+  SUBSCRIPTION_MONTHLY_GRANT_TYPE,
+  SUBSCRIPTION_PLANS,
+  SUBSCRIPTION_ROLLOVER_GRANT_TYPE,
+  type SubscriptionPlanSpec
+} from "./credits.ts"
+import {
   AccountPlanSchema,
   EncryptionTierSchema,
+  isRecurringSubscriptionTier,
+  normalizeSubscriptionPlanId,
   OfflineSyncPreferenceSchema,
-  type AccountPlan
+  RecurringSubscriptionTierSchema,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type AccountPlan,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId
 } from "./mode.ts"
 import { GatewayPromptCacheModeSchema } from "./mesh.ts"
+
+export {
+  isRecurringSubscriptionTier,
+  normalizeSubscriptionPlanId,
+  RecurringSubscriptionTierSchema,
+  resolveSubscriptionPlanSpec,
+  SUBSCRIPTION_PLANS,
+  SubscriptionPausedReasonSchema,
+  SubscriptionPlanIdSchema,
+  type RecurringSubscriptionTier,
+  type SubscriptionPausedReason,
+  type SubscriptionPlanId,
+  type SubscriptionPlanSpec
+}
 
 /**
  * Shared OpenAgents Pro & API Console Billing, Plan, Rate-Limit, and Privacy contracts.
@@ -77,6 +106,67 @@ export const BillingHistoryRowSchema = Schema.Struct({
 })
 export type BillingHistoryRow = typeof BillingHistoryRowSchema.Type
 
+export const UsageWindowGaugeSchema = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  usedUsdMicros: Schema.Number,
+  limitUsdMicros: Schema.NullOr(Schema.Number),
+  remainingUsdMicros: Schema.NullOr(Schema.Number),
+  percentUsedBps: Schema.Number,
+  paused: Schema.Boolean
+})
+export type UsageWindowGauge = typeof UsageWindowGaugeSchema.Type
+
+export const UsageWindowSnapshotSchema = Schema.Struct({
+  gauges: Schema.Array(UsageWindowGaugeSchema),
+  updatedAtMs: Schema.Number
+})
+export type UsageWindowSnapshot = typeof UsageWindowSnapshotSchema.Type
+
+export const SubscriptionStatusSchema = Schema.Literals([
+  "none",
+  "active",
+  "paused",
+  "cancelled"
+])
+export type SubscriptionStatus = typeof SubscriptionStatusSchema.Type
+
+export const SubscriptionSummarySchema = Schema.Struct({
+  planId: SubscriptionPlanIdSchema,
+  status: SubscriptionStatusSchema,
+  stripeSubscriptionId: Schema.NullOr(Schema.String),
+  monthlyPriceMicros: Schema.Number,
+  monthlyCreditsMicros: Schema.Number,
+  rolloverCapMicros: Schema.Number,
+  rolledOverMicros: Schema.Number,
+  subscriptionRemainingMicros: Schema.Number,
+  promoRemainingMicros: Schema.Number,
+  paygRemainingMicros: Schema.Number,
+  spendableUsdMicros: Schema.Number,
+  keepGoingOnCredits: Schema.Boolean,
+  autoTopUpEnabled: Schema.Boolean,
+  pausedReason: Schema.NullOr(SubscriptionPausedReasonSchema),
+  currentPeriodStartMs: Schema.NullOr(Schema.Number),
+  currentPeriodEndMs: Schema.NullOr(Schema.Number),
+  cancelAtPeriodEnd: Schema.Boolean,
+  includedCloudAgents: Schema.Number,
+  cloudAgentRamGb: Schema.Number,
+  cloudAgentDiskGb: Schema.Number,
+  perSeatFeeMicros: Schema.Literal(0)
+})
+export type SubscriptionSummary = typeof SubscriptionSummarySchema.Type
+
+export const MemberSpendCapAlertSchema = Schema.Struct({
+  teamId: Schema.String,
+  actorAccountId: Schema.String,
+  monthKey: Schema.String,
+  thresholdPct: Schema.Literals([75, 95, 100]),
+  memberMonthSpendUsdMicros: Schema.Number,
+  memberSpendCapUsdMicros: Schema.Number,
+  emittedAtMs: Schema.Number
+})
+export type MemberSpendCapAlert = typeof MemberSpendCapAlertSchema.Type
+
 export const WorkspaceRateLimitsSchema = Schema.Struct({
   plan: AccountPlanSchema,
   planLabel: Schema.String,
@@ -115,6 +205,13 @@ export const BillingProfileResponseSchema = Schema.Struct({
   stripeTopUpConfigured: Schema.Boolean,
   stripePortalAvailable: Schema.Boolean,
   monthlyBudgetUsdMicros: Schema.NullOr(Schema.Number),
+  memberSpendCapUsd: Schema.optional(Schema.NullOr(Schema.Number)),
+  memberSpendCapUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  subscriptionPlanId: Schema.optional(SubscriptionPlanIdSchema),
+  subscription: Schema.optional(SubscriptionSummarySchema),
+  keepGoingOnCredits: Schema.optional(Schema.Boolean),
+  autoTopUpEnabled: Schema.optional(Schema.Boolean),
+  usageWindow: Schema.optional(UsageWindowSnapshotSchema),
   zdrPreferred: Schema.Boolean,
   encryptionTier: EncryptionTierSchema,
   offlineSyncPreference: OfflineSyncPreferenceSchema,
@@ -132,6 +229,11 @@ export const UpdateBillingProfileRequestSchema = Schema.Struct({
   billingEmail: Schema.optional(Schema.NullOr(Schema.String)),
   billingAddress: Schema.optional(Schema.NullOr(BillingAddressSchema)),
   monthlyBudgetUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  memberSpendCapUsd: Schema.optional(Schema.NullOr(Schema.Number)),
+  memberSpendCapUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  subscriptionPlanId: Schema.optional(SubscriptionPlanIdSchema),
+  keepGoingOnCredits: Schema.optional(Schema.Boolean),
+  autoTopUpEnabled: Schema.optional(Schema.Boolean),
   zdrPreferred: Schema.optional(Schema.Boolean),
   encryptionTier: Schema.optional(EncryptionTierSchema),
   offlineSyncPreference: Schema.optional(OfflineSyncPreferenceSchema),
@@ -187,20 +289,28 @@ export const computeApiKeyExpiryMs = (
   return Math.trunc(nowMs) + found.days * 24 * 60 * 60 * 1000
 }
 
-export const formatPlanLabel = (plan: AccountPlan): string => {
+export const formatPlanLabel = (plan: AccountPlan | SubscriptionPlanId): string => {
   if (plan === "enterprise") return "Enterprise"
+  if (plan === "ultra") return "Ultra"
+  if (plan === "super") return "Super"
+  if (plan === "plus") return "Plus"
+  if (plan === "payg") return "PAYG Credits"
   if (plan === "pro") return "Pro"
   return "Free / Local"
 }
 
-export const formatBillingModelLabel = (plan: AccountPlan): string => {
+export const formatBillingModelLabel = (plan: AccountPlan | SubscriptionPlanId): string => {
   if (plan === "enterprise") return "Annual contract"
-  if (plan === "pro") return "Pay as you go"
+  if (plan === "ultra") return "$200 / month"
+  if (plan === "super") return "$100 / month"
+  if (plan === "plus") return "$20 / month"
+  if (plan === "payg" || plan === "pro") return "Pay as you go"
   return "Local $0"
 }
 
 export const resolveRateLimitsForPlan = (input: {
   readonly plan: AccountPlan
+  readonly subscriptionPlanId?: SubscriptionPlanId | undefined
   readonly monthlyBudgetUsdMicros?: number | null | undefined
   readonly monthSpendUsdMicros?: number | undefined
 }): WorkspaceRateLimits => {
@@ -212,32 +322,50 @@ export const resolveRateLimitsForPlan = (input: {
       ? Math.trunc(input.monthlyBudgetUsdMicros)
       : null
 
+  const subId = input.subscriptionPlanId
   const tier =
-    input.plan === "enterprise"
+    input.plan === "enterprise" || subId === "enterprise"
       ? {
           requestsPerMinute: 5_000,
           inputTokensPerMinute: 10_000_000,
           outputTokensPerMinute: 2_000_000,
           concurrentSandboxes: 50
         }
-      : input.plan === "pro"
+      : subId === "ultra"
         ? {
-            requestsPerMinute: 1_000,
-            inputTokensPerMinute: 2_000_000,
-            outputTokensPerMinute: 400_000,
-            concurrentSandboxes: 10
+            requestsPerMinute: 3_000,
+            inputTokensPerMinute: 6_000_000,
+            outputTokensPerMinute: 1_200_000,
+            concurrentSandboxes: 25
           }
-        : {
-            requestsPerMinute: 60,
-            inputTokensPerMinute: 250_000,
-            outputTokensPerMinute: 50_000,
-            concurrentSandboxes: 1
-          }
+        : subId === "super"
+          ? {
+              requestsPerMinute: 2_000,
+              inputTokensPerMinute: 4_000_000,
+              outputTokensPerMinute: 800_000,
+              concurrentSandboxes: 15
+            }
+          : input.plan === "pro" || subId === "plus" || subId === "payg"
+            ? {
+                requestsPerMinute: 1_000,
+                inputTokensPerMinute: 2_000_000,
+                outputTokensPerMinute: 400_000,
+                concurrentSandboxes: 10
+              }
+            : {
+                requestsPerMinute: 60,
+                inputTokensPerMinute: 250_000,
+                outputTokensPerMinute: 50_000,
+                concurrentSandboxes: 1
+              }
+
+  const labelPlan: AccountPlan | SubscriptionPlanId =
+    subId && subId !== "free" && subId !== "payg" ? subId : input.plan
 
   return {
     plan: input.plan,
-    planLabel: formatPlanLabel(input.plan),
-    billingModelLabel: formatBillingModelLabel(input.plan),
+    planLabel: formatPlanLabel(labelPlan),
+    billingModelLabel: formatBillingModelLabel(labelPlan),
     ...tier,
     monthlyBudgetUsdMicros: budget,
     monthSpendUsdMicros: monthSpend,
@@ -261,10 +389,24 @@ export const formatBillingAddress = (address: BillingAddress | null | undefined)
 
 export const grantTypeToBillingLabel = (grantType: string): string => {
   const clean = grantType.trim().toLowerCase()
-  if (clean === "stripe_topup") return "Purchased credit"
+  if (clean === "stripe_topup" || clean === "payg_credit") return "Purchased credit"
+  if (clean === SUBSCRIPTION_ROLLOVER_GRANT_TYPE) return "Rollover credit"
+  if (
+    clean === SUBSCRIPTION_MONTHLY_GRANT_TYPE ||
+    clean === "monthly_credit" ||
+    clean.startsWith("subscription_")
+  ) {
+    return "Monthly credit"
+  }
   if (clean === "promo_redeem") return "Redeemed credit"
-  if (clean === "monthly_credit") return "Monthly credit"
-  if (clean === "github_starter_100" || clean === "github_starter_50") return "Starter credit"
+  if (
+    clean === "github_starter_100" ||
+    clean === "github_starter_50" ||
+    clean === "github_starter_10" ||
+    clean === "launch_v1_starter_5"
+  ) {
+    return "Starter credit"
+  }
   if (clean.includes("swarm") || clean.includes("xp") || clean.includes("earn")) return "Earned credit"
   if (clean.includes("team")) return "Team credit"
   return "Credit grant"

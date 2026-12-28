@@ -21,7 +21,48 @@ import { pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import * as Effect from "effect/Effect"
 import type { AccountBillingProfileRecord } from "../lib/creditLedgerTypes.ts"
 import type { SwarmTurnSettlementInput, SwarmTurnSettlementResult } from "../lib/swarmDualLedgerSettlement.ts"
-import type { ExplorerLedgerServiceApi } from "./ExplorerLedgerService.ts"
+import type { ExplorerLedgerServiceApi, RecordExplorerTxResult } from "./ExplorerLedgerService.ts"
+import {
+  buildTreasuryAllocationExplorerTx,
+  CANONICAL_TREASURY_POOL_KEYS,
+  computeGrossMarginTreasuryAllocation,
+  DEFAULT_TREASURY_MARGIN_BPS,
+  deriveTreasuryAllocationUuidV5,
+  isEligibleForGrossMarginTreasury,
+  resolveTreasuryAllocationPolicy,
+  TREASURY_POOL_BUG_BOUNTIES,
+  TREASURY_POOL_DAVE_TRACES,
+  TREASURY_POOL_OPTIMIZATION,
+  TREASURY_POOL_ZEALOT_TRAINING,
+  TREASURY_SOURCE_POOL_KEY,
+  TreasuryAllocationPolicyError,
+  type BuildTreasuryExplorerTxInput,
+  type CanonicalTreasuryPoolKey,
+  type ComputeGrossMarginTreasuryInput,
+  type GrossMarginTreasuryAllocationPlan,
+  type TreasuryAllocationPolicyConfig
+} from "./treasuryAllocationPolicy.ts"
+
+export {
+  buildTreasuryAllocationExplorerTx,
+  CANONICAL_TREASURY_POOL_KEYS,
+  computeGrossMarginTreasuryAllocation,
+  DEFAULT_TREASURY_MARGIN_BPS,
+  deriveTreasuryAllocationUuidV5,
+  isEligibleForGrossMarginTreasury,
+  resolveTreasuryAllocationPolicy,
+  TREASURY_POOL_BUG_BOUNTIES,
+  TREASURY_POOL_DAVE_TRACES,
+  TREASURY_POOL_OPTIMIZATION,
+  TREASURY_POOL_ZEALOT_TRAINING,
+  TREASURY_SOURCE_POOL_KEY,
+  TreasuryAllocationPolicyError,
+  type BuildTreasuryExplorerTxInput,
+  type CanonicalTreasuryPoolKey,
+  type ComputeGrossMarginTreasuryInput,
+  type GrossMarginTreasuryAllocationPlan,
+  type TreasuryAllocationPolicyConfig
+}
 
 const ACCOUNT_HMAC_SALT = "openagents.explorer.account-hmac.v1"
 
@@ -172,6 +213,67 @@ export const recordCreditGrantInExplorer = (
     )
 }
 
+export interface RecordTreasuryAllocationInExplorerInput extends ComputeGrossMarginTreasuryInput {
+  readonly nowMs: number
+  readonly buyerAccountId?: string | null | undefined
+  readonly buyerProfile?: AccountBillingProfileRecord | null | undefined
+  readonly buyerLinkedNpubOptIn?: string | null | undefined
+  readonly parentTxId?: string | null | undefined
+  readonly periodLabel?: string | undefined
+  readonly sourceProofRef?: string | undefined
+}
+
+export interface RecordTreasuryAllocationInExplorerResult {
+  readonly recorded: boolean
+  readonly created: boolean
+  readonly txId: string | null
+  readonly plan: GrossMarginTreasuryAllocationPlan
+}
+
+export const recordGrossMarginTreasuryAllocationInExplorer = (
+  explorer: ExplorerLedgerServiceApi | undefined,
+  input: RecordTreasuryAllocationInExplorerInput
+): Effect.Effect<RecordTreasuryAllocationInExplorerResult> =>
+  Effect.gen(function* () {
+    const buyerDisc = input.buyerAccountId
+      ? resolveAccountExplorerDisclosure(input.buyerProfile, input.buyerLinkedNpubOptIn)
+      : "L0_public_full"
+    const built = buildTreasuryAllocationExplorerTx({
+      ...input,
+      buyerDisclosureLevel: buyerDisc
+    })
+    if (!explorer || !built.rawTx) {
+      return {
+        recorded: false,
+        created: false,
+        txId: null,
+        plan: built.plan
+      }
+    }
+    const res: RecordExplorerTxResult | null = yield* explorer
+      .recordTransaction(built.rawTx, {
+        ingestionSource: "channel1_treasury_policy",
+        hasRailOrShare2Proof: built.plan.realBitcoinMoved,
+        isGatewayAcid: true,
+        nowMs: input.nowMs
+      })
+      .pipe(Effect.orElseSucceed(() => null))
+    if (!res) {
+      return {
+        recorded: false,
+        created: false,
+        txId: null,
+        plan: built.plan
+      }
+    }
+    return {
+      recorded: true,
+      created: res.created,
+      txId: res.tx.txId,
+      plan: built.plan
+    }
+  })
+
 export const recordCreditDebitInExplorer = (
   explorer: ExplorerLedgerServiceApi | undefined,
   input: {
@@ -185,6 +287,11 @@ export const recordCreditDebitInExplorer = (
     readonly cachedTokens: number
     readonly nowMs: number
     readonly profile?: AccountBillingProfileRecord | null | undefined
+    readonly upstreamCogsMicros?: number | undefined
+    readonly revenueKind?: string | undefined
+    readonly directPluginSplit?: boolean | undefined
+    readonly pylonSwarmSplit?: boolean | undefined
+    readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
   }
 ): Effect.Effect<void> => {
   if (!explorer || input.amountMicros <= 0) return Effect.void
@@ -276,7 +383,24 @@ export const recordCreditDebitInExplorer = (
       nowMs: input.nowMs
     })
     .pipe(
-      Effect.asVoid,
+      Effect.flatMap((txRes) =>
+        input.upstreamCogsMicros !== undefined
+          ? recordGrossMarginTreasuryAllocationInExplorer(explorer, {
+              anchorSeed: `turn_margin:${input.entryId}`,
+              realizedCloudRevenueMicros: input.amountMicros,
+              upstreamCogsMicros: input.upstreamCogsMicros,
+              revenueKind: input.revenueKind ?? "cloud_inference",
+              directPluginSplit: input.directPluginSplit,
+              pylonSwarmSplit: input.pylonSwarmSplit,
+              policy: input.treasuryPolicy,
+              nowMs: input.nowMs,
+              buyerAccountId: input.accountId,
+              buyerProfile: input.profile,
+              parentTxId: txRes.tx.txId,
+              sourceProofRef: input.entryId
+            }).pipe(Effect.asVoid)
+          : Effect.void
+      ),
       Effect.orElseSucceed(() => undefined)
     )
 }
