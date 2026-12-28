@@ -1,0 +1,461 @@
+// Single-Source `#authority` Optical SDF, Analytical Shadow, Dither & Frost Admission Core
+// (`sdf.coax`, OpenAgentsInc/openagents#15157 Workstream 5).
+//
+// Strictly portable across CPU C11/WASM (`coax test` / `#forall`), Metal MSL (`coax metal`),
+// Vulkan SPIR-V (`coax spirv`), and WebGPU WGSL (`coax wgsl`).
+//
+// Implements:
+//   - Abramowitz & Stegun 7.1.26 polynomial `sdf_poly_erf` (max error < 1.5e-7)
+//   - Wallace analytical separable + 3-point tangential Gauss-Hermite rounded-box shadow
+//   - Continuous Apple-style superellipse squircle SDF (p = 2.7 -> 2.0 across rad/min_half in [0.55, 0.95])
+//   - Per-corner radius selection + C1-smooth shadow corner-radius blending
+//   - Linear-space Jimenez Interleaved Gradient Noise scaled by local inverse sRGB OETF derivative dL/dE
+//   - Exact `QUAD_FROST` admission policy (`UI3D_MAX_FROSTED_QUADS = 8`, `UI3D_CAP_QUAD_FROST = 1 << 18`)
+
+#authority;
+#load "@coax/gpu/shader.coax";
+
+UI3D_MAX_FROSTED_QUADS  :: 8;
+UI3D_CAP_QUAD_FROST     :: 1 << 18;
+UI3D_QUAD_KIND_VIBRANCY :: 1;
+
+// ---- Portable scalar helpers ----
+
+sdf_fract :: (x: f32) -> f32 #pure {
+  return x - floor(x);
+}
+
+// Local inverse sRGB OETF derivative dL/dE clamped to [1/12.92, 1.0].
+// For linear L <= 0.0031308, L(E) = E / 12.92 => dL/dE = 1 / 12.92 = 0.07739938.
+// For linear L >  0.0031308, dL/dE = (2.4 / 1.055) * L^(7/12), capped at 1.0.
+sdf_srgb_dlde :: (lin: f32) -> f32 #pure {
+  c := saturate_f32(lin);
+  if c <= 0.0031308 {
+    return 0.07739938;
+  }
+  slope := 2.2748815 * exp(0.58333333 * log(c));
+  return clamp_f32(slope, 0.07739938, 1.0);
+}
+
+// ---- Abramowitz & Stegun 7.1.26 polynomial erf (max error < 1.5e-7) ----
+
+sdf_poly_erf :: (x: f32) -> f32 #pure {
+  ax := abs(x);
+  t := 1.0 / (1.0 + 0.3275911 * ax);
+  poly := ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+  mag := saturate_f32(1.0 - poly * exp(-(ax * ax)));
+  if x < 0.0 { // mutant: equivalent // at x == 0.0 mag is 0.0f so -0.0 == 0.0 in IEEE 754
+    return -mag;
+  }
+  return mag;
+}
+
+// ---- Per-corner radius selection ([tl, tr, br, bl], top-left screen-space origin) ----
+
+sdf_quad_corner_radius :: (p: V2, radii: V4) -> f32 #pure {
+  r_top := ifx p.x < 0.0 then radii.x else radii.y;
+  r_bot := ifx p.x < 0.0 then radii.w else radii.z;
+  return max_f32(ifx p.y < 0.0 then r_top else r_bot, 0.0);
+}
+
+// C1-smooth corner-radius blending across [-sigma, +sigma] for asymmetric rounded-box shadows.
+sdf_shadow_corner_radius :: (sp: V2, radii: V4, sigma: f32) -> f32 #pure {
+  s := max_f32(sigma, 0.0001);
+  tx := smoothstep_f32(-s, s, sp.x);
+  ty := smoothstep_f32(-s, s, sp.y);
+  r_top := lerp_f32(max_f32(radii.x, 0.0), max_f32(radii.y, 0.0), tx);
+  r_bot := lerp_f32(max_f32(radii.w, 0.0), max_f32(radii.z, 0.0), tx);
+  return lerp_f32(r_top, r_bot, ty);
+}
+
+// ---- Continuous Apple-style squircle SDF (p = 2.7 -> 2.0 across ratio in [0.55, 0.95]) ----
+
+sdf_rrect_squircle :: (p: V2, half_size: V2, r: f32, squircle: u32) -> f32 #pure {
+  hw := max_f32(half_size.x, 0.0);
+  hh := max_f32(half_size.y, 0.0);
+  min_half := min_f32(hw, hh);
+  rad := clamp_f32(r, 0.0, min_half);
+  qx := abs(p.x) - (hw - rad);
+  qy := abs(p.y) - (hh - rad);
+  ox := max_f32(qx, 0.0);
+  oy := max_f32(qy, 0.0);
+  in_d := min_f32(max_f32(qx, qy), 0.0);
+
+  if squircle == 0 || rad <= 0.01 {
+    return v2_len(v2(ox, oy)) + in_d - rad;
+  }
+
+  ratio := rad / max_f32(min_half, 0.0001);
+  if ratio >= 0.95 { // mutant: equivalent // at ratio == 0.95 smoothstep == 1.0 => n == 2.0 where L_2 norm equals v2_len
+    return v2_len(v2(ox, oy)) + in_d - rad;
+  }
+  n := lerp_f32(2.7, 2.0, smoothstep_f32(0.55, 0.95, ratio));
+
+  m := max_f32(ox, oy);
+  if m <= 0.0 {
+    return in_d - rad;
+  }
+  u := min_f32(ox, oy) / m;
+  if u <= 0.0 { // mutant: equivalent // avoids GPU log(0) UB; IEEE-754 CPU evaluates exp(n * -inf) == 0 => m * 1.0 == m
+    return m - rad;
+  }
+  out_d := m * exp(log(1.0 + exp(n * log(u))) / n);
+  return out_d - rad;
+}
+
+// ---- Wallace analytical Gaussian rounded-box shadow ----
+// Exact separable 2D erf convolution when `sharp != 0` or `rad <= 0.01`;
+// rounded-corner half-plane erf + 3-point tangential Gauss-Hermite curvature correction
+// (`delta = 3 * s^2 / (2 * r)`) smoothed into straight edges over [-s, s] when `sharp == 0`.
+
+sdf_shadow_rounded_box :: (p: V2, half_size: V2, r: f32, sigma: f32, sharp: u32) -> f32 #pure {
+  hw := max_f32(half_size.x, 0.0);
+  hh := max_f32(half_size.y, 0.0);
+  s := max_f32(sigma, 0.0001);
+  inv := 0.70710678 / s;
+  ax := abs(p.x);
+  ay := abs(p.y);
+
+  // Exact separable Wallace convolution of [-hw, hw] x [-hh, hh] with isotropic Gaussian G_s.
+  ix := 0.5 * (sdf_poly_erf((ax + hw) * inv) - sdf_poly_erf((ax - hw) * inv));
+  iy := 0.5 * (sdf_poly_erf((ay + hh) * inv) - sdf_poly_erf((ay - hh) * inv));
+  box_shadow := saturate_f32(ix * iy);
+
+  rad := clamp_f32(r, 0.0, min_f32(hw, hh));
+  if sharp != 0 || rad <= 0.01 {
+    return box_shadow;
+  }
+
+  // Half-plane erf + 3-point tangential Gauss-Hermite curvature correction (w0 = 2/3, w+-1 = 1/6, z = +-sqrt(3)).
+  qx := ax - (hw - rad);
+  qy := ay - (hh - rad);
+  d := v2_len(v2(max_f32(qx, 0.0), max_f32(qy, 0.0))) + min_f32(max_f32(qx, qy), 0.0) - rad;
+  base := 0.5 * (1.0 - sdf_poly_erf(d * inv));
+  delta := (1.5 * s * s) / rad;
+  shifted := 0.5 * (1.0 - sdf_poly_erf((d + delta) * inv));
+  curved := (2.0 * base + shifted) / 3.0;
+
+  // Smooth corner curvature into straight edges across [-s, +s], bounded above by exact enclosing sharp box.
+  w_corner := smoothstep_f32(-s, s, qx) * smoothstep_f32(-s, s, qy);
+  rounded := lerp_f32(base, curved, w_corner);
+  return saturate_f32(min_f32(box_shadow, rounded));
+}
+
+// ---- Linear-space Jimenez Interleaved Gradient Noise & sRGB-scaled OLED-safe dither ----
+
+sdf_ign_dither :: (pixel_pos: V2) -> f32 #pure {
+  dot_val := 0.06711056 * pixel_pos.x + 0.00583715 * pixel_pos.y;
+  ign := sdf_fract(52.9829189 * sdf_fract(dot_val));
+  return (ign - 0.5) / 255.0;
+}
+
+sdf_ign_dither_srgb :: (pixel_pos: V2, premul: V4) -> V3 #pure {
+  alpha := saturate_f32(premul.w);
+  if alpha <= 0.0001 {
+    return v3(0.0, 0.0, 0.0);
+  }
+  d := sdf_ign_dither(pixel_pos) * alpha;
+  rx := clamp_f32(premul.x, 0.0, alpha);
+  ry := clamp_f32(premul.y, 0.0, alpha);
+  rz := clamp_f32(premul.z, 0.0, alpha);
+  return v3(
+    clamp_f32(rx + d * sdf_srgb_dlde(rx), 0.0, alpha),
+    clamp_f32(ry + d * sdf_srgb_dlde(ry), 0.0, alpha),
+    clamp_f32(rz + d * sdf_srgb_dlde(rz), 0.0, alpha)
+  );
+}
+
+// ---- Exact `QUAD_FROST` admission policy ----
+// Overlay layer only, strictly < 8 frosted quads/frame, non-vibrancy kind,
+// translucent fill (< 0.996), visible frost (> 0.004), non-degenerate quad (>= 1x1 pt).
+
+sdf_frost_eligible :: (
+  kind: u32,
+  is_overlay: u32,
+  fill_alpha: f32,
+  frost_alpha: f32,
+  w: f32,
+  h: f32,
+  drawn_count: u32
+) -> u32 #pure {
+  if is_overlay == 0 {
+    return 0;
+  }
+  if drawn_count >= UI3D_MAX_FROSTED_QUADS {
+    return 0;
+  }
+  if kind == UI3D_QUAD_KIND_VIBRANCY {
+    return 0;
+  }
+  if !(fill_alpha < 0.996) || !(frost_alpha > 0.004) {
+    return 0;
+  }
+  if !(w >= 1.0) || !(h >= 1.0) {
+    return 0;
+  }
+  return 1;
+}
+
+// ---- CPU `#test` & `#forall` verification ----
+
+#test "sdf_poly_erf matches Abramowitz & Stegun 7.1.26 accuracy, odd symmetry, and saturation" {
+  #assert abs(sdf_poly_erf(0.0)) < 0.000001;
+  #assert abs(sdf_poly_erf(0.5) - 0.52049988) < 0.000001;
+  #assert abs(sdf_poly_erf(1.0) - 0.84270079) < 0.000001;
+  #assert abs(sdf_poly_erf(2.0) - 0.99532227) < 0.000001;
+  #assert abs(sdf_poly_erf(3.0) - 0.99997791) < 0.000001;
+  #assert sdf_poly_erf(6.0) > 0.999999;
+
+  // Odd symmetry across positive and negative inputs
+  #assert abs(sdf_poly_erf(-0.5) + sdf_poly_erf(0.5)) < 0.000001;
+  #assert abs(sdf_poly_erf(-1.0) + sdf_poly_erf(1.0)) < 0.000001;
+  #assert sdf_poly_erf(-1.0) < 0.0 && sdf_poly_erf(1.0) > 0.0;
+  #assert sdf_poly_erf(-6.0) < -0.999999;
+}
+
+#test "sdf_quad_corner_radius and sdf_shadow_corner_radius select and C1-blend [tl, tr, br, bl]" {
+  radii := v4(4.0, 12.0, 20.0, 28.0);
+  // Exact quadrant selection in top-left screen-space coordinates
+  #assert sdf_quad_corner_radius(v2(-5.0, -5.0), radii) == 4.0;
+  #assert sdf_quad_corner_radius(v2(5.0, -5.0), radii) == 12.0;
+  #assert sdf_quad_corner_radius(v2(5.0, 5.0), radii) == 20.0;
+  #assert sdf_quad_corner_radius(v2(-5.0, 5.0), radii) == 28.0;
+  // Exact 0.0 boundary maps to right/bottom (>= 0.0)
+  #assert sdf_quad_corner_radius(v2(0.0, -1.0), radii) == 12.0;
+  #assert sdf_quad_corner_radius(v2(-1.0, 0.0), radii) == 28.0;
+  #assert sdf_quad_corner_radius(v2(0.0, 0.0), radii) == 20.0;
+  // Negative radii clamped to 0.0
+  #assert sdf_quad_corner_radius(v2(-1.0, -1.0), v4(-8.0, 4.0, 4.0, 4.0)) == 0.0;
+
+  // C1 shadow corner-radius blending across [-sigma, +sigma]
+  s: f32 = 10.0;
+  #assert abs(sdf_shadow_corner_radius(v2(-10.0, -10.0), radii, s) - 4.0) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(10.0, -10.0), radii, s) - 12.0) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(10.0, 10.0), radii, s) - 20.0) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(-10.0, 10.0), radii, s) - 28.0) < 0.0001;
+  // Center is exact mean of all 4 corners: (4 + 12 + 20 + 28) / 4 = 16.0
+  #assert abs(sdf_shadow_corner_radius(v2(0.0, 0.0), radii, s) - 16.0) < 0.0001;
+  // Intermediate point strictly between TL (4) and center (16)
+  mid_tl := sdf_shadow_corner_radius(v2(-5.0, -5.0), radii, s);
+  #assert mid_tl > 4.5 && mid_tl < 15.5;
+  // Zero/negative sigma safely clamped and negative radii clamped to 0.0
+  #assert abs(sdf_shadow_corner_radius(v2(-1.0, -1.0), v4(-4.0, 8.0, 8.0, 8.0), 0.0)) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(1.0, 1.0), v4(4.0, -2.0, -6.0, -3.0), 0.0)) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(1.0, -1.0), v4(4.0, -2.0, 6.0, 3.0), 0.0)) < 0.0001;
+  #assert abs(sdf_shadow_corner_radius(v2(-1.0, 1.0), v4(4.0, 2.0, 6.0, -3.0), 0.0)) < 0.0001;
+}
+
+#test "sdf_rrect_squircle blends p = 2.7 -> 2.0 from cards to circular pills with exact edges" {
+  card_hs := v2(100.0, 50.0);
+  // Center distance equals -min(hw, hh)
+  #assert abs(sdf_rrect_squircle(v2(0.0, 0.0), card_hs, 12.0, 0) + 50.0) < 0.0001;
+  #assert abs(sdf_rrect_squircle(v2(0.0, 0.0), card_hs, 12.0, 1) + 50.0) < 0.0001;
+  // Straight right edge midpoint is exact 0.0 in both modes
+  #assert abs(sdf_rrect_squircle(v2(100.0, 0.0), card_hs, 12.0, 0)) < 0.0001;
+  #assert abs(sdf_rrect_squircle(v2(100.0, 0.0), card_hs, 12.0, 1)) < 0.0001;
+  // Corner diagonal (qx = 9, qy = 9, r = 12): circular is outside (+0.728), squircle p=2.7 is inside (-0.366)
+  d_circ := sdf_rrect_squircle(v2(97.0, 47.0), card_hs, 12.0, 0);
+  d_sq := sdf_rrect_squircle(v2(97.0, 47.0), card_hs, 12.0, 1);
+  #assert d_circ > 0.7 && d_circ < 0.76;
+  #assert d_sq < -0.34 && d_sq > -0.40;
+  // Blend region ratio = 0.75 (half_size = (60, 20), r = 15): strictly between p=2.7 and circular p=2.0
+  blend_hs := v2(60.0, 20.0);
+  pt_blend := v2(45.0 + 11.25, 5.0 + 11.25); // qx = qy = 0.75 * 15
+  d_blend_c := sdf_rrect_squircle(pt_blend, blend_hs, 15.0, 0);
+  d_blend_s := sdf_rrect_squircle(pt_blend, blend_hs, 15.0, 1);
+  // Compare with full p=2.7 squircle at same corner radius 15 on larger box (ratio = 0.15)
+  d_full_s := sdf_rrect_squircle(v2(85.0 + 11.25, 85.0 + 11.25), v2(100.0, 100.0), 15.0, 1);
+  #assert d_blend_s < d_blend_c - 0.1;
+  #assert d_blend_s > d_full_s + 0.1;
+  // Pill (ratio = 1.0 >= 0.95): squircle collapses to exact circular arc (p = 2.0) at both edge & interior
+  pill_hs := v2(80.0, 16.0);
+  pt_pill := v2(64.0 + 12.0, 12.0);
+  d_pill_c := sdf_rrect_squircle(pt_pill, pill_hs, 16.0, 0);
+  d_pill_s := sdf_rrect_squircle(pt_pill, pill_hs, 16.0, 1);
+  #assert abs(d_pill_s - d_pill_c) < 0.0001;
+  #assert abs(sdf_rrect_squircle(v2(0.0, 0.0), pill_hs, 15.5, 1) + 16.0) < 0.0001;
+  // Boundary rad == 0.01 takes circular path; rad == 0.02 takes squircle path
+  d_r01_c := sdf_rrect_squircle(v2(100.0, 50.0), card_hs, 0.01, 0);
+  d_r01_s := sdf_rrect_squircle(v2(100.0, 50.0), card_hs, 0.01, 1);
+  #assert abs(d_r01_s - d_r01_c) < 0.00001;
+  d_r02_c := sdf_rrect_squircle(v2(100.0, 50.0), card_hs, 0.02, 0);
+  d_r02_s := sdf_rrect_squircle(v2(100.0, 50.0), card_hs, 0.02, 1);
+  #assert d_r02_s < d_r02_c - 0.001;
+  // Degenerate zero/negative half_size is NaN-free
+  #assert abs(sdf_rrect_squircle(v2(3.0, 4.0), v2(0.0, 0.0), 10.0, 1) - 5.0) < 0.0001;
+  #assert abs(sdf_rrect_squircle(v2(3.0, 4.0), v2(-5.0, -5.0), 10.0, 1) - 5.0) < 0.0001;
+}
+
+#test "sdf_shadow_rounded_box verifies sharp Wallace convolution and rounded 3-point Gauss-Hermite corner correction" {
+  hs := v2(100.0, 60.0);
+  // Degenerate zero/negative box produces exact 0.0 shadow
+  #assert sdf_shadow_rounded_box(v2(0.0, 0.0), v2(0.0, 50.0), 8.0, 8.0, 0) == 0.0;
+  #assert sdf_shadow_rounded_box(v2(0.0, 0.0), v2(50.0, 0.0), 8.0, 8.0, 0) == 0.0;
+  #assert sdf_shadow_rounded_box(v2(0.0, 0.0), v2(-10.0, 50.0), 8.0, 8.0, 1) == 0.0;
+
+  // Sharp mode: center ~1.0, edge midpoint ~0.5, corner ~0.25, far outside ~0.0
+  #assert sdf_shadow_rounded_box(v2(0.0, 0.0), hs, 16.0, 8.0, 1) > 0.999;
+  #assert abs(sdf_shadow_rounded_box(v2(100.0, 0.0), hs, 16.0, 8.0, 1) - 0.5) < 0.001;
+  #assert abs(sdf_shadow_rounded_box(v2(100.0, 60.0), hs, 16.0, 8.0, 1) - 0.25) < 0.001;
+  #assert sdf_shadow_rounded_box(v2(180.0, 0.0), hs, 16.0, 8.0, 1) < 0.0001;
+
+  // Rounded mode with rad <= 0.01 matches exact sharp shadow (even when sigma = 0.005 so corner arc would otherwise diverge)
+  pt_tiny_arc := v2(9.99 + 0.007071, 9.99 + 0.007071);
+  sh_tiny_r := sdf_shadow_rounded_box(pt_tiny_arc, v2(10.0, 10.0), 0.01, 0.005, 0);
+  sh_sharp_c := sdf_shadow_rounded_box(pt_tiny_arc, v2(10.0, 10.0), 0.01, 0.005, 1);
+  #assert abs(sh_tiny_r - sh_sharp_c) < 0.00001;
+
+  // Rounded mode along straight edge midpoint smoothly approaches 0.5
+  sh_edge := sdf_shadow_rounded_box(v2(100.0, 0.0), hs, 16.0, 8.0, 0);
+  #assert abs(sh_edge - 0.5) < 0.001;
+
+  // Rounded mode on circular corner arc (d = 0, qx = qy = 16 / sqrt(2) = 11.3137 > sigma = 8):
+  // Exact 3-pt Gauss-Hermite curvature with delta = 3*64/(2*16) = 6.0 yields (2*0.5 + 0.2266)/3 = 0.4089
+  pt_arc := v2(84.0 + 11.3137, 44.0 + 11.3137);
+  sh_arc_rounded := sdf_shadow_rounded_box(pt_arc, hs, 16.0, 8.0, 0);
+  sh_arc_sharp := sdf_shadow_rounded_box(pt_arc, hs, 16.0, 8.0, 1);
+  #assert abs(sh_arc_rounded - 0.4089) < 0.003;
+  #assert sh_arc_rounded < sh_arc_sharp - 0.08;
+
+  // Corner transition point (qx = 0, qy = 16): smooth blend strictly between full curved and straight edge
+  pt_tan := v2(84.0, 60.0);
+  sh_tan := sdf_shadow_rounded_box(pt_tan, hs, 16.0, 8.0, 0);
+  #assert sh_tan > sh_arc_rounded + 0.02 && sh_tan < 0.495;
+
+  // Small symmetric box (4x4, sigma=8) checks exact 2D separable product erf(4/(sqrt(2)*8))^2 = 0.3829^2 = 0.1466
+  sh_small := sdf_shadow_rounded_box(v2(0.0, 0.0), v2(4.0, 4.0), 0.0, 8.0, 1);
+  #assert abs(sh_small - 0.1466) < 0.002;
+  // Narrow box bounded by exact separable box shadow even when sigma > hw
+  sh_narrow := sdf_shadow_rounded_box(v2(0.0, 0.0), v2(4.0, 60.0), 2.0, 8.0, 0);
+  sh_narrow_sharp := sdf_shadow_rounded_box(v2(0.0, 0.0), v2(4.0, 60.0), 2.0, 8.0, 1);
+  #assert sh_narrow <= sh_narrow_sharp + 0.00001 && sh_narrow < 0.42;
+
+  // Zero/negative sigma safely collapses to hard indicator (1 inside, 0 outside)
+  #assert sdf_shadow_rounded_box(v2(0.0, 0.0), hs, 16.0, 0.0, 0) > 0.999;
+  #assert sdf_shadow_rounded_box(v2(120.0, 0.0), hs, 16.0, 0.0, 0) < 0.001;
+}
+
+#test "sdf_ign_dither and sdf_ign_dither_srgb keep OLED near-black within +-0.5 sRGB LSB" {
+  // IGN dither bounded within +-0.5/255 and spatially varied across adjacent pixels
+  d00 := sdf_ign_dither(v2(0.0, 0.0));
+  d10 := sdf_ign_dither(v2(1.0, 0.0));
+  d01 := sdf_ign_dither(v2(0.0, 1.0));
+  d57 := sdf_ign_dither(v2(5.0, 7.0));
+  half_lsb: f32 = 0.5 / 255.0 + 0.000001;
+  #assert abs(d00) <= half_lsb && abs(d10) <= half_lsb && abs(d01) <= half_lsb && abs(d57) <= half_lsb;
+  #assert abs(d10 - d00) > 0.0001 && abs(d01 - d00) > 0.0001;
+  // Verify exact signed IGN value at (5, 7): fract(52.9829189 * fract(5*0.06711056 + 7*0.00583715)) = fract(19.9434) = 0.9434 -> +0.001739
+  #assert abs(d57 - 0.001739) < 0.00002;
+
+  // Local sRGB inverse OETF derivative dL/dE in [1/12.92, 1.0]
+  #assert abs(sdf_srgb_dlde(0.0) - 0.07739938) < 0.00001;
+  #assert abs(sdf_srgb_dlde(0.0031308) - 0.07739938) < 0.00001;
+  mid_slope := sdf_srgb_dlde(0.05);
+  #assert mid_slope > 0.35 && mid_slope < 0.45;
+  #assert abs(sdf_srgb_dlde(0.5) - 1.0) < 0.00001;
+  #assert abs(sdf_srgb_dlde(1.0) - 1.0) < 0.00001;
+
+  // Transparent pixel receives zero dither
+  z_out := sdf_ign_dither_srgb(v2(17.0, 29.0), v4(0.0, 0.0, 0.0, 0.0));
+  #assert z_out.x == 0.0 && z_out.y == 0.0 && z_out.z == 0.0;
+  z_tiny := sdf_ign_dither_srgb(v2(17.0, 29.0), v4(0.00005, 0.00005, 0.00005, 0.0001));
+  #assert z_tiny.x == 0.0 && z_tiny.y == 0.0 && z_tiny.z == 0.0;
+
+  // Near-black OLED pixel (L = 0.001) gets 1/12.92x scaled dither compared to bright pixel (L = 0.5)
+  // Pick a pixel coordinate with strong non-zero IGN offset
+  px := v2(3.0, 11.0);
+  raw_d := sdf_ign_dither(px);
+  #assert abs(raw_d) > 0.0005;
+  dark := sdf_ign_dither_srgb(px, v4(0.001, 0.001, 0.001, 1.0));
+  bright := sdf_ign_dither_srgb(px, v4(0.5, 0.5, 0.5, 1.0));
+  dark_delta := abs(dark.x - 0.001);
+  bright_delta := abs(bright.x - 0.5);
+  // Signed per-channel verification: bright channels shift by exact +raw_d (dL/dE = 1.0), dark by +raw_d / 12.92
+  #assert abs((bright.x - 0.5) - raw_d) < 0.000002;
+  #assert abs((bright.y - 0.5) - raw_d) < 0.000002;
+  #assert abs((bright.z - 0.5) - raw_d) < 0.000002;
+  #assert abs((dark.z - 0.001) - raw_d * 0.07739938) < 0.000002;
+  // Near-black sRGB delta = 12.92 * dark_delta <= 0.5 / 255
+  #assert 12.92 * dark_delta <= half_lsb;
+  #assert abs(bright_delta / dark_delta - 12.92) < 0.05;
+
+  // Premultiplied clamp: half-alpha pixel stays within [0, alpha]
+  semi := sdf_ign_dither_srgb(px, v4(0.5, 0.25, 0.0, 0.5));
+  #assert semi.x >= 0.0 && semi.x <= 0.5 && semi.y >= 0.0 && semi.y <= 0.5 && semi.z >= 0.0 && semi.z <= 0.5;
+  #assert abs(semi.y - 0.25) < bright_delta; // scaled by alpha = 0.5
+}
+
+#test "sdf_frost_eligible enforces exact Blood QUAD_FROST admission rule and constants" {
+  #assert UI3D_MAX_FROSTED_QUADS == 8;
+  #assert UI3D_CAP_QUAD_FROST == 262144;
+  #assert UI3D_QUAD_KIND_VIBRANCY == 1;
+
+  // Valid overlay glass quad below cap
+  #assert sdf_frost_eligible(0, 1, 0.85, 0.40, 240.0, 120.0, 0) == 1;
+  #assert sdf_frost_eligible(2, 1, 0.995, 0.005, 1.0, 1.0, 7) == 1;
+
+  // Base-layer (non-overlay) rejected
+  #assert sdf_frost_eligible(0, 0, 0.85, 0.40, 240.0, 120.0, 0) == 0;
+
+  // Cap reached (>= 8) rejected
+  #assert sdf_frost_eligible(0, 1, 0.85, 0.40, 240.0, 120.0, 8) == 0;
+  #assert sdf_frost_eligible(0, 1, 0.85, 0.40, 240.0, 120.0, 9) == 0;
+
+  // Vibrancy kind rejected
+  #assert sdf_frost_eligible(UI3D_QUAD_KIND_VIBRANCY, 1, 0.85, 0.40, 240.0, 120.0, 0) == 0;
+
+  // Opaque fill_alpha (>= 0.996) rejected
+  #assert sdf_frost_eligible(0, 1, 0.996, 0.40, 240.0, 120.0, 0) == 0;
+  #assert sdf_frost_eligible(0, 1, 1.0, 0.40, 240.0, 120.0, 0) == 0;
+
+  // Invisible frost_alpha (<= 0.004) rejected
+  #assert sdf_frost_eligible(0, 1, 0.50, 0.004, 240.0, 120.0, 0) == 0;
+  #assert sdf_frost_eligible(0, 1, 0.50, 0.0, 240.0, 120.0, 0) == 0;
+
+  // Degenerate dimensions (< 1.0 pt) rejected
+  #assert sdf_frost_eligible(0, 1, 0.50, 0.40, 0.99, 10.0, 0) == 0;
+  #assert sdf_frost_eligible(0, 1, 0.50, 0.40, 10.0, 0.99, 0) == 0;
+}
+
+#forall "sdf_poly_erf is monotonic, odd, and bounded in [-1, 1]" xi: 0..<25 {
+  x := (cast(f32)xi - 12.0) * 0.35;
+  e0 := sdf_poly_erf(x);
+  e1 := sdf_poly_erf(x + 0.35);
+  #assert e0 == e0 && e1 == e1;
+  #assert e0 >= -1.0 && e0 <= 1.0;
+  #assert e1 >= e0;
+  #assert abs(sdf_poly_erf(-x) + e0) < 0.000001;
+}
+
+#forall "sdf_shadow_rounded_box is NaN-free, in [0, 1], and rounded <= sharp everywhere" xi: 0..<5, yi: 0..<5, ri: 0..<4, si: 0..<3 {
+  hs := v2(40.0, 24.0);
+  p := v2(cast(f32)xi * 15.0, cast(f32)yi * 10.0);
+  r := cast(f32)ri * 8.0;
+  s := 2.0 + cast(f32)si * 6.0;
+  sh_sharp := sdf_shadow_rounded_box(p, hs, r, s, 1);
+  sh_round := sdf_shadow_rounded_box(p, hs, r, s, 0);
+  #assert sh_sharp == sh_sharp && sh_round == sh_round;
+  #assert sh_sharp >= 0.0 && sh_sharp <= 1.0;
+  #assert sh_round >= 0.0 && sh_round <= 1.0;
+  #assert sh_round <= sh_sharp + 0.00001;
+}
+
+#forall "sdf_rrect_squircle is NaN-free and squircle corner SDF never exceeds circular SDF" xi: 0..<5, yi: 0..<5, ri: 0..<4 {
+  hs := v2(40.0, 20.0);
+  p := v2(cast(f32)xi * 12.0, cast(f32)yi * 6.0);
+  r := cast(f32)ri * 6.0;
+  dc := sdf_rrect_squircle(p, hs, r, 0);
+  ds := sdf_rrect_squircle(p, hs, r, 1);
+  #assert dc == dc && ds == ds;
+  #assert ds <= dc + 0.0001;
+}
+
+#forall "sdf_ign_dither_srgb preserves premultiplied bounds [0, alpha] without NaN" xi: 0..<4, yi: 0..<4, ai: 0..<3, ci: 0..<3 {
+  alpha := cast(f32)ai * 0.5;
+  c := cast(f32)ci * 0.25 * alpha;
+  out := sdf_ign_dither_srgb(v2(cast(f32)xi * 7.0, cast(f32)yi * 11.0), v4(c, c * 0.5, 0.0, alpha));
+  #assert out.x == out.x && out.y == out.y && out.z == out.z;
+  #assert out.x >= 0.0 && out.x <= alpha;
+  #assert out.y >= 0.0 && out.y <= alpha;
+  #assert out.z >= 0.0 && out.z <= alpha;
+}
