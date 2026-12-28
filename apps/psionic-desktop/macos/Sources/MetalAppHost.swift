@@ -233,6 +233,10 @@ final class CoaxMetalRenderer {
     var lastTerminalRect: CGRect = .zero
     private let maxStrokes = 1024
     private let maxTris = 1024
+    // W7/W8/W9 (#15160): Sidecar IOSurface pool, Rewind motion ring, & Frame Profiler
+    let sidecarPool = SidecarSurfaceManager()
+    let rewind = RewindMotionRecorder(capacity: 3600)
+    let frameProfiler = FrameProfilerLogger()
 
     private(set) var lastSlabCount: Int = 0
     private(set) var lastBand0SlabCount: Int = 0
@@ -1306,7 +1310,9 @@ private func analyzePixels(_ raw: [UInt8]) -> (nonBlackRatio: Double, bright: In
 final class CoaxMetalView: MTKView, MTKViewDelegate {
     let renderer: CoaxMetalRenderer
     let effects: NativeAirlockAndEffects
+    let platformServices = DesktopPlatformServices()
     private var trackingArea: NSTrackingArea?
+    private var wasTurnRunning: Bool = false
 
     init(frame: NSRect, renderer: CoaxMetalRenderer, effects: NativeAirlockAndEffects) {
         self.renderer = renderer
@@ -1380,6 +1386,53 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
         super.keyDown(with: event)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        let hasSel = renderer.selectionState.active != 0
+        let menu = DesktopPlatformServices.buildContextMenu(
+            hasSelection: hasSel,
+            onCopy: { [weak self] in
+                if let text = self?.renderer.extractActiveSelectionUtf8(), !text.isEmpty {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            },
+            onPaste: { [weak self] in
+                self?.effects.focusAirlock()
+                self?.effects.airlockTextView.paste(nil)
+            },
+            onOpenFinder: { [weak self] in
+                if let cwd = self?.effects.workspaceCwd {
+                    DesktopPlatformServices.openWorkspaceInFinder(cwd)
+                }
+            },
+            onOpenTerminal: { [weak self] in
+                if let cwd = self?.effects.workspaceCwd {
+                    DesktopPlatformServices.openWorkspaceInTerminal(cwd)
+                }
+            },
+            onExportRewind: { [weak self] in
+                let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+                let dst = caches.appendingPathComponent("com.openagents.psionic-desktop/rewind-snapshot.json")
+                _ = self?.renderer.rewind.exportJson(to: dst)
+            }
+        )
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // W9 (#15160): Cmd+Shift+Option+R exports pixel-free 60s Rewind motion JSON
+        if flags.contains([.command, .shift, .option]),
+           event.charactersIgnoringModifiers?.lowercased() == "r"
+        {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let dst = caches.appendingPathComponent("com.openagents.psionic-desktop/rewind-snapshot.json")
+            _ = renderer.rewind.exportJson(to: dst)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func mouseMoved(with event: NSEvent) { sendPointer(0, event) }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -1443,13 +1496,38 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
               let cb = renderer.commandQueue.makeCommandBuffer()
         else { return }
         let dpr = window?.backingScaleFactor ?? 2.0
+        let tCpu0 = monotonicNs()
         renderer.encodeFrame(into: cb, passDescriptor: rpd, viewportPt: bounds.size, dpr: dpr, dt: 1.0 / 60.0)
+        let cpuMs = elapsedMs(from: tCpu0, to: monotonicNs())
         cb.present(drawable)
         cb.commit()
 
         effects.syncAirlockRect(renderer.airlockRect, viewportH: bounds.height)
         let perfNow = cui3d_app_get_perf_stats(renderer.state)
         let snapNow = cui3d_app_get_snapshot(renderer.state)
+        // W8 (#15160): Sync Power.KeepAwake during active turns & notify on turn completion
+        let turnNow = snapNow.turn_running != 0
+        if turnNow != wasTurnRunning {
+            _ = platformServices.setKeepAwake(turnNow)
+            if wasTurnRunning && !turnNow {
+                DesktopPlatformServices.notifyTurnCompleteIfBackground()
+            }
+            wasTurnRunning = turnNow
+        }
+        // W9 (#15160): Record pixel-free motion Rewind sample & optional PSIONIC_FRAME_LOG entry
+        renderer.rewind.record(
+            frameSeq: renderer.cursors.frame_seq,
+            elementId: 1,
+            opacity: snapNow.reveal_anim,
+            rect: SIMD4<Float>(renderer.airlockRect.x_pt, renderer.airlockRect.y_pt, renderer.airlockRect.w_pt, renderer.airlockRect.h_pt)
+        )
+        renderer.frameProfiler.logFrame(
+            seq: renderer.cursors.frame_seq,
+            cpuMs: cpuMs,
+            slabCount: renderer.lastSlabCount,
+            glyphCount: renderer.lastGlyphCount,
+            rewindDigest: renderer.rewind.digestHex
+        )
         effects.syncFindBarRect(
             open: perfNow.find_open != 0,
             viewportW: bounds.width,
@@ -1898,11 +1976,67 @@ private func runSelfTest(args: [String]) -> Int32 {
     })
     let liveWorkspaceOk = mentionAutocompleted && promptHistOk && diffRenderedLive
 
+    // W7 (#15160): Verify real zero-copy macOS IOSurface -> MTLTexture import, HostMsg::FrameRead recycling fence, epoch invalidation, & Vulkan ICD check
+    let scTex = r.sidecarPool.createZeroCopyIoSurface(device: r.device, slotIdx: 0, width: 64, height: 64)
+    let scFenceOk = r.sidecarPool.retireAndCompleteFrameRead(slotIdx: 0)
+    let scTex2 = r.sidecarPool.createZeroCopyIoSurface(device: r.device, slotIdx: 1, width: 64, height: 64)
+    let scInvalidated = r.sidecarPool.invalidateDeviceEpoch()
+    let scModeNative = cui3d_app_sidecar_select_mode(1, 0) == 0
+    let scModeCpu = cui3d_app_sidecar_select_mode(0, 1) == 2
+    let scHwIcdOk = cui3d_app_sidecar_vulkan_icd_is_hardware(0, 0, 0, 1) == 1 && cui3d_app_sidecar_vulkan_icd_is_hardware(1, 0, 0, 1) == 0
+    let sidecarIoSurfaceOk = scTex != nil && scFenceOk && scTex2 != nil && scInvalidated == 1 && scModeNative && scModeCpu && scHwIcdOk
+
+    // W8 (#15160): Verify capability-gated plugin WGSL shader quotas, NaN uniform sanitization, Power.KeepAwake, & native context menu
+    let plugNoCap = PluginShaderRegistry(hasCapability: false)
+    let plugWithCap = PluginShaderRegistry(hasCapability: true)
+    let pDenyNoCap = plugNoCap.admitShader(relativePath: "fx/glow.wgsl", wgslBytes: 1024, entryName: "fs_main") == 1
+    let pDenyTrav = plugWithCap.admitShader(relativePath: "../escape.wgsl", wgslBytes: 1024, entryName: "fs_main") == 2
+    let pDenyHuge = plugWithCap.admitShader(relativePath: "fx/huge.wgsl", wgslBytes: 70000, entryName: "fs_main") == 3
+    let pAllowOk = plugWithCap.admitShader(relativePath: "fx/glow.wgsl", wgslBytes: 2048, entryName: "fs_main") == 0
+    let pUni = plugWithCap.admitUniform(value: SIMD4<Float>(Float.nan, Float.infinity, -Float.infinity, 0.75))
+    let pUniOk = pUni.code == 0 && pUni.sanitized.x == 0.0 && pUni.sanitized.y == 0.0 && pUni.sanitized.z == 0.0 && abs(pUni.sanitized.w - 0.75) < 0.001
+    let platSvc = DesktopPlatformServices()
+    let keepAwakeAcquired = platSvc.setKeepAwake(true) && platSvc.isKeepingAwake
+    let keepAwakeReleased = platSvc.setKeepAwake(false) && !platSvc.isKeepingAwake
+    let ctxMenu = DesktopPlatformServices.buildContextMenu(hasSelection: true, onCopy: {}, onPaste: {}, onOpenFinder: {}, onOpenTerminal: {}, onExportRewind: {})
+    let pluginShaderAndPlatformOk = pDenyNoCap && pDenyTrav && pDenyHuge && pAllowOk && pUniOk && keepAwakeAcquired && keepAwakeReleased && ctxMenu.items.count >= 5
+
+    // W9 (#15160): Verify pixel-free Rewind ring + JSON export, disjoint <=8-leaf layer fold, PSIONIC_FRAME_LOG, & PSIONIC_DRIVE
+    let rwRec = RewindMotionRecorder(capacity: 16)
+    for fi in 0..<24 {
+        rwRec.record(frameSeq: UInt32(fi), elementId: 7, opacity: 0.9, rect: SIMD4<Float>(Float(fi * 4), 20, 120, 40))
+    }
+    let tmpRewindUrl = FileManager.default.temporaryDirectory.appendingPathComponent("psionic-rewind-\(ProcessInfo.processInfo.processIdentifier).json")
+    let tmpLogUrl = FileManager.default.temporaryDirectory.appendingPathComponent("psionic-framelog-\(ProcessInfo.processInfo.processIdentifier).jsonl")
+    defer {
+        try? FileManager.default.removeItem(at: tmpRewindUrl)
+        try? FileManager.default.removeItem(at: tmpLogUrl)
+    }
+    let rwExportOk = rwRec.count == 16 && rwRec.dropped == 8 && rwRec.latest(age: 0).frame_seq == 23 && rwRec.exportJson(to: tmpRewindUrl)
+    let profLogger = FrameProfilerLogger(path: tmpLogUrl.path)
+    profLogger.logFrame(seq: 1, cpuMs: 0.42, slabCount: 39, glyphCount: 1341, rewindDigest: rwRec.digestHex)
+    let frameLogOk = FileManager.default.fileExists(atPath: tmpLogUrl.path)
+    let disjointRects = [
+        cui3d_core_v4_t(x: 0, y: 0, z: 40, w: 40),
+        cui3d_core_v4_t(x: 50, y: 0, z: 40, w: 40),
+        cui3d_core_v4_t(x: 100, y: 0, z: 40, w: 40)
+    ]
+    let overlapRects = [
+        cui3d_core_v4_t(x: 0, y: 0, z: 40, w: 40),
+        cui3d_core_v4_t(x: 41, y: 0, z: 40, w: 40) // within 2*1.0px AA apron
+    ]
+    let foldOk = disjointRects.withUnsafeBufferPointer { cui3d_app_disjoint_layer_can_fold($0.baseAddress, $0.count) == 1 }
+        && overlapRects.withUnsafeBufferPointer { cui3d_app_disjoint_layer_can_fold($0.baseAddress, $0.count) == 0 }
+    let driveCmds = Data(#"[{"op":"draft","text":"drive-test"},{"op":"audit"}]"#.utf8)
+    let driveRes = PsionicDriveController.executeCommands(jsonData: driveCmds, renderer: r)
+    let driveOk = (driveRes?["ok"] as? Bool) == true && (driveRes?["executed"] as? Int) == 2 && ((driveRes?["auditIssues"] as? UInt32) ?? 1) == 0
+    let rewindDriveFoldOk = rwExportOk && frameLogOk && foldOk && driveOk
+
     // Restore Workbench frame so receipt telemetry reflects full Workbench counts
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
 
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk && selectionAndFindOk && virtTimelineOk && terminalCellArtOk && gpuProbeOk && liveWorkspaceOk
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk && selectionAndFindOk && virtTimelineOk && terminalCellArtOk && gpuProbeOk && liveWorkspaceOk && sidecarIoSurfaceOk && pluginShaderAndPlatformOk && rewindDriveFoldOk
     let receipt: [String: Any] = [
         "ok": ok,
         "clipboardAndSelectionVerified": clipboardSelectionOk,
@@ -1911,6 +2045,9 @@ private func runSelfTest(args: [String]) -> Int32 {
         "terminalCellArtVerified": terminalCellArtOk,
         "gpuProbeCrashRecoveryVerified": gpuProbeOk,
         "liveWorkspaceParityVerified": liveWorkspaceOk,
+        "sidecarIoSurfaceVerified": sidecarIoSurfaceOk,
+        "pluginShaderAndPlatformVerified": pluginShaderAndPlatformOk,
+        "rewindDriveAndDisjointFoldVerified": rewindDriveFoldOk,
         "slabV2PlanesVerified": slabV2PlanesOk,
         "frostShaderVerified": frostShaderOk,
         "drawBandsVerified": drawBandsOk,

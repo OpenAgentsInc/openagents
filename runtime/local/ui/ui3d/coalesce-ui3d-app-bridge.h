@@ -234,6 +234,43 @@ typedef struct {
     uint32_t durable_persisted;
 } cui3d_gpu_probe_state_t;
 
+// 24 B exact (ABI-identical to PluginShaderQuotaState in desktop_ext.coax, #15160 W8)
+typedef struct {
+    uint32_t has_capability;
+    uint32_t shader_count;
+    uint32_t uniform_count;
+    uint32_t window_effect_count;
+    uint32_t rejected_count;
+    uint32_t pad0;
+} cui3d_plugin_shader_quota_t;
+
+// 16 B exact (ABI-identical to SidecarSlot in desktop_ext.coax, #15160 W7)
+typedef struct {
+    uint32_t state;
+    uint32_t device_epoch;
+    uint32_t generation;
+    uint32_t pad0;
+} cui3d_sidecar_slot_t;
+
+// 32 B exact (ABI-identical to RewindSample in desktop_ext.coax, #15160 W9)
+typedef struct {
+    uint32_t frame_seq;
+    uint32_t element_id;
+    uint32_t opacity_u16_and_flags;
+    uint32_t pad0;
+    cui3d_core_v4_t rect;
+} cui3d_rewind_sample_t;
+
+// 24 B exact (ABI-identical to RewindRingHeader in desktop_ext.coax, #15160 W9)
+typedef struct {
+    uint32_t head;
+    uint32_t count;
+    uint32_t cap;
+    uint32_t dropped;
+    uint32_t digest_lo;
+    uint32_t digest_hi;
+} cui3d_rewind_ring_header_t;
+
 typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
 
 cui3d_app_state_t *cui3d_app_state_alloc(void);
@@ -371,6 +408,22 @@ cui3d_needs_gpu_verdict_t cui3d_app_classify_needs_gpu(uint32_t feature_mask);
 cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_launch(uint32_t saved_mode, uint32_t prev_marker_byte);
 cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_frame_settled(cui3d_gpu_probe_state_t st, uint32_t used_gpu, uint32_t db_durable);
 uint32_t cui3d_app_resolve_boot_renderer(uint32_t role, uint32_t feature_mask, cui3d_gpu_probe_state_t probe, uint32_t has_shared_device);
+
+// W7/W8/W9 (#15160): #authority desktop_ext.coax C11 bridge
+uint32_t cui3d_app_plugin_shader_admit(cui3d_plugin_shader_quota_t *st, uint32_t wgsl_bytes, uint32_t entry_len, const uint8_t *path, size_t path_len);
+uint32_t cui3d_app_plugin_uniform_admit(cui3d_plugin_shader_quota_t *st);
+cui3d_core_v4_t cui3d_app_plugin_uniform_sanitize(cui3d_core_v4_t u);
+uint32_t cui3d_app_sidecar_select_mode(uint32_t has_native_surface, uint32_t cpu_settled);
+uint32_t cui3d_app_sidecar_publish(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx, uint32_t device_epoch);
+uint32_t cui3d_app_sidecar_import(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx, uint32_t current_epoch);
+uint32_t cui3d_app_sidecar_retire(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx);
+uint32_t cui3d_app_sidecar_mark_frame_read(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx);
+uint32_t cui3d_app_sidecar_invalidate_device(cui3d_sidecar_slot_t *slots, size_t count, uint32_t new_epoch);
+uint32_t cui3d_app_sidecar_vulkan_icd_is_hardware(uint32_t is_lavapipe, uint32_t is_llvmpipe, uint32_t is_swiftshader, uint32_t has_device);
+uint32_t cui3d_app_rewind_init(cui3d_rewind_ring_header_t *hdr, uint32_t cap);
+uint32_t cui3d_app_rewind_push(cui3d_rewind_ring_header_t *hdr, cui3d_rewind_sample_t *ring, size_t ring_cap, cui3d_rewind_sample_t sample);
+cui3d_rewind_sample_t cui3d_app_rewind_get_age(cui3d_rewind_ring_header_t hdr, const cui3d_rewind_sample_t *ring, size_t ring_cap, uint32_t age_from_latest);
+uint32_t cui3d_app_disjoint_layer_can_fold(const cui3d_core_v4_t *rects, size_t count);
 
 #ifdef __cplusplus
 }

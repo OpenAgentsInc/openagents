@@ -44,6 +44,18 @@ _Static_assert(sizeof(coax_t_GpuProbeState) == 24, "coax_t_GpuProbeState == 24 B
 _Static_assert(offsetof(cui3d_gpu_probe_state_t, settled) == offsetof(coax_t_GpuProbeState, settled), "GpuProbeState.settled offset");
 _Static_assert(offsetof(cui3d_gpu_probe_state_t, crash_recovered) == offsetof(coax_t_GpuProbeState, crash_recovered), "GpuProbeState.crash_recovered offset");
 _Static_assert(offsetof(cui3d_gpu_probe_state_t, boot_marker_byte) == offsetof(coax_t_GpuProbeState, boot_marker_byte), "GpuProbeState.boot_marker_byte offset");
+_Static_assert(sizeof(cui3d_plugin_shader_quota_t) == 24, "cui3d_plugin_shader_quota_t == 24 B");
+_Static_assert(sizeof(coax_t_PluginShaderQuotaState) == 24, "coax_t_PluginShaderQuotaState == 24 B");
+_Static_assert(offsetof(cui3d_plugin_shader_quota_t, rejected_count) == offsetof(coax_t_PluginShaderQuotaState, rejected_count), "PluginShaderQuotaState.rejected_count offset");
+_Static_assert(sizeof(cui3d_sidecar_slot_t) == 16, "cui3d_sidecar_slot_t == 16 B");
+_Static_assert(sizeof(coax_t_SidecarSlot) == 16, "coax_t_SidecarSlot == 16 B");
+_Static_assert(offsetof(cui3d_sidecar_slot_t, generation) == offsetof(coax_t_SidecarSlot, generation), "SidecarSlot.generation offset");
+_Static_assert(sizeof(cui3d_rewind_sample_t) == 32, "cui3d_rewind_sample_t == 32 B");
+_Static_assert(sizeof(coax_t_RewindSample) == 32, "coax_t_RewindSample == 32 B");
+_Static_assert(offsetof(cui3d_rewind_sample_t, rect) == offsetof(coax_t_RewindSample, rect), "RewindSample.rect offset");
+_Static_assert(sizeof(cui3d_rewind_ring_header_t) == 24, "cui3d_rewind_ring_header_t == 24 B");
+_Static_assert(sizeof(coax_t_RewindRingHeader) == 24, "coax_t_RewindRingHeader == 24 B");
+_Static_assert(offsetof(cui3d_rewind_ring_header_t, digest_hi) == offsetof(coax_t_RewindRingHeader, digest_hi), "RewindRingHeader.digest_hi offset");
 
 struct cui3d_app_state_s {
     coax_t_Ui3dAppState inner;
@@ -374,4 +386,83 @@ uint32_t cui3d_app_resolve_boot_renderer(uint32_t role, uint32_t feature_mask, c
     coax_t_GpuProbeState cp;
     memcpy(&cp, &probe, sizeof(cp));
     return coalesce_resolve_boot_renderer(role, feature_mask, cp, has_shared_device);
+}
+
+uint32_t cui3d_app_plugin_shader_admit(cui3d_plugin_shader_quota_t *st, uint32_t wgsl_bytes, uint32_t entry_len, const uint8_t *path, size_t path_len) {
+    coax_v_t_PluginShaderQuotaState sv = {(coax_t_PluginShaderQuotaState *)st, st ? 1 : 0};
+    coax_rv_u8 pv = {path, (path && path_len > 0) ? (int64_t)path_len : 0};
+    return cui3d_desktop_app_plugin_shader_admit(sv, wgsl_bytes, entry_len, pv);
+}
+
+uint32_t cui3d_app_plugin_uniform_admit(cui3d_plugin_shader_quota_t *st) {
+    coax_v_t_PluginShaderQuotaState sv = {(coax_t_PluginShaderQuotaState *)st, st ? 1 : 0};
+    return cui3d_desktop_app_plugin_uniform_admit(sv);
+}
+
+cui3d_core_v4_t cui3d_app_plugin_uniform_sanitize(cui3d_core_v4_t u) {
+    coax_t_V4 cu = {u.x, u.y, u.z, u.w};
+    coax_t_V4 res = cui3d_desktop_app_plugin_uniform_sanitize(cu);
+    cui3d_core_v4_t out = {res.x, res.y, res.z, res.w};
+    return out;
+}
+
+uint32_t cui3d_app_sidecar_select_mode(uint32_t has_native_surface, uint32_t cpu_settled) {
+    return cui3d_desktop_app_sidecar_select_mode(has_native_surface, cpu_settled);
+}
+
+uint32_t cui3d_app_sidecar_publish(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx, uint32_t device_epoch) {
+    coax_v_t_SidecarSlot sv = {(coax_t_SidecarSlot *)slots, (slots && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_sidecar_publish(sv, idx, device_epoch);
+}
+
+uint32_t cui3d_app_sidecar_import(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx, uint32_t current_epoch) {
+    coax_v_t_SidecarSlot sv = {(coax_t_SidecarSlot *)slots, (slots && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_sidecar_import(sv, idx, current_epoch);
+}
+
+uint32_t cui3d_app_sidecar_retire(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx) {
+    coax_v_t_SidecarSlot sv = {(coax_t_SidecarSlot *)slots, (slots && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_sidecar_retire(sv, idx);
+}
+
+uint32_t cui3d_app_sidecar_mark_frame_read(cui3d_sidecar_slot_t *slots, size_t count, uint32_t idx) {
+    coax_v_t_SidecarSlot sv = {(coax_t_SidecarSlot *)slots, (slots && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_sidecar_mark_frame_read(sv, idx);
+}
+
+uint32_t cui3d_app_sidecar_invalidate_device(cui3d_sidecar_slot_t *slots, size_t count, uint32_t new_epoch) {
+    coax_v_t_SidecarSlot sv = {(coax_t_SidecarSlot *)slots, (slots && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_sidecar_invalidate_device(sv, new_epoch);
+}
+
+uint32_t cui3d_app_sidecar_vulkan_icd_is_hardware(uint32_t is_lavapipe, uint32_t is_llvmpipe, uint32_t is_swiftshader, uint32_t has_device) {
+    return cui3d_desktop_app_sidecar_vulkan_icd_is_hardware(is_lavapipe, is_llvmpipe, is_swiftshader, has_device);
+}
+
+uint32_t cui3d_app_rewind_init(cui3d_rewind_ring_header_t *hdr, uint32_t cap) {
+    coax_v_t_RewindRingHeader hv = {(coax_t_RewindRingHeader *)hdr, hdr ? 1 : 0};
+    return cui3d_desktop_app_rewind_init(hv, cap);
+}
+
+uint32_t cui3d_app_rewind_push(cui3d_rewind_ring_header_t *hdr, cui3d_rewind_sample_t *ring, size_t ring_cap, cui3d_rewind_sample_t sample) {
+    coax_v_t_RewindRingHeader hv = {(coax_t_RewindRingHeader *)hdr, hdr ? 1 : 0};
+    coax_v_t_RewindSample rv = {(coax_t_RewindSample *)ring, (ring && ring_cap > 0) ? (int64_t)ring_cap : 0};
+    coax_t_RewindSample cs;
+    memcpy(&cs, &sample, sizeof(cs));
+    return cui3d_desktop_app_rewind_push(hv, rv, cs);
+}
+
+cui3d_rewind_sample_t cui3d_app_rewind_get_age(cui3d_rewind_ring_header_t hdr, const cui3d_rewind_sample_t *ring, size_t ring_cap, uint32_t age_from_latest) {
+    coax_t_RewindRingHeader ch;
+    memcpy(&ch, &hdr, sizeof(ch));
+    coax_rv_t_RewindSample rv = {(const coax_t_RewindSample *)ring, (ring && ring_cap > 0) ? (int64_t)ring_cap : 0};
+    coax_t_RewindSample res = cui3d_desktop_app_rewind_get_age(ch, rv, age_from_latest);
+    cui3d_rewind_sample_t out;
+    memcpy(&out, &res, sizeof(out));
+    return out;
+}
+
+uint32_t cui3d_app_disjoint_layer_can_fold(const cui3d_core_v4_t *rects, size_t count) {
+    coax_rv_t_V4 rv = {(const coax_t_V4 *)rects, (rects && count > 0) ? (int64_t)count : 0};
+    return cui3d_desktop_app_disjoint_layer_can_fold(rv);
 }

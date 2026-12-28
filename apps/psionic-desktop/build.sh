@@ -252,6 +252,7 @@ swiftc -O -wmo -num-threads 8 \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/HttpBytePipe.swift" \
   "$macos_dir/Sources/PtyTerminalEngine.swift" \
+  "$macos_dir/Sources/DesktopExtensions.swift" \
   "$macos_dir/Sources/NativeAirlockAndEffects.swift" \
   "$macos_dir/Sources/MetalAppHost.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
@@ -267,6 +268,8 @@ swiftc -O -wmo -num-threads 8 \
   "$obj_dir/zeratul-jarvis-bridge.o" \
   -framework AppKit \
   -framework CryptoKit \
+  -framework IOKit \
+  -framework IOSurface \
   -framework Metal \
   -framework MetalKit \
   -framework CoreText \
