@@ -225,7 +225,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 }): Effect.Effect<ZeratulPreparedEngineRound | undefined> {
   return Effect.gen(function* () {
     const { host, controller, zeratulHooks, zeratulRound, round, toolMap } = input
-    if (host.depth > 0 || controller.getSystem2Escalations() > 0) {
+    const maxEscalationsPerTurn = 3
+    if (host.depth > 0 || controller.getSystem2Escalations() >= maxEscalationsPerTurn) {
       return undefined
     }
     const agentTool = (toolMap.get("agent") ??
@@ -237,10 +238,10 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       return undefined
     }
 
-    const effectivePolicy = delegationHost.store.getEffective().policy
-    const escalateHarnessName = effectivePolicy.defaults.escalateHarness.harness
-      .trim()
-      .toLowerCase()
+    const effectivePolicy =
+      delegationHost.getRuntimeEffectivePolicy?.() ?? delegationHost.store.getEffective().policy
+    const escalateTarget = effectivePolicy.defaults.escalateHarness
+    const escalateHarnessName = escalateTarget.harness.trim().toLowerCase()
     const canRouteOffLocal =
       escalateHarnessName !== "psionic-local" &&
       (effectivePolicy.guardrails.allowPaidCredits ||
@@ -253,7 +254,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       input.effectiveTurnBudgetMs !== undefined && input.effectiveTurnBudgetMs > 0
         ? input.effectiveTurnBudgetMs - (Date.now() - input.turnStartedAtMs)
         : undefined
-    if (remainingTurnMs !== undefined && remainingTurnMs < 40_000) {
+    if (remainingTurnMs !== undefined && remainingTurnMs < 30_000) {
       return undefined
     }
 
@@ -261,30 +262,47 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       roundIndex: round,
       routeDecision: zeratulRound.prep.routeDecision,
       elapsedFraction: input.roundElapsedFraction,
-      maxEscalationsPerTurn: 1
+      maxEscalationsPerTurn,
+      dayToDayHybridMode: true
     })
     if (!decision) {
       return undefined
     }
 
+    const useDeepCarbon =
+      decision.recommendedTier === "carbon" &&
+      (effectivePolicy.defaults.deepEscalateHarness !== undefined ||
+        escalateHarnessName === "psionic-cloud")
+    const selectedTarget = useDeepCarbon
+      ? (effectivePolicy.defaults.deepEscalateHarness ?? {
+          harness: escalateTarget.harness,
+          model: "google/gemini-4-carbon",
+          effort: "high" as const
+        })
+      : escalateTarget
+    const specialistModel =
+      selectedTarget.model && selectedTarget.model.trim().toLowerCase() !== "inherit"
+        ? selectedTarget.model.trim()
+        : undefined
+    const specialistEffort = selectedTarget.effort ?? decision.recommendedEffort ?? "high"
+
     input.emitChat(
       ChatTurnEvent.cases.SystemOneNotice.make({
         component: "zeratul:escalate",
-        summary: `${decision.trigger}: ${decision.reason}`,
+        summary: `${decision.trigger} -> ${specialistModel ?? selectedTarget.harness} (${specialistEffort}): ${decision.reason}`,
         latencyMs: decision.latencyMs,
         fallback: false
       })
     )
 
-    const specialistEffort = effectivePolicy.defaults.escalateHarness.effort ?? "low"
-
     const rawArgs = JSON.stringify({
-      description: `System-Two specialist (${decision.trigger})`,
+      description: `System-Two specialist (${decision.trigger}${specialistModel ? ` · ${specialistModel}` : ""})`,
       prompt: decision.scrubbedBrief,
       subagent_type: "general",
       tier: "escalate",
+      ...(specialistModel ? { model: specialistModel } : {}),
       reasoning_effort: specialistEffort,
-      max_turns: 28
+      max_turns: 80
     })
     const canonicalCallId = allocateSessionUniqueToolCallId(
       `call_zeratul_s2_${input.turnNumber}_${round + 1}`,
@@ -293,7 +311,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     )
     host.contentReplacementState.markSeenToolCallId(canonicalCallId)
     const callId = makeToolCallId(canonicalCallId)
-    const summaryText = `System-Two specialist (${decision.trigger})`
+    const summaryText = `System-Two specialist (${decision.trigger}${specialistModel ? ` · ${specialistModel}` : ""})`
 
     input.emitChat(
       ChatTurnEvent.cases.ToolCallStart.make({
@@ -307,8 +325,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const subagentTimeoutMs =
       remainingTurnMs !== undefined
-        ? Math.min(355_000, Math.max(45_000, remainingTurnMs - 30_000))
-        : 320_000
+        ? Math.min(600_000, Math.max(45_000, remainingTurnMs - 15_000))
+        : 600_000
     const subagentSignal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(subagentTimeoutMs)])
       : AbortSignal.timeout(subagentTimeoutMs)
@@ -354,6 +372,16 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
         preview: outcome.preview,
         ok: outcome.ok,
         durationMs
+      })
+    )
+    const modelTagMatch = /model="([^"]+)"/.exec(outcome.content)
+    const resolvedS2Model = modelTagMatch?.[1] ?? specialistModel ?? selectedTarget.harness
+    input.emitChat(
+      ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "zeratul:escalate_done",
+        summary: `ok=${outcome.ok} model=${resolvedS2Model} usd=${spentDelta.toFixed(6)} duration_ms=${durationMs}`,
+        latencyMs: durationMs,
+        fallback: !outcome.ok
       })
     )
 

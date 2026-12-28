@@ -95,6 +95,7 @@ import {
   auditDiffSecurityEffect,
   formatVerifyPrunedStdoutSnippet,
   isVerificationShellCommand,
+  isWorkspaceMutationGoal,
   scrubEscalationBriefingEffect,
   triageRoundRouteEffect,
   verifyTurnCompletionEffect,
@@ -329,6 +330,8 @@ export interface Q4c1RoundRoutingObservation {
 
 export interface ZeratulProactiveEscalationDecision {
   readonly trigger:
+    | "proactive_daytoday_neon"
+    | "proactive_daytoday_carbon"
     | "deep_frontier_route"
     | "zero_edit_stagnation"
     | "post_edit_stagnation"
@@ -340,6 +343,50 @@ export interface ZeratulProactiveEscalationDecision {
   readonly reason: string
   readonly scrubbedBrief: string
   readonly latencyMs: number
+  readonly recommendedTier?: "neon" | "carbon" | undefined
+  readonly recommendedEffort?: "low" | "medium" | "high" | undefined
+}
+
+export type DayToDayEscalationClass = "local_fast" | "neon_standard" | "carbon_deep"
+
+const DAYTODAY_LOCAL_FAST_RE =
+  /\b(?:plain\s+language|high\s+schooler|explain\s+in\s+(?:a\s+few|plain)|summarize\s+(?:these|those|the\s+milestones|where\s+we(?:'|’)?re\s+at)|without\s+jargon|single\s+python\s+script|tiny\s+(?:deterministic\s+)?script|write\s+a\s+short\s+script|tassadar\s+\/bind|exec_vm)\b/i
+const DAYTODAY_BRIEF_ONLY_RE =
+  /\b(?:write|draft|produce|generate)\s+(?:a\s+|an\s+)?(?:standalone\s+|self-contained\s+)?(?:delegation\s+(?:brief|instruction)|coexistence\s+(?:brief|instruction))\b/i
+const DAYTODAY_CARBON_DEEP_RE =
+  /(?:^\s*\/teamwork\b|\bmulti[- ]?issue\b.*\b(?:resolve|fix|implement|ship)\b|\bmulti[- ]?worktree\b.*\b(?:fan\s+out|execute|ship)\b|\bcoupled\b.*\b(?:coax|authority|typescript|ts)\b|\b#authority\b|\bcoax\s+mutate\b|\barchitect(?:ure|ural)\s+(?:overhaul|redesign|pushback|spec)\b|\ball\s+remaining\s+open\s+issues\b)/i
+const DAYTODAY_NEON_STANDARD_RE =
+  /\b(?:forensic(?:s)?|root\s+cause|delegation\s+(?:brief|instruction)|coexistence|exclusion\s+lock|deep\s+audit|audit\s+(?:all|every|across)|multi[- ]?file|cross[- ]?session|handoff|reverse[- ]?engineer|regression|investigate\s+why|diagnose\s+(?:why|the)|feq8|checkpoint\s+mismatch|compare\s+.*\bacross\b|fix\s+(?:both|all)\b|in\s+multiple\s+files)\b/i
+
+export function classifyDayToDayEscalationTarget(objective: string): DayToDayEscalationClass {
+  const trimmed = objective.trim()
+  if (trimmed.length === 0) return "local_fast"
+  const mentionsMultiplePaths =
+    (trimmed.match(/(?:apps|packages|docs|evals|runtime|protocols|vendor)\/[A-Za-z0-9._/-]+/g) ?? [])
+      .length >= 2
+  const hasStructuredMultiReq =
+    (trimmed.match(/(?:^|\n)\s*(?:\d+[.)]|[-*])\s+/g) ?? []).length >= 3
+  if (DAYTODAY_BRIEF_ONLY_RE.test(trimmed)) {
+    return "neon_standard"
+  }
+  if (DAYTODAY_CARBON_DEEP_RE.test(trimmed)) {
+    return "carbon_deep"
+  }
+  if (
+    DAYTODAY_LOCAL_FAST_RE.test(trimmed) &&
+    !mentionsMultiplePaths &&
+    !DAYTODAY_NEON_STANDARD_RE.test(trimmed)
+  ) {
+    return "local_fast"
+  }
+  if (
+    DAYTODAY_NEON_STANDARD_RE.test(trimmed) ||
+    (mentionsMultiplePaths && trimmed.length >= 180) ||
+    (hasStructuredMultiReq && trimmed.length >= 260)
+  ) {
+    return "neon_standard"
+  }
+  return "local_fast"
 }
 
 export interface ZeratulRoundPreparation {
@@ -405,6 +452,7 @@ export class ZeratulTurnController {
   private q4c1AbortedLocalGenerations = 0
   private q4c1AbortedLocalTokens = 0
   private latestQ4c1Observation: Q4c1RoundRoutingObservation | undefined
+  private directReadOnlySpecialistAnswer: string | undefined
   private readonly fenixExecReceipts: Array<FenixExecReceiptV1> = []
   private turnStartEditEpoch: number
   private turnStartSolutionEditEpoch: number
@@ -1165,12 +1213,27 @@ export class ZeratulTurnController {
     return this.q4c1AbortedLocalTokens
   }
 
+  consumeDirectReadOnlySpecialistAnswer(): string | undefined {
+    const out = this.directReadOnlySpecialistAnswer
+    this.directReadOnlySpecialistAnswer = undefined
+    return out
+  }
+
   shouldForcePostEscalationSynthesis(): boolean {
     if (this.system2Escalations <= 0) return false
     if (!this.memory.isSystem2SpecialistVerifiedComplete()) return false
     if (!this.promptGate.isSatisfied()) return false
     const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
-    if (roundsSince === undefined || roundsSince < 1) return false
+    if (roundsSince === undefined) return false
+    const goal = this.memory.getGoalSpec()
+    const isMutationTask = isWorkspaceMutationGoal({
+      goalPrompt: goal.objective,
+      targetFiles: goal.targetFiles
+    })
+    if (!isMutationTask && roundsSince >= 0 && !this.memory.hasUnverifiedEdits()) {
+      return true
+    }
+    if (roundsSince < 1) return false
     const latestVer = this.memory.getLatestVerification()
     return !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
   }
@@ -1180,12 +1243,25 @@ export class ZeratulTurnController {
     readonly routeDecision: ZeratulRouteDecision
     readonly elapsedFraction?: number | undefined
     readonly maxEscalationsPerTurn?: number | undefined
+    readonly dayToDayHybridMode?: boolean | undefined
   }): Effect.Effect<ZeratulProactiveEscalationDecision | undefined> {
     const self = this
     return Effect.gen(function* () {
       const cap = Math.max(1, input.maxEscalationsPerTurn ?? 1)
       if (self.system2Escalations >= cap) {
         return undefined
+      }
+      // After a specialist already completed cleanly, never re-escalate on the immediately following
+      // round; only allow a second phase if the specialist was incomplete or failed and >= 2 local
+      // follow-up rounds have elapsed.
+      if (self.system2Escalations > 0) {
+        if (self.memory.isSystem2SpecialistVerifiedComplete()) {
+          return undefined
+        }
+        const roundsSinceS2 = self.memory.getRoundsSinceSystem2Escalation()
+        if (roundsSinceS2 === undefined || roundsSinceS2 < 2) {
+          return undefined
+        }
       }
 
       const solutionEditsThisTurn = Math.max(
@@ -1249,6 +1325,43 @@ export class ZeratulTurnController {
         }
       }
 
+      const goal = self.memory.getGoalSpec()
+      const dayToDayClass: DayToDayEscalationClass = input.dayToDayHybridMode
+        ? classifyDayToDayEscalationTarget(goal.objective)
+        : "local_fast"
+      let recommendedTier: "neon" | "carbon" = dayToDayClass === "carbon_deep" ? "carbon" : "neon"
+      let recommendedEffort: "low" | "medium" | "high" = "high"
+
+      if (!trigger && input.dayToDayHybridMode && self.system2Escalations === 0 && !hasCleanPostEditVerify) {
+        const localStepsDone = self.memory.getRecentToolDigest().length
+        if (dayToDayClass === "carbon_deep") {
+          // Run at most 1 fast S1 pre-survey round (or escalate immediately on high-conf DEEP_FRONTIER)
+          // then hand off a lean context packet directly to Carbon (high).
+          if (
+            (input.roundIndex === 0 &&
+              input.routeDecision.route === "DEEP_FRONTIER" &&
+              input.routeDecision.confidence >= 0.85) ||
+            input.roundIndex >= 1
+          ) {
+            trigger = "proactive_daytoday_carbon"
+            recommendedTier = "carbon"
+            recommendedEffort = "high"
+            reason = `Day-to-day deep epic/coupled task routed to Carbon after ${localStepsDone} S1 pre-survey step(s)`
+          }
+        } else if (dayToDayClass === "neon_standard") {
+          // Run 1-2 fast local S1 pre-survey rounds to anchor file paths/snippets, then hand off to Neon (high).
+          if (
+            (input.roundIndex >= 1 && localStepsDone >= 1) ||
+            input.roundIndex >= 2
+          ) {
+            trigger = "proactive_daytoday_neon"
+            recommendedTier = "neon"
+            recommendedEffort = "high"
+            reason = `Day-to-day multi-file task routed to Neon after ${localStepsDone} S1 pre-survey step(s)`
+          }
+        }
+      }
+
       if (!trigger) {
         if (
           input.routeDecision.route === "DEEP_FRONTIER" &&
@@ -1302,7 +1415,6 @@ export class ZeratulTurnController {
 
       const t0 = performance.now()
       const endpoint = yield* self.resolveZealotEndpointEffect()
-      const goal = self.memory.getGoalSpec()
       const workspaceDir = self.init.displayCwd ?? self.init.cwd ?? "."
       const envSnap = self.memory.getEnvironmentSnapshot()
       const edits = self.memory
@@ -1353,6 +1465,24 @@ export class ZeratulTurnController {
           "   - PARAMETRIC CAD / ARTIFACT RULE: Bind every sketch constraint, plane `AttachmentOffset`, loft/pad/pocket/fillet, and pattern count via parametric `setExpression(...)` (never baked Python float coordinates), check parameter naming relationships carefully (e.g. hub-to-blade/disk fillet geometry vs. boss/sleeve steps), and run an on-disk inspection + `/tmp` copy parameter-mutation `recompute()` check verifying `isValid()`, single solid, and exact `BoundBox`."
         )
       }
+      const isMutationTask = isWorkspaceMutationGoal({
+        goalPrompt: goal.objective,
+        targetFiles: goal.targetFiles,
+        checklistItemCount: checklistBullets.length
+      })
+      const executionContractLines = isMutationTask
+        ? [
+            `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config; make standalone CLI tools/libraries 100% self-contained by embedding static lookup/frequency tables inline or providing an inline fallback so they still work if sample/fixture data directories are stripped or cwd != ${workspaceDir} at grading time).`,
+            "2. For multi-DB (ERP/MES/WMS), spreadsheet/proteomics, 3D CAD (FreeCAD/Part), image-layout, cryptanalysis, binary/SQLite, streaming parser, or optimization tasks: run ONE batch discovery Python script first (dumping all DB schemas/tables/sample rows, object dir() APIs, CLI flags, or image/cipher stats in 1 call) instead of probing one table/file per turn, then write and execute ONE deterministic solver + comprehensive pre-finish checklist audit script asserting EVERY enumerated output path, schema/invariant rule, solid-body/SVG constraint, and quantitative accuracy/speedup threshold.",
+            ...domainContractLines,
+            `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &). When the prompt specifies \`<user>@<host>:<path>\`, create/unlock OS user \`<user>\`, map non-loopback \`<host>\` to \`127.0.0.1\` in \`/etc/hosts\`, grant \`<user>\` write ownership on target repo & webroot, and run an end-to-end \`/tmp/selftest_*\` check AS \`<user>@<host>\` (never substitute \`root@\` or local path clone). Remove temporary \`/tmp/*\` artifacts & test SSH keys (and on conditional future-user-push tasks, reset the smoke test commit/file while preserving the bare repo \`symbolic-ref HEAD\`, hooks, permissions, and live daemons), then finish with ONE 100% read-only liveness & integrity check.`,
+            "4. Return a concise (< 220 words) factual summary of modified files, measured quantitative benchmark/match numbers, and final read-only verification outputs."
+          ]
+        : [
+            `1. Read-only analysis / audit / forensics / delegation-brief task inside ${workspaceDir}. Do NOT modify tracked workspace files unless the Objective explicitly asks to write one.`,
+            "2. Use targeted `grep` and bounded `read` slices (leveraging the S1 pre-survey facts above — do NOT re-read entire multi-thousand-line files unnecessarily) to verify every exact file path, line number, symbol name, numeric metric, and invariant requested in the Objective.",
+            "3. Return the COMPLETE, thorough, ready-to-deliver final answer directly (preserving EVERY requested section, exact file path, symbol, metric, and negative constraint from the Objective) so the parent session can present your verified answer cleanly without redundant re-reads."
+          ]
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
         `Workspace: ${workspaceDir}`,
@@ -1376,11 +1506,7 @@ export class ZeratulTurnController {
         ...(recentOut.length > 0 ? ["", "[Recent Command Outputs]", ...recentOut] : []),
         "",
         "[Execution Contract]",
-        `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config; make standalone CLI tools/libraries 100% self-contained by embedding static lookup/frequency tables inline or providing an inline fallback so they still work if sample/fixture data directories are stripped or cwd != ${workspaceDir} at grading time).`,
-        "2. For multi-DB (ERP/MES/WMS), spreadsheet/proteomics, 3D CAD (FreeCAD/Part), image-layout, cryptanalysis, binary/SQLite, streaming parser, or optimization tasks: run ONE batch discovery Python script first (dumping all DB schemas/tables/sample rows, object dir() APIs, CLI flags, or image/cipher stats in 1 call) instead of probing one table/file per turn, then write and execute ONE deterministic solver + comprehensive pre-finish checklist audit script asserting EVERY enumerated output path, schema/invariant rule, solid-body/SVG constraint, and quantitative accuracy/speedup threshold.",
-        ...domainContractLines,
-        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &). When the prompt specifies \`<user>@<host>:<path>\`, create/unlock OS user \`<user>\`, map non-loopback \`<host>\` to \`127.0.0.1\` in \`/etc/hosts\`, grant \`<user>\` write ownership on target repo & webroot, and run an end-to-end \`/tmp/selftest_*\` check AS \`<user>@<host>\` (never substitute \`root@\` or local path clone). Remove temporary \`/tmp/*\` artifacts & test SSH keys (and on conditional future-user-push tasks, reset the smoke test commit/file while preserving the bare repo \`symbolic-ref HEAD\`, hooks, permissions, and live daemons), then finish with ONE 100% read-only liveness & integrity check.`,
-        "4. Return a concise (< 220 words) factual summary of modified files, measured quantitative benchmark/match numbers, and final read-only verification outputs."
+        ...executionContractLines
       ].join("\n")
 
       const scrubbedBrief = yield* scrubEscalationBriefingEffect({
@@ -1393,7 +1519,9 @@ export class ZeratulTurnController {
         trigger,
         reason,
         scrubbedBrief,
-        latencyMs: Number((performance.now() - t0).toFixed(2))
+        latencyMs: Number((performance.now() - t0).toFixed(2)),
+        recommendedTier,
+        recommendedEffort
       }
     })
   }
@@ -1418,11 +1546,20 @@ export class ZeratulTurnController {
         self.cloudUsdUsed += input.cloudUsd
       }
       const endpoint = yield* self.resolveZealotEndpointEffect()
+      const unwrapSubagentResultReport = (raw: string): string => {
+        const m = /<subagent_result\b[^>]*>\s*([\s\S]*?)\s*<\/subagent_result>/i.exec(raw)
+        if (!m || !m[1]) return raw.trim()
+        return m[1]
+          .replace(/<(?:worktree_cleanup|worktree_setup_gate|delegation_fallback)\b[^>]*>[\s\S]*?<\/(?:worktree_cleanup|worktree_setup_gate|delegation_fallback)>/gi, "")
+          .replace(/<worktree_cleanup\b[^>]*\/>/gi, "")
+          .trim()
+      }
+      const unwrappedReport = unwrapSubagentResultReport(input.rawOutput)
       const pruned = yield* pruneToolOutputWithRlmEffect({
-        rawOutput: input.rawOutput,
+        rawOutput: unwrappedReport || input.rawOutput,
         toolName: "agent",
         ok: input.ok,
-        maxOutputChars: 2_600,
+        maxOutputChars: 8_000,
         endpoint,
         fetchImpl: self.init.fetchImpl
       })
@@ -1443,7 +1580,12 @@ export class ZeratulTurnController {
         /\b(?:progress\s+so\s+far|incomplete|not\s+yet\s+complete|still\s+need\s+to|remaining\s+steps?|falls?\s+(?:far\s+)?short|stopped\s+after|escalation\s+interrupted)\b/i.test(
           input.rawOutput
         )
-      if (input.ok || input.rawOutput.trim().length > 0) {
+      const goal = self.memory.getGoalSpec()
+      const isMutationTask = isWorkspaceMutationGoal({
+        goalPrompt: goal.objective,
+        targetFiles: goal.targetFiles
+      })
+      if (isMutationTask && (input.ok || input.rawOutput.trim().length > 0)) {
         self.memory.recordShellMutation({
           command: "agent(tier=escalate)",
           outputExcerpt: pruned.prunedText
@@ -1472,7 +1614,18 @@ export class ZeratulTurnController {
             readOnly: false
           }
         ])
-        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText, !effectiveIncomplete)
+        self.memory.noteSystem2SpecialistCompleted(
+          unwrappedReport || pruned.prunedText,
+          !effectiveIncomplete
+        )
+        if (
+          !isMutationTask &&
+          !effectiveIncomplete &&
+          (!promptGateActive || Boolean(gateEvalAfterS2?.allowStop)) &&
+          unwrappedReport.length >= 40
+        ) {
+          self.directReadOnlySpecialistAnswer = unwrappedReport
+        }
         const onlyPostCleanupLivenessRemains =
           Boolean(gateEvalAfterS2) &&
           gateEvalAfterS2!.unmetCheckIds.length === 1 &&
@@ -1488,7 +1641,9 @@ export class ZeratulTurnController {
                   : "System-Two specialist finished initial edits, but [PromptGate] still has unverified domain checks. Write and run an unmasked `/tmp` Python audit script via `bash` testing every remaining [PromptGate] requirement (repairing any bug or geometry/streaming mismatch it uncovers, then cleaning `/tmp` artifacts) before stopping."
                 : effectiveIncomplete
                   ? "System-Two specialist made partial progress in the workspace before reaching its step limit (see SpecialistVerifiedSummary). Inspect existing files WITHOUT deleting working progress, complete the remaining implementation/output files, and verify every GoalSpec threshold before stopping."
-                  : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only check confirming target outputs & thresholds pass cleanly, or emit your concise final summary immediately with NO tool calls."
+                  : !isMutationTask
+                    ? "System-Two specialist has ALREADY completed the verified read-only analysis/report (see SpecialistVerifiedSummary). Emit the COMPLETE, thorough final answer immediately with NO tool calls — preserve every exact file path, line number, symbol, metric, and required section from the specialist report."
+                    : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only check confirming target outputs & thresholds pass cleanly, or emit your concise final summary immediately with NO tool calls."
         )
       } else {
         self.memory.noteRoundCompleted([

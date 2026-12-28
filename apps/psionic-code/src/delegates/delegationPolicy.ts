@@ -47,6 +47,10 @@ export const UPDATE_DELEGATION_POLICY_TOOL_NAME = "update_delegation_policy" as 
 export const MAX_DELEGATION_STATEMENT_CHARS = 1_500
 export const DEFAULT_PAID_SESSION_CAP_USD = 5.0
 export const DEFAULT_PAID_SUBAGENT_CAP_USD = 1.5
+export const DEFAULT_HYBRID_CLOUD_SESSION_CAP_USD = 25.0
+export const DEFAULT_HYBRID_CLOUD_SUBAGENT_CAP_USD = 6.0
+export const DEFAULT_ZERATUL_ESCALATE_MODEL = "google/gemini-4-neon"
+export const DEFAULT_ZERATUL_DEEP_ESCALATE_MODEL = "google/gemini-4-carbon"
 
 export const DelegationPolicyScope = Schema.Literals(["user", "project", "session"])
 export type DelegationPolicyScope = typeof DelegationPolicyScope.Type
@@ -78,6 +82,7 @@ export const DelegationDefaults = Schema.Struct({
   easyHarness: SubagentHarnessTarget,
   standardHarness: Schema.optionalKey(SubagentHarnessTarget),
   escalateHarness: SubagentHarnessTarget,
+  deepEscalateHarness: Schema.optionalKey(SubagentHarnessTarget),
   fallbackChain: Schema.Array(SubagentHarnessTarget)
 })
 export type DelegationDefaults = typeof DelegationDefaults.Type
@@ -337,6 +342,9 @@ export function applyManagedDelegationCeiling(
         ? { standardHarness: filterTarget(policy.defaults.standardHarness) }
         : {}),
       escalateHarness: filterTarget(policy.defaults.escalateHarness),
+      ...(policy.defaults.deepEscalateHarness
+        ? { deepEscalateHarness: filterTarget(policy.defaults.deepEscalateHarness) }
+        : {}),
       fallbackChain
     },
     guardrails: {
@@ -360,6 +368,108 @@ export interface EffectiveDelegationPolicySnapshot {
     readonly session?: DelegationPolicy | undefined
     readonly managed?: DelegationManagedCeiling | undefined
   }
+}
+
+export interface AuthenticatedCloudDefaultPolicyInput {
+  readonly snapshot: EffectiveDelegationPolicySnapshot
+  readonly hasCloudAuth: boolean
+  readonly mode: string
+  readonly parentProvider: string
+  readonly parentModel: string
+}
+
+function isZeratulOrPq4aModel(model: string): boolean {
+  const lower = model.trim().toLowerCase()
+  return (
+    lower === "psionic/zeratul" ||
+    lower === "zeratul" ||
+    lower === "pq4a" ||
+    lower === "local/pq4a" ||
+    lower === "openagents/pq4a" ||
+    lower.includes("pq4a") ||
+    lower.includes("qwen4-35b")
+  )
+}
+
+/**
+ * Derive the live runtime effective delegation policy when no user/project/session override
+ * has been customized yet (`activeScope === "default"`).
+ *
+ * - Offline / `--mode local` / unauthenticated / enterprise-blocked sessions remain strictly
+ *   fail-closed (`psionic-local`, `allowPaidCredits: false`).
+ * - Authenticated OpenAgents Cloud sessions (including Zeratul running System 1 on local Metal
+ *   or Cloud TEE `openagents/pq4a`) automatically unlock hybrid System-2 escalation to
+ *   `google/gemini-4-neon` (high) and deep escalation to `google/gemini-4-carbon` (high) via
+ *   `https://openagents.com/api/v1`, strictly clamped by any enterprise managed ceiling.
+ */
+export function buildAuthenticatedCloudDefaultDelegationPolicy(
+  input: AuthenticatedCloudDefaultPolicyInput
+): DelegationPolicy {
+  const { snapshot, hasCloudAuth, mode, parentProvider, parentModel } = input
+  if (snapshot.activeScope !== "default") {
+    return snapshot.policy
+  }
+  const managed = snapshot.layers.managed
+  if (managed?.allowPaidCredits === false) {
+    return snapshot.policy
+  }
+  const parentIsAlreadyCloud = parentProvider === "openagents" || mode === "cloud"
+  const canUseCloudHybrid = hasCloudAuth && mode !== "local"
+  if (!parentIsAlreadyCloud && !canUseCloudHybrid) {
+    return snapshot.policy
+  }
+
+  const parentIsZeratulSystem1 = isZeratulOrPq4aModel(parentModel)
+  const useCloudForEasy = parentIsAlreadyCloud && !parentIsZeratulSystem1
+  const escalateModel = useCloudForEasy ? parentModel : DEFAULT_ZERATUL_ESCALATE_MODEL
+  const deepEscalateModel =
+    useCloudForEasy && parentModel.toLowerCase().includes("carbon")
+      ? parentModel
+      : DEFAULT_ZERATUL_DEEP_ESCALATE_MODEL
+
+  const hybridPolicy: DelegationPolicy = {
+    ...snapshot.policy,
+    statement: parentIsZeratulSystem1
+      ? "Run fast local System-1 pre-survey and simple tasks on PQ4A/Zealot/Tassadar ($0.00); escalate complex multi-file forensics, audits, and debugging to Gemini 4 Neon (high) and multi-issue epics or deep coupled refactors to Gemini 4 Carbon (high) via OpenAgents Cloud."
+      : snapshot.policy.statement,
+    defaults: {
+      ...snapshot.policy.defaults,
+      easyHarness: useCloudForEasy
+        ? { harness: "psionic-cloud", model: parentModel }
+        : snapshot.policy.defaults.easyHarness,
+      ...(useCloudForEasy
+        ? { standardHarness: { harness: "psionic-cloud", model: parentModel } }
+        : {}),
+      escalateHarness: {
+        harness: "psionic-cloud",
+        model: escalateModel,
+        effort: "high"
+      },
+      deepEscalateHarness: {
+        harness: "psionic-cloud",
+        model: deepEscalateModel,
+        effort: "high"
+      },
+      fallbackChain: [
+        { harness: "psionic-cloud", model: escalateModel, effort: "high" },
+        { harness: "psionic-local", model: "inherit" }
+      ]
+    },
+    guardrails: {
+      ...snapshot.policy.guardrails,
+      allowPaidCredits: true,
+      maxSessionSpendUsd: Math.max(
+        snapshot.policy.guardrails.maxSessionSpendUsd ?? 0,
+        DEFAULT_HYBRID_CLOUD_SESSION_CAP_USD
+      ),
+      maxSubagentSpendUsd: Math.max(
+        snapshot.policy.guardrails.maxSubagentSpendUsd ?? 0,
+        DEFAULT_HYBRID_CLOUD_SUBAGENT_CAP_USD
+      ),
+      confirmBeforePaidEscalation: "never"
+    }
+  }
+  return applyManagedDelegationCeiling(hybridPolicy, managed)
 }
 
 export interface DelegationPolicyStoreOptions {
@@ -493,6 +603,11 @@ export class DelegationPolicyStore {
           ? { standardHarness: base.defaults.standardHarness }
           : {}),
       escalateHarness: patch.defaults?.escalateHarness ?? base.defaults.escalateHarness,
+      ...(patch.defaults?.deepEscalateHarness !== undefined
+        ? { deepEscalateHarness: patch.defaults.deepEscalateHarness }
+        : base.defaults.deepEscalateHarness !== undefined
+          ? { deepEscalateHarness: base.defaults.deepEscalateHarness }
+          : {}),
       fallbackChain:
         patch.defaults?.fallbackChain && patch.defaults.fallbackChain.length > 0
           ? [...patch.defaults.fallbackChain]
@@ -679,6 +794,7 @@ const UpdateDelegationPolicyArgsSchema = Schema.Struct({
       easyHarness: Schema.optionalKey(SubagentHarnessTarget),
       standardHarness: Schema.optionalKey(SubagentHarnessTarget),
       escalateHarness: Schema.optionalKey(SubagentHarnessTarget),
+      deepEscalateHarness: Schema.optionalKey(SubagentHarnessTarget),
       fallbackChain: Schema.optionalKey(Schema.Array(SubagentHarnessTarget))
     })
   ),

@@ -38,6 +38,7 @@ import type {
 } from "../chat/subagentHarnesses.ts"
 import type {
   DelegationManagedCeiling,
+  DelegationPolicy,
   DelegationPolicyStore
 } from "../chat/delegationPolicy.ts"
 import type { SessionTranscriptWriter } from "../chat/transcript.ts"
@@ -149,6 +150,7 @@ export type SessionDelegationDispatchOutcome =
 
 export interface SessionDelegationHost {
   readonly store: DelegationPolicyStore
+  readonly getRuntimeEffectivePolicy?: (() => DelegationPolicy) | undefined
   readonly getPolicyTools: () => ReadonlyArray<WorkspaceTool>
   readonly formatPromptSection: () => string
   readonly refreshAvailabilities: () => Effect.Effect<ReadonlyArray<SubagentHarnessAvailability>>

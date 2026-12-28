@@ -201,6 +201,8 @@ export {
   recordSessionZeratulStatusSummary,
   getLatestSessionZeratulStatusSummary,
   ZeratulTurnController,
+  classifyDayToDayEscalationTarget,
+  type DayToDayEscalationClass,
   type Q4c1DroppedRouteMassObservation,
   type Q4c1RoundRoutingObservation,
   type ZeratulProactiveEscalationDecision,

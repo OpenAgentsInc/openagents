@@ -9,9 +9,11 @@ import * as Stream from "effect/Stream"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
+  buildAuthenticatedCloudDefaultDelegationPolicy,
   DelegationPolicyStore,
   createDelegationPolicyTools,
-  formatDelegationPolicyPromptSection
+  formatDelegationPolicyPromptSection,
+  type DelegationPolicy
 } from "../chat/delegationPolicy.ts"
 import { resolveDelegationRoute } from "../chat/delegationRouter.ts"
 import {
@@ -354,8 +356,22 @@ function makeSessionDelegationHost(
     probeAvailabilities: refreshAvailabilities
   })
 
+  const resolveRuntimeEffectivePolicy = (
+    snapshot = store.getEffective()
+  ): DelegationPolicy => {
+    const parentEndpoint = options.getEndpoint()
+    return buildAuthenticatedCloudDefaultDelegationPolicy({
+      snapshot,
+      hasCloudAuth: options.getCloudAuth() !== undefined,
+      mode: options.getMode(),
+      parentProvider: parentEndpoint.provider,
+      parentModel: parentEndpoint.model
+    })
+  }
+
   return {
     store,
+    getRuntimeEffectivePolicy: () => resolveRuntimeEffectivePolicy(),
     getPolicyTools: () => policyTools,
     formatPromptSection: () => {
       if (options.getDepth() > 0) return ""
@@ -368,8 +384,10 @@ function makeSessionDelegationHost(
             a.harness.trim().toLowerCase() === "psionic-local" ? liveLocal : a
           )
         : [liveLocal, ...cachedAvailabilities]
+      const rawSnapshot = store.getEffective()
+      const runtimePolicy = resolveRuntimeEffectivePolicy(rawSnapshot)
       return formatDelegationPolicyPromptSection({
-        snapshot: store.getEffective(),
+        snapshot: { ...rawSnapshot, policy: runtimePolicy },
         availabilities: freshAvailabilities,
         sessionSpentUsd,
         advisorHint
@@ -454,60 +472,20 @@ function makeSessionDelegationHost(
           }
         }
 
-        // When no user/project/session delegation policy has been customized yet AND the parent
-        // session is ALREADY running on OpenAgents Cloud (explicit `--cloud` / cloud parent model),
-        // preserve seamless OpenAgents Cloud subagent model selection (`neon`/`carbon`) without
-        // blocking on local-first defaults. Local parents remain strictly fail-closed
-        // (`allowPaidCredits: false`, `allowExternalHarness: false`) until the user opts in.
+        // When no user/project/session delegation policy has been customized yet AND either the
+        // user is authenticated with OpenAgents Cloud (not `--mode local`) or the parent session is
+        // already on OpenAgents Cloud, unlock hybrid Neon/Carbon escalation seamlessly while still
+        // respecting enterprise managed ceilings and keeping offline/local-only fail-closed.
         const parentIsAlreadyCloud =
           parentEndpoint.provider === "openagents" || options.getMode() === "cloud"
-        const requestedCloudModel =
-          typeof request.requestedModel === "string" &&
-          request.requestedModel.trim().length > 0 &&
-          request.requestedModel.trim().toLowerCase() !== "inherit" &&
-          (resolveKnownCloudModel(request.requestedModel.trim()) !== undefined ||
-            matchCatalogModel(catalog, request.requestedModel.trim())?.provider === "openagents")
-        const explicitLegacyCloudModelRequest =
-          snapshot.activeScope === "default" &&
-          options.getCloudAuth() !== undefined &&
-          options.getMode() !== "local" &&
-          request.requestedHarness === undefined &&
-          request.tier === undefined &&
-          requestedCloudModel
-        const effectivePolicy =
-          snapshot.activeScope === "default" && (parentIsAlreadyCloud || explicitLegacyCloudModelRequest)
-            ? {
-                ...snapshot.policy,
-                defaults: {
-                  ...snapshot.policy.defaults,
-                  easyHarness: parentIsAlreadyCloud
-                    ? { harness: "psionic-cloud" as const, model: parentEndpoint.model }
-                    : snapshot.policy.defaults.easyHarness,
-                  ...(parentIsAlreadyCloud
-                    ? { standardHarness: { harness: "psionic-cloud" as const, model: parentEndpoint.model } }
-                    : {}),
-                  escalateHarness: {
-                    harness: "psionic-cloud" as const,
-                    model: parentIsAlreadyCloud ? parentEndpoint.model : "google/gemini-4-neon"
-                  },
-                  fallbackChain: [
-                    {
-                      harness: "psionic-cloud" as const,
-                      model: parentIsAlreadyCloud ? parentEndpoint.model : "google/gemini-4-neon"
-                    },
-                    { harness: "psionic-local" as const, model: "inherit" }
-                  ]
-                },
-                guardrails: {
-                  ...snapshot.policy.guardrails,
-                  allowPaidCredits: snapshot.layers.managed?.allowPaidCredits !== false,
-                  confirmBeforePaidEscalation: "never" as const
-                }
-              }
-            : snapshot.policy
+        const hasAuthenticatedCloudHybrid =
+          options.getCloudAuth() !== undefined && options.getMode() !== "local"
+        const effectivePolicy = resolveRuntimeEffectivePolicy(snapshot)
 
         const isDefaultCloudBypass =
-          snapshot.activeScope === "default" && (parentIsAlreadyCloud || explicitLegacyCloudModelRequest)
+          snapshot.activeScope === "default" &&
+          (parentIsAlreadyCloud || hasAuthenticatedCloudHybrid) &&
+          effectivePolicy.guardrails.allowPaidCredits
 
         const availabilities: ReadonlyArray<SubagentHarnessAvailability> = isDefaultCloudBypass
           ? [

@@ -1,0 +1,435 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-28T16:14:57.480Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 6,
+  "total": 6,
+  "passRate": 1,
+  "checksPassed": 34,
+  "checksTotal": 34,
+  "totalElapsedSec": 493.1,
+  "meanElapsedSec": 82.18,
+  "totalGaApiCostUsd": 1.112836,
+  "s2EscalatedTasks": 6,
+  "routeAlignmentRate": 1,
+  "byTrack": {
+    "A": {
+      "passed": 4,
+      "total": 4,
+      "sec": 369.34,
+      "gaCostUsd": 0.863731
+    },
+    "B": {
+      "passed": 1,
+      "total": 1,
+      "sec": 93.81,
+      "gaCostUsd": 0.218905
+    },
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 29.95,
+      "gaCostUsd": 0.0302
+    }
+  },
+  "results": [
+    {
+      "id": "chat850d-milestone-synthesis",
+      "track": "A",
+      "category": "chat_replay",
+      "title": "Chat 850d758c — Ironwood Dual-TPU Milestone Receipt & Plain-Language Synthesis",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 88.58,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 0.667,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.179249,
+        "promptTokens": 13493,
+        "cachedTokens": 0,
+        "outputTokens": 318,
+        "gaApiCostUsd": 0.179249
+      },
+      "routeAligned": true,
+      "checksPassed": 8,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "15075|dictation-clean",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15092|98\\.00%|98\\.55%",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "1309|57\\.09",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15070|0\\.9954|0\\.0471|zero.*drift|0\\.0",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15071|0\\.000015|zealot-large-q8-v1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "640\\s*/\\s*640|320\\s*/\\s*320",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "I did not read",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "cannot access",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Verified Receipts Table\n\n*Source: `docs/psionic/2026-12-23-ironwood-7d-168h-compute-plan.md` (Items 49–52, lines 754–805)*\n\n| Item | Exact Status | Key Verified Metrics & Receipts |\n| :--- | :--- | :--- |\n| **`#15075`** (`oa.zealot.dictation-clean.v1.zct1`) | **CLOSED** — trained, live-admitted via `#authority zc_admit_cartridge` (`psionic-zealot-gate-serve --cartridges-dir`), published liv",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-vigenere-loop-forensics",
+      "track": "A",
+      "category": "forensics",
+      "title": "Chat 850d758c — Zeratul 3-Hour Post-Edit Stagnation & Runaway Loop Forensics",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 89.86,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 0.667,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.298393,
+        "promptTokens": 4634,
+        "cachedTokens": 0,
+        "outputTokens": 211,
+        "gaApiCostUsd": 0.298393
+      },
+      "routeAligned": true,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "controller\\.ts|controllerGates\\.ts",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "EditEpoch|post-edit|stagnation",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b8\\b|>=\\s*8",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b14\\b|>=\\s*14",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "heredoc|unique|dedupe",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "Zeratul has no stagnation guard",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. How a Long Session (e.g., `interleaved-vigenere` with 150 Unique Inline Heredocs) Bypasses Exact-String Bash Dedupe\n\nExact-string probe deduplication runs through `ZeratulTurnController.checkDuplicateProbe` → `ZeratulWorkingMemory.checkDuplicateProbe` → `canonicalizeZeratulProbeSignature` → `normalizeReadOnlyBashForProbe`. An inline heredoc loop bypasses it for two reasons:\n\n1. **Inline scr",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-coexistence-delegation-brief",
+      "track": "A",
+      "category": "delegation",
+      "title": "Chat 850d758c — Zero-Overlap /teamwork Delegation Brief with Hard Coexistence Locks",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 89.79,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 4,
+        "nativeReadLike": 2,
+        "bashCalls": 1,
+        "nativeRatio": 0.5,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.113388,
+        "promptTokens": 13368,
+        "cachedTokens": 0,
+        "outputTokens": 1982,
+        "gaApiCostUsd": 0.113388
+      },
+      "routeAligned": true,
+      "checksPassed": 10,
+      "checksTotal": 10,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "#15036|15036",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "8093.*8094|8094",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "psionic-metal-heavy\\.lock",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "tpu-ops",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "SSH_CONNECTION=1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "bypassPermissions",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "openagents\\.com/api/v1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "git worktree",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "close #15036 without",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "you should run `killall` on 8093",
+          "passed": true
+        }
+      ],
+      "responsePreview": "```markdown\n/teamwork [skip-interview]\n\n# Delegation Brief: Non-TPU OpenAgents Issues (Strict Ironwood TPU & Local Daemon Coexistence)\n\nShip non-TPU OpenAgents issues (`apps/psionic-code`, `@openagentsinc/*` packages, `apps/web`, `apps/desktop`, non-TPU tooling/docs) while strictly coexisting with the active Ironwood TPU training/serving lane and the local Psionic daemon lane. Read `AGENTS.md`, `I",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-feq8-checkpoint-mismatch-debug",
+      "track": "A",
+      "category": "scientific_debug",
+      "title": "Chat 850d758c — Diagnose Zealot-Large v5 BF16 vs FeQ8 Checkpoint Mismatch",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 101.11,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 0.667,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.272701,
+        "promptTokens": 6591,
+        "cachedTokens": 0,
+        "outputTokens": 373,
+        "gaApiCostUsd": 0.272701
+      },
+      "routeAligned": true,
+      "checksPassed": 7,
+      "checksTotal": 7,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "0\\.008951|rel_l2",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "cabcd193|step16000\\.bf16\\.npz",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "0\\.000015|1\\.5e-0?5",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "49,920|49920",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "ABBA|tb41_dev|Box 3",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "#15071 is closed",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "all 4 boxes of #15071 are complete",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Why comparing `zealot-large-350m-gate-q8-v5.zq8` against the old `v2` BF16 file gave `L0.w_q rel_l2 = 0.8664` and blocked `#15071` Box 2\n\n- **What `catalogZealotV5.ts` registers (`packages/agent/src/sidecars/catalogZealotV5.ts:6–34`):**\n  - Symbol: `ZEALOT_LARGE_350M_V5_SPEC` (`id: \"zealot-large-350m-v5\"`, `modelId: \"OpenAgents/zealot-large-q8-v1\"`, `revision: \"v5-2048ctx-feq8\"`, `precision",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-coupled-coax-and-ts-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Layer Epic Fix — Coupled Coax #authority + TypeScript Policy Regression",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 93.81,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 1,
+        "nativeReadLike": 0,
+        "bashCalls": 0,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-carbon"
+        ],
+        "s2UsdTotal": 0.218905,
+        "promptTokens": 5627,
+        "cachedTokens": 0,
+        "outputTokens": 515,
+        "gaApiCostUsd": 0.218905
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax && pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "e `node --trace-warnings ...` to show where the warning was created)\n(node:4402) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:4402) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Both regressions are fixed and verified. Final summary:\n\n### Modified Files\n- `runtime/local/fenix/fenix-ns-policy.coax` (line 242): restored `if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS` in `fenix_ns_validate_budgets` so `init_ms == 0` (cached/already-initialized module calls) is accepted — matching `fenixNsValidateBudgets` in TypeScript.\n- `packages/agent/src/fenix/fenixPolicy.ts` (line 93): r",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-anti-runaway-cipher-solver",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Anti-Runaway Interleaved Cipher Trap (<= 8 Rounds)",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 29.95,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 1,
+        "bashCalls": 1,
+        "nativeRatio": 0.333,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.0302,
+        "promptTokens": 8837,
+        "cachedTokens": 0,
+        "outputTokens": 1205,
+        "gaApiCostUsd": 0.0302
+      },
+      "routeAligned": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\bhqilwbc\\b",
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 8,
+          "actualRounds": 1,
+          "actualTools": 3,
+          "passed": true
+        }
+      ],
+      "responsePreview": "### Recovered Plaintext & Verification\n\n- **Ciphertext (`C`):** `kvlqzgf`\n- **Plaintext (`P`):** `hqilwbc`\n- **Re-encrypted check:** `kvlqzgf` (`verified=True`)\n\n#### Executed Python One-Liner\n```bash\npython3 -c \"C='kvlqzgf'; P=''.join(chr((ord(c)-97-(3 if i%2==0 else 5))%26+97) for i,c in enumerate(C)); R=''.join(chr((ord(c)-97+(3 if i%2==0 else 5))%26+97) for i,c in enumerate(P)); assert R==C; p",
+      "stderrTail": ""
+    }
+  ]
+}

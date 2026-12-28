@@ -521,7 +521,7 @@ export function compileZeratulRoundContext(
   }
   const specialistDigest = input.memory.getSystem2SpecialistDigest()
   if (specialistDigest) {
-    wmLines.push(`SpecialistVerifiedSummary: ${specialistDigest.slice(0, 650)}`)
+    wmLines.push(`SpecialistVerifiedSummary: ${specialistDigest.slice(0, 1_400)}`)
   }
   const edits = input.memory.getEditHistory()
   if (edits.length > 0) {

@@ -28,6 +28,7 @@ import {
   MAX_ROUTE_STATE_CHARS,
   MAX_VERIFY_PRUNED_STDOUT_CHARS,
   ZeratulTurnController,
+  classifyDayToDayEscalationTarget,
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
@@ -1756,4 +1757,86 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       expect(contextText).toContain(`check_${retainedEarlierRound}.py`)
     })
   )
+
+  it("day-to-day hybrid proactive routing keeps simple tasks local, routes multi-file forensics to Neon with full read-only contract, routes coupled Coax/TS epics to Carbon, and supports multi-phase escalation", async () => {
+    expect(
+      classifyDayToDayEscalationTarget(
+        "Explain in plain language for a smart high schooler what our Tassadar milestone means without jargon."
+      )
+    ).toBe("local_fast")
+    expect(
+      classifyDayToDayEscalationTarget(
+        "Run a forensic root-cause analysis of the 3-hour interleaved-vigenere loop across packages/agent/src/psionic-engine/zeratul/controller.ts and apps/psionic-code/src/systemone/zeratulEscalation.ts."
+      )
+    ).toBe("neon_standard")
+    expect(
+      classifyDayToDayEscalationTarget(
+        "Fix the coupled Coax #authority bug and TypeScript parser bug and run coax mutate plus vitest."
+      )
+    ).toBe("carbon_deep")
+
+    // Read-only forensics task escalates proactively to Neon after 1 S1 pre-survey step with full answer contract (not < 220 words)
+    const wmNeon = new ZeratulWorkingMemory(
+      "Investigate why Zeratul looped across packages/agent/src/psionic-engine/zeratul/controller.ts and apps/psionic-code/src/systemone/zeratulEscalation.ts and cite exact root causes."
+    )
+    const ctrlNeon = new ZeratulTurnController({
+      sessionId: "s-daytoday-neon",
+      turnId: "t-1",
+      turnNumber: 1,
+      prompt: wmNeon.getGoalSpec().objective,
+      memory: wmNeon
+    })
+    wmNeon.noteRoundCompleted([{ name: "read", ok: true, summary: "read controller.ts", readOnly: true }])
+    const neonDecision = await Effect.runPromise(
+      ctrlNeon.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 1,
+        routeDecision: {
+          route: "THINK_LOCAL",
+          confidence: 0.72,
+          recommendedEffort: "low",
+          thrashRisk: 0.2,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: true
+      })
+    )
+    expect(neonDecision?.trigger).toBe("proactive_daytoday_neon")
+    expect(neonDecision?.recommendedTier).toBe("neon")
+    expect(neonDecision?.recommendedEffort).toBe("high")
+    expect(neonDecision?.scrubbedBrief).toContain("Return the COMPLETE, thorough, ready-to-deliver final answer")
+    expect(neonDecision?.scrubbedBrief).not.toContain("< 220 words")
+
+    // Coupled Coax #authority + TS epic escalates proactively to Carbon (high)
+    const wmCarbon = new ZeratulWorkingMemory(
+      "Fix the coupled Coax #authority policy bug and TypeScript client test, verify with coax test and vitest."
+    )
+    const ctrlCarbon = new ZeratulTurnController({
+      sessionId: "s-daytoday-carbon",
+      turnId: "t-2",
+      turnNumber: 1,
+      prompt: wmCarbon.getGoalSpec().objective,
+      memory: wmCarbon
+    })
+    wmCarbon.noteRoundCompleted([{ name: "grep", ok: true, summary: "found coax & ts", readOnly: true }])
+    const carbonDecision = await Effect.runPromise(
+      ctrlCarbon.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 1,
+        routeDecision: {
+          route: "DEEP_FRONTIER",
+          confidence: 0.88,
+          recommendedEffort: "high",
+          thrashRisk: 0.4,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: true
+      })
+    )
+    expect(carbonDecision?.trigger).toBe("proactive_daytoday_carbon")
+    expect(carbonDecision?.recommendedTier).toBe("carbon")
+    expect(carbonDecision?.recommendedEffort).toBe("high")
+  })
 })

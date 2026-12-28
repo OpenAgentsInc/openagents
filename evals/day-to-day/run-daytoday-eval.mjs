@@ -149,6 +149,8 @@ function extractMetrics(events, defaultModel) {
   let tassadarReceipts = 0
   let tassadarCommitHashes = []
   let s2Escalations = 0
+  let s2Models = []
+  let s2UsdTotal = 0
   let rounds = 0
   let promptTokens = 0
   let cachedTokens = 0
@@ -181,8 +183,30 @@ function extractMetrics(events, defaultModel) {
       }
     }
     if (tag === "SystemOneNotice" || tag === "system_one_notice") {
-      if (String(ev.component ?? "").includes("escalate")) {
+      const comp = String(ev.component ?? "")
+      const sum = String(ev.summary ?? "")
+      if (comp === "zeratul:escalate") {
         s2Escalations = Math.max(s2Escalations, 1)
+      } else if (comp === "zeratul:escalate_done") {
+        const mModel = /\bmodel=([^\s]+)/.exec(sum)
+        if (mModel && mModel[1]) s2Models.push(mModel[1])
+        const mUsd = /\busd=([0-9.]+)/.exec(sum)
+        if (mUsd && mUsd[1]) {
+          const parsedUsd = Number.parseFloat(mUsd[1])
+          if (Number.isFinite(parsedUsd) && parsedUsd > 0) {
+            s2UsdTotal += parsedUsd
+          }
+        }
+      } else if (comp.includes("escalate")) {
+        s2Escalations = Math.max(s2Escalations, 1)
+      }
+    }
+    if (tag === "SubagentCompleted" || tag === "subagent_completed") {
+      if (typeof ev.model === "string" && ev.model.length > 0 && !s2Models.includes(ev.model)) {
+        s2Models.push(ev.model)
+      }
+      if (typeof ev.estimatedUsd === "number" && Number.isFinite(ev.estimatedUsd) && ev.estimatedUsd > 0) {
+        s2UsdTotal = Math.max(s2UsdTotal, ev.estimatedUsd)
       }
     }
     if (tag === "ToolCallResult" || tag === "tool_result" || tag === "tool_call_result") {
@@ -211,7 +235,7 @@ function extractMetrics(events, defaultModel) {
   }
 
   if (!sawExplicitCost) {
-    gaApiCostUsd = computeGaCostUsd(defaultModel, promptTokens, cachedTokens, outputTokens)
+    gaApiCostUsd = computeGaCostUsd(defaultModel, promptTokens, cachedTokens, outputTokens) + s2UsdTotal
   }
 
   const totalTools = toolCalls.length
@@ -225,6 +249,8 @@ function extractMetrics(events, defaultModel) {
     tassadarReceipts,
     tassadarCommitHashes,
     s2Escalations,
+    s2Models,
+    s2UsdTotal: Number(s2UsdTotal.toFixed(6)),
     promptTokens,
     cachedTokens,
     outputTokens,
@@ -329,10 +355,15 @@ function runOneTask(task, opts) {
     const hasBun = spawnSync("which", ["bun"], { stdio: "ignore" }).status === 0
     const runnerBin = hasBun ? "bun" : process.execPath
     const isCloudDirect = opts.model.startsWith("google/") || opts.model.startsWith("openai/")
-    const useStandalone = !isCloudDirect && !opts.hybrid
+    const enableCloudConditions = isCloudDirect || opts.hybrid
     const cliArgs = [
+      ...(enableCloudConditions && hasBun
+        ? ["--conditions=psionic-cloud", "--define", "__PSIONIC_FEATURE_CLOUD__=true"]
+        : enableCloudConditions
+          ? ["--conditions=psionic-cloud"]
+          : []),
       cliPath,
-      ...(useStandalone ? ["--standalone"] : []),
+      "--standalone",
       "-p",
       task.prompt,
       "--model",
@@ -343,7 +374,7 @@ function runOneTask(task, opts) {
       ...(opts.effort ? ["--effort", opts.effort] : [])
     ]
     const res = spawnSync(runnerBin, cliArgs, {
-      cwd: wtDir,
+      cwd: REPO_ROOT,
       encoding: "utf8",
       timeout: opts.timeoutSec * 1000,
       maxBuffer: 32 * 1024 * 1024,
@@ -409,7 +440,7 @@ function summarize(results, opts) {
   }
 
   return {
-    schemaVersion: "daytoday24_eval_receipt_v1",
+    evalFormat: "daytoday24_eval_receipt_v1",
     generatedAt: new Date().toISOString(),
     model: opts.model,
     effort: opts.effort ?? "default",

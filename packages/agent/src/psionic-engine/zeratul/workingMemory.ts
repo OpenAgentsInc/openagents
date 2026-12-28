@@ -1865,7 +1865,7 @@ export class ZeratulWorkingMemory {
   }
 
   noteSystem2SpecialistCompleted(summary: string, verifiedComplete = true): void {
-    this.system2SpecialistDigest = summary.trim().slice(0, 1_100) || undefined
+    this.system2SpecialistDigest = summary.trim().slice(0, 2_400) || undefined
     this.system2EscalatedAtRound = this.roundsExecutedCounter
     this.system2SpecialistVerifiedCompleteFlag = verifiedComplete
   }

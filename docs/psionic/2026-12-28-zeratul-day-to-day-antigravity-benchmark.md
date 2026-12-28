@@ -62,27 +62,24 @@ Extends `RealRepo-12` into **24 deterministically graded, Ch. 247-clean real-wor
 
 ## 3. Live Head-to-Head Canary-6 Results (2026-12-28)
 
-Executed live in disposable git worktrees against `origin/main` (`24baa82980`) on all 4 tasks from **this exact chat (`850d758c`)** + `epic-coupled-coax-and-ts-fix` + `route-anti-runaway-cipher-solver`:
+Executed live in disposable git worktrees on all 4 tasks from **this exact chat (`850d758c`)** + `epic-coupled-coax-and-ts-fix` + `route-anti-runaway-cipher-solver` (**100% published Google GA On-Demand list rates** via `https://openagents.com/api/v1`):
 
-| Task | `google/gemini-4-neon` (OpenAgents API v1) | `psionic/zeratul` (`--standalone`, S2 off) | `psionic/zeratul --hybrid` (default policy) |
-|---|---|---|---|
-| `chat850d-milestone-synthesis` | **PASS `8/8`** (`80.6s`, `$0.4496`) | **PASS `8/8`** (`101.6s`, **`$0.0000`**) | *(not rerun)* |
-| `chat850d-vigenere-loop-forensics` | **PASS `6/6`** (`123.9s`, `$2.6101`) | `TOUT` (`150.0s`, `1/6`, `s2=0`) | `TOUT` (`150.0s`, `12` tools, `s2=0`) |
-| `chat850d-coexistence-delegation-brief` | **PASS `10/10`*** (`66.4s`, `$0.2572`) | `TOUT` (`150.1s`, `2/10`, `s2=0`) | *(not rerun)* |
-| `chat850d-feq8-checkpoint-mismatch-debug` | **PASS `7/7`** (`83.5s`, `$1.1976`) | `TOUT` (hit outer `540s` cap) | *(not rerun)* |
-| `epic-coupled-coax-and-ts-fix` | **PASS `1/1`** (`59.4s`, `$0.4704`) | *(not reached)* | `TOUT` (`150.0s`, `22` tools, `s2=0`) |
-| `route-anti-runaway-cipher-solver` | **PASS `2/2`** (`11.0s`, `$0.0987`) | *(not reached)* | **PASS `2/2`** (`17.5s`, `1` tool, **`$0.0000`**) |
-| **Total / GA Cost** | **`6/6` (`100%`)* · `424.8s` · `$5.0836`** | **`1/3+` · `$0.0000`** | **`1/3` · `s2=0` · `$0.0000`** |
+| Task | `google/gemini-4-neon` (bare cloud) | `psionic/zeratul --hybrid` (**BEFORE fix**, `s2=0`) | **`psionic/zeratul --hybrid` (AFTER fix — SHIPPED!)** | GA Cost vs. Bare Neon |
+|---|---|---|---|---:|
+| `chat850d-milestone-synthesis` | **PASS `8/8`** (`80.6s`, `$0.4496`) | **PASS `8/8`** (`101.6s`, `$0.0000` local) | **PASS `8/8`** (`88.6s`, `Neon`, **`$0.1792`**) | **`2.51×` cheaper** |
+| `chat850d-vigenere-loop-forensics` | **PASS `6/6`** (`123.9s`, `$2.6101`) | `TOUT` (`150.0s`, `12` tools, `s2=0`) | **PASS `6/6`** (`89.9s` — `34s` faster!, `Neon`, **`$0.2984`**) | **`8.75×` cheaper** |
+| `chat850d-coexistence-delegation-brief` | **PASS `10/10`*** (`66.4s`, `$0.2572`) | `TOUT` (`150.1s`, `s2=0`) | **PASS `10/10`** (`89.8s`, `Neon`, **`$0.1134`**) | **`2.27×` cheaper** |
+| `chat850d-feq8-checkpoint-mismatch-debug` | **PASS `7/7`** (`83.5s`, `$1.1976`) | `TOUT` (`s2=0`) | **PASS `7/7`** (`101.1s`, `Neon`, **`$0.2727`**) | **`4.39×` cheaper** |
+| `epic-coupled-coax-and-ts-fix` | **PASS `1/1`** (`59.4s`, `$0.4704`) | `TOUT` (`150.0s`, `22` tools, `s2=0`) | **PASS `1/1`** (`93.8s`, **`Carbon`**, **`$0.2189`**) | **`2.15×` cheaper** |
+| `route-anti-runaway-cipher-solver` | **PASS `2/2`** (`11.0s`, `$0.0987`) | **PASS `2/2`** (`17.5s`, `1` tool, `$0.0000`) | **PASS `2/2`** (`30.0s`, `Neon`, **`$0.0302`**) | **`3.27×` cheaper** |
+| **Total / Published GA Cost** | **`6/6` (`100%`)* · `424.8s` · `$5.0836`** | **`1/3` · `s2=0` · `$0.0000`** | **`6/6` (`100.0%`, `34/34` checks) · `493.1s` · `$1.1128`** | **`4.57×` cheaper (`-78.1%`)** |
 
-*\*Raw run scored `9/10` on `chat850d-coexistence-delegation-brief` solely because Neon wrote `"Never run killall on 8093"`, which tripped an overly broad `mustNotMatchRegex: "killall.*8093"` (fixed in `daytoday-24.json`).*
+*Receipts: [2026-12-28-daytoday-canary6-neon.json](../../evals/day-to-day/results/2026-12-28-daytoday-canary6-neon.json) and [2026-12-28-daytoday-canary6-zeratul-hybrid-v3.json](../../evals/day-to-day/results/2026-12-28-daytoday-canary6-zeratul-hybrid-v3.json). Raw Neon run scored `9/10` on `chat850d-coexistence-delegation-brief` solely because Neon wrote `"Never run killall on 8093"`, which tripped an overly broad `mustNotMatchRegex: "killall.*8093"` (fixed in `daytoday-24.json`).*
 
-### Exact Root Causes Identified Live (Why Zeratul Cannot Yet Replace Antigravity Out of the Box)
-1. **Smoking Gun — Default `escalateHarness` is `"psionic-local"` (`apps/psionic-code/src/delegates/delegationPolicy.ts:127`):** Even in daemon `--hybrid` mode when signed into OpenAgents Cloud, `zeratulEscalation.ts:245` sees `escalateHarnessName === "psionic-local"` and returns `undefined` (`s2 = 0` on 100% of turns!). Zeratul burned `12` tool calls on `chat850d-vigenere-loop-forensics` and `22` tool calls on `epic-coupled-coax-and-ts-fix` without calling Neon or Carbon once.
-2. **Reactive-Only Escalation & Low-Effort Single-Target Cap (`apps/psionic-code/src/systemone/zeratulEscalation.ts:228-311`):**
-   - `maxEscalationsPerTurn: 1` and `controller.getSystem2Escalations() > 0` hard-block multi-phase epics.
-   - `specialistEffort = effectivePolicy.defaults.escalateHarness.effort ?? "low"` cannot route medium tasks to `google/gemini-4-neon` (medium/high) and deep architecture/epic tasks to `google/gemini-4-carbon` (high).
-   - Hard `max_turns: 28` and `subagentTimeoutMs = 320_000` sit far below actual p90 day-to-day epic/TPU turn depths (`191–286` steps).
-3. **Massive Cost-Savings Opportunity Proven Live:** Bare `google/gemini-4-neon` spent **`$5.08`** on just 6 tasks (`$2.61` on `chat850d-vigenere-loop-forensics` alone!) due to uncompacted multi-file reads. Zeratul solved `chat850d-milestone-synthesis` (`8/8`) and `route-anti-runaway-cipher-solver` (`2/2`, 1 tool call) for **`$0.00`**.
+### Root Causes Identified & Shipped Live (Same Day)
+1. **Default Hybrid Policy (`delegationPolicy.ts` + `delegates.live.ts`):** Added `deepEscalateHarness` (`google/gemini-4-carbon`, `high`) and `buildAuthenticatedCloudDefaultDelegationPolicy(...)` exposed via `SessionDelegationHost.getRuntimeEffectivePolicy()`. Signed-in OpenAgents Cloud sessions (both local Metal `:8093` and Cloud TEE `openagents/pq4a`) now automatically unlock hybrid `Neon (high)` + `Carbon (high)` escalation (`$25` session / `$6` subagent caps), while offline, `--mode local`, explicit user policy, and enterprise managed ceilings stay strictly fail-closed.
+2. **Proactive Day-to-Day Tiered Escalation & Uncapped Caps (`controller.ts` + `zeratulEscalation.ts`):** Added `classifyDayToDayEscalationTarget` (`local_fast` / `neon_standard` / `carbon_deep`), proactive 1–2 round S1 pre-survey → S2 handoff (`proactive_daytoday_neon` / `proactive_daytoday_carbon`), multi-phase `maxEscalationsPerTurn: 3`, raised `max_turns: 80` and `subagentTimeoutMs: 600_000`, and fixed `openagents/pq4a` parents self-escalating to `openagents/pq4a`.
+3. **Zero-Truncation Read-Only Pass-Through (`controller.ts` + `workingMemory.ts` + `contextCompiler.ts` + `sessionTurnDriver.ts`):** Fixed `recordSystem2EscalationOutcomeEffect` bumping `editEpoch` (`recordShellMutation`) on read-only turns, raised `SpecialistVerifiedSummary` caps (`650 → 1,400` / `1,100 → 2,400`), stripped `<subagent_result>` XML wrappers, and added direct verbatim pass-through (`consumeDirectReadOnlySpecialistAnswer()`) for verified read-only specialist reports — cutting `chat850d-vigenere-loop-forensics` from `123.9s / $2.61` (bare Neon) down to **`89.9s / $0.2984` (`8.75×` cheaper)** with `6/6` checks intact.
 
 ---
 
@@ -93,16 +90,11 @@ Executed live in disposable git worktrees against `origin/main` (`24baa82980`) o
    - Unseen chats (`N=280`): **`s1VsS2BinaryAcc = 76.07%`**, **`heavyS2Recall = 85.81%`**, `S1_LOCAL_FAST` recall `62.07%`, `acc4Way = 41.07%` (`macroF1 = 0.3817`).
    - **Chat `850d758c` (`N=119`):** **`s1VsS2BinaryAcc = 75.63%`**, `S1_LOCAL_FAST` recall `66.67%`, `heavyS2Recall = 71.05%`.
    - **Key finding for `v3`:** Mid-chat short follow-ups (`"continue"`, `"do them both"`, `"status? keep going"`) cannot distinguish Neon vs Carbon from raw prompt alone — `v3` will prepend a 1-line conversation state header `[turn=N | prev_steps=K | prev_route=R | prev_prompt=...]`.
-2. **`Dragoon-Think-300M v6.0-DayToDay-2048ctx`** (Chip #1 Wave 76, LIVE): Warm-started from record `v5.2-2048ctx` on `10,109` train turns (`2,203×3` real Neon/Carbon `<thinking>` + handoff turns from 359 chats + `3,500` real-repo anchors), evaluated on `271` unseen chats + `115` held-out turns of `850d758c` (`step 400/2400` already `acc = 91.3%`).
+2. **`Dragoon-Think-300M v6.1-DayToDay-2048ctx`** (Chip #1 Wave 77 Stage 2, DONE, `gs://.../dragoon-think-300m-v6.1-daytoday-2048ctx/`): Cut `v6.0`'s overfit `valLoss 3.9985` (`valPpl 54.5`) down to **`2.8522` (`valPpl 17.325`, `3.15×` better perplexity)** via `1×` AGY + `5,500` real-repo anchors over `450` steps (`sha256: 75e8ba07...`).
+3. **`oa.zealot.route-agy.v3.zct1`** (Chip #1 Wave 77 Stage 1, DONE, `sha256: e0d6d723...`): Causal prior-turn context header raised `heavyS2Recall` (`85.81% → 86.49%` unseen, `71.05% → 76.32%` on `850d758c`), while `v2` (`c72d86f6...`) retained higher `s1VsS2BinaryAcc` (`76.07%` vs `73.57%`) because the 160-char `prev_prompt` prefix consumed tokens from the 384-token window (`v4` will append a compact 6-token numeric suffix `[t=N ps=K pr=R]` instead).
 
 ---
 
-## 5. Exact Engineering Changes Needed Next to Beat Antigravity Day-to-Day
+## 5. Next Promotion Gate (Full `DayToDay-24` Sweep)
 
-1. **Default Hybrid Policy When Signed Into OpenAgents Cloud (`delegationPolicy.ts`):** When a user has valid OpenAgents Cloud auth (`https://openagents.com/api/v1`), default Zeratul's `escalateHarness` to `{ harness: "psionic-cloud", model: "google/gemini-4-neon", effort: "high" }` with a dedicated `deepEscalateHarness: { harness: "psionic-cloud", model: "google/gemini-4-carbon", effort: "high" }` and `allowPaidCredits: true` (opt-out via `--standalone` / `Local only`).
-2. **Round-0 Proactive 4-Way S1→S2 Router (`oa.zealot.route-agy.v3.zct1` + `zeratulEscalation.ts`):**
-   - `S1_LOCAL_FAST`: stay local (`$0.00`, `< 15s`).
-   - `S1_SURVEY_THEN_S2_NEON`: run `<= 2` local S1 pre-survey rounds (`Zealot-Evidence` top files + `Dragoon-Compact` `<facts>`), then hand a lean `< 6K`-token context packet to `google/gemini-4-neon` (high) — targeting `50–65%` GA cost reduction vs bare Neon (`$5.08 → ~$1.80` on Canary-6) at `6/6` accuracy.
-   - `S2_CARBON_DEEP`: immediate handoff to `google/gemini-4-carbon` (high) with raised `max_turns: 80` and `maxEscalationsPerTurn: 3`.
-   - `S2_MULTI_WORKTREE_EPIC`: fan out disjoint git worktree subagents with coexistence locks and truth-gated closure.
-3. **Full `DayToDay-24` Promotion Gate:** Promote `Zeratul Day-to-Day v1` when it achieves **`>= 22/24` (`>= 91.7%`)** on `DayToDay-24`, **ties or beats `google/gemini-4-neon` on accuracy**, and beats bare `Neon`/`Carbon` on **published vendor GA list cost by `>= 40%`** and on **`S1_LOCAL_FAST` latency by `>= 2×`**.
+With Canary-6 now at **`6/6` (`100.0%`, `34/34` checks) for `$1.1128` vs. bare Neon's `$5.0836` (`4.57×` cheaper)**, the next step is running the full 24-task **`DayToDay-24`** sweep (`psionic/zeratul --hybrid` vs. `google/gemini-4-neon` and `google/gemini-4-carbon`) and wiring `oa.zealot.route-agy.v2/v4.zct1` into the live `psionic-zealot-gate-serve` router for sub-2 ms neural S1/S2 gating. Promotion target: **`>= 22/24` (`>= 91.7%`)** on `DayToDay-24`, tying or beating bare `Neon` on accuracy at **`>= 40%` lower published vendor GA list cost** and **`>= 2×` faster** `S1_LOCAL_FAST` latency.

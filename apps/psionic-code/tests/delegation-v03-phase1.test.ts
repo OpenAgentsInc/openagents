@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   DEFAULT_DELEGATION_POLICY,
   DelegationPolicyStore,
+  buildAuthenticatedCloudDefaultDelegationPolicy,
   classifyPolicyMutationWidening,
   createDelegationPolicyTools,
   type DelegationManagedCeiling
@@ -536,4 +537,77 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
       }
     )
   )
+
+  it("buildAuthenticatedCloudDefaultDelegationPolicy unlocks Neon/Carbon hybrid escalation for signed-in Zeratul sessions while keeping offline/local/managed fail-closed", () => {
+    const homeDir = makeTempDir("psionic-del-hybrid-home-")
+    const repoDir = makeTempDir("psionic-del-hybrid-repo-")
+    const store = new DelegationPolicyStore({ cwd: repoDir, homeDir })
+    const defaultSnap = store.getEffective()
+
+    // 1. Offline / unauthenticated stays strictly fail-closed
+    const offline = buildAuthenticatedCloudDefaultDelegationPolicy({
+      snapshot: defaultSnap,
+      hasCloudAuth: false,
+      mode: "auto",
+      parentProvider: "psionic-pq4a",
+      parentModel: "psionic/zeratul"
+    })
+    expect(offline.guardrails.allowPaidCredits).toBe(false)
+    expect(offline.defaults.escalateHarness.harness).toBe("psionic-local")
+
+    // 2. Explicit `--mode local` stays strictly fail-closed even when signed in
+    const localOnly = buildAuthenticatedCloudDefaultDelegationPolicy({
+      snapshot: defaultSnap,
+      hasCloudAuth: true,
+      mode: "local",
+      parentProvider: "psionic-pq4a",
+      parentModel: "psionic/zeratul"
+    })
+    expect(localOnly.guardrails.allowPaidCredits).toBe(false)
+    expect(localOnly.defaults.escalateHarness.harness).toBe("psionic-local")
+
+    // 3. Signed-in Zeratul (local Metal or Cloud TEE openagents/pq4a) unlocks Neon + Carbon deep tier
+    for (const parent of [
+      { provider: "psionic-pq4a", model: "psionic/zeratul" },
+      { provider: "openagents", model: "openagents/pq4a" }
+    ]) {
+      const hybrid = buildAuthenticatedCloudDefaultDelegationPolicy({
+        snapshot: defaultSnap,
+        hasCloudAuth: true,
+        mode: "auto",
+        parentProvider: parent.provider,
+        parentModel: parent.model
+      })
+      expect(hybrid.guardrails.allowPaidCredits).toBe(true)
+      expect(hybrid.guardrails.confirmBeforePaidEscalation).toBe("never")
+      expect(hybrid.defaults.easyHarness.harness).toBe("psionic-local")
+      expect(hybrid.defaults.escalateHarness).toEqual({
+        harness: "psionic-cloud",
+        model: "google/gemini-4-neon",
+        effort: "high"
+      })
+      expect(hybrid.defaults.deepEscalateHarness).toEqual({
+        harness: "psionic-cloud",
+        model: "google/gemini-4-carbon",
+        effort: "high"
+      })
+      expect(hybrid.guardrails.maxSessionSpendUsd).toBeGreaterThanOrEqual(25)
+    }
+
+    // 4. Managed ceiling blocks paid credits cleanly
+    const clampedStore = new DelegationPolicyStore({
+      cwd: repoDir,
+      homeDir,
+      getManagedCeiling: () => ({ allowPaidCredits: false })
+    })
+    const blocked = buildAuthenticatedCloudDefaultDelegationPolicy({
+      snapshot: clampedStore.getEffective(),
+      hasCloudAuth: true,
+      mode: "auto",
+      parentProvider: "psionic-pq4a",
+      parentModel: "psionic/zeratul"
+    })
+    expect(blocked.guardrails.allowPaidCredits).toBe(false)
+    expect(blocked.defaults.escalateHarness.harness).toBe("psionic-local")
+  })
 })

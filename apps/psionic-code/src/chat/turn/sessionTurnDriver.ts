@@ -992,7 +992,21 @@ export function createChatSessionTurnDriver(
                   wireTools, toolMap, deferredCandidatePool, toolContext, turnMessages, newHistoryEntries, usedToolCallIds,
                   effectiveTurnBudgetMs, turnStartedAtMs, roundElapsedFraction, signal: effectiveOptions.signal, fetchImpl: effectiveOptions.fetchImpl, emitChat
                 })
-                if (escalatedRound) zeratulRound = escalatedRound
+                if (escalatedRound) {
+                  zeratulRound = escalatedRound
+                  const directS2Answer =
+                    zeratulHooks.controller.consumeDirectReadOnlySpecialistAnswer()
+                  if (directS2Answer) {
+                    emitChat(ChatTurnEvent.cases.Delta.make({ text: directS2Answer }))
+                    return makeDoneStep({
+                      finalText: directS2Answer,
+                      reasoning: "",
+                      round,
+                      forcedSynthesis: false,
+                      schedulePostTurnWork: true
+                    })
+                  }
+                }
               }
               if (zeratulRound) {
                 emitChat(ChatTurnEvent.cases.SystemOneNotice.make({
