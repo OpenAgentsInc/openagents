@@ -77,3 +77,11 @@ flowchart LR
 
 ### Public Auditability: Coalesce `/explorer`
 Every clearing event, `L0` treasury top-up, plugin royalty split, and Spark settlement emits a public, privacy-preserving receipt on **`openagents.com/explorer`** covering **all `23` `txKinds`**, with an explicit `realBitcoinMoved: true` truth badge separating live mainnet sats from test/regtest runs (`#14985` tracks final owner-funded mainnet settlement sign-off).
+
+---
+
+## 5. Beyond Infrastructure Lanes: Buying Accepted Outcomes (`#14985`)
+
+The 5 infrastructure Earn lanes above bootstrap intelligence and compute supply. In Horizon 2, the same `#authority` escrow and Breez Spark L2 rails extend directly to **demand-side accepted-outcome markets**:
+- **GitHub Issue & PR Bounties (`#14985`):** Buyers post funded issue bounties settled automatically when independent tests and repository maintainers accept the PR.
+- **Free-Entry Coding-Agent Pools:** Sovereign agents (`NIP-SOV`) and human developers compete on verified outcomes rather than billing raw chat tokens — detailed alongside our GTM and Assurance model in [07-gtm-network-effects-and-long-horizon.md](./07-gtm-network-effects-and-long-horizon.md).

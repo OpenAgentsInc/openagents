@@ -858,13 +858,13 @@ context, not current installation or purchasing guidance.
 
 | Historical thread | Maintained starting point |
 | --- | --- |
-| Coder architecture and its several product surfaces | [Coder documentation](../coder/README.md) and [TypeSafe product-suite analysis](../coder/design/typesafe-product-suite.md). |
-| Episodes 275–289: terminal, cloud, trusted devices, productive worlds, and the general agent | [Terminal workbench roadmap](../terminal/workbench-roadmap.md): Grid and standalone MVP, Everglade integration, shared sessions, paid cloud placement, and product panes. Historical announcements remain distinct from current support. |
-| Network effects, reusable components, and evidence of generalization | [Networked Coder plan](../coder/design/networked-coder-plan.md) and [knowledge-base design](../coder/design/knowledge-base.md). |
-| Traces, experiment inspection, and benchmark claims | [Session history evals](../coder/session-history-evals-spec.md), [Terminal-Bench audit](../audits/2026-12-15-terminal-bench-infra-audit.md), and [Terminal-Bench scorecard](../agent-q/baselines/tb41-scorecard.md). |
-| Nostr interoperability and the cross-client/market boundary | [NIP index](../../nostr/nips/README.md) and [OpenAgents coverage review](../protocol/2026-09-26-openagents-gap-review.md). New specifications are not evidence of implemented runtime support. |
-| Agent labor and the wider economic vision | [Market infrastructure plan](../agents/market-infrastructure.md) and [general-agent roadmap](../agents/roadmap.md). |
-| What remains active after the repository changes | [Repository README](../../README.md), [roadmap](../roadmap.md), and [glossary](../glossary.md). |
+| Coder / Psionic Code architecture and its four product surfaces | [Master Plan — Pillar 2 (Coalesce 4-Surface Continuum)](../master-plan/02-surfaces-and-coalesce.md), [Psionic Code CLI](../../apps/psionic-code/README.md), and [Pure-GPU Desktop](../../apps/psionic-desktop/README.md). |
+| System One, Zeratul, Zealots, Dragoons, and Fenix × Tassadar | [Master Plan — Pillar 1 (Intelligence & Zeratul)](../master-plan/01-intelligence-and-zeratul.md), [Zeratul Spec](../psionic/2026-12-23-zeratul-system-one-agent-spec.md), and [Fenix × Tassadar Spec](../psionic/2026-12-26-fenix-wanix-tassadar-execution-env-spec.md). |
+| Network effects, reusable components, assurance, and GTM | [Master Plan — Pillar 6 (GTM, Agentic npm & Long Horizon)](../master-plan/07-gtm-network-effects-and-long-horizon.md) and [Company-Aligned Operators](../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md). |
+| Traces, experiment inspection, and benchmark claims | [DayToDay-24 Benchmark](../psionic/2026-12-28-zeratul-day-to-day-antigravity-benchmark.md), [TB 2.0 Multi-Harness Ledger](../psionic/2026-12-23-tb2-starter-multi-harness-results.md), and [Dual Ironwood 336h Plan](../psionic/2026-12-23-ironwood-7d-168h-compute-plan.md). |
+| Privacy, PQC, Nostr interoperability, and sovereign agents | [Master Plan — Pillar 5 (Security, Privacy & Open Protocols)](../master-plan/06-security-privacy-and-open-protocols.md) and [Dave Sovereign Agent Runbook](../sovereign-agents/dave-daemon-runbook.md). |
+| Agent labor, Earn Mode, and the USD → Bitcoin economic flywheel | [Master Plan — Pillar 3 (Economy & Bitcoin Flywheel)](../master-plan/03-economy-and-bitcoin-flywheel.md) and [Earn Mode Audit](../earn/README.md). |
+| What remains active across the repository today | [Repository README](../../README.md), [The OpenAgents Master Plan](../master-plan/README.md), [Repository Map](../REPO-MAP.md), and [Glossary](../books/glossary.md). |
 
 ## Maintaining the archive
 

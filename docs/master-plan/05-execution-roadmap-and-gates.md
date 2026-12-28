@@ -93,5 +93,10 @@ Zero silent stubs and zero fake closures. Exactly four external owner actions un
 
 ### Horizon 2 — The Self-Improving Sovereign Swarm (`Q1 2027`)
 1. **Always-On Community `W4` Rollouts & `W5 DiLoCo` Training:** Transition Zeratul's continuous improvement loop from rented Ironwood TPUs to permissionless community GPUs paid real Bitcoin via Breez Spark L2 (`K=3` Byzantine quarantine + `oa-serve-asia` canary → `ZeratulStackPin` promotion).
-2. **Open `70/20/10` Plugin & Cartridge Ecosystem:** Onboard external plugin authors, `ZCT1` cartridge trainers, and Class-E Tassadar verifier authors earning automatic Bitcoin royalties on every tool call and verified fix.
+2. **Open `70/20/10` Plugin & Cartridge Ecosystem ("Agentic npm"):** Onboard external plugin authors, `ZCT1` cartridge trainers, and Class-E Tassadar verifier authors earning automatic Bitcoin royalties after passing blind generalization gates ([07-gtm-network-effects-and-long-horizon.md](./07-gtm-network-effects-and-long-horizon.md)).
 3. **Terminal-Bench 4.1 `#1` Across All Four Metrics:** Unseal blind `tb41_confirm` / `tb41_vault` under Ch. 247 firewall with full `PQ4A` + `DFlash2` + `Zealot-PRM` `K=8` `cowfs` + `Fenix × Tassadar` + conformal `Zealot-Large-350M` hybrid escalation — claiming **`#1` on Accuracy, Speed, Published GA Cost, and Context Footprint simultaneously**.
+4. **Paid Accepted-Outcome Markets & Persistent Team Operators:** Activate GitHub Issue/PR bounties (`#14985`) and long-running *Company-Aligned Operators* ([docs/pro/](../pro/README.md)) on `Effuse` durable workflows + `OA3E v3` E2EE ([06-security-privacy-and-open-protocols.md](./06-security-privacy-and-open-protocols.md)).
+
+### Horizon 3 — Spatial Operator Workrooms & Physical Compute Efficiency (`2027+`)
+- **Spatial 3D Operator Workrooms & Lightweight 3D Worlds (*The Verse*):** Expand Coalesce Tier-3 Pure-GPU + `#15092` voice/3D layout control into dense multiplayer run boards, hand-tracked workspaces, and `~1 MB` native Coax 3D worlds.
+- **Accepted Outcomes per Joule & Embodied Agents:** Optimize verified outcomes delivered per unit of energy across distributed/stranded compute and extend `< 5 ms` on-device System One (`Zealot` / `Tassadar`) controllers toward physical & robotics systems ([07-gtm-network-effects-and-long-horizon.md](./07-gtm-network-effects-and-long-horizon.md)).
