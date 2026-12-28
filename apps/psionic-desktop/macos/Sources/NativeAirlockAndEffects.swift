@@ -8,6 +8,7 @@ import Foundation
 @MainActor
 final class NativeAirlockTextView: NSTextView {
     var onAppShortcut: ((UInt32, UInt32) -> Bool)?
+    var onCopyTranscriptSelection: (() -> Bool)?
     var onSubmitPrompt: (() -> Void)?
     var onEscapeKey: (() -> Void)?
     var onArrowNav: ((UInt32) -> Bool)?
@@ -47,6 +48,9 @@ final class NativeAirlockTextView: NSTextView {
             let hasShift = flags.contains(.shift)
             switch first.value {
             case 99 where !hasShift: // Cmd+C
+                if selectedRange().length == 0, onCopyTranscriptSelection?() == true {
+                    return true
+                }
                 copy(nil); return true
             case 118 where !hasShift: // Cmd+V
                 paste(nil); return true
@@ -121,9 +125,36 @@ final class NativeAirlockTextView: NSTextView {
 }
 
 @MainActor
+final class NativeFindTextField: NSTextField {
+    var onFindSubmit: ((Bool) -> Void)?
+    var onFindEscape: (() -> Void)?
+    var onFindChanged: ((String) -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 36 || event.keyCode == 76 {
+            onFindSubmit?(flags.contains(.shift))
+            return
+        }
+        if event.keyCode == 53 {
+            onFindEscape?()
+            return
+        }
+        super.keyDown(with: event)
+        onFindChanged?(stringValue)
+    }
+
+    override func textDidChange(_ notification: Notification) {
+        super.textDidChange(notification)
+        onFindChanged?(stringValue)
+    }
+}
+
+@MainActor
 final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
     let scrollView: NSScrollView
     let airlockTextView: NativeAirlockTextView
+    let findField: NativeFindTextField
     let httpPipe: HttpBytePipe
     weak var hostView: NSView?
     var onRequestFrame: (() -> Void)?
@@ -131,6 +162,10 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
     var onPushKey: ((UInt32, UInt32) -> Void)?
     var onPushDaemonBytes: ((UInt32, Data) -> Void)?
     var onToggleFindBar: (() -> Void)?
+    var onFindQueryChanged: ((String) -> Void)?
+    var onFindStep: ((Int32) -> Void)?
+    var onFindClose: (() -> Void)?
+    var onCopyTranscriptSelection: (() -> Bool)?
     var workspaceCwd: String
 
     private var a11yChildren: [NSAccessibilityElement] = []
@@ -191,11 +226,34 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
         ]
         sv.documentView = tv
 
+        let ff = NativeFindTextField(frame: NSRect(x: 900, y: 780, width: 196, height: 22))
+        ff.isBezeled = false
+        ff.drawsBackground = false
+        ff.focusRingType = .none
+        ff.font = Self.loadPsionicComposerFont(size: 12.5)
+        ff.textColor = NSColor(srgbRed: 0.94, green: 0.97, blue: 1.0, alpha: 1.0)
+        ff.placeholderString = ""
+        ff.isHidden = true
+
         self.scrollView = sv
         self.airlockTextView = tv
+        self.findField = ff
         super.init()
 
+        ff.onFindChanged = { [weak self] q in
+            self?.onFindQueryChanged?(q)
+        }
+        ff.onFindSubmit = { [weak self] backwards in
+            self?.onFindStep?(backwards ? -1 : 1)
+        }
+        ff.onFindEscape = { [weak self] in
+            self?.onFindClose?()
+        }
+
         tv.delegate = self
+        tv.onCopyTranscriptSelection = { [weak self] in
+            self?.onCopyTranscriptSelection?() ?? false
+        }
         tv.onDraftChanged = { [weak self] text in
             self?.onPushDraftBytes?(Data(text.utf8))
         }
@@ -279,8 +337,30 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
         if scrollView.superview == nil {
             view.addSubview(scrollView)
         }
+        if findField.superview == nil {
+            view.addSubview(findField)
+        }
         isMountedInteractive = true
         focusAirlock()
+    }
+
+    func focusFindField() {
+        findField.isHidden = false
+        findField.window?.makeFirstResponder(findField)
+    }
+
+    func syncFindBarRect(open: Bool, viewportW: CGFloat, viewportH: CGFloat, sidebarOpenMode: UInt32, sidebarW: CGFloat) {
+        findField.isHidden = !open
+        guard open else { return }
+        let sbW: CGFloat = (sidebarOpenMode == 0) ? sidebarW : (sidebarOpenMode == 1 ? 48.0 : 0.0)
+        let availW = max(320.0, viewportW - sbW)
+        let colW = min(740.0, max(280.0, availW - 48.0))
+        let colX = sbW + floor((availW - colW) * 0.5)
+        let fbW = min(340.0, max(220.0, colW - 24.0))
+        let fbX = colX + colW - fbW
+        let fbYTop: CGFloat = 38.0 + 8.0
+        let flippedY = max(0, viewportH - fbYTop - 28.0)
+        findField.frame = NSRect(x: fbX + 10.0, y: flippedY, width: max(80.0, fbW - 142.0), height: 22.0)
     }
 
     func focusAirlock() {

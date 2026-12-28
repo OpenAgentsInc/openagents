@@ -6,6 +6,25 @@ import Metal
 import MetalKit
 import UniformTypeIdentifiers
 
+// W3 (#15160): Serial background deallocation queue (0 idle threads via GCD) matching OpenCode `drop_off_ui`.
+final class DropOffUiQueue: @unchecked Sendable {
+    static let shared = DropOffUiQueue()
+    private let queue = DispatchQueue(label: "com.openagents.psionic.drop_off_ui", qos: .utility)
+    private(set) var droppedCount: Int = 0
+
+    func drop(_ object: AnyObject?) {
+        guard let obj = object else { return }
+        queue.async { [weak self] in
+            withExtendedLifetime(obj) {}
+            self?.droppedCount += 1
+        }
+    }
+
+    func flushForTest() {
+        queue.sync {}
+    }
+}
+
 // MARK: - Thin macOS Metal 3-Pass Host Shell (Wave TD-2 #15151)
 // Owns ONLY hardware/windowing effects: NSWindow + MTKView + 3-pass Metal draw submission
 // of Coax-emitted `Ui3dInstance[]` & `Ui3dTextRun[]`, plus `--self-test` & `--perf-bench`.
@@ -140,6 +159,14 @@ final class CoaxMetalRenderer {
     var effectsBuf: [cui3d_host_effect_t]
 
     var skipDraftGlyphsForNativeAirlock: Bool = false
+    // W2 (#15160): Live #authority selection.coax state + Find matches
+    var selectionState = cui3d_selection_state_t()
+    var findQuery: String = ""
+    var findMatches: [cui3d_find_match_t] = Array(repeating: cui3d_find_match_t(), count: 64)
+    var findMatchCount: Int = 0
+    var findActiveIdx: UInt32 = 0
+    var lastSelectionHighlightCount: Int = 0
+    var lastFindHighlightCount: Int = 0
 
     private(set) var lastSlabCount: Int = 0
     private(set) var lastBand0SlabCount: Int = 0
@@ -374,6 +401,150 @@ final class CoaxMetalRenderer {
         }
     }
 
+    // W2 (#15160): Transcript text run hit-testing + #authority selection.coax kernel integration
+    private func findTranscriptRunAt(xPt: Float, yPt: Float) -> (runIndex: Int, byteIdx: UInt32)? {
+        let rCount = min(Int(cursors.text_run_count), maxRuns)
+        let uUsed = min(Int(cursors.utf8_bytes_used), maxUtf8)
+        var bestIdx = -1
+        var bestDist: Float = 18.0
+        for ri in 0..<rCount {
+            let run = textRuns[ri]
+            if (run.flags & 256) != 0 { continue } // skip Band-1 overlays
+            if yPt < run.clip_rect.y || yPt > run.clip_rect.w { continue }
+            if xPt < run.clip_rect.x - 6.0 || xPt > run.clip_rect.z + 6.0 { continue }
+            let dy = abs(yPt - (run.baseline_y_pt - 5.0))
+            if dy < bestDist {
+                let off = Int(run.utf8_offset)
+                let len = Int(run.utf8_len)
+                if off >= 0 && len > 0 && off + len <= uUsed {
+                    bestDist = dy
+                    bestIdx = ri
+                }
+            }
+        }
+        guard bestIdx >= 0 else { return nil }
+        let run = textRuns[bestIdx]
+        let off = Int(run.utf8_offset)
+        let len = Int(run.utf8_len)
+        let style = Cui3dGlyphAtlas.Style(rawValue: Int(run.style_id)) ?? .sansBody
+        let totalW = utf8Buf.withUnsafeBufferPointer { ub in
+            atlas.measureAdvanceUtf8(ub.baseAddress!.advanced(by: off), len: len, style: style)
+        }
+        let avgCharW = max(3.5, totalW / Float(max(1, len)))
+        let byteIdx = utf8Buf.withUnsafeBufferPointer { ub in
+            cui3d_app_sel_byte_at_x(ub.baseAddress!.advanced(by: off), len, xPt - run.x_pt, avgCharW)
+        }
+        return (bestIdx, byteIdx)
+    }
+
+    func updateTranscriptSelection(phase: Int, xPt: Float, yPt: Float, clickCount: Int) -> Bool {
+        if phase == 2 { // mouseUp
+            if selectionState.dragging != 0 {
+                selectionState.dragging = 0
+                let rng = cui3d_app_sel_normalize(selectionState)
+                if rng.start_run == rng.end_run && rng.start_byte == rng.end_byte {
+                    selectionState.active = 0
+                }
+                return true
+            }
+            return false
+        }
+        guard let hit = findTranscriptRunAt(xPt: xPt, yPt: yPt) else {
+            if phase == 0 && selectionState.active != 0 {
+                selectionState = cui3d_selection_state_t()
+                return true
+            }
+            return false
+        }
+        let run = textRuns[hit.runIndex]
+        let off = Int(run.utf8_offset)
+        let len = Int(run.utf8_len)
+        if phase == 0 { // mouseDown
+            if clickCount >= 3 {
+                selectionState = cui3d_selection_state_t(
+                    active: 1, dragging: 0,
+                    anchor_run: UInt32(hit.runIndex), anchor_byte: 0,
+                    focus_run: UInt32(hit.runIndex), focus_byte: UInt32(len),
+                    click_count: 3, pad0: 0
+                )
+            } else if clickCount == 2 {
+                var ws: UInt32 = 0
+                var we: UInt32 = 0
+                utf8Buf.withUnsafeBufferPointer { ub in
+                    cui3d_app_sel_word_bounds(ub.baseAddress!.advanced(by: off), len, hit.byteIdx, &ws, &we)
+                }
+                selectionState = cui3d_selection_state_t(
+                    active: 1, dragging: 0,
+                    anchor_run: UInt32(hit.runIndex), anchor_byte: ws,
+                    focus_run: UInt32(hit.runIndex), focus_byte: we,
+                    click_count: 2, pad0: 0
+                )
+            } else {
+                selectionState = cui3d_selection_state_t(
+                    active: 1, dragging: 1,
+                    anchor_run: UInt32(hit.runIndex), anchor_byte: hit.byteIdx,
+                    focus_run: UInt32(hit.runIndex), focus_byte: hit.byteIdx,
+                    click_count: 1, pad0: 0
+                )
+            }
+            return true
+        }
+        if phase == 1 && selectionState.dragging != 0 { // mouseDragged
+            selectionState.focus_run = UInt32(hit.runIndex)
+            selectionState.focus_byte = hit.byteIdx
+            return true
+        }
+        return false
+    }
+
+    func extractActiveSelectionUtf8() -> String? {
+        guard selectionState.active != 0 else { return nil }
+        let rCount = min(Int(cursors.text_run_count), maxRuns)
+        let uUsed = min(Int(cursors.utf8_bytes_used), maxUtf8)
+        var out = [UInt8](repeating: 0, count: 4096)
+        let n = textRuns.withUnsafeBufferPointer { rb in
+            utf8Buf.withUnsafeBufferPointer { ub in
+                cui3d_app_sel_extract_utf8(rb.baseAddress, rCount, ub.baseAddress, uUsed, selectionState, &out, out.count)
+            }
+        }
+        guard n > 0 else { return nil }
+        return String(bytes: out.prefix(Int(n)), encoding: .utf8)
+    }
+
+    func recomputeFindMatches(open: Bool? = nil, query: String? = nil, stepDelta: Int32 = 0) {
+        let perf = cui3d_app_get_perf_stats(state)
+        let isOpen = open ?? (perf.find_open != 0)
+        if let q = query { findQuery = q }
+        let qBytes = Array(findQuery.utf8)
+        let rCount = min(Int(cursors.text_run_count), maxRuns)
+        let uUsed = min(Int(cursors.utf8_bytes_used), maxUtf8)
+        if isOpen && !qBytes.isEmpty && rCount > 0 {
+            let found = textRuns.withUnsafeBufferPointer { rb in
+                utf8Buf.withUnsafeBufferPointer { ub in
+                    qBytes.withUnsafeBufferPointer { qb in
+                        findMatches.withUnsafeMutableBufferPointer { mb in
+                            cui3d_app_find_ascii_ci(rb.baseAddress, rCount, ub.baseAddress, uUsed, qb.baseAddress, qBytes.count, mb.baseAddress, mb.count)
+                        }
+                    }
+                }
+            }
+            findMatchCount = Int(found)
+            if stepDelta != 0 && found > 0 {
+                findActiveIdx = cui3d_app_find_step_index(findActiveIdx, found, stepDelta)
+            } else if found > 0 {
+                findActiveIdx = findActiveIdx % found
+            } else {
+                findActiveIdx = 0
+            }
+        } else {
+            findMatchCount = 0
+            findActiveIdx = 0
+        }
+        qBytes.withUnsafeBufferPointer { qb in
+            cui3d_app_set_find_state(state, isOpen ? 1 : 0, qb.baseAddress, qBytes.count, UInt32(findMatchCount), findActiveIdx)
+        }
+    }
+
     private func ensureOnboardingImageAtlas() -> MTLBuffer? {
         if let existing = onboardingImgBuffer { return existing }
         if onboardingImgAttempted { return nil }
@@ -480,6 +651,80 @@ final class CoaxMetalRenderer {
                 b0Slabs += 1
             }
         }
+
+        // W2 (#15160): Inject pixel-exact Band-0 highlight slabs for active transcript selection & Cmd+F matches
+        func emitRunRangeHighlight(runIdx: Int, startByte: Int, endByte: Int, color: SIMD4<Float>) -> Bool {
+            guard b0Slabs < maxSlabs - 32, runIdx >= 0 && runIdx < runCount else { return false }
+            let run = textRuns[runIdx]
+            if (run.flags & 256) != 0 { return false }
+            let off = Int(run.utf8_offset)
+            let len = Int(run.utf8_len)
+            let sb = max(0, min(startByte, len))
+            let eb = max(sb, min(endByte, len))
+            guard eb > sb && off >= 0 && off + len <= utf8Used else { return false }
+            let style = Cui3dGlyphAtlas.Style(rawValue: Int(run.style_id)) ?? .sansBody
+            let x0Offset: Float = sb > 0 ? utf8Buf.withUnsafeBufferPointer { ub in
+                atlas.measureAdvanceUtf8(ub.baseAddress!.advanced(by: off), len: sb, style: style)
+            } : 0.0
+            let spanW: Float = utf8Buf.withUnsafeBufferPointer { ub in
+                atlas.measureAdvanceUtf8(ub.baseAddress!.advanced(by: off + sb), len: eb - sb, style: style)
+            }
+            guard spanW > 0.5 else { return false }
+            var hi = cui3d_core_instance_t()
+            hi.rect = cui3d_core_v4_t(x: run.x_pt + x0Offset, y: run.baseline_y_pt - 13.0, z: spanW, w: 17.0)
+            hi.clip_rect = run.clip_rect
+            hi.fill_color = cui3d_core_v4_t(x: color.x, y: color.y, z: color.z, w: color.w)
+            hi.accent_color = cui3d_core_v4_t(x: color.x, y: color.y, z: color.z, w: min(1.0, color.w + 0.25))
+            hi.params = cui3d_core_v4_t(x: 3.0, y: 0.0, z: 0.0, w: 12.0)
+            hi.extra = cui3d_core_v4_t(x: 0.0, y: 0.0, z: 0.0, w: 0.0)
+            slabPtr[b0Slabs] = hi
+            b0Slabs += 1
+            return true
+        }
+        var selHiCount = 0
+        if selectionState.active != 0 && runCount > 0 {
+            let rng = cui3d_app_sel_normalize(selectionState)
+            let sRun = min(Int(rng.start_run), runCount - 1)
+            let eRun = min(Int(rng.end_run), runCount - 1)
+            for ri in sRun...eRun {
+                let run = textRuns[ri]
+                let sb = (ri == sRun) ? Int(rng.start_byte) : 0
+                let eb = (ri == eRun) ? Int(rng.end_byte) : Int(run.utf8_len)
+                if emitRunRangeHighlight(runIdx: ri, startByte: sb, endByte: eb, color: SIMD4<Float>(0.20, 0.58, 0.90, 0.36)) {
+                    selHiCount += 1
+                }
+            }
+        }
+        lastSelectionHighlightCount = selHiCount
+
+        var findHiCount = 0
+        if !findQuery.isEmpty && runCount > 0 {
+            let perfForFind = cui3d_app_get_perf_stats(state)
+            if perfForFind.find_open != 0 {
+                let qBytes = Array(findQuery.utf8)
+                let found = textRuns.withUnsafeBufferPointer { rb in
+                    utf8Buf.withUnsafeBufferPointer { ub in
+                        qBytes.withUnsafeBufferPointer { qb in
+                            findMatches.withUnsafeMutableBufferPointer { mb in
+                                cui3d_app_find_ascii_ci(rb.baseAddress, runCount, ub.baseAddress, utf8Used, qb.baseAddress, qBytes.count, mb.baseAddress, mb.count)
+                            }
+                        }
+                    }
+                }
+                findMatchCount = Int(found)
+                let activeIdx = found > 0 ? (perfForFind.find_active_idx % found) : 0
+                findActiveIdx = activeIdx
+                for mi in 0..<findMatchCount {
+                    let m = findMatches[mi]
+                    let isAct = UInt32(mi) == activeIdx
+                    let col = isAct ? SIMD4<Float>(0.24, 0.84, 0.96, 0.48) : SIMD4<Float>(0.94, 0.76, 0.22, 0.32)
+                    if emitRunRangeHighlight(runIdx: Int(m.run_index), startByte: Int(m.byte_start), endByte: Int(m.byte_start + m.byte_len), color: col) {
+                        findHiCount += 1
+                    }
+                }
+            }
+        }
+        lastFindHighlightCount = findHiCount
         var b1Slabs = 0
         var frostCount = 0
         for si in 0..<slabCount {
@@ -778,6 +1023,7 @@ final class CoaxMetalRenderer {
         {
             enc.endEncoding()
             if frostBackdropTex == nil || frostBackdropTex!.width != colorTex.width || frostBackdropTex!.height != colorTex.height || frostBackdropTex!.pixelFormat != colorTex.pixelFormat {
+                DropOffUiQueue.shared.drop(frostBackdropTex)
                 let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorTex.pixelFormat, width: colorTex.width, height: colorTex.height, mipmapped: false)
                 td.usage = [.shaderRead]
                 td.storageMode = .private
@@ -967,9 +1213,40 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) { sendPointer(0, event) }
-    override func mouseDown(with event: NSEvent) { sendPointer(1, event) }
-    override func mouseDragged(with event: NSEvent) { sendPointer(0, event) }
-    override func mouseUp(with event: NSEvent) { sendPointer(2, event) }
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let yTop = Float(bounds.height - p.y)
+        let hitButton = renderer.hitRects.prefix(Int(renderer.cursors.hit_count)).contains(where: { hr in
+            Float(p.x) >= hr.rect.x && Float(p.x) <= hr.rect.x + hr.rect.z &&
+            yTop >= hr.rect.y && yTop <= hr.rect.y + hr.rect.w
+        })
+        if !hitButton && renderer.updateTranscriptSelection(phase: 0, xPt: Float(p.x), yPt: yTop, clickCount: event.clickCount) {
+            wake()
+            return
+        }
+        sendPointer(1, event)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if renderer.selectionState.dragging != 0 {
+            let p = convert(event.locationInWindow, from: nil)
+            let yTop = Float(bounds.height - p.y)
+            if renderer.updateTranscriptSelection(phase: 1, xPt: Float(p.x), yPt: yTop, clickCount: 1) {
+                wake()
+                return
+            }
+        }
+        sendPointer(0, event)
+    }
+    override func mouseUp(with event: NSEvent) {
+        if renderer.selectionState.dragging != 0 {
+            let p = convert(event.locationInWindow, from: nil)
+            let yTop = Float(bounds.height - p.y)
+            _ = renderer.updateTranscriptSelection(phase: 2, xPt: Float(p.x), yPt: yTop, clickCount: event.clickCount)
+            wake()
+            return
+        }
+        sendPointer(2, event)
+    }
     override func scrollWheel(with event: NSEvent) { sendPointer(3, event, deltaY: Float(event.scrollingDeltaY)) }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -993,6 +1270,15 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
         cb.commit()
 
         effects.syncAirlockRect(renderer.airlockRect, viewportH: bounds.height)
+        let perfNow = cui3d_app_get_perf_stats(renderer.state)
+        let snapNow = cui3d_app_get_snapshot(renderer.state)
+        effects.syncFindBarRect(
+            open: perfNow.find_open != 0,
+            viewportW: bounds.width,
+            viewportH: bounds.height,
+            sidebarOpenMode: snapNow.sidebar_open_mode,
+            sidebarW: 256.0
+        )
         effects.syncAccessibilityNodes(
             nodes: renderer.a11yNodes, count: renderer.lastA11yCount,
             utf8: renderer.utf8Buf, utf8Len: Int(renderer.cursors.utf8_bytes_used), parent: self
@@ -1053,6 +1339,36 @@ final class ThinDesktopAppDelegate: NSObject, NSApplicationDelegate {
         }
         effects.onPushDaemonBytes = { [weak renderer, weak mv] kind, data in
             renderer?.pushDaemonBytes(kind: kind, data: data)
+            mv?.wake()
+        }
+        effects.onCopyTranscriptSelection = { [weak renderer] in
+            guard let text = renderer?.extractActiveSelectionUtf8(), !text.isEmpty else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            return true
+        }
+        effects.onToggleFindBar = { [weak renderer, weak effects, weak mv] in
+            guard let renderer, let effects else { return }
+            let openNow = cui3d_app_get_perf_stats(renderer.state).find_open == 0
+            renderer.recomputeFindMatches(open: openNow)
+            if openNow {
+                effects.focusFindField()
+            } else {
+                effects.focusAirlock()
+            }
+            mv?.wake()
+        }
+        effects.onFindQueryChanged = { [weak renderer, weak mv] q in
+            renderer?.recomputeFindMatches(open: true, query: q)
+            mv?.wake()
+        }
+        effects.onFindStep = { [weak renderer, weak mv] delta in
+            renderer?.recomputeFindMatches(open: true, stepDelta: delta)
+            mv?.wake()
+        }
+        effects.onFindClose = { [weak renderer, weak effects, weak mv] in
+            renderer?.recomputeFindMatches(open: false)
+            effects?.focusAirlock()
             mv?.wake()
         }
 
@@ -1229,10 +1545,80 @@ private func runSelfTest(args: [String]) -> Int32 {
     airlockCheck.airlockTextView.setSelectedRange(NSRange(location: 0, length: 6))
     let clipboardSelectionOk = hasEditMenu && noSwallowEdit && airlockCheck.airlockTextView.string == "Line 1\nLine 2" && airlockCheck.airlockTextView.selectedRange().length == 6
 
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk
+    // W2 (#15160): Verify #authority selection.coax drag/word selection, cross-run extraction, fenced code Copy button, & Cmd+F Find bar
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SSE_EVENT, data: Data(#"{"type":"assistant_delta","delta":"Here is a sample:\n```rust\nfn psionic_gpu() { println!(\"ok\"); }\n```"}"#.utf8))
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SSE_EVENT, data: Data(#"{"type":"turn_done"}"#.utf8))
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let copyCodeHit = r.hitRects.prefix(Int(r.cursors.hit_count)).first(where: { $0.target_kind == 47 })
+    var copyCodeEffectOk = false
+    if let ch = copyCodeHit {
+        let effN = r.pushInput(cui3d_input_event_t(event_kind: 2, x_pt: ch.rect.x + 8, y_pt: ch.rect.y + 8, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: 0, modifiers: 0))
+        if let ce = r.effectsBuf.prefix(effN).first(where: { $0.kind == CUI3D_EFFECT_COPY_CLIPBOARD && $0.arg1 > 0 }) {
+            var cbuf = [UInt8](repeating: 0, count: Int(ce.arg1))
+            let cn = cui3d_app_copy_arena(r.state, ce.arg0, ce.arg1, &cbuf, cbuf.count)
+            let copiedStr = String(bytes: cbuf.prefix(cn), encoding: .utf8) ?? ""
+            copyCodeEffectOk = copiedStr.contains("psionic_gpu")
+        }
+    }
+    var selExtractOk = false
+    if let targetRunIdx = (0..<Int(r.cursors.text_run_count)).first(where: { idx in
+        let run = r.textRuns[idx]
+        if (run.flags & 256) != 0 { return false }
+        let off = Int(run.utf8_offset); let len = Int(run.utf8_len)
+        guard off >= 0 && len > 0 && off + len <= Int(r.cursors.utf8_bytes_used) else { return false }
+        return String(decoding: r.utf8Buf[off..<(off + len)], as: UTF8.self).contains("psionic_gpu")
+    }) {
+        let run = r.textRuns[targetRunIdx]
+        var ws: UInt32 = 0; var we: UInt32 = 0
+        r.utf8Buf.withUnsafeBufferPointer { ub in
+            cui3d_app_sel_word_bounds(ub.baseAddress!.advanced(by: Int(run.utf8_offset)), Int(run.utf8_len), 5, &ws, &we)
+        }
+        r.selectionState = cui3d_selection_state_t(
+            active: 1, dragging: 0,
+            anchor_run: UInt32(targetRunIdx), anchor_byte: ws,
+            focus_run: UInt32(targetRunIdx), focus_byte: we,
+            click_count: 2, pad0: 0
+        )
+        let extracted = r.extractActiveSelectionUtf8() ?? ""
+        _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+        selExtractOk = extracted == "psionic_gpu" && r.lastSelectionHighlightCount >= 1
+    }
+    r.recomputeFindMatches(open: true, query: "PSIONIC")
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let findMatches0 = r.findMatchCount
+    let findHi0 = r.lastFindHighlightCount
+    r.recomputeFindMatches(open: true, stepDelta: 1)
+    let findSteppedOk = findMatches0 >= 1 && findHi0 >= 1 && cui3d_app_get_perf_stats(r.state).find_open == 1
+    r.recomputeFindMatches(open: false)
+    r.selectionState = cui3d_selection_state_t()
+    let selectionAndFindOk = copyCodeEffectOk && selExtractOk && findSteppedOk
+
+    // Restore Workbench frame so receipt telemetry reflects full Workbench counts
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+
+    // W3 (#15160): Verify unbounded 1,100-message ring eviction, PaintKeep O(1) cache hits, and drop_off_ui queue
+    var virtTimelineOk = false
+    if let rVirt = CoaxMetalRenderer(dpr: 2.0) {
+        for mi in 0..<1100 {
+            rVirt.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_DRAFT_UTF8, data: Data("Virtual timeline msg #\(mi)".utf8))
+            _ = rVirt.pushInput(cui3d_input_event_t(event_kind: 4, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: CUI3D_KEY_ENTER, modifiers: 0))
+        }
+        _ = rVirt.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2)
+        let ps = cui3d_app_get_perf_stats(rVirt.state)
+        let vSnap = cui3d_app_get_snapshot(rVirt.state)
+        DropOffUiQueue.shared.drop(NSObject())
+        DropOffUiQueue.shared.flushForTest()
+        virtTimelineOk = vSnap.msg_count > 64 && ps.msg_evicted_total >= 128 && ps.paint_keep_hits >= 500 && DropOffUiQueue.shared.droppedCount >= 1
+    }
+
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk && selectionAndFindOk && virtTimelineOk
     let receipt: [String: Any] = [
         "ok": ok,
         "clipboardAndSelectionVerified": clipboardSelectionOk,
+        "selectionAndFindVerified": selectionAndFindOk,
+        "virtualizedTimelineVerified": virtTimelineOk,
         "slabV2PlanesVerified": slabV2PlanesOk,
         "frostShaderVerified": frostShaderOk,
         "drawBandsVerified": drawBandsOk,

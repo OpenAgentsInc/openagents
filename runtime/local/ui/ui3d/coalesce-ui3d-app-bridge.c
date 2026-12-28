@@ -22,6 +22,15 @@ _Static_assert(sizeof(cui3d_audit_report_t) == 48, "cui3d_audit_report_t == 48 B
 _Static_assert(sizeof(coax_t_Ui3dAuditReport) == 48, "coax_t_Ui3dAuditReport == 48 B");
 _Static_assert(offsetof(cui3d_audit_report_t, first_bad_index) == offsetof(coax_t_Ui3dAuditReport, first_bad_index), "Ui3dAuditReport.first_bad_index offset");
 
+_Static_assert(sizeof(cui3d_selection_state_t) == 32, "cui3d_selection_state_t == 32 B");
+_Static_assert(sizeof(coax_t_Ui3dSelectionState) == 32, "coax_t_Ui3dSelectionState == 32 B");
+_Static_assert(sizeof(cui3d_sel_range_t) == 16, "cui3d_sel_range_t == 16 B");
+_Static_assert(sizeof(coax_t_Ui3dSelRange) == 16, "coax_t_Ui3dSelRange == 16 B");
+_Static_assert(sizeof(cui3d_find_match_t) == 16, "cui3d_find_match_t == 16 B");
+_Static_assert(sizeof(coax_t_Ui3dFindMatch) == 16, "coax_t_Ui3dFindMatch == 16 B");
+_Static_assert(sizeof(cui3d_app_perf_stats_t) == 32, "cui3d_app_perf_stats_t == 32 B");
+_Static_assert(sizeof(coax_t_Ui3dAppPerfStats) == 32, "coax_t_Ui3dAppPerfStats == 32 B");
+
 struct cui3d_app_state_s {
     coax_t_Ui3dAppState inner;
 };
@@ -142,8 +151,9 @@ void cui3d_app_set_view(
 
 size_t cui3d_app_copy_arena(const cui3d_app_state_t *state, uint32_t offset, uint32_t len, uint8_t *out_buf, size_t out_cap) {
     if (!state || !out_buf || out_cap == 0 || len == 0) return 0;
-    if ((size_t)offset >= 65536u) return 0;
-    size_t avail = 65536u - (size_t)offset;
+    const size_t arena_cap = sizeof(state->inner.arena.e);
+    if ((size_t)offset >= arena_cap) return 0;
+    size_t avail = arena_cap - (size_t)offset;
     size_t n = (size_t)len;
     if (n > avail) n = avail;
     if (n > out_cap) n = out_cap;
@@ -189,4 +199,86 @@ cui3d_audit_report_t cui3d_app_audit_frame(
     );
     memcpy(&out, &rep, sizeof(out));
     return out;
+}
+
+cui3d_app_perf_stats_t cui3d_app_get_perf_stats(const cui3d_app_state_t *state) {
+    cui3d_app_perf_stats_t out = {0};
+    if (!state) return out;
+    coax_rv_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_t_Ui3dAppPerfStats s = cui3d_desktop_app_perf_stats(sv);
+    memcpy(&out, &s, sizeof(out));
+    return out;
+}
+
+void cui3d_app_set_find_state(
+    cui3d_app_state_t *state,
+    uint32_t open,
+    const uint8_t *query,
+    size_t query_len,
+    uint32_t match_count,
+    uint32_t active_idx
+) {
+    if (!state) return;
+    coax_v_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_rv_u8 qv = {query, (query && query_len > 0) ? (int64_t)query_len : 0};
+    cui3d_desktop_app_set_find_state(sv, open, qv, match_count, active_idx);
+}
+
+cui3d_sel_range_t cui3d_app_sel_normalize(cui3d_selection_state_t sel) {
+    coax_t_Ui3dSelectionState cs;
+    memcpy(&cs, &sel, sizeof(cs));
+    coax_t_Ui3dSelRange r = cui3d_desktop_app_sel_normalize(cs);
+    cui3d_sel_range_t out;
+    memcpy(&out, &r, sizeof(out));
+    return out;
+}
+
+uint32_t cui3d_app_sel_byte_at_x(const uint8_t *text, size_t len, float x_local_pt, float char_w_pt) {
+    coax_rv_u8 tv = {text, (text && len > 0) ? (int64_t)len : 0};
+    return cui3d_desktop_app_sel_byte_at_x(tv, x_local_pt, char_w_pt);
+}
+
+void cui3d_app_sel_word_bounds(const uint8_t *text, size_t len, uint32_t byte_idx, uint32_t *out_start, uint32_t *out_end) {
+    coax_rv_u8 tv = {text, (text && len > 0) ? (int64_t)len : 0};
+    coax_t_V2 b = cui3d_desktop_app_sel_word_bounds(tv, byte_idx);
+    if (out_start) *out_start = (uint32_t)(b.x < 0.0f ? 0.0f : b.x);
+    if (out_end) *out_end = (uint32_t)(b.y < 0.0f ? 0.0f : b.y);
+}
+
+uint32_t cui3d_app_sel_extract_utf8(
+    const cui3d_text_run_t *runs,
+    size_t run_count,
+    const uint8_t *utf8_buf,
+    size_t utf8_len,
+    cui3d_selection_state_t sel,
+    uint8_t *out_buf,
+    size_t out_cap
+) {
+    coax_rv_t_Ui3dTextRun rv = {(const coax_t_Ui3dTextRun *)runs, (runs && run_count > 0) ? (int64_t)run_count : 0};
+    coax_rv_u8 uv = {utf8_buf, (utf8_buf && utf8_len > 0) ? (int64_t)utf8_len : 0};
+    coax_t_Ui3dSelectionState cs;
+    memcpy(&cs, &sel, sizeof(cs));
+    coax_v_u8 ov = {out_buf, (out_buf && out_cap > 0) ? (int64_t)out_cap : 0};
+    return cui3d_desktop_app_sel_extract_utf8(rv, uv, cs, ov);
+}
+
+uint32_t cui3d_app_find_ascii_ci(
+    const cui3d_text_run_t *runs,
+    size_t run_count,
+    const uint8_t *utf8_buf,
+    size_t utf8_len,
+    const uint8_t *query,
+    size_t query_len,
+    cui3d_find_match_t *out_matches,
+    size_t match_cap
+) {
+    coax_rv_t_Ui3dTextRun rv = {(const coax_t_Ui3dTextRun *)runs, (runs && run_count > 0) ? (int64_t)run_count : 0};
+    coax_rv_u8 uv = {utf8_buf, (utf8_buf && utf8_len > 0) ? (int64_t)utf8_len : 0};
+    coax_rv_u8 qv = {query, (query && query_len > 0) ? (int64_t)query_len : 0};
+    coax_v_t_Ui3dFindMatch mv = {(coax_t_Ui3dFindMatch *)out_matches, (out_matches && match_cap > 0) ? (int64_t)match_cap : 0};
+    return cui3d_desktop_app_find_ascii_ci(rv, uv, qv, mv);
+}
+
+uint32_t cui3d_app_find_step_index(uint32_t cur, uint32_t total, int32_t delta) {
+    return cui3d_desktop_app_find_step_index(cur, total, delta);
 }

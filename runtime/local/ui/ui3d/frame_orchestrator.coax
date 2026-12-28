@@ -672,6 +672,8 @@ fo_render_markdown :: (
   hdr: [] GpuDrawSlabHeader,
   slabs: [] Ui3dInstance,
   runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
   utf8_buf: [] u8,
   pal: Ui3dPalette,
   x_pt: f32,
@@ -738,6 +740,8 @@ fo_render_markdown :: (
         in_fence = true;
         // Look ahead to count lines inside this fence so we can draw the unified Switchglass card slab cleanly
         scan_p := pos;
+        body_start_rel := pos;
+        body_end_rel := pos;
         fence_lines := 0;
         for fl: 0..<64 {
           if scan_p >= total { break; }
@@ -747,10 +751,11 @@ fo_render_markdown :: (
             scan_p = scan_p + 1;
           }
           flen := scan_p - fs;
-          if scan_p < total && st[0].arena[base + scan_p] == 10 { scan_p = scan_p + 1; }
           if flen >= 3 && st[0].arena[base + fs] == '`' && st[0].arena[base + fs + 1] == '`' && st[0].arena[base + fs + 2] == '`' {
             break;
           }
+          body_end_rel = scan_p;
+          if scan_p < total && st[0].arena[base + scan_p] == 10 { scan_p = scan_p + 1; }
           fence_lines = fence_lines + 1;
         }
         code_y := y + 4.0;
@@ -777,6 +782,21 @@ fo_render_markdown :: (
             _ := cui3d_emit_text_run(cur, runs, utf8_buf, x_pt + 12.0, code_y + 19.5, clip_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, st[0].arena[base + line_start + 3..<base + line_start + 3 + ll]);
           } else {
             fo_emit_str(cur, runs, utf8_buf, x_pt + 12.0, code_y + 19.5, clip_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, "code");
+          }
+          // W2 (#15160): Clickable Copy button on fenced code block header -> UI3D_EFFECT_COPY_CLIPBOARD
+          body_off := cast(u32)(base + body_start_rel);
+          body_len := cast(u32)(ifx body_end_rel > body_start_rel then (body_end_rel - body_start_rel) else 0);
+          copy_x := x_pt + max_w_pt - 56.0;
+          copy_y := code_y + 4.0;
+          if body_len > 0 && max_w_pt >= 120.0 && copy_y >= clip_rect.y && copy_y + 22.0 <= clip_rect.w {
+            copy_hash := (cast(u64)body_off << 32) | cast(u64)body_len;
+            _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+              rect = v4(copy_x, copy_y, 48.0, 22.0), clip_rect = clip_rect,
+              fill_color = pal.card_bg, accent_color = pal.border,
+              params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+            });
+            fo_emit_str(cur, runs, utf8_buf, copy_x + 10.0, copy_y + 15.0, clip_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, "Copy");
+            fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(copy_x, copy_y, 48.0, 22.0), UI3D_HIT_APP_COPY_CODE, cast(s32)body_off, copy_hash, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Copy code");
           }
         }
         y = code_y + hdr_h + 7.0;
@@ -1270,21 +1290,36 @@ fo_emit_minimal_chat :: (
       if mi >= msg_n { break; }
       msg := st[0].msgs[mi];
 
-      // ---- 1. User Prompt Bubble (exact pre-TD-2 Zeron: tight right-aligned chamfered UNN slate, Kind 12 Mode 2, NO "You" label) ----
+      // ---- 1. User Prompt Bubble (W3 PaintKeep cached height + O(1) offscreen virtualization) ----
       if msg.kind == UI3D_MSG_USER {
-        max_inner_w := max_f32(120.0, floor(col.col_w * 0.78) - 28.0);
-        actual_w := fo_measure_max_line_w(st, UI3D_STYLE_SANS_BODY, max_inner_w, msg.text_off, msg.text_len);
-        bubble_w := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 36.0, 84.0));
-        bubble_x := col.col_x + col.col_w - bubble_w;
-        end_y := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, bubble_x + 14.0, 10.0, bubble_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, false);
-        bubble_h := max_f32(38.0, end_y + 8.0);
+        sig := ((msg.kind + 1) ^ ((msg.flags & 0xFF) << 4) ^ ((msg.text_len & 0xFFFF) << 12) ^ ((msg.text_off & 0x7FFFF) << 1)) | 1;
+        bubble_h: f32 = 0.0;
+        if st[0].msg_cached_sig[mi] == sig && abs(st[0].msg_cached_w[mi] - col.col_w) < 0.5 && st[0].msg_cached_h[mi] > 0.0 {
+          bubble_h = st[0].msg_cached_h[mi];
+          st[0].paint_keep_hits = st[0].paint_keep_hits + 1;
+        } else {
+          max_inner_w := max_f32(120.0, floor(col.col_w * 0.78) - 28.0);
+          actual_w := fo_measure_max_line_w(st, UI3D_STYLE_SANS_BODY, max_inner_w, msg.text_off, msg.text_len);
+          bubble_w0 := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 36.0, 84.0));
+          bubble_x0 := col.col_x + col.col_w - bubble_w0;
+          end_y := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x0 + 14.0, 10.0, bubble_w0 - 28.0, stream_clip, msg.text_off, msg.text_len, false, false);
+          bubble_h = max_f32(38.0, end_y + 8.0);
+          st[0].msg_cached_h[mi] = bubble_h;
+          st[0].msg_cached_w[mi] = col.col_w;
+          st[0].msg_cached_sig[mi] = sig;
+          st[0].paint_keep_misses = st[0].paint_keep_misses + 1;
+        }
         if cur_y + bubble_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
+          max_inner_w := max_f32(120.0, floor(col.col_w * 0.78) - 28.0);
+          actual_w := fo_measure_max_line_w(st, UI3D_STYLE_SANS_BODY, max_inner_w, msg.text_off, msg.text_len);
+          bubble_w := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 36.0, 84.0));
+          bubble_x := col.col_x + col.col_w - bubble_w;
           _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
             rect = v4(bubble_x, cur_y, bubble_w, bubble_h), clip_rect = stream_clip,
             fill_color = pal.bubble_bg, accent_color = ui3d_with_alpha(pal.accent, 0.55),
             params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(2.0, 2.0, 0.85, 0.0)
           });
-          _ := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, bubble_x + 14.0, cur_y + 10.0, bubble_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, true);
+          _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x + 14.0, cur_y + 10.0, bubble_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, true);
         }
         cur_y = cur_y + bubble_h + 14.0;
         total_h = total_h + bubble_h + 14.0;
@@ -1534,17 +1569,28 @@ fo_emit_minimal_chat :: (
         continue;
       }
 
-      // ---- 3. Error Callout ----
+      // ---- 3. Error Callout (W3 PaintKeep cached height) ----
       if msg.kind == UI3D_MSG_ERROR {
-        end_y := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, col.col_x + 14.0, 10.0, col.col_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, false);
-        err_h := max_f32(40.0, end_y + 8.0);
+        sig := ((msg.kind + 1) ^ ((msg.flags & 0xFF) << 4) ^ ((msg.text_len & 0xFFFF) << 12) ^ ((msg.text_off & 0x7FFFF) << 1)) | 1;
+        err_h: f32 = 0.0;
+        if st[0].msg_cached_sig[mi] == sig && abs(st[0].msg_cached_w[mi] - col.col_w) < 0.5 && st[0].msg_cached_h[mi] > 0.0 {
+          err_h = st[0].msg_cached_h[mi];
+          st[0].paint_keep_hits = st[0].paint_keep_hits + 1;
+        } else {
+          end_y := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.col_x + 14.0, 10.0, col.col_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, false);
+          err_h = max_f32(40.0, end_y + 8.0);
+          st[0].msg_cached_h[mi] = err_h;
+          st[0].msg_cached_w[mi] = col.col_w;
+          st[0].msg_cached_sig[mi] = sig;
+          st[0].paint_keep_misses = st[0].paint_keep_misses + 1;
+        }
         if cur_y + err_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
           _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
             rect = v4(col.col_x, cur_y, col.col_w, err_h), clip_rect = stream_clip,
             fill_color = pal.danger_wash, accent_color = pal.danger,
             params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
           });
-          _ := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, col.col_x + 14.0, cur_y + 10.0, col.col_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, true);
+          _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.col_x + 14.0, cur_y + 10.0, col.col_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, true);
         }
         cur_y = cur_y + err_h + 12.0;
         total_h = total_h + err_h + 12.0;
@@ -1552,13 +1598,24 @@ fo_emit_minimal_chat :: (
         continue;
       }
 
-      // ---- 4. Assistant Response (exact pre-TD-2 Zeron: BORDERLESS clean prose on #000000 ground, ZERO "Zeratul" header spam) ----
+      // ---- 4. Assistant Response (W3 PaintKeep cached height + O(1) offscreen virtualization) ----
       is_mono := msg.kind == UI3D_MSG_CODE;
       prose_w := max_f32(120.0, col.col_w - 8.0);
-      end_y := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, col.col_x, 0.0, prose_w, stream_clip, msg.text_off, msg.text_len, is_mono, false);
-      prose_h := max_f32(22.0, end_y);
+      sig := ((msg.kind + 1) ^ ((msg.flags & 0xFF) << 4) ^ ((msg.text_len & 0xFFFF) << 12) ^ ((msg.text_off & 0x7FFFF) << 1)) | 1;
+      prose_h: f32 = 0.0;
+      if st[0].msg_cached_sig[mi] == sig && abs(st[0].msg_cached_w[mi] - prose_w) < 0.5 && st[0].msg_cached_h[mi] > 0.0 {
+        prose_h = st[0].msg_cached_h[mi];
+        st[0].paint_keep_hits = st[0].paint_keep_hits + 1;
+      } else {
+        end_y := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.col_x, 0.0, prose_w, stream_clip, msg.text_off, msg.text_len, is_mono, false);
+        prose_h = max_f32(22.0, end_y);
+        st[0].msg_cached_h[mi] = prose_h;
+        st[0].msg_cached_w[mi] = prose_w;
+        st[0].msg_cached_sig[mi] = sig;
+        st[0].paint_keep_misses = st[0].paint_keep_misses + 1;
+      }
       if cur_y + prose_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
-        _ := fo_render_markdown(st, cur, hdr, slabs, runs, utf8_buf, pal, col.col_x, cur_y, prose_w, stream_clip, msg.text_off, msg.text_len, is_mono, true);
+        _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.col_x, cur_y, prose_w, stream_clip, msg.text_off, msg.text_len, is_mono, true);
       }
       cur_y = cur_y + prose_h + 14.0;
       total_h = total_h + prose_h + 14.0;
@@ -1808,6 +1865,67 @@ fo_emit_minimal_chat :: (
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 8.0, ry, col.col_w - 16.0, 28.0), UI3D_HIT_APP_SLASH_ROW, cast(s32)ci, cast(u64)(600 + ci), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Slash command");
     }
     fo_tag_overlay_range(slabs, runs, sl_s0, cur[0].slab_count, sl_r0, cur[0].text_run_count, 0);
+  }
+
+  // W2 (#15160): Floating Band-1 Frosted Cmd+F In-Transcript Find Bar
+  if st[0].find_open != 0 {
+    fb_s0 := cur[0].slab_count;
+    fb_r0 := cur[0].text_run_count;
+    fb_w: f32 = min_f32(340.0, max_f32(220.0, col.col_w - 24.0));
+    fb_h: f32 = 34.0;
+    fb_x := col.col_x + col.col_w - fb_w;
+    fb_y := drag_h + 8.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(fb_x, fb_y, fb_w, fb_h), clip_rect = full_clip,
+      fill_color = pal.menu_solid, accent_color = pal.accent_bright,
+      params = v4(8.0, 14.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.92, 0.0)
+    });
+    if st[0].find_query_len > 0 {
+      qn := ifx st[0].find_query_len > 64 then 64 else cast(int)st[0].find_query_len;
+      q_clip := v4(fb_x + 8.0, fb_y + 2.0, fb_x + fb_w - 132.0, fb_y + fb_h - 2.0);
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, fb_x + 12.0, fb_y + 21.5, q_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].find_query[0..<qn]);
+    } else {
+      fo_emit_str(cur, runs, utf8_buf, fb_x + 12.0, fb_y + 21.5, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Find in transcript...");
+    }
+    // Match counter ("N/M")
+    mb: [16]u8;
+    ml := 0;
+    act_num := ifx st[0].find_match_count > 0 then (st[0].find_active_idx + 1) else 0;
+    tot_num := st[0].find_match_count;
+    if act_num >= 10 { mb[ml] = cast(u8)(48 + ((act_num / 10) % 10)); ml = ml + 1; }
+    mb[ml] = cast(u8)(48 + (act_num % 10)); ml = ml + 1;
+    mb[ml] = '/'; ml = ml + 1;
+    if tot_num >= 10 { mb[ml] = cast(u8)(48 + ((tot_num / 10) % 10)); ml = ml + 1; }
+    mb[ml] = cast(u8)(48 + (tot_num % 10)); ml = ml + 1;
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, fb_x + fb_w - 124.0, fb_y + 21.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, mb[0..<ml]);
+    // Prev / Next / Close buttons
+    px := fb_x + fb_w - 82.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(px, fb_y + 5.0, 22.0, 24.0), clip_rect = full_clip,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_FIND_PREV, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
+      params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, px + 7.0, fb_y + 20.5, full_clip, pal.text_primary, UI3D_STYLE_MONO_STAT, "<");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(px, fb_y + 5.0, 22.0, 24.0), UI3D_HIT_APP_FIND_PREV, 0, 951, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Previous match");
+
+    nx := fb_x + fb_w - 56.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(nx, fb_y + 5.0, 22.0, 24.0), clip_rect = full_clip,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_FIND_NEXT, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
+      params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, nx + 7.0, fb_y + 20.5, full_clip, pal.text_primary, UI3D_STYLE_MONO_STAT, ">");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(nx, fb_y + 5.0, 22.0, 24.0), UI3D_HIT_APP_FIND_NEXT, 0, 952, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Next match");
+
+    cx := fb_x + fb_w - 30.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(cx, fb_y + 5.0, 22.0, 24.0), clip_rect = full_clip,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_FIND_CLOSE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
+      params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, cx + 7.0, fb_y + 20.5, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, "x");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cx, fb_y + 5.0, 22.0, 24.0), UI3D_HIT_APP_FIND_CLOSE, 0, 953, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close find bar");
+    fo_tag_overlay_range(slabs, runs, fb_s0, cur[0].slab_count, fb_r0, cur[0].text_run_count, 0);
   }
 
   if st[0].active_modal == UI3D_MODAL_PLUGINS {

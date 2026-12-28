@@ -6,6 +6,7 @@
 
 #load "frame_orchestrator.coax";
 #load "audit.coax";
+#load "selection.coax";
 #run_steps 100000000;
 
 cui3d_desktop_app_init :: (
@@ -99,6 +100,54 @@ cui3d_desktop_app_audit_frame :: (
   dropped_tris: u32
 ) -> Ui3dAuditReport #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
   return cui3d_audit_frame(slabs, runs, run_advances_pt, hits, viewport_w, viewport_h, dropped_strokes, dropped_tris);
+}
+
+cui3d_desktop_app_perf_stats :: (st: [] const Ui3dAppState) -> Ui3dAppPerfStats #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_app_perf_stats(st);
+}
+
+cui3d_desktop_app_set_find_state :: (
+  st: [] Ui3dAppState,
+  open: u32,
+  query: [] const u8,
+  match_count: u32,
+  active_idx: u32
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_app_set_find_state(st, open, query, match_count, active_idx);
+}
+
+cui3d_desktop_app_sel_normalize :: (sel: Ui3dSelectionState) -> Ui3dSelRange #export_c #pure {
+  return cui3d_sel_normalize(sel);
+}
+
+cui3d_desktop_app_sel_byte_at_x :: (text: [] const u8, x_local_pt: f32, char_w_pt: f32) -> u32 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_sel_byte_at_x(text, x_local_pt, char_w_pt);
+}
+
+cui3d_desktop_app_sel_word_bounds :: (text: [] const u8, byte_idx: u32) -> V2 #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_sel_word_bounds(text, byte_idx);
+}
+
+cui3d_desktop_app_sel_extract_utf8 :: (
+  runs: [] const Ui3dTextRun,
+  utf8_buf: [] const u8,
+  sel: Ui3dSelectionState,
+  out_buf: [] u8
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sel_extract_utf8(runs, utf8_buf, sel, out_buf);
+}
+
+cui3d_desktop_app_find_ascii_ci :: (
+  runs: [] const Ui3dTextRun,
+  utf8_buf: [] const u8,
+  query: [] const u8,
+  out_matches: [] Ui3dFindMatch
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_find_ascii_ci(runs, utf8_buf, query, out_matches);
+}
+
+cui3d_desktop_app_find_step_index :: (cur: u32, total: u32, delta: s32) -> u32 #export_c #effects(traps) #budget(heap_allocs = 0) {
+  return cui3d_find_step_index(cur, total, delta);
 }
 
 #test "coalesce-ui3d-app 4 coarse C-ABI entrypoints run end-to-end with zero heap allocations" #budget(heap_allocs = 0) {

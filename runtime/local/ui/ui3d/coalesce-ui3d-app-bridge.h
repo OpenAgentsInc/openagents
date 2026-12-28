@@ -70,6 +70,7 @@ extern "C" {
 #define CUI3D_KEY_TAB       9u
 #define CUI3D_KEY_UP        38u
 #define CUI3D_KEY_DOWN      40u
+#define CUI3D_KEY_CMD_F     102u
 #define CUI3D_KEY_CMD_K     107u
 #define CUI3D_KEY_CMD_N     110u
 #define CUI3D_KEY_CMD_D     100u
@@ -144,6 +145,46 @@ typedef struct {
     uint32_t pad0;
 } cui3d_audit_report_t;
 
+// 32 B exact (ABI-identical to Ui3dSelectionState in selection.coax, #15160 W2)
+typedef struct {
+    uint32_t active;
+    uint32_t dragging;
+    uint32_t anchor_run;
+    uint32_t anchor_byte;
+    uint32_t focus_run;
+    uint32_t focus_byte;
+    uint32_t click_count;
+    uint32_t pad0;
+} cui3d_selection_state_t;
+
+// 16 B exact (ABI-identical to Ui3dSelRange in selection.coax, #15160 W2)
+typedef struct {
+    uint32_t start_run;
+    uint32_t start_byte;
+    uint32_t end_run;
+    uint32_t end_byte;
+} cui3d_sel_range_t;
+
+// 16 B exact (ABI-identical to Ui3dFindMatch in selection.coax, #15160 W2)
+typedef struct {
+    uint32_t run_index;
+    uint32_t byte_start;
+    uint32_t byte_len;
+    uint32_t pad0;
+} cui3d_find_match_t;
+
+// 32 B exact (ABI-identical to Ui3dAppPerfStats in app_state.coax, #15160 W2/W3)
+typedef struct {
+    uint32_t paint_keep_hits;
+    uint32_t paint_keep_misses;
+    uint32_t msg_evicted_total;
+    uint32_t find_open;
+    uint32_t find_match_count;
+    uint32_t find_active_idx;
+    uint32_t find_query_len;
+    uint32_t pad0;
+} cui3d_app_perf_stats_t;
+
 typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
 
 cui3d_app_state_t *cui3d_app_state_alloc(void);
@@ -211,6 +252,39 @@ cui3d_audit_report_t cui3d_app_audit_frame(
     uint32_t dropped_strokes,
     uint32_t dropped_tris
 );
+
+cui3d_app_perf_stats_t cui3d_app_get_perf_stats(const cui3d_app_state_t *state);
+void cui3d_app_set_find_state(
+    cui3d_app_state_t *state,
+    uint32_t open,
+    const uint8_t *query,
+    size_t query_len,
+    uint32_t match_count,
+    uint32_t active_idx
+);
+cui3d_sel_range_t cui3d_app_sel_normalize(cui3d_selection_state_t sel);
+uint32_t cui3d_app_sel_byte_at_x(const uint8_t *text, size_t len, float x_local_pt, float char_w_pt);
+void cui3d_app_sel_word_bounds(const uint8_t *text, size_t len, uint32_t byte_idx, uint32_t *out_start, uint32_t *out_end);
+uint32_t cui3d_app_sel_extract_utf8(
+    const cui3d_text_run_t *runs,
+    size_t run_count,
+    const uint8_t *utf8_buf,
+    size_t utf8_len,
+    cui3d_selection_state_t sel,
+    uint8_t *out_buf,
+    size_t out_cap
+);
+uint32_t cui3d_app_find_ascii_ci(
+    const cui3d_text_run_t *runs,
+    size_t run_count,
+    const uint8_t *utf8_buf,
+    size_t utf8_len,
+    const uint8_t *query,
+    size_t query_len,
+    cui3d_find_match_t *out_matches,
+    size_t match_cap
+);
+uint32_t cui3d_app_find_step_index(uint32_t cur, uint32_t total, int32_t delta);
 
 #ifdef __cplusplus
 }

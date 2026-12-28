@@ -342,20 +342,22 @@ dw_append_streaming_delta :: (st: [] Ui3dAppState, msg_kind: u32, delta: [] cons
   t_off := app_arena_push_str(st, lbl);
   b_off := st[0].arena_used;
   b_len := dw_arena_push_unescaped_json(st, delta);
-  if b_len > 0 && cast(int)st[0].msg_count < UI3D_APP_MAX_MSGS {
-    mi := cast(int)st[0].msg_count;
-    st[0].msgs[mi] = Ui3dAppMessage.{
-      kind = msg_kind,
-      title_off = t_off,
-      title_len = cast(u32)lbl.count,
-      text_off = b_off,
-      text_len = b_len,
-      diff_added = 0,
-      diff_removed = 0,
-      flags = 1
-    };
-    st[0].msg_count = st[0].msg_count + 1;
-    st[0].needs_redraw = 1;
+  if b_len > 0 {
+    mi := app_ensure_msg_slot(st);
+    if mi >= 0 {
+      st[0].msgs[mi] = Ui3dAppMessage.{
+        kind = msg_kind,
+        title_off = t_off,
+        title_len = cast(u32)lbl.count,
+        text_off = b_off,
+        text_len = b_len,
+        diff_added = 0,
+        diff_removed = 0,
+        flags = 1
+      };
+      st[0].msg_count = st[0].msg_count + 1;
+      st[0].needs_redraw = 1;
+    }
   }
 }
 
@@ -492,8 +494,8 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
         b_off = t_off;
         b_len = sp.len;
       }
-      if cast(int)st[0].msg_count < UI3D_APP_MAX_MSGS {
-        mi := cast(int)st[0].msg_count;
+      mi := app_ensure_msg_slot(st);
+      if mi >= 0 {
         st[0].msgs[mi] = Ui3dAppMessage.{
           kind = UI3D_MSG_TOOL, title_off = t_off, title_len = sp.len,
           text_off = b_off, text_len = b_len, diff_added = 0, diff_removed = 0, flags = 1
