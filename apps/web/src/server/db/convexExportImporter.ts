@@ -58,6 +58,7 @@ export interface ConvexImportOptions {
   readonly receiptOutPath?: string | undefined
   readonly skipMigrations?: boolean | undefined
   readonly strictUnknownTables?: boolean | undefined
+  readonly pruneOrphanForeignKeys?: boolean | undefined
 }
 
 export interface AccountBalancesSummary {
@@ -75,6 +76,7 @@ export interface ConvexImportReceipt {
   readonly perTableCounts: Readonly<Record<string, number>>
   readonly perTableRowCounts: Readonly<Record<string, number>>
   readonly dbTableCounts: Readonly<Record<string, number>>
+  readonly prunedOrphanCounts?: Readonly<Record<string, number>> | undefined
   readonly accountBalancesSum: AccountBalancesSummary
   readonly accountBalancesTotalMicros: number
   readonly creditLedgerNetSum: number
@@ -568,7 +570,10 @@ export const importConvexExportToEffuse = Effect.fn(
       }
 
       // 2. Import all 63 domain tables in topological parent-before-child order
+      const q = db.quoteIdent
       const perTableCounts: Record<string, number> = {}
+      const prunedOrphanCounts: Record<string, number> = {}
+      const parentKeySetCache = new Map<string, ReadonlySet<string>>()
       let importedRowCount = 0
       let importedTableCount = 0
       let expectedPaidMsat = 0
@@ -583,17 +588,62 @@ export const importConvexExportToEffuse = Effect.fn(
             ? rawDocs
             : rawDocs.filter((doc) => computeRowWatermarkMs(tableSpec, doc) >= sinceMs)
 
-        perTableCounts[tableSpec.confectName] = filteredDocs.length
         if (filteredDocs.length === 0) {
+          perTableCounts[tableSpec.confectName] = 0
+          continue
+        }
+
+        const candidatePairs: Array<{
+          readonly doc: Record<string, unknown>
+          readonly encoded: Record<string, unknown>
+        }> = []
+        for (const doc of filteredDocs) {
+          const encoded = yield* validateAndEncodeRowForSql(tableSpec, doc)
+          candidatePairs.push({ doc, encoded })
+        }
+
+        let validPairs = candidatePairs
+        if (options.pruneOrphanForeignKeys && tableSpec.foreignKeys.length > 0) {
+          for (const fk of tableSpec.foreignKeys) {
+            const cacheKey = `${fk.targetSqlTable}:${fk.targetSqlColumns.join(",")}`
+            let parentSet = parentKeySetCache.get(cacheKey)
+            if (!parentSet) {
+              const parentRows = yield* db.query<Record<string, unknown>>(
+                `SELECT ${fk.targetSqlColumns.map(q).join(", ")} FROM ${q(fk.targetSqlTable)}`,
+                []
+              )
+              const builtSet = new Set<string>()
+              for (const pr of parentRows) {
+                builtSet.add(JSON.stringify(fk.targetSqlColumns.map((col) => pr[col] ?? null)))
+              }
+              parentSet = builtSet
+              parentKeySetCache.set(cacheKey, parentSet)
+            }
+            const beforeLen = validPairs.length
+            validPairs = validPairs.filter((pair) => {
+              const tupleKey = JSON.stringify(
+                fk.sqlColumns.map((col) => pair.encoded[col] ?? null)
+              )
+              return parentSet!.has(tupleKey)
+            })
+            const dropped = beforeLen - validPairs.length
+            if (dropped > 0) {
+              prunedOrphanCounts[tableSpec.confectName] =
+                (prunedOrphanCounts[tableSpec.confectName] ?? 0) + dropped
+            }
+          }
+        }
+
+        perTableCounts[tableSpec.confectName] = validPairs.length
+        if (validPairs.length === 0) {
           continue
         }
 
         importedTableCount += 1
-        importedRowCount += filteredDocs.length
+        importedRowCount += validPairs.length
 
         const encodedRows: Array<Record<string, unknown>> = []
-        for (const doc of filteredDocs) {
-          const encoded = yield* validateAndEncodeRowForSql(tableSpec, doc)
+        for (const { doc, encoded } of validPairs) {
           encodedRows.push(encoded)
           if (tableSpec.confectName === "accountBalances") {
             expectedPaidMsat += Number(doc["paidMsat"] ?? 0)
@@ -621,7 +671,6 @@ export const importConvexExportToEffuse = Effect.fn(
       const rollupRowCount = yield* backfillDailyCreditRollups()
 
       // 4. Read back ground-truth counts, balances, ledger sums, and blob SHA-256 manifest from target DB
-      const q = db.quoteIdent
       const dbTableCounts: Record<string, number> = {}
       let allCountsMatch = true
 
@@ -728,6 +777,7 @@ export const importConvexExportToEffuse = Effect.fn(
         perTableCounts,
         perTableRowCounts: perTableCounts,
         dbTableCounts,
+        ...(Object.keys(prunedOrphanCounts).length > 0 ? { prunedOrphanCounts } : {}),
         accountBalancesSum,
         accountBalancesTotalMicros: dbTotalUsdMicros,
         creditLedgerNetSum: dbLedgerNetMicros,

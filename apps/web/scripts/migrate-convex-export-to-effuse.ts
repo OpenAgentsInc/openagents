@@ -68,6 +68,8 @@ interface CliArgs {
   readonly sinceMs?: number | undefined
   readonly receiptOutPath?: string | undefined
   readonly dumpSchemaPath?: string | undefined
+  readonly allowUnknownTables?: boolean | undefined
+  readonly pruneFkOrphans?: boolean | undefined
 }
 
 function parseCliArgs(argv: ReadonlyArray<string>): CliArgs {
@@ -77,6 +79,8 @@ function parseCliArgs(argv: ReadonlyArray<string>): CliArgs {
   let sinceMs: number | undefined
   let receiptOutPath: string | undefined
   let dumpSchemaPath: string | undefined
+  let allowUnknownTables = false
+  let pruneFkOrphans = false
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -103,6 +107,10 @@ function parseCliArgs(argv: ReadonlyArray<string>): CliArgs {
     } else if (arg === "--dump-schema" && next) {
       dumpSchemaPath = next
       i += 1
+    } else if (arg === "--allow-unknown-tables") {
+      allowUnknownTables = true
+    } else if (arg === "--prune-fk-orphans") {
+      pruneFkOrphans = true
     }
   }
 
@@ -112,7 +120,9 @@ function parseCliArgs(argv: ReadonlyArray<string>): CliArgs {
     ...(storageRoot !== undefined ? { storageRoot } : {}),
     ...(sinceMs !== undefined ? { sinceMs } : {}),
     ...(receiptOutPath !== undefined ? { receiptOutPath } : {}),
-    ...(dumpSchemaPath !== undefined ? { dumpSchemaPath } : {})
+    ...(dumpSchemaPath !== undefined ? { dumpSchemaPath } : {}),
+    ...(allowUnknownTables ? { allowUnknownTables: true } : {}),
+    ...(pruneFkOrphans ? { pruneFkOrphans: true } : {})
   }
 }
 
@@ -164,23 +174,51 @@ async function runCliMain(): Promise<void> {
     )
   }
 
-  const storageLayer = args.storageRoot
+  const s3Bucket = (process.env["OA_BLOB_S3_BUCKET"] ?? "").trim()
+  const s3DiskCfg = s3Bucket
+    ? ({
+        driver: "s3" as const,
+        bucket: s3Bucket,
+        region: (process.env["OA_BLOB_S3_REGION"] ?? "").trim() || "auto",
+        ...(process.env["OA_BLOB_S3_ENDPOINT"]?.trim()
+          ? { endpoint: process.env["OA_BLOB_S3_ENDPOINT"]!.trim() }
+          : {}),
+        credentialsProvider: () => ({
+          accessKeyId: (process.env["OA_BLOB_S3_ACCESS_KEY_ID"] ?? "").trim(),
+          secretAccessKey: (process.env["OA_BLOB_S3_SECRET_ACCESS_KEY"] ?? "").trim()
+        })
+      })
+    : undefined
+
+  const storageLayer = s3DiskCfg
     ? effuseServer.Storage.layer({
-        defaultDisk: "local",
+        defaultDisk: "private",
         disks: {
-          local: {
-            driver: "local",
-            root: path.resolve(args.storageRoot)
-          }
+          private: s3DiskCfg,
+          publicAssets: s3DiskCfg,
+          artifacts: s3DiskCfg
         }
       })
-    : effuseServer.Storage.memoryDiskLayer()
+    : args.storageRoot
+      ? effuseServer.Storage.layer({
+          defaultDisk: "local",
+          disks: {
+            local: {
+              driver: "local",
+              root: path.resolve(args.storageRoot)
+            }
+          }
+        })
+      : effuseServer.Storage.memoryDiskLayer()
 
   const receipt = await Effect.runPromise(
     importConvexExportToEffuse({
       exportPath: args.exportPath,
+      ...(s3DiskCfg ? { disk: "private" } : {}),
       ...(args.sinceMs !== undefined ? { sinceMs: args.sinceMs } : {}),
-      ...(args.receiptOutPath !== undefined ? { receiptOutPath: args.receiptOutPath } : {})
+      ...(args.receiptOutPath !== undefined ? { receiptOutPath: args.receiptOutPath } : {}),
+      ...(args.allowUnknownTables ? { strictUnknownTables: false } : {}),
+      ...(args.pruneFkOrphans ? { pruneOrphanForeignKeys: true } : {})
     }).pipe(Effect.provide(Layer.merge(dbScopedLayer, storageLayer)), Effect.scoped)
   )
 
