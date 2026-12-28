@@ -231,9 +231,19 @@ fo_emit_sidebar :: (
     cy = cy + 28.0;
   }
 
+  // Subtle hairline divider + tight section header so sessions sit directly below nav (no dead gap)
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, cy + 6.0, m.inner_w, 1.0), clip_rect = full_clip,
+    fill_color = pal.border_subtle, accent_color = pal.border_subtle,
+    params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  sec_lbl := ifx (st[0].sidebar_tab == 1 && cui3d_app_plugin_enabled(st, UI3D_PLUG_FILES) != 0) then "Files" else "Recent";
+  fo_emit_str(cur, runs, utf8_buf, m.inner_x + 4.0, cy + 23.0, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, sec_lbl);
+  dyn_list_top := cy + 30.0;
+
   // Sessions or File Tree list
-  list_clip := v4(max_f32(0.0, m.panel_x + 2.0), m.list_top, min_f32(vw, m.panel_x + m.panel_w - 2.0), m.list_bottom);
-  ry := max_f32(m.list_top, cy + 4.0);
+  list_clip := v4(max_f32(0.0, m.panel_x + 2.0), dyn_list_top, min_f32(vw, m.panel_x + m.panel_w - 2.0), m.list_bottom);
+  ry := dyn_list_top;
   if st[0].sidebar_tab == 1 && cui3d_app_plugin_enabled(st, UI3D_PLUG_FILES) != 0 {
     files := [5]string.[
       "runtime/local/ui/ui3d/app_state.coax",
@@ -293,7 +303,7 @@ fo_emit_minimal_chat :: (
   vh := st[0].viewport_h;
   drag_h: f32 = 38.0;
 
-  // Top drag bar + sidebar toggle + history arrows + plugin-gated Split / Diff buttons
+  // Top drag bar + single compact sidebar toggle (consolidated: no dead history arrows or straddling mode strip)
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(0.0, 0.0, vw, drag_h), clip_rect = full_clip,
     fill_color = ui3d_with_alpha(pal.window, 0.92), accent_color = pal.border_subtle,
@@ -311,9 +321,6 @@ fo_emit_minimal_chat :: (
     params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_PANEL_LEFT, 0.0, 0.0, 0.0)
   });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(sb_btn_x, 7.0, 26.0, 24.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, 101, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Toggle sidebar");
-
-  hx := cui3d_ergo_emit_history_arrows(cur, hdr, slabs, hits, a11y, utf8_buf, pal, full_clip, sb_btn_x + 32.0, 7.0, 1.0, 0, 0, 0, 0, st[0].window_active);
-  _ := cui3d_ergo_emit_mode_switcher(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, full_clip, hx + 6.0, 7.0, 1.0, 0, -1, 28.0, 30.0, 62.0, st[0].window_active);
 
   rx := vw - 14.0;
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_SPLIT) != 0 {
