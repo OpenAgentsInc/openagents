@@ -143,6 +143,14 @@ final class HttpBytePipe: @unchecked Sendable {
         lastSeq = 0
     }
 
+    func attachSession(sessionId: String, onSseBytes: @escaping @Sendable (Data) -> Void) {
+        sseTask?.cancel()
+        sseSession?.invalidateAndCancel()
+        activeSessionId = sessionId
+        lastSeq = 0
+        openSseStream(sessionId: sessionId, onDataLine: onSseBytes)
+    }
+
     func sendPrompt(
         prompt: String,
         cwd: String,

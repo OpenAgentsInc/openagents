@@ -19,6 +19,8 @@ UI3D_DAEMON_KIND_SETUP_JSON   :: 5;
 UI3D_DAEMON_KIND_SESSIONS_JSON :: 6;
 UI3D_DAEMON_KIND_DRAFT_UTF8   :: 7;
 UI3D_DAEMON_KIND_DAYTODAY_JSON :: 8;
+UI3D_DAEMON_KIND_FILES_TEXT    :: 9;
+UI3D_DAEMON_KIND_DIFF_TEXT     :: 10;
 
 // 16 B exact span inside input bytes (zero bool fields)
 Ui3dByteSpan :: struct {
@@ -759,6 +761,135 @@ dw_reduce_daytoday_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
   st[0].needs_redraw = 1;
 }
 
+// W6 (#15160): Parses `/api/sessions` JSON into `st[0].sessions[0..<16]`
+dw_reduce_sessions_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].session_count = 0;
+  pos := 0;
+  for item_guard: 0..<UI3D_APP_MAX_SESSIONS {
+    if pos >= n { break; }
+    // Scan to next `{` containing `"id"` or `"sessionId"`
+    obj_s := -1;
+    for s1: 0..<n {
+      if pos >= n { break; }
+      if bytes[pos] == '{' { obj_s = pos; break; }
+      pos = pos + 1;
+    }
+    if obj_s < 0 { break; }
+    obj_e := obj_s + 1;
+    depth := 1;
+    for s2: 0..<n {
+      if obj_e >= n || depth == 0 { break; }
+      if bytes[obj_e] == '{' { depth = depth + 1; }
+      else if bytes[obj_e] == '}' { depth = depth - 1; }
+      obj_e = obj_e + 1;
+    }
+    id_sp := dw_find_json_str(bytes, obj_s, obj_e, "sessionId");
+    if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, obj_s, obj_e, "id"); }
+    title_sp := dw_find_json_str(bytes, obj_s, obj_e, "title");
+    if id_sp.found != 0 && id_sp.len > 0 && cast(int)st[0].session_count < UI3D_APP_MAX_SESSIONS {
+      si := cast(int)st[0].session_count;
+      id_off := app_arena_push(st, bytes[cast(int)id_sp.off..<cast(int)(id_sp.off + id_sp.len)]);
+      t_off := id_off;
+      t_len := id_sp.len;
+      if title_sp.found != 0 && title_sp.len > 0 {
+        t_off = app_arena_push(st, bytes[cast(int)title_sp.off..<cast(int)(title_sp.off + title_sp.len)]);
+        t_len = title_sp.len;
+      }
+      pinned := dw_find_json_bool(bytes, obj_s, obj_e, "pinned", 0);
+      turns := dw_find_json_u32(bytes, obj_s, obj_e, "turns", 1);
+      st_sp := dw_find_json_str(bytes, obj_s, obj_e, "status");
+      urg: u32 = UI3D_URGENCY_IDLE;
+      if st_sp.found != 0 && (dw_bytes_eq_str(bytes, cast(int)st_sp.off, cast(int)st_sp.len, "running") || dw_bytes_eq_str(bytes, cast(int)st_sp.off, cast(int)st_sp.len, "working")) {
+        urg = UI3D_URGENCY_WORKING;
+      }
+      st[0].sessions[si] = Ui3dAppSession.{
+        id_hash = cui3d_fnv1a_64(bytes[cast(int)id_sp.off..<cast(int)(id_sp.off + id_sp.len)]),
+        title_off = t_off,
+        title_len = t_len,
+        urgency = urg,
+        turns = turns,
+        pinned = pinned,
+        archived = 0
+      };
+      st[0].session_id_off[si] = id_off;
+      st[0].session_id_len[si] = id_sp.len;
+      st[0].session_count = st[0].session_count + 1;
+      pos = obj_e;
+    } else {
+      pos = obj_s + 1;
+    }
+  }
+  if st[0].active_session_idx >= st[0].session_count {
+    st[0].active_session_idx = 0;
+  }
+  st[0].needs_redraw = 1;
+}
+
+// W6 (#15160): Parses newline-delimited real workspace file paths into `st[0].ws_files[0..<128]`
+dw_reduce_files_text :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].ws_file_count = 0;
+  pos := 0;
+  for lg: 0..<UI3D_APP_MAX_WS_FILES {
+    if pos >= n { break; }
+    ls := pos;
+    for sc: 0..<512 {
+      if pos >= n || bytes[pos] == 10 { break; }
+      pos = pos + 1;
+    }
+    ll := pos - ls;
+    if ll > 0 && bytes[ls + ll - 1] == 13 { ll = ll - 1; }
+    if pos < n && bytes[pos] == 10 { pos = pos + 1; }
+    if ll > 0 {
+      fi := cast(int)st[0].ws_file_count;
+      po := app_arena_push(st, bytes[ls..<(ls + ll)]);
+      st[0].ws_files[fi] = Ui3dAppFileEntry.{ path_off = po, path_len = cast(u32)ll, git_status = 0, pad0 = 0 };
+      st[0].ws_file_count = st[0].ws_file_count + 1;
+    }
+  }
+  st[0].needs_redraw = 1;
+}
+
+// W6 (#15160): Parses real unified `git diff` text into `st[0].diff_lines[0..<256]`
+dw_reduce_diff_text :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].diff_line_count = 0;
+  st[0].diff_added_total = 0;
+  st[0].diff_removed_total = 0;
+  pos := 0;
+  for lg: 0..<UI3D_APP_MAX_DIFF_LINES {
+    if pos >= n { break; }
+    ls := pos;
+    for sc: 0..<512 {
+      if pos >= n || bytes[pos] == 10 { break; }
+      pos = pos + 1;
+    }
+    ll := pos - ls;
+    if ll > 0 && bytes[ls + ll - 1] == 13 { ll = ll - 1; }
+    if pos < n && bytes[pos] == 10 { pos = pos + 1; }
+    if ll > 0 {
+      kind: u32 = 0;
+      if dw_bytes_eq_str(bytes, ls, 10, "diff --git") || (ll >= 3 && bytes[ls] == '+' && bytes[ls + 1] == '+' && bytes[ls + 2] == '+') || (ll >= 3 && bytes[ls] == '-' && bytes[ls + 1] == '-' && bytes[ls + 2] == '-') {
+        kind = 4;
+      } else if ll >= 2 && bytes[ls] == '@' && bytes[ls + 1] == '@' {
+        kind = 3;
+      } else if bytes[ls] == '+' {
+        kind = 1;
+        st[0].diff_added_total = st[0].diff_added_total + 1;
+      } else if bytes[ls] == '-' {
+        kind = 2;
+        st[0].diff_removed_total = st[0].diff_removed_total + 1;
+      }
+      di := cast(int)st[0].diff_line_count;
+      lo := app_arena_push(st, bytes[ls..<(ls + ll)]);
+      st[0].diff_lines[di] = Ui3dAppDiffLine.{ line_off = lo, line_len = cast(u32)ll, kind = kind, pad0 = 0 };
+      st[0].diff_line_count = st[0].diff_line_count + 1;
+    }
+  }
+  st[0].needs_redraw = 1;
+}
+
 dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := ifx bytes.count > UI3D_APP_DRAFT_CAP then UI3D_APP_DRAFT_CAP else bytes.count;
   for i: 0..<n {
@@ -767,13 +898,33 @@ dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
   st[0].draft_len = cast(u32)n;
   st[0].cursor_utf8 = cast(u32)n;
 
-  // Deterministic Coax slash / tbench popover trigger detection
+  // W6 (#15160): Detect `@file` mention token at end of draft
+  at_pos := -1;
+  if n >= 1 && st[0].ws_file_count > 0 {
+    i := n - 1;
+    for back: 0..<64 {
+      if i < 0 { break; }
+      ch := bytes[i];
+      if ch == ' ' || ch == '\n' || ch == '\t' { break; }
+      if ch == '@' && (i == 0 || bytes[i - 1] == ' ' || bytes[i - 1] == '\n') {
+        at_pos = i;
+        break;
+      }
+      i = i - 1;
+    }
+  }
+
+  // Deterministic Coax slash / tbench / @file mention popover trigger detection
   if n >= 7 && dw_bytes_eq_str(bytes, 0, 7, "/tbench") && cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
     st[0].active_popover = UI3D_APP_POPOVER_TBENCH;
   } else if n >= 1 && bytes[0] == '/' && !dw_contains_str(bytes, 0, n, " ") {
     st[0].active_popover = UI3D_APP_POPOVER_SLASH;
     st[0].slash_selected = 0;
-  } else if st[0].active_popover == UI3D_APP_POPOVER_SLASH || st[0].active_popover == UI3D_APP_POPOVER_TBENCH {
+  } else if at_pos >= 0 {
+    st[0].active_popover = UI3D_APP_POPOVER_MENTION;
+    st[0].mention_at_pos = cast(u32)at_pos;
+    st[0].mention_selected = 0;
+  } else if st[0].active_popover == UI3D_APP_POPOVER_SLASH || st[0].active_popover == UI3D_APP_POPOVER_TBENCH || st[0].active_popover == UI3D_APP_POPOVER_MENTION {
     st[0].active_popover = UI3D_APP_POPOVER_NONE;
   }
   st[0].needs_redraw = 1;
@@ -802,10 +953,16 @@ cui3d_app_push_daemon_bytes :: (
   } else if kind == UI3D_DAEMON_KIND_SETUP_JSON {
     st[0].daemon_connected = dw_find_json_bool(bytes, 0, bytes.count, "daemonConnected", 1);
     st[0].needs_redraw = 1;
+  } else if kind == UI3D_DAEMON_KIND_SESSIONS_JSON {
+    dw_reduce_sessions_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_DRAFT_UTF8 {
     dw_reduce_draft_utf8(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_DAYTODAY_JSON {
     dw_reduce_daytoday_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_FILES_TEXT {
+    dw_reduce_files_text(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_DIFF_TEXT {
+    dw_reduce_diff_text(st, bytes);
   }
 }
 

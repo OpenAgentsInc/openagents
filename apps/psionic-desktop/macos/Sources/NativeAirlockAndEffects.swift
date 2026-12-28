@@ -432,10 +432,12 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
 
     func hydrateDaemonInitialState() {
         let pipe = httpPipe
+        let cwd = workspaceCwd
         let endpoints: [(String, UInt32)] = [
             ("/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON),
             ("/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON),
             ("/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON),
+            ("/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON),
             ("/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON),
             ("/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON)
         ]
@@ -446,6 +448,49 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
                 }
             }
         }
+        // W6 (#15160): Async workspace file tree + real `git diff` hydration off main thread
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let filesData = Self.captureWorkspaceFiles(cwd: cwd)
+            let diffData = Self.captureWorkspaceGitDiff(cwd: cwd)
+            DispatchQueue.main.async { [weak self] in
+                if !filesData.isEmpty { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_FILES_TEXT, filesData) }
+                if !diffData.isEmpty { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_DIFF_TEXT, diffData) }
+            }
+        }
+    }
+
+    nonisolated static func captureWorkspaceFiles(cwd: String) -> Data {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        proc.arguments = ["-C", cwd, "ls-files"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+        if (try? proc.run()) != nil {
+            let raw = outPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 && !raw.isEmpty {
+                let lines = String(decoding: raw, as: UTF8.self).split(separator: "\n").prefix(128)
+                return Data(lines.joined(separator: "\n").utf8)
+            }
+        }
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: cwd))?.sorted().prefix(128) ?? []
+        return Data(items.joined(separator: "\n").utf8)
+    }
+
+    nonisolated static func captureWorkspaceGitDiff(cwd: String) -> Data {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        proc.arguments = ["-C", cwd, "diff", "--no-color"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return Data() }
+        let raw = outPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 && !raw.isEmpty else { return Data() }
+        let lines = String(decoding: raw, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).prefix(256)
+        return Data(lines.joined(separator: "\n").utf8)
     }
 
     func executeEffects(
@@ -502,7 +547,7 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
             case CUI3D_EFFECT_QUIT_APP:
                 NSApp.terminate(nil)
             case CUI3D_EFFECT_HTTP_GET:
-                executeHttpGet(code: e.arg0)
+                executeHttpGet(effect: e, state: state)
             case CUI3D_EFFECT_HTTP_POST:
                 executeHttpPost(effect: e, state: state, permWire: permWire)
             default:
@@ -511,16 +556,31 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
         }
     }
 
-    private func executeHttpGet(code: UInt32) {
+    private func executeHttpGet(effect: cui3d_host_effect_t, state: OpaquePointer) {
         let pipe = httpPipe
+        if effect.arg0 == CUI3D_HTTP_SESSION_LOAD {
+            let sidLen = Int(effect.rect.x)
+            if sidLen > 0 {
+                var buf = [UInt8](repeating: 0, count: sidLen)
+                let n = cui3d_app_copy_arena(state, effect.arg1, UInt32(sidLen), &buf, buf.count)
+                if let sid = String(bytes: buf.prefix(n), encoding: .utf8), !sid.isEmpty {
+                    UserDefaults.standard.set(sid, forKey: "psionic.activeSessionId")
+                    pipe.attachSession(sessionId: sid) { [weak self] data in
+                        DispatchQueue.main.async { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, data) }
+                    }
+                }
+            }
+            return
+        }
         let path: String
         let kind: UInt32
-        switch code {
+        switch effect.arg0 {
         case CUI3D_HTTP_PLUGINS_LIST: path = "/api/plugins"; kind = CUI3D_DAEMON_KIND_PLUGINS_JSON
         case CUI3D_HTTP_COMMANDS_LIST: path = "/api/commands"; kind = CUI3D_DAEMON_KIND_COMMANDS_JSON
         case CUI3D_HTTP_TBENCH_LIST: path = "/api/tbench/workbench/tasks"; kind = CUI3D_DAEMON_KIND_TBENCH_JSON
         case CUI3D_HTTP_FENIX_STATUS: path = "/api/fenix/status"; kind = CUI3D_DAEMON_KIND_FENIX_JSON
         case CUI3D_HTTP_DAYTODAY_GET: path = "/api/plugins/daytoday"; kind = CUI3D_DAEMON_KIND_DAYTODAY_JSON
+        case CUI3D_HTTP_SESSIONS_LIST: path = "/api/sessions"; kind = CUI3D_DAEMON_KIND_SESSIONS_JSON
         default: return
         }
         Task { [weak self] in

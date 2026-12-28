@@ -41,6 +41,7 @@ UI3D_APP_POPOVER_CONTEXT :: 4;
 UI3D_APP_POPOVER_REPO     :: 5;
 UI3D_APP_POPOVER_SLASH    :: 6;
 UI3D_APP_POPOVER_DAYTODAY :: 7;
+UI3D_APP_POPOVER_MENTION  :: 8;
 
 // ---- Plugin Feature Bitmask ----
 UI3D_PLUG_TBENCH         :: 1;
@@ -98,6 +99,8 @@ UI3D_HTTP_SET_MODEL       :: 13;
 UI3D_HTTP_SETTLE_APPROVAL :: 14;
 UI3D_HTTP_DAYTODAY_GET    :: 15;
 UI3D_HTTP_DAYTODAY_SET    :: 16;
+UI3D_HTTP_SESSION_LOAD    :: 17;
+UI3D_HTTP_SESSIONS_LIST   :: 18;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -136,6 +139,8 @@ UI3D_HIT_APP_FIND_PREV                :: 62;
 UI3D_HIT_APP_FIND_NEXT                :: 63;
 UI3D_HIT_APP_FIND_CLOSE               :: 64;
 UI3D_HIT_APP_TERMINAL_TOGGLE          :: 65;
+UI3D_HIT_APP_MENTION_ROW              :: 66;
+UI3D_HIT_APP_DIFF_MODE_TOGGLE         :: 67;
 
 // ---- Keyboard Key Codes (cross-platform normalized) ----
 UI3D_KEY_ESCAPE    :: 27;
@@ -160,6 +165,9 @@ UI3D_APP_MAX_PLUGINS  :: 48;
 UI3D_APP_MAX_CMDS     :: 32;
 UI3D_APP_MAX_SESSIONS :: 16;
 UI3D_APP_MAX_TBENCH   :: 16;
+UI3D_APP_MAX_WS_FILES :: 128;
+UI3D_APP_MAX_DIFF_LINES :: 256;
+UI3D_APP_MAX_PROMPT_HIST :: 32;
 UI3D_APP_MAX_HITS     :: 192;
 UI3D_APP_DRAFT_CAP    :: 1024;
 UI3D_APP_ARENA_CAP    :: 524288;
@@ -231,6 +239,22 @@ Ui3dAppTBenchTask :: struct {
   domain_len: u32;
   warm_status: u32;
   starter_order: u32;
+}
+
+// 16 B exact (4 x u32) — W6 live workspace file entry
+Ui3dAppFileEntry :: struct {
+  path_off: u32;
+  path_len: u32;
+  git_status: u32;
+  pad0: u32;
+}
+
+// 16 B exact (4 x u32) — W6 live git diff line entry
+Ui3dAppDiffLine :: struct {
+  line_off: u32;
+  line_len: u32;
+  kind: u32; // 0=context, 1=added, 2=removed, 3=hunk, 4=file_hdr
+  pad0: u32;
 }
 
 // 128 B exact telemetry snapshot for thin OS hosts & self-test/perf-bench receipts (zero bool fields)
@@ -397,6 +421,22 @@ Ui3dAppState :: struct {
   plugins: [48] Ui3dAppPlugin;
   cmds: [32] Ui3dAppCommand;
   sessions: [16] Ui3dAppSession;
+  session_id_off: [16] u32;
+  session_id_len: [16] u32;
+  active_session_idx: u32;
+  ws_file_count: u32;
+  diff_line_count: u32;
+  diff_added_total: u32;
+  diff_removed_total: u32;
+  mention_selected: u32;
+  mention_at_pos: u32;
+  prompt_hist_count: u32;
+  prompt_hist_cursor: s32;
+  pad_w6: u32;
+  prompt_hist_off: [32] u32;
+  prompt_hist_len: [32] u32;
+  ws_files: [128] Ui3dAppFileEntry;
+  diff_lines: [256] Ui3dAppDiffLine;
   tbench_tasks: [16] Ui3dAppTBenchTask;
   draft: [1024] u8;
   arena: [524288] u8;
@@ -632,6 +672,16 @@ cui3d_app_init :: (
   st[0].find_match_count = 0;
   st[0].find_active_idx = 0;
   st[0].terminal_open = 0;
+  st[0].active_session_idx = 0;
+  st[0].ws_file_count = 0;
+  st[0].diff_line_count = 0;
+  st[0].diff_added_total = 0;
+  st[0].diff_removed_total = 0;
+  st[0].mention_selected = 0;
+  st[0].mention_at_pos = 0;
+  st[0].prompt_hist_count = 0;
+  st[0].prompt_hist_cursor = -1;
+  st[0].pad_w6 = 0;
   for mi: 0..<UI3D_APP_MAX_MSGS {
     st[0].msg_cached_h[mi] = 0.0;
     st[0].msg_cached_w[mi] = 0.0;
@@ -829,6 +879,19 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
       st[0].arena[d_off + i] = st[0].draft[i];
     }
     st[0].arena_used = cast(u32)(d_off + n);
+    // W6 (#15160): Record submitted prompt in 32-entry prompt history ring
+    if cast(int)st[0].prompt_hist_count >= UI3D_APP_MAX_PROMPT_HIST {
+      for hi: 0..<(UI3D_APP_MAX_PROMPT_HIST - 1) {
+        st[0].prompt_hist_off[hi] = st[0].prompt_hist_off[hi + 1];
+        st[0].prompt_hist_len[hi] = st[0].prompt_hist_len[hi + 1];
+      }
+      st[0].prompt_hist_count = cast(u32)(UI3D_APP_MAX_PROMPT_HIST - 1);
+    }
+    h_idx := cast(int)st[0].prompt_hist_count;
+    st[0].prompt_hist_off[h_idx] = cast(u32)d_off;
+    st[0].prompt_hist_len[h_idx] = cast(u32)n;
+    st[0].prompt_hist_count = st[0].prompt_hist_count + 1;
+    st[0].prompt_hist_cursor = -1;
     mi := app_ensure_msg_slot(st);
     if mi >= 0 {
       t_off := app_arena_push(st, you[..]);
@@ -968,6 +1031,51 @@ cui3d_app_push_input :: (
     }
     if evt.key_code == UI3D_KEY_UP && st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
       st[0].slash_selected = (st[0].slash_selected + st[0].cmd_count - 1) % st[0].cmd_count;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    // W6 (#15160): @file mention popover keyboard navigation
+    if evt.key_code == UI3D_KEY_DOWN && st[0].active_popover == UI3D_APP_POPOVER_MENTION && st[0].ws_file_count > 0 {
+      st[0].mention_selected = (st[0].mention_selected + 1) % 6;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if evt.key_code == UI3D_KEY_UP && st[0].active_popover == UI3D_APP_POPOVER_MENTION && st[0].ws_file_count > 0 {
+      st[0].mention_selected = (st[0].mention_selected + 5) % 6;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    // W6 (#15160): Up/Down prompt history recall when no popover is open
+    if evt.key_code == UI3D_KEY_UP && st[0].active_popover == UI3D_APP_POPOVER_NONE && st[0].prompt_hist_count > 0 {
+      next_cur := ifx st[0].prompt_hist_cursor < 0 then (cast(s32)st[0].prompt_hist_count - 1) else (ifx st[0].prompt_hist_cursor > 0 then (st[0].prompt_hist_cursor - 1) else 0);
+      st[0].prompt_hist_cursor = next_cur;
+      ho := cast(int)st[0].prompt_hist_off[cast(int)next_cur];
+      hl := cast(int)st[0].prompt_hist_len[cast(int)next_cur];
+      if hl > UI3D_APP_DRAFT_CAP { hl = UI3D_APP_DRAFT_CAP; }
+      if ho >= 0 && ho + hl <= UI3D_APP_ARENA_CAP {
+        for i: 0..<hl { st[0].draft[i] = st[0].arena[ho + i]; }
+        st[0].draft_len = cast(u32)hl;
+        st[0].cursor_utf8 = cast(u32)hl;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, cast(u32)ho, cast(u32)hl, app_airlock_v4(st[0].last_airlock), 0);
+      }
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if evt.key_code == UI3D_KEY_DOWN && st[0].active_popover == UI3D_APP_POPOVER_NONE && st[0].prompt_hist_cursor >= 0 {
+      if st[0].prompt_hist_cursor + 1 < cast(s32)st[0].prompt_hist_count {
+        next_cur := st[0].prompt_hist_cursor + 1;
+        st[0].prompt_hist_cursor = next_cur;
+        ho := cast(int)st[0].prompt_hist_off[cast(int)next_cur];
+        hl := cast(int)st[0].prompt_hist_len[cast(int)next_cur];
+        if hl > UI3D_APP_DRAFT_CAP { hl = UI3D_APP_DRAFT_CAP; }
+        if ho >= 0 && ho + hl <= UI3D_APP_ARENA_CAP {
+          for i: 0..<hl { st[0].draft[i] = st[0].arena[ho + i]; }
+          st[0].draft_len = cast(u32)hl;
+          st[0].cursor_utf8 = cast(u32)hl;
+          ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, cast(u32)ho, cast(u32)hl, app_airlock_v4(st[0].last_airlock), 0);
+        }
+      } else {
+        st[0].prompt_hist_cursor = -1;
+        st[0].draft_len = 0;
+        st[0].cursor_utf8 = 0;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+      }
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if evt.key_code == UI3D_KEY_ENTER {
@@ -1120,6 +1228,40 @@ cui3d_app_push_input :: (
       st[0].find_open = 0;
     } else if h_kind == UI3D_HIT_APP_TERMINAL_TOGGLE {
       st[0].terminal_open = ifx st[0].terminal_open != 0 then 0 else 1;
+    } else if h_kind == UI3D_HIT_APP_DIFF_MODE_TOGGLE {
+      st[0].diff_mode = ifx st[0].diff_mode != 0 then 0 else 1;
+    } else if h_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && h_index >= 0 && cast(u32)h_index < st[0].session_count {
+      st[0].active_session_idx = cast(u32)h_index;
+      sid_off := st[0].session_id_off[cast(int)h_index];
+      sid_len := st[0].session_id_len[cast(int)h_index];
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SESSION_LOAD, sid_off, v4(cast(f32)sid_len, cast(f32)h_index, 0.0, 0.0), h_hash);
+    } else if (h_kind == UI3D_HIT_APP_MENTION_ROW || h_kind == UI3D_HIT_FILE_TREE_ROW) && h_index >= 0 && cast(u32)h_index < st[0].ws_file_count {
+      fe := st[0].ws_files[cast(int)h_index];
+      fo := cast(int)fe.path_off;
+      fl := cast(int)fe.path_len;
+      if fl > 0 && fo + fl <= UI3D_APP_ARENA_CAP {
+        prefix_len := ifx h_kind == UI3D_HIT_APP_MENTION_ROW then cast(int)st[0].mention_at_pos else cast(int)st[0].draft_len;
+        if prefix_len > UI3D_APP_DRAFT_CAP { prefix_len = UI3D_APP_DRAFT_CAP; }
+        pos := prefix_len;
+        if pos > 0 && st[0].draft[pos - 1] != ' ' && pos < UI3D_APP_DRAFT_CAP {
+          st[0].draft[pos] = ' ';
+          pos = pos + 1;
+        }
+        if pos < UI3D_APP_DRAFT_CAP { st[0].draft[pos] = '@'; pos = pos + 1; }
+        for fi: 0..<fl {
+          if pos >= UI3D_APP_DRAFT_CAP - 1 { break; }
+          st[0].draft[pos] = st[0].arena[fo + fi];
+          pos = pos + 1;
+        }
+        if pos < UI3D_APP_DRAFT_CAP { st[0].draft[pos] = ' '; pos = pos + 1; }
+        st[0].draft_len = cast(u32)pos;
+        st[0].cursor_utf8 = cast(u32)pos;
+        st[0].active_popover = UI3D_APP_POPOVER_NONE;
+        st[0].composer_focused = 1;
+        d_off := app_arena_push(st, st[0].draft[0..<pos]);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, d_off, cast(u32)pos, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+      }
     } else if h_kind == UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE {
       st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY_SUITE;
       st[0].bare_model_mode = 0;

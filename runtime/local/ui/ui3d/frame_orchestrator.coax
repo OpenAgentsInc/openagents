@@ -1123,26 +1123,49 @@ fo_emit_sidebar :: (
   list_clip := v4(max_f32(0.0, m.panel_x + 2.0), dyn_list_top, min_f32(vw, m.panel_x + m.panel_w - 2.0), m.list_bottom);
   ry := dyn_list_top;
   if st[0].sidebar_tab == 1 && cui3d_app_plugin_enabled(st, UI3D_PLUG_FILES) != 0 {
-    files := [5]string.[
-      "runtime/local/ui/ui3d/app_state.coax",
-      "runtime/local/ui/ui3d/daemon_wire.coax",
-      "runtime/local/ui/ui3d/frame_orchestrator.coax",
-      "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
-      "apps/psionic-desktop/linux/src/SdlGlHost.cpp"
-    ];
+    // W6 (#15160): Live daemon/workspace file tree (replaces hardcoded 5-file placeholder!)
     sb_r0 := cur[0].text_run_count;
-    for fi: 0..<5 {
-      if ry + 24.0 > m.list_bottom { break; }
-      fo_emit_str(cur, runs, utf8_buf, m.inner_x + 6.0, ry + 16.0, list_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, files[fi]);
-      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(m.inner_x, ry, m.inner_w, 22.0), UI3D_HIT_FILE_TREE_ROW, cast(s32)fi, cast(u64)(800 + fi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, files[fi]);
-      ry = ry + 24.0;
+    f_n := cast(int)st[0].ws_file_count;
+    if f_n == 0 {
+      fo_emit_str(cur, runs, utf8_buf, m.inner_x + 6.0, ry + 16.0, list_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Scanning workspace...");
+    } else {
+      for fi: 0..<f_n {
+        if ry + 22.0 > m.list_bottom { break; }
+        fe := st[0].ws_files[fi];
+        if fe.path_len > 0 && cast(int)(fe.path_off + fe.path_len) <= UI3D_APP_ARENA_CAP {
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, m.inner_x + 6.0, ry + 15.0, list_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, st[0].arena[cast(int)fe.path_off..<cast(int)(fe.path_off + fe.path_len)]);
+          fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(m.inner_x, ry, m.inner_w, 21.0), UI3D_HIT_FILE_TREE_ROW, cast(s32)fi, cast(u64)(800 + fi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Insert file mention");
+        }
+        ry = ry + 22.0;
+      }
     }
     fo_tag_rounded_clip_range(runs, sb_r0, cur[0].text_run_count, 6);
   } else {
-    s_t := [12]u8.['P','s','i','o','n','i','c',' ','C','o','d','e'];
-    s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
-    s_bdg := [4]u8.['L','i','v','e'];
-    ry = cui3d_sidebar_emit_session_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001, UI3D_URGENCY_WORKING, 1, 0, 1.0, 24.0, s_t[..], s_sub[..], s_bdg[..]);
+    // W6 (#15160): Live multi-session sidebar hydrated from `/api/sessions` (replaces single hardcoded row!)
+    if st[0].session_count > 0 {
+      s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
+      s_bdg := [4]u8.['L','i','v','e'];
+      s_idle := [4]u8.['I','d','l','e'];
+      for si: 0..<cast(int)st[0].session_count {
+        if ry + 42.0 > m.list_bottom { break; }
+        sess := st[0].sessions[si];
+        is_sel: u32 = ifx cast(u32)si == st[0].active_session_idx then 1 else 0;
+        is_hov: u32 = ifx st[0].hovered_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && st[0].hovered_index == cast(s32)si then 1 else 0;
+        if sess.title_len > 0 && cast(int)(sess.title_off + sess.title_len) <= UI3D_APP_ARENA_CAP {
+          ry = cui3d_sidebar_emit_session_row(
+            cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom,
+            ry, cast(s32)si, sess.id_hash, sess.urgency, is_sel, is_hov, 1.0, 24.0,
+            st[0].arena[cast(int)sess.title_off..<cast(int)(sess.title_off + sess.title_len)],
+            s_sub[..], ifx sess.urgency == UI3D_URGENCY_WORKING then s_bdg[..] else s_idle[..]
+          );
+        }
+      }
+    } else {
+      s_t := [12]u8.['P','s','i','o','n','i','c',' ','C','o','d','e'];
+      s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
+      s_bdg := [4]u8.['L','i','v','e'];
+      ry = cui3d_sidebar_emit_session_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001, UI3D_URGENCY_WORKING, 1, 0, 1.0, 24.0, s_t[..], s_sub[..], s_bdg[..]);
+    }
     if st[0].row_menu_open != 0 {
       rm_s0 := cur[0].slab_count;
       rm_r0 := cur[0].text_run_count;
@@ -1269,14 +1292,63 @@ fo_emit_minimal_chat :: (
 
   // Transcript / Diff Viewer / Split Panes (Band 0 — always rendered behind Band-1 frosted modals via DrawBands, #15159 Wave A)
   if st[0].diff_open != 0 {
+    // W6 (#15160): Live Workspace Git Diff Viewer (replaces 3-line hardcoded placeholder!)
+    diff_h := max_f32(160.0, stream_bot - stream_top);
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(col.col_x, stream_top, col.col_w, max_f32(160.0, stream_bot - stream_top)), clip_rect = stream_clip,
+      rect = v4(col.col_x, stream_top, col.col_w, diff_h), clip_rect = stream_clip,
       fill_color = pal.card_bg, accent_color = pal.border,
       params = v4(10.0, 14.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.82, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, stream_top + 26.0, stream_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Workspace Diff Viewer (Unified / Split)");
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, stream_top + 50.0, stream_clip, pal.success, UI3D_STYLE_MONO_CODE, "+ cui3d_app_render(state, dt, measure_utf8_fn, ...)");
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, stream_top + 70.0, stream_clip, pal.danger, UI3D_STYLE_MONO_CODE, "- PureGpuMinimalChatController.swift (deleted)");
+    mode_lbl := ifx st[0].diff_mode != 0 then "Split" else "Unified";
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, stream_top + 24.0, stream_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Workspace Git Diff");
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x + col.col_w - 76.0, stream_top + 8.0, 64.0, 22.0), clip_rect = stream_clip,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_DIFF_MODE_TOGGLE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
+      params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + col.col_w - 66.0, stream_top + 23.0, stream_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, mode_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + col.col_w - 76.0, stream_top + 8.0, 64.0, 22.0), UI3D_HIT_APP_DIFF_MODE_TOGGLE, 0, 960, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Toggle diff mode");
+    dy := stream_top + 42.0 - st[0].scroll_y;
+    d_n := cast(int)st[0].diff_line_count;
+    if d_n == 0 {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, stream_top + 56.0, stream_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, "Working tree clean (0 uncommitted diff lines)");
+      st[0].max_scroll_y = 0.0;
+    } else {
+      d_clip := v4(col.col_x + 8.0, stream_top + 36.0, col.col_x + col.col_w - 8.0, stream_bot - 6.0);
+      for di: 0..<d_n {
+        if dy + 18.0 >= stream_top + 34.0 && dy <= stream_bot {
+          dl := st[0].diff_lines[di];
+          lcol := pal.text_secondary;
+          if dl.kind == 1 {
+            lcol = pal.success;
+            _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+              rect = v4(col.col_x + 10.0, dy - 1.0, col.col_w - 20.0, 17.0), clip_rect = d_clip,
+              fill_color = ui3d_with_alpha(pal.success, 0.11), accent_color = v4(0.0, 0.0, 0.0, 0.0),
+              params = v4(2.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+            });
+          } else if dl.kind == 2 {
+            lcol = pal.danger;
+            _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+              rect = v4(col.col_x + 10.0, dy - 1.0, col.col_w - 20.0, 17.0), clip_rect = d_clip,
+              fill_color = ui3d_with_alpha(pal.danger, 0.11), accent_color = v4(0.0, 0.0, 0.0, 0.0),
+              params = v4(2.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+            });
+          } else if dl.kind == 3 {
+            lcol = pal.accent_bright;
+          } else if dl.kind == 4 {
+            lcol = pal.text_primary;
+          }
+          if dl.line_len > 0 && cast(int)(dl.line_off + dl.line_len) <= UI3D_APP_ARENA_CAP {
+            show_l := ifx dl.line_len > 110 then 110 else cast(int)dl.line_len;
+            _ := cui3d_emit_text_run(cur, runs, utf8_buf, col.col_x + 14.0, dy + 12.5, d_clip, lcol, UI3D_STYLE_MONO_CODE, 0, st[0].arena[cast(int)dl.line_off..<cast(int)dl.line_off + show_l]);
+          }
+        }
+        dy = dy + 18.0;
+      }
+      total_dh := cast(f32)d_n * 18.0 + 48.0;
+      st[0].fenwick_total_h = max_f32(320.0, total_dh);
+      st[0].max_scroll_y = max_f32(0.0, total_dh - diff_h);
+    }
   } else if st[0].split_enabled != 0 {
     half_w := (col.col_w - 12.0) * 0.5;
     for pi: 0..<2 {
@@ -1901,6 +1973,70 @@ fo_emit_minimal_chat :: (
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 8.0, ry, col.col_w - 16.0, 28.0), UI3D_HIT_APP_SLASH_ROW, cast(s32)ci, cast(u64)(600 + ci), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Slash command");
     }
     fo_tag_overlay_range(slabs, runs, sl_s0, cur[0].slab_count, sl_r0, cur[0].text_run_count, 0);
+  } else if st[0].active_popover == UI3D_APP_POPOVER_MENTION && st[0].ws_file_count > 0 {
+    // W6 (#15160): Floating Band-1 Frosted `@file` Mention Autocomplete Popover
+    mn_s0 := cur[0].slab_count;
+    mn_r0 := cur[0].text_run_count;
+    matched_idx: [6]int;
+    matched_cnt := 0;
+    q_start := cast(int)st[0].mention_at_pos + 1;
+    q_len := ifx cast(int)st[0].draft_len > q_start then (cast(int)st[0].draft_len - q_start) else 0;
+    for fi: 0..<cast(int)st[0].ws_file_count {
+      if matched_cnt >= 6 { break; }
+      fe := st[0].ws_files[fi];
+      if fe.path_len == 0 || cast(int)(fe.path_off + fe.path_len) > UI3D_APP_ARENA_CAP { continue; }
+      if q_len == 0 {
+        matched_idx[matched_cnt] = fi;
+        matched_cnt = matched_cnt + 1;
+      } else {
+        // Case-insensitive substring match against draft[q_start..<q_start+q_len]
+        po := cast(int)fe.path_off;
+        pl := cast(int)fe.path_len;
+        if pl >= q_len {
+          lim := pl - q_len + 1;
+          ok_m := false;
+          for p: 0..<lim {
+            all_eq := true;
+            for j: 0..<q_len {
+              a := st[0].arena[po + p + j];
+              b := st[0].draft[q_start + j];
+              if a >= 'A' && a <= 'Z' { a = a + 32; }
+              if b >= 'A' && b <= 'Z' { b = b + 32; }
+              if a != b { all_eq = false; break; }
+            }
+            if all_eq { ok_m = true; break; }
+          }
+          if ok_m {
+            matched_idx[matched_cnt] = fi;
+            matched_cnt = matched_cnt + 1;
+          }
+        }
+      }
+    }
+    if matched_cnt > 0 {
+      mh := cast(f32)matched_cnt * 28.0 + 18.0;
+      my := pill_y - mh - 8.0;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(col.col_x, my, col.col_w, mh), clip_rect = full_clip,
+        fill_color = pal.menu_solid, accent_color = pal.accent,
+        params = v4(8.0, 14.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.92, 0.0)
+      });
+      for mi: 0..<matched_cnt {
+        f_idx := matched_idx[mi];
+        fe := st[0].ws_files[f_idx];
+        ry := my + 9.0 + cast(f32)mi * 28.0;
+        if cast(u32)mi == (st[0].mention_selected % cast(u32)matched_cnt) {
+          _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+            rect = v4(col.col_x + 8.0, ry, col.col_w - 16.0, 24.0), clip_rect = full_clip,
+            fill_color = pal.selected_wash, accent_color = pal.accent,
+            params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+          });
+        }
+        _ := cui3d_emit_text_run(cur, runs, utf8_buf, col.col_x + 16.0, ry + 16.0, full_clip, pal.text_primary, UI3D_STYLE_MONO_STAT, 0, st[0].arena[cast(int)fe.path_off..<cast(int)(fe.path_off + fe.path_len)]);
+        fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 8.0, ry, col.col_w - 16.0, 24.0), UI3D_HIT_APP_MENTION_ROW, cast(s32)f_idx, cast(u64)(650 + f_idx), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Mention file");
+      }
+      fo_tag_overlay_range(slabs, runs, mn_s0, cur[0].slab_count, mn_r0, cur[0].text_run_count, 0);
+    }
   }
 
   // W2 (#15160): Floating Band-1 Frosted Cmd+F In-Transcript Find Bar
