@@ -539,9 +539,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         outputTokens: stats.totalOutputTokens,
         totalTokens: stats.totalInputTokens + stats.totalOutputTokens
       }
+      const delegatedUsd = session.getDelegationHost?.()?.getSessionSpentUsd?.() ?? 0
+      const baseCostUsd = computeCostUsd(stats.totalInputTokens, stats.totalOutputTokens)
       return {
         usage,
-        estimatedCostUsd: computeCostUsd(stats.totalInputTokens, stats.totalOutputTokens)
+        estimatedCostUsd: Number((baseCostUsd + Math.max(0, delegatedUsd)).toFixed(6))
       }
     }
 

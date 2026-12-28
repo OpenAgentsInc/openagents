@@ -397,6 +397,12 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     )
     const modelTagMatch = /model="([^"]+)"/.exec(outcome.content)
     const resolvedS2Model = modelTagMatch?.[1] ?? specialistModel ?? selectedTarget.harness
+    const cachedTokMatch = /cached_tokens="(\d+)"/.exec(outcome.content)
+    const cacheHitPctMatch = /cache_hit_pct="([0-9.]+)"/.exec(outcome.content)
+    const cacheTelemetrySuffix =
+      cachedTokMatch && cacheHitPctMatch
+        ? ` cached_tok=${cachedTokMatch[1]} cache_hit_pct=${cacheHitPctMatch[1]}%`
+        : ""
     const spentAfterUsd = delegationHost.getSessionSpentUsd()
     const postBand =
       effectiveCapUsd > 0
@@ -405,7 +411,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     input.emitChat(
       ChatTurnEvent.cases.SystemOneNotice.make({
         component: "zeratul:escalate_done",
-        summary: `ok=${outcome.ok} model=${resolvedS2Model} usd=${spentDelta.toFixed(6)} session_usd=${spentAfterUsd.toFixed(6)} cap_usd=${effectiveCapUsd.toFixed(2)} profile=${dayToDayState.profile} band=${postBand} duration_ms=${durationMs}`,
+        summary: `ok=${outcome.ok} model=${resolvedS2Model} usd=${spentDelta.toFixed(6)} session_usd=${spentAfterUsd.toFixed(6)} cap_usd=${effectiveCapUsd.toFixed(2)} profile=${dayToDayState.profile} band=${postBand}${cacheTelemetrySuffix} duration_ms=${durationMs}`,
         latencyMs: durationMs,
         fallback: !outcome.ok
       })

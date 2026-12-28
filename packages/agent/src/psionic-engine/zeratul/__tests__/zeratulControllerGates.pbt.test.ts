@@ -424,6 +424,10 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
       expect(isWorkspaceMutationGoal({ goalPrompt: auditPrompt })).toBe(false)
       expect(userPromptRequestsDirectAction(auditPrompt)).toBe(false)
 
+      const readOnlyConstraintPrompt =
+        "Do a READ-ONLY root-cause diagnosis of `evals/zealot-gate/bench-dragoon-2048.ts` (do NOT modify files). Return root causes and the exact fix plan."
+      expect(isWorkspaceMutationGoal({ goalPrompt: readOnlyConstraintPrompt })).toBe(false)
+
       const fixPrompt =
         "Fix the regression in `src/policy.ts` and verify `pnpm exec vitest run src/policy.test.ts` passes."
       expect(isWorkspaceMutationGoal({ goalPrompt: fixPrompt })).toBe(true)

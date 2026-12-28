@@ -1126,6 +1126,10 @@ const PURE_READONLY_READ_THEN_PLAN_RE =
   /^\s*(?:please\s+)?read\b[^.\n]{0,220}[.\n]\s*(?:design|specify|outline|plan|draft|audit|review|analyze|analyse|explain|summarize|compare|write\s+(?:a|an)\s+(?:concrete\s+|standalone\s+|self-contained\s+)?(?:delegation|coexistence|execution|engineering|architecture|architectural|parallel)?\s*(?:plan|spec|dag|brief|instruction|report))\b/i
 const EXPLICIT_MUTATION_OVERRIDE_RE =
   /\b(?:fix|edit|patch|modify|refactor|implement|create|write|update\s+(?:the|this|all)\b)\b/i
+const EXPLICIT_READONLY_CONSTRAINT_RE =
+  /\b(?:read-?only|do\s+not\s+(?:modify|edit|change|write|mutate|touch)|don't\s+(?:modify|edit|change|write|mutate|touch))\b/i
+const NEGATED_OR_PLAN_MUTATION_PHRASE_RE =
+  /\b(?:(?:do\s+not|don't|never|without)\s+(?:modify|edit|change|write|patch|fix|mutate)\b|(?:fix|patch|edit|implementation|remediation)\s+plan\b)/gi
 const INLINE_CODE_OR_PATH_SPAN_RE =
   /`[^`]*`|(?:^|[\s"'(\[])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g
 
@@ -1135,9 +1139,12 @@ export function isWorkspaceMutationGoal(input: {
   readonly checklistItemCount?: number | undefined
 }): boolean {
   if (PURE_READONLY_QUERY_RE.test(input.goalPrompt)) return false
-  // Strip backticked identifiers and file paths (e.g. `apps/foo/build.sh`, `rename`) so
-  // filenames/symbol names never falsely trigger mutation-verb detection on read-only audits.
-  const proseWithoutCodeOrPaths = input.goalPrompt.replace(INLINE_CODE_OR_PATH_SPAN_RE, " ")
+  if (EXPLICIT_READONLY_CONSTRAINT_RE.test(input.goalPrompt)) return false
+  // Strip backticked identifiers and file paths (e.g. `apps/foo/build.sh`, `rename`) and
+  // negated/plan-only mutation phrases so read-only audits never receive the coding contract.
+  const proseWithoutCodeOrPaths = input.goalPrompt
+    .replace(INLINE_CODE_OR_PATH_SPAN_RE, " ")
+    .replace(NEGATED_OR_PLAN_MUTATION_PHRASE_RE, " ")
   if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(proseWithoutCodeOrPaths)) return false
   if (
     (PURE_READONLY_AUDIT_RE.test(input.goalPrompt) ||

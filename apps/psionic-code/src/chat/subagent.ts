@@ -1030,8 +1030,19 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           record.estimatedUsd !== undefined && record.estimatedUsd > 0
             ? ` usd="${record.estimatedUsd.toFixed(4)}"`
             : ""
+        const cloudTotals = childSession.getCloudUsageTotals?.()
+        const exportStats = childSession.getExportStats?.()
+        const totalInTok = cloudTotals?.inputTokens ?? exportStats?.totalInputTokens ?? 0
+        const cachedInTok =
+          cloudTotals?.cachedInputTokens ?? childSession.getCachedInputTokens?.() ?? 0
+        const cacheHitPct =
+          totalInTok > 0 ? Math.min(100, Math.round((cachedInTok / totalInTok) * 1000) / 10) : 0
+        const cacheAttr =
+          totalInTok > 0
+            ? ` input_tokens="${totalInTok}" cached_tokens="${cachedInTok}" cache_hit_pct="${cacheHitPct.toFixed(1)}"`
+            : ""
         const content = [
-          `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}"${harnessAttr} model="${activeModelName}" reasoning_effort="${activeEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr}${spendAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
+          `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}"${harnessAttr} model="${activeModelName}" reasoning_effort="${activeEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr}${spendAttr}${cacheAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
           boundedReport,
           ...extraBlocks,
           "</subagent_result>"

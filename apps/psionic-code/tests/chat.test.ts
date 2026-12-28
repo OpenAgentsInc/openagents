@@ -1406,6 +1406,22 @@ describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tr
         provider: "openagents",
         model: "google/gemini-4-neon"
       })
+    ).toBe(200_000)
+    expect(
+      resolveMidTurnContextBudgetTokens({
+        provider: "openagents",
+        model: "google/gemini-4-neon",
+        contextLimit: 1_000_000
+      })
+    ).toBe(1_000_000)
+    expect(
+      resolveMidTurnContextBudgetTokens(
+        {
+          provider: "openagents",
+          model: "google/gemini-4-neon"
+        },
+        { softBudgetOverride: 128_000 }
+      )
     ).toBe(128_000)
     expect(
       resolveMidTurnContextBudgetTokens(

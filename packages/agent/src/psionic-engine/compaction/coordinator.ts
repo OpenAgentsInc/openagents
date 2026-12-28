@@ -32,6 +32,7 @@ import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   AUTO_COMPACT_RAPID_REFILL_LIMIT,
   AUTO_COMPACT_THRESHOLD_RATIO,
+  CLOUD_MID_TURN_EMERGENCY_HIGH_WATER_RATIO,
   EMPTY_COMPACTION_RUNTIME_BINDINGS,
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
   MID_TURN_COMPACT_HIGH_WATER_RATIO,
@@ -40,6 +41,7 @@ import {
   estimateHistoryChars,
   estimateHistoryTokens,
   estimateTurnPromptTokensConservative,
+  isLocalSmallContextEndpoint,
   isSingleSlotLocalEndpointLike,
   resolveMidTurnContextBudgetTokens,
   resolveModelContextWindowTokens,
@@ -560,8 +562,16 @@ export function evaluateRoundCompactionPlan<TMessage extends CompactionMessageLi
         )
       : conservativeTurnTokens
   const midTurnEnabled = host.midTurnCompactionOptions.enabled !== false
-  const midTurnHighWaterRatio =
+  const isLocalMidTurnEndpoint = isLocalSmallContextEndpoint(input.activeTurnEndpoint)
+  const baseMidTurnHighWaterRatio =
     host.midTurnCompactionOptions.highWaterRatio ?? MID_TURN_COMPACT_HIGH_WATER_RATIO
+  // Preserve cloud KV prefix caches: never trigger low-threshold (65% of 128K) mid-turn
+  // shake compaction on large-context cloud models unless an explicit softBudgetTokens
+  // override is configured or actual prompt usage reaches emergency window pressure (>= 85%).
+  const midTurnHighWaterRatio =
+    !isLocalMidTurnEndpoint && host.midTurnCompactionOptions.softBudgetTokens === undefined
+      ? Math.max(baseMidTurnHighWaterRatio, CLOUD_MID_TURN_EMERGENCY_HIGH_WATER_RATIO)
+      : baseMidTurnHighWaterRatio
   const midTurnCooldownRounds = Math.max(
     1,
     Math.floor(host.midTurnCompactionOptions.cooldownRounds ?? MID_TURN_COMPACT_COOLDOWN_ROUNDS)

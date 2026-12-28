@@ -42,8 +42,10 @@ export const AUTO_COMPACT_RAPID_REFILL_LIMIT = 3
 export const DEFAULT_AUTO_COMPACT_MAX_OUTPUT_TOKENS = 16_384
 export const DEFAULT_AUTO_COMPACT_SAFETY_RESERVE_TOKENS = 2_048
 export const MID_TURN_COMPACT_HIGH_WATER_RATIO = 0.65
+export const CLOUD_MID_TURN_EMERGENCY_HIGH_WATER_RATIO = 0.85
 export const MID_TURN_COMPACT_KEEP_RECENT_ROUNDS = 6
 export const MID_TURN_COMPACT_COOLDOWN_ROUNDS = 6
+/** Legacy soft-budget constant retained for opt-in callers; cloud models no longer clamp to 128K by default because low-threshold mid-turn compaction breaks cloud KV prefix caches. */
 export const DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS = 128_000
 export const CONSERVATIVE_CHARS_PER_TOKEN = 3.5
 export const MID_TURN_LEDGER_MAX_CHARS = 4_500
@@ -327,6 +329,24 @@ export function resolveModelContextWindowTokens(endpoint: {
   if (low.includes("pq4a") || low.includes("qwen")) return 65_536
   return 128_000
 }
+export function isLocalSmallContextEndpoint(endpoint: {
+  readonly model: string
+  readonly provider: string
+}): boolean {
+  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+  return (
+    low.includes("pq4a") ||
+    low.includes("psionic-pq4a") ||
+    low.includes("psionic-nemochonk") ||
+    low.includes("mistral-5-nano") ||
+    low.includes("psionic-glimmer") ||
+    low.includes("muse-glimmer") ||
+    low.includes("psionic-qwen") ||
+    low.includes("psionic-inkling") ||
+    endpoint.provider === "local" ||
+    endpoint.provider === "psionic-local"
+  )
+}
 export function resolveMidTurnContextBudgetTokens(
   endpoint: {
     readonly model: string
@@ -357,21 +377,6 @@ export function resolveMidTurnContextBudgetTokens(
     options.softBudgetOverride >= 400
   ) {
     return Math.min(learnedCapped, Math.floor(options.softBudgetOverride))
-  }
-  if (options.contextWindowOverride !== undefined) return learnedCapped
-  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
-  const isLocal =
-    low.includes("pq4a") ||
-    low.includes("psionic-pq4a") ||
-    low.includes("psionic-nemochonk") ||
-    low.includes("mistral-5-nano") ||
-    low.includes("psionic-glimmer") ||
-    low.includes("muse-glimmer") ||
-    low.includes("psionic-qwen") ||
-    low.includes("psionic-inkling") ||
-    endpoint.provider === "local"
-  if (!isLocal && learnedCapped > DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS) {
-    return DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS
   }
   return learnedCapped
 }
