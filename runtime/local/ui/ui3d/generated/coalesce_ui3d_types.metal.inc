@@ -124,4 +124,20 @@ static_assert(alignof(ClipRect) == 16, "ClipRect: align");
 static_assert(__builtin_offsetof(ClipRect, rect) == 0, "ClipRect.rect: offset");
 static_assert(__builtin_offsetof(ClipRect, radii) == 16, "ClipRect.radii: offset");
 
+// HudFrostQuad (runtime/local/ui/ui3d/shaders/hud_frost.coax): 80 B, align 16 B, 0 pad bytes
+struct HudFrostQuad {
+    float4 rect;
+    float4 radii;
+    float4 clip_rect;
+    float4 tint;
+    float4 params;
+};
+static_assert(sizeof(HudFrostQuad) == 80, "HudFrostQuad: size");
+static_assert(alignof(HudFrostQuad) == 16, "HudFrostQuad: align");
+static_assert(__builtin_offsetof(HudFrostQuad, rect) == 0, "HudFrostQuad.rect: offset");
+static_assert(__builtin_offsetof(HudFrostQuad, radii) == 16, "HudFrostQuad.radii: offset");
+static_assert(__builtin_offsetof(HudFrostQuad, clip_rect) == 32, "HudFrostQuad.clip_rect: offset");
+static_assert(__builtin_offsetof(HudFrostQuad, tint) == 48, "HudFrostQuad.tint: offset");
+static_assert(__builtin_offsetof(HudFrostQuad, params) == 64, "HudFrostQuad.params: offset");
+
 #endif // COALESCE_UI3D_TYPES_METAL_INC

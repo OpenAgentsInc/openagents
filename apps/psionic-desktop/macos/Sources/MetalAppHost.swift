@@ -51,6 +51,7 @@ final class CoaxMetalRenderer {
     private var strokePipeline: MTLRenderPipelineState?
     private var triPipeline: MTLRenderPipelineState?
     private var imagePipeline: MTLRenderPipelineState?
+    private var frostPipeline: MTLRenderPipelineState?
     let slabPipeline: MTLRenderPipelineState
     let glyphPipeline: MTLRenderPipelineState
     let slabBuffer: MTLBuffer
@@ -219,6 +220,22 @@ final class CoaxMetalRenderer {
         Self.enableAlphaBlend(d.colorAttachments[0]!, .bgra8Unorm)
         let p = try? device.makeRenderPipelineState(descriptor: d)
         imagePipeline = p
+        return p
+    }
+
+    func ensureFrostPipeline() -> MTLRenderPipelineState? {
+        if let p = frostPipeline { return p }
+        let (lib, _) = Self.loadShaderLib(device: device, resDir: resourcesDir, name: "hud_frost")
+        guard let lib,
+              let vs = lib.makeFunction(name: "hud_frost_vs"),
+              let fs = lib.makeFunction(name: "hud_frost_fs")
+        else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vs
+        d.fragmentFunction = fs
+        Self.enableAlphaBlend(d.colorAttachments[0]!, .bgra8Unorm)
+        let p = try? device.makeRenderPipelineState(descriptor: d)
+        frostPipeline = p
         return p
     }
 
@@ -694,10 +711,12 @@ private func runSelfTest(args: [String]) -> Int32 {
     let wbSnap = cui3d_app_get_snapshot(r.state)
 
     let slabV2PlanesOk = r.ensureStrokePipeline() != nil && r.ensureTriPipeline() != nil && r.ensureImagePipeline() != nil
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk
+    let frostShaderOk = r.ensureFrostPipeline() != nil
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk
     let receipt: [String: Any] = [
         "ok": ok,
         "slabV2PlanesVerified": slabV2PlanesOk,
+        "frostShaderVerified": frostShaderOk,
         "metalDeviceName": r.device.name,
         "initialDefaultTheme": "psionic",
         "initialDefaultPermissionMode": "bypassPermissions",

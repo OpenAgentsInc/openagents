@@ -4,5 +4,8 @@ quads 0 1
 strokes 0 1
 tris 0 1
 images 0 1
+frosts 0 1
 atlas 0 2
 img_atlas 0 2
+backdrop_tex 0 2
+backdrop_smp 0 3

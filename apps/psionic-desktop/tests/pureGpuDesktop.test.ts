@@ -34,6 +34,8 @@ interface SelfTestReceipt {
   readonly fenixSandboxVerified?: boolean
   readonly zeronSuiteVerified?: boolean
   readonly sidebarErgonomicsVerified?: boolean
+  readonly slabV2PlanesVerified?: boolean
+  readonly frostShaderVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -173,6 +175,8 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.fenixSandboxVerified).toBe(true)
         expect(receipt.zeronSuiteVerified).toBe(true)
         expect(receipt.sidebarErgonomicsVerified).toBe(true)
+        expect(receipt.slabV2PlanesVerified).toBe(true)
+        expect(receipt.frostShaderVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)

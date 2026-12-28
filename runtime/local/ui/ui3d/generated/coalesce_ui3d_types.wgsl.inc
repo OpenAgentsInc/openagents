@@ -73,3 +73,13 @@ struct ClipRect {
     rect: vec4<f32>, // offset 0 (16 B)
     radii: vec4<f32>, // offset 16 (16 B)
 };
+
+// HudFrostQuad (runtime/local/ui/ui3d/shaders/hud_frost.coax): 80 B, align 16 B, 0 pad bytes
+const HUD_FROST_QUAD_STRIDE_BYTES: u32 = 80u;
+struct HudFrostQuad {
+    rect: vec4<f32>, // offset 0 (16 B)
+    radii: vec4<f32>, // offset 16 (16 B)
+    clip_rect: vec4<f32>, // offset 32 (16 B)
+    tint: vec4<f32>, // offset 48 (16 B)
+    params: vec4<f32>, // offset 64 (16 B)
+};

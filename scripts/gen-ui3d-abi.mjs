@@ -39,6 +39,7 @@ const SOURCE_FILES = [
   "runtime/local/ui/ui3d/slab_v2.coax",
   "runtime/local/ui/ui3d/clip_table.coax",
   "runtime/local/ui/ui3d/gpu_ext.coax",
+  "runtime/local/ui/ui3d/shaders/hud_frost.coax",
 ]
 
 /** Map of Coax struct -> C11 bridge typedef name in `coalesce-ui3d-core-bridge.h` (if mirrored). */
@@ -78,6 +79,7 @@ const GPU_SHADER_STRUCTS = [
   "TriInstance",
   "ImageInstance",
   "ClipRect",
+  "HudFrostQuad",
 ]
 
 const PRIMITIVE_INFO = {
