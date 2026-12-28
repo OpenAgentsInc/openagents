@@ -1,0 +1,491 @@
+// Workstream 7 (#15157): Three Custom-GPU Escape Hatches
+// Modeled on Blood `pkg/ui/gpu/paint_rect.blood`, `pkg/ui/host/abi.blood:258-270`,
+// and `pkg/ui/window/{shell,surface}.blood`.
+//
+//   1. Custom Fragment Material Slots (`PaintRect.material` 1..=8 -> `QUAD_MATERIAL_BASE + slot`)
+//      + Async `ShaderReloadStatus` 64-bit bit-packed telemetry.
+//   2. Zero-Copy External GPU Texture Slots (`ImageId.external`, `0x8000_0000 | slot`, 1..=64).
+//   3. Compositor-Locked Embedded Surfaces (`SurfacePlacement`, 64 B `@repr(C)` zero-pad,
+//      synchronous compositor lockstep on visibility flip or >= 0.25 pt edge delta).
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs (`ShaderReloadStatus`,
+// `SurfacePlacement`).
+
+#load "@coax/gpu/shader.coax";
+#authority;
+
+// ---- 1. Custom Material Slots & Async Shader Reload Telemetry ----
+
+QUAD_MATERIAL_BASE :: 64;
+QUAD_MAX_MATERIALS :: 8;
+
+SHADER_RELOAD_IDLE      :: 0;
+SHADER_RELOAD_COMPILING :: 1;
+SHADER_RELOAD_OK        :: 2;
+SHADER_RELOAD_ERR       :: 3;
+
+// Packed `u64` layout:
+//   bits  0..15 (16 b): gen        (0..=65535)
+//   bits 16..19 ( 4 b): state      (SHADER_RELOAD_*)
+//   bits 20..43 (24 b): elapsed_ms (0..=16777215)
+//   bits 44..63 (20 b): msg_len    (0..=1048575)
+SHADER_RELOAD_GEN_MASK     :: cast(u64)0xFFFF;
+SHADER_RELOAD_STATE_MASK   :: cast(u64)0xF;
+SHADER_RELOAD_ELAPSED_MASK :: cast(u64)0xFFFFFF;
+
+// 16 B exact (4 x u32, zero padding holes, zero bool fields)
+ShaderReloadStatus :: struct {
+  gen: u32;
+  state: u32;
+  elapsed_ms: u32;
+  msg_len: u32;
+}
+
+gpu_encode_material_kind :: (material_slot: u32) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  if material_slot >= 1 && material_slot <= QUAD_MAX_MATERIALS {
+    return QUAD_MATERIAL_BASE + material_slot;
+  }
+  return 0;
+}
+
+gpu_is_material_kind :: (kind: u32) -> bool #pure #budget(heap_allocs = 0) {
+  return kind > QUAD_MATERIAL_BASE && kind <= QUAD_MATERIAL_BASE + QUAD_MAX_MATERIALS;
+}
+
+gpu_material_slot :: (kind: u32) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  if gpu_is_material_kind(kind) {
+    return kind - QUAD_MATERIAL_BASE;
+  }
+  return 0;
+}
+
+shader_reload_pack :: (gen: u32, state: u32, elapsed_ms: u32, msg_len: u32) -> u64 #effects(traps) #budget(heap_allocs = 0) {
+  g := (cast(u64)gen) & SHADER_RELOAD_GEN_MASK;
+  s := ((cast(u64)state) & SHADER_RELOAD_STATE_MASK) << 16;
+  e := ((cast(u64)elapsed_ms) & SHADER_RELOAD_ELAPSED_MASK) << 20;
+  m := (cast(u64)msg_len) << 44;
+  return g | s | e | m;
+}
+
+shader_reload_unpack :: (packed: u64) -> ShaderReloadStatus #effects(traps) #budget(heap_allocs = 0) {
+  return ShaderReloadStatus.{
+    gen = cast(u32)(packed & SHADER_RELOAD_GEN_MASK),
+    state = cast(u32)((packed >> 16) & SHADER_RELOAD_STATE_MASK),
+    elapsed_ms = cast(u32)((packed >> 20) & SHADER_RELOAD_ELAPSED_MASK),
+    msg_len = cast(u32)(packed >> 44)
+  };
+}
+
+// ---- 2. Zero-Copy External GPU Texture Slots (`ImageId.external`) ----
+
+IMAGE_EXTERNAL_BIT       :: cast(u32)0x80000000;
+IMAGE_EXTERNAL_SLOT_MASK :: cast(u32)0x7FFFFFFF;
+IMAGE_MAX_EXTERNAL       :: 64;
+
+EXT_SOURCE_METAL_TEXTURE  :: 0;
+EXT_SOURCE_PIXEL_BUFFER   :: 1;
+EXT_SOURCE_IOSURFACE      :: 2;
+EXT_SOURCE_VK_IMAGE       :: 3;
+EXT_SOURCE_WEBGPU_TEXTURE :: 4;
+
+image_id_external :: (slot: u32) -> u32 #pure #budget(heap_allocs = 0) {
+  if slot >= 1 && slot <= IMAGE_MAX_EXTERNAL {
+    return IMAGE_EXTERNAL_BIT | slot;
+  }
+  return 0;
+}
+
+image_id_is_external :: (raw: u32) -> bool #pure #budget(heap_allocs = 0) {
+  if (raw & IMAGE_EXTERNAL_BIT) == 0 {
+    return false;
+  }
+  slot := raw & IMAGE_EXTERNAL_SLOT_MASK;
+  return slot >= 1 && slot <= IMAGE_MAX_EXTERNAL;
+}
+
+image_id_external_slot :: (raw: u32) -> u32 #pure #budget(heap_allocs = 0) {
+  if image_id_is_external(raw) {
+    return raw & IMAGE_EXTERNAL_SLOT_MASK;
+  }
+  return 0;
+}
+
+// ---- 3. Compositor-Locked Embedded Surfaces (`SurfacePlacement`) ----
+
+SURFACE_LOCKSTEP_THRESHOLD_PT :: 0.25;
+
+// 64 B exact (3 x V4 + 4 x u32 = 48 + 16 = 64 B, zero padding holes, zero bool fields)
+SurfacePlacement :: struct {
+  rect: V4;
+  radii: V4;
+  clip: V4;
+  slot_id: u32;
+  visible: u32;
+  overlay: u32;
+  pad0: u32;
+}
+
+gpu_is_finite_f32 :: (x: f32) -> bool #pure #budget(heap_allocs = 0) {
+  return (x - x) == 0.0;
+}
+
+gpu_rect_is_finite_positive :: (r: V4) -> bool #pure #budget(heap_allocs = 0) {
+  return gpu_is_finite_f32(r.x)
+    && gpu_is_finite_f32(r.y)
+    && gpu_is_finite_f32(r.z)
+    && gpu_is_finite_f32(r.w)
+    && r.z > 0.0
+    && r.w > 0.0;
+}
+
+gpu_v4_edge_moved :: (a: V4, b: V4, threshold: f32) -> bool #pure #budget(heap_allocs = 0) {
+  return abs(a.x - b.x) >= threshold
+    || abs(a.y - b.y) >= threshold
+    || abs(a.z - b.z) >= threshold
+    || abs(a.w - b.w) >= threshold;
+}
+
+surface_compute_placement :: (
+  slot_id: u32,
+  rect: V4,
+  radii: V4,
+  clip: V4,
+  opacity: f32,
+  overlay: u32
+) -> SurfacePlacement #pure #budget(heap_allocs = 0) {
+  vis_ok := gpu_rect_is_finite_positive(rect)
+    && gpu_rect_is_finite_positive(clip)
+    && gpu_is_finite_f32(opacity)
+    && opacity > 0.0;
+  return SurfacePlacement.{
+    rect = rect,
+    radii = radii,
+    clip = clip,
+    slot_id = slot_id,
+    visible = ifx vis_ok then 1 else 0,
+    overlay = ifx overlay != 0 then 1 else 0,
+    pad0 = 0
+  };
+}
+
+surface_needs_compositor_lockstep :: (
+  prev: SurfacePlacement,
+  next: SurfacePlacement
+) -> bool #pure #budget(heap_allocs = 0) {
+  if prev.visible != next.visible {
+    return true;
+  }
+  if next.visible == 0 {
+    return false;
+  }
+  return gpu_v4_edge_moved(prev.rect, next.rect, SURFACE_LOCKSTEP_THRESHOLD_PT)
+    || gpu_v4_edge_moved(prev.radii, next.radii, SURFACE_LOCKSTEP_THRESHOLD_PT)
+    || gpu_v4_edge_moved(prev.clip, next.clip, SURFACE_LOCKSTEP_THRESHOLD_PT);
+}
+
+// ---- Exhaustive #test verification (0 surviving mutants target) ----
+
+#test "custom material slot encoding, validation, and decoding cover 1..=8 and reject out-of-range" {
+  #assert QUAD_MATERIAL_BASE == 64;
+  #assert QUAD_MAX_MATERIALS == 8;
+
+  #assert gpu_encode_material_kind(0) == 0;
+  #assert gpu_encode_material_kind(1) == 65;
+  #assert gpu_encode_material_kind(4) == 68;
+  #assert gpu_encode_material_kind(8) == 72;
+  #assert gpu_encode_material_kind(9) == 0;
+  #assert gpu_encode_material_kind(64) == 0;
+  #assert gpu_encode_material_kind(0xFFFFFFFF) == 0;
+
+  #assert !gpu_is_material_kind(0);
+  #assert !gpu_is_material_kind(63);
+  #assert !gpu_is_material_kind(64);
+  #assert gpu_is_material_kind(65);
+  #assert gpu_is_material_kind(68);
+  #assert gpu_is_material_kind(72);
+  #assert !gpu_is_material_kind(73);
+  #assert !gpu_is_material_kind(0xFFFFFFFF);
+
+  #assert gpu_material_slot(0) == 0;
+  #assert gpu_material_slot(64) == 0;
+  #assert gpu_material_slot(65) == 1;
+  #assert gpu_material_slot(69) == 5;
+  #assert gpu_material_slot(72) == 8;
+  #assert gpu_material_slot(73) == 0;
+
+  for i: 1..<QUAD_MAX_MATERIALS + 1 {
+    s := cast(u32)i;
+    k := gpu_encode_material_kind(s);
+    #assert k == QUAD_MATERIAL_BASE + s;
+    #assert gpu_is_material_kind(k);
+    #assert gpu_material_slot(k) == s;
+  }
+}
+
+#test "ShaderReloadStatus packs and unpacks all 64 bits with exact field isolation and masking" {
+  #assert size_of(ShaderReloadStatus) == 16;
+  #assert SHADER_RELOAD_IDLE == 0;
+  #assert SHADER_RELOAD_COMPILING == 1;
+  #assert SHADER_RELOAD_OK == 2;
+  #assert SHADER_RELOAD_ERR == 3;
+
+  // All zero
+  z := shader_reload_pack(0, SHADER_RELOAD_IDLE, 0, 0);
+  #assert z == 0;
+  uz := shader_reload_unpack(z);
+  #assert uz.gen == 0 && uz.state == 0 && uz.elapsed_ms == 0 && uz.msg_len == 0;
+
+  // All max (every bit of u64 set)
+  mx := shader_reload_pack(0xFFFF, 0xF, 0xFFFFFF, 0xFFFFF);
+  #assert mx == cast(u64)0xFFFFFFFFFFFFFFFF;
+  umx := shader_reload_unpack(mx);
+  #assert umx.gen == 0xFFFF && umx.state == 0xF && umx.elapsed_ms == 0xFFFFFF && umx.msg_len == 0xFFFFF;
+
+  // Isolated fields & exact bit positions
+  p_gen := shader_reload_pack(0xBEEF, 0, 0, 0);
+  #assert p_gen == cast(u64)0xBEEF;
+  #assert shader_reload_unpack(p_gen).gen == 0xBEEF;
+  #assert shader_reload_unpack(p_gen).state == 0;
+
+  p_st := shader_reload_pack(0, SHADER_RELOAD_ERR, 0, 0);
+  #assert p_st == (cast(u64)3 << 16);
+  #assert shader_reload_unpack(p_st).state == SHADER_RELOAD_ERR;
+  #assert shader_reload_unpack(p_st).gen == 0 && shader_reload_unpack(p_st).elapsed_ms == 0;
+
+  p_el := shader_reload_pack(0, 0, 0xABCDEF, 0);
+  #assert p_el == (cast(u64)0xABCDEF << 20);
+  #assert shader_reload_unpack(p_el).elapsed_ms == 0xABCDEF;
+  #assert shader_reload_unpack(p_el).state == 0 && shader_reload_unpack(p_el).msg_len == 0;
+
+  p_ml := shader_reload_pack(0, 0, 0, 0x54321);
+  #assert p_ml == (cast(u64)0x54321 << 44);
+  #assert shader_reload_unpack(p_ml).msg_len == 0x54321;
+  #assert shader_reload_unpack(p_ml).elapsed_ms == 0;
+
+  // Combined non-symmetric round-trip
+  p_mix := shader_reload_pack(0x1234, SHADER_RELOAD_OK, 0x654321, 0x98765);
+  u_mix := shader_reload_unpack(p_mix);
+  #assert u_mix.gen == 0x1234;
+  #assert u_mix.state == SHADER_RELOAD_OK;
+  #assert u_mix.elapsed_ms == 0x654321;
+  #assert u_mix.msg_len == 0x98765;
+
+  // Overflow bits are masked off cleanly without bleeding into adjacent fields
+  p_ov_gen := shader_reload_pack(0x0003_0005, 0, 0, 0);
+  u_ov_gen := shader_reload_unpack(p_ov_gen);
+  #assert u_ov_gen.gen == 5 && u_ov_gen.state == 0 && u_ov_gen.elapsed_ms == 0 && u_ov_gen.msg_len == 0;
+
+  p_ov_st := shader_reload_pack(0, 0x0000_0011, 0, 0);
+  u_ov_st := shader_reload_unpack(p_ov_st);
+  #assert u_ov_st.gen == 0 && u_ov_st.state == SHADER_RELOAD_COMPILING && u_ov_st.elapsed_ms == 0 && u_ov_st.msg_len == 0;
+
+  p_ov_el := shader_reload_pack(0, 0, 0x0F00_0007, 0);
+  u_ov_el := shader_reload_unpack(p_ov_el);
+  #assert u_ov_el.gen == 0 && u_ov_el.state == 0 && u_ov_el.elapsed_ms == 7 && u_ov_el.msg_len == 0;
+
+  p_ov_ml := shader_reload_pack(0, 0, 0, 0x0030_0009);
+  u_ov_ml := shader_reload_unpack(p_ov_ml);
+  #assert u_ov_ml.gen == 0 && u_ov_ml.state == 0 && u_ov_ml.elapsed_ms == 0 && u_ov_ml.msg_len == 9;
+}
+
+#test "ImageId.external zero-copy texture slot encoding and validation cover 1..=64" {
+  #assert IMAGE_EXTERNAL_BIT == cast(u32)0x80000000;
+  #assert IMAGE_MAX_EXTERNAL == 64;
+  #assert EXT_SOURCE_METAL_TEXTURE == 0;
+  #assert EXT_SOURCE_PIXEL_BUFFER == 1;
+  #assert EXT_SOURCE_IOSURFACE == 2;
+  #assert EXT_SOURCE_VK_IMAGE == 3;
+  #assert EXT_SOURCE_WEBGPU_TEXTURE == 4;
+
+  // Invalid slots return 0
+  #assert image_id_external(0) == 0;
+  #assert image_id_external(65) == 0;
+  #assert image_id_external(0x80000001) == 0;
+  #assert image_id_external(0xFFFFFFFF) == 0;
+
+  // Valid boundary slots
+  #assert image_id_external(1) == cast(u32)0x80000001;
+  #assert image_id_external(32) == cast(u32)0x80000020;
+  #assert image_id_external(64) == cast(u32)0x80000040;
+
+  // Regular atlas IDs and malformed high-bit IDs are rejected
+  #assert !image_id_is_external(0);
+  #assert !image_id_is_external(1);
+  #assert !image_id_is_external(64);
+  #assert !image_id_is_external(cast(u32)0x7FFFFFFF);
+  #assert !image_id_is_external(cast(u32)0x80000000);
+  #assert !image_id_is_external(cast(u32)0x80000041);
+  #assert !image_id_is_external(cast(u32)0xFFFFFFFF);
+
+  #assert image_id_external_slot(0) == 0;
+  #assert image_id_external_slot(1) == 0;
+  #assert image_id_external_slot(64) == 0;
+  #assert image_id_external_slot(cast(u32)0x80000000) == 0;
+  #assert image_id_external_slot(cast(u32)0x80000041) == 0;
+  #assert image_id_external_slot(cast(u32)0xFFFFFFFF) == 0;
+
+  for i: 1..<IMAGE_MAX_EXTERNAL + 1 {
+    s := cast(u32)i;
+    id := image_id_external(s);
+    #assert id == (IMAGE_EXTERNAL_BIT | s);
+    #assert image_id_is_external(id);
+    #assert image_id_external_slot(id) == s;
+  }
+}
+
+#test "SurfacePlacement is 64 B exact and computes visibility strictly from finite positive rect, clip, and opacity" {
+  #assert size_of(SurfacePlacement) == 64;
+
+  r_ok := v4(-12.5, 24.0, 320.0, 180.0);
+  rad_ok := v4(8.0, 8.0, 12.0, 12.0);
+  c_ok := v4(0.0, 0.0, 800.0, 600.0);
+
+  p := surface_compute_placement(7, r_ok, rad_ok, c_ok, 0.5, 0);
+  #assert p.slot_id == 7;
+  #assert p.visible == 1;
+  #assert p.overlay == 0;
+  #assert p.pad0 == 0;
+  #assert p.rect.x == -12.5 && p.rect.y == 24.0 && p.rect.z == 320.0 && p.rect.w == 180.0;
+  #assert p.radii.x == 8.0 && p.radii.z == 12.0;
+  #assert p.clip.z == 800.0 && p.clip.w == 600.0;
+
+  p_ov := surface_compute_placement(2, r_ok, rad_ok, c_ok, 1.0, 5);
+  #assert p_ov.visible == 1 && p_ov.overlay == 1 && p_ov.pad0 == 0;
+
+  // Non-positive extents & opacity -> visible == 0
+  #assert surface_compute_placement(1, v4(0.0, 0.0, 0.0, 10.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, 0.0, -5.0, 10.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, 0.0, 10.0, 0.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, 0.0, 10.0, -1.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, 0.0, 10.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, 10.0, 0.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, -2.0, 10.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, 10.0, -2.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, c_ok, 0.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, c_ok, -0.25, 0).visible == 0;
+
+  // Non-finite (NaN / +Inf / -Inf) on every rect/clip/opacity component -> visible == 0
+  nan_f: f32 = 0.0 / 0.0;
+  inf_f: f32 = 1.0 / 0.0;
+  ninf_f: f32 = -1.0 / 0.0;
+
+  #assert !gpu_is_finite_f32(nan_f);
+  #assert !gpu_is_finite_f32(inf_f);
+  #assert !gpu_is_finite_f32(ninf_f);
+  #assert gpu_is_finite_f32(0.0);
+  #assert gpu_is_finite_f32(123.5);
+  #assert gpu_is_finite_f32(-42.25);
+
+  #assert surface_compute_placement(1, v4(nan_f, 0.0, 10.0, 10.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, inf_f, 10.0, 10.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, 0.0, inf_f, 10.0), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, v4(0.0, 0.0, 10.0, inf_f), rad_ok, c_ok, 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(ninf_f, 0.0, 10.0, 10.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, nan_f, 10.0, 10.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, inf_f, 10.0), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, v4(0.0, 0.0, 10.0, inf_f), 1.0, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, c_ok, nan_f, 0).visible == 0;
+  #assert surface_compute_placement(1, r_ok, rad_ok, c_ok, inf_f, 0).visible == 0;
+}
+
+#test "surface_needs_compositor_lockstep triggers on visibility flip or >= 0.25 pt rect/radii/clip delta" {
+  base := surface_compute_placement(
+    1,
+    v4(10.0, 20.0, 300.0, 200.0),
+    v4(8.0, 8.0, 8.0, 8.0),
+    v4(0.0, 0.0, 1000.0, 800.0),
+    1.0,
+    0
+  );
+  hidden := surface_compute_placement(
+    1,
+    v4(10.0, 20.0, 300.0, 200.0),
+    v4(8.0, 8.0, 8.0, 8.0),
+    v4(0.0, 0.0, 1000.0, 800.0),
+    0.0,
+    0
+  );
+  hidden_moved := surface_compute_placement(
+    1,
+    v4(500.0, 600.0, 100.0, 100.0),
+    v4(16.0, 16.0, 16.0, 16.0),
+    v4(50.0, 50.0, 200.0, 200.0),
+    0.0,
+    0
+  );
+
+  // Identical visible -> no lockstep
+  #assert !surface_needs_compositor_lockstep(base, base);
+
+  // Visibility flips always trigger lockstep
+  #assert surface_needs_compositor_lockstep(hidden, base);
+  #assert surface_needs_compositor_lockstep(base, hidden);
+
+  // Hidden -> hidden never triggers lockstep even when geometry moves wildly
+  #assert !surface_needs_compositor_lockstep(hidden, hidden_moved);
+
+  // Sub-threshold movement (0.24 pt) on every field stays below 0.25 pt threshold
+  sub := surface_compute_placement(
+    1,
+    v4(10.24, 19.76, 300.24, 199.76),
+    v4(8.24, 7.76, 8.24, 7.76),
+    v4(0.24, -0.24, 1000.24, 799.76),
+    1.0,
+    0
+  );
+  #assert !surface_needs_compositor_lockstep(base, sub);
+
+  // Exact 0.25 pt delta (+0.25 and -0.25) on every individual rect component triggers lockstep
+  r_dx_p := base; r_dx_p.rect.x = 10.25;
+  r_dx_n := base; r_dx_n.rect.x = 9.75;
+  r_dy_p := base; r_dy_p.rect.y = 20.25;
+  r_dy_n := base; r_dy_n.rect.y = 19.75;
+  r_dz_p := base; r_dz_p.rect.z = 300.25;
+  r_dz_n := base; r_dz_n.rect.z = 299.75;
+  r_dw_p := base; r_dw_p.rect.w = 200.25;
+  r_dw_n := base; r_dw_n.rect.w = 199.75;
+  #assert surface_needs_compositor_lockstep(base, r_dx_p);
+  #assert surface_needs_compositor_lockstep(base, r_dx_n);
+  #assert surface_needs_compositor_lockstep(base, r_dy_p);
+  #assert surface_needs_compositor_lockstep(base, r_dy_n);
+  #assert surface_needs_compositor_lockstep(base, r_dz_p);
+  #assert surface_needs_compositor_lockstep(base, r_dz_n);
+  #assert surface_needs_compositor_lockstep(base, r_dw_p);
+  #assert surface_needs_compositor_lockstep(base, r_dw_n);
+
+  // Exact 0.25 pt delta on every individual radii component triggers lockstep
+  rad_dx_p := base; rad_dx_p.radii.x = 8.25;
+  rad_dx_n := base; rad_dx_n.radii.x = 7.75;
+  rad_dy_p := base; rad_dy_p.radii.y = 8.25;
+  rad_dy_n := base; rad_dy_n.radii.y = 7.75;
+  rad_dz_p := base; rad_dz_p.radii.z = 8.25;
+  rad_dz_n := base; rad_dz_n.radii.z = 7.75;
+  rad_dw_p := base; rad_dw_p.radii.w = 8.25;
+  rad_dw_n := base; rad_dw_n.radii.w = 7.75;
+  #assert surface_needs_compositor_lockstep(base, rad_dx_p);
+  #assert surface_needs_compositor_lockstep(base, rad_dx_n);
+  #assert surface_needs_compositor_lockstep(base, rad_dy_p);
+  #assert surface_needs_compositor_lockstep(base, rad_dy_n);
+  #assert surface_needs_compositor_lockstep(base, rad_dz_p);
+  #assert surface_needs_compositor_lockstep(base, rad_dz_n);
+  #assert surface_needs_compositor_lockstep(base, rad_dw_p);
+  #assert surface_needs_compositor_lockstep(base, rad_dw_n);
+
+  // Exact 0.25 pt delta on every individual clip component triggers lockstep
+  c_dx_p := base; c_dx_p.clip.x = 0.25;
+  c_dx_n := base; c_dx_n.clip.x = -0.25;
+  c_dy_p := base; c_dy_p.clip.y = 0.25;
+  c_dy_n := base; c_dy_n.clip.y = -0.25;
+  c_dz_p := base; c_dz_p.clip.z = 1000.25;
+  c_dz_n := base; c_dz_n.clip.z = 999.75;
+  c_dw_p := base; c_dw_p.clip.w = 800.25;
+  c_dw_n := base; c_dw_n.clip.w = 799.75;
+  #assert surface_needs_compositor_lockstep(base, c_dx_p);
+  #assert surface_needs_compositor_lockstep(base, c_dx_n);
+  #assert surface_needs_compositor_lockstep(base, c_dy_p);
+  #assert surface_needs_compositor_lockstep(base, c_dy_n);
+  #assert surface_needs_compositor_lockstep(base, c_dz_p);
+  #assert surface_needs_compositor_lockstep(base, c_dz_n);
+  #assert surface_needs_compositor_lockstep(base, c_dw_p);
+  #assert surface_needs_compositor_lockstep(base, c_dw_n);
+}
