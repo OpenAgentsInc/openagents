@@ -292,7 +292,264 @@ fo_md_inline_line :: (
   return y + line_h_pt;
 }
 
-// Zero-alloc Coax Markdown Block Renderer (`# headings`, `- bullets`, ```` ```fenced code``` ````, paragraphs & inline spans).
+// ---- Zero-Alloc GFM Markdown Table Helpers (exact pre-TD-2 Psionic HUD Switchglass table styling) ----
+
+// Checks whether a line is a GFM table separator row (e.g. `|---|---|`, `| :--- | ---: |`, `---|---`).
+fo_md_is_table_sep :: (st: [] const Ui3dAppState, line_off: int, line_len: int) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if line_len < 3 { return false; }
+  has_dash := false;
+  has_pipe := false;
+  for i: 0..<line_len {
+    c := st[0].arena[line_off + i];
+    if c == '-' { has_dash = true; }
+    else if c == '|' { has_pipe = true; }
+    else if c == ':' || c == ' ' || c == 9 { continue; }
+    else { return false; }
+  }
+  return has_dash && has_pipe;
+}
+
+// Splits a GFM pipe row into trimmed cell spans `[off, len]` (max 8 columns, zero heap allocs).
+fo_md_split_table_row :: (
+  st: [] const Ui3dAppState,
+  line_off: int,
+  line_len: int,
+  out_offs: [] int,
+  out_lens: [] int
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  s := 0;
+  e := line_len;
+  for lws: 0..<line_len {
+    if s < e && st[0].arena[line_off + s] == ' ' { s = s + 1; } else { break; }
+  }
+  for rws: 0..<line_len {
+    if e > s && st[0].arena[line_off + e - 1] == ' ' { e = e - 1; } else { break; }
+  }
+  if s < e && st[0].arena[line_off + s] == '|' { s = s + 1; }
+  if e > s && st[0].arena[line_off + e - 1] == '|' { e = e - 1; }
+  cols := 0;
+  cell_s := s;
+  for i: s..<e + 1 {
+    if i == e || st[0].arena[line_off + i] == '|' {
+      if cols < out_offs.count && cols < out_lens.count {
+        cs := cell_s;
+        ce := i;
+        for t1: 0..<64 {
+          if cs < ce && st[0].arena[line_off + cs] == ' ' { cs = cs + 1; } else { break; }
+        }
+        for t2: 0..<64 {
+          if ce > cs && st[0].arena[line_off + ce - 1] == ' ' { ce = ce - 1; } else { break; }
+        }
+        out_offs[cols] = line_off + cs;
+        out_lens[cols] = ce - cs;
+        cols = cols + 1;
+      }
+      cell_s = i + 1;
+    }
+  }
+  return cols;
+}
+
+// Measures natural unwrapped width of a cell's visible text (ignoring `**`/`*`/`` ` `` delimiters).
+fo_md_cell_natural_w :: (st: [] const Ui3dAppState, cell_off: int, cell_len: int, style_id: u32) -> f32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  sid := ifx style_id < 9 then cast(int)style_id else UI3D_STYLE_SANS_BODY;
+  w: f32 = 0.0;
+  in_code := false;
+  for i: 0..<cell_len {
+    ch := st[0].arena[cell_off + i];
+    if ch == '`' { in_code = !in_code; w = w + 4.0; continue; }
+    if !in_code && ch == '*' { continue; }
+    use_sid := ifx in_code then UI3D_STYLE_MONO_CODE else sid;
+    if cast(int)ch < 128 { w = w + st[0].ascii_adv[use_sid * 128 + cast(int)ch]; }
+    else if (ch & 0xC0) != 0x80 { w = w + st[0].ascii_adv[use_sid * 128 + 77]; }
+  }
+  return w;
+}
+
+// Renders (or measures when `emit = false`) an exact pre-TD-2 Psionic HUD Switchglass GFM Markdown Table.
+// `row_offs[0]` is the header row; `row_offs[1..<row_count]` are body rows.
+fo_md_render_table :: (
+  st: [] const Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  x_pt: f32,
+  table_top: f32,
+  table_w: f32,
+  clip_rect: V4,
+  row_offs: [] int,
+  row_lens: [] int,
+  row_count: int,
+  emit: bool
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if row_count <= 0 { return table_top; }
+  c_offs: [8]int;
+  c_lens: [8]int;
+  col_count := fo_md_split_table_row(st, row_offs[0], row_lens[0], c_offs[..], c_lens[..]);
+  if col_count < 1 { return table_top; }
+  if col_count > 8 { col_count = 8; }
+
+  // Pass 1: compute natural column widths across header + all body rows (gives narrow columns like `Tool` tight fit & wide columns proportional room)
+  cell_pad_x: f32 = 12.0;
+  cell_pad_y: f32 = 7.0;
+  cell_lh: f32 = 19.0;
+  nat_w: [8]f32;
+  for c: 0..<col_count { nat_w[c] = 56.0; }
+  for r: 0..<row_count {
+    rc := fo_md_split_table_row(st, row_offs[r], row_lens[r], c_offs[..], c_lens[..]);
+    st_id: u32 = ifx r == 0 then UI3D_STYLE_SANS_BOLD else UI3D_STYLE_SANS_BODY;
+    lim := ifx rc < col_count then rc else col_count;
+    for c: 0..<lim {
+      cw := fo_md_cell_natural_w(st, c_offs[c], c_lens[c], st_id) + cell_pad_x * 2.0 + 6.0;
+      if cw > nat_w[c] { nat_w[c] = cw; }
+    }
+  }
+  col_w: [8]f32;
+  col_x: [8]f32;
+  sum_nat: f32 = 0.0;
+  for c: 0..<col_count { sum_nat = sum_nat + nat_w[c]; }
+  if sum_nat <= table_w {
+    // Expand extra slack proportionally across columns so table fills `table_w` cleanly
+    extra := table_w - sum_nat;
+    for c: 0..<col_count {
+      col_w[c] = floor(nat_w[c] + extra * (nat_w[c] / max_f32(sum_nat, 1.0)));
+    }
+  } else {
+    // Keep short columns near natural width (up to 34% of table_w), share remaining width among wide columns
+    min_col: f32 = 58.0;
+    fixed_sum: f32 = 0.0;
+    flex_nat: f32 = 0.0;
+    is_fixed: [8]u32;
+    cap_fixed := max_f32(min_col, table_w * 0.28);
+    for c: 0..<col_count {
+      if nat_w[c] <= cap_fixed {
+        is_fixed[c] = 1;
+        col_w[c] = max_f32(min_col, nat_w[c]);
+        fixed_sum = fixed_sum + col_w[c];
+      } else {
+        is_fixed[c] = 0;
+        flex_nat = flex_nat + nat_w[c];
+      }
+    }
+    rem := max_f32(table_w - fixed_sum, cast(f32)col_count * min_col * 0.5);
+    if flex_nat > 0.5 && fixed_sum < table_w - min_col {
+      for c: 0..<col_count {
+        if is_fixed[c] == 0 {
+          col_w[c] = max_f32(min_col, floor(rem * (nat_w[c] / flex_nat)));
+        }
+      }
+    } else {
+      for c: 0..<col_count {
+        col_w[c] = max_f32(min_col, floor(table_w * (nat_w[c] / max_f32(sum_nat, 1.0))));
+      }
+    }
+  }
+  acc_x := x_pt;
+  for c: 0..<col_count {
+    col_x[c] = acc_x;
+    if c == col_count - 1 {
+      col_w[c] = max_f32(48.0, (x_pt + table_w) - acc_x);
+    }
+    acc_x = acc_x + col_w[c];
+  }
+
+  // Pass 2: measure exact height of every row (header + body)
+  row_h: [32]f32;
+  total_h: f32 = 0.0;
+  r_lim := ifx row_count > 32 then 32 else row_count;
+  for r: 0..<r_lim {
+    rc := fo_md_split_table_row(st, row_offs[r], row_lens[r], c_offs[..], c_lens[..]);
+    st_id: u32 = ifx r == 0 then UI3D_STYLE_SANS_BOLD else UI3D_STYLE_SANS_BODY;
+    pad_y := ifx r == 0 then (cell_pad_y + 1.5) else cell_pad_y;
+    max_end: f32 = cell_lh;
+    lim := ifx rc < col_count then rc else col_count;
+    for c: 0..<lim {
+      if c_lens[c] > 0 {
+        inner_w := max_f32(28.0, col_w[c] - cell_pad_x * 2.0);
+        ey := fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, col_x[c] + cell_pad_x, 0.0, inner_w, cell_lh, clip_rect, st_id, pal.text_primary, c_offs[c], c_lens[c], false);
+        if ey > max_end { max_end = ey; }
+      }
+    }
+    rh := max_end + pad_y * 2.0;
+    row_h[r] = rh;
+    total_h = total_h + rh;
+  }
+
+  // Pass 3: emit exact pre-TD-2 Psionic HUD Switchglass table slabs + inline-formatted cells!
+  if emit && table_top + total_h >= clip_rect.y && table_top <= clip_rect.w {
+    // 1. Outer Switchglass Container (Kind 12 Mode 1, radius 6, pal.card_bg + pal.border)
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(x_pt, table_top, table_w, total_h), clip_rect = clip_rect,
+      fill_color = pal.card_bg, accent_color = pal.border,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.88, 0.0)
+    });
+    // 2. Header band fill (Kind 6, pal.surface_base)
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(x_pt + 2.0, table_top + 2.0, max_f32(0.0, table_w - 4.0), max_f32(1.0, row_h[0] - 2.0)), clip_rect = clip_rect,
+      fill_color = pal.surface_base, accent_color = pal.accent,
+      params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+    // 3. Header divider (1px pal.border)
+    if r_lim > 1 {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(x_pt + 2.0, table_top + row_h[0], max_f32(0.0, table_w - 4.0), 1.0), clip_rect = clip_rect,
+        fill_color = pal.border, accent_color = pal.accent,
+        params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+      });
+    }
+    // 4. Zebra fills + row dividers
+    ry := table_top + row_h[0];
+    for r: 1..<r_lim {
+      b_idx := r - 1;
+      if (b_idx & 1) == 1 {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(x_pt + 2.0, ry, max_f32(0.0, table_w - 4.0), row_h[r]), clip_rect = clip_rect,
+          fill_color = ui3d_with_alpha(pal.surface_base, 0.52), accent_color = pal.accent,
+          params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+        });
+      }
+      if b_idx > 0 {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(x_pt + 1.0, ry, max_f32(0.0, table_w - 2.0), 1.0), clip_rect = clip_rect,
+          fill_color = pal.border_subtle, accent_color = pal.accent,
+          params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+        });
+      }
+      ry = ry + row_h[r];
+    }
+    // 5. Vertical column dividers (1px pal.border_subtle)
+    for c: 1..<col_count {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(col_x[c], table_top + 1.0, 1.0, max_f32(1.0, total_h - 2.0)), clip_rect = clip_rect,
+        fill_color = pal.border_subtle, accent_color = pal.accent,
+        params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+      });
+    }
+    // 6. Emit cell inline markdown (bold header + inline code pills + wrapped prose)
+    ry = table_top;
+    for r: 0..<r_lim {
+      rc := fo_md_split_table_row(st, row_offs[r], row_lens[r], c_offs[..], c_lens[..]);
+      st_id: u32 = ifx r == 0 then UI3D_STYLE_SANS_BOLD else UI3D_STYLE_SANS_BODY;
+      col_ink := ifx r == 0 then pal.text_primary else pal.text_primary;
+      pad_y := ifx r == 0 then (cell_pad_y + 1.5) else cell_pad_y;
+      lim := ifx rc < col_count then rc else col_count;
+      for c: 0..<lim {
+        if c_lens[c] > 0 {
+          inner_w := max_f32(28.0, col_w[c] - cell_pad_x * 2.0);
+          cell_clip := v4(max_f32(clip_rect.x, col_x[c] + 2.0), max_f32(clip_rect.y, ry), min_f32(clip_rect.z, col_x[c] + col_w[c] - 2.0), min_f32(clip_rect.w, ry + row_h[r]));
+          _ := fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, col_x[c] + cell_pad_x, ry + pad_y, inner_w, cell_lh, cell_clip, st_id, col_ink, c_offs[c], c_lens[c], true);
+        }
+      }
+      ry = ry + row_h[r];
+    }
+  }
+  return table_top + total_h;
+}
+
+// Zero-alloc Coax Markdown Block Renderer (`# headings`, GFM `| tables |`, `- bullets`, `> quotes`, `---`, ```` ```fenced code``` ````, paragraphs & inline spans).
 // Call with `emit = false` to compute exact pixel height, then `emit = true` to draw slabs + text runs.
 fo_render_markdown :: (
   st: [] const Ui3dAppState,
@@ -425,6 +682,79 @@ fo_render_markdown :: (
     // Blank paragraph separator
     if line_len == 0 {
       y = y + 8.0;
+      continue;
+    }
+    // Horizontal rule (`---`, `***`, `___`)
+    if line_len >= 3 && (st[0].arena[base + line_start] == '-' || st[0].arena[base + line_start] == '*' || st[0].arena[base + line_start] == '_') {
+      rule_ch := st[0].arena[base + line_start];
+      all_rule := true;
+      for ri: 0..<line_len {
+        rc := st[0].arena[base + line_start + ri];
+        if rc != rule_ch && rc != ' ' { all_rule = false; break; }
+      }
+      if all_rule {
+        if emit && y + 10.0 >= clip_rect.y && y <= clip_rect.w {
+          _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+            rect = v4(x_pt, y + 5.0, max_w_pt, 1.0), clip_rect = clip_rect,
+            fill_color = pal.border_subtle, accent_color = pal.border_subtle,
+            params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+          });
+        }
+        y = y + 12.0;
+        continue;
+      }
+    }
+    // GFM Markdown Table (`| col1 | col2 |` followed by `|---|---|` separator row)
+    if dw_contains_str(st[0].arena[..], base + line_start, line_len, "|") && pos < total {
+      sep_start := pos;
+      sep_end := pos;
+      for snl: 0..<512 {
+        if sep_end >= total || st[0].arena[base + sep_end] == 10 { break; }
+        sep_end = sep_end + 1;
+      }
+      sep_len := sep_end - sep_start;
+      if fo_md_is_table_sep(st, base + sep_start, sep_len) {
+        t_offs: [32]int;
+        t_lens: [32]int;
+        t_rows := 1;
+        t_offs[0] = base + line_start;
+        t_lens[0] = line_len;
+        pos = sep_end;
+        if pos < total && st[0].arena[base + pos] == 10 { pos = pos + 1; }
+        for tr: 0..<31 {
+          if pos >= total { break; }
+          rs := pos;
+          re := pos;
+          for rnl: 0..<512 {
+            if re >= total || st[0].arena[base + re] == 10 { break; }
+            re = re + 1;
+          }
+          rl := re - rs;
+          if rl <= 0 || !dw_contains_str(st[0].arena[..], base + rs, rl, "|") {
+            break;
+          }
+          t_offs[t_rows] = base + rs;
+          t_lens[t_rows] = rl;
+          t_rows = t_rows + 1;
+          pos = re;
+          if pos < total && st[0].arena[base + pos] == 10 { pos = pos + 1; }
+        }
+        y = fo_md_render_table(st, cur, hdr, slabs, runs, utf8_buf, pal, x_pt, y + 4.0, max_w_pt, clip_rect, t_offs[..], t_lens[..], t_rows, emit) + 10.0;
+        continue;
+      }
+    }
+    // Blockquote (`> text`)
+    if line_len >= 2 && st[0].arena[base + line_start] == '>' && st[0].arena[base + line_start + 1] == ' ' {
+      bq_start := y;
+      bq_end := fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, x_pt + 14.0, y, max_f32(80.0, max_w_pt - 14.0), 20.0, clip_rect, UI3D_STYLE_SANS_BODY, pal.text_secondary, base + line_start + 2, line_len - 2, emit);
+      if emit && bq_end >= clip_rect.y && bq_start <= clip_rect.w {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(x_pt + 2.0, bq_start + 2.0, 2.5, max_f32(14.0, bq_end - bq_start - 4.0)), clip_rect = clip_rect,
+          fill_color = pal.accent, accent_color = pal.accent,
+          params = v4(1.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+        });
+      }
+      y = bq_end;
       continue;
     }
     // Markdown headings (#, ##, ###)
@@ -1819,7 +2149,18 @@ cui3d_app_render_kernel :: (
   }
   #assert has_prof_on && has_cost_on;
 
-  // 1b. Plugins modal scrolls cleanly past row 7 to reveal Day-to-Day Dev (index 7) & companions (8..10)
+  // 1b. GFM Markdown table inside assistant message emits Switchglass outer container, header band, dividers, and inline code pills
+  tbl_md := "My instruments:\n\n| Tool | Purpose |\n|---|---|\n| `read` | Pull a file slice into Working Memory. |\n| `grep` | Search content across the tree. |";
+  tbl_b: [160]u8;
+  for i: 0..<tbl_md.count { tbl_b[i] = tbl_md[i]; }
+  t_hdr := [7]u8.['Z','e','r','a','t','u','l'];
+  st[0].msg_count = 0;
+  _ := cui3d_app_append_msg(st[..], UI3D_MSG_ASSISTANT, t_hdr[..], tbl_b[0..<tbl_md.count], 0, 0, 0);
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert cur[0].slab_count >= 25 && cur[0].text_run_count >= 20;
+  st[0].msg_count = 0;
+
+  // 1c. Plugins modal scrolls cleanly past row 7 to reveal Day-to-Day Dev (index 7) & companions (8..10)
   st[0].active_modal = UI3D_MODAL_PLUGINS;
   st[0].plugin_count = 11;
   for pi: 0..<11 {
