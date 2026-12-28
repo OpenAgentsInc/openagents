@@ -1,5 +1,5 @@
 {
-  "routeCount": 359,
+  "routeCount": 412,
   "tags": [
     {
       "name": "Auth",
@@ -7,7 +7,7 @@
     },
     {
       "name": "Billing & Usage",
-      "count": 12
+      "count": 14
     },
     {
       "name": "Browser",
@@ -23,7 +23,7 @@
     },
     {
       "name": "Desktop",
-      "count": 18
+      "count": 31
     },
     {
       "name": "Explorer",
@@ -39,7 +39,7 @@
     },
     {
       "name": "Platform",
-      "count": 90
+      "count": 128
     },
     {
       "name": "Platform v1",
@@ -440,6 +440,22 @@
       "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
     },
     {
+      "method": "PATCH",
+      "path": "/api/billing/subscription",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Update subscription overflow toggle (keepGoingOnCredits), autoTopUpEnabled, and team memberSpendCapUsd",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/billing/subscription/checkout",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Create a Stripe recurring Checkout session for Plus ($20), Super ($100), or Ultra ($200) monthly plans ($0 seat tax)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "GET",
       "path": "/api/browser-sessions",
       "authScope": "authenticated",
@@ -601,6 +617,62 @@
     },
     {
       "method": "GET",
+      "path": "/api/desktop/hosts/{id}/local-models/catalog",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Proxy GET /api/local-models/catalog to an authenticated paired desktop host daemon",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/hosts/{id}/local-models/eject",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Eject active S2 local model weights from VRAM on a paired desktop host",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/hosts/{id}/local-models/jobs",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Proxy GET /api/local-models/jobs to an authenticated paired desktop host daemon",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/hosts/{id}/local-models/jobs/{jobId}/pause",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Pause an active Quickstart or pack download job on a paired desktop host",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/hosts/{id}/local-models/jobs/{jobId}/resume",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Resume a paused Quickstart or pack download job on a paired desktop host",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/hosts/{id}/local-models/quickstart",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Start 1-click Zeratul/PQ4A Quickstart remotely on an authenticated paired desktop host",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/hosts/{id}/local-models/status",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Proxy GET /api/local-models/status to an authenticated paired desktop host daemon",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/desktop/hosts/{id}/poll",
       "authScope": "authenticated",
       "tag": "Desktop",
@@ -624,11 +696,43 @@
       "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/desktop/hosts/{id}/setup/status",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Proxy GET /api/setup/status to an authenticated paired desktop host daemon",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/desktop/hosts/register",
       "authScope": "authenticated",
       "tag": "Desktop",
       "summary": "Register or refresh a connected desktop workstation host",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/offload-savings",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Read live HybridOffloadRouter local-GPU USD credit savings summary",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/offload-savings/record",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Record a paired-host GPU turn offload and return updated Saved $X.XX USD summary",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/onboarding",
+      "authScope": "public",
+      "tag": "Desktop",
+      "summary": "Render the React-free CoalescePage HostedOnboardingSheet SSR and X-Coalesce JSON visit envelope",
       "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
     },
     {
@@ -653,6 +757,22 @@
       "authScope": "public",
       "tag": "Desktop",
       "summary": "Initialize a short-lived 6-digit / QR desktop machine pairing session",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/preferences/mirror",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Fetch opt-in CloudMirrorStore synced pinned model defaults and firstRunSkipped flag",
+      "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/desktop/preferences/mirror",
+      "authScope": "authenticated",
+      "tag": "Desktop",
+      "summary": "Persist opt-in CloudMirrorStore pinned defaults while rejecting raw BYOK credentials",
       "source": "apps/web/src/server/routes/desktopHostRoutes.ts"
     },
     {
@@ -2113,6 +2233,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/auth/token-exchange",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "RFC 8693 OAuth 2.0 Token Exchange minting short-lived host:<agentId> audience passes (~60s refresh skew)",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/chat/completions",
       "authScope": "authenticated",
       "tag": "Inference & Mesh",
@@ -2134,6 +2262,78 @@
       "tag": "Platform",
       "summary": "Register an org-scoped PEFT/GGUF LoRA checkpoint for hot-loaded Multi-LoRA serving",
       "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-agents",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "List persistent scale-to-zero Cloud Agents without waking sleeping containers on x-psionic-background: 1",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Provision an idempotent persistent scale-to-zero Cloud Agent volume and PsionicDaemonServer image",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-agents/{id}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Inspect a single persistent Cloud Agent enforcing RFC 8693 host:<agentId> audience scoping",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents/{id}/handoff",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Execute OA3E v3 CloudMirror + git-patch bidirectional handoff while pausing source cron/bot triggers",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents/{id}/sleep",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Scale an active Cloud Agent back to zero ($0 idle compute) while retaining its persistent volume",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents/{id}/start",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Wake a sleeping Cloud Agent (202 waking -> 200 running; x-psionic-background: 1 never wakes)",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents/{id}/triggers",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Register a scheduled cron routine with zero-token gateCommand pre-check on a Cloud Agent",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-agents/{id}/triggers/dispatch",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Dispatch an idempotent scheduled cron tick enforcing zero-token gateCommand before waking LLM",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-agents/eligibility",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Check persistent Cloud Agent plan eligibility (Plus=1 4G/25G, Super=2 4G/100G, Ultra=4 8G/100G)",
+      "source": "apps/web/src/server/routes/cloudAgentRoutes.ts"
     },
     {
       "method": "POST",
@@ -2198,6 +2398,46 @@
       "tag": "Inference & Mesh",
       "summary": "OpenAI-compatible raw text/token Completions endpoint for Inkling-2-Mini-Base, Qwen4, and checkpoint LoRAs via oa-fleet-router",
       "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/connectors",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "List managed OAuth/API connector metadata with ETag/304 and zero raw secrets",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/connectors",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Create a ProviderVaultCrypto-encrypted connector bound to LastHopCredentialProxy",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/connectors/{id}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Revoke and delete a managed connector and evict its LastHopCredentialProxy handle",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/connectors/{id}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Fetch single connector metadata with ETag/304 and zero raw secrets",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/connectors/{id}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Update or rotate a managed connector credential without exposing raw tokens",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
     },
     {
       "method": "GET",
@@ -2334,6 +2574,22 @@
       "tag": "Billing & Usage",
       "summary": "List paginated USD credit ledger entries and account balance",
       "source": "apps/web/src/server/routes/conversationSyncRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/earn/bug-reports",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Submit a Wasm-scrubbed openagents.bug-report.v1 slice for faultSignature dedupe, --network=none clean-room repro, and 50-500 sat Spark L2 bounty settlement",
+      "source": "apps/web/src/server/routes/earnBugReportRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/earn/bug-reports/hard-negatives.jsonl",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Export verified SO-09 hard-negatives.jsonl training lines from reproduced bug reports",
+      "source": "apps/web/src/server/routes/earnBugReportRoutes.ts"
     },
     {
       "method": "POST",
@@ -2569,6 +2825,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/plugins/clearing/register",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Register a Psionic-Gym-verified community plugin on the 70/20/10 clearing gateway",
+      "source": "apps/web/src/server/routes/pluginClearingRoutes.ts"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/plugins/clearing/royalties/sweep",
       "authScope": "authenticated",
       "tag": "Platform",
@@ -2590,6 +2854,22 @@
       "tag": "Platform",
       "summary": "Settle a bounded HTTP 402 capability challenge against account USD credits and emit a JCS receipt",
       "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/plugins/console",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Render the React-free CoalescePage Plugin Console SSR and X-Coalesce JSON visit envelope",
+      "source": "apps/web/src/server/routes/pluginClearingRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/policy/self",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Fetch Enterprise Managed Policy with X-Psionic-Instance-Id, ETag/304, no-redirect auth, and failClosedValue poison pills",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
     },
     {
       "method": "GET",
@@ -2638,6 +2918,142 @@
       "tag": "Platform",
       "summary": "Apply an idempotent client cloud-sync event batch",
       "source": "apps/web/src/server/routes/conversationSyncRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/audio/live",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered co-located live voice gateway session bootstrap",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/audio/stt",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered managed speech-to-text transcription",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/audio/tts",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered managed text-to-speech synthesis",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/browser/sessions",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Open an isolated managed headless browser session",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/browser/sessions/{id}/action",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Execute a DOM/navigation action inside an isolated headless browser session",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/browser/sessions/{id}/close",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Close an isolated headless browser session and discard ephemeral context",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tools/cap",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "List Psionic-Gym-verified community plugins registered on the Tool Gateway",
+      "source": "apps/web/src/server/routes/pluginClearingRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/cap/{namespace}/{name}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Invoke a namespaced verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement",
+      "source": "apps/web/src/server/routes/pluginClearingRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/cap/{pluginId}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Invoke a verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement",
+      "source": "apps/web/src/server/routes/pluginClearingRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/media/image",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered managed image generation via OpenAgents Cloud",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/media/video",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered managed video generation via OpenAgents Cloud",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/sandboxes/exec",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Execute a stateless sandboxed command with x-idempotency-key and zero host credential mounts",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/sandboxes/sessions",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Create a persistent-CWD sandbox session with zero host credential mounts",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/sandboxes/sessions/{id}/exec",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Execute a command inside a sandbox session preserving server-tracked CWD and idempotency",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/sandboxes/sessions/{id}/terminate",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Capture workspace snapshot-before-terminate and tear down a sandbox session",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/scrape",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Metered SSRF-safe web extraction returning structured markdown",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tools/search/fast",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Free fast web search for all signed-in tiers with fair per-account rate limiting",
+      "source": "apps/web/src/server/routes/managedToolGatewayRoutes.ts"
     },
     {
       "method": "GET",
@@ -2862,6 +3278,14 @@
       "tag": "Platform",
       "summary": "Verify HMAC-SHA256 Stripe-Signature webhook and idempotently grant purchased USD credits to creditLedger",
       "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/stripe-subscriptions",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Verify HMAC-SHA256 Stripe-Signature and idempotently process recurring subscription lifecycle & rollover events",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "GET",
