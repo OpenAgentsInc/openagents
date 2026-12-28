@@ -47,6 +47,8 @@ export type CoreDesktopHostHubMethods = Omit<
   | "applyGitHandoff"
   | "invokePreview"
   | "invokeConsultRead"
+  | "proxyLocalModelsDaemon"
+  | "registerPairedDaemonTunnel"
 >
 
 export interface HostDoc {

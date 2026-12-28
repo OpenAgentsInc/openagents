@@ -22,6 +22,7 @@ extern "C" {
 #define CUI3D_MODAL_CMD_PALETTE 2u
 #define CUI3D_MODAL_SETTINGS    3u
 #define CUI3D_MODAL_DIFF        4u
+#define CUI3D_MODAL_SETUP       5u
 
 #define CUI3D_DAEMON_KIND_SSE_EVENT     0u
 #define CUI3D_DAEMON_KIND_PLUGINS_JSON  1u
@@ -45,25 +46,42 @@ extern "C" {
 #define CUI3D_EFFECT_HTTP_POST          7u
 #define CUI3D_EFFECT_OPEN_FOLDER_PICKER 8u
 #define CUI3D_EFFECT_QUIT_APP           9u
+#define CUI3D_EFFECT_OPEN_URL           10u
 
-#define CUI3D_HTTP_PLUGINS_LIST    1u
-#define CUI3D_HTTP_PLUGINS_TOGGLE  2u
-#define CUI3D_HTTP_PLUGINS_DISABLE 3u
-#define CUI3D_HTTP_PLUGINS_RESET   4u
-#define CUI3D_HTTP_COMMANDS_LIST   5u
-#define CUI3D_HTTP_TBENCH_LIST     6u
-#define CUI3D_HTTP_FENIX_STATUS    7u
-#define CUI3D_HTTP_FENIX_COMMAND   8u
-#define CUI3D_HTTP_SEND_PROMPT     9u
-#define CUI3D_HTTP_ABORT_TURN      10u
-#define CUI3D_HTTP_NEW_SESSION     11u
-#define CUI3D_HTTP_SET_PERMISSION  12u
-#define CUI3D_HTTP_SET_MODEL       13u
-#define CUI3D_HTTP_SETTLE_APPROVAL 14u
-#define CUI3D_HTTP_DAYTODAY_GET    15u
-#define CUI3D_HTTP_DAYTODAY_SET    16u
-#define CUI3D_HTTP_SESSION_LOAD    17u
-#define CUI3D_HTTP_SESSIONS_LIST   18u
+#define CUI3D_HTTP_PLUGINS_LIST       1u
+#define CUI3D_HTTP_PLUGINS_TOGGLE     2u
+#define CUI3D_HTTP_PLUGINS_DISABLE    3u
+#define CUI3D_HTTP_PLUGINS_RESET      4u
+#define CUI3D_HTTP_COMMANDS_LIST      5u
+#define CUI3D_HTTP_TBENCH_LIST        6u
+#define CUI3D_HTTP_FENIX_STATUS       7u
+#define CUI3D_HTTP_FENIX_COMMAND      8u
+#define CUI3D_HTTP_SEND_PROMPT        9u
+#define CUI3D_HTTP_ABORT_TURN         10u
+#define CUI3D_HTTP_NEW_SESSION        11u
+#define CUI3D_HTTP_SET_PERMISSION     12u
+#define CUI3D_HTTP_SET_MODEL          13u
+#define CUI3D_HTTP_SETTLE_APPROVAL    14u
+#define CUI3D_HTTP_DAYTODAY_GET       15u
+#define CUI3D_HTTP_DAYTODAY_SET       16u
+#define CUI3D_HTTP_SESSION_LOAD       17u
+#define CUI3D_HTTP_SESSIONS_LIST      18u
+#define CUI3D_HTTP_SETUP_STATUS       19u
+#define CUI3D_HTTP_SETUP_RUNTIME_CHK  20u
+#define CUI3D_HTTP_SETUP_SKIP         21u
+#define CUI3D_HTTP_SETUP_IMPORT_PREV  22u
+#define CUI3D_HTTP_AUTH_PKCE_START    23u
+#define CUI3D_HTTP_AUTH_DEVICE_START  24u
+#define CUI3D_HTTP_AUTH_MAGIC_START   25u
+#define CUI3D_HTTP_AUTH_MAGIC_VERIFY  26u
+#define CUI3D_HTTP_AUTH_BYOK          27u
+#define CUI3D_HTTP_AUTH_CUSTOM_PROBE  28u
+#define CUI3D_HTTP_AUTH_CONFIRM_MODEL 29u
+#define CUI3D_HTTP_LOCAL_QUICKSTART   30u
+#define CUI3D_HTTP_LOCAL_JOB_PAUSE    31u
+#define CUI3D_HTTP_LOCAL_JOB_RESUME   32u
+#define CUI3D_HTTP_LOCAL_JOB_CANCEL   33u
+#define CUI3D_HTTP_LOCAL_SIDELOAD     34u
 
 #define CUI3D_PROFILE_FRUGAL    0u
 #define CUI3D_PROFILE_BALANCED  1u
@@ -271,6 +289,26 @@ typedef struct {
     uint32_t digest_hi;
 } cui3d_rewind_ring_header_t;
 
+// 64 B exact (ABI-identical to Ui3dSetupSnapshot)
+typedef struct {
+    uint32_t hydrated;
+    uint32_t configured;
+    uint32_t first_run_skipped;
+    uint32_t sheet_open;
+    uint32_t view_mode;
+    uint32_t hw_tier;
+    uint32_t rc_ok;
+    uint32_t rc_code;
+    uint32_t has_diag_error;
+    uint32_t inline_kind;
+    uint32_t input_focused;
+    uint32_t job_stage;
+    uint32_t job_percent_bps;
+    uint32_t job_mbps_tenths;
+    uint32_t job_eta_sec;
+    uint32_t occluded_bg;
+} cui3d_setup_snapshot_t;
+
 typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
 
 cui3d_app_state_t *cui3d_app_state_alloc(void);
@@ -310,6 +348,7 @@ void cui3d_app_render(
 );
 
 cui3d_app_snapshot_t cui3d_app_get_snapshot(const cui3d_app_state_t *state);
+cui3d_setup_snapshot_t cui3d_app_get_setup_snapshot(const cui3d_app_state_t *state);
 void cui3d_app_set_view(
     cui3d_app_state_t *state,
     uint32_t screen,

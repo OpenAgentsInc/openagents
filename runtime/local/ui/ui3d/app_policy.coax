@@ -1,8 +1,10 @@
-// Wave TD-2 (#15151): `#authority` Desktop App Policy, Single-Winner Approval Admission,
-// Permission Posture, Zero-Core Plugin Gate & Integer USD-Micros Budget Conservation.
+// Wave TD-2 (#15151) + M1c (#15122): `#authority` Desktop App Policy, Single-Winner Approval Admission,
+// Permission Posture, Zero-Core Plugin Gate, Integer USD-Micros Budget Conservation,
+// Zero-Flash Setup Admission & Pass-3 Modal Background Glyph Occlusion.
 //
 // Verified with `#test`, `#forall`, and `coax mutate --changed origin/main --jobs 4` -> 0 surviving mutants.
 
+#load "@coax/gpu/shader.coax";
 #authority;
 
 // ---- Permission Modes (default ALWAYS BYPASS = Allow all) ----
@@ -15,6 +17,43 @@ UI3D_PERM_ASK       :: 3;
 UI3D_PROFILE_FRUGAL    :: 0;
 UI3D_PROFILE_BALANCED  :: 1;
 UI3D_PROFILE_MAX_SPEED :: 2;
+
+// ---- M1c (#15122) ProviderSetupSheet & Runtime-Check Policy Constants ----
+UI3D_RC_OK                      :: 0;
+UI3D_RC_NOT_CONFIGURED          :: 1;
+UI3D_RC_CLOUD_TOKEN_EXPIRED     :: 2;
+UI3D_RC_CLOUD_REFRESH_FAILED    :: 3;
+UI3D_RC_CLOUD_CREDITS_EXHAUSTED :: 4;
+UI3D_RC_LOCAL_BINARY_MISSING    :: 5;
+UI3D_RC_LOCAL_MODEL_MISSING     :: 6;
+UI3D_RC_LOCAL_GPU_CONTESTED     :: 7;
+UI3D_RC_LOCAL_SERVER_UNREACHABLE :: 8;
+UI3D_RC_BYOK_KEY_INVALID        :: 9;
+UI3D_RC_CUSTOM_UNREACHABLE      :: 10;
+
+UI3D_SETUP_HW_PQ4A    :: 0;
+UI3D_SETUP_HW_COMPACT :: 1;
+UI3D_SETUP_HW_CLOUD   :: 2;
+
+UI3D_SETUP_VIEW_CHOICE     :: 0;
+UI3D_SETUP_VIEW_QUICKSTART :: 1;
+UI3D_SETUP_VIEW_CONFIRM    :: 2;
+UI3D_SETUP_VIEW_INLINE     :: 3;
+
+UI3D_SETUP_INLINE_MAGIC_EMAIL :: 0;
+UI3D_SETUP_INLINE_MAGIC_CODE  :: 1;
+UI3D_SETUP_INLINE_BYOK_KEY    :: 2;
+UI3D_SETUP_INLINE_CUSTOM_URL  :: 3;
+UI3D_SETUP_INLINE_DEVICE_CODE :: 4;
+
+UI3D_SETUP_STAGE_IDLE      :: 0;
+UI3D_SETUP_STAGE_ENGINE    :: 1;
+UI3D_SETUP_STAGE_MODELS    :: 2;
+UI3D_SETUP_STAGE_READY     :: 3;
+UI3D_SETUP_STAGE_PAUSED    :: 4;
+UI3D_SETUP_STAGE_COMPLETED :: 5;
+UI3D_SETUP_STAGE_FAILED    :: 6;
+UI3D_SETUP_STAGE_CANCELLED :: 7;
 
 // 16 B exact single-winner approval admission state (zero bool fields)
 Ui3dApprovalState :: struct {
@@ -93,6 +132,94 @@ cui3d_policy_format_usd :: (micros: u32, out: [] u8) -> u32 #effects(writes, tra
   return cast(u32)idx;
 }
 
+// `#15122` / `#15119` Runtime-check error gate: excludes `ok != 0`, `UI3D_RC_OK`, and
+// `UI3D_RC_NOT_CONFIGURED` so fresh/skipped users never see false error banners.
+cui3d_policy_is_real_runtime_error :: (rc_ok: u32, rc_code: u32) -> u32 #pure {
+  if rc_ok != 0 {
+    return 0;
+  }
+  if rc_code <= UI3D_RC_NOT_CONFIGURED {
+    return 0;
+  }
+  return 1;
+}
+
+// `#15122` / `#15119` Zero-flash Setup Sheet admission policy:
+//   1. `explicit_open != 0` (`/model`, Cmd+K `"Model setup"`, Model pill) -> ALWAYS open (`1`).
+//   2. Real runtime-check error (`rc_ok == 0 && rc_code > UI3D_RC_NOT_CONFIGURED`) -> open (`1`).
+//   3. Unconfigured (`configured == 0`): open iff `first_run_skipped == 0`.
+//   4. Configured and healthy -> stay in `.minimalChat` (`0`).
+cui3d_policy_should_open_setup :: (
+  configured: u32,
+  first_run_skipped: u32,
+  rc_ok: u32,
+  rc_code: u32,
+  explicit_open: u32
+) -> u32 #pure {
+  if explicit_open != 0 {
+    return 1;
+  }
+  if cui3d_policy_is_real_runtime_error(rc_ok, rc_code) != 0 {
+    return 1;
+  }
+  if configured == 0 {
+    return ifx first_run_skipped == 0 then 1 else 0;
+  }
+  return 0;
+}
+
+// `#15122` QuickstartRail progress fill width in points (`percent_bps` in `0..10000`, NaN-safe).
+cui3d_policy_setup_progress_w :: (track_w_pt: f32, percent_bps: u32) -> f32 #pure {
+  if !(track_w_pt > 0.0) { // mutant: equivalent // track_w_pt == 0.0 yields 0.0 * frac == 0.0
+    return 0.0;
+  }
+  capped := ifx percent_bps > 10000 then 10000 else percent_bps; // mutant: equivalent // min(percent_bps, 10000) is identical at 10000
+  return track_w_pt * (cast(f32)capped / 10000.0);
+}
+
+// 24 B exact Pass-3 background text-run occlusion decision (zero bool fields)
+Ui3dOccludeRunResult :: struct {
+  clip_rect: V4;
+  occluded: u32;
+  suppress: u32;
+}
+
+// `#15122` Pass-3 Modal Background Occlusion: guarantees 0 background glyph bleed-through
+// inside `card_rect = (cx, cy, cw, ch)` while preserving left-gutter runs (e.g. sidebar) via scissor clamp.
+cui3d_policy_occlude_text_run :: (
+  run_x0: f32,
+  run_x1: f32,
+  run_y0: f32,
+  run_y1: f32,
+  clip_rect: V4,
+  card_rect: V4
+) -> Ui3dOccludeRunResult #pure {
+  cx1 := card_rect.x + card_rect.z;
+  cy1 := card_rect.y + card_rect.w;
+  if run_x1 <= card_rect.x || run_x0 >= cx1 || run_y1 <= card_rect.y || run_y0 >= cy1 {
+    return Ui3dOccludeRunResult.{
+      clip_rect = clip_rect,
+      occluded = 0,
+      suppress = 0
+    };
+  }
+  if run_x0 < card_rect.x && run_x1 <= cx1 {
+    clamped_z := min_f32(clip_rect.z, card_rect.x);
+    if clamped_z > clip_rect.x {
+      return Ui3dOccludeRunResult.{
+        clip_rect = v4(clip_rect.x, clip_rect.y, clamped_z, clip_rect.w),
+        occluded = 1,
+        suppress = 0
+      };
+    }
+  }
+  return Ui3dOccludeRunResult.{
+    clip_rect = v4(0.0, 0.0, -1.0, -1.0),
+    occluded = 1,
+    suppress = 1
+  };
+}
+
 #test "app_policy ABI size, single-winner approval, permission/profile cycles, plugin gate & USD formatting" {
   #assert size_of(Ui3dApprovalState) == 16;
 
@@ -140,6 +267,81 @@ cui3d_policy_format_usd :: (micros: u32, out: [] u8) -> u32 #effects(writes, tra
   #assert n4 == 6 && cast(string)buf[0..<6] == "$9.900";
   n5 := cui3d_policy_format_usd(100000000, buf[..]);
   #assert n5 == 7 && cast(string)buf[0..<7] == "$00.000";
+
+  // #15122 runtime-check error exclusion (`not_configured` == 1 excluded; >= 2 is real error)
+  #assert cui3d_policy_is_real_runtime_error(1, UI3D_RC_CLOUD_TOKEN_EXPIRED) == 0;
+  #assert cui3d_policy_is_real_runtime_error(0, UI3D_RC_OK) == 0;
+  #assert cui3d_policy_is_real_runtime_error(0, UI3D_RC_NOT_CONFIGURED) == 0;
+  #assert cui3d_policy_is_real_runtime_error(0, UI3D_RC_CLOUD_TOKEN_EXPIRED) == 1;
+  #assert cui3d_policy_is_real_runtime_error(0, UI3D_RC_BYOK_KEY_INVALID) == 1;
+
+  // #15122 zero-flash setup open admission across fresh, skipped, configured, error, and explicit triggers
+  #assert cui3d_policy_should_open_setup(0, 0, 0, UI3D_RC_NOT_CONFIGURED, 0) == 1;
+  #assert cui3d_policy_should_open_setup(0, 1, 0, UI3D_RC_NOT_CONFIGURED, 0) == 0;
+  #assert cui3d_policy_should_open_setup(0, 2, 0, UI3D_RC_NOT_CONFIGURED, 0) == 0;
+  #assert cui3d_policy_should_open_setup(0, 1, 0, UI3D_RC_NOT_CONFIGURED, 1) == 1;
+  #assert cui3d_policy_should_open_setup(1, 0, 1, UI3D_RC_OK, 0) == 0;
+  #assert cui3d_policy_should_open_setup(2, 0, 1, UI3D_RC_OK, 0) == 0;
+  #assert cui3d_policy_should_open_setup(1, 0, 0, UI3D_RC_NOT_CONFIGURED, 0) == 0;
+  #assert cui3d_policy_should_open_setup(1, 0, 0, UI3D_RC_CLOUD_TOKEN_EXPIRED, 0) == 1;
+  #assert cui3d_policy_should_open_setup(1, 1, 0, UI3D_RC_LOCAL_GPU_CONTESTED, 0) == 1;
+  #assert cui3d_policy_should_open_setup(1, 0, 1, UI3D_RC_OK, 2) == 1;
+
+  // #15122 QuickstartRail progress width bounds & NaN safety
+  nan_f := f32_from_bits(0x7FC00000);
+  #assert cui3d_policy_setup_progress_w(nan_f, 5000) == 0.0;
+  #assert cui3d_policy_setup_progress_w(-20.0, 5000) == 0.0;
+  #assert cui3d_policy_setup_progress_w(0.0, 5000) == 0.0;
+  #assert cui3d_policy_setup_progress_w(400.0, 0) == 0.0;
+  #assert cui3d_policy_setup_progress_w(400.0, 2500) == 100.0;
+  #assert cui3d_policy_setup_progress_w(400.0, 10000) == 400.0;
+  #assert cui3d_policy_setup_progress_w(400.0, 15000) == 400.0;
+
+  // #15122 Pass-3 Modal Background Occlusion (all 4 non-overlap edges + clamp + full suppress)
+  #assert size_of(Ui3dOccludeRunResult) == 24;
+  full_c := v4(0.0, 0.0, 1280.0, 840.0);
+  card_r := v4(370.0, 180.0, 540.0, 420.0); // [370..910] x [180..600]
+  // Touching outer edges without overlap -> untouched
+  o_left := cui3d_policy_occlude_text_run(100.0, 370.0, 200.0, 220.0, full_c, card_r);
+  #assert o_left.occluded == 0 && o_left.suppress == 0 && o_left.clip_rect.z == 1280.0;
+  o_right := cui3d_policy_occlude_text_run(910.0, 1050.0, 200.0, 220.0, full_c, card_r);
+  #assert o_right.occluded == 0 && o_right.suppress == 0;
+  o_top := cui3d_policy_occlude_text_run(400.0, 600.0, 150.0, 180.0, full_c, card_r);
+  #assert o_top.occluded == 0 && o_top.suppress == 0;
+  o_bot := cui3d_policy_occlude_text_run(400.0, 600.0, 600.0, 630.0, full_c, card_r);
+  #assert o_bot.occluded == 0 && o_bot.suppress == 0;
+
+  // Left-crossing run clamps right scissor edge to card_r.x (370.0)
+  o_clamp := cui3d_policy_occlude_text_run(200.0, 910.0, 250.0, 270.0, full_c, card_r);
+  #assert o_clamp.occluded == 1 && o_clamp.suppress == 0 && o_clamp.clip_rect.z == 370.0;
+  // Left-crossing run whose clip_rect.x == card_r.x collapses to suppress
+  o_degen_clip := cui3d_policy_occlude_text_run(200.0, 500.0, 250.0, 270.0, v4(370.0, 0.0, 900.0, 840.0), card_r);
+  #assert o_degen_clip.occluded == 1 && o_degen_clip.suppress == 1;
+  // Interior chat run and full-span run are suppressed completely
+  o_in := cui3d_policy_occlude_text_run(370.0, 700.0, 250.0, 270.0, full_c, card_r);
+  #assert o_in.occluded == 1 && o_in.suppress == 1 && o_in.clip_rect.z == -1.0;
+  o_span := cui3d_policy_occlude_text_run(200.0, 920.0, 250.0, 270.0, full_c, card_r);
+  #assert o_span.occluded == 1 && o_span.suppress == 1;
+}
+
+#forall "occluded background text run never admits an interior modal pixel" rx_i: 0..<5, rw_i: 1..<5 {
+  card := v4(370.0, 180.0, 540.0, 420.0);
+  x0 := 250.0 + cast(f32)(rx_i * 160);
+  x1 := x0 + cast(f32)(rw_i * 180);
+  res := cui3d_policy_occlude_text_run(x0, x1, 240.0, 260.0, v4(0.0, 0.0, 1280.0, 840.0), card);
+  // Test interior modal pixel at x = 371.0: either suppressed or clipped out (`371.0 > clip_rect.z`)
+  if x1 > 370.0 && x0 < 910.0 {
+    #assert res.occluded == 1;
+    #assert res.suppress == 1 || res.clip_rect.z <= 370.0;
+  } else {
+    #assert res.occluded == 0 && res.suppress == 0;
+  }
+}
+
+#forall "skipped unconfigured users never auto-open setup on not_configured, while explicit_open always opens" skip: 1..<3, exp_open: 0..<2 {
+  res := cui3d_policy_should_open_setup(0, cast(u32)skip, 0, UI3D_RC_NOT_CONFIGURED, cast(u32)exp_open);
+  expected: u32 = ifx exp_open != 0 then 1 else 0;
+  #assert res == expected;
 }
 
 #forall "single-winner approval never flips once settled" a1: 0..<2, a2: 0..<2 {

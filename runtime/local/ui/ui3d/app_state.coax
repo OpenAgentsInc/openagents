@@ -31,6 +31,7 @@ UI3D_MODAL_PLUGINS     :: 1;
 UI3D_MODAL_CMD_PALETTE :: 2;
 UI3D_MODAL_SETTINGS    :: 3;
 UI3D_MODAL_DIFF        :: 4;
+UI3D_MODAL_SETUP       :: 5;
 
 // ---- Active Popover Kinds (extends composer_chrome.coax) ----
 UI3D_APP_POPOVER_NONE    :: 0;
@@ -81,26 +82,43 @@ UI3D_EFFECT_HTTP_GET           :: 6;
 UI3D_EFFECT_HTTP_POST          :: 7;
 UI3D_EFFECT_OPEN_FOLDER_PICKER :: 8;
 UI3D_EFFECT_QUIT_APP           :: 9;
+UI3D_EFFECT_OPEN_URL           :: 10;
 
 // ---- HTTP Effect Target Codes ----
-UI3D_HTTP_PLUGINS_LIST    :: 1;
-UI3D_HTTP_PLUGINS_TOGGLE  :: 2;
-UI3D_HTTP_PLUGINS_DISABLE :: 3;
-UI3D_HTTP_PLUGINS_RESET   :: 4;
-UI3D_HTTP_COMMANDS_LIST   :: 5;
-UI3D_HTTP_TBENCH_LIST     :: 6;
-UI3D_HTTP_FENIX_STATUS    :: 7;
-UI3D_HTTP_FENIX_COMMAND   :: 8;
-UI3D_HTTP_SEND_PROMPT     :: 9;
-UI3D_HTTP_ABORT_TURN      :: 10;
-UI3D_HTTP_NEW_SESSION     :: 11;
-UI3D_HTTP_SET_PERMISSION  :: 12;
-UI3D_HTTP_SET_MODEL       :: 13;
-UI3D_HTTP_SETTLE_APPROVAL :: 14;
-UI3D_HTTP_DAYTODAY_GET    :: 15;
-UI3D_HTTP_DAYTODAY_SET    :: 16;
-UI3D_HTTP_SESSION_LOAD    :: 17;
-UI3D_HTTP_SESSIONS_LIST   :: 18;
+UI3D_HTTP_PLUGINS_LIST       :: 1;
+UI3D_HTTP_PLUGINS_TOGGLE     :: 2;
+UI3D_HTTP_PLUGINS_DISABLE    :: 3;
+UI3D_HTTP_PLUGINS_RESET      :: 4;
+UI3D_HTTP_COMMANDS_LIST      :: 5;
+UI3D_HTTP_TBENCH_LIST        :: 6;
+UI3D_HTTP_FENIX_STATUS       :: 7;
+UI3D_HTTP_FENIX_COMMAND      :: 8;
+UI3D_HTTP_SEND_PROMPT        :: 9;
+UI3D_HTTP_ABORT_TURN         :: 10;
+UI3D_HTTP_NEW_SESSION        :: 11;
+UI3D_HTTP_SET_PERMISSION     :: 12;
+UI3D_HTTP_SET_MODEL          :: 13;
+UI3D_HTTP_SETTLE_APPROVAL    :: 14;
+UI3D_HTTP_DAYTODAY_GET       :: 15;
+UI3D_HTTP_DAYTODAY_SET       :: 16;
+UI3D_HTTP_SESSION_LOAD       :: 17;
+UI3D_HTTP_SESSIONS_LIST      :: 18;
+UI3D_HTTP_SETUP_STATUS       :: 19;
+UI3D_HTTP_SETUP_RUNTIME_CHK  :: 20;
+UI3D_HTTP_SETUP_SKIP         :: 21;
+UI3D_HTTP_SETUP_IMPORT_PREV  :: 22;
+UI3D_HTTP_AUTH_PKCE_START    :: 23;
+UI3D_HTTP_AUTH_DEVICE_START  :: 24;
+UI3D_HTTP_AUTH_MAGIC_START   :: 25;
+UI3D_HTTP_AUTH_MAGIC_VERIFY  :: 26;
+UI3D_HTTP_AUTH_BYOK          :: 27;
+UI3D_HTTP_AUTH_CUSTOM_PROBE  :: 28;
+UI3D_HTTP_AUTH_CONFIRM_MODEL :: 29;
+UI3D_HTTP_LOCAL_QUICKSTART   :: 30;
+UI3D_HTTP_LOCAL_JOB_PAUSE    :: 31;
+UI3D_HTTP_LOCAL_JOB_RESUME   :: 32;
+UI3D_HTTP_LOCAL_JOB_CANCEL   :: 33;
+UI3D_HTTP_LOCAL_SIDELOAD     :: 34;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -141,6 +159,29 @@ UI3D_HIT_APP_FIND_CLOSE               :: 64;
 UI3D_HIT_APP_TERMINAL_TOGGLE          :: 65;
 UI3D_HIT_APP_MENTION_ROW              :: 66;
 UI3D_HIT_APP_DIFF_MODE_TOGGLE         :: 67;
+UI3D_HIT_SETUP_OPEN                   :: 70;
+UI3D_HIT_SETUP_BACKDROP               :: 71;
+UI3D_HIT_SETUP_CARD_SHIELD            :: 72;
+UI3D_HIT_SETUP_CLOSE                  :: 73;
+UI3D_HIT_SETUP_CLOUD_PKCE             :: 74;
+UI3D_HIT_SETUP_MAGIC_OPEN             :: 75;
+UI3D_HIT_SETUP_DEVICE_OPEN            :: 76;
+UI3D_HIT_SETUP_LOCAL_START            :: 77;
+UI3D_HIT_SETUP_OTHER_TOGGLE           :: 78;
+UI3D_HIT_SETUP_OTHER_PROVIDER         :: 79;
+UI3D_HIT_SETUP_SKIP                   :: 80;
+UI3D_HIT_SETUP_BYOK_OPEN              :: 81;
+UI3D_HIT_SETUP_DIAG_RETRY             :: 82;
+UI3D_HIT_SETUP_DIAG_DETAILS           :: 83;
+UI3D_HIT_SETUP_JOB_PAUSE_RES          :: 84;
+UI3D_HIT_SETUP_JOB_CANCEL             :: 85;
+UI3D_HIT_SETUP_SIDELOAD               :: 86;
+UI3D_HIT_SETUP_BACK                   :: 87;
+UI3D_HIT_SETUP_INLINE_INPUT           :: 88;
+UI3D_HIT_SETUP_INLINE_SUBMIT          :: 89;
+UI3D_HIT_SETUP_CONFIRM_HYBRID         :: 90;
+UI3D_HIT_SETUP_CONFIRM_CHAT           :: 91;
+UI3D_HIT_SETUP_BANNER_OPEN            :: 92;
 
 // ---- Keyboard Key Codes (cross-platform normalized) ----
 UI3D_KEY_ESCAPE    :: 27;
@@ -305,6 +346,26 @@ Ui3dAppPerfStats :: struct {
   terminal_open: u32;
 }
 
+// 64 B exact M1c (#15122) ProviderSetupSheet & QuickstartRail telemetry snapshot (16 x u32, zero bool fields)
+Ui3dSetupSnapshot :: struct {
+  hydrated: u32;
+  configured: u32;
+  first_run_skipped: u32;
+  sheet_open: u32;
+  view_mode: u32;
+  hw_tier: u32;
+  rc_ok: u32;
+  rc_code: u32;
+  has_diag_error: u32;
+  inline_kind: u32;
+  input_focused: u32;
+  job_stage: u32;
+  job_percent_bps: u32;
+  job_mbps_tenths: u32;
+  job_eta_sec: u32;
+  occluded_bg: u32;
+}
+
 // Fixed-capacity single-source Desktop App Kernel State (0 heap allocs per frame, 0 bool fields)
 Ui3dAppState :: struct {
   viewport_w: f32;
@@ -397,6 +458,42 @@ Ui3dAppState :: struct {
   ga_cost_display_millis: f32;
   pad_f1: f32;
 
+  // M1c (#15122) ProviderSetupSheet + QuickstartRail state (zero bool fields)
+  setup_hydrated: u32;
+  setup_configured: u32;
+  setup_first_run_skipped: u32;
+  setup_explicit_open: u32;
+  setup_view: u32;
+  setup_hw_tier: u32;
+  setup_cloud_signed_in: u32;
+  setup_local_ready: u32;
+  setup_both_configured: u32;
+  setup_hybrid_offload: u32;
+  setup_rc_ok: u32;
+  setup_rc_code: u32;
+  setup_has_diag_error: u32;
+  setup_diag_details_open: u32;
+  setup_other_open: u32;
+  setup_selected_provider: u32;
+  setup_inline_kind: u32;
+  setup_input_focused: u32;
+  setup_inline_len: u32;
+  setup_import_sessions: u32;
+  setup_reusable_mib: u32;
+  setup_job_stage: u32;
+  setup_job_percent_bps: u32;
+  setup_job_mbps_tenths: u32;
+  setup_job_eta_sec: u32;
+  setup_job_has_eta: u32;
+  setup_occluded_bg: u32;
+  setup_occluded_bg_runs: u32;
+  setup_diag_msg_len: u32;
+  setup_diag_detail_len: u32;
+  setup_auth_url_len: u32;
+  setup_device_code_len: u32;
+  setup_custom_model_len: u32;
+  setup_device_summary_len: u32;
+
   last_airlock: InputAirlockRect;
   history: Ui3dHistoryStack;
   onboard_statuses: [6] u32;
@@ -438,6 +535,13 @@ Ui3dAppState :: struct {
   ws_files: [128] Ui3dAppFileEntry;
   diff_lines: [256] Ui3dAppDiffLine;
   tbench_tasks: [16] Ui3dAppTBenchTask;
+  setup_inline_buf: [256] u8;
+  setup_diag_msg: [160] u8;
+  setup_diag_detail: [160] u8;
+  setup_auth_url: [256] u8;
+  setup_device_code: [32] u8;
+  setup_custom_model: [96] u8;
+  setup_device_summary: [96] u8;
   draft: [1024] u8;
   arena: [524288] u8;
 }
@@ -476,12 +580,13 @@ app_arena_push_str :: (st: [] Ui3dAppState, s: string) -> u32 #effects(reads, wr
   return cast(u32)off;
 }
 
-app_push_effect :: (
+app_push_effect_ex :: (
   out_effects: [] Ui3dHostEffect,
   count: u32,
   kind: u32,
   arg0: u32,
   arg1: u32,
+  arg2: u32,
   rect: V4,
   id_hash: u64
 ) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
@@ -493,12 +598,24 @@ app_push_effect :: (
     kind = kind,
     arg0 = arg0,
     arg1 = arg1,
-    arg2 = 0,
+    arg2 = arg2,
     rect = rect,
     id_hash = id_hash,
     pad0 = 0
   };
   return count + 1;
+}
+
+app_push_effect :: (
+  out_effects: [] Ui3dHostEffect,
+  count: u32,
+  kind: u32,
+  arg0: u32,
+  arg1: u32,
+  rect: V4,
+  id_hash: u64
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return app_push_effect_ex(out_effects, count, kind, arg0, arg1, 0, rect, id_hash);
 }
 
 // Single-winner approval settlement (delegates to `#authority` `cui3d_policy_admit_approval`).
@@ -688,6 +805,43 @@ cui3d_app_init :: (
     st[0].msg_cached_sig[mi] = 0;
   }
 
+  // M1c (#15122) + #15119 Zero-flash initial setup state:
+  // Before `SETUP_JSON` arrives from daemon, stay in `.minimalChat` with 0 modal flash.
+  st[0].setup_hydrated = 0;
+  st[0].setup_configured = 0;
+  st[0].setup_first_run_skipped = 0;
+  st[0].setup_explicit_open = 0;
+  st[0].setup_view = UI3D_SETUP_VIEW_CHOICE;
+  st[0].setup_hw_tier = UI3D_SETUP_HW_PQ4A;
+  st[0].setup_cloud_signed_in = 0;
+  st[0].setup_local_ready = 0;
+  st[0].setup_both_configured = 0;
+  st[0].setup_hybrid_offload = 0;
+  st[0].setup_rc_ok = 1;
+  st[0].setup_rc_code = UI3D_RC_OK;
+  st[0].setup_has_diag_error = 0;
+  st[0].setup_diag_details_open = 0;
+  st[0].setup_other_open = 0;
+  st[0].setup_selected_provider = 0;
+  st[0].setup_inline_kind = UI3D_SETUP_INLINE_MAGIC_EMAIL;
+  st[0].setup_input_focused = 0;
+  st[0].setup_inline_len = 0;
+  st[0].setup_import_sessions = 0;
+  st[0].setup_reusable_mib = 0;
+  st[0].setup_job_stage = UI3D_SETUP_STAGE_IDLE;
+  st[0].setup_job_percent_bps = 0;
+  st[0].setup_job_mbps_tenths = 0;
+  st[0].setup_job_eta_sec = 0;
+  st[0].setup_job_has_eta = 0;
+  st[0].setup_occluded_bg = 0;
+  st[0].setup_occluded_bg_runs = 0;
+  st[0].setup_diag_msg_len = 0;
+  st[0].setup_diag_detail_len = 0;
+  st[0].setup_auth_url_len = 0;
+  st[0].setup_device_code_len = 0;
+  st[0].setup_custom_model_len = 0;
+  st[0].setup_device_summary_len = 0;
+
   for i: 0..<6 {
     st[0].onboard_statuses[i] = UI3D_ONBOARDING_PENDING;
     st[0].onboard_pop[i] = 0.0;
@@ -806,6 +960,116 @@ app_ensure_msg_slot :: (st: [] Ui3dAppState) -> int #effects(reads, writes, trap
   return idx;
 }
 
+cui3d_app_setup_snapshot :: (st: [] const Ui3dAppState) -> Ui3dSetupSnapshot #effects(reads, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 {
+    return Ui3dSetupSnapshot.{};
+  }
+  s := st[0];
+  return Ui3dSetupSnapshot.{
+    hydrated = s.setup_hydrated,
+    configured = s.setup_configured,
+    first_run_skipped = s.setup_first_run_skipped,
+    sheet_open = ifx s.active_modal == UI3D_MODAL_SETUP then 1 else 0,
+    view_mode = s.setup_view,
+    hw_tier = s.setup_hw_tier,
+    rc_ok = s.setup_rc_ok,
+    rc_code = s.setup_rc_code,
+    has_diag_error = s.setup_has_diag_error,
+    inline_kind = s.setup_inline_kind,
+    input_focused = s.setup_input_focused,
+    job_stage = s.setup_job_stage,
+    job_percent_bps = s.setup_job_percent_bps,
+    job_mbps_tenths = s.setup_job_mbps_tenths,
+    job_eta_sec = s.setup_job_eta_sec,
+    occluded_bg = s.setup_occluded_bg
+  };
+}
+
+app_draft_matches_setup_cmd :: (st: [] const Ui3dAppState) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := cast(int)st[0].draft_len;
+  s := 0;
+  for i: 0..<n {
+    if st[0].draft[s] == ' ' || st[0].draft[s] == '\t' { s = s + 1; } else { break; }
+  }
+  e := n;
+  for j: 0..<n {
+    if e > s && (st[0].draft[e - 1] == ' ' || st[0].draft[e - 1] == '\t') { e = e - 1; } else { break; }
+  }
+  tlen := e - s;
+  if tlen == 6 && st[0].draft[s] == '/' && st[0].draft[s + 1] == 'm' && st[0].draft[s + 2] == 'o' && st[0].draft[s + 3] == 'd' && st[0].draft[s + 4] == 'e' && st[0].draft[s + 5] == 'l' {
+    return true;
+  }
+  if tlen == 7 && st[0].draft[s] == '/' && st[0].draft[s + 1] == 'm' && st[0].draft[s + 2] == 'o' && st[0].draft[s + 3] == 'd' && st[0].draft[s + 4] == 'e' && st[0].draft[s + 5] == 'l' && st[0].draft[s + 6] == 's' {
+    return true;
+  }
+  if tlen == 6 && st[0].draft[s] == '/' && st[0].draft[s + 1] == 's' && st[0].draft[s + 2] == 'e' && st[0].draft[s + 3] == 't' && st[0].draft[s + 4] == 'u' && st[0].draft[s + 5] == 'p' {
+    return true;
+  }
+  return false;
+}
+
+app_open_setup_sheet :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  st[0].active_modal = UI3D_MODAL_SETUP;
+  st[0].setup_explicit_open = 1;
+  st[0].active_popover = UI3D_APP_POPOVER_NONE;
+  st[0].row_menu_open = 0;
+  st[0].composer_focused = 0;
+  st[0].setup_input_focused = 0;
+  st[0].setup_occluded_bg = 1;
+  st[0].needs_redraw = 1;
+  c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SETUP_STATUS, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SETUP_IMPORT_PREV, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+}
+
+app_dismiss_setup_sheet :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  st[0].active_modal = UI3D_MODAL_NONE;
+  st[0].setup_explicit_open = 0;
+  st[0].setup_input_focused = 0;
+  st[0].setup_occluded_bg = 0;
+  st[0].composer_focused = 1;
+  st[0].needs_redraw = 1;
+  c := app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+  return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+}
+
+app_submit_setup_inline :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  kind := st[0].setup_inline_kind;
+  if kind == UI3D_SETUP_INLINE_DEVICE_CODE {
+    u_len := cast(int)st[0].setup_auth_url_len;
+    u_off: u32 = 0;
+    if u_len > 0 {
+      u_off = app_arena_push(st, st[0].setup_auth_url[0..<u_len]);
+    } else {
+      fb := "/api/auth/cloud/start";
+      u_off = app_arena_push_str(st, fb);
+      u_len = fb.count;
+    }
+    c := app_push_effect_ex(out_effects, ec, UI3D_EFFECT_OPEN_URL, u_off, cast(u32)u_len, 0, v4(cast(f32)u_len, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  n := cast(int)st[0].setup_inline_len;
+  if n <= 0 {
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  off := app_arena_push(st, st[0].setup_inline_buf[0..<n]);
+  c := ec;
+  if kind == UI3D_SETUP_INLINE_MAGIC_EMAIL {
+    c = app_push_effect_ex(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_MAGIC_START, off, cast(u32)n, v4(cast(f32)n, 0.0, 0.0, 0.0), 0);
+    st[0].setup_inline_kind = UI3D_SETUP_INLINE_MAGIC_CODE;
+    st[0].setup_inline_len = 0;
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+  } else if kind == UI3D_SETUP_INLINE_MAGIC_CODE {
+    c = app_push_effect_ex(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_MAGIC_VERIFY, off, cast(u32)n, v4(cast(f32)n, 0.0, 0.0, 0.0), 0);
+  } else if kind == UI3D_SETUP_INLINE_BYOK_KEY {
+    c = app_push_effect_ex(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_BYOK, off, st[0].setup_selected_provider, v4(cast(f32)n, 0.0, 0.0, 0.0), 0);
+  } else if kind == UI3D_SETUP_INLINE_CUSTOM_URL {
+    c = app_push_effect_ex(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_CUSTOM_PROBE, off, cast(u32)n, v4(cast(f32)n, 0.0, 0.0, 0.0), 0);
+  }
+  st[0].needs_redraw = 1;
+  return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+}
+
 // Appends a message to the unbounded virtualized transcript ring (evicts oldest 128 at 1024).
 cui3d_app_append_msg :: (
   st: [] Ui3dAppState,
@@ -870,6 +1134,12 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
     c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
+  if app_draft_matches_setup_cmd(st) {
+    st[0].draft_len = 0;
+    st[0].cursor_utf8 = 0;
+    c0 := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    return app_open_setup_sheet(st, out_effects, c0);
+  }
   st[0].active_popover = UI3D_APP_POPOVER_NONE;
   you := [3]u8.['Y', 'o', 'u'];
   // Copy draft into arena as a user transcript message
@@ -919,6 +1189,153 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
 
 app_airlock_v4 :: (a: InputAirlockRect) -> V4 #pure {
   return v4(a.x_pt, a.y_pt, a.w_pt, a.h_pt);
+}
+
+app_handle_setup_hit :: (
+  st: [] Ui3dAppState,
+  h_kind: u32,
+  h_index: s32,
+  out_effects: [] Ui3dHostEffect,
+  ec: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if h_kind == UI3D_HIT_SETUP_OPEN || h_kind == UI3D_HIT_SETUP_BANNER_OPEN {
+    return app_open_setup_sheet(st, out_effects, ec);
+  }
+  if h_kind == UI3D_HIT_SETUP_BACKDROP || h_kind == UI3D_HIT_SETUP_CLOSE {
+    return app_dismiss_setup_sheet(st, out_effects, ec);
+  }
+  if h_kind == UI3D_HIT_SETUP_CARD_SHIELD {
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_CLOUD_PKCE {
+    st[0].setup_selected_provider = 0;
+    pkce_path := "/api/auth/pkce/start";
+    p_off := app_arena_push_str(st, pkce_path);
+    c := app_push_effect_ex(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_PKCE_START, p_off, cast(u32)pkce_path.count, v4(cast(f32)pkce_path.count, 0.0, 0.0, 0.0), 0);
+    u_len := cast(int)st[0].setup_auth_url_len;
+    u_off := ifx u_len > 0 then app_arena_push(st, st[0].setup_auth_url[0..<u_len]) else p_off;
+    u_out_len := ifx u_len > 0 then u_len else pkce_path.count;
+    c = app_push_effect_ex(out_effects, c, UI3D_EFFECT_OPEN_URL, u_off, cast(u32)u_out_len, 0, v4(cast(f32)u_out_len, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_MAGIC_OPEN {
+    st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+    st[0].setup_inline_kind = UI3D_SETUP_INLINE_MAGIC_EMAIL;
+    st[0].setup_input_focused = 1;
+    st[0].setup_inline_len = 0;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_DEVICE_OPEN {
+    st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+    st[0].setup_inline_kind = UI3D_SETUP_INLINE_DEVICE_CODE;
+    st[0].setup_input_focused = 0;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_DEVICE_START, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_LOCAL_START {
+    st[0].setup_view = UI3D_SETUP_VIEW_QUICKSTART;
+    st[0].setup_job_stage = UI3D_SETUP_STAGE_ENGINE;
+    st[0].setup_input_focused = 0;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_QUICKSTART, st[0].setup_hw_tier, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_OTHER_TOGGLE {
+    st[0].setup_other_open = ifx st[0].setup_other_open != 0 then 0 else 1;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_OTHER_PROVIDER {
+    st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+    st[0].setup_input_focused = 1;
+    st[0].setup_inline_len = 0;
+    if h_index == 5 {
+      st[0].setup_selected_provider = 6;
+      st[0].setup_inline_kind = UI3D_SETUP_INLINE_CUSTOM_URL;
+    } else {
+      p_code: u32 = ifx h_index >= 0 && h_index <= 4 then cast(u32)(h_index + 1) else 1;
+      st[0].setup_selected_provider = p_code;
+      st[0].setup_inline_kind = UI3D_SETUP_INLINE_BYOK_KEY;
+    }
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_SKIP {
+    st[0].setup_first_run_skipped = 1;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SETUP_SKIP, 1, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_dismiss_setup_sheet(st, out_effects, c);
+  }
+  if h_kind == UI3D_HIT_SETUP_BYOK_OPEN {
+    st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+    st[0].setup_inline_kind = UI3D_SETUP_INLINE_BYOK_KEY;
+    st[0].setup_input_focused = 1;
+    st[0].setup_inline_len = 0;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_DIAG_RETRY {
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SETUP_RUNTIME_CHK, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_DIAG_DETAILS {
+    st[0].setup_diag_details_open = ifx st[0].setup_diag_details_open != 0 then 0 else 1;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_JOB_PAUSE_RES {
+    c := ec;
+    if st[0].setup_job_stage == UI3D_SETUP_STAGE_PAUSED {
+      st[0].setup_job_stage = UI3D_SETUP_STAGE_MODELS;
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_JOB_RESUME, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else {
+      st[0].setup_job_stage = UI3D_SETUP_STAGE_PAUSED;
+      st[0].setup_job_mbps_tenths = 0;
+      st[0].setup_job_eta_sec = 0;
+      st[0].setup_job_has_eta = 0;
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_JOB_PAUSE, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_JOB_CANCEL {
+    st[0].setup_job_stage = UI3D_SETUP_STAGE_CANCELLED;
+    st[0].setup_job_mbps_tenths = 0;
+    st[0].setup_job_has_eta = 0;
+    st[0].setup_view = UI3D_SETUP_VIEW_CHOICE;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_JOB_CANCEL, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_SIDELOAD {
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_OPEN_FOLDER_PICKER, 1, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_SIDELOAD, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_BACK {
+    st[0].setup_view = UI3D_SETUP_VIEW_CHOICE;
+    st[0].setup_input_focused = 0;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_INLINE_INPUT {
+    st[0].setup_input_focused = 1;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_INLINE_SUBMIT {
+    return app_submit_setup_inline(st, out_effects, ec);
+  }
+  if h_kind == UI3D_HIT_SETUP_CONFIRM_HYBRID {
+    st[0].setup_hybrid_offload = ifx st[0].setup_hybrid_offload != 0 then 0 else 1;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if h_kind == UI3D_HIT_SETUP_CONFIRM_CHAT {
+    st[0].setup_configured = 1;
+    st[0].setup_first_run_skipped = 0;
+    st[0].setup_has_diag_error = 0;
+    mode_arg: u32 = ifx st[0].setup_hybrid_offload != 0 then 2 else (ifx st[0].setup_cloud_signed_in != 0 then 0 else 1);
+    c := app_push_effect_ex(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_AUTH_CONFIRM_MODEL, mode_arg, st[0].setup_hybrid_offload, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_dismiss_setup_sheet(st, out_effects, c);
+  }
+  return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
 }
 
 // Advances onboarding 6-phase checklist by one step.
@@ -973,6 +1390,9 @@ cui3d_app_push_input :: (
     has_shift := (evt.modifiers & UI3D_MOD_SHIFT) != 0;
 
     if evt.key_code == UI3D_KEY_ESCAPE {
+      if st[0].active_modal == UI3D_MODAL_SETUP {
+        return app_dismiss_setup_sheet(st, out_effects, ec);
+      }
       st[0].active_modal = UI3D_MODAL_NONE;
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       st[0].row_menu_open = 0;
@@ -1079,6 +1499,12 @@ cui3d_app_push_input :: (
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if evt.key_code == UI3D_KEY_ENTER {
+      if st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_INLINE {
+        return app_submit_setup_inline(st, out_effects, ec);
+      }
+      if st[0].active_modal == UI3D_MODAL_CMD_PALETTE && st[0].cmd_palette_selected == 0 {
+        return app_open_setup_sheet(st, out_effects, ec);
+      }
       return app_submit_draft(st, out_effects, ec);
     }
     return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
@@ -1160,9 +1586,15 @@ cui3d_app_push_input :: (
     st[0].needs_redraw = 1;
 
     if h_kind == UI3D_HIT_NONE {
+      if st[0].active_modal == UI3D_MODAL_SETUP {
+        return app_dismiss_setup_sheet(st, out_effects, ec);
+      }
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       st[0].row_menu_open = 0;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if h_kind >= UI3D_HIT_SETUP_OPEN && h_kind <= UI3D_HIT_SETUP_BANNER_OPEN {
+      return app_handle_setup_hit(st, h_kind, h_index, out_effects, ec);
     }
     if h_kind == UI3D_HIT_SIDEBAR_TOGGLE {
       st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
@@ -1394,6 +1826,30 @@ cui3d_app_push_input :: (
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_PLUGINS_RESET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_APP_MODEL_MENU {
       st[0].active_popover = ifx st[0].active_popover == UI3D_APP_POPOVER_MODEL then UI3D_APP_POPOVER_NONE else UI3D_APP_POPOVER_MODEL;
+    } else if h_kind == UI3D_HIT_APP_MODEL_CHOICE {
+      st[0].active_popover = UI3D_APP_POPOVER_NONE;
+      if h_index == 2 {
+        return app_open_setup_sheet(st, out_effects, ec);
+      }
+      st[0].active_backend = ifx h_index == 1 then 1 else 0;
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SET_MODEL, st[0].active_backend, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_CMD_PALETTE_ROW {
+      st[0].active_modal = UI3D_MODAL_NONE;
+      if h_index == 0 {
+        return app_open_setup_sheet(st, out_effects, ec);
+      } else if h_index == 1 {
+        st[0].active_modal = UI3D_MODAL_PLUGINS;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 2 {
+        st[0].msg_count = 0;
+        st[0].draft_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 3 {
+        st[0].sidebar_open_mode = cui3d_ergo_cycle_open_mode(st[0].sidebar_open_mode);
+      } else if h_index == 4 {
+        st[0].theme_code = (st[0].theme_code + 1) % 3;
+      }
     } else if h_kind == UI3D_HIT_APP_ADD_MENU {
       st[0].active_popover = ifx st[0].active_popover == UI3D_APP_POPOVER_ADD then UI3D_APP_POPOVER_NONE else UI3D_APP_POPOVER_ADD;
     } else if h_kind == UI3D_HIT_APP_TBENCH_CHIP {
@@ -1453,6 +1909,7 @@ cui3d_app_push_input :: (
   #assert size_of(Ui3dAppSession) == 32;
   #assert size_of(Ui3dAppTBenchTask) == 24;
   #assert size_of(Ui3dAppSnapshot) == 128;
+  #assert size_of(Ui3dSetupSnapshot) == 64;
 
   st: [1]Ui3dAppState;
   eff: [8]Ui3dHostEffect;
@@ -1551,6 +2008,51 @@ cui3d_app_push_input :: (
     event_kind = UI3D_EVT_SCROLL_WHEEL, delta_y_pt = -120.0, viewport_w_pt = 1280.0, viewport_h_pt = 840.0
   }, eff[..]);
   #assert st[0].plugins_scroll_y > 0.0 && st[0].scroll_y == 0.0;
+  st[0].active_modal = UI3D_MODAL_NONE;
+
+  // #15122 Setup Sheet explicit `/model` trigger, PKCE + OPEN_URL, Quickstart, Skip & Esc/backdrop dismiss
+  ss0 := cui3d_app_setup_snapshot(st[..]);
+  #assert ss0.sheet_open == 0 && ss0.hydrated == 0 && ss0.has_diag_error == 0;
+
+  cmd_m := "/model";
+  for mi: 0..<cmd_m.count { st[0].draft[mi] = cmd_m[mi]; }
+  st[0].draft_len = cast(u32)cmd_m.count;
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_ENTER
+  }, eff[..]);
+  #assert st[0].active_modal == UI3D_MODAL_SETUP && st[0].draft_len == 0 && st[0].setup_explicit_open == 1;
+
+  // Cloud PKCE click emits HTTP_POST (AUTH_PKCE_START) + OPEN_URL
+  st[0].last_hit_count = 1;
+  st[0].last_hits[0] = cui3d_make_hit_rect(v4(400.0, 260.0, 200.0, 56.0), UI3D_HIT_SETUP_CLOUD_PKCE, 0, UI3D_CURSOR_POINTER, 9010);
+  n_pkce := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 420.0, y_pt = 280.0
+  }, eff[..]);
+  #assert n_pkce == 3 && eff[0].kind == UI3D_EFFECT_HTTP_POST && eff[0].arg0 == UI3D_HTTP_AUTH_PKCE_START && eff[1].kind == UI3D_EFFECT_OPEN_URL;
+
+  // 1-Click Local Quickstart + Pause/Resume
+  st[0].last_hits[0] = cui3d_make_hit_rect(v4(400.0, 340.0, 200.0, 56.0), UI3D_HIT_SETUP_LOCAL_START, 0, UI3D_CURSOR_POINTER, 9011);
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 420.0, y_pt = 355.0
+  }, eff[..]);
+  #assert st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART && st[0].setup_job_stage == UI3D_SETUP_STAGE_ENGINE && eff[0].arg0 == UI3D_HTTP_LOCAL_QUICKSTART;
+
+  st[0].last_hits[0] = cui3d_make_hit_rect(v4(400.0, 420.0, 100.0, 32.0), UI3D_HIT_SETUP_JOB_PAUSE_RES, 0, UI3D_CURSOR_POINTER, 9020);
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 410.0, y_pt = 430.0
+  }, eff[..]);
+  #assert st[0].setup_job_stage == UI3D_SETUP_STAGE_PAUSED && eff[0].arg0 == UI3D_HTTP_LOCAL_JOB_PAUSE;
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 410.0, y_pt = 430.0
+  }, eff[..]);
+  #assert st[0].setup_job_stage == UI3D_SETUP_STAGE_MODELS && eff[0].arg0 == UI3D_HTTP_LOCAL_JOB_RESUME;
+
+  // Skip for now persists skipped & dismisses sheet
+  st[0].last_hits[0] = cui3d_make_hit_rect(v4(400.0, 500.0, 110.0, 32.0), UI3D_HIT_SETUP_SKIP, 0, UI3D_CURSOR_POINTER, 9012);
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 420.0, y_pt = 510.0
+  }, eff[..]);
+  #assert st[0].active_modal == UI3D_MODAL_NONE && st[0].setup_first_run_skipped == 1 && st[0].composer_focused == 1 && eff[0].arg0 == UI3D_HTTP_SETUP_SKIP;
 }
 
 #forall "single-winner approval never changes winner once settled" first_a: 0..<2, second_a: 0..<2 {

@@ -1,7 +1,7 @@
 /**
- * Production Convex Parity & Pre-Flight Spendability/Cap Helpers for `CreditLedgerService` (`#15123`).
+ * Production RPC Parity & Pre-Flight Spendability/Cap Helpers for `CreditLedgerService` (`#15123`).
  *
- * Bridges `ConvexAdminClientApi` (`accounts:*Internal`) with subscription renewal/status webhooks,
+ * Bridges RPC transport (`accounts:*Internal`) with subscription renewal/status webhooks,
  * 3-bucket `spendableUsdMicros` / `keepGoingOnCredits` overflow rules, team `memberSpendCapUsdMicros`
  * alerts/hard-caps, `autoTopUpEnabled` triggers, and `ExplorerLedgerService` 25% `L0` treasury hooks.
  */
@@ -29,8 +29,18 @@ import {
 } from "@openagentsinc/shared/credits.ts"
 import type { MemberSpendCapAlert, SubscriptionSummary } from "@openagentsinc/shared/billing.ts"
 import { Effect } from "effect"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { ExplorerLedgerServiceApi } from "../explorer/ExplorerLedgerService.ts"
+
+export interface CreditSubscriptionRpcTransport {
+  readonly query: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown> | undefined
+  ) => Effect.Effect<T, unknown>
+  readonly mutation: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown> | undefined
+  ) => Effect.Effect<T, unknown>
+}
 import {
   recordCreditDebitInExplorer,
   recordCreditGrantInExplorer,
@@ -231,7 +241,7 @@ const inferRecurringTierFromGrants = (
 }
 
 export const createConvexCreditLedgerWithSubscriptions = (
-  convex: ConvexAdminClientApi,
+  convex: CreditSubscriptionRpcTransport,
   opts?: {
     readonly enforceBalance?: boolean | undefined
     readonly maxStarterClaims?: number | undefined

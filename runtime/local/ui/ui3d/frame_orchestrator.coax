@@ -229,6 +229,76 @@ fo_format_usd :: (micros: u32, out: [] u8) -> u32 #effects(writes, traps) #budge
   return cui3d_policy_format_usd(micros, out);
 }
 
+fo_append_str :: (out: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cur := pos;
+  for i: 0..<s.count {
+    if cur >= out.count { break; }
+    out[cur] = s[i];
+    cur = cur + 1;
+  }
+  return cur;
+}
+
+fo_append_u32 :: (out: [] u8, pos: int, val: u32) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if val == 0 {
+    if pos < out.count {
+      out[pos] = '0';
+      return pos + 1;
+    }
+    return pos;
+  }
+  digits: [10]u8;
+  dlen := 0;
+  v := val;
+  for step: 0..<10 {
+    if v == 0 { break; }
+    digits[dlen] = cast(u8)('0' + (v % 10));
+    dlen = dlen + 1;
+    v = v / 10;
+  }
+  cur := pos;
+  for k: 0..<dlen {
+    if cur >= out.count { break; }
+    out[cur] = digits[dlen - 1 - k];
+    cur = cur + 1;
+  }
+  return cur;
+}
+
+fo_format_reusable_badge :: (reusable_mib: u32, out: [] u8) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  p := fo_append_str(out, 0, "Reuses ");
+  if reusable_mib >= 1024 {
+    gb_whole := reusable_mib / 1024;
+    gb_tenths := ((reusable_mib % 1024) * 10) / 1024;
+    p = fo_append_u32(out, p, gb_whole);
+    p = fo_append_str(out, p, ".");
+    p = fo_append_u32(out, p, gb_tenths);
+    p = fo_append_str(out, p, " GB on disk");
+  } else {
+    p = fo_append_u32(out, p, reusable_mib);
+    p = fo_append_str(out, p, " MB on disk");
+  }
+  return cast(u32)p;
+}
+
+fo_format_job_telemetry :: (mbps_tenths: u32, has_eta: u32, eta_sec: u32, out: [] u8) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  p := 0;
+  if mbps_tenths > 0 {
+    p = fo_append_u32(out, p, mbps_tenths / 10);
+    p = fo_append_str(out, p, ".");
+    p = fo_append_u32(out, p, mbps_tenths % 10);
+    p = fo_append_str(out, p, " MB/s");
+  }
+  if has_eta != 0 {
+    if p > 0 {
+      p = fo_append_str(out, p, " · ");
+    }
+    p = fo_append_u32(out, p, eta_sec);
+    p = fo_append_str(out, p, "s left");
+  }
+  return cast(u32)p;
+}
+
 // Deterministic greedy UTF-8 word-wrapping emitter (zero OS drift across macOS & Linux).
 fo_emit_wrapped_text :: (
   st: [] const Ui3dAppState,
@@ -1276,6 +1346,26 @@ fo_emit_minimal_chat :: (
   pill_h := st[0].composer_h_pt;
   pill_y := footer_y - 8.0 - pill_h;
   stream_top := drag_h + 10.0;
+  if st[0].setup_has_diag_error != 0 && st[0].active_modal != UI3D_MODAL_SETUP {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x, stream_top, col.col_w, 38.0), clip_rect = full_clip,
+      fill_color = pal.danger_wash, accent_color = pal.danger,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+    });
+    if st[0].setup_diag_msg_len > 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, col.col_x + 14.0, stream_top + 24.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].setup_diag_msg[0..<cast(int)st[0].setup_diag_msg_len]);
+    } else {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, stream_top + 24.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, "Provider check failed");
+    }
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x + col.col_w - 102.0, stream_top + 6.0, 92.0, 26.0), clip_rect = full_clip,
+      fill_color = pal.surface_base, accent_color = pal.danger,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.82, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + col.col_w - 88.0, stream_top + 23.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Fix setup");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + col.col_w - 102.0, stream_top + 6.0, 92.0, 26.0), UI3D_HIT_SETUP_BANNER_OPEN, 0, 9003, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Fix setup");
+    stream_top = stream_top + 46.0;
+  }
   add_item_count: u32 = 2
     + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_DAYTODAY) != 0 then cast(u32)1 else cast(u32)0)
     + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_ISSUE_CLOSER) != 0 then cast(u32)1 else cast(u32)0)
@@ -1944,6 +2034,24 @@ fo_emit_minimal_chat :: (
     fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 90.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, fo_profile_label(be_pop.effective_profile));
     fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 108.0, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Shift+Tab cycles · GA list rates");
     fo_tag_overlay_range(slabs, runs, dt_s0, cur[0].slab_count, dt_r0, cur[0].text_run_count, 0);
+  } else if st[0].active_popover == UI3D_APP_POPOVER_MODEL {
+    mp_s0 := cur[0].slab_count;
+    mp_r0 := cur[0].text_run_count;
+    mw: f32 = 212.0;
+    mh: f32 = 108.0;
+    my := max_f32(drag_h + 12.0, pill_y - 8.0 - mh);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x, my, mw, mh), clip_rect = full_clip,
+      fill_color = pal.menu_solid, accent_color = pal.border_strong,
+      params = v4(10.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
+    });
+    m_items := [3]string.["Local PQ4A", "Cloud TEE", "Model setup"];
+    for mi: 0..<3 {
+      ry := my + 6.0 + cast(f32)mi * 32.0;
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, ifx mi == 2 then pal.accent_bright else pal.text_primary, UI3D_STYLE_SANS_SMALL, m_items[mi]);
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_MODEL_CHOICE, cast(s32)mi, cast(u64)(670 + mi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, m_items[mi]);
+    }
+    fo_tag_overlay_range(slabs, runs, mp_s0, cur[0].slab_count, mp_r0, cur[0].text_run_count, 0);
   }
   if st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
     sl_s0 := cur[0].slab_count;
@@ -2208,7 +2316,7 @@ fo_emit_minimal_chat :: (
     cp_s0 := cur[0].slab_count;
     cp_r0 := cur[0].text_run_count;
     mw := min_f32(560.0, vw - 48.0);
-    mh: f32 = 320.0;
+    mh: f32 = 340.0;
     mx := floor((vw - mw) * 0.5);
     my: f32 = 96.0;
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
@@ -2217,8 +2325,8 @@ fo_emit_minimal_chat :: (
       params = v4(10.0, 24.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.94, 0.0)
     });
     fo_emit_str(cur, runs, utf8_buf, mx + 18.0, my + 28.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Command Palette (Cmd+K)");
-    pal_items := [4]string.["Plugins (Cmd+Shift+P)", "New Session (Cmd+N)", "Toggle Sidebar (Cmd+\\)", "Cycle Theme"];
-    for ki: 0..<4 {
+    pal_items := [5]string.["Model setup", "Plugins (Cmd+Shift+P)", "New Session (Cmd+N)", "Toggle Sidebar (Cmd+\\)", "Cycle Theme"];
+    for ki: 0..<5 {
       ry := my + 52.0 + cast(f32)ki * 38.0;
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
         rect = v4(mx + 14.0, ry, mw - 28.0, 32.0), clip_rect = full_clip,
@@ -2469,6 +2577,461 @@ fo_emit_onboarding :: (
   st[0].fenwick_total_h = 460.0;
 }
 
+// ---- M1c (#15122) Pass-3 Modal Background Occlusion & ProviderSetupSheet + QuickstartRail ----
+
+fo_occlude_bg_text_runs :: (
+  st: [] Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] const u8,
+  card_rect: V4
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  rc := cast(int)cur[0].text_run_count;
+  if rc > runs.count { rc = runs.count; }
+  used := cast(int)cur[0].utf8_bytes_used;
+  occ: u32 = 0;
+  for ri: 0..<rc {
+    r := runs[ri];
+    off := cast(int)r.utf8_offset;
+    rlen := cast(int)r.utf8_len;
+    rw: f32 = 0.0;
+    if rlen > 0 && off >= 0 && off + rlen <= used && off + rlen <= utf8_buf.count {
+      rw = cui3d_app_measure_utf8(st, r.style_id, utf8_buf[off..<off + rlen]);
+    }
+    res := cui3d_policy_occlude_text_run(
+      r.x_pt - 2.0,
+      r.x_pt + rw + 4.0,
+      r.baseline_y_pt - 18.0,
+      r.baseline_y_pt + 6.0,
+      r.clip_rect,
+      card_rect
+    );
+    if res.suppress != 0 {
+      runs[ri].utf8_len = 0;
+      runs[ri].clip_rect = res.clip_rect;
+      runs[ri].color = v4(0.0, 0.0, 0.0, 0.0);
+      occ = occ + 1;
+    } else {
+      runs[ri].clip_rect = res.clip_rect;
+      runs[ri].color = ui3d_with_alpha(r.color, 0.35);
+      if res.occluded != 0 {
+        occ = occ + 1;
+      }
+    }
+  }
+  st[0].setup_occluded_bg = 1;
+  st[0].setup_occluded_bg_runs = occ;
+}
+
+fo_emit_setup_sheet :: (
+  st: [] Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  out_airlock: [] InputAirlockRect,
+  pal: Ui3dPalette,
+  full_clip: V4
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  vw := st[0].viewport_w;
+  vh := st[0].viewport_h;
+  cw := min_f32(540.0, max_f32(320.0, vw - 48.0));
+  inner_w := cw - 40.0;
+
+  diag_h: f32 = ifx st[0].setup_has_diag_error != 0 then (ifx st[0].setup_diag_details_open != 0 then 78.0 else 50.0) else 0.0;
+  imp_h: f32 = ifx st[0].setup_import_sessions > 0 && st[0].setup_view == UI3D_SETUP_VIEW_CHOICE then 28.0 else 0.0;
+  other_h: f32 = ifx st[0].setup_other_open != 0 && st[0].setup_view == UI3D_SETUP_VIEW_CHOICE then 74.0 else 0.0;
+  body_h: f32 = ifx st[0].setup_view == UI3D_SETUP_VIEW_CHOICE
+    then (204.0 + other_h)
+    else (ifx st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART then 176.0 else 156.0);
+  ch := 56.0 + diag_h + imp_h + body_h + 52.0;
+  cx := floor((vw - cw) * 0.5);
+  cy := max_f32(44.0, floor((vh - ch) * 0.5));
+  card_rect := v4(cx, cy, cw, ch);
+  ix := cx + 20.0;
+
+  // 1. Pass-3 background text-run occlusion + clear underlying composer airlock
+  fo_occlude_bg_text_runs(st, cur, runs, utf8_buf, card_rect);
+  zero_air := InputAirlockRect.{};
+  st[0].last_airlock = zero_air;
+  if out_airlock.count >= 1 { out_airlock[0] = zero_air; }
+  if hdr.count >= 1 { hdr[0].has_input_airlock = 0; hdr[0].input_airlock = zero_air; }
+  cur[0].has_airlock = 0;
+
+  // 2. Backdrop scrim + reverse-hit backdrop dismiss + 540px outer modal card + click shield
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(0.0, 0.0, vw, vh), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.62), accent_color = v4(0.0, 0.0, 0.0, 0.0),
+    params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(0.0, 0.0, vw, vh), UI3D_HIT_SETUP_BACKDROP, 0, 9000, UI3D_CURSOR_ARROW, GPU_A11Y_ROLE_BUTTON, "Dismiss setup");
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = card_rect, clip_rect = full_clip,
+    fill_color = pal.menu_solid, accent_color = pal.border_strong,
+    params = v4(12.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.94, 0.0)
+  });
+  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, card_rect, UI3D_HIT_SETUP_CARD_SHIELD, 0, 9001, UI3D_CURSOR_ARROW, GPU_A11Y_ROLE_HEADING, "Model setup");
+
+  hdr_title := ifx st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART then "Local quickstart" else (ifx st[0].setup_view == UI3D_SETUP_VIEW_CONFIRM then "Model ready" else "Model setup");
+  fo_emit_str(cur, runs, utf8_buf, ix, cy + 32.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_TITLE, hdr_title);
+  fo_emit_str(cur, runs, utf8_buf, cx + cw - 54.0, cy + 30.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Close");
+  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cx + cw - 62.0, cy + 14.0, 46.0, 24.0), UI3D_HIT_SETUP_CLOSE, 0, 9002, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close");
+
+  cur_y := cy + 54.0;
+  if st[0].setup_has_diag_error != 0 {
+    dh := diag_h - 8.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, cur_y, inner_w, dh), clip_rect = card_rect,
+      fill_color = pal.danger_wash, accent_color = pal.danger,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+    });
+    diag_clip := v4(ix + 10.0, cur_y, ix + inner_w - 166.0, cur_y + dh);
+    if st[0].setup_diag_msg_len > 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 24.0, diag_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, 0, st[0].setup_diag_msg[0..<cast(int)st[0].setup_diag_msg_len]);
+    } else {
+      fo_emit_str(cur, runs, utf8_buf, ix + 12.0, cur_y + 24.0, diag_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Provider check failed");
+    }
+    if st[0].setup_diag_details_open != 0 && st[0].setup_diag_detail_len > 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 48.0, card_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, st[0].setup_diag_detail[0..<cast(int)st[0].setup_diag_detail_len]);
+    }
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + inner_w - 156.0, cur_y + 7.0, 82.0, 26.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.danger,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 144.0, cur_y + 24.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Try again");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 156.0, cur_y + 7.0, 82.0, 26.0), UI3D_HIT_SETUP_DIAG_RETRY, 0, 9004, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Try again");
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + inner_w - 68.0, cur_y + 7.0, 60.0, 26.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 58.0, cur_y + 24.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Details");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 68.0, cur_y + 7.0, 60.0, 26.0), UI3D_HIT_SETUP_DIAG_DETAILS, 0, 9005, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Details");
+    cur_y = cur_y + diag_h;
+  }
+
+  if imp_h > 0.0 {
+    imp_buf: [40]u8;
+    ip := fo_append_str(imp_buf[..], 0, "Found ");
+    ip = fo_append_u32(imp_buf[..], ip, st[0].setup_import_sessions);
+    ip = fo_append_str(imp_buf[..], ip, " local sessions");
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 4.0, cur_y + 17.0, card_rect, pal.accent_bright, UI3D_STYLE_SANS_SMALL, 0, imp_buf[0..<ip]);
+    cur_y = cur_y + imp_h;
+  }
+
+  footer_y := cy + ch - 44.0;
+  fo_emit_setup_body(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock, pal, card_rect, ix, inner_w, cur_y, footer_y);
+}
+
+fo_emit_setup_body :: (
+  st: [] Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  out_airlock: [] InputAirlockRect,
+  pal: Ui3dPalette,
+  card_rect: V4,
+  ix: f32,
+  inner_w: f32,
+  cur_y: f32,
+  footer_y: f32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  vm := st[0].setup_view;
+  if vm == UI3D_SETUP_VIEW_CHOICE {
+    // Hero 1: OpenAgents Cloud (`Log in` PKCE + `Email code` + `Device code` · USD-only `$5.00`)
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, cur_y, inner_w, 72.0), clip_rect = card_rect,
+      fill_color = pal.primary_bg, accent_color = pal.accent_bright,
+      params = v4(10.0, 14.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.88, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 25.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_BOLD, "OpenAgents Cloud · $5.00 credit");
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 46.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Recommended cloud frontier models");
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 64.0, cur_y + 25.0, card_rect, pal.primary_ink, UI3D_STYLE_SANS_BUTTON, "Log in");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, cur_y, inner_w, 40.0), UI3D_HIT_SETUP_CLOUD_PKCE, 0, 9010, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Log in");
+
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 196.0, cur_y + 56.0, card_rect, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "Email code");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 204.0, cur_y + 40.0, 92.0, 26.0), UI3D_HIT_SETUP_MAGIC_OPEN, 0, 9014, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Email code");
+
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 98.0, cur_y + 56.0, card_rect, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "Device code");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 106.0, cur_y + 40.0, 98.0, 26.0), UI3D_HIT_SETUP_DEVICE_OPEN, 0, 9015, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Device code");
+
+    // Hero 2: Hardware-aware 1-Click Local Zeratul Quickstart
+    ly := cur_y + 82.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, ly, inner_w, 72.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = ifx st[0].setup_hw_tier == UI3D_SETUP_HW_CLOUD then pal.border else pal.info,
+      params = v4(10.0, 10.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
+    });
+    loc_cta := ifx st[0].setup_hw_tier == UI3D_SETUP_HW_CLOUD then "Browse models" else (ifx st[0].setup_hw_tier == UI3D_SETUP_HW_COMPACT then "Run compact" else "Run locally");
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, ly + 25.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_BOLD, loc_cta);
+    if st[0].setup_reusable_mib > 0 {
+      rb_buf: [32]u8;
+      rb_len := fo_format_reusable_badge(st[0].setup_reusable_mib, rb_buf[..]);
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, ly + 48.0, card_rect, pal.success, UI3D_STYLE_SANS_SMALL, 0, rb_buf[0..<cast(int)rb_len]);
+    } else if st[0].setup_device_summary_len > 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, ly + 48.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, 0, st[0].setup_device_summary[0..<cast(int)st[0].setup_device_summary_len]);
+    } else {
+      fo_emit_str(cur, runs, utf8_buf, ix + 14.0, ly + 48.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "1-click Zeratul local model stack");
+    }
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, ly, inner_w, 72.0), UI3D_HIT_SETUP_LOCAL_START, 0, 9011, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, loc_cta);
+
+    // Expandable `Other providers` (BYOK + Custom URL)
+    oy := ly + 82.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, oy, inner_w, 30.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border_subtle,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 12.0, oy + 20.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Other providers");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, oy, inner_w, 30.0), UI3D_HIT_SETUP_OTHER_TOGGLE, 0, 9016, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Other providers");
+
+    if st[0].setup_other_open != 0 {
+      provs := [6]string.["Anthropic", "OpenAI", "Google", "OpenRouter", "Fireworks", "Custom URL"];
+      pw := (inner_w - 16.0) / 3.0;
+      for pi: 0..<6 {
+        col_i := pi % 3;
+        row_i := pi / 3;
+        px := ix + cast(f32)col_i * (pw + 8.0);
+        py := oy + 38.0 + cast(f32)row_i * 32.0;
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(px, py, pw, 26.0), clip_rect = card_rect,
+          fill_color = pal.surface_base, accent_color = pal.border,
+          params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+        });
+        fo_emit_str(cur, runs, utf8_buf, px + 10.0, py + 17.5, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, provs[pi]);
+        fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(px, py, pw, 26.0), UI3D_HIT_SETUP_OTHER_PROVIDER, cast(s32)pi, cast(u64)(9050 + pi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, provs[pi]);
+      }
+    }
+
+    // Footer: `Skip for now` · `Use API key`
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, footer_y, 118.0, 32.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, footer_y + 21.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Skip for now");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, footer_y, 118.0, 32.0), UI3D_HIT_SETUP_SKIP, 0, 9012, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Skip for now");
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + inner_w - 118.0, footer_y, 118.0, 32.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.accent,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 102.0, footer_y + 21.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Use API key");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 118.0, footer_y, 118.0, 32.0), UI3D_HIT_SETUP_BYOK_OPEN, 0, 9013, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Use API key");
+    return;
+  }
+
+  if vm == UI3D_SETUP_VIEW_QUICKSTART {
+    stg := st[0].setup_job_stage;
+    stages := [3]string.["1. Engine", "2. Models", "3. Ready"];
+    sw := (inner_w - 16.0) / 3.0;
+    for si: 0..<3 {
+      sx := ix + cast(f32)si * (sw + 8.0);
+      active_s := (si == 0 && stg == UI3D_SETUP_STAGE_ENGINE) || (si == 1 && (stg == UI3D_SETUP_STAGE_MODELS || stg == UI3D_SETUP_STAGE_PAUSED)) || (si == 2 && (stg == UI3D_SETUP_STAGE_READY || stg == UI3D_SETUP_STAGE_COMPLETED));
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(sx, cur_y, sw, 26.0), clip_rect = card_rect,
+        fill_color = ifx active_s then pal.selected_wash else pal.surface_base,
+        accent_color = ifx active_s then pal.accent_bright else pal.border_subtle,
+        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+      });
+      fo_emit_str(cur, runs, utf8_buf, sx + 10.0, cur_y + 17.5, card_rect, ifx active_s then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, stages[si]);
+    }
+
+    tier_lbl := ifx st[0].setup_hw_tier == UI3D_SETUP_HW_COMPACT then "Compact Inkling tier" else "PQ4A Metal tier";
+    fo_emit_str(cur, runs, utf8_buf, ix, cur_y + 46.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, tier_lbl);
+    if st[0].setup_reusable_mib > 0 {
+      rb2: [32]u8;
+      rb2_len := fo_format_reusable_badge(st[0].setup_reusable_mib, rb2[..]);
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + inner_w - 156.0, cur_y + 46.0, card_rect, pal.success, UI3D_STYLE_SANS_SMALL, 0, rb2[0..<cast(int)rb2_len]);
+    }
+
+    // Progress track + proportional fill slab
+    track_y := cur_y + 58.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, track_y, inner_w, 8.0), clip_rect = card_rect,
+      fill_color = pal.well_sunken, accent_color = pal.border,
+      params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+    });
+    fill_w := cui3d_policy_setup_progress_w(inner_w, st[0].setup_job_percent_bps);
+    if fill_w > 0.5 {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(ix, track_y, fill_w, 8.0), clip_rect = card_rect,
+        fill_color = pal.accent_bright, accent_color = pal.accent_bright,
+        params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.90, 0.0)
+      });
+    }
+
+    st_txt := ifx stg == UI3D_SETUP_STAGE_PAUSED then "Paused" else (ifx stg == UI3D_SETUP_STAGE_READY || stg == UI3D_SETUP_STAGE_COMPLETED then "Ready" else "Downloading weights");
+    fo_emit_str(cur, runs, utf8_buf, ix, track_y + 24.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, st_txt);
+    if stg != UI3D_SETUP_STAGE_PAUSED && (st[0].setup_job_mbps_tenths > 0 || st[0].setup_job_has_eta != 0) {
+      jb_buf: [36]u8;
+      jb_len := fo_format_job_telemetry(st[0].setup_job_mbps_tenths, st[0].setup_job_has_eta, st[0].setup_job_eta_sec, jb_buf[..]);
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + inner_w - 168.0, track_y + 24.0, card_rect, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, jb_buf[0..<cast(int)jb_len]);
+    }
+
+    btn_y := track_y + 38.0;
+    pr_lbl := ifx stg == UI3D_SETUP_STAGE_PAUSED then "Resume" else "Pause";
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, btn_y, 96.0, 30.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.accent,
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 18.0, btn_y + 20.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, pr_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, btn_y, 96.0, 30.0), UI3D_HIT_SETUP_JOB_PAUSE_RES, 0, 9020, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, pr_lbl);
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + 106.0, btn_y, 124.0, 30.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border,
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 118.0, btn_y + 20.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Sideload file");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + 106.0, btn_y, 124.0, 30.0), UI3D_HIT_SETUP_SIDELOAD, 0, 9021, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Sideload file");
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + 240.0, btn_y, 84.0, 30.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border_subtle,
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 258.0, btn_y + 20.0, card_rect, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Cancel");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + 240.0, btn_y, 84.0, 30.0), UI3D_HIT_SETUP_JOB_CANCEL, 0, 9022, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Cancel");
+
+    is_done := stg == UI3D_SETUP_STAGE_READY || stg == UI3D_SETUP_STAGE_COMPLETED;
+    ft_lbl := ifx is_done then "Start chatting" else "Back";
+    ft_hit: u32 = ifx is_done then UI3D_HIT_SETUP_CONFIRM_CHAT else UI3D_HIT_SETUP_BACK;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + inner_w - 128.0, footer_y, 128.0, 32.0), clip_rect = card_rect,
+      fill_color = ifx is_done then pal.primary_bg else pal.surface_base,
+      accent_color = ifx is_done then pal.accent_bright else pal.border,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 114.0, footer_y + 21.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, ft_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 128.0, footer_y, 128.0, 32.0), ft_hit, 0, 9023, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, ft_lbl);
+    return;
+  }
+
+  if vm == UI3D_SETUP_VIEW_INLINE {
+    ik := st[0].setup_inline_kind;
+    sub_lbl := ifx ik == UI3D_SETUP_INLINE_MAGIC_EMAIL then "Send code"
+      else (ifx ik == UI3D_SETUP_INLINE_MAGIC_CODE then "Verify code"
+      else (ifx ik == UI3D_SETUP_INLINE_CUSTOM_URL then "Check URL"
+      else (ifx ik == UI3D_SETUP_INLINE_DEVICE_CODE then "Open browser" else "Save key")));
+    hint_lbl := ifx ik == UI3D_SETUP_INLINE_MAGIC_EMAIL then "Enter your email for a 6-digit login code"
+      else (ifx ik == UI3D_SETUP_INLINE_MAGIC_CODE then "Enter the 6-digit verification code"
+      else (ifx ik == UI3D_SETUP_INLINE_CUSTOM_URL then "OpenAI-compatible endpoint URL"
+      else (ifx ik == UI3D_SETUP_INLINE_DEVICE_CODE then "Approve this device code in your browser" else "Stored encrypted in local vault")));
+    fo_emit_str(cur, runs, utf8_buf, ix, cur_y + 18.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, hint_lbl);
+
+    inp_r := v4(ix, cur_y + 30.0, inner_w, 38.0);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = inp_r, clip_rect = card_rect,
+      fill_color = pal.well_sunken,
+      accent_color = ifx st[0].setup_input_focused != 0 then pal.accent_bright else pal.border,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+    });
+    if ik == UI3D_SETUP_INLINE_DEVICE_CODE {
+      if st[0].setup_device_code_len > 0 {
+        _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_r, pal.accent_bright, UI3D_STYLE_MONO_BOLD, 0, st[0].setup_device_code[0..<cast(int)st[0].setup_device_code_len]);
+      } else {
+        fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 54.0, inp_r, pal.text_secondary, UI3D_STYLE_MONO_BOLD, "Generating code...");
+      }
+    } else {
+      if st[0].setup_inline_len > 0 {
+        if ik == UI3D_SETUP_INLINE_BYOK_KEY {
+          mask_b: [32]u8;
+          mlen := ifx st[0].setup_inline_len > 32 then 32 else cast(int)st[0].setup_inline_len;
+          for mi: 0..<mlen { mask_b[mi] = '*'; }
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_primary, UI3D_STYLE_MONO_CODE, 0, mask_b[0..<mlen]);
+        } else {
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].setup_inline_buf[0..<cast(int)st[0].setup_inline_len]);
+        }
+      } else {
+        ph := ifx ik == UI3D_SETUP_INLINE_MAGIC_EMAIL then "you@domain.com" else (ifx ik == UI3D_SETUP_INLINE_MAGIC_CODE then "6-digit code" else (ifx ik == UI3D_SETUP_INLINE_CUSTOM_URL then "http://localhost:11434" else "Paste API key"));
+        fo_emit_str(cur, runs, utf8_buf, ix + 12.0, cur_y + 54.0, v4(inp_r.x, inp_r.y, inp_r.x + inp_r.z, inp_r.y + inp_r.w), pal.text_tertiary, UI3D_STYLE_SANS_BODY, ph);
+      }
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, inp_r, UI3D_HIT_SETUP_INLINE_INPUT, 0, 9030, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Setup input");
+      if st[0].setup_input_focused != 0 {
+        a_flags: u32 = GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED | (ifx ik == UI3D_SETUP_INLINE_BYOK_KEY then GPU_AIRLOCK_SECURE else cast(u32)0);
+        in_air := InputAirlockRect.{
+          x_pt = inp_r.x, y_pt = inp_r.y, w_pt = inp_r.z, h_pt = inp_r.w,
+          corner_radius_pt = 8.0, font_size_pt = 13.0, flags = a_flags, node_slot = 1
+        };
+        st[0].last_airlock = in_air;
+        if out_airlock.count >= 1 { out_airlock[0] = in_air; }
+        if hdr.count >= 1 { hdr[0].has_input_airlock = 1; hdr[0].input_airlock = in_air; }
+        cur[0].has_airlock = 1;
+      }
+    }
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, footer_y, 92.0, 32.0), clip_rect = card_rect,
+      fill_color = pal.surface_base, accent_color = pal.border,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + 28.0, footer_y + 21.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Back");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, footer_y, 92.0, 32.0), UI3D_HIT_SETUP_BACK, 0, 9031, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Back");
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix + inner_w - 124.0, footer_y, 124.0, 32.0), clip_rect = card_rect,
+      fill_color = pal.primary_bg, accent_color = pal.accent_bright,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.88, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 108.0, footer_y + 21.0, card_rect, pal.primary_ink, UI3D_STYLE_SANS_BUTTON, sub_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 124.0, footer_y, 124.0, 32.0), UI3D_HIT_SETUP_INLINE_SUBMIT, 0, 9032, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, sub_lbl);
+    return;
+  }
+
+  // `UI3D_SETUP_VIEW_CONFIRM`: Active provider/model summary + optional Hybrid Offload + `Start chatting`
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(ix, cur_y, inner_w, 44.0), clip_rect = card_rect,
+    fill_color = pal.success_wash, accent_color = pal.success,
+    params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+  });
+  if st[0].setup_custom_model_len > 0 {
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, ix + 14.0, cur_y + 27.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_BOLD, 0, st[0].setup_custom_model[0..<cast(int)st[0].setup_custom_model_len]);
+  } else {
+    ready_lbl := ifx st[0].setup_cloud_signed_in != 0 then "OpenAgents Cloud ready" else "Local Zeratul stack ready";
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 27.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_BOLD, ready_lbl);
+  }
+  if st[0].setup_both_configured != 0 {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(ix, cur_y + 54.0, inner_w, 34.0), clip_rect = card_rect,
+      fill_color = ifx st[0].setup_hybrid_offload != 0 then pal.selected_wash else pal.surface_base,
+      accent_color = ifx st[0].setup_hybrid_offload != 0 then pal.accent_bright else pal.border,
+      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.75, 0.0)
+    });
+    hyb_lbl := ifx st[0].setup_hybrid_offload != 0 then "Hybrid offload · Active" else "Hybrid offload · Off";
+    fo_emit_str(cur, runs, utf8_buf, ix + 14.0, cur_y + 76.0, card_rect, pal.text_primary, UI3D_STYLE_SANS_SMALL, hyb_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, cur_y + 54.0, inner_w, 34.0), UI3D_HIT_SETUP_CONFIRM_HYBRID, 0, 9041, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Hybrid offload");
+  }
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(ix, footer_y, 92.0, 32.0), clip_rect = card_rect,
+    fill_color = pal.surface_base, accent_color = pal.border,
+    params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+  });
+  fo_emit_str(cur, runs, utf8_buf, ix + 28.0, footer_y + 21.0, card_rect, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Back");
+  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix, footer_y, 92.0, 32.0), UI3D_HIT_SETUP_BACK, 0, 9042, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Back");
+
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(ix + inner_w - 136.0, footer_y, 136.0, 32.0), clip_rect = card_rect,
+    fill_color = pal.primary_bg, accent_color = pal.accent_bright,
+    params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.90, 0.0)
+  });
+  fo_emit_str(cur, runs, utf8_buf, ix + inner_w - 118.0, footer_y + 21.0, card_rect, pal.primary_ink, UI3D_STYLE_SANS_BUTTON, "Start chatting");
+  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(ix + inner_w - 136.0, footer_y, 136.0, 32.0), UI3D_HIT_SETUP_CONFIRM_CHAT, 0, 9040, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Start chatting");
+}
+
 // ---- Entrypoint 4: `cui3d_app_render_kernel` (`#budget(heap_allocs = 0)`) ----
 
 cui3d_app_render_kernel :: (
@@ -2515,8 +3078,9 @@ cui3d_app_render_kernel :: (
   target_cost_millis := cast(f32)(st[0].ga_cost_micros / 1000);
   st[0].ga_cost_display_millis = odometer_step_value(st[0].ga_cost_display_millis, target_cost_millis, safe_dt, st[0].reduced_motion);
   odo_anim := abs(st[0].ga_cost_display_millis - target_cost_millis) > ODOMETER_SNAP_EPS;
+  qs_active: u32 = ifx st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART && (st[0].setup_job_stage == UI3D_SETUP_STAGE_ENGINE || st[0].setup_job_stage == UI3D_SETUP_STAGE_MODELS) then 1 else 0;
 
-  animating: u32 = ifx (abs(st[0].sidebar_open_anim - sb_target) > 0.005 || abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5 || odo_anim) then 1 else 0;
+  animating: u32 = ifx (abs(st[0].sidebar_open_anim - sb_target) > 0.005 || abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5 || odo_anim || qs_active != 0) then 1 else 0;
   st[0].static_pause_eligible = cui3d_ergo_static_pause_eligible(animating, st[0].turn_running, st[0].voice_live, 0, 0);
   dirty_flags: u32 = ifx st[0].static_pause_eligible != 0 then (GPU_DIRTY_NEEDS_REDRAW | GPU_DIRTY_STATIC_PAUSE_ELIGIBLE) else GPU_DIRTY_NEEDS_REDRAW;
 
@@ -2530,6 +3094,16 @@ cui3d_app_render_kernel :: (
     fo_emit_onboarding(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, full_clip);
   } else {
     fo_emit_minimal_chat(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock, pal, full_clip);
+  }
+
+  if st[0].active_modal == UI3D_MODAL_SETUP {
+    ms_s0 := cur[0].slab_count;
+    ms_r0 := cur[0].text_run_count;
+    fo_emit_setup_sheet(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, out_airlock, pal, full_clip);
+    fo_tag_overlay_range(slabs, runs, ms_s0, cur[0].slab_count, ms_r0, cur[0].text_run_count, -1);
+  } else {
+    st[0].setup_occluded_bg = 0;
+    st[0].setup_occluded_bg_runs = 0;
   }
 
   // Snapshot hits back into `st[0].last_hits` for zero-alloc reverse-order hit-testing on next input
@@ -2647,4 +3221,45 @@ cui3d_app_render_kernel :: (
   _ := cui3d_app_step_onboarding(st[..]);
   cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
   #assert cur[0].slab_count >= 8 && cur[0].text_run_count >= 10 && cur[0].hit_count >= 2;
+
+  // 4. #15122 ProviderSetupSheet Pass-3 background occlusion, airlock zeroing/repositioning & 3-theme support
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+  // Empty-state hero text sits at center (`y ~ 284`) directly behind the 540px modal -> occluded!
+  st[0].active_modal = UI3D_MODAL_SETUP;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 2;
+
+  // Multi-message transcript spanning behind the centered 540px modal across all 3 themes
+  t_usr := [3]u8.['Y','o','u'];
+  b_usr := [18]u8.['B','a','c','k','g','r','o','u','n','d',' ','m','e','s','s','a','g','e'];
+  for mi: 0..<6 {
+    _ := cui3d_app_append_msg(st[..], UI3D_MSG_USER, t_usr[..], b_usr[..], 0, 0, 0);
+  }
+  for th: 0..<3 {
+    st[0].theme_code = cast(u32)th;
+    st[0].active_modal = UI3D_MODAL_SETUP;
+    st[0].setup_view = UI3D_SETUP_VIEW_CHOICE;
+    st[0].setup_reusable_mib = 4096;
+    cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+    #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 2;
+    // Composer airlock must be zeroed while Choice modal covers composer
+    #assert cur[0].has_airlock == 0 && air[0].w_pt == 0.0 && air[0].flags == 0;
+  }
+
+  // Inline BYOK key input moves `out_airlock` to inline box with `GPU_AIRLOCK_SECURE`
+  st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+  st[0].setup_inline_kind = UI3D_SETUP_INLINE_BYOK_KEY;
+  st[0].setup_input_focused = 1;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert cur[0].has_airlock == 1 && air[0].w_pt == 500.0 && (air[0].flags & GPU_AIRLOCK_SECURE) != 0;
+
+  // QuickstartRail emits progress bar & marks animating (`static_pause_eligible == 0`) during `models` stage
+  st[0].setup_view = UI3D_SETUP_VIEW_QUICKSTART;
+  st[0].setup_job_stage = UI3D_SETUP_STAGE_MODELS;
+  st[0].setup_job_percent_bps = 5000;
+  st[0].setup_job_mbps_tenths = 1420;
+  st[0].setup_job_has_eta = 1;
+  st[0].setup_job_eta_sec = 9;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert st[0].static_pause_eligible == 0 && cur[0].has_airlock == 0;
 }

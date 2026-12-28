@@ -1,14 +1,4 @@
-import {
-  parseTeamCreditAccountId,
-  type RawCreditGrantRecord,
-  resolveBillingAccountId,
-  STARTER_CREDIT_MICROS,
-  STARTER_GRANT_TYPE,
-  starterGitHubGrantId,
-  teamCreditAccountId,
-  utcDayStartMs
-} from "@openagentsinc/shared/credits.ts"
-import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import type { RawCreditGrantRecord } from "@openagentsinc/shared/credits.ts"
 import {
   Db,
   type DbApi,
@@ -28,22 +18,26 @@ import {
   type ReserveCreditsResult,
   type SettleReservationResult
 } from "./domains/d1-accounts-billing/index.ts"
-import {
-  recordCreditDebitInExplorer,
-  recordCreditGrantInExplorer
-} from "./explorer/explorerChannel1Hooks.ts"
+import type { TreasuryAllocationPolicyConfig } from "./explorer/explorerChannel1Hooks.ts"
 import {
   ExplorerLedgerService,
   type ExplorerLedgerServiceApi
 } from "./explorer/ExplorerLedgerService.ts"
 import {
+  createConvexCreditLedgerWithSubscriptions,
+  type CreditSubscriptionRpcTransport
+} from "./lib/creditSubscriptionConvexAdapter.ts"
+import { makeEffuseCreditLedgerWithSubscriptions } from "./lib/creditSubscriptionEffuseAdapter.ts"
+import {
   buildPublicCreditStatus,
-  emptyAccountCreditSummary as emptySummary,
   isHeliumFreePromoEnabled,
   resolveHeliumDailyNetworkCapMicros,
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
+  type AccountSubscriptionRecord,
+  type ApplySubscriptionWebhookResult,
+  type AutoTopUpTriggerEvent,
   type BumpStarterCreditsAccountResult,
   type BumpStarterCreditsResult,
   type ClaimGitHubStarterResult,
@@ -65,6 +59,9 @@ export {
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
+  type AccountSubscriptionRecord,
+  type ApplySubscriptionWebhookResult,
+  type AutoTopUpTriggerEvent,
   type BumpStarterCreditsAccountResult,
   type BumpStarterCreditsResult,
   type ClaimGitHubStarterResult,
@@ -97,17 +94,9 @@ export interface CreditLedgerEffuseDbOptions {
   readonly maxStarterClaims?: number | undefined
   readonly requireExistingTeam?: boolean | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+  readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
+  readonly onAutoTopUp?: ((event: AutoTopUpTriggerEvent) => void) | undefined
 }
-
-const logAndRecoverDbError = <A>(
-  scope: string,
-  fallback: () => A
-) =>
-  (err: unknown): Effect.Effect<A> =>
-    Effect.sync(() => {
-      recordNonFatalError(scope, err)
-      return fallback()
-    })
 
 export class CreditLedgerService extends Context.Service<
   CreditLedgerService,
@@ -128,328 +117,37 @@ export class CreditLedgerService extends Context.Service<
       maxStarterClaims: opts.maxStarterClaims,
       requireExistingTeam: opts.requireExistingTeam ?? mode !== "memory"
     })
-
-    const loadProfileOrUndefined = (accountId: string) =>
-      accountsRepo
-        .getAccountProfile(accountId)
-        .pipe(Effect.map((p) => p ?? undefined), Effect.orElseSucceed(() => undefined))
-
-    return {
+    return makeEffuseCreditLedgerWithSubscriptions({
       mode,
-      enforceBalance: creditsRepo.enforceBalance,
-      maxStarterClaims: creditsRepo.maxStarterClaims,
-      subscribeBalanceChanges: creditsRepo.subscribeBalanceChanges,
-      accounts: accountsRepo,
-
-      getAccountSummary: (accountId, nowMs) =>
-        creditsRepo
-          .getAccountSummary(accountId, nowMs)
-          .pipe(
-            Effect.catch(
-              logAndRecoverDbError("CreditLedgerService.getAccountSummary", () =>
-                emptySummary(accountId, creditsRepo.maxStarterClaims)
-              )
-            )
-          ),
-
-      checkGitHubClaimed: (githubUserId) =>
-        creditsRepo
-          .checkGitHubClaimed(githubUserId)
-          .pipe(
-            Effect.catch(
-              logAndRecoverDbError("CreditLedgerService.checkGitHubClaimed", () => ({
-                claimed: false,
-                claimedByAccountId: null,
-                githubLogin: null
-              }))
-            )
-          ),
-
-      claimGitHubStarter: (input) =>
-        creditsRepo.claimGitHubStarter(input).pipe(
-          Effect.tap((res) =>
-            res.ok && !res.alreadyClaimedBySelf
-              ? loadProfileOrUndefined(input.accountId.trim()).pipe(
-                  Effect.flatMap((profile) =>
-                    recordCreditGrantInExplorer(opts.explorerLedger, {
-                      entryId: `cr_${starterGitHubGrantId(input.githubUserId.trim())}`,
-                      accountId: input.accountId.trim(),
-                      amountMicros: STARTER_CREDIT_MICROS,
-                      grantType: STARTER_GRANT_TYPE,
-                      reason: STARTER_GRANT_TYPE,
-                      nowMs: input.nowMs ?? res.status.updatedMs,
-                      profile
-                    })
-                  )
-                )
-              : Effect.void
-          ),
-          Effect.catch((err) =>
-            Effect.sync(() => {
-              recordNonFatalError("CreditLedgerService.claimGitHubStarter", err)
-              return {
-                ok: false,
-                alreadyClaimedBySelf: false,
-                code: "ledger_unavailable",
-                message: err instanceof Error ? err.message : String(err),
-                status: emptySummary(input.accountId, creditsRepo.maxStarterClaims)
-              } satisfies ClaimGitHubStarterResult
-            })
-          )
-        ),
-
-      bumpStarterCreditsTo100: (input) =>
-        creditsRepo.bumpStarterCreditsTo100(input).pipe(
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.bumpStarterCreditsTo100", () => ({
-              dryRun: input?.dryRun === true,
-              totalStarterGrants: 0,
-              upgradedCount: 0,
-              alreadyAtTargetCount: 0,
-              totalDeltaMicros: 0,
-              upgradedAccounts: []
-            }))
-          )
-        ),
-
-      grantCredits: (input) =>
-        creditsRepo.grantCredits(input).pipe(
-          Effect.tap((res) => {
-            if (!res.ok || res.alreadyGranted || res.amountMicros <= 0) return Effect.void
-            const billingId = resolveBillingAccountId(input.accountId, input.teamId)
-            return loadProfileOrUndefined(billingId).pipe(
-              Effect.flatMap((profile) =>
-                recordCreditGrantInExplorer(opts.explorerLedger, {
-                  entryId: `cr_${res.grantId}`,
-                  accountId: billingId,
-                  amountMicros: res.amountMicros,
-                  grantType: input.grantType?.trim() || "manual_grant",
-                  reason: input.reason?.trim() || input.grantType?.trim() || "manual_grant",
-                  nowMs: input.nowMs ?? res.status.updatedMs,
-                  profile
-                })
-              )
-            )
-          }),
-          Effect.catch((err) =>
-            Effect.sync(() => {
-              recordNonFatalError("CreditLedgerService.grantCredits", err)
-              return {
-                ok: false,
-                alreadyGranted: false,
-                grantId: input.grantId,
-                amountMicros: input.amountMicros,
-                expiresAtMs: input.expiresAtMs,
-                code: "ledger_unavailable",
-                message: err instanceof Error ? err.message : String(err),
-                status: emptySummary(input.accountId, creditsRepo.maxStarterClaims)
-              } satisfies GrantCreditsResult
-            })
-          )
-        ),
-
-      grantTeamCredits: (input) =>
-        creditsRepo.grantTeamCredits(input).pipe(
-          Effect.tap((res) => {
-            if (!res.ok || res.alreadyGranted || res.amountMicros <= 0) return Effect.void
-            const billingId = teamCreditAccountId(res.teamId)
-            return loadProfileOrUndefined(billingId).pipe(
-              Effect.flatMap((profile) =>
-                recordCreditGrantInExplorer(opts.explorerLedger, {
-                  entryId: `cr_${res.grantId}`,
-                  accountId: billingId,
-                  amountMicros: res.amountMicros,
-                  grantType: input.grantType?.trim() || "team_grant",
-                  reason: input.reason?.trim() || input.grantType?.trim() || "team_grant",
-                  nowMs: input.nowMs ?? res.status.updatedMs,
-                  profile
-                })
-              )
-            )
-          }),
-          Effect.catch((err) =>
-            Effect.sync(() => {
-              recordNonFatalError("CreditLedgerService.grantTeamCredits", err)
-              return {
-                ok: false,
-                alreadyGranted: false,
-                teamId: input.teamId,
-                teamName: null,
-                grantId: input.grantId,
-                amountMicros: input.amountMicros,
-                expiresAtMs: input.expiresAtMs,
-                code: "ledger_unavailable",
-                message: err instanceof Error ? err.message : String(err),
-                status: emptySummary(
-                  teamCreditAccountId(input.teamId.trim()),
-                  creditsRepo.maxStarterClaims
-                )
-              } satisfies GrantTeamCreditsResult
-            })
-          )
-        ),
-
-      deduct: (input) =>
-        creditsRepo.deduct(input).pipe(
-          Effect.tap((res) => {
-            if (!res.ok || res.alreadyDeducted || res.deductedMicros <= 0) return Effect.void
-            const resolvedTeamId =
-              (input.teamId ?? "").trim() || (parseTeamCreditAccountId(input.accountId) ?? "")
-            const billingId = resolveBillingAccountId(
-              input.accountId,
-              resolvedTeamId || undefined
-            )
-            const cleanKey = input.idempotencyKey?.trim() ?? ""
-            const entryId =
-              cleanKey.length > 0
-                ? `debit:${billingId}:${cleanKey}`
-                : `debit:${billingId}:${input.turnId || input.reason}:${input.nowMs ?? 0}`
-            const safeInt = (v: number | undefined): number =>
-              typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
-            return loadProfileOrUndefined(billingId).pipe(
-              Effect.flatMap((profile) =>
-                recordCreditDebitInExplorer(opts.explorerLedger, {
-                  entryId,
-                  accountId: billingId,
-                  amountMicros: res.deductedMicros,
-                  model: input.model?.trim() || null,
-                  reason: input.reason,
-                  inputTokens: safeInt(input.inputTokens),
-                  outputTokens: safeInt(input.outputTokens) + safeInt(input.reasoningTokens),
-                  cachedTokens: safeInt(input.cachedTokens),
-                  nowMs: input.nowMs ?? 0,
-                  profile
-                })
-              )
-            )
-          }),
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.deduct", () => ({
-              ok: false,
-              deductedMicros: 0,
-              balanceUsdMicros: 0,
-              nearestExpiryMs: null
-            }))
-          )
-        ),
-
-      reserveCredits: creditsRepo.reserveCredits,
-      settleReservation: creditsRepo.settleReservation,
-      refundCredits: creditsRepo.refundCredits,
-
-      listGrants: (accountId) =>
-        creditsRepo
-          .listGrants(accountId)
-          .pipe(
-            Effect.catch(
-              logAndRecoverDbError(
-                "CreditLedgerService.listGrants",
-                (): ReadonlyArray<RawCreditGrantRecord> => []
-              )
-            )
-          ),
-
-      listLedgerEntries: (accountId, listOpts) =>
-        creditsRepo
-          .listLedgerEntries(accountId, listOpts)
-          .pipe(
-            Effect.catch(
-              logAndRecoverDbError("CreditLedgerService.listLedgerEntries", () => ({
-                accountId: accountId.trim(),
-                entries: [],
-                hasMore: false,
-                nextBeforeMs: null
-              }))
-            )
-          ),
-
-      getUsageSummary: (accountId, nowMs, timeZone) =>
-        creditsRepo.getUsageSummary(accountId, nowMs, timeZone).pipe(
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.getUsageSummary", () => ({
-              todayTokens: 0,
-              todayInputTokens: 0,
-              todayOutputTokens: 0,
-              todayCachedTokens: 0,
-              todayReasoningTokens: 0,
-              todayUsdMicros: 0,
-              monthUsdMicros: 0,
-              lifetimeTokens: 0,
-              lifetimeInputTokens: 0,
-              lifetimeOutputTokens: 0,
-              lifetimeCachedTokens: 0,
-              lifetimeReasoningTokens: 0,
-              lifetimeRequests: 0,
-              lifetimeUsdMicros: 0,
-              hourlySeries: [],
-              dailySeries: []
-            }))
-          )
-        ),
-
-      getNetworkUsageSummary: (nowMs, timeZone) =>
-        creditsRepo.getNetworkUsageSummary(nowMs, timeZone).pipe(
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.getNetworkUsageSummary", () => ({
-              todayTokens: 0,
-              todayInputTokens: 0,
-              todayOutputTokens: 0,
-              todayCachedTokens: 0,
-              todayReasoningTokens: 0,
-              todayUsdMicros: 0,
-              monthUsdMicros: 0,
-              lifetimeTokens: 0,
-              lifetimeInputTokens: 0,
-              lifetimeOutputTokens: 0,
-              lifetimeCachedTokens: 0,
-              lifetimeReasoningTokens: 0,
-              lifetimeRequests: 0,
-              lifetimeUsdMicros: 0,
-              activeAccounts: 0,
-              hourlySeries: [],
-              dailySeries: []
-            }))
-          )
-        ),
-
-      getModelDailyNetworkSpend: (model, nowMs) =>
-        creditsRepo.getModelDailyNetworkSpend(model, nowMs).pipe(
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.getModelDailyNetworkSpend", () => ({
-              model: model.trim().toLowerCase(),
-              dayStartMs: utcDayStartMs(nowMs ?? Date.now()),
-              spendUsdMicros: 0,
-              requests: 0
-            }))
-          )
-        ),
-
-      getAccountProfile: (accountId) =>
-        accountsRepo
-          .getAccountProfile(accountId)
-          .pipe(
-            Effect.catch(
-              logAndRecoverDbError("CreditLedgerService.getAccountProfile", () => null)
-            )
-          ),
-
-      updateAccountProfile: (input) =>
-        accountsRepo.updateAccountProfile(input).pipe(
-          Effect.catch(
-            logAndRecoverDbError("CreditLedgerService.updateAccountProfile", () => ({
-              accountId: input.accountId,
-              updatedMs: input.updatedMs ?? 0
-            }))
-          )
-        )
-    }
+      accountsRepo,
+      creditsRepo,
+      explorerLedger: opts.explorerLedger,
+      treasuryPolicy: opts.treasuryPolicy,
+      onAutoTopUp: opts.onAutoTopUp
+    })
   }
+
+  static readonly makeConvex = (
+    rpc: CreditSubscriptionRpcTransport,
+    opts?: {
+      readonly enforceBalance?: boolean | undefined
+      readonly maxStarterClaims?: number | undefined
+      readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+      readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
+    }
+  ): CreditLedgerServiceApi =>
+    createConvexCreditLedgerWithSubscriptions(rpc, {
+      ...opts,
+      defaultStarterMaxClaims: resolveStarterMaxClaims()
+    })
 
   static readonly makeMemory = (opts?: {
     readonly enforceBalance?: boolean | undefined
     readonly maxStarterClaims?: number | undefined
     readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
     readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+    readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
+    readonly onAutoTopUp?: ((event: AutoTopUpTriggerEvent) => void) | undefined
     readonly liveQueryInvalidator?: LiveQueryInvalidatorApi | undefined
   }): EffuseCreditLedgerServiceApi => {
     const initialGrants = opts?.initialGrants
@@ -471,6 +169,8 @@ export class CreditLedgerService extends Context.Service<
       enforceBalance: opts?.enforceBalance,
       maxStarterClaims: opts?.maxStarterClaims,
       explorerLedger: opts?.explorerLedger,
+      treasuryPolicy: opts?.treasuryPolicy,
+      onAutoTopUp: opts?.onAutoTopUp,
       liveQueryInvalidator: opts?.liveQueryInvalidator
     })
   }
@@ -480,6 +180,8 @@ export class CreditLedgerService extends Context.Service<
     readonly maxStarterClaims?: number | undefined
     readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
     readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+    readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
+    readonly onAutoTopUp?: ((event: AutoTopUpTriggerEvent) => void) | undefined
   }): Layer.Layer<CreditLedgerService> =>
     Layer.sync(CreditLedgerService, () => CreditLedgerService.makeMemory(opts))
 
@@ -487,6 +189,7 @@ export class CreditLedgerService extends Context.Service<
     readonly enforceBalance?: boolean | undefined
     readonly maxStarterClaims?: number | undefined
     readonly requireExistingTeam?: boolean | undefined
+    readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
   }): Layer.Layer<CreditLedgerService, never, Db> =>
     Layer.effect(
       CreditLedgerService,
@@ -502,7 +205,8 @@ export class CreditLedgerService extends Context.Service<
           explorerLedger: explorerOpt._tag === "Some" ? explorerOpt.value : undefined,
           enforceBalance: opts?.enforceBalance,
           maxStarterClaims: opts?.maxStarterClaims,
-          requireExistingTeam: opts?.requireExistingTeam
+          requireExistingTeam: opts?.requireExistingTeam,
+          treasuryPolicy: opts?.treasuryPolicy
         })
       })
     )

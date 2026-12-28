@@ -27,14 +27,20 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import * as Schema from "effect/Schema"
 import { Auth, AuthError } from "../Auth.ts"
 import {
-  ConvexAdminClient,
-  resolveConvexAdminEnv,
-  type ConvexAdminClientApi
-} from "../ConvexAdminClient.ts"
-import {
   ExplorerLedgerService,
   type ExplorerLedgerServiceApi
 } from "../explorer/ExplorerLedgerService.ts"
+
+export interface BugReportFaultStoreRpc {
+  readonly query: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown> | undefined
+  ) => Effect.Effect<T, unknown>
+  readonly mutation: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown> | undefined
+  ) => Effect.Effect<T, unknown>
+}
 import {
   deriveEarnSettlementUuidV5,
   EARN_LANE_TREASURY_POOLS,
@@ -151,7 +157,7 @@ export interface SandboxCleanRoomExecRequest {
 }
 
 export interface EarnBugReportServiceOptions {
-  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly convexAdmin?: BugReportFaultStoreRpc | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   readonly hardNegativesPath?: string | undefined
   readonly maxFaultSigEntries?: number | undefined
@@ -803,12 +809,10 @@ export class EarnBugReportService extends Context.Service<
   static readonly layerFromEnv: Layer.Layer<EarnBugReportService> = Layer.effect(
     EarnBugReportService,
     Effect.gen(function* () {
-      const convexEnv = resolveConvexAdminEnv()
       const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
       const workerOpt = yield* Effect.serviceOption(WorkerBackend)
       void workerOpt
       return yield* makeEarnBugReportService({
-        ...(convexEnv !== null ? { convexAdmin: ConvexAdminClient.make(convexEnv) } : {}),
         ...(explorerOpt._tag === "Some" ? { explorerLedger: explorerOpt.value } : {})
       })
     })

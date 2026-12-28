@@ -3,10 +3,13 @@
  */
 import {
   AGENT_GITHUB_GRANT_TYPE,
+  type CreditBucketKind,
   evaluateGitHubAccountAge,
+  isNonExpiringGrant,
   isStarterGrantType,
   LEGACY_STARTER_100_GRANT_TYPE,
   LEGACY_STARTER_GRANT_TYPE,
+  PAYG_NEVER_EXPIRES_AT_MS,
   parseTeamCreditAccountId,
   resolveBillingAccountId,
   STARTER_CREDIT_EXPIRY_MS,
@@ -62,6 +65,7 @@ export function makeD1CreditsRepository(options: {
   const ctx = makeCreditsSqlContext(options)
   const { db, q, grantsSql, ledgerSql, teamsSql } = ctx
   let localLedgerSeq = 0
+  const grantBucketOverrides = new Map<string, CreditBucketKind>()
 
   const getAccountSummaryImpl = (
     accountId: string,
@@ -92,8 +96,13 @@ export function makeD1CreditsRepository(options: {
           : input.accountId.trim()
       const cleanGrantId = input.grantId.trim()
       const micros = Number.isFinite(input.amountMicros) ? Math.trunc(input.amountMicros) : 0
-      const expiry = Number.isFinite(input.expiresAtMs) ? Math.trunc(input.expiresAtMs) : 0
+      const rawExpiry = Number.isFinite(input.expiresAtMs) ? Math.trunc(input.expiresAtMs) : 0
       const cleanType = (input.grantType ?? "").trim() || "manual_grant"
+      const expiry =
+        rawExpiry <= 0 &&
+        (input.bucket === "payg" || isNonExpiringGrant({ grantType: cleanType, expiresAtMs: rawExpiry }))
+          ? PAYG_NEVER_EXPIRES_AT_MS
+          : rawExpiry
       const cleanReason = (input.reason ?? "").trim() || cleanType
       const cleanGhId = (input.githubUserId ?? "").trim()
       const cleanGhLogin = (input.githubLogin ?? "").trim()
@@ -244,6 +253,9 @@ export function makeD1CreditsRepository(options: {
             updatedMs: nowMs
           }
 
+          if (input.bucket !== undefined) {
+            grantBucketOverrides.set(cleanGrantId, input.bucket)
+          }
           yield* ctx.writeGrantRow(insertedGrant._id, nowMs, insertedGrant, nowMs)
           const nextGrants = [...acctGrants, insertedGrant]
           const synced = yield* ctx.syncAccountBalanceInTx(
@@ -663,7 +675,13 @@ export function makeD1CreditsRepository(options: {
         const cleanTeamId = input.teamId.trim()
         const cleanGrantId = input.grantId.trim()
         const micros = Number.isFinite(input.amountMicros) ? Math.trunc(input.amountMicros) : 0
-        const expiry = Number.isFinite(input.expiresAtMs) ? Math.trunc(input.expiresAtMs) : 0
+        const rawExpiry = Number.isFinite(input.expiresAtMs) ? Math.trunc(input.expiresAtMs) : 0
+        const cleanType = (input.grantType ?? "").trim() || "team_grant"
+        const expiry =
+          rawExpiry <= 0 &&
+          (input.bucket === "payg" || isNonExpiringGrant({ grantType: cleanType, expiresAtMs: rawExpiry }))
+            ? PAYG_NEVER_EXPIRES_AT_MS
+            : rawExpiry
 
         if (!cleanTeamId || !cleanGrantId || micros <= 0 || expiry <= nowMs) {
           const cleanAccount = cleanTeamId.length > 0 ? teamCreditAccountId(cleanTeamId) : ""
@@ -824,7 +842,13 @@ export function makeD1CreditsRepository(options: {
               existingBal,
               requested,
               nowMs,
-              input.model
+              input.model,
+              {
+                skipSubscriptionBucket: input.skipSubscriptionBucket,
+                skipPaygBucket: input.skipPaygBucket,
+                onlySubscriptionBucket: input.onlySubscriptionBucket,
+                bucketOverrides: grantBucketOverrides
+              }
             )
             const synced = yield* ctx.syncAccountBalanceInTx(
               billingAccountId,
@@ -893,6 +917,7 @@ export function makeD1CreditsRepository(options: {
             return {
               ok: true,
               deductedMicros: drained.deductedMicros,
+              debitedByBucket: drained.debitedByBucket,
               alreadyDeducted: false,
               balanceUsdMicros: synced.summary.balanceUsdMicros,
               nearestExpiryMs: synced.summary.nearestExpiryMs
@@ -907,7 +932,10 @@ export function makeD1CreditsRepository(options: {
     listGrants: (accountId) =>
       ctx.readAccountGrants(accountId.trim()).pipe(
         Effect.map((rows) =>
-          rows.map(({ _id: _unusedId, _creationTime: _unusedCreated, ...rest }) => rest)
+          rows.map(({ _id: _unusedId, _creationTime: _unusedCreated, ...rest }) => {
+            const override = grantBucketOverrides.get(rest.grantId)
+            return override !== undefined ? { ...rest, bucket: override } : rest
+          })
         )
       ),
 

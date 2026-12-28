@@ -56,6 +56,9 @@ _Static_assert(offsetof(cui3d_rewind_sample_t, rect) == offsetof(coax_t_RewindSa
 _Static_assert(sizeof(cui3d_rewind_ring_header_t) == 24, "cui3d_rewind_ring_header_t == 24 B");
 _Static_assert(sizeof(coax_t_RewindRingHeader) == 24, "coax_t_RewindRingHeader == 24 B");
 _Static_assert(offsetof(cui3d_rewind_ring_header_t, digest_hi) == offsetof(coax_t_RewindRingHeader, digest_hi), "RewindRingHeader.digest_hi offset");
+_Static_assert(sizeof(cui3d_setup_snapshot_t) == 64, "cui3d_setup_snapshot_t == 64 B");
+_Static_assert(sizeof(coax_t_Ui3dSetupSnapshot) == 64, "coax_t_Ui3dSetupSnapshot == 64 B");
+_Static_assert(offsetof(cui3d_setup_snapshot_t, occluded_bg) == offsetof(coax_t_Ui3dSetupSnapshot, occluded_bg), "Ui3dSetupSnapshot.occluded_bg offset");
 
 struct cui3d_app_state_s {
     coax_t_Ui3dAppState inner;
@@ -154,6 +157,15 @@ cui3d_app_snapshot_t cui3d_app_get_snapshot(const cui3d_app_state_t *state) {
     if (!state) return out;
     coax_rv_t_Ui3dAppState sv = {&state->inner, 1};
     coax_t_Ui3dAppSnapshot s = cui3d_desktop_app_snapshot(sv);
+    memcpy(&out, &s, sizeof(out));
+    return out;
+}
+
+cui3d_setup_snapshot_t cui3d_app_get_setup_snapshot(const cui3d_app_state_t *state) {
+    cui3d_setup_snapshot_t out = {0};
+    if (!state) return out;
+    coax_rv_t_Ui3dAppState sv = {&state->inner, 1};
+    coax_t_Ui3dSetupSnapshot s = cui3d_desktop_app_setup_snapshot(sv);
     memcpy(&out, &s, sizeof(out));
     return out;
 }

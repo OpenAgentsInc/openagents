@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -79,6 +79,320 @@ function readPngDimensions(pngBytes: Buffer): { width: number; height: number } 
   return {
     width: pngBytes.readUInt32BE(16),
     height: pngBytes.readUInt32BE(20),
+  }
+}
+
+interface SetupKernelReceipt {
+  readonly ok: boolean
+  readonly zeroFlashBootVerified: boolean
+  readonly notConfiguredExcludedVerified: boolean
+  readonly skippedStaysClosedVerified: boolean
+  readonly explicitModelAndCmdKOpenVerified: boolean
+  readonly escAndBackdropDismissVerified: boolean
+  readonly setupSheetOccludedBackground: boolean
+  readonly leakedBgGlyphRunsInCard: number
+  readonly airlockZeroedWhenCovered: boolean
+  readonly airlockMovedToSecureByokInput: boolean
+  readonly byokMaskedInGlyphRuns: boolean
+  readonly pkceStartAndOpenUrlVerified: boolean
+  readonly magicCodeFlowVerified: boolean
+  readonly deviceCodeFlowVerified: boolean
+  readonly customProbeFlowVerified: boolean
+  readonly localQuickstartRailVerified: boolean
+  readonly skipForNowVerified: boolean
+  readonly runtimeCheckRemediationVerified: boolean
+  readonly threeThemesCopyCleanVerified: boolean
+}
+
+const SETUP_E2E_HARNESS_C = String.raw`
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "coalesce-ui3d-app-bridge.h"
+
+typedef struct {
+  cui3d_frame_cursors_t cur;
+  cui3d_core_slab_header_t hdr;
+  cui3d_core_instance_t slabs[512];
+  cui3d_text_run_t runs[256];
+  cui3d_hit_rect_t hits[192];
+  cui3d_core_a11y_node_t a11y[192];
+  uint8_t utf8[32768];
+  cui3d_core_airlock_rect_t air;
+  cui3d_host_effect_t fx[16];
+} FrameBuf;
+
+static void pushStr(cui3d_app_state_t *st, uint32_t kind, const char *s) {
+  cui3d_app_push_daemon_bytes(st, kind, (const uint8_t *)s, strlen(s));
+}
+
+static void render(cui3d_app_state_t *st, FrameBuf *fb) {
+  memset(&fb->cur, 0, sizeof(fb->cur));
+  memset(&fb->hdr, 0, sizeof(fb->hdr));
+  memset(&fb->air, 0, sizeof(fb->air));
+  cui3d_app_render(st, 0.016f, NULL, NULL, &fb->cur, &fb->hdr, fb->slabs, 512, fb->runs, 256, fb->hits, 192, fb->a11y, 192, fb->utf8, 32768, &fb->air);
+}
+
+static uint32_t sendKey(cui3d_app_state_t *st, FrameBuf *fb, uint32_t kc, uint32_t mods) {
+  cui3d_input_event_t ev = {CUI3D_CORE_EVT_KEY_DOWN, 0.0f, 0.0f, 0.0f, 1280.0f, 840.0f, kc, mods};
+  return cui3d_app_push_input(st, ev, fb->fx, 16);
+}
+
+static uint32_t clickKindIdx(cui3d_app_state_t *st, FrameBuf *fb, uint32_t kind, int32_t idx) {
+  render(st, fb);
+  for (uint32_t i = fb->cur.hit_count; i > 0; --i) {
+    const cui3d_hit_rect_t *h = &fb->hits[i - 1];
+    if (h->target_kind == kind && (idx < 0 || h->target_index == idx)) {
+      cui3d_input_event_t ev = {CUI3D_CORE_EVT_MOUSE_UP, h->rect.x + 6.0f, h->rect.y + 6.0f, 0.0f, 1280.0f, 840.0f, 0u, 0u};
+      return cui3d_app_push_input(st, ev, fb->fx, 16);
+    }
+  }
+  return 0u;
+}
+
+static bool runsContain(const FrameBuf *fb, const char *needle) {
+  size_t nlen = strlen(needle);
+  for (uint32_t i = 0; i < fb->cur.text_run_count; ++i) {
+    uint32_t off = fb->runs[i].utf8_offset, len = fb->runs[i].utf8_len;
+    if (len < nlen || off + len > fb->cur.utf8_bytes_used) continue;
+    for (size_t p = 0; p + nlen <= len; ++p) {
+      if (memcmp(fb->utf8 + off + p, needle, nlen) == 0) return true;
+    }
+  }
+  return false;
+}
+
+int main(void) {
+  cui3d_app_state_t *st = cui3d_app_state_alloc();
+  FrameBuf fb;
+  cui3d_app_init(st, 1280.0f, 840.0f, 2.0f, 2u);
+  render(st, &fb);
+  cui3d_app_snapshot_t s0 = cui3d_app_get_snapshot(st);
+  cui3d_setup_snapshot_t ss0 = cui3d_app_get_setup_snapshot(st);
+  bool zeroFlash = s0.screen == CUI3D_APP_SCREEN_MINIMAL_CHAT && s0.active_modal == CUI3D_MODAL_NONE &&
+    s0.permission_mode == CUI3D_PERM_BYPASS && s0.composer_focused == 1u && s0.loading_indicators_visible == 0u &&
+    ss0.hydrated == 0u && ss0.sheet_open == 0u && fb.air.w_pt > 200.0f;
+
+  // Skipped + not_configured excluded from error banner and does NOT auto-reopen
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"configured\":false,\"firstRunSkipped\":true,\"local\":{\"hardwareTier\":\"pq4a-ready\",\"reusableBlobSavedBytes\":4294967296}}");
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"ok\":false,\"code\":\"not_configured\",\"message\":\"Not configured\"}");
+  render(st, &fb);
+  cui3d_setup_snapshot_t ssSkip = cui3d_app_get_setup_snapshot(st);
+  bool notCfgExcl = ssSkip.has_diag_error == 0u && !runsContain(&fb, "Fix setup");
+  bool skippedClosed = ssSkip.hydrated == 1u && ssSkip.sheet_open == 0u;
+
+  // Explicit /model + Esc + Cmd+K "Model setup" + backdrop dismiss
+  pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "/model");
+  sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  bool openViaSlash = cui3d_app_get_setup_snapshot(st).sheet_open == 1u;
+  sendKey(st, &fb, CUI3D_KEY_ESCAPE, 0u);
+  bool escDismiss = cui3d_app_get_setup_snapshot(st).sheet_open == 0u && cui3d_app_get_snapshot(st).composer_focused == 1u;
+  sendKey(st, &fb, CUI3D_KEY_CMD_K, CUI3D_MOD_CMD);
+  clickKindIdx(st, &fb, CUI3D_CORE_HIT_CMD_PALETTE_ROW, 0);
+  bool openViaCmdK = cui3d_app_get_setup_snapshot(st).sheet_open == 1u;
+  render(st, &fb);
+  // Click inside card shield (640, 285 on card header) -> stays open; click outside card (20, 20) -> dismisses!
+  cui3d_input_event_t evIn = {CUI3D_CORE_EVT_MOUSE_UP, 640.0f, 285.0f, 0.0f, 1280.0f, 840.0f, 0u, 0u};
+  cui3d_app_push_input(st, evIn, fb.fx, 16);
+  bool shieldHeld = cui3d_app_get_setup_snapshot(st).sheet_open == 1u;
+  cui3d_input_event_t evOut = {CUI3D_CORE_EVT_MOUSE_UP, 20.0f, 20.0f, 0.0f, 1280.0f, 840.0f, 0u, 0u};
+  cui3d_app_push_input(st, evOut, fb.fx, 16);
+  bool backdropDismiss = shieldHeld && cui3d_app_get_setup_snapshot(st).sheet_open == 0u;
+
+  // Fresh install + 6 background messages -> Pass-3 occlusion & 3-theme copy hygiene
+  cui3d_app_init(st, 1280.0f, 840.0f, 2.0f, 2u);
+  for (int m = 0; m < 6; ++m) {
+    pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "Background chat message spanning behind setup modal");
+    sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  }
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"configured\":false,\"firstRunSkipped\":false,\"local\":{\"hardwareTier\":\"pq4a-ready\",\"reusableBlobSavedBytes\":4294967296}}");
+  int leakedBgRuns = 0;
+  bool copyCleanAll3 = true;
+  bool airZeroed = true;
+  for (uint32_t th = 0; th < 3; ++th) {
+    cui3d_app_set_view(st, CUI3D_APP_SCREEN_MINIMAL_CHAT, th, CUI3D_MODAL_SETUP, 0u, 0u, 0u, 0u, 0u, 0u);
+    render(st, &fb);
+    if (fb.cur.has_airlock != 0u || fb.air.w_pt != 0.0f || fb.air.flags != 0u) airZeroed = false;
+    // Find card_rect from hit target 62 (CARD_SHIELD)
+    cui3d_core_v4_t card = {370.0f, 264.0f, 540.0f, 312.0f};
+    for (uint32_t h = 0; h < fb.cur.hit_count; ++h) {
+      if (fb.hits[h].target_kind == 62u) { card = fb.hits[h].rect; break; }
+    }
+    for (uint32_t r = 0; r < fb.cur.text_run_count; ++r) {
+      cui3d_text_run_t tr = fb.runs[r];
+      bool isModalRun = tr.clip_rect.x >= card.x - 0.5f && tr.clip_rect.z <= card.x + card.z + 0.5f &&
+        tr.clip_rect.y >= card.y - 0.5f && tr.clip_rect.w <= card.y + card.w + 0.5f;
+      if (!isModalRun && tr.utf8_len > 0) {
+        bool vOverlap = (tr.baseline_y_pt + 6.0f > card.y) && (tr.baseline_y_pt - 18.0f < card.y + card.w);
+        bool xCanEnter = (tr.x_pt < card.x + card.z) && (tr.clip_rect.z > card.x + 0.5f) && (tr.x_pt + (float)tr.utf8_len * 7.5f > card.x);
+        if (vOverlap && xCanEnter) leakedBgRuns++;
+      }
+    }
+    if (!runsContain(&fb, "Log in") || runsContain(&fb, "Sign in") || !runsContain(&fb, "Reuses 4.0 GB on disk") ||
+        !runsContain(&fb, "$5.00 credit") || runsContain(&fb, "Bitcoin") || runsContain(&fb, "sats") || runsContain(&fb, "Wallet") ||
+        runsContain(&fb, "RECOMMENDED") || runsContain(&fb, "PAUSED")) {
+      copyCleanAll3 = false;
+    }
+  }
+  bool occludedOk = cui3d_app_get_setup_snapshot(st).occluded_bg == 1u && leakedBgRuns == 0;
+
+  // Cloud PKCE -> HTTP_POST (19 = PKCE_START) + OPEN_URL (10)
+  uint32_t nPkce = clickKindIdx(st, &fb, 64u, -1);
+  char pkceBuf[64] = {0};
+  if (nPkce >= 1) cui3d_app_copy_arena(st, fb.fx[0].arg1, fb.fx[0].arg2, (uint8_t *)pkceBuf, 63);
+  bool pkceOk = nPkce >= 2 && fb.fx[0].kind == CUI3D_EFFECT_HTTP_POST && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_PKCE_START &&
+    strcmp(pkceBuf, "/api/auth/pkce/start") == 0 && fb.fx[1].kind == CUI3D_EFFECT_OPEN_URL;
+
+  // Magic Code flow
+  clickKindIdx(st, &fb, 65u, -1);
+  render(st, &fb);
+  pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "dev@openagents.com");
+  uint32_t nM1 = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  bool m1Ok = nM1 >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_START && cui3d_app_get_setup_snapshot(st).inline_kind == 1u;
+  pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "482910");
+  uint32_t nM2 = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  bool magicOk = m1Ok && nM2 >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_MAGIC_VERIFY;
+
+  // Device Code flow
+  clickKindIdx(st, &fb, 77u, -1);
+  uint32_t nDev = clickKindIdx(st, &fb, 66u, -1);
+  bool devStarted = nDev >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_DEVICE_START;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"status\":\"polling_device\",\"userCode\":\"ABCD-EFGH\",\"verificationUri\":\"https://openagents.com/activate\"}");
+  render(st, &fb);
+  bool hasCode = runsContain(&fb, "ABCD-EFGH");
+  uint32_t nOpenDev = clickKindIdx(st, &fb, 79u, -1);
+  bool deviceOk = devStarted && hasCode && nOpenDev >= 1 && fb.fx[0].kind == CUI3D_EFFECT_OPEN_URL;
+
+  // BYOK Key (secure airlock + masked glyphs + pin-blamed invalid key)
+  clickKindIdx(st, &fb, 77u, -1);
+  clickKindIdx(st, &fb, 71u, -1);
+  pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "sk-secret-key");
+  render(st, &fb);
+  bool secureAir = fb.cur.has_airlock == 1u && fb.air.w_pt > 400.0f && (fb.air.flags & 11u) == 11u;
+  bool maskedByok = runsContain(&fb, "*************") && !runsContain(&fb, "sk-secret-key");
+  uint32_t nByok = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"ok\":false,\"runtimeCheck\":{\"ok\":false,\"code\":\"byok_key_invalid\",\"message\":\"Invalid Anthropic key\",\"detail\":\"HTTP 401\"}}");
+  render(st, &fb);
+  bool byokDiag = nByok >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_BYOK && cui3d_app_get_setup_snapshot(st).has_diag_error == 1u && runsContain(&fb, "Invalid Anthropic key");
+
+  // Custom URL /api/auth/custom-probe
+  clickKindIdx(st, &fb, 77u, -1);
+  clickKindIdx(st, &fb, 68u, -1);
+  clickKindIdx(st, &fb, 69u, 5);
+  pushStr(st, CUI3D_DAEMON_KIND_DRAFT_UTF8, "http://127.0.0.1:11434");
+  uint32_t nCust = sendKey(st, &fb, CUI3D_KEY_ENTER, 0u);
+  bool custPost = nCust >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_CUSTOM_PROBE;
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"reachable\":true,\"selectedModel\":\"qwen3-coder:30b\"}");
+  render(st, &fb);
+  bool customOk = custPost && cui3d_app_get_setup_snapshot(st).view_mode == 2u && runsContain(&fb, "qwen3-coder:30b");
+
+  // 1-Click Local Zeratul Quickstart + QuickstartRail + Pause/Resume + Ready -> Confirm -> Start chatting
+  clickKindIdx(st, &fb, 77u, -1);
+  uint32_t nQs = clickKindIdx(st, &fb, 67u, -1);
+  bool qsStart = nQs >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_QUICKSTART;
+  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"models\",\"percent\":50,\"bytesPerSec\":148500000,\"etaSec\":12}}");
+  render(st, &fb);
+  bool qsTel = runsContain(&fb, "148.5 MB/s") && runsContain(&fb, "12s left");
+  uint32_t nPause = clickKindIdx(st, &fb, 74u, -1);
+  bool qsPause = nPause >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_JOB_PAUSE && cui3d_app_get_setup_snapshot(st).job_mbps_tenths == 0u;
+  uint32_t nRes = clickKindIdx(st, &fb, 74u, -1);
+  bool qsRes = nRes >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_LOCAL_JOB_RESUME;
+  pushStr(st, CUI3D_DAEMON_KIND_SSE_EVENT, "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"ready\",\"percent\":100,\"bytesPerSec\":null,\"etaSec\":null}}");
+  uint32_t nChat = clickKindIdx(st, &fb, 81u, -1);
+  render(st, &fb);
+  bool qsOk = qsStart && qsTel && qsPause && qsRes && nChat >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_AUTH_CONFIRM_MODEL &&
+    cui3d_app_get_setup_snapshot(st).sheet_open == 0u && fb.air.w_pt > 200.0f;
+
+  // Configured + real runtimeCheck failure -> re-opens sheet & keeps Minimal Chat remediation banner on Esc
+  pushStr(st, CUI3D_DAEMON_KIND_SETUP_JSON, "{\"configured\":true,\"ok\":false,\"code\":\"cloud_token_expired\",\"message\":\"Session expired\"}");
+  bool errReopen = cui3d_app_get_setup_snapshot(st).sheet_open == 1u && cui3d_app_get_setup_snapshot(st).has_diag_error == 1u;
+  sendKey(st, &fb, CUI3D_KEY_ESCAPE, 0u);
+  render(st, &fb);
+  bool chatBanner = runsContain(&fb, "Fix setup");
+  clickKindIdx(st, &fb, 82u, -1);
+  bool bannerReopen = errReopen && chatBanner && cui3d_app_get_setup_snapshot(st).sheet_open == 1u;
+
+  // Skip for now (POST /api/setup/skip)
+  clickKindIdx(st, &fb, 77u, -1);
+  uint32_t nSkip = clickKindIdx(st, &fb, 70u, -1);
+  bool skipOk = nSkip >= 1 && fb.fx[0].arg0 == CUI3D_HTTP_SETUP_SKIP && cui3d_app_get_setup_snapshot(st).first_run_skipped == 1u && cui3d_app_get_setup_snapshot(st).sheet_open == 0u;
+
+  bool allOk = zeroFlash && notCfgExcl && skippedClosed && openViaSlash && openViaCmdK && escDismiss && backdropDismiss &&
+    occludedOk && airZeroed && secureAir && maskedByok && pkceOk && magicOk && deviceOk && byokDiag && customOk && qsOk && skipOk && bannerReopen && copyCleanAll3;
+
+  printf("{\"ok\":%s,\"zeroFlashBootVerified\":%s,\"notConfiguredExcludedVerified\":%s,\"skippedStaysClosedVerified\":%s,"
+    "\"explicitModelAndCmdKOpenVerified\":%s,\"escAndBackdropDismissVerified\":%s,\"setupSheetOccludedBackground\":%s,"
+    "\"leakedBgGlyphRunsInCard\":%d,\"airlockZeroedWhenCovered\":%s,\"airlockMovedToSecureByokInput\":%s,"
+    "\"byokMaskedInGlyphRuns\":%s,\"pkceStartAndOpenUrlVerified\":%s,\"magicCodeFlowVerified\":%s,"
+    "\"deviceCodeFlowVerified\":%s,\"customProbeFlowVerified\":%s,\"localQuickstartRailVerified\":%s,"
+    "\"skipForNowVerified\":%s,\"runtimeCheckRemediationVerified\":%s,\"threeThemesCopyCleanVerified\":%s}\n",
+    allOk ? "true" : "false", zeroFlash ? "true" : "false", notCfgExcl ? "true" : "false", skippedClosed ? "true" : "false",
+    (openViaSlash && openViaCmdK) ? "true" : "false", (escDismiss && backdropDismiss) ? "true" : "false",
+    occludedOk ? "true" : "false", leakedBgRuns, airZeroed ? "true" : "false", secureAir ? "true" : "false",
+    (maskedByok && byokDiag) ? "true" : "false", pkceOk ? "true" : "false", magicOk ? "true" : "false",
+    deviceOk ? "true" : "false", customOk ? "true" : "false", qsOk ? "true" : "false",
+    skipOk ? "true" : "false", bannerReopen ? "true" : "false", copyCleanAll3 ? "true" : "false");
+
+  cui3d_app_state_free(st);
+  return 0;
+}
+`
+
+function verifySetupKernelEndToEnd(builtBinary: string, objDir: string): void {
+  const nmOut = execFileSync("nm", [builtBinary], { encoding: "utf8", timeout: 15_000 })
+  expect(nmOut).toContain("cui3d_desktop_app_setup_snapshot")
+  expect(nmOut).toContain("cui3d_app_get_setup_snapshot")
+
+  const ui3dDir = resolve(appDir, "..", "..", "runtime", "local", "ui", "ui3d")
+  const tmp = mkdtempSync(join(tmpdir(), "psionic-setup-kernel-e2e-"))
+  try {
+    const srcC = join(tmp, "setup_e2e.c")
+    const outBin = join(tmp, "setup_e2e")
+    writeFileSync(srcC, SETUP_E2E_HARNESS_C, "utf8")
+    const cc = process.platform === "darwin" ? "clang" : "cc"
+    execFileSync(
+      cc,
+      [
+        "-std=c11",
+        "-O2",
+        `-I${ui3dDir}`,
+        srcC,
+        join(objDir, "coalesce_ui3d_app.o"),
+        join(objDir, "coalesce-ui3d-app-bridge.o"),
+        join(objDir, "coalesce_ui3d_desktop.o"),
+        join(objDir, "coalesce-ui3d-core-bridge.o"),
+        join(objDir, "coalesce-ui3d-desktop-bridge.o"),
+        "-lm",
+        "-o",
+        outBin,
+      ],
+      { stdio: "pipe", timeout: 30_000 },
+    )
+    const raw = execFileSync(outBin, [], { encoding: "utf8", timeout: 15_000 })
+    const r = JSON.parse(raw) as SetupKernelReceipt
+    expect(r.zeroFlashBootVerified).toBe(true)
+    expect(r.notConfiguredExcludedVerified).toBe(true)
+    expect(r.skippedStaysClosedVerified).toBe(true)
+    expect(r.explicitModelAndCmdKOpenVerified).toBe(true)
+    expect(r.escAndBackdropDismissVerified).toBe(true)
+    expect(r.setupSheetOccludedBackground).toBe(true)
+    expect(r.leakedBgGlyphRunsInCard).toBe(0)
+    expect(r.airlockZeroedWhenCovered).toBe(true)
+    expect(r.airlockMovedToSecureByokInput).toBe(true)
+    expect(r.byokMaskedInGlyphRuns).toBe(true)
+    expect(r.pkceStartAndOpenUrlVerified).toBe(true)
+    expect(r.magicCodeFlowVerified).toBe(true)
+    expect(r.deviceCodeFlowVerified).toBe(true)
+    expect(r.customProbeFlowVerified).toBe(true)
+    expect(r.localQuickstartRailVerified).toBe(true)
+    expect(r.skipForNowVerified).toBe(true)
+    expect(r.runtimeCheckRemediationVerified).toBe(true)
+    expect(r.threeThemesCopyCleanVerified).toBe(true)
+    expect(r.ok).toBe(true)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
 }
 
@@ -306,6 +620,14 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
     },
     120_000,
   )
+
+  it(
+    "verifies #15122 ProviderSetupSheet, QuickstartRail, Pass-3 occlusion & 3-theme flows on compiled Coax C11 kernel",
+    () => {
+      verifySetupKernelEndToEnd(binaryPath, join(appDir, "build", "obj"))
+    },
+    60_000,
+  )
 })
 
 describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — Coalesce Pure-GPU E2E", () => {
@@ -493,6 +815,14 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
       expect(receipt.keystrokeToPixelP95Ms).toBeLessThanOrEqual(8.33)
       expect(receipt.phasesMs.onboardingBackdropMs).toBeLessThanOrEqual(0.1)
       expect(receipt.phasesMs.seedInitialStreamMs).toBe(0)
+    },
+    60_000,
+  )
+
+  it(
+    "verifies #15122 ProviderSetupSheet, QuickstartRail, Pass-3 occlusion & 3-theme flows on compiled Linux Coax C11 kernel",
+    () => {
+      verifySetupKernelEndToEnd(linuxBin, join(appDir, "build", "linux", "obj"))
     },
     60_000,
   )

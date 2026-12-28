@@ -3652,8 +3652,8 @@
       "step": "new",
       "files": [
         "runtime/local/mobile/coalesce-ui3d-demo.coax",
-        "apps/psionic-desktop/macos/coalesce-ui3d-bridge.c",
-        "apps/psionic-desktop/macos/Sources/PureGpuOnboardingController.swift"
+        "runtime/local/ui/ui3d/coalesce-ui3d-app.coax",
+        "apps/psionic-desktop/macos/coalesce-ui3d-bridge.c"
       ],
       "tests": [
         "protocols/proto/coder/openagents-desktop-setup-state-v1.json",

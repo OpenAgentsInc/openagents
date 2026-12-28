@@ -57,6 +57,10 @@ cui3d_desktop_app_snapshot :: (st: [] const Ui3dAppState) -> Ui3dAppSnapshot #ex
   return cui3d_app_snapshot(st);
 }
 
+cui3d_desktop_app_setup_snapshot :: (st: [] const Ui3dAppState) -> Ui3dSetupSnapshot #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  return cui3d_app_setup_snapshot(st);
+}
+
 cui3d_desktop_app_set_view :: (
   st: [] Ui3dAppState,
   screen: u32,
@@ -75,6 +79,8 @@ cui3d_desktop_app_set_view :: (
   st[0].screen = screen;
   st[0].theme_code = ifx theme_code <= UI3D_THEME_PSIONIC_UNN then theme_code else UI3D_THEME_PSIONIC;
   st[0].active_modal = modal;
+  st[0].composer_focused = ifx modal == UI3D_MODAL_SETUP then 0 else 1;
+  st[0].setup_occluded_bg = ifx modal == UI3D_MODAL_SETUP then 1 else 0;
   st[0].sidebar_open_mode = sidebar_open_mode;
   st[0].sidebar_hover_peek = hover_peek;
   st[0].row_menu_open = row_menu;
@@ -267,4 +273,14 @@ cui3d_desktop_app_disjoint_layer_can_fold :: (rects: [] const V4) -> u32 #export
     1280.0, 840.0, 0, 0
   );
   #assert aud.hit_clipped_out_count == 0 && aud.canvas_overflow_count == 0 && aud.visible_slab_count >= 35;
+
+  // #15122 ProviderSetupSheet C-ABI roundtrip: unconfigured setup JSON opens sheet, occludes background, and zeroes underlying airlock
+  s_json := "{\"configured\":false,\"firstRunSkipped\":false,\"local\":{\"hardwareTier\":\"pq4a-ready\",\"reusableBlobSavedBytes\":4294967296}}";
+  s_buf: [192]u8;
+  for si: 0..<s_json.count { s_buf[si] = s_json[si]; }
+  cui3d_desktop_app_set_view(ast[..], UI3D_APP_SCREEN_MINIMAL_CHAT, UI3D_THEME_PSIONIC, UI3D_MODAL_NONE, SIDEBAR_OPEN_EXPANDED, 0, 0, 0, 0, 0);
+  cui3d_desktop_app_push_daemon_bytes(ast[..], UI3D_DAEMON_KIND_SETUP_JSON, s_buf[0..<s_json.count]);
+  cui3d_desktop_app_render(ast[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  ss := cui3d_desktop_app_setup_snapshot(ast[..]);
+  #assert ss.hydrated == 1 && ss.sheet_open == 1 && ss.occluded_bg == 1 && cur[0].has_airlock == 0;
 }

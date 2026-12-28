@@ -4,7 +4,9 @@
 import { createHash } from "node:crypto"
 import {
   type AccountUsageSummarySnapshot,
+  classifyCreditGrantBucket,
   computeActiveBalanceFromRecords,
+  type CreditBucketKind,
   type CreditLedgerEntrySnapshot,
   type CreditLedgerPage,
   type NetworkUsageSummarySnapshot,
@@ -110,6 +112,7 @@ export interface D1CreditsRepository {
     readonly grantId: string
     readonly amountMicros: number
     readonly expiresAtMs: number
+    readonly bucket?: CreditBucketKind | undefined
     readonly teamId?: string | undefined
     readonly actorAccountId?: string | undefined
     readonly grantType?: string | undefined
@@ -124,6 +127,7 @@ export interface D1CreditsRepository {
     readonly grantId: string
     readonly amountMicros: number
     readonly expiresAtMs: number
+    readonly bucket?: CreditBucketKind | undefined
     readonly grantType?: string | undefined
     readonly reason?: string | undefined
     readonly actorAccountId?: string | undefined
@@ -145,6 +149,9 @@ export interface D1CreditsRepository {
     readonly outputTokens?: number | undefined
     readonly cachedTokens?: number | undefined
     readonly reasoningTokens?: number | undefined
+    readonly skipSubscriptionBucket?: boolean | undefined
+    readonly skipPaygBucket?: boolean | undefined
+    readonly onlySubscriptionBucket?: boolean | undefined
   }) => Effect.Effect<DeductCreditsResult, DbError>
   readonly reserveCredits: (input: {
     readonly accountId: string
@@ -612,32 +619,61 @@ export function makeCreditsSqlContext(options: {
       return { prevBalanceMicros, summary }
     })
 
+  const bucketRank = (bucket: CreditBucketKind): number =>
+    bucket === "promo" ? 0 : bucket === "subscription" ? 1 : 2
+
   const drainGrantsFifoInTx = (
     grants: ReadonlyArray<StoredGrantDoc>,
     existingBalance: StoredBalanceDoc | null,
     requestedMicros: number,
     nowMs: number,
-    model?: string | undefined
+    model?: string | undefined,
+    drainOpts?: {
+      readonly skipSubscriptionBucket?: boolean | undefined
+      readonly skipPaygBucket?: boolean | undefined
+      readonly onlySubscriptionBucket?: boolean | undefined
+      readonly bucketOverrides?: ReadonlyMap<string, CreditBucketKind> | undefined
+    }
   ): Effect.Effect<
     {
       readonly deductedMicros: number
+      readonly debitedByBucket: {
+        readonly promoMicros: number
+        readonly subscriptionMicros: number
+        readonly paygMicros: number
+      }
       readonly nextGrants: ReadonlyArray<StoredGrantDoc>
       readonly nextPaidMsat: number
     },
     DbError
   > =>
     Effect.gen(function* () {
+      const bucketOf = (g: StoredGrantDoc): CreditBucketKind =>
+        classifyCreditGrantBucket(g.grantType, drainOpts?.bucketOverrides?.get(g.grantId) ?? g.bucket)
+
       const sortedActive = grants
-        .filter(
-          (g) =>
-            nowMs < g.expiresAtMs &&
-            g.remainingMicros > 0 &&
-            isEligibleGrantForModel(g, model)
+        .filter((g) => {
+          if (nowMs >= g.expiresAtMs || g.remainingMicros <= 0 || !isEligibleGrantForModel(g, model)) {
+            return false
+          }
+          const b = bucketOf(g)
+          if (drainOpts?.onlySubscriptionBucket) return b === "subscription"
+          if (drainOpts?.skipSubscriptionBucket && b === "subscription") return false
+          if (drainOpts?.skipPaygBucket && b === "payg") return false
+          return true
+        })
+        .sort(
+          (a, b) =>
+            bucketRank(bucketOf(a)) - bucketRank(bucketOf(b)) ||
+            a.expiresAtMs - b.expiresAtMs ||
+            a.grantedAtMs - b.grantedAtMs
         )
-        .sort((a, b) => a.expiresAtMs - b.expiresAtMs || a.grantedAtMs - b.grantedAtMs)
 
       let remainingToTake = Math.max(0, Math.trunc(requestedMicros))
       let deducted = 0
+      let promoDebited = 0
+      let subDebited = 0
+      let paygDebited = 0
       const updatedByGrantId = new Map<string, StoredGrantDoc>()
 
       for (const g of sortedActive) {
@@ -653,22 +689,37 @@ export function makeCreditsSqlContext(options: {
           yield* writeGrantRow(g._id, g._creationTime, updated, nowMs)
           remainingToTake -= take
           deducted += take
+          const b = bucketOf(g)
+          if (b === "promo") promoDebited += take
+          else if (b === "subscription") subDebited += take
+          else paygDebited += take
         }
       }
 
       let nextPaidMsat = Math.max(0, existingBalance?.paidMsat ?? 0)
-      if (remainingToTake > 0 && nextPaidMsat >= 1000) {
+      if (
+        remainingToTake > 0 &&
+        nextPaidMsat >= 1000 &&
+        !drainOpts?.onlySubscriptionBucket &&
+        !drainOpts?.skipPaygBucket
+      ) {
         const availablePaidMicros = Math.floor(nextPaidMsat / 1000)
         const paidTake = Math.min(availablePaidMicros, remainingToTake)
         if (paidTake > 0) {
           nextPaidMsat -= paidTake * 1000
           remainingToTake -= paidTake
           deducted += paidTake
+          paygDebited += paidTake
         }
       }
 
       return {
         deductedMicros: deducted,
+        debitedByBucket: {
+          promoMicros: promoDebited,
+          subscriptionMicros: subDebited,
+          paygMicros: paygDebited
+        },
         nextGrants: grants.map((g) => updatedByGrantId.get(g.grantId) ?? g),
         nextPaidMsat
       }

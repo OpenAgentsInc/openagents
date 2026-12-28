@@ -158,6 +158,80 @@ dw_find_json_u32 :: (buf: [] const u8, start: int, end_pos: int, key: string, de
   return val;
 }
 
+dw_has_key :: (buf: [] const u8, start: int, end_pos: int, key: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  return dw_find_key_val_start(buf, start, end_pos, key) >= 0;
+}
+
+dw_is_json_null :: (buf: [] const u8, start: int, end_pos: int, key: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p + 4 > end_pos {
+    return false;
+  }
+  return dw_bytes_eq_str(buf, p, 4, "null");
+}
+
+// Extracts non-negative 64-bit JSON integer (e.g. multi-GiB `reusableBlobSavedBytes`).
+dw_find_json_u64 :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u64) -> u64 #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos || buf[p] < '0' || buf[p] > '9' {
+    return default_val;
+  }
+  val: u64 = 0;
+  cur := p;
+  for d: 0..<18 {
+    if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' {
+      break;
+    }
+    val = val * 10 + cast(u64)(buf[cur] - '0');
+    cur = cur + 1;
+  }
+  return val;
+}
+
+// Extracts JSON percentage `0..100` (integer or decimal, e.g. `42.5`) into basis points `0..10000`.
+dw_find_json_bps :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  p := dw_find_key_val_start(buf, start, end_pos, key);
+  if p < 0 || p >= end_pos || buf[p] < '0' || buf[p] > '9' {
+    return default_val;
+  }
+  whole: u32 = 0;
+  cur := p;
+  for d: 0..<4 {
+    if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' { break; }
+    whole = whole * 10 + cast(u32)(buf[cur] - '0');
+    cur = cur + 1;
+  }
+  frac: u32 = 0;
+  scale: u32 = 10;
+  if cur < end_pos && buf[cur] == '.' {
+    cur = cur + 1;
+    for f: 0..<2 {
+      if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' { break; }
+      frac = frac + cast(u32)(buf[cur] - '0') * scale;
+      scale = scale / 10;
+      cur = cur + 1;
+    }
+  }
+  bps := whole * 100 + frac;
+  return ifx bps > 10000 then 10000 else bps;
+}
+
+dw_copy_span :: (src: [] const u8, sp: Ui3dByteSpan, dst: [] u8) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if sp.found == 0 || sp.len == 0 {
+    return 0;
+  }
+  off := cast(int)sp.off;
+  slen := cast(int)sp.len;
+  if off < 0 || off + slen > src.count {
+    return 0;
+  }
+  n := ifx slen > dst.count then dst.count else slen;
+  for i: 0..<n {
+    dst[i] = src[off + i];
+  }
+  return cast(u32)n;
+}
+
 // Extracts a decimal USD amount (e.g. `0.042` -> `42000` USD-micros) strictly in integer arithmetic.
 dw_find_json_usd_micros :: (buf: [] const u8, start: int, end_pos: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
   p := dw_find_key_val_start(buf, start, end_pos, key);
@@ -386,6 +460,14 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
 
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnStarted") {
     st[0].turn_running = 1;
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "local_models.job") {
+    dw_apply_job_fields(st, bytes, 0, n);
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "setup.updated") || dw_bytes_eq_str(bytes, e_off, e_len, "auth.attempt") {
+    dw_reduce_setup_json(st, bytes);
     return;
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_complete") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_aborted") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnCompleted") || dw_bytes_eq_str(bytes, e_off, e_len, "Done") {
@@ -890,7 +972,285 @@ dw_reduce_diff_text :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   st[0].needs_redraw = 1;
 }
 
+dw_map_rc_code :: (buf: [] const u8, off: int, slen: int, rc_ok: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if dw_bytes_eq_str(buf, off, slen, "ok") { return UI3D_RC_OK; }
+  if dw_bytes_eq_str(buf, off, slen, "not_configured") { return UI3D_RC_NOT_CONFIGURED; }
+  if dw_bytes_eq_str(buf, off, slen, "cloud_token_expired") { return UI3D_RC_CLOUD_TOKEN_EXPIRED; }
+  if dw_bytes_eq_str(buf, off, slen, "cloud_refresh_failed") { return UI3D_RC_CLOUD_REFRESH_FAILED; }
+  if dw_bytes_eq_str(buf, off, slen, "cloud_credits_exhausted") { return UI3D_RC_CLOUD_CREDITS_EXHAUSTED; }
+  if dw_bytes_eq_str(buf, off, slen, "local_binary_missing") { return UI3D_RC_LOCAL_BINARY_MISSING; }
+  if dw_bytes_eq_str(buf, off, slen, "local_model_missing") { return UI3D_RC_LOCAL_MODEL_MISSING; }
+  if dw_bytes_eq_str(buf, off, slen, "local_gpu_contested") { return UI3D_RC_LOCAL_GPU_CONTESTED; }
+  if dw_bytes_eq_str(buf, off, slen, "local_server_unreachable") { return UI3D_RC_LOCAL_SERVER_UNREACHABLE; }
+  if dw_bytes_eq_str(buf, off, slen, "byok_key_invalid") { return UI3D_RC_BYOK_KEY_INVALID; }
+  if dw_bytes_eq_str(buf, off, slen, "custom_endpoint_unreachable") { return UI3D_RC_CUSTOM_UNREACHABLE; }
+  return ifx rc_ok != 0 then UI3D_RC_OK else UI3D_RC_CLOUD_REFRESH_FAILED;
+}
+
+dw_map_job_stage :: (buf: [] const u8, off: int, slen: int) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if dw_bytes_eq_str(buf, off, slen, "engine") { return UI3D_SETUP_STAGE_ENGINE; }
+  if dw_bytes_eq_str(buf, off, slen, "models") { return UI3D_SETUP_STAGE_MODELS; }
+  if dw_bytes_eq_str(buf, off, slen, "ready") { return UI3D_SETUP_STAGE_READY; }
+  if dw_bytes_eq_str(buf, off, slen, "paused") { return UI3D_SETUP_STAGE_PAUSED; }
+  if dw_bytes_eq_str(buf, off, slen, "completed") { return UI3D_SETUP_STAGE_COMPLETED; }
+  if dw_bytes_eq_str(buf, off, slen, "failed") { return UI3D_SETUP_STAGE_FAILED; }
+  if dw_bytes_eq_str(buf, off, slen, "cancelled") { return UI3D_SETUP_STAGE_CANCELLED; }
+  return UI3D_SETUP_STAGE_IDLE;
+}
+
+dw_apply_job_fields :: (st: [] Ui3dAppState, bytes: [] const u8, start: int, end_pos: int) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  stg := dw_find_json_str(bytes, start, end_pos, "stage");
+  if stg.found != 0 {
+    st[0].setup_job_stage = dw_map_job_stage(bytes, cast(int)stg.off, cast(int)stg.len);
+    if st[0].setup_job_stage == UI3D_SETUP_STAGE_ENGINE || st[0].setup_job_stage == UI3D_SETUP_STAGE_MODELS || st[0].setup_job_stage == UI3D_SETUP_STAGE_PAUSED {
+      st[0].setup_view = UI3D_SETUP_VIEW_QUICKSTART;
+    }
+  }
+  if dw_has_key(bytes, start, end_pos, "percent") {
+    st[0].setup_job_percent_bps = dw_find_json_bps(bytes, start, end_pos, "percent", st[0].setup_job_percent_bps);
+  }
+  if dw_has_key(bytes, start, end_pos, "reusedBytes") {
+    rb := dw_find_json_u64(bytes, start, end_pos, "reusedBytes", 0);
+    if rb > 0 {
+      st[0].setup_reusable_mib = cast(u32)(rb / 1048576);
+    }
+  }
+  if st[0].setup_job_stage == UI3D_SETUP_STAGE_PAUSED || dw_is_json_null(bytes, start, end_pos, "bytesPerSec") {
+    st[0].setup_job_mbps_tenths = 0;
+  } else if dw_has_key(bytes, start, end_pos, "bytesPerSec") {
+    spd := dw_find_json_u64(bytes, start, end_pos, "bytesPerSec", 0);
+    st[0].setup_job_mbps_tenths = cast(u32)(spd / 100000);
+  }
+  if st[0].setup_job_stage == UI3D_SETUP_STAGE_PAUSED || dw_is_json_null(bytes, start, end_pos, "etaSec") {
+    st[0].setup_job_eta_sec = 0;
+    st[0].setup_job_has_eta = 0;
+  } else if dw_has_key(bytes, start, end_pos, "etaSec") {
+    st[0].setup_job_eta_sec = dw_find_json_u32(bytes, start, end_pos, "etaSec", 0);
+    st[0].setup_job_has_eta = 1;
+  }
+  if st[0].setup_job_stage == UI3D_SETUP_STAGE_READY || st[0].setup_job_stage == UI3D_SETUP_STAGE_COMPLETED {
+    st[0].setup_local_ready = 1;
+    st[0].setup_configured = 1;
+    st[0].setup_has_diag_error = 0;
+    st[0].setup_job_percent_bps = 10000;
+    if st[0].setup_cloud_signed_in != 0 {
+      st[0].setup_both_configured = 1;
+    }
+    if st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART {
+      st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
+    }
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_setup_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].daemon_connected = dw_find_json_bool(bytes, 0, n, "daemonConnected", 1);
+  st[0].needs_redraw = 1;
+
+  has_cfg := dw_has_key(bytes, 0, n, "configured");
+  has_skip := dw_has_key(bytes, 0, n, "firstRunSkipped");
+  if has_cfg {
+    st[0].setup_configured = dw_find_json_bool(bytes, 0, n, "configured", st[0].setup_configured);
+    st[0].setup_hydrated = 1;
+  }
+  if has_skip {
+    st[0].setup_first_run_skipped = dw_find_json_bool(bytes, 0, n, "firstRunSkipped", st[0].setup_first_run_skipped);
+    st[0].setup_hydrated = 1;
+  }
+
+  am := dw_find_json_str(bytes, 0, n, "activeMode");
+  if am.found != 0 {
+    if dw_bytes_eq_str(bytes, cast(int)am.off, cast(int)am.len, "cloud") {
+      st[0].active_backend = 1;
+    } else if dw_bytes_eq_str(bytes, cast(int)am.off, cast(int)am.len, "local") {
+      st[0].active_backend = 0;
+    } else if dw_bytes_eq_str(bytes, cast(int)am.off, cast(int)am.len, "hybrid") {
+      st[0].setup_hybrid_offload = 1;
+    }
+  }
+
+  if dw_has_key(bytes, 0, n, "signedIn") {
+    st[0].setup_cloud_signed_in = dw_find_json_bool(bytes, 0, n, "signedIn", st[0].setup_cloud_signed_in);
+  }
+  if dw_has_key(bytes, 0, n, "s2Loaded") {
+    st[0].setup_local_ready = dw_find_json_bool(bytes, 0, n, "s2Loaded", st[0].setup_local_ready);
+  }
+  if st[0].setup_cloud_signed_in != 0 && st[0].setup_local_ready != 0 {
+    st[0].setup_both_configured = 1;
+  }
+
+  ht := dw_find_json_str(bytes, 0, n, "hardwareTier");
+  if ht.found != 0 {
+    if dw_bytes_eq_str(bytes, cast(int)ht.off, cast(int)ht.len, "compact-only") {
+      st[0].setup_hw_tier = UI3D_SETUP_HW_COMPACT;
+    } else if dw_bytes_eq_str(bytes, cast(int)ht.off, cast(int)ht.len, "cloud-only") {
+      st[0].setup_hw_tier = UI3D_SETUP_HW_CLOUD;
+    } else {
+      st[0].setup_hw_tier = UI3D_SETUP_HW_PQ4A;
+    }
+  }
+
+  ds := dw_find_json_str(bytes, 0, n, "deviceSummary");
+  if ds.found != 0 && ds.len > 0 {
+    st[0].setup_device_summary_len = dw_copy_span(bytes, ds, st[0].setup_device_summary[..]);
+  }
+
+  if dw_has_key(bytes, 0, n, "reusableBlobSavedBytes") {
+    rb := dw_find_json_u64(bytes, 0, n, "reusableBlobSavedBytes", 0);
+    st[0].setup_reusable_mib = cast(u32)(rb / 1048576);
+  } else if dw_has_key(bytes, 0, n, "totalReusableBytes") {
+    trb := dw_find_json_u64(bytes, 0, n, "totalReusableBytes", 0);
+    st[0].setup_reusable_mib = cast(u32)(trb / 1048576);
+  }
+
+  // Sum `sessionCount` across `/api/setup/import-preview` `sessions` array
+  sp_pos := dw_find_key_val_start(bytes, 0, n, "sessions");
+  if sp_pos >= 0 {
+    tot_s: u32 = 0;
+    sc := sp_pos;
+    for si: 0..<16 {
+      k_sc := dw_find_key_val_start(bytes, sc, n, "sessionCount");
+      if k_sc < 0 { break; }
+      tot_s = tot_s + dw_find_json_u32(bytes, sc, n, "sessionCount", 0);
+      sc = k_sc + 1;
+    }
+    st[0].setup_import_sessions = tot_s;
+  }
+
+  // Runtime-check (top-level `SetupRuntimeCheckResponse` or nested `"runtimeCheck":{...}`)
+  rc_nested := dw_find_key_val_start(bytes, 0, n, "runtimeCheck");
+  rc_start := ifx rc_nested >= 0 then rc_nested else 0;
+  code_sp := dw_find_json_str(bytes, rc_start, n, "code");
+  has_rc := code_sp.found != 0 && (rc_nested >= 0 || dw_has_key(bytes, 0, n, "ok"));
+  if has_rc {
+    st[0].setup_hydrated = 1;
+    rc_ok := dw_find_json_bool(bytes, rc_start, n, "ok", 0);
+    rc_code := dw_map_rc_code(bytes, cast(int)code_sp.off, cast(int)code_sp.len, rc_ok);
+    st[0].setup_rc_ok = rc_ok;
+    st[0].setup_rc_code = rc_code;
+    st[0].setup_has_diag_error = cui3d_policy_is_real_runtime_error(rc_ok, rc_code);
+    if st[0].setup_has_diag_error != 0 {
+      msg_sp := dw_find_json_str(bytes, rc_start, n, "message");
+      if msg_sp.found != 0 {
+        st[0].setup_diag_msg_len = dw_copy_span(bytes, msg_sp, st[0].setup_diag_msg[..]);
+      }
+      det_sp := dw_find_json_str(bytes, rc_start, n, "detail");
+      if det_sp.found != 0 {
+        st[0].setup_diag_detail_len = dw_copy_span(bytes, det_sp, st[0].setup_diag_detail[..]);
+      }
+    } else if rc_ok != 0 && rc_nested >= 0 {
+      st[0].setup_configured = 1;
+      st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
+      st[0].setup_input_focused = 0;
+    }
+  }
+
+  // Auth PKCE / Magic / Device attempt payloads (`authUrl`, `verificationUri`, `userCode`, `status`)
+  au := dw_find_json_str(bytes, 0, n, "authUrl");
+  if au.found == 0 {
+    au = dw_find_json_str(bytes, 0, n, "verificationUri");
+  }
+  if au.found != 0 && au.len > 0 {
+    st[0].setup_auth_url_len = dw_copy_span(bytes, au, st[0].setup_auth_url[..]);
+  }
+  uc := dw_find_json_str(bytes, 0, n, "userCode");
+  if uc.found != 0 && uc.len > 0 {
+    st[0].setup_device_code_len = dw_copy_span(bytes, uc, st[0].setup_device_code[..]);
+    st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+    st[0].setup_inline_kind = UI3D_SETUP_INLINE_DEVICE_CODE;
+    st[0].setup_input_focused = 0;
+  }
+  ast := dw_find_json_str(bytes, 0, n, "status");
+  if ast.found != 0 {
+    a_off := cast(int)ast.off;
+    a_len := cast(int)ast.len;
+    if dw_bytes_eq_str(bytes, a_off, a_len, "awaiting_magic_code") {
+      st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+      st[0].setup_inline_kind = UI3D_SETUP_INLINE_MAGIC_CODE;
+      st[0].setup_input_focused = 1;
+      st[0].setup_inline_len = 0;
+    } else if dw_bytes_eq_str(bytes, a_off, a_len, "polling_device") {
+      st[0].setup_view = UI3D_SETUP_VIEW_INLINE;
+      st[0].setup_inline_kind = UI3D_SETUP_INLINE_DEVICE_CODE;
+      st[0].setup_input_focused = 0;
+    } else if dw_bytes_eq_str(bytes, a_off, a_len, "confirming_model") || dw_bytes_eq_str(bytes, a_off, a_len, "success") {
+      st[0].setup_cloud_signed_in = 1;
+      st[0].setup_configured = 1;
+      st[0].setup_has_diag_error = 0;
+      if st[0].setup_local_ready != 0 {
+        st[0].setup_both_configured = 1;
+      }
+      st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
+      st[0].setup_input_focused = 0;
+    } else if dw_bytes_eq_str(bytes, a_off, a_len, "error") {
+      err_sp := dw_find_json_str(bytes, 0, n, "error");
+      st[0].setup_rc_ok = 0;
+      st[0].setup_rc_code = UI3D_RC_CLOUD_REFRESH_FAILED;
+      st[0].setup_has_diag_error = 1;
+      if err_sp.found != 0 {
+        st[0].setup_diag_msg_len = dw_copy_span(bytes, err_sp, st[0].setup_diag_msg[..]);
+      }
+    }
+  }
+
+  // Custom URL `/api/auth/custom-probe`
+  if dw_has_key(bytes, 0, n, "reachable") {
+    reach := dw_find_json_bool(bytes, 0, n, "reachable", 0);
+    if reach != 0 {
+      sm := dw_find_json_str(bytes, 0, n, "selectedModel");
+      if sm.found != 0 {
+        st[0].setup_custom_model_len = dw_copy_span(bytes, sm, st[0].setup_custom_model[..]);
+      }
+      st[0].setup_configured = 1;
+      st[0].setup_has_diag_error = 0;
+      st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
+      st[0].setup_input_focused = 0;
+    } else {
+      st[0].setup_rc_ok = 0;
+      st[0].setup_rc_code = UI3D_RC_CUSTOM_UNREACHABLE;
+      st[0].setup_has_diag_error = 1;
+      ce := dw_find_json_str(bytes, 0, n, "error");
+      if ce.found != 0 {
+        st[0].setup_diag_msg_len = dw_copy_span(bytes, ce, st[0].setup_diag_msg[..]);
+      }
+    }
+  }
+
+  if dw_has_key(bytes, 0, n, "stage") {
+    dw_apply_job_fields(st, bytes, 0, n);
+  }
+
+  if has_cfg || has_skip || has_rc {
+    open_s := cui3d_policy_should_open_setup(
+      st[0].setup_configured,
+      st[0].setup_first_run_skipped,
+      st[0].setup_rc_ok,
+      st[0].setup_rc_code,
+      st[0].setup_explicit_open
+    );
+    if open_s != 0 {
+      st[0].active_modal = UI3D_MODAL_SETUP;
+      st[0].composer_focused = 0;
+      st[0].setup_occluded_bg = 1;
+    } else if st[0].setup_explicit_open == 0 && st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_CHOICE {
+      st[0].active_modal = UI3D_MODAL_NONE;
+      st[0].composer_focused = 1;
+      st[0].setup_occluded_bg = 0;
+    }
+  }
+}
+
 dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_INLINE && st[0].setup_input_focused != 0 {
+    m := ifx bytes.count > 256 then 256 else bytes.count;
+    for i: 0..<m {
+      st[0].setup_inline_buf[i] = bytes[i];
+    }
+    st[0].setup_inline_len = cast(u32)m;
+    st[0].needs_redraw = 1;
+    return;
+  }
   n := ifx bytes.count > UI3D_APP_DRAFT_CAP then UI3D_APP_DRAFT_CAP else bytes.count;
   for i: 0..<n {
     st[0].draft[i] = bytes[i];
@@ -951,8 +1311,7 @@ cui3d_app_push_daemon_bytes :: (
   } else if kind == UI3D_DAEMON_KIND_FENIX_JSON {
     dw_reduce_fenix_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_SETUP_JSON {
-    st[0].daemon_connected = dw_find_json_bool(bytes, 0, bytes.count, "daemonConnected", 1);
-    st[0].needs_redraw = 1;
+    dw_reduce_setup_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_SESSIONS_JSON {
     dw_reduce_sessions_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_DRAFT_UTF8 {
@@ -1064,4 +1423,37 @@ cui3d_app_push_daemon_bytes :: (
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bes[0..<es.count]);
   lm := st[0].msgs[cast(int)st[0].msg_count - 1];
   #assert lm.text_len == 23 && st[0].arena[cast(int)lm.text_off + 3] == '"' && st[0].arena[cast(int)lm.text_off + 12] == 10;
+
+  // 9. #15122 SetupStatusResponse + RuntimeCheck (`not_configured` excluded, `firstRunSkipped` respected, real failure opens sheet, SSE Quickstart job updates)
+  s_skip := "{\"configured\":false,\"firstRunSkipped\":true,\"local\":{\"hardwareTier\":\"pq4a-ready\",\"reusableBlobSavedBytes\":4294967296}}";
+  bs_skip: [192]u8;
+  for i: 0..<s_skip.count { bs_skip[i] = s_skip[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SETUP_JSON, bs_skip[0..<s_skip.count]);
+  #assert st[0].active_modal == UI3D_MODAL_NONE && st[0].setup_reusable_mib == 4096 && st[0].setup_has_diag_error == 0;
+
+  rc_nc := "{\"ok\":false,\"code\":\"not_configured\",\"message\":\"Not configured\"}";
+  brc_nc: [96]u8;
+  for i: 0..<rc_nc.count { brc_nc[i] = rc_nc[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SETUP_JSON, brc_nc[0..<rc_nc.count]);
+  #assert st[0].active_modal == UI3D_MODAL_NONE && st[0].setup_has_diag_error == 0;
+
+  // Fresh unconfigured install opens ProviderSetupSheet with 0 error banner
+  s_fresh := "{\"configured\":false,\"firstRunSkipped\":false,\"local\":{\"hardwareTier\":\"compact-only\",\"deviceSummary\":\"Apple M2 · 8 GB free\"}}";
+  bs_fresh: [192]u8;
+  for i: 0..<s_fresh.count { bs_fresh[i] = s_fresh[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SETUP_JSON, bs_fresh[0..<s_fresh.count]);
+  #assert st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_hw_tier == UI3D_SETUP_HW_COMPACT && st[0].setup_has_diag_error == 0;
+
+  // SSE `local_models.job` updates QuickstartRail speed/ETA and transitions to CONFIRM on `ready`
+  jb1 := "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"models\",\"percent\":42.5,\"bytesPerSec\":155000000,\"etaSec\":14}}";
+  bjb1: [160]u8;
+  for i: 0..<jb1.count { bjb1[i] = jb1[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bjb1[0..<jb1.count]);
+  #assert st[0].setup_view == UI3D_SETUP_VIEW_QUICKSTART && st[0].setup_job_stage == UI3D_SETUP_STAGE_MODELS && st[0].setup_job_percent_bps == 4250 && st[0].setup_job_mbps_tenths == 1550 && st[0].setup_job_eta_sec == 14;
+
+  jb2 := "{\"type\":\"local_models.job\",\"data\":{\"stage\":\"ready\",\"percent\":100,\"bytesPerSec\":null,\"etaSec\":null}}";
+  bjb2: [160]u8;
+  for i: 0..<jb2.count { bjb2[i] = jb2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bjb2[0..<jb2.count]);
+  #assert st[0].setup_view == UI3D_SETUP_VIEW_CONFIRM && st[0].setup_configured == 1 && st[0].setup_job_mbps_tenths == 0 && st[0].setup_job_has_eta == 0;
 }
