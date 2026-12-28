@@ -313,9 +313,84 @@ export function extractCriticalTailErrors(rawOutput: string, tailLineCount = 100
   return out
 }
 
+const FILE_PATH_ANCHOR_RE =
+  /(?:^|[\s"'`(\[×✗])((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|py|rs|cc|cpp|cxx|hpp|mm|metal|coax|go|java|swift|sh|json|toml|ya?ml|md|sql|proto|[chm]))(?::\d+(?::\d+)?)?(?=[\s"'`()[\]:,;]|$)/g
+
+const ERROR_CONTEXT_PATH_LINE_RE =
+  /(?:^\s*(?:×|✗|FAIL\b|FAILED\b|at\s+|-->\s+|File\s+"|#\d+\s+)|\b(?:FAILED|ERROR|Traceback|AssertionError|TypeError|SyntaxError|ValueError|ReferenceError|RangeError|ModuleNotFoundError|AddressSanitizer|Segmentation fault|undefined reference|error\[[A-Z]\d+\]|error:)\b)/i
+
+const RG_MATCH_LINE_RE =
+  /^\s*((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|py|rs|cc|cpp|cxx|hpp|mm|metal|coax|go|java|swift|sh|json|toml|ya?ml|md|sql|proto|[chm])):\d+:/
+
+const STRUCTURED_ERROR_CODE_RE =
+  /\b(?:TS\d{4,5}|E\d{4}|ERR_[A-Z0-9_]{3,}|ENOENT|EACCES|EPERM|EADDRINUSE|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOMEM|ENOSPC|EPIPE|SIGSEGV|SIGABRT|SIGKILL|SIGBUS)\b/g
+
+export function extractCriticalPathAnchors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
+  const lines = rawOutput.split(/\r?\n/)
+  const start = Math.max(0, lines.length - tailLineCount)
+  const errorPaths: Array<string> = []
+  const errorSeen = new Set<string>()
+  const rgPaths: Array<string> = []
+  const rgSeen = new Set<string>()
+
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!
+    if (ERROR_CONTEXT_PATH_LINE_RE.test(line)) {
+      FILE_PATH_ANCHOR_RE.lastIndex = 0
+      let m: RegExpExecArray | null
+      while ((m = FILE_PATH_ANCHOR_RE.exec(line)) !== null) {
+        const candidate = m[1]!
+        if (!errorSeen.has(candidate)) {
+          errorSeen.add(candidate)
+          errorPaths.push(candidate)
+          if (errorPaths.length >= 12) break
+        }
+      }
+    }
+    const rgMatch = RG_MATCH_LINE_RE.exec(line)
+    if (rgMatch) {
+      const candidate = rgMatch[1]!
+      if (!rgSeen.has(candidate)) {
+        rgSeen.add(candidate)
+        rgPaths.push(candidate)
+      }
+    }
+  }
+
+  if (errorPaths.length > 0) {
+    return errorPaths
+  }
+  return rgPaths.length <= 6 ? rgPaths : rgPaths.slice(-6)
+}
+
+export function extractCriticalErrorCodeAnchors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
+  const lines = rawOutput.split(/\r?\n/)
+  const start = Math.max(0, lines.length - tailLineCount)
+  const codes: Array<string> = []
+  const seen = new Set<string>()
+
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!
+    if (BENIGN_EXIT_ZERO_RE.test(line)) continue
+    STRUCTURED_ERROR_CODE_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = STRUCTURED_ERROR_CODE_RE.exec(line)) !== null) {
+      const code = m[0]
+      if (!seen.has(code)) {
+        seen.add(code)
+        codes.push(code)
+        if (codes.length >= 12) return codes
+      }
+    }
+  }
+  return codes
+}
+
 export interface CompactVerificationResult {
   readonly ok: boolean
   readonly missingErrors: ReadonlyArray<string>
+  readonly missingPaths: ReadonlyArray<string>
+  readonly missingErrorCodes: ReadonlyArray<string>
   readonly hallucinatedLines: ReadonlyArray<string>
   readonly missingExitCode: boolean
 }
@@ -327,7 +402,14 @@ export function verifyCompactedPreservesCriticalErrors(
 ): CompactVerificationResult {
   const trimmedCompacted = compacted.trim()
   if (trimmedCompacted.length === 0) {
-    return { ok: false, missingErrors: ["<empty_compacted>"], hallucinatedLines: [], missingExitCode: true }
+    return {
+      ok: false,
+      missingErrors: ["<empty_compacted>"],
+      missingPaths: [],
+      missingErrorCodes: [],
+      hallucinatedLines: [],
+      missingExitCode: true
+    }
   }
 
   // 1. Verify final non-zero exit code is preserved
@@ -346,6 +428,24 @@ export function verifyCompactedPreservesCriticalErrors(
     const checkKey = errLine.slice(0, 64)
     if (!trimmedCompacted.includes(checkKey)) {
       missingErrors.push(errLine)
+    }
+  }
+
+  // 2b. Verify verbatim file-path anchors from failing/stack/rg tail lines are preserved
+  const pathAnchors = extractCriticalPathAnchors(rawOutput)
+  const missingPaths: Array<string> = []
+  for (const anchor of pathAnchors) {
+    if (!trimmedCompacted.includes(anchor)) {
+      missingPaths.push(anchor)
+    }
+  }
+
+  // 2c. Verify verbatim structured error codes (TS####, E####, ERR_*, POSIX/signal) are preserved
+  const errorCodeAnchors = extractCriticalErrorCodeAnchors(rawOutput)
+  const missingErrorCodes: Array<string> = []
+  for (const code of errorCodeAnchors) {
+    if (!trimmedCompacted.includes(code)) {
+      missingErrorCodes.push(code)
     }
   }
 
@@ -372,8 +472,15 @@ export function verifyCompactedPreservesCriticalErrors(
   }
 
   return {
-    ok: !missingExitCode && missingErrors.length === 0 && hallucinatedLines.length === 0,
+    ok:
+      !missingExitCode &&
+      missingErrors.length === 0 &&
+      missingPaths.length === 0 &&
+      missingErrorCodes.length === 0 &&
+      hallucinatedLines.length === 0,
     missingErrors,
+    missingPaths,
+    missingErrorCodes,
     hallucinatedLines,
     missingExitCode
   }
@@ -444,7 +551,11 @@ export async function compactToolOutputWithDragoon(input: {
             ? "hallucinated_error_line"
             : check.missingExitCode
               ? "dropped_exit_code"
-              : "dropped_critical_error"
+              : check.missingErrorCodes.length > 0
+                ? "dropped_error_code"
+                : check.missingPaths.length > 0
+                  ? "dropped_file_path"
+                  : "dropped_critical_error"
       }
     }
 

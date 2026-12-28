@@ -7,6 +7,8 @@ import {
   buildUnifiedSketchFromReplacement,
   checkBalancedDelimiters,
   compactToolOutputWithDragoon,
+  extractCriticalErrorCodeAnchors,
+  extractCriticalPathAnchors,
   extractCriticalTailErrors,
   getDragoonTelemetrySnapshot,
   resetDragoonHealthCache,
@@ -85,6 +87,80 @@ describe("Dragoon-300M client & deterministic safety verifiers", () => {
     const resExit = verifyCompactedPreservesCriticalErrors(raw, droppedExit, 2)
     expect(resExit.ok).toBe(false)
     expect(resExit.missingExitCode).toBe(true)
+  })
+
+  it("rejects Dragoon-Compact v6.2 outputs that drop verbatim file paths or error codes (#15072)", async () => {
+    // Real v6.2 dropped-path case 1: vitest-fail-2 dropped apps/psionic-code/src/systemone/decisionGate.test.ts
+    const vitestFail2Raw = [
+      " RUN  v5.1.2 /work/openagents",
+      "✓ apps/psionic-code/src/systemone/manifest.test.ts (18 tests) 19ms",
+      "× apps/psionic-code/src/systemone/decisionGate.test.ts > enforces Layer-1 dominance",
+      "TypeError: Cannot read properties of undefined (reading 'verdict')",
+      "    at apps/psionic-code/src/systemone/decisionGate.test.ts:211:12",
+      "Test Files  1 failed | 1 passed (2)",
+      "exit code 1"
+    ].join("\n")
+    const vitestFail2Dropped = [
+      "STATUS: FAIL (exit=1)",
+      "VERBATIM_ERRORS:",
+      "TypeError: Cannot read properties of undefined (reading 'verdict')",
+      "Test Files  1 failed | 1 passed (2)",
+      "exit code 1"
+    ].join("\n")
+    const v2Check = verifyCompactedPreservesCriticalErrors(vitestFail2Raw, vitestFail2Dropped, 1)
+    expect(v2Check.ok).toBe(false)
+    expect(v2Check.missingPaths).toContain("apps/psionic-code/src/systemone/decisionGate.test.ts")
+
+    // Real v6.2 dropped-path case 2: rg-3-long-2048ctx dropped psionic/platform/zealot-gate-serve.c
+    const rg3Raw = [
+      "psionic/platform/zealot-gate-serve.c:364:    if (memcmp(m->mmap_base, \"ZQ8L0001\", 8) == 0) {",
+      "psionic/platform/zealot-gate-serve.c:372:        memcpy(m->hdr.magic, \"ZQ8L0001\", 8);",
+      "exit=0"
+    ].join("\n")
+    const rg3Dropped = "STATUS: PASS (exit=0)\nOMITTED: 22 boilerplate/context lines\nVERBATIM_TAIL:\n"
+    const rg3Check = verifyCompactedPreservesCriticalErrors(rg3Raw, rg3Dropped, 0)
+    expect(rg3Check.ok).toBe(false)
+    expect(rg3Check.missingPaths).toContain("psionic/platform/zealot-gate-serve.c")
+
+    // Dropped structured compiler error code (TS2304 / E0381 / ENOENT)
+    const tscRaw = [
+      "packages/agent/src/foo.ts(12,5): error TS2304: Cannot find name 'MissingSymbol'.",
+      "exit code 2"
+    ].join("\n")
+    expect(extractCriticalErrorCodeAnchors(tscRaw)).toContain("TS2304")
+    expect(extractCriticalPathAnchors(tscRaw)).toContain("packages/agent/src/foo.ts")
+    const tscDroppedCode = [
+      "STATUS: FAIL (exit=2)",
+      "packages/agent/src/foo.ts: Cannot find name 'MissingSymbol'."
+    ].join("\n")
+    const tscCheck = verifyCompactedPreservesCriticalErrors(tscRaw, tscDroppedCode, 2)
+    expect(tscCheck.ok).toBe(false)
+    expect(tscCheck.missingErrorCodes).toContain("TS2304")
+
+    // End-to-end client fallback returns dropped_file_path cleanly
+    resetDragoonTelemetry()
+    resetDragoonHealthCache()
+    const mockFetch: typeof fetch = (async (input) => {
+      const url = String(input)
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ ok: true, models: { compact: { loaded: true }, apply: { loaded: false } } }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ compacted: rg3Dropped, rawInputTokens: 738, outputTokens: 20 }), {
+        status: 200
+      })
+    }) as typeof fetch
+    const clientRes = await compactToolOutputWithDragoon({
+      goal: "rg ZQ8L0001",
+      toolOutput: rg3Raw,
+      exitCode: 0,
+      config: resolveDragoonConfig({ baseUrl: "http://127.0.0.1:8095" }),
+      fetchImpl: mockFetch
+    })
+    expect(clientRes.ok).toBe(false)
+    expect(clientRes.fallbackReason).toBe("dropped_file_path")
   })
 
   it("bounds compact timeout strictly and falls back without throwing", async () => {
@@ -186,6 +262,12 @@ describe("Dragoon-300M client & deterministic safety verifiers", () => {
 
         const bad = `STATUS: FAIL (exit=${exitCode})\nVERBATIM_ERRORS:\n`
         expect(verifyCompactedPreservesCriticalErrors(raw, bad, exitCode).ok).toBe(false)
+
+        // Dropping the verbatim file path while keeping the error message must still be rejected
+        const droppedPathOnly = `STATUS: FAIL (exit=${exitCode})\nVERBATIM_ERRORS:\nAssertionError: assert 1 == 2\n`
+        const resDroppedPath = verifyCompactedPreservesCriticalErrors(raw, droppedPathOnly, exitCode)
+        expect(resDroppedPath.ok).toBe(false)
+        expect(resDroppedPath.missingPaths).toContain(`tests/test_mod_${testId}.py`)
       }
     )
   )
