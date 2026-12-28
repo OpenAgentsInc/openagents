@@ -16,12 +16,6 @@ export const DEFAULT_HOST_TAILNET_RPC_PORT = 47109 as const
 export const DEFAULT_HOST_INFER_GATEWAY_PORT = 47110 as const
 export const CLOUD_TUNNEL_INVITE_PREFIX = "oat1_" as const
 
-/**
- * Product-wide Agent Q lock (#14457): keep the agent picker visible, disable
- * every non-Agent-Q model/agent option, and coerce all chat selection paths
- * to `agent-q/agent-q`.
- */
-export const AGENT_Q_ONLY_MODE = true as const
 export const CANONICAL_AGENT_Q_MODEL_ID = "agent-q/agent-q" as const
 
 export const isCanonicalAgentQModelId = (raw: string | null | undefined): boolean => {
@@ -35,9 +29,6 @@ export const isCanonicalAgentQModelId = (raw: string | null | undefined): boolea
     lower.startsWith("agent-q/")
   )
 }
-
-export const coerceToAgentQModel = (_raw?: string | null | undefined): string =>
-  CANONICAL_AGENT_Q_MODEL_ID
 
 export const QInferenceTransportKind = Schema.Literals([
   "local_loopback",

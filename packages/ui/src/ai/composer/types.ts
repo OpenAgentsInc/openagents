@@ -1,7 +1,6 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
 import {
-  AGENT_Q_ONLY_MODE,
   isCanonicalAgentQModelId
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import { OpenAgentsModeSchema } from "@openagentsinc/shared/openagents-mode.ts"
@@ -224,8 +223,7 @@ export const OA_DEFAULT_MODELS: ReadonlyArray<OAModelOption> =
       executionScope: "cloud_and_local" as const,
       status: "connected" as const,
       supportsEffort: m.supportsEffort,
-      harness: "oa-worker" as const,
-      ...(AGENT_Q_ONLY_MODE && !isAgentQ ? { disabled: true } : {})
+      harness: "oa-worker" as const
     }
   })
 
@@ -388,17 +386,7 @@ export const buildComposerModelOptions = (
   }
 
   const runtimeOptions = buildConnectedRuntimeOptions(runtimes, seenAccountIds)
-  const combined = runtimeOptions.length > 0 ? [...baseModels, ...runtimeOptions] : baseModels
-  if (!AGENT_Q_ONLY_MODE) {
-    return combined
-  }
-  const hasAgentQ = combined.some((opt) => isCanonicalAgentQModelId(opt.id))
-  const withAgentQ = hasAgentQ ? combined : [OA_DEFAULT_MODELS[0]!, ...combined]
-  return withAgentQ.map((opt) =>
-    isCanonicalAgentQModelId(opt.id)
-      ? { ...opt, disabled: false }
-      : { ...opt, disabled: true, disabledReason: "Agent Q only" }
-  )
+  return runtimeOptions.length > 0 ? [...baseModels, ...runtimeOptions] : baseModels
 }
 
 export interface RuntimeModeMeta {

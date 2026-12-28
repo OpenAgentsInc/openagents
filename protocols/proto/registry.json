@@ -145,36 +145,6 @@
       "note": "Portable cross-machine workspace & transcript git-bundle handoff envelope (tip, staged index tree, working-tree snapshot, < 1 KiB LFS pointer guard, slash-command sanitization, and fenced peer adoption; #14419 Wave T3-N4)."
     },
     {
-      "id": "openagents.desktop.metaverse-route.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/desktop-metaverse-route-v1.json",
-      "codec": "protocols/proto/coder/desktop-metaverse-route-v1.json",
-      "check": "test -f protocols/proto/coder/desktop-metaverse-route-v1.json",
-      "step": "new",
-      "note": "Canonical #authority 3D scene, model, realm, and GameBuilder routing decision for OpenAgents Desktop (#14038)."
-    },
-    {
-      "id": "openagents.desktop.metaverse-selection.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/desktop-metaverse-selection-v1.json",
-      "codec": "protocols/proto/coder/desktop-metaverse-selection-v1.json",
-      "check": "test -f protocols/proto/coder/desktop-metaverse-selection-v1.json",
-      "step": "new",
-      "note": "Structured 3D viewport selection and picked-point context chip attached to OpenAgents Desktop chat composer (#14038)."
-    },
-    {
-      "id": "openagents.desktop.metaverse-tab-state.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
-      "codec": "protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
-      "check": "test -f protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
-      "step": "new",
-      "note": "Persisted Metaverse Viewer & GameBuilder right-side pane tab state (#14038)."
-    },
-    {
       "id": "openagents.desktop.browser-route.v1",
       "kind": "profile",
       "owner": "protocol",
@@ -468,18 +438,6 @@
         "protocols/proto/coder/cli-json-v1.json"
       ],
       "note": "What the Coder CLI prints for --json: usage, ls, status, import, run|fork --detach, stop, replay, bench, plugins, credential, queue, daemon, jobs, host list, decide, policy, router, consent, remember, revise, forget and recall (#13250, C8). json-output.coax writes each; it also writes the Router's log lines (router/log.jsonl, the same lines router --json prints), the sources file's entries, the daemon's job file and heartbeat, and reads the session rows for coder mcp, the local sessions route, a remote status line and the chat page. The fixture holds outputs the built CLI printed in a throwaway home; decide has only its error outputs there (no recorded System One answer exists). run, log and attach print openagents.session.v1 lines; route prints coder.route.v2; agents prints openagents.coder.agents.v1."
-    },
-    {
-      "id": "microcoder-worker-lines-v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/microcoder-worker-lines-v1.json",
-      "codec": "protocols/proto/coder/microcoder-worker-lines-v1.json",
-      "check": "test -f protocols/proto/coder/microcoder-worker-lines-v1.json",
-      "step": "C11",
-      "files": [],
-      "tests": [],
-      "note": "What Microcoder's worker (runtime/agent/workers/legacy/mcworker.coax) and its owners say over the worker's stdin and stdout, one JSON object a line: task, answer, stop, forget, embed one way; journal, ready, reply, attempt, command, view, ask, ended, embedding the other. mcworker-wire.coax writes and reads every line for both ends. The attempt line is coder.observability.v2's record with a null engine, written by stream.coax's cst_attempt. The profile holds 137 lines that the Coder CLI and the worker wrote before the codec, with the model's and Vertex's answers replayed from recordings in the repository or scripted; the check reads each and writes it back to the same bytes."
     },
     {
       "id": "systemone-request-json",
@@ -797,30 +755,6 @@
       "tests": [],
       "note": "What coder session-read, the coder_session_read tool and coder mcp answer about another tool's conversations (profile coder-session-reader). claude-history.coax holds every opening of the envelope and writes a page; coder/tui/session-reader.coax adds a list's rows. The fixture is replies the Coder CLI printed, with the transcripts it read: the check holds each reply's keys to its message and requires the writer's exact bytes from the transcript. Its readers are models and MCP clients. docs/protocol/coder-session-reader-v1.md.",
       "files": []
-    },
-    {
-      "id": "microcoder-journal-ajr1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/microcoder-journal-ajr1.json",
-      "codec": "protocols/proto/coder/microcoder-journal-ajr1.json",
-      "check": "test -f protocols/proto/coder/microcoder-journal-ajr1.json",
-      "step": "C11",
-      "tests": [],
-      "note": "Microcoder's durable journal AJR1 (sessions/worker-US.ajr): hash-chained binary frames, hand-packed. aj_prepare writes a frame and aj_read reads one; the worker and replay call nothing else. The profile's frames were made with Python's hashlib, not the codec; journal-profile.coax --file walks a journal a worker wrote. docs/protocol/microcoder-journal-ajr1.md."
-    },
-    {
-      "id": "microcoder-prompt-v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/microcoder-prompt-v1.json",
-      "codec": "vendor/coax/coax/lib/microcoder/state.coax",
-      "check": "vendor/coax/coax/web/tool.sh vendor/coax/coax/lib/microcoder/prompt-profile.coax protocols/proto/coder/microcoder-prompt-v1.json",
-      "step": "C11",
-      "tests": [
-        "vendor/coax/coax/lib/microcoder/prompt-profile.coax"
-      ],
-      "note": "What Microcoder sends the model each step: the system prompt (loop.coax MC_SYSTEM), the answer schema (action.coax MC_SCHEMA) and the state (state.coax mc_state_json). The profile is the bytes for one fixed session of six steps; the check requires them byte for byte, requires each state to begin with the one before it (the prompt cache's prefix), and reads the profile's replies through mc_action_parse. docs/protocol/microcoder-prompt-v1.md."
     },
     {
       "id": "coder-consent-ledger-v1",
