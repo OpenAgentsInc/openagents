@@ -17,9 +17,32 @@ Instead of building four separate apps (React for Web, Electron for Desktop, Swi
 
 ---
 
-## 2. The 100% Coalesce Architectural Law (`#15083`)
+## 2. The 100% Coalesce & Coax-First Cross-Platform Law (`#15083`)
 
-Product views and onboarding flows are authored **once** in Effect `4.2.0` + `@openagentsinc/ui` (DOM/WebGPU) or single-source `#authority` Coax C11 + multi-target shaders (`coax wgsl` / `coax metal` / `coax spirv`). Platform-forked SwiftUI, UIKit, AppKit, Jetpack Compose, C++ widget trees, and React are **strictly forbidden** for product screens.
+**OpenAgents builds cross-platform products (`macOS`, `Linux`, `Windows`, `iOS`, `Android`, `Web`) — NEVER macOS-only Swift apps or Android-only Kotlin apps.** Every line of UI layout, state-machine, or feature logic written in `.swift`, `.kt`, or `.cpp` silently forks our platforms, breaks Linux/Windows/Android parity, and violates Coalesce.
+
+### 2.1 Where Every Line of Code MUST Live
+
+| Layer | Canonical Language & Paths | Allowed Responsibilities | Strictly Forbidden |
+| :--- | :--- | :--- | :--- |
+| **Shared Domain, Daemon, Plugins, CLI & Web/DOM UI** | **Effect `4.2.0` TypeScript** (`packages/@openagentsinc/*`, `apps/psionic-code/`, `apps/web/`, `apps/psionic-mobile/src/`) | `Zeratul`/`PsionicEngine`, daemon HTTP/SSE/ACP APIs (`/api/plugins`, `/api/setup`, `/api/local-models`), plugin manifests/registries/catalogs, slash-command routing, `RunBudgetLedger`, auth/billing, React-free `CoalescePage`/`@openagentsinc/ui` Web & Mobile DOM views. | React, direct Google API calls, or duplicating daemon business logic in OS shells. |
+| **Cross-Platform Pure-GPU UI, FSMs & Shaders** | **Single-source Coax** (`runtime/local/ui/ui3d/*.coax`, `runtime/local/coalesce/*.coax`, `runtime/local/mobile/*.coax`, `vendor/coax/coax/lib/ui_core/*`) | **ALL** Pure-GPU Desktop & Mobile layout, geometry, popover/clip math, hit-testing, theme tokens, composer chrome, sidebar, activity tree, diff viewer, command palette, scroll/tail-follow, onboarding/approval/profile/budget FSMs, `#authority` admission kernels, and multi-target GPU shaders (`coax wgsl` / `coax metal` / `coax spirv`). | Platform-specific `#ifdef` forks or duplicating geometry in Swift/Kotlin/C++. |
+| **Thin OS Host Shells (`<= 3,000` LOC/OS target)** | **`.swift` / `.kt` / `.c` / `.cpp`** (`apps/psionic-desktop/{macos,linux}`, `apps/psionic-mobile/{ios,android}`) | **Platform hardware & OS syscall plumbing ONLY:** window creation & lifecycle (`NSWindow`/SDL3/UIKit/Activity), Metal/OpenGL/Vulkan swapchain & 3-pass draw-call submission of Coax-emitted instance buffers, OS glyph rasterization (CoreText/FreeType2) into the `R8` atlas, 1:1 native IME `InputAirlock`/clipboard/`A11yAirlock`, OS Keychain/Secure Enclave/StrongBox, Passkeys, Audio/Camera/Push/BLE/file-picker syscalls. | **ZERO** product screens, **ZERO** layout/popover/clip/hit-test math, **ZERO** UI/budget/profile/routing/approval FSMs, **ZERO** plugin registries or slash-command parsers, **ZERO** markdown/diff/activity-tree layout engines, **ZERO** daemon JSON/SSE business reducers, **ZERO** SwiftUI/UIKit/AppKit/Jetpack Compose/C++ widget trees. |
+
+### 2.2 Candid Native-Shell Debt Scorecard (`2026-12-28`) & Anti-Regression Ratchet
+
+During rapid Pure-GPU prototyping, platform host directories accumulated **legacy fat-shell debt** far above the `<= 3,000` LOC/OS ceiling — which repeatedly tricked agents into copying the Swift/C++ pattern instead of authoring in Coax:
+
+| Host Shell | Measured LOC (`2026-12-28`) | Target Ceiling | Action Law |
+| :--- | ---: | ---: | :--- |
+| `apps/psionic-desktop/macos/Sources/*.swift` (`18` files) | **`22,143` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Extract plugin registry, slash commands, composer/popover/activity/sidebar/onboarding controllers, and daemon reducers into `runtime/local/ui/ui3d/*.coax` + Effect daemon APIs. |
+| `apps/psionic-desktop/linux/src/*.cpp` (`5` files) | **`7,257` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Collapse `DesktopEngine.cpp` (`4,380` LOC) & `ZeratulClient.cpp` onto the exact same Coax `ui3d` C11 kernel + daemon ABI as macOS. |
+| `apps/psionic-mobile/ios/Sources/*.swift` | **`35,414` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Extract markdown/session/gym/tool/repo-pack logic into Coax + shared Effect TS. |
+| `apps/psionic-mobile/android/.../*.kt` | **`22,301` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Collapse duplicated Kotlin hosts onto the same Coax C11 JNI kernel + shared Effect TS. |
+| **Canonical Single-Source Coax UI (`runtime/local/ui/ui3d/*.coax`)** | **`8,468` LOC** | **Primary home** | **Author ALL new Pure-GPU UI geometry, widgets, popovers, tokens, and FSMs HERE first**, compiled once to C11 + shaders for every OS. |
+
+> [!IMPORTANT]
+> **Hard Ratchet Rule for Every Agent & PR:** Never add net-new product/UI/layout/FSM/registry/slash-command logic to `.swift`, `.kt`, or `.cpp`. Whenever you touch a Desktop or Mobile screen, put the state machine, layout/clip geometry, hit-testing, and slab emission in **single-source Coax (`runtime/local/ui/ui3d/*.coax`)** (with `#test` + `#authority` mutation checks) and put daemon/plugin/budget/business state in **Effect `4.2.0` TS** (`packages/*` / `apps/psionic-code/`), keeping native shell diffs to minimal thin C-ABI call-throughs so native LOC trends strictly downward toward `<= 3,000` LOC/OS.
 
 ```mermaid
 flowchart TB

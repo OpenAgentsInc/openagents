@@ -26,5 +26,6 @@ node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs migrations
    - High-throughput tensors, audio frames, and GPU geometry traverse `CoalesceBinaryPort` (`CSHM` framed slots with generation fences and optional CRC32C flags) — never base64-encode bulk payloads over JSON RPC.
 4. **Persisted Wire Compatibility (`coax compat`)**:
    - Version persisted structs and SQL schemas forward-only; run `verifyCoaxPersistedCompat` (`coax compat`) alongside migrations so stored workflow checkpoints and OTA bundles never break across upgrades.
-5. **Unified Coax Shaders**:
-   - Author GPU compute/render kernels once in Coax and compile to WebGPU `.wgsl`, Apple `.metal`, and Vulkan `.spv` without hand-written per-platform shader drift.
+5. **Unified Coax UI3D & Multi-Target Shaders (Cross-Platform Law — NO Fat Swift / Kotlin / C++):**
+   - Author ALL cross-platform Pure-GPU Desktop & Mobile UI layout, geometry, popover/clip math, hit-testing, theme tokens, widgets, UI/budget/profile/approval FSMs, and GPU compute/render kernels **once in Coax** (`runtime/local/ui/ui3d/*.coax`, `runtime/local/coalesce/*.coax`, `runtime/local/mobile/*.coax`), compiling to C11 + WebGPU `.wgsl`, Apple `.metal`, and Vulkan `.spv` without per-OS drift.
+   - Keep `.swift`, `.kt`, `.c`, and `.cpp` host shells strictly to thin OS hardware/windowing/swapchain/glyph-atlas/IME-airlock syscalls (`<= 3,000` LOC/OS target); never add net-new product/UI/FSM logic to legacy fat Swift/Kotlin/C++ files.
