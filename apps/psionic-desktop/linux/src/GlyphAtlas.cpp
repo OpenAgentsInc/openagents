@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include FT_MULTIPLE_MASTERS_H
@@ -67,14 +68,26 @@ static std::string findFontFile(const std::string &resourcesDir, const std::stri
     return "";
 }
 
-bool GlyphAtlas::loadFaceSlot(FontStyle style, const std::string &ttfPath, float sizePt, float weight, bool isSans) {
+static std::vector<FT_Byte> readFontBytesOnce(const std::string &path) {
+    if (path.empty()) return {};
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs) return {};
+    auto sz = ifs.tellg();
+    if (sz <= 0) return {};
+    std::vector<FT_Byte> buf(static_cast<size_t>(sz));
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(reinterpret_cast<char *>(buf.data()), sz)) return {};
+    return buf;
+}
+
+bool GlyphAtlas::loadFaceSlot(FontStyle style, const std::vector<FT_Byte> &fontBytes, float sizePt, float weight, bool isSans) {
     auto &slot = slots_[static_cast<int>(style)];
     slot.sizePt = sizePt;
     slot.weight = weight;
     slot.isSans = isSans;
-    if (ttfPath.empty()) return false;
+    if (fontBytes.empty()) return false;
 
-    if (FT_New_Face(ft_, ttfPath.c_str(), 0, &slot.face) != 0) {
+    if (FT_New_Memory_Face(ft_, fontBytes.data(), static_cast<FT_Long>(fontBytes.size()), 0, &slot.face) != 0) {
         slot.face = nullptr;
         return false;
     }
@@ -127,15 +140,19 @@ bool GlyphAtlas::init(const std::string &resourcesDir, float dpr) {
     loadedSans_ = (sansPath.find("PsionicSans-Variable.ttf") != std::string::npos);
     loadedMono_ = (monoPath.find("PsionicMono-Variable.ttf") != std::string::npos);
 
-    loadFaceSlot(FontStyle::SansHero,   sansPath, 21.0f, 620.0f, true);
-    loadFaceSlot(FontStyle::SansTitle,  sansPath, 16.5f, 600.0f, true);
-    loadFaceSlot(FontStyle::SansBody,   sansPath, 13.5f, 440.0f, true);
-    loadFaceSlot(FontStyle::SansBold,   sansPath, 13.5f, 600.0f, true);
-    loadFaceSlot(FontStyle::SansSmall,  sansPath, 12.0f, 500.0f, true);
-    loadFaceSlot(FontStyle::SansButton, sansPath, 13.0f, 580.0f, true);
-    loadFaceSlot(FontStyle::MonoCode,   monoPath, 12.0f, 460.0f, false);
-    loadFaceSlot(FontStyle::MonoBold,   monoPath, 12.0f, 600.0f, false);
-    loadFaceSlot(FontStyle::MonoStat,   monoPath, 11.0f, 490.0f, false);
+    // Cache TTF bytes in memory (2 file reads instead of 9 FT_New_Face disk opens, #15119).
+    sansFontBytes_ = readFontBytesOnce(sansPath);
+    monoFontBytes_ = readFontBytesOnce(monoPath);
+
+    loadFaceSlot(FontStyle::SansHero,   sansFontBytes_, 21.0f, 620.0f, true);
+    loadFaceSlot(FontStyle::SansTitle,  sansFontBytes_, 16.5f, 600.0f, true);
+    loadFaceSlot(FontStyle::SansBody,   sansFontBytes_, 13.5f, 440.0f, true);
+    loadFaceSlot(FontStyle::SansBold,   sansFontBytes_, 13.5f, 600.0f, true);
+    loadFaceSlot(FontStyle::SansSmall,  sansFontBytes_, 12.0f, 500.0f, true);
+    loadFaceSlot(FontStyle::SansButton, sansFontBytes_, 13.0f, 580.0f, true);
+    loadFaceSlot(FontStyle::MonoCode,   monoFontBytes_, 12.0f, 460.0f, false);
+    loadFaceSlot(FontStyle::MonoBold,   monoFontBytes_, 12.0f, 600.0f, false);
+    loadFaceSlot(FontStyle::MonoStat,   monoFontBytes_, 11.0f, 490.0f, false);
 
     glGenTextures(1, &texId_);
     glBindTexture(GL_TEXTURE_2D, texId_);
@@ -166,6 +183,8 @@ void GlyphAtlas::shutdown() {
         FT_Done_FreeType(ft_);
         ft_ = nullptr;
     }
+    sansFontBytes_.clear();
+    monoFontBytes_.clear();
     if (texId_) {
         glDeleteTextures(1, &texId_);
         texId_ = 0;

@@ -73,10 +73,12 @@ private:
         bool isSans = true;
     };
 
-    bool loadFaceSlot(FontStyle style, const std::string &ttfPath, float sizePt, float weight, bool isSans);
+    bool loadFaceSlot(FontStyle style, const std::vector<FT_Byte> &fontBytes, float sizePt, float weight, bool isSans);
     void clearAtlas();
 
     FT_Library ft_ = nullptr;
+    std::vector<FT_Byte> sansFontBytes_;
+    std::vector<FT_Byte> monoFontBytes_;
     FaceSlot slots_[static_cast<int>(FontStyle::Count)]{};
     uint32_t texId_ = 0;
     float dpr_ = 2.0f;

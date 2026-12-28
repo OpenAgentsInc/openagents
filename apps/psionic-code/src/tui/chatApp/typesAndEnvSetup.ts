@@ -5,8 +5,11 @@
 import { execFile } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { performance } from "node:perf_hooks"
 import {
   BoxRenderable,
+  CliRenderEvents,
+  getTreeSitterClient,
   setRenderLibPath,
   type CliRenderer,
   type Renderable,
@@ -98,9 +101,12 @@ export interface ChatTuiRuntimeHandle {
 export interface LaunchChatTuiOptions {
   readonly context?: Context.Context<never> | undefined
   readonly profiler?: StartupProfiler | undefined
+  readonly perfBench?: boolean | undefined
+  readonly perfBenchOut?: string | undefined
   readonly renderer?: CliRenderer | undefined
   readonly onReady?: ((handle: ChatTuiRuntimeHandle) => void) | undefined
   readonly onFirstFrame?: ((elapsedMs: number) => void) | undefined
+  readonly onFirstKeystrokeEcho?: ((elapsedMs: number) => void) | undefined
   readonly warmTreeSitterClient?: (() => Promise<void>) | undefined
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
@@ -875,5 +881,254 @@ export function queryGitBranchAsync(
     )
   } catch {
     /* ignore missing git binary */
+  }
+}
+
+export interface ChatAppPerfBenchCoordinator {
+  readonly active: boolean
+  readonly recordFirstFrame: (deps: {
+    readonly inputFocused: boolean
+    readonly isSpinnerRunning: boolean
+    readonly isClosing: () => boolean
+    readonly isInjectedRenderer: boolean
+    readonly setComposerText: (text: string, cursorOffset?: number) => void
+  }) => void
+  readonly onComposerContentChanged?: ((text: string) => void) | undefined
+  readonly clearTimers: () => void
+  readonly flushReceiptIfPresent: () => void
+}
+
+export function createChatAppPerfBenchCoordinator(deps: {
+  readonly options: LaunchChatTuiOptions
+  readonly launchEntryHrNs: bigint
+  readonly getRenderer: () => CliRenderer
+  readonly getPlainText: () => string
+  readonly getScreenMode: () => string
+  readonly isClosing: () => boolean
+  readonly finishAndExit: () => Promise<void>
+}): ChatAppPerfBenchCoordinator {
+  const { options, launchEntryHrNs } = deps
+  const profiler = options.profiler
+  const active = Boolean(options.perfBench || process.env["PSIONIC_PERF_BENCH"] === "1")
+  const outPath = options.perfBenchOut ?? process.env["PSIONIC_PERF_BENCH_OUT"]?.trim()
+  const externalKeys = process.env["PSIONIC_PERF_BENCH_EXTERNAL_KEYS"] === "1"
+  const roundPerfMs = (v: number): number => Math.round(v * 1000) / 1000
+
+  const spawnHrNs = (() => {
+    if ("Bun" in globalThis) {
+      const rawEpoch = process.env["PSIONIC_BENCH_SPAWN_EPOCH_MS"]?.trim()
+      if (rawEpoch) {
+        const parsedEpoch = Number.parseFloat(rawEpoch)
+        const nowEpoch = performance.timeOrigin + performance.now()
+        if (Number.isFinite(parsedEpoch) && parsedEpoch > 0 && nowEpoch >= parsedEpoch) {
+          const nowHrNs = process.hrtime.bigint()
+          const totalElapsedNs = BigInt(Math.max(0, Math.round((nowEpoch - parsedEpoch) * 1_000_000)))
+          return nowHrNs - totalElapsedNs
+        }
+      }
+      return 0n
+    }
+    const raw = process.env["PSIONIC_BENCH_SPAWN_NS"]?.trim()
+    if (raw && /^\d+$/.test(raw)) {
+      try {
+        const parsed = BigInt(raw)
+        if (parsed > 0n && parsed <= launchEntryHrNs) return parsed
+      } catch {
+        /* ignore */
+      }
+    }
+    const priorNs = BigInt(Math.max(0, Math.round((profiler?.getTotalMs() ?? 0) * 1_000_000)))
+    return launchEntryHrNs > priorNs ? launchEntryHrNs - priorNs : launchEntryHrNs
+  })()
+
+  let receiptToEmit: Record<string, unknown> | undefined
+  let firstFrameHrNs = 0n
+  let promptReadyMs = 0
+  let initialFocused = false
+  let loadingIndicators = 0
+  let echoArmed = false
+  let injectKeyTimer: ReturnType<typeof setTimeout> | undefined
+  let echoFallbackTimer: ReturnType<typeof setTimeout> | undefined
+
+  const clearTimers = (): void => {
+    if (injectKeyTimer) {
+      clearTimeout(injectKeyTimer)
+      injectKeyTimer = undefined
+    }
+    if (echoFallbackTimer) {
+      clearTimeout(echoFallbackTimer)
+      echoFallbackTimer = undefined
+    }
+  }
+
+  const handleEcho = (text: string): void => {
+    if (!active || deps.isClosing() || echoArmed || !text.includes("p")) return
+    echoArmed = true
+    const acceptedHrNs = process.hrtime.bigint()
+    let keyStartHrNs = acceptedHrNs
+    const keyEpochFile = process.env["PSIONIC_PERF_BENCH_KEY_EPOCH_FILE"]?.trim()
+    if (keyEpochFile) {
+      try {
+        const rawKeyEpoch = Number.parseFloat(fs.readFileSync(keyEpochFile, "utf8").trim())
+        const nowEpoch = performance.timeOrigin + performance.now()
+        if (Number.isFinite(rawKeyEpoch) && rawKeyEpoch > 0 && nowEpoch >= rawKeyEpoch) {
+          const deltaNs = BigInt(Math.round((nowEpoch - rawKeyEpoch) * 1_000_000))
+          const candidate = acceptedHrNs > deltaNs ? acceptedHrNs - deltaNs : firstFrameHrNs
+          if (candidate >= firstFrameHrNs && candidate <= acceptedHrNs) {
+            keyStartHrNs = candidate
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    const renderer = deps.getRenderer()
+    let settled = false
+    const finalizeEcho = (): void => {
+      if (settled) return
+      settled = true
+      if (echoFallbackTimer) {
+        clearTimeout(echoFallbackTimer)
+        echoFallbackTimer = undefined
+      }
+      renderer.off(CliRenderEvents.FRAME, finalizeEcho)
+      const echoHrNs = process.hrtime.bigint()
+      const echoMs = roundPerfMs(Math.max(0.001, Number(echoHrNs - keyStartHrNs) / 1_000_000))
+      const ttftMs = roundPerfMs(Number(echoHrNs - spawnHrNs) / 1_000_000)
+      options.onFirstKeystrokeEcho?.(echoMs)
+      const composerReadyOnFirstFrame = initialFocused && loadingIndicators === 0
+      const firstKeystrokeVerified = deps.getPlainText() === "p"
+      const phasesMs = profiler
+        ? { ...profiler.toPhasesRecord(), "tui-first-keystroke-echo": echoMs }
+        : { "tui-first-keystroke-echo": echoMs }
+      receiptToEmit = {
+        schema: "psionic.perf-receipt.v1",
+        surface: "tui",
+        ok: composerReadyOnFirstFrame && firstKeystrokeVerified && promptReadyMs > 0,
+        platform: `${process.platform}-${process.arch}`,
+        runtime: "Bun" in globalThis ? "bun" : "node",
+        screenMode: deps.getScreenMode(),
+        permissionMode: options.permissionMode ?? "bypassPermissions",
+        initialScreen: "chat",
+        initialRevealAnim: 1.0,
+        initialComposerFocused: initialFocused,
+        composerReadyOnFirstFrame,
+        loadingIndicatorsVisible: loadingIndicators,
+        firstKeystrokeVerified,
+        interactivePromptReadyMs: promptReadyMs,
+        firstKeystrokeEchoMs: echoMs,
+        ttffMs: promptReadyMs,
+        ttftMs,
+        phasesMs
+      }
+      void deps.finishAndExit()
+    }
+    renderer.once(CliRenderEvents.FRAME, finalizeEcho)
+    renderer.requestRender()
+    if (options.renderer !== undefined) {
+      echoFallbackTimer = setTimeout(finalizeEcho, 20)
+      echoFallbackTimer.unref?.()
+    }
+  }
+
+  return {
+    active,
+    recordFirstFrame: (frameDeps) => {
+      clearTimers()
+      firstFrameHrNs = process.hrtime.bigint()
+      promptReadyMs = roundPerfMs(Number(firstFrameHrNs - spawnHrNs) / 1_000_000)
+      initialFocused = frameDeps.inputFocused
+      loadingIndicators = frameDeps.isSpinnerRunning ? 1 : 0
+      if (!active || frameDeps.isClosing()) return
+      const readyFile = process.env["PSIONIC_PERF_BENCH_READY_FILE"]?.trim()
+      if (readyFile) {
+        try {
+          const tmpReady = `${readyFile}.tmp`
+          fs.writeFileSync(tmpReady, `${firstFrameHrNs.toString()}\n`, "utf8")
+          fs.renameSync(tmpReady, readyFile)
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!externalKeys) {
+        injectKeyTimer = setTimeout(() => {
+          injectKeyTimer = undefined
+          if (frameDeps.isClosing() || echoArmed) return
+          if (!frameDeps.isInjectedRenderer && process.stdin.listenerCount("data") > 0) {
+            process.stdin.emit("data", Buffer.from("p"))
+          } else {
+            frameDeps.setComposerText("p", 1)
+            handleEcho("p")
+          }
+        }, 0)
+        injectKeyTimer.unref?.()
+      }
+    },
+    onComposerContentChanged: active ? handleEcho : undefined,
+    clearTimers,
+    flushReceiptIfPresent: () => {
+      if (!receiptToEmit) return
+      const payload = `${JSON.stringify(receiptToEmit, null, 2)}\n`
+      if (outPath) {
+        fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true })
+        fs.writeFileSync(outPath, payload, "utf8")
+      } else {
+        process.stdout.write(payload)
+      }
+    }
+  }
+}
+
+export function createDeferredEndpointHydrationGate(delayMs: number): {
+  readonly wait: () => Promise<void>
+  readonly release: () => void
+} {
+  let released = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let releaseFn: (() => void) | undefined
+  return {
+    wait: () => {
+      if (released) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          if (timer) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+          resolve()
+        }
+        releaseFn = finish
+        timer = setTimeout(finish, delayMs)
+        timer.unref?.()
+      })
+    },
+    release: () => {
+      released = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      releaseFn?.()
+    }
+  }
+}
+
+export async function warmTreeSitterMarkdownHighlighter(
+  isClosing: () => boolean,
+  customWarm?: (() => Promise<void>) | undefined
+): Promise<void> {
+  if (isClosing()) return
+  if (customWarm) {
+    await customWarm()
+    return
+  }
+  const client = getTreeSitterClient()
+  await client.initialize()
+  for (const filetype of ["markdown", "markdown_inline"]) {
+    if (isClosing()) return
+    await client.preloadParser(filetype)
   }
 }

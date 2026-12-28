@@ -1,7 +1,7 @@
 {
   "schema": "psionic-perf-baseline/1",
   "issue": "#15119",
-  "updatedAt": "2026-12-28T03:55:56.545Z",
+  "updatedAt": "2026-12-28T11:50:36.719Z",
   "surfaces": {
     "desktop": {
       "metrics": {
@@ -58,7 +58,7 @@
       },
       "platform": "macos-metal",
       "referenceDevice": "Apple M5 Max",
-      "binaryBytes": 3023920
+      "binaryBytes": 3218112
     },
     "tui": {
       "metrics": {
@@ -68,16 +68,64 @@
           "absoluteCeilingMs": 150
         },
         "cliHelpMedianMs": {
-          "baselineMs": 84.504,
-          "maxAllowedMs": 124.855,
+          "baselineMs": 80.439,
+          "maxAllowedMs": 119.571,
           "absoluteCeilingMs": 150
+        },
+        "interactivePromptReadyMs": {
+          "baselineMs": 358.736,
+          "maxAllowedMs": 511.357,
+          "absoluteCeilingMs": 650
+        },
+        "firstKeystrokeEchoMs": {
+          "baselineMs": 18.17,
+          "maxAllowedMs": 34.53,
+          "absoluteCeilingMs": 65
         }
       },
-      "runtime": "bun"
+      "runtime": "bun",
+      "screenMode": "alternate-screen"
     },
     "mobile": {
-      "status": "planned-phase-3",
-      "metrics": {}
+      "metrics": {
+        "ttftMs": {
+          "baselineMs": 641.097,
+          "maxAllowedMs": 913.426,
+          "absoluteCeilingMs": 1200
+        },
+        "ttffMs": {
+          "baselineMs": 633.278,
+          "maxAllowedMs": 903.261,
+          "absoluteCeilingMs": 1150
+        },
+        "controllerToFirstFrameMs": {
+          "baselineMs": 149.543,
+          "maxAllowedMs": 226.883,
+          "absoluteCeilingMs": 350
+        },
+        "keystrokeToPixelP50Ms": {
+          "baselineMs": 3.974,
+          "maxAllowedMs": 6,
+          "absoluteCeilingMs": 6
+        },
+        "keystrokeToPixelP95Ms": {
+          "baselineMs": 6.343,
+          "maxAllowedMs": 8.33,
+          "absoluteCeilingMs": 8.33
+        },
+        "frameCpuP95Ms": {
+          "baselineMs": 4.79,
+          "maxAllowedMs": 6.5,
+          "absoluteCeilingMs": 6.5
+        },
+        "frameGpuP95Ms": {
+          "baselineMs": 2.425,
+          "maxAllowedMs": 4,
+          "absoluteCeilingMs": 4
+        }
+      },
+      "platform": "ios-metal-simulator",
+      "referenceDevice": "OpenAgents Dev 2 (Apple iOS simulator GPU)"
     }
   }
 }

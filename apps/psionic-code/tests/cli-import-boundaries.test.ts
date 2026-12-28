@@ -15,6 +15,8 @@ import { Argument, CliConfig, CliOutput, Flag, GlobalFlag } from "effect/cli"
 import { ChildProcessSpawner } from "effect/process"
 import { afterEach, describe, expect, it } from "vitest"
 import { formatHelp, parseCliArgs, redactCliArgsForLog } from "../src/cli.ts"
+import { extractPerfBenchArgs } from "../src/cliArgs.ts"
+import { StartupProfiler } from "../src/telemetry/startupProfiler.ts"
 import { CliFlag } from "../src/cli/flag.ts"
 import { Runtime } from "../src/cli/runtime.ts"
 import { Spec } from "../src/cli/spec.ts"
@@ -342,6 +344,28 @@ describe("Declarative `Spec.make`, `Runtime.handlers`, and `CliFlag.optionalValu
       expect(parseCliArgs([excluded]).mode).toBe("error")
       expect(help).not.toContain(excluded)
     }
+    // Internal --perf-bench fast-path (#15119) must never alter public --help or Commands spec
+    expect(help).not.toContain("--perf-bench")
+    expect(extractPerfBenchArgs(["--bare", "--perf-bench", "--perf-bench-out", "/tmp/r.json"])).toEqual({
+      strippedArgv: ["--bare"],
+      perfBench: true,
+      perfBenchOut: "/tmp/r.json"
+    })
+    expect(parseCliArgs(["--bare", "--perf-bench", "--perf-bench-out=/tmp/r.json"])).toMatchObject({
+      mode: "tui",
+      bare: true,
+      perfBench: true,
+      perfBenchOut: "/tmp/r.json"
+    })
+
+    const benchProfiler = new StartupProfiler({
+      env: { PSIONIC_PERF_BENCH: "1" },
+      originMs: 10
+    })
+    expect(benchProfiler.enabled).toBe(true)
+    expect(benchProfiler.reportToStderr).toBe(false)
+    benchProfiler.measureSync("parse-args", () => 42)
+    expect(typeof benchProfiler.toPhasesRecord()["parse-args"]).toBe("number")
 
     // Subprocess verification: top-level NO_PROXY + OSC7577_TOKEN scrub + exit code 2 on invalid/gated invocations
     const runSub = (args: ReadonlyArray<string>, extraEnv?: Record<string, string>) =>

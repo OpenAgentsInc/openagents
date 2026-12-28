@@ -347,7 +347,53 @@ export interface ParsedCliArgs {
   readonly apiKey?: string | undefined
   readonly noBrowser: boolean
   readonly json: boolean
+  readonly perfBench?: boolean | undefined
+  readonly perfBenchOut?: string | undefined
   readonly error?: string | undefined
+}
+
+export interface ExtractedPerfBenchArgs {
+  readonly strippedArgv: ReadonlyArray<string>
+  readonly perfBench: boolean
+  readonly perfBenchOut?: string | undefined
+}
+
+export function extractPerfBenchArgs(argv: ReadonlyArray<string>): ExtractedPerfBenchArgs {
+  let perfBench = false
+  let perfBenchOut: string | undefined
+  const out: Array<string> = []
+  let seenDoubleDash = false
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!
+    if (!seenDoubleDash && arg === "--") {
+      seenDoubleDash = true
+      out.push(arg)
+      continue
+    }
+    if (!seenDoubleDash) {
+      if (arg === "--perf-bench") {
+        perfBench = true
+        continue
+      }
+      if (arg === "--perf-bench-out" && i + 1 < argv.length) {
+        perfBench = true
+        perfBenchOut = argv[i + 1]
+        i += 1
+        continue
+      }
+      if (arg.startsWith("--perf-bench-out=")) {
+        perfBench = true
+        perfBenchOut = arg.slice("--perf-bench-out=".length)
+        continue
+      }
+    }
+    out.push(arg)
+  }
+  return {
+    strippedArgv: perfBench ? out : argv,
+    perfBench,
+    ...(perfBenchOut !== undefined ? { perfBenchOut } : {})
+  }
 }
 
 export const formatVersion = (): string => `${PSIONIC_CODE_VERSION} (${PSIONIC_CODE_NAME})`
@@ -870,19 +916,29 @@ export function formatHelp(): string {
 }
 
 export function parseCliArgs(
-  argv: ReadonlyArray<string>,
+  rawArgv: ReadonlyArray<string>,
   options: ParseCliArgsOptions = {}
 ): ParsedCliArgs {
+  const { strippedArgv: argv, perfBench, perfBenchOut } = extractPerfBenchArgs(rawArgv)
+  const attachPerfBench = (res: ParsedCliArgs): ParsedCliArgs =>
+    perfBench
+      ? {
+          ...res,
+          perfBench: true,
+          ...(perfBenchOut !== undefined ? { perfBenchOut } : {})
+        }
+      : res
   const defaultExecutionMode: ExecutionMode =
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local"
-  const simple = (mode: CliMode, error?: string): ParsedCliArgs => ({
-    mode,
-    executionMode: defaultExecutionMode,
-    explicitMode: false,
-    noBrowser: false,
-    json: false,
-    ...(error ? { error } : {})
-  })
+  const simple = (mode: CliMode, error?: string): ParsedCliArgs =>
+    attachPerfBench({
+      mode,
+      executionMode: defaultExecutionMode,
+      explicitMode: false,
+      noBrowser: false,
+      json: false,
+      ...(error ? { error } : {})
+    })
   const gatedError = checkGatedSubcommandError(argv)
   if (gatedError) return simple("error", gatedError)
 
@@ -931,7 +987,7 @@ export function parseCliArgs(
     explicitDoubleDash: options.explicitDoubleDash ?? strippedArgv.includes("--")
   }
   return captured
-    ? resolveCapturedInvocation(captured, effectiveOptions)
+    ? attachPerfBench(resolveCapturedInvocation(captured, effectiveOptions))
     : simple("error", "No command selected")
 }
 

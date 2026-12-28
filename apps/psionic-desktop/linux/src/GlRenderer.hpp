@@ -77,6 +77,18 @@ public:
         GLuint targetFbo = 0
     );
 
+    bool renderToOffscreenNoReadback(
+        const Cui3dUniforms &uniforms,
+        int pixelWidth,
+        int pixelHeight,
+        bool useOnboardingBackdrop,
+        const std::vector<SlabInstance> &slabs,
+        const std::vector<GlyphInstance> &glyphs,
+        uint32_t glyphAtlasTexId,
+        double &outCpuMs,
+        double &outGpuMs
+    );
+
     bool renderToOffscreenCapture(
         const Cui3dUniforms &uniforms,
         int pixelWidth,
@@ -91,11 +103,21 @@ public:
     static bool writeRgbaToPng(const OffscreenCapture &cap, const std::string &outPath);
 
     std::string deviceName() const { return deviceName_; }
+    bool ensureOnboardingBackdrop();
     bool hasOnboardingBackdrop() const { return onboardingBgTex_ != 0; }
+    bool shadersLoaded() const { return progBg_ != 0 && progSlab_ != 0 && progGlyph_ != 0; }
+    double onboardingBackdropInitMs() const { return onboardingBackdropInitMs_; }
 
 private:
+    bool ensureOffscreenTarget(int pixelWidth, int pixelHeight);
     GLuint compileProgram(const std::string &vertSrc, const std::string &fragSrc, const char *label);
     bool loadOnboardingBackdrop(const std::string &resourcesDir);
+
+    std::string resourcesDir_;
+    std::string bgVertSrc_;
+    std::string onbFragSrc_;
+    bool onboardingBackdropAttempted_ = false;
+    double onboardingBackdropInitMs_ = 0.0;
 
     GLuint progBg_ = 0;
     GLuint progOnboardingBg_ = 0;

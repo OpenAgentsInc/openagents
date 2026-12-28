@@ -104,7 +104,10 @@ export {
 }
 
 export function createComposerController(
-  rawDeps: Omit<ComposerControllerDeps, "isTurnActive"> & { readonly isTurnActive: () => boolean }
+  rawDeps: Omit<ComposerControllerDeps, "isTurnActive"> & {
+    readonly isTurnActive: () => boolean
+    readonly onComposerContentChanged?: ((text: string) => void) | undefined
+  }
 ): ComposerController {
   const deps = rawDeps
   const { renderer, input, inputBox, promptGlyph, autocompleteBox } = deps
@@ -652,6 +655,7 @@ export function createComposerController(
       ghostController.updateInput(input.plainText, input.cursorOffset)
       refreshAutocomplete()
     }
+    deps.onComposerContentChanged?.(input.plainText)
     parkImeCursor()
     renderer.requestRender()
   }

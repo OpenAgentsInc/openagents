@@ -153,4 +153,33 @@ class ZeratulPureGpuTest {
         assertEquals(30f, PureGpuMarkdownTable.alignmentOffset(PureGpuMarkdownTable.Align.CENTER, 100f, 40f), 0.01f)
         assertEquals(60f, PureGpuMarkdownTable.alignmentOffset(PureGpuMarkdownTable.Align.RIGHT, 100f, 40f), 0.01f)
     }
+
+    @Test
+    fun verifiesZeroSplashMobilePerfBenchReceiptAndComposerReadyInvariants() {
+        val receipt = PureGpuMobilePerfBench.runCoaxSessionPerfBench()
+        assertEquals("psionic.perf-receipt.v1", receipt.schema)
+        assertEquals("mobile", receipt.surface)
+        assertTrue(receipt.ok)
+        assertEquals("chat", receipt.initialScreen)
+        assertEquals("zeratul", receipt.uiMode)
+        assertEquals("bypassPermissions", receipt.permissionMode)
+        assertFalse(receipt.webViewMounted)
+        assertEquals(1.0, receipt.initialRevealAnim, 0.001)
+        assertTrue(receipt.initialComposerFocused)
+        assertTrue(receipt.composerReadyOnFirstFrame)
+        assertEquals(0, receipt.loadingIndicatorsVisible)
+        assertTrue(receipt.firstKeystrokeVerified)
+        assertTrue(receipt.typingBurstVerified)
+        assertTrue("expected 0 < ttffMs < 200.0, got ${receipt.ttffMs}", receipt.ttffMs > 0.0 && receipt.ttffMs < 200.0)
+        assertTrue("expected 0 < ttftMs < 200.0, got ${receipt.ttftMs}", receipt.ttftMs > 0.0 && receipt.ttftMs < 200.0)
+        assertTrue("expected coaxSessionInitMs < 10.0, got ${receipt.phasesMs["coaxSessionInitMs"]}", (receipt.phasesMs["coaxSessionInitMs"] ?: 999.0) < 10.0)
+        assertTrue(receipt.keystrokeToPixelP95Ms <= 8.33)
+        assertTrue(receipt.frameCpuP95Ms <= 3.0)
+
+        val json = receipt.toJsonString()
+        assertTrue(json.contains("\"schema\": \"psionic.perf-receipt.v1\""))
+        assertTrue(json.contains("\"surface\": \"mobile\""))
+        assertTrue(json.contains("\"loadingIndicatorsVisible\": 0"))
+        assertTrue(json.contains("\"permissionMode\": \"bypassPermissions\""))
+    }
 }

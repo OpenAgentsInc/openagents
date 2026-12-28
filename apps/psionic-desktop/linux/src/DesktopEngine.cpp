@@ -351,11 +351,14 @@ static size_t countBlockUnits(const std::vector<MinimalBlock> &blocks) {
 // ---------------------------------------------------------------------------
 
 DesktopEngine::DesktopEngine() {
+    auto t0 = std::chrono::steady_clock::now();
     approvalBroker_ = cui3d_bridge_zeratul_approval_init(1001, 4200);
     initDefaultSidebarGroups();
     initZeronSuiteDefaults();
     resetOnboardingPhases();
-    replayStream();
+    // Instant-boot invariant (#15119): keep demo Workbench stream strictly lazy (0.00ms on chat boot).
+    bootPhases_.jarvisBootstrapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    bootPhases_.seedInitialStreamMs = 0.0;
 }
 
 void DesktopEngine::initDefaultSidebarGroups() {
@@ -553,9 +556,19 @@ DesktopEngine::~DesktopEngine() {
 }
 
 bool DesktopEngine::init(const std::string &resourcesDir, float dpr) {
+    auto tInit0 = std::chrono::steady_clock::now();
     dpr_ = std::clamp(dpr, 1.0f, 3.0f);
+
+    auto tGl0 = std::chrono::steady_clock::now();
     if (!renderer_.init(resourcesDir)) return false;
+    auto tGl1 = std::chrono::steady_clock::now();
+    bootPhases_.shaderLibraryAndPipelinesMs = std::chrono::duration<double, std::milli>(tGl1 - tGl0).count();
+    bootPhases_.onboardingBackdropMs = renderer_.onboardingBackdropInitMs();
+
+    auto tAtlas0 = std::chrono::steady_clock::now();
     if (!atlas_.init(resourcesDir, dpr_)) return false;
+    auto tAtlas1 = std::chrono::steady_clock::now();
+    bootPhases_.glyphAtlasInitMs = std::chrono::duration<double, std::milli>(tAtlas1 - tAtlas0).count();
 
     const char *envCwd = std::getenv("PSIONIC_DESKTOP_CWD");
     if (envCwd && *envCwd) {
@@ -571,15 +584,21 @@ bool DesktopEngine::init(const std::string &resourcesDir, float dpr) {
             workspaceCwd_ = std::filesystem::exists(cand, ec) ? cand : (home ? home : "/tmp");
         }
     }
+    bootPhases_.engineTotalInitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tInit0).count();
     return true;
 }
 
 void DesktopEngine::shutdown() {
     cancelOnboardingThread_.store(true);
+    cancelLiveWorker_.store(true);
     if (onboardingThread_.joinable()) onboardingThread_.join();
     client_.stopLogStream();
     client_.stopDirectStream();
     if (liveWorkerThread_.joinable()) liveWorkerThread_.join();
+    if (skipDaemonAutostart_ && !activeSessionId_.empty() && !usedDirectFallback_) {
+        client_.removeSession(activeSessionId_);
+        activeSessionId_.clear();
+    }
     atlas_.shutdown();
     renderer_.shutdown();
 }
@@ -894,6 +913,9 @@ void DesktopEngine::enterMinimalChat(DesktopRunMode mode, bool startDemoScript) 
 void DesktopEngine::enterWorkbench(bool enableLive) {
     cancelOnboardingThread_.store(true);
     activeScreen_ = DesktopScreen::Workbench;
+    if (cards_.empty()) {
+        replayStream();
+    }
     if (enableLive && !liveZeratulEnabled_) {
         enableLiveZeratul();
     }
@@ -981,22 +1003,33 @@ void DesktopEngine::toggleVoiceSpectrum() {
 
 void DesktopEngine::enableLiveZeratul() {
     liveZeratulEnabled_ = true;
+    liveBootstrapInFlight_ = true;
+    cancelLiveWorker_.store(false);
     zeratulActivity_ = "Connecting to local Zeratul stack...";
     if (liveWorkerThread_.joinable()) liveWorkerThread_.join();
-    liveWorkerThread_ = std::thread([this]() {
+    const bool allowAutostart = !skipDaemonAutostart_;
+    liveWorkerThread_ = std::thread([this, allowAutostart]() {
         ZeratulServiceReg reg;
         std::string err;
-        bool dOk = client_.ensureDaemonConnected(true, reg, err);
+        bool dOk = !cancelLiveWorker_.load() && client_.ensureDaemonConnected(allowAutostart, reg, err);
+        if (cancelLiveWorker_.load()) return;
         ZeratulStackStatus st = client_.probeStackStatus();
+        if (cancelLiveWorker_.load()) return;
         ZeratulSessionSummary sess{};
         bool sessOk = false;
         std::string sessErr;
-        if (dOk) {
+        if (dOk && !skipDaemonAutostart_) {
             sessOk = client_.createSession(workspaceCwd_, permissionModeWire(), sess, sessErr);
         }
-        auto sessions = dOk ? client_.listSessions(6) : std::vector<ZeratulSessionSummary>{};
+        if (cancelLiveWorker_.load()) {
+            if (sessOk && !sess.id.empty()) client_.removeSession(sess.id);
+            return;
+        }
+        auto sessions = (dOk && !skipDaemonAutostart_) ? client_.listSessions(6) : std::vector<ZeratulSessionSummary>{};
+        if (cancelLiveWorker_.load()) return;
 
         postUiTask([this, st, dOk, sess, sessOk, sessions]() {
+            liveBootstrapInFlight_ = false;
             stackStatus_ = st;
             recentSessions_ = sessions;
             if (sessOk && !sess.id.empty()) {
@@ -1025,8 +1058,15 @@ void DesktopEngine::enableLiveZeratul() {
             } else {
                 zeratulActivity_ = dOk ? "Session unavailable" : "Local daemon offline";
             }
-            if (activeScreen_ == DesktopScreen::MinimalChat && runMode_ == DesktopRunMode::Live && minimalMessages_.size() <= 1) {
+            if (activeScreen_ == DesktopScreen::MinimalChat && runMode_ == DesktopRunMode::Live && minimalMessages_.size() <= 1 && zeratulItems_.empty()) {
                 appendLiveGreeting();
+            }
+            if (!pendingLivePrompts_.empty()) {
+                std::vector<std::string> queued;
+                queued.swap(pendingLivePrompts_);
+                for (const auto &q : queued) {
+                    dispatchLivePromptNow(q);
+                }
             }
         });
     });
@@ -1067,6 +1107,7 @@ void DesktopEngine::sendLivePrompt(const std::string &prompt) {
     std::string tr = trimCopy(prompt);
     if (tr.empty()) return;
 
+    // Optimistic user turn card appended immediately on Frame N (#15119 zero-drop instant submit).
     ZeratulItem u{};
     u.id = "u_local_" + std::to_string(zeratulItems_.size());
     u.kind = ZeratulNodeKind::User;
@@ -1076,10 +1117,19 @@ void DesktopEngine::sendLivePrompt(const std::string &prompt) {
     zeratulItems_.push_back(std::move(u));
 
     zeratulTurnStatus_ = "running";
-    zeratulActivity_ = "Streaming via local CUDA...";
     minimalFollowTail_ = true;
     isFollowingTail_ = true;
 
+    if (activeSessionId_.empty() && liveBootstrapInFlight_) {
+        zeratulActivity_ = "Routing via S1 Zealot...";
+        pendingLivePrompts_.push_back(tr);
+        return;
+    }
+    dispatchLivePromptNow(tr);
+}
+
+void DesktopEngine::dispatchLivePromptNow(const std::string &tr) {
+    zeratulActivity_ = "Streaming via local CUDA...";
     bool useDirect = usedDirectFallback_ || activeSessionId_.empty() || activeSessionId_ == "direct-cuda-8093";
     if (!useDirect) {
         std::string sid = activeSessionId_;
@@ -2024,7 +2074,7 @@ void DesktopEngine::prepareFrame(
     outSlabs.clear();
     outGlyphs.clear();
     hitList_.clear();
-    outUseOnboardingBackdrop = (activeScreen_ == DesktopScreen::Onboarding && renderer_.hasOnboardingBackdrop());
+    outUseOnboardingBackdrop = (activeScreen_ == DesktopScreen::Onboarding && renderer_.ensureOnboardingBackdrop());
 
     switch (activeScreen_) {
         case DesktopScreen::Onboarding:

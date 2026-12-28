@@ -52,6 +52,7 @@ struct DesktopBootPhaseTimings: Codable, Sendable {
 
 struct DesktopPerfBenchReceipt: Codable, Sendable {
     let schema: String
+    let surface: String
     let ok: Bool
     let platform: String
     let metalDeviceName: String
@@ -64,6 +65,7 @@ struct DesktopPerfBenchReceipt: Codable, Sendable {
     // Zero-loader & instant-typing truth gates
     let initialScreen: String
     let initialMode: String
+    let permissionMode: String
     let initialRevealAnim: Double
     let initialComposerFocused: Bool
     let composerReadyOnFirstFrame: Bool
@@ -231,6 +233,7 @@ func runPerfBench(args: [String], mainEntryNs: UInt64) -> Int32 {
     // Inspect zero-loader truth state on frame 1
     let initialScreen = engine.activeScreen.rawValue
     let initialMode = launchCfg.mode.rawValue
+    let initialPermissionMode = engine.permissionMode.rawValue
     let initialRevealAnim = Double(engine.minimalChat.revealAnim)
     let isOnboarding = (engine.activeScreen == .onboarding)
     let composerVisibleAndPositioned = !hostView.composerField.isHidden && !engine.hitComposerTextInnerRect.isEmpty
@@ -357,10 +360,11 @@ func runPerfBench(args: [String], mainEntryNs: UInt64) -> Int32 {
     phases.firstKeystrokeCpuMs = roundMs(max(0.0, firstKeystrokeCpuMs))
     phases.firstKeystrokeGpuMs = roundMs(max(0.0, firstKeystrokeGpuMs))
 
-    let ok = composerReadyOnFirstFrame && firstKeystrokeVerified && typingBurstVerified && nonBlackRatio > 0.02
+    let ok = composerReadyOnFirstFrame && initialPermissionMode == "bypassPermissions" && firstKeystrokeVerified && typingBurstVerified && nonBlackRatio > 0.02
 
     let receipt = DesktopPerfBenchReceipt(
-        schema: "desktop-perf-receipt/1",
+        schema: "psionic.perf-receipt.v1",
+        surface: "desktop",
         ok: ok,
         platform: "macos-metal",
         metalDeviceName: engine.device.name,
@@ -371,6 +375,7 @@ func runPerfBench(args: [String], mainEntryNs: UInt64) -> Int32 {
         dpr: Double(dpr),
         initialScreen: initialScreen,
         initialMode: initialMode,
+        permissionMode: initialPermissionMode,
         initialRevealAnim: roundMs(initialRevealAnim),
         initialComposerFocused: initialComposerFocused,
         composerReadyOnFirstFrame: composerReadyOnFirstFrame,

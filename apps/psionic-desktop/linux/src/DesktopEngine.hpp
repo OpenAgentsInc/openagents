@@ -386,6 +386,25 @@ struct ZeratulItem {
     std::string metricsSummary;
 };
 
+struct DesktopBootPhaseTimings {
+    double dyldAndPreMainMs = 0.0;
+    double appKitBootstrapMs = 0.0;
+    double fenixSandboxInitMs = 0.0;
+    double metalDeviceAndQueueMs = 0.0;
+    double shaderLibraryAndPipelinesMs = 0.0;
+    double glyphAtlasInitMs = 0.0;
+    double onboardingBackdropMs = 0.0;
+    double seedInitialStreamMs = 0.0;
+    double jarvisBootstrapMs = 0.0;
+    double engineTotalInitMs = 0.0;
+    double configureLaunchMs = 0.0;
+    double viewAndAirlockInitMs = 0.0;
+    double firstFrameCpuMs = 0.0;
+    double firstFrameGpuMs = 0.0;
+    double firstKeystrokeCpuMs = 0.0;
+    double firstKeystrokeGpuMs = 0.0;
+};
+
 struct TelemetrySnapshot {
     std::string appName = "Psionic Code Desktop";
     std::string bundleIdentifier = "com.openagents.psionic-desktop";
@@ -521,6 +540,10 @@ public:
     std::string permissionModeLabel() const;
 
     DesktopScreen activeScreen() const { return activeScreen_; }
+    DesktopRunMode runMode() const { return runMode_; }
+    float minimalRevealAnim() const { return minimalRevealAnim_; }
+    const DesktopBootPhaseTimings &bootPhaseTimings() const { return bootPhases_; }
+    void setSkipDaemonAutostart(bool s) { skipDaemonAutostart_ = s; }
     bool isComposerFocused() const { return composerFocused_; }
     void setComposerFocused(bool f) { composerFocused_ = f; }
     const std::string &composerText() const { return composerText_; }
@@ -551,6 +574,7 @@ public:
 
 private:
     void postUiTask(std::function<void()> fn);
+    void dispatchLivePromptNow(const std::string &tr);
     void resetOnboardingPhases();
     void startLiveOnboardingProbes();
     void appendLiveGreeting();
@@ -716,7 +740,12 @@ private:
 
     // Live Zeratul state
     bool liveZeratulEnabled_ = false;
+    bool liveBootstrapInFlight_ = false;
+    bool skipDaemonAutostart_ = false;
     bool usedDirectFallback_ = false;
+    std::atomic<bool> cancelLiveWorker_{false};
+    std::vector<std::string> pendingLivePrompts_;
+    DesktopBootPhaseTimings bootPhases_{};
     std::string workspaceCwd_;
     ZeratulStackStatus stackStatus_{};
     std::vector<ZeratulSessionSummary> recentSessions_;

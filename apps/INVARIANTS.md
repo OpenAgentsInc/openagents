@@ -2,11 +2,17 @@
 
 > Scope: Psionic Code, Desktop, Web & sandbox worker (17 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
-## Psionic Code Desktop launches directly into instant-type chat with zero loaders and monotonic perf ratchet (`#15119`)
+## Psionic Code launches directly into instant-type chat across Desktop, OpenTUI, and Mobile with zero loaders and monotonic perf ratchet (`#15119`)
 
-Psionic Code Desktop (`apps/psionic-desktop`) MUST default `DesktopLaunchConfig.screen` to `.minimalChat` (`mode = .live`) on both macOS and Linux with `revealAnim = 1.0` on Frame 0, zero onboarding loading-spinner gate, immediate `composerField` first-responder focus, lazy onboarding backdrop/pipeline and workbench demo seeding, deferred off-main-thread Fenix OARP1 pack hydration, cached `2×` TTF descriptor loading, and precompiled `default.metallib` shaders. Cold-spawn Time-To-First-Type (`ttftMs`), Time-To-First-Frame (`ttffMs`), engine init, and 120 Hz keystroke-to-pixel latency are enforced monotonically against `docs/audits/psionic-perf-baseline.json` so startup and input responsiveness only get faster, never slower.
+Every Psionic Code client surface MUST open straight into an interactive, focused composer on Frame 1 with `loadingIndicatorsVisible = 0`, `permissionMode = "bypassPermissions"`, and native `--perf-bench` telemetry emitting `psionic.perf-receipt.v1`:
 
-Checks: `pnpm perf:psionic:check`, `pnpm --dir apps/psionic-desktop test`, `node --test scripts/tests/psionic-perf-guard.test.mjs`, and `bash scripts/pre-push-perf.sh --all`.
+- **Desktop (`apps/psionic-desktop`, macOS Metal + Linux OpenGL):** Defaults `DesktopLaunchConfig.screen` to `.minimalChat` (`mode = .live`) with `revealAnim = 1.0` on Frame 0, zero onboarding spinner gate, immediate `composerField` first-responder focus, lazy onboarding backdrop/pipeline and workbench demo seeding, deferred off-main-thread Fenix OARP1 pack hydration, cached `2×` TTF descriptor/memory loading, precompiled shaders, and zero-drop prompt queuing during background Zeratul daemon bootstrap.
+- **OpenTUI CLI (`apps/psionic-code`):** Paints the welcome header and focuses `composerController` on Frame 1 with zero boot spinner, overlaps TUI module graph loading with session context preparation, defers background endpoint hydration off the initial keystroke path, and measures real cold OS PTY `interactivePromptReadyMs`, `firstKeystrokeEchoMs`, `cliVersionMedianMs`, `cliHelpMedianMs`, and `StartupProfiler` `phasesMs`.
+- **Mobile (`apps/psionic-mobile`, iOS Metal + Android Vulkan/Coax):** Mounts `PureGpuZeratulViewController` / `PureGpuZeratulHost.WorkbenchView` directly with `webViewMounted = false`, `initialRevealAnim = 1.0`, zero splash/loader gate, and sub-8.33 ms (`120 Hz`) keystroke-to-pixel P95 latency (`PureGpuMobilePerfBench.swift` / `PureGpuMobilePerfBench.kt`).
+
+All three surfaces are enforced monotonically against `docs/audits/psionic-perf-baseline.json` by `scripts/psionic-perf-guard.mjs` so cold-start and input latency only ratchet faster, never slower.
+
+Checks: `pnpm perf:psionic:all`, `pnpm perf:psionic:check`, `pnpm --dir apps/psionic-desktop test`, `node --test scripts/tests/psionic-perf-guard.test.mjs`, and `bash scripts/pre-push-perf.sh --all`.
 
 ## Psionic Code defaults to allow-all (`bypassPermissions`) across TUI, daemon, and Mobile
 

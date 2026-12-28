@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -216,13 +216,37 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
   it(
     "meets instant-boot zero-loader TTFT and 120Hz keystroke-to-pixel performance ratchet guard (#15119)",
     () => {
+      const rawReceipt = JSON.parse(
+        execFileSync(binaryPath, ["--perf-bench"], {
+          cwd: appDir,
+          encoding: "utf8",
+          env: { ...process.env, PSIONIC_BENCH_SPAWN_NS: process.hrtime.bigint().toString() },
+          timeout: 30_000,
+        }),
+      ) as {
+        readonly schema: string
+        readonly surface: string
+        readonly ok: boolean
+        readonly initialScreen: string
+        readonly permissionMode: string
+        readonly initialRevealAnim: number
+        readonly loadingIndicatorsVisible: number
+      }
+      expect(rawReceipt.schema).toBe("psionic.perf-receipt.v1")
+      expect(rawReceipt.surface).toBe("desktop")
+      expect(rawReceipt.ok).toBe(true)
+      expect(rawReceipt.initialScreen).toBe("chat")
+      expect(rawReceipt.permissionMode).toBe("bypassPermissions")
+      expect(rawReceipt.initialRevealAnim).toBeCloseTo(1.0, 2)
+      expect(rawReceipt.loadingIndicatorsVisible).toBe(0)
+
       const guardScript = resolve(appDir, "..", "..", "scripts", "psionic-perf-guard.mjs")
-      const out = execFileSync("node", [guardScript, "--check", "--surface", "desktop", "--samples", "5", "--json"], {
+      const guardRun = spawnSync("node", [guardScript, "--check", "--surface", "desktop", "--samples", "5", "--json"], {
         cwd: resolve(appDir, "..", ".."),
         encoding: "utf8",
         timeout: 90_000,
       })
-      const report = JSON.parse(out) as {
+      const report = JSON.parse(guardRun.stdout || "{}") as {
         readonly ok: boolean
         readonly results: {
           readonly desktop: {
@@ -232,9 +256,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
           }
         }
       }
+      expect(report.results?.desktop?.failures ?? [guardRun.stderr]).toEqual([])
+      expect(guardRun.status).toBe(0)
       expect(report.ok).toBe(true)
       expect(report.results.desktop.ok).toBe(true)
-      expect(report.results.desktop.failures).toEqual([])
       expect(report.results.desktop.measured.ttftMs).toBeLessThanOrEqual(200)
       expect(report.results.desktop.measured.engineTotalInitMs).toBeLessThanOrEqual(10)
       expect(report.results.desktop.measured.fenixSandboxInitMs).toBeLessThanOrEqual(2)
@@ -381,5 +406,56 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
       }
     },
     90_000,
+  )
+
+  it(
+    "emits psionic.perf-receipt.v1 via headless Linux --perf-bench with zero-loader chat boot (#15119)",
+    () => {
+      const spawnNs = process.hrtime.bigint().toString()
+      const raw = execFileSync(linuxBin, ["--perf-bench"], {
+        cwd: appDir,
+        encoding: "utf8",
+        env: { ...process.env, PSIONIC_BENCH_CLOCK: "monotonic", PSIONIC_BENCH_SPAWN_NS: spawnNs },
+        timeout: 30_000,
+      })
+      const receipt = JSON.parse(raw) as {
+        readonly schema: string
+        readonly surface: string
+        readonly ok: boolean
+        readonly platform: string
+        readonly initialScreen: string
+        readonly initialMode: string
+        readonly permissionMode: string
+        readonly initialRevealAnim: number
+        readonly initialComposerFocused: boolean
+        readonly composerReadyOnFirstFrame: boolean
+        readonly loadingIndicatorsVisible: number
+        readonly firstKeystrokeVerified: boolean
+        readonly typingBurstVerified: boolean
+        readonly ttffMs: number
+        readonly ttftMs: number
+        readonly keystrokeToPixelP95Ms: number
+        readonly phasesMs: Record<string, number>
+      }
+      expect(receipt.schema).toBe("psionic.perf-receipt.v1")
+      expect(receipt.surface).toBe("desktop")
+      expect(receipt.ok).toBe(true)
+      expect(receipt.platform).toBe("linux-opengl")
+      expect(receipt.initialScreen).toBe("chat")
+      expect(receipt.initialMode).toBe("live")
+      expect(receipt.permissionMode).toBe("bypassPermissions")
+      expect(receipt.initialRevealAnim).toBeCloseTo(1.0, 2)
+      expect(receipt.initialComposerFocused).toBe(true)
+      expect(receipt.composerReadyOnFirstFrame).toBe(true)
+      expect(receipt.loadingIndicatorsVisible).toBe(0)
+      expect(receipt.firstKeystrokeVerified).toBe(true)
+      expect(receipt.typingBurstVerified).toBe(true)
+      expect(receipt.ttffMs).toBeGreaterThan(0)
+      expect(receipt.ttftMs).toBeGreaterThan(0)
+      expect(receipt.keystrokeToPixelP95Ms).toBeLessThanOrEqual(8.33)
+      expect(receipt.phasesMs.onboardingBackdropMs).toBeLessThanOrEqual(0.1)
+      expect(receipt.phasesMs.seedInitialStreamMs).toBe(0)
+    },
+    60_000,
   )
 })

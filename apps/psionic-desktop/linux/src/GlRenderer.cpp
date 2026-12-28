@@ -1,6 +1,7 @@
 #include "GlRenderer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -170,24 +171,24 @@ bool GlRenderer::init(const std::string &resourcesDir) {
     ss << ifs.rdbuf();
     std::string allSrc = ss.str();
 
-    std::string bgVert = extractShaderSection(allSrc, "BG_VERT");
+    resourcesDir_ = resourcesDir;
+    onboardingBackdropAttempted_ = false;
+    onboardingBackdropInitMs_ = 0.0;
+    bgVertSrc_ = extractShaderSection(allSrc, "BG_VERT");
     std::string bgFrag = extractShaderSection(allSrc, "BG_FRAG");
-    std::string onbFrag = extractShaderSection(allSrc, "ONBOARDING_BG_FRAG");
+    onbFragSrc_ = extractShaderSection(allSrc, "ONBOARDING_BG_FRAG");
     std::string slabVert = extractShaderSection(allSrc, "SLAB_VERT");
     std::string slabFrag = extractShaderSection(allSrc, "SLAB_FRAG");
     std::string glyphVert = extractShaderSection(allSrc, "GLYPH_VERT");
     std::string glyphFrag = extractShaderSection(allSrc, "GLYPH_FRAG");
 
-    progBg_ = compileProgram(bgVert, bgFrag, "BG");
-    progOnboardingBg_ = compileProgram(bgVert, onbFrag, "ONBOARDING_BG");
+    progBg_ = compileProgram(bgVertSrc_, bgFrag, "BG");
     progSlab_ = compileProgram(slabVert, slabFrag, "SLAB");
     progGlyph_ = compileProgram(glyphVert, glyphFrag, "GLYPH");
-    if (!progBg_ || !progOnboardingBg_ || !progSlab_ || !progGlyph_) {
+    if (!progBg_ || !progSlab_ || !progGlyph_) {
         return false;
     }
 
-    glUseProgram(progOnboardingBg_);
-    glUniform1i(glGetUniformLocation(progOnboardingBg_, "uBgTex"), 0);
     glUseProgram(progGlyph_);
     glUniform1i(glGetUniformLocation(progGlyph_, "uAtlasTex"), 0);
     glUseProgram(0);
@@ -228,8 +229,26 @@ bool GlRenderer::init(const std::string &resourcesDir) {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    loadOnboardingBackdrop(resourcesDir);
+    // Instant-boot invariant (#15119): keep onboarding backdrop JPEG decode & PSO strictly lazy (0.00ms on chat boot).
     return true;
+}
+
+bool GlRenderer::ensureOnboardingBackdrop() {
+    if (onboardingBgTex_ != 0 && progOnboardingBg_ != 0) return true;
+    if (onboardingBackdropAttempted_) return false;
+    onboardingBackdropAttempted_ = true;
+    auto t0 = std::chrono::steady_clock::now();
+    if (!progOnboardingBg_ && !bgVertSrc_.empty() && !onbFragSrc_.empty()) {
+        progOnboardingBg_ = compileProgram(bgVertSrc_, onbFragSrc_, "ONBOARDING_BG");
+        if (progOnboardingBg_) {
+            glUseProgram(progOnboardingBg_);
+            glUniform1i(glGetUniformLocation(progOnboardingBg_, "uBgTex"), 0);
+            glUseProgram(0);
+        }
+    }
+    bool ok = progOnboardingBg_ != 0 && loadOnboardingBackdrop(resourcesDir_);
+    onboardingBackdropInitMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return ok;
 }
 
 void GlRenderer::shutdown() {
@@ -273,7 +292,7 @@ void GlRenderer::renderFrame(
     // Pass 1: Background (horizon grid OR Zeratul hero backdrop)
     glDisable(GL_BLEND);
     glBindVertexArray(bgVao_);
-    if (useOnboardingBackdrop && onboardingBgTex_ != 0) {
+    if (useOnboardingBackdrop && ensureOnboardingBackdrop()) {
         glUseProgram(progOnboardingBg_);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, onboardingBgTex_);
@@ -312,16 +331,7 @@ void GlRenderer::renderFrame(
     glUseProgram(0);
 }
 
-bool GlRenderer::renderToOffscreenCapture(
-    const Cui3dUniforms &uniforms,
-    int pixelWidth,
-    int pixelHeight,
-    bool useOnboardingBackdrop,
-    const std::vector<SlabInstance> &slabs,
-    const std::vector<GlyphInstance> &glyphs,
-    uint32_t glyphAtlasTexId,
-    OffscreenCapture &outCapture
-) {
+bool GlRenderer::ensureOffscreenTarget(int pixelWidth, int pixelHeight) {
     if (offscreenFbo_ == 0 || offscreenW_ != pixelWidth || offscreenH_ != pixelHeight) {
         if (offscreenFbo_) glDeleteFramebuffers(1, &offscreenFbo_);
         if (offscreenColorTex_) glDeleteTextures(1, &offscreenColorTex_);
@@ -342,6 +352,42 @@ bool GlRenderer::renderToOffscreenCapture(
         offscreenW_ = pixelWidth;
         offscreenH_ = pixelHeight;
     }
+    return true;
+}
+
+bool GlRenderer::renderToOffscreenNoReadback(
+    const Cui3dUniforms &uniforms,
+    int pixelWidth,
+    int pixelHeight,
+    bool useOnboardingBackdrop,
+    const std::vector<SlabInstance> &slabs,
+    const std::vector<GlyphInstance> &glyphs,
+    uint32_t glyphAtlasTexId,
+    double &outCpuMs,
+    double &outGpuMs
+) {
+    if (!ensureOffscreenTarget(pixelWidth, pixelHeight)) return false;
+    auto t0 = std::chrono::steady_clock::now();
+    renderFrame(uniforms, pixelWidth, pixelHeight, useOnboardingBackdrop, slabs, glyphs, glyphAtlasTexId, offscreenFbo_);
+    auto t1 = std::chrono::steady_clock::now();
+    glFinish();
+    auto t2 = std::chrono::steady_clock::now();
+    outCpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    outGpuMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    return true;
+}
+
+bool GlRenderer::renderToOffscreenCapture(
+    const Cui3dUniforms &uniforms,
+    int pixelWidth,
+    int pixelHeight,
+    bool useOnboardingBackdrop,
+    const std::vector<SlabInstance> &slabs,
+    const std::vector<GlyphInstance> &glyphs,
+    uint32_t glyphAtlasTexId,
+    OffscreenCapture &outCapture
+) {
+    if (!ensureOffscreenTarget(pixelWidth, pixelHeight)) return false;
 
     renderFrame(uniforms, pixelWidth, pixelHeight, useOnboardingBackdrop, slabs, glyphs, glyphAtlasTexId, offscreenFbo_);
     glFinish();

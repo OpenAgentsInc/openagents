@@ -3,11 +3,13 @@
 #include <SDL3/SDL.h>
 #include <EGL/egl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -609,13 +611,401 @@ static int runLiveZeratulCheck(int argc, char **argv, const std::string &resourc
 }
 
 // ---------------------------------------------------------------------------
+// --perf-bench (Headless Cold-Start & Keystroke Responsiveness Benchmark, #15119)
+// ---------------------------------------------------------------------------
+
+static uint64_t psionicMonotonicBenchNs() {
+    const char *clkEnv = std::getenv("PSIONIC_BENCH_CLOCK");
+    clockid_t cid = (clkEnv && std::strcmp(clkEnv, "monotonic") == 0)
+        ? CLOCK_MONOTONIC
+        : CLOCK_MONOTONIC_RAW;
+    struct timespec ts{};
+    clock_gettime(cid, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+}
+
+static double psionicElapsedMs(uint64_t startNs, uint64_t endNs) {
+    if (endNs <= startNs) return 0.0;
+    return static_cast<double>(endNs - startNs) / 1000000.0;
+}
+
+static double roundPerfMs(double v) {
+    return std::round(v * 1000.0) / 1000.0;
+}
+
+static double percentileSorted(const std::vector<double> &sorted, double p) {
+    if (sorted.empty()) return 0.0;
+    int idx = std::min(static_cast<int>(sorted.size()) - 1,
+                       std::max(0, static_cast<int>(std::ceil(static_cast<double>(sorted.size()) * p)) - 1));
+    return sorted[static_cast<size_t>(idx)];
+}
+
+static int runPerfBench(int argc, char **argv, const std::string &resourcesDir, uint64_t mainEntryNs) {
+    uint64_t spawnNs = mainEntryNs;
+    if (const char *rawSpawn = std::getenv("PSIONIC_BENCH_SPAWN_NS"); rawSpawn && *rawSpawn) {
+        char *endPtr = nullptr;
+        unsigned long long parsed = std::strtoull(rawSpawn, &endPtr, 10);
+        if (endPtr != rawSpawn && parsed > 0 && parsed <= mainEntryNs) {
+            spawnNs = static_cast<uint64_t>(parsed);
+        }
+    }
+
+    std::string outJson;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--out-json" && i + 1 < argc) outJson = argv[++i];
+    }
+
+    const int vpW = 1280, vpH = 840;
+    const float dpr = 2.0f;
+    const int pxW = static_cast<int>(std::round(static_cast<float>(vpW) * dpr));
+    const int pxH = static_cast<int>(std::round(static_cast<float>(vpH) * dpr));
+
+    uint64_t tGlCtx0 = psionicMonotonicBenchNs();
+    HeadlessGlContext gl;
+    if (!gl.init()) {
+        std::fprintf(stderr, "ERROR: --perf-bench failed to initialize headless OpenGL 3.3 Core context.\n");
+        return 1;
+    }
+    uint64_t tGlCtx1 = psionicMonotonicBenchNs();
+
+    uint64_t tEng0 = psionicMonotonicBenchNs();
+    DesktopEngine engine;
+    engine.setSkipDaemonAutostart(true);
+    if (!engine.init(resourcesDir, dpr)) {
+        std::fprintf(stderr, "ERROR: --perf-bench failed to initialize DesktopEngine.\n");
+        gl.shutdown();
+        return 1;
+    }
+
+    // Parse default launch config (identical to real app open with zero CLI flags!)
+    uint64_t tCfg0 = psionicMonotonicBenchNs();
+    char *emptyArgv[2] = {argv[0], nullptr};
+    DesktopLaunchConfig launchCfg = DesktopLaunchConfig::parse(1, emptyArgv);
+    engine.configureLaunch(launchCfg);
+    uint64_t tCfg1 = psionicMonotonicBenchNs();
+
+    Cui3dUniforms uniforms{};
+    std::vector<SlabInstance> slabs;
+    std::vector<GlyphInstance> glyphs;
+    slabs.reserve(512);
+    glyphs.reserve(4096);
+
+    auto renderOneFrame = [&](float dt, double &outCpuMs, double &outGpuMs, uint64_t &outEndNs) -> bool {
+        bool useOnbBg = false;
+        uint64_t tPrep0 = psionicMonotonicBenchNs();
+        engine.prepareFrame(static_cast<float>(vpW), static_cast<float>(vpH), dt, uniforms, slabs, glyphs, useOnbBg);
+        uint64_t tPrep1 = psionicMonotonicBenchNs();
+        double glSubmitMs = 0.0, glGpuMs = 0.0;
+        if (!engine.renderer().renderToOffscreenNoReadback(
+                uniforms, pxW, pxH, useOnbBg, slabs, glyphs, engine.atlas().textureId(), glSubmitMs, glGpuMs)) {
+            return false;
+        }
+        outEndNs = psionicMonotonicBenchNs();
+        outCpuMs = psionicElapsedMs(tPrep0, tPrep1) + glSubmitMs;
+        outGpuMs = glGpuMs;
+        return true;
+    };
+
+    // 1. First rendered frame (TTFF)
+    double firstCpuMs = 0.0, firstGpuMs = 0.0;
+    uint64_t firstEndNs = 0;
+    if (!renderOneFrame(1.0f / 120.0f, firstCpuMs, firstGpuMs, firstEndNs)) {
+        std::fprintf(stderr, "ERROR: --perf-bench first frame render failed.\n");
+        engine.shutdown();
+        gl.shutdown();
+        return 1;
+    }
+    double ttffMs = psionicElapsedMs(spawnNs, firstEndNs);
+    double engineToFirstFrameMs = psionicElapsedMs(tEng0, firstEndNs);
+    int atlasGlyphsAfterFirstFrame = engine.atlas().glyphCount();
+
+    // Inspect zero-loader truth state on Frame 1
+    std::string initialScreen = "workbench";
+    if (engine.activeScreen() == DesktopScreen::Onboarding) initialScreen = "onboarding";
+    else if (engine.activeScreen() == DesktopScreen::MinimalChat) initialScreen = "chat";
+    std::string initialMode = (launchCfg.mode == DesktopRunMode::Live) ? "live" : "demo";
+    std::string initialPermissionMode = jsonEscape(engine.permissionModeWire());
+    double initialRevealAnim = static_cast<double>(engine.minimalRevealAnim());
+    bool composerPositioned = (engine.hitComposerRect().w > 100.0f && engine.hitComposerRect().h > 20.0f);
+    bool initialComposerFocused = composerPositioned && engine.isComposerFocused();
+
+    int loadingIndicatorsVisible = 0;
+    if (engine.activeScreen() == DesktopScreen::Onboarding) loadingIndicatorsVisible += 1;
+    if (engine.activeScreen() == DesktopScreen::MinimalChat && initialRevealAnim < 0.99) loadingIndicatorsVisible += 1;
+    if (!initialComposerFocused) loadingIndicatorsVisible += 1;
+
+    bool composerReadyOnFirstFrame =
+        (initialScreen == "chat") &&
+        (initialRevealAnim >= 0.99) &&
+        initialComposerFocused &&
+        (loadingIndicatorsVisible == 0);
+
+    // 2. First keystroke acceptance & GPU pixel render (TTFT)
+    float caretBeforeX = engine.lastComposerCaretRect().x;
+    bool firstKeystrokeVerified = false;
+    double firstKeystrokeCpuMs = 0.0;
+    double firstKeystrokeGpuMs = 0.0;
+    double ttftMs = -1.0;
+
+    if (composerReadyOnFirstFrame) {
+        uint64_t tKey0 = psionicMonotonicBenchNs();
+        engine.composerInsertText("p");
+        double kCpu = 0.0, kGpu = 0.0;
+        uint64_t kEndNs = 0;
+        if (renderOneFrame(1.0f / 120.0f, kCpu, kGpu, kEndNs)) {
+            firstKeystrokeCpuMs = std::max(0.0, psionicElapsedMs(tKey0, kEndNs) - kGpu);
+            firstKeystrokeGpuMs = kGpu;
+            ttftMs = psionicElapsedMs(spawnNs, kEndNs);
+            float caretAfterX = engine.lastComposerCaretRect().x;
+            firstKeystrokeVerified = (engine.composerText() == "p") && (caretAfterX > caretBeforeX + 1.0f);
+        }
+    }
+
+    // 3. 30-character keystroke-to-pixel burst latency
+    if (engine.activeScreen() != DesktopScreen::MinimalChat) {
+        engine.enterMinimalChat(DesktopRunMode::Live, false);
+    }
+    engine.composerClear();
+    engine.setComposerFocused(true);
+    {
+        double c = 0.0, g = 0.0;
+        uint64_t e = 0;
+        renderOneFrame(1.0f / 120.0f, c, g, e);
+    }
+
+    const std::string burstPhrase = "fix the race condition in auth";
+    std::vector<double> keystrokeLatenciesMs;
+    keystrokeLatenciesMs.reserve(burstPhrase.size());
+    float firstCaretX = -1.0f;
+    float prevCaretX = -1.0f;
+    bool caretMonotonicOk = true;
+
+    for (char ch : burstPhrase) {
+        uint64_t tk0 = psionicMonotonicBenchNs();
+        engine.composerInsertText(std::string(1, ch));
+        double kCpu = 0.0, kGpu = 0.0;
+        uint64_t kEndNs = 0;
+        if (!renderOneFrame(1.0f / 120.0f, kCpu, kGpu, kEndNs)) break;
+        keystrokeLatenciesMs.push_back(psionicElapsedMs(tk0, kEndNs));
+        float cx = engine.lastComposerCaretRect().x;
+        if (firstCaretX < 0.0f) firstCaretX = cx;
+        if (prevCaretX >= 0.0f && cx < prevCaretX) caretMonotonicOk = false;
+        prevCaretX = cx;
+    }
+
+    bool typingBurstVerified =
+        (engine.composerText() == burstPhrase) &&
+        (keystrokeLatenciesMs.size() == burstPhrase.size()) &&
+        caretMonotonicOk &&
+        (prevCaretX > firstCaretX + 60.0f);
+
+    // 4. 60 steady-state frames (120Hz responsiveness budget check)
+    std::vector<double> steadyCpuMs;
+    std::vector<double> steadyGpuMs;
+    steadyCpuMs.reserve(60);
+    steadyGpuMs.reserve(60);
+    for (int i = 0; i < 60; ++i) {
+        double c = 0.0, g = 0.0;
+        uint64_t e = 0;
+        if (renderOneFrame(1.0f / 120.0f, c, g, e)) {
+            steadyCpuMs.push_back(c);
+            steadyGpuMs.push_back(g);
+        }
+    }
+
+    // 5. Capture strided pixel verification after timed loops complete
+    OffscreenCapture verifyCap;
+    double nonBlackRatio = 0.0;
+    if (renderOffscreenFrames(engine, vpW, vpH, dpr, 1, verifyCap)) {
+        size_t sampled = 0, nonBlack = 0;
+        const size_t strideRow = static_cast<size_t>(verifyCap.widthPx) * 4;
+        for (int py = 0; py < verifyCap.heightPx; py += 4) {
+            size_t rowOff = static_cast<size_t>(py) * strideRow;
+            for (int px = 0; px < verifyCap.widthPx; px += 4) {
+                size_t o = rowOff + static_cast<size_t>(px) * 4;
+                if (o + 2 < verifyCap.rgbaTopDown.size()) {
+                    if (verifyCap.rgbaTopDown[o] > 8 || verifyCap.rgbaTopDown[o + 1] > 8 || verifyCap.rgbaTopDown[o + 2] > 8) {
+                        ++nonBlack;
+                    }
+                    ++sampled;
+                }
+            }
+        }
+        if (sampled > 0) {
+            nonBlackRatio = static_cast<double>(nonBlack) / static_cast<double>(sampled);
+        }
+    }
+
+    std::sort(keystrokeLatenciesMs.begin(), keystrokeLatenciesMs.end());
+    std::sort(steadyCpuMs.begin(), steadyCpuMs.end());
+    std::sort(steadyGpuMs.begin(), steadyGpuMs.end());
+
+    long long binBytes = 0;
+    {
+        char exeBuf[4096];
+        ssize_t len = readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
+        std::filesystem::path exePath = (len > 0)
+            ? std::filesystem::path(std::string(exeBuf, static_cast<size_t>(len)))
+            : std::filesystem::path(argv[0]);
+        std::error_code ec;
+        auto sz = std::filesystem::file_size(exePath, ec);
+        if (!ec) binBytes = static_cast<long long>(sz);
+    }
+
+    DesktopBootPhaseTimings phases = engine.bootPhaseTimings();
+    phases.dyldAndPreMainMs = roundPerfMs(psionicElapsedMs(spawnNs, mainEntryNs));
+    phases.appKitBootstrapMs = roundPerfMs(psionicElapsedMs(tGlCtx0, tGlCtx1));
+    phases.configureLaunchMs = roundPerfMs(psionicElapsedMs(tCfg0, tCfg1));
+    phases.firstFrameCpuMs = roundPerfMs(firstCpuMs);
+    phases.firstFrameGpuMs = roundPerfMs(firstGpuMs);
+    phases.firstKeystrokeCpuMs = roundPerfMs(firstKeystrokeCpuMs);
+    phases.firstKeystrokeGpuMs = roundPerfMs(firstKeystrokeGpuMs);
+
+    bool shadersLoaded = engine.renderer().shadersLoaded();
+    bool sansOk = engine.atlas().loadedPsionicSans();
+    bool monoOk = engine.atlas().loadedPsionicMono();
+    bool ok = composerReadyOnFirstFrame && (initialPermissionMode == "bypassPermissions") &&
+              firstKeystrokeVerified && typingBurstVerified &&
+              shadersLoaded && sansOk && monoOk && (nonBlackRatio > 0.02);
+    std::string gpuName = jsonEscape(engine.renderer().deviceName());
+
+    char jsonBuf[6144];
+    std::snprintf(
+        jsonBuf, sizeof(jsonBuf),
+        "{\n"
+        "  \"schema\": \"psionic.perf-receipt.v1\",\n"
+        "  \"surface\": \"desktop\",\n"
+        "  \"ok\": %s,\n"
+        "  \"platform\": \"linux-opengl\",\n"
+        "  \"gpuDeviceName\": \"%s\",\n"
+        "  \"metalDeviceName\": \"%s\",\n"
+        "  \"metallibLoaded\": %s,\n"
+        "  \"shadersLoaded\": %s,\n"
+        "  \"binaryBytes\": %lld,\n"
+        "  \"viewportWidthPt\": %d,\n"
+        "  \"viewportHeightPt\": %d,\n"
+        "  \"dpr\": %.1f,\n"
+        "  \"initialScreen\": \"%s\",\n"
+        "  \"initialMode\": \"%s\",\n"
+        "  \"permissionMode\": \"%s\",\n"
+        "  \"initialRevealAnim\": %.3f,\n"
+        "  \"initialComposerFocused\": %s,\n"
+        "  \"composerReadyOnFirstFrame\": %s,\n"
+        "  \"loadingIndicatorsVisible\": %d,\n"
+        "  \"firstKeystrokeVerified\": %s,\n"
+        "  \"typingBurstVerified\": %s,\n"
+        "  \"ttffMs\": %.3f,\n"
+        "  \"ttftMs\": %.3f,\n"
+        "  \"engineToFirstFrameMs\": %.3f,\n"
+        "  \"keystrokeToPixelP50Ms\": %.3f,\n"
+        "  \"keystrokeToPixelP95Ms\": %.3f,\n"
+        "  \"keystrokeToPixelMaxMs\": %.3f,\n"
+        "  \"frameCpuP50Ms\": %.3f,\n"
+        "  \"frameCpuP95Ms\": %.3f,\n"
+        "  \"frameGpuP50Ms\": %.3f,\n"
+        "  \"frameGpuP95Ms\": %.3f,\n"
+        "  \"nonBlackPixelRatio\": %.3f,\n"
+        "  \"atlasGlyphsAfterFirstFrame\": %d,\n"
+        "  \"loadedPsionicSans\": %s,\n"
+        "  \"loadedPsionicMono\": %s,\n"
+        "  \"phasesMs\": {\n"
+        "    \"dyldAndPreMainMs\": %.3f,\n"
+        "    \"appKitBootstrapMs\": %.3f,\n"
+        "    \"fenixSandboxInitMs\": %.3f,\n"
+        "    \"metalDeviceAndQueueMs\": %.3f,\n"
+        "    \"shaderLibraryAndPipelinesMs\": %.3f,\n"
+        "    \"glyphAtlasInitMs\": %.3f,\n"
+        "    \"onboardingBackdropMs\": %.3f,\n"
+        "    \"seedInitialStreamMs\": %.3f,\n"
+        "    \"jarvisBootstrapMs\": %.3f,\n"
+        "    \"engineTotalInitMs\": %.3f,\n"
+        "    \"configureLaunchMs\": %.3f,\n"
+        "    \"viewAndAirlockInitMs\": %.3f,\n"
+        "    \"firstFrameCpuMs\": %.3f,\n"
+        "    \"firstFrameGpuMs\": %.3f,\n"
+        "    \"firstKeystrokeCpuMs\": %.3f,\n"
+        "    \"firstKeystrokeGpuMs\": %.3f\n"
+        "  }\n"
+        "}\n",
+        ok ? "true" : "false",
+        gpuName.c_str(),
+        gpuName.c_str(),
+        shadersLoaded ? "true" : "false",
+        shadersLoaded ? "true" : "false",
+        binBytes,
+        vpW,
+        vpH,
+        static_cast<double>(dpr),
+        initialScreen.c_str(),
+        initialMode.c_str(),
+        initialPermissionMode.c_str(),
+        roundPerfMs(initialRevealAnim),
+        initialComposerFocused ? "true" : "false",
+        composerReadyOnFirstFrame ? "true" : "false",
+        loadingIndicatorsVisible,
+        firstKeystrokeVerified ? "true" : "false",
+        typingBurstVerified ? "true" : "false",
+        roundPerfMs(ttffMs),
+        ttftMs >= 0.0 ? roundPerfMs(ttftMs) : -1.0,
+        roundPerfMs(engineToFirstFrameMs),
+        roundPerfMs(percentileSorted(keystrokeLatenciesMs, 0.50)),
+        roundPerfMs(percentileSorted(keystrokeLatenciesMs, 0.95)),
+        roundPerfMs(keystrokeLatenciesMs.empty() ? 0.0 : keystrokeLatenciesMs.back()),
+        roundPerfMs(percentileSorted(steadyCpuMs, 0.50)),
+        roundPerfMs(percentileSorted(steadyCpuMs, 0.95)),
+        roundPerfMs(percentileSorted(steadyGpuMs, 0.50)),
+        roundPerfMs(percentileSorted(steadyGpuMs, 0.95)),
+        roundPerfMs(nonBlackRatio),
+        atlasGlyphsAfterFirstFrame,
+        sansOk ? "true" : "false",
+        monoOk ? "true" : "false",
+        phases.dyldAndPreMainMs,
+        phases.appKitBootstrapMs,
+        roundPerfMs(phases.fenixSandboxInitMs),
+        roundPerfMs(phases.metalDeviceAndQueueMs),
+        roundPerfMs(phases.shaderLibraryAndPipelinesMs),
+        roundPerfMs(phases.glyphAtlasInitMs),
+        roundPerfMs(phases.onboardingBackdropMs),
+        roundPerfMs(phases.seedInitialStreamMs),
+        roundPerfMs(phases.jarvisBootstrapMs),
+        roundPerfMs(phases.engineTotalInitMs),
+        phases.configureLaunchMs,
+        roundPerfMs(phases.viewAndAirlockInitMs),
+        phases.firstFrameCpuMs,
+        phases.firstFrameGpuMs,
+        phases.firstKeystrokeCpuMs,
+        phases.firstKeystrokeGpuMs
+    );
+
+    if (!outJson.empty()) {
+        std::filesystem::path p(outJson);
+        if (p.has_parent_path()) {
+            std::error_code ec;
+            std::filesystem::create_directories(p.parent_path(), ec);
+        }
+        std::ofstream ofs(outJson);
+        ofs << jsonBuf;
+    }
+    std::cout << jsonBuf;
+
+    engine.shutdown();
+    gl.shutdown();
+    return ok ? 0 : 2;
+}
+
+// ---------------------------------------------------------------------------
 // Interactive Native SDL3 Wayland/X11 Pure-GPU Window Loop
 // ---------------------------------------------------------------------------
 
 int main(int argc, char **argv) {
+    const uint64_t mainEntryNs = psionicMonotonicBenchNs();
     std::string resourcesDir = resolveResourcesDir(argc > 0 ? argv[0] : ".");
 
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--perf-bench") == 0) {
+            return runPerfBench(argc, argv, resourcesDir, mainEntryNs);
+        }
         if (std::strcmp(argv[i], "--self-test") == 0) {
             return runSelfTest(argc, argv, resourcesDir);
         }

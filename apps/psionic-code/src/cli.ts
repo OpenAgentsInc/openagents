@@ -24,6 +24,7 @@ import { Runtime } from "./cli/runtime.ts"
 import {
   buildCliSettingsContext,
   checkGatedSubcommandError,
+  extractPerfBenchArgs,
   formatHelp,
   formatVersion,
   isGatedRemoteSubcommand,
@@ -203,6 +204,8 @@ class CliRunState extends Context.Service<
   {
     readonly profiler: StartupProfiler
     readonly explicitDoubleDash: boolean
+    readonly perfBench?: boolean | undefined
+    readonly perfBenchOut?: string | undefined
     setExitCode(code: number): void
     markTuiActive(): void
   }
@@ -320,7 +323,12 @@ async function runChatOrPrint(
     `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`,
     { headless: printRequested || serveRequested }
   )
-  const ctx = await prepareSessionContext(parsed, printRequested || serveRequested)
+  const likelyInteractiveTui =
+    !printRequested && !serveRequested && !stdinIsPiped && stdoutIsTTY && isOpenTuiRuntimeSupported()
+  const preloadedTuiPromise = likelyInteractiveTui ? import("./tui/chatApp.ts") : undefined
+  const ctx = await runState.profiler.measureAsync("prepare-session", () =>
+    prepareSessionContext(parsed, printRequested || serveRequested)
+  )
   if (!ctx.ok) return ctx.code
   if (serveRequested) {
     writeCliDebugLog("mode", `dispatching unified --serve daemon noWeb=${Boolean(parsed.noWeb)}`, {
@@ -559,7 +567,7 @@ async function runChatOrPrint(
   }
   const { launchChatTui } = await runState.profiler.measureAsync(
     "import-tui",
-    () => import("./tui/chatApp.ts")
+    () => preloadedTuiPromise ?? import("./tui/chatApp.ts")
   )
   runState.profiler.writeReport()
   runState.markTuiActive()
@@ -567,10 +575,17 @@ async function runChatOrPrint(
     "mode",
     `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`
   )
+  const perfBenchEnabled = Boolean(
+    parsed.perfBench || runState.perfBench || process.env["PSIONIC_PERF_BENCH"] === "1"
+  )
+  const perfBenchOut =
+    parsed.perfBenchOut ?? runState.perfBenchOut ?? process.env["PSIONIC_PERF_BENCH_OUT"]?.trim()
   await launchChatTui({
     ...sharedTurnOpts,
     context: effectContext,
     profiler: runState.profiler,
+    perfBench: perfBenchEnabled,
+    perfBenchOut,
     mode: effectiveMode,
     model: effectiveModel,
     executionStrategy: ctx.effectiveExecutionStrategy,
@@ -1293,9 +1308,13 @@ export const Handlers = Runtime.handlers(Commands, {
 })
 
 function buildCliEffect(
-  argv: ReadonlyArray<string>,
+  rawArgv: ReadonlyArray<string>,
   state: { code: number; tuiActive: boolean; profiler: StartupProfiler }
 ) {
+  const { strippedArgv: argv, perfBench, perfBenchOut } = extractPerfBenchArgs(rawArgv)
+  if (perfBench && !process.env["PSIONIC_PERF_BENCH"]) {
+    process.env["PSIONIC_PERF_BENCH"] = "1"
+  }
   const formatter = CliOutput.defaultFormatter({
     inheritedFlags: "summary",
     globalFlags: "summary"
@@ -1354,6 +1373,8 @@ function buildCliEffect(
     Effect.provideService(CliRunState, {
       profiler: state.profiler,
       explicitDoubleDash: (argv[0] === "--" ? argv.slice(1) : argv).includes("--"),
+      ...(perfBench ? { perfBench: true } : {}),
+      ...(perfBenchOut !== undefined ? { perfBenchOut } : {}),
       setExitCode: (c) => {
         state.code = c
       },
@@ -1422,6 +1443,9 @@ if (isDirectExecution) {
       import("@effect/platform-node/NodeServices")
     ]).then(([NodeRuntime, NodeServices]) => {
       const loggedArgs = redactCliArgsForLog(rawArgs)
+      if (rawArgs.some((a) => a === "--perf-bench" || a.startsWith("--perf-bench-out"))) {
+        process.env["PSIONIC_PERF_BENCH"] = "1"
+      }
       const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
       let terminated = false
 

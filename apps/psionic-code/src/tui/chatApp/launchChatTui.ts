@@ -8,7 +8,6 @@ import { performance } from "node:perf_hooks"
 import {
   CliRenderEvents,
   createCliRenderer,
-  getTreeSitterClient,
   type BoxRenderable,
   type CliRenderer,
   type PasteEvent,
@@ -19,7 +18,7 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import { earnCapabilities } from "#capabilities/earn"
 import type { SlashActionResult } from "../../chat/commandRegistry.ts"
 import { walletCapabilities } from "#capabilities/wallet"
-import { DEFAULT_REASONING_EFFORT, readStoredPreferences, resolveEffectiveStoredModelPreference, resolvePreferenceTuiScreenMode, saveStoredPreferences, tuiScreenModeToLegacyScreenMode, type ReasoningEffortProfile, type ScreenModePreference } from "../../chat/preferences.ts"
+import { DEFAULT_REASONING_EFFORT, readStoredPreferences, resolvePreferenceTuiScreenMode, saveStoredPreferences, tuiScreenModeToLegacyScreenMode, type ReasoningEffortProfile, type ScreenModePreference } from "../../chat/preferences.ts"
 import type { ExecutionMode } from "../../chat/provider.ts"
 import {
   listSavedSessions,
@@ -101,6 +100,8 @@ import {
 import {
   applyLoadedSessionToChatApp,
   configureBundledOpenTuiRenderLib,
+  createChatAppPerfBenchCoordinator,
+  createDeferredEndpointHydrationGate,
   createDisabledWorkspaceTrustGate,
   createEarnModeViewportCoordinator,
   createLazyMcpManagerProxy,
@@ -111,6 +112,7 @@ import {
   releaseTtyRawModeAndStdin,
   resolveInitialChatAppTrustGate,
   shutdownRenderer,
+  warmTreeSitterMarkdownHighlighter,
   type ChatAppContext,
   type ChatSessionWave2BSeam,
   type EarnModeViewportCoordinator,
@@ -126,6 +128,7 @@ export async function launchChatTui(
   ) => Promise<void>
 ): Promise<void> {
   const launchStartedAtMs = performance.now()
+  const launchEntryHrNs = process.hrtime.bigint()
   const profiler = options.profiler
   const isInjectedRenderer = options.renderer !== undefined
   ensureLoopbackNoProxy()
@@ -224,19 +227,17 @@ export async function launchChatTui(
     }
   } else {
     try {
-      const rendererModeInit = buildSplitFooterRendererInit(
-        resolvedScreenMode.screenMode,
-        process.env
-      )
-      renderer = await createCliRenderer({
-        ...rendererModeInit,
-        consoleMode: "disabled",
-        backgroundColor: theme.surface.ground,
-        exitOnCtrlC: false,
-        useKittyKeyboard: keyboardProtocol.useKittyKeyboard
-          ? { disambiguate: true, alternateKeys: true }
-          : null
-      })
+      const createRendererFn = () =>
+        createCliRenderer({
+          ...buildSplitFooterRendererInit(resolvedScreenMode.screenMode, process.env),
+          consoleMode: "disabled",
+          backgroundColor: theme.surface.ground,
+          exitOnCtrlC: false,
+          useKittyKeyboard: keyboardProtocol.useKittyKeyboard
+            ? { disambiguate: true, alternateKeys: true }
+            : null
+        })
+      renderer = profiler ? await profiler.measureAsync("tui-renderer-init", createRendererFn) : await createRendererFn()
       applyTerminalFullBleedBackground(theme.surface.ground)
     } catch (err) {
       stderrInterceptor.dispose()
@@ -313,26 +314,22 @@ export async function launchChatTui(
     })
   }
 
-  const warmHighlighter = async (): Promise<void> => {
-    if (closing) return
-    if (options.warmTreeSitterClient) {
-      await options.warmTreeSitterClient()
-      return
-    }
-    const client = getTreeSitterClient()
-    await client.initialize()
-    for (const filetype of ["markdown", "markdown_inline"]) {
-      if (closing) return
-      await client.preloadParser(filetype)
-    }
-  }
-
   let firstFrameRecorded = false
   const tbenchCoordinator = createTBenchAutocompleteCoordinator({
     isClosing: () => closing,
     isFirstFrameRecorded: () => firstFrameRecorded,
     getSession: () => session
   })
+  const perfBench = createChatAppPerfBenchCoordinator({
+    options,
+    launchEntryHrNs,
+    getRenderer: () => renderer,
+    getPlainText: () => input.plainText,
+    getScreenMode: () => resolvedScreenMode.screenMode,
+    isClosing: () => closing,
+    finishAndExit: () => finishAndExit()
+  })
+  const endpointHydrationGate = createDeferredEndpointHydrationGate(perfBench.active ? 250 : 32)
 
   const onFirstRenderedFrame = (): void => {
     if (firstFrameRecorded) return
@@ -348,19 +345,25 @@ export async function launchChatTui(
       composer?.ensureKeymapReady()
     }
     resolveFirstFrameGate()
-    if (!closing) {
+    perfBench.recordFirstFrame({
+      inputFocused: Boolean(input.focused),
+      isSpinnerRunning: chrome.isSpinnerRunning(),
+      isClosing: () => closing,
+      isInjectedRenderer,
+      setComposerText: (text, cursor) => composer?.setComposerText(text, cursor)
+    })
+    if (!closing && !perfBench.active) {
       postFrameWarmupTimer = setTimeout(() => {
         postFrameWarmupTimer = undefined
         if (closing) return
         void composer?.workspaceFileIndex.warmAsync()
         void tbenchCoordinator.hydrateTBenchAutocompleteTasksAsync()
-        warmHighlighter().catch(() => {})
+        warmTreeSitterMarkdownHighlighter(() => closing, options.warmTreeSitterClient).catch(() => {})
         void walletCoordinator.hydrateWalletFooterBadgeAsync()
       }, 50)
       postFrameWarmupTimer.unref?.()
     }
   }
-  renderer.once(CliRenderEvents.FRAME, onFirstRenderedFrame)
 
   const terminalTitle = new TerminalTitleController({
     baseTitle: PSIONIC_CODE_NAME,
@@ -1119,6 +1122,7 @@ export async function launchChatTui(
       steerController.clear()
     },
     runPrompt: (raw, opts) => turnController.runPrompt(raw, opts),
+    onComposerContentChanged: perfBench.onComposerContentChanged,
     warmWorkspaceIndex: false,
     deferKeymapInit: true,
     persistPromptHistory:
@@ -1227,6 +1231,8 @@ export async function launchChatTui(
       clearTimeout(firstFrameFallbackTimer)
       firstFrameFallbackTimer = undefined
     }
+    perfBench.clearTimers()
+    endpointHydrationGate.release()
     if (!isInjectedRenderer) process.off("SIGCONT", onSigContResume)
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
@@ -1372,7 +1378,10 @@ export async function launchChatTui(
     openRewindModal,
     bindWave2BSessionHandlers,
     hydrateWalletFooterBadgeAsync: walletCoordinator.hydrateWalletFooterBadgeAsync,
-    getEndpointPromise: () => endpointPromise,
+    getEndpointPromise: () => {
+      endpointHydrationGate.release()
+      return endpointPromise
+    },
     finishAndExit
   }
 
@@ -1395,18 +1404,11 @@ export async function launchChatTui(
     )
   }
 
-  // Paint immediately before loading `session.ts` or probing `:8093` (deferred paint-before-connect boot).
+  // Paint immediately before loading `session.ts` or probing `:8093` (zero-loader instant boot, #15119).
   transcript.appendWelcomeHeader()
-  const bootModel = (options.model ?? process.env["PSIONIC_MODEL"]?.trim() ?? (activeMode !== "cloud" ? "psionic/zeratul" : resolveEffectiveStoredModelPreference(initialSavedPrefs)))?.trim().toLowerCase()
-  const initialBootVerb =
-    bootModel === "psionic/zeratul" || bootModel === "zeratul" || bootModel === "agent/zeratul" ? "Starting Zeratul…"
-      : bootModel === "local/muse-glimmer-1.5" ? "Starting Muse Glimmer 1.5…"
-      : bootModel === "local/mistral-5-nano" ? "Starting Mistral 5 Nano…"
-      : bootModel === "local/pq4a" ? "Starting PQ4A…"
-      : "Starting…"
-  chrome.startSpinner(initialBootVerb, false)
   input.focus()
   profiler?.mark("tui-shell-mounted")
+  renderer.once(CliRenderEvents.FRAME, onFirstRenderedFrame)
   renderer.requestRender()
 
   firstFrameFallbackTimer = setTimeout(() => {
@@ -1446,10 +1448,7 @@ export async function launchChatTui(
 
   endpointPromise = firstFrameGate
     .then(async () => {
-      await new Promise<void>((r) => {
-        const t = setTimeout(r, 0)
-        t.unref?.()
-      })
+      await endpointHydrationGate.wait()
       if (closing) return
       refreshGitBranchAsync()
       if (!options.bare && turnCounter === 0) {
@@ -1486,4 +1485,5 @@ export async function launchChatTui(
   } finally {
     await activeServerBridge?.close()
   }
+  perfBench.flushReceiptIfPresent()
 }

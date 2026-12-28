@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val onCreateStartNs = System.nanoTime()
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -267,7 +268,11 @@ class MainActivity : AppCompatActivity() {
         val parsedVoiceLaunch = VoiceQuickTileService.parseVoiceUri(initialDeepLink)
         val hasDeepLink = !parsedVoiceLaunch.isVoice && !initialDeepLink.isNullOrEmpty()
 
-        if (parsedVoiceLaunch.isVoice) {
+        val perfBenchRequested = PureGpuMobilePerfBench.isEnabled(intent)
+        if (perfBenchRequested) {
+            mountPureGpuRootZeratul(demoWorkbench = false)
+            PureGpuMobilePerfBench.runOnMountedActivity(this, onCreateStartNs)
+        } else if (parsedVoiceLaunch.isVoice) {
             mountPureGpuRootZeratul(demoWorkbench = demoWorkbench)
             if (parsedVoiceLaunch.autostart) {
                 rootZeratulController?.triggerVoiceAutostart(callMode = parsedVoiceLaunch.callMode)
@@ -981,6 +986,8 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_TEST_SHARE_IMAGE_BYTES = "PSIONIC_TEST_SHARE_IMAGE_BYTES"
         const val EXTRA_TEST_SHARE_FILE_NAME = "PSIONIC_TEST_SHARE_FILE_NAME"
         const val EXTRA_DEBUG_SHM_SELFTEST = "oa_debug_shm_selftest"
+        const val EXTRA_PERF_BENCH = "PSIONIC_MOBILE_PERF_BENCH"
+        const val EXTRA_PERF_BENCH_OUT = "PSIONIC_MOBILE_PERF_OUT"
 
         private fun isTextMime(mime: String): Boolean =
             mime.startsWith("text/") ||

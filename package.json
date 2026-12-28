@@ -50,8 +50,8 @@
     "check:fonts": "node scripts/check-psionic-fonts.mjs",
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check && node scripts/check-psionic-fonts.mjs",
-    "perf:psionic:check": "node scripts/psionic-perf-guard.mjs --check --surface desktop",
-    "perf:psionic:all": "node scripts/psionic-perf-guard.mjs --check --surface all",
+    "perf:psionic:check": "node scripts/psionic-perf-guard.mjs --check --surface all",
+    "perf:psionic:all": "PSIONIC_PERF_REQUIRE_MOBILE=1 node scripts/psionic-perf-guard.mjs --check --surface all",
     "perf:psionic:ratchet": "node scripts/psionic-perf-guard.mjs --ratchet --surface all",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs scripts/tests/check-psionic-fonts.test.mjs scripts/tests/check-effuse-docs.test.mjs scripts/tests/check-coalesce-docs.test.mjs scripts/tests/psionic-perf-guard.test.mjs",
     "verify": "pnpm check:thin-core && pnpm perf:psionic:check && pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm check:tsrs:packages && pnpm effect:diagnostics && pnpm doctest && pnpm test:packages && pnpm test:tear && pnpm test:tear:dst && pnpm test:tear:pins:check && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity -- --skip-binary-layers --out-dir /tmp/psionic-code-purity-verify && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"

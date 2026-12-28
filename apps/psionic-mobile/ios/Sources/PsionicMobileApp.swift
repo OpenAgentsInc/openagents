@@ -72,6 +72,10 @@ final class PsionicPushDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        PureGpuMobilePerfBench.didFinishLaunchingNs = psionicMobileMonotonicRawNs()
+        if PureGpuMobilePerfBench.isEnabled() {
+            return true
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         PsionicNotificationCategories.registerCategories()
@@ -369,6 +373,9 @@ final class PsionicRootContainerViewController: UIViewController {
     private var webVC: MobileWebViewController?
     private var pendingUrl: URL?
 
+    var hasWebViewMounted: Bool { webVC != nil }
+    var hasPairViewMounted: Bool { pairVC != nil }
+
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
@@ -378,6 +385,13 @@ final class PsionicRootContainerViewController: UIViewController {
     }
 
     override func viewDidLoad() {
+        let tRootStartNs = psionicMobileMonotonicRawNs()
+        defer {
+            PureGpuMobilePerfBench.recordRootViewDidLoad(
+                startNs: tRootStartNs,
+                endNs: psionicMobileMonotonicRawNs()
+            )
+        }
         super.viewDidLoad()
         view.backgroundColor = .black
 
@@ -387,8 +401,6 @@ final class PsionicRootContainerViewController: UIViewController {
         }
 
         let forcePureGpuPair = env["PSIONIC_PURE_GPU_PAIR"] == "1"
-        let hasExistingHost = !KeychainHostVault.shared.loadHosts().isEmpty
-        let hasCloudVault = KeychainHostVault.shared.loadCloudVault() != nil
         let pendingVoiceRoute = pendingUrl.map { PsionicVoiceQuickEntry.parseVoiceURL($0) }
         let isVoiceQuickLaunch = pendingVoiceRoute?.isVoice == true
         let hasDeepLink = (!isVoiceQuickLaunch && pendingUrl != nil)
@@ -443,6 +455,11 @@ final class PsionicRootContainerViewController: UIViewController {
             // pairing a Mac (PureGpuPairViewController) is an optional 1-tap upgrade.
             showPureGpuZeratul(animated: false)
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        PureGpuMobilePerfBench.notifyRootDidAppear(rootVC: self, zeratulVC: zeratulVC)
     }
 
     @objc private func handleSwitchToRootPureGpuPair() {
