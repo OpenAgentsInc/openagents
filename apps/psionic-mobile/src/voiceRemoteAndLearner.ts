@@ -15,7 +15,7 @@ export const DICTATION_CLEAN_ZCT1_SPEC = {
   id: "oa.zealot.dictation-clean.v1",
   fileName: "oa.zealot.dictation-clean.v1.zct1",
   expectedBytes: 1_766_560,
-  expectedSha256: "04daed9f31b28f22c8545120b5c0ab76d208e077e25f084757e28a470345baad",
+  expectedSha256: "9d897e7279dcdce258b5780a8b32f68a22f05e674e56bb3e43dd91a0394ffe50",
   minSpanProb: 0.5,
   headRows: 24,
   headTopo: "token_crf15_punct9"
