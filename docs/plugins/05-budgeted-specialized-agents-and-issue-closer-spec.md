@@ -4,7 +4,7 @@
 - **Status:** Canonical Architecture & Implementation Specification (`Waves IC-1`–`IC-4`)
 - **Primary Architecture Rule:** **Plugin running on top of `Zeratul`**, NOT a hardcoded domain mode inside `Zeratul` core (*Thin Core, Monetized Edges*).
 - **Companion References:**
-  - [Plugin System Overview](./README.md) · [01 Manifest & Tiers](./01-manifest-tiers-and-authoring.md) · [02 Runtime & Brokers](./02-runtime-sandboxes-brokers-and-routing.md) · [03 Psionic Gym & Clearing](./03-psionic-gym-evals-and-royalty-clearing.md)
+  - [Plugin System Overview](./README.md) · [01 Manifest & Tiers](./01-manifest-tiers-and-authoring.md) · [02 Runtime & Brokers](./02-runtime-sandboxes-brokers-and-routing.md) · [03 Psionic Gym & Clearing](./03-psionic-gym-evals-and-royalty-clearing.md) · [06 Day-to-Day Zeratul Dev Plugins (`psionic/oa-daytoday-dev`)](./06-daytoday-zeratul-dev-plugins-spec.md)
   - [The OpenAgents Master Plan — Pillar 1 (`Zeratul`)](../master-plan/01-intelligence-and-zeratul.md) · [Pillar 6 (GTM & Agentic npm)](../master-plan/07-gtm-network-effects-and-long-horizon.md) · [Pillar 7 (Anthropic Parity & Harness Laws)](../master-plan/08-anthropic-parity-and-harness-laws.md)
 
 ---
