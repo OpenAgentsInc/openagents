@@ -274,6 +274,7 @@ extension PureGpuDesktopEngine {
 
             let existing = (try? await daemonClient.listSessions(limit: 6)) ?? []
             recentSessions = existing
+            onNeedsRedraw?()
 
             if let resumeId = ProcessInfo.processInfo.environment["PSIONIC_RESUME_SESSION"],
                !resumeId.isEmpty
@@ -585,6 +586,7 @@ extension PureGpuDesktopEngine {
         for raw in batch {
             ingestDaemonEventJson(raw, isHydration: isHydration)
         }
+        onNeedsRedraw?()
     }
 
     func sendPromptToZeratul(_ rawPrompt: String) async {
@@ -618,6 +620,7 @@ extension PureGpuDesktopEngine {
         zeratulActivity = "Routing via S1 Zealot..."
         isFollowingTail = true
         scrollToBottomActive = true
+        onNeedsRedraw?()
 
         if activeSessionId == nil {
             if let boot = bootstrapTask {

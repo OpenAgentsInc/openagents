@@ -176,6 +176,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         composerField.delegate = self
         composerField.setAccessibilityLabel("Ask Psionic Code")
         addSubview(composerField)
+
+        eng.onNeedsRedraw = { [weak self] in
+            self?.wakeMetalLoop()
+        }
     }
 
     @available(*, unavailable)
@@ -204,6 +208,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     func focusComposerImmediately() {
+        wakeMetalLoop()
         composerField.isHidden = false
         let r = engine.hitComposerTextInnerRect
         if !r.isEmpty && composerField.frame != r {
@@ -667,18 +672,22 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     // MARK: - NSTextFieldDelegate (InputAirlock)
 
     func controlTextDidBeginEditing(_ obj: Notification) {
+        wakeMetalLoop()
         pullEditorStateIntoEngine()
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        wakeMetalLoop()
         pullEditorStateIntoEngine()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        wakeMetalLoop()
         pullEditorStateIntoEngine()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        wakeMetalLoop()
         if engine.activeScreen == .minimalChat && engine.slashMenu.isOpen && !engine.tbenchWorkbench.isOpen {
             if commandSelector == #selector(NSResponder.moveDown(_:)) {
                 engine.slashMenu.moveSelection(delta: 1)
@@ -2597,6 +2606,9 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
     let start = Date()
     if args.contains("--minimal-chat") {
         engine.enterMinimalChat(mode: .live, startDemoScript: false)
+        if !engine.liveZeratulEnabled {
+            engine.enableLiveZeratul()
+        }
     } else {
         engine.enableLiveZeratul()
     }

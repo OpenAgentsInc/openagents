@@ -535,6 +535,11 @@ extension PureGpuDesktopEngine {
         let hasWorkingSpinner: Bool = {
             guard activeScreen == .minimalChat else { return false }
             if sidebarErgo.openMode == .expanded || sidebarErgo.isPeeking {
+                // In live mode, only real running daemon sessions keep the 120 Hz Metal loop awake
+                // so idle windows drop cleanly to 0% CPU/GPU instead of spinning on static mock rows.
+                if minimalChat.mode == .live {
+                    return recentSessions.contains { $0.status == "running" }
+                }
                 return minimalChatSidebar.mockGroups.contains { g in
                     g.items.contains {
                         $0.urgency == .working &&

@@ -364,6 +364,8 @@ final class PureGpuDesktopEngine {
     var windowIsActive: Bool = true
     var lastStaticPauseEligible: Bool = false
     var lastDirtyFlags: UInt32 = CUI3D_DIRTY_NEEDS_REDRAW
+    /// Invoked whenever async background hydration, daemon SSE, or stack updates dirty the GPU scene.
+    var onNeedsRedraw: (() -> Void)? = nil
     let tbenchWorkbench = TBenchWorkbenchPickerState()
     let slashMenu = PureGpuSlashMenuState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
@@ -675,11 +677,12 @@ final class PureGpuDesktopEngine {
                     guard let self else { return }
                     if self.composerText.isEmpty && self.composerSuggestion.hasPrefix("Explain the architecture of ") {
                         let repoName = self.fenixSandbox.summary.repo
-                        if !repoName.isEmpty && repoName != "unmounted" {
+                        if !repoName.isEmpty && repoName != "unmounted" && repoName != "default" {
                             let shortRepo = repoName.split(separator: "/").last.map(String.init) ?? "openagents"
                             self.composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
                         }
                     }
+                    self.onNeedsRedraw?()
                 }
             }
         }

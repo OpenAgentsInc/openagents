@@ -702,7 +702,7 @@ extension PureGpuDesktopEngine {
         minimalChat.nextStreamUnitAt = simClock + 0.04
         if composerSuggestion.isEmpty && composerText.isEmpty {
             let repoName = fenixSandbox.summary.repo
-            let shortRepo = (!repoName.isEmpty && repoName != "unmounted")
+            let shortRepo = (!repoName.isEmpty && repoName != "unmounted" && repoName != "default")
                 ? (repoName.split(separator: "/").last.map(String.init) ?? "openagents")
                 : "openagents"
             composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
