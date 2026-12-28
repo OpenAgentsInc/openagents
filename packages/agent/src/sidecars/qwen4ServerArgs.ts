@@ -1,4 +1,4 @@
-// Firm reason: 6 (Electron desktop main-process Psionic Qwen4-35B-A3B server CLI builder, GGUF NextN MTP header detector, and startup error formatter #14485)
+// Psionic Qwen4-35B-A3B server CLI builder, GGUF NextN MTP header detector, and startup error formatter (#14485).
 
 import crypto from "node:crypto";
 import fs from "node:fs";

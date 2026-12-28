@@ -14,7 +14,7 @@ import {
   reduceWorkerEventToSnapshot,
   type DesktopHostState
 } from "@openagentsinc/shared/desktop-bridge.ts"
-import { DESKTOP_BRIDGE_VERSION, type OpenAgentsDesktopBridge } from "@openagentsinc/shared/electron-bridge.ts"
+import { DESKTOP_BRIDGE_VERSION, type OpenAgentsDesktopBridge } from "@openagentsinc/shared/desktop-host-bridge.ts"
 import { parseWorkerLine, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 afterEach(() => {

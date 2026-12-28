@@ -68,9 +68,6 @@ const BASE_MODEL_SUITES = [
   "packages/shared/tests/effectFlock.tear.ts",
   "packages/shared/tests/sqliteStorageGate.tear.ts",
   "packages/shared/src/__tests__/coaxLeafKernels.tear.ts",
-  "apps/desktop/src/main/authModeCoordinator.tear.ts",
-  "apps/desktop/src/main/engineEventBridge.tear.ts",
-  "apps/desktop/src/main/computer-use/computerUseGate.tear.ts",
   "apps/web/src/tests/tear/creditLedger.tear.ts",
   "apps/web/src/tests/tear/explorerLedger.tear.ts",
   "apps/web/src/tests/tear/imageGenerationBilling.tear.ts",
@@ -125,7 +122,6 @@ const BASE_SYSTEM_SUITES = [
   "packages/effect-acp/acpTransports.system.ts",
   "apps/web/src/tests/tear/hostHubStream.system.ts",
   "apps/web/src/tests/tear/gatewayAndSessionHub.system.ts",
-  "apps/desktop/src/main/desktopHandoff.system.ts",
   "apps/psionic-code/tests/tear/server-attach-and-handoff.system.ts"
 ]
 

@@ -14,12 +14,12 @@ import {
   DECLAUDE_BRIDGE_START,
   validateAuditTargetDir
 } from "./audit.ts"
-import type {
-  DeclaudeAuditReport,
-  DeclaudeMigrateAction,
-  DeclaudeMigrateReport
-  DECLAUDE_MIGRATE_SCHEMA_ID,
+import {
   DECLAUDE_CONFIG_SCHEMA_ID,
+  DECLAUDE_MIGRATE_SCHEMA_ID,
+  type DeclaudeAuditReport,
+  type DeclaudeMigrateAction,
+  type DeclaudeMigrateReport
 } from "./schema.ts"
 
 export interface MigrateClaudeRepoOptions {

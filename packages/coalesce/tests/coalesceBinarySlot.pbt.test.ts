@@ -1,20 +1,7 @@
-import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import { Effect } from "effect"
-import { describe, expect, it, vi } from "vitest"
-
-vi.mock("electron", () => ({
-  contextBridge: { exposeInMainWorld: () => {} },
-  ipcRenderer: {
-    invoke: async () => ({}),
-    on: () => {},
-    removeListener: () => {},
-    send: () => {}
-  },
-  webUtils: { getPathForFile: () => "" }
-}))
+import { describe, expect, it } from "vitest"
 import {
   COALESCE_CONTROL_RPC_METHODS,
   CSHM_DTYPE_F16,
@@ -342,87 +329,5 @@ describe("@openagentsinc/coalesce CSHM binary slot & PSB1 property suite", () =>
         }
       }).pipe(Effect.provide(desktopLayer))
     )
-
-    // Real Electron main IPC (registerDesktopCoalesceBinaryIpcHandlers) -> preload decodePreloadCoalesceShmBuffer chain
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..")
-    const ipcMod = (await import(
-      pathToFileURL(path.join(repoRoot, "apps/desktop/src/main/ipc/coalesceBinaryIpc.ts")).href
-    )) as {
-      readonly DesktopCoalesceBinarySlotStore: new (opts?: { maxSlots?: number }) => unknown
-      readonly registerDesktopCoalesceBinaryIpcHandlers: (
-        ipcMainLike: {
-          handle: (ch: string, fn: (event: unknown, raw?: unknown) => unknown) => void
-          removeHandler: (ch: string) => void
-        },
-        opts?: { store?: unknown }
-      ) => () => void
-    }
-    const preloadMod = (await import(
-      pathToFileURL(path.join(repoRoot, "apps/desktop/src/preload/index.ts")).href
-    )) as {
-      readonly decodePreloadCoalesceShmBuffer: (framed: Uint8Array) => {
-        readonly generation: bigint
-        readonly dtype: number
-        readonly flags: number
-        readonly dim0: number
-        readonly dim1: number
-        readonly buffer: ArrayBuffer
-      }
-    }
-
-    const handlers = new Map<string, (event: unknown, raw?: unknown) => unknown>()
-    const store = new ipcMod.DesktopCoalesceBinarySlotStore({ maxSlots: 4 })
-    const dispose = ipcMod.registerDesktopCoalesceBinaryIpcHandlers(
-      {
-        handle: (ch, fn) => {
-          handlers.set(ch, fn)
-        },
-        removeHandler: (ch) => {
-          handlers.delete(ch)
-        }
-      },
-      { store }
-    )
-    const mainFrame = { url: "openagents://app/index.html" }
-    const trustedEvt = {
-      senderFrame: mainFrame,
-      sender: { mainFrame, getURL: () => "openagents://app/index.html" }
-    }
-    const untrustedFrame = { url: "https://evil.example.org/" }
-    const untrustedEvt = {
-      senderFrame: untrustedFrame,
-      sender: { mainFrame: untrustedFrame, getURL: () => "https://evil.example.org/" }
-    }
-
-    const writeHandler = handlers.get("oa:desktop:coalesce-shm-write")!
-    const readHandler = handlers.get("oa:desktop:coalesce-shm-read")!
-    expect(writeHandler(untrustedEvt, { slotId: "ipc.slot", dtype: CSHM_DTYPE_F32, payload: new Uint8Array(16) })).toMatchObject({
-      ok: false,
-      status: 403
-    })
-
-    const f32Vec = new Float32Array([0.5, -1.25, 4.0, 9.75])
-    const wReply = writeHandler(trustedEvt, {
-      slotId: "ipc.slot",
-      dtype: CSHM_DTYPE_F32,
-      dim0: 4,
-      dim1: 1,
-      payload: new Uint8Array(f32Vec.buffer)
-    }) as { ok: boolean; status: number; generation: string }
-    expect(wReply).toMatchObject({ ok: true, status: 200, generation: "1" })
-
-    const rReply = readHandler(trustedEvt, { slotId: "ipc.slot", expectedGen: "1" }) as {
-      ok: boolean
-      status: number
-      framedBytes: Uint8Array
-    }
-    expect(rReply.ok).toBe(true)
-    const decodedPreload = preloadMod.decodePreloadCoalesceShmBuffer(rReply.framedBytes)
-    expect(Array.from(new Float32Array(decodedPreload.buffer))).toEqual(Array.from(f32Vec))
-
-    const tampered = new Uint8Array(rReply.framedBytes)
-    tampered[CSHM_HEADER_BYTES] = (tampered[CSHM_HEADER_BYTES]! ^ 0xff) & 0xff
-    expect(() => preloadMod.decodePreloadCoalesceShmBuffer(tampered)).toThrow()
-    dispose()
   })
 })

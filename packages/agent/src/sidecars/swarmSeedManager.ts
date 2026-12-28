@@ -22,7 +22,7 @@ import type {
   SwarmPeerSnapshot,
   SwarmTorrentRowSnapshot,
   SwarmTrackerSnapshot,
-} from "@openagentsinc/shared/electron-bridge.ts";
+} from "@openagentsinc/shared/desktop-host-bridge.ts";
 import type { SwarmLocator } from "./catalog.ts";
 import {
   parseSwarmDiscovery,

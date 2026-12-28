@@ -47,7 +47,7 @@ Start with [**`docs/master-plan/`**](docs/master-plan/README.md) for the complet
 | **Psionic Code Desktop (Pure-GPU)** | [`apps/psionic-desktop/`](apps/psionic-desktop/README.md) | **Coalesce Tier-3 Pure-GPU** native desktop client for **macOS (Metal + CoreText)** and **Linux (SDL3 + OpenGL 3.3 + FreeType2)** — `0` Electron, `0` WebKit/JSC, `0.0%` idle CPU/GPU, `#authority` Coax C11 UI/3D kernel, instant zero-loader boot. |
 | **Psionic Code Mobile** | `apps/psionic-mobile/` ([spec](docs/mobile/psionic-code-mobile-spec.md)) | **Coalesce** iOS (`18+`) & Android (`10+`) app with dual-plane typed RPC + zero-copy `psionic://shm/` bridge, 3-tier `PsionicService` (`LocalOnDevice` / `PairedHost` / `CloudGateway`), Fenix `OARP1` offline repo sandbox, and `120 Hz` on-device voice ([TestFlight](https://testflight.apple.com/join/dvQdns5B)). |
 | **Web & Control Plane** | [`apps/web/`](apps/web/README.md) | React-free `CoalescePage` / `@effect/ui` web app, Effect MCP 2026 server, public `/explorer`, remote GPU `DesktopHostHub`, and open sandbox runtime (`Dockerfile.sandbox`). |
-| **Framework Sites & Supporting Apps** | `apps/effuse-site/`, `apps/coalesce-site/`, [`apps/desktop/`](apps/desktop/README.md), `apps/storybook/` | Docs & showcase portals for [Effuse](https://effuse.openagents.com/) and [Coalesce](https://coalesce.openagents.com/), Electron cross-platform Desktop client (`apps/desktop/`), and `@effect/ui` Storybook. |
+| **Framework Sites & Supporting Apps** | `apps/effuse-site/`, `apps/coalesce-site/`, `apps/storybook/` | Docs & showcase portals for [Effuse](https://effuse.openagents.com/) and [Coalesce](https://coalesce.openagents.com/), and `@effect/ui` Storybook. |
 
 ---
 

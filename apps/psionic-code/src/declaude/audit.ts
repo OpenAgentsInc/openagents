@@ -22,13 +22,13 @@ import * as Effect from "effect/Effect"
 import { HOOK_EVENT_NAMES } from "../hooks/schema.ts"
 import { parseBoundedYamlFrontmatter } from "../plugins/foreignAdapters.ts"
 import {
+  DECLAUDE_AUDIT_SCHEMA_ID,
   DeclaudeTargetError,
   type DeclaudeAuditItem,
   type DeclaudeAuditReport,
   type DeclaudeAuditSummary,
   type DeclaudeMcpServerSummary,
   type DeclaudeStatus
-  DECLAUDE_AUDIT_SCHEMA_ID,
 } from "./schema.ts"
 
 const ALWAYS_SKIP_DIRS = new Set([

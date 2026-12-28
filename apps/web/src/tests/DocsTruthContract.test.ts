@@ -344,7 +344,7 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
 
     // 4. Live `psionic-qwen4-serve` flags
     const qwenArgsSrc = fs.readFileSync(
-      path.join(REPO_ROOT, "apps/desktop/src/main/psionic/qwen4-server-args.ts"),
+      path.join(REPO_ROOT, "packages/agent/src/sidecars/qwen4ServerArgs.ts"),
       "utf8"
     )
     const validQwenFlags = new Set(

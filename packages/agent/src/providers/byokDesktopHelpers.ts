@@ -15,7 +15,7 @@ import type {
   FireworksApiKeySource,
   FireworksEndpointStatus,
   LocalModelSnapshot
-} from "@openagentsinc/shared/electron-bridge.ts"
+} from "@openagentsinc/shared/desktop-host-bridge.ts"
 import type { EngineImageAttachment } from "../engine/engineTypes.ts"
 import { parseModelRef } from "../engine/parseModelRef.ts"
 import {

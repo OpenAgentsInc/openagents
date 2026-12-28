@@ -1,6 +1,6 @@
 import { Data, Effect, Queue, Stream } from "effect"
 import type { DesktopHostState, DesktopOS } from "@openagentsinc/shared/desktop-bridge.ts"
-import type { OpenAgentsDesktopBridge } from "@openagentsinc/shared/electron-bridge.ts"
+import type { OpenAgentsDesktopBridge } from "@openagentsinc/shared/desktop-host-bridge.ts"
 
 export interface SyncTokenResponse {
   readonly token: string

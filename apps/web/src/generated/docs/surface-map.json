@@ -42,7 +42,7 @@
       "id": "models-and-inference",
       "codePrefixes": [
         "apps/web/src/server/MeshService.ts",
-        "apps/desktop/src/main/psionic/qwen4-server-args.ts"
+        "packages/agent/src/sidecars/qwen4ServerArgs.ts"
       ],
       "generatedArtifacts": ["apps/web/src/generated/docs/models.json"],
       "docPages": [

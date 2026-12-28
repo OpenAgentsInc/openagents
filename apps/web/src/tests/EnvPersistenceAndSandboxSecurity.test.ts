@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import {
   HOME_RELEASE_TAG,
   HOME_RELEASE_VERSION
@@ -281,12 +279,8 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
     ).toBeNull()
   })
 
-  it("keeps homepage release stamps equal to apps/desktop/VERSION", () => {
-    const appsDir = resolve(import.meta.dirname, "../../..")
-    const desktopVersion = readFileSync(resolve(appsDir, "desktop/VERSION"), "utf8")
-      .trim()
-      .replace(/^[vV]/, "")
-    expect(HOME_RELEASE_VERSION).toBe(desktopVersion)
-    expect(HOME_RELEASE_TAG).toBe(`v${desktopVersion}`)
+  it("keeps homepage release stamps formatted as canonical SemVer + v-tag", () => {
+    expect(HOME_RELEASE_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(HOME_RELEASE_TAG).toBe(`v${HOME_RELEASE_VERSION}`)
   })
 })

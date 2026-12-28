@@ -3,7 +3,6 @@ packages:
   - 'apps/effuse-site'
   - 'apps/effuse-webui'
   - 'apps/web'
-  - 'apps/desktop'
   - 'apps/psionic-code'
   - 'apps/psionic-desktop'
   - 'apps/psionic-mobile'
@@ -35,10 +34,8 @@ catalogs:
     "@effect/vitest": ^4.2.0
 
 allowBuilds:
-  electron: true
   esbuild: true
   "@parcel/watcher": false
-  electron-winstaller: false
   better-sqlite3: false
 
 ignoredOptionalDependencies:

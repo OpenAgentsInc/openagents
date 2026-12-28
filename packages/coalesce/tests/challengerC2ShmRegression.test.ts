@@ -13,30 +13,17 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import { Cause, Effect, Exit } from "effect"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   CSHM_DTYPE_F32,
-  CSHM_FLAG_PAYLOAD_CRC,
   CSHM_MAX_SLOT_BYTES,
   CoalesceBinaryPort,
   createCoalesceTearSimulator,
-  encodeCoalesceShmFrame,
   makeDesktopPreloadCoalesceBinaryPortLayer,
   makeFetchCoalesceBinaryPortLayer
 } from "../src/index.ts"
-
-vi.mock("electron", () => ({
-  contextBridge: { exposeInMainWorld: () => {} },
-  ipcRenderer: {
-    invoke: async () => ({}),
-    on: () => {},
-    removeListener: () => {},
-    send: () => {}
-  },
-  webUtils: { getPathForFile: () => "" }
-}))
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(HERE, "..")
@@ -56,51 +43,6 @@ const COALESCE_CRYPTO_PREFIX_SYMBOLS = [
   "sha256_update", "sha256_final", "sha256_hash", "sha256_tagged", "sha256_bip340", "sha256",
   "sha224", "sha256_info", "sha256_init", "sha256_state_size", "sha256_update_limit"
 ] as const
-
-interface DesktopSlotStoreLike {
-  writeSlot(params: {
-    readonly slotId: string
-    readonly dtype: number
-    readonly payload: Uint8Array
-    readonly flags?: number | undefined
-    readonly dim0?: number | undefined
-    readonly dim1?: number | undefined
-    readonly generation?: bigint | undefined
-  }): {
-    readonly ok: boolean
-    readonly status: number
-    readonly slotId: string
-    readonly generation?: string | undefined
-    readonly error?: string | undefined
-  }
-  readSlot(
-    slotId: string,
-    expectedGen?: bigint
-  ): {
-    readonly ok: boolean
-    readonly status: number
-    readonly slotId: string
-    readonly generation?: string | undefined
-    readonly activeGen?: string | undefined
-  }
-}
-
-interface DesktopBinaryIpcModule {
-  readonly DesktopCoalesceBinarySlotStore: new (options?: {
-    readonly maxSlots?: number | undefined
-  }) => DesktopSlotStoreLike
-}
-
-interface DesktopPreloadModule {
-  readonly decodePreloadCoalesceShmBuffer: (framed: Uint8Array) => {
-    readonly generation: bigint
-    readonly dtype: number
-    readonly flags: number
-    readonly dim0: number
-    readonly dim1: number
-    readonly buffer: ArrayBuffer
-  }
-}
 
 describe("Challenger C2 Adversarial CSHM Wire, Path-Traversal & ABA Regression Suite (#15054)", () => {
   it("1. rejects u64 wraparound (> 2^64 - 1) and invalid flags (> 7) without unhandled RangeError defects or slot state poisoning", async () => {
@@ -183,26 +125,6 @@ describe("Challenger C2 Adversarial CSHM Wire, Path-Traversal & ABA Regression S
     if (Exit.isFailure(flagsExit)) {
       expect(Cause.hasDies(flagsExit.cause)).toBe(false)
     }
-
-    // DesktopCoalesceBinarySlotStore must also return { ok: false } instead of throwing uncaught RangeError
-    const desktopIpcUrl = pathToFileURL(
-      path.join(REPO_ROOT, "apps/desktop/src/main/ipc/coalesceBinaryIpc.ts")
-    ).href
-    const desktopIpc = (await import(desktopIpcUrl)) as DesktopBinaryIpcModule
-    const store = new desktopIpc.DesktopCoalesceBinarySlotStore({ maxSlots: 4 })
-    const deskMax = store.writeSlot({
-      slotId: "desk.wrap",
-      dtype: CSHM_DTYPE_F32,
-      generation: u64Max,
-      payload: new Uint8Array(16)
-    })
-    expect(deskMax.ok).toBe(true)
-    const deskAfterMax = store.writeSlot({
-      slotId: "desk.wrap",
-      dtype: CSHM_DTYPE_F32,
-      payload: new Uint8Array(16)
-    })
-    expect(deskAfterMax.ok).toBe(false)
   })
 
   it("2. enforces dtype (0..5), flags (0..7), generation (1..2^64-1), <= 64 MiB, and f32 stride alignment in Fetch & Desktop CoalesceBinaryPort layers", async () => {
@@ -350,67 +272,6 @@ describe("Challenger C2 Adversarial CSHM Wire, Path-Traversal & ABA Regression S
     }
   })
 
-  it("3. wires registerDesktopCoalesceBinaryIpcHandlers in Electron main and enforces fnv1a32, dtype, flags, and stride in decodePreloadCoalesceShmBuffer", async () => {
-    const mainCandidates = [
-      path.join(REPO_ROOT, "apps/desktop/src/main/desktop.ts"),
-      path.join(REPO_ROOT, "apps/desktop/src/main/index.ts"),
-      path.join(REPO_ROOT, "apps/desktop/src/main/windows/early.ts")
-    ]
-    const wiredInMain = mainCandidates.some(
-      (file) =>
-        fs.existsSync(file) &&
-        fs.readFileSync(file, "utf8").includes("registerDesktopCoalesceBinaryIpcHandlers(")
-    )
-    expect(
-      wiredInMain,
-      "registerDesktopCoalesceBinaryIpcHandlers(ipcMain, ...) must be registered in Electron main"
-    ).toBe(true)
-
-    const preloadUrl = pathToFileURL(path.join(REPO_ROOT, "apps/desktop/src/preload/index.ts")).href
-    const preload = (await import(preloadUrl)) as DesktopPreloadModule
-
-    const valid = encodeCoalesceShmFrame({
-      dtype: CSHM_DTYPE_F32,
-      flags: CSHM_FLAG_PAYLOAD_CRC,
-      generation: 9n,
-      payload: new Uint8Array(16).fill(0x3c),
-      dim0: 4,
-      dim1: 1
-    })
-    expect(preload.decodePreloadCoalesceShmBuffer(valid).generation).toBe(9n)
-
-    // Corrupted header fnv1a32 checksum
-    const badHeaderCrc = new Uint8Array(valid)
-    badHeaderCrc[20] = (badHeaderCrc[20] ?? 0) ^ 0xff
-    expect(() => preload.decodePreloadCoalesceShmBuffer(badHeaderCrc)).toThrow()
-
-    // Corrupted payload under CSHM_FLAG_PAYLOAD_CRC
-    const badPayloadCrc = new Uint8Array(valid)
-    badPayloadCrc[35] = (badPayloadCrc[35] ?? 0) ^ 0x80
-    expect(() => preload.decodePreloadCoalesceShmBuffer(badPayloadCrc)).toThrow()
-
-    // Unknown dtype (6..255)
-    const badDtype = new Uint8Array(valid)
-    badDtype[6] = 200
-    expect(() => preload.decodePreloadCoalesceShmBuffer(badDtype)).toThrow()
-
-    // Invalid flags (> 7)
-    const badFlags = new Uint8Array(valid)
-    badFlags[7] = 255
-    expect(() => preload.decodePreloadCoalesceShmBuffer(badFlags)).toThrow()
-
-    // Unaligned f32 payload length (5 % 4 != 0)
-    const unaligned = new Uint8Array(32 + 5)
-    unaligned.set([0x43, 0x53, 0x48, 0x4d], 0)
-    const dv = new DataView(unaligned.buffer)
-    dv.setUint16(4, 1, true)
-    dv.setUint8(6, CSHM_DTYPE_F32)
-    dv.setUint8(7, 0)
-    dv.setBigUint64(8, 1n, true)
-    dv.setUint32(16, 5, true)
-    expect(() => preload.decodePreloadCoalesceShmBuffer(unaligned)).toThrow()
-  })
-
   it("4. rejects negative, NaN, Infinity, fractional, and > u64 expectedGen instead of silently coercing to wildcard gen=0", async () => {
     const sim = createCoalesceTearSimulator()
     Effect.runSync(
@@ -488,16 +349,6 @@ describe("Challenger C2 Adversarial CSHM Wire, Path-Traversal & ABA Regression S
         `Desktop layer must reject expectedGen=${String(badGen)}`
       ).toBe(true)
     }
-
-    const desktopIpcUrl = pathToFileURL(
-      path.join(REPO_ROOT, "apps/desktop/src/main/ipc/coalesceBinaryIpc.ts")
-    ).href
-    const desktopIpc = (await import(desktopIpcUrl)) as DesktopBinaryIpcModule
-    const store = new desktopIpc.DesktopCoalesceBinarySlotStore()
-    store.writeSlot({ slotId: "fenced.slot", dtype: 3, payload: new Uint8Array(16) })
-    const negRead = store.readSlot("fenced.slot", -5n)
-    expect(negRead.ok).toBe(false)
-    expect(negRead.status).toBe(400)
   })
 
   it("5. enforces monotonic A -> Evict -> A ABA generation fencing, %00 NUL rejection, and strict ?gen= parsing in iOS MobileWebSchemeHandler & pmc-bridge.c", () => {

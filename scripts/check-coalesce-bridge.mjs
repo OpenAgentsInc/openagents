@@ -16,7 +16,6 @@
  *    - `#authority` `runtime/local/coalesce/shm-slot.coax`
  *    - `apps/psionic-mobile/ios/Sources/MobileWebSchemeHandler.swift`
  *    - `apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MainActivity.kt` & `PmcNativeBridge.kt`
- *    - `apps/desktop/src/preload/index.ts`
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -49,7 +48,6 @@ const kotlinMain = readUtf8(
 const kotlinNative = readUtf8(
   "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt"
 )
-const desktopPreload = readUtf8("apps/desktop/src/preload/index.ts")
 
 const REQUIRED_RPCS = rpcProto.contracts?.[0]?.methods ?? []
 const errors = []
@@ -85,7 +83,7 @@ for (const rpc of REQUIRED_RPCS) {
   }
 }
 
-// 2. Verify CSHM binary slot contract across proto, registry, TS, Coax, Swift, Kotlin, and Desktop
+// 2. Verify CSHM binary slot contract across proto, registry, TS, Coax, Swift, and Kotlin
 const shmContract = shmProto.contracts?.[0]
 if (
   !shmContract ||
@@ -148,15 +146,6 @@ if (
   errors.push("Android MainActivity.kt / PmcNativeBridge.kt missing CSHM / /__shm/ / readShmSlot / 409")
 }
 
-if (
-  !desktopPreload.includes('"CSHM"') ||
-  !desktopPreload.includes("CSHM_VERSION = 1") ||
-  !hasMaxBytesToken(desktopPreload) ||
-  !desktopPreload.includes("readBinarySlot")
-) {
-  errors.push("apps/desktop/src/preload/index.ts missing CSHM / 67_108_864 / readBinarySlot")
-}
-
 // 3. Verify runtimeFingerprint determinism (64-hex SHA-256 including runtime/local/coalesce/*.coax)
 const pmuMod = await import(
   pathToFileURL(path.join(repoRoot, "apps/psionic-mobile/scripts/pmu1-format.mjs")).href
@@ -173,5 +162,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[check-coalesce-bridge] OK — ${REQUIRED_RPCS.length}/49 control RPCs + CSHM (32B, v1, <=64MiB) locked across proto, shared, @openagentsinc/coalesce, Coax #authority, Swift, Kotlin, and Desktop (runtimeFingerprint=${fp1.slice(0, 16)}...).`
+  `[check-coalesce-bridge] OK — ${REQUIRED_RPCS.length}/49 control RPCs + CSHM (32B, v1, <=64MiB) locked across proto, shared, @openagentsinc/coalesce, Coax #authority, Swift, and Kotlin (runtimeFingerprint=${fp1.slice(0, 16)}...).`
 )

@@ -512,12 +512,10 @@
       "step": "new",
       "files": [
         "packages/shared/src/behavioral-surgery.ts",
-        "apps/desktop/src/main/psionic/qwen4-server-args.ts",
-        "apps/desktop/src/main/psionic/qwen4-local.ts"
+        "packages/agent/src/sidecars/qwen4ServerArgs.ts"
       ],
       "tests": [
-        "packages/shared/src/behavioral-surgery.test.ts",
-        "apps/desktop/src/main/psionic/qwen4-surgery-lora.test.ts"
+        "packages/shared/src/behavioral-surgery.test.ts"
       ],
       "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548, #14567): SurgeryJobSpec, SurgeryAdapterManifest, Gate 1-7 NIP-EVAL SurgeryGateScorecard, and Gate7ColleagueAlignment (zerosft-colleague-grpo-nullspace-v1) over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts; no Coax #import_proto consumer yet."
     },
@@ -1945,8 +1943,6 @@
       "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
       "files": [
-        "apps/desktop/src/main/updater.ts",
-        "apps/desktop/src/main/desktop.ts",
         "apps/web/src/server/routes/updateRoutes.ts",
         "packages/shared/src/app-update.ts",
         "apps/web/src/client/services/WebUpdateWatcher.ts"
@@ -1964,12 +1960,7 @@
       "codec": "protocols/proto/coder/app-update-v2.json",
       "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
-      "files": [
-        "apps/desktop/build.sh",
-        "apps/desktop/electron-builder.config.ts",
-        "apps/desktop/src/main/updater.ts",
-        "apps/desktop/src/main/desktop.ts"
-      ],
+      "files": [],
       "tests": [],
       "note": "Per-bundle build identity stamped into resources/build-info.json at build time for macOS, Linux, and Windows desktop hosts (#14189)."
     },
@@ -1982,7 +1973,6 @@
       "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
       "files": [
-        "apps/desktop/publish-dev-release.sh",
         "apps/web/src/server/routes/updateRoutes.ts"
       ],
       "tests": [
@@ -2031,12 +2021,9 @@
       "check": "test -f protocols/proto/coder/openagents-os-v1.json",
       "step": "new",
       "files": [
-        "packages/agent/src/os/openagentsOsBridge.ts",
-        "apps/desktop/src/main/ipc/openagentsOsIpc.ts"
+        "packages/agent/src/os/openagentsOsBridge.ts"
       ],
-      "tests": [
-        "apps/desktop/tests/openagentsOsIpc.test.ts"
-      ],
+      "tests": [],
       "note": "OpenAgents OS host capability grant materialized at /etc/openagents-os/host.json (OpenAgentsInc/openagents-os#15)."
     },
     {
@@ -2050,9 +2037,7 @@
       "files": [
         "packages/agent/src/os/openagentsOsBridge.ts"
       ],
-      "tests": [
-        "apps/desktop/tests/openagentsOsIpc.test.ts"
-      ],
+      "tests": [],
       "note": "OpenAgents OS power ceiling grant materialized at /etc/openagents-os/power.json (OpenAgentsInc/openagents-os#15)."
     },
     {
@@ -2066,9 +2051,7 @@
       "files": [
         "packages/agent/src/os/openagentsOsBridge.ts"
       ],
-      "tests": [
-        "apps/desktop/tests/openagentsOsIpc.test.ts"
-      ],
+      "tests": [],
       "note": "OpenAgents OS microVM isolation grant materialized at /etc/openagents-os/isolation.json (OpenAgentsInc/openagents-os#15)."
     },
     {
@@ -2082,9 +2065,7 @@
       "files": [
         "packages/agent/src/os/openagentsOsBridge.ts"
       ],
-      "tests": [
-        "apps/desktop/tests/openagentsOsIpc.test.ts"
-      ],
+      "tests": [],
       "note": "OpenAgents OS multi-card screen topology grant materialized at /etc/openagents-os/screens.json (OpenAgentsInc/openagents-os#15)."
     },
     {
@@ -2098,9 +2079,7 @@
       "files": [
         "packages/agent/src/os/openagentsOsBridge.ts"
       ],
-      "tests": [
-        "apps/desktop/tests/openagentsOsIpc.test.ts"
-      ],
+      "tests": [],
       "note": "OpenAgents OS update policy grant materialized at /etc/openagents-os/updates.json (OpenAgentsInc/openagents-os#15)."
     },
     {
@@ -2335,7 +2314,7 @@
       "tests": [
         "packages/shared/tests/pq-zk-membership.test.ts"
       ],
-      "note": "RFC-003 \u00a79 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
+      "note": "RFC-003 §9 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
     },
     {
       "id": "openagents.pylon.wakeup-beacon.v1",
@@ -2349,7 +2328,6 @@
         "packages/shared/src/desktop-host.ts"
       ],
       "tests": [
-        "apps/desktop/src/main/p0DesktopSeams.test.ts",
         "apps/web/src/tests/Lane3ServerlessSettlementAndRelay.test.ts"
       ],
       "note": "OO-22 NIP-PYLON kind:31991 cloud surge wakeup beacon admitted by #authority pw_admit_wakeup_beacon before waking sleeping PLANE_3 Pylon and Desktop inference sidecars."
@@ -2369,8 +2347,7 @@
       ],
       "tests": [
         "runtime/local/nostrface-policy.coax",
-        "runtime/local/nostrface-nip35.coax",
-        "apps/desktop/src/main/psionic/nostrfaceInterop.test.ts"
+        "runtime/local/nostrface-nip35.coax"
       ],
       "note": "Simultaneous PirateFace (PACKING_SPEC.md v1) and NostrFace (NIP-35 kind:2003 + kind:2005) BitTorrent BEP 52 hybrid swarm interop (#14704)."
     },
@@ -3252,9 +3229,7 @@
         "packages/coalesce/src/CoalesceBinaryPort.ts",
         "apps/psionic-mobile/ios/Sources/MobileWebSchemeHandler.swift",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MainActivity.kt",
-        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt",
-        "apps/desktop/src/main/ipc/coalesceBinaryIpc.ts",
-        "apps/desktop/src/preload/index.ts"
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt"
       ],
       "tests": [
         "runtime/local/coalesce/coalesce-core.coax",
@@ -3374,7 +3349,6 @@
         "packages/agent/tests/uiJarvisPolicy.tear.ts",
         "apps/psionic-code/src/tui/uiJarvisTuiExecutor.ts",
         "apps/psionic-code/tests/ui-jarvis-tui.test.ts",
-        "apps/desktop/src/renderer/JarvisDesktop3dHost.ts",
         "apps/psionic-mobile/ios/zeratul-jarvis-bridge.h",
         "apps/psionic-mobile/ios/Sources/PureGpuZeratulJarvisSupport.swift",
         "scripts/ui-jarvis/generate-ui-nav-corpus.mjs"
@@ -3384,8 +3358,7 @@
         "runtime/local/mobile/zeratul-workbench-3d.coax",
         "packages/agent/tests/uiJarvis.pbt.test.ts",
         "packages/agent/tests/uiJarvisPolicy.tear.ts",
-        "apps/psionic-code/tests/ui-jarvis-tui.test.ts",
-        "apps/desktop/src/renderer/JarvisDesktop3dHost.test.ts"
+        "apps/psionic-code/tests/ui-jarvis-tui.test.ts"
       ],
       "note": "Zeratul optional tiny JARVIS UI navigation IR, live scene snapshot, #authority immutable base config lock gate, capability gate, destructive confirmation gate, and undo state machine across Desktop 3D, TUI, and Mobile Pure-GPU 3D (#15092)."
     },

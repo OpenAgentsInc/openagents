@@ -18,7 +18,7 @@ import {
   isRetryableStatus,
   sleep,
 } from "./storeHelpers.ts";
-import type { LocalModelDownloadSource } from "@openagentsinc/shared/electron-bridge.ts";
+import type { LocalModelDownloadSource } from "@openagentsinc/shared/desktop-host-bridge.ts";
 import {
   resolveVariantModelFamily,
   type PsionicCompanionFile,

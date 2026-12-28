@@ -48,7 +48,6 @@ if [[ "$list_only" -eq 1 ]]; then
     echo "pnpm check"
     echo "pnpm test:packages"
     echo "pnpm test:tear"
-    echo "pnpm --dir apps/desktop test"
   fi
   exit 0
 fi
@@ -86,7 +85,6 @@ if command -v pnpm >/dev/null 2>&1; then
   run_gate "doctest" pnpm doctest
   run_gate "pnpm-test-packages" pnpm test:packages
   run_gate "pnpm-test-tear" pnpm test:tear
-  run_gate "desktop-test" pnpm --dir apps/desktop test
 fi
 
 exit "$status"

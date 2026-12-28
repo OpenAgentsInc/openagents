@@ -200,12 +200,8 @@ export default defineConfig({
         command: "pnpm --dir apps/web build",
         dependsOn: ["vp:build:packages"]
       },
-      "vp:build:desktop": {
-        command: "pnpm --dir apps/desktop build",
-        dependsOn: ["vp:build:packages"]
-      },
       "vp:lint": {
-        command: "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint packages apps/desktop/src apps/web/src"
+        command: "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint packages apps/psionic-code/src apps/web/src"
       }
     }
   }

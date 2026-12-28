@@ -23,7 +23,7 @@ import type {
   SwarmTorrentRowSnapshot,
   SwarmTorrentState,
   SwarmTrackerSnapshot,
-} from "@openagentsinc/shared/electron-bridge.ts";
+} from "@openagentsinc/shared/desktop-host-bridge.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 const SEEDABLE_WEIGHT_EXTS = [".gguf", ".safetensors", ".bin", ".onnx"] as const;

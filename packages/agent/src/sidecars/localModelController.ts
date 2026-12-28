@@ -7,7 +7,7 @@ import type {
   LocalModelSnapshot,
   LocalModelTelemetrySnapshot,
   LocalModelVariantSnapshot
-} from "@openagentsinc/shared/electron-bridge.ts"
+} from "@openagentsinc/shared/desktop-host-bridge.ts"
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import { isLocalModelSelection } from "../providers/byokDesktopHelpers.ts"
 import type { PsionicTurnTelemetry } from "../psionicProviderPlugin.ts"

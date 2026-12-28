@@ -866,7 +866,7 @@ export const runArchitectureCheck = async (rawRootDir = process.cwd()) => {
     !f.includes(`${path.sep}src${path.sep}tests${path.sep}`)
   const uiPkgSrcDir = path.resolve(rootDir, "../../packages/ui/src")
   const extraSrcFiles = []
-  for (const extraDir of [uiPkgSrcDir, path.resolve(rootDir, "../../apps/desktop/src")]) {
+  for (const extraDir of [uiPkgSrcDir]) {
     try {
       extraSrcFiles.push(...(await walk(extraDir)).filter(isNonTestTsFile))
     } catch {
@@ -984,7 +984,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/server/AgentReadyData.ts": 2924,
   "apps/web/src/sandbox/workspace.ts": 3135,
   "apps/web/src/sandbox/providers.ts": 2965,
-  "apps/desktop/src/main/desktop.test.ts": 2815,
   "apps/web/src/server/SessionEventStore.ts": 1850,
   "packages/shared/src/provider-adapter-core.ts": 2641,
   "packages/ui/src/ai/OAComposer.ts": 2576,
@@ -1010,7 +1009,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
   "packages/ui/src/DiffView.ts": 1576,
   "packages/shared/src/workspace-core.ts": 1560,
-  "apps/desktop/src/main/psionic/store.ts": 1505,
   "packages/agent/src/sidecars/store.ts": 1510,
   "apps/web/src/server/lib/oaFleetRouter.test.ts": 2249,
   "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts": 1977,
@@ -1123,7 +1121,7 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
   }
 
   // Full-workspace Tarjan circular-import SCC audit across packages/*/src, apps/web/src/*,
-  // apps/desktop/src (strict === 0), and apps/psionic-code/src (ratcheted <= MAX_PREEXISTING_PSIONIC_CODE_SCCS).
+  // and apps/psionic-code/src (ratcheted <= MAX_PREEXISTING_PSIONIC_CODE_SCCS).
   const sccTargetDirs = [
     "packages/shared/src",
     "packages/ui/src",
@@ -1137,7 +1135,6 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     "apps/web/src/mcp",
     "apps/web/src/acp",
     "apps/web/src/standalone",
-    "apps/desktop/src",
     "apps/psionic-code/src"
   ]
   for (const targetRel of sccTargetDirs) {

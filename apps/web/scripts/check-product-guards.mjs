@@ -108,41 +108,13 @@ export async function auditProductReliabilityGuards(webRoot, monorepoRoot) {
     }
   }
 
-  // 4. Desktop MCP catalog non-deprecated endpoints + OpenAgentsEngine sync wiring
+  // 4. MCP catalog non-deprecated endpoints
   const mcpTypesPath = path.join(monorepoRoot, "packages/agent/src/mcp/mcpTypes.ts")
   const mcpTypesSrc = await readTextIfExists(mcpTypesPath)
   if (mcpTypesSrc && /https:\/\/mcp\.linear\.app\/sse\b/i.test(mcpTypesSrc)) {
     violations.push(
       "packages/agent/src/mcp/mcpTypes.ts: deprecated Linear SSE URL (`https://mcp.linear.app/sse`) found; use `https://mcp.linear.app/mcp`"
     )
-  }
-
-  const desktopMainPath = path.join(monorepoRoot, "apps/desktop/src/main/desktop.ts")
-  const desktopMainSrc = await readTextIfExists(desktopMainPath)
-  if (desktopMainSrc && !/\bsyncDesktopMcpServersToEngine\s*\(/.test(desktopMainSrc)) {
-    violations.push(
-      "apps/desktop/src/main/desktop.ts: must call syncDesktopMcpServersToEngine() when SessionMcpHost starts or cwd changes so Desktop chat receives MCP tools (Linear, etc.)"
-    )
-  }
-
-  const mcpIpcPath = path.join(monorepoRoot, "apps/desktop/src/main/ipc/antigravityAndMcpIpc.ts")
-  const mcpIpcSrc = await readTextIfExists(mcpIpcPath)
-  if (mcpIpcSrc && !/\bsyncDesktopMcpServersToEngine\s*\(/.test(mcpIpcSrc)) {
-    violations.push(
-      "apps/desktop/src/main/ipc/antigravityAndMcpIpc.ts: must call syncDesktopMcpServersToEngine() on MCP state changes / OAuth completion"
-    )
-  }
-
-  // 5. Local <-> Cloud session preservation guard
-  const authCoordPath = path.join(monorepoRoot, "apps/desktop/src/main/authModeCoordinator.ts")
-  const authCoordSrc = await readTextIfExists(authCoordPath)
-  if (authCoordSrc) {
-    const exitMatch = /exitLocalOnlyMode\s*(?:=\s*)?\([^)]*\)[^{]*\{([\s\S]{0,1600})/.exec(authCoordSrc)
-    if (!exitMatch || !/\bactivateVerifiedSession\b/.test(exitMatch[1])) {
-      violations.push(
-        "apps/desktop/src/main/authModeCoordinator.ts: exitLocalOnlyMode() must restore verified sessions via activateVerifiedSession() so toggling Local <-> Cloud never forces re-login"
-      )
-    }
   }
 
   // 6. call_dynamic_tool must strip undeclared `output` from inner MCP tool results
@@ -159,18 +131,7 @@ export async function auditProductReliabilityGuards(webRoot, monorepoRoot) {
     }
   }
 
-  // 8. Desktop model sync must never hardcode `selectedModel: "agent-q/agent-q"` over user/cloud model selections
-  const sessionIpcPath = path.join(monorepoRoot, "apps/desktop/src/main/ipc/session.ts")
-  const sessionIpcSrc = await readTextIfExists(sessionIpcPath)
-  if (sessionIpcSrc) {
-    const ideSetPrefsMatch = /case "ideSetPrefs":[\s\S]{0,600}/.exec(sessionIpcSrc)
-    if (ideSetPrefsMatch && /selectedModel:\s*"agent-q\/agent-q"/.test(ideSetPrefsMatch[0])) {
-      violations.push(
-        "apps/desktop/src/main/ipc/session.ts: ideSetPrefs must honor params['selectedModel'], never overwrite it with hardcoded 'agent-q/agent-q'"
-      )
-    }
-  }
-
+  // 8. Model sync must never hardcode `selectedModel: "agent-q/agent-q"` over user/cloud model selections
   const appSubsPath = path.join(webRoot, "src/client/app/subscriptions.ts")
   const appSubsSrc = await readTextIfExists(appSubsPath)
   if (appSubsSrc) {

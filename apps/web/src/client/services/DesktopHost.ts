@@ -4,7 +4,7 @@ import type {
   DesktopBootstrapTheme,
   DesktopNativeThemeSnapshot,
   OpenAgentsDesktopBridge
-} from "@openagentsinc/shared/electron-bridge.ts"
+} from "@openagentsinc/shared/desktop-host-bridge.ts"
 import {
   applyColorTheme,
   isUiColorThemeId,

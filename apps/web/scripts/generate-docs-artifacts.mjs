@@ -347,7 +347,7 @@ const buildModelsManifest = () => {
     throw new Error("Parsed 0 models from MESH_SUPPORTED_MODELS")
   }
 
-  const qwenArgsSrc = readUtf8("apps/desktop/src/main/psionic/qwen4-server-args.ts")
+  const qwenArgsSrc = readUtf8("packages/agent/src/sidecars/qwen4ServerArgs.ts")
   const psionicQwen4Flags = [
     ...new Set([...qwenArgsSrc.matchAll(/"(--[a-z0-9-]+)"/g)].map((m) => m[1]))
   ].sort()
