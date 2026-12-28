@@ -356,6 +356,7 @@ export class ChatSessionBase {
   protected totalInputTokens = 0
   protected totalOutputTokens = 0
   protected totalCachedInputTokens = 0
+  protected totalMidTurnCompacts = 0
   protected readonly contextWindowTokensOverride: number | undefined
   protected learnedContextWindowTokens: number | undefined
   protected lastObservedContextTokens: number | undefined = undefined

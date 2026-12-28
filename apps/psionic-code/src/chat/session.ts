@@ -191,6 +191,9 @@ export class ChatSession extends ChatSessionControlsBase {
         this.totalOutputTokens += output
         if (cachedInput !== undefined) this.totalCachedInputTokens += cachedInput
       },
+      noteMidTurnCompacted: () => {
+        this.totalMidTurnCompacts += 1
+      },
       collectMcpServerAttachments: () => this.collectMcpServerAttachments(),
       persistSessionTitleIfNeeded: () => {
         if (

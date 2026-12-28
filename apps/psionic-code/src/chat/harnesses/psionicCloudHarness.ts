@@ -204,6 +204,15 @@ export function createPsionicCloudHarnessAdapter(
           readonly getCloudUsageTotals: () => LiveSubagentUsageTotals
         } = {
           getCloudUsageTotals: meter.getTotals,
+          ...(innerSession.getExportStats
+            ? { getExportStats: innerSession.getExportStats.bind(innerSession) }
+            : {}),
+          ...(innerSession.getCachedInputTokens
+            ? { getCachedInputTokens: innerSession.getCachedInputTokens.bind(innerSession) }
+            : {}),
+          ...(innerSession.getMidTurnCompacts
+            ? { getMidTurnCompacts: innerSession.getMidTurnCompacts.bind(innerSession) }
+            : {}),
           streamTurn: (userPrompt, streamOpts) => {
             const capAbort = new AbortController()
             const parentSignal = streamOpts?.signal

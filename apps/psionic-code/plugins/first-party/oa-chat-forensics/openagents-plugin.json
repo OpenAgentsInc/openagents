@@ -41,7 +41,7 @@
       {
         "id": "chat-forensics-mod",
         "entry": "mods/index.js",
-        "sha256": "617afe4e18e181a37688635b3e3d4730814e8f311302e39aedb461a6f0909da7"
+        "sha256": "37c97b357d5a5b5d20f959d6314173b85f2712284462074357e6112812a1abbf"
       }
     ],
     "evalSuites": [

@@ -27,6 +27,7 @@ import {
   pendingWriterFlushes,
   ASYNC_FLUSH_DELAY_MS,
   registerGlobalExitHooks,
+  computeRoundCacheHitPct,
   extractPersistedToolDiffMetadata,
   formatFileStamp,
   resolveSessionsDir,
@@ -828,6 +829,38 @@ export function makeTranscriptWriter(
         frame
       },
       { materialize: true, syncFlush: true }
+    )
+  },
+  recordRoundUsage(entry) {
+    if (entry.turn > lastRecordedTurn) lastRecordedTurn = entry.turn
+    const iso = new Date().toISOString()
+    const dag = nextDagFields()
+    const inputTokens = Number.isFinite(entry.inputTokens)
+      ? Math.max(0, Math.round(entry.inputTokens))
+      : 0
+    const cachedInputTokens = Number.isFinite(entry.cachedInputTokens)
+      ? Math.min(inputTokens, Math.max(0, Math.round(entry.cachedInputTokens)))
+      : 0
+    const outputTokens = Number.isFinite(entry.outputTokens)
+      ? Math.max(0, Math.round(entry.outputTokens))
+      : 0
+    const cacheHitPct = computeRoundCacheHitPct(inputTokens, cachedInputTokens)
+    enqueueRecord(
+      {
+        type: "round_usage",
+        ...dag,
+        ts: iso,
+        turn: entry.turn,
+        ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
+        round: entry.round,
+        ...(entry.model !== undefined ? { model: entry.model } : {}),
+        ...(entry.provider !== undefined ? { provider: entry.provider } : {}),
+        inputTokens,
+        cachedInputTokens,
+        outputTokens,
+        cacheHitPct
+      },
+      { materialize: true, syncFlush: false }
     )
   },
   recordPrefixSnapshot(entry) {

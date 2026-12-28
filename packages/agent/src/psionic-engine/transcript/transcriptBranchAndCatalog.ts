@@ -18,6 +18,7 @@ import { PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA } from "@openagentsinc/shared/psionic
 import { makeAgentId, makeSessionId, type AgentId, type SessionId } from "../contracts.ts"
 import { ChatToolCall, type ChatEndpoint, type ChatMessage } from "../providers/index.ts"
 import {
+  computeRoundCacheHitPct,
   resolveSubagentSidechainPaths,
   isSessionTranscriptJsonlFile,
   resolveSessionsDir,
@@ -196,11 +197,46 @@ export function createSubagentSidechainTranscript(options: {
     fs.appendFileSync(jsonlPath, `${JSON.stringify(startRecord)}\n`, { mode: 0o600 })
   } catch {}
   flushMeta()
+  const baseWriter = makeTranscriptWriter(dir, jsonlPath, sidechainSessionId, {
+    materialized: true,
+    initialLastUuid: startRecord.uuid ?? null
+  })
+  let roundUsageCount = 0
+  let totalInputTokens = 0
+  let totalCachedInputTokens = 0
+  let totalOutputTokens = 0
+  let midTurnCompacts = 0
+  const trackedWriter: SessionTranscriptWriter = {
+    ...baseWriter,
+    recordRoundUsage(entry) {
+      const safeIn = Number.isFinite(entry.inputTokens) ? Math.max(0, Math.round(entry.inputTokens)) : 0
+      const safeCached = Number.isFinite(entry.cachedInputTokens)
+        ? Math.min(safeIn, Math.max(0, Math.round(entry.cachedInputTokens)))
+        : 0
+      const safeOut = Number.isFinite(entry.outputTokens)
+        ? Math.max(0, Math.round(entry.outputTokens))
+        : 0
+      roundUsageCount += 1
+      totalInputTokens += safeIn
+      totalCachedInputTokens += safeCached
+      totalOutputTokens += safeOut
+      baseWriter.recordRoundUsage?.({
+        ...entry,
+        inputTokens: safeIn,
+        cachedInputTokens: safeCached,
+        outputTokens: safeOut,
+        cacheHitPct: computeRoundCacheHitPct(safeIn, safeCached)
+      })
+    },
+    recordCompaction(entry) {
+      if (/\bmid[-_ ]?turn\b/i.test(entry.summary)) {
+        midTurnCompacts += 1
+      }
+      baseWriter.recordCompaction?.(entry)
+    }
+  }
   return {
-    writer: makeTranscriptWriter(dir, jsonlPath, sidechainSessionId, {
-      materialized: true,
-      initialLastUuid: startRecord.uuid ?? null
-    }),
+    writer: trackedWriter,
     jsonlPath,
     metaPath,
     writeMeta(patch) {
@@ -210,6 +246,16 @@ export function createSubagentSidechainTranscript(options: {
         schema: PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA
       }
       flushMeta()
+    },
+    getForensicsSummary() {
+      return {
+        roundUsageCount,
+        inputTokens: totalInputTokens,
+        cachedInputTokens: totalCachedInputTokens,
+        outputTokens: totalOutputTokens,
+        cacheHitPct: computeRoundCacheHitPct(totalInputTokens, totalCachedInputTokens),
+        midTurnCompacts
+      }
     }
   }
 }

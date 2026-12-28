@@ -37,6 +37,7 @@ import type {
   WorkspaceToolContext
 } from "../../tools/workspaceTools.ts"
 import { estimateHistoryChars } from "../compaction.ts"
+import { computeRoundCacheHitPct } from "../transcript.ts"
 import { resolveActiveDecisionEndpoint } from "../decisionGate.ts"
 import type { ConsumedLiveSteeringMessage, LiveSteeringChannel } from "../liveSteering.ts"
 import { isMutatingToolName } from "../permissions.ts"
@@ -327,6 +328,23 @@ export function completeDrivenModelRound(ctx: {
         turnNumber,
         round,
         usage: done.usage
+      })
+      const roundIn = Math.max(0, Math.round(done.usage.inputTokens))
+      const roundCached = Math.min(
+        roundIn,
+        Math.max(0, Math.round(done.usage.cachedInputTokens ?? 0))
+      )
+      const roundOut = Math.max(0, Math.round(done.usage.outputTokens))
+      host.getTranscript()?.recordRoundUsage?.({
+        turn: turnNumber,
+        turnId,
+        round: round + 1,
+        model: activeTurnEndpoint.model,
+        provider: activeTurnEndpoint.provider,
+        inputTokens: roundIn,
+        cachedInputTokens: roundCached,
+        outputTokens: roundOut,
+        cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached)
       })
       services.runner.forkBackgroundSync(
         "PsionicEngine.Telemetry.roundUsage",

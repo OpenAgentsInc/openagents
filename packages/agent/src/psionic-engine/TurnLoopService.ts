@@ -51,6 +51,7 @@ import { DEFAULT_ENGINE_SPILL_CHAR_LIMIT, DEFAULT_MAX_ENGINE_ROUNDS, extractTool
 import { createZeratulTurnHooks } from "./zeratul/index.ts"
 import { executeSessionDrivenTurnStream, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineSessionTurnDriverExitInfo, type EngineSessionTurnDriverServices, type PreparedEngineSessionTurn, type TurnLoopStreamInput } from "./turn/engineSessionDriver.ts"
 import { filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason } from "./turn/turnHelpers.ts"
+import { computeRoundCacheHitPct } from "./transcript/transcriptTypesAndDiff.ts"
 
 export {
   DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
@@ -1069,6 +1070,25 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 sawCachedTokens = true
                 totalCachedTokens += done.usage.cachedInputTokens
               }
+              const roundIn = Math.max(0, Math.round(done.usage.inputTokens))
+              const roundCached = Math.min(
+                roundIn,
+                Math.max(0, Math.round(done.usage.cachedInputTokens ?? 0))
+              )
+              const roundOut = Math.max(0, Math.round(done.usage.outputTokens))
+              const roundUsageEntry = {
+                turn: input.turnNumber,
+                turnId,
+                round: round + 1,
+                model: input.model,
+                provider: input.provider ?? "psionic-local",
+                inputTokens: roundIn,
+                cachedInputTokens: roundCached,
+                outputTokens: roundOut,
+                cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached)
+              }
+              input.transcript?.recordRoundUsage?.(roundUsageEntry)
+              input.onRoundUsage?.(roundUsageEntry)
               yield* runner.recordRoundTelemetry({
                 sessionId: input.sessionId,
                 turnNumber: input.turnNumber,

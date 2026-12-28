@@ -378,6 +378,36 @@ export function extractPersistedToolDiffMetadata(
     hunks
   }
 }
+export function computeRoundCacheHitPct(
+  inputTokens: number,
+  cachedInputTokens: number
+): number {
+  const safeIn = Number.isFinite(inputTokens) ? Math.max(0, Math.round(inputTokens)) : 0
+  const safeCached = Number.isFinite(cachedInputTokens)
+    ? Math.min(safeIn, Math.max(0, Math.round(cachedInputTokens)))
+    : 0
+  if (safeIn <= 0) return 0
+  return Math.min(100, Math.round((safeCached / safeIn) * 1000) / 10)
+}
+export interface RoundUsageTranscriptEntry {
+  readonly turn: number
+  readonly turnId?: TurnId | undefined
+  readonly round: number
+  readonly model?: string | undefined
+  readonly provider?: string | undefined
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly cacheHitPct: number
+}
+export interface SidechainForensicsSummary {
+  readonly roundUsageCount: number
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly cacheHitPct: number
+  readonly midTurnCompacts: number
+}
 export interface ExportedMarkdownResult {
   readonly filePath: string
   readonly bytes: number
@@ -487,6 +517,7 @@ export interface SessionTranscriptWriter {
     readonly sentInlineToolsJson?: string | undefined
   }) => void
   readonly recordZeratulTrace?: (frame: ZeratulTelemetryFrame) => void
+  readonly recordRoundUsage?: (entry: RoundUsageTranscriptEntry) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -776,6 +807,19 @@ export type TranscriptRecord =
       readonly frame: ZeratulTelemetryFrame
     })
   | (DagFields & {
+      readonly type: "round_usage"
+      readonly ts: string
+      readonly turn: number
+      readonly turnId?: TurnId | undefined
+      readonly round: number
+      readonly model?: string | undefined
+      readonly provider?: string | undefined
+      readonly inputTokens: number
+      readonly cachedInputTokens: number
+      readonly outputTokens: number
+      readonly cacheHitPct: number
+    })
+  | (DagFields & {
       readonly type: "turn_error"
       readonly ts: string
       readonly turn: number
@@ -832,6 +876,11 @@ export interface SubagentSidechainMeta {
   readonly durationMs?: number | undefined
   readonly toolCount?: number | undefined
   readonly tokenCount?: number | undefined
+  readonly inputTokens?: number | undefined
+  readonly cachedInputTokens?: number | undefined
+  readonly outputTokens?: number | undefined
+  readonly cacheHitPct?: number | undefined
+  readonly midTurnCompacts?: number | undefined
   readonly error?: string | undefined
 }
 export interface SubagentSidechainTranscript {
@@ -839,6 +888,7 @@ export interface SubagentSidechainTranscript {
   readonly jsonlPath: string
   readonly metaPath: string
   readonly writeMeta: (patch: Partial<Omit<SubagentSidechainMeta, "schema">>) => void
+  readonly getForensicsSummary: () => SidechainForensicsSummary
 }
 function sanitizeSubagentFileId(subagentId: string): string {
   const cleaned = subagentId.trim().replace(/[^a-zA-Z0-9._-]+/g, "-")

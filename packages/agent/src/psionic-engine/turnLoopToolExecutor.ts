@@ -43,6 +43,10 @@ import {
 } from "./contracts.ts"
 import type { ZeratulTelemetryFrame } from "./zeratul/telemetry.ts"
 import type { ZeratulWorkingMemory } from "./zeratul/workingMemory.ts"
+import type {
+  RoundUsageTranscriptEntry,
+  SessionTranscriptWriter
+} from "./transcript/transcriptTypesAndDiff.ts"
 import {
   PsionicHookBlockedError,
   PsionicPolicyDeniedError,
@@ -109,6 +113,8 @@ export interface EngineTurnExecutionInput {
   readonly explicitZealotEndpoint?: DecisionEndpoint | undefined
   readonly maxCraftedTokens?: number | undefined
   readonly onZeratulTrace?: ((frame: ZeratulTelemetryFrame) => void) | undefined
+  readonly transcript?: SessionTranscriptWriter | undefined
+  readonly onRoundUsage?: ((entry: RoundUsageTranscriptEntry) => void) | undefined
   readonly apiKey?: string | undefined
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly systemPrompt?: string | undefined

@@ -170,6 +170,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       })
       continue
     }
+    if (rec.type === "round_usage") {
+      continue
+    }
     if (rec.type === "session_start") {
       sessionId = rec.sessionId || fallbackId
       cwd = rec.cwd || ""

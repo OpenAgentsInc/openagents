@@ -33,6 +33,31 @@
       }
     },
     {
+      "id": "forensics-reports-kv-cache-compaction-and-batching",
+      "toolName": "forensics_scan_transcript",
+      "args": {
+        "sessionId": "subagent-kv-cache-sample",
+        "events": [
+          { "type": "round_usage", "turn": 1, "round": 1, "inputTokens": 40000, "cachedInputTokens": 30000, "outputTokens": 400, "cacheHitPct": 75 },
+          { "type": "tool_call", "turn": 1, "round": 1, "name": "read", "durationMs": 20, "command": "read a.ts" },
+          { "type": "tool_call", "turn": 1, "round": 1, "name": "grep", "durationMs": 30, "command": "grep foo" },
+          { "type": "compaction", "summary": "Compacted mid-turn context: 83K -> 38K tok (4 stale tool outputs archived)", "trigger": "auto" },
+          { "type": "round_usage", "turn": 1, "round": 2, "inputTokens": 40000, "cachedInputTokens": 10000, "outputTokens": 300, "cacheHitPct": 25 },
+          { "type": "tool_call", "turn": 1, "round": 2, "name": "bash", "durationMs": 90, "command": "pnpm test" }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "cacheHitRate": 0.5,
+        "cacheHitPct": 50,
+        "midTurnCompacts": 1,
+        "toolRoundCount": 2,
+        "sequentialSingleToolRounds": 1,
+        "parallelBatchedToolRounds": 1,
+        "sequentialSingleToolRoundRatio": 0.5
+      }
+    },
+    {
       "id": "forensics-missing-target-errors",
       "toolName": "forensics_scan_transcript",
       "args": {},

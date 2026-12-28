@@ -635,6 +635,7 @@ export interface SubagentSessionLike {
       })
     | undefined
   readonly getCachedInputTokens?: (() => number) | undefined
+  readonly getMidTurnCompacts?: (() => number) | undefined
   readonly getCloudUsageTotals?:
     | (() => {
         readonly model: string

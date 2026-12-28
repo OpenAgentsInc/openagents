@@ -641,6 +641,7 @@ export function createChatSessionTurnDriver(
                   noteMidTurnCompacted: () => {
                     state.lastMidTurnCompactRound = round
                     state.midTurnCompactsThisTurn += 1
+                    host.noteMidTurnCompacted?.()
                   },
                   noteAutoCompacted: () => {
                     state.autoCompactsThisTurn += 1

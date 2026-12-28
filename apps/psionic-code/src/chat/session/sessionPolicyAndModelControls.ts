@@ -1254,6 +1254,9 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     const delta = this.activeTurnUsageReader?.() ?? this.lastIncompleteTurnUsage
     return this.totalCachedInputTokens + (delta?.cachedInputTokens ?? 0)
   }
+  getMidTurnCompacts(): number {
+    return this.totalMidTurnCompacts
+  }
   protected rebuildNestedInstructionTracker(survivingHistory: ReadonlyArray<ChatMessage>): void {
     const skipInstructions = this.settingsCascade.bareIsolation.skipInstructions
     this.nestedInstructionTracker = rebuildSessionNestedInstructionTracker({

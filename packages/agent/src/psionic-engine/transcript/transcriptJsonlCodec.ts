@@ -198,6 +198,20 @@ export const ParsedTranscriptLineSchema = Schema.fromJsonString(
       matchedPreview: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("round_usage"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      round: Schema.Number,
+      model: Schema.optionalKey(Schema.String),
+      provider: Schema.optionalKey(Schema.String),
+      inputTokens: Schema.Number,
+      cachedInputTokens: Schema.Number,
+      outputTokens: Schema.Number,
+      cacheHitPct: Schema.Number
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -308,6 +322,13 @@ export const SummaryLineSchema = Schema.fromJsonString(
       type: Schema.Literal("ttsr_trigger"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("round_usage"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.optionalKey(Schema.Number),
+      round: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),

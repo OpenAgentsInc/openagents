@@ -1806,6 +1806,8 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(neonDecision?.recommendedTier).toBe("neon")
     expect(neonDecision?.recommendedEffort).toBe("high")
     expect(neonDecision?.scrubbedBrief).toContain("Return the COMPLETE, thorough, ready-to-deliver final answer")
+    expect(neonDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
+    expect(neonDecision?.scrubbedBrief).toContain("&&")
     expect(neonDecision?.scrubbedBrief).not.toContain("< 220 words")
 
     // Coupled Coax #authority + TS epic escalates proactively to Carbon (high)
@@ -1838,6 +1840,39 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(carbonDecision?.trigger).toBe("proactive_daytoday_carbon")
     expect(carbonDecision?.recommendedTier).toBe("carbon")
     expect(carbonDecision?.recommendedEffort).toBe("high")
+    expect(carbonDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
+    expect(carbonDecision?.scrubbedBrief).toContain("`&&`")
+
+    // Explicit file-targeting mutation task emits the mutation execution contract with parallel batching
+    const wmMut = new ZeratulWorkingMemory(
+      "Edit packages/agent/src/psionic-engine/zeratul/controller.ts and apps/psionic-code/src/chat/subagent.ts to fix cache forensics and verify tests."
+    )
+    const ctrlMut = new ZeratulTurnController({
+      sessionId: "s-daytoday-mut",
+      turnId: "t-mut",
+      turnNumber: 1,
+      prompt: wmMut.getGoalSpec().objective,
+      memory: wmMut
+    })
+    wmMut.noteRoundCompleted([{ name: "read", ok: true, summary: "read controller.ts", readOnly: true }])
+    const mutDecision = await Effect.runPromise(
+      ctrlMut.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 1,
+        routeDecision: {
+          route: "DEEP_FRONTIER",
+          confidence: 0.9,
+          recommendedEffort: "high",
+          thrashRisk: 0.3,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: true
+      })
+    )
+    expect(mutDecision?.scrubbedBrief).toContain("Complete and verify the entire Objective")
+    expect(mutDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
+    expect(mutDecision?.scrubbedBrief).toContain("chain dependent shell steps with `&&`")
 
     // Read-only DAG planning prompt mentioning backticked `coax mutate` must stay non-mutating and route to Neon,
     // and read-only specialist prose mentioning "falls short" or "remaining steps" must still pass through verbatim.

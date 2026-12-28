@@ -37,6 +37,10 @@ export function streamIntoSubagentRecord(
   readonly mutated: boolean
   readonly turnTools: number
   readonly turnTokens: number
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly midTurnCompacts: number
 }> {
   const childAbort = registry ? registry.resetAbort(record) : createChildAbortController()
   const onParentAbort = (): void => {
@@ -64,6 +68,10 @@ export function streamIntoSubagentRecord(
     }
     let turnTools = 0
     let turnTokens = 0
+    let turnInputTokens = 0
+    let turnCachedInputTokens = 0
+    let turnOutputTokens = 0
+    let midTurnCompacts = 0
     let mutated = false
     let finalText = ""
     let activeThinking: Extract<SubagentTranscriptEntry, { readonly kind: "thinking" }> | undefined
@@ -184,7 +192,11 @@ export function streamIntoSubagentRecord(
           finalText: "",
           mutated: false,
           turnTools: 0,
-          turnTokens: 0
+          turnTokens: 0,
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          midTurnCompacts: 0
         }
       }
       releaseSlot = acquired
@@ -364,6 +376,9 @@ export function streamIntoSubagentRecord(
                   notify(true)
                   return
                 }
+                if (component === "mid_turn_compact" || /mid[-_ ]?turn/i.test(component)) {
+                  midTurnCompacts += 1
+                }
                 if (summary.trim().length > 0) emitProgress(summary)
               },
               ToolCallResult: ({ id, name, summary, preview, ok, durationMs, mutated: m }) => {
@@ -442,6 +457,12 @@ export function streamIntoSubagentRecord(
                   })
                 }
                 if (usage) {
+                  turnInputTokens = Math.max(0, Math.round(usage.inputTokens))
+                  turnCachedInputTokens = Math.min(
+                    turnInputTokens,
+                    Math.max(0, Math.round(usage.cachedInputTokens ?? 0))
+                  )
+                  turnOutputTokens = Math.max(0, Math.round(usage.outputTokens))
                   turnTokens = usage.inputTokens + usage.outputTokens
                   record.tokenCount += turnTokens
                 }
@@ -474,7 +495,18 @@ export function streamIntoSubagentRecord(
         pushEntry({ kind: "error", text: outcome.error })
       }
       notify(true)
-      return { ok: false, error: outcome.error, finalText, mutated, turnTools, turnTokens }
+      return {
+        ok: false,
+        error: outcome.error,
+        finalText,
+        mutated,
+        turnTools,
+        turnTokens,
+        inputTokens: turnInputTokens,
+        cachedInputTokens: turnCachedInputTokens,
+        outputTokens: turnOutputTokens,
+        midTurnCompacts
+      }
     }
     if (childAbort.signal.aborted || (record.status as SubagentStatus) === "stopped") {
       record.status = "stopped"
@@ -486,13 +518,27 @@ export function streamIntoSubagentRecord(
         finalText,
         mutated,
         turnTools,
-        turnTokens
+        turnTokens,
+        inputTokens: turnInputTokens,
+        cachedInputTokens: turnCachedInputTokens,
+        outputTokens: turnOutputTokens,
+        midTurnCompacts
       }
     }
     record.status = "completed"
     record.progressSummary = record.description
     notify(true)
-    return { ok: true, finalText, mutated, turnTools, turnTokens }
+    return {
+      ok: true,
+      finalText,
+      mutated,
+      turnTools,
+      turnTokens,
+      inputTokens: turnInputTokens,
+      cachedInputTokens: turnCachedInputTokens,
+      outputTokens: turnOutputTokens,
+      midTurnCompacts
+    }
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {

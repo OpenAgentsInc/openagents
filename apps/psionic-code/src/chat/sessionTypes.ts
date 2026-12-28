@@ -498,6 +498,7 @@ export interface TurnLoopHost {
         | undefined)
     | undefined
   readonly addTokenUsage: (input: number, output: number, cachedInput?: number) => void
+  readonly noteMidTurnCompacted?: (() => void) | undefined
   readonly getSystemPrompt: () => string
   readonly getEffectiveContextWindowTokens: () => number
   readonly getRetryOptionsForEndpoint: (endpoint: ChatEndpoint) => ProviderRetryOptions

@@ -88,6 +88,7 @@ import {
   type ExecutionMode
 } from "./provider.ts"
 import {
+  computeRoundCacheHitPct,
   createSubagentSidechainTranscript,
   resolveSessionsDir,
   type SessionTranscriptWriter,
@@ -863,6 +864,14 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           const parentSessionId =
             deps.getSessionId?.() ?? String(_context.sessionId ?? "psionic-session")
           const targetEp = activeEndpoint ?? parentEndpoint
+          let streamedForensics:
+            | {
+                readonly inputTokens: number
+                readonly cachedInputTokens: number
+                readonly outputTokens: number
+                readonly midTurnCompacts: number
+              }
+            | undefined
           const svcRes = yield* subagentService.runSubagent({
             parentSessionId,
             ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
@@ -896,17 +905,28 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                 { ...runHooks, signal },
                 makePrefixSeedBeforeTurn(signal)
               ).pipe(
-                Effect.map((streamed) => ({
-                  text: streamed.finalText,
-                  ok: streamed.ok,
-                  ...(streamed.error !== undefined ? { error: streamed.error } : {}),
-                  mutated: streamed.mutated,
-                  toolsExecuted: streamed.turnTools,
-                  usage: {
-                    inputTokens: streamed.turnTokens,
-                    outputTokens: 0
+                Effect.map((streamed) => {
+                  streamedForensics = {
+                    inputTokens: streamed.inputTokens,
+                    cachedInputTokens: streamed.cachedInputTokens,
+                    outputTokens: streamed.outputTokens,
+                    midTurnCompacts: streamed.midTurnCompacts
                   }
-                }))
+                  return {
+                    text: streamed.finalText,
+                    ok: streamed.ok,
+                    ...(streamed.error !== undefined ? { error: streamed.error } : {}),
+                    mutated: streamed.mutated,
+                    toolsExecuted: streamed.turnTools,
+                    usage: {
+                      inputTokens: streamed.inputTokens > 0 ? streamed.inputTokens : streamed.turnTokens,
+                      outputTokens: streamed.outputTokens,
+                      ...(streamed.cachedInputTokens > 0
+                        ? { cachedInputTokens: streamed.cachedInputTokens }
+                        : {})
+                    }
+                  }
+                })
               )
           })
           return {
@@ -915,7 +935,12 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             finalText: svcRes.text,
             mutated: svcRes.mutated ?? false,
             turnTools: svcRes.toolsExecuted,
-            turnTokens: (svcRes.usage?.inputTokens ?? 0) + (svcRes.usage?.outputTokens ?? 0)
+            turnTokens: (svcRes.usage?.inputTokens ?? 0) + (svcRes.usage?.outputTokens ?? 0),
+            inputTokens: streamedForensics?.inputTokens ?? svcRes.usage?.inputTokens ?? 0,
+            cachedInputTokens:
+              streamedForensics?.cachedInputTokens ?? svcRes.usage?.cachedInputTokens ?? 0,
+            outputTokens: streamedForensics?.outputTokens ?? svcRes.usage?.outputTokens ?? 0,
+            midTurnCompacts: streamedForensics?.midTurnCompacts ?? 0
           }
         })
 
@@ -939,6 +964,10 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly mutated: boolean
         readonly turnTools: number
         readonly turnTokens: number
+        readonly inputTokens?: number | undefined
+        readonly cachedInputTokens?: number | undefined
+        readonly outputTokens?: number | undefined
+        readonly midTurnCompacts?: number | undefined
       }) {
         const durationMs = Date.now() - startedAt
         flushSubagentSpend()
@@ -952,6 +981,52 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         }
         localChildMcpManager?.disconnectAll()
         localChildProxySession?.revoke()
+        const cloudTotals = childSession.getCloudUsageTotals?.()
+        const exportStats = childSession.getExportStats?.()
+        const sidechainSummary = sidechain?.getForensicsSummary()
+        const totalInTok = Math.max(
+          sidechainSummary?.inputTokens ?? 0,
+          cloudTotals?.inputTokens ?? 0,
+          exportStats?.totalInputTokens ?? 0,
+          runResult.inputTokens ?? 0
+        )
+        const cachedInTok = Math.min(
+          totalInTok,
+          Math.max(
+            sidechainSummary?.cachedInputTokens ?? 0,
+            cloudTotals?.cachedInputTokens ?? 0,
+            childSession.getCachedInputTokens?.() ?? 0,
+            runResult.cachedInputTokens ?? 0
+          )
+        )
+        const totalOutTok = Math.max(
+          sidechainSummary?.outputTokens ?? 0,
+          cloudTotals?.outputTokens ?? 0,
+          exportStats?.totalOutputTokens ?? 0,
+          runResult.outputTokens ?? 0
+        )
+        const cacheHitPct = computeRoundCacheHitPct(totalInTok, cachedInTok)
+        const midTurnCompacts = Math.max(
+          sidechainSummary?.midTurnCompacts ?? 0,
+          childSession.getMidTurnCompacts?.() ?? 0,
+          runResult.midTurnCompacts ?? 0
+        )
+        if (
+          sidechain &&
+          (sidechainSummary?.roundUsageCount ?? 0) === 0 &&
+          (totalInTok > 0 || totalOutTok > 0)
+        ) {
+          sidechain.writer.recordRoundUsage?.({
+            turn: 1,
+            round: 1,
+            model: activeModelName,
+            provider: activeHarness ?? activeEndpoint?.provider ?? "unknown",
+            inputTokens: totalInTok,
+            cachedInputTokens: cachedInTok,
+            outputTokens: totalOutTok,
+            cacheHitPct
+          })
+        }
         sidechain?.writer.flushSync()
         if (deps.onSubagentStop) {
           yield* deps
@@ -983,6 +1058,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           durationMs,
           toolCount: runResult.turnTools,
           tokenCount: runResult.turnTokens,
+          inputTokens: totalInTok,
+          cachedInputTokens: cachedInTok,
+          outputTokens: totalOutTok,
+          cacheHitPct,
+          midTurnCompacts,
           ...(activeHarness ? { harness: activeHarness } : {}),
           ...(activeBillingSource ? { billingSource: activeBillingSource } : {}),
           ...(record.estimatedUsd !== undefined ? { estimatedUsd: record.estimatedUsd } : {}),
@@ -1042,13 +1122,6 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           record.estimatedUsd !== undefined && record.estimatedUsd > 0
             ? ` usd="${record.estimatedUsd.toFixed(4)}"`
             : ""
-        const cloudTotals = childSession.getCloudUsageTotals?.()
-        const exportStats = childSession.getExportStats?.()
-        const totalInTok = cloudTotals?.inputTokens ?? exportStats?.totalInputTokens ?? 0
-        const cachedInTok =
-          cloudTotals?.cachedInputTokens ?? childSession.getCachedInputTokens?.() ?? 0
-        const cacheHitPct =
-          totalInTok > 0 ? Math.min(100, Math.round((cachedInTok / totalInTok) * 1000) / 10) : 0
         const cacheAttr =
           totalInTok > 0
             ? ` input_tokens="${totalInTok}" cached_tokens="${cachedInTok}" cache_hit_pct="${cacheHitPct.toFixed(1)}"`
