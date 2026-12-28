@@ -20,7 +20,7 @@ import {
   Storage,
   type StorageError
 } from "@openagentsinc/effuse/server"
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Option, Schema } from "effect"
 import { type BlobRegistryError, makeBlobRegistryService } from "./blobStore.ts"
 import { WEB_MIGRATIONS } from "./migrations/index.ts"
 import {
@@ -388,10 +388,17 @@ export const backfillDailyCreditRollups = Effect.fn(
   const tbl = q("daily_credit_rollups")
   const updatedMs = Math.round(nowMs)
 
+  const rollupChunkSize = db.dialect === "postgres" ? 1_000 : 100
   yield* db.transaction(
     Effect.gen(function* () {
       yield* db.exec(`DELETE FROM ${tbl}`, [], { role: "write" })
-      for (const b of sortedBuckets) {
+      for (let offset = 0; offset < sortedBuckets.length; offset += rollupChunkSize) {
+        const slice = sortedBuckets.slice(offset, offset + rollupChunkSize)
+        const placeholders = slice.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")
+        const params: Array<unknown> = []
+        for (const b of slice) {
+          params.push(b.dayUtc, b.accountId, b.model, b.kind, b.amountMicros, b.turnCount, updatedMs)
+        }
         yield* db.exec(
           `INSERT INTO ${tbl} (
             ${q("day_utc")},
@@ -401,12 +408,12 @@ export const backfillDailyCreditRollups = Effect.fn(
             ${q("amount_micros")},
             ${q("turn_count")},
             ${q("updated_at_ms")}
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ) VALUES ${placeholders}
           ON CONFLICT (${q("day_utc")}, ${q("account_id")}, ${q("model")}, ${q("kind")}) DO UPDATE SET
             ${q("amount_micros")} = EXCLUDED.${q("amount_micros")},
             ${q("turn_count")} = EXCLUDED.${q("turn_count")},
             ${q("updated_at_ms")} = EXCLUDED.${q("updated_at_ms")}`,
-          [b.dayUtc, b.accountId, b.model, b.kind, b.amountMicros, b.turnCount, updatedMs],
+          params,
           { role: "write" }
         )
       }
@@ -557,14 +564,21 @@ export const importConvexExportToEffuse = Effect.fn(
               ? meta["contentType"]
               : "application/octet-stream"
 
-          yield* blobRegistry.putBlob({
-            blobId,
-            ...(options.disk !== undefined ? { disk: options.disk } : {}),
-            bytes,
-            contentType,
-            expectedSha256Hex: actualHex,
-            createdAtMs: creationMs
-          })
+          const existingBlob = yield* blobRegistry.getBlobMetadata(blobId)
+          if (
+            Option.isNone(existingBlob) ||
+            existingBlob.value.sha256 !== actualHex ||
+            existingBlob.value.byteLength !== bytes.byteLength
+          ) {
+            yield* blobRegistry.putBlob({
+              blobId,
+              ...(options.disk !== undefined ? { disk: options.disk } : {}),
+              bytes,
+              contentType,
+              expectedSha256Hex: actualHex,
+              createdAtMs: creationMs
+            })
+          }
           expectedBlobs.set(blobId, actualHex)
         }
       }
@@ -654,7 +668,9 @@ export const importConvexExportToEffuse = Effect.fn(
         }
 
         const colCount = getSqlColumnOrder(tableSpec).length
-        const batchSize = Math.max(1, Math.min(200, Math.floor(800 / colCount)))
+        const maxBindParams = db.dialect === "postgres" ? 32_000 : 800
+        const maxBatchRows = db.dialect === "postgres" ? 1_000 : 200
+        const batchSize = Math.max(1, Math.min(maxBatchRows, Math.floor(maxBindParams / colCount)))
 
         yield* db.transaction(
           Effect.gen(function* () {
