@@ -134,6 +134,12 @@ const DECISION_SUB_ALIAS: Readonly<Record<string, string>> = {
   trace: "trace",
   status: "status"
 }
+const DECLAUDE_SUB_ALIAS: Readonly<Record<string, string>> = {
+  audit: "audit",
+  scan: "audit",
+  check: "audit",
+  migrate: "migrate"
+}
 const SERVICE_SUB_ALIAS: Readonly<Record<string, string>> = {
   install: "install",
   uninstall: "uninstall",
@@ -266,6 +272,9 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
   }
   if (first === "decision") {
     return normalizeSubcommandGroup("decision", args.slice(1), DECISION_SUB_ALIAS, true)
+  }
+  if (first === "declaude") {
+    return normalizeSubcommandGroup("declaude", args.slice(1), DECLAUDE_SUB_ALIAS, true)
   }
   if (first === "service") {
     const rawSub = args[1]?.trim().toLowerCase() ?? ""
@@ -563,6 +572,10 @@ const decisionSubcommands = [
   mcpSub("trace", "Display ComponentTraceSpans stamped with activeCartridgeDigests ([--manifest PATH] [--json])"),
   mcpSub("status", "Show System One modular decision gate status ([--manifest PATH] [--json])")
 ] as const
+const declaudeSubcommands = [
+  mcpSub("audit", "Scan a Claude Code repository and print a readiness report ([dir] [--json] [--strict])"),
+  mcpSub("migrate", "Generate side-by-side AGENTS.md, .agents/rules, and .psionic config ([dir] [--dry-run] [--apply] [--json] [--force])")
+] as const
 const serviceSubcommands = [
   Spec.make("install", {
     description: "Install and start user-level background service (LaunchAgent on macOS, systemd --user on Linux, Scheduled Task on Windows)"
@@ -663,6 +676,9 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "decision manifest": ["policy", "json", "cwd"],
   "decision trace": ["policy", "json", "cwd"],
   "decision status": ["policy", "json", "cwd"],
+  declaude: ["json", "cwd"],
+  "declaude audit": ["json", "cwd"],
+  "declaude migrate": ["json", "cwd", "force"],
   daemon: ["daemon-dir", "port", "daemon-port", "json"],
   "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
   "daemon status": ["daemon-dir", "json"],
@@ -1023,6 +1039,17 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       examples: [
         { command: `${PSIONIC_CODE_BIN} decision probe --json`, description: "Run a multi-cartridge PolicyManifest probe and emit ComponentTraceSpans" },
         { command: `${PSIONIC_CODE_BIN} decision probe --input "git status" --manifest ./policy.json --json`, description: "Probe explicit shell input against a pinned PolicyManifest" }
+      ]
+    }),
+    Spec.make("declaude", {
+      description: "Audit and migrate Claude Code repositories side-by-side to Psionic Code (audit|migrate)",
+      params: { args: Argument.String("args").pipe(Argument.variadic()) },
+      commands: declaudeSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} declaude audit`, description: "Audit current repository for Claude Code artifacts and hook flags" },
+        { command: `${PSIONIC_CODE_BIN} declaude audit --json --strict`, description: "Emit machine-readable readiness JSON and fail on manual-review items" },
+        { command: `${PSIONIC_CODE_BIN} declaude migrate --dry-run`, description: "Preview non-destructive side-by-side migration files" },
+        { command: `${PSIONIC_CODE_BIN} declaude migrate --apply`, description: "Write side-by-side AGENTS.md, .agents/rules, and .psionic config" }
       ]
     }),
     leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),

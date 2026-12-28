@@ -69,6 +69,9 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname.startsWith("/status/") ||
     pathname === "/effuse/tps" ||
     pathname.startsWith("/effuse/tps/") ||
+    pathname === "/declaude" ||
+    pathname === "/declaude/" ||
+    pathname === "/declaude.md" ||
     pathname === "/changelog" ||
     pathname === "/changelog.md" ||
     pathname.startsWith("/changelog/") ||

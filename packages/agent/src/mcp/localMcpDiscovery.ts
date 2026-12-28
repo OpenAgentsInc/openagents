@@ -882,6 +882,11 @@ export function discoverLocalAgentMcpServers(
         parse: parseGenericMcpServersJson
       },
       {
+        agent: "claude",
+        filePath: path.join(wsRoot, ".claude", ".mcp.json"),
+        parse: parseGenericMcpServersJson
+      },
+      {
         agent: "cursor",
         filePath: path.join(wsRoot, ".cursor", "mcp.json"),
         parse: parseGenericMcpServersJson

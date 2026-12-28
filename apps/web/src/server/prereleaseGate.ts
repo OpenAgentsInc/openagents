@@ -306,6 +306,8 @@ const API_CONSOLE_EXACT_PAGES = new Set<string>([
   "/status",
   "/docs",
   "/docs.md",
+  "/declaude",
+  "/declaude.md",
   "/models"
 ])
 

@@ -98,6 +98,7 @@ import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MeshRoutes } from "./routes/meshRoutes.ts"
 import { StatusRoutes } from "./routes/statusRoutes.ts"
+import { DeclaudeRoutes } from "./routes/declaudeRoutes.ts"
 import { EffuseTpsRoutes } from "./routes/effuseTpsRoutes.ts"
 import { StatusTelemetryServiceLive } from "./StatusTelemetryService.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
@@ -769,6 +770,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     EncryptionRoutes,
     MeshRoutes,
     StatusRoutes,
+    DeclaudeRoutes,
     EffuseTpsRoutes,
     AgentDeviceAuthRoutes,
     AgentSelfRegistrationRoutes,

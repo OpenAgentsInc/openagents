@@ -720,6 +720,25 @@ export const EFFUSE_TPS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
   EFFUSE_TPS_ROUTE_AUTH_SPECS
 )
 
+export const DECLAUDE_ROUTE_AUTH_SPECS = {
+  landing: {
+    method: "GET",
+    path: "/declaude",
+    authScope: "public",
+    summary: "Render public Effuse SSR Declaude Initiative landing page (7-layer drop-in replacement matrix & 60s quickstart)"
+  },
+  markdown: {
+    method: "GET",
+    path: "/declaude.md",
+    authScope: "public",
+    summary: "Serve plain-Markdown agent-readable Declaude Initiative landing page and 7-layer replacement matrix"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const DECLAUDE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  DECLAUDE_ROUTE_AUTH_SPECS
+)
+
 export const MESH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   MESH_ROUTE_AUTH_SPECS
 )
@@ -1181,6 +1200,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "composerRoutes",
   "conversationSyncRoutes",
   "dataBrokerRoutes",
+  "declaudeRoutes",
   "desktopHostRoutes",
   "diagnosticsRoutes",
   "effuseTpsRoutes",

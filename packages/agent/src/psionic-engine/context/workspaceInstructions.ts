@@ -26,7 +26,13 @@ import { resolveWorkspacePath } from "../../tools/workspaceTools.ts"
 export const INSTRUCTION_FILENAMES = [
   "AGENTS.md",
   "CLAUDE.md",
+  "CLAUDE.local.md",
   path.join(".openagents", "instructions.md")
+] as const
+
+export const RULE_SUBDIRS = [
+  path.join(".agents", "rules"),
+  path.join(".claude", "rules")
 ] as const
 
 const NESTED_GOTCHA_FILENAMES = ["gotchas.md", path.join(".openagents", "gotchas.md")] as const
@@ -843,12 +849,50 @@ export function discoverWorkspaceInstructions(
   // Root-first order so closer subdirectory instructions override/supplement root rules
   dirsToCheck.reverse()
 
+  const listScopedRuleFiles = (dir: string): ReadonlyArray<string> => {
+    const out: Array<string> = []
+    for (const relSub of RULE_SUBDIRS) {
+      const rulesDir = path.join(dir, relSub)
+      if (!fs.existsSync(rulesDir)) continue
+      let dirStat: fs.Stats
+      try {
+        dirStat = fs.lstatSync(rulesDir)
+      } catch {
+        continue
+      }
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue
+      if (!isPathConfinedWithin(rulesDir, repoRoot)) continue
+      let entries: Array<fs.Dirent>
+      try {
+        entries = fs.readdirSync(rulesDir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name))
+      for (const entry of entries) {
+        if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith(".md")) continue
+        const fullPath = path.join(rulesDir, entry.name)
+        if (!isPathConfinedWithin(fullPath, repoRoot)) continue
+        out.push(fullPath)
+      }
+    }
+    return out
+  }
+
   for (const dir of dirsToCheck) {
     for (const relName of INSTRUCTION_FILENAMES) {
       const fullPath = path.join(dir, relName)
       tryPush({
         fullPath,
         displayRelativePath: path.relative(resolvedCwd, fullPath) || relName,
+        scope: "workspace",
+        allowedIncludeRoot: repoRoot
+      })
+    }
+    for (const fullPath of listScopedRuleFiles(dir)) {
+      tryPush({
+        fullPath,
+        displayRelativePath: path.relative(resolvedCwd, fullPath) || path.basename(fullPath),
         scope: "workspace",
         allowedIncludeRoot: repoRoot
       })
@@ -1041,6 +1085,56 @@ export class NestedInstructionTracker {
           this.warnings.push(loaded.advisoryWarning)
         }
         newInstructions.push(loaded)
+      }
+
+      for (const relSub of RULE_SUBDIRS) {
+        const rulesDir = path.join(dir, relSub)
+        if (!fs.existsSync(rulesDir)) continue
+        let dirStat: fs.Stats
+        try {
+          dirStat = fs.lstatSync(rulesDir)
+        } catch {
+          continue
+        }
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue
+        if (!isPathConfinedWithin(rulesDir, this.repoRoot)) continue
+        let entries: Array<fs.Dirent>
+        try {
+          entries = fs.readdirSync(rulesDir, { withFileTypes: true })
+        } catch {
+          continue
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name))
+        for (const entry of entries) {
+          if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith(".md")) continue
+          const fullPath = path.join(rulesDir, entry.name)
+          if (!isPathConfinedWithin(fullPath, this.repoRoot)) continue
+          const realPath = safeRealpathSync(fullPath)
+          if (this.injectedInstructionRealPaths.has(realPath)) continue
+          if (realPath === realTarget) {
+            this.injectedInstructionRealPaths.add(realPath)
+            continue
+          }
+
+          const loaded = loadInstructionFile({
+            fullPath,
+            displayRelativePath: path.relative(this.cwd, fullPath) || entry.name,
+            scope: "nested",
+            allowedIncludeRoot: this.repoRoot,
+            workspaceRoot: this.repoRoot,
+            activePaths: [absTarget],
+            largeFileAdvisoryChars: this.largeFileAdvisoryChars,
+            maxIncludeDepth: this.maxIncludeDepth
+          })
+          if (!loaded) continue
+
+          this.injectedInstructionRealPaths.add(realPath)
+          this.injectedInstructions.push(loaded)
+          if (loaded.advisoryWarning) {
+            this.warnings.push(loaded.advisoryWarning)
+          }
+          newInstructions.push(loaded)
+        }
       }
 
       for (const gotchaName of NESTED_GOTCHA_FILENAMES) {

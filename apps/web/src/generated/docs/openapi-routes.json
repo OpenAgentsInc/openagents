@@ -1,5 +1,5 @@
 {
-  "routeCount": 347,
+  "routeCount": 352,
   "tags": [
     {
       "name": "Auth",
@@ -39,7 +39,7 @@
     },
     {
       "name": "Platform",
-      "count": 85
+      "count": 90
     },
     {
       "name": "Platform v1",
@@ -677,6 +677,46 @@
       "authScope": "authenticated",
       "tag": "Platform",
       "summary": "Update OpenTelemetry OTLP export configuration (enforcing enterprise ManagedPolicy lockouts)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/effuse/tps/fleet",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch live model-family tok/s paired with hardware fleet throughput benchmarks",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/effuse/tps/snapshot",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch Effuse-served public sanitized 4-plane tok/s and device capacity snapshot",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/effuse/tps/stream",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Stream 2-second coalesced Effuse tok/s snapshots over SSE",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/effuse/tps/usage",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch Effuse-served sanitized network-wide token, spend, and request usage series",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/effuse/tps/usage.csv",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Export Effuse network token, request, and USD spend time-series as CSV",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {

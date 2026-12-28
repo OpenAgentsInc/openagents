@@ -840,6 +840,23 @@ const decisionSubHandler = (subPath: ReadonlyArray<string>) =>
       }),
     false
   )
+const declaudeSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeEffectHandler(
+    subPath,
+    (p) =>
+      Effect.gen(function* () {
+        const mod = yield* Effect.promise(() => import("./declaude/cli.ts"))
+        const res = yield* mod.runDeclaudeCliEffect(p.declaudeArgs ?? ["audit"], {
+          cwd: p.cwd,
+          json: p.json,
+          force: p.exportForce
+        })
+        if (res.stdout.length > 0) process.stdout.write(res.stdout)
+        if (res.stderr.length > 0) process.stderr.write(res.stderr)
+        return res.exitCode
+      }),
+    false
+  )
 const serviceActionHandler = (
   subPath: ReadonlyArray<string>,
   subcommand: "install" | "uninstall" | "start" | "stop" | "status" | "logs"
@@ -1125,6 +1142,11 @@ export const Handlers = Runtime.handlers(Commands, {
     manifest: decisionSubHandler(["decision", "manifest"]),
     trace: decisionSubHandler(["decision", "trace"]),
     status: decisionSubHandler(["decision", "status"])
+  },
+  declaude: {
+    $: declaudeSubHandler(["declaude"]),
+    audit: declaudeSubHandler(["declaude", "audit"]),
+    migrate: declaudeSubHandler(["declaude", "migrate"])
   },
   acp: routeHandler(["acp"], async (p) => {
     const ctx = await prepareSessionContext(p, true)

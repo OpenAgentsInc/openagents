@@ -12,6 +12,7 @@ export type {
   TurnSnapshotStoreView
 } from "./contracts/sessionView.ts"
 export * from "./agents/customProfiles.ts"
+export * from "./declaude/index.ts"
 export * from "./outputStyles/index.ts"
 export * from "./hooks/index.ts"
 export * from "./agents/mailbox.ts"

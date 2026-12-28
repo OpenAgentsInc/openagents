@@ -200,6 +200,7 @@ export type CliMode =
   | "models"
   | "module"
   | "decision"
+  | "declaude"
   | "provider"
   | "replay-policy"
   | "update"
@@ -262,6 +263,7 @@ export interface ParsedCliArgs {
   readonly pluginCliArgs?: ReadonlyArray<string> | undefined
   readonly moduleArgs?: ReadonlyArray<string> | undefined
   readonly decisionArgs?: ReadonlyArray<string> | undefined
+  readonly declaudeArgs?: ReadonlyArray<string> | undefined
   readonly capCliArgs?: ReadonlyArray<string> | undefined
   readonly completionArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined
@@ -759,6 +761,20 @@ export function resolveCapturedInvocation(
       json: base.json || decisionArgs.includes("--json")
     }
   }
+  if (sub === "declaude") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    const declaudeArgs = subChild
+      ? [subChild, ...rawArgs]
+      : rawArgs.length > 0
+        ? [...rawArgs]
+        : ["audit"]
+    return {
+      ...base,
+      mode: "declaude",
+      declaudeArgs,
+      json: base.json || declaudeArgs.includes("--json")
+    }
+  }
   if (sub === "completion" || sub === "completions") {
     const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
     return {
@@ -849,6 +865,7 @@ function buildCaptureTree(
     node.name === "plugin" ||
     node.name === "module" ||
     node.name === "decision" ||
+    node.name === "declaude" ||
     node.name === "service" ||
     node.name === "cap" ||
     children.length === 0
