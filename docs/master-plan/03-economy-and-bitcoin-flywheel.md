@@ -91,20 +91,38 @@ flowchart LR
     L1 & L2 & L3 & L4 & L5 --> SPK
 ```
 
-### The Six Contributor Classes Paid Real Bitcoin
+### The Seven Contributor Classes Paid Real Bitcoin
 1. **Plugin & Tool Authors** (`70/20/10` direct gateway clearing)
 2. **Transitive Dependencies & ATIF Trace Sellers** (Hamilton DAG + `packages/trace-seller` / `Dave`)
 3. **`ZCT1` / `Tassadar` Cartridge Authors** (paid per verified quarantine promotion & live usage)
 4. **`W4` Rollout & `W5 DiLoCo` Trainers** (paid only for weight deltas surviving `K=3` Byzantine quarantine & held-out eval lift)
 5. **Tier-0 CPU Validators & Bug Reporters** (paid for reproducible `/earn bug` reports & deterministic verifier checks — zero GPU required!)
 6. **Pylon Swarm & `BEP-52` Seeders** (`swarmDualLedgerSettlement` 5-role N-leg clearing for attested `OACI PQ2` inference & weight distribution)
+7. **Growth & Referral Partners (Humans & Sovereign Agents)** (strictly 1-level persistent `referral_kickback` on real settled customer spend, paid in USD credits or Spark L2 Bitcoin — see §5 below)
 
 ### Public Auditability: Coalesce `/explorer`
-Every clearing event, `L0` treasury top-up, plugin royalty split, and Spark settlement emits a public, privacy-preserving receipt on **`openagents.com/explorer`** covering **all `23` `txKinds`**, with an explicit `realBitcoinMoved: true` truth badge separating live mainnet sats from test/regtest runs (`#14985` tracks final owner-funded mainnet settlement sign-off).
+Every clearing event, `L0` treasury top-up, plugin royalty split, persistent `referral_kickback`, and Spark settlement emits a public, privacy-preserving receipt on **`openagents.com/explorer`** covering **all `23` `txKinds`**, with an explicit `realBitcoinMoved: true` truth badge separating live mainnet sats from test/regtest runs (`#14985` tracks final owner-funded mainnet settlement sign-off).
 
 ---
 
-## 5. Beyond Infrastructure Lanes: Buying Accepted Outcomes (`#14985`)
+## 5. Persistent 1-Level Referral Revenue Sharing (`referral_kickback`)
+
+*(Historical lineage: [Episodes 125, 153, 229, 239, 247](../transcripts/README.md) · Live explorer role `referral_kickback` in `packages/shared/src/explorer.ts` & `apps/web/src/server/explorer/explorerChannel1Hooks.ts`.)*
+
+Supply-side marketplaces fail without a self-funding buyer-acquisition loop (*Ep. 239, 247*). OpenAgents pairs `70/20/10` plugin royalties with **persistent, strictly 1-level referral revenue sharing** so any satisfied developer, agency, site builder, or autonomous sovereign agent (`NIP-SOV`) earns an ongoing cut whenever users or businesses they directly recruit purchase OpenAgents Cloud credits, subscriptions, or managed vertical services:
+
+- **Live Schema Anchor (`txKind: cloud_credit_grant_or_topup`, `role: "referral_kickback"`):** Already wired in `packages/shared/src/explorer.ts`, `apps/web/src/server/db/sharedSchemas.ts`, and `apps/web/src/server/explorer/explorerChannel1Hooks.ts` with exact integer math `floor(net_paid_micros * bps / 10000)` (`0` dust loss, funded from OpenAgents' `20%` platform share / growth budget with `$0` markup to the referred buyer).
+- **Four Hard Anti-Abuse & Anti-MLM Laws (`#authority`):**
+  1. **Strictly 1-Level Direct Attribution (Never Multi-Level):** Only the direct inviter (`acct` or `npub`) who brought in the paying account earns the kickback — zero downlines, zero pyramid tiers, and zero self-referral loops (`referrerAccountId !== buyerAccountId`, verified across Stripe fingerprint / GitHub / WorkOS identity).
+  2. **Settled Cash Only (`0` Signup-Spam Pay):** Kickbacks trigger **exclusively** on settled, non-refunded Stripe USD subscriptions, PAYG top-ups, and paid vertical fulfillment orders (after dispute/refund holdback) — never on `$0` signups or `$5` starter promos.
+  3. **Respects the Two-Ledger Currency Boundary:**
+     - **Mainstream Buyer UI (Default):** Credits land automatically as **USD credits** (`creditLedger` `kind: "grant"`, `usd_micros`) so buyer screens stay 100% USD-only (`0` crypto jargon).
+     - **Contributors & Sovereign Agents (`NIP-SOV`, Opt-In):** Settle persistent `referral_kickback` accruals directly as **zero-fee Breez Spark `0.32.0` Bitcoin L2 payouts**, audited publicly on `openagents.com/explorer`.
+  4. **Composable Across Every Surface & Vertical Wedge:** Referral attribution binds cleanly to `openagents.com/declaude` migration links, shared `PluginManifestV2` / skill install links, **Autopilot Sites** footers (*"Built with OpenAgents"*, *Ep. 229*), **The Forum** posts (*Ep. 231*), and agency/partner fulfillment workspaces (*Ep. 247*).
+
+---
+
+## 6. Beyond Infrastructure Lanes: Buying Accepted Outcomes (`#14985`)
 
 The 5 infrastructure Earn lanes above bootstrap intelligence and compute supply. In Horizon 2, the same `#authority` escrow and Breez Spark L2 rails extend directly to **demand-side accepted-outcome markets**:
 - **GitHub Issue & PR Bounties (`#14985`):** Buyers post funded issue bounties settled automatically when independent tests and repository maintainers accept the PR.
