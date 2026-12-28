@@ -83,6 +83,8 @@ enum ZeronIconId: Float {
     case closeX = 16
     case wrapText = 17
     case checklist = 18
+    case panelLeft = 19
+    case folder = 20
 }
 
 // MARK: - Built-In Curated Fallback Catalog (instant render before first daemon HTTP reply)

@@ -30,6 +30,7 @@ interface SelfTestReceipt {
   readonly zeratulReducerAndBurstCoalesceVerified: boolean
   readonly onboardingChecklistVerified: boolean
   readonly minimalChatShowcaseVerified: boolean
+  readonly minimalSidebarVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -141,6 +142,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.zeratulReducerAndBurstCoalesceVerified).toBe(true)
         expect(receipt.onboardingChecklistVerified).toBe(true)
         expect(receipt.minimalChatShowcaseVerified).toBe(true)
+        expect(receipt.minimalSidebarVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -239,6 +241,7 @@ describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — C
         expect(receipt.zeratulReducerAndBurstCoalesceVerified).toBe(true)
         expect(receipt.onboardingChecklistVerified).toBe(true)
         expect(receipt.minimalChatShowcaseVerified).toBe(true)
+        expect(receipt.minimalSidebarVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)

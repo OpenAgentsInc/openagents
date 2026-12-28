@@ -785,6 +785,8 @@ extension PureGpuDesktopEngine {
     func tickMinimalChat(dt: Float) {
         guard activeScreen == .minimalChat else { return }
 
+        tickMinimalChatSidebar(dt: dt)
+
         // Smooth reveal fade & upward slide of chat canvas + composer text box
         if reducedMotion {
             minimalChat.revealAnim = 1.0
@@ -963,16 +965,40 @@ extension PureGpuDesktopEngine {
         pushSlab(grabX - 10, grabY + 1, 5, 1, fullClip, ZeronDark.withAlpha(ZeronDark.accent, grabAlpha * 0.8), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
         pushSlab(grabX + grabW + 5, grabY + 1, 5, 1, fullClip, ZeronDark.withAlpha(ZeronDark.accent, grabAlpha * 0.8), .zero, 0, 0, 0, 6, 0, 0, 0, 0)
 
-        // Quiet left-side HUD telemetry beacon right after macOS traffic lights (x=82pt)
-        if vw > 540 {
+        // Top-bar Left Sidebar Toggle Button (right beside macOS traffic lights, x=76pt) + HUD telemetry beacon
+        if vw > 440 {
+            let togX: Float = 76
+            let togY: Float = 7
+            let togSz: Float = 24
+            let togHov: Float = currentHoveredHit == .minimalSidebarToggle ? 0.45 : 0.0
+            let sbActive = minimalChatSidebar.isOpen
+            pushSlab(
+                togX, togY, togSz, togSz,
+                fullClip,
+                ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.hoverWash : (sbActive ? ZeronDark.surfaceBase : SIMD4<Float>(0, 0, 0, 0)), fadeA),
+                ZeronDark.withAlpha(togHov > 0.1 ? ZeronDark.accentBright : (sbActive ? ZeronDark.border : ZeronDark.borderSubtle), fadeA),
+                5, 0, togHov, 12, 0, 0, sbActive || togHov > 0.1 ? 0.80 : 0.45, 0
+            )
+            pushSlab(
+                togX + 5, togY + 5, 14, 14,
+                fullClip,
+                .zero,
+                ZeronDark.withAlpha(sbActive || togHov > 0.1 ? ZeronDark.accentBright : ZeronDark.textSecondary, fadeA),
+                0, 0, 0, 15, ZeronIconId.panelLeft.rawValue, 0, 0, 0
+            )
+            registerHit(.minimalSidebarToggle, togX, togY, togSz, togSz, .button, sbActive ? "Hide sidebar" : "Show sidebar")
+        }
+
+        // Quiet left-side HUD telemetry beacon right after sidebar toggle (x=108pt)
+        if vw > 580 {
             let isLocalWarm = (activeSessionProvider != "openagents" && stackStatus.qwen4WarmOn8093)
             let isCloud = (activeSessionProvider == "openagents")
             let dotCol = lockConflictPrompt != nil ? ZeronDark.warning : (isLocalWarm ? ZeronDark.success : (isCloud ? ZeronDark.accentBright : ZeronDark.accent))
-            pushSlab(82, 13.5, 11, 11, fullClip, ZeronDark.wellSunken, ZeronDark.withAlpha(dotCol, fadeA), 0, 0, 0, 3, Float(simClock) * (zeratulTurnStatus == "running" ? 3.0 : 0.0), 0, 0, zeratulTurnStatus == "running" ? 0.68 : 1.0)
+            pushSlab(110, 13.5, 11, 11, fullClip, ZeronDark.wellSunken, ZeronDark.withAlpha(dotCol, fadeA), 0, 0, 0, 3, Float(simClock) * (zeratulTurnStatus == "running" ? 3.0 : 0.0), 0, 0, zeratulTurnStatus == "running" ? 0.68 : 1.0)
             let hullLabel = isLocalWarm ? "PSIONIC // LOCAL METAL" : (isCloud ? "PSIONIC // CLOUD TEE" : "PSIONIC // ZERATUL")
-            let leftClip = SIMD4<Float>(96, 0, max(98, grabX - 20), topH)
+            let leftClip = SIMD4<Float>(124, 0, max(126, grabX - 20), topH)
             if leftClip.z > leftClip.x + 40 {
-                pushText(hullLabel, 98, 22.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), leftClip, 0)
+                pushText(hullLabel, 126, 22.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), leftClip, 0)
             }
         }
 
@@ -1031,9 +1057,12 @@ extension PureGpuDesktopEngine {
             registerHit(.minimalChatReplay, repX, 7, repW, 24, .button, "Replay onboarding and chat demo")
         }
 
-        // ---- Centered Single Column Geometry (Zeron 740pt prose measure + floating pill composer) ----
-        let colW: Float = min(740, max(vw - 80, 360))
-        let colX: Float = floor((vw - colW) * 0.5)
+        // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry ----
+        let sidebarOuterW: Float = minimalChatSidebarOuterWidth(vw: vw)
+        let canvasLeft: Float = sidebarOuterW
+        let canvasW: Float = max(360, vw - canvasLeft)
+        let colW: Float = min(740, max(canvasW - 64, 340))
+        let colX: Float = canvasLeft + floor((canvasW - colW) * 0.5)
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
         let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
         let resolvedBriefText: String = {
@@ -1898,6 +1927,18 @@ extension PureGpuDesktopEngine {
             let actLbl = (minimalChat.mode == .live && !zeratulActivity.isEmpty) ? zeratulActivity : "Thinking…"
             pushText(actLbl, colX + 24, curY + 14.0, .sansSmall, ZeronDark.withAlpha(ZeronDark.textSecondary, fadeA), streamClip, 0)
         }
+
+        // ---- Left Floating Pure-GPU Sidebar (Zeron `sidebar.luau` + UNN Switchglass Card) ----
+        renderMinimalChatSidebar(
+            vw: vw,
+            vh: vh,
+            topH: topH,
+            fadeA: fadeA,
+            fullClip: fullClip,
+            pushSlab: pushSlab,
+            pushText: pushText,
+            registerHit: registerHit
+        )
 
         // ---- Zeron ZGX Floating Unified Composer, Footer Toolbar, Popovers & /tbench Task Picker ----
         renderZeronComposerAndOverlays(

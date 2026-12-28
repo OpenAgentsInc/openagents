@@ -108,6 +108,13 @@ final class PureGpuDesktopEngine {
         case tbenchQuickVerify
         case tbenchQuickStop
         case tbenchTaskBriefToggle
+        case minimalSidebarToggle
+        case minimalSidebarResizeSash
+        case minimalSidebarNav(Int)
+        case minimalSidebarTriage(Int)
+        case minimalSidebarRepoToggle(String)
+        case minimalSidebarMockRow(String)
+        case minimalSidebarThemeCycle
 
         var a11yId: String {
             switch self {
@@ -174,6 +181,13 @@ final class PureGpuDesktopEngine {
             case .tbenchQuickVerify: return "tbenchQuickVerify"
             case .tbenchQuickStop: return "tbenchQuickStop"
             case .tbenchTaskBriefToggle: return "tbenchTaskBriefToggle"
+            case .minimalSidebarToggle: return "minimalSidebarToggle"
+            case .minimalSidebarResizeSash: return "minimalSidebarResizeSash"
+            case .minimalSidebarNav(let i): return "minimalSidebarNav_\(i)"
+            case .minimalSidebarTriage(let i): return "minimalSidebarTriage_\(i)"
+            case .minimalSidebarRepoToggle(let r): return "minimalSidebarRepoToggle_\(r)"
+            case .minimalSidebarMockRow(let id): return "minimalSidebarMockRow_\(id)"
+            case .minimalSidebarThemeCycle: return "minimalSidebarThemeCycle"
             }
         }
     }
@@ -302,6 +316,7 @@ final class PureGpuDesktopEngine {
     var activeScreen: DesktopScreen = .workbench
     let onboarding = PureGpuOnboardingState()
     let minimalChat = PureGpuMinimalChatState()
+    let minimalChatSidebar = PureGpuZeronSidebarState()
     let tbenchWorkbench = TBenchWorkbenchPickerState()
     var fenixSandbox = DesktopFenixSandbox()
     var fenixPendingContextForDaemon: [(user: String, assistant: String)] = []
@@ -311,6 +326,7 @@ final class PureGpuDesktopEngine {
     var theme: DesktopTheme = .psionic
     var permissionMode: PermissionMode = .bypassPermissions
     var reducedMotion: Bool = false
+    var lastViewportPt: SIMD2<Float> = SIMD2<Float>(1280, 840)
     var windowTrafficLightsInsetPt: Float = 0
     static let windowDragBarHeightPt: Float = 38
     var isHoveringDragBar: Bool = false
@@ -727,6 +743,12 @@ final class PureGpuDesktopEngine {
     }
 
     func handleMouseMoved(at pt: CGPoint) {
+        if activeScreen == .minimalChat && minimalChatSidebar.isResizing {
+            handleSidebarResizeDrag(at: pt, viewportWidthPt: max(lastViewportPt.x, 640))
+            hoveredHit = .minimalSidebarResizeSash
+            isHoveringDragBar = false
+            return
+        }
         hoveredHit = hitTest(pt)
         isHoveringDragBar = (hoveredHit == .none && Float(pt.y) <= Self.windowDragBarHeightPt)
     }
@@ -734,6 +756,11 @@ final class PureGpuDesktopEngine {
     @discardableResult
     func handleMouseDown(at pt: CGPoint) -> HitTarget {
         let hit = hitTest(pt)
+        if activeScreen == .minimalChat && hit == .minimalSidebarResizeSash {
+            minimalChatSidebar.isResizing = true
+            activeHit = hit
+            return hit
+        }
         if activeScreen == .minimalChat {
             let anyPopoverOpen =
                 tbenchWorkbench.isOpen ||
@@ -782,6 +809,11 @@ final class PureGpuDesktopEngine {
 
     @discardableResult
     func handleMouseUp(at pt: CGPoint) -> HitTarget {
+        if minimalChatSidebar.isResizing {
+            minimalChatSidebar.isResizing = false
+            activeHit = .none
+            return .minimalSidebarResizeSash
+        }
         let releasedOn = hitTest(pt)
         let hit: HitTarget
         if activeHit != .none && (releasedOn == activeHit || rect(for: activeHit).insetBy(dx: -14, dy: -14).contains(pt)) {
@@ -966,6 +998,28 @@ final class PureGpuDesktopEngine {
             submitMinimalChatPrompt("/tbench stop")
         case .tbenchTaskBriefToggle:
             tbenchWorkbench.taskBriefExpanded.toggle()
+        case .minimalSidebarToggle:
+            minimalChatSidebar.isOpen.toggle()
+        case .minimalSidebarResizeSash:
+            break
+        case .minimalSidebarNav(let idx):
+            handleSidebarNavAction(idx)
+        case .minimalSidebarTriage(let idx):
+            let all = ZeronSidebarTriageFilter.allCases
+            if idx >= 0 && idx < all.count {
+                minimalChatSidebar.triageFilter = all[idx]
+                minimalChatSidebar.scrollY = 0
+            }
+        case .minimalSidebarRepoToggle(let repoId):
+            minimalChatSidebar.toggleRepo(repoId)
+        case .minimalSidebarMockRow(let mockId):
+            selectMockSidebarSession(id: mockId)
+        case .minimalSidebarThemeCycle:
+            let allThemes = DesktopTheme.allCases
+            if let cur = allThemes.firstIndex(of: theme) {
+                theme = allThemes[(cur + 1) % allThemes.count]
+                resetDesktopJarvisAccentToDefault()
+            }
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1068,6 +1122,14 @@ final class PureGpuDesktopEngine {
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
         if activeScreen == .minimalChat {
+            // Route wheel/trackpad scroll to the left sidebar list when hovering inside it
+            if minimalChatSidebar.openAnim > 0.5 && minimalChatSidebar.scrollAreaRect.contains(pt) {
+                if minimalChatSidebar.maxScrollY > 0.5 {
+                    let nextSb = minimalChatSidebar.scrollY - deltaYPt
+                    minimalChatSidebar.scrollY = max(0, min(minimalChatSidebar.maxScrollY, nextSb))
+                }
+                return
+            }
             // Route wheel/trackpad scroll to hovered fixed-height Reasoning or Tool Output inner viewport first.
             // Scrolling up inside it breaks inner autoscroll (isFollowingTail = false), matching the main transcript;
             // hitting top/bottom edge bubbles smoothly back to the main transcript.
@@ -1185,6 +1247,7 @@ final class PureGpuDesktopEngine {
 
         let vw = Float(max(viewportPt.width, 320))
         let vh = Float(max(viewportPt.height, 240))
+        lastViewportPt = SIMD2<Float>(vw, vh)
         let dpr = Float(atlas.dpr)
 
         // Pull canonical theme colors from #authority Coax C11!

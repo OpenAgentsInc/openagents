@@ -241,6 +241,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     // MARK: - Mouse, Hover, Trackpad Scroll, & Keyboard
 
     private func updateCursor(for hit: PureGpuDesktopEngine.HitTarget) {
+        if engine.minimalChatSidebar.isResizing || hit == .minimalSidebarResizeSash {
+            NSCursor.resizeLeftRight.set()
+            return
+        }
         switch hit {
         case .none:
             NSCursor.arrow.set()
@@ -260,6 +264,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     override func mouseDragged(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         engine.handleMouseMoved(at: pt)
+        updateCursor(for: engine.currentHoveredHit)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -443,6 +448,10 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             }
             return false
         case "\\":
+            if engine.activeScreen == .minimalChat {
+                engine.minimalChatSidebar.isOpen.toggle()
+                return true
+            }
             if engine.liveZeratulEnabled {
                 engine.showRightSidebar.toggle()
                 return true
@@ -744,6 +753,7 @@ struct SelfTestReceipt: Codable {
     let zeratulReducerAndBurstCoalesceVerified: Bool
     let onboardingChecklistVerified: Bool
     let minimalChatShowcaseVerified: Bool
+    let minimalSidebarVerified: Bool
     let fenixSandboxVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
@@ -1300,6 +1310,7 @@ private func runSelfTest(args: [String]) -> Int32 {
 
     // 3d. Verify automatic onboarding -> minimal chat transition + Zeratul intro -> simulated typing -> syntax-highlighted code block
     var minimalChatOk = false
+    var minimalSidebarOk = false
     if let mcEng = PureGpuDesktopEngine(dpr: dpr) {
         mcEng.windowTrafficLightsInsetPt = 68
         let autoCfg = DesktopLaunchConfig.parse(args: ["--screen", "onboarding", "--mode", "demo"], env: [:])
@@ -1330,6 +1341,62 @@ private func runSelfTest(args: [String]) -> Int32 {
         let mcRender = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 15)
         if !outMinimalChatPng.isEmpty, let mcRender {
             try? writeBGRA8ToPNG(rawBGRA: mcRender.rawBGRA, widthPx: mcRender.widthPx, heightPx: mcRender.heightPx, outPath: outMinimalChatPng)
+        }
+        // Verify Pure-GPU Left Sidebar: rendered hit targets, triage filter, repo collapse/expand, row select, and collapse/re-expand toggle
+        do {
+            let sbOuterOk = mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim > 0.95 && mcEng.minimalChatSidebar.sidebarOuterRect.width >= 216
+            let reviewTabRect = mcEng.rect(for: .minimalSidebarTriage(2))
+            var triageOk = false
+            if !reviewTabRect.isEmpty {
+                let pt = CGPoint(x: reviewTabRect.midX, y: reviewTabRect.midY)
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 3)
+                let switchedToReview = (mcEng.minimalChatSidebar.triageFilter == .review)
+                let allTabRect = mcEng.rect(for: .minimalSidebarTriage(0))
+                if !allTabRect.isEmpty {
+                    let ptAll = CGPoint(x: allTabRect.midX, y: allTabRect.midY)
+                    mcEng.handleMouseDown(at: ptAll)
+                    mcEng.handleMouseUp(at: ptAll)
+                    _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 3)
+                }
+                triageOk = switchedToReview && (mcEng.minimalChatSidebar.triageFilter == .all)
+            }
+            let repoRect = mcEng.rect(for: .minimalSidebarRepoToggle("psionic"))
+            var repoToggleOk = false
+            if !repoRect.isEmpty {
+                let pt = CGPoint(x: repoRect.midX, y: repoRect.midY)
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 30)
+                let collapsed = mcEng.minimalChatSidebar.collapsedRepoIds.contains("psionic") && (mcEng.minimalChatSidebar.repoExpandAnim["psionic"] ?? 1.0) < 0.05
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 30)
+                repoToggleOk = collapsed && !mcEng.minimalChatSidebar.collapsedRepoIds.contains("psionic")
+            }
+            let rowRect = mcEng.rect(for: .minimalSidebarMockRow("mock-oa-tbench"))
+            var rowSelectOk = false
+            if !rowRect.isEmpty {
+                let pt = CGPoint(x: rowRect.midX, y: rowRect.midY)
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                rowSelectOk = (mcEng.minimalChatSidebar.selectedMockSessionId == "mock-oa-tbench")
+            }
+            let togRect = mcEng.rect(for: .minimalSidebarToggle)
+            var toggleSlideOk = false
+            if !togRect.isEmpty {
+                let pt = CGPoint(x: togRect.midX, y: togRect.midY)
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 35)
+                let slidClosed = !mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim < 0.05
+                mcEng.handleMouseDown(at: pt)
+                mcEng.handleMouseUp(at: pt)
+                _ = renderOffscreenTexture(engine: mcEng, viewportPt: viewport, dpr: dpr, frames: 35)
+                toggleSlideOk = slidClosed && mcEng.minimalChatSidebar.isOpen && mcEng.minimalChatSidebar.openAnim > 0.95
+            }
+            minimalSidebarOk = sbOuterOk && triageOk && repoToggleOk && rowSelectOk && toggleSlideOk
         }
         let hasThreeTurns = mcEng.minimalChat.messages.count == 3
         let hasCodeBlock = mcEng.minimalChat.messages.last?.blocks.contains(where: {
@@ -1678,6 +1745,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerOk &&
         onboardingOk &&
         minimalChatOk &&
+        minimalSidebarOk &&
         fenixOk
 
     let receipt = SelfTestReceipt(
@@ -1700,6 +1768,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
         onboardingChecklistVerified: onboardingOk,
         minimalChatShowcaseVerified: minimalChatOk,
+        minimalSidebarVerified: minimalSidebarOk,
         fenixSandboxVerified: fenixOk,
         telemetry: snap
     )

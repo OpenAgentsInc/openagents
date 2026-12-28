@@ -746,7 +746,7 @@ fragment float4 cui3dSlabFragment(
             float l3 = cuiSdSeg(np, float2(-0.28, 0.20), float2(0.06, 0.20)) - 0.036;
             float hook = cuiSdSeg(np, float2(0.22, 0.0), float2(0.22, 0.20)) - 0.036;
             dIcon = min(min(l1, l2), min(l3, hook));
-        } else {
+        } else if (iconId < 18.5) {
             // 18: Checklist (todo)
             float l1 = cuiSdSeg(np, float2(-0.04, -0.18), float2(0.28, -0.18)) - 0.036;
             float l2 = cuiSdSeg(np, float2(-0.04, 0.02), float2(0.28, 0.02)) - 0.036;
@@ -754,6 +754,19 @@ fragment float4 cui3dSlabFragment(
             float b1 = cuiSdRoundBox(np - float2(-0.22, -0.18), float2(0.06, 0.06), 0.02);
             float b2 = cuiSdRoundBox(np - float2(-0.22, 0.02), float2(0.06, 0.06), 0.02);
             dIcon = min(min(l1, min(l2, l3)), min(b1, b2));
+        } else if (iconId < 19.5) {
+            // 19: Panel Left (Sidebar toggle)
+            float frame = abs(cuiSdRoundBox(np, float2(0.32, 0.26), 0.08)) - 0.036;
+            float rail = cuiSdSeg(np, float2(-0.10, -0.25), float2(-0.10, 0.25)) - 0.034;
+            float r1 = cuiSdSeg(np, float2(-0.23, -0.11), float2(-0.17, -0.11)) - 0.028;
+            float r2 = cuiSdSeg(np, float2(-0.23, 0.01), float2(-0.17, 0.01)) - 0.028;
+            dIcon = min(min(frame, rail), min(r1, r2));
+        } else {
+            // 20: Folder (Repo/Project group)
+            float body = abs(cuiSdRoundBox(np - float2(0.0, 0.05), float2(0.32, 0.21), 0.06)) - 0.036;
+            float tab = cuiSdSeg(np, float2(-0.28, -0.17), float2(-0.04, -0.17)) - 0.036;
+            float tabStep = cuiSdSeg(np, float2(-0.04, -0.17), float2(0.04, -0.10)) - 0.034;
+            dIcon = min(body, min(tab, tabStep));
         }
 
         float a = smoothstep(0.034, -0.016, dIcon) * in.accentColor.a;
