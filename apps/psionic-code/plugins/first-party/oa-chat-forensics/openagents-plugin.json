@@ -1,0 +1,73 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-chat-forensics",
+  "namespace": "psionic",
+  "name": "oa-chat-forensics",
+  "version": "1.0.0",
+  "description": "Transcript, loop, stagnation, and RE auditor for Antigravity and Psionic Code JSONL/ATIF-E traces (/forensics, /handoff, /re-audit) with compact <6K S1 packets.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 272,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "chat-forensics",
+        "path": "skills/chat-forensics/SKILL.md",
+        "estimatedTokens": 190
+      }
+    ],
+    "commands": [
+      {
+        "id": "forensics",
+        "path": "commands/forensics.md"
+      },
+      {
+        "id": "handoff",
+        "path": "commands/handoff.md"
+      },
+      {
+        "id": "re-audit",
+        "path": "commands/re-audit.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "chat-forensics-mod",
+        "entry": "mods/index.js",
+        "sha256": "617afe4e18e181a37688635b3e3d4730814e8f311302e39aedb461a6f0909da7"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "ffe855c83c3381bf842b295605a816e744d305684d21ba8bf16dc78585f3dafc"
+      }
+    ],
+    "agentProfile": {
+      "id": "chat-forensics",
+      "defaultProfile": "balanced",
+      "recommendedBudgetUsdMicros": 10000000,
+      "recommendedPerTaskCapUsdMicros": 2000000,
+      "maxConcurrency": 2,
+      "maxFixIterationsPerTask": 2,
+      "delegationDefaults": {
+        "easyHarness": "psionic-local",
+        "standardHarness": "psionic-local",
+        "escalateHarness": "psionic-cloud",
+        "deepEscalateHarness": "psionic-cloud"
+      },
+      "cartridgeRef": {
+        "id": "oa.zealot.route-agy.v2",
+        "sha256": "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"
+      }
+    }
+  }
+}

@@ -251,6 +251,15 @@ export const SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME = "sovereign_discover_agents" a
 export const SOVEREIGN_CONSULT_AGENT_TOOL_NAME = "sovereign_consult_agent" as const
 export const SOVEREIGN_SPAWN_AGENT_TOOL_NAME = "sovereign_spawn_agent" as const
 export const SOVEREIGN_X402_QUOTE_TOOL_NAME = "sovereign_x402_quote" as const
+export const DAYTODAY_STATUS_TOOL_NAME = "daytoday_status" as const
+export const DAYTODAY_SET_PROFILE_TOOL_NAME = "daytoday_set_profile" as const
+export const ISSUE_PLAN_DAG_TOOL_NAME = "issue_plan_dag" as const
+export const ISSUE_VERIFY_CLOSURE_GATE_TOOL_NAME = "issue_verify_closure_gate" as const
+export const FORENSICS_SCAN_TRANSCRIPT_TOOL_NAME = "forensics_scan_transcript" as const
+export const FORENSICS_DIFF_DOC_VS_CODE_TOOL_NAME = "forensics_diff_doc_vs_code" as const
+export const FLEET_TPU_PROBE_TOOL_NAME = "fleet_tpu_probe" as const
+export const FLEET_MIRA_EXEC_TOOL_NAME = "fleet_mira_exec" as const
+export const FLEET_GCS_LS_TOOL_NAME = "fleet_gcs_ls" as const
 
 export interface FirstPartyPluginCatalogSpec {
   readonly pluginId: string
@@ -306,6 +315,30 @@ export const DEFAULT_FIRST_PARTY_PLUGIN_SPECS: ReadonlyArray<FirstPartyPluginCat
       SOVEREIGN_SPAWN_AGENT_TOOL_NAME,
       SOVEREIGN_X402_QUOTE_TOOL_NAME
     ]
+  },
+  {
+    pluginId: "psionic/oa-daytoday-dev",
+    dirName: "oa-daytoday-dev",
+    releaseDigest: "b38223157204ee39af0f1234dd7f4f705e29bb7990b755218d26606bcfef76c3",
+    tools: [DAYTODAY_STATUS_TOOL_NAME, DAYTODAY_SET_PROFILE_TOOL_NAME]
+  },
+  {
+    pluginId: "psionic/oa-issue-closer",
+    dirName: "oa-issue-closer",
+    releaseDigest: "6bc2f999d7862bc79f1d93abbf08366662f6b23340758a8099b53969b6dd48c1",
+    tools: [ISSUE_PLAN_DAG_TOOL_NAME, ISSUE_VERIFY_CLOSURE_GATE_TOOL_NAME]
+  },
+  {
+    pluginId: "psionic/oa-chat-forensics",
+    dirName: "oa-chat-forensics",
+    releaseDigest: "101423c78d1637e78d2b675d4992e7ba3e6fab6c8dd6b5b4664034247c810cb6",
+    tools: [FORENSICS_SCAN_TRANSCRIPT_TOOL_NAME, FORENSICS_DIFF_DOC_VS_CODE_TOOL_NAME]
+  },
+  {
+    pluginId: "psionic/oa-fleet-ops",
+    dirName: "oa-fleet-ops",
+    releaseDigest: "9fa0598f1263d99ec1b86a4b28bfd18188bf66ff0f10e0429909774f49204a8d",
+    tools: [FLEET_TPU_PROBE_TOOL_NAME, FLEET_MIRA_EXEC_TOOL_NAME, FLEET_GCS_LS_TOOL_NAME]
   },
   ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__
     ? [

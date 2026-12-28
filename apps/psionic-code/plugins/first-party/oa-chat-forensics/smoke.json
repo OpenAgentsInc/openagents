@@ -1,0 +1,16 @@
+{
+  "smoke_args": {
+    "forensics_scan_transcript": {
+      "sessionId": "850d758c-smoke",
+      "events": [
+        { "type": "tool_call", "name": "edit", "durationMs": 40, "command": "edit src/a.ts" },
+        { "type": "tool_call", "name": "bash", "durationMs": 120, "command": "cat <<'EOF' > /tmp/p.py\nprint(1)\nEOF" },
+        { "type": "system_one_notice", "component": "zeratul:escalate_done", "summary": "ok=true model=google/gemini-4-neon usd=0.298400 duration_ms=89900" }
+      ]
+    },
+    "forensics_diff_doc_vs_code": {
+      "docClaims": ["packages/agent/src/harness/runBudgetLedger.ts", "oa.zealot.route-agy.v2"],
+      "observedFacts": ["packages/agent/src/harness/runBudgetLedger.ts", "oa.zealot.route-agy.v2.zct1"]
+    }
+  }
+}

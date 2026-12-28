@@ -1,0 +1,9 @@
+{
+  "smoke_args": {
+    "daytoday_status": {},
+    "daytoday_set_profile": {
+      "profile": "balanced",
+      "budgetUsd": 25
+    }
+  }
+}

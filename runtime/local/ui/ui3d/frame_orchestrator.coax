@@ -349,7 +349,14 @@ fo_emit_minimal_chat :: (
   pill_h := st[0].composer_h_pt;
   pill_y := footer_y - 8.0 - pill_h;
   stream_top := drag_h + 10.0;
-  pop_top := cui3d_compute_active_popover_top_y(vh, drag_h, pill_h, st[0].active_popover, st[0].tbench_count, st[0].fenix_dirty);
+  add_item_count: u32 = 2
+    + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_DAYTODAY) != 0 then cast(u32)1 else cast(u32)0)
+    + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_ISSUE_CLOSER) != 0 then cast(u32)1 else cast(u32)0)
+    + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_CHAT_FORENSICS) != 0 then cast(u32)2 else cast(u32)0)
+    + (ifx cui3d_app_plugin_enabled(st, UI3D_PLUG_FLEET_OPS) != 0 then cast(u32)1 else cast(u32)0);
+  pop_kind_c: u32 = ifx st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY then UI3D_COMPOSER_POPOVER_DAYTODAY else st[0].active_popover;
+  pop_count_c: u32 = ifx st[0].active_popover == UI3D_APP_POPOVER_ADD then add_item_count else st[0].tbench_count;
+  pop_top := cui3d_compute_active_popover_top_y(vh, drag_h, pill_h, pop_kind_c, pop_count_c, st[0].fenix_dirty);
   stream_bot := cui3d_composer_stream_clip_bottom(stream_top, pill_y - 12.0, pop_top);
   stream_clip := v4(col.col_x - 8.0, stream_top, col.col_x + col.col_w + 8.0, stream_bot);
 
@@ -501,16 +508,20 @@ fo_emit_minimal_chat :: (
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, 82.0, 24.0), UI3D_HIT_APP_PERM_CYCLE, 0, 211, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, perm_lbl);
   fx = fx + 88.0;
 
-  // 3. Profile pill (`Frugal` / `Balanced` / `Max-Speed` — DayToDay parity)
-  prof_lbl := fo_profile_label(st[0].profile_code);
-  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-    rect = v4(fx, footer_y, 86.0, 24.0), clip_rect = full_clip,
-    fill_color = pal.surface_base, accent_color = pal.border,
-    params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
-  });
-  fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, prof_lbl);
-  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, 86.0, 24.0), UI3D_HIT_APP_PROFILE_CYCLE, 0, 212, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, prof_lbl);
-  fx = fx + 92.0;
+  // 3. Optional Day-to-Day Profile Pill (`Frugal` / `Balanced` / `Max-Speed`) — ONLY when `psionic/oa-daytoday-dev` is enabled
+  daytoday_on := cui3d_app_plugin_enabled(st, UI3D_PLUG_DAYTODAY) != 0;
+  if daytoday_on {
+    prof_lbl := fo_profile_label(st[0].profile_code);
+    prof_edge := ifx st[0].profile_code == UI3D_PROFILE_FRUGAL then pal.success else (ifx st[0].profile_code == UI3D_PROFILE_MAX_SPEED then pal.warning else pal.accent);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(fx, footer_y, 86.0, 24.0), clip_rect = full_clip,
+      fill_color = pal.surface_base, accent_color = prof_edge,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, prof_edge, UI3D_STYLE_SANS_SMALL, prof_lbl);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, 86.0, 24.0), UI3D_HIT_APP_PROFILE_CYCLE, 0, 212, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, prof_lbl);
+    fx = fx + 92.0;
+  }
 
   // 4. Optional TBench chip when `oa-tbench` plugin enabled
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
@@ -523,13 +534,84 @@ fo_emit_minimal_chat :: (
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, 78.0, 24.0), UI3D_HIT_APP_TBENCH_CHIP, 0, 213, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Terminal-Bench");
   }
 
-  // 5. Right-aligned Live Published-GA Cost chip (`$0.000`, USD credits only)
-  usd_buf: [16]u8;
-  usd_len := fo_format_usd(st[0].ga_cost_micros, usd_buf[..]);
-  cost_x := col.col_x + col.col_w - 64.0;
-  _ := cui3d_emit_text_run(cur, runs, utf8_buf, cost_x, footer_y + 16.0, full_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, 0, usd_buf[0..<cast(int)usd_len]);
+  // 5. Right-aligned Live Route & Published-GA Cost Chip (`S1 · $0.000`, `Neon · $0.290`, `Carbon · $0.220` — ONLY when `daytoday` enabled)
+  if daytoday_on {
+    be := cui3d_daytoday_eval_budget(cast(u64)st[0].ga_cost_micros, 25000000, st[0].profile_code);
+    cost_ink := ifx be.band == UI3D_BUDGET_BAND_HARD_100_STOP then pal.danger else (ifx be.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then pal.warning else pal.text_secondary);
+    route_tag := ifx st[0].active_backend == 2 then "Carbon" else (ifx st[0].active_backend == 1 then "Neon" else "S1");
+    usd_buf: [16]u8;
+    usd_len := fo_format_usd(st[0].ga_cost_micros, usd_buf[..]);
+    chip_w: f32 = 124.0;
+    cost_x := col.col_x + col.col_w - chip_w;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(cost_x, footer_y, chip_w, 24.0), clip_rect = full_clip,
+      fill_color = pal.surface_base, accent_color = ifx be.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then cost_ink else pal.border,
+      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, cost_x + 8.0, footer_y + 16.0, full_clip, cost_ink, UI3D_STYLE_MONO_STAT, route_tag);
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, cost_x + 56.0, footer_y + 16.0, full_clip, cost_ink, UI3D_STYLE_MONO_STAT, 0, usd_buf[0..<cast(int)usd_len]);
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cost_x, footer_y, chip_w, 24.0), UI3D_HIT_APP_DAYTODAY_COST_CHIP, 0, 214, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Published GA cost");
+  }
 
   // ---- Active Popovers & Modals ----
+  if st[0].active_popover == UI3D_APP_POPOVER_ADD {
+    mw: f32 = 244.0;
+    mh := cast(f32)add_item_count * 32.0 + 12.0;
+    ay := max_f32(drag_h + 12.0, pill_y - 8.0 - mh);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x, ay, mw, mh), clip_rect = full_clip,
+      fill_color = pal.menu_solid, accent_color = pal.border_strong,
+      params = v4(10.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
+    });
+    ry := ay + 6.0;
+    if daytoday_on {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "/daytoday · Profile");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 1, 651, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Day-to-Day profile");
+      ry = ry + 32.0;
+    }
+    if cui3d_app_plugin_enabled(st, UI3D_PLUG_ISSUE_CLOSER) != 0 {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "/issue-closer · DAG");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 2, 652, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Issue Closer");
+      ry = ry + 32.0;
+    }
+    if cui3d_app_plugin_enabled(st, UI3D_PLUG_CHAT_FORENSICS) != 0 {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "/forensics · Audit");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 3, 653, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Chat Forensics");
+      ry = ry + 32.0;
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "/handoff · Summary");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 4, 654, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Session Handoff");
+      ry = ry + 32.0;
+    }
+    if cui3d_app_plugin_enabled(st, UI3D_PLUG_FLEET_OPS) != 0 {
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "/fleet · TPU & Mira");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 5, 655, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Fleet Ops");
+      ry = ry + 32.0;
+    }
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Manage plugins (/plugins)");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 100, 660, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Manage plugins");
+    ry = ry + 32.0;
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "New chat session");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 101, 661, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "New session");
+  } else if st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY && daytoday_on {
+    dw: f32 = 276.0;
+    dh: f32 = UI3D_DAYTODAY_POPOVER_H_PT;
+    dy := max_f32(drag_h + 12.0, pill_y - 8.0 - dh);
+    dx := col.col_x + col.col_w - dw;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(dx, dy, dw, dh), clip_rect = full_clip,
+      fill_color = pal.menu_solid, accent_color = pal.border_strong,
+      params = v4(10.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 24.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Day-to-Day budget");
+    be_pop := cui3d_daytoday_eval_budget(cast(u64)st[0].ga_cost_micros, 25000000, st[0].profile_code);
+    bar_col := ifx be_pop.band == UI3D_BUDGET_BAND_HARD_100_STOP then pal.danger else (ifx be_pop.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then pal.warning else pal.success);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(dx + 14.0, dy + 36.0, dw - 28.0, 10.0), clip_rect = full_clip,
+      fill_color = pal.surface_base, accent_color = bar_col,
+      params = v4(3.0, 0.0, 0.0, 12.0), extra = v4(3.0, max_f32(be_pop.spend_fraction, 0.03), 0.72, 0.0)
+    });
+    fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 68.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, "Shift+Tab cycles · GA list rates");
+  }
   if st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
     vis := ifx st[0].cmd_count > 6 then 6 else st[0].cmd_count;
     pop_h := 36.0 + cast(f32)vis * 32.0 + 8.0;
@@ -593,6 +675,15 @@ fo_emit_minimal_chat :: (
     }
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 16.0, my + mh - 34.0, 120.0, 24.0), UI3D_HIT_APP_PLUGINS_DISABLE_ALL, 0, 701, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Bare Model Mode");
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 144.0, my + mh - 34.0, 110.0, 24.0), UI3D_HIT_APP_PLUGINS_RESET, 0, 702, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Reset Defaults");
+    if daytoday_on && (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) != UI3D_PLUG_DAYTODAY_SUITE {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(mx + mw - 148.0, my + mh - 34.0, 132.0, 24.0), clip_rect = full_clip,
+        fill_color = pal.accent_wash, accent_color = pal.accent_bright,
+        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+      });
+      fo_emit_str(cur, runs, utf8_buf, mx + mw - 138.0, my + mh - 18.0, full_clip, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "Enable suite (4)");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 148.0, my + mh - 34.0, 132.0, 24.0), UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE, 0, 703, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Enable suite (4)");
+    }
   } else if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
     mw := min_f32(560.0, vw - 48.0);
     mh: f32 = 320.0;
@@ -927,11 +1018,26 @@ cui3d_app_render_kernel :: (
   utf8: [8192]u8;
   air: [1]InputAirlockRect;
 
-  // 1. Minimal Chat screen
+  // 1. Minimal Chat screen (Day-to-Day Dev OFF by default -> profile pill absent; ON -> profile pill & cost chip emitted)
   cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
   cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
   #assert cur[0].slab_count >= 15 && cur[0].text_run_count >= 10 && cur[0].hit_count >= 10 && cur[0].has_airlock == 1;
   #assert air[0].w_pt > 200.0 && air[0].flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED);
+  has_prof_off := false;
+  for hi: 0..<cast(int)cur[0].hit_count {
+    if hits[hi].target_kind == UI3D_HIT_APP_PROFILE_CYCLE { has_prof_off = true; }
+  }
+  #assert !has_prof_off;
+
+  st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  has_prof_on := false;
+  has_cost_on := false;
+  for hi: 0..<cast(int)cur[0].hit_count {
+    if hits[hi].target_kind == UI3D_HIT_APP_PROFILE_CYCLE { has_prof_on = true; }
+    if hits[hi].target_kind == UI3D_HIT_APP_DAYTODAY_COST_CHIP { has_cost_on = true; }
+  }
+  #assert has_prof_on && has_cost_on;
 
   // 2. Workbench screen (>= 35 slabs, >= 10 a11y nodes)
   st[0].screen = UI3D_APP_SCREEN_WORKBENCH;

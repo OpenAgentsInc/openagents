@@ -310,3 +310,23 @@ export const ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES: readonly ZealotPinnedCartridg
     sha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0",
   },
 ];
+
+/**
+ * Day-to-Day Antigravity-Replacement 4-way S1/S2 Router Cartridge (`oa.zealot.route-agy.v2.zct1`).
+ * Trained on the 359-chat (`2,666`-turn) `agy-daytoday-v2` corpus (`S1_LOCAL_FAST`,
+ * `S1_SURVEY_THEN_S2_NEON`, `S2_CARBON_DEEP`, `S2_MULTI_WORKTREE_EPIC`) using orthogonal
+ * `Null(U_benign)` projection (`r=16`, `L04..L14`).
+ */
+export const ZEALOT_ROUTE_AGY_V2_GCS_URL =
+  "gs://openagentsgemini-psionic-ergo-us/zealot-v1/agy-daytoday-v2/models/oa.zealot.route-agy.v2.zct1" as const;
+
+export const ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC: ZealotPinnedCartridgeSpec = {
+  id: "oa.zealot.route-agy.v2",
+  fileName: "oa.zealot.route-agy.v2.zct1",
+  expectedBytes: 1_751_040,
+  sha256: "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e",
+};
+
+export const ZEALOT_ROUTE_AGY_CARTRIDGE_CATALOG: readonly ZealotPinnedCartridgeSpec[] = [
+  ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC,
+];

@@ -47,7 +47,8 @@ function parseCliArgs(argv) {
     outFile: null,
     resume: false,
     effort: null,
-    hybrid: false
+    hybrid: false,
+    profile: null
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -58,6 +59,7 @@ function parseCliArgs(argv) {
     else if (a === "--timeout" && argv[i + 1]) opts.timeoutSec = Number.parseInt(argv[++i], 10) || 210
     else if (a === "--out" && argv[i + 1]) opts.outFile = argv[++i]
     else if (a === "--effort" && argv[i + 1]) opts.effort = argv[++i]
+    else if (a === "--profile" && argv[i + 1]) opts.profile = argv[++i]
     else if (a === "--hybrid") opts.hybrid = true
     else if (a === "--resume") opts.resume = true
   }
@@ -381,7 +383,8 @@ function runOneTask(task, opts) {
       env: {
         ...process.env,
         SSH_CONNECTION: "1",
-        OA_DRAGOON_BASE_URL: process.env.OA_DRAGOON_BASE_URL || "http://127.0.0.1:8095"
+        OA_DRAGOON_BASE_URL: process.env.OA_DRAGOON_BASE_URL || "http://127.0.0.1:8095",
+        ...(opts.profile ? { OA_DAYTODAY_PROFILE: opts.profile } : {})
       }
     })
 
@@ -444,6 +447,7 @@ function summarize(results, opts) {
     generatedAt: new Date().toISOString(),
     model: opts.model,
     effort: opts.effort ?? "default",
+    ...(opts.profile ? { daytodayProfile: opts.profile } : {}),
     pricingPolicy: "published_vendor_ga_list_rates_only",
     passed,
     total,

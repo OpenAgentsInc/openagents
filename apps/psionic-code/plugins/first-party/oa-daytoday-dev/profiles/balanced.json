@@ -1,0 +1,155 @@
+{
+  "schema": "openagents.decision.settings.v1",
+  "version": 1,
+  "modelIdentity": "oa.zealot.route-agy.v2@c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e",
+  "questionSetDigest": "1cbd50d4e9cb3b56dfdf16a7bc6fb7b3b75b847ede548973109a42fbb4323988",
+  "datasetRev": "agy-daytoday-v2@359chats-2666turns",
+  "optimizer": "reanchor_coord_cv.v1",
+  "metric": "expected_loss:fp=1.6,fn=2.2",
+  "settings": {
+    "daytoday.escalate_s2": {
+      "threshold": 0.42
+    },
+    "daytoday.route_4way": {
+      "weights": {
+        "S1_LOCAL_FAST": 0.1251283794913693,
+        "S1_SURVEY_THEN_S2_NEON": 0.6796006042899598,
+        "S2_CARBON_DEEP": 1,
+        "S2_MULTI_WORKTREE_EPIC": 1.05
+      }
+    }
+  },
+  "cvSummary": {
+    "folds": 5,
+    "groups": 355,
+    "examples": 2547,
+    "trainBefore": -1.1193561052218297,
+    "trainAfter": -0.23117393011385948,
+    "cvBefore": -1.1193561052218297,
+    "cvAfter": -0.23117393011385948,
+    "acceptedSteps": 1,
+    "totalSteps": 1,
+    "steps": [
+      {
+        "setting": "daytoday.escalate_s2",
+        "coordinate": "threshold",
+        "before": {
+          "threshold": 0.5
+        },
+        "proposed": {
+          "threshold": 0.08943638575557046
+        },
+        "candidates": 40,
+        "trainBefore": -1.1193561052218297,
+        "trainAfter": -0.23117393011385948,
+        "heldOut": {
+          "folds": 5,
+          "before": -1.1193561052218297,
+          "after": -0.23117393011385948,
+          "passed": true,
+          "perFold": [
+            {
+              "fold": 0,
+              "examples": 537,
+              "chosen": 0.08943638575557046,
+              "before": -1.1340782122905029,
+              "after": -0.21452513966480447
+            },
+            {
+              "fold": 1,
+              "examples": 573,
+              "chosen": 0.08943638575557046,
+              "before": -1.1560209424083772,
+              "after": -0.2094240837696335
+            },
+            {
+              "fold": 2,
+              "examples": 522,
+              "chosen": 0.08943638575557046,
+              "before": -1.1256704980842913,
+              "after": -0.20842911877394638
+            },
+            {
+              "fold": 3,
+              "examples": 526,
+              "chosen": 0.0894713618898384,
+              "before": -1.1414448669201522,
+              "after": -0.2707224334600761
+            },
+            {
+              "fold": 4,
+              "examples": 389,
+              "chosen": 0.08943638575557046,
+              "before": -1.0066838046272495,
+              "after": -0.26323907455012857
+            }
+          ]
+        },
+        "accepted": true,
+        "why": "accepted: better on training and on the held-out check"
+      }
+    ]
+  },
+  "bootstrapCi": {
+    "examples": 2547,
+    "tasks": 355,
+    "resamples": 250,
+    "seed": 42,
+    "before": {
+      "score": -1.1193561052218297,
+      "interval": [
+        -1.1643916913946588,
+        -1.0730208743599843
+      ],
+      "tally": {
+        "examples": 2547,
+        "correct": 1205,
+        "truePositive": 1006,
+        "falsePositive": 169,
+        "falseNegative": 1173,
+        "trueNegative": 199
+      },
+      "precision": 0.8561702127659574,
+      "precisionWilson": [
+        0.8349439496672789,
+        0.875075191360667
+      ],
+      "recall": 0.4616796695731987,
+      "recallWilson": [
+        0.440833448555916,
+        0.48266076614063647
+      ]
+    },
+    "after": {
+      "score": -0.23117393011385948,
+      "interval": [
+        -0.254575986565911,
+        -0.20129622569576822
+      ],
+      "tally": {
+        "examples": 2547,
+        "correct": 2179,
+        "truePositive": 2179,
+        "falsePositive": 368,
+        "falseNegative": 0,
+        "trueNegative": 0
+      },
+      "precision": 0.8555162936788379,
+      "precisionWilson": [
+        0.8413267704538276,
+        0.8686350320477132
+      ],
+      "recall": 1,
+      "recallWilson": [
+        0.998240156743784,
+        1
+      ]
+    },
+    "difference": 0.8881821751079703,
+    "differenceInterval": [
+      0.8338108882521491,
+      0.9436741088915003
+    ]
+  },
+  "artifactDigest": "ed7904bb2445c090a87a4362d9ebaf9913eb173f37a95fd72248150ea816c464"
+}

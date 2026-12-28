@@ -1,0 +1,38 @@
+{
+  "assertions": [
+    {
+      "id": "daytoday-status-default-balanced",
+      "toolName": "daytoday_status",
+      "args": {},
+      "expectedSubset": {
+        "ok": true,
+        "configuredProfile": "balanced",
+        "effectiveProfile": "balanced",
+        "pricingPolicy": "published_vendor_ga_list_only"
+      }
+    },
+    {
+      "id": "daytoday-set-max-speed",
+      "toolName": "daytoday_set_profile",
+      "args": { "profile": "max-speed", "budgetUsd": 50 },
+      "expectedSubset": {
+        "ok": true,
+        "configuredProfile": "max-speed",
+        "effectiveProfile": "max-speed",
+        "budgetUsd": 50
+      }
+    },
+    {
+      "id": "daytoday-reject-invalid-profile",
+      "toolName": "daytoday_set_profile",
+      "args": { "profile": "turbo-unlimited" },
+      "expectError": true
+    },
+    {
+      "id": "daytoday-reject-excess-advisory-budget",
+      "toolName": "daytoday_set_profile",
+      "args": { "profile": "max-speed", "budgetUsd": 9999 },
+      "expectError": true
+    }
+  ]
+}

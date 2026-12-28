@@ -32,6 +32,10 @@ _Static_assert(sizeof(cui3d_onboarding_pop_result_t) == 16, "cui3d_onboarding_po
 _Static_assert(sizeof(coax_t_Ui3dOnboardingPopResult) == 16, "coax_t_Ui3dOnboardingPopResult == 16 B");
 _Static_assert(offsetof(cui3d_onboarding_pop_result_t, highlight_anim) == offsetof(coax_t_Ui3dOnboardingPopResult, highlight_anim), "Ui3dOnboardingPopResult.highlight_anim offset");
 
+_Static_assert(sizeof(cui3d_daytoday_budget_eval_t) == 16, "cui3d_daytoday_budget_eval_t == 16 B");
+_Static_assert(sizeof(coax_t_Ui3dDayToDayBudgetEval) == 16, "coax_t_Ui3dDayToDayBudgetEval == 16 B");
+_Static_assert(offsetof(cui3d_daytoday_budget_eval_t, auto_conserved) == offsetof(coax_t_Ui3dDayToDayBudgetEval, auto_conserved), "Ui3dDayToDayBudgetEval.auto_conserved offset");
+
 _Static_assert(sizeof(cui3d_history_stack_t) == 264, "cui3d_history_stack_t == 264 B");
 _Static_assert(sizeof(coax_t_Ui3dHistoryStack) == 264, "coax_t_Ui3dHistoryStack == 264 B");
 _Static_assert(offsetof(cui3d_history_stack_t, count) == offsetof(coax_t_Ui3dHistoryStack, count), "Ui3dHistoryStack.count offset");
@@ -499,6 +503,23 @@ cui3d_onboarding_pop_result_t cui3d_desktop_bridge_onboarding_pop_step(
 
 float cui3d_desktop_bridge_onboarding_progress_fraction(uint32_t done_count, uint32_t loading_count, uint32_t total_phases) {
     return cui3d_desktop_onboarding_progress_fraction(done_count, loading_count, total_phases);
+}
+
+uint32_t cui3d_desktop_bridge_daytoday_cycle_profile(uint32_t profile) {
+    return cui3d_desktop_daytoday_cycle_profile(profile);
+}
+
+cui3d_daytoday_budget_eval_t cui3d_desktop_bridge_daytoday_eval_budget(
+    uint64_t spent_usd_micros,
+    uint64_t cap_usd_micros,
+    uint32_t requested_profile
+) {
+    coax_t_Ui3dDayToDayBudgetEval r = cui3d_desktop_daytoday_eval_budget(
+        spent_usd_micros, cap_usd_micros, requested_profile
+    );
+    cui3d_daytoday_budget_eval_t out;
+    memcpy(&out, &r, sizeof(out));
+    return out;
 }
 
 // ---- Wave C12 (#15118): Pure-GPU Left Sidebar Ergonomics Bridge ----

@@ -514,7 +514,8 @@ function scanAndValidateNativeBundleFiles(
     ...(verifiedSlots.cliShims.length > 0 ? { cliShims: verifiedSlots.cliShims } : {}),
     ...(verifiedSlots.mods.length > 0 ? { mods: verifiedSlots.mods } : {}),
     ...(caps.uiApps.length > 0 ? { uiApps: caps.uiApps } : {}),
-    ...(verifiedSlots.evalSuites.length > 0 ? { evalSuites: verifiedSlots.evalSuites } : {})
+    ...(verifiedSlots.evalSuites.length > 0 ? { evalSuites: verifiedSlots.evalSuites } : {}),
+    ...(caps.agentProfile !== undefined ? { agentProfile: caps.agentProfile } : {})
   }
   const recomputedTokens =
     manifest.startupEstimatedTokens > 0

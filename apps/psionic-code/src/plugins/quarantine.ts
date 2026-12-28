@@ -393,6 +393,9 @@ export function filterExecutableCapabilitiesByQuarantine(
     commands: snapshot.capabilities.commands,
     agents: snapshot.capabilities.agents,
     evalSuites: snapshot.capabilities.evalSuites,
+    ...(snapshot.capabilities.agentProfile !== undefined
+      ? { agentProfile: snapshot.capabilities.agentProfile }
+      : {}),
     uiApps: snapshot.capabilities.uiApps,
     lspServers: snapshot.capabilities.lspServers,
     hooks: snapshot.capabilities.hooks.filter(

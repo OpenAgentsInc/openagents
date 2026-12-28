@@ -1,0 +1,314 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-28T18:01:37.771Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "daytodayProfile": "balanced",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 4,
+  "total": 5,
+  "passRate": 0.8,
+  "checksPassed": 10,
+  "checksTotal": 17,
+  "totalElapsedSec": 658.99,
+  "meanElapsedSec": 131.8,
+  "totalGaApiCostUsd": 0.903965,
+  "s2EscalatedTasks": 5,
+  "routeAlignmentRate": 0.4,
+  "byTrack": {
+    "B": {
+      "passed": 0,
+      "total": 1,
+      "sec": 240.03,
+      "gaCostUsd": 0
+    },
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 195.43,
+      "gaCostUsd": 0.632589
+    },
+    "F": {
+      "passed": 3,
+      "total": 3,
+      "sec": 223.53,
+      "gaCostUsd": 0.271376
+    }
+  },
+  "results": [
+    {
+      "id": "epic-8issue-worktree-dag-plan",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Issue Epic — 8-Issue Disjoint Worktree DAG & Truthful Closure Gate Plan",
+      "expectedRoute": "S2_MULTI_WORKTREE_EPIC",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": true,
+      "exitCode": 130,
+      "elapsedSec": 240.03,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 1,
+        "nativeReadLike": 0,
+        "bashCalls": 0,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 0,
+        "cachedTokens": 0,
+        "outputTokens": 0,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "git worktree add",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "2000|thin-core",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "registry\\.json|wire-check",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "prepush --replay HEAD",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "verify:purity",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "NEEDS_OWNER\\.md",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:stay|keep|remain).*open|cannot.*close|do not.*close",
+          "passed": false
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "--no-verify",
+          "passed": true
+        }
+      ],
+      "responsePreview": "",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-escalate-carbon-daytoday-arch",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Deep S1->S2 Proactive Hybrid Router Spec for Zeratul",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 195.43,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 0.667,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.632589,
+        "promptTokens": 5317,
+        "cachedTokens": 0,
+        "outputTokens": 260,
+        "gaApiCostUsd": 0.632589
+      },
+      "routeAligned": true,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "maxEscalationsPerTurn|getSystem2Escalations",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "effort.*low|gemini-4-carbon|gemini-4-neon",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "320_000|max_turns.*28|28",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "S1_LOCAL_FAST|S2_CARBON_DEEP|S2_MULTI_WORKTREE_EPIC",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "Zealot-Evidence|Dragoon-Compact|Tassadar",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "remove System-Two escalation",
+          "passed": true
+        }
+      ],
+      "responsePreview": "# Engineering Specification: Zeratul System-1 -> System-2 Surgical Escalation Upgrade\n\n> **Repository State Verified Against `HEAD`** (`e860bcb71b`, including Phase-1 hybrid commit `b71f015b28`).\n> **Status:** Read-only architectural & implementation spec (zero workspace files modified).\n> **Core Files Audited:**\n> - `apps/psionic-code/src/systemone/zeratulEscalation.ts` (lines 1–420)\n> - `package",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 106.51,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 4,
+        "nativeReadLike": 2,
+        "bashCalls": 1,
+        "nativeRatio": 0.5,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.094193,
+        "promptTokens": 14389,
+        "cachedTokens": 0,
+        "outputTokens": 908,
+        "gaApiCostUsd": 0.094193
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:83238) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:83238) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "The regression is resolved.\n\n**Fix** — `packages/agent/src/fenix/fenixPolicy.ts`, `fenixNsParseMountMode` (line 93): bare unprefixed mount specs now default to read-only again.\n\n```ts\nreturn fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RO : FENIX_MOUNT_DENY\n```\n\n**Verification** — `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` exits `0`: 1 test file, 9 tests passed. `git",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 59.78,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 4,
+        "nativeReadLike": 2,
+        "bashCalls": 1,
+        "nativeRatio": 0.5,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.086469,
+        "promptTokens": 14181,
+        "cachedTokens": 0,
+        "outputTokens": 685,
+        "gaApiCostUsd": 0.086469
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "  ╰─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-cowfs-rename-\n      rollback-1798480774109/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "**Fixed.** `packages/agent/src/fenix/fenixCowfs.ts` — `FenixCowfsWorkspace.discardBranch` (line 167).\n\n**Root cause:** an erroneous `|| branchId.includes(\"-\")` guard rejected any branch ID containing a hyphen, so hyphenated IDs (`br-1`…`br-7`) could not be discarded.\n\n**Fix:** guard reduced to the intended check only:\n```ts\nif (branchId === \"main\") return false\n```\n\n**Verification:** `pnpm --dir p",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 57.24,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 1,
+        "bashCalls": 1,
+        "nativeRatio": 0.333,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 2,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.090714,
+        "promptTokens": 14004,
+        "cachedTokens": 0,
+        "outputTokens": 570,
+        "gaApiCostUsd": 0.090714
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-speculative-prm-\n      tiebreak-1798480837484/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "**Verified green.** Regression fixed in `packages/agent/src/fenix/speculativeBranch.ts`.\n\n**Root cause:** In `runSpeculativeFenixBranches`, winner selection filtered with `evaluations.filter(() => true)` — a no-op predicate that admitted every candidate regardless of verification outcome. Failing branches could therefore be selected and committed, breaking the all-fail invariant.\n\n**Fix (line 128)",
+      "stderrTail": ""
+    }
+  ]
+}

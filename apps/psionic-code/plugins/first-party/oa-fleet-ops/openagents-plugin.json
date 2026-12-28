@@ -1,0 +1,73 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-fleet-ops",
+  "namespace": "psionic",
+  "name": "oa-fleet-ops",
+  "version": "1.0.0",
+  "description": "Safe Ironwood TPU, GCS, and Tailnet Mira operations (/fleet, /tpu-status, /mira) enforcing CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops, SSH_CONNECTION=1, oa-gpu-lease, and fail-closed #14680 prod-VM protection.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 278,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "fleet-ops",
+        "path": "skills/fleet-ops/SKILL.md",
+        "estimatedTokens": 195
+      }
+    ],
+    "commands": [
+      {
+        "id": "fleet",
+        "path": "commands/fleet.md"
+      },
+      {
+        "id": "tpu-status",
+        "path": "commands/tpu-status.md"
+      },
+      {
+        "id": "mira",
+        "path": "commands/mira.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "fleet-ops-mod",
+        "entry": "mods/index.js",
+        "sha256": "c44e830854c2bf0fa6b3fee05e7a266c2106cef64c45499bd800c052f9f4d911"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "f5d5c1f1081a0efa3e7c0b51a3dff0df20add648d347e6257580b215202a5da4"
+      }
+    ],
+    "agentProfile": {
+      "id": "fleet-ops",
+      "defaultProfile": "balanced",
+      "recommendedBudgetUsdMicros": 15000000,
+      "recommendedPerTaskCapUsdMicros": 3000000,
+      "maxConcurrency": 2,
+      "maxFixIterationsPerTask": 3,
+      "delegationDefaults": {
+        "easyHarness": "psionic-local",
+        "standardHarness": "psionic-local",
+        "escalateHarness": "psionic-cloud",
+        "deepEscalateHarness": "psionic-cloud"
+      },
+      "cartridgeRef": {
+        "id": "oa.zealot.route-agy.v2",
+        "sha256": "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"
+      }
+    }
+  }
+}

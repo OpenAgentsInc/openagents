@@ -197,8 +197,51 @@ dw_plugin_bit_for_id :: (buf: [] const u8, off: int, slen: int) -> u32 #effects(
   if dw_contains_str(buf, off, slen, "core-session-commands") { return UI3D_PLUG_CORE_SESSION; }
   if dw_contains_str(buf, off, slen, "core-coding-harness") { return UI3D_PLUG_CORE_HARNESS; }
   if dw_contains_str(buf, off, slen, "core-filesystem") { return UI3D_PLUG_CORE_FS; }
-  if dw_contains_str(buf, off, slen, "daytoday") { return UI3D_PLUG_DAYTODAY; }
+  if dw_contains_str(buf, off, slen, "oa-daytoday-dev") || dw_contains_str(buf, off, slen, "daytoday") { return UI3D_PLUG_DAYTODAY; }
+  if dw_contains_str(buf, off, slen, "oa-issue-closer") { return UI3D_PLUG_ISSUE_CLOSER; }
+  if dw_contains_str(buf, off, slen, "oa-chat-forensics") { return UI3D_PLUG_CHAT_FORENSICS; }
+  if dw_contains_str(buf, off, slen, "oa-fleet-ops") { return UI3D_PLUG_FLEET_OPS; }
   return 0;
+}
+
+// Extracts `key=12.345678` decimal USD amount from a space-separated `SystemOneNotice` summary into integer USD-micros.
+dw_parse_kv_usd_micros :: (buf: [] const u8, off: int, slen: int, key: string, default_val: u32) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  klen := key.count;
+  if klen <= 0 || slen <= klen + 1 || off < 0 || off + slen > buf.count {
+    return default_val;
+  }
+  end_pos := off + slen;
+  limit := end_pos - klen;
+  for pos: off..<limit {
+    if buf[pos + klen] == '=' && dw_bytes_eq_str(buf, pos, klen, key) {
+      if pos > off && buf[pos - 1] != ' ' && buf[pos - 1] != '"' {
+        continue;
+      }
+      cur := pos + klen + 1;
+      if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' {
+        return default_val;
+      }
+      dollars: u32 = 0;
+      for d: 0..<6 {
+        if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' { break; }
+        dollars = dollars * 10 + cast(u32)(buf[cur] - '0');
+        cur = cur + 1;
+      }
+      frac: u32 = 0;
+      scale: u32 = 100000;
+      if cur < end_pos && buf[cur] == '.' {
+        cur = cur + 1;
+        for f: 0..<6 {
+          if cur >= end_pos || buf[cur] < '0' || buf[cur] > '9' { break; }
+          frac = frac + cast(u32)(buf[cur] - '0') * scale;
+          scale = scale / 10;
+          cur = cur + 1;
+        }
+      }
+      return dollars * 1000000 + frac;
+    }
+  }
+  return default_val;
 }
 
 // Appends streaming text delta into the latest assistant/thinking message (coalescing bursts!).
@@ -275,13 +318,56 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     return;
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "zeratul:escalate") {
-    st[0].active_backend = 1;
+    st[0].active_backend = ifx dw_contains_str(bytes, 0, n, "carbon") then 2 else 1;
     st[0].s2_escalations = st[0].s2_escalations + 1;
     return;
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "zeratul:escalate_done") {
     st[0].active_backend = 0;
     return;
+  }
+  // Real daemon `turn_event` carrying `SystemOneNotice` (`component: "zeratul:escalate"` / `"zeratul:escalate_done"`)
+  comp := dw_find_json_str(bytes, 0, n, "component");
+  if comp.found != 0 {
+    c_off := cast(int)comp.off;
+    c_len := cast(int)comp.len;
+    sum_sp := dw_find_json_str(bytes, 0, n, "summary");
+    if dw_bytes_eq_str(bytes, c_off, c_len, "zeratul:escalate") {
+      is_carbon := sum_sp.found != 0 && dw_contains_str(bytes, cast(int)sum_sp.off, cast(int)sum_sp.len, "carbon");
+      st[0].active_backend = ifx is_carbon then 2 else 1;
+      st[0].s2_escalations = st[0].s2_escalations + 1;
+      return;
+    }
+    if dw_bytes_eq_str(bytes, c_off, c_len, "zeratul:escalate_done") {
+      if sum_sp.found != 0 && sum_sp.len > 0 {
+        s_off := cast(int)sum_sp.off;
+        s_len := cast(int)sum_sp.len;
+        is_carbon := dw_contains_str(bytes, s_off, s_len, "carbon");
+        st[0].active_backend = ifx is_carbon then 2 else 1;
+        sess_u := dw_parse_kv_usd_micros(bytes, s_off, s_len, "session_usd", st[0].ga_cost_micros);
+        if sess_u > st[0].ga_cost_micros {
+          st[0].ga_cost_micros = sess_u;
+        } else {
+          delta_u := dw_parse_kv_usd_micros(bytes, s_off, s_len, "usd", 0);
+          if delta_u > 0 && sess_u == st[0].ga_cost_micros {
+            st[0].ga_cost_micros = st[0].ga_cost_micros + delta_u;
+          }
+        }
+        if dw_contains_str(bytes, s_off, s_len, "profile=frugal") {
+          st[0].profile_code = UI3D_PROFILE_FRUGAL;
+        } else if dw_contains_str(bytes, s_off, s_len, "profile=max-speed") {
+          st[0].profile_code = UI3D_PROFILE_MAX_SPEED;
+        }
+        t_neon := [21]u8.['E','s','c','a','l','a','t','e','d',' ','S','1',' ','-','>',' ','N','e','o','n',' '];
+        t_carb := [22]u8.['E','s','c','a','l','a','t','e','d',' ','S','1',' ','-','>',' ','C','a','r','b','o','n'];
+        if is_carbon {
+          _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, t_carb[..], bytes[s_off..<s_off + s_len], 0, 0, 0);
+        } else {
+          _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, t_neon[0..<20], bytes[s_off..<s_off + s_len], 0, 0, 0);
+        }
+      }
+      return;
+    }
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") || dw_bytes_eq_str(bytes, e_off, e_len, "ApprovalRequested") {
     st[0].approval_pending = 1;
@@ -645,4 +731,12 @@ cui3d_app_push_daemon_bytes :: (
   for i: 0..<fj.count { bf[i] = fj[i]; }
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_FENIX_JSON, bf[0..<fj.count]);
   #assert st[0].fenix_dirty == 1 && st[0].fenix_added_count == 1 && st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_DIFF;
+
+  // 6. Real daemon SystemOneNotice zeratul:escalate + zeratul:escalate_done parses published GA USD-micros & appends handoff row
+  en := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"SystemOneNotice\",\"component\":\"zeratul:escalate_done\",\"summary\":\"ok=true model=google/gemini-4-neon usd=0.290000 session_usd=0.290000 cap_usd=25.00 profile=balanced band=OK duration_ms=1420\"}}";
+  ben: [256]u8;
+  for i: 0..<en.count { ben[i] = en[i]; }
+  prev_msgs := st[0].msg_count;
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, ben[0..<en.count]);
+  #assert st[0].ga_cost_micros == 290000 && st[0].active_backend == 1 && st[0].msg_count == prev_msgs + 1;
 }

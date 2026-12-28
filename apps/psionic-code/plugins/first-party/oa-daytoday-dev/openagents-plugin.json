@@ -1,0 +1,65 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-daytoday-dev",
+  "namespace": "psionic",
+  "name": "oa-daytoday-dev",
+  "version": "1.0.0",
+  "description": "Optional Day-to-Day Zeratul hybrid dev mode with $0 ReAnchor profiles (Frugal, Balanced, Max-Speed) over oa.zealot.route-agy.v2 and published-GA RunBudgetLedger accounting.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 236,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "daytoday",
+        "path": "skills/daytoday/SKILL.md",
+        "estimatedTokens": 180
+      }
+    ],
+    "commands": [
+      {
+        "id": "daytoday",
+        "path": "commands/daytoday.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "daytoday-dev-mod",
+        "entry": "mods/index.js",
+        "sha256": "49fd56fc35d5949573635128160739b990f3347c87956f5d7e7f7e4f13953e48"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "5509b0d88daba44b690c49ac9f863aaace2b5412209f366f2e9513942b508c65"
+      }
+    ],
+    "agentProfile": {
+      "id": "daytoday-dev",
+      "defaultProfile": "balanced",
+      "recommendedBudgetUsdMicros": 25000000,
+      "recommendedPerTaskCapUsdMicros": 6000000,
+      "maxConcurrency": 4,
+      "maxFixIterationsPerTask": 3,
+      "delegationDefaults": {
+        "easyHarness": "psionic-local",
+        "standardHarness": "psionic-local",
+        "escalateHarness": "psionic-cloud",
+        "deepEscalateHarness": "psionic-cloud"
+      },
+      "cartridgeRef": {
+        "id": "oa.zealot.route-agy.v2",
+        "sha256": "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"
+      }
+    }
+  }
+}

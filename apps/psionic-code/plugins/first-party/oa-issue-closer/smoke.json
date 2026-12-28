@@ -1,0 +1,24 @@
+{
+  "smoke_args": {
+    "issue_plan_dag": {
+      "budgetUsd": 100,
+      "maxConcurrency": 4,
+      "issues": [
+        { "number": 15101, "title": "Fix parser edge case", "files": ["packages/shared/src/parser.ts"] },
+        { "number": 15102, "title": "Add desktop chip", "files": ["apps/psionic-desktop/macos/Sources/Chip.swift"] }
+      ]
+    },
+    "issue_verify_closure_gate": {
+      "issueNumber": 15101,
+      "prepushPassed": true,
+      "acceptanceBoxes": [
+        {
+          "criterion": "Unit tests pass",
+          "command": "pnpm --dir packages/shared test",
+          "output": "24 passed (24)",
+          "passed": true
+        }
+      ]
+    }
+  }
+}

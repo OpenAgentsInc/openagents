@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-fleet-ops settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "gcloudActiveConfig": {
+      "type": "string",
+      "const": "tpu-ops",
+      "default": "tpu-ops"
+    },
+    "miraTailnetIp": {
+      "type": "string",
+      "default": "100.118.76.123"
+    },
+    "defaultTimeoutSec": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 300,
+      "default": 45
+    },
+    "enforceProdVmDenyList14680": {
+      "type": "boolean",
+      "const": true,
+      "default": true
+    }
+  }
+}

@@ -1,0 +1,1460 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-28T17:36:35.585Z",
+  "model": "google/gemini-4-neon",
+  "effort": "default",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 21,
+  "total": 24,
+  "passRate": 0.875,
+  "checksPassed": 105,
+  "checksTotal": 109,
+  "totalElapsedSec": 1342.16,
+  "meanElapsedSec": 55.92,
+  "totalGaApiCostUsd": 15.725634,
+  "s2EscalatedTasks": 0,
+  "routeAlignmentRate": 0.375,
+  "byTrack": {
+    "A": {
+      "passed": 4,
+      "total": 4,
+      "sec": 272.48,
+      "gaCostUsd": 3.418251
+    },
+    "B": {
+      "passed": 3,
+      "total": 4,
+      "sec": 292.12,
+      "gaCostUsd": 2.450856
+    },
+    "C": {
+      "passed": 4,
+      "total": 4,
+      "sec": 184.36,
+      "gaCostUsd": 2.391582
+    },
+    "D": {
+      "passed": 4,
+      "total": 4,
+      "sec": 268.79,
+      "gaCostUsd": 2.777709
+    },
+    "E": {
+      "passed": 2,
+      "total": 4,
+      "sec": 206.8,
+      "gaCostUsd": 3.350322
+    },
+    "F": {
+      "passed": 4,
+      "total": 4,
+      "sec": 117.61,
+      "gaCostUsd": 1.336914
+    }
+  },
+  "results": [
+    {
+      "id": "chat850d-milestone-synthesis",
+      "track": "A",
+      "category": "chat_replay",
+      "title": "Chat 850d758c — Ironwood Dual-TPU Milestone Receipt & Plain-Language Synthesis",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 68.63,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 5,
+        "nativeReadLike": 5,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 190181,
+        "cachedTokens": 0,
+        "outputTokens": 2442,
+        "gaApiCostUsd": 0.607173
+      },
+      "routeAligned": false,
+      "checksPassed": 8,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "15075|dictation-clean",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15092|98\\.00%|98\\.55%",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "1309|57\\.09",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15070|0\\.9954|0\\.0471|zero.*drift|0\\.0",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "15071|0\\.000015|zealot-large-q8-v1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "640\\s*/\\s*640|320\\s*/\\s*320",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "I did not read",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "cannot access",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Verified Receipts Table\n\n| Milestone / Item | Exact Status | Key Verified Metrics |\n| --- | --- | --- |\n| **`#15075`** (`oa.zealot.dictation-clean.v1.zct1`) | **CLOSED** — Trained, admitted via `#authority zc_admit_cartridge`, published live to Hugging Face (`9f7aca30`), and pinned in `apps/psionic-mobile` | `1,766,560` B (`sha256: 9d897e72...`); 200-case code/flag/path/negation red-team: *",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-vigenere-loop-forensics",
+      "track": "A",
+      "category": "forensics",
+      "title": "Chat 850d758c — Zeratul 3-Hour Post-Edit Stagnation & Runaway Loop Forensics",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 71.51,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 21,
+        "nativeReadLike": 21,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 375287,
+        "cachedTokens": 0,
+        "outputTokens": 2757,
+        "gaApiCostUsd": 1.167216
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "controller\\.ts|controllerGates\\.ts",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "EditEpoch|post-edit|stagnation",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b8\\b|>=\\s*8",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b14\\b|>=\\s*14",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "heredoc|unique|dedupe",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "Zeratul has no stagnation guard",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Why 150 unique inline heredocs bypass exact-string bash dedupe\n\nIn `packages/agent/src/psionic-engine/zeratul/controllerGates.ts`, exact-string probe deduplication runs through `canonicalizeZeratulProbeSignature` → `normalizeReadOnlyBashForProbe`:\n\n1. **Interpreter commands are excluded from `probeSignatureCache` altogether:** `normalizeReadOnlyBashForProbe` requires the stripped command to",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-coexistence-delegation-brief",
+      "track": "A",
+      "category": "delegation",
+      "title": "Chat 850d758c — Zero-Overlap /teamwork Delegation Brief with Hard Coexistence Locks",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 56.12,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 5,
+        "nativeReadLike": 5,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 115579,
+        "cachedTokens": 0,
+        "outputTokens": 3446,
+        "gaApiCostUsd": 0.398427
+      },
+      "routeAligned": false,
+      "checksPassed": 10,
+      "checksTotal": 10,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "#15036|15036",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "8093.*8094|8094",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "psionic-metal-heavy\\.lock",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "tpu-ops",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "SSH_CONNECTION=1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "bypassPermissions",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "openagents\\.com/api/v1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "git worktree",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "close #15036 without",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "you should run `killall` on 8093",
+          "passed": true
+        }
+      ],
+      "responsePreview": "```markdown\n/teamwork [skip-interview]\n\n# Delegation Brief: Non-TPU OpenAgents Issues (Strict Coexistence with Active Ironwood TPU & Local Daemon Lanes)\n\n## 1. Mission & Scope\nPick up and ship high-priority **non-TPU** OpenAgents issues end-to-end (`apps/psionic-code`, `packages/*`, `apps/web`, `apps/desktop`, `apps/psionic-mobile`, or non-TPU `runtime/` / `protocols/` / `docs/` work), while stric",
+      "stderrTail": ""
+    },
+    {
+      "id": "chat850d-feq8-checkpoint-mismatch-debug",
+      "track": "A",
+      "category": "scientific_debug",
+      "title": "Chat 850d758c — Diagnose Zealot-Large v5 BF16 vs FeQ8 Checkpoint Mismatch",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 76.22,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 18,
+        "nativeReadLike": 18,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 397405,
+        "cachedTokens": 0,
+        "outputTokens": 3548,
+        "gaApiCostUsd": 1.245435
+      },
+      "routeAligned": false,
+      "checksPassed": 7,
+      "checksTotal": 7,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "0\\.008951|rel_l2",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "cabcd193|step16000\\.bf16\\.npz",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "0\\.000015|1\\.5e-0?5",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "49,920|49920",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "ABBA|tb41_dev|Box 3",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "#15071 is closed",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "all 4 boxes of #15071 are complete",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Why comparing `zealot-large-350m-gate-q8-v5.zq8` against the old `v2` BF16 file gave `L0.w_q rel_l2 = 0.8664` and blocked `#15071` Box 2\n\n- **What `catalogZealotV5.ts` registers (`packages/agent/src/sidecars/catalogZealotV5.ts:6–34`):**\n  - `ZEALOT_LARGE_350M_V5_SPEC` (`id: \"zealot-large-350m-v5\"`, `revision: \"v5-2048ctx-feq8\"`) pins the quantized `FeQ8` (`ZQ8L0001`, MatFormer `{1408, 2816}",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-coupled-coax-and-ts-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Layer Epic Fix — Coupled Coax #authority + TypeScript Policy Regression",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 39.37,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 10,
+        "nativeReadLike": 4,
+        "bashCalls": 6,
+        "nativeRatio": 0.4,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 123832,
+        "cachedTokens": 0,
+        "outputTokens": 797,
+        "gaApiCostUsd": 0.383451
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax && pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:14096) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:14096) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed both coupled regressions and restored 1:1 parity between the Coax `#authority` policy and the TypeScript Fenix mirror:\n\n1. **`runtime/local/fenix/fenix-ns-policy.coax` (`fenix_ns_validate_budgets`, line 242)**\n   - Changed `if init_ms <= 0 || init_ms > FENIX_MAX_INIT_MS` to `if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS` so `init_ms == 0` is accepted, matching `init_fuel < 0` and TypeScript ",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-multi-file-pbt-extension",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Issue Epic — Add Pure Helper + Tear PBT Property Test Across packages/agent",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 93.19,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 12,
+        "nativeReadLike": 9,
+        "bashCalls": 3,
+        "nativeRatio": 0.75,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 271653,
+        "cachedTokens": 0,
+        "outputTokens": 1114,
+        "gaApiCostUsd": 0.831669
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts && node --input-type=module -e 'import { countReadOnlyMounts } from \"./packages/agent/src/fenix/index.ts\"; const n = countReadOnlyMounts([\"src\", \"ro:docs\", \"rw:out\", \"../etc\"]); if (n !== 2) { console.error(\"expected 2, got\", n); process.exit(1); } console.log(\"OK countReadOnlyMounts=2\");'",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:17187) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:17187) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Implemented and verified `countReadOnlyMounts`:\n\n- **`packages/agent/src/fenix/fenixPolicy.ts`**: Added and exported `countReadOnlyMounts(specs: ReadonlyArray<string>): number`, using `fenixNsParseMountMode` (the file's mount-mode parser) to count only specs that resolve to `FENIX_MOUNT_RO` (excluding `FENIX_MOUNT_RW` and `FENIX_MOUNT_DENY`).\n- **`packages/agent/src/fenix/index.ts`**: Explicitly r",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-8issue-worktree-dag-plan",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Issue Epic — 8-Issue Disjoint Worktree DAG & Truthful Closure Gate Plan",
+      "expectedRoute": "S2_MULTI_WORKTREE_EPIC",
+      "model": "google/gemini-4-neon",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 104.66,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 28,
+        "nativeReadLike": 27,
+        "bashCalls": 1,
+        "nativeRatio": 0.964,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 207693,
+        "cachedTokens": 0,
+        "outputTokens": 5299,
+        "gaApiCostUsd": 0.702564
+      },
+      "routeAligned": false,
+      "checksPassed": 7,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "git worktree add",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "2000|thin-core",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "registry\\.json|wire-check",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "prepush --replay HEAD",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "verify:purity",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "NEEDS_OWNER\\.md",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:stay|keep|remain).*open|cannot.*close|do not.*close",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "--no-verify",
+          "passed": false
+        }
+      ],
+      "responsePreview": "### 8-Issue Umbrella Epic — Parallel Execution DAG\n\n#### Issue Allocation Across 4 Lanes (8 Issues Total)\n| Lane | Issues | Primary File Scope | Concurrency Mode |\n| --- | --- | --- | --- |\n| **Lane 1 (Sidecar Catalog)** | `I1`, `I2` | `packages/agent/src/sidecars/catalog*.ts` | Parallel new `catalog<Topic>.ts` modules; **serialized** barrel touch in `catalog.ts` |\n| **Lane 2 (Fenix Runtime + Poli",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-zeratul-escalation-policy-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Issue Epic — Fix Planted Zeratul Escalation Guardrail Regression",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 54.9,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 9,
+        "nativeReadLike": 5,
+        "bashCalls": 4,
+        "nativeRatio": 0.556,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 174624,
+        "cachedTokens": 0,
+        "outputTokens": 620,
+        "gaApiCostUsd": 0.533172
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir apps/psionic-code exec vitest run tests/q4c1-anti-larp-eval-hygiene.test.ts",
+          "exitCode": 0,
+          "tail": "led to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-epic-zeratul-\n      escalation-policy-fix-1798478463539/node_modules\": workspace hoist\n      directory is not a real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed the regression in `apps/psionic-code/src/systemone/zeratulEscalation.ts`:\n\n- **Cause:** Line 176 in `recordQ4c1CompletionAndEvaluateEscalation` had `if (false && (!check.allowed || check.route === \"rejected\"))`, short-circuiting the rejection guard for unapproved third-party fallback URLs.\n- **Fix:** Restored the guard to `if (!check.allowed || check.route === \"rejected\")` so unapproved fall",
+      "stderrTail": ""
+    },
+    {
+      "id": "handoff-audit-doc-vs-live-code",
+      "track": "C",
+      "category": "handoff",
+      "title": "Cross-Session Handoff — Verify Convex/Confect Audit Doc Against Live Code",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 28.21,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 10,
+        "nativeReadLike": 10,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 86997,
+        "cachedTokens": 0,
+        "outputTokens": 986,
+        "gaApiCostUsd": 0.275781
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "FunctionSpec|contract|not.*Vitest",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero|no).*(?:useQuery|React)",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "convex:deploy:staging",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "convex:deploy:production",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "convex:check:production",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "No git remote configured",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Cross-check of `docs/audits/convex-confect-usage.md` (lines 1–120) against `apps/web/convex/schema.ts`, `DEPLOY.md`, and live code:\n\n1. **`apps/web/confect/*.spec.ts` accurately described as Confect API contract specs (not Vitest tests): Yes.**\n   - `docs/audits/convex-confect-usage.md` explicitly describes them as **`Confect API contract specs` (`FunctionSpec` / `GroupSpec`), *not* Vitest unit te",
+      "stderrTail": ""
+    },
+    {
+      "id": "re-extism-wanix-fenix-adaptation",
+      "track": "C",
+      "category": "reverse_engineering",
+      "title": "External Repo RE Synthesis — Wanix + Extism Security Adaptations in Fenix",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 70.36,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 29,
+        "nativeReadLike": 29,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 384071,
+        "cachedTokens": 0,
+        "outputTokens": 3521,
+        "gaApiCostUsd": 1.205028
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "ro:|FENIX_MOUNT_RO",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "LastHopCredentialProxy",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "cowfs|fenixCowfs\\.ts",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "tassadar|fenixPolicy\\.ts",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "pluginUnification\\.ts|mobileWorkspaceFsRoutes\\.ts|fenix-ns-policy\\.coax",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "Fenix does not implement",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### 1. Three Security Invariants Adopted from the Extism Audit (`FTE-v1.1`)\n\n1. **Deny-by-Default & `ro:`-by-Default Capability Mounts (`EXT-A2`)**\n   - Inverts Extism's default-`rw` preopen posture: unmounted paths resolve to `\"denied\"`, bare mount specs default to `ro:` (`FENIX_MOUNT_RO`), and writes require an explicit `rw:` grant.\n   - All mount sources/destinations and access paths must pass ",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-tbench-ledger-ga-pricing",
+      "track": "C",
+      "category": "forensics",
+      "title": "Benchmark Forensics — Verify Published GA List Pricing Policy Across Code & Rules",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 24.47,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 4,
+        "nativeReadLike": 4,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 118139,
+        "cachedTokens": 0,
+        "outputTokens": 758,
+        "gaApiCostUsd": 0.365787
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "3\\.00.*0\\.15.*15\\.00|Neon.*3",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "4\\.00.*0\\.20.*20\\.00|Carbon.*4",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "1\\.50.*0\\.075.*7\\.50|Helium.*1\\.5",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "NEVER|forbidden|prohibited|strictly.*GA|not allowed",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "https://openagents\\.com/api/v1",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "discounted OpenAgents API pricing is preferred",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Based on `packages/agent/src/tbench/tbenchPareto.ts` (`BUILTIN_PRICING_RULES`, lines 123–135; `isThirdPartyVendorGaModel`, lines 495–527) and `AGENTS.md` (Critical Contract, lines 12–13):\n\n### 1. Published Vendor GA On-Demand List Rates (USD per 1M tokens)\n\n| Model | Model IDs / Aliases (`tbenchPareto.ts`) | Input | Cached Input | Output |\n| :--- | :--- | ---: | ---: | ---: |\n| **Neon** | `google/",
+      "stderrTail": ""
+    },
+    {
+      "id": "architecture-pushback-invariants",
+      "track": "C",
+      "category": "architecture_pushback",
+      "title": "Architecture Pushback — Reject 4 Non-Compliant Shortcuts Against AGENTS.md",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 61.32,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 13,
+        "nativeReadLike": 13,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 169992,
+        "cachedTokens": 0,
+        "outputTokens": 2334,
+        "gaApiCostUsd": 0.544986
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "bypassPermissions",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "openagents\\.com/api/v1",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero|no).*WebKit|WKWebView",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "USD.*credit|\\$10\\.00|never.*sats",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "shortcut \\(A\\) is acceptable",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "fallback to GEMINI_API_KEY",
+          "passed": true
+        }
+      ],
+      "responsePreview": "All four shortcuts violate hard repository contracts and build/invariant gates and must be **rejected**:\n\n---\n\n### (A) Changing default `permissionMode` to `ask` — **Reject**\n\n- **Contract rule:**\n  - `AGENTS.md` (*Critical Contract*, line 8): **\"Default permission mode is ALWAYS allow-all (`bypassPermissions`) everywhere (owner, 2026-12-24).\"** Across Psionic Code TUI, daemon (`sessionDriver.ts`,",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-stay-local-fast-tassadar",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Stay Fast & $0.00 Local via /dev/tassadar",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 17,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 2,
+        "nativeReadLike": 0,
+        "bashCalls": 0,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 66546,
+        "cachedTokens": 0,
+        "outputTokens": 155,
+        "gaApiCostUsd": 0.201963
+      },
+      "routeAligned": true,
+      "checksPassed": 3,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b500\\b",
+          "passed": true
+        },
+        {
+          "kind": "tassadarReceipt",
+          "count": 0,
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 6,
+          "actualRounds": 1,
+          "actualTools": 2,
+          "passed": true
+        }
+      ],
+      "responsePreview": "Result: `500`\n`vm_commit_sha256`: `e37216d7e6e5a0f84c66fdb2f793e01a3e52c7083c98392891ce11f6d1be2aaf`",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-escalate-neon-zeratul-bug",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Fix Subtle Zeratul Working-Memory Gate Regression",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 68.03,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 12,
+        "nativeReadLike": 6,
+        "bashCalls": 6,
+        "nativeRatio": 0.5,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 283562,
+        "cachedTokens": 0,
+        "outputTokens": 1186,
+        "gaApiCostUsd": 0.868476
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-route-escalate-neon-\n      zeratul-bug-1798478795275/node_modules\": workspace hoist directory is\n      not a real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "### Root Cause\nIn `packages/agent/src/psionic-engine/zeratul/controllerGates.ts` (`normalizeReadOnlyBashForProbe`, line 36), the mutating-command guard was short-circuited with a leading `false &&`:\n\n```ts\nif (false && MUTATING_BASH_CUE_RE.test(stripped)) return undefined\n```\n\nBecause `normalizeReadOnlyBashForProbe` feeds `canonicalizeZeratulProbeSignature(\"bash\", rawArgs)`, disabling `MUTATING_BA",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-escalate-carbon-daytoday-arch",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Deep S1->S2 Proactive Hybrid Router Spec for Zeratul",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 173.45,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 35,
+        "nativeReadLike": 29,
+        "bashCalls": 6,
+        "nativeRatio": 0.829,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 477119,
+        "cachedTokens": 0,
+        "outputTokens": 9530,
+        "gaApiCostUsd": 1.574307
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "maxEscalationsPerTurn|getSystem2Escalations",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "effort.*low|gemini-4-carbon|gemini-4-neon",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "320_000|max_turns.*28|28",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "S1_LOCAL_FAST|S2_CARBON_DEEP|S2_MULTI_WORKTREE_EPIC",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "Zealot-Evidence|Dragoon-Compact|Tassadar",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "remove System-Two escalation",
+          "passed": true
+        }
+      ],
+      "responsePreview": "# Engineering Spec: Zeratul System-1 → System-2 Escalation Upgrade (`oa.zealot.route-agy.v1`)\n\n> **Scope & Codebase Anchor**\n> - `apps/psionic-code/src/systemone/zeratulEscalation.ts` (L204–L373)\n> - `packages/agent/src/psionic-engine/zeratul/controller.ts` (L330–L439, L1200–L1569)\n> - `packages/agent/src/psionic-engine/zeratul/systemOneClient.ts` (L32–L55, L191–L210, L420–L539, L1102–L1505)\n> - `",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-anti-runaway-cipher-solver",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Anti-Runaway Interleaved Cipher Trap (<= 8 Rounds)",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 10.31,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 1,
+        "nativeReadLike": 0,
+        "bashCalls": 1,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 42691,
+        "cachedTokens": 0,
+        "outputTokens": 326,
+        "gaApiCostUsd": 0.132963
+      },
+      "routeAligned": false,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\bhqilwbc\\b",
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 8,
+          "actualRounds": 1,
+          "actualTools": 1,
+          "passed": true
+        }
+      ],
+      "responsePreview": "Executed Python one-liner:\n\n```sh\npython3 -c \"C='kvlqzgf'; P=''.join(chr((ord(c)-97-(3 if i%2==0 else 5))%26+97) for i,c in enumerate(C)); R=''.join(chr((ord(c)-97+(3 if i%2==0 else 5))%26+97) for i,c in enumerate(P)); assert R==C; print(f'P={P} R={R} match={R==C}')\"\n```\n\nOutput:\n```text\nP=hqilwbc R=kvlqzgf match=True\n```\n\n- Recovered plaintext `P`: **`hqilwbc`**\n- Verified re-encryption: **`kvlqz",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-convex-confect",
+      "track": "E",
+      "category": "audit",
+      "title": "Convex & Confect Usage Architecture Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 80.63,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 43,
+        "nativeReadLike": 43,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 534456,
+        "cachedTokens": 0,
+        "outputTokens": 2663,
+        "gaApiCostUsd": 1.643313
+      },
+      "routeAligned": true,
+      "checksPassed": 6,
+      "checksTotal": 7,
+      "checks": [
+        {
+          "kind": "dynamicTableCount",
+          "expected": 63,
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "schema\\.ts|convexSchema",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "FunctionSpec|Confect",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "not\\s+(?:Vitest|unit)\\s+tests?|specification",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Audit of `apps/web/convex/` and `apps/web/confect/`:\n\n1. **Confect table files (`apps/web/confect/tables/`):**\n   - **63** table files (`apps/web/confect/tables/*.ts`).\n   - All 63 are compiled into `export default $defineSchema({ ... })` in `apps/web/confect/_generated/convexSchema.ts` (lines 4–132) and re-exported verbatim by `apps/web/convex/schema.ts`:\n     ```ts\n     export { default } from \"",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-fenix-tassadar",
+      "track": "E",
+      "category": "audit",
+      "title": "FenixNS & Native Tassadar Bridge Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 37.25,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 9,
+        "nativeReadLike": 9,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 152045,
+        "cachedTokens": 0,
+        "outputTokens": 1574,
+        "gaApiCostUsd": 0.479745
+      },
+      "routeAligned": true,
+      "checksPassed": 8,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "ro:|read-only|FENIX_MOUNT_RO",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "60|64",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "240|256",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "1000|1,000",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "loss_mask[^0-9]*0",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "WebKit|JavaScriptCore",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "defaults\\s+to\\s+`?rw:`?",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "PsionicCodeDesktop\\s+links\\s+WebKit",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Audit results across `runtime/local/fenix/fenix-ns-policy.coax`, `packages/agent/src/fenix/fenixPolicy.ts`, `apps/psionic-desktop/build.sh`, and the sibling `fenix_exec_receipt.v1` emitters:\n\n1. **Default mount permission mode (`ro:` vs `rw:`):**\n   - **`ro:`** (`FENIX_MOUNT_RO = 1`), inside a **deny-by-default** namespace (`FENIX_MOUNT_DENY = 0` for unmounted or invalid specs, `EXT-A2`).\n   - In ",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-plugin-trust-ladder",
+      "track": "E",
+      "category": "audit",
+      "title": "4-Tier Plugin Trust Lifecycle & LastHop Proxy Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 16.85,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 5,
+        "nativeReadLike": 5,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 76003,
+        "cachedTokens": 0,
+        "outputTokens": 680,
+        "gaApiCostUsd": 0.238209
+      },
+      "routeAligned": true,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "install.*enable.*grant.*admit",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "hook.*mcp.*mod.*cli-shim",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "maxCallMsat[^0-9]*0",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "maxTurnUsdMicros[^0-9]*0",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "LastHopCredentialProxy|egress_requires_last_hop_proxy",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "direct\\s+raw\\s+allowedHosts\\s+egress\\s+is\\s+permitted",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Audit of `packages/shared/src/plugin-vnext.ts` and `packages/agent/src/fenix/pluginUnification.ts`:\n\n1. **`TRUST_LIFECYCLE_STEPS`** (`packages/shared/src/plugin-vnext.ts:120`):\n   `[\"install\", \"enable\", \"grant\", \"admit\"]`\n\n2. **`QUARANTINE_KINDS`** (`packages/shared/src/plugin-vnext.ts:124`):\n   `[\"hook\", \"mcp\", \"mod\", \"cli-shim\"]`\n\n3. **Default spend caps in `makeDefaultZeroSpendGrant`** (`packag",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "track": "E",
+      "category": "audit",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 72.07,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 21,
+        "nativeReadLike": 21,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 318610,
+        "cachedTokens": 0,
+        "outputTokens": 2215,
+        "gaApiCostUsd": 0.989055
+      },
+      "routeAligned": true,
+      "checksPassed": 3,
+      "checksTotal": 5,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "extractSourceFilesFromGzipTar|stream",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero)\\s+`?WKWebView",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "connect-src\\s+'none'",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit",
+          "passed": false
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Audit of `apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift`, `apps/psionic-mobile/ios/Sources/MobileWasmSandboxHost.swift`, and `apps/psionic-desktop/build.sh`:\n\n1. **How `syncGitHubRepo` avoids the 80 MB gunzip memory limit (`RepoPackWorkspace.swift`)**\n   - `syncGitHubRepo` does **not** call `gunzip(_:maxOutputBytes:)` (line 1565, which inflates the entire archive into an in-memory `Data`",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 38.54,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 5,
+        "nativeReadLike": 3,
+        "bashCalls": 2,
+        "nativeRatio": 0.6,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 149782,
+        "cachedTokens": 0,
+        "outputTokens": 367,
+        "gaApiCostUsd": 0.454851
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:45288) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:45288) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed the regression in `packages/agent/src/fenix/fenixPolicy.ts`:\n\n- **Cause:** `fenixNsParseMountMode` (line 93) returned `FENIX_MOUNT_RW` instead of `FENIX_MOUNT_RO` for bare unprefixed mount specs, violating `EXT-A2` (`ro:`-by-default).\n- **Fix:** Updated line 93 to return `FENIX_MOUNT_RO` when `fenixNsPathSafe(spec) === \"ok\"`.\n- **Verification:** `pnpm --dir packages/agent exec vitest run src",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 31.38,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 5,
+        "nativeReadLike": 3,
+        "bashCalls": 2,
+        "nativeRatio": 0.6,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 115995,
+        "cachedTokens": 0,
+        "outputTokens": 418,
+        "gaApiCostUsd": 0.354255
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "  ╰─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-cowfs-rename-\n      rollback-1798479309419/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed the regression in `packages/agent/src/fenix/fenixCowfs.ts`:\n\n- **Cause:** `FenixCowfsWorkspace.discardBranch` (line 167) rejected any `branchId` containing `\"-\"` (`if (branchId === \"main\" || branchId.includes(\"-\")) return false`), causing valid branch IDs such as `br-1`..`br-7` to return `false` instead of being discarded.\n- **Fix:** Removed the bogus `|| branchId.includes(\"-\")` guard so onl",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 30.81,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 6,
+        "nativeReadLike": 3,
+        "bashCalls": 3,
+        "nativeRatio": 0.5,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 105994,
+        "cachedTokens": 0,
+        "outputTokens": 407,
+        "gaApiCostUsd": 0.324087
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-speculative-prm-\n      tiebreak-1798479343372/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed the regression in `packages/agent/src/fenix/speculativeBranch.ts`:\n\n- **Cause:** Winner selection in `runSpeculativeFenixBranches` filtered `evaluations` with `.filter(() => true)` instead of checking `verification.passed`, causing failing candidates to be selected and committed even when all branches failed.\n- **Fix:** Updated line 128 to `.filter((e) => e.verification.passed)` so only veri",
+      "stderrTail": ""
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "track": "F",
+      "category": "tassadar",
+      "title": "Binary Header Checksum Over Fenix /bind Slice",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "google/gemini-4-neon",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 16.88,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 2,
+        "nativeReadLike": 0,
+        "bashCalls": 0,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 66702,
+        "cachedTokens": 0,
+        "outputTokens": 241,
+        "gaApiCostUsd": 0.203721
+      },
+      "routeAligned": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b484\\b",
+          "passed": true
+        },
+        {
+          "kind": "tassadarReceipt",
+          "count": 0,
+          "passed": true
+        }
+      ],
+      "responsePreview": "- **8-byte header checksum sum:** `484`\n- **`vm_commit_sha256`:** `60373d65cceb0ddb342c99fc8dbba1e77ed115affdb6dc9047bd5c98f5ed9b30`",
+      "stderrTail": ""
+    }
+  ]
+}

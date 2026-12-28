@@ -13,6 +13,10 @@ import {
   CORE_PLUGIN_IDS,
   DESKTOP_UI_PLUGIN_IDS
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
+import {
+  normalizeDayToDayProfileName,
+  savePersistedDayToDayState
+} from "@openagentsinc/agent/psionic-engine/zeratul/daytodayProfile.ts"
 import type { QuarantineOptions } from "../plugins/quarantine.ts"
 import { buildDesktopPluginSnapshot } from "./pluginRoutes.ts"
 
@@ -60,6 +64,56 @@ export const CANONICAL_SLASH_COMMAND_SPECS: ReadonlyArray<DaemonSlashCommandSpec
     action: "quit_app"
   },
   // Plugin-Owned Commands
+  {
+    id: "daytoday",
+    label: "/daytoday",
+    usage: "[profile | budget | status | off]",
+    description: "Switch Zeratul ReAnchor profile (Frugal/Balanced/Max-Speed) or published GA cap",
+    icon: "sparkle",
+    insertsWithSpace: true,
+    ownerPluginId: DESKTOP_UI_PLUGIN_IDS.daytodayDev,
+    action: "daytoday_command"
+  },
+  {
+    id: "issue-closer",
+    label: "/issue-closer",
+    usage: "--budget <usd> --profile <name>",
+    description: "Plan disjoint worktree waves and close verified GitHub epics under budget",
+    icon: "checklist",
+    insertsWithSpace: true,
+    ownerPluginId: DESKTOP_UI_PLUGIN_IDS.issueCloser,
+    action: "submit_prompt"
+  },
+  {
+    id: "forensics",
+    label: "/forensics",
+    usage: "<session-or-chat-id>",
+    description: "Audit transcript round latency, loop scores, and published GA S2 spend",
+    icon: "search",
+    insertsWithSpace: true,
+    ownerPluginId: DESKTOP_UI_PLUGIN_IDS.chatForensics,
+    action: "submit_prompt"
+  },
+  {
+    id: "handoff",
+    label: "/handoff",
+    usage: "",
+    description: "Generate a clean milestone handoff summary for a fresh session",
+    icon: "document",
+    insertsWithSpace: false,
+    ownerPluginId: DESKTOP_UI_PLUGIN_IDS.chatForensics,
+    action: "submit_prompt"
+  },
+  {
+    id: "fleet",
+    label: "/fleet",
+    usage: "[status | tpu | mira]",
+    description: "Inspect Ironwood TPU, GCS artifacts, or Mira GPU leases safely (#14680)",
+    icon: "terminal",
+    insertsWithSpace: true,
+    ownerPluginId: DESKTOP_UI_PLUGIN_IDS.fleetOps,
+    action: "submit_prompt"
+  },
   {
     id: "tbench",
     label: "/tbench",
@@ -281,6 +335,47 @@ export async function handleDaemonCommandRequest(
         },
         403
       )
+    }
+
+    if (spec.id === "daytoday" && parsedArgs.length > 0) {
+      const parts = parsedArgs.split(/\s+/).filter(Boolean)
+      const sub = (parts[0] ?? "").toLowerCase()
+      if (sub === "profile" && parts[1]) {
+        const next = savePersistedDayToDayState(
+          { profile: normalizeDayToDayProfileName(parts[1]) },
+          options
+        )
+        return jsonResponse({
+          ok: true,
+          schema: DESKTOP_COMMANDS_SCHEMA,
+          id: spec.id,
+          label: spec.label,
+          action: spec.action,
+          args: parsedArgs,
+          profile: next.profile,
+          budgetUsd: next.budgetUsd,
+          insertText: "",
+          message: `Day-to-Day profile set to ${next.profile}`
+        })
+      }
+      if (sub === "budget" && parts[1]) {
+        const num = Number(parts[1].replace(/^\$/, ""))
+        if (Number.isFinite(num) && num >= 0) {
+          const next = savePersistedDayToDayState({ budgetUsd: num }, options)
+          return jsonResponse({
+            ok: true,
+            schema: DESKTOP_COMMANDS_SCHEMA,
+            id: spec.id,
+            label: spec.label,
+            action: spec.action,
+            args: parsedArgs,
+            profile: next.profile,
+            budgetUsd: next.budgetUsd,
+            insertText: "",
+            message: `Day-to-Day budget set to $${next.budgetUsd.toFixed(2)} GA`
+          })
+        }
+      }
     }
 
     return jsonResponse({

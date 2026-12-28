@@ -15,6 +15,13 @@ import type {
   ZeratulTurnController,
   ZeratulTurnHooks
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import {
+  computeRunBudgetBand,
+  usdToMicros
+} from "@openagentsinc/agent/harness/runBudgetLedger.ts"
+import {
+  loadPersistedDayToDayState
+} from "@openagentsinc/agent/psionic-engine/zeratul/daytodayProfile.ts"
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import * as Effect from "effect/Effect"
@@ -258,12 +265,26 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       return undefined
     }
 
+    const dayToDayState = loadPersistedDayToDayState()
+    const policySessionCapUsd = effectivePolicy.guardrails.maxSessionSpendUsd
+    const effectiveCapUsd =
+      policySessionCapUsd !== undefined && dayToDayState.budgetUsd > 0
+        ? Math.min(policySessionCapUsd, dayToDayState.budgetUsd)
+        : (policySessionCapUsd ?? dayToDayState.budgetUsd)
+    const spentNowUsd = delegationHost.getSessionSpentUsd()
+    const budgetBandInfo =
+      effectiveCapUsd > 0
+        ? computeRunBudgetBand(usdToMicros(spentNowUsd), usdToMicros(effectiveCapUsd))
+        : { band: "OK" as const, utilizationBps: 0 }
+
     const decision = yield* controller.evaluateProactiveSystem2EscalationEffect({
       roundIndex: round,
       routeDecision: zeratulRound.prep.routeDecision,
       elapsedFraction: input.roundElapsedFraction,
       maxEscalationsPerTurn,
-      dayToDayHybridMode: true
+      dayToDayHybridMode: true,
+      dayToDayProfile: dayToDayState.profile,
+      dayToDayBudgetBand: budgetBandInfo.band
     })
     if (!decision) {
       return undefined
@@ -376,10 +397,15 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     )
     const modelTagMatch = /model="([^"]+)"/.exec(outcome.content)
     const resolvedS2Model = modelTagMatch?.[1] ?? specialistModel ?? selectedTarget.harness
+    const spentAfterUsd = delegationHost.getSessionSpentUsd()
+    const postBand =
+      effectiveCapUsd > 0
+        ? computeRunBudgetBand(usdToMicros(spentAfterUsd), usdToMicros(effectiveCapUsd)).band
+        : "OK"
     input.emitChat(
       ChatTurnEvent.cases.SystemOneNotice.make({
         component: "zeratul:escalate_done",
-        summary: `ok=${outcome.ok} model=${resolvedS2Model} usd=${spentDelta.toFixed(6)} duration_ms=${durationMs}`,
+        summary: `ok=${outcome.ok} model=${resolvedS2Model} usd=${spentDelta.toFixed(6)} session_usd=${spentAfterUsd.toFixed(6)} cap_usd=${effectiveCapUsd.toFixed(2)} profile=${dayToDayState.profile} band=${postBand} duration_ms=${durationMs}`,
         latencyMs: durationMs,
         fallback: !outcome.ok
       })

@@ -570,6 +570,66 @@ export function triageRoundRouteEffect(input: {
   })
 }
 
+export interface DayToDayAgyRouteProbeResult {
+  readonly cartridgeId: string
+  readonly probabilities: Readonly<Record<string, number>>
+  readonly topLabel: string
+  readonly latencyMs: number
+}
+
+/**
+ * Probes `oa.zealot.route-agy.v2` on local `:8094` when mounted, returning 4-way
+ * neural routing probabilities (`S1_LOCAL_FAST`, `S1_SURVEY_THEN_S2_NEON`,
+ * `S2_CARBON_DEEP`, `S2_MULTI_WORKTREE_EPIC`), or `undefined` when offline/unmounted
+ * so `controller.ts` falls back deterministically to `classifyDayToDayEscalationTarget`.
+ */
+export function triageDayToDayAgyRouteEffect(input: {
+  readonly prompt: string
+  readonly workingMemorySummary: string
+  readonly endpoint?: DecisionEndpoint | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Effect.Effect<DayToDayAgyRouteProbeResult | undefined> {
+  return Effect.gen(function* () {
+    if (!input.endpoint) return undefined
+    const fetchImpl = input.fetchImpl ?? fetch
+    const root = normalizeEndpointRoot(input.endpoint.baseUrl)
+    const cached = cartridgeEndpointSupportCache.get(root)
+    if (
+      cached?.mountedCartridges &&
+      !cached.mountedCartridges.some((id) => id.startsWith("oa.zealot.route-agy"))
+    ) {
+      return undefined
+    }
+    const stateText = formatCompactRouteEnvelope({
+      prompt: input.prompt,
+      workingMemorySummary: input.workingMemorySummary
+    })
+    const cartHit = yield* Effect.promise(() =>
+      invokeCartridgeEndpointIfSupported(
+        input.endpoint,
+        "oa.zealot.route-agy.v2",
+        { text: stateText },
+        fetchImpl,
+        350
+      )
+    )
+    if (!cartHit || !cartHit.parsed.probabilities) return undefined
+    const probs = cartHit.parsed.probabilities
+    const has4Way =
+      probs["S1_LOCAL_FAST"] !== undefined ||
+      probs["S1_SURVEY_THEN_S2_NEON"] !== undefined ||
+      probs["S2_CARBON_DEEP"] !== undefined ||
+      probs["S2_MULTI_WORKTREE_EPIC"] !== undefined
+    if (!has4Way) return undefined
+    return {
+      cartridgeId: cartHit.parsed.cartridge_id ?? "oa.zealot.route-agy.v2",
+      probabilities: probs,
+      topLabel: (cartHit.parsed.label ?? cartHit.parsed.verdict ?? "S1_SURVEY_THEN_S2_NEON").toUpperCase(),
+      latencyMs: cartHit.latencyMs
+    }
+  })
+}
+
 export interface CandidateFileInput {
   readonly path: string
   readonly symbolSkeleton: string

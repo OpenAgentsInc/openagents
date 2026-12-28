@@ -15,6 +15,12 @@ import {
   isDesktopUiPluginId
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
 import {
+  loadDayToDayProfileSettings,
+  loadPersistedDayToDayState,
+  normalizeDayToDayProfileName,
+  savePersistedDayToDayState
+} from "@openagentsinc/agent/psionic-engine/zeratul/daytodayProfile.ts"
+import {
   disableAllPlugins,
   loadHostTrustLedger,
   resetDefaultPluginEnablement,
@@ -189,6 +195,81 @@ export async function handleDaemonPluginRequest(
         400
       )
     }
+  }
+
+  if (req.method === "GET" && (p === "/api/plugins/daytoday" || p === "/api/plugins/daytoday/")) {
+    const state = loadPersistedDayToDayState(options)
+    const snap = buildDesktopPluginSnapshot(options)
+    const settings = loadDayToDayProfileSettings(state.profile)
+    return jsonResponse({
+      enabled: snap.enabledPluginIds.includes("psionic/oa-daytoday-dev"),
+      companionsEnabled: {
+        issueCloser: snap.enabledPluginIds.includes("psionic/oa-issue-closer"),
+        chatForensics: snap.enabledPluginIds.includes("psionic/oa-chat-forensics"),
+        fleetOps: snap.enabledPluginIds.includes("psionic/oa-fleet-ops")
+      },
+      profile: state.profile,
+      budgetUsd: state.budgetUsd,
+      updatedAtMs: state.updatedAtMs,
+      escalateS2Threshold: settings.escalateS2Threshold,
+      artifactDigest: settings.artifactDigest ?? null
+    })
+  }
+
+  if (req.method === "POST" && p === "/api/plugins/daytoday") {
+    let body: {
+      profile?: unknown
+      budgetUsd?: unknown
+      enabled?: unknown
+      enableCompanions?: unknown
+    }
+    try {
+      body = (await req.json()) as typeof body
+    } catch {
+      return jsonResponse({ error: "Invalid JSON body" }, 400)
+    }
+    if (typeof body.enabled === "boolean") {
+      setHostPluginEnablement(
+        { pluginId: "psionic/oa-daytoday-dev", scope: "user", enabled: body.enabled },
+        options
+      )
+      if (body.enableCompanions === true) {
+        for (const compId of [
+          "psionic/oa-issue-closer",
+          "psionic/oa-chat-forensics",
+          "psionic/oa-fleet-ops"
+        ]) {
+          setHostPluginEnablement({ pluginId: compId, scope: "user", enabled: body.enabled }, options)
+        }
+      }
+    }
+    const nextState = savePersistedDayToDayState(
+      {
+        ...(typeof body.profile === "string"
+          ? { profile: normalizeDayToDayProfileName(body.profile) }
+          : {}),
+        ...(typeof body.budgetUsd === "number" && Number.isFinite(body.budgetUsd) && body.budgetUsd >= 0
+          ? { budgetUsd: body.budgetUsd }
+          : {})
+      },
+      options
+    )
+    const snap = buildDesktopPluginSnapshot(options)
+    const settings = loadDayToDayProfileSettings(nextState.profile)
+    return jsonResponse({
+      enabled: snap.enabledPluginIds.includes("psionic/oa-daytoday-dev"),
+      companionsEnabled: {
+        issueCloser: snap.enabledPluginIds.includes("psionic/oa-issue-closer"),
+        chatForensics: snap.enabledPluginIds.includes("psionic/oa-chat-forensics"),
+        fleetOps: snap.enabledPluginIds.includes("psionic/oa-fleet-ops")
+      },
+      profile: nextState.profile,
+      budgetUsd: nextState.budgetUsd,
+      updatedAtMs: nextState.updatedAtMs,
+      escalateS2Threshold: settings.escalateS2Threshold,
+      artifactDigest: settings.artifactDigest ?? null,
+      snapshot: snap
+    })
   }
 
   if (req.method === "POST" && p === "/api/plugins/disable-all") {

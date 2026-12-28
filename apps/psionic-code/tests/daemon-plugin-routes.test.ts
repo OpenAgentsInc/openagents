@@ -36,9 +36,10 @@ describe("daemon Zero-Core /api/plugins routes", () => {
     expect(snap.bareModelMode).toBe(false)
 
     const uiPlugins = snap.plugins.filter((p) => p.category === "desktop-ui")
-    expect(uiPlugins).toHaveLength(7)
+    expect(uiPlugins).toHaveLength(11)
     expect(uiPlugins.every((p) => !p.defaultEnabled && !p.enabled)).toBe(true)
     expect(snap.enabledPluginIds).not.toContain("psionic/oa-tbench")
+    expect(snap.enabledPluginIds).not.toContain("psionic/oa-daytoday-dev")
     expect(snap.enabledPluginIds).not.toContain("psionic/oa-fenix-sandbox")
     expect(snap.enabledPluginIds).toContain("psionic/core-shell")
   })
@@ -79,5 +80,58 @@ describe("daemon Zero-Core /api/plugins routes", () => {
     expect(resetSnap.bareModelMode).toBe(false)
     expect(resetSnap.enabledPluginIds).not.toContain("psionic/oa-tbench")
     expect(resetSnap.enabledPluginIds).toContain("psionic/core-shell")
+  })
+
+  it("exposes GET/POST /api/plugins/daytoday profile, budget, and 1-click companion suite sync", async () => {
+    const homeDir = makeTempHome()
+
+    const initialRes = await handleDaemonPluginRequest(
+      new Request("http://127.0.0.1/api/plugins/daytoday", { method: "GET" }),
+      { homeDir }
+    )
+    expect(initialRes!.status).toBe(200)
+    const initial = (await initialRes!.json()) as {
+      enabled: boolean
+      profile: string
+      budgetUsd: number
+      companionsEnabled: { issueCloser: boolean; chatForensics: boolean; fleetOps: boolean }
+    }
+    expect(initial.enabled).toBe(false)
+    expect(initial.profile).toBe("balanced")
+    expect(initial.budgetUsd).toBe(25)
+    expect(initial.companionsEnabled).toEqual({
+      issueCloser: false,
+      chatForensics: false,
+      fleetOps: false
+    })
+
+    const updateRes = await handleDaemonPluginRequest(
+      new Request("http://127.0.0.1/api/plugins/daytoday", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          enabled: true,
+          enableCompanions: true,
+          profile: "max-speed",
+          budgetUsd: 50
+        })
+      }),
+      { homeDir }
+    )
+    expect(updateRes!.status).toBe(200)
+    const updated = (await updateRes!.json()) as {
+      enabled: boolean
+      profile: string
+      budgetUsd: number
+      companionsEnabled: { issueCloser: boolean; chatForensics: boolean; fleetOps: boolean }
+    }
+    expect(updated.enabled).toBe(true)
+    expect(updated.profile).toBe("max-speed")
+    expect(updated.budgetUsd).toBe(50)
+    expect(updated.companionsEnabled).toEqual({
+      issueCloser: true,
+      chatForensics: true,
+      fleetOps: true
+    })
   })
 })

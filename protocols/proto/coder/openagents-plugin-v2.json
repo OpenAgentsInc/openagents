@@ -44,6 +44,56 @@
       "type": "string",
       "enum": ["inline", "panel", "sidebar", "fullscreen"]
     },
+    "PluginBudgetProfileKind": {
+      "type": "string",
+      "enum": ["frugal", "balanced", "max-speed"]
+    },
+    "PluginAgentProfileSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "defaultProfile",
+        "recommendedBudgetUsdMicros",
+        "recommendedPerTaskCapUsdMicros",
+        "maxConcurrency",
+        "maxFixIterationsPerTask",
+        "delegationDefaults"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "defaultProfile": { "$ref": "#/$defs/PluginBudgetProfileKind" },
+        "recommendedBudgetUsdMicros": { "type": "integer", "minimum": 0 },
+        "recommendedPerTaskCapUsdMicros": { "type": "integer", "minimum": 0 },
+        "maxConcurrency": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "maxFixIterationsPerTask": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "delegationDefaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "easyHarness",
+            "standardHarness",
+            "escalateHarness",
+            "deepEscalateHarness"
+          ],
+          "properties": {
+            "easyHarness": { "type": "string", "minLength": 1 },
+            "standardHarness": { "type": "string", "minLength": 1 },
+            "escalateHarness": { "type": "string", "minLength": 1 },
+            "deepEscalateHarness": { "type": "string", "minLength": 1 }
+          }
+        },
+        "cartridgeRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "sha256"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "sha256": { "$ref": "#/$defs/Hex64" }
+          }
+        }
+      }
+    },
     "PluginDependencyRef": {
       "type": "object",
       "additionalProperties": false,
@@ -213,7 +263,8 @@
               "suiteDigest": { "$ref": "#/$defs/Hex64" }
             }
           }
-        }
+        },
+        "agentProfile": { "$ref": "#/$defs/PluginAgentProfileSlot" }
       }
     },
     "PluginManifestV2": {

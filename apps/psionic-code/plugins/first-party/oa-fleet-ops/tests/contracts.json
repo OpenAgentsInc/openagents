@@ -1,0 +1,58 @@
+{
+  "assertions": [
+    {
+      "id": "fleet-blocks-prod-conf-vm-14680",
+      "toolName": "fleet_tpu_probe",
+      "args": {
+        "vmName": "oa-conf-h100-us-2",
+        "command": "systemctl status psionic-qwen4-conf.service"
+      },
+      "expectError": true
+    },
+    {
+      "id": "fleet-blocks-prod-serve-vm-14680",
+      "toolName": "fleet_tpu_probe",
+      "args": {
+        "vmName": "oa-serve-us",
+        "command": "uptime"
+      },
+      "expectError": true
+    },
+    {
+      "id": "fleet-blocks-mira-prod-unit-stop",
+      "toolName": "fleet_mira_exec",
+      "args": {
+        "command": "systemctl stop psionic-qwen4-conf.service"
+      },
+      "expectError": true
+    },
+    {
+      "id": "fleet-mira-wraps-oa-gpu-lease",
+      "toolName": "fleet_mira_exec",
+      "args": {
+        "command": "nvidia-smi",
+        "requireGpuLease": true,
+        "timeoutSec": 30
+      },
+      "expectedSubset": {
+        "ok": true,
+        "host": "100.118.76.123",
+        "requireGpuLease": true,
+        "prodVmGuard14680": "passed"
+      }
+    },
+    {
+      "id": "fleet-gcs-enforces-tpu-ops",
+      "toolName": "fleet_gcs_ls",
+      "args": {
+        "uri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/agy-daytoday-v2/",
+        "timeoutSec": 20
+      },
+      "expectedSubset": {
+        "ok": true,
+        "gcloudConfig": "tpu-ops",
+        "sshConnectionEnv": "1"
+      }
+    }
+  ]
+}

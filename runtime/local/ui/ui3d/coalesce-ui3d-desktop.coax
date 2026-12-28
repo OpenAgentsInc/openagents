@@ -328,6 +328,18 @@ cui3d_desktop_onboarding_progress_fraction :: (done_count: u32, loading_count: u
   return cui3d_onboarding_progress_fraction(done_count, loading_count, total_phases);
 }
 
+cui3d_desktop_daytoday_cycle_profile :: (profile: u32) -> u32 #export_c #pure {
+  return cui3d_daytoday_cycle_profile(profile);
+}
+
+cui3d_desktop_daytoday_eval_budget :: (
+  spent_usd_micros: u64,
+  cap_usd_micros: u64,
+  requested_profile: u32
+) -> Ui3dDayToDayBudgetEval #export_c #pure {
+  return cui3d_daytoday_eval_budget(spent_usd_micros, cap_usd_micros, requested_profile);
+}
+
 // ---- Wave C12 (#15118): Pure-GPU Left Sidebar Ergonomics Entrypoints ----
 
 cui3d_desktop_ergo_window_dim_color :: (c: V4, window_active: u32) -> V4 #export_c #pure {
@@ -735,6 +747,10 @@ cui3d_desktop_policy_format_usd :: (micros: u32, out: [] u8) -> u32 #export_c #e
   op := cui3d_desktop_onboarding_pop_step(0.0, 4.2, 0.0, UI3D_ONBOARDING_DONE, 0.016, 1);
   #assert op.check_pop_anim == 1.0;
   #assert cui3d_desktop_onboarding_progress_fraction(6, 0, 6) == 1.0;
+  #assert cui3d_desktop_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_DAYTODAY, 0, 0) == 615.0;
+  #assert cui3d_desktop_daytoday_cycle_profile(UI3D_DAYTODAY_PROFILE_BALANCED) == UI3D_DAYTODAY_PROFILE_MAX_SPEED;
+  dd_ev := cui3d_desktop_daytoday_eval_budget(850_000, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert dd_ev.band == UI3D_BUDGET_BAND_SOFT_85_CONSERVE && dd_ev.effective_profile == UI3D_DAYTODAY_PROFILE_FRUGAL && dd_ev.auto_conserved == 1;
 
   // Wave C12 (#15118) sidebar ergonomics C11 exports
   #assert cui3d_desktop_ergo_window_dim_color(pal.accent, 0).w == 0.72;

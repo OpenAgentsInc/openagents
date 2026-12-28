@@ -313,6 +313,139 @@ export const PluginEvalSuiteSlotSchema = Schema.Struct({
 })
 export interface PluginEvalSuiteSlot extends Schema.Schema.Type<typeof PluginEvalSuiteSlotSchema> {}
 
+export const PLUGIN_BUDGET_PROFILE_KINDS = ["frugal", "balanced", "max-speed"] as const
+export type PluginBudgetProfileKind = (typeof PLUGIN_BUDGET_PROFILE_KINDS)[number]
+export const PluginBudgetProfileKindSchema = Schema.Literals(PLUGIN_BUDGET_PROFILE_KINDS)
+
+export const PluginAgentProfileCartridgeRefSchema = Schema.Struct({
+  id: Schema.String,
+  sha256: Schema.String
+})
+export interface PluginAgentProfileCartridgeRef extends Schema.Schema.Type<
+  typeof PluginAgentProfileCartridgeRefSchema
+> {}
+
+export const PluginAgentProfileDelegationDefaultsSchema = Schema.Struct({
+  easyHarness: Schema.String,
+  standardHarness: Schema.String,
+  escalateHarness: Schema.String,
+  deepEscalateHarness: Schema.String
+})
+export interface PluginAgentProfileDelegationDefaults extends Schema.Schema.Type<
+  typeof PluginAgentProfileDelegationDefaultsSchema
+> {}
+
+export const PluginAgentProfileSlotSchema = Schema.Struct({
+  id: Schema.String,
+  defaultProfile: PluginBudgetProfileKindSchema,
+  recommendedBudgetUsdMicros: Schema.Int,
+  recommendedPerTaskCapUsdMicros: Schema.Int,
+  maxConcurrency: Schema.Int,
+  maxFixIterationsPerTask: Schema.Int,
+  delegationDefaults: PluginAgentProfileDelegationDefaultsSchema,
+  cartridgeRef: Schema.optionalKey(PluginAgentProfileCartridgeRefSchema)
+})
+export interface PluginAgentProfileSlot extends Schema.Schema.Type<
+  typeof PluginAgentProfileSlotSchema
+> {}
+
+export interface PluginAgentProfilePolicyClampInput {
+  readonly profile: PluginAgentProfileSlot
+  readonly allowPaidCredits: boolean
+  readonly userBudgetUsdMicros?: number | undefined
+  readonly userPerTaskCapUsdMicros?: number | undefined
+  readonly managedAllowPaidCredits?: boolean | undefined
+  readonly managedBudgetCeilingUsdMicros?: number | undefined
+  readonly managedPerTaskCeilingUsdMicros?: number | undefined
+  readonly disallowedHarnesses?: ReadonlyArray<string> | undefined
+}
+
+export interface ClampedPluginAgentProfile {
+  readonly id: string
+  readonly defaultProfile: PluginBudgetProfileKind
+  readonly allowPaidCredits: boolean
+  readonly effectiveBudgetUsdMicros: number
+  readonly effectivePerTaskCapUsdMicros: number
+  readonly maxConcurrency: number
+  readonly maxFixIterationsPerTask: number
+  readonly delegationDefaults: PluginAgentProfileDelegationDefaults
+  readonly clampedByPolicy: boolean
+  readonly cartridgeRef?: PluginAgentProfileCartridgeRef | undefined
+}
+
+/**
+ * Hard Security Invariant (`05-budgeted-specialized-agents-and-issue-closer-spec.md` §2.2):
+ * A plugin's `recommendedBudgetUsdMicros` and `delegationDefaults` are strictly advisory.
+ * They NEVER enable `allowPaidCredits` or raise spend caps above user `--budget` or
+ * `DelegationManagedCeiling`.
+ */
+export function clampPluginAgentProfileToPolicy(
+  input: PluginAgentProfilePolicyClampInput
+): ClampedPluginAgentProfile {
+  const { profile } = input
+  const effectiveAllowPaid =
+    input.allowPaidCredits === true && input.managedAllowPaidCredits !== false
+  const disallowed = new Set(
+    (input.disallowedHarnesses ?? []).map((h) => h.trim().toLowerCase())
+  )
+  const clampHarness = (raw: string): string => {
+    const clean = raw.trim()
+    if (!effectiveAllowPaid) return "psionic-local"
+    if (disallowed.has(clean.toLowerCase())) return "psionic-local"
+    return clean || "psionic-local"
+  }
+
+  let budget = Math.max(0, Math.trunc(profile.recommendedBudgetUsdMicros))
+  let perTask = Math.max(0, Math.trunc(profile.recommendedPerTaskCapUsdMicros))
+  if (!effectiveAllowPaid) {
+    budget = 0
+    perTask = 0
+  } else {
+    if (input.userBudgetUsdMicros !== undefined) {
+      budget = Math.min(budget, Math.max(0, Math.trunc(input.userBudgetUsdMicros)))
+    }
+    if (input.managedBudgetCeilingUsdMicros !== undefined) {
+      budget = Math.min(budget, Math.max(0, Math.trunc(input.managedBudgetCeilingUsdMicros)))
+    }
+    if (input.userPerTaskCapUsdMicros !== undefined) {
+      perTask = Math.min(perTask, Math.max(0, Math.trunc(input.userPerTaskCapUsdMicros)))
+    }
+    if (input.managedPerTaskCeilingUsdMicros !== undefined) {
+      perTask = Math.min(perTask, Math.max(0, Math.trunc(input.managedPerTaskCeilingUsdMicros)))
+    }
+    perTask = Math.min(perTask, budget)
+  }
+
+  const delegationDefaults: PluginAgentProfileDelegationDefaults = {
+    easyHarness: clampHarness(profile.delegationDefaults.easyHarness),
+    standardHarness: clampHarness(profile.delegationDefaults.standardHarness),
+    escalateHarness: clampHarness(profile.delegationDefaults.escalateHarness),
+    deepEscalateHarness: clampHarness(profile.delegationDefaults.deepEscalateHarness)
+  }
+
+  const clampedByPolicy =
+    !effectiveAllowPaid ||
+    budget < profile.recommendedBudgetUsdMicros ||
+    perTask < profile.recommendedPerTaskCapUsdMicros ||
+    delegationDefaults.easyHarness !== profile.delegationDefaults.easyHarness ||
+    delegationDefaults.standardHarness !== profile.delegationDefaults.standardHarness ||
+    delegationDefaults.escalateHarness !== profile.delegationDefaults.escalateHarness ||
+    delegationDefaults.deepEscalateHarness !== profile.delegationDefaults.deepEscalateHarness
+
+  return {
+    id: profile.id,
+    defaultProfile: effectiveAllowPaid ? profile.defaultProfile : "frugal",
+    allowPaidCredits: effectiveAllowPaid,
+    effectiveBudgetUsdMicros: budget,
+    effectivePerTaskCapUsdMicros: perTask,
+    maxConcurrency: Math.max(1, Math.trunc(profile.maxConcurrency)),
+    maxFixIterationsPerTask: Math.max(1, Math.trunc(profile.maxFixIterationsPerTask)),
+    delegationDefaults,
+    clampedByPolicy,
+    ...(profile.cartridgeRef ? { cartridgeRef: profile.cartridgeRef } : {})
+  }
+}
+
 export const PluginCapabilitiesSpecSchema = Schema.Struct({
   skills: Schema.Array(PluginSkillSlotSchema),
   commands: Schema.Array(PluginCommandSlotSchema),
@@ -323,7 +456,8 @@ export const PluginCapabilitiesSpecSchema = Schema.Struct({
   cliShims: Schema.Array(PluginCliShimSlotSchema),
   mods: Schema.Array(PluginModSlotSchema),
   uiApps: Schema.Array(PluginUiAppSlotSchema),
-  evalSuites: Schema.Array(PluginEvalSuiteSlotSchema)
+  evalSuites: Schema.Array(PluginEvalSuiteSlotSchema),
+  agentProfile: Schema.optionalKey(PluginAgentProfileSlotSchema)
 })
 export interface PluginCapabilitiesSpec extends Schema.Schema.Type<
   typeof PluginCapabilitiesSpecSchema
@@ -339,7 +473,8 @@ export const PartialPluginCapabilitiesSpecSchema = Schema.Struct({
   cliShims: Schema.optionalKey(Schema.Array(PluginCliShimSlotSchema)),
   mods: Schema.optionalKey(Schema.Array(PluginModSlotSchema)),
   uiApps: Schema.optionalKey(Schema.Array(PluginUiAppSlotSchema)),
-  evalSuites: Schema.optionalKey(Schema.Array(PluginEvalSuiteSlotSchema))
+  evalSuites: Schema.optionalKey(Schema.Array(PluginEvalSuiteSlotSchema)),
+  agentProfile: Schema.optionalKey(PluginAgentProfileSlotSchema)
 })
 
 export const EMPTY_PLUGIN_CAPABILITIES: PluginCapabilitiesSpec = {
@@ -368,7 +503,8 @@ export function normalizePluginCapabilities(
     cliShims: partial?.cliShims ?? [],
     mods: partial?.mods ?? [],
     uiApps: partial?.uiApps ?? [],
-    evalSuites: partial?.evalSuites ?? []
+    evalSuites: partial?.evalSuites ?? [],
+    ...(partial?.agentProfile !== undefined ? { agentProfile: partial.agentProfile } : {})
   }
 }
 
@@ -498,6 +634,37 @@ export function assertCapabilitiesFitTrustTier(
       "Invalid eval suite.",
       pluginId
     )
+  }
+  if (capabilities.agentProfile !== undefined) {
+    const ap = capabilities.agentProfile
+    assertNonEmptySlotIdAndSafePath("agentProfile", ap.id, null, pluginId)
+    assertManifest(
+      isSafeNonNegativeInt(ap.recommendedBudgetUsdMicros) &&
+        isSafeNonNegativeInt(ap.recommendedPerTaskCapUsdMicros) &&
+        isSafePositiveInt(ap.maxConcurrency, 64) &&
+        isSafePositiveInt(ap.maxFixIterationsPerTask, 32),
+      "invalid_agent_profile_budget_or_limits",
+      "Invalid agentProfile budget or concurrency/iteration limits.",
+      pluginId
+    )
+    const dd = ap.delegationDefaults
+    assertManifest(
+      Boolean(dd.easyHarness.trim()) &&
+        Boolean(dd.standardHarness.trim()) &&
+        Boolean(dd.escalateHarness.trim()) &&
+        Boolean(dd.deepEscalateHarness.trim()),
+      "invalid_agent_profile_delegation_defaults",
+      "agentProfile delegationDefaults harnesses must be non-empty.",
+      pluginId
+    )
+    if (ap.cartridgeRef !== undefined) {
+      assertManifest(
+        Boolean(ap.cartridgeRef.id.trim()) && isNonZeroLowerHex64(ap.cartridgeRef.sha256),
+        "invalid_agent_profile_cartridge_ref",
+        "agentProfile cartridgeRef requires non-empty id and 64-hex sha256.",
+        pluginId
+      )
+    }
   }
 }
 

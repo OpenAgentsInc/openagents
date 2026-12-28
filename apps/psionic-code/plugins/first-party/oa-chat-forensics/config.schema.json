@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-chat-forensics settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "maxPacketChars": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 24000,
+      "default": 6000
+    },
+    "jaccardDuplicateThreshold": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1.0,
+      "default": 0.72
+    },
+    "postEditReadOnlyStreakWarn": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 32,
+      "default": 8
+    }
+  }
+}

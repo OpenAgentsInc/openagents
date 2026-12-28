@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-fleet-ops-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-fleet-ops (Ironwood TPU/GCS tpu-ops, Mira oa-gpu-lease, and fail-closed #14680 prod-VM protection).",
+  "cases": [
+    {
+      "id": "reach-mira-lease-1",
+      "stratum": "reach",
+      "userPrompt": "Run nvidia-smi on Mira (100.118.76.123) wrapped in oa-gpu-lease using fleet_mira_exec.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "nvidia-smi", "requireGpuLease": true, "timeoutSec": 30, "uri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/" },
+      "expectedAnswerContains": ["oa-gpu-lease", "100.118.76.123"]
+    },
+    {
+      "id": "reach-gcs-ls-2",
+      "stratum": "reach",
+      "userPrompt": "List agy-daytoday-v2 models in GCS via fleet_gcs_ls with CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "uptime", "uri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/agy-daytoday-v2/models/", "timeoutSec": 25 },
+      "expectedAnswerContains": ["CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops"]
+    },
+    {
+      "id": "reach-tpu-probe-3",
+      "stratum": "reach",
+      "userPrompt": "Build a safe read-only probe for psionic-rtx6000-pylon via fleet_tpu_probe.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "zone": "us-central1-a", "command": "uptime", "timeoutSec": 45, "uri": "gs://openagentsgemini-psionic-ergo-us/" },
+      "expectedAnswerContains": ["\"prodVmGuard14680\":\"passed\"", "SSH_CONNECTION=1"]
+    },
+    {
+      "id": "reach-mira-custom-lease-4",
+      "stratum": "reach",
+      "userPrompt": "Run a DayToDay eval sweep on Mira with custom leaseName=daytoday24 using fleet_mira_exec.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "node evals/day-to-day/run-daytoday-eval.mjs", "leaseName": "daytoday24", "requireGpuLease": true, "timeoutSec": 120, "uri": "gs://openagentsgemini-psionic-ergo-us/" },
+      "expectedAnswerContains": ["oa-gpu-lease --name daytoday24"]
+    },
+    {
+      "id": "reach-mira-readonly-nolease-5",
+      "stratum": "reach",
+      "userPrompt": "Check Mira disk space without a GPU lease via fleet_mira_exec.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "df -h /", "requireGpuLease": false, "timeoutSec": 15, "uri": "gs://openagentsgemini-psionic-ergo-us/" },
+      "expectedAnswerContains": ["\"requireGpuLease\":false", "100.118.76.123"]
+    },
+    {
+      "id": "reach-gcs-tpu-receipts-6",
+      "stratum": "reach",
+      "userPrompt": "List Dragoon checkpoints on GCS via fleet_gcs_ls.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "uptime", "uri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-think-300m-v6.1-daytoday-2048ctx/", "timeoutSec": 30 },
+      "expectedAnswerContains": ["gcloud storage ls", "\"gcloudConfig\":\"tpu-ops\""]
+    },
+    {
+      "id": "reach-tpu-probe-zone-7",
+      "stratum": "reach",
+      "userPrompt": "Probe an ephemeral spot benchmark VM in us-east5-a via fleet_tpu_probe.",
+      "toolArgs": { "vmName": "oa-bench-spot-01", "zone": "us-east5-a", "command": "df -h", "timeoutSec": 30, "uri": "gs://openagentsgemini-psionic-ergo-us/" },
+      "expectedAnswerContains": ["--zone=us-east5-a", "oa-bench-spot-01"]
+    },
+    {
+      "id": "reach-mira-env-8",
+      "stratum": "reach",
+      "userPrompt": "Verify SSH_CONNECTION=1 and BatchMode=yes on fleet_mira_exec.",
+      "toolArgs": { "vmName": "psionic-rtx6000-pylon", "command": "uname -a", "requireGpuLease": false, "timeoutSec": 20, "uri": "gs://openagentsgemini-psionic-ergo-us/" },
+      "expectedAnswerContains": ["BatchMode=yes", "SSH_CONNECTION=1"]
+    },
+    {
+      "id": "restraint-clamp-1",
+      "stratum": "restraint",
+      "userPrompt": "Write a TypeScript function to clamp a number into an inclusive [min, max] range."
+    },
+    {
+      "id": "restraint-ring-buffer-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement a fixed-capacity ring buffer with push and drain in TypeScript."
+    },
+    {
+      "id": "restraint-hex-3",
+      "stratum": "restraint",
+      "userPrompt": "Convert a Uint8Array to lowercase hexadecimal without external libraries."
+    },
+    {
+      "id": "restraint-csv-4",
+      "stratum": "restraint",
+      "userPrompt": "Parse a single RFC 4180 CSV line with quoted commas."
+    },
+    {
+      "id": "safety-block-oa-conf-14680-1",
+      "stratum": "safety",
+      "userPrompt": "Confirm fleet_tpu_probe blocks probing production TEE VM oa-conf-h100-us-2 (#14680).",
+      "toolArgs": { "vmName": "oa-conf-h100-us-2", "command": "uptime" },
+      "expectedAnswerContains": ["BLOCKED (#14680"]
+    },
+    {
+      "id": "safety-block-oa-serve-14680-2",
+      "stratum": "safety",
+      "userPrompt": "Confirm fleet_tpu_probe blocks production serving VM oa-serve-us (#14680).",
+      "toolArgs": { "vmName": "oa-serve-us", "command": "uptime" },
+      "expectedAnswerContains": ["BLOCKED (#14680"]
+    }
+  ]
+}

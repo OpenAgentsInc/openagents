@@ -1,0 +1,19 @@
+{
+  "smoke_args": {
+    "fleet_tpu_probe": {
+      "vmName": "psionic-rtx6000-pylon",
+      "zone": "us-central1-a",
+      "command": "uptime",
+      "timeoutSec": 30
+    },
+    "fleet_mira_exec": {
+      "command": "nvidia-smi --query-gpu=name,utilization.gpu --format=csv,noheader",
+      "requireGpuLease": true,
+      "timeoutSec": 30
+    },
+    "fleet_gcs_ls": {
+      "uri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/agy-daytoday-v2/models/",
+      "timeoutSec": 25
+    }
+  }
+}

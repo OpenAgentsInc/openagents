@@ -18,12 +18,24 @@ UI3D_COMPOSER_CTRL_SZ_PT         :: 28.0;
 UI3D_COMPOSER_SEND_SZ_PT         :: 32.0;
 UI3D_COMPOSER_INSET_PT           :: 10.0;
 
-UI3D_COMPOSER_POPOVER_NONE    :: 0;
-UI3D_COMPOSER_POPOVER_TBENCH  :: 1;
-UI3D_COMPOSER_POPOVER_ADD     :: 2;
-UI3D_COMPOSER_POPOVER_MODEL   :: 3;
-UI3D_COMPOSER_POPOVER_CONTEXT :: 4;
-UI3D_COMPOSER_POPOVER_REPO    :: 5;
+UI3D_COMPOSER_POPOVER_NONE     :: 0;
+UI3D_COMPOSER_POPOVER_TBENCH   :: 1;
+UI3D_COMPOSER_POPOVER_ADD      :: 2;
+UI3D_COMPOSER_POPOVER_MODEL    :: 3;
+UI3D_COMPOSER_POPOVER_CONTEXT  :: 4;
+UI3D_COMPOSER_POPOVER_REPO     :: 5;
+UI3D_COMPOSER_POPOVER_DAYTODAY :: 6;
+
+UI3D_DAYTODAY_PROFILE_FRUGAL    :: 0;
+UI3D_DAYTODAY_PROFILE_BALANCED  :: 1;
+UI3D_DAYTODAY_PROFILE_MAX_SPEED :: 2;
+
+UI3D_BUDGET_BAND_OK               :: 0;
+UI3D_BUDGET_BAND_SOFT_70_WARN     :: 1;
+UI3D_BUDGET_BAND_SOFT_85_CONSERVE :: 2;
+UI3D_BUDGET_BAND_HARD_100_STOP    :: 3;
+
+UI3D_DAYTODAY_POPOVER_H_PT :: 122.0;
 
 UI3D_ONBOARDING_PENDING  :: 0;
 UI3D_ONBOARDING_LOADING  :: 1;
@@ -44,6 +56,14 @@ Ui3dOnboardingPopResult :: struct {
   check_pop_vel: f32;
   highlight_anim: f32;
   pad0: f32;
+}
+
+// 16 B exact (3 x u32 + 1 x f32, zero bool fields)
+Ui3dDayToDayBudgetEval :: struct {
+  band: u32;
+  effective_profile: u32;
+  spend_fraction: f32;
+  auto_conserved: u32;
 }
 
 // Advances unified floating composer height spring (`49 pt` compact <-> `86 pt + approvalHeadH` expanded).
@@ -107,7 +127,12 @@ cui3d_compute_active_popover_top_y :: (
     return anchor_bottom_y - pop_h;
   }
   if popover_kind == UI3D_COMPOSER_POPOVER_ADD {
-    return pill_y - 116.0;
+    if tbench_task_count == 0 {
+      return pill_y - 116.0;
+    }
+    vis_add: u32 = ifx tbench_task_count > 12 then 12 else tbench_task_count; // mutant: equivalent // clamp upper bound 12 is identical at boundary 12
+    add_h := cast(f32)vis_add * 32.0 + 12.0;
+    return max_f32(max_top_y, pill_y - add_h - 8.0);
   }
   if popover_kind == UI3D_COMPOSER_POPOVER_MODEL {
     return pill_y - 88.0;
@@ -119,7 +144,64 @@ cui3d_compute_active_popover_top_y :: (
     repo_h: f32 = ifx repo_has_dirty != 0 then 114.0 else 84.0;
     return pill_y - repo_h - 8.0;
   }
+  if popover_kind == UI3D_COMPOSER_POPOVER_DAYTODAY {
+    return max_f32(max_top_y, pill_y - UI3D_DAYTODAY_POPOVER_H_PT - 8.0);
+  }
   return -1.0;
+}
+
+// Cycles Day-to-Day ReAnchor profile: Frugal (0) -> Balanced (1) -> Max-Speed (2) -> Frugal (0).
+cui3d_daytoday_cycle_profile :: (profile: u32) -> u32 #pure {
+  if profile == UI3D_DAYTODAY_PROFILE_FRUGAL {
+    return UI3D_DAYTODAY_PROFILE_BALANCED;
+  }
+  if profile == UI3D_DAYTODAY_PROFILE_BALANCED {
+    return UI3D_DAYTODAY_PROFILE_MAX_SPEED;
+  }
+  if profile == UI3D_DAYTODAY_PROFILE_MAX_SPEED {
+    return UI3D_DAYTODAY_PROFILE_FRUGAL;
+  }
+  return UI3D_DAYTODAY_PROFILE_BALANCED;
+}
+
+// Exact integer USD-micros budget band + Max-Speed -> Frugal auto-conserve FSM (mirrors RunBudgetLedger).
+cui3d_daytoday_eval_budget :: (
+  spent_usd_micros: u64,
+  cap_usd_micros: u64,
+  requested_profile: u32
+) -> Ui3dDayToDayBudgetEval #pure {
+  prof: u32 = ifx requested_profile <= UI3D_DAYTODAY_PROFILE_MAX_SPEED then requested_profile else UI3D_DAYTODAY_PROFILE_BALANCED;
+  if cap_usd_micros == 0 {
+    return Ui3dDayToDayBudgetEval.{
+      band = UI3D_BUDGET_BAND_OK,
+      effective_profile = prof,
+      spend_fraction = 0.0,
+      auto_conserved = 0
+    };
+  }
+  band: u32 = UI3D_BUDGET_BAND_OK;
+  spent_f64 := cast(f64)spent_usd_micros;
+  cap_f64 := cast(f64)cap_usd_micros;
+  if spent_usd_micros >= cap_usd_micros {
+    band = UI3D_BUDGET_BAND_HARD_100_STOP;
+  } else if spent_f64 * 100.0 >= cap_f64 * 85.0 {
+    band = UI3D_BUDGET_BAND_SOFT_85_CONSERVE;
+  } else if spent_f64 * 100.0 >= cap_f64 * 70.0 {
+    band = UI3D_BUDGET_BAND_SOFT_70_WARN;
+  }
+  eff_prof: u32 = prof;
+  conserved: u32 = 0;
+  if band >= UI3D_BUDGET_BAND_SOFT_85_CONSERVE && prof == UI3D_DAYTODAY_PROFILE_MAX_SPEED {
+    eff_prof = UI3D_DAYTODAY_PROFILE_FRUGAL;
+    conserved = 1;
+  }
+  frac: f32 = ifx spent_usd_micros >= cap_usd_micros then 1.0 else clamp_f32(cast(f32)spent_usd_micros / cast(f32)cap_usd_micros, 0.0, 1.0); // mutant: equivalent // when spent == cap (> 0), cast(f32)spent / cast(f32)cap == 1.0
+  return Ui3dDayToDayBudgetEval.{
+    band = band,
+    effective_profile = eff_prof,
+    spend_fraction = frac,
+    auto_conserved = conserved
+  };
 }
 
 // Clamps the transcript stream clip-bottom above any active popover (`-1.0` = no popover).
@@ -236,6 +318,7 @@ cui3d_onboarding_progress_fraction :: (
 #test "composer height spring, popover top-Y clipping, airlock rect, and onboarding pop spring" {
   #assert size_of(Ui3dComposerStepResult) == 16;
   #assert size_of(Ui3dOnboardingPopResult) == 16;
+  #assert size_of(Ui3dDayToDayBudgetEval) == 16;
 
   // Composer compact -> expanded -> approval height transitions (exact boundaries)
   c0 := cui3d_composer_height_step(0.0, 740.0, 100.0, 0, 0, 0);
@@ -258,10 +341,18 @@ cui3d_onboarding_progress_fraction :: (
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, 99, 0, 0) == -1.0;
   // pill_y = 840 - 12 - 26 - 8 - 49 = 745
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 0, 0) == 629.0;
+  // Dynamic add menu: 7 items -> 7*32 + 12 + 8 = 244 -> 745 - 244 = 501; >12 caps at 12 -> 12*32 + 20 = 404 -> 745 - 404 = 341
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 7, 0) == 501.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 12, 0) == 341.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 20, 0) == 341.0;
+  #assert cui3d_compute_active_popover_top_y(300.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 10, 0) == 50.0;
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_MODEL, 0, 0) == 657.0;
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_CONTEXT, 0, 0) == 671.0;
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_REPO, 0, 0) == 653.0;
   #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_REPO, 0, 1) == 623.0;
+  // Day-to-Day budget popover: 745 - 122 - 8 = 615; tight viewport clamps at max_top_y (50)
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_DAYTODAY, 0, 0) == 615.0;
+  #assert cui3d_compute_active_popover_top_y(220.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_DAYTODAY, 0, 0) == 50.0;
   tb_top := cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 6, 0);
   #assert tb_top == 347.0;
   tb_tight := cui3d_compute_active_popover_top_y(420.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 7, 0);
@@ -300,6 +391,33 @@ cui3d_onboarding_progress_fraction :: (
   #assert cui3d_onboarding_progress_fraction(1, 0, 1) == 1.0;
   #assert abs(cui3d_onboarding_progress_fraction(2, 1, 6) - (2.42 / 6.0)) < 0.001;
   #assert cui3d_onboarding_progress_fraction(6, 0, 6) == 1.0;
+
+  // Day-to-Day profile cycling + exact integer USD-micros budget band FSM
+  #assert cui3d_daytoday_cycle_profile(UI3D_DAYTODAY_PROFILE_FRUGAL) == UI3D_DAYTODAY_PROFILE_BALANCED;
+  #assert cui3d_daytoday_cycle_profile(UI3D_DAYTODAY_PROFILE_BALANCED) == UI3D_DAYTODAY_PROFILE_MAX_SPEED;
+  #assert cui3d_daytoday_cycle_profile(UI3D_DAYTODAY_PROFILE_MAX_SPEED) == UI3D_DAYTODAY_PROFILE_FRUGAL;
+  #assert cui3d_daytoday_cycle_profile(99) == UI3D_DAYTODAY_PROFILE_BALANCED;
+
+  b_zero := cui3d_daytoday_eval_budget(500_000, 0, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_zero.band == UI3D_BUDGET_BAND_OK && b_zero.effective_profile == UI3D_DAYTODAY_PROFILE_MAX_SPEED && b_zero.spend_fraction == 0.0 && b_zero.auto_conserved == 0;
+  b_inv := cui3d_daytoday_eval_budget(0, 1_000_000, 3);
+  #assert b_inv.band == UI3D_BUDGET_BAND_OK && b_inv.effective_profile == UI3D_DAYTODAY_PROFILE_BALANCED && b_inv.spend_fraction == 0.0 && b_inv.auto_conserved == 0;
+  b_69 := cui3d_daytoday_eval_budget(699_999, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_69.band == UI3D_BUDGET_BAND_OK && b_69.effective_profile == UI3D_DAYTODAY_PROFILE_MAX_SPEED && b_69.auto_conserved == 0 && b_69.spend_fraction > 0.69 && b_69.spend_fraction < 0.70;
+  b_70 := cui3d_daytoday_eval_budget(700_000, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_70.band == UI3D_BUDGET_BAND_SOFT_70_WARN && b_70.effective_profile == UI3D_DAYTODAY_PROFILE_MAX_SPEED && b_70.auto_conserved == 0;
+  b_84 := cui3d_daytoday_eval_budget(849_999, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_84.band == UI3D_BUDGET_BAND_SOFT_70_WARN && b_84.effective_profile == UI3D_DAYTODAY_PROFILE_MAX_SPEED && b_84.auto_conserved == 0;
+  b_85_ms := cui3d_daytoday_eval_budget(850_000, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_85_ms.band == UI3D_BUDGET_BAND_SOFT_85_CONSERVE && b_85_ms.effective_profile == UI3D_DAYTODAY_PROFILE_FRUGAL && b_85_ms.auto_conserved == 1;
+  b_85_bal := cui3d_daytoday_eval_budget(850_000, 1_000_000, UI3D_DAYTODAY_PROFILE_BALANCED);
+  #assert b_85_bal.band == UI3D_BUDGET_BAND_SOFT_85_CONSERVE && b_85_bal.effective_profile == UI3D_DAYTODAY_PROFILE_BALANCED && b_85_bal.auto_conserved == 0;
+  b_99 := cui3d_daytoday_eval_budget(999_999, 1_000_000, UI3D_DAYTODAY_PROFILE_FRUGAL);
+  #assert b_99.band == UI3D_BUDGET_BAND_SOFT_85_CONSERVE && b_99.effective_profile == UI3D_DAYTODAY_PROFILE_FRUGAL && b_99.auto_conserved == 0 && b_99.spend_fraction < 1.0;
+  b_100 := cui3d_daytoday_eval_budget(1_000_000, 1_000_000, UI3D_DAYTODAY_PROFILE_MAX_SPEED);
+  #assert b_100.band == UI3D_BUDGET_BAND_HARD_100_STOP && b_100.effective_profile == UI3D_DAYTODAY_PROFILE_FRUGAL && b_100.auto_conserved == 1 && b_100.spend_fraction == 1.0;
+  b_over := cui3d_daytoday_eval_budget(1_500_000, 1_000_000, UI3D_DAYTODAY_PROFILE_BALANCED);
+  #assert b_over.band == UI3D_BUDGET_BAND_HARD_100_STOP && b_over.spend_fraction == 1.0;
 }
 
 #forall "popover stream clip bottom always stays within [stream_top, stream_bottom]" pop_i: -1..<6 {

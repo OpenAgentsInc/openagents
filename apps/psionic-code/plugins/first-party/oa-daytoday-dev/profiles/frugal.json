@@ -1,0 +1,155 @@
+{
+  "schema": "openagents.decision.settings.v1",
+  "version": 1,
+  "modelIdentity": "oa.zealot.route-agy.v2@c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e",
+  "questionSetDigest": "1cbd50d4e9cb3b56dfdf16a7bc6fb7b3b75b847ede548973109a42fbb4323988",
+  "datasetRev": "agy-daytoday-v2@359chats-2666turns",
+  "optimizer": "reanchor_coord_cv.v1",
+  "metric": "expected_loss:fp=4.5,fn=1",
+  "settings": {
+    "daytoday.escalate_s2": {
+      "threshold": 0.78
+    },
+    "daytoday.route_4way": {
+      "weights": {
+        "S1_LOCAL_FAST": 0.11069503825619885,
+        "S1_SURVEY_THEN_S2_NEON": 0.5041758722272494,
+        "S2_CARBON_DEEP": 0.7406795067121544,
+        "S2_MULTI_WORKTREE_EPIC": 0.5
+      }
+    }
+  },
+  "cvSummary": {
+    "folds": 5,
+    "groups": 355,
+    "examples": 2547,
+    "trainBefore": -0.7591283863368669,
+    "trainAfter": -0.5956026698076168,
+    "cvBefore": -0.7591283863368669,
+    "cvAfter": -0.6079701609736945,
+    "acceptedSteps": 1,
+    "totalSteps": 1,
+    "steps": [
+      {
+        "setting": "daytoday.escalate_s2",
+        "coordinate": "threshold",
+        "before": {
+          "threshold": 0.5
+        },
+        "proposed": {
+          "threshold": 0.18307222600725626
+        },
+        "candidates": 40,
+        "trainBefore": -0.7591283863368669,
+        "trainAfter": -0.5956026698076168,
+        "heldOut": {
+          "folds": 5,
+          "before": -0.7591283863368669,
+          "after": -0.6079701609736945,
+          "passed": true,
+          "perFold": [
+            {
+              "fold": 0,
+              "examples": 537,
+              "chosen": 0.18285867018209973,
+              "before": -0.7262569832402235,
+              "after": -0.5828677839851024
+            },
+            {
+              "fold": 1,
+              "examples": 573,
+              "chosen": 0.18292983396391288,
+              "before": -0.7888307155322862,
+              "after": -0.5767888307155323
+            },
+            {
+              "fold": 2,
+              "examples": 522,
+              "chosen": 0.18385691956345976,
+              "before": -0.7212643678160919,
+              "after": -0.5756704980842912
+            },
+            {
+              "fold": 3,
+              "examples": 526,
+              "chosen": 0.18314345427210985,
+              "before": -0.8631178707224335,
+              "after": -0.6825095057034221
+            },
+            {
+              "fold": 4,
+              "examples": 389,
+              "chosen": 0.18314345427210985,
+              "before": -0.6709511568123393,
+              "after": -0.6311053984575835
+            }
+          ]
+        },
+        "accepted": true,
+        "why": "accepted: better on training and on the held-out check"
+      }
+    ]
+  },
+  "bootstrapCi": {
+    "examples": 2547,
+    "tasks": 355,
+    "resamples": 250,
+    "seed": 42,
+    "before": {
+      "score": -0.7591283863368669,
+      "interval": [
+        -0.7996910401647785,
+        -0.7117852975495916
+      ],
+      "tally": {
+        "examples": 2547,
+        "correct": 1205,
+        "truePositive": 1006,
+        "falsePositive": 169,
+        "falseNegative": 1173,
+        "trueNegative": 199
+      },
+      "precision": 0.8561702127659574,
+      "precisionWilson": [
+        0.8349439496672789,
+        0.875075191360667
+      ],
+      "recall": 0.4616796695731987,
+      "recallWilson": [
+        0.440833448555916,
+        0.48266076614063647
+      ]
+    },
+    "after": {
+      "score": -0.5956026698076168,
+      "interval": [
+        -0.6529627163781625,
+        -0.5202678886147338
+      ],
+      "tally": {
+        "examples": 2547,
+        "correct": 2052,
+        "truePositive": 1976,
+        "falsePositive": 292,
+        "falseNegative": 203,
+        "trueNegative": 76
+      },
+      "precision": 0.8712522045855379,
+      "precisionWilson": [
+        0.8568380304182588,
+        0.8844108773616701
+      ],
+      "recall": 0.9068379990821478,
+      "recallWilson": [
+        0.8939077258942337,
+        0.9183363300519477
+      ]
+    },
+    "difference": 0.16352571652925008,
+    "differenceInterval": [
+      0.1213266162888329,
+      0.20974401321222136
+    ]
+  },
+  "artifactDigest": "b993b7b681288cd8da9f826037433ee8a746993e5ec8a613891172a9c61f01fd"
+}

@@ -1,0 +1,42 @@
+{
+  "assertions": [
+    {
+      "id": "forensics-detects-heredoc-and-jaccard-loop",
+      "toolName": "forensics_scan_transcript",
+      "args": {
+        "sessionId": "vigenere-loop-sample",
+        "events": [
+          { "type": "tool_call", "name": "bash", "durationMs": 500, "command": "python3 - <<'EOF'\ncheck_key(1)\nEOF" },
+          { "type": "tool_call", "name": "bash", "durationMs": 520, "command": "python3 - <<'EOF'\ncheck_key(2)\nEOF" },
+          { "type": "system_one_notice", "component": "zeratul:escalate_done", "summary": "ok=true model=google/gemini-4-neon usd=0.298400" }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "bashCount": 2,
+        "heredocCount": 2,
+        "heredocRatio": 1,
+        "publishedGaS2SpendUsd": 0.2984
+      }
+    },
+    {
+      "id": "forensics-diff-detects-drift",
+      "toolName": "forensics_diff_doc_vs_code",
+      "args": {
+        "docClaims": ["RunBudgetLedger", "GhostNonExistentSymbol"],
+        "observedFacts": ["RunBudgetLedger exported in runBudgetLedger.ts"]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "verifiedCount": 1,
+        "driftedCount": 1
+      }
+    },
+    {
+      "id": "forensics-missing-target-errors",
+      "toolName": "forensics_scan_transcript",
+      "args": {},
+      "expectError": true
+    }
+  ]
+}

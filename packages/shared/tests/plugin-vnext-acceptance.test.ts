@@ -50,6 +50,7 @@ import {
   canonicalizeJcs,
   computeBuyerRefundMsat,
   decodeAuthorRoyaltyV1Effect,
+  clampPluginAgentProfileToPolicy,
   decodeAuthorRoyaltyV1Jcs,
   decodeCapabilityPayoutV1Effect,
   decodeCapabilityPayoutV1Jcs,
@@ -95,6 +96,7 @@ import {
   type NipEvalReceiptV2,
   type NipMktEnvelopeV1,
   type NipXpAwardV1,
+  type PluginAgentProfileSlot,
   type PluginCapabilitiesSpec,
   type PluginDependencyRef,
   type PluginManifestV2,
@@ -899,8 +901,9 @@ describe("2. PBT — openagents.executor.author-royalty.v1 & openagents.capabili
 
 describe("3. Black-Box Contract & PBT — 4-Tier Manifests, Coords, ext-eval-v2, NIP-XP, NIP-90, JCS & Provenance Pills", () => {
   describe("3a. 4-Tier openagents-plugin.json v2 privilege ceilings & quarantine markers", () => {
+    type ArrayCapabilitySlot = Exclude<keyof PluginCapabilitiesSpec, "agentProfile">
     const sampleBySlot: {
-      readonly [K in keyof PluginCapabilitiesSpec]: PluginCapabilitiesSpec[K]
+      readonly [K in ArrayCapabilitySlot]: PluginCapabilitiesSpec[K]
     } = {
       skills: [{ id: "s1", path: "skills/SKILL.md", estimatedTokens: 64 }],
       commands: [{ id: "c1", path: "commands/run.md" }],
@@ -920,7 +923,7 @@ describe("3. Black-Box Contract & PBT — 4-Tier Manifests, Coords, ext-eval-v2,
       mods: [{ id: "mod1", entry: "mods/index.js", sha256: HEX_1 }]
     }
 
-    const minTierRankForSlot: Record<keyof PluginCapabilitiesSpec, 0 | 1 | 2> = {
+    const minTierRankForSlot: Record<ArrayCapabilitySlot, 0 | 1 | 2> = {
       skills: 0,
       commands: 0,
       agents: 0,
@@ -942,7 +945,7 @@ describe("3. Black-Box Contract & PBT — 4-Tier Manifests, Coords, ext-eval-v2,
 
     it("enforces exact 4-tier capability matrix across all 10 capability slots (40 tier x slot combinations)", () => {
       for (const [tier, rank] of tierRanks) {
-        for (const slot of Object.keys(sampleBySlot) as Array<keyof PluginCapabilitiesSpec>) {
+        for (const slot of Object.keys(sampleBySlot) as Array<ArrayCapabilitySlot>) {
           const manifest: PluginManifestV2 = {
             schema: PLUGIN_MANIFEST_V2_SCHEMA,
             pluginId: "psionic/matrix-check",
@@ -975,6 +978,79 @@ describe("3. Black-Box Contract & PBT — 4-Tier Manifests, Coords, ext-eval-v2,
           }
         }
       }
+    })
+
+    it("validates optional agentProfile slot and strictly clamps advisory spend/delegation against user & managed ceilings", () => {
+      const profile: PluginAgentProfileSlot = {
+        id: "issue-closer",
+        defaultProfile: "max-speed",
+        recommendedBudgetUsdMicros: 500_000_000,
+        recommendedPerTaskCapUsdMicros: 25_000_000,
+        maxConcurrency: 4,
+        maxFixIterationsPerTask: 3,
+        delegationDefaults: {
+          easyHarness: "psionic-local",
+          standardHarness: "psionic-cloud",
+          escalateHarness: "psionic-cloud",
+          deepEscalateHarness: "psionic-cloud"
+        },
+        cartridgeRef: {
+          id: "oa.zealot.route-agy.v2",
+          sha256: "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"
+        }
+      }
+      const manifest: PluginManifestV2 = {
+        schema: PLUGIN_MANIFEST_V2_SCHEMA,
+        pluginId: "psionic/oa-issue-closer",
+        namespace: "psionic",
+        name: "oa-issue-closer",
+        version: "1.0.0",
+        trustTier: "sandboxed-mod",
+        startupEstimatedTokens: 200,
+        capabilities: { agentProfile: profile }
+      }
+      const snap = normalizePluginManifestToSnapshot({ manifest, releaseDigest: HEX_2 })
+      expect(snap.capabilities.agentProfile?.id).toBe("issue-closer")
+      expect(snap.capabilities.agentProfile?.recommendedBudgetUsdMicros).toBe(500_000_000)
+
+      // 1. Plugin CANNOT widen allowPaidCredits: false
+      const offlineClamped = clampPluginAgentProfileToPolicy({
+        profile,
+        allowPaidCredits: false,
+        userBudgetUsdMicros: 50_000_000
+      })
+      expect(offlineClamped.allowPaidCredits).toBe(false)
+      expect(offlineClamped.effectiveBudgetUsdMicros).toBe(0)
+      expect(offlineClamped.effectivePerTaskCapUsdMicros).toBe(0)
+      expect(offlineClamped.defaultProfile).toBe("frugal")
+      expect(offlineClamped.delegationDefaults.escalateHarness).toBe("psionic-local")
+      expect(offlineClamped.delegationDefaults.deepEscalateHarness).toBe("psionic-local")
+      expect(offlineClamped.clampedByPolicy).toBe(true)
+
+      // 2. Plugin CANNOT widen explicit user --budget ($10) or managed ceiling ($8)
+      const userAndManagedClamped = clampPluginAgentProfileToPolicy({
+        profile,
+        allowPaidCredits: true,
+        userBudgetUsdMicros: 10_000_000,
+        managedBudgetCeilingUsdMicros: 8_000_000,
+        managedPerTaskCeilingUsdMicros: 3_000_000,
+        disallowedHarnesses: ["external-cli"]
+      })
+      expect(userAndManagedClamped.allowPaidCredits).toBe(true)
+      expect(userAndManagedClamped.effectiveBudgetUsdMicros).toBe(8_000_000)
+      expect(userAndManagedClamped.effectivePerTaskCapUsdMicros).toBe(3_000_000)
+      expect(userAndManagedClamped.clampedByPolicy).toBe(true)
+
+      // 3. Managed allowPaidCredits: false overrides user allowPaidCredits: true
+      const managedBlocked = clampPluginAgentProfileToPolicy({
+        profile,
+        allowPaidCredits: true,
+        managedAllowPaidCredits: false,
+        userBudgetUsdMicros: 500_000_000
+      })
+      expect(managedBlocked.allowPaidCredits).toBe(false)
+      expect(managedBlocked.effectiveBudgetUsdMicros).toBe(0)
+      expect(managedBlocked.delegationDefaults.standardHarness).toBe("psionic-local")
     })
 
     it("enforces path traversal rejection, dependency weight ceilings, zero-spend grants, and .psionic-pending-hook-trust quarantine invariants", () => {

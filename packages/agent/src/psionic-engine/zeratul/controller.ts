@@ -97,11 +97,17 @@ import {
   isVerificationShellCommand,
   isWorkspaceMutationGoal,
   scrubEscalationBriefingEffect,
+  triageDayToDayAgyRouteEffect,
   triageRoundRouteEffect,
   verifyTurnCompletionEffect,
   type ZeratulRouteDecision,
   type ZeratulVerifyVerdict
 } from "./systemOneClient.ts"
+import {
+  evaluateDayToDayProfileGate,
+  type DayToDayProfileName
+} from "./daytodayProfile.ts"
+import type { RunBudgetBand } from "../../harness/runBudgetLedger.ts"
 import {
   buildScrubbedZeratulTelemetryFrame,
   formatZeratulStatusSummary,
@@ -1245,6 +1251,9 @@ export class ZeratulTurnController {
     readonly elapsedFraction?: number | undefined
     readonly maxEscalationsPerTurn?: number | undefined
     readonly dayToDayHybridMode?: boolean | undefined
+    readonly dayToDayProfile?: DayToDayProfileName | undefined
+    readonly dayToDayBudgetBand?: RunBudgetBand | undefined
+    readonly dayToDayProfilesDir?: string | undefined
   }): Effect.Effect<ZeratulProactiveEscalationDecision | undefined> {
     const self = this
     return Effect.gen(function* () {
@@ -1340,19 +1349,75 @@ export class ZeratulTurnController {
         : "local_fast"
       // Reserve Carbon (high) strictly for workspace-mutating coupled/multi-layer code epics;
       // read-only DAG plans, audits, and architecture specs finish 2-3x faster & cheaper on Neon (high).
-      const dayToDayClass: DayToDayEscalationClass =
+      const fallbackDayToDayClass: DayToDayEscalationClass =
         rawDayToDayClass === "carbon_deep" && !goalIsMutation && !goalHasImperativeEditVerb
           ? "neon_standard"
           : rawDayToDayClass
+      const configuredProfile: DayToDayProfileName = input.dayToDayProfile ?? "balanced"
+      const budgetBand: RunBudgetBand = input.dayToDayBudgetBand ?? "OK"
+
+      let neuralAgyProbs: Readonly<Record<string, number>> | undefined
+      if (input.dayToDayHybridMode && self.system2Escalations === 0 && budgetBand !== "HARD_100_STOP") {
+        const probeEndpoint = yield* self.resolveZealotEndpointEffect()
+        const agyProbe = yield* triageDayToDayAgyRouteEffect({
+          prompt: goal.objective,
+          workingMemorySummary: self.memory.formatRouteStateSummary({
+            roundIndex: input.roundIndex,
+            system2Escalations: self.system2Escalations
+          }),
+          endpoint: probeEndpoint,
+          fetchImpl: self.init.fetchImpl
+        })
+        if (agyProbe) {
+          neuralAgyProbs = agyProbe.probabilities
+        }
+      }
+
+      const dayToDayGate = input.dayToDayHybridMode
+        ? evaluateDayToDayProfileGate({
+            configuredProfile,
+            budgetBand,
+            neuralProbabilities: neuralAgyProbs,
+            fallbackClass: fallbackDayToDayClass,
+            profilesDir: input.dayToDayProfilesDir
+          })
+        : {
+            effectiveProfile: configuredProfile,
+            autoConserved: false,
+            escalationClass: "local_fast" as const,
+            label4Way: "S1_LOCAL_FAST" as const,
+            pS2: 0,
+            shouldEscalateS2: false,
+            source: "deterministic_fallback" as const
+          }
+
+      const dayToDayClass: DayToDayEscalationClass =
+        dayToDayGate.escalationClass === "carbon_deep" && !goalIsMutation && !goalHasImperativeEditVerb
+          ? "neon_standard"
+          : dayToDayGate.escalationClass
       let recommendedTier: "neon" | "carbon" = dayToDayClass === "carbon_deep" ? "carbon" : "neon"
       let recommendedEffort: "low" | "medium" | "high" = "high"
 
-      if (!trigger && input.dayToDayHybridMode && self.system2Escalations === 0 && !hasCleanPostEditVerify) {
+      if (budgetBand === "HARD_100_STOP") {
+        return undefined
+      }
+
+      if (
+        !trigger &&
+        input.dayToDayHybridMode &&
+        dayToDayGate.shouldEscalateS2 &&
+        self.system2Escalations === 0 &&
+        !hasCleanPostEditVerify
+      ) {
         const localStepsDone = self.memory.getRecentToolDigest().length
+        const isMaxSpeed = dayToDayGate.effectiveProfile === "max-speed"
+        const profileTag = `profile=${dayToDayGate.effectiveProfile}${dayToDayGate.autoConserved ? "(auto-conserved@85%)" : ""}`
         if (dayToDayClass === "carbon_deep") {
-          // Run at most 1 fast S1 pre-survey round (or escalate immediately on high-conf DEEP_FRONTIER)
-          // then hand off a lean context packet directly to Carbon (high).
+          // Balanced & Max-Speed escalate carbon_deep immediately at Round 0 so Carbon gets the full turn window
+          // without burning 40-60s on a redundant S1 pre-survey; Frugal still surveys 1 round locally first.
           if (
+            isMaxSpeed ||
+            dayToDayGate.effectiveProfile === "balanced" ||
             (input.roundIndex === 0 &&
               input.routeDecision.route === "DEEP_FRONTIER" &&
               input.routeDecision.confidence >= 0.85) ||
@@ -1361,18 +1426,19 @@ export class ZeratulTurnController {
             trigger = "proactive_daytoday_carbon"
             recommendedTier = "carbon"
             recommendedEffort = "high"
-            reason = `Day-to-day deep epic/coupled task routed to Carbon after ${localStepsDone} S1 pre-survey step(s)`
+            reason = `Day-to-day deep epic/coupled task routed to Carbon (${profileTag}, src=${dayToDayGate.source}, pS2=${dayToDayGate.pS2}) after ${localStepsDone} S1 pre-survey step(s)`
           }
         } else if (dayToDayClass === "neon_standard") {
-          // Run 1-2 fast local S1 pre-survey rounds to anchor file paths/snippets, then hand off to Neon (high).
+          // Max-Speed escalates at Round 0/1; Balanced runs 1-2 S1 pre-survey steps first.
           if (
+            isMaxSpeed ||
             (input.roundIndex >= 1 && localStepsDone >= 1) ||
             input.roundIndex >= 2
           ) {
             trigger = "proactive_daytoday_neon"
             recommendedTier = "neon"
             recommendedEffort = "high"
-            reason = `Day-to-day multi-file task routed to Neon after ${localStepsDone} S1 pre-survey step(s)`
+            reason = `Day-to-day multi-file task routed to Neon (${profileTag}, src=${dayToDayGate.source}, pS2=${dayToDayGate.pS2}) after ${localStepsDone} S1 pre-survey step(s)`
           }
         }
       }

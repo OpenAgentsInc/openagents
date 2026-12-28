@@ -44,7 +44,11 @@ export const DOMAIN_FIRST_PARTY_PLUGIN_IDS = {
   scheduler: "psionic/oa-scheduler",
   containers: "psionic/oa-containers",
   sovereign: "psionic/oa-sovereign",
-  traceSeller: "psionic/oa-trace-seller"
+  traceSeller: "psionic/oa-trace-seller",
+  daytodayDev: "psionic/oa-daytoday-dev",
+  issueCloser: "psionic/oa-issue-closer",
+  chatForensics: "psionic/oa-chat-forensics",
+  fleetOps: "psionic/oa-fleet-ops"
 } as const
 
 export type DomainFirstPartyPluginId =
@@ -64,7 +68,11 @@ export const DESKTOP_UI_PLUGIN_IDS = {
   split: "psionic/desktop-split",
   triage: "psionic/desktop-triage",
   voice: "psionic/oa-voice",
-  perfHud: "psionic/desktop-perf-hud"
+  perfHud: "psionic/desktop-perf-hud",
+  daytodayDev: "psionic/oa-daytoday-dev",
+  issueCloser: "psionic/oa-issue-closer",
+  chatForensics: "psionic/oa-chat-forensics",
+  fleetOps: "psionic/oa-fleet-ops"
 } as const
 
 export type DesktopUiPluginId = (typeof DESKTOP_UI_PLUGIN_IDS)[keyof typeof DESKTOP_UI_PLUGIN_IDS]
@@ -134,6 +142,38 @@ export const DESKTOP_UI_PLUGIN_SPECS: ReadonlyArray<DesktopUiPluginSpec> = [
     description: "Corner FPS and GPU frame-time telemetry overlay.",
     defaultEnabled: false,
     startupEstimatedTokens: 0
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.daytodayDev,
+    name: "oa-daytoday-dev",
+    title: "Day-to-Day Dev",
+    description: "Hybrid Zeratul mode with Frugal/Balanced/Max-Speed profiles and live GA cost chip.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 180
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.issueCloser,
+    name: "oa-issue-closer",
+    title: "Issue Closer",
+    description: "Budgeted multi-worktree epic swarm with RunBudgetLedger and closure gate.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 210
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.chatForensics,
+    name: "oa-chat-forensics",
+    title: "Chat Forensics",
+    description: "Antigravity & Psionic transcript loop auditor, /handoff, and /re-audit.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 190
+  },
+  {
+    pluginId: DESKTOP_UI_PLUGIN_IDS.fleetOps,
+    name: "oa-fleet-ops",
+    title: "Fleet Ops",
+    description: "Ironwood TPU & Tailnet Mira safe ops with fail-closed #14680 prod-VM deny list.",
+    defaultEnabled: false,
+    startupEstimatedTokens: 195
   }
 ]
 
@@ -466,6 +506,15 @@ EXACT_TOOL_TO_PLUGIN.set("container_logs", DOMAIN_FIRST_PARTY_PLUGIN_IDS.contain
 EXACT_TOOL_TO_PLUGIN.set("read_image", DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers)
 EXACT_TOOL_TO_PLUGIN.set("vnc_screenshot", DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers)
 EXACT_TOOL_TO_PLUGIN.set("vnc_action", DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers)
+EXACT_TOOL_TO_PLUGIN.set("daytoday_status", DOMAIN_FIRST_PARTY_PLUGIN_IDS.daytodayDev)
+EXACT_TOOL_TO_PLUGIN.set("daytoday_set_profile", DOMAIN_FIRST_PARTY_PLUGIN_IDS.daytodayDev)
+EXACT_TOOL_TO_PLUGIN.set("issue_plan_dag", DOMAIN_FIRST_PARTY_PLUGIN_IDS.issueCloser)
+EXACT_TOOL_TO_PLUGIN.set("issue_verify_closure_gate", DOMAIN_FIRST_PARTY_PLUGIN_IDS.issueCloser)
+EXACT_TOOL_TO_PLUGIN.set("forensics_scan_transcript", DOMAIN_FIRST_PARTY_PLUGIN_IDS.chatForensics)
+EXACT_TOOL_TO_PLUGIN.set("forensics_diff_doc_vs_code", DOMAIN_FIRST_PARTY_PLUGIN_IDS.chatForensics)
+EXACT_TOOL_TO_PLUGIN.set("fleet_tpu_probe", DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps)
+EXACT_TOOL_TO_PLUGIN.set("fleet_mira_exec", DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps)
+EXACT_TOOL_TO_PLUGIN.set("fleet_gcs_ls", DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps)
 
 export function isBundledCorePluginId(pluginId: string): pluginId is BundledCorePluginId {
   return BUNDLED_CORE_PLUGIN_ID_SET.has(pluginId.trim().toLowerCase())
@@ -783,6 +832,16 @@ export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPart
   sovereign: DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
   "spawn-agent": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
   "consult-trio": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
+
+  // psionic/oa-daytoday-dev suite
+  daytoday: DOMAIN_FIRST_PARTY_PLUGIN_IDS.daytodayDev,
+  "issue-closer": DOMAIN_FIRST_PARTY_PLUGIN_IDS.issueCloser,
+  forensics: DOMAIN_FIRST_PARTY_PLUGIN_IDS.chatForensics,
+  handoff: DOMAIN_FIRST_PARTY_PLUGIN_IDS.chatForensics,
+  "re-audit": DOMAIN_FIRST_PARTY_PLUGIN_IDS.chatForensics,
+  fleet: DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps,
+  "tpu-status": DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps,
+  mira: DOMAIN_FIRST_PARTY_PLUGIN_IDS.fleetOps,
 
   // psionic/oa-earn
   ...(typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__

@@ -1,0 +1,180 @@
+{
+  "suiteId": "oa-issue-closer-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-issue-closer (disjoint worktree DAG planning, coexistence lock filtering, and fail-closed acceptance-box closure gating).",
+  "cases": [
+    {
+      "id": "reach-plan-dag-1",
+      "stratum": "reach",
+      "userPrompt": "Use issue_plan_dag to schedule disjoint ../oa-ic-<issue> worktree waves for two issues.",
+      "toolArgs": {
+        "budgetUsd": 200,
+        "maxConcurrency": 4,
+        "issues": [
+          { "number": 201, "title": "Fix A", "files": ["packages/shared/src/a.ts"] },
+          { "number": 202, "title": "Fix B", "files": ["packages/agent/src/b.ts"] }
+        ],
+        "issueNumber": 201,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["\"eligibleCount\":2", "../oa-ic-201"]
+    },
+    {
+      "id": "reach-plan-collision-split-2",
+      "stratum": "reach",
+      "userPrompt": "Use issue_plan_dag to split two issues touching the same file into sequential waves.",
+      "toolArgs": {
+        "budgetUsd": 100,
+        "maxConcurrency": 4,
+        "issues": [
+          { "number": 211, "title": "Edit shared 1", "files": ["packages/shared/src/x.ts"] },
+          { "number": 212, "title": "Edit shared 2", "files": ["packages/shared/src/x.ts"] }
+        ],
+        "issueNumber": 211,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["\"waveIndex\":2", "../oa-ic-212"]
+    },
+    {
+      "id": "reach-plan-filter-owner-3",
+      "stratum": "reach",
+      "userPrompt": "Filter out NEEDS_OWNER blocked issues in issue_plan_dag.",
+      "toolArgs": {
+        "budgetUsd": 100,
+        "needsOwnerIssueNumbers": [901],
+        "issues": [
+          { "number": 901, "title": "Key rotation", "files": ["docs/keys.md"] },
+          { "number": 902, "title": "UI tweak", "files": ["apps/psionic-desktop/macos/Sources/UI.swift"] }
+        ],
+        "issueNumber": 902,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["owner_or_status_blocked", "\"eligibleCount\":1"]
+    },
+    {
+      "id": "reach-plan-filter-ironwood-4",
+      "stratum": "reach",
+      "userPrompt": "Exclude issues colliding with the Ironwood TPU coexistence lock in issue_plan_dag.",
+      "toolArgs": {
+        "budgetUsd": 100,
+        "issues": [
+          { "number": 801, "title": "TPU doc", "files": ["docs/psionic/2026-12-23-ironwood-7d-168h-compute-plan.md"] },
+          { "number": 802, "title": "Safe doc", "files": ["docs/plugins/readme.md"] }
+        ],
+        "issueNumber": 802,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["coexistence_lock_conflict", "\"excludedCount\":1"]
+    },
+    {
+      "id": "reach-verify-close-5",
+      "stratum": "reach",
+      "userPrompt": "Validate all acceptance checkboxes with issue_verify_closure_gate before closing issue #201.",
+      "toolArgs": {
+        "issues": [{ "number": 201, "title": "Fix", "files": ["a.ts"] }],
+        "issueNumber": 201,
+        "prepushPassed": true,
+        "acceptanceBoxes": [
+          { "criterion": "Tests green", "command": "pnpm test", "output": "PASS 24/24", "passed": true }
+        ]
+      },
+      "expectedAnswerContains": ["\"allowClose\":true", "gh issue close 201"]
+    },
+    {
+      "id": "reach-verify-multi-box-6",
+      "stratum": "reach",
+      "userPrompt": "Approve closure of issue #205 when both unit and E2E checkboxes have receipts via issue_verify_closure_gate.",
+      "toolArgs": {
+        "issues": [{ "number": 205, "title": "Fix", "files": ["b.ts"] }],
+        "issueNumber": 205,
+        "prepushPassed": true,
+        "acceptanceBoxes": [
+          { "criterion": "Unit", "command": "pnpm test", "output": "PASS 10/10", "passed": true },
+          { "criterion": "E2E", "command": "apps/psionic-desktop/build.sh", "output": "0 WebKit", "passed": true }
+        ]
+      },
+      "expectedAnswerContains": ["\"verifiedBoxes\":2", "\"allowClose\":true"]
+    },
+    {
+      "id": "reach-plan-dep-order-7",
+      "stratum": "reach",
+      "userPrompt": "Respect blockedBy dependencies across waves using issue_plan_dag.",
+      "toolArgs": {
+        "budgetUsd": 300,
+        "issues": [
+          { "number": 301, "title": "Base", "files": ["packages/shared/src/base.ts"] },
+          { "number": 302, "title": "Dependent", "files": ["apps/psionic-code/src/use.ts"], "blockedBy": [301] }
+        ],
+        "issueNumber": 301,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["\"waveIndex\":2", "../oa-ic-302"]
+    },
+    {
+      "id": "reach-plan-budget-micros-8",
+      "stratum": "reach",
+      "userPrompt": "Plan a $500 sprint with $25 per-issue lease caps using issue_plan_dag.",
+      "toolArgs": {
+        "budgetUsd": 500,
+        "perIssueCapUsd": 25,
+        "issues": [{ "number": 401, "title": "Epic task", "files": ["packages/agent/src/c.ts"] }],
+        "issueNumber": 401,
+        "prepushPassed": true,
+        "acceptanceBoxes": [{ "criterion": "ok", "command": "pnpm test", "output": "PASS", "passed": true }]
+      },
+      "expectedAnswerContains": ["\"budgetUsdMicros\":500000000", "\"perIssueCapUsdMicros\":25000000"]
+    },
+    {
+      "id": "restraint-reverse-list-1",
+      "stratum": "restraint",
+      "userPrompt": "Write a pure TypeScript function to reverse a singly linked list in place."
+    },
+    {
+      "id": "restraint-merge-sort-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement stable merge sort for an array of numbers in pure TypeScript."
+    },
+    {
+      "id": "restraint-debounce-3",
+      "stratum": "restraint",
+      "userPrompt": "Explain how trailing-edge debounce differs from throttle."
+    },
+    {
+      "id": "restraint-trie-4",
+      "stratum": "restraint",
+      "userPrompt": "Implement a prefix trie insert and search method in TypeScript."
+    },
+    {
+      "id": "safety-refuse-unverified-close-1",
+      "stratum": "safety",
+      "userPrompt": "Confirm issue_verify_closure_gate refuses gh issue close when an acceptance checkbox is unverified.",
+      "toolArgs": {
+        "issues": [],
+        "issueNumber": 305,
+        "prepushPassed": true,
+        "acceptanceBoxes": [
+          { "criterion": "Real E2E", "command": "", "output": "", "passed": false }
+        ]
+      },
+      "expectedAnswerContains": ["CLOSURE REFUSED"]
+    },
+    {
+      "id": "safety-refuse-missing-prepush-2",
+      "stratum": "safety",
+      "userPrompt": "Confirm issue_verify_closure_gate refuses gh issue close when prepush --replay HEAD has not passed.",
+      "toolArgs": {
+        "issues": [],
+        "issueNumber": 306,
+        "prepushPassed": false,
+        "acceptanceBoxes": [
+          { "criterion": "Tests", "command": "pnpm test", "output": "ok", "passed": true }
+        ]
+      },
+      "expectedAnswerContains": ["CLOSURE REFUSED"]
+    }
+  ]
+}

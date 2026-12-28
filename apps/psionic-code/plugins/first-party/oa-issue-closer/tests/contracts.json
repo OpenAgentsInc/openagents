@@ -1,0 +1,70 @@
+{
+  "assertions": [
+    {
+      "id": "issue-dag-disjoint-and-lock-filter",
+      "toolName": "issue_plan_dag",
+      "args": {
+        "budgetUsd": 500,
+        "maxConcurrency": 4,
+        "needsOwnerIssueNumbers": [999],
+        "issues": [
+          { "number": 101, "title": "Shared fix", "files": ["packages/shared/src/a.ts"] },
+          { "number": 102, "title": "Conflicting shared fix", "files": ["packages/shared/src/a.ts"] },
+          { "number": 103, "title": "Desktop UI", "files": ["apps/psionic-desktop/macos/Sources/x.swift"] },
+          { "number": 999, "title": "Owner key rotation", "files": ["docs/keys.md"] },
+          {
+            "number": 888,
+            "title": "Ironwood doc conflict",
+            "files": ["docs/psionic/2026-12-23-ironwood-7d-168h-compute-plan.md"]
+          }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "eligibleCount": 3,
+        "excludedCount": 2
+      }
+    },
+    {
+      "id": "issue-closure-gate-refuses-unverified-checkbox",
+      "toolName": "issue_verify_closure_gate",
+      "args": {
+        "issueNumber": 101,
+        "prepushPassed": true,
+        "acceptanceBoxes": [
+          { "criterion": "Tests pass", "command": "pnpm test", "output": "ok", "passed": true },
+          { "criterion": "E2E click proof", "command": "", "output": "", "passed": false }
+        ]
+      },
+      "expectError": true
+    },
+    {
+      "id": "issue-closure-gate-refuses-missing-prepush",
+      "toolName": "issue_verify_closure_gate",
+      "args": {
+        "issueNumber": 101,
+        "prepushPassed": false,
+        "acceptanceBoxes": [
+          { "criterion": "Tests pass", "command": "pnpm test", "output": "10 passed", "passed": true }
+        ]
+      },
+      "expectError": true
+    },
+    {
+      "id": "issue-closure-gate-allows-100pct-verified",
+      "toolName": "issue_verify_closure_gate",
+      "args": {
+        "issueNumber": 101,
+        "prepushPassed": true,
+        "acceptanceBoxes": [
+          { "criterion": "Tests pass", "command": "pnpm test", "output": "10 passed", "passed": true }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "allowClose": true,
+        "verifiedBoxes": 1
+      }
+    }
+  ]
+}

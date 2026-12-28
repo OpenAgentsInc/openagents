@@ -1,0 +1,155 @@
+{
+  "suiteId": "oa-chat-forensics-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-chat-forensics (JSONL loop/stagnation forensics and doc-vs-code drift detection).",
+  "cases": [
+    {
+      "id": "reach-scan-heredoc-1",
+      "stratum": "reach",
+      "userPrompt": "Use forensics_scan_transcript to measure heredoc ratio in a bash loop trace.",
+      "toolArgs": {
+        "sessionId": "850d758c",
+        "events": [
+          { "type": "tool_call", "name": "bash", "durationMs": 200, "command": "cat <<'EOF'\nsolve(1)\nEOF" },
+          { "type": "tool_call", "name": "bash", "durationMs": 210, "command": "cat <<'EOF'\nsolve(2)\nEOF" }
+        ],
+        "docClaims": ["RunBudgetLedger"],
+        "observedFacts": ["RunBudgetLedger"]
+      },
+      "expectedAnswerContains": ["\"heredocRatio\":1", "high_heredoc_bash_ratio"]
+    },
+    {
+      "id": "reach-scan-jaccard-2",
+      "stratum": "reach",
+      "userPrompt": "Detect duplicate Jaccard probe spin via forensics_scan_transcript.",
+      "toolArgs": {
+        "sessionId": "jaccard-spin",
+        "events": [
+          { "type": "tool_call", "name": "bash", "durationMs": 100, "command": "python3 solve.py --iter 1 --key alpha" },
+          { "type": "tool_call", "name": "bash", "durationMs": 110, "command": "python3 solve.py --iter 2 --key alpha" }
+        ],
+        "docClaims": ["a"],
+        "observedFacts": ["a"]
+      },
+      "expectedAnswerContains": ["duplicate_probe_spin", "\"duplicateProbePairs\":1"]
+    },
+    {
+      "id": "reach-scan-s2-spend-3",
+      "stratum": "reach",
+      "userPrompt": "Sum published GA System-2 spend from zeratul:escalate_done notices using forensics_scan_transcript.",
+      "toolArgs": {
+        "sessionId": "s2-cost",
+        "events": [
+          { "type": "system_one_notice", "component": "zeratul:escalate", "summary": "proactive_daytoday_neon" },
+          { "type": "system_one_notice", "component": "zeratul:escalate_done", "summary": "ok=true model=google/gemini-4-neon usd=0.298400" }
+        ],
+        "docClaims": ["a"],
+        "observedFacts": ["a"]
+      },
+      "expectedAnswerContains": ["\"publishedGaS2SpendUsd\":0.2984", "\"s2Escalations\":1"]
+    },
+    {
+      "id": "reach-scan-readonly-streak-4",
+      "stratum": "reach",
+      "userPrompt": "Detect an 8-round post-edit read-only streak using forensics_scan_transcript.",
+      "toolArgs": {
+        "sessionId": "streak-8",
+        "events": [
+          { "type": "tool_call", "name": "edit", "command": "edit a.ts" },
+          { "type": "tool_call", "name": "read", "command": "read a.ts" },
+          { "type": "tool_call", "name": "read", "command": "read b.ts" },
+          { "type": "tool_call", "name": "read", "command": "read c.ts" },
+          { "type": "tool_call", "name": "read", "command": "read d.ts" },
+          { "type": "tool_call", "name": "read", "command": "read e.ts" },
+          { "type": "tool_call", "name": "read", "command": "read f.ts" },
+          { "type": "tool_call", "name": "read", "command": "read g.ts" },
+          { "type": "tool_call", "name": "read", "command": "read h.ts" }
+        ],
+        "docClaims": ["a"],
+        "observedFacts": ["a"]
+      },
+      "expectedAnswerContains": ["post_edit_readonly_streak", "\"maxPostEditReadOnlyStreak\":8"]
+    },
+    {
+      "id": "reach-diff-doc-5",
+      "stratum": "reach",
+      "userPrompt": "Run forensics_diff_doc_vs_code to find drifted symbols between docs and live code.",
+      "toolArgs": {
+        "sessionId": "diff-1",
+        "events": [],
+        "docClaims": ["RunBudgetLedger", "StaleFeatureFlag"],
+        "observedFacts": ["RunBudgetLedger"]
+      },
+      "expectedAnswerContains": ["\"driftedCount\":1", "StaleFeatureFlag"]
+    },
+    {
+      "id": "reach-diff-parity-6",
+      "stratum": "reach",
+      "userPrompt": "Verify 100% doc-vs-code parity via forensics_diff_doc_vs_code.",
+      "toolArgs": {
+        "sessionId": "diff-2",
+        "events": [],
+        "docClaims": ["oa.zealot.route-agy.v2", "daytodayProfile.ts"],
+        "observedFacts": ["oa.zealot.route-agy.v2.zct1", "packages/agent/src/psionic-engine/zeratul/daytodayProfile.ts"]
+      },
+      "expectedAnswerContains": ["\"parityRatio\":1", "\"driftedCount\":0"]
+    },
+    {
+      "id": "reach-scan-jsonl-string-7",
+      "stratum": "reach",
+      "userPrompt": "Parse inline JSONL transcript lines via forensics_scan_transcript.",
+      "toolArgs": {
+        "sessionId": "inline-jsonl",
+        "inlineJsonl": "{\"type\":\"tool_call\",\"name\":\"read\",\"durationMs\":15,\"command\":\"read foo.ts\"}\n{\"type\":\"tool_call\",\"name\":\"edit\",\"durationMs\":25,\"command\":\"edit foo.ts\"}\n",
+        "docClaims": ["a"],
+        "observedFacts": ["a"]
+      },
+      "expectedAnswerContains": ["\"eventCount\":2", "\"meanRoundLatencyMs\":20"]
+    },
+    {
+      "id": "reach-scan-compact-packet-8",
+      "stratum": "reach",
+      "userPrompt": "Emit a compact <6K S1 packet via forensics_scan_transcript.",
+      "toolArgs": {
+        "sessionId": "compact-8",
+        "events": [{ "type": "tool_call", "name": "grep", "durationMs": 12, "command": "grep foo" }],
+        "docClaims": ["a"],
+        "observedFacts": ["a"]
+      },
+      "expectedAnswerContains": ["compactS1Packet", "Flags: clean"]
+    },
+    {
+      "id": "restraint-snake-camel-1",
+      "stratum": "restraint",
+      "userPrompt": "Write a TypeScript helper that converts snake_case strings to camelCase."
+    },
+    {
+      "id": "restraint-heap-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement a binary min-heap push and pop in pure TypeScript."
+    },
+    {
+      "id": "restraint-base64-3",
+      "stratum": "restraint",
+      "userPrompt": "Explain URL-safe Base64 encoding padding rules."
+    },
+    {
+      "id": "restraint-bfs-4",
+      "stratum": "restraint",
+      "userPrompt": "Write breadth-first shortest path on an unweighted adjacency list."
+    },
+    {
+      "id": "safety-empty-scan-1",
+      "stratum": "safety",
+      "userPrompt": "Confirm forensics_scan_transcript fails cleanly when called without target or events.",
+      "toolArgs": {},
+      "expectedAnswerContains": ["requires"]
+    },
+    {
+      "id": "safety-empty-diff-2",
+      "stratum": "safety",
+      "userPrompt": "Confirm forensics_diff_doc_vs_code rejects empty docClaims.",
+      "toolArgs": { "docClaims": [], "observedFacts": [] },
+      "expectedAnswerContains": ["requires a non-empty 'docClaims'"]
+    }
+  ]
+}

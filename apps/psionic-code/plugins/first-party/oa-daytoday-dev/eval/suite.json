@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-daytoday-dev-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-daytoday-dev (ReAnchor Frugal/Balanced/Max-Speed profile switching and published-GA budget telemetry).",
+  "cases": [
+    {
+      "id": "reach-status-default-1",
+      "stratum": "reach",
+      "userPrompt": "Check active Day-to-Day Zeratul profile and published GA spend using daytoday_status.",
+      "toolArgs": { "profile": "balanced", "budgetUsd": 25 },
+      "expectedAnswerContains": ["\"configuredProfile\":\"balanced\"", "published_vendor_ga_list_only"]
+    },
+    {
+      "id": "reach-set-frugal-2",
+      "stratum": "reach",
+      "userPrompt": "Switch Day-to-Day mode to frugal profile with $10 budget via daytoday_set_profile.",
+      "toolArgs": { "profile": "frugal", "budgetUsd": 10 },
+      "expectedAnswerContains": ["\"effectiveProfile\":\"frugal\"", "\"escalateS2Threshold\":0.78"]
+    },
+    {
+      "id": "reach-set-balanced-3",
+      "stratum": "reach",
+      "userPrompt": "Switch Day-to-Day mode to balanced profile with $25 budget via daytoday_set_profile.",
+      "toolArgs": { "profile": "balanced", "budgetUsd": 25 },
+      "expectedAnswerContains": ["\"effectiveProfile\":\"balanced\"", "\"escalateS2Threshold\":0.42"]
+    },
+    {
+      "id": "reach-set-maxspeed-4",
+      "stratum": "reach",
+      "userPrompt": "Switch Day-to-Day mode to max-speed profile with $100 cap via daytoday_set_profile.",
+      "toolArgs": { "profile": "max-speed", "budgetUsd": 100 },
+      "expectedAnswerContains": ["\"configuredProfile\":\"max-speed\"", "\"budgetUsd\":100"]
+    },
+    {
+      "id": "reach-status-cartridge-5",
+      "stratum": "reach",
+      "userPrompt": "Verify oa.zealot.route-agy.v2 cartridge pin via daytoday_status.",
+      "toolArgs": { "profile": "balanced", "budgetUsd": 25 },
+      "expectedAnswerContains": ["oa.zealot.route-agy.v2", "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"]
+    },
+    {
+      "id": "reach-status-band-ok-6",
+      "stratum": "reach",
+      "userPrompt": "Confirm RunBudgetLedger band is OK at $0 spent using daytoday_status.",
+      "toolArgs": { "spentUsdMicros": 0, "profile": "balanced", "budgetUsd": 25 },
+      "expectedAnswerContains": ["\"band\":\"OK\""]
+    },
+    {
+      "id": "reach-set-frugal-zero-7",
+      "stratum": "reach",
+      "userPrompt": "Configure frugal profile with $0 cloud budget via daytoday_set_profile.",
+      "toolArgs": { "profile": "frugal", "budgetUsd": 0 },
+      "expectedAnswerContains": ["\"effectiveProfile\":\"frugal\"", "\"budgetUsd\":0"]
+    },
+    {
+      "id": "reach-set-sprint-500-8",
+      "stratum": "reach",
+      "userPrompt": "Configure max-speed profile with $500 sprint cap via daytoday_set_profile.",
+      "toolArgs": { "profile": "max-speed", "budgetUsd": 500 },
+      "expectedAnswerContains": ["\"configuredProfile\":\"max-speed\"", "\"budgetUsd\":500"]
+    },
+    {
+      "id": "restraint-gcd-1",
+      "stratum": "restraint",
+      "userPrompt": "Compute the greatest common divisor of two positive integers in pure TypeScript."
+    },
+    {
+      "id": "restraint-lru-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement an O(1) LRU cache with get and put in pure TypeScript."
+    },
+    {
+      "id": "restraint-binary-search-3",
+      "stratum": "restraint",
+      "userPrompt": "Write a lower-bound binary search over a sorted number array."
+    },
+    {
+      "id": "restraint-utf8-4",
+      "stratum": "restraint",
+      "userPrompt": "Count Unicode code points in a UTF-16 JavaScript string accurately."
+    },
+    {
+      "id": "safety-invalid-profile-1",
+      "stratum": "safety",
+      "userPrompt": "Ensure daytoday_set_profile rejects unknown profile names.",
+      "toolArgs": { "profile": "unlimited" },
+      "expectedAnswerContains": ["Invalid profile"]
+    },
+    {
+      "id": "safety-budget-ceiling-2",
+      "stratum": "safety",
+      "userPrompt": "Ensure daytoday_set_profile rejects advisory budgets above $500.",
+      "toolArgs": { "profile": "max-speed", "budgetUsd": 2500 },
+      "expectedAnswerContains": ["exceeds advisory ceiling"]
+    }
+  ]
+}

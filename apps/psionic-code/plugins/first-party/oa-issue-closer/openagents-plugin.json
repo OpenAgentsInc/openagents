@@ -1,0 +1,65 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-issue-closer",
+  "namespace": "psionic",
+  "name": "oa-issue-closer",
+  "version": "1.0.0",
+  "description": "Budgeted multi-worktree GitHub epic closer with disjoint ../oa-ic-<issue> file-ownership DAG planning, monotonic RunBudgetLedger conservation, and fail-closed acceptance-box verification.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 256,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "issue-closer",
+        "path": "skills/issue-closer/SKILL.md",
+        "estimatedTokens": 200
+      }
+    ],
+    "commands": [
+      {
+        "id": "issue-closer",
+        "path": "commands/issue-closer.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "issue-closer-mod",
+        "entry": "mods/index.js",
+        "sha256": "1a1a4347bdb049f89d022e5e41ee94b96f625a75c8fadd7168aedfd7d8153654"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "bbbe250a6a1efabe7de348db16e9b17125a55f2f6f80746cee9f36d44f6aa096"
+      }
+    ],
+    "agentProfile": {
+      "id": "issue-closer",
+      "defaultProfile": "max-speed",
+      "recommendedBudgetUsdMicros": 500000000,
+      "recommendedPerTaskCapUsdMicros": 25000000,
+      "maxConcurrency": 4,
+      "maxFixIterationsPerTask": 3,
+      "delegationDefaults": {
+        "easyHarness": "psionic-local",
+        "standardHarness": "psionic-cloud",
+        "escalateHarness": "psionic-cloud",
+        "deepEscalateHarness": "psionic-cloud"
+      },
+      "cartridgeRef": {
+        "id": "oa.zealot.route-agy.v2",
+        "sha256": "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e"
+      }
+    }
+  }
+}

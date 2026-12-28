@@ -34,12 +34,22 @@ extern "C" {
 #define CUI3D_DESKTOP_TREE_CONN_TRUNK    2u
 #define CUI3D_DESKTOP_TREE_CONN_NONE     3u
 
-#define CUI3D_DESKTOP_POPOVER_NONE    0u
-#define CUI3D_DESKTOP_POPOVER_TBENCH  1u
-#define CUI3D_DESKTOP_POPOVER_ADD     2u
-#define CUI3D_DESKTOP_POPOVER_MODEL   3u
-#define CUI3D_DESKTOP_POPOVER_CONTEXT 4u
-#define CUI3D_DESKTOP_POPOVER_REPO    5u
+#define CUI3D_DESKTOP_POPOVER_NONE     0u
+#define CUI3D_DESKTOP_POPOVER_TBENCH   1u
+#define CUI3D_DESKTOP_POPOVER_ADD      2u
+#define CUI3D_DESKTOP_POPOVER_MODEL    3u
+#define CUI3D_DESKTOP_POPOVER_CONTEXT  4u
+#define CUI3D_DESKTOP_POPOVER_REPO     5u
+#define CUI3D_DESKTOP_POPOVER_DAYTODAY 6u
+
+#define CUI3D_DESKTOP_DAYTODAY_PROFILE_FRUGAL    0u
+#define CUI3D_DESKTOP_DAYTODAY_PROFILE_BALANCED  1u
+#define CUI3D_DESKTOP_DAYTODAY_PROFILE_MAX_SPEED 2u
+
+#define CUI3D_DESKTOP_BUDGET_BAND_OK               0u
+#define CUI3D_DESKTOP_BUDGET_BAND_SOFT_70_WARN     1u
+#define CUI3D_DESKTOP_BUDGET_BAND_SOFT_85_CONSERVE 2u
+#define CUI3D_DESKTOP_BUDGET_BAND_HARD_100_STOP    3u
 
 #define CUI3D_DESKTOP_ONBOARDING_PENDING  0u
 #define CUI3D_DESKTOP_ONBOARDING_LOADING  1u
@@ -142,6 +152,14 @@ typedef struct {
     float highlight_anim;
     float pad0;
 } cui3d_onboarding_pop_result_t;
+
+// 16 B exact (ABI-identical to Ui3dDayToDayBudgetEval)
+typedef struct {
+    uint32_t band;
+    uint32_t effective_profile;
+    float spend_fraction;
+    uint32_t auto_conserved;
+} cui3d_daytoday_budget_eval_t;
 
 // 264 B exact (ABI-identical to Ui3dHistoryStack)
 typedef struct {
@@ -387,6 +405,12 @@ cui3d_onboarding_pop_result_t cui3d_desktop_bridge_onboarding_pop_step(
     uint32_t reduced_motion
 );
 float cui3d_desktop_bridge_onboarding_progress_fraction(uint32_t done_count, uint32_t loading_count, uint32_t total_phases);
+uint32_t cui3d_desktop_bridge_daytoday_cycle_profile(uint32_t profile);
+cui3d_daytoday_budget_eval_t cui3d_desktop_bridge_daytoday_eval_budget(
+    uint64_t spent_usd_micros,
+    uint64_t cap_usd_micros,
+    uint32_t requested_profile
+);
 
 // Wave C12 (#15118): Sidebar Ergonomics
 cui3d_core_v4_t cui3d_desktop_bridge_ergo_window_dim_color(cui3d_core_v4_t c, uint32_t window_active);

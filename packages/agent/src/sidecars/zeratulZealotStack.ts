@@ -18,6 +18,7 @@ import {
   ZEALOT_CARTRIDGES_V2_COMPANIONS,
   ZEALOT_GATE_96M_Q8_V1_VARIANT,
   ZEALOT_GATE_MODEL_DIR_NAME,
+  ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC,
   ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES,
   ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
   ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES,
@@ -63,6 +64,7 @@ export interface ZeratulZealotDiskInspection {
   readonly allArtifactsReady: boolean;
   readonly trunkReady: boolean;
   readonly extendedZealotModels?: readonly string[] | undefined;
+  readonly routeAgyCartridge?: VerifiedZealotCartridgeOnDisk | null | undefined;
 }
 
 export interface ZeratulStackReadyResult {
@@ -260,6 +262,9 @@ export function resolveExistingZealotCartridgePath(
   const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const expectedSha = "sha256" in companion && companion.sha256 ? companion.sha256 : null;
   const candidates = [
+    path.join(baseDir, "cartridges-daytoday", companion.fileName),
+    path.join(baseDir, "cartridges-agy-v2", companion.fileName),
+    path.join(baseDir, companion.fileName),
     path.join(baseDir, "cartridges-v3.5-active8", companion.fileName),
     path.join(baseDir, "cartridges-v3.5-96m", companion.id, companion.fileName),
     path.join(baseDir, "cartridges-v3.5-96m", companion.fileName),
@@ -548,6 +553,25 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     }
   }
 
+  let routeAgyCartridge: VerifiedZealotCartridgeOnDisk | null = null;
+  const routeAgyFoundPath = resolveExistingZealotCartridgePath(
+    modelsRootDir,
+    ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC,
+  );
+  if (routeAgyFoundPath) {
+    const routeAgySha = computeSmallFileSha256Sync(routeAgyFoundPath);
+    if (routeAgySha === ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC.sha256) {
+      routeAgyCartridge = {
+        id: ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC.id,
+        fileName: ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC.fileName,
+        path: routeAgyFoundPath,
+        bytes: ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC.expectedBytes,
+        sha256: routeAgySha,
+        verified: true,
+      };
+    }
+  }
+
   return {
     modelsRootDir,
     modelDir,
@@ -563,6 +587,7 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     allArtifactsReady,
     trunkReady,
     ...(extendedZealotModels.length > 0 ? { extendedZealotModels } : {}),
+    ...(routeAgyCartridge ? { routeAgyCartridge } : {}),
   };
 }
 

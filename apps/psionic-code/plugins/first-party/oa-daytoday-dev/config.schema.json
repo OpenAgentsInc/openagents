@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-daytoday-dev settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaultProfile": {
+      "type": "string",
+      "enum": ["frugal", "balanced", "max-speed"],
+      "default": "balanced"
+    },
+    "recommendedBudgetUsd": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 500,
+      "default": 25
+    },
+    "autoConserveAt85Pct": {
+      "type": "boolean",
+      "default": true
+    },
+    "pricingMode": {
+      "type": "string",
+      "enum": ["published_vendor_ga_list_only"],
+      "default": "published_vendor_ga_list_only"
+    }
+  }
+}

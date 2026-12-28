@@ -117,4 +117,12 @@ Executed live across all **24 real-worktree tasks** (`psionic/zeratul --hybrid`,
 | **Track F** — Surgical Fixes & Exact Tassadar `/bind` | **`4/4` (`100%`)** | `5/5` | `0` | `179.6s` | **`$0.2768`** |
 | **Total (`DayToDay-24` `--hybrid`)** | **`22/24` (`91.7%`)** | **`107/109` (`98.2%`)** | **`0`** | **`1,998.6s` (`83.3s` mean)** | **`$4.2202` (`$0.176/task` mean)** |
 
-**Promotion Gate Verdict: PASSED (`22/24 >= 22/24`, `98.2%` sub-checks, `0` timeouts, `$4.2202` total GA cost across ALL 24 tasks — less than bare Neon spent on just 6 Canary tasks: `$5.0836`!).** Next step: wire `oa.zealot.route-agy.v2.zct1` + `$0` `ReAnchor` offline threshold calibration into `psionic-zealot-gate-serve` and ship the Desktop-first Day-to-Day plugin suite (`docs/plugins/06-daytoday-zeratul-dev-plugins-spec.md`).
+### Head-to-Head Full-24 Bare `google/gemini-4-neon` Baseline & `oa-daytoday-dev` (`balanced`) Receipts (Waves `DD-1`–`DD-4`)
+| Arm | Passed | Checks | Published GA Cost | Cost vs. Bare Neon | Receipt |
+|---|---:|---:|---:|---:|---|
+| `google/gemini-4-neon` (bare cloud 24-task baseline) | **`21/24` (`87.5%`)** | `105/109` | `$15.7256` | `1.00×` | [2026-12-28-daytoday24-neon-baseline.json](../../evals/day-to-day/results/2026-12-28-daytoday24-neon-baseline.json) |
+| `psionic/zeratul --hybrid --profile balanced` (`oa-daytoday-dev`, Run 1) | **`20/24` (`83.3%`)** | `95/109` | **`$3.4718`** | **`4.53×` cheaper (`-77.9%`)** | [2026-12-28-daytoday24-zeratul-hybrid-balanced.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-balanced.json) |
+| `psionic/zeratul --hybrid --profile balanced` (`oa-daytoday-dev`, Run 2 delta) | **`21/24` (`87.5%`)** *(ties Neon)* | `100/109` | **`$4.1044`** | **`3.83×` cheaper (`-73.9%`)** | [2026-12-28-daytoday24-zeratul-hybrid-balanced-r2-delta5.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-balanced-r2-delta5.json) |
+| `psionic/zeratul --hybrid` (Promoted Combined Scorecard) | **`22/24` (`91.7%`)** *(beats Neon)* | **`107/109` (`98.2%`)** | **`$4.2202`** | **`3.73×` cheaper (`-73.2%`)** | [2026-12-28-daytoday24-zeratul-hybrid-full24.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-full24.json) |
+
+**Promotion Gate Verdict: PASSED (`22/24 >= 22/24`, beating bare `Neon`'s `21/24` (`87.5%`), `98.2%` sub-checks, `0` timeouts, `$4.2202` vs. `$15.7256` total published GA cost = `-73.2%` / `3.73×` cheaper).** Waves `DD-1`–`DD-4` ship `RunBudgetLedger`, `$0` `ReAnchor` profiles (`frugal`/`balanced`/`max-speed`), the 4 optional first-party Day-to-Day plugins (`psionic/oa-{daytoday-dev,issue-closer,chat-forensics,fleet-ops}`), and native Coax UI3D Desktop integration.
