@@ -1,13 +1,12 @@
 import { Query } from "effect/ui"
 import { Effect, Layer, Schema, Stream } from "effect"
-import refs from "../../../confect/_generated/refs.ts"
 import {
   makeManagedProviderAccount,
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountsListResult,
   type ProviderAccountPublic
 } from "@openagentsinc/shared/provider-accounts.ts"
-import { ConvexBrowserClient } from "../services/ConvexClientLayer.ts"
+import { ConvexBrowserClient, watchClientQuery } from "../services/ConvexClientLayer.ts"
 import { ProviderAccountsListWireSchema } from "../services/clientWireSchemas.ts"
 import { invokeDesktopRpcEffect } from "../services/DesktopBridge.ts"
 import { fetchSchemaJson } from "../services/fetchSchemaJson.ts"
@@ -177,11 +176,11 @@ export class ProviderAccountsQuery extends Query.StreamService<ProviderAccountsQ
             if (conn === null) {
               return Stream.fromEffect(fetchProviderAccountsRest(cleanTeam || null))
             }
-            return conn.client
-              .reactiveQuery(refs.public.providerAccounts.list, {
-                ...(cleanTeam.length > 0 ? { teamId: cleanTeam } : {})
-              })
-              .pipe(
+            return watchClientQuery<ReadonlyArray<unknown>>(
+              conn,
+              "providerAccounts:list",
+              cleanTeam.length > 0 ? { teamId: cleanTeam } : {}
+            ).pipe(
                 Stream.map((docs): ProviderAccountsListResult => {
                   const normalized = docs
                     .map(normalizeRawAccount)
@@ -318,11 +317,11 @@ export class ProviderAccountsQuery extends Query.StreamService<ProviderAccountsQ
               return Stream.fromEffect(restMerged(cleanTeam))
             }
             const localAccounts = yield* readLocalAccounts()
-            return conn.client
-              .reactiveQuery(refs.public.providerAccounts.list, {
-                ...(cleanTeam.length > 0 ? { teamId: cleanTeam } : {})
-              })
-              .pipe(
+            return watchClientQuery<ReadonlyArray<unknown>>(
+              conn,
+              "providerAccounts:list",
+              cleanTeam.length > 0 ? { teamId: cleanTeam } : {}
+            ).pipe(
                 Stream.map((docs): ProviderAccountsListResult => {
                   const normalized = docs
                     .map(normalizeRawAccount)

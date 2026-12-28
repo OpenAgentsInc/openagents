@@ -498,9 +498,9 @@ export const openDesktopExternalUrl = async (url: string): Promise<void> => {
 }
 
 /**
- * Fetches an RS256 Convex sync token from the Electron Desktop host
+ * Fetches an authenticated Effuse sync token from the Electron Desktop host
  * (`account.getSyncToken` RPC) when supported, or returns `{ kind: "fallback" }`
- * so `ConvexBrowserClient` falls back to `POST /api/auth/sync-token`.
+ * so `EffuseLiveClientService` falls back to same-origin `HttpOnly` session cookies.
  */
 export const invokeDesktopSyncToken = async (
   forceRefresh = false

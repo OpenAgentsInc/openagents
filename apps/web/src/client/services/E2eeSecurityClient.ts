@@ -36,12 +36,11 @@ import {
 import {
   AppConvexSyncClient,
   E2eeDeviceManager,
-  type AppConvexSyncToken,
   type E2eeDeviceDoc,
   type E2eeEpochDoc,
   type E2eeRpcTransport
 } from "./AppConvexSync.ts"
-import { parseSyncTokenResponse } from "./ConvexClientLayer.ts"
+import { readBrowserSyncOrigin } from "./SharedSyncNormalizer.ts"
 import {
   createLocalLedgerE2eeRpcTransport,
   readDeviceMeta,
@@ -212,7 +211,7 @@ const generateRandomDeviceId = (): string => {
 }
 
 // ---------------------------------------------------------------------------
-// Live Web HTTP -> Convex Sync Token Transport
+// Live Web HTTP -> Effuse Cookie Sync Transport
 // ---------------------------------------------------------------------------
 
 const isUnmockedHappyDomFetch = (): boolean => {
@@ -224,44 +223,25 @@ const isUnmockedHappyDomFetch = (): boolean => {
   return src.includes("[native code]") || src.includes("happy-dom") || src.includes("Fetch")
 }
 
-const fetchWebConvexSyncInfo = async (): Promise<{
-  readonly token: AppConvexSyncToken | null
+const resolveCookieAuthenticatedSyncClient = async (): Promise<{
+  readonly client: AppConvexSyncClient | null
   readonly accountId: string | null
 }> => {
-  if (typeof fetch !== "function" || isUnmockedHappyDomFetch()) {
-    return { token: null, accountId: null }
+  const origin = readBrowserSyncOrigin()
+  if (origin === null || typeof fetch !== "function" || isUnmockedHappyDomFetch()) {
+    return { client: null, accountId: null }
   }
-  const controller = typeof AbortController === "function" ? new AbortController() : null
-  const timer = controller ? setTimeout(() => controller.abort(), 5_000) : null
+  const client = new AppConvexSyncClient({ authMode: "cookie", baseUrl: origin })
   try {
-    const res = await fetch("/api/auth/sync-token", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { accept: "application/json" },
-      ...(controller ? { signal: controller.signal } : {})
-    })
-    if (!res.ok) return { token: null, accountId: null }
-    const raw: unknown = await res.json()
-    const parsed = parseSyncTokenResponse(raw)
-    if (!parsed) return { token: null, accountId: null }
-    const convexUrl = typeof parsed.convexUrl === "string" ? parsed.convexUrl.trim() : ""
-    if (convexUrl.length === 0) {
-      return { token: null, accountId: parsed.accountId }
+    const profile = await client.getAccountProfile()
+    if (!profile || profile.accountId.trim().length === 0) {
+      await client.dispose()
+      return { client: null, accountId: null }
     }
-    return {
-      token: {
-        token: parsed.token,
-        accountId: parsed.accountId,
-        expiresAtMs: parsed.expiresAtMs,
-        convexUrl
-      },
-      accountId: parsed.accountId
-    }
+    return { client, accountId: profile.accountId.trim() }
   } catch {
-    return { token: null, accountId: null }
-  } finally {
-    if (timer !== null) clearTimeout(timer)
+    await client.dispose()
+    return { client: null, accountId: null }
   }
 }
 
@@ -287,22 +267,12 @@ const resolveTransportForAccount = async (
 
   let serverAccountId: string | null = null
   if (signedIn) {
-    const syncInfo = await fetchWebConvexSyncInfo()
-    serverAccountId = syncInfo.accountId
-    if (syncInfo.token) {
-      const initialToken = syncInfo.token
-      const client = new AppConvexSyncClient({
-        getSyncToken: async (forceRefresh) => {
-          if (!forceRefresh && initialToken.expiresAtMs - 60_000 > Date.now()) {
-            return initialToken
-          }
-          const refreshed = await fetchWebConvexSyncInfo()
-          return refreshed.token
-        }
-      })
+    const resolved = await resolveCookieAuthenticatedSyncClient()
+    serverAccountId = resolved.accountId
+    if (resolved.client && resolved.accountId) {
       return {
-        accountId: initialToken.accountId,
-        rpc: client.createE2eeRpcTransport(),
+        accountId: resolved.accountId,
+        rpc: resolved.client.createE2eeRpcTransport(),
         transportMode: "convex_live"
       }
     }

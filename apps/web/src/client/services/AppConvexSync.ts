@@ -66,6 +66,7 @@ import {
   normalizeConvexGitHubStatus,
   normalizeConvexTeamDetails,
   normalizeConvexTeamsBundle,
+  readBrowserSyncOrigin,
   type SyncEventPayload
 } from "./SharedSyncNormalizer.ts"
 import { ConvexSyncError } from "./syncErrors.ts"
@@ -162,7 +163,9 @@ export const deriveAppTitle = (prompt: string): string => {
 export type SyncTokenFetcher = (forceRefresh: boolean) => Promise<AppConvexSyncToken | null>
 
 export interface AppConvexSyncClientOptions {
-  readonly getSyncToken: SyncTokenFetcher
+  readonly getSyncToken?: SyncTokenFetcher | undefined
+  readonly authMode?: "cookie" | "token" | undefined
+  readonly baseUrl?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly retryDelaysMs?: ReadonlyArray<number> | undefined
   readonly e2eeManager?: E2eeDeviceManager | undefined
@@ -198,6 +201,8 @@ export class AppConvexSyncClient {
 
   private e2eeManager: E2eeDeviceManager | null = null
   private readonly getSyncToken: SyncTokenFetcher
+  private readonly authMode: "cookie" | "token"
+  private readonly explicitBaseUrl: string | undefined
   private readonly fetchImpl: typeof fetch
   private readonly retryDelaysMs: ReadonlyArray<number>
   readonly cloudApiGetJson: KmsCloudJsonGetter | undefined
@@ -205,7 +210,10 @@ export class AppConvexSyncClient {
   readonly writeSettledStream: Stream.Stream<string>
 
   constructor(opts: AppConvexSyncClientOptions) {
-    this.getSyncToken = opts.getSyncToken
+    this.authMode =
+      opts.authMode ?? (opts.getSyncToken === undefined ? "cookie" : "token")
+    this.explicitBaseUrl = opts.baseUrl
+    this.getSyncToken = opts.getSyncToken ?? (async () => null)
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     this.e2eeManager = opts.e2eeManager ?? null
@@ -471,32 +479,49 @@ export class AppConvexSyncClient {
     const self = this
     const retryTransient = opts?.retryTransient !== false
     const delays = retryTransient ? this.retryDelaysMs : []
+    const syncRoute = endpoint === "mutation" ? "/api/sync/mutate" : "/api/sync/query"
+    const idempotencyKey = endpoint === "mutation" ? generateAppUuid() : undefined
 
     const attemptOnce = (
       forceRefreshToken: boolean
     ): Effect.Effect<ConvexDetailedResult<T>, RetryableConvexFailure> =>
       Effect.gen(function*() {
-        const grant = yield* self.resolveTokenEffect(forceRefreshToken)
-        if (!grant) {
-          return {
-            ok: false as const,
-            status: 401,
-            errorData: undefined,
-            errorMessage: "No sync token"
+        let bearerToken = ""
+        let base = ""
+        if (self.authMode === "cookie") {
+          base = (
+            self.explicitBaseUrl ||
+            readBrowserSyncOrigin() ||
+            DEFAULT_CONVEX_URL
+          ).replace(/\/+$/, "")
+        } else {
+          const grant = yield* self.resolveTokenEffect(forceRefreshToken)
+          if (!grant) {
+            return {
+              ok: false as const,
+              status: 401,
+              errorData: undefined,
+              errorMessage: "No sync token"
+            }
           }
+          bearerToken = grant.token
+          base = (self.explicitBaseUrl || grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
         }
-        const base = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
+
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          accept: "application/json",
+          ...(bearerToken.length > 0 ? { authorization: `Bearer ${bearerToken}` } : {}),
+          ...(idempotencyKey !== undefined ? { "Idempotency-Key": idempotencyKey } : {})
+        }
 
         const fetchOutcome = yield* Effect.tryPromise({
           try: async () => {
-            const res = await self.fetchImpl(`${base}/api/${endpoint}`, {
+            const res = await self.fetchImpl(`${base}${syncRoute}`, {
               method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "application/json",
-                authorization: `Bearer ${grant.token}`
-              },
-              body: JSON.stringify({ path, args, format: "json" })
+              credentials: "same-origin",
+              headers,
+              body: JSON.stringify({ path, args })
             })
             const raw = await res.text()
             return { res, raw }
@@ -529,7 +554,11 @@ export class AppConvexSyncClient {
 
         const errData = parsed?.["errorData"] as Record<string, unknown> | undefined
         const errorMessage =
-          typeof parsed?.["errorMessage"] === "string" ? parsed["errorMessage"] : undefined
+          typeof parsed?.["errorMessage"] === "string"
+            ? parsed["errorMessage"]
+            : typeof parsed?.["message"] === "string"
+              ? parsed["message"]
+              : undefined
         const isDeviceRevoked =
           errData?.["code"] === "DEVICE_REVOKED" || errData?.["_tag"] === "DeviceRevokedError"
         const isAuthErr =
@@ -538,7 +567,7 @@ export class AppConvexSyncClient {
             res.status === 403 ||
             errData?.["_tag"] === "UnauthenticatedError")
 
-        if (isAuthErr && !forceRefreshToken) {
+        if (isAuthErr && !forceRefreshToken && self.authMode !== "cookie") {
           yield* Ref.set(self.cachedTokenRef, null)
           return yield* attemptOnce(true)
         }

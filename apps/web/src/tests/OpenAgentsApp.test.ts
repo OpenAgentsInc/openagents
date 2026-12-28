@@ -250,7 +250,12 @@ const signInTestAccount = () => {
 
 describe("AppConvexSyncClient (Convex account persistence)", () => {
   it("saves user & assistant turns via sync:applySync, refreshes expired tokens on 401, and maps history back", async () => {
-    const calls: Array<{ readonly url: string; readonly auth: string; readonly body: Record<string, unknown> }> = []
+    const calls: Array<{
+      readonly url: string
+      readonly auth: string
+      readonly idempotencyKey: string
+      readonly body: Record<string, unknown>
+    }> = []
     let tokenCount = 0
     const syncClient = new AppConvexSyncClient({
       getSyncToken: async (forceRefresh) => {
@@ -259,13 +264,18 @@ describe("AppConvexSyncClient (Convex account persistence)", () => {
           token: forceRefresh ? "jwt_fresh" : "jwt_initial",
           expiresAtMs: Date.now() + 300_000,
           accountId: "wos_user_1",
-          convexUrl: "https://convex.openagents.com"
+          convexUrl: "https://openagents.com"
         }
       },
       fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
         const headers = (init?.headers ?? {}) as Record<string, string>
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
-        calls.push({ url: String(url), auth: headers["authorization"] ?? "", body })
+        calls.push({
+          url: String(url),
+          auth: headers["authorization"] ?? "",
+          idempotencyKey: headers["Idempotency-Key"] ?? headers["idempotency-key"] ?? "",
+          body
+        })
         if (calls.length === 1) {
           return new Response(
             JSON.stringify({ status: "error", errorData: { _tag: "UnauthenticatedError" } }),
@@ -292,7 +302,9 @@ describe("AppConvexSyncClient (Convex account persistence)", () => {
     assert.strictEqual(calls.length, 2)
     assert.strictEqual(calls[0]!.auth, "Bearer jwt_initial")
     assert.strictEqual(calls[1]!.auth, "Bearer jwt_fresh")
-    assert.strictEqual(calls[1]!.url, "https://convex.openagents.com/api/mutation")
+    assert.strictEqual(calls[1]!.url, "https://openagents.com/api/sync/mutate")
+    assert.ok(calls[0]!.idempotencyKey.length > 0)
+    assert.strictEqual(calls[0]!.idempotencyKey, calls[1]!.idempotencyKey)
     assert.strictEqual(calls[1]!.body["path"], "sync:applySync")
     const userArgs = calls[1]!.body["args"] as Record<string, unknown>
     assert.strictEqual(userArgs["operation"], "app-u:conv-1:turn-1")

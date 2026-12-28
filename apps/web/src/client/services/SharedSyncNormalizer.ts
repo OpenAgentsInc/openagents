@@ -1,4 +1,3 @@
-import type { SessionSnapshotPayload } from "../../../confect/snapshots.spec.ts"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import {
   CC_EVENT_SCHEMA,
@@ -27,7 +26,8 @@ import {
   type SessionSnapshot
 } from "@openagentsinc/shared/wire.ts"
 
-export const DEFAULT_CONVEX_URL = "https://convex.openagents.com"
+export const DEFAULT_EFFUSE_SYNC_URL = "https://openagents.com"
+export const DEFAULT_CONVEX_URL = DEFAULT_EFFUSE_SYNC_URL
 export const REMOTE_ACTIVE_TURN_STALE_MS = 15 * 60_000
 
 export interface SyncTokenResponse {
@@ -38,6 +38,7 @@ export interface SyncTokenResponse {
   readonly accountId: string
   readonly sid: string
   readonly convexUrl: string | null
+  readonly syncUrl?: string | null | undefined
 }
 
 export const normalizeConvexDeploymentUrl = (
@@ -47,15 +48,44 @@ export const normalizeConvexDeploymentUrl = (
   return trimmed.length > 0 && /^https?:\/\//i.test(trimmed) ? trimmed : null
 }
 
-export const readViteConvexUrl = (): string | null => {
+export const normalizeEffuseSyncUrl = normalizeConvexDeploymentUrl
+
+export const readViteSyncUrl = (): string | null => {
   try {
     const env = (import.meta as unknown as {
       readonly env?: Record<string, string | undefined>
     }).env
-    return normalizeConvexDeploymentUrl(env?.["VITE_CONVEX_URL"])
+    return normalizeEffuseSyncUrl(env?.["VITE_SYNC_URL"] ?? env?.["VITE_API_URL"])
   } catch {
     return null
   }
+}
+
+export const readViteConvexUrl = readViteSyncUrl
+
+export const readBrowserSyncOrigin = (): string | null => {
+  try {
+    if (typeof window !== "undefined" && typeof window.location?.origin === "string") {
+      return normalizeEffuseSyncUrl(window.location.origin)
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export const toEffuseWebSocketUrl = (baseUrl: string): string => {
+  const clean = baseUrl.trim().replace(/\/+$/, "")
+  if (clean.startsWith("wss://") || clean.startsWith("ws://")) {
+    return clean.endsWith("/_effuse/ws") ? clean : `${clean}/_effuse/ws`
+  }
+  if (clean.startsWith("https://")) {
+    return `wss://${clean.slice("https://".length)}/_effuse/ws`
+  }
+  if (clean.startsWith("http://")) {
+    return `ws://${clean.slice("http://".length)}/_effuse/ws`
+  }
+  return `wss://${clean}/_effuse/ws`
 }
 
 export const parseSyncTokenResponse = (raw: unknown): SyncTokenResponse | null => {
@@ -75,6 +105,13 @@ export const parseSyncTokenResponse = (raw: unknown): SyncTokenResponse | null =
   ) {
     return null
   }
+  const resolvedUrl = normalizeEffuseSyncUrl(
+    typeof rec["syncUrl"] === "string"
+      ? rec["syncUrl"]
+      : typeof rec["convexUrl"] === "string"
+        ? rec["convexUrl"]
+        : null
+  )
   return {
     token,
     expiresAtMs,
@@ -82,9 +119,8 @@ export const parseSyncTokenResponse = (raw: unknown): SyncTokenResponse | null =
     audience: typeof rec["audience"] === "string" ? rec["audience"] : "",
     accountId,
     sid: typeof sid === "string" ? sid : "",
-    convexUrl: normalizeConvexDeploymentUrl(
-      typeof rec["convexUrl"] === "string" ? rec["convexUrl"] : null
-    )
+    convexUrl: resolvedUrl,
+    syncUrl: resolvedUrl
   }
 }
 
@@ -140,6 +176,41 @@ export interface ConvexSessionSnapshotWire {
   readonly events?: ReadonlyArray<ConvexTurnEventWire> | undefined
   readonly streamDeltas?: ReadonlyArray<ConvexStreamDeltaWire> | undefined
   readonly latestTurn?: ConvexLatestTurnWire | null | undefined
+}
+
+export interface SessionSnapshotConversationPayload {
+  readonly externalId: string; readonly accountId: string; readonly revision?: number | undefined
+  readonly title: string; readonly sourceDevice: string; readonly workspace: string
+  readonly teamId?: string | undefined; readonly projectId?: string | undefined
+  readonly pinned?: boolean | undefined; readonly archived?: boolean | undefined
+  readonly lastEventSeq: number; readonly activeTurnId?: string | undefined
+  readonly createdMs: number; readonly updatedMs: number
+}
+export interface SessionSnapshotTurnEventPayload {
+  readonly conversationId: string; readonly turnId: string; readonly sequence: number
+  readonly kind: CloudChatEvent["kind"]; readonly text: string; readonly toolId: string
+  readonly toolName: string; readonly toolArgs: string; readonly diff: string
+  readonly failed: boolean; readonly approvalStatus: CloudChatEvent["approvalStatus"]
+  readonly ticket?: number | undefined; readonly question?: boolean | undefined
+  readonly options?: ReadonlyArray<string> | undefined; readonly compute: CloudChatEvent["compute"]
+  readonly model: string; readonly costMsat: number; readonly sourceDevice: string
+  readonly workspace: string; readonly usage: CloudChatEvent["usage"]
+  readonly stopReason: string; readonly createdMs: number
+}
+export interface SessionSnapshotStreamDeltaPayload {
+  readonly conversationId: string; readonly turnId: string; readonly deltaSeq: number
+  readonly kind: "thinking_delta" | "text_delta"; readonly text: string; readonly createdMs: number
+}
+export interface SessionSnapshotLatestTurnPayload {
+  readonly turnId: string; readonly state: number; readonly compute?: CloudChatEvent["compute"] | undefined
+  readonly model?: string | undefined; readonly workspace?: string | undefined
+  readonly createdMs: number; readonly updatedMs: number
+}
+export interface SessionSnapshotPayload {
+  readonly conversation: SessionSnapshotConversationPayload | null
+  readonly events: ReadonlyArray<SessionSnapshotTurnEventPayload>
+  readonly streamDeltas: ReadonlyArray<SessionSnapshotStreamDeltaPayload>
+  readonly latestTurn: SessionSnapshotLatestTurnPayload | null
 }
 
 export interface AppSavedMessage {

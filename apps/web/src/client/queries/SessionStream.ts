@@ -1,11 +1,20 @@
 import { Query } from "effect/ui"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
-import refs from "../../../confect/_generated/refs.ts"
+import { TURN_STATE_COMPLETED, TURN_STATE_FAILED } from "@openagentsinc/shared/turn-recovery.ts"
 import { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { ConvexBrowserClient, readViteConvexUrl } from "../services/ConvexClientLayer.ts"
+import {
+  ConvexBrowserClient,
+  readViteConvexUrl,
+  subscribeClientStreamChannel,
+  watchClientQuery
+} from "../services/ConvexClientLayer.ts"
 import { decodeResponseJson } from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
-import { foldConvexSnapshotToSessionSnapshot } from "../services/SharedSyncNormalizer.ts"
+import {
+  foldConvexSnapshotToSessionSnapshot,
+  type SessionSnapshotPayload,
+  type SessionSnapshotStreamDeltaPayload
+} from "../services/SharedSyncNormalizer.ts"
 import { snapshotPayloadHasVaultV2Ciphertext } from "../services/kmsHydrationBridge.ts"
 
 export { foldConvexSnapshotToSessionSnapshot }
@@ -404,12 +413,113 @@ export const makeConvexSessionStream = (
               : null
           const acctCached = isCacheableSnapshot(rawAcctCached) ? rawAcctCached : null
 
-          const reactive = conn.client
-            .reactiveQuery(refs.public.snapshots.getSessionSnapshot, {
-              conversationId: sessionId
+          let latestPayload: SessionSnapshotPayload = {
+            conversation: null,
+            events: [],
+            streamDeltas: [],
+            latestTurn: null
+          }
+          const bufferedChannelDeltas: Array<SessionSnapshotStreamDeltaPayload> = []
+
+          const combineWithChannelDeltas = (
+            base: SessionSnapshotPayload
+          ): SessionSnapshotPayload => {
+            if (bufferedChannelDeltas.length === 0) return base
+            if (
+              base.latestTurn !== null &&
+              (base.latestTurn.state === TURN_STATE_COMPLETED ||
+                base.latestTurn.state === TURN_STATE_FAILED)
+            ) {
+              return base
+            }
+            const seen = new Set<string>()
+            const merged: Array<SessionSnapshotStreamDeltaPayload> = []
+            for (const d of base.streamDeltas) {
+              seen.add(`${d.turnId}:${d.deltaSeq}:${d.text}`)
+              merged.push(d)
+            }
+            for (const d of bufferedChannelDeltas) {
+              if (base.latestTurn?.turnId && d.turnId !== base.latestTurn.turnId) continue
+              const key = `${d.turnId}:${d.deltaSeq}:${d.text}`
+              if (!seen.has(key)) {
+                seen.add(key)
+                merged.push(d)
+              }
+            }
+            return { ...base, streamDeltas: merged }
+          }
+
+          const snapshotPayloads = watchClientQuery<SessionSnapshotPayload>(
+            conn,
+            "snapshots:getSessionSnapshot",
+            { conversationId: sessionId }
+          ).pipe(
+            Stream.map((payload) => {
+              latestPayload = payload
+              if (
+                payload.latestTurn !== null &&
+                (payload.latestTurn.state === TURN_STATE_COMPLETED ||
+                  payload.latestTurn.state === TURN_STATE_FAILED)
+              ) {
+                bufferedChannelDeltas.length = 0
+                return payload
+              }
+              return combineWithChannelDeltas(payload)
             })
-            .pipe(
-              Stream.mapEffect((payload) => {
+          )
+
+          const channelPayloads = subscribeClientStreamChannel<{
+            readonly conversationId?: string | undefined
+            readonly turnId?: string | undefined
+            readonly deltaSeq?: number | undefined
+            readonly kind?: string | undefined
+            readonly text?: string | undefined
+            readonly createdMs?: number | undefined
+          }>(conn, sessionId).pipe(
+            Stream.filter(
+              (ev) =>
+                Boolean(ev.payload) &&
+                typeof ev.payload.text === "string" &&
+                ev.payload.text.length > 0 &&
+                (ev.payload.kind === "text_delta" || ev.payload.kind === "thinking_delta")
+            ),
+            Stream.map((ev) => {
+              const p = ev.payload
+              const now = typeof p.createdMs === "number" ? p.createdMs : Date.now()
+              const turnId = typeof p.turnId === "string" && p.turnId.length > 0
+                ? p.turnId
+                : latestPayload.latestTurn?.turnId ?? "turn_live"
+              bufferedChannelDeltas.push({
+                conversationId: sessionId,
+                turnId,
+                deltaSeq:
+                  typeof p.deltaSeq === "number" ? p.deltaSeq : bufferedChannelDeltas.length + 1,
+                kind: p.kind === "thinking_delta" ? "thinking_delta" : "text_delta",
+                text: p.text ?? "",
+                createdMs: now
+              })
+              if (bufferedChannelDeltas.length > 256) {
+                bufferedChannelDeltas.splice(0, bufferedChannelDeltas.length - 256)
+              }
+              const base: SessionSnapshotPayload =
+                latestPayload.latestTurn !== null
+                  ? latestPayload
+                  : {
+                      ...latestPayload,
+                      latestTurn: {
+                        turnId,
+                        state: 1,
+                        createdMs: now,
+                        updatedMs: now
+                      }
+                    }
+              return combineWithChannelDeltas(base)
+            }),
+            Stream.catch(() => Stream.empty)
+          )
+
+          const reactive = Stream.merge(snapshotPayloads, channelPayloads).pipe(
+            Stream.mapEffect((payload) => {
                 const folded = foldConvexSnapshotToSessionSnapshot(sessionId, payload)
                 // Encrypted payloads, and payloads whose events fold to nothing readable,
                 // are shown from the server snapshot. Never show them as an empty chat.
@@ -501,11 +611,11 @@ export class SessionStream extends Query.StreamService<SessionStream>()(
   )
 
   /**
-   * Reactive Convex WebSocket + IndexedDB zero-spinner stream layer:
+   * Reactive Effuse WebSocket + IndexedDB zero-spinner stream layer:
    *  1. Emits cached `SessionSnapshot` from `LocalCache` immediately if present (<100ms).
-   *  2. Streams live updates from `@confect/js` `WebSocketClient.reactiveQuery(refs.public.snapshots.getSessionSnapshot, ...)`,
-   *     folding into `SessionSnapshot` and persisting every update back to `LocalCache`.
-   *  3. Automatically falls back to SSE when Convex is unconfigured or auth token is unavailable.
+   *  2. Streams live updates from `EffuseLiveClientLayer` (`snapshots:getSessionSnapshot` +
+   *     `conversations.{id}.stream`), folding into `SessionSnapshot` and persisting to `LocalCache`.
+   *  3. Automatically falls back to SSE when unauthenticated or offline.
    */
   static readonly layerConvex: Layer.Layer<
     SessionStream,

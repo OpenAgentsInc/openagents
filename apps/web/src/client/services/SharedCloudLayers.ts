@@ -74,6 +74,7 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../queries/WorkspaceFileQueries.ts"
 import { ConvexBrowserClient } from "./ConvexClientLayer.ts"
+import { EffuseLiveClientLayer, EffuseLiveClientService } from "./EffuseLiveClientLayer.ts"
 import { LocalCache } from "./LocalCache.ts"
 import {
   PlatformCapabilities,
@@ -90,6 +91,7 @@ export interface SharedCloudCommandHooks {
 
 export interface SyncInfraOptions {
   readonly convex?: Layer.Layer<ConvexBrowserClient> | undefined
+  readonly effuse?: Layer.Layer<EffuseLiveClientService> | undefined
   readonly cache?: Layer.Layer<LocalCache> | undefined
 }
 
@@ -99,10 +101,11 @@ export interface WebMobileClientLayerOptions extends SyncInfraOptions {
 }
 
 /**
- * Single shared Convex + LocalCache infrastructure layer for a client runtime.
+ * Single shared EffuseLiveClientLayer + LocalCache infrastructure layer for a client runtime.
  */
 export const makeSyncInfraLayer = (opts?: SyncInfraOptions) =>
   Layer.mergeAll(
+    opts?.effuse ?? EffuseLiveClientLayer,
     opts?.convex ?? ConvexBrowserClient.layerBrowser,
     opts?.cache ?? LocalCache.layerBrowser
   )

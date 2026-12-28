@@ -1,6 +1,5 @@
 import { Query } from "effect/ui"
 import { Cause, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
-import refs from "../../../confect/_generated/refs.ts"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { isNonEmptyConversation } from "@openagentsinc/shared/turn-recovery.ts"
@@ -22,7 +21,12 @@ import {
   resolveActiveUsageTimeZone,
   UsageSummary
 } from "@openagentsinc/shared/usage.ts"
-import { ConvexBrowserClient, type ConvexConnection } from "../services/ConvexClientLayer.ts"
+import {
+  ConvexBrowserClient,
+  runClientQuery,
+  watchClientQuery,
+  type ConvexConnection
+} from "../services/ConvexClientLayer.ts"
 import {
   AuthMeWireSchema,
   ConversationsEnvelopeSchema,
@@ -33,6 +37,7 @@ import {
 import { LocalCache } from "../services/LocalCache.ts"
 import { PlatformCapabilitiesQuery } from "../services/PlatformCapabilities.ts"
 import {
+  type ConvexConversationDoc,
   mapConvexConversations,
   mapConvexEnvironments
 } from "../services/SharedSyncNormalizer.ts"
@@ -120,9 +125,9 @@ export const classifyWorkspaceQueryFailure = (
 
 /**
  * Shared reactive subscription holder for `Query.Service` consumers:
- * keeps a single live `@confect/js` `WebSocketClient.reactiveQuery` stream alive inside
+ * keeps a single live `EffuseLiveClientLayer` `watchQuery` stream alive inside
  * the Layer's `Scope`, updates `LocalCache` on every push, and serves instant cold-start
- * or hot-in-memory values with automatic REST fallback when Convex is unavailable.
+ * or hot-in-memory values with automatic REST fallback when live sync is unavailable.
  */
 const makeReactiveQueryBridge = <T>(opts: {
   readonly scope: Scope.Scope
@@ -429,9 +434,10 @@ export class EnvironmentsQuery extends Query.Service<EnvironmentsQuery>()(
         writeCache: (accountId, result) =>
           cache.setEnvironments(accountId, result.environments),
         subscribe: (conn) =>
-          conn.client
-            .reactiveQuery(refs.public.environments.list)
-            .pipe(Stream.map(mapConvexEnvironments)),
+          watchClientQuery<Parameters<typeof mapConvexEnvironments>[0]>(
+            conn,
+            "environments:list"
+          ).pipe(Stream.map(mapConvexEnvironments)),
         restFallback: fetchEnvironmentsRest
       })
       yield* Effect.addFinalizer(() => bridge.stopSubscription())
@@ -522,9 +528,11 @@ export class ConversationsQuery extends Query.Service<ConversationsQuery>()(
         writeCache: (accountId, result) =>
           cache.setConversations(accountId, result.conversations),
         subscribe: (conn) =>
-          conn.client
-            .reactiveQuery(refs.public.conversations.list, { archived: false })
-            .pipe(
+          watchClientQuery<ReadonlyArray<ConvexConversationDoc>>(
+            conn,
+            "conversations:list",
+            { archived: false }
+          ).pipe(
               Stream.mapEffect((raw) =>
                 conversationsListHasVaultV2Ciphertext(raw)
                   ? fetchConversationsRest({ archived: false }).pipe(
@@ -547,13 +555,15 @@ export class ConversationsQuery extends Query.Service<ConversationsQuery>()(
           if (conn === null) {
             return yield* fetchConversationsRest({ teamId: cleanTeam || null, projectId: cleanProject || null })
           }
-          return yield* conn.client
-            .query(refs.public.conversations.list, {
+          return yield* runClientQuery<ReadonlyArray<ConvexConversationDoc>>(
+            conn,
+            "conversations:list",
+            {
               archived: false,
               ...(cleanTeam.length > 0 ? { teamId: cleanTeam } : {}),
               ...(cleanProject.length > 0 ? { projectId: cleanProject } : {})
-            })
-            .pipe(
+            }
+          ).pipe(
               Effect.flatMap((raw) =>
                 conversationsListHasVaultV2Ciphertext(raw)
                   ? fetchConversationsRest({
@@ -622,13 +632,15 @@ export class ConversationsStreamQuery extends Query.StreamService<ConversationsS
                   return Stream.fromEffect(fetchConversationsRest(restArgs))
                 }
                 yield* cache.setLastAccountId(conn.accountId).pipe(Effect.ignore)
-                return conn.client
-                  .reactiveQuery(refs.public.conversations.list, {
+                return watchClientQuery<ReadonlyArray<ConvexConversationDoc>>(
+                  conn,
+                  "conversations:list",
+                  {
                     ...(archived !== undefined ? { archived } : { archived: false }),
                     ...(cleanTeam.length > 0 ? { teamId: cleanTeam } : {}),
                     ...(cleanProject.length > 0 ? { projectId: cleanProject } : {})
-                  })
-                  .pipe(
+                  }
+                ).pipe(
                     Stream.mapEffect((raw) =>
                       conversationsListHasVaultV2Ciphertext(raw)
                         ? fetchConversationsRest(restArgs).pipe(
@@ -842,10 +854,17 @@ export class DesktopHostsQuery extends Query.Service<DesktopHostsQuery>()(
           readCache: (accountId) => cache.getDesktopHosts(accountId),
           writeCache: (accountId, data) => cache.setDesktopHosts(accountId, data),
           subscribe: (conn) =>
-            conn.client.reactiveQuery(refs.public.desktop.listHosts).pipe(
+            watchClientQuery<Parameters<typeof mapConvexDesktopHosts>[0]>(
+              conn,
+              "desktop:listHosts"
+            ).pipe(
               Stream.mapEffect((summaries) =>
-                conn.client.query(refs.public.desktop.listAudit, { limit: 50 }).pipe(
-                  Effect.orElseSucceed(() => []),
+                runClientQuery<Parameters<typeof mapConvexDesktopHosts>[1]>(
+                  conn,
+                  "desktop:listAudit",
+                  { limit: 50 }
+                ).pipe(
+                  Effect.orElseSucceed((): Parameters<typeof mapConvexDesktopHosts>[1] => []),
                   Effect.map((audit) => mapConvexDesktopHosts(summaries, audit))
                 )
               )
@@ -922,7 +941,10 @@ export class TeamsQuery extends Query.Service<TeamsQuery>()(
           readCache: () => Effect.succeed(null),
           writeCache: () => Effect.void,
           subscribe: (conn) =>
-            conn.client.reactiveQuery(refs.public.teams.list).pipe(
+            watchClientQuery<{
+              readonly teams: ReadonlyArray<TeamsListResponse["teams"][number]>
+              readonly pendingInvitations: ReadonlyArray<TeamsListResponse["pendingInvitations"][number]>
+            }>(conn, "teams:list").pipe(
               Stream.map((bundle): TeamsListResponse => ({
                 teams: [...bundle.teams],
                 pendingInvitations: [...bundle.pendingInvitations]
@@ -988,9 +1010,9 @@ export class TeamDetailsQuery extends Query.Service<TeamDetailsQuery>()(
               }
               return yield* fetchTeamDetailsRest(clean)
             }
-            return yield* conn.client
-              .query(refs.public.teams.get, { teamId: clean })
-              .pipe(
+            return yield* runClientQuery<TeamDetails | null>(conn, "teams:get", {
+              teamId: clean
+            }).pipe(
                 Effect.map((res): TeamDetails | null =>
                   res !== null
                     ? {
@@ -1054,12 +1076,17 @@ export class AccountBalancesQuery extends Query.StreamService<AccountBalancesQue
               const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0
                 ? teamId.trim()
                 : undefined
-              return conn.client
-                .reactiveQuery(
-                  refs.public.accounts.getBalance,
-                  cleanTeam !== undefined ? { teamId: cleanTeam } : {}
-                )
-                .pipe(
+              return watchClientQuery<{
+                readonly accountId: string
+                readonly paidMsat: number
+                readonly promoMicros: number
+                readonly promoNearestExpiryMs: number | null
+                readonly updatedMs: number
+              } | null>(
+                conn,
+                "accounts:getBalance",
+                cleanTeam !== undefined ? { teamId: cleanTeam } : {}
+              ).pipe(
                   Stream.map((doc): AccountBalanceResult => ({
                     balance:
                       doc !== null
@@ -1149,52 +1176,62 @@ export class UsageSummaryQuery extends Query.StreamService<UsageSummaryQuery>()(
           const cleanTeam =
             typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : undefined
           const resolvedTz = resolveActiveUsageTimeZone(timeZone)
-          const restBootstrap = Stream.fromEffect(fetchUsageSummaryRest(cleanTeam, resolvedTz)).pipe(
-            Stream.catch(() => Stream.empty)
-          )
-          const liveConvex = Stream.unwrap(
+          return Stream.unwrap(
             Effect.gen(function*() {
               const conn = yield* convex.getClient()
-              if (conn === null) return Stream.empty
-              return conn.client
-                .reactiveQuery(refs.public.accounts.getUsageSummary, {
-                  ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
-                  timeZone: resolvedTz
-                })
-                .pipe(
-                  Stream.filter((doc): doc is NonNullable<typeof doc> => doc !== null),
-                  Stream.map((doc): UsageSummary => ({
-                    updatedAtMs: doc.updatedAtMs,
-                    source: "cloud",
-                    todayTokens: doc.todayTokens,
-                    todayInputTokens: doc.todayInputTokens,
-                    todayOutputTokens: doc.todayOutputTokens,
-                    todayCachedTokens: doc.todayCachedTokens,
-                    todayReasoningTokens: doc.todayReasoningTokens,
-                    todayUsdMicros: doc.todayUsdMicros,
-                    monthUsdMicros: doc.monthUsdMicros,
-                    lifetimeTokens: doc.lifetimeTokens,
-                    lifetimeInputTokens: doc.lifetimeInputTokens,
-                    lifetimeOutputTokens: doc.lifetimeOutputTokens,
-                    lifetimeCachedTokens: doc.lifetimeCachedTokens,
-                    lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
-                    lifetimeRequests: doc.lifetimeRequests,
-                    lifetimeUsdMicros: doc.lifetimeUsdMicros,
-                    hourlySeries: [...doc.hourlySeries],
-                    dailySeries: [...doc.dailySeries],
-                    usdCreditsMicros: doc.usdCreditsMicros,
-                    creditsExpiresAtMs: doc.creditsExpiresAtMs,
-                    starterClaimed: doc.starterClaimed,
-                    starterCapReached: doc.starterCapReached,
-                    activeRuns: 0,
-                    activeSessionContextPct: 0,
-                    providers: []
-                  })),
-                  Stream.catch(() => Stream.empty)
+              if (conn === null) {
+                return Stream.fromEffect(fetchUsageSummaryRest(cleanTeam, resolvedTz))
+              }
+              return watchClientQuery<
+                | (Omit<
+                    UsageSummary,
+                    "source" | "activeRuns" | "activeSessionContextPct" | "providers" | "hourlySeries" | "dailySeries"
+                  > & {
+                    readonly hourlySeries: ReadonlyArray<NonNullable<UsageSummary["hourlySeries"]>[number]>
+                    readonly dailySeries: ReadonlyArray<NonNullable<UsageSummary["dailySeries"]>[number]>
+                  })
+                | null
+              >(conn, "accounts:getUsageSummary", {
+                ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+                timeZone: resolvedTz
+              }).pipe(
+                Stream.filter((doc): doc is NonNullable<typeof doc> => doc !== null),
+                Stream.map((doc): UsageSummary => ({
+                  updatedAtMs: doc.updatedAtMs,
+                  source: "cloud",
+                  todayTokens: doc.todayTokens,
+                  todayInputTokens: doc.todayInputTokens,
+                  todayOutputTokens: doc.todayOutputTokens,
+                  todayCachedTokens: doc.todayCachedTokens,
+                  todayReasoningTokens: doc.todayReasoningTokens,
+                  todayUsdMicros: doc.todayUsdMicros,
+                  monthUsdMicros: doc.monthUsdMicros,
+                  lifetimeTokens: doc.lifetimeTokens,
+                  lifetimeInputTokens: doc.lifetimeInputTokens,
+                  lifetimeOutputTokens: doc.lifetimeOutputTokens,
+                  lifetimeCachedTokens: doc.lifetimeCachedTokens,
+                  lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
+                  lifetimeRequests: doc.lifetimeRequests,
+                  lifetimeUsdMicros: doc.lifetimeUsdMicros,
+                  hourlySeries: [...doc.hourlySeries],
+                  dailySeries: [...doc.dailySeries],
+                  usdCreditsMicros: doc.usdCreditsMicros,
+                  creditsExpiresAtMs: doc.creditsExpiresAtMs,
+                  starterClaimed: doc.starterClaimed,
+                  starterCapReached: doc.starterCapReached,
+                  activeRuns: 0,
+                  activeSessionContextPct: 0,
+                  providers: []
+                })),
+                Stream.orElseIfEmpty(() =>
+                  Stream.fromEffect(fetchUsageSummaryRest(cleanTeam, resolvedTz))
+                ),
+                Stream.catch(() =>
+                  Stream.fromEffect(fetchUsageSummaryRest(cleanTeam, resolvedTz))
                 )
+              )
             })
           )
-          return Stream.merge(restBootstrap, liveConvex)
         }
       })
     )
@@ -1236,43 +1273,45 @@ export class NetworkUsageQuery extends Query.StreamService<NetworkUsageQuery>()(
         const convex = yield* ConvexBrowserClient
         return ({ timeZone }) => {
           const resolvedTz = resolveActiveUsageTimeZone(timeZone)
-          const restBootstrap = Stream.fromEffect(fetchNetworkUsageRest(resolvedTz)).pipe(
-            Stream.catch(() => Stream.empty)
-          )
-          const liveConvex = Stream.unwrap(
+          return Stream.unwrap(
             Effect.gen(function*() {
               const conn = yield* convex.getClient()
-              if (conn === null) return Stream.empty
-              return conn.client
-                .reactiveQuery(refs.public.accounts.getNetworkUsageSummary, {
-                  timeZone: resolvedTz
-                })
-                .pipe(
-                  Stream.map((doc): NetworkUsageSummary => ({
-                    updatedAtMs: Date.now(),
-                    activeAccounts: doc.activeAccounts,
-                    todayTokens: doc.todayTokens,
-                    todayInputTokens: doc.todayInputTokens,
-                    todayOutputTokens: doc.todayOutputTokens,
-                    todayCachedTokens: doc.todayCachedTokens,
-                    todayReasoningTokens: doc.todayReasoningTokens,
-                    todayUsdMicros: doc.todayUsdMicros,
-                    monthUsdMicros: doc.monthUsdMicros,
-                    lifetimeTokens: doc.lifetimeTokens,
-                    lifetimeInputTokens: doc.lifetimeInputTokens,
-                    lifetimeOutputTokens: doc.lifetimeOutputTokens,
-                    lifetimeCachedTokens: doc.lifetimeCachedTokens,
-                    lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
-                    lifetimeRequests: doc.lifetimeRequests,
-                    lifetimeUsdMicros: doc.lifetimeUsdMicros,
-                    hourlySeries: [...doc.hourlySeries],
-                    dailySeries: [...doc.dailySeries]
-                  })),
-                  Stream.catch(() => Stream.empty)
-                )
+              if (conn === null) {
+                return Stream.fromEffect(fetchNetworkUsageRest(resolvedTz))
+              }
+              return watchClientQuery<
+                Omit<NetworkUsageSummary, "updatedAtMs" | "hourlySeries" | "dailySeries"> & {
+                  readonly hourlySeries: ReadonlyArray<NonNullable<NetworkUsageSummary["hourlySeries"]>[number]>
+                  readonly dailySeries: ReadonlyArray<NonNullable<NetworkUsageSummary["dailySeries"]>[number]>
+                }
+              >(conn, "accounts:getNetworkUsageSummary", {
+                timeZone: resolvedTz
+              }).pipe(
+                Stream.map((doc): NetworkUsageSummary => ({
+                  updatedAtMs: Date.now(),
+                  activeAccounts: doc.activeAccounts,
+                  todayTokens: doc.todayTokens,
+                  todayInputTokens: doc.todayInputTokens,
+                  todayOutputTokens: doc.todayOutputTokens,
+                  todayCachedTokens: doc.todayCachedTokens,
+                  todayReasoningTokens: doc.todayReasoningTokens,
+                  todayUsdMicros: doc.todayUsdMicros,
+                  monthUsdMicros: doc.monthUsdMicros,
+                  lifetimeTokens: doc.lifetimeTokens,
+                  lifetimeInputTokens: doc.lifetimeInputTokens,
+                  lifetimeOutputTokens: doc.lifetimeOutputTokens,
+                  lifetimeCachedTokens: doc.lifetimeCachedTokens,
+                  lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
+                  lifetimeRequests: doc.lifetimeRequests,
+                  lifetimeUsdMicros: doc.lifetimeUsdMicros,
+                  hourlySeries: [...doc.hourlySeries],
+                  dailySeries: [...doc.dailySeries]
+                })),
+                Stream.orElseIfEmpty(() => Stream.fromEffect(fetchNetworkUsageRest(resolvedTz))),
+                Stream.catch(() => Stream.fromEffect(fetchNetworkUsageRest(resolvedTz)))
+              )
             })
           )
-          return Stream.merge(restBootstrap, liveConvex)
         }
       })
     )

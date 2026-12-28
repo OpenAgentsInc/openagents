@@ -816,7 +816,7 @@ export const defaultConvexSync = new AppConvexSyncClient({
       token,
       expiresAtMs,
       accountId,
-      convexUrl: asString(res["convexUrl"], DEFAULT_CONVEX_URL) || DEFAULT_CONVEX_URL
+      convexUrl: asString(res["syncUrl"] ?? res["convexUrl"], DEFAULT_CONVEX_URL) || DEFAULT_CONVEX_URL
     }
   },
   cloudApiGetJson: cloudApiGetJsonViaNativeOrBrowser

@@ -1,7 +1,17 @@
-import { ConvexClient } from "convex/browser"
-import { makeFunctionReference } from "convex/server"
+/**
+ * Browser Effuse Realtime Connection (`#15135`, `EC-M3a`).
+ *
+ * Unifies browser live sync onto `@openagentsinc/effuse`
+ * `createEffuseLiveClient` over `/_effuse/ws` (`watchQuery` + `conversations.{id}.stream`).
+ */
 import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect"
+import {
+  createEffuseLiveClient,
+  type EffuseLiveClient,
+  type EffuseWebSocketLike
+} from "@openagentsinc/effuse"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { TURN_STATE_COMPLETED, TURN_STATE_FAILED } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   type AppConversationSnapshot,
   type AppConversationSummary,
@@ -12,6 +22,7 @@ import {
   type AppLiveTeamsBundle,
   type ConvexConversationSummary,
   type ConvexSessionSnapshotWire,
+  type ConvexStreamDeltaWire,
   DEFAULT_CONVEX_URL,
   extractConvexEnvironmentRepos,
   mapConvexSnapshotToAppMessages,
@@ -20,7 +31,9 @@ import {
   normalizeConvexCreditStatus,
   normalizeConvexGitHubStatus,
   normalizeConvexTeamDetails,
-  normalizeConvexTeamsBundle
+  normalizeConvexTeamsBundle,
+  readBrowserSyncOrigin,
+  toEffuseWebSocketUrl
 } from "./SharedSyncNormalizer.ts"
 import {
   conversationsListHasVaultV2Ciphertext,
@@ -33,19 +46,15 @@ import {
 
 const FALLBACK_POLL_INTERVAL_MS = 5_000
 
-interface ConvexCreditStatusWire {
-  readonly accountId?: string
-  readonly balanceUsdMicros?: number
-  readonly starterClaimed?: boolean
-  readonly starterClaimsUsed?: number
-  readonly starterClaimsCap?: number
-  readonly starterCapReached?: boolean
-  readonly nearestExpiryMs?: number | null
-  readonly starterGrant?: {
-    readonly expired?: boolean
-    readonly githubLogin?: string | null
-  } | null
-}
+const LIST_CONVERSATIONS_QUERY = "conversations:list"
+const SESSION_SNAPSHOT_QUERY = "snapshots:getSessionSnapshot"
+const CREDIT_STATUS_QUERY = "accounts:getCreditStatus"
+const TEAMS_LIST_QUERY = "teams:list"
+const TEAM_GET_QUERY = "teams:get"
+const ENVIRONMENTS_LIST_QUERY = "environments:list"
+const GITHUB_STATUS_QUERY = "github:getStatus"
+const ACCOUNT_ME_QUERY = "accounts:me"
+const DESKTOP_LIST_HOSTS_QUERY = "desktop:listHosts"
 
 export interface AppConvexSyncTokenRef {
   readonly token: string
@@ -71,79 +80,18 @@ export interface AppConvexSyncClientLike {
   listDesktopHosts(): Promise<ReadonlyArray<unknown> | null>
 }
 
-const LIST_CONVERSATIONS_QUERY = makeFunctionReference<
-  "query",
-  { readonly archived?: boolean; readonly limit?: number },
-  ReadonlyArray<ConvexConversationSummary>
->("conversations:list")
-
-const SESSION_SNAPSHOT_QUERY = makeFunctionReference<
-  "query",
-  { readonly conversationId: string },
-  ConvexSessionSnapshotWire
->("snapshots:getSessionSnapshot")
-
-const CREDIT_STATUS_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId?: string },
-  ConvexCreditStatusWire
->("accounts:getCreditStatus")
-
-const TEAMS_LIST_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("teams:list")
-
-const TEAM_GET_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId: string },
-  unknown
->("teams:get")
-
-const ENVIRONMENTS_LIST_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  ReadonlyArray<unknown>
->("environments:list")
-
-const GITHUB_STATUS_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("github:getStatus")
-
-const ACCOUNT_ME_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("accounts:me")
-
-const DESKTOP_LIST_HOSTS_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  ReadonlyArray<unknown>
->("desktop:listHosts")
-
 export interface AppConvexLiveConnectionOptions {
   readonly syncClient: AppConvexSyncClientLike
+  readonly wsUrl?: string | undefined
+  readonly webSocketFactory?: ((url: string) => EffuseWebSocketLike) | undefined
   readonly onConversations: (
     accountId: string,
     conversations: ReadonlyArray<AppConversationSummary>
   ) => void
-  readonly onSnapshot: (
-    accountId: string,
-    snapshot: AppConversationSnapshot
-  ) => void
-  readonly onCreditsStatus?:
-    | ((accountId: string, credits: AppLiveCreditStatus) => void)
-    | undefined
-  readonly onTeams?:
-    | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
-    | undefined
-  readonly onTeamDetails?:
-    | ((accountId: string, details: AppLiveTeamDetails) => void)
-    | undefined
+  readonly onSnapshot: (accountId: string, snapshot: AppConversationSnapshot) => void
+  readonly onCreditsStatus?: ((accountId: string, credits: AppLiveCreditStatus) => void) | undefined
+  readonly onTeams?: ((accountId: string, bundle: AppLiveTeamsBundle) => void) | undefined
+  readonly onTeamDetails?: ((accountId: string, details: AppLiveTeamDetails) => void) | undefined
   readonly onProjects?:
     | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
     | undefined
@@ -153,9 +101,7 @@ export interface AppConvexLiveConnectionOptions {
   readonly onProjectWorkspace?:
     | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
     | undefined
-  readonly onGitHubStatus?:
-    | ((accountId: string, status: AppLiveGitHubStatus) => void)
-    | undefined
+  readonly onGitHubStatus?: ((accountId: string, status: AppLiveGitHubStatus) => void) | undefined
   readonly onAccountProfile?:
     | ((accountId: string, profile: AppLiveAccountProfile) => void)
     | undefined
@@ -164,45 +110,63 @@ export interface AppConvexLiveConnectionOptions {
     | undefined
 }
 
+const isUnmockedHappyDom = (): boolean =>
+  typeof navigator !== "undefined" && navigator.userAgent.includes("HappyDOM")
+
+const mergeSnapshotWithChannelDeltas = (
+  rawSnap: ConvexSessionSnapshotWire,
+  buffered: ReadonlyArray<ConvexStreamDeltaWire>
+): ConvexSessionSnapshotWire => {
+  if (buffered.length === 0) return rawSnap
+  const latestTurn = rawSnap.latestTurn
+  if (
+    latestTurn &&
+    (latestTurn.state === TURN_STATE_COMPLETED || latestTurn.state === TURN_STATE_FAILED)
+  ) {
+    return rawSnap
+  }
+  const existing = Array.isArray(rawSnap.streamDeltas) ? rawSnap.streamDeltas : []
+  const seen = new Set<string>()
+  const merged: Array<ConvexStreamDeltaWire> = []
+  for (const d of existing) {
+    const key = `${d.turnId ?? ""}:${d.deltaSeq ?? ""}:${d.text ?? ""}`
+    seen.add(key)
+    merged.push(d)
+  }
+  for (const d of buffered) {
+    if (latestTurn?.turnId && d.turnId && d.turnId !== latestTurn.turnId) continue
+    const key = `${d.turnId ?? ""}:${d.deltaSeq ?? ""}:${d.text ?? ""}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      merged.push(d)
+    }
+  }
+  return { ...rawSnap, streamDeltas: merged }
+}
+
 export class AppConvexLiveConnection {
   private readonly syncClient: AppConvexSyncClientLike
+  private readonly explicitWsUrl: string | undefined
+  private readonly webSocketFactory: ((url: string) => EffuseWebSocketLike) | undefined
   private readonly runtime = ManagedRuntime.make(Layer.empty)
-  private readonly onConversations: (
-    accountId: string,
-    conversations: ReadonlyArray<AppConversationSummary>
-  ) => void
-  private readonly onSnapshot: (
-    accountId: string,
-    snapshot: AppConversationSnapshot
-  ) => void
-  private readonly onCreditsStatus:
-    | ((accountId: string, credits: AppLiveCreditStatus) => void)
-    | undefined
-  private readonly onTeams:
-    | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
-    | undefined
-  private readonly onTeamDetails:
-    | ((accountId: string, details: AppLiveTeamDetails) => void)
-    | undefined
-  private readonly onCachedRepos:
-    | ((accountId: string, repos: ReadonlyArray<string>) => void)
-    | undefined
-  private readonly onGitHubStatus:
-    | ((accountId: string, status: AppLiveGitHubStatus) => void)
-    | undefined
-  private readonly onAccountProfile:
-    | ((accountId: string, profile: AppLiveAccountProfile) => void)
-    | undefined
-  private readonly onDesktopHosts:
-    | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
-    | undefined
+  private readonly onConversations: AppConvexLiveConnectionOptions["onConversations"]
+  private readonly onSnapshot: AppConvexLiveConnectionOptions["onSnapshot"]
+  private readonly onCreditsStatus: AppConvexLiveConnectionOptions["onCreditsStatus"]
+  private readonly onTeams: AppConvexLiveConnectionOptions["onTeams"]
+  private readonly onTeamDetails: AppConvexLiveConnectionOptions["onTeamDetails"]
+  private readonly onCachedRepos: AppConvexLiveConnectionOptions["onCachedRepos"]
+  private readonly onGitHubStatus: AppConvexLiveConnectionOptions["onGitHubStatus"]
+  private readonly onAccountProfile: AppConvexLiveConnectionOptions["onAccountProfile"]
+  private readonly onDesktopHosts: AppConvexLiveConnectionOptions["onDesktopHosts"]
+
   private accountId = ""
   private watchedConversationId = ""
   private watchedProjectsTeamId: string | null = null
   private watchedTeamDetailsId = ""
-  private client: ConvexClient | null = null
+  private client: EffuseLiveClient | null = null
   private unsubConversations: (() => void) | null = null
   private unsubSnapshot: (() => void) | null = null
+  private unsubStreamChannel: (() => void) | null = null
   private unsubCredits: (() => void) | null = null
   private unsubTeams: (() => void) | null = null
   private unsubTeamDetails: (() => void) | null = null
@@ -216,11 +180,15 @@ export class AppConvexLiveConnection {
   private snapshotFetchGen = 0
   private conversationsHydrateGen = 0
   private lastDeliveredSeqByConv = new Map<string, number>()
+  private latestRawSnapByConv = new Map<string, ConvexSessionSnapshotWire>()
+  private channelDeltasByConv = new Map<string, Array<ConvexStreamDeltaWire>>()
   private pendingResyncAfterWrite = new Set<string>()
   private wsConnected = false
 
   constructor(opts: AppConvexLiveConnectionOptions) {
     this.syncClient = opts.syncClient
+    this.explicitWsUrl = opts.wsUrl
+    this.webSocketFactory = opts.webSocketFactory
     this.onConversations = opts.onConversations
     this.onSnapshot = opts.onSnapshot
     this.onCreditsStatus = opts.onCreditsStatus
@@ -238,9 +206,7 @@ export class AppConvexLiveConnection {
       this.stop()
       return
     }
-    if (this.accountId === trimmed && this.client !== null) {
-      return
-    }
+    if (this.accountId === trimmed && this.client !== null) return
     this.stop()
     this.accountId = trimmed
     const myGen = ++this.startGen
@@ -254,31 +220,41 @@ export class AppConvexLiveConnection {
 
     const pollEffect = Effect.sleep(Duration.millis(FALLBACK_POLL_INTERVAL_MS)).pipe(
       Effect.andThen(
-        Effect.suspend(() => {
-          if (this.accountId !== trimmed || this.wsConnected) {
-            return Effect.void
-          }
-          return this.refreshNowEffect()
-        })
+        Effect.suspend(() =>
+          this.accountId !== trimmed || this.wsConnected ? Effect.void : this.refreshNowEffect()
+        )
       ),
       Effect.repeat(Schedule.spaced(Duration.millis(FALLBACK_POLL_INTERVAL_MS))),
       Effect.ignore
     )
     this.pollFiber = this.runtime.runFork(pollEffect)
-
     void this.connectWebSocket(trimmed, myGen)
+  }
+
+  private clearConversationSubscriptions(): void {
+    if (this.unsubSnapshot !== null) {
+      try {
+        this.unsubSnapshot()
+      } catch (err) {
+        recordNonFatalError("web/effuse-live", err, "unsub-snapshot")
+      }
+      this.unsubSnapshot = null
+    }
+    if (this.unsubStreamChannel !== null) {
+      try {
+        this.unsubStreamChannel()
+      } catch (err) {
+        recordNonFatalError("web/effuse-live", err, "unsub-stream-channel")
+      }
+      this.unsubStreamChannel = null
+    }
   }
 
   watchConversation(conversationId: string): void {
     const next = conversationId.trim()
     if (next === this.watchedConversationId) return
     this.watchedConversationId = next
-    if (this.unsubSnapshot !== null) {
-      try {
-        this.unsubSnapshot()
-      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-snapshot") }
-      this.unsubSnapshot = null
-    }
+    this.clearConversationSubscriptions()
     if (this.client !== null && this.accountId.length > 0 && next.length > 0) {
       this.subscribeToSnapshot(this.client, this.accountId, next)
     }
@@ -291,7 +267,7 @@ export class AppConvexLiveConnection {
   }
 
   private subscribeToCredits(
-    client: ConvexClient,
+    client: EffuseLiveClient,
     accountId: string,
     teamId: string | null
   ): void {
@@ -299,23 +275,24 @@ export class AppConvexLiveConnection {
     if (this.unsubCredits !== null) {
       try {
         this.unsubCredits()
-      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-credits") }
+      } catch (err) {
+        recordNonFatalError("web/effuse-live", err, "unsub-credits")
+      }
       this.unsubCredits = null
     }
     const cleanTeamId = teamId && teamId.trim().length > 0 ? teamId.trim() : undefined
-    this.unsubCredits = client.onUpdate(
+    this.unsubCredits = client.watchQuery(
       CREDIT_STATUS_QUERY,
       cleanTeamId !== undefined ? { teamId: cleanTeamId } : {},
-      (rawStatus) => {
-        if (this.accountId !== accountId) return
-        if ((this.watchedProjectsTeamId ?? undefined) !== cleanTeamId) return
-        const normalized = normalizeConvexCreditStatus(rawStatus)
-        if (!normalized) return
-        this.wsConnected = true
-        this.onCreditsStatus?.(accountId, normalized)
-      },
-      () => {
-        // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
+      {
+        onSnapshot: (snap) => {
+          if (this.accountId !== accountId) return
+          if ((this.watchedProjectsTeamId ?? undefined) !== cleanTeamId) return
+          const normalized = normalizeConvexCreditStatus(snap.data)
+          if (!normalized) return
+          this.wsConnected = true
+          this.onCreditsStatus?.(accountId, normalized)
+        }
       }
     )
   }
@@ -336,7 +313,9 @@ export class AppConvexLiveConnection {
     if (this.unsubTeamDetails !== null) {
       try {
         this.unsubTeamDetails()
-      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-team-details") }
+      } catch (err) {
+        recordNonFatalError("web/effuse-live", err, "unsub-team-details")
+      }
       this.unsubTeamDetails = null
     }
     if (this.client !== null && this.accountId.length > 0 && next.length > 0 && this.onTeamDetails) {
@@ -357,7 +336,7 @@ export class AppConvexLiveConnection {
   async refreshNow(): Promise<void> {
     const accountId = this.accountId
     if (accountId.length === 0) return
-    if (this.client === null && typeof WebSocket !== "undefined") {
+    if (this.client === null && (this.webSocketFactory || typeof WebSocket !== "undefined")) {
       void this.connectWebSocket(accountId, ++this.startGen)
     }
     const teamDetailsId = this.watchedTeamDetailsId
@@ -383,24 +362,14 @@ export class AppConvexLiveConnection {
       this.onDesktopHosts ? this.syncClient.listDesktopHosts() : Promise.resolve(null)
     ])
     if (this.accountId !== accountId) return
-    if (conversations !== null) {
-      this.onConversations(accountId, conversations)
-    }
-    if (credits !== null && this.onCreditsStatus) {
-      this.onCreditsStatus(accountId, credits)
-    }
-    if (teams !== null && this.onTeams) {
-      this.onTeams(accountId, teams)
-    }
+    if (conversations !== null) this.onConversations(accountId, conversations)
+    if (credits !== null && this.onCreditsStatus) this.onCreditsStatus(accountId, credits)
+    if (teams !== null && this.onTeams) this.onTeams(accountId, teams)
     if (teamDetails !== null && this.onTeamDetails && this.watchedTeamDetailsId === teamDetailsId) {
       this.onTeamDetails(accountId, teamDetails)
     }
-    if (cachedRepos !== null && this.onCachedRepos) {
-      this.onCachedRepos(accountId, cachedRepos)
-    }
-    if (githubStatus !== null && this.onGitHubStatus) {
-      this.onGitHubStatus(accountId, githubStatus)
-    }
+    if (cachedRepos !== null && this.onCachedRepos) this.onCachedRepos(accountId, cachedRepos)
+    if (githubStatus !== null && this.onGitHubStatus) this.onGitHubStatus(accountId, githubStatus)
     if (accountProfile !== null && this.onAccountProfile) {
       this.onAccountProfile(accountId, accountProfile)
     }
@@ -423,6 +392,8 @@ export class AppConvexLiveConnection {
     this.watchedTeamDetailsId = ""
     this.wsConnected = false
     this.lastDeliveredSeqByConv.clear()
+    this.latestRawSnapByConv.clear()
+    this.channelDeltasByConv.clear()
     this.pendingResyncAfterWrite.clear()
 
     if (this.pollFiber !== null) {
@@ -430,8 +401,8 @@ export class AppConvexLiveConnection {
       this.pollFiber = null
       this.runtime.runFork(Fiber.interrupt(fiber))
     }
+    this.clearConversationSubscriptions()
     const unsubs = [
-      this.unsubSnapshot,
       this.unsubConversations,
       this.unsubCredits,
       this.unsubTeams,
@@ -441,7 +412,6 @@ export class AppConvexLiveConnection {
       this.unsubAccountProfile,
       this.unsubDesktopHosts
     ]
-    this.unsubSnapshot = null
     this.unsubConversations = null
     this.unsubCredits = null
     this.unsubTeams = null
@@ -454,7 +424,9 @@ export class AppConvexLiveConnection {
       if (unsub !== null) {
         try {
           unsub()
-        } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-teardown") }
+        } catch (err) {
+          recordNonFatalError("web/effuse-live", err, "unsub-teardown")
+        }
       }
     }
     if (this.unsubWriteSettled !== null) {
@@ -464,7 +436,11 @@ export class AppConvexLiveConnection {
     if (this.client !== null) {
       const closing = this.client
       this.client = null
-      void closing.close().catch((err) => { recordNonFatalError("web/convex-live", err, "close-previous-client") })
+      try {
+        closing.close()
+      } catch (err) {
+        recordNonFatalError("web/effuse-live", err, "close-previous-client")
+      }
     }
   }
 
@@ -474,91 +450,86 @@ export class AppConvexLiveConnection {
   }
 
   private async connectWebSocket(accountId: string, gen: number): Promise<void> {
-    if (typeof WebSocket === "undefined") {
+    if (!this.webSocketFactory && (typeof WebSocket === "undefined" || isUnmockedHappyDom())) {
       return
     }
     const grant = await this.syncClient.getToken(false)
-    if (gen !== this.startGen || this.accountId !== accountId || !grant) {
-      return
-    }
-    const convexUrl = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
-    let client: ConvexClient
-    try {
-      client = new ConvexClient(convexUrl, {
-        skipConvexDeploymentUrlCheck: true,
-        unsavedChangesWarning: false
-      })
-    } catch {
-      return
-    }
-    if (gen !== this.startGen || this.accountId !== accountId) {
-      void client.close().catch((err) => { recordNonFatalError("web/convex-live", err, "close-stale-client") })
-      return
-    }
+    if (gen !== this.startGen || this.accountId !== accountId) return
+    const browserOrigin = readBrowserSyncOrigin()
+    if (!grant && !this.explicitWsUrl && !browserOrigin) return
 
-    this.client = client
-    client.setAuth(async ({ forceRefreshToken }) => {
-      const nextGrant = await this.syncClient.getToken(forceRefreshToken)
-      return nextGrant?.token ?? null
+    const baseHttpUrl = (grant?.convexUrl || browserOrigin || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
+    const baseWsUrl =
+      this.explicitWsUrl && this.explicitWsUrl.trim().length > 0
+        ? this.explicitWsUrl.trim()
+        : toEffuseWebSocketUrl(baseHttpUrl)
+
+    const client = createEffuseLiveClient({
+      resolveUrl: async () => {
+        const latestGrant = await this.syncClient.getToken(false)
+        if (latestGrant && latestGrant.token.length > 0) {
+          const sep = baseWsUrl.includes("?") ? "&" : "?"
+          return `${baseWsUrl}${sep}token=${encodeURIComponent(latestGrant.token)}`
+        }
+        return baseWsUrl
+      },
+      ...(this.webSocketFactory !== undefined ? { webSocketFactory: this.webSocketFactory } : {}),
+      reconnect: { initialDelayMs: 250, maxDelayMs: 10_000 },
+      pingIntervalMs: 25_000,
+      onConnectionStateChange: (state) => {
+        if (this.client !== client) return
+        const nowConnected = state === "connected"
+        const becameConnected = !this.wsConnected && nowConnected
+        this.wsConnected = nowConnected
+        if (becameConnected && this.watchedConversationId.length > 0) {
+          void this.refreshConversationHttp(accountId, this.watchedConversationId)
+        }
+      }
     })
 
-    const updateConnState = () => {
-      try {
-        this.wsConnected = client.connectionState().isWebSocketConnected
-      } catch {
-        this.wsConnected = false
-      }
+    if (gen !== this.startGen || this.accountId !== accountId) {
+      client.close()
+      return
     }
-    updateConnState()
-    try {
-      client.client.subscribeToConnectionState((state) => {
-        if (this.client === client) {
-          const becameConnected = !this.wsConnected && state.isWebSocketConnected
-          this.wsConnected = state.isWebSocketConnected
-          if (becameConnected && this.watchedConversationId.length > 0) {
-            void this.refreshConversationHttp(accountId, this.watchedConversationId)
-          }
-        }
-      })
-    } catch (err) { recordNonFatalError("web/convex-live", err, "connection-state-sub") }
+    this.client = client
 
-    this.unsubConversations = client.onUpdate(
+    this.unsubConversations = client.watchQuery<ReadonlyArray<ConvexConversationSummary>>(
       LIST_CONVERSATIONS_QUERY,
       { archived: false, limit: 50 },
-      (rawList) => {
-        if (this.accountId !== accountId || !Array.isArray(rawList)) return
-        this.wsConnected = true
-        const listGen = ++this.conversationsHydrateGen
-        if (conversationsListHasVaultV2Ciphertext(rawList)) {
-          void hydrateConvexConversationsIfEncrypted(
-            rawList,
-            50,
-            this.syncClient.cloudApiGetJson
-          ).then((hydrated) => {
-            if (listGen !== this.conversationsHydrateGen || this.accountId !== accountId) return
-            this.onConversations(accountId, normalizeConvexConversations(hydrated))
-          })
-        } else {
-          this.onConversations(accountId, normalizeConvexConversations(rawList))
-        }
+      {
+        onSnapshot: (snap) => {
+          const rawList = snap.data
+          if (this.accountId !== accountId || !Array.isArray(rawList)) return
+          this.wsConnected = true
+          const listGen = ++this.conversationsHydrateGen
+          if (conversationsListHasVaultV2Ciphertext(rawList)) {
+            void hydrateConvexConversationsIfEncrypted(
+              rawList,
+              50,
+              this.syncClient.cloudApiGetJson
+            ).then((hydrated) => {
+              if (listGen !== this.conversationsHydrateGen || this.accountId !== accountId) return
+              this.onConversations(accountId, normalizeConvexConversations(hydrated))
+            })
+          } else {
+            this.onConversations(accountId, normalizeConvexConversations(rawList))
+          }
 
-        const watched = this.watchedConversationId
-        if (watched.length > 0) {
-          const row = rawList.find(
-            (item) => typeof item.externalId === "string" && item.externalId.trim() === watched
-          )
-          const rowSeq =
-            typeof row?.lastEventSeq === "number" && Number.isFinite(row.lastEventSeq)
-              ? row.lastEventSeq
-              : 0
-          const deliveredSeq = this.lastDeliveredSeqByConv.get(watched) ?? 0
-          if (rowSeq > deliveredSeq && rowSeq >= 4096) {
-            void this.refreshConversationHttp(accountId, watched)
+          const watched = this.watchedConversationId
+          if (watched.length > 0) {
+            const row = rawList.find(
+              (item) => typeof item.externalId === "string" && item.externalId.trim() === watched
+            )
+            const rowSeq =
+              typeof row?.lastEventSeq === "number" && Number.isFinite(row.lastEventSeq)
+                ? row.lastEventSeq
+                : 0
+            const deliveredSeq = this.lastDeliveredSeqByConv.get(watched) ?? 0
+            if (rowSeq > deliveredSeq && rowSeq >= 4096) {
+              void this.refreshConversationHttp(accountId, watched)
+            }
           }
         }
-      },
-      () => {
-        // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
       }
     )
 
@@ -567,80 +538,63 @@ export class AppConvexLiveConnection {
     }
 
     if (this.onTeams) {
-      this.unsubTeams = client.onUpdate(
-        TEAMS_LIST_QUERY,
-        {},
-        (rawTeams) => {
+      this.unsubTeams = client.watchQuery(TEAMS_LIST_QUERY, {}, {
+        onSnapshot: (snap) => {
           if (this.accountId !== accountId) return
-          const normalized = normalizeConvexTeamsBundle(rawTeams)
+          const normalized = normalizeConvexTeamsBundle(snap.data)
           if (!normalized) return
           this.wsConnected = true
           this.onTeams?.(accountId, normalized)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
         }
-      )
+      })
     }
 
     if (this.onCachedRepos) {
-      this.unsubEnvironments = client.onUpdate(
+      this.unsubEnvironments = client.watchQuery<ReadonlyArray<unknown>>(
         ENVIRONMENTS_LIST_QUERY,
         {},
-        (rawEnvs) => {
-          if (this.accountId !== accountId || !Array.isArray(rawEnvs)) return
-          this.wsConnected = true
-          this.onCachedRepos?.(accountId, extractConvexEnvironmentRepos(rawEnvs))
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
+        {
+          onSnapshot: (snap) => {
+            if (this.accountId !== accountId || !Array.isArray(snap.data)) return
+            this.wsConnected = true
+            this.onCachedRepos?.(accountId, extractConvexEnvironmentRepos(snap.data))
+          }
         }
       )
     }
 
     if (this.onGitHubStatus) {
-      this.unsubGitHubStatus = client.onUpdate(
-        GITHUB_STATUS_QUERY,
-        {},
-        (rawStatus) => {
+      this.unsubGitHubStatus = client.watchQuery(GITHUB_STATUS_QUERY, {}, {
+        onSnapshot: (snap) => {
           if (this.accountId !== accountId) return
           this.wsConnected = true
-          this.onGitHubStatus?.(accountId, normalizeConvexGitHubStatus(rawStatus))
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
+          this.onGitHubStatus?.(accountId, normalizeConvexGitHubStatus(snap.data))
         }
-      )
+      })
     }
 
     if (this.onAccountProfile) {
-      this.unsubAccountProfile = client.onUpdate(
-        ACCOUNT_ME_QUERY,
-        {},
-        (rawMe) => {
+      this.unsubAccountProfile = client.watchQuery(ACCOUNT_ME_QUERY, {}, {
+        onSnapshot: (snap) => {
           if (this.accountId !== accountId) return
-          const normalized = normalizeConvexAccountProfile(rawMe)
+          const normalized = normalizeConvexAccountProfile(snap.data)
           if (!normalized) return
           this.wsConnected = true
           this.onAccountProfile?.(accountId, normalized)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
         }
-      )
+      })
     }
 
     if (this.onDesktopHosts) {
-      this.unsubDesktopHosts = client.onUpdate(
+      this.unsubDesktopHosts = client.watchQuery<ReadonlyArray<unknown>>(
         DESKTOP_LIST_HOSTS_QUERY,
         {},
-        (rawHosts) => {
-          if (this.accountId !== accountId || !Array.isArray(rawHosts)) return
-          this.wsConnected = true
-          this.onDesktopHosts?.(accountId, rawHosts)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
+        {
+          onSnapshot: (snap) => {
+            if (this.accountId !== accountId || !Array.isArray(snap.data)) return
+            this.wsConnected = true
+            this.onDesktopHosts?.(accountId, snap.data)
+          }
         }
       )
     }
@@ -652,114 +606,167 @@ export class AppConvexLiveConnection {
     if (this.watchedConversationId.length > 0) {
       this.subscribeToSnapshot(client, accountId, this.watchedConversationId)
     }
+
+    try {
+      await client.connect()
+    } catch (err) {
+      recordNonFatalError("web/effuse-live", err, "connect-ws")
+    }
   }
 
   private subscribeToTeamDetails(
-    client: ConvexClient,
+    client: EffuseLiveClient,
     accountId: string,
     teamId: string
   ): void {
-    this.unsubTeamDetails = client.onUpdate(
+    this.unsubTeamDetails = client.watchQuery(
       TEAM_GET_QUERY,
       { teamId },
-      (rawDetails) => {
-        if (this.accountId !== accountId || this.watchedTeamDetailsId !== teamId) return
-        const normalized = normalizeConvexTeamDetails(teamId, rawDetails)
-        if (!normalized) return
-        this.wsConnected = true
-        this.onTeamDetails?.(accountId, normalized)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
+      {
+        onSnapshot: (snap) => {
+          if (this.accountId !== accountId || this.watchedTeamDetailsId !== teamId) return
+          const normalized = normalizeConvexTeamDetails(teamId, snap.data)
+          if (!normalized) return
+          this.wsConnected = true
+          this.onTeamDetails?.(accountId, normalized)
+        }
       }
     )
   }
 
   private subscribeToSnapshot(
-    client: ConvexClient,
+    client: EffuseLiveClient,
     accountId: string,
     conversationId: string
   ): void {
-    this.unsubSnapshot = client.onUpdate(
+    this.unsubStreamChannel = client.subscribeChannel<ConvexStreamDeltaWire>(
+      `conversations.${conversationId}.stream`,
+      {
+        onEvent: (_event, payload) => {
+          if (
+            this.accountId !== accountId ||
+            this.watchedConversationId !== conversationId ||
+            !payload ||
+            typeof payload !== "object"
+          ) {
+            return
+          }
+          if (this.syncClient.hasInFlightWrite(conversationId)) return
+          const list = this.channelDeltasByConv.get(conversationId) ?? []
+          list.push(payload)
+          if (list.length > 256) list.splice(0, list.length - 256)
+          this.channelDeltasByConv.set(conversationId, list)
+          const baseSnap = this.latestRawSnapByConv.get(conversationId) ?? {
+            conversation: null,
+            events: [],
+            streamDeltas: [],
+            latestTurn: payload.turnId
+              ? { turnId: payload.turnId, state: 1, createdMs: Date.now(), updatedMs: Date.now() }
+              : null
+          }
+          const combined = mergeSnapshotWithChannelDeltas(baseSnap, list)
+          if (!snapshotPayloadHasVaultV2Ciphertext(combined)) {
+            this.deliverSnapshot(
+              accountId,
+              mapConvexSnapshotToAppMessages(combined, { conversationId })
+            )
+          }
+        }
+      }
+    )
+
+    this.unsubSnapshot = client.watchQuery<ConvexSessionSnapshotWire>(
       SESSION_SNAPSHOT_QUERY,
       { conversationId },
-      (rawSnap) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedConversationId !== conversationId ||
-          !rawSnap ||
-          typeof rawSnap !== "object"
-        ) {
-          return
-        }
-        this.wsConnected = true
-        if (this.syncClient.hasInFlightWrite(conversationId)) {
-          this.pendingResyncAfterWrite.add(conversationId)
-          return
-        }
-        const events = Array.isArray(rawSnap.events) ? rawSnap.events : []
-        const convSeq =
-          typeof rawSnap.conversation?.lastEventSeq === "number" &&
-          Number.isFinite(rawSnap.conversation.lastEventSeq)
-            ? rawSnap.conversation.lastEventSeq
-            : 0
-        const lastEventSeq =
-          events.length > 0 && typeof events[events.length - 1]?.sequence === "number"
-            ? events[events.length - 1]!.sequence!
-            : 0
+      {
+        onSnapshot: (frame) => {
+          const rawSnap = frame.data
+          if (
+            this.accountId !== accountId ||
+            this.watchedConversationId !== conversationId ||
+            !rawSnap ||
+            typeof rawSnap !== "object"
+          ) {
+            return
+          }
+          this.wsConnected = true
+          this.latestRawSnapByConv.set(conversationId, rawSnap)
+          const turnDone =
+            rawSnap.latestTurn?.state === TURN_STATE_COMPLETED ||
+            rawSnap.latestTurn?.state === TURN_STATE_FAILED
+          if (turnDone) {
+            this.channelDeltasByConv.delete(conversationId)
+          }
+          if (this.syncClient.hasInFlightWrite(conversationId)) {
+            this.pendingResyncAfterWrite.add(conversationId)
+            return
+          }
+          const events = Array.isArray(rawSnap.events) ? rawSnap.events : []
+          const convSeq =
+            typeof rawSnap.conversation?.lastEventSeq === "number" &&
+            Number.isFinite(rawSnap.conversation.lastEventSeq)
+              ? rawSnap.conversation.lastEventSeq
+              : 0
+          const lastEventSeq =
+            events.length > 0 && typeof events[events.length - 1]?.sequence === "number"
+              ? events[events.length - 1]!.sequence!
+              : 0
 
-        if (convSeq > lastEventSeq && lastEventSeq > 0) {
-          void this.refreshConversationHttp(accountId, conversationId)
-          return
-        }
+          if (convSeq > lastEventSeq && lastEventSeq > 0) {
+            void this.refreshConversationHttp(accountId, conversationId)
+            return
+          }
 
-        if (snapshotPayloadHasVaultV2Ciphertext(rawSnap)) {
-          const snapGen = ++this.snapshotFetchGen
-          void hydrateConvexSnapshotIfEncrypted(
-            conversationId,
-            rawSnap.conversation,
-            events,
-            this.syncClient.cloudApiGetJson
-          ).then((hydrated) => {
-            if (
-              snapGen !== this.snapshotFetchGen ||
-              this.accountId !== accountId ||
-              this.watchedConversationId !== conversationId
-            ) {
-              return
-            }
-            if (this.syncClient.hasInFlightWrite(conversationId)) {
-              this.pendingResyncAfterWrite.add(conversationId)
-              return
-            }
-            if (
-              hydrated.hydrationFailed &&
-              (this.lastDeliveredSeqByConv.get(conversationId) ?? 0) > 0
-            ) {
-              return
-            }
-            const safeStreamDeltas = Array.isArray(rawSnap.streamDeltas)
-              ? rawSnap.streamDeltas.filter((d) => !isVaultV2CiphertextString(d.text))
-              : rawSnap.streamDeltas
-            const mapped = mapConvexSnapshotToAppMessages(
-              {
-                ...rawSnap,
-                conversation: hydrated.conversation,
-                events: hydrated.events,
-                streamDeltas: safeStreamDeltas
-              },
-              { conversationId }
-            )
-            this.deliverSnapshot(accountId, mapped)
-          })
-          return
-        }
+          const buffered = this.channelDeltasByConv.get(conversationId) ?? []
+          const mergedRaw = mergeSnapshotWithChannelDeltas(rawSnap, buffered)
 
-        const mapped = mapConvexSnapshotToAppMessages(rawSnap, { conversationId })
-        this.deliverSnapshot(accountId, mapped)
-      },
-      () => {
-        // Recover via focus / fallback HTTP refresh.
+          if (snapshotPayloadHasVaultV2Ciphertext(mergedRaw)) {
+            const snapGen = ++this.snapshotFetchGen
+            void hydrateConvexSnapshotIfEncrypted(
+              conversationId,
+              mergedRaw.conversation,
+              events,
+              this.syncClient.cloudApiGetJson
+            ).then((hydrated) => {
+              if (
+                snapGen !== this.snapshotFetchGen ||
+                this.accountId !== accountId ||
+                this.watchedConversationId !== conversationId
+              ) {
+                return
+              }
+              if (this.syncClient.hasInFlightWrite(conversationId)) {
+                this.pendingResyncAfterWrite.add(conversationId)
+                return
+              }
+              if (
+                hydrated.hydrationFailed &&
+                (this.lastDeliveredSeqByConv.get(conversationId) ?? 0) > 0
+              ) {
+                return
+              }
+              const safeStreamDeltas = Array.isArray(mergedRaw.streamDeltas)
+                ? mergedRaw.streamDeltas.filter((d) => !isVaultV2CiphertextString(d.text))
+                : mergedRaw.streamDeltas
+              const mapped = mapConvexSnapshotToAppMessages(
+                {
+                  ...mergedRaw,
+                  conversation: hydrated.conversation,
+                  events: hydrated.events,
+                  streamDeltas: safeStreamDeltas
+                },
+                { conversationId }
+              )
+              this.deliverSnapshot(accountId, mapped)
+            })
+            return
+          }
+
+          this.deliverSnapshot(
+            accountId,
+            mapConvexSnapshotToAppMessages(mergedRaw, { conversationId })
+          )
+        }
       }
     )
   }
