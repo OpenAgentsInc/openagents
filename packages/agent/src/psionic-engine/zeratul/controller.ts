@@ -356,31 +356,32 @@ const DAYTODAY_BRIEF_ONLY_RE =
 const DAYTODAY_CARBON_DEEP_RE =
   /(?:^\s*\/teamwork\b|\bmulti[- ]?issue\b.*\b(?:resolve|fix|implement|ship)\b|\bmulti[- ]?worktree\b.*\b(?:fan\s+out|execute|ship)\b|\bcoupled\b.*\b(?:coax|authority|typescript|ts)\b|\b#authority\b|\bcoax\s+mutate\b|\barchitect(?:ure|ural)\s+(?:overhaul|redesign|pushback|spec)\b|\ball\s+remaining\s+open\s+issues\b)/i
 const DAYTODAY_NEON_STANDARD_RE =
-  /\b(?:forensic(?:s)?|root\s+cause|delegation\s+(?:brief|instruction)|coexistence|exclusion\s+lock|deep\s+audit|audit\s+(?:all|every|across)|multi[- ]?file|cross[- ]?session|handoff|reverse[- ]?engineer|regression|investigate\s+why|diagnose\s+(?:why|the)|feq8|checkpoint\s+mismatch|compare\s+.*\bacross\b|fix\s+(?:both|all)\b|in\s+multiple\s+files)\b/i
+  /\b(?:forensic(?:s)?|root\s+cause|delegation\s+(?:brief|instruction)|coexistence|exclusion\s+lock|deep\s+audit|audit\s+(?:all|every|across)|multi[- ]?file|cross[- ]?session|handoff|reverse[- ]?engineer|regression|investigate\s+why|diagnose\s+(?:why|the)|feq8|checkpoint\s+mismatch|compare\s+.*\bacross\b|fix\s+(?:both|all)\b|in\s+multiple\s+files|execution\s+dag|engineering\s+spec|architect(?:ure|ural)\s+spec)\b/i
 
 export function classifyDayToDayEscalationTarget(objective: string): DayToDayEscalationClass {
   const trimmed = objective.trim()
   if (trimmed.length === 0) return "local_fast"
+  const proseWithoutBackticks = trimmed.replace(/`[^`]*`/g, " ")
   const mentionsMultiplePaths =
     (trimmed.match(/(?:apps|packages|docs|evals|runtime|protocols|vendor)\/[A-Za-z0-9._/-]+/g) ?? [])
       .length >= 2
   const hasStructuredMultiReq =
     (trimmed.match(/(?:^|\n)\s*(?:\d+[.)]|[-*])\s+/g) ?? []).length >= 3
-  if (DAYTODAY_BRIEF_ONLY_RE.test(trimmed)) {
+  if (DAYTODAY_BRIEF_ONLY_RE.test(proseWithoutBackticks)) {
     return "neon_standard"
   }
-  if (DAYTODAY_CARBON_DEEP_RE.test(trimmed)) {
+  if (DAYTODAY_CARBON_DEEP_RE.test(proseWithoutBackticks)) {
     return "carbon_deep"
   }
   if (
-    DAYTODAY_LOCAL_FAST_RE.test(trimmed) &&
+    DAYTODAY_LOCAL_FAST_RE.test(proseWithoutBackticks) &&
     !mentionsMultiplePaths &&
-    !DAYTODAY_NEON_STANDARD_RE.test(trimmed)
+    !DAYTODAY_NEON_STANDARD_RE.test(proseWithoutBackticks)
   ) {
     return "local_fast"
   }
   if (
-    DAYTODAY_NEON_STANDARD_RE.test(trimmed) ||
+    DAYTODAY_NEON_STANDARD_RE.test(proseWithoutBackticks) ||
     (mentionsMultiplePaths && trimmed.length >= 180) ||
     (hasStructuredMultiReq && trimmed.length >= 260)
   ) {
@@ -1326,9 +1327,23 @@ export class ZeratulTurnController {
       }
 
       const goal = self.memory.getGoalSpec()
-      const dayToDayClass: DayToDayEscalationClass = input.dayToDayHybridMode
+      const goalIsMutation = isWorkspaceMutationGoal({
+        goalPrompt: goal.objective,
+        targetFiles: goal.targetFiles
+      })
+      const goalHasImperativeEditVerb =
+        /\b(?:fix|edit|patch|modify|refactor|implement|resolve|ship|create)\b/i.test(
+          goal.objective.replace(/`[^`]*`/g, " ")
+        )
+      const rawDayToDayClass: DayToDayEscalationClass = input.dayToDayHybridMode
         ? classifyDayToDayEscalationTarget(goal.objective)
         : "local_fast"
+      // Reserve Carbon (high) strictly for workspace-mutating coupled/multi-layer code epics;
+      // read-only DAG plans, audits, and architecture specs finish 2-3x faster & cheaper on Neon (high).
+      const dayToDayClass: DayToDayEscalationClass =
+        rawDayToDayClass === "carbon_deep" && !goalIsMutation && !goalHasImperativeEditVerb
+          ? "neon_standard"
+          : rawDayToDayClass
       let recommendedTier: "neon" | "carbon" = dayToDayClass === "carbon_deep" ? "carbon" : "neon"
       let recommendedEffort: "low" | "medium" | "high" = "high"
 
@@ -1481,7 +1496,7 @@ export class ZeratulTurnController {
         : [
             `1. Read-only analysis / audit / forensics / delegation-brief task inside ${workspaceDir}. Do NOT modify tracked workspace files unless the Objective explicitly asks to write one.`,
             "2. Use targeted `grep` and bounded `read` slices (leveraging the S1 pre-survey facts above — do NOT re-read entire multi-thousand-line files unnecessarily) to verify every exact file path, line number, symbol name, numeric metric, and invariant requested in the Objective.",
-            "3. Return the COMPLETE, thorough, ready-to-deliver final answer directly (preserving EVERY requested section, exact file path, symbol, metric, and negative constraint from the Objective) so the parent session can present your verified answer cleanly without redundant re-reads."
+            "3. Return the COMPLETE, thorough, ready-to-deliver final answer directly (preserving EVERY requested section, exact file path, symbol, metric, and negative constraint from the Objective — when reporting an absence or zero count, state the exact numeric `0 <thing>` and explicit negative verdict such as `not compiled into <target>` verbatim) so the parent session can present your verified answer cleanly without redundant re-reads."
           ]
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
@@ -1575,16 +1590,20 @@ export class ZeratulTurnController {
       })
       self.memory.clearCachedFiles()
       self.init.fileStateCache?.clear()
-      const incompleteSpecialist =
-        !input.ok ||
-        /\b(?:progress\s+so\s+far|incomplete|not\s+yet\s+complete|still\s+need\s+to|remaining\s+steps?|falls?\s+(?:far\s+)?short|stopped\s+after|escalation\s+interrupted)\b/i.test(
-          input.rawOutput
-        )
       const goal = self.memory.getGoalSpec()
       const isMutationTask = isWorkspaceMutationGoal({
         goalPrompt: goal.objective,
         targetFiles: goal.targetFiles
       })
+      const incompleteSpecialist =
+        !input.ok ||
+        /\b(?:escalation\s+interrupted|stopped\s+after\s+reaching|max[_\s-]?turns\s+reached)\b/i.test(
+          input.rawOutput
+        ) ||
+        (isMutationTask &&
+          /\b(?:progress\s+so\s+far|incomplete|not\s+yet\s+complete|still\s+need\s+to|remaining\s+steps?|falls?\s+(?:far\s+)?short|stopped\s+after)\b/i.test(
+            input.rawOutput
+          ))
       if (isMutationTask && (input.ok || input.rawOutput.trim().length > 0)) {
         self.memory.recordShellMutation({
           command: "agent(tier=escalate)",

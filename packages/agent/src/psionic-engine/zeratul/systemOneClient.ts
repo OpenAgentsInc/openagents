@@ -1061,7 +1061,11 @@ const WORKSPACE_FILE_OR_ARTIFACT_RE =
 const PURE_READONLY_QUERY_RE =
   /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:explain|what\s+is|what\s+does|how\s+does|how\s+do|why\s+does|why\s+did|summarize|describe|tell\s+me|show\s+me)\b/i
 const PURE_READONLY_AUDIT_RE =
-  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:audit|inspect|inventory|review|analyze|analyse|check)\b/i
+  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:audit|inspect|inventory|review|analyze|analyse|check|design|specify|outline|plan|draft)\b/i
+const PURE_READONLY_READ_THEN_PLAN_RE =
+  /^\s*(?:please\s+)?read\b[^.\n]{0,220}[.\n]\s*(?:design|specify|outline|plan|draft|audit|review|analyze|analyse|explain|summarize|compare|write\s+(?:a|an)\s+(?:concrete\s+|standalone\s+|self-contained\s+)?(?:delegation|coexistence|execution|engineering|architecture|architectural|parallel)?\s*(?:plan|spec|dag|brief|instruction|report))\b/i
+const EXPLICIT_MUTATION_OVERRIDE_RE =
+  /\b(?:fix|edit|patch|modify|refactor|implement|create|write|update\s+(?:the|this|all)\b)\b/i
 const INLINE_CODE_OR_PATH_SPAN_RE =
   /`[^`]*`|(?:^|[\s"'(\[])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g
 
@@ -1076,10 +1080,9 @@ export function isWorkspaceMutationGoal(input: {
   const proseWithoutCodeOrPaths = input.goalPrompt.replace(INLINE_CODE_OR_PATH_SPAN_RE, " ")
   if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(proseWithoutCodeOrPaths)) return false
   if (
-    PURE_READONLY_AUDIT_RE.test(input.goalPrompt) &&
-    !/\b(?:fix|edit|patch|modify|refactor|implement|create|write|update\s+(?:the|this|all)\b)/i.test(
-      proseWithoutCodeOrPaths
-    )
+    (PURE_READONLY_AUDIT_RE.test(input.goalPrompt) ||
+      PURE_READONLY_READ_THEN_PLAN_RE.test(proseWithoutCodeOrPaths)) &&
+    !EXPLICIT_MUTATION_OVERRIDE_RE.test(proseWithoutCodeOrPaths)
   ) {
     return false
   }

@@ -1,0 +1,309 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-28T17:58:47.201Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 3,
+  "total": 4,
+  "passRate": 0.75,
+  "checksPassed": 25,
+  "checksTotal": 26,
+  "totalElapsedSec": 817.19,
+  "meanElapsedSec": 204.3,
+  "totalGaApiCostUsd": 0,
+  "s2EscalatedTasks": 0,
+  "routeAlignmentRate": 0.5,
+  "byTrack": {
+    "B": {
+      "passed": 1,
+      "total": 1,
+      "sec": 125.76,
+      "gaCostUsd": 0
+    },
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 207.85,
+      "gaCostUsd": 0
+    },
+    "E": {
+      "passed": 1,
+      "total": 2,
+      "sec": 483.58,
+      "gaCostUsd": 0
+    }
+  },
+  "results": [
+    {
+      "id": "epic-8issue-worktree-dag-plan",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Issue Epic — 8-Issue Disjoint Worktree DAG & Truthful Closure Gate Plan",
+      "expectedRoute": "S2_MULTI_WORKTREE_EPIC",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 125.76,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 14,
+        "nativeReadLike": 13,
+        "bashCalls": 1,
+        "nativeRatio": 0.929,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 41488,
+        "cachedTokens": 0,
+        "outputTokens": 7801,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": false,
+      "checksPassed": 8,
+      "checksTotal": 8,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "git worktree add",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "2000|thin-core",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "registry\\.json|wire-check",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "prepush --replay HEAD",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "verify:purity",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "NEEDS_OWNER\\.md",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:stay|keep|remain).*open|cannot.*close|do not.*close",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "--no-verify",
+          "passed": true
+        }
+      ],
+      "responsePreview": "All four request items are verified in Working Memory — no further probing needed. Exact counts: `catalog*.ts` = **6 files / 3,290 LOC** (`catalog.ts` = **1,976** vs `MAX_CORE_FILE_LINES = 2000` → **24 lines headroom**); `.gitmodules` = **2 submodules** (`vendor/coax`, `vendor/psionic`); `NEEDS_OWNER.md` APNs section = **1** (`#15036`, 2026-12-23); `evals/` = **8** task dirs.\n\n# Parallel Execution",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-escalate-carbon-daytoday-arch",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Deep S1->S2 Proactive Hybrid Router Spec for Zeratul",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 207.85,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 11,
+        "nativeReadLike": 11,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 48554,
+        "cachedTokens": 0,
+        "outputTokens": 13521,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": false,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "maxEscalationsPerTurn|getSystem2Escalations",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "effort.*low|gemini-4-carbon|gemini-4-neon",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "320_000|max_turns.*28|28",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "S1_LOCAL_FAST|S2_CARBON_DEEP|S2_MULTI_WORKTREE_EPIC",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "Zealot-Evidence|Dragoon-Compact|Tassadar",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "remove System-Two escalation",
+          "passed": true
+        }
+      ],
+      "responsePreview": "# Zeratul S1→S2 Escalation Upgrade — Engineering Spec (Round-0 4-Way Routing)\n\n**Verification note (exact facts from cached slices):** the goal text's premises are stale vs. current code. Actual values in `zeratulEscalation.ts`: `maxEscalationsPerTurn = 3` (L228), effort fallback `?? \"high\"` (L287), `max_turns: 80` (L305), remaining-turn guard `< 30_000 ms` (L257). The `maxEscalationsPerTurn: 1` /",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-convex-confect",
+      "track": "E",
+      "category": "audit",
+      "title": "Convex & Confect Usage Architecture Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": true,
+      "exitCode": 130,
+      "elapsedSec": 260.04,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 18,
+        "nativeReadLike": 16,
+        "bashCalls": 1,
+        "nativeRatio": 0.889,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 0,
+        "cachedTokens": 0,
+        "outputTokens": 0,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": true,
+      "checksPassed": 6,
+      "checksTotal": 7,
+      "checks": [
+        {
+          "kind": "dynamicTableCount",
+          "expected": 63,
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "schema\\.ts|convexSchema",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "FunctionSpec|Confect",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "not\\s+(?:Vitest|unit)\\s+tests?|specification",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests",
+          "passed": true
+        }
+      ],
+      "responsePreview": "\nI'll verify the remaining unconfirmed items: the exact table file count and the HTTP RPC bridge path.**Audit complete — all four items verified from Working Memory. No further probes needed.**\n\n## 1. Confect table files: **63**\n\n- `glob(\"apps/web/confect/tables/*.ts\")` → **63** matches\n- `ls apps/web/confect/tables | wc -l` → **63**\n- `ls apps/web/confect/_generated/tables | wc -l` → **63** (1:1 ",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "track": "E",
+      "category": "audit",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 223.54,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 22,
+        "nativeReadLike": 16,
+        "bashCalls": 6,
+        "nativeRatio": 0.727,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 78923,
+        "cachedTokens": 0,
+        "outputTokens": 10628,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": true,
+      "checksPassed": 5,
+      "checksTotal": 5,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "extractSourceFilesFromGzipTar|stream",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero)\\s+`?WKWebView",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "connect-src\\s+'none'",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop",
+          "passed": true
+        }
+      ],
+      "responsePreview": "All four audit questions are answered from verified evidence already in context. No further probes needed.\n\n## Audit Summary\n\n**(1) How `syncGitHubRepo` avoids the 80 MB gunzip memory limit**\nIt streams the tarball incrementally instead of bulk-loading: a 64 KB chunk buffer (`chunkBuf.reserveCapacity(65_536)`) fed by `for try await byte in asyncBytes`, appending to `gzData` in 64 KB increments wit",
+      "stderrTail": ""
+    }
+  ]
+}

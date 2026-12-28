@@ -1838,5 +1838,48 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(carbonDecision?.trigger).toBe("proactive_daytoday_carbon")
     expect(carbonDecision?.recommendedTier).toBe("carbon")
     expect(carbonDecision?.recommendedEffort).toBe("high")
+
+    // Read-only DAG planning prompt mentioning backticked `coax mutate` must stay non-mutating and route to Neon,
+    // and read-only specialist prose mentioning "falls short" or "remaining steps" must still pass through verbatim.
+    const wmPlan = new ZeratulWorkingMemory(
+      "Read `AGENTS.md` and `apps/psionic-code/package.json`. Design a concrete parallel execution DAG specifying git worktree submodule setup and `coax mutate --changed` verification."
+    )
+    const ctrlPlan = new ZeratulTurnController({
+      sessionId: "s-daytoday-plan",
+      turnId: "t-3",
+      turnNumber: 1,
+      prompt: wmPlan.getGoalSpec().objective,
+      memory: wmPlan
+    })
+    wmPlan.noteRoundCompleted([{ name: "read", ok: true, summary: "read AGENTS.md", readOnly: true }])
+    const planDecision = await Effect.runPromise(
+      ctrlPlan.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 1,
+        routeDecision: {
+          route: "DEEP_FRONTIER",
+          confidence: 0.9,
+          recommendedEffort: "high",
+          thrashRisk: 0.2,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: true
+      })
+    )
+    expect(planDecision?.trigger).toBe("proactive_daytoday_neon")
+    expect(planDecision?.recommendedTier).toBe("neon")
+    expect(planDecision?.scrubbedBrief).toContain("Read-only analysis / audit / forensics / delegation-brief task")
+    await Effect.runPromise(
+      ctrlPlan.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput:
+          "<subagent_result>## Engineering Spec\nCurrent routing falls short on multi-file audits; remaining steps for rollout are documented below.</subagent_result>",
+        summary: "spec complete",
+        cloudUsd: 0.14
+      })
+    )
+    const directReport = ctrlPlan.consumeDirectReadOnlySpecialistAnswer()
+    expect(directReport).toContain("Current routing falls short on multi-file audits")
   })
 })
