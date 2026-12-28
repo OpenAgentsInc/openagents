@@ -2185,7 +2185,7 @@
       "check": "test -f protocols/proto/coder/agent-q-fastpath-v1.json",
       "step": "new",
       "files": [
-        "docs/agent-q/splits/fastpath-bench-v1.json"
+        "evals/zealot-gate/splits/fastpath-bench-v1.json"
       ],
       "note": "FastPathBench v1 sealed split manifest verified by packages/agent/tests/agent-q-fastpath-r2.test.ts."
     },
@@ -3644,6 +3644,57 @@
         "apps/psionic-code/tests/daemon-plugin-routes.test.ts"
       ],
       "note": "Loopback daemon GET /api/plugins and POST /api/plugins/{toggle,disable-all,reset-defaults} Zero-Core plugin snapshot for Psionic Code Desktop (macOS & Linux)."
+    },
+    {
+      "id": "openagents.declaude.audit.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/declaude-v1.json",
+      "codec": "protocols/proto/coder/declaude-v1.json",
+      "check": "test -f protocols/proto/coder/declaude-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/declaude/schema.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/declaude-v1.json"
+      ],
+      "note": "Declaude DC-1 repository migration readiness audit JSON receipt."
+    },
+    {
+      "id": "openagents.declaude.migrate.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/declaude-v1.json",
+      "codec": "protocols/proto/coder/declaude-v1.json",
+      "check": "test -f protocols/proto/coder/declaude-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/declaude/schema.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/declaude-v1.json"
+      ],
+      "note": "Declaude DC-1 non-destructive side-by-side repository migration report."
+    },
+    {
+      "id": "openagents.declaude.config.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/declaude-v1.json",
+      "codec": "protocols/proto/coder/declaude-v1.json",
+      "check": "test -f protocols/proto/coder/declaude-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/declaude/schema.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/declaude-v1.json"
+      ],
+      "note": "Declaude DC-1 generated .psionic/config.json workspace bridge manifest."
     }
   ]
 }

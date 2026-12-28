@@ -28,6 +28,7 @@ import {
   type DeclaudeAuditSummary,
   type DeclaudeMcpServerSummary,
   type DeclaudeStatus
+  DECLAUDE_AUDIT_SCHEMA_ID,
 } from "./schema.ts"
 
 const ALWAYS_SKIP_DIRS = new Set([
@@ -1059,7 +1060,7 @@ export const auditClaudeRepo = Effect.fn("Declaude.audit")(function* (
   const summary = computeDeclaudeReadinessSummary(items)
 
   const report: DeclaudeAuditReport = {
-    schema: "openagents.declaude.audit.v1",
+    schema: DECLAUDE_AUDIT_SCHEMA_ID,
     targetDir: rootDir,
     items,
     mcpServers,

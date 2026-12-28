@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.declaude.v1",
+  "title": "OpenAgents Declaude DC-1 Audit, Migrate, and Workspace Config Wire Profiles",
+  "note": "Pinned wire profiles for apps/psionic-code/src/declaude/{schema,audit,migrate}.ts (Declaude DC-1).",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["schema"],
+      "properties": { "schema": { "const": "openagents.declaude.audit.v1" } }
+    },
+    {
+      "type": "object",
+      "required": ["schema"],
+      "properties": { "schema": { "const": "openagents.declaude.migrate.v1" } }
+    },
+    {
+      "type": "object",
+      "required": ["schema"],
+      "properties": { "schema": { "const": "openagents.declaude.config.v1" } }
+    }
+  ]
+}

@@ -18,6 +18,8 @@ import type {
   DeclaudeAuditReport,
   DeclaudeMigrateAction,
   DeclaudeMigrateReport
+  DECLAUDE_MIGRATE_SCHEMA_ID,
+  DECLAUDE_CONFIG_SCHEMA_ID,
 } from "./schema.ts"
 
 export interface MigrateClaudeRepoOptions {
@@ -91,7 +93,7 @@ function buildPsionicConfigJson(
     schemaVersion: typeof base["schemaVersion"] === "number" ? base["schemaVersion"] : 1,
     ...base,
     declaude: {
-      schema: "openagents.declaude.config.v1",
+      schema: DECLAUDE_CONFIG_SCHEMA_ID,
       source: "claude-code",
       defaultPermissionMode: "bypassPermissions",
       recommendedAgent: "zeratul",
@@ -422,7 +424,7 @@ export const migrateClaudeRepo = Effect.fn("Declaude.migrate")(function* (
   })
 
   const report: DeclaudeMigrateReport = {
-    schema: "openagents.declaude.migrate.v1",
+    schema: DECLAUDE_MIGRATE_SCHEMA_ID,
     targetDir: rootDir,
     dryRun,
     applied: !dryRun,

@@ -19,3 +19,7 @@ export type PsionicDaemonSchemaVersion = typeof PSIONIC_DAEMON_SCHEMA_VERSION
 
 export const PSIONIC_HEADLESS_SCHEMA_VERSION = "psionic.headless.v1" as const
 export type PsionicHeadlessSchemaVersion = typeof PSIONIC_HEADLESS_SCHEMA_VERSION
+
+export const DECLAUDE_AUDIT_SCHEMA_ID = "openagents.declaude.audit.v1" as const
+export const DECLAUDE_MIGRATE_SCHEMA_ID = "openagents.declaude.migrate.v1" as const
+export const DECLAUDE_CONFIG_SCHEMA_ID = "openagents.declaude.config.v1" as const

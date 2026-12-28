@@ -6,6 +6,14 @@
  */
 import * as Schema from "effect/Schema"
 
+import {
+  DECLAUDE_AUDIT_SCHEMA_ID,
+  DECLAUDE_CONFIG_SCHEMA_ID,
+  DECLAUDE_MIGRATE_SCHEMA_ID
+} from "@openagentsinc/shared/psionic-code-wire.ts"
+export { DECLAUDE_AUDIT_SCHEMA_ID, DECLAUDE_CONFIG_SCHEMA_ID, DECLAUDE_MIGRATE_SCHEMA_ID }
+
+
 export const DeclaudeStatus = Schema.Literals([
   "ready-native",
   "auto-migratable",
@@ -59,7 +67,7 @@ export const DeclaudeMcpServerSummarySchema = Schema.Struct({
 export type DeclaudeMcpServerSummary = typeof DeclaudeMcpServerSummarySchema.Type
 
 export const DeclaudeAuditReportSchema = Schema.Struct({
-  schema: Schema.Literal("openagents.declaude.audit.v1"),
+  schema: Schema.Literal(DECLAUDE_AUDIT_SCHEMA_ID),
   targetDir: Schema.String,
   items: Schema.Array(DeclaudeAuditItemSchema),
   mcpServers: Schema.Array(DeclaudeMcpServerSummarySchema),
@@ -85,7 +93,7 @@ export const DeclaudeMigrateActionSchema = Schema.Struct({
 export type DeclaudeMigrateAction = typeof DeclaudeMigrateActionSchema.Type
 
 export const DeclaudeMigrateReportSchema = Schema.Struct({
-  schema: Schema.Literal("openagents.declaude.migrate.v1"),
+  schema: Schema.Literal(DECLAUDE_MIGRATE_SCHEMA_ID),
   targetDir: Schema.String,
   dryRun: Schema.Boolean,
   applied: Schema.Boolean,
