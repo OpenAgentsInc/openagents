@@ -701,7 +701,8 @@ export class ZeratulTurnController {
         maxCraftedTokens: self.init.maxCraftedTokens,
         appendEquivalentMessages: input.appendEquivalentMessages,
         priorTurnTailSummary: effectivePriorTurnSummary,
-        activePluginToolNames
+        activePluginToolNames,
+        conversationalOnly: selectedTools.length === 0
       })
 
       self.lastCraftedTokens = compiled.craftedContextTokens

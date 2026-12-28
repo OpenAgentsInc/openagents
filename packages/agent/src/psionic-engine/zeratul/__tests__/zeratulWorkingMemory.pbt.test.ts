@@ -1917,4 +1917,42 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     const directReport = ctrlPlan.consumeDirectReadOnlySpecialistAnswer()
     expect(directReport).toContain("Current routing falls short on multi-file audits")
   })
+
+  it("never sends a tool-mandating system prompt when selectedTools is empty (conversationalOnly), and rejects leaked **Tool Call:** prose", async () => {
+    const wmConv = new ZeratulWorkingMemory("make an example table of markdown something")
+    const ctrlConv = new ZeratulTurnController({
+      sessionId: "s-conv-no-tools",
+      turnId: "t-conv-1",
+      turnNumber: 2,
+      prompt: wmConv.getGoalSpec().objective,
+      memory: wmConv,
+      cwd: "/Users/christopherdavid"
+    })
+    const prep = await Effect.runPromise(
+      ctrlConv.prepareRoundEffect({
+        roundIndex: 0,
+        availableTools: [
+          { name: "read", description: "Read file", parameters: { type: "object", properties: {} } },
+          { name: "write", description: "Write file", parameters: { type: "object", properties: {} } },
+          { name: "bash", description: "Run shell", parameters: { type: "object", properties: {} } }
+        ]
+      })
+    )
+    expect(prep.selectedTools).toHaveLength(0)
+    expect(prep.compiled.systemPrompt).toContain("No workspace tools are attached on this conversational turn")
+    expect(prep.compiled.systemPrompt).not.toContain("Invoke tools (`read`")
+    expect(prep.compiled.systemPrompt).not.toContain("AFTER all requested output files")
+
+    const spillVerdict = await Effect.runPromise(
+      verifyTurnCompletionEffect({
+        goalPrompt: "make an example table of markdown something",
+        assistantText:
+          'I will write it.\n\n**Tool Call: write**\n```json\n{"content":"# Table","path":"/tmp/t.md"}\n```',
+        editCount: 0,
+        hasUnverifiedEdits: false
+      })
+    )
+    expect(spillVerdict.allowStop).toBe(false)
+    expect(spillVerdict.label).toBe("REJECT_PREMATURE")
+  })
 })

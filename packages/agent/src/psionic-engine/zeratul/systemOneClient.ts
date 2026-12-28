@@ -1294,7 +1294,7 @@ export function verifyTurnCompletionEffect(input: {
     }
 
     const UNPARSED_TOOL_SPILL_RE =
-      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|<function=[A-Za-z0-9_.-]+>|\[Tool\]\s+[A-Za-z0-9_-]+\s*:)/i
+      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|<function=[A-Za-z0-9_.-]+>|\[Tool\]\s+[A-Za-z0-9_-]+\s*:|\*\*\s*Tool\s+(?:Call|Result)\s*:\s*[A-Za-z0-9_-]+)/i
     if (UNPARSED_TOOL_SPILL_RE.test(input.assistantText)) {
       return {
         allowStop: false,

@@ -23,6 +23,14 @@ export type WireToolDefinition = ToolWireDefinition
 export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
 
+export const ZERATUL_CONVERSATIONAL_SYSTEM_DIRECTIVE = [
+  "You are Zeratul, Psionic's local coding assistant.",
+  "Respond concisely and directly in markdown inside this chat reply.",
+  "Rules:",
+  "1. No workspace tools are attached on this conversational turn — answer directly in plain markdown (tables, code examples, explanations) without creating files or running shell commands.",
+  "2. NEVER emit fake `**Tool Call: ...**`, `**Tool Result: ...**`, `<tool_call>`, or raw JSON tool-invocation blocks in prose."
+].join("\n")
+
 export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
   "You respond concisely and tersely like the Protoss commander Zeratul.",
@@ -283,6 +291,7 @@ export interface CompileZeratulRoundContextInput {
   readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly priorTurnTailSummary?: string | undefined
   readonly activePluginToolNames?: ReadonlyArray<string> | undefined
+  readonly conversationalOnly?: boolean | undefined
 }
 
 const WORKSPACE_CONTRACT_LINE_RE =
@@ -346,17 +355,23 @@ export function compileZeratulRoundContext(
     objective: goalForDirective.objective,
     envSnapshot: input.memory.getEnvironmentSnapshot()
   })
-  const baseDirective = isContainerSession
-    ? ZERATUL_COMPACT_SYSTEM_DIRECTIVE
-    : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
+  const baseDirective = input.conversationalOnly
+    ? ZERATUL_CONVERSATIONAL_SYSTEM_DIRECTIVE
+    : isContainerSession
+      ? ZERATUL_COMPACT_SYSTEM_DIRECTIVE
+      : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
   const dateIso = (input.nowDateIso?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10)
   const envHeader = [
     `Date: ${dateIso}`,
     ...(input.cwd ? [`Workspace: ${input.cwd}`] : [])
   ].join("\n")
-  const customHint = extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
+  const customHint = input.conversationalOnly
+    ? ""
+    : extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
   const activePluginToolsHint =
-    input.activePluginToolNames && input.activePluginToolNames.length > 0
+    !input.conversationalOnly &&
+    input.activePluginToolNames &&
+    input.activePluginToolNames.length > 0
       ? `Active plugin tools (invoke directly via native tool calls — do NOT grep or read repo source for them): ${input.activePluginToolNames.join(", ")}`
       : ""
   const systemPrompt = [baseDirective, activePluginToolsHint, envHeader, customHint]
