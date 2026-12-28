@@ -114,4 +114,14 @@ static_assert(__builtin_offsetof(ImageInstance, uv) == 16, "ImageInstance.uv: of
 static_assert(__builtin_offsetof(ImageInstance, tint) == 32, "ImageInstance.tint: offset");
 static_assert(__builtin_offsetof(ImageInstance, meta) == 48, "ImageInstance.meta: offset");
 
+// ClipRect (runtime/local/ui/ui3d/clip_table.coax): 32 B, align 16 B, 0 pad bytes
+struct ClipRect {
+    float4 rect;
+    float4 radii;
+};
+static_assert(sizeof(ClipRect) == 32, "ClipRect: size");
+static_assert(alignof(ClipRect) == 16, "ClipRect: align");
+static_assert(__builtin_offsetof(ClipRect, rect) == 0, "ClipRect.rect: offset");
+static_assert(__builtin_offsetof(ClipRect, radii) == 16, "ClipRect.radii: offset");
+
 #endif // COALESCE_UI3D_TYPES_METAL_INC

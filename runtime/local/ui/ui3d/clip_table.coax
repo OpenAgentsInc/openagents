@@ -1,0 +1,549 @@
+// Workstream 4 (#15157): Indexed Per-Corner Rounded CSG Clip Table (`ClipRect[CLIP_MAX_SLOTS]`)
+// Modeled on Blood `pkg/ui/gpu/{abi,clip_index}.blood` and `pkg/ui/mac/shaders.metal.inc:67-92`.
+//
+// Single-source `#authority` Coax core:
+//   - `@repr(C, nopad)` 32 B `ClipRect` (2 x V4, zero padding holes, zero `bool` fields / E0707)
+//   - Zero-alloc (`#budget(heap_allocs = 0)`) O(1) open-addressed interner with linear fallback
+//   - Single-source GPU-compilable SDF `clip_coverage` (exact half-open AABB fast-path when
+//     `max_r <= CLIP_RADIUS_EPS` + exact 4-corner CSG rounded-rect intersection without
+//     shrinking inherited radii on nested clips)
+
+#authority;
+#load "@coax/gpu/shader.coax";
+
+CLIP_NO_CLIP    :: 0xFFFFFFFF;
+CLIP_MAX_SLOTS  :: 4096;
+CLIP_INDEX_MASK :: 0xFFFF;
+CLIP_RADIUS_EPS :: 0.01;
+CLIP_EXTENT_MAX :: 1.0e9;
+
+CLIP_FNV1A_32_OFFSET :: cast(u32)0x811C9DC5;
+CLIP_FNV1A_32_PRIME  :: cast(u32)0x01000193;
+
+// 32 B exact (2 x V4, zero padding holes, zero bool fields; align 4 in C11 / 16 in Metal & WGSL)
+ClipRect :: struct {
+  rect: V4;
+  radii: V4;
+}
+
+// ---- Radius sanitization & constructors ----
+
+clip_sanitize_radius :: (r: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if !(r > 0.0 && r < CLIP_EXTENT_MAX) {
+    return 0.0;
+  }
+  return r;
+}
+
+clip_rect_unclipped :: () -> ClipRect #pure #budget(heap_allocs = 0) {
+  return ClipRect.{
+    rect = v4(0.0, 0.0, 0.0, 0.0),
+    radii = v4(0.0, 0.0, 0.0, 0.0)
+  };
+}
+
+clip_rect_aabb :: (r: V4) -> ClipRect #pure #budget(heap_allocs = 0) {
+  return ClipRect.{
+    rect = r,
+    radii = v4(0.0, 0.0, 0.0, 0.0)
+  };
+}
+
+clip_rect_rounded :: (r: V4, tl: f32, tr: f32, br: f32, bl: f32) -> ClipRect #pure #budget(heap_allocs = 0) {
+  return ClipRect.{
+    rect = r,
+    radii = v4(
+      clip_sanitize_radius(tl),
+      clip_sanitize_radius(tr),
+      clip_sanitize_radius(br),
+      clip_sanitize_radius(bl)
+    )
+  };
+}
+
+clip_rect_uniform :: (r: V4, radius: f32) -> ClipRect #pure #budget(heap_allocs = 0) {
+  sr := clip_sanitize_radius(radius);
+  return ClipRect.{
+    rect = r,
+    radii = v4_splat(sr)
+  };
+}
+
+// ---- Canonical bit equality & FNV-1a 32-bit hashing ----
+
+clip_f32_bits_canon :: (x: f32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  b := f32_bits(x);
+  return ifx b == 0x80000000 then 0 else b;
+}
+
+clip_rect_eq :: (a: ClipRect, b: ClipRect) -> bool #pure #budget(heap_allocs = 0) {
+  return a.rect.x == b.rect.x
+    && a.rect.y == b.rect.y
+    && a.rect.z == b.rect.z
+    && a.rect.w == b.rect.w
+    && a.radii.x == b.radii.x
+    && a.radii.y == b.radii.y
+    && a.radii.z == b.radii.z
+    && a.radii.w == b.radii.w;
+}
+
+clip_hash_word :: (h: u32, word: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return mul_wrap(h ^ word, CLIP_FNV1A_32_PRIME);
+}
+
+clip_rect_hash :: (cr: ClipRect) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h := CLIP_FNV1A_32_OFFSET;
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.rect.x));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.rect.y));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.rect.z));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.rect.w));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.radii.x));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.radii.y));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.radii.z));
+  h = clip_hash_word(h, clip_f32_bits_canon(cr.radii.w));
+  return h ^ (h >> 16);
+}
+
+// ---- Zero-alloc O(1) Clip Table Interner ----
+
+clip_table_reset :: (count: [] u32, hash_slots: [] u32) #effects(writes, traps) #budget(heap_allocs = 0) {
+  if count.count > 0 {
+    count[0] = 0;
+  }
+  for i: 0..<hash_slots.count {
+    hash_slots[i] = CLIP_NO_CLIP;
+  }
+}
+
+clip_table_intern :: (
+  table: [] ClipRect,
+  count: [] u32,
+  hash_slots: [] u32,
+  cr: ClipRect
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cr.rect.x == 0.0 && cr.rect.y == 0.0 && cr.rect.z == 0.0 && cr.rect.w == 0.0 {
+    return CLIP_NO_CLIP;
+  }
+  if count.count < 1 {
+    return CLIP_NO_CLIP;
+  }
+
+  cur := count[0];
+  cap := table.count;
+  live := cast(int)cur;
+  if live > cap { // mutant: equivalent // when live == cap, assigning live = cap is a no-op
+    live = cap;
+  }
+
+  hs_len := hash_slots.count;
+  if hs_len > 0 && (hs_len & (hs_len - 1)) == 0 {
+    mask := cast(u32)(hs_len - 1);
+    h := clip_rect_hash(cr);
+    for step: 0..<hs_len {
+      pos := cast(int)(add_wrap(h, cast(u32)step) & mask);
+      slot := hash_slots[pos];
+      if slot == CLIP_NO_CLIP {
+        if cast(int)cur >= cap {
+          return CLIP_NO_CLIP;
+        }
+        table[cast(int)cur] = cr;
+        hash_slots[pos] = cur;
+        count[0] = cur + 1;
+        return cur;
+      }
+      if cast(int)slot < live && clip_rect_eq(table[cast(int)slot], cr) {
+        return slot;
+      }
+    }
+  }
+
+  for i: 0..<live {
+    if clip_rect_eq(table[i], cr) {
+      return cast(u32)i;
+    }
+  }
+
+  if cast(int)cur >= cap {
+    return CLIP_NO_CLIP;
+  }
+  table[cast(int)cur] = cr;
+  count[0] = cur + 1;
+  return cur;
+}
+
+// ---- Single-Source GPU-Compilable CSG Clip SDF ----
+
+clip_corner_sdf :: (d: f32, dx: f32, dy: f32, r: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if dx > 0.0 && dy > 0.0 {
+    dc := v2_len(v2(dx, dy)) - r;
+    return max_f32(d, dc);
+  }
+  return d;
+}
+
+clip_coverage :: (cr: ClipRect, pt: V2, aa: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  if cr.rect.x == 0.0 && cr.rect.y == 0.0 && cr.rect.z == 0.0 && cr.rect.w == 0.0 {
+    return 1.0;
+  }
+
+  w := cr.rect.z;
+  h := cr.rect.w;
+  if !(w > 0.0 && w < CLIP_EXTENT_MAX && h > 0.0 && h < CLIP_EXTENT_MAX) {
+    return 0.0;
+  }
+
+  x0 := cr.rect.x;
+  y0 := cr.rect.y;
+  x1 := x0 + w;
+  y1 := y0 + h;
+  if !(pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) {
+    return 0.0;
+  }
+
+  tl := max_f32(cr.radii.x, 0.0);
+  tr := max_f32(cr.radii.y, 0.0);
+  br := max_f32(cr.radii.z, 0.0);
+  bl := max_f32(cr.radii.w, 0.0);
+  max_r := max_f32(max_f32(tl, tr), max_f32(br, bl));
+
+  // Exact half-open [x0, x1) x [y0, y1) AABB fast-path: eliminates fractional-scale seams
+  if max_r <= CLIP_RADIUS_EPS {
+    if pt.x >= x1 || pt.y >= y1 {
+      return 0.0;
+    }
+    return 1.0;
+  }
+
+  // Exact 4-corner CSG rounded-rect intersection SDF without shrinking inherited radii
+  d := max_f32(max_f32(x0 - pt.x, pt.x - x1), max_f32(y0 - pt.y, pt.y - y1));
+  d = clip_corner_sdf(d, (x0 + tl) - pt.x, (y0 + tl) - pt.y, tl);
+  d = clip_corner_sdf(d, pt.x - (x1 - tr), (y0 + tr) - pt.y, tr);
+  d = clip_corner_sdf(d, pt.x - (x1 - br), pt.y - (y1 - br), br);
+  d = clip_corner_sdf(d, (x0 + bl) - pt.x, pt.y - (y1 - bl), bl);
+
+  return clamp_f32(0.5 - d / (2.0 * max_f32(aa, 0.001)), 0.0, 1.0);
+}
+
+clip_lookup_coverage :: (
+  table: [] ClipRect,
+  count: u32,
+  slot: u32,
+  pt: V2,
+  aa: f32
+) -> f32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if slot == CLIP_NO_CLIP {
+    return 1.0;
+  }
+  if slot >= count || cast(int)slot >= table.count {
+    return 0.0;
+  }
+  return clip_coverage(table[cast(int)slot], pt, aa);
+}
+
+// ---- Tests ----
+
+#test "ClipRect ABI size, constants, constructors, and radius sanitization" #budget(heap_allocs = 0) {
+  #assert size_of(ClipRect) == 32;
+  #assert CLIP_NO_CLIP == 0xFFFFFFFF;
+  #assert CLIP_MAX_SLOTS == 4096;
+  #assert CLIP_INDEX_MASK == 0xFFFF;
+  #assert CLIP_RADIUS_EPS == 0.01;
+  #assert CLIP_EXTENT_MAX == 1.0e9;
+
+  // Radius sanitization: positive finite (< CLIP_EXTENT_MAX) preserved; -0.0 / negative / >= 1e9 / NaN / +/-Inf -> +0.0
+  #assert clip_sanitize_radius(0.0) == 0.0;
+  #assert f32_bits(clip_sanitize_radius(-0.0)) == 0;
+  #assert clip_sanitize_radius(8.5) == 8.5;
+  #assert clip_sanitize_radius(9.0e8) == 9.0e8;
+  #assert clip_sanitize_radius(CLIP_EXTENT_MAX) == 0.0;
+  #assert clip_sanitize_radius(-3.0) == 0.0;
+  #assert clip_sanitize_radius(1.0 / 0.0) == 0.0;
+  #assert clip_sanitize_radius(-1.0 / 0.0) == 0.0;
+  #assert clip_sanitize_radius(0.0 / 0.0) == 0.0;
+
+  u := clip_rect_unclipped();
+  #assert u.rect.x == 0.0 && u.rect.y == 0.0 && u.rect.z == 0.0 && u.rect.w == 0.0;
+  #assert u.radii.x == 0.0 && u.radii.y == 0.0 && u.radii.z == 0.0 && u.radii.w == 0.0;
+
+  a := clip_rect_aabb(v4(10.0, 20.0, 100.0, 50.0));
+  #assert a.rect.x == 10.0 && a.rect.y == 20.0 && a.rect.z == 100.0 && a.rect.w == 50.0;
+  #assert a.radii.x == 0.0 && a.radii.y == 0.0 && a.radii.z == 0.0 && a.radii.w == 0.0;
+
+  unif := clip_rect_uniform(v4(1.0, 2.0, 30.0, 40.0), 6.0);
+  #assert unif.radii.x == 6.0 && unif.radii.y == 6.0 && unif.radii.z == 6.0 && unif.radii.w == 6.0;
+  unif_bad := clip_rect_uniform(v4(1.0, 2.0, 30.0, 40.0), -4.0);
+  #assert unif_bad.radii.x == 0.0 && unif_bad.radii.y == 0.0 && unif_bad.radii.z == 0.0 && unif_bad.radii.w == 0.0;
+
+  rnd := clip_rect_rounded(v4(5.0, 6.0, 80.0, 60.0), 4.0, -2.0, 0.0 / 0.0, 1.0 / 0.0);
+  #assert rnd.radii.x == 4.0 && rnd.radii.y == 0.0 && rnd.radii.z == 0.0 && rnd.radii.w == 0.0;
+  rnd2 := clip_rect_rounded(v4(5.0, 6.0, 80.0, 60.0), 2.0, 4.0, 6.0, 8.0);
+  #assert rnd2.radii.x == 2.0 && rnd2.radii.y == 4.0 && rnd2.radii.z == 6.0 && rnd2.radii.w == 8.0;
+}
+
+#test "clip_rect_eq and clip_rect_hash canonicalize -0.0 and distinguish every field" #budget(heap_allocs = 0) {
+  base := clip_rect_rounded(v4(0.0, 10.0, 100.0, 50.0), 2.0, 4.0, 6.0, 8.0);
+  neg0 := clip_rect_rounded(v4(-0.0, 10.0, 100.0, 50.0), 2.0, 4.0, 6.0, 8.0);
+  #assert clip_rect_eq(base, neg0);
+  #assert clip_rect_hash(base) == clip_rect_hash(neg0);
+  #assert clip_f32_bits_canon(-0.0) == 0;
+  #assert clip_f32_bits_canon(1.0) == 0x3F800000;
+
+  // Verify exact hash math (kills constant/operator mutants in hash helpers)
+  #assert clip_hash_word(CLIP_FNV1A_32_OFFSET, 0x3F800000) == mul_wrap(CLIP_FNV1A_32_OFFSET ^ 0x3F800000, CLIP_FNV1A_32_PRIME);
+  zero_h := clip_rect_hash(clip_rect_unclipped());
+  // Manually fold 8 zero words with FNV-1a + final >> 16 avalanche
+  eh := CLIP_FNV1A_32_OFFSET;
+  for i: 0..<8 {
+    eh = mul_wrap(eh ^ 0, CLIP_FNV1A_32_PRIME);
+  }
+  eh = eh ^ (eh >> 16);
+  #assert zero_h == eh;
+
+  // Every single one of the 8 fields affects equality and hash
+  d0 := clip_rect_rounded(v4(1.0, 10.0, 100.0, 50.0), 2.0, 4.0, 6.0, 8.0);
+  d1 := clip_rect_rounded(v4(0.0, 11.0, 100.0, 50.0), 2.0, 4.0, 6.0, 8.0);
+  d2 := clip_rect_rounded(v4(0.0, 10.0, 101.0, 50.0), 2.0, 4.0, 6.0, 8.0);
+  d3 := clip_rect_rounded(v4(0.0, 10.0, 100.0, 51.0), 2.0, 4.0, 6.0, 8.0);
+  d4 := clip_rect_rounded(v4(0.0, 10.0, 100.0, 50.0), 3.0, 4.0, 6.0, 8.0);
+  d5 := clip_rect_rounded(v4(0.0, 10.0, 100.0, 50.0), 2.0, 5.0, 6.0, 8.0);
+  d6 := clip_rect_rounded(v4(0.0, 10.0, 100.0, 50.0), 2.0, 4.0, 7.0, 8.0);
+  d7 := clip_rect_rounded(v4(0.0, 10.0, 100.0, 50.0), 2.0, 4.0, 6.0, 9.0);
+  #assert !clip_rect_eq(base, d0) && clip_rect_hash(base) != clip_rect_hash(d0);
+  #assert !clip_rect_eq(base, d1) && clip_rect_hash(base) != clip_rect_hash(d1);
+  #assert !clip_rect_eq(base, d2) && clip_rect_hash(base) != clip_rect_hash(d2);
+  #assert !clip_rect_eq(base, d3) && clip_rect_hash(base) != clip_rect_hash(d3);
+  #assert !clip_rect_eq(base, d4) && clip_rect_hash(base) != clip_rect_hash(d4);
+  #assert !clip_rect_eq(base, d5) && clip_rect_hash(base) != clip_rect_hash(d5);
+  #assert !clip_rect_eq(base, d6) && clip_rect_hash(base) != clip_rect_hash(d6);
+  #assert !clip_rect_eq(base, d7) && clip_rect_hash(base) != clip_rect_hash(d7);
+}
+
+#test "clip_table_intern deduplicates via open-addressed hash table, handles collisions, fallback, and full table" #budget(heap_allocs = 0) {
+  table: [6] ClipRect;
+  count: [1] u32;
+  slots: [4] u32;
+  count[0] = 99;
+  clip_table_reset(count[..], slots[..]);
+  #assert count[0] == 0;
+  for i: 0..<4 {
+    #assert slots[i] == CLIP_NO_CLIP;
+  }
+
+  // Empty count slice fails closed; empty reset slice is safe
+  empty_u32: [1] u32;
+  clip_table_reset(empty_u32[0..<0], empty_u32[0..<0]);
+  c0 := clip_rect_aabb(v4(0.0, 0.0, 100.0, 50.0));
+  #assert clip_table_intern(table[..], empty_u32[0..<0], slots[..], c0) == CLIP_NO_CLIP;
+
+  // All-zero rect returns CLIP_NO_CLIP (even if radii non-zero)
+  zero_r := ClipRect.{ rect = v4(0.0, 0.0, 0.0, 0.0), radii = v4(8.0, 8.0, 8.0, 8.0) };
+  #assert clip_table_intern(table[..], count[..], slots[..], zero_r) == CLIP_NO_CLIP;
+  #assert count[0] == 0;
+  // Non-zero x/y/z/w individually is NOT all-zero
+  cx_only := clip_rect_aabb(v4(1.0, 0.0, 0.0, 0.0));
+  cy_only := clip_rect_aabb(v4(0.0, 1.0, 0.0, 0.0));
+  cz_only := clip_rect_aabb(v4(0.0, 0.0, 1.0, 0.0));
+  cw_only := clip_rect_aabb(v4(0.0, 0.0, 0.0, 1.0));
+  s_x := clip_table_intern(table[..], count[..], slots[..], cx_only);
+  s_y := clip_table_intern(table[..], count[..], slots[..], cy_only);
+  s_z := clip_table_intern(table[..], count[..], slots[..], cz_only);
+  s_w := clip_table_intern(table[..], count[..], slots[..], cw_only);
+  #assert s_x == 0 && s_y == 1 && s_z == 2 && s_w == 3 && count[0] == 4;
+  // Re-interning all 4 hits hash table (including collisions & wrap-around in 4-slot table)
+  #assert clip_table_intern(table[..], count[..], slots[..], cx_only) == 0;
+  #assert clip_table_intern(table[..], count[..], slots[..], cy_only) == 1;
+  #assert clip_table_intern(table[..], count[..], slots[..], cz_only) == 2;
+  #assert clip_table_intern(table[..], count[..], slots[..], cw_only) == 3;
+  #assert count[0] == 4;
+
+  // Hash table is now saturated (4/4), table still has 2 free slots -> exercises linear fallback!
+  c4 := clip_rect_uniform(v4(10.0, 20.0, 30.0, 40.0), 6.0);
+  c5 := clip_rect_rounded(v4(10.0, 20.0, 30.0, 40.0), 2.0, 4.0, 6.0, 8.0);
+  #assert clip_table_intern(table[..], count[..], slots[..], c4) == 4;
+  #assert clip_table_intern(table[..], count[..], slots[..], c5) == 5;
+  #assert count[0] == 6;
+  // Deduplication via linear fallback on full table
+  #assert clip_table_intern(table[..], count[..], slots[..], c4) == 4;
+  #assert clip_table_intern(table[..], count[..], slots[..], c5) == 5;
+  // New entry when table is full (count >= table.count) fails closed
+  c6 := clip_rect_aabb(v4(99.0, 99.0, 10.0, 10.0));
+  #assert clip_table_intern(table[..], count[..], slots[..], c6) == CLIP_NO_CLIP;
+  #assert count[0] == 6;
+
+  // Fast-path table-full check (empty hash slot exists, but table is full)
+  // Also verifies exact primary hash bucket placement (step == 0) & single-slot pow2 hash table
+  one_tbl: [2] ClipRect;
+  one_slot: [1] u32;
+  one_cnt: [1] u32;
+  clip_table_reset(one_cnt[..], one_slot[..]);
+  #assert clip_table_intern(one_tbl[..], one_cnt[..], one_slot[..], c0) == 0;
+  #assert one_slot[0] == 0;
+
+  small_tbl: [2] ClipRect;
+  big_slots: [8] u32;
+  small_cnt: [1] u32;
+  clip_table_reset(small_cnt[..], big_slots[..]);
+  #assert clip_table_intern(small_tbl[..], small_cnt[..], big_slots[..], c0) == 0;
+  #assert big_slots[cast(int)(clip_rect_hash(c0) & 7)] == 0;
+  #assert clip_table_intern(small_tbl[..], small_cnt[..], big_slots[..], c4) == 1;
+  // Existing entry still found on full table
+  #assert clip_table_intern(small_tbl[..], small_cnt[..], big_slots[..], c4) == 1;
+  // New entry hits empty hash slot, sees cur >= cap, returns CLIP_NO_CLIP
+  #assert clip_table_intern(small_tbl[..], small_cnt[..], big_slots[..], c5) == CLIP_NO_CLIP;
+  #assert small_cnt[0] == 2;
+
+  // Non-power-of-two hash_slots (len 3 and len 6) and empty hash_slots (len 0) use linear fallback cleanly
+  np2_slots: [3] u32;
+  np2_slots[0] = 77; np2_slots[1] = 77; np2_slots[2] = 77;
+  np6_slots: [6] u32;
+  for i: 0..<6 { np6_slots[i] = CLIP_NO_CLIP; }
+  lin_tbl: [3] ClipRect;
+  lin_cnt: [1] u32;
+  lin_cnt[0] = 0;
+  #assert clip_table_intern(lin_tbl[..], lin_cnt[..], np2_slots[..], c0) == 0;
+  #assert clip_table_intern(lin_tbl[..], lin_cnt[..], np2_slots[..], c0) == 0;
+  #assert clip_table_intern(lin_tbl[..], lin_cnt[..], np6_slots[..], c5) == 1;
+  #assert clip_table_intern(lin_tbl[..], lin_cnt[..], empty_u32[0..<0], c4) == 2;
+  #assert clip_table_intern(lin_tbl[..], lin_cnt[..], empty_u32[0..<0], c4) == 2;
+  // Non-power-of-two slots untouched
+  #assert np2_slots[0] == 77 && np2_slots[1] == 77 && np2_slots[2] == 77;
+  for i: 0..<6 { #assert np6_slots[i] == CLIP_NO_CLIP; }
+
+  // Corrupted count > table.count and corrupted hash_slots entry >= live stay safe & fail closed
+  corrupt_cnt: [1] u32;
+  corrupt_cnt[0] = 10;
+  corrupt_slots: [4] u32;
+  clip_table_reset(empty_u32[0..<0], corrupt_slots[..]);
+  // Put an out-of-range slot index (2 == live) at c4's primary bucket and valid slot 1 at next probe
+  b_c4 := cast(int)(clip_rect_hash(c4) & 3);
+  corrupt_slots[b_c4] = 2;
+  corrupt_slots[(b_c4 + 1) & 3] = 1;
+  #assert clip_table_intern(small_tbl[..], corrupt_cnt[..], corrupt_slots[..], c4) == 1;
+  #assert clip_table_intern(small_tbl[..], corrupt_cnt[..], corrupt_slots[..], c6) == CLIP_NO_CLIP;
+}
+
+#test "clip_coverage handles unclipped, degenerate/huge rects, half-open AABB, 4-corner CSG, and nested radii" #budget(heap_allocs = 0) {
+  // All-zero rect -> 1.0 everywhere; partially-zero rects still clip outside / degenerate rects to 0.0
+  #assert clip_coverage(clip_rect_unclipped(), v2(-999.0, 999.0), 0.5) == 1.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 10.0, 50.0, 50.0)), v2(100.0, 100.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 0.0, 50.0, 50.0)), v2(100.0, 100.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, 50.0, 50.0)), v2(100.0, 100.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 10.0, 0.0, 0.0)), v2(0.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 0.0, 0.0, 0.0)), v2(10.0, 0.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 10.0, 0.0, 0.0)), v2(10.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, 50.0, 0.0)), v2(25.0, 0.0), 0.5) == 0.0;
+
+  // Degenerate (including rounded zero-width/zero-height) / huge / NaN extents -> 0.0
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 10.0, 0.0, 50.0)), v2(10.0, 20.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 10.0, 50.0, 0.0)), v2(20.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_uniform(v4(10.0, 10.0, 0.0, 50.0), 8.0), v2(10.0, 35.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_uniform(v4(10.0, 10.0, 50.0, 0.0), 8.0), v2(35.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 10.0, -5.0, 50.0)), v2(10.0, 20.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(10.0, 10.0, 50.0, -5.0)), v2(20.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, CLIP_EXTENT_MAX, 50.0)), v2(10.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, 50.0, CLIP_EXTENT_MAX)), v2(10.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, 0.0 / 0.0, 50.0)), v2(10.0, 10.0), 0.5) == 0.0;
+  #assert clip_coverage(clip_rect_aabb(v4(0.0, 0.0, 50.0, 0.0 / 0.0)), v2(10.0, 10.0), 0.5) == 0.0;
+
+  // Half-open [x0, x1) x [y0, y1) AABB fast-path (max_r <= 0.01)
+  aabb := clip_rect_uniform(v4(10.0, 20.0, 100.0, 50.0), 0.01);
+  #assert clip_coverage(aabb, v2(10.0, 20.0), 0.5) == 1.0;     // top-left inclusive
+  #assert clip_coverage(aabb, v2(109.99, 69.99), 0.5) == 1.0;  // just inside bottom-right
+  #assert clip_coverage(aabb, v2(110.0, 30.0), 0.5) == 0.0;    // right edge exclusive
+  #assert clip_coverage(aabb, v2(50.0, 70.0), 0.5) == 0.0;     // bottom edge exclusive
+  #assert clip_coverage(aabb, v2(9.99, 30.0), 0.5) == 0.0;     // left outside
+  #assert clip_coverage(aabb, v2(50.0, 19.99), 0.5) == 0.0;    // top outside
+  #assert clip_coverage(aabb, v2(110.01, 30.0), 0.5) == 0.0;   // right outside
+  #assert clip_coverage(aabb, v2(50.0, 70.01), 0.5) == 0.0;    // bottom outside
+  #assert clip_coverage(aabb, v2(0.0 / 0.0, 30.0), 0.5) == 0.0; // NaN point
+
+  // Adjacent half-open tiles partition seamlessly at x = 110.0 (sum == 1.0, zero seam/double-blend)
+  right_tile := clip_rect_aabb(v4(110.0, 20.0, 100.0, 50.0));
+  #assert clip_coverage(aabb, v2(110.0, 40.0), 0.5) + clip_coverage(right_tile, v2(110.0, 40.0), 0.5) == 1.0;
+
+  // Threshold test: max_r == 0.02 enters rounded SDF path (right edge gives 0.5 instead of 0.0)
+  tiny_r := clip_rect_rounded(v4(10.0, 20.0, 100.0, 50.0), 0.0, 0.0, 0.0, 0.02);
+  #assert clip_coverage(tiny_r, v2(110.0, 45.0), 0.5) == 0.5;
+  #assert clip_coverage(tiny_r, v2(60.0, 70.0), 0.5) == 0.5;
+
+  // Direct clip_corner_sdf boundary tests (dx == 0 or dy == 0 must not perturb d)
+  #assert clip_corner_sdf(-100.0, 0.0, 5.0, 10.0) == -100.0;
+  #assert clip_corner_sdf(-100.0, 5.0, 0.0, 10.0) == -100.0;
+  #assert clip_corner_sdf(-100.0, 6.0, 8.0, 10.0) == 0.0;
+
+  // Per-corner asymmetric radii: TL=16, TR=8, BR=12, BL=0 on [0, 100] x [0, 80]
+  asym := clip_rect_rounded(v4(0.0, 0.0, 100.0, 80.0), 16.0, 8.0, 12.0, 0.0);
+  // Center is fully inside
+  #assert clip_coverage(asym, v2(50.0, 40.0), 0.5) == 1.0;
+  // Rounded corners exclude their box vertices
+  #assert clip_coverage(asym, v2(0.0, 0.0), 0.5) == 0.0;     // TL r=16
+  #assert clip_coverage(asym, v2(100.0, 0.0), 0.5) == 0.0;   // TR r=8
+  #assert clip_coverage(asym, v2(100.0, 80.0), 0.5) == 0.0;  // BR r=12
+  // Sharp BL corner (r=0) stays square: 1 pt inside is 1.0, on edge is 0.5
+  #assert clip_coverage(asym, v2(1.0, 79.0), 0.5) == 1.0;
+  #assert clip_coverage(asym, v2(0.0, 80.0), 0.5) == 0.5;
+  // Points exactly on each circular corner arc have d == 0 -> coverage == 0.5 (within float eps)
+  // TL arc: center (16, 16), r=16 -> (16 - 9.6, 16 - 12.8) = (6.4, 3.2), hypot(9.6, 12.8) == 16.0
+  c_tl := clip_coverage(asym, v2(6.4, 3.2), 0.5);
+  #assert c_tl > 0.499 && c_tl < 0.501;
+  // TR arc: center (92, 8), r=8 -> (92 + 4.8, 8 - 6.4) = (96.8, 1.6), hypot(4.8, 6.4) == 8.0
+  c_tr := clip_coverage(asym, v2(96.8, 1.6), 0.5);
+  #assert c_tr > 0.499 && c_tr < 0.501;
+  // BR arc: center (88, 68), r=12 -> (88 + 7.2, 68 + 9.6) = (95.2, 77.6), hypot(7.2, 9.6) == 12.0
+  c_br := clip_coverage(asym, v2(95.2, 77.6), 0.5);
+  #assert c_br > 0.499 && c_br < 0.501;
+  // BL arc test with BL=10 on separate clip: center (10, 70), r=10 -> (10 - 6, 70 + 8) = (4, 78)
+  bl_clip := clip_rect_rounded(v4(0.0, 0.0, 100.0, 80.0), 0.0, 0.0, 0.0, 10.0);
+  c_bl := clip_coverage(bl_clip, v2(4.0, 78.0), 0.5);
+  #assert c_bl > 0.499 && c_bl < 0.501;
+  #assert clip_coverage(bl_clip, v2(0.0, 80.0), 0.5) == 0.0;
+
+  // Nested clip with inherited radius LARGER than half-width/height (NO radius shrinking!)
+  // 10x10 clip inheriting TL radius = 16: at (4, 4), dx = 12, dy = 12, dist = 16.97 > 16 -> outside!
+  // (A buggy min(r, w/2)=5 clamp would place center at (5,5) with r=5, making (4,4) fully inside = 1.0!)
+  nested := clip_rect_rounded(v4(0.0, 0.0, 10.0, 10.0), 16.0, 0.0, 0.0, 0.0);
+  #assert clip_coverage(nested, v2(4.0, 4.0), 0.5) == 0.0;
+  // At (6.4, 3.2), still exactly on the inherited r=16 arc -> coverage ~ 0.5
+  c_nest := clip_coverage(nested, v2(6.4, 3.2), 0.5);
+  #assert c_nest > 0.499 && c_nest < 0.501;
+  // Inside the r=16 circle within the 10x10 clip: (8, 8) -> dist to (16,16) is 11.31 < 16, d_box = -2
+  #assert clip_coverage(nested, v2(8.0, 8.0), 0.5) == 1.0;
+
+  // Anti-aliasing width ramp & aa clamping to 0.001
+  // At d = -0.25 with aa = 0.5 -> 0.5 - (-0.25)/(2*0.5) = 0.75
+  c_ramp := clip_coverage(asym, v2(50.0, 0.25), 0.5);
+  #assert c_ramp > 0.749 && c_ramp < 0.751;
+  // With aa = 0.0 (clamped to 0.001): d = -0.001 -> 0.5 - (-0.001)/0.002 = 1.0; d = -0.0005 -> 0.75
+  c_aa_clamp := clip_coverage(asym, v2(50.0, 0.0005), 0.0);
+  #assert c_aa_clamp > 0.74 && c_aa_clamp < 0.76;
+
+  // Raw ClipRect with negative/NaN radii passed directly to clip_coverage stays NaN-free & safe
+  raw_bad := ClipRect.{ rect = v4(0.0, 0.0, 50.0, 50.0), radii = v4(-10.0, 0.0 / 0.0, 0.0, 0.0) };
+  #assert clip_coverage(raw_bad, v2(25.0, 25.0), 0.5) == 1.0;
+}
+
+#test "clip_lookup_coverage handles CLIP_NO_CLIP, bounds fail-closed, and valid slots" #budget(heap_allocs = 0) {
+  table: [2] ClipRect;
+  table[0] = clip_rect_aabb(v4(0.0, 0.0, 40.0, 40.0));
+  table[1] = clip_rect_uniform(v4(0.0, 0.0, 40.0, 40.0), 10.0);
+
+  // CLIP_NO_CLIP always returns 1.0 even with count == 0
+  #assert clip_lookup_coverage(table[..], 0, CLIP_NO_CLIP, v2(999.0, 999.0), 0.5) == 1.0;
+  // slot >= count fails closed (0.0)
+  #assert clip_lookup_coverage(table[..], 1, 1, v2(20.0, 20.0), 0.5) == 0.0;
+  // slot >= table.count fails closed (0.0) even if count > table.count
+  #assert clip_lookup_coverage(table[..], 5, 2, v2(20.0, 20.0), 0.5) == 0.0;
+  // Valid slots delegate to clip_coverage
+  #assert clip_lookup_coverage(table[..], 2, 0, v2(20.0, 20.0), 0.5) == 1.0;
+  #assert clip_lookup_coverage(table[..], 2, 0, v2(40.0, 20.0), 0.5) == 0.0;
+  #assert clip_lookup_coverage(table[..], 2, 1, v2(20.0, 20.0), 0.5) == 1.0;
+  #assert clip_lookup_coverage(table[..], 2, 1, v2(0.0, 0.0), 0.5) == 0.0;
+}
+
+#forall "clip_coverage is always finite and within [0, 1] across points and radii" xi: 0..<5, yi: 0..<5, ri: 0..<4 {
+  r := cast(f32)ri * 8.0;
+  cr := clip_rect_rounded(v4(10.0, 10.0, 30.0, 20.0), r, r * 0.5, r * 0.25, 0.0);
+  pt := v2(5.0 + cast(f32)xi * 10.0, 5.0 + cast(f32)yi * 8.0);
+  cov := clip_coverage(cr, pt, 0.5);
+  #assert cov == cov && cov >= 0.0 && cov <= 1.0;
+}

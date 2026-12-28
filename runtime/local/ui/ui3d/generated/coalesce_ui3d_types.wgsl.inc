@@ -66,3 +66,10 @@ struct ImageInstance {
     tint: vec4<f32>, // offset 32 (16 B)
     meta: vec4<f32>, // offset 48 (16 B)
 };
+
+// ClipRect (runtime/local/ui/ui3d/clip_table.coax): 32 B, align 16 B, 0 pad bytes
+const CLIP_RECT_STRIDE_BYTES: u32 = 32u;
+struct ClipRect {
+    rect: vec4<f32>, // offset 0 (16 B)
+    radii: vec4<f32>, // offset 16 (16 B)
+};
