@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import * as path from "node:path"
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Duration, Effect, Schema } from "effect"
 import { Db, type DbError, quoteIdentifierForDialect, type SqlDialect } from "./db.js"
 
 export const MIGRATIONS_LEDGER_TABLE = "_effuse_migrations" as const
@@ -410,6 +410,42 @@ function ensureMigrationsLedger(db: Db["Service"]): Effect.Effect<void, DbError>
 
 const ADVISORY_LOCK_KEY_PG = 708_615_086
 const ADVISORY_LOCK_NAME_MYSQL = "effuse_migrations_lock"
+const PG_LOCK_MAX_ATTEMPTS = 80
+const PG_LOCK_RETRY_MS = 25
+
+function tryReadAppliedLedgerFastPath(
+  db: Db["Service"],
+  migrations: ReadonlyArray<MigrationDefinition>,
+  options?: MigrateOptions | undefined
+): Effect.Effect<
+  | { readonly allApplied: true; readonly maxBatch: number }
+  | { readonly allApplied: false },
+  never
+> {
+  if (migrations.length === 0) {
+    return options?.schemaSqlPath
+      ? Effect.succeed({ allApplied: false as const })
+      : Effect.succeed({ allApplied: true as const, maxBatch: 0 })
+  }
+  const q = db.quoteIdent
+  return db
+    .query<{ readonly id: string; readonly batch: number }>(
+      `SELECT ${q("id")}, ${q("batch")} FROM ${q(MIGRATIONS_LEDGER_TABLE)}`,
+      [],
+      { role: "write" }
+    )
+    .pipe(
+      Effect.map((rows) => {
+        const appliedSet = new Set(rows.map((r) => r.id))
+        if (!migrations.every((m) => appliedSet.has(m.id))) {
+          return { allApplied: false as const }
+        }
+        const maxBatch = rows.reduce((acc, r) => Math.max(acc, Number(r.batch ?? 0)), 0)
+        return { allApplied: true as const, maxBatch }
+      }),
+      Effect.orElseSucceed(() => ({ allApplied: false as const }))
+    )
+}
 
 function withMigrationAdvisoryLock<A, E, R>(
   db: Db["Service"],
@@ -417,43 +453,56 @@ function withMigrationAdvisoryLock<A, E, R>(
 ): Effect.Effect<A, E | DbError | MigrationError, R> {
   if (db.dialect === "postgres") {
     return Effect.gen(function* () {
-      const rows = yield* db.query<{ readonly locked: boolean }>(
-        "SELECT pg_try_advisory_lock($1) AS locked",
-        [ADVISORY_LOCK_KEY_PG],
-        { role: "write" }
-      )
-      if (!rows[0]?.locked) {
-        return yield* new MigrationError({
-          code: "lock_busy",
-          message: "Another replica currently holds the PostgreSQL migration advisory lock."
-        })
-      }
-      return yield* Effect.ensuring(
-        effect,
-        Effect.ignore(
-          db.query("SELECT pg_advisory_unlock($1)", [ADVISORY_LOCK_KEY_PG], { role: "write" })
+      for (let attempt = 0; ; attempt += 1) {
+        const outcome = yield* db.transaction(
+          Effect.gen(function* () {
+            const rows = yield* db.query<{ readonly locked: boolean }>(
+              "SELECT pg_try_advisory_xact_lock($1) AS locked",
+              [ADVISORY_LOCK_KEY_PG],
+              { role: "write" }
+            )
+            if (!rows[0]?.locked) {
+              return { acquired: false as const }
+            }
+            const value = yield* effect
+            return { acquired: true as const, value }
+          })
         )
-      )
+        if (outcome.acquired) {
+          return outcome.value
+        }
+        if (attempt + 1 >= PG_LOCK_MAX_ATTEMPTS) {
+          return yield* new MigrationError({
+            code: "lock_busy",
+            message: "Another replica currently holds the PostgreSQL migration advisory lock."
+          })
+        }
+        yield* Effect.sleep(Duration.millis(PG_LOCK_RETRY_MS))
+      }
     })
   }
   if (db.dialect === "mysql") {
     return Effect.gen(function* () {
-      const rows = yield* db.query<{ readonly locked: number }>(
-        "SELECT GET_LOCK(?, 5) AS locked",
-        [ADVISORY_LOCK_NAME_MYSQL],
-        { role: "write" }
-      )
-      if (Number(rows[0]?.locked ?? 0) !== 1) {
-        return yield* new MigrationError({
-          code: "lock_busy",
-          message: "Another replica currently holds the MySQL migration advisory lock."
+      return yield* db.transaction(
+        Effect.gen(function* () {
+          const rows = yield* db.query<{ readonly locked: number }>(
+            "SELECT GET_LOCK(?, 5) AS locked",
+            [ADVISORY_LOCK_NAME_MYSQL],
+            { role: "write" }
+          )
+          if (Number(rows[0]?.locked ?? 0) !== 1) {
+            return yield* new MigrationError({
+              code: "lock_busy",
+              message: "Another replica currently holds the MySQL migration advisory lock."
+            })
+          }
+          return yield* Effect.ensuring(
+            effect,
+            Effect.ignore(
+              db.query("SELECT RELEASE_LOCK(?)", [ADVISORY_LOCK_NAME_MYSQL], { role: "write" })
+            )
+          )
         })
-      }
-      return yield* Effect.ensuring(
-        effect,
-        Effect.ignore(
-          db.query("SELECT RELEASE_LOCK(?)", [ADVISORY_LOCK_NAME_MYSQL], { role: "write" })
-        )
       )
     })
   }
@@ -488,6 +537,17 @@ const runMigrations = Effect.fn("Migrations.run")(function* (
         message: `Migration "${m.id}" contains a forbidden down() method.`
       })
     }
+  }
+
+  const fastCheck = yield* tryReadAppliedLedgerFastPath(db, migrations, options)
+  if (fastCheck.allApplied) {
+    const endMs = yield* Clock.currentTimeMillis
+    return {
+      ok: true as const,
+      applied: [],
+      batch: fastCheck.maxBatch,
+      durationMs: Math.max(0, endMs - startMs)
+    } satisfies MigrateRunResult
   }
 
   return yield* withMigrationAdvisoryLock(
