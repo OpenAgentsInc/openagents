@@ -101,7 +101,16 @@ export interface LiveQuerySnapshot<Data = unknown> {
   readonly subscriptionId: string
   readonly query: string
   readonly version: number
+  readonly digest: string
   readonly data: Data
+  readonly sentAtIso: string
+}
+
+export interface LiveQueryUnchangedAck {
+  readonly subscriptionId: string
+  readonly query: string
+  readonly version: number
+  readonly digest: string
   readonly sentAtIso: string
 }
 
@@ -225,7 +234,7 @@ interface ActiveLiveQuerySubscription {
   closed: boolean
 }
 
-function digestSnapshotData(data: unknown): string {
+export function computeLiveQuerySnapshotDigest(data: unknown): string {
   const serialized = JSON.stringify(data) ?? "null"
   return crypto.createHash("sha256").update(serialized, "utf8").digest("hex")
 }
@@ -238,8 +247,10 @@ export interface LiveQueryEngine {
     readonly subscriptionId: string
     readonly queryName: string
     readonly rawArgs: unknown
+    readonly lastKnownDigest?: string | undefined
     readonly ctx: LiveQueryContext<unknown>
     readonly sendSnapshot: (snapshot: LiveQuerySnapshot<unknown>) => void
+    readonly sendUnchanged?: ((ack: LiveQueryUnchangedAck) => void) | undefined
     readonly sendError?: ((err: LiveQueryError) => void) | undefined
   }) => Effect.Effect<LiveQuerySnapshot<unknown>, LiveQueryError>
   readonly unsubscribe: (socketId: string, subscriptionId: string) => void
@@ -308,7 +319,7 @@ export function createLiveQueryEngine(options: {
       sub.inFlight = false
       if (sub.closed) return
       if (Result.isSuccess(res)) {
-        const nextDigest = digestSnapshotData(res.success)
+        const nextDigest = computeLiveQuerySnapshotDigest(res.success)
         if (nextDigest !== sub.lastDigestHex) {
           sub.lastDigestHex = nextDigest
           sub.version += 1
@@ -316,6 +327,7 @@ export function createLiveQueryEngine(options: {
             subscriptionId: sub.subscriptionId,
             query: sub.def.name,
             version: sub.version,
+            digest: nextDigest,
             data: res.success,
             sentAtIso: new Date().toISOString()
           })
@@ -389,13 +401,15 @@ export function createLiveQueryEngine(options: {
         }
 
         const initialData = yield* executeQuery(def, argsDecoded.success, input.ctx)
-        const initialDigest = digestSnapshotData(initialData)
+        const initialDigest = computeLiveQuerySnapshotDigest(initialData)
+        const sentAtIso = new Date().toISOString()
         const snapshot: LiveQuerySnapshot<unknown> = {
           subscriptionId: input.subscriptionId,
           query: def.name,
           version: 1,
+          digest: initialDigest,
           data: initialData,
-          sentAtIso: new Date().toISOString()
+          sentAtIso
         }
 
         const key = subKey(input.socketId, input.subscriptionId)
@@ -450,7 +464,22 @@ export function createLiveQueryEngine(options: {
           )
         }
 
-        input.sendSnapshot(snapshot)
+        if (
+          typeof input.lastKnownDigest === "string" &&
+          input.lastKnownDigest.length > 0 &&
+          input.lastKnownDigest === initialDigest &&
+          input.sendUnchanged
+        ) {
+          input.sendUnchanged({
+            subscriptionId: input.subscriptionId,
+            query: def.name,
+            version: 1,
+            digest: initialDigest,
+            sentAtIso
+          })
+        } else {
+          input.sendSnapshot(snapshot)
+        }
         return snapshot
       }),
     unsubscribe: (socketId, subscriptionId) => {

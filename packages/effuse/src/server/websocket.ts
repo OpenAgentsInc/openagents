@@ -464,6 +464,11 @@ export function attachEffuseWebSocketServer(
           const subscriptionId =
             typeof parsed["subscriptionId"] === "string" ? parsed["subscriptionId"] : ""
           const queryName = typeof parsed["query"] === "string" ? parsed["query"] : ""
+          const lastKnownDigest =
+            typeof parsed["lastKnownDigest"] === "string" &&
+            parsed["lastKnownDigest"].trim().length > 0
+              ? parsed["lastKnownDigest"].trim()
+              : undefined
           if (!options.liveQueryEngine) {
             sendJson({
               type: "live_query.error",
@@ -481,6 +486,7 @@ export function attachEffuseWebSocketServer(
                 subscriptionId,
                 queryName,
                 rawArgs: parsed["args"],
+                ...(lastKnownDigest !== undefined ? { lastKnownDigest } : {}),
                 ctx: {
                   socketId,
                   actor: outcome.request.actor,
@@ -492,6 +498,12 @@ export function attachEffuseWebSocketServer(
                   sendJson({
                     type: "live_query.snapshot",
                     ...snapshot
+                  })
+                },
+                sendUnchanged: (ack) => {
+                  sendJson({
+                    type: "live_query.unchanged",
+                    ...ack
                   })
                 },
                 sendError: (err) => {

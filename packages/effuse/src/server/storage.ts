@@ -16,7 +16,9 @@ export const StorageErrorCode = Schema.Literals([
   "io_error",
   "mime_rejected",
   "size_exceeded",
-  "disk_not_configured"
+  "disk_not_configured",
+  "signature_invalid",
+  "expired"
 ])
 export type StorageErrorCode = typeof StorageErrorCode.Type
 
@@ -556,9 +558,41 @@ export interface PutOptions {
   readonly cacheControl?: string | undefined
 }
 
+export const DEFAULT_SIGNED_UPLOAD_PATH = "/_effuse/storage/upload" as const
+export const DEFAULT_SIGNED_UPLOAD_MAX_BYTES = 64 * 1024 * 1024
+
 export interface TemporaryUrlOptions {
   readonly expiresIn: Duration.Input
   readonly responseContentDisposition?: string | undefined
+}
+
+export interface TemporaryUploadUrlOptions {
+  readonly expiresIn: Duration.Input
+  readonly contentType?: string | undefined
+  readonly contentLength?: number | undefined
+  readonly maxContentLength?: number | undefined
+  readonly sha256Base64?: string | undefined
+  readonly baseUrl?: string | undefined
+}
+
+export interface TemporaryUploadUrlReceipt {
+  readonly url: string
+  readonly method: "PUT"
+  readonly headers: Readonly<Record<string, string>>
+  readonly expiresAtIso: string
+}
+
+export interface SignedUploadRequestLike {
+  readonly url: string
+  readonly method: string
+  readonly headers: Headers
+  readonly rawBytes?: Uint8Array | undefined
+  readonly arrayBuffer?: (() => Promise<ArrayBuffer>) | undefined
+  readonly body?: ReadableStream<Uint8Array> | null | undefined
+}
+
+export interface HandleSignedUploadOptions {
+  readonly maxBytes?: number | undefined
 }
 
 export interface StorageDiskApi {
@@ -585,6 +619,14 @@ export interface StorageDiskApi {
     key: string,
     options: TemporaryUrlOptions
   ) => Effect.Effect<string, StorageError>
+  readonly temporaryUploadUrl: (
+    key: string,
+    options: TemporaryUploadUrlOptions
+  ) => Effect.Effect<TemporaryUploadUrlReceipt, StorageError>
+  readonly handleSignedUploadRequest: (
+    request: Request | SignedUploadRequestLike,
+    options?: HandleSignedUploadOptions | undefined
+  ) => Effect.Effect<globalThis.Response>
 }
 
 export interface StorageApi {
@@ -595,6 +637,11 @@ export interface StorageApi {
     options?: PutOptions | undefined
   ) => Effect.Effect<string, StorageError>
   readonly openInRoot: typeof openInRoot
+  readonly handleSignedUploadRequest: (
+    disk: StorageDiskApi,
+    request: Request | SignedUploadRequestLike,
+    options?: HandleSignedUploadOptions | undefined
+  ) => Effect.Effect<globalThis.Response>
 }
 
 function hmacSha256Bytes(key: Uint8Array | string, data: string): Buffer {
@@ -650,6 +697,210 @@ function buildS3PresignedGetUrl(params: {
   const signature = hmacSha256Bytes(kSigning, stringToSign).toString("hex")
   url.searchParams.set("X-Amz-Signature", signature)
   return url.toString()
+}
+
+function rfc3986EncodeSegment(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+}
+
+function buildS3PresignedPutUrl(params: {
+  readonly endpoint: string
+  readonly bucket: string
+  readonly region: string
+  readonly key: string
+  readonly creds: S3Credentials
+  readonly nowMs: number
+  readonly expiresSec: number
+  readonly contentType?: string | undefined
+  readonly contentLength?: number | undefined
+  readonly sha256Base64?: string | undefined
+}): { readonly url: string; readonly headers: Readonly<Record<string, string>> } {
+  const iso = new Date(params.nowMs).toISOString().replace(/[:-]|\.\d{3}/g, "")
+  const dateStamp = iso.slice(0, 8)
+  const baseEndpoint = params.endpoint.replace(/\/+$/, "")
+  const encodedBucket = rfc3986EncodeSegment(params.bucket)
+  const encodedKey = params.key.split("/").map(rfc3986EncodeSegment).join("/")
+  const url = new URL(`${baseEndpoint}/${encodedBucket}/${encodedKey}`)
+
+  const signedHeaderMap = new Map<string, string>([["host", url.host]])
+  const requiredClientHeaders: Record<string, string> = {}
+
+  if (params.contentType !== undefined && params.contentType.trim().length > 0) {
+    const cleanCt = params.contentType.trim()
+    signedHeaderMap.set("content-type", cleanCt)
+    requiredClientHeaders["content-type"] = cleanCt
+  }
+  if (
+    params.contentLength !== undefined &&
+    Number.isInteger(params.contentLength) &&
+    params.contentLength >= 0
+  ) {
+    const lenStr = String(params.contentLength)
+    signedHeaderMap.set("content-length", lenStr)
+    requiredClientHeaders["content-length"] = lenStr
+  }
+  if (params.sha256Base64 !== undefined && params.sha256Base64.trim().length > 0) {
+    const cleanSha = params.sha256Base64.trim()
+    signedHeaderMap.set("x-amz-checksum-sha256", cleanSha)
+    requiredClientHeaders["x-amz-checksum-sha256"] = cleanSha
+  }
+
+  const sortedSignedHeaderKeys = [...signedHeaderMap.keys()].sort()
+  const signedHeadersList = sortedSignedHeaderKeys.join(";")
+  const canonicalHeaders = sortedSignedHeaderKeys
+    .map((k) => `${k}:${(signedHeaderMap.get(k) ?? "").replace(/\s+/g, " ")}\n`)
+    .join("")
+
+  const credentialScope = `${dateStamp}/${params.region}/s3/aws4_request`
+  url.searchParams.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256")
+  url.searchParams.set("X-Amz-Credential", `${params.creds.accessKeyId}/${credentialScope}`)
+  url.searchParams.set("X-Amz-Date", iso)
+  url.searchParams.set(
+    "X-Amz-Expires",
+    String(Math.max(1, Math.min(604_800, Math.trunc(params.expiresSec))))
+  )
+  url.searchParams.set("X-Amz-SignedHeaders", signedHeadersList)
+  if (params.creds.sessionToken) {
+    url.searchParams.set("X-Amz-Security-Token", params.creds.sessionToken)
+  }
+
+  const sortedParams = [...url.searchParams.entries()]
+    .map(([k, v]) => [rfc3986EncodeSegment(k), rfc3986EncodeSegment(v)] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+  const canonicalQuery = sortedParams.map(([k, v]) => `${k}=${v}`).join("&")
+
+  const canonicalRequest = [
+    "PUT",
+    url.pathname,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeadersList,
+    "UNSIGNED-PAYLOAD"
+  ].join("\n")
+
+  const canonicalHash = crypto.createHash("sha256").update(canonicalRequest, "utf8").digest("hex")
+  const stringToSign = ["AWS4-HMAC-SHA256", iso, credentialScope, canonicalHash].join("\n")
+  const kDate = hmacSha256Bytes(`AWS4${params.creds.secretAccessKey}`, dateStamp)
+  const kRegion = hmacSha256Bytes(kDate, params.region)
+  const kService = hmacSha256Bytes(kRegion, "s3")
+  const kSigning = hmacSha256Bytes(kService, "aws4_request")
+  const signature = hmacSha256Bytes(kSigning, stringToSign).toString("hex")
+  url.searchParams.set("X-Amz-Signature", signature)
+
+  return {
+    url: url.toString(),
+    headers: requiredClientHeaders
+  }
+}
+
+function computeLocalUploadHmacHex(
+  signingKey: string,
+  payload: {
+    readonly disk: string
+    readonly key: string
+    readonly expiresAtMs: number
+    readonly contentType: string
+    readonly contentLength: string
+    readonly maxBytes: string
+    readonly sha256Base64: string
+  }
+): string {
+  const canonical = [
+    "EFFUSE-UPLOAD-PUT-V1",
+    payload.disk,
+    payload.key,
+    String(payload.expiresAtMs),
+    payload.contentType,
+    payload.contentLength,
+    payload.maxBytes,
+    payload.sha256Base64
+  ].join("\n")
+  return crypto.createHmac("sha256", signingKey).update(canonical, "utf8").digest("hex")
+}
+
+async function readBoundedUploadBytes(
+  req: Request | SignedUploadRequestLike,
+  maxBytes: number
+): Promise<
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly status: 400 | 413; readonly message: string }
+> {
+  if ("rawBytes" in req && req.rawBytes instanceof Uint8Array) {
+    if (req.rawBytes.byteLength > maxBytes) {
+      return {
+        ok: false,
+        status: 413,
+        message: `Upload payload (${req.rawBytes.byteLength} bytes) exceeds maximum (${maxBytes} bytes).`
+      }
+    }
+    return { ok: true, bytes: req.rawBytes }
+  }
+
+  const stream = req.body
+  if (stream && typeof stream.getReader === "function") {
+    const reader = stream.getReader()
+    const chunks: Array<Uint8Array> = []
+    let total = 0
+    try {
+      while (true) {
+        const step = await reader.read()
+        if (step.done) break
+        const chunk = step.value
+        total += chunk.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          return {
+            ok: false,
+            status: 413,
+            message: `Upload payload exceeds maximum (${maxBytes} bytes).`
+          }
+        }
+        chunks.push(chunk)
+      }
+    } catch {
+      return { ok: false, status: 400, message: "Failed reading upload body stream." }
+    }
+    const merged = new Uint8Array(total)
+    let off = 0
+    for (const c of chunks) {
+      merged.set(c, off)
+      off += c.byteLength
+    }
+    return { ok: true, bytes: merged }
+  }
+
+  if (typeof req.arrayBuffer === "function") {
+    const ab = await req.arrayBuffer()
+    if (ab.byteLength > maxBytes) {
+      return {
+        ok: false,
+        status: 413,
+        message: `Upload payload (${ab.byteLength} bytes) exceeds maximum (${maxBytes} bytes).`
+      }
+    }
+    return { ok: true, bytes: new Uint8Array(ab) }
+  }
+
+  return { ok: true, bytes: new Uint8Array(0) }
+}
+
+function jsonUploadError(
+  status: number,
+  code: string,
+  message: string,
+  extra?: Readonly<Record<string, string>>
+): globalThis.Response {
+  return new globalThis.Response(JSON.stringify({ ok: false, code, error: message }), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      ...(extra ?? {})
+    }
+  })
 }
 
 function createDiskInstance(
@@ -972,6 +1223,272 @@ function createDiskInstance(
     }
   )
 
+  const temporaryUploadUrl: StorageDiskApi["temporaryUploadUrl"] = Effect.fn(
+    "StorageDisk.temporaryUploadUrl"
+  )(function* (key, options) {
+    const segs = yield* validateSegments(key)
+    const normalizedKey = segs.join("/")
+    const nowMs = yield* Clock.currentTimeMillis
+    const ttlMs = Math.max(1_000, Duration.toMillis(Duration.fromInputUnsafe(options.expiresIn)))
+    const expiresAtMs = nowMs + ttlMs
+    const expiresAtIso = new Date(expiresAtMs).toISOString()
+
+    if (cfg.driver === "s3") {
+      const creds = yield* Effect.tryPromise({
+        try: async () => await cfg.credentialsProvider(),
+        catch: (cause) =>
+          new StorageError({
+            code: "io_error",
+            path: normalizedKey,
+            message: "Failed acquiring S3 credentials for presigned PUT URL.",
+            cause
+          })
+      })
+      const endpoint = cfg.endpoint ?? `https://s3.${cfg.region}.amazonaws.com`
+      const presigned = buildS3PresignedPutUrl({
+        endpoint,
+        bucket: cfg.bucket,
+        region: cfg.region,
+        key: normalizedKey,
+        creds,
+        nowMs,
+        expiresSec: Math.ceil(ttlMs / 1_000),
+        contentType: options.contentType,
+        contentLength: options.contentLength,
+        sha256Base64: options.sha256Base64
+      })
+      yield* emitTelemetry("temporary_upload_url", normalizedKey)
+      return {
+        url: presigned.url,
+        method: "PUT" as const,
+        headers: presigned.headers,
+        expiresAtIso
+      }
+    }
+
+    const signingKey = cfg.signingKey ?? fallbackSigningKey
+    const contentType = options.contentType?.trim() ?? ""
+    const contentLength =
+      options.contentLength !== undefined &&
+      Number.isInteger(options.contentLength) &&
+      options.contentLength >= 0
+        ? String(options.contentLength)
+        : ""
+    const maxBytes =
+      options.maxContentLength !== undefined &&
+      Number.isInteger(options.maxContentLength) &&
+      options.maxContentLength > 0
+        ? String(options.maxContentLength)
+        : ""
+    const sha256Base64 = options.sha256Base64?.trim() ?? ""
+
+    const sig = computeLocalUploadHmacHex(signingKey, {
+      disk: diskName,
+      key: normalizedKey,
+      expiresAtMs,
+      contentType,
+      contentLength,
+      maxBytes,
+      sha256Base64
+    })
+
+    const search = new URLSearchParams()
+    search.set("disk", diskName)
+    search.set("key", normalizedKey)
+    search.set("expires", String(expiresAtMs))
+    if (contentType.length > 0) search.set("ct", contentType)
+    if (contentLength.length > 0) search.set("cl", contentLength)
+    if (maxBytes.length > 0) search.set("maxBytes", maxBytes)
+    if (sha256Base64.length > 0) search.set("sha256", sha256Base64)
+    search.set("signature", sig)
+
+    const uploadPath = DEFAULT_SIGNED_UPLOAD_PATH
+    const relativeTarget = `${uploadPath}?${search.toString()}`
+    const finalUrl =
+      options.baseUrl && options.baseUrl.trim().length > 0
+        ? `${options.baseUrl.trim().replace(/\/+$/, "")}${relativeTarget}`
+        : relativeTarget
+
+    const headers: Record<string, string> = {}
+    if (contentType.length > 0) headers["content-type"] = contentType
+    if (contentLength.length > 0) headers["content-length"] = contentLength
+    if (sha256Base64.length > 0) headers["x-amz-checksum-sha256"] = sha256Base64
+
+    yield* emitTelemetry("temporary_upload_url", normalizedKey)
+    return {
+      url: finalUrl,
+      method: "PUT" as const,
+      headers,
+      expiresAtIso
+    }
+  })
+
+  const handleSignedUploadRequest: StorageDiskApi["handleSignedUploadRequest"] = Effect.fn(
+    "StorageDisk.handleSignedUploadRequest"
+  )(function* (request, options) {
+    const method = (request.method ?? "").toUpperCase()
+    if (method !== "PUT") {
+      return jsonUploadError(405, "method_not_allowed", "Signed uploads require HTTP PUT.", {
+        Allow: "PUT"
+      })
+    }
+    if (cfg.driver === "s3") {
+      return jsonUploadError(
+        400,
+        "unsupported_driver",
+        "S3 disks upload directly to the presigned object storage URL."
+      )
+    }
+
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(request.url, "http://localhost")
+    } catch {
+      return jsonUploadError(400, "invalid_url", "Malformed upload request URL.")
+    }
+
+    const tokenDisk = parsedUrl.searchParams.get("disk") ?? ""
+    const rawKey = parsedUrl.searchParams.get("key") ?? ""
+    const rawExpires = parsedUrl.searchParams.get("expires") ?? ""
+    const expectedCt = parsedUrl.searchParams.get("ct") ?? ""
+    const expectedCl = parsedUrl.searchParams.get("cl") ?? ""
+    const signedMaxBytes = parsedUrl.searchParams.get("maxBytes") ?? ""
+    const expectedSha256B64 = parsedUrl.searchParams.get("sha256") ?? ""
+    const providedSig = parsedUrl.searchParams.get("signature") ?? ""
+
+    if (tokenDisk !== diskName) {
+      return jsonUploadError(403, "signature_invalid", "Signed upload token disk mismatch.")
+    }
+
+    const segs = parseSafeRelativeSegments(rawKey)
+    if (segs === null) {
+      return jsonUploadError(400, "invalid_path", "Invalid or unsafe storage object key.")
+    }
+    const normalizedKey = segs.join("/")
+
+    const expiresAtMs = Number(rawExpires)
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) {
+      return jsonUploadError(400, "invalid_expiry", "Malformed upload token expiration.")
+    }
+
+    const signingKey = cfg.signingKey ?? fallbackSigningKey
+    const expectedSig = computeLocalUploadHmacHex(signingKey, {
+      disk: diskName,
+      key: normalizedKey,
+      expiresAtMs,
+      contentType: expectedCt,
+      contentLength: expectedCl,
+      maxBytes: signedMaxBytes,
+      sha256Base64: expectedSha256B64
+    })
+
+    const providedBuf = Buffer.from(providedSig, "utf8")
+    const expectedBuf = Buffer.from(expectedSig, "utf8")
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return jsonUploadError(403, "signature_invalid", "Invalid HMAC upload signature.")
+    }
+
+    const nowMs = yield* Clock.currentTimeMillis
+    if (nowMs > expiresAtMs) {
+      return jsonUploadError(403, "expired", "Signed upload URL has expired.")
+    }
+
+    if (expectedCt.length > 0) {
+      const actualCt = (request.headers.get("content-type") ?? "").trim()
+      if (actualCt.toLowerCase() !== expectedCt.toLowerCase()) {
+        return jsonUploadError(
+          415,
+          "mime_rejected",
+          `Upload Content-Type "${actualCt}" does not match signed "${expectedCt}".`
+        )
+      }
+    }
+
+    const hardMaxBytes = Math.min(
+      options?.maxBytes ?? DEFAULT_SIGNED_UPLOAD_MAX_BYTES,
+      signedMaxBytes.length > 0 ? Math.max(1, Number(signedMaxBytes)) : DEFAULT_SIGNED_UPLOAD_MAX_BYTES,
+      expectedCl.length > 0 ? Math.max(0, Number(expectedCl)) : DEFAULT_SIGNED_UPLOAD_MAX_BYTES
+    )
+
+    const declaredLenHdr = request.headers.get("content-length")
+    if (declaredLenHdr !== null) {
+      const declaredLen = Number(declaredLenHdr)
+      if (Number.isFinite(declaredLen) && declaredLen > hardMaxBytes) {
+        return jsonUploadError(
+          413,
+          "size_exceeded",
+          `Declared Content-Length (${declaredLen}) exceeds upload limit (${hardMaxBytes}).`
+        )
+      }
+    }
+
+    const bodyRead = yield* Effect.promise(() => readBoundedUploadBytes(request, hardMaxBytes))
+    if (!bodyRead.ok) {
+      return jsonUploadError(
+        bodyRead.status,
+        bodyRead.status === 413 ? "size_exceeded" : "io_error",
+        bodyRead.message
+      )
+    }
+
+    const bytes = bodyRead.bytes
+    if (expectedCl.length > 0 && bytes.byteLength !== Number(expectedCl)) {
+      return jsonUploadError(
+        400,
+        "size_exceeded",
+        `Uploaded byte length (${bytes.byteLength}) does not match signed Content-Length (${expectedCl}).`
+      )
+    }
+
+    const sha256Buf = crypto.createHash("sha256").update(bytes).digest()
+    if (expectedSha256B64.length > 0 && sha256Buf.toString("base64") !== expectedSha256B64) {
+      return jsonUploadError(422, "checksum_mismatch", "Uploaded payload SHA-256 checksum mismatch.")
+    }
+
+    const writeRes = yield* Effect.result(
+      putBytes(normalizedKey, bytes, {
+        ...(expectedCt.length > 0
+          ? { contentType: expectedCt }
+          : request.headers.get("content-type")
+            ? { contentType: request.headers.get("content-type")! }
+            : {})
+      })
+    )
+
+    if (Result.isFailure(writeRes)) {
+      const err = writeRes.failure
+      const status =
+        err.code === "symlink_escaped"
+          ? 403
+          : err.code === "invalid_path"
+            ? 400
+            : err.code === "size_exceeded"
+              ? 413
+              : 500
+      return jsonUploadError(status, err.code, err.message)
+    }
+
+    return new globalThis.Response(
+      JSON.stringify({
+        ok: true,
+        disk: diskName,
+        key: normalizedKey,
+        byteLength: bytes.byteLength,
+        sha256: sha256Buf.toString("hex")
+      }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Content-Type-Options": "nosniff"
+        }
+      }
+    )
+  })
+
   return {
     name: diskName,
     putBytes,
@@ -980,13 +1497,21 @@ function createDiskInstance(
     getBytes,
     exists,
     delete: deleteObj,
-    temporaryUrl
+    temporaryUrl,
+    temporaryUploadUrl,
+    handleSignedUploadRequest
   }
 }
 
 export class Storage extends Context.Service<Storage, StorageApi>()(
   "@openagentsinc/effuse/server/Storage"
 ) {
+  static readonly handleSignedUploadRequest = (
+    disk: StorageDiskApi,
+    request: Request | SignedUploadRequestLike,
+    options?: HandleSignedUploadOptions | undefined
+  ): Effect.Effect<globalThis.Response> => disk.handleSignedUploadRequest(request, options)
+
   static readonly layer = (config: StorageConfig): Layer.Layer<Storage> =>
     Layer.sync(Storage, () => {
       const signingKey = config.signingKey ?? "effuse-dev-storage-signing-key-32b"
@@ -1005,7 +1530,9 @@ export class Storage extends Context.Service<Storage, StorageApi>()(
       return Storage.of({
         disk: resolveDisk,
         putFile: (prefix, file, options) => resolveDisk().putFile(prefix, file, options),
-        openInRoot
+        openInRoot,
+        handleSignedUploadRequest: (disk, request, options) =>
+          disk.handleSignedUploadRequest(request, options)
       })
     })
 

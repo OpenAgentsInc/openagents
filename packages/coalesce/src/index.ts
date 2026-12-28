@@ -10,6 +10,8 @@ import type { Option } from "effect"
 import {
   type BuildEffuseVisitHeadersOptions,
   buildEffuseVisitHeaders,
+  createEffuseLiveClient,
+  createEffuseRpcClient,
   type DocumentScriptLookupLike,
   type EffuseBroadcastClientEnvelope,
   type EffuseChannelClientSubscription,
@@ -19,6 +21,7 @@ import {
   type EffusePageProtocolClientOptions,
   type EffusePageVisitEnvelope,
   type EffusePresenceMember,
+  EffuseRpcClientError,
   type FetchEffusePageVisitOptions,
   fetchEffusePageVisit,
   mergeEffusePageProps,
@@ -102,3 +105,7 @@ export const fetchCoalescePageVisit = (
 
 export const mergePartialCoalesceProps = mergePartialEffuseProps
 export const mergeCoalescePageProps = mergeEffusePageProps
+export const createCoalesceLiveClient = createEffuseLiveClient
+export const createCoalesceRpcClient = createEffuseRpcClient
+export const CoalesceRpcClientError = EffuseRpcClientError
+export type CoalesceRpcClientError = EffuseRpcClientError

@@ -4,7 +4,7 @@
  * Zero external npm dependencies — built directly on Effuse's pure `node:net`/`node:tls`
  * `RedisWireClient` + `RedisPubSubSubscriber` and `PgWireClient` (`LISTEN` / `pg_notify`).
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import {
   BroadcastError,
   type BroadcastBackplane,
@@ -20,6 +20,39 @@ import {
 export const DEFAULT_REDIS_BROADCAST_CHANNEL = "effuse:broadcast" as const
 export const DEFAULT_PG_BROADCAST_CHANNEL = "effuse_broadcast" as const
 export const PG_NOTIFY_MAX_PAYLOAD_BYTES = 8_000 as const
+export const DEFAULT_PG_NOTIFY_SAFE_PAYLOAD_BYTES = 7_900 as const
+
+export class BroadcastPayloadTooLargeError extends Schema.TaggedError<BroadcastPayloadTooLargeError>()(
+  "BroadcastPayloadTooLargeError",
+  {
+    code: Schema.Literal("payload_too_large"),
+    channel: Schema.String,
+    payloadBytes: Schema.Int,
+    maxPayloadBytes: Schema.Int,
+    message: Schema.String
+  }
+) {}
+
+export function assertPgNotifyPayloadBounded(
+  serialized: string,
+  channel: string,
+  maxPayloadBytes: number = DEFAULT_PG_NOTIFY_SAFE_PAYLOAD_BYTES
+): Effect.Effect<number, BroadcastPayloadTooLargeError> {
+  const effectiveCeiling = Math.min(PG_NOTIFY_MAX_PAYLOAD_BYTES, Math.max(256, maxPayloadBytes))
+  const payloadBytes = Buffer.byteLength(serialized, "utf8")
+  if (payloadBytes > effectiveCeiling) {
+    return Effect.fail(
+      new BroadcastPayloadTooLargeError({
+        code: "payload_too_large",
+        channel,
+        payloadBytes,
+        maxPayloadBytes: effectiveCeiling,
+        message: `[payload_too_large] PostgreSQL NOTIFY payload (${payloadBytes} bytes) exceeds ${effectiveCeiling}-byte maxPayloadBytes limit on channel "${channel}". Keep delta frames < 4 KiB or use Redis Pub/Sub.`
+      })
+    )
+  }
+  return Effect.succeed(payloadBytes)
+}
 
 function decodeBackplaneEnvelopeJson(raw: string): BroadcastBackplaneEnvelope | null {
   try {
@@ -175,7 +208,7 @@ export function createPostgresListenNotifyBackplane(
   const pgChannel = options.channel?.trim() || DEFAULT_PG_BROADCAST_CHANNEL
   const maxPayloadBytes = Math.min(
     PG_NOTIFY_MAX_PAYLOAD_BYTES,
-    Math.max(256, options.maxPayloadBytes ?? PG_NOTIFY_MAX_PAYLOAD_BYTES)
+    Math.max(256, options.maxPayloadBytes ?? DEFAULT_PG_NOTIFY_SAFE_PAYLOAD_BYTES)
   )
   let pubClient: PgWireClient | null = null
   let listenClient: PgWireClient | null = null
@@ -222,15 +255,18 @@ export function createPostgresListenNotifyBackplane(
     publish: (msg) =>
       Effect.gen(function* () {
         const serialized = JSON.stringify(msg)
-        const payloadBytes = Buffer.byteLength(serialized, "utf8")
-        if (payloadBytes > maxPayloadBytes) {
-          return yield* new BroadcastError({
-            code: "sink_delivery_failed",
-            status: 413,
-            channel: msg.envelope.channel,
-            message: `PostgreSQL NOTIFY payload (${payloadBytes} bytes) exceeds ${maxPayloadBytes}-byte limit.`
-          })
-        }
+        yield* assertPgNotifyPayloadBounded(serialized, msg.envelope.channel, maxPayloadBytes).pipe(
+          Effect.mapError(
+            (tooLarge) =>
+              new BroadcastError({
+                code: "sink_delivery_failed",
+                status: 413,
+                channel: msg.envelope.channel,
+                message: tooLarge.message,
+                cause: tooLarge
+              })
+          )
+        )
         const client = yield* ensurePubClient()
         yield* client.notify(pgChannel, serialized).pipe(
           Effect.mapError(

@@ -9,7 +9,9 @@
  *   - Column OID decoding & canonical ISO-8601 UTC timestamp normalization
  */
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from "node:crypto"
+import * as fs from "node:fs"
 import * as net from "node:net"
+import * as path from "node:path"
 import * as tls from "node:tls"
 import { Effect, Schema } from "effect"
 
@@ -34,6 +36,7 @@ export class PgWireError extends Schema.TaggedError<PgWireError>()(
 export interface PgConnectionOptions {
   readonly url?: string | undefined
   readonly host?: string | undefined
+  readonly socketPath?: string | undefined
   readonly port?: number | undefined
   readonly user?: string | undefined
   readonly password?: string | undefined
@@ -239,8 +242,48 @@ function parseCommandRowCount(tag: string): number {
   return 0
 }
 
-function normalizePgConfig(options: PgConnectionOptions): {
+function resolveUnixSocketPath(rawHostOrPath: string, port: number): string {
+  const trimmed = rawHostOrPath.trim()
+  try {
+    const st = fs.statSync(trimmed)
+    if (st.isDirectory()) {
+      return path.join(trimmed, `.s.PGSQL.${port}`)
+    }
+    return trimmed
+  } catch {
+    if (trimmed.includes(".s.PGSQL.") || trimmed.endsWith(".sock")) {
+      return trimmed
+    }
+    if (trimmed.startsWith("/cloudsql/") || trimmed.startsWith("/var/run/")) {
+      return `${trimmed.replace(/\/+$/, "")}/.s.PGSQL.${port}`
+    }
+    return trimmed
+  }
+}
+
+function parsePgConnectionUrl(rawUrl: string): {
+  readonly parsed: URL
+  readonly hadEmptyAuthorityHost: boolean
+} {
+  const emptyHostMatch = /^(postgres(?:ql)?):\/\/([^/?#]*)@\/(.*)$/i.exec(rawUrl.trim())
+  if (emptyHostMatch) {
+    const scheme = emptyHostMatch[1]!
+    const userInfo = emptyHostMatch[2]!
+    const rest = emptyHostMatch[3]!
+    return {
+      parsed: new URL(`${scheme}://${userInfo}@localhost/${rest}`),
+      hadEmptyAuthorityHost: true
+    }
+  }
+  return {
+    parsed: new URL(rawUrl.trim()),
+    hadEmptyAuthorityHost: false
+  }
+}
+
+export function normalizePgConfig(options: PgConnectionOptions): {
   readonly host: string
+  readonly socketPath: string | undefined
   readonly port: number
   readonly user: string
   readonly password: string
@@ -250,6 +293,7 @@ function normalizePgConfig(options: PgConnectionOptions): {
   readonly queryTimeoutMs: number
 } {
   let host = options.host ?? "127.0.0.1"
+  let explicitSocketPath = options.socketPath
   let port = options.port ?? 5432
   let user = options.user ?? "postgres"
   let password = options.password ?? ""
@@ -262,8 +306,10 @@ function normalizePgConfig(options: PgConnectionOptions): {
         : false
 
   if (options.url) {
-    const parsed = new URL(options.url)
-    if (parsed.hostname) host = parsed.hostname
+    const { parsed, hadEmptyAuthorityHost } = parsePgConnectionUrl(options.url)
+    if (!hadEmptyAuthorityHost && parsed.hostname) {
+      host = decodeURIComponent(parsed.hostname)
+    }
     if (parsed.port) port = Number(parsed.port)
     if (parsed.username) user = decodeURIComponent(parsed.username)
     if (parsed.password && options.password === undefined) {
@@ -271,21 +317,43 @@ function normalizePgConfig(options: PgConnectionOptions): {
     }
     const dbPath = parsed.pathname.replace(/^\/+/, "")
     if (dbPath.length > 0) database = decodeURIComponent(dbPath)
+    const queryHost = parsed.searchParams.get("host") ?? parsed.searchParams.get("socket")
+    if (queryHost && queryHost.trim().length > 0 && options.host === undefined) {
+      host = queryHost.trim()
+    }
+    const queryPort = parsed.searchParams.get("port")
+    if (queryPort && /^[0-9]+$/.test(queryPort) && options.port === undefined) {
+      port = Number(queryPort)
+    }
+    const queryUser = parsed.searchParams.get("user")
+    if (queryUser && !parsed.username && options.user === undefined) {
+      user = queryUser
+    }
     const sslMode = parsed.searchParams.get("sslmode")
-    if (sslMode === "require" || sslMode === "verify-full") {
+    if (sslMode === "disable") {
+      ssl = false
+    } else if (sslMode === "require" || sslMode === "verify-full") {
       ssl = { rejectUnauthorized: sslMode === "verify-full" }
     } else if (sslMode === "no-verify") {
       ssl = { rejectUnauthorized: false }
     }
   }
 
+  const socketPath =
+    explicitSocketPath && explicitSocketPath.trim().length > 0
+      ? resolveUnixSocketPath(explicitSocketPath, port)
+      : host.startsWith("/")
+        ? resolveUnixSocketPath(host, port)
+        : undefined
+
   return {
     host,
+    socketPath,
     port,
     user,
     password,
     database,
-    ssl,
+    ssl: socketPath && options.ssl === undefined ? false : ssl,
     connectTimeoutMs: options.connectTimeoutMs ?? 8_000,
     queryTimeoutMs: options.queryTimeoutMs ?? 30_000
   }
@@ -487,6 +555,7 @@ export class PgWireClient {
 
   static async connectPromise(options: PgConnectionOptions = {}): Promise<PgWireClient> {
     const cfg = normalizePgConfig(options)
+    const targetLabel = cfg.socketPath ?? `${cfg.host}:${cfg.port}`
     const rawSocket = await new Promise<net.Socket>((resolve, reject) => {
       let settled = false
       const timer = setTimeout(() => {
@@ -496,20 +565,26 @@ export class PgWireClient {
           reject(
             new PgWireError({
               code: "timeout",
-              message: `PostgreSQL connect timed out after ${cfg.connectTimeoutMs}ms (${cfg.host}:${cfg.port})`
+              message: `PostgreSQL connect timed out after ${cfg.connectTimeoutMs}ms (${targetLabel})`
             })
           )
         }
       }, cfg.connectTimeoutMs)
 
-      const sock = net.createConnection({ host: cfg.host, port: cfg.port }, () => {
+      const onConnected = () => {
         if (!settled) {
           settled = true
           clearTimeout(timer)
           resolve(sock)
         }
-      })
-      sock.setNoDelay(true)
+      }
+
+      const sock = cfg.socketPath
+        ? net.connect({ path: cfg.socketPath }, onConnected)
+        : net.createConnection({ host: cfg.host, port: cfg.port }, onConnected)
+      if (!cfg.socketPath) {
+        sock.setNoDelay(true)
+      }
       sock.once("error", (err) => {
         if (!settled) {
           settled = true
@@ -517,7 +592,7 @@ export class PgWireClient {
           reject(
             new PgWireError({
               code: "connect_failed",
-              message: `PostgreSQL connect failed (${cfg.host}:${cfg.port}): ${err.message}`,
+              message: `PostgreSQL connect failed (${targetLabel}): ${err.message}`,
               cause: err
             })
           )

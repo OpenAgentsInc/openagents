@@ -84,14 +84,15 @@ describe("@openagentsinc/effuse Zero-Coax / Zero-Psionic / Zero-Coalesce Purity 
     expect(readme).toContain("docs/mobile/effect-native-audit.md")
   })
 
-  it("enforces 0 node:* imports and 0 server imports in client entrypoints (src/index.ts, src/clientValidation.ts, src/liveClient.ts, src/page/**)", () => {
+  it("enforces 0 node:* imports and 0 server imports in client entrypoints (src/index.ts, src/clientValidation.ts, src/liveClient.ts, src/rpcClient.ts, src/page/**)", () => {
     const clientFiles = [
       path.join(srcRoot, "index.ts"),
       path.join(srcRoot, "clientValidation.ts"),
       path.join(srcRoot, "liveClient.ts"),
+      path.join(srcRoot, "rpcClient.ts"),
       ...collectFiles(path.join(srcRoot, "page"))
     ]
-    expect(clientFiles.length).toBeGreaterThanOrEqual(3)
+    expect(clientFiles.length).toBeGreaterThanOrEqual(4)
 
     const importFromRegex =
       /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g

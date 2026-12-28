@@ -18,20 +18,31 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
-import { Clock, Context, Effect, Exit, Layer, Schema } from "effect"
+import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { CurrentTransactionBuffer, type TransactionCommitBuffer } from "./events.js"
 import { MySqlWireClient, MySqlWireError } from "./drivers/mysqlWire.js"
 import { PgWireClient, PgWireError } from "./drivers/pgWire.js"
 
 export const IDLE_PING_THRESHOLD_MS = 1_000 as const
+export const DEFAULT_POOL_ACQUIRE_TIMEOUT_MS = 15_000 as const
 
 export type SqlDialect = "sqlite" | "postgres" | "mysql"
+
+export type DbIsolationLevel = "read_committed" | "repeatable_read" | "serializable"
 
 export type DbTransactionOutcome = "committed" | "rolled_back" | "unknown"
 
 export type TransactionObserver = (
   outcome: DbTransactionOutcome
 ) => Effect.Effect<void> | void
+
+export interface DbTransactionOptions {
+  readonly readOnly?: boolean | undefined
+  readonly isolationLevel?: DbIsolationLevel | undefined
+  readonly maxConflictRetries?: number | undefined
+  readonly retryInitialDelayMs?: number | undefined
+  readonly retryMaxDelayMs?: number | undefined
+}
 
 export class DbError extends Schema.TaggedError<DbError>()(
   "DbError",
@@ -41,7 +52,8 @@ export class DbError extends Schema.TaggedError<DbError>()(
       "query_error",
       "connection_lost",
       "transaction_error",
-      "invalid_config"
+      "invalid_config",
+      "pool_exhausted"
     ]),
     dialect: Schema.Literals(["sqlite", "postgres", "mysql"]),
     sqlState: Schema.optional(Schema.String),
@@ -57,6 +69,7 @@ export interface DbConfig {
   readonly stickyWriterMs?: number | undefined
   readonly idlePingThresholdMs?: number | undefined
   readonly maxConnections?: number | undefined
+  readonly acquireTimeoutMs?: number | undefined
   readonly walMode?: boolean | undefined
   readonly busyTimeoutMs?: number | undefined
   readonly passwordProvider?:
@@ -78,6 +91,7 @@ export interface DbRoutingStats {
   readonly readerQueries: number
   readonly idlePings: number
   readonly lostConnectionRetries: number
+  readonly conflictRetries: number
   readonly passwordProviderCalls: number
   readonly sqliteBeginImmediateCount: number
 }
@@ -101,7 +115,7 @@ export interface DbApi {
   ) => Effect.Effect<DbExecResult, DbError>
   readonly transaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
-    options?: { readonly readOnly?: boolean | undefined } | undefined
+    options?: DbTransactionOptions | undefined
   ) => Effect.Effect<A, E | DbError, R>
   readonly observeTransaction: (observer: TransactionObserver) => Effect.Effect<void>
   readonly withWriter: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -115,8 +129,10 @@ export interface DbApi {
   readonly stats: () => DbRoutingStats
   readonly inspectPool: () => {
     readonly activeWriters: number
+    readonly activeReaders: number
     readonly idleWriters: number
     readonly idleReaders: number
+    readonly maxConnections: number
     readonly writerBackendPids: ReadonlyArray<number>
   }
   readonly failNextCommitWithUnknownOnceForTest: () => void
@@ -127,17 +143,29 @@ export class Db extends Context.Service<Db, DbApi>()(
   "@openagentsinc/effuse/server/Db"
 ) {}
 
+interface RawCursorHandle<Row = Record<string, unknown>> {
+  readonly nextBatch: (batchSize: number) => ReadonlyArray<Row>
+  readonly close: () => void
+}
+
 interface RawDriverConnection {
   readonly dialect: SqlDialect
   readonly role: "write" | "read"
   lastUsedAtMs: number
   healthy: boolean
   readonly backendPid: number
+  releasePermit?: (() => Effect.Effect<void>) | undefined
   query: <Row = Record<string, unknown>>(
     sql: string,
     params: ReadonlyArray<unknown>
   ) => Effect.Effect<ReadonlyArray<Row>, DbError>
   exec: (sql: string, params: ReadonlyArray<unknown>) => Effect.Effect<DbExecResult, DbError>
+  iterate?:
+    | (<Row = Record<string, unknown>>(
+        sql: string,
+        params: ReadonlyArray<unknown>
+      ) => Effect.Effect<RawCursorHandle<Row>, DbError>)
+    | undefined
   ping: () => Effect.Effect<void, DbError>
   close: () => Effect.Effect<void>
 }
@@ -436,6 +464,49 @@ function createSqliteDriverConnection(
                 cause
               })
           }),
+        iterate: <Row = Record<string, unknown>>(sql: string, params: ReadonlyArray<unknown>) =>
+          Effect.try({
+            try: () => {
+              const norm = normalizeSqlPlaceholders(sql, params, "sqlite")
+              const stmt = sqlite.prepare(norm.sql)
+              const bound = norm.params.map(coerceSqliteParam)
+              const iter = stmt.iterate(...bound) as Iterator<Row> & { return?: () => unknown }
+              let done = false
+              return {
+                nextBatch: (batchSize: number) => {
+                  if (done) return []
+                  const limit = Math.max(1, Math.trunc(batchSize))
+                  const chunk: Array<Row> = []
+                  for (let i = 0; i < limit; i++) {
+                    const step = iter.next()
+                    if (step.done) {
+                      done = true
+                      break
+                    }
+                    chunk.push({ ...(step.value as Record<string, unknown>) } as Row)
+                  }
+                  return chunk
+                },
+                close: () => {
+                  if (!done) {
+                    done = true
+                    try {
+                      iter.return?.()
+                    } catch {
+                      // ignore statement reset error on close
+                    }
+                  }
+                }
+              } satisfies RawCursorHandle<Row>
+            },
+            catch: (cause) =>
+              new DbError({
+                code: "query_error",
+                dialect: "sqlite",
+                message: `SQLite cursor iterate failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+                cause
+              })
+          }),
         ping: () =>
           Effect.try({
             try: () => {
@@ -630,6 +701,48 @@ export function quoteIdentifierForDialect(dialect: SqlDialect, identifier: strin
   return `"${identifier.replace(/"/g, '""')}"`
 }
 
+const RETRYABLE_CONFLICT_SQLSTATES = new Set(["40001", "40P01"])
+
+function isRetryableConflictError(err: unknown): boolean {
+  return (
+    err instanceof DbError &&
+    err.sqlState !== undefined &&
+    RETRYABLE_CONFLICT_SQLSTATES.has(err.sqlState)
+  )
+}
+
+function buildBeginTransactionSql(
+  dialect: SqlDialect,
+  options: DbTransactionOptions | undefined
+): { readonly preSql?: string | undefined; readonly beginSql: string } {
+  if (dialect === "sqlite") {
+    return {
+      beginSql: options?.readOnly ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE"
+    }
+  }
+
+  const isoClause =
+    options?.isolationLevel === "serializable"
+      ? "ISOLATION LEVEL SERIALIZABLE"
+      : options?.isolationLevel === "repeatable_read"
+        ? "ISOLATION LEVEL REPEATABLE READ"
+        : options?.isolationLevel === "read_committed"
+          ? "ISOLATION LEVEL READ COMMITTED"
+          : ""
+
+  if (dialect === "postgres") {
+    const parts = ["BEGIN"]
+    if (isoClause.length > 0) parts.push(isoClause)
+    if (options?.readOnly) parts.push("READ ONLY")
+    return { beginSql: parts.join(" ") }
+  }
+
+  return {
+    ...(isoClause.length > 0 ? { preSql: `SET TRANSACTION ${isoClause}` } : {}),
+    beginSql: options?.readOnly ? "START TRANSACTION READ ONLY" : "BEGIN"
+  }
+}
+
 export function makeDbService(
   config: DbConfig
 ): Effect.Effect<{ readonly api: DbApi; readonly closeAll: Effect.Effect<void> }> {
@@ -637,28 +750,90 @@ export function makeDbService(
     const dialect: SqlDialect = config.dialect ?? inferDialectFromUrl(config.writeUrl)
     const idlePingThresholdMs = config.idlePingThresholdMs ?? IDLE_PING_THRESHOLD_MS
     const stickyWriterMs = config.stickyWriterMs ?? 5_000
+    const maxPool = Math.max(1, Math.trunc(config.maxConnections ?? 10))
+    const acquireTimeoutMs = Math.max(
+      1,
+      Math.trunc(config.acquireTimeoutMs ?? DEFAULT_POOL_ACQUIRE_TIMEOUT_MS)
+    )
     const readUrls = config.readUrls ?? []
     const isSqliteMemory =
       dialect === "sqlite" && parseSqliteFilePath(config.writeUrl) === ":memory:"
+
+    const writerSemaphore = Semaphore.makeUnsafe(maxPool)
+    const readerSemaphore = Semaphore.makeUnsafe(maxPool)
+    const sqliteMemoryTxSemaphore = Semaphore.makeUnsafe(1)
 
     const idleWriters: Array<RawDriverConnection> = []
     const idleReaders: Array<RawDriverConnection> = []
     const allKnownConnections = new Set<RawDriverConnection>()
     let activeWriterCount = 0
+    let activeReaderCount = 0
     let readerRoundRobinIdx = 0
     let lastWriteAtMs: number | null = null
     let savepointSeq = 0
+    let cursorSeq = 0
 
     let writerQueries = 0
     let readerQueries = 0
     let idlePings = 0
     let lostConnectionRetries = 0
+    let conflictRetries = 0
     let passwordProviderCalls = 0
     let sqliteBeginImmediateCount = 0
     let failNextCommitUnknownOnce = false
     let severNextQueryOnce = false
 
     let sharedSqliteMemoryConn: RawDriverConnection | null = null
+    const sqliteMemoryPermitQueue: Array<() => Effect.Effect<void>> = []
+
+    const acquirePermitWithTimeout = (
+      sem: Semaphore.Semaphore,
+      label: string
+    ): Effect.Effect<() => Effect.Effect<void>, DbError> =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const fast = yield* sem.takeIfAvailable(1)
+          if (fast) {
+            let released = false
+            return () => {
+              if (released) return Effect.void
+              released = true
+              return Effect.asVoid(sem.release(1))
+            }
+          }
+
+          const permitScope = yield* Scope.make()
+          const waitExit = yield* Effect.exit(
+            restore(
+              Effect.timeoutOption(
+                Scope.provide(sem.takeScoped(1), permitScope),
+                Duration.millis(acquireTimeoutMs)
+              )
+            )
+          )
+
+          if (Exit.isFailure(waitExit)) {
+            yield* Scope.close(permitScope, Exit.void)
+            return yield* Effect.failCause(waitExit.cause)
+          }
+
+          if (Option.isNone(waitExit.value)) {
+            yield* Scope.close(permitScope, Exit.void)
+            return yield* new DbError({
+              code: "pool_exhausted",
+              dialect,
+              message: `Database ${label} pool exhausted (maxConnections=${maxPool}, acquireTimeoutMs=${acquireTimeoutMs}ms).`
+            })
+          }
+
+          let released = false
+          return () => {
+            if (released) return Effect.void
+            released = true
+            return Scope.close(permitScope, Exit.void)
+          }
+        })
+      )
 
     const dialConnection = (
       url: string,
@@ -684,82 +859,123 @@ export function makeDbService(
     const checkoutConnection = (
       role: "write" | "read"
     ): Effect.Effect<RawDriverConnection, DbError> =>
-      Effect.gen(function* () {
-        const nowMs = yield* Clock.currentTimeMillis
-        if (isSqliteMemory && role === "write") {
-          if (!sharedSqliteMemoryConn || !sharedSqliteMemoryConn.healthy) {
-            sharedSqliteMemoryConn = yield* dialConnection(config.writeUrl, "write", nowMs)
-          } else if (nowMs - sharedSqliteMemoryConn.lastUsedAtMs >= idlePingThresholdMs) {
-            idlePings += 1
-            const pingExit = yield* Effect.exit(sharedSqliteMemoryConn.ping())
-            if (Exit.isFailure(pingExit)) {
-              yield* sharedSqliteMemoryConn.close()
-              allKnownConnections.delete(sharedSqliteMemoryConn)
-              sharedSqliteMemoryConn = yield* dialConnection(config.writeUrl, "write", nowMs)
-            }
-          }
-          sharedSqliteMemoryConn.lastUsedAtMs = nowMs
-          activeWriterCount += 1
-          return sharedSqliteMemoryConn
-        }
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const targetRole: "write" | "read" =
+            role === "read" && readUrls.length > 0 ? "read" : "write"
+          const targetSem = targetRole === "read" ? readerSemaphore : writerSemaphore
+          const releasePermit = yield* restore(acquirePermitWithTimeout(targetSem, targetRole))
 
-        const pool = role === "read" && readUrls.length > 0 ? idleReaders : idleWriters
-        const targetRole: "write" | "read" =
-          role === "read" && readUrls.length > 0 ? "read" : "write"
+          const acquireConnExit = yield* Effect.exit(
+            restore(
+              Effect.gen(function* () {
+                const nowMs = yield* Clock.currentTimeMillis
+                if (isSqliteMemory && targetRole === "write") {
+                  if (!sharedSqliteMemoryConn || !sharedSqliteMemoryConn.healthy) {
+                    sharedSqliteMemoryConn = yield* dialConnection(config.writeUrl, "write", nowMs)
+                  } else if (nowMs - sharedSqliteMemoryConn.lastUsedAtMs >= idlePingThresholdMs) {
+                    idlePings += 1
+                    const pingExit = yield* Effect.exit(sharedSqliteMemoryConn.ping())
+                    if (Exit.isFailure(pingExit)) {
+                      yield* sharedSqliteMemoryConn.close()
+                      allKnownConnections.delete(sharedSqliteMemoryConn)
+                      sharedSqliteMemoryConn = yield* dialConnection(config.writeUrl, "write", nowMs)
+                    }
+                  }
+                  sharedSqliteMemoryConn.lastUsedAtMs = nowMs
+                  return sharedSqliteMemoryConn
+                }
 
-        while (pool.length > 0) {
-          const candidate = pool.pop()!
-          if (!candidate.healthy) {
-            allKnownConnections.delete(candidate)
-            yield* candidate.close()
-            continue
-          }
-          if (nowMs - candidate.lastUsedAtMs >= idlePingThresholdMs) {
-            idlePings += 1
-            const pingExit = yield* Effect.exit(candidate.ping())
-            if (Exit.isFailure(pingExit)) {
-              allKnownConnections.delete(candidate)
-              yield* candidate.close()
-              continue
-            }
-          }
-          candidate.lastUsedAtMs = nowMs
-          if (targetRole === "write") activeWriterCount += 1
-          return candidate
-        }
+                const pool = targetRole === "read" ? idleReaders : idleWriters
+                while (pool.length > 0) {
+                  const candidate = pool.pop()!
+                  if (!candidate.healthy) {
+                    allKnownConnections.delete(candidate)
+                    yield* candidate.close()
+                    continue
+                  }
+                  if (nowMs - candidate.lastUsedAtMs >= idlePingThresholdMs) {
+                    idlePings += 1
+                    const pingExit = yield* Effect.exit(candidate.ping())
+                    if (Exit.isFailure(pingExit)) {
+                      allKnownConnections.delete(candidate)
+                      yield* candidate.close()
+                      continue
+                    }
+                  }
+                  candidate.lastUsedAtMs = nowMs
+                  return candidate
+                }
 
-        const targetUrl =
-          targetRole === "read"
-            ? readUrls[readerRoundRobinIdx++ % readUrls.length]!
-            : config.writeUrl
-        const fresh = yield* dialConnection(targetUrl, targetRole, nowMs)
-        if (targetRole === "write") activeWriterCount += 1
-        return fresh
-      })
+                const targetUrl =
+                  targetRole === "read"
+                    ? readUrls[readerRoundRobinIdx++ % readUrls.length]!
+                    : config.writeUrl
+                return yield* dialConnection(targetUrl, targetRole, nowMs)
+              })
+            )
+          )
+
+          if (Exit.isFailure(acquireConnExit)) {
+            yield* releasePermit()
+            return yield* Effect.failCause(acquireConnExit.cause)
+          }
+
+          const conn = acquireConnExit.value
+          if (targetRole === "write") {
+            activeWriterCount += 1
+          } else {
+            activeReaderCount += 1
+          }
+          if (isSqliteMemory && conn === sharedSqliteMemoryConn) {
+            sqliteMemoryPermitQueue.push(releasePermit)
+          } else {
+            conn.releasePermit = releasePermit
+          }
+          return conn
+        })
+      )
 
     const releaseConnection = (conn: RawDriverConnection, nowMs: number): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        conn.lastUsedAtMs = nowMs
-        if (conn.role === "write") {
-          activeWriterCount = Math.max(0, activeWriterCount - 1)
-        }
-        if (isSqliteMemory && conn === sharedSqliteMemoryConn) {
-          return
-        }
-        if (!conn.healthy) {
-          allKnownConnections.delete(conn)
-          yield* conn.close()
-          return
-        }
-        const maxPool = Math.max(1, config.maxConnections ?? 10)
-        const pool = conn.role === "read" ? idleReaders : idleWriters
-        if (pool.length >= maxPool) {
-          allKnownConnections.delete(conn)
-          yield* conn.close()
-          return
-        }
-        pool.push(conn)
-      })
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          conn.lastUsedAtMs = nowMs
+          if (conn.role === "write") {
+            activeWriterCount = Math.max(0, activeWriterCount - 1)
+          } else {
+            activeReaderCount = Math.max(0, activeReaderCount - 1)
+          }
+
+          if (isSqliteMemory && conn === sharedSqliteMemoryConn) {
+            const releaseMemPermit = sqliteMemoryPermitQueue.shift()
+            if (releaseMemPermit) {
+              yield* releaseMemPermit()
+            }
+            return
+          }
+
+          const permitFin = conn.releasePermit
+          conn.releasePermit = undefined
+
+          if (!conn.healthy) {
+            allKnownConnections.delete(conn)
+            yield* conn.close()
+            if (permitFin) yield* permitFin()
+            return
+          }
+
+          const pool = conn.role === "read" ? idleReaders : idleWriters
+          if (pool.length >= maxPool) {
+            allKnownConnections.delete(conn)
+            yield* conn.close()
+            if (permitFin) yield* permitFin()
+            return
+          }
+
+          pool.push(conn)
+          if (permitFin) yield* permitFin()
+        })
+      )
 
     const selectTargetRole = (
       sql: string,
@@ -914,7 +1130,7 @@ export function makeDbService(
       }),
       transaction: <A, E, R>(
         effect: Effect.Effect<A, E, R>,
-        options?: { readonly readOnly?: boolean | undefined } | undefined
+        options?: DbTransactionOptions | undefined
       ): Effect.Effect<A, E | DbError, R> =>
         Effect.gen(function* () {
           const parentTx = yield* CurrentTxContextRef
@@ -954,90 +1170,153 @@ export function makeDbService(
             return yield* Effect.failCause(bodyExit.cause)
           }
 
-          const conn = yield* checkoutConnection("write")
-          const beginSql =
-            dialect === "sqlite"
-              ? options?.readOnly
-                ? "BEGIN DEFERRED"
-                : "BEGIN IMMEDIATE"
-              : options?.readOnly && dialect === "postgres"
-                ? "BEGIN READ ONLY"
-                : "BEGIN"
+          const maxConflictRetries = Math.max(0, Math.trunc(options?.maxConflictRetries ?? 0))
+          const retryBaseMs = Math.max(0, Math.trunc(options?.retryInitialDelayMs ?? 4))
+          const retryMaxMs = Math.max(retryBaseMs, Math.trunc(options?.retryMaxDelayMs ?? 128))
+          const { preSql, beginSql } = buildBeginTransactionSql(dialect, options)
 
-          if (dialect === "sqlite" && !options?.readOnly) {
-            sqliteBeginImmediateCount += 1
+          const sleepConflictBackoff = (attemptIdx: number): Effect.Effect<void> => {
+            if (retryMaxMs <= 0 || retryBaseMs <= 0) {
+              return Effect.yieldNow
+            }
+            const cap = Math.min(retryMaxMs, retryBaseMs * Math.pow(2, attemptIdx))
+            const jitterMs = Math.floor(Math.random() * (cap + 1))
+            return jitterMs > 0 ? Effect.sleep(Duration.millis(jitterMs)) : Effect.yieldNow
           }
 
-          const beginExit = yield* Effect.exit(conn.exec(beginSql, []))
-          if (Exit.isFailure(beginExit)) {
-            conn.healthy = false
-            const doneMs = yield* Clock.currentTimeMillis
-            yield* releaseConnection(conn, doneMs)
-            return yield* Effect.failCause(beginExit.cause)
-          }
+          let attempt = 0
+          while (true) {
+            const releaseSqliteTxLock = isSqliteMemory
+              ? yield* acquirePermitWithTimeout(sqliteMemoryTxSemaphore, "sqlite-memory-tx")
+              : undefined
 
-          const txObservers: Array<TransactionObserver> = []
-          const rootCtx: ActiveTxContext = {
-            conn,
-            depth: 1,
-            observers: txObservers,
-            openCursors: 0
-          }
-          const txCommitBuffer: TransactionCommitBuffer = {
-            registerAfterCommit: (cb) =>
-              Effect.sync(() => {
-                txObservers.push((outcome) => (outcome === "committed" ? cb : Effect.void))
+            let conn: RawDriverConnection
+            const checkoutExit = yield* Effect.exit(checkoutConnection("write"))
+            if (Exit.isFailure(checkoutExit)) {
+              if (releaseSqliteTxLock) yield* releaseSqliteTxLock()
+              return yield* Effect.failCause(checkoutExit.cause)
+            }
+            conn = checkoutExit.value
+
+            const releaseAttemptHandles = (tsMs: number): Effect.Effect<void> =>
+              Effect.gen(function* () {
+                yield* releaseConnection(conn, tsMs)
+                if (releaseSqliteTxLock) {
+                  yield* releaseSqliteTxLock()
+                }
               })
-          }
 
-          const bodyExit = yield* Effect.exit(
-            effect.pipe(
-              Effect.provideService(CurrentTxContextRef, rootCtx),
-              Effect.provideService(CurrentTransactionBuffer, txCommitBuffer)
+            if (dialect === "sqlite" && !options?.readOnly) {
+              sqliteBeginImmediateCount += 1
+            }
+
+            if (preSql) {
+              const preExit = yield* Effect.exit(conn.exec(preSql, []))
+              if (Exit.isFailure(preExit)) {
+                conn.healthy = false
+                const doneMs = yield* Clock.currentTimeMillis
+                yield* releaseAttemptHandles(doneMs)
+                return yield* Effect.failCause(preExit.cause)
+              }
+            }
+
+            const beginExit = yield* Effect.exit(conn.exec(beginSql, []))
+            if (Exit.isFailure(beginExit)) {
+              conn.healthy = false
+              const doneMs = yield* Clock.currentTimeMillis
+              yield* releaseAttemptHandles(doneMs)
+              return yield* Effect.failCause(beginExit.cause)
+            }
+
+            const txObservers: Array<TransactionObserver> = []
+            const rootCtx: ActiveTxContext = {
+              conn,
+              depth: 1,
+              observers: txObservers,
+              openCursors: 0
+            }
+            const txCommitBuffer: TransactionCommitBuffer = {
+              registerAfterCommit: (cb) =>
+                Effect.sync(() => {
+                  txObservers.push((outcome) => (outcome === "committed" ? cb : Effect.void))
+                })
+            }
+
+            const bodyExit = yield* Effect.exit(
+              effect.pipe(
+                Effect.provideService(CurrentTxContextRef, rootCtx),
+                Effect.provideService(CurrentTransactionBuffer, txCommitBuffer)
+              )
             )
-          )
 
-          if (Exit.isSuccess(bodyExit)) {
-            if (failNextCommitUnknownOnce) {
-              failNextCommitUnknownOnce = false
-              conn.healthy = false
-              const dropMs = yield* Clock.currentTimeMillis
-              yield* releaseConnection(conn, dropMs)
-              yield* notifyObservers(txObservers, "unknown")
-              return yield* new DbError({
-                code: "connection_lost",
-                dialect,
-                message: "Connection severed while awaiting COMMIT acknowledgment; outcome is unknown."
-              })
+            if (Exit.isSuccess(bodyExit)) {
+              if (failNextCommitUnknownOnce) {
+                failNextCommitUnknownOnce = false
+                conn.healthy = false
+                const dropMs = yield* Clock.currentTimeMillis
+                yield* releaseAttemptHandles(dropMs)
+                yield* notifyObservers(txObservers, "unknown")
+                return yield* new DbError({
+                  code: "connection_lost",
+                  dialect,
+                  message: "Connection severed while awaiting COMMIT acknowledgment; outcome is unknown."
+                })
+              }
+
+              const commitExit = yield* Effect.exit(conn.exec("COMMIT", []))
+              const commitDoneMs = yield* Clock.currentTimeMillis
+              if (Exit.isFailure(commitExit)) {
+                const errOpt = Exit.findErrorOption(commitExit)
+                const commitErr = errOpt._tag === "Some" ? errOpt.value : undefined
+
+                if (isRetryableConflictError(commitErr)) {
+                  const rbExit = yield* Effect.exit(conn.exec("ROLLBACK", []))
+                  if (Exit.isFailure(rbExit)) {
+                    conn.healthy = false
+                  }
+                  yield* releaseAttemptHandles(commitDoneMs)
+                  if (attempt < maxConflictRetries) {
+                    conflictRetries += 1
+                    yield* sleepConflictBackoff(attempt)
+                    attempt += 1
+                    continue
+                  }
+                  yield* notifyObservers(txObservers, "rolled_back")
+                  return yield* Effect.failCause(commitExit.cause)
+                }
+
+                conn.healthy = false
+                yield* releaseAttemptHandles(commitDoneMs)
+                const outcome: DbTransactionOutcome =
+                  commitErr && commitErr.code === "connection_lost" ? "unknown" : "rolled_back"
+                yield* notifyObservers(txObservers, outcome)
+                return yield* Effect.failCause(commitExit.cause)
+              }
+
+              yield* releaseAttemptHandles(commitDoneMs)
+              yield* notifyObservers(txObservers, "committed")
+              return bodyExit.value
             }
 
-            const commitExit = yield* Effect.exit(conn.exec("COMMIT", []))
-            const commitDoneMs = yield* Clock.currentTimeMillis
-            if (Exit.isFailure(commitExit)) {
+            const rbExit = yield* Effect.exit(conn.exec("ROLLBACK", []))
+            if (Exit.isFailure(rbExit)) {
               conn.healthy = false
-              yield* releaseConnection(conn, commitDoneMs)
-              const errOpt = Exit.findErrorOption(commitExit)
-              const outcome: DbTransactionOutcome =
-                errOpt._tag === "Some" && errOpt.value.code === "connection_lost"
-                  ? "unknown"
-                  : "rolled_back"
-              yield* notifyObservers(txObservers, outcome)
-              return yield* Effect.failCause(commitExit.cause)
+            }
+            const rbDoneMs = yield* Clock.currentTimeMillis
+            yield* releaseAttemptHandles(rbDoneMs)
+
+            const bodyErrOpt = Exit.findErrorOption(bodyExit)
+            const bodyErr = bodyErrOpt._tag === "Some" ? bodyErrOpt.value : undefined
+            if (isRetryableConflictError(bodyErr) && attempt < maxConflictRetries) {
+              conflictRetries += 1
+              yield* sleepConflictBackoff(attempt)
+              attempt += 1
+              continue
             }
 
-            yield* releaseConnection(conn, commitDoneMs)
-            yield* notifyObservers(txObservers, "committed")
-            return bodyExit.value
+            yield* notifyObservers(txObservers, "rolled_back")
+            return yield* Effect.failCause(bodyExit.cause)
           }
-
-          const rbExit = yield* Effect.exit(conn.exec("ROLLBACK", []))
-          if (Exit.isFailure(rbExit)) {
-            conn.healthy = false
-          }
-          const rbDoneMs = yield* Clock.currentTimeMillis
-          yield* releaseConnection(conn, rbDoneMs)
-          yield* notifyObservers(txObservers, "rolled_back")
-          return yield* Effect.failCause(bodyExit.cause)
         }),
       observeTransaction: (observer) =>
         Effect.gen(function* () {
@@ -1061,6 +1340,172 @@ export function makeDbService(
           const prevDepth = yield* OpenCursorDepthRef
           return yield* Effect.provideService(
             Effect.gen(function* () {
+              const activeTx = yield* CurrentTxContextRef
+              const forceWriter = yield* ForceWriterScopeRef
+              const nowMs = yield* Clock.currentTimeMillis
+              const desiredRole = selectTargetRole(sql, { role: "read" }, forceWriter, nowMs)
+
+              const recordCursorRoleHit = (actualRole: "write" | "read") => {
+                if (actualRole === "read") readerQueries += 1
+                else writerQueries += 1
+              }
+
+              // 1. PostgreSQL server-side `DECLARE ... NO SCROLL CURSOR` + `FETCH FORWARD` streaming
+              if (dialect === "postgres") {
+                const ownsConn = activeTx === null
+                const conn = activeTx !== null ? activeTx.conn : yield* checkoutConnection(desiredRole)
+                recordCursorRoleHit(conn.role)
+
+                if (severNextQueryOnce) {
+                  severNextQueryOnce = false
+                  conn.healthy = false
+                  if (ownsConn) {
+                    const failMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, failMs)
+                  }
+                  return yield* new DbError({
+                    code: "connection_lost",
+                    dialect,
+                    sqlState: "57P01",
+                    message: "Simulated severed socket on open cursor"
+                  })
+                }
+
+                cursorSeq += 1
+                const cursorName = `effuse_cur_${cursorSeq}`
+
+                if (ownsConn) {
+                  const beginRes = yield* Effect.exit(conn.exec("BEGIN READ ONLY", []))
+                  if (Exit.isFailure(beginRes)) {
+                    conn.healthy = false
+                    const failMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, failMs)
+                    return yield* Effect.failCause(beginRes.cause)
+                  }
+                }
+
+                const declareExit = yield* Effect.exit(
+                  conn.exec(`DECLARE ${cursorName} NO SCROLL CURSOR FOR ${sql}`, params)
+                )
+                if (Exit.isFailure(declareExit)) {
+                  if (ownsConn && conn.healthy) {
+                    yield* Effect.ignore(conn.exec("ROLLBACK", []))
+                  }
+                  if (ownsConn) {
+                    const failMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, failMs)
+                  }
+                  return yield* Effect.failCause(declareExit.cause)
+                }
+
+                let closed = false
+                let exhausted = false
+                const closePgCursor: Effect.Effect<void> = Effect.gen(function* () {
+                  if (closed) return
+                  closed = true
+                  if (conn.healthy) {
+                    yield* Effect.ignore(conn.exec(`CLOSE ${cursorName}`, []))
+                    if (ownsConn) {
+                      yield* Effect.ignore(conn.exec("COMMIT", []))
+                    }
+                  }
+                  if (ownsConn) {
+                    const doneMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, doneMs)
+                  }
+                })
+
+                const cursor: DbCursor<Row> = {
+                  nextBatch: (batchSize = 100) =>
+                    Effect.gen(function* () {
+                      if (closed || exhausted) return []
+                      const count = Math.max(1, Math.trunc(batchSize))
+                      const rows = yield* conn.query<Row>(
+                        `FETCH FORWARD ${count} FROM ${cursorName}`,
+                        []
+                      )
+                      if (rows.length < count) {
+                        exhausted = true
+                      }
+                      return rows
+                    }),
+                  close: () => closePgCursor
+                }
+
+                return yield* Effect.ensuring(use(cursor), closePgCursor)
+              }
+
+              // 2. SQLite `stmt.iterate()` incremental generator streaming
+              if (dialect === "sqlite") {
+                const ownsConn = activeTx === null
+                const conn = activeTx !== null ? activeTx.conn : yield* checkoutConnection(desiredRole)
+                recordCursorRoleHit(conn.role)
+
+                if (severNextQueryOnce) {
+                  severNextQueryOnce = false
+                  conn.healthy = false
+                  if (ownsConn) {
+                    const failMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, failMs)
+                  }
+                  return yield* new DbError({
+                    code: "connection_lost",
+                    dialect,
+                    sqlState: "57P01",
+                    message: "Simulated severed socket on open cursor"
+                  })
+                }
+
+                const releaseAfterInit = ownsConn && isSqliteMemory
+                const iterExit = yield* Effect.exit(conn.iterate!<Row>(sql, params))
+                if (releaseAfterInit) {
+                  const initDoneMs = yield* Clock.currentTimeMillis
+                  yield* releaseConnection(conn, initDoneMs)
+                }
+                if (Exit.isFailure(iterExit)) {
+                  if (ownsConn && !releaseAfterInit) {
+                    const failMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, failMs)
+                  }
+                  return yield* Effect.failCause(iterExit.cause)
+                }
+
+                const rawIter = iterExit.value
+                let closed = false
+                const closeSqliteCursor: Effect.Effect<void> = Effect.gen(function* () {
+                  if (closed) return
+                  closed = true
+                  rawIter.close()
+                  if (ownsConn && !releaseAfterInit) {
+                    const doneMs = yield* Clock.currentTimeMillis
+                    yield* releaseConnection(conn, doneMs)
+                  }
+                })
+
+                const cursor: DbCursor<Row> = {
+                  nextBatch: (batchSize = 100) =>
+                    Effect.try({
+                      try: () => {
+                        if (closed) return []
+                        return rawIter.nextBatch(Math.max(1, Math.trunc(batchSize)))
+                      },
+                      catch: (cause) =>
+                        cause instanceof DbError
+                          ? cause
+                          : new DbError({
+                              code: "query_error",
+                              dialect: "sqlite",
+                              message: `SQLite cursor fetch failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+                              cause
+                            })
+                    }),
+                  close: () => closeSqliteCursor
+                }
+
+                return yield* Effect.ensuring(use(cursor), closeSqliteCursor)
+              }
+
+              // 3. MySQL fallback
               const allRows = yield* executeWithRetryFence(sql, { role: "read" }, false, (conn) =>
                 conn.query<Row>(sql, params)
               )
@@ -1096,13 +1541,16 @@ export function makeDbService(
         readerQueries,
         idlePings,
         lostConnectionRetries,
+        conflictRetries,
         passwordProviderCalls,
         sqliteBeginImmediateCount
       }),
       inspectPool: () => ({
         activeWriters: activeWriterCount,
+        activeReaders: activeReaderCount,
         idleWriters: idleWriters.length,
         idleReaders: idleReaders.length,
+        maxConnections: maxPool,
         writerBackendPids: [...allKnownConnections]
           .filter((c) => c.healthy && c.role === "write" && c.backendPid > 0)
           .map((c) => c.backendPid)

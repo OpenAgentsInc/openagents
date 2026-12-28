@@ -18,6 +18,9 @@ import { describe, expect, it } from "vitest"
 import {
   COALESCE_HEADER,
   COALESCE_PAGE_SCRIPT_ID,
+  createCoalesceLiveClient,
+  createCoalesceRpcClient,
+  createEffuseRpcClient,
   fetchCoalescePageVisit,
   OPENAGENTS_CLOUD_API_V1_BASE,
   PsionicService,
@@ -341,5 +344,54 @@ describe("Coalesce -> Effuse 2-Layer Composition & Client Purity", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("enforces requirePersistentDbInProduction fail-closed boot guard and re-exports client-safe RPC/Live clients (#15129)", async () => {
+    expect(typeof createCoalesceLiveClient).toBe("function")
+    expect(typeof createCoalesceRpcClient).toBe("function")
+    expect(createCoalesceRpcClient).toBe(createEffuseRpcClient)
+
+    const prodBaseEnv = {
+      APP_ENV: "production",
+      APP_KEY: `base64:${Buffer.alloc(32, 7).toString("base64")}`,
+      TRUSTED_HOSTS: "openagents.com"
+    }
+
+    const missingDbApp = CoalesceApp.define({
+      name: "coalesce-prod-missing-db",
+      env: prodBaseEnv,
+      requirePersistentDbInProduction: true
+    })
+    expect(missingDbApp.validateBoot().some((i) => i.code === "missing_persistent_db")).toBe(true)
+    const missingBootRes = await Effect.runPromise(Effect.result(missingDbApp.boot()))
+    expect(Result.isFailure(missingBootRes)).toBe(true)
+    if (Result.isFailure(missingBootRes)) {
+      expect(missingBootRes.failure._tag).toBe("CoalesceBootValidationError")
+    }
+
+    for (const memUrl of [":memory:", "sqlite::memory:", "sqlite://:memory:"]) {
+      const memDbApp = CoalesceApp.define({
+        name: "coalesce-prod-memory-db",
+        env: { ...prodBaseEnv, DATABASE_URL: memUrl },
+        requirePersistentDbInProduction: true
+      })
+      expect(memDbApp.validateBoot().some((i) => i.code === "ephemeral_db_forbidden")).toBe(true)
+      const memBootRes = await Effect.runPromise(Effect.result(memDbApp.boot()))
+      expect(Result.isFailure(memBootRes)).toBe(true)
+      if (Result.isFailure(memBootRes)) {
+        expect(memBootRes.failure._tag).toBe("CoalesceBootValidationError")
+      }
+    }
+
+    const durablePgApp = CoalesceApp.define({
+      name: "coalesce-prod-pg-ok",
+      env: prodBaseEnv,
+      db: {
+        dialect: "postgres",
+        writeUrl: "postgres://oa_web@/openagents_prod?host=/cloudsql/openagentsgemini:us-central1:khala-sync-pg"
+      },
+      requirePersistentDbInProduction: true
+    })
+    expect(durablePgApp.validateBoot()).toEqual([])
   })
 })

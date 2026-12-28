@@ -71,7 +71,14 @@ export const archiveAndSignReport = (accountId: string, csvLines: ReadonlyArray<
       responseContentDisposition: 'attachment; filename="usage-2026-12.csv"'
     })
 
-    return { key, downloadUrl }
+    // Generate a presigned PUT upload URL (S3/GCS SigV4 UNSIGNED-PAYLOAD or local/memory HMAC token)
+    const upload = yield* disk.temporaryUploadUrl(`uploads/${accountId}/attachment.bin`, {
+      expiresIn: Duration.minutes(5),
+      contentType: "application/octet-stream",
+      maxContentLength: 10 * 1024 * 1024
+    })
+
+    return { key, downloadUrl, upload }
   })
 
 export const readConfinedLocalNote = (noteId: string) =>
@@ -82,6 +89,6 @@ export const readConfinedLocalNote = (noteId: string) =>
   })
 ```
 
-In tests, `StorageTestLayer` (`Storage.memoryDiskLayer()`) backs named disks with an in-memory byte map that enforces identical `isValidStoragePath` and symlink-rejection contracts.
+In tests, `StorageTestLayer` (`Storage.memoryDiskLayer()`) backs named disks with an in-memory byte map that enforces identical `isValidStoragePath` and symlink-rejection contracts. For `local` and `memory` disks, mount `Storage.handleSignedUploadRequest(disk, request)` on `/_effuse/storage/upload` to verify HMAC expiry, `Content-Type`, byte-size bounds, optional `sha256Base64`, and `openInRoot` / `O_NOFOLLOW` confinement before writing bytes.
 
 See [Requests](./requests.md) for multipart `UploadedFile` MIME sniffing and [Responses](./responses.md) for `EffuseResponse.download`.

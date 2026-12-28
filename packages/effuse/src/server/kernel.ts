@@ -796,6 +796,7 @@ export function createHttpKernel(options: HttpKernelOptions): HttpKernel {
 
       const effuseReq: EffuseRequest = {
         raw: rawRequest,
+        rawBytes: parsedBody.rawBytes,
         method,
         url: rawRequest.url,
         path: pathname,

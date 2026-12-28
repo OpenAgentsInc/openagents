@@ -141,6 +141,7 @@ export interface EffuseAppChannelSurface {
 export interface EffuseAppDbOptions {
   readonly connection?: string | undefined
   readonly dialect?: string | undefined
+  readonly writeUrl?: string | undefined
   readonly url?: string | undefined
   readonly database?: string | undefined
   readonly readUrls?: ReadonlyArray<string> | undefined
@@ -176,6 +177,7 @@ export interface EffuseAppOptions<TChannels = EffuseAppChannelSurface> {
   readonly realtime?: EffuseAppRealtimeOptions | undefined
   readonly middleware?: MiddlewareConfig | undefined
   readonly db?: EffuseAppDbOptions | undefined
+  readonly requirePersistentDbInProduction?: boolean | undefined
   readonly migrations?: ReadonlyArray<{ readonly id?: string | undefined; readonly name?: string | undefined }> | undefined
   readonly jobs?: ReadonlyArray<{ readonly name: string }> | undefined
   readonly workflows?: ReadonlyArray<{ readonly name: string }> | undefined
@@ -418,6 +420,36 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
       code: "missing_trusted_hosts",
       message: "TRUSTED_HOSTS is required in production/staging."
     })
+  }
+
+  if (options.requirePersistentDbInProduction === true && isProdOrStaging) {
+    const candidateDbUrl = (
+      options.db?.writeUrl ??
+      options.db?.url ??
+      options.db?.database ??
+      env["DATABASE_URL"] ??
+      ""
+    ).trim()
+
+    if (candidateDbUrl.length === 0) {
+      bootIssues.push({
+        path: "db.writeUrl",
+        code: "missing_persistent_db",
+        message:
+          "Persistent database URL (db.writeUrl or env.DATABASE_URL) is required when requirePersistentDbInProduction is enabled in production/staging."
+      })
+    } else if (
+      candidateDbUrl === ":memory:" ||
+      /^sqlite:(?:\/\/\/?)?:memory:(?:$|[?#])/i.test(candidateDbUrl) ||
+      /^file::memory:/i.test(candidateDbUrl) ||
+      /[?&]mode=memory\b/i.test(candidateDbUrl)
+    ) {
+      bootIssues.push({
+        path: "db.writeUrl",
+        code: "ephemeral_db_forbidden",
+        message: `Ephemeral in-memory database "${candidateDbUrl}" is forbidden when requirePersistentDbInProduction is enabled in ${rawAppEnv}.`
+      })
+    }
   }
 
   const rawBodyTimeout =

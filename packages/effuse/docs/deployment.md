@@ -33,6 +33,7 @@ Because Effuse migrations are strictly forward-only, existing replicas continue 
 | Setting | Production Requirement |
 | --- | --- |
 | `APP_ENV=production` | Disables interactive debug stack frames; enforces HSTS and `Secure` cookies. |
+| `DATABASE_URL` + `requirePersistentDbInProduction: true` | Set `requirePersistentDbInProduction: true` in `EffuseApp.define(...)` so staging/production boot fails closed (`EffuseBootValidationError`) if `db.writeUrl` / `DATABASE_URL` is missing or points to ephemeral `:memory:` / `sqlite::memory:`. |
 | `APP_KEY` & `APP_PREVIOUS_KEYS` | Provision a high-entropy 32-byte `base64:...` key. When rotating keys, move the retiring key into `APP_PREVIOUS_KEYS` for one session TTL so active cookies and `signedUrl` tokens stay valid without logging users out. |
 | `TRUSTED_HOSTS` | Explicit comma-separated production hostnames (for example `"app.example.com,api.example.com"`). |
 | `TRUSTED_PROXIES` | Exact ingress load-balancer CIDRs so client IP rate limiting (`normalizeRateLimitIp`) cannot be spoofed. |

@@ -114,6 +114,7 @@ export interface CoalesceAppOptions<TChannels = EffuseAppChannelSurface> {
   readonly realtime?: EffuseAppRealtimeOptions | undefined
   readonly middleware?: MiddlewareConfig | undefined
   readonly db?: EffuseAppDbOptions | undefined
+  readonly requirePersistentDbInProduction?: boolean | undefined
   readonly migrations?: ReadonlyArray<{
     readonly id?: string | undefined
     readonly name?: string | undefined
@@ -524,6 +525,7 @@ export const CoalesceApp = {
       realtime: options.realtime,
       middleware: options.middleware,
       db: options.db,
+      requirePersistentDbInProduction: options.requirePersistentDbInProduction,
       migrations: options.migrations,
       jobs: options.jobs,
       workflows: options.workflows,

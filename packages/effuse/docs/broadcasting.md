@@ -39,7 +39,7 @@ export function registerChannels(channels: EffuseAppChannelSurface): void {
 `BroadcastHub` assigns every replica a unique `nodeId` with automatic **self-echo suppression** and supports three zero-dependency backplanes:
 
 - **`createRedisPubSubBackplane({ redis, channel })`**: Built on Effuse's pure-TS `RedisWireClient.publish` + `RedisPubSubSubscriber` (RESP2 `SUBSCRIBE`/`UNSUBSCRIBE`).
-- **`createPostgresListenNotifyBackplane({ postgres, channel })`**: Built on Effuse's pure-TS `PgWireClient` (`LISTEN` + `SELECT pg_notify($1, $2)` + async `'A'` `NotificationResponse` framing, enforcing PostgreSQL's 8000-byte payload limit fail-closed).
+- **`createPostgresListenNotifyBackplane({ postgres, channel, maxPayloadBytes })`**: Built on Effuse's pure-TS `PgWireClient` (`LISTEN` + `SELECT pg_notify($1, $2)` + async `'A'` `NotificationResponse` framing, enforcing `maxPayloadBytes` (`7,900` default / `8,000`-byte hard PostgreSQL ceiling) fail-closed via `BroadcastPayloadTooLargeError` diagnostics so high-frequency delta channels stay `< 4 KiB` or route over Redis).
 - **`createInMemoryClusterBackplane()`**: Shared in-process cluster bus for deterministic multi-replica tests.
 
 ```ts
@@ -106,16 +106,34 @@ export const createTask = (accountId: string, title: string) =>
   })
 ```
 
-### Browser Client (`@openagentsinc/effuse`)
+### Browser & Isomorphic Clients (`@openagentsinc/effuse`)
+
+`createEffuseLiveClient` automatically reconnects with exponential backoff + jitter on unexpected disconnects (`1001`, `1006`), refreshes auth URLs via `resolveUrl`, sends optional `pingIntervalMs` keepalives, and replays active channel + `LiveQuery` subscriptions carrying `lastKnownDigest` (so unchanged server snapshots emit a lightweight `live_query.unchanged` ack instead of re-sending large payloads). Pair it with client-safe `createEffuseRpcClient` (`0` `node:*` imports) for schema-decoded `query`, idempotent `mutate` (`Idempotency-Key` preserved across `502`/`503`/`504`/network retries), and `watchQuery`:
 
 ```ts
-import { createEffuseLiveClient } from "@openagentsinc/effuse"
+import { Schema } from "effect"
+import { createEffuseLiveClient, createEffuseRpcClient } from "@openagentsinc/effuse"
 
-const live = createEffuseLiveClient({ url: "wss://example.com/_effuse/ws" })
+const live = createEffuseLiveClient({
+  resolveUrl: async () => "wss://example.com/_effuse/ws",
+  reconnect: { initialDelayMs: 250, maxDelayMs: 10_000 },
+  pingIntervalMs: 25_000,
+  onConnectionStateChange: (state) => console.log("ws:", state)
+})
 await live.connect()
 
-const stopQuery = live.watchQuery("tasks:list", { accountId: "acct_1" }, {
-  onSnapshot: (snap) => console.log("v" + snap.version, snap.data)
+const rpc = createEffuseRpcClient({
+  baseUrl: "https://example.com",
+  liveClient: live
+})
+
+const stopQuery = rpc.watchQuery("tasks:list", { accountId: "acct_1" }, {
+  onSnapshot: (snap) => console.log("v" + snap.version, snap.digest, snap.data)
+})
+
+await rpc.mutate("/api/tasks", {
+  body: { accountId: "acct_1", title: "Ship M0" },
+  responseSchema: Schema.Struct({ id: Schema.String })
 })
 ```
 

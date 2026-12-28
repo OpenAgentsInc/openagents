@@ -18,8 +18,17 @@ export const productionDbConfig: DbConfig = {
   stickyWriterMs: 5_000,
   idlePingThresholdMs: 1_000, // IDLE_PING_THRESHOLD_MS = 1_000
   maxConnections: 20,
+  acquireTimeoutMs: 15_000, // Fails closed with DbError(code: "pool_exhausted")
   // Short-lived Cloud SQL / RDS IAM auth token provider invoked on new socket dial
   passwordProvider: () => Effect.succeed("short-lived-iam-token")
+}
+
+// Cloud SQL / local PostgreSQL Unix domain socket connection
+export const cloudSqlUnixSocketConfig: DbConfig = {
+  dialect: "postgres",
+  writeUrl: "postgres://app@/effuse_prod?host=/cloudsql/my-project:us-central1:pg-main",
+  maxConnections: 15,
+  acquireTimeoutMs: 10_000
 }
 
 export const localSqliteConfig: DbConfig = {
@@ -47,10 +56,15 @@ When `readUrls` are configured, pure `SELECT` queries route across read replicas
 - Model state reloads (`Model.fresh()` and `Model.refresh()`).
 - All subsequent reads within the same request/session for `stickyWriterMs` after any write (`sticky writer`), eliminating read-your-own-writes replication lag.
 
-### 4. Short-Lived IAM Password Callbacks
-Instead of baking static database passwords into environment strings, supply `passwordProvider: () => Effect.Effect<string, DbError>` so every newly established pool socket mints a fresh short-lived IAM token automatically without pool restarts.
+### 4. Short-Lived IAM Password Callbacks & Unix Domain Sockets
+Instead of baking static database passwords into environment strings, supply `passwordProvider: () => Effect.Effect<string, DbError>` so every newly established pool socket mints a fresh short-lived IAM token automatically without pool restarts. `PgWireClient.connect` also dials Unix domain sockets natively (`host: "/cloudsql/..."`, `socketPath`, or `postgres://user:pass@/db?host=/cloudsql/...`).
 
-## Transactions & `observeTransaction`
+### 5. Bounded Semaphore Pool & Streaming Cursors (`withCursor`)
+`checkoutConnection` is gated per role (`write` / `read`) by an Effect `Semaphore(maxConnections)` so `active + idle <= maxConnections` holds strictly under burst load, failing closed with `DbError(code: "pool_exhausted")` after `acquireTimeoutMs` (default `15_000` ms). Nested `SAVEPOINT` transactions reuse `parentTx.conn` without acquiring an extra permit. `db.withCursor(sql, params, use)` streams bounded batches via `DECLARE ... NO SCROLL CURSOR` + `FETCH FORWARD <batchSize>` inside a read transaction on PostgreSQL and `stmt.iterate()` chunks on SQLite without materializing full result sets in memory.
+
+## Transactions, `SERIALIZABLE` Conflict Retry & `observeTransaction`
+
+`db.transaction(effect, { readOnly, isolationLevel, maxConflictRetries })` supports `"read_committed" | "repeatable_read" | "serializable"` isolation levels on PostgreSQL and automatically retries `SQLSTATE 40001` (`serialization_failure`) and `40P01` (`deadlock_detected`) with bounded full-jitter backoff up to `maxConflictRetries`. Buffered `observeTransaction` and `CurrentTransactionBuffer` (`LiveQueryInvalidator`) callbacks execute **strictly once on the winning commit** and `0` times on retried or aborted attempts:
 
 `db.transaction(effect)` commits on success and rolls back cleanly on Effect error or fiber interruption. Downstream services (such as queued jobs, cache invalidation, and `afterCommit` events) register lifecycle hooks via `db.observeTransaction`, receiving an exact terminal outcome `"committed" | "rolled_back" | "unknown"` (where `"unknown"` covers network drops during `COMMIT` acknowledgment so callers never assume false finality):
 
@@ -76,7 +90,11 @@ export const settleCreditPurchase = (accountId: string, cents: number) =>
         )
 
         return { accountId, addedUsdCents: cents }
-      })
+      }),
+      {
+        isolationLevel: "serializable",
+        maxConflictRetries: 5
+      }
     )
   })
 ```

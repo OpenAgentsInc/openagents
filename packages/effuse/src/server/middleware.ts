@@ -1325,6 +1325,7 @@ export interface FileValidationOptions {
 
 export interface EffuseRequest {
   readonly raw: Request
+  readonly rawBytes?: Uint8Array | undefined
   readonly method: string
   readonly url: string
   readonly path: string
