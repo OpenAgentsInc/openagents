@@ -381,18 +381,46 @@ struct CoaxGlHost {
         size_t rCount = std::min<size_t>(cursors.text_run_count, kMaxRuns);
         size_t uUsed = std::min<size_t>(cursors.utf8_bytes_used, kMaxUtf8);
 
-        size_t gCount = 0;
-        for (size_t i = 0; i < rCount && gCount < kMaxGlyphs; ++i) {
-            const auto &run = runs[i];
-            if (run.utf8_len == 0 || run.utf8_offset + run.utf8_len > uUsed) continue;
-            float col[4] = {run.color.x, run.color.y, run.color.z, run.color.w};
-            float clp[4] = {run.clip_rect.x, run.clip_rect.y, run.clip_rect.z, run.clip_rect.w};
-            gCount += glyph_atlas_rasterize_run(
-                atlas, run.style_id, utf8.data() + run.utf8_offset, run.utf8_len,
-                run.x_pt, run.baseline_y_pt, col, clp,
-                glyphQuads.data() + gCount * 16, kMaxGlyphs - gCount
-            );
+        // Wave A (#15159): Partition slabs and text runs into Band 0 (workspace) and Band 1 (overlays)
+        std::vector<cui3d_core_instance_t> bandSlabs;
+        bandSlabs.reserve(sCount);
+        size_t b0Slabs = 0;
+        for (size_t i = 0; i < sCount; ++i) {
+            if (slabs[i].extra.w < 127.5f) {
+                bandSlabs.push_back(slabs[i]);
+                ++b0Slabs;
+            }
         }
+        size_t b1Slabs = 0;
+        for (size_t i = 0; i < sCount; ++i) {
+            if (slabs[i].extra.w >= 127.5f) {
+                auto inst = slabs[i];
+                inst.extra.w = 0.0f; // Clear Band-1 tag for GLSL scroll-scrim compatibility
+                bandSlabs.push_back(inst);
+                ++b1Slabs;
+            }
+        }
+
+        size_t gCount = 0;
+        auto rasterBand = [&](bool overlayBand) -> size_t {
+            size_t start = gCount;
+            for (size_t i = 0; i < rCount && gCount < kMaxGlyphs; ++i) {
+                const auto &run = runs[i];
+                bool isOverlay = (run.flags & 256u) != 0u;
+                if (isOverlay != overlayBand) continue;
+                if (run.utf8_len == 0 || run.utf8_offset + run.utf8_len > uUsed) continue;
+                float col[4] = {run.color.x, run.color.y, run.color.z, run.color.w};
+                float clp[4] = {run.clip_rect.x, run.clip_rect.y, run.clip_rect.z, run.clip_rect.w};
+                gCount += glyph_atlas_rasterize_run(
+                    atlas, run.style_id, utf8.data() + run.utf8_offset, run.utf8_len,
+                    run.x_pt, run.baseline_y_pt, col, clp,
+                    glyphQuads.data() + gCount * 16, kMaxGlyphs - gCount
+                );
+            }
+            return gCount - start;
+        };
+        size_t b0Glyphs = rasterBand(false);
+        size_t b1Glyphs = rasterBand(true);
         lastSlabCount = sCount;
         lastGlyphCount = gCount;
         lastA11yCount = cursors.a11y_count;
@@ -429,21 +457,37 @@ struct CoaxGlHost {
         }
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        if (sCount > 0) {
+        if (b0Slabs > 0) {
             glUseProgram(progSlab);
             glBindVertexArray(slabVao);
             glBindBuffer(GL_ARRAY_BUFFER, slabVbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(sCount * sizeof(cui3d_core_instance_t)), slabs.data());
-            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(sCount));
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(b0Slabs * sizeof(cui3d_core_instance_t)), bandSlabs.data());
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(b0Slabs));
         }
-        if (gCount > 0) {
+        if (b0Glyphs > 0) {
             glUseProgram(progGlyph);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, glyph_atlas_tex_id(atlas));
             glBindVertexArray(glyphVao);
             glBindBuffer(GL_ARRAY_BUFFER, glyphVbo);
-            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(gCount * 64), glyphQuads.data());
-            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(gCount));
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(b0Glyphs * 64), glyphQuads.data());
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(b0Glyphs));
+        }
+        if (b1Slabs > 0) {
+            glUseProgram(progSlab);
+            glBindVertexArray(slabVao);
+            glBindBuffer(GL_ARRAY_BUFFER, slabVbo);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(b1Slabs * sizeof(cui3d_core_instance_t)), bandSlabs.data() + b0Slabs);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(b1Slabs));
+        }
+        if (b1Glyphs > 0) {
+            glUseProgram(progGlyph);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, glyph_atlas_tex_id(atlas));
+            glBindVertexArray(glyphVao);
+            glBindBuffer(GL_ARRAY_BUFFER, glyphVbo);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(b1Glyphs * 64), glyphQuads.data() + b0Glyphs * 16);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(b1Glyphs));
         }
         glBindVertexArray(0);
         glUseProgram(0);

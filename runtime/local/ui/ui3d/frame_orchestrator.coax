@@ -12,6 +12,41 @@
 UI3D_ICON_ARROW_UP :: 1.0;
 UI3D_ICON_STOP     :: 2.0;
 
+// Wave A (#15159): 2-Layer Ascending DrawBands + QUAD_FROST Overlay Tags
+UI3D_BAND1_OVERLAY    :: 128.0;
+UI3D_BAND1_FROST      :: 129.0;
+UI3D_RUN_FLAG_OVERLAY :: cast(u32)256;
+
+// Stamps Band-1 overlay layer onto slabs in `[s0, s1)` and text runs in `[r0, r1)`.
+// When `frost_rel >= 0`, marks slab `s0 + frost_rel` as QUAD_FROST backdrop-blur eligible.
+fo_tag_overlay_range :: (
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  s0: u32,
+  s1: u32,
+  r0: u32,
+  r1: u32,
+  frost_rel: s32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  s_end := cast(int)s1;
+  if s_end > slabs.count { s_end = slabs.count; }
+  s_beg := cast(int)s0;
+  if s_beg < s_end {
+    frost_idx := ifx frost_rel >= 0 then (s_beg + cast(int)frost_rel) else -1;
+    for i: s_beg..<s_end {
+      slabs[i].extra.w = ifx i == frost_idx then UI3D_BAND1_FROST else UI3D_BAND1_OVERLAY;
+    }
+  }
+  r_end := cast(int)r1;
+  if r_end > runs.count { r_end = runs.count; }
+  r_beg := cast(int)r0;
+  if r_beg < r_end {
+    for j: r_beg..<r_end {
+      runs[j].flags = runs[j].flags | UI3D_RUN_FLAG_OVERLAY;
+    }
+  }
+}
+
 // ---- Local Zero-Alloc String Helpers ----
 
 fo_emit_str :: (
@@ -642,7 +677,10 @@ fo_emit_sidebar :: (
     s_bdg := [4]u8.['L','i','v','e'];
     ry = cui3d_sidebar_emit_session_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001, UI3D_URGENCY_WORKING, 1, 0, 1.0, 24.0, s_t[..], s_sub[..], s_bdg[..]);
     if st[0].row_menu_open != 0 {
+      rm_s0 := cur[0].slab_count;
+      rm_r0 := cur[0].text_run_count;
       _ := cui3d_ergo_emit_overflow_menu(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, st[0].row_menu_anchor_x, st[0].row_menu_anchor_y, vw, vh, 1001, 0, 0, -1, st[0].window_active);
+      fo_tag_overlay_range(slabs, runs, rm_s0, cur[0].slab_count, rm_r0, cur[0].text_run_count, 0);
     }
   }
 
@@ -745,10 +783,8 @@ fo_emit_minimal_chat :: (
   stream_bot := cui3d_composer_stream_clip_bottom(stream_top, pill_y - 12.0, pop_top);
   stream_clip := v4(col.col_x - 8.0, stream_top, col.col_x + col.col_w + 8.0, stream_bot);
 
-  // Transcript / Diff Viewer / Split Panes (suppressed while a full-canvas modal is open so Pass-3 glyphs never bleed over modal slabs)
-  if st[0].active_modal != UI3D_MODAL_NONE {
-    st[0].fenwick_total_h = max_f32(320.0, st[0].fenwick_total_h);
-  } else if st[0].diff_open != 0 {
+  // Transcript / Diff Viewer / Split Panes (Band 0 — always rendered behind Band-1 frosted modals via DrawBands, #15159 Wave A)
+  if st[0].diff_open != 0 {
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(col.col_x, stream_top, col.col_w, max_f32(160.0, stream_bot - stream_top)), clip_rect = stream_clip,
       fill_color = pal.card_bg, accent_color = pal.border,
@@ -1084,7 +1120,9 @@ fo_emit_minimal_chat :: (
     }
   }
 
-  // ---- Unified Floating Composer (`composer_chrome.coax`) ----
+  // ---- Unified Floating Composer (`composer_chrome.coax`, Band-1 Frosted Overlay) ----
+  comp_s0 := cur[0].slab_count;
+  comp_r0 := cur[0].text_run_count;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(col.col_x, pill_y, col.col_w, pill_h), clip_rect = full_clip,
     fill_color = pal.composer_bg,
@@ -1143,6 +1181,7 @@ fo_emit_minimal_chat :: (
     extra = v4(ifx st[0].turn_running != 0 then UI3D_ICON_STOP else UI3D_ICON_ARROW_UP, 0.0, 0.0, 0.0)
   });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(send_x, send_y, 32.0, 32.0), UI3D_HIT_SEND_BUTTON, 0, 203, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Send message");
+  fo_tag_overlay_range(slabs, runs, comp_s0, cur[0].slab_count, comp_r0, cur[0].text_run_count, 0);
 
   // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost (`$0.000`) ----
   fx := col.col_x + 4.0;
@@ -1214,8 +1253,10 @@ fo_emit_minimal_chat :: (
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cost_x, footer_y, chip_w, 24.0), UI3D_HIT_APP_DAYTODAY_COST_CHIP, 0, 214, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Published GA cost");
   }
 
-  // ---- Active Popovers & Modals ----
+  // ---- Active Popovers & Modals (Band-1 Frosted Overlays via DrawBands, #15159 Wave A) ----
   if st[0].active_popover == UI3D_APP_POPOVER_ADD {
+    pop_s0 := cur[0].slab_count;
+    pop_r0 := cur[0].text_run_count;
     mw: f32 = 244.0;
     mh := cast(f32)add_item_count * 32.0 + 12.0;
     ay := max_f32(drag_h + 12.0, pill_y - 8.0 - mh);
@@ -1253,7 +1294,10 @@ fo_emit_minimal_chat :: (
     ry = ry + 32.0;
     fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "New chat session");
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_ADD_CHOICE, 101, 661, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "New session");
+    fo_tag_overlay_range(slabs, runs, pop_s0, cur[0].slab_count, pop_r0, cur[0].text_run_count, 0);
   } else if st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY && daytoday_on {
+    dt_s0 := cur[0].slab_count;
+    dt_r0 := cur[0].text_run_count;
     dw: f32 = 276.0;
     dh: f32 = UI3D_DAYTODAY_POPOVER_H_PT;
     dy := max_f32(drag_h + 12.0, pill_y - 8.0 - dh);
@@ -1280,8 +1324,11 @@ fo_emit_minimal_chat :: (
     _ := cui3d_emit_text_run(cur, runs, utf8_buf, dx + 86.0, dy + 66.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, cap_buf[0..<cast(int)cap_len]);
     fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 90.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, fo_profile_label(be_pop.effective_profile));
     fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 108.0, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Shift+Tab cycles · GA list rates");
+    fo_tag_overlay_range(slabs, runs, dt_s0, cur[0].slab_count, dt_r0, cur[0].text_run_count, 0);
   }
   if st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
+    sl_s0 := cur[0].slab_count;
+    sl_r0 := cur[0].text_run_count;
     vis := ifx st[0].cmd_count > 6 then 6 else st[0].cmd_count;
     pop_h := 36.0 + cast(f32)vis * 32.0 + 8.0;
     py := max_f32(drag_h + 8.0, pill_y - 8.0 - pop_h);
@@ -1306,9 +1353,12 @@ fo_emit_minimal_chat :: (
       }
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 8.0, ry, col.col_w - 16.0, 28.0), UI3D_HIT_APP_SLASH_ROW, cast(s32)ci, cast(u64)(600 + ci), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Slash command");
     }
+    fo_tag_overlay_range(slabs, runs, sl_s0, cur[0].slab_count, sl_r0, cur[0].text_run_count, 0);
   }
 
   if st[0].active_modal == UI3D_MODAL_PLUGINS {
+    pl_s0 := cur[0].slab_count;
+    pl_r0 := cur[0].text_run_count;
     mw := min_f32(640.0, vw - 48.0);
     mh := min_f32(480.0, vh - 80.0);
     mx := floor((vw - mw) * 0.5);
@@ -1407,7 +1457,10 @@ fo_emit_minimal_chat :: (
       fo_emit_str(cur, runs, utf8_buf, mx + mw - 138.0, my + mh - 18.0, full_clip, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "Enable suite (4)");
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 148.0, my + mh - 34.0, 132.0, 24.0), UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE, 0, 703, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Enable suite (4)");
     }
+    fo_tag_overlay_range(slabs, runs, pl_s0, cur[0].slab_count, pl_r0, cur[0].text_run_count, 1);
   } else if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+    cp_s0 := cur[0].slab_count;
+    cp_r0 := cur[0].text_run_count;
     mw := min_f32(560.0, vw - 48.0);
     mh: f32 = 320.0;
     mx := floor((vw - mw) * 0.5);
@@ -1429,9 +1482,13 @@ fo_emit_minimal_chat :: (
       fo_emit_str(cur, runs, utf8_buf, mx + 24.0, ry + 20.5, full_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, pal_items[ki]);
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 14.0, ry, mw - 28.0, 32.0), UI3D_HIT_CMD_PALETTE_ROW, cast(s32)ki, cast(u64)(900 + ki), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, pal_items[ki]);
     }
+    fo_tag_overlay_range(slabs, runs, cp_s0, cur[0].slab_count, cp_r0, cur[0].text_run_count, 0);
   } else if st[0].active_modal == UI3D_MODAL_SETTINGS {
+    st_s0 := cur[0].slab_count;
+    st_r0 := cur[0].text_run_count;
     empty_q: [1]u8;
     _ := cui3d_ergo_emit_settings_subnav(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.canvas_left, drag_h, vw, vh, 1.0, st[0].settings_section, -1, empty_q[0..<0], st[0].window_active);
+    fo_tag_overlay_range(slabs, runs, st_s0, cur[0].slab_count, st_r0, cur[0].text_run_count, 0);
   }
 }
 
@@ -1777,6 +1834,22 @@ cui3d_app_render_kernel :: (
     if hits[hi].target_kind == UI3D_HIT_APP_PLUGINS_TOGGLE && hits[hi].target_index == 10 { has_row10 = true; }
   }
   #assert has_row7 && has_row10;
+  // Wave A (#15159): Plugins modal keeps Band-0 workspace rendered behind Band-1 frosted overlay
+  b0_slabs := 0;
+  b1_slabs := 0;
+  b1_frost := 0;
+  b0_runs := 0;
+  b1_runs := 0;
+  for si: 0..<cast(int)cur[0].slab_count {
+    if slabs[si].extra.w >= 128.5 { b1_frost = b1_frost + 1; b1_slabs = b1_slabs + 1; }
+    else if slabs[si].extra.w >= 127.5 { b1_slabs = b1_slabs + 1; }
+    else { b0_slabs = b0_slabs + 1; }
+  }
+  for ri: 0..<cast(int)cur[0].text_run_count {
+    if (runs[ri].flags & UI3D_RUN_FLAG_OVERLAY) != 0 { b1_runs = b1_runs + 1; }
+    else { b0_runs = b0_runs + 1; }
+  }
+  #assert b0_slabs >= 5 && b1_slabs >= 5 && b1_frost >= 2 && b0_runs >= 2 && b1_runs >= 2;
   st[0].active_modal = UI3D_MODAL_NONE;
 
   // 2. Workbench screen (>= 35 slabs, >= 10 a11y nodes)

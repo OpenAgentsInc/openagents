@@ -9,6 +9,7 @@
 #load "@coax/gpu/shader.coax";
 #load "@coax/ui_core/backend/gpu.coax";
 #load "@coax/ui3d/camera.coax";
+#load "sdf.coax";
 
 BackdropVaryings :: struct {
   pos: V4;
@@ -212,10 +213,9 @@ hb_eval_backdrop :: (uv_in: V2, g: ThemeGpuGlobals) -> V4 #pure {
   vig_mul := lerp_f32(1.0, 0.62 + 0.38 * vig, 1.0 - is_darklit * 0.55);
   col = v3_scale(col, vig_mul);
 
-  // Subtle 8-bit anti-banding dither (static seed under reducedMotion)
-  dither_seed := ifx reduced >= 0.5 then 0.0 else hb_fract(raw_time);
-  dither := (hb_hash21(v2(px_pt.x + dither_seed, px_pt.y + dither_seed)) - 0.5) / 255.0;
-  out_rgb := hb_v3_clamp01(v3(col.x + dither, col.y + dither, col.z + dither));
+  // Linear-space sRGB-derivative-scaled Jimenez IGN anti-banding dither (#15159 Wave A)
+  dithered := sdf_ign_dither_srgb(px_pt, v4(saturate_f32(col.x), saturate_f32(col.y), saturate_f32(col.z), 1.0));
+  out_rgb := hb_v3_clamp01(dithered);
   return v4(out_rgb.x, out_rgb.y, out_rgb.z, 1.0);
 }
 

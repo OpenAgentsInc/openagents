@@ -10,6 +10,7 @@
 #load "@coax/gpu/shader.coax";
 #load "@coax/ui_core/backend/gpu.coax";
 #load "@coax/ui3d/camera.coax";
+#load "sdf.coax";
 
 HudSlabVaryings :: struct {
   pos: V4;
@@ -522,8 +523,9 @@ hs_eval_kind11_subsys :: (lp: V2, half_sz: V2, fill_col: V3, accent_col: V3, acc
 // ---- Kind 12: Psionic x UNN Switchglass Deck ----
 
 hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round: f32, aa_base: f32, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, ink_col: V3, ground_col: V3, inst: Ui3dInstance) -> V4 #pure {
-  // Optional vertical scroll fade scrim: extra.w >= 0.5 (1.0 = top-to-bottom, 2.0 = bottom-to-top)
-  if inst.extra.w >= 0.5 {
+  // Optional vertical scroll fade scrim: extra.w in [0.5, 2.5) (1.0 = top-to-bottom, 2.0 = bottom-to-top)
+  // Band-1 overlay tags (>= 128.0) pass straight through to Switchglass rendering (#15159 Wave A).
+  if inst.extra.w >= 0.5 && inst.extra.w < 2.5 {
     uv_y := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
     grad: f32 = ifx inst.extra.w > 1.5 then uv_y else (1.0 - uv_y);
     a := (1.0 - smoothstep_f32(-aa_base, aa_base, d_round)) * fill_a * (grad * grad);
@@ -579,11 +581,12 @@ hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round
   shadow_blur := max_f32(inst.params.y, 0.0);
   shadow_a: f32 = 0.0;
   if shadow_blur > 0.5 {
-    sp := v2(lp.x, lp.y - shadow_blur * 0.28);
-    ds: f32 = ifx chamfer_cut > 0.5
-      then hs_sd_chamfer_box(sp, half_sz, chamfer_cut)
-      else hs_sd_round_box(sp, v2(half_sz.x - radius, half_sz.y - radius), radius);
-    shadow_a = exp(-max_f32(ds, 0.0) / max_f32(shadow_blur * 0.40, 1.0)) * (1.0 - fill_mask) * 0.46 * fill_a;
+    // Analytical Wallace poly_erf + 3-point Gauss-Hermite rounded drop shadow (#15159 Wave A)
+    sp := v2(lp.x, lp.y - shadow_blur * 0.24);
+    sigma := max_f32(shadow_blur * 0.45, 1.0);
+    sharp_flag: u32 = ifx hud_mode >= 0.5 && hud_mode < 1.5 then 1 else 0;
+    sh_rad: f32 = ifx chamfer_cut > 0.5 then chamfer_cut else radius;
+    shadow_a = sdf_shadow_rounded_box(sp, half_sz, sh_rad, sigma, sharp_flag) * (1.0 - fill_mask) * 0.52 * fill_a;
   }
 
   // Z-elevation outer cyan bloom
@@ -1114,7 +1117,8 @@ hs_eval_fragment :: (pt: V2, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure
   lp := v2_sub(pt, center);
   radius := clamp_f32(inst.params.x, 0.0, min_f32(half_sz.x, half_sz.y));
 
-  d_round := hs_sd_round_box(lp, v2(half_sz.x - radius, half_sz.y - radius), radius);
+  // Continuous Apple squircle SDF blending smoothly to circular pills (#15159 Wave A)
+  d_round := sdf_rrect_squircle(lp, half_sz, radius, 1);
   d := d_round;
   if kind < 0.5 {
     ch := min_f32(radius * 0.68, 9.0);
@@ -1231,7 +1235,8 @@ hud_slab_fs :: (
     gpu_discard();
     return v4(0.0, 0.0, 0.0, 0.0);
   }
-  return out;
+  dith := sdf_ign_dither_srgb(v2(vin.uv.x, vin.uv.y), out);
+  return v4(dith.x, dith.y, dith.z, out.w);
 }
 
 #test "hud_slab ABI sizes, hs_atan2 quadrants, vertex projection, and key kinds evaluate cleanly" {
@@ -1307,6 +1312,22 @@ hud_slab_fs :: (
   // Kind 15 Plus icon center (70, 70) is visible
   k15_plus := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(70.0, 70.0, 3.0, 15.0) }, g[..], insts[..]);
   #assert k15_plus.w > 0.5;
+
+  // Wave A (#15159): Band-1 frosted overlay tag (extra.w = 129.0) renders full Switchglass + Wallace drop shadow
+  ov := [1]Ui3dInstance.[
+    Ui3dInstance.{
+      rect = v4(80.0, 80.0, 240.0, 96.0),
+      clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+      fill_color = v4(0.03, 0.05, 0.09, 0.88),
+      accent_color = g[0].accent_tint,
+      params = v4(12.0, 18.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.90, 129.0)
+    }
+  ];
+  ov_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 128.0, 0.0, 12.0) }, g[..], ov[..]);
+  ov_shadow := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 182.0, 0.0, 12.0) }, g[..], ov[..]);
+  #assert ov_in.w > 0.80 && ov_in.x <= ov_in.w && ov_in.y <= ov_in.w && ov_in.z <= ov_in.w;
+  #assert ov_shadow.w > 0.01 && ov_shadow.w < 0.60;
 }
 
 #forall "hs_eval_fragment is NaN-free and premultiplied RGBA stays in [0..1] across ALL kinds 0..15 and all 3 themes" kind_i: 0..<16, theme_i: 0..<3, ex_i: 0..<4, px_i: 0..<3 {

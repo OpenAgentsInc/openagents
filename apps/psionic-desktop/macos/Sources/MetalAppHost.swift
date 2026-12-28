@@ -41,6 +41,14 @@ private struct GlyphQuadGpu {
     var clipRect: SIMD4<Float>
 }
 
+private struct HudFrostQuadGpu {
+    var rect: SIMD4<Float>
+    var radii: SIMD4<Float>
+    var clipRect: SIMD4<Float>
+    var tint: SIMD4<Float>
+    var params: SIMD4<Float>
+}
+
 @MainActor
 final class CoaxMetalRenderer {
     let device: MTLDevice
@@ -56,6 +64,10 @@ final class CoaxMetalRenderer {
     let glyphPipeline: MTLRenderPipelineState
     let slabBuffer: MTLBuffer
     let glyphBuffer: MTLBuffer
+    let frostBuffer: MTLBuffer
+    private var frostBackdropTex: MTLTexture?
+    private var frostSampler: MTLSamplerState?
+    private var rawSlabsScratch: [cui3d_core_instance_t]
     let loadedPrecompiledMetallib: Bool
     let state: OpaquePointer
 
@@ -77,7 +89,11 @@ final class CoaxMetalRenderer {
     var effectsBuf: [cui3d_host_effect_t]
 
     private(set) var lastSlabCount: Int = 0
+    private(set) var lastBand0SlabCount: Int = 0
+    private(set) var lastBand1SlabCount: Int = 0
     private(set) var lastGlyphCount: Int = 0
+    private(set) var lastBand1GlyphCount: Int = 0
+    private(set) var lastFrostCount: Int = 0
     private(set) var lastA11yCount: Int = 0
     private(set) var lastViewportPt = SIMD2<Float>(1280, 840)
 
@@ -86,6 +102,7 @@ final class CoaxMetalRenderer {
         precondition(MemoryLayout<cui3d_theme_globals_t>.stride == 192)
         precondition(MemoryLayout<cui3d_core_instance_t>.stride == 96)
         precondition(MemoryLayout<GlyphQuadGpu>.stride == 64)
+        precondition(MemoryLayout<HudFrostQuadGpu>.stride == 80)
 
         let tM0 = monotonicNs()
         guard let dev = device, let queue = dev.makeCommandQueue() else { return nil }
@@ -116,6 +133,7 @@ final class CoaxMetalRenderer {
         let tA1 = monotonicNs()
         guard let sBuf = dev.makeBuffer(length: 2048 * MemoryLayout<cui3d_core_instance_t>.stride, options: .storageModeShared),
               let gBuf = dev.makeBuffer(length: 8192 * MemoryLayout<GlyphQuadGpu>.stride, options: .storageModeShared),
+              let fBuf = dev.makeBuffer(length: 8 * MemoryLayout<HudFrostQuadGpu>.stride, options: .storageModeShared),
               let st = cui3d_app_state_alloc()
         else { return nil }
 
@@ -130,6 +148,15 @@ final class CoaxMetalRenderer {
         self.glyphPipeline = glPSO
         self.slabBuffer = sBuf
         self.glyphBuffer = gBuf
+        self.frostBuffer = fBuf
+        self.frostBackdropTex = nil
+        let smpD = MTLSamplerDescriptor()
+        smpD.minFilter = .linear
+        smpD.magFilter = .linear
+        smpD.sAddressMode = .clampToEdge
+        smpD.tAddressMode = .clampToEdge
+        self.frostSampler = dev.makeSamplerState(descriptor: smpD)
+        self.rawSlabsScratch = Array(repeating: cui3d_core_instance_t(), count: 2048)
         self.loadedPrecompiledMetallib = slPre && glPre
         self.state = st
         self.textRuns = Array(repeating: cui3d_text_run_t(), count: 1024)
@@ -283,53 +310,98 @@ final class CoaxMetalRenderer {
         }
         lastViewportPt = SIMD2<Float>(vw, vh)
 
-        let slabPtr = slabBuffer.contents().bindMemory(to: cui3d_core_instance_t.self, capacity: maxSlabs)
         let atlasCtx = Unmanaged.passUnretained(atlas).toOpaque()
-        cui3d_app_render(
-            state, dt, measureUtf8Callback, atlasCtx,
-            &cursors, &slabHeader, slabPtr, maxSlabs,
-            &textRuns, maxRuns, &hitRects, maxHits,
-            &a11yNodes, maxHits, &utf8Buf, maxUtf8, &airlockRect
-        )
+        rawSlabsScratch.withUnsafeMutableBufferPointer { rawBuf in
+            cui3d_app_render(
+                state, dt, measureUtf8Callback, atlasCtx,
+                &cursors, &slabHeader, rawBuf.baseAddress, maxSlabs,
+                &textRuns, maxRuns, &hitRects, maxHits,
+                &a11yNodes, maxHits, &utf8Buf, maxUtf8, &airlockRect
+            )
+        }
 
         let slabCount = min(Int(cursors.slab_count), maxSlabs)
         let runCount = min(Int(cursors.text_run_count), maxRuns)
         let utf8Used = min(Int(cursors.utf8_bytes_used), maxUtf8)
 
-        // Rasterize Coax `Ui3dTextRun[]` -> `GlyphQuadGpu[]` via CoreText R8 atlas
-        let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphQuadGpu.self, capacity: maxGlyphs)
-        var gCount = 0
-        for ri in 0..<runCount {
-            let run = textRuns[ri]
-            let off = Int(run.utf8_offset)
-            let len = Int(run.utf8_len)
-            guard off >= 0 && len > 0 && off + len <= utf8Used else { continue }
-            let style = Cui3dGlyphAtlas.Style(rawValue: Int(run.style_id)) ?? .sansBody
-            let str = String(decoding: utf8Buf[off..<(off + len)], as: UTF8.self)
-            var penX = run.x_pt
-            let baseY = run.baseline_y_pt
-            let color = SIMD4<Float>(run.color.x, run.color.y, run.color.z, run.color.w)
-            let clip = SIMD4<Float>(run.clip_rect.x, run.clip_rect.y, run.clip_rect.z, run.clip_rect.w)
-            for scalar in str.unicodeScalars {
-                if gCount >= maxGlyphs { break }
-                let e = atlas.entry(for: scalar, style: style)
-                if e.sizePt.x > 0.1 && e.sizePt.y > 0.1 {
-                    let gx = penX + e.bearingPt.x
-                    let gy = baseY - e.bearingPt.y
-                    glyphPtr[gCount] = GlyphQuadGpu(
-                        dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
-                        uvRect: e.uvRect,
-                        color: color,
-                        clipRect: clip
+        // Wave A (#15159): Partition slabs into 2 ascending DrawBands (Band 0 workspace, Band 1 overlays)
+        // and collect <= 8 QUAD_FROST eligible backdrop-blur quads (extra.w >= 128.5).
+        let slabPtr = slabBuffer.contents().bindMemory(to: cui3d_core_instance_t.self, capacity: maxSlabs)
+        let frostPtr = frostBuffer.contents().bindMemory(to: HudFrostQuadGpu.self, capacity: 8)
+        var b0Slabs = 0
+        for si in 0..<slabCount {
+            if rawSlabsScratch[si].extra.w < 127.5 {
+                slabPtr[b0Slabs] = rawSlabsScratch[si]
+                b0Slabs += 1
+            }
+        }
+        var b1Slabs = 0
+        var frostCount = 0
+        for si in 0..<slabCount {
+            let inst = rawSlabsScratch[si]
+            if inst.extra.w >= 127.5 {
+                slabPtr[b0Slabs + b1Slabs] = inst
+                b1Slabs += 1
+                if inst.extra.w >= 128.5 && frostCount < 8 && inst.rect.z >= 1.0 && inst.rect.w >= 1.0 && inst.fill_color.w < 0.996 {
+                    let r = max(0.0, min(inst.params.x, min(inst.rect.z, inst.rect.w) * 0.5))
+                    frostPtr[frostCount] = HudFrostQuadGpu(
+                        rect: SIMD4<Float>(inst.rect.x, inst.rect.y, inst.rect.z, inst.rect.w),
+                        radii: SIMD4<Float>(r, r, r, r),
+                        clipRect: SIMD4<Float>(inst.clip_rect.x, inst.clip_rect.y, inst.clip_rect.z, inst.clip_rect.w),
+                        tint: SIMD4<Float>(inst.fill_color.x, inst.fill_color.y, inst.fill_color.z, min(max(inst.fill_color.w * 0.42, 0.16), 0.55)),
+                        params: SIMD4<Float>(2.0, 1.5, 6.0, 1.0)
                     )
-                    gCount += 1
+                    frostCount += 1
                 }
-                penX += e.advancePt
             }
         }
 
+        // Rasterize Coax `Ui3dTextRun[]` -> Band-0 & Band-1 `GlyphQuadGpu[]` via CoreText R8 atlas
+        let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphQuadGpu.self, capacity: maxGlyphs)
+        var gCount = 0
+        func rasterizeRuns(overlayBand: Bool) -> Int {
+            let start = gCount
+            for ri in 0..<runCount {
+                let run = textRuns[ri]
+                let isOverlay = (run.flags & 256) != 0
+                if isOverlay != overlayBand { continue }
+                let off = Int(run.utf8_offset)
+                let len = Int(run.utf8_len)
+                guard off >= 0 && len > 0 && off + len <= utf8Used else { continue }
+                let style = Cui3dGlyphAtlas.Style(rawValue: Int(run.style_id)) ?? .sansBody
+                let str = String(decoding: utf8Buf[off..<(off + len)], as: UTF8.self)
+                var penX = run.x_pt
+                let baseY = run.baseline_y_pt
+                let color = SIMD4<Float>(run.color.x, run.color.y, run.color.z, run.color.w)
+                let clip = SIMD4<Float>(run.clip_rect.x, run.clip_rect.y, run.clip_rect.z, run.clip_rect.w)
+                for scalar in str.unicodeScalars {
+                    if gCount >= maxGlyphs { break }
+                    let e = atlas.entry(for: scalar, style: style)
+                    if e.sizePt.x > 0.1 && e.sizePt.y > 0.1 {
+                        let gx = penX + e.bearingPt.x
+                        let gy = baseY - e.bearingPt.y
+                        glyphPtr[gCount] = GlyphQuadGpu(
+                            dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                            uvRect: e.uvRect,
+                            color: color,
+                            clipRect: clip
+                        )
+                        gCount += 1
+                    }
+                    penX += e.advancePt
+                }
+            }
+            return gCount - start
+        }
+        let b0Glyphs = rasterizeRuns(overlayBand: false)
+        let b1Glyphs = rasterizeRuns(overlayBand: true)
+
         lastSlabCount = slabCount
+        lastBand0SlabCount = b0Slabs
+        lastBand1SlabCount = b1Slabs
         lastGlyphCount = gCount
+        lastBand1GlyphCount = b1Glyphs
+        lastFrostCount = frostCount
         lastA11yCount = Int(cursors.a11y_count)
 
         let snap = cui3d_app_get_snapshot(state)
@@ -343,13 +415,18 @@ final class CoaxMetalRenderer {
             globals.canvas_ground = cui3d_v4_t(x: unnPal.window.x, y: unnPal.window.y, z: unnPal.window.z, w: unnPal.window.w)
         }
         var bgLen = SIMD4<UInt32>(1, 0, 0, 0)
-        var slLen = SIMD4<UInt32>(1, UInt32(max(slabCount, 1)), 0, 0)
-        var glLen = SIMD4<UInt32>(1, UInt32(max(gCount, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
+        var b0SlLen = SIMD4<UInt32>(1, UInt32(max(b0Slabs, 1)), 0, 0)
+        var b0GlLen = SIMD4<UInt32>(1, UInt32(max(b0Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
+        var b1SlLen = SIMD4<UInt32>(1, UInt32(max(b1Slabs, 1)), 0, 0)
+        var b1GlLen = SIMD4<UInt32>(1, UInt32(max(b1Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
+        var frLen = SIMD4<UInt32>(1, UInt32(max(frostCount, 1)), 0, 0)
         let gSize = MemoryLayout<cui3d_theme_globals_t>.stride
         let lSize = MemoryLayout<SIMD4<UInt32>>.stride
+        let slabStride = MemoryLayout<cui3d_core_instance_t>.stride
+        let glyphStride = MemoryLayout<GlyphQuadGpu>.stride
 
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else { return }
-        // Pass 1: Coax hud_backdrop (skipped on Psionic Minimal Chat where TBDR clear already fills #000000 obsidian ground)
+        // Band 0 Pass 1: Coax hud_backdrop (skipped on Psionic Minimal Chat where TBDR clear fills #000000 ground)
         if !(snap.screen == CUI3D_APP_SCREEN_MINIMAL_CHAT && snap.theme_code == 2),
            let bgPSO = ensureBgPipeline()
         {
@@ -361,31 +438,111 @@ final class CoaxMetalRenderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
 
-        // Pass 2: Coax hud_slab (single instanced draw)
-        if slabCount > 0 {
+        // Band 0 Pass 2: Workspace slabs
+        if b0Slabs > 0 {
             enc.setRenderPipelineState(slabPipeline)
             enc.setVertexBytes(&globals, length: gSize, index: 0)
             enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
-            enc.setVertexBytes(&slLen, length: lSize, index: 29)
+            enc.setVertexBytes(&b0SlLen, length: lSize, index: 29)
             enc.setFragmentBytes(&globals, length: gSize, index: 0)
             enc.setFragmentBuffer(slabBuffer, offset: 0, index: 1)
-            enc.setFragmentBytes(&slLen, length: lSize, index: 29)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: slabCount)
+            enc.setFragmentBytes(&b0SlLen, length: lSize, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b0Slabs)
         }
 
-        // Pass 3: Coax hud_glyph (single instanced draw sampling R8 atlas)
-        if gCount > 0 {
+        // Band 0 Pass 3: Workspace glyphs
+        if b0Glyphs > 0 {
             enc.setRenderPipelineState(glyphPipeline)
             enc.setVertexBytes(&globals, length: gSize, index: 0)
             enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
-            enc.setVertexBytes(&glLen, length: lSize, index: 29)
+            enc.setVertexBytes(&b0GlLen, length: lSize, index: 29)
             enc.setFragmentBytes(&globals, length: gSize, index: 0)
             enc.setFragmentBuffer(glyphBuffer, offset: 0, index: 1)
             enc.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
-            enc.setFragmentBytes(&glLen, length: lSize, index: 29)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
+            enc.setFragmentBytes(&b0GlLen, length: lSize, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b0Glyphs)
         }
-        enc.endEncoding()
+
+        // Band 1: Optional GPU-blitted QUAD_FROST backdrop blur + Band-1 overlay slabs & glyphs
+        if frostCount > 0,
+           let colorTex = passDescriptor.colorAttachments[0].texture,
+           let frostPSO = ensureFrostPipeline(),
+           let smp = frostSampler
+        {
+            enc.endEncoding()
+            if frostBackdropTex == nil || frostBackdropTex!.width != colorTex.width || frostBackdropTex!.height != colorTex.height || frostBackdropTex!.pixelFormat != colorTex.pixelFormat {
+                let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorTex.pixelFormat, width: colorTex.width, height: colorTex.height, mipmapped: false)
+                td.usage = [.shaderRead]
+                td.storageMode = .private
+                frostBackdropTex = device.makeTexture(descriptor: td)
+            }
+            if let snapTex = frostBackdropTex, let blit = commandBuffer.makeBlitCommandEncoder() {
+                blit.copy(from: colorTex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: colorTex.width, height: colorTex.height, depth: 1), to: snapTex, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                blit.endEncoding()
+            }
+            let rpd1 = MTLRenderPassDescriptor()
+            rpd1.colorAttachments[0].texture = colorTex
+            rpd1.colorAttachments[0].loadAction = .load
+            rpd1.colorAttachments[0].storeAction = .store
+            guard let enc1 = commandBuffer.makeRenderCommandEncoder(descriptor: rpd1) else { return }
+            if let snapTex = frostBackdropTex {
+                enc1.setRenderPipelineState(frostPSO)
+                enc1.setVertexBytes(&globals, length: gSize, index: 0)
+                enc1.setVertexBuffer(frostBuffer, offset: 0, index: 1)
+                enc1.setVertexBytes(&frLen, length: lSize, index: 29)
+                enc1.setFragmentBytes(&globals, length: gSize, index: 0)
+                enc1.setFragmentBuffer(frostBuffer, offset: 0, index: 1)
+                enc1.setFragmentTexture(snapTex, index: 0)
+                enc1.setFragmentSamplerState(smp, index: 0)
+                enc1.setFragmentBytes(&frLen, length: lSize, index: 29)
+                enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: frostCount)
+            }
+            if b1Slabs > 0 {
+                enc1.setRenderPipelineState(slabPipeline)
+                enc1.setVertexBytes(&globals, length: gSize, index: 0)
+                enc1.setVertexBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc1.setVertexBytes(&b1SlLen, length: lSize, index: 29)
+                enc1.setFragmentBytes(&globals, length: gSize, index: 0)
+                enc1.setFragmentBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc1.setFragmentBytes(&b1SlLen, length: lSize, index: 29)
+                enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Slabs)
+            }
+            if b1Glyphs > 0 {
+                enc1.setRenderPipelineState(glyphPipeline)
+                enc1.setVertexBytes(&globals, length: gSize, index: 0)
+                enc1.setVertexBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
+                enc1.setVertexBytes(&b1GlLen, length: lSize, index: 29)
+                enc1.setFragmentBytes(&globals, length: gSize, index: 0)
+                enc1.setFragmentBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
+                enc1.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+                enc1.setFragmentBytes(&b1GlLen, length: lSize, index: 29)
+                enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Glyphs)
+            }
+            enc1.endEncoding()
+        } else {
+            if b1Slabs > 0 {
+                enc.setRenderPipelineState(slabPipeline)
+                enc.setVertexBytes(&globals, length: gSize, index: 0)
+                enc.setVertexBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc.setVertexBytes(&b1SlLen, length: lSize, index: 29)
+                enc.setFragmentBytes(&globals, length: gSize, index: 0)
+                enc.setFragmentBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc.setFragmentBytes(&b1SlLen, length: lSize, index: 29)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Slabs)
+            }
+            if b1Glyphs > 0 {
+                enc.setRenderPipelineState(glyphPipeline)
+                enc.setVertexBytes(&globals, length: gSize, index: 0)
+                enc.setVertexBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
+                enc.setVertexBytes(&b1GlLen, length: lSize, index: 29)
+                enc.setFragmentBytes(&globals, length: gSize, index: 0)
+                enc.setFragmentBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
+                enc.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+                enc.setFragmentBytes(&b1GlLen, length: lSize, index: 29)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Glyphs)
+            }
+            enc.endEncoding()
+        }
     }
 
     func renderOffscreen(viewportPt: CGSize = CGSize(width: 1280, height: 840), dpr: CGFloat = 2.0, frames: Int = 2) -> (rawBGRA: [UInt8], wPx: Int, hPx: Int, cpuMs: Double, gpuMs: Double)? {
@@ -463,6 +620,7 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
         self.effects = effects
         super.init(frame: frame, device: renderer.device)
         self.colorPixelFormat = .bgra8Unorm
+        self.framebufferOnly = false
         self.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         self.preferredFramesPerSecond = 60
         self.enableSetNeedsDisplay = false
@@ -712,11 +870,20 @@ private func runSelfTest(args: [String]) -> Int32 {
 
     let slabV2PlanesOk = r.ensureStrokePipeline() != nil && r.ensureTriPipeline() != nil && r.ensureImagePipeline() != nil
     let frostShaderOk = r.ensureFrostPipeline() != nil
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk
+    // Wave A (#15159): Verify live 2-layer DrawBands + QUAD_FROST blur on Command Palette overlay over live workspace
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0)
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let drawBandsOk = r.lastBand0SlabCount > 0 && r.lastBand1SlabCount > 0 && r.lastBand1GlyphCount > 0
+    let liveFrostOk = r.lastFrostCount > 0 && r.lastFrostCount <= 8
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk
     let receipt: [String: Any] = [
         "ok": ok,
         "slabV2PlanesVerified": slabV2PlanesOk,
         "frostShaderVerified": frostShaderOk,
+        "drawBandsVerified": drawBandsOk,
+        "liveFrostPassVerified": liveFrostOk,
         "metalDeviceName": r.device.name,
         "initialDefaultTheme": "psionic",
         "initialDefaultPermissionMode": "bypassPermissions",
