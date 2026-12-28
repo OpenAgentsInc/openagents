@@ -1398,6 +1398,8 @@ export class ZeratulTurnController {
         })
         if (agyProbe) {
           neuralAgyProbs = agyProbe.probabilities
+          self.routeMs += agyProbe.latencyMs
+          self.zealotCalls += 1
         }
       }
 

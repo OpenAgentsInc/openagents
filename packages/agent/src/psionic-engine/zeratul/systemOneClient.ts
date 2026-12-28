@@ -92,6 +92,7 @@ const FlexibleZealotProbeJson = Schema.fromJsonString(FlexibleZealotProbeSchema)
 
 const ZealotCartridgeResponseSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
+  cartridge: Schema.optionalKey(Schema.String),
   cartridge_id: Schema.optionalKey(Schema.String),
   latency_ms: Schema.optionalKey(Schema.Number),
   label: Schema.optionalKey(Schema.String),
@@ -121,6 +122,8 @@ const ZealotCartridgeResponseSchema = Schema.Struct({
 })
 const ZealotCartridgeResponseJson = Schema.fromJsonString(ZealotCartridgeResponseSchema)
 
+const CARTRIDGE_MOUNT_CACHE_TTL_MS = 60_000
+
 const cartridgeEndpointSupportCache = new Map<
   string,
   {
@@ -129,6 +132,10 @@ const cartridgeEndpointSupportCache = new Map<
     readonly mountedCartridges?: ReadonlyArray<string> | undefined
   }
 >()
+
+export function clearCartridgeEndpointSupportCacheForTests(): void {
+  cartridgeEndpointSupportCache.clear()
+}
 
 const ZealotHealthCartridgesJson = Schema.fromJsonString(
   Schema.Struct({
@@ -362,11 +369,16 @@ async function invokeCartridgeEndpointIfSupported(
   if (endpoint.source === "local" && !isStrictLoopbackUrl(root)) {
     return undefined
   }
+  const nowMs = Date.now()
   let cached = cartridgeEndpointSupportCache.get(root)
-  if (cached && !cached.supported && Date.now() - cached.checkedAtMs < 30_000) {
+  if (cached && !cached.supported && nowMs - cached.checkedAtMs < 30_000) {
     return undefined
   }
-  if (!cached || cached.mountedCartridges === undefined) {
+  if (
+    !cached ||
+    cached.mountedCartridges === undefined ||
+    nowMs - cached.checkedAtMs >= CARTRIDGE_MOUNT_CACHE_TTL_MS
+  ) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 300)
     timer.unref?.()
@@ -577,6 +589,36 @@ export interface DayToDayAgyRouteProbeResult {
   readonly latencyMs: number
 }
 
+export function formatDayToDayAgyRouteText(rawPrompt: string, maxChars = 1_500): string {
+  const cap = Math.max(64, Math.min(2_048, Math.floor(maxChars)))
+  let text = rawPrompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim()
+  const snapIdx = text.indexOf("[Step-0 Container Snapshot]")
+  if (snapIdx >= 0) {
+    text = text.slice(0, snapIdx).trim()
+  }
+  const taskIdx = text.indexOf("Task Instruction:")
+  if (taskIdx >= 0) {
+    text = text.slice(taskIdx + "Task Instruction:".length).trim()
+  } else {
+    text = text
+      .split(/\r?\n/)
+      .filter((line) => {
+        const trimmed = line.trim()
+        return !ROUTE_HARNESS_BOILERPLATE_PREFIXES.some((p) => trimmed.startsWith(p))
+      })
+      .join("\n")
+      .trim()
+  }
+  text = text
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+  if (text.length === 0) {
+    text = rawPrompt.replace(/\s+/g, " ").trim()
+  }
+  return text.slice(0, cap)
+}
+
 /**
  * Probes `oa.zealot.route-agy.v2` on local `:8094` when mounted, returning 4-way
  * neural routing probabilities (`S1_LOCAL_FAST`, `S1_SURVEY_THEN_S2_NEON`,
@@ -596,24 +638,22 @@ export function triageDayToDayAgyRouteEffect(input: {
     const cached = cartridgeEndpointSupportCache.get(root)
     if (
       cached?.mountedCartridges &&
+      Date.now() - cached.checkedAtMs < CARTRIDGE_MOUNT_CACHE_TTL_MS &&
       !cached.mountedCartridges.some((id) => id.startsWith("oa.zealot.route-agy"))
     ) {
       return undefined
     }
-    const stateText = formatCompactRouteEnvelope({
-      prompt: input.prompt,
-      workingMemorySummary: input.workingMemorySummary
-    })
+    const agyText = formatDayToDayAgyRouteText(input.prompt, 1_500)
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
         input.endpoint,
         "oa.zealot.route-agy.v2",
-        { text: stateText },
+        { text: agyText, superpose: false },
         fetchImpl,
         350
       )
     )
-    if (!cartHit || !cartHit.parsed.probabilities) return undefined
+    if (!cartHit || cartHit.parsed.ok === false || !cartHit.parsed.probabilities) return undefined
     const probs = cartHit.parsed.probabilities
     const has4Way =
       probs["S1_LOCAL_FAST"] !== undefined ||
@@ -622,7 +662,8 @@ export function triageDayToDayAgyRouteEffect(input: {
       probs["S2_MULTI_WORKTREE_EPIC"] !== undefined
     if (!has4Way) return undefined
     return {
-      cartridgeId: cartHit.parsed.cartridge_id ?? "oa.zealot.route-agy.v2",
+      cartridgeId:
+        cartHit.parsed.cartridge ?? cartHit.parsed.cartridge_id ?? "oa.zealot.route-agy.v2",
       probabilities: probs,
       topLabel: (cartHit.parsed.label ?? cartHit.parsed.verdict ?? "S1_SURVEY_THEN_S2_NEON").toUpperCase(),
       latencyMs: cartHit.latencyMs

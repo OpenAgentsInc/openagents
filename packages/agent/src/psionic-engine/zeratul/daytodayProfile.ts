@@ -210,7 +210,15 @@ export function loadDayToDayProfileSettings(
   const candidateDirs = [
     ...(opts.profilesDir ? [opts.profilesDir] : []),
     path.resolve(process.cwd(), "apps/psionic-code/plugins/first-party/oa-daytoday-dev/profiles"),
-    path.resolve(process.cwd(), "plugins/first-party/oa-daytoday-dev/profiles")
+    path.resolve(process.cwd(), "plugins/first-party/oa-daytoday-dev/profiles"),
+    ...(typeof import.meta.dirname === "string"
+      ? [
+          path.resolve(
+            import.meta.dirname,
+            "../../../../../apps/psionic-code/plugins/first-party/oa-daytoday-dev/profiles"
+          )
+        ]
+      : [])
   ]
   for (const dir of candidateDirs) {
     const filePath = path.join(dir, `${normalized}.json`)
@@ -235,7 +243,7 @@ export interface DayToDayNeuralGatingDecision {
   readonly label4Way: DayToDay4WayLabel
   readonly pS2: number
   readonly shouldEscalateS2: boolean
-  readonly source: "neural_reanchor" | "deterministic_fallback" | "budget_hard_stop"
+  readonly source: "zealot_neural" | "deterministic_fallback" | "budget_hard_stop"
 }
 
 /**
@@ -302,7 +310,7 @@ export function evaluateDayToDayProfileGate(input: {
           label4Way: "S1_LOCAL_FAST",
           pS2: Number(pS2.toFixed(4)),
           shouldEscalateS2: false,
-          source: "neural_reanchor"
+          source: "zealot_neural"
         }
       }
       const escalationClass =
@@ -316,7 +324,7 @@ export function evaluateDayToDayProfileGate(input: {
         label4Way: chosen,
         pS2: Number(pS2.toFixed(4)),
         shouldEscalateS2: true,
-        source: "neural_reanchor"
+        source: "zealot_neural"
       }
     }
   }

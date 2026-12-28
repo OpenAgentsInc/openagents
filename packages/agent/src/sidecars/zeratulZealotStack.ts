@@ -770,6 +770,45 @@ export async function downloadZealotSystemOneStack(opts: {
   return inspectZeratulZealotStackOnDisk({ homeDir, env });
 }
 
+export function buildZealotGateSpawnArgs(opts: {
+  readonly disk: ZeratulZealotDiskInspection;
+  readonly port: number;
+}): { readonly cartridgesDir: string; readonly spawnArgs: readonly string[] } {
+  const cartridgesDir =
+    opts.disk.cartridgesDir ??
+    (opts.disk.cartridges.length > 0
+      ? path.dirname(opts.disk.cartridges[0]!.path)
+      : path.join(opts.disk.modelDir, "cartridges-v2"));
+
+  const explicitCartridges = [
+    ...opts.disk.cartridges.slice(0, 8),
+    ...(opts.disk.routeAgyCartridge?.verified &&
+    !opts.disk.cartridges.some((c) => c.id === opts.disk.routeAgyCartridge?.id)
+      ? [opts.disk.routeAgyCartridge]
+      : []),
+  ];
+  const explicitCartridgeArgs = explicitCartridges.flatMap((c) => ["--cartridge", c.path]);
+
+  const configCandidate = path.join(opts.disk.modelDir, "config.json");
+  const hasConfig = fs.existsSync(configCandidate);
+
+  const spawnArgs = [
+    "--model",
+    opts.disk.trunkPath!,
+    ...(hasConfig ? ["--config", configCandidate] : []),
+    ...(opts.disk.tokenizerPath ? ["--zbpe", opts.disk.tokenizerPath] : []),
+    "--cartridges-dir",
+    cartridgesDir,
+    ...explicitCartridgeArgs,
+    "--host",
+    LOOPBACK_IPV4,
+    "--port",
+    String(opts.port),
+  ];
+
+  return { cartridgesDir, spawnArgs };
+}
+
 async function spawnOrAttachZealotGateServer(opts: {
   readonly disk: ZeratulZealotDiskInspection;
   readonly homeDir: string;
@@ -820,32 +859,10 @@ async function spawnOrAttachZealotGateServer(opts: {
   const targetPort = portFree ? opts.preferredPort : await allocateFreeLoopbackPort();
   const targetBaseUrl = buildLoopbackZealotBaseUrl(targetPort);
 
-  const cartridgesDir =
-    opts.disk.cartridgesDir ??
-    (opts.disk.cartridges.length > 0
-      ? path.dirname(opts.disk.cartridges[0]!.path)
-      : path.join(opts.disk.modelDir, "cartridges-v2"));
-
-  const explicitCartridgeArgs = opts.disk.cartridges
-    .slice(0, 8)
-    .flatMap((c) => ["--cartridge", c.path]);
-
-  const configCandidate = path.join(opts.disk.modelDir, "config.json");
-  const hasConfig = fs.existsSync(configCandidate);
-
-  const spawnArgs = [
-    "--model",
-    opts.disk.trunkPath!,
-    ...(hasConfig ? ["--config", configCandidate] : []),
-    ...(opts.disk.tokenizerPath ? ["--zbpe", opts.disk.tokenizerPath] : []),
-    "--cartridges-dir",
-    cartridgesDir,
-    ...explicitCartridgeArgs,
-    "--host",
-    LOOPBACK_IPV4,
-    "--port",
-    String(targetPort),
-  ];
+  const { cartridgesDir, spawnArgs } = buildZealotGateSpawnArgs({
+    disk: opts.disk,
+    port: targetPort,
+  });
 
   registerManagedZealotExitHook();
   const child =
