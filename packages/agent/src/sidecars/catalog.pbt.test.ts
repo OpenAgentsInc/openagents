@@ -16,9 +16,13 @@ import {
   QWEN4_DFLASH2_CONFIG_COMPANION,
   QWEN4_MODEL_CATALOG,
   QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
+  DRAGOON_APPLY_300M_V43_2048CTX_SPEC,
   DRAGOON_COMPACT_300M_V6_2048CTX_SPEC,
+  DRAGOON_COMPACT_300M_V62_2048CTX_SPEC,
+  DRAGOON_EVAL_300M_V2_2048CTX_SPEC,
   ZEALOT_LARGE_350M_V5_SPEC,
-  ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS
+  ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS,
+  ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES
 } from "./catalog.ts"
 import {
   mcpServerNeedsAuth,
@@ -121,7 +125,7 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
 
   it("keeps Zealot-Large 350M v5 FeQ8 & Dragoon 2048ctx specs pinned with valid SHA-256 and quarantine flags", () => {
     const hex64 = /^[0-9a-f]{64}$/
-    expect(ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS).toHaveLength(6)
+    expect(ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS).toHaveLength(9)
     for (const spec of ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS) {
       expect(spec.tokenizerSha256).toMatch(hex64)
       expect(spec.shards.length).toBeGreaterThan(0)
@@ -136,6 +140,23 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
     expect(ZEALOT_LARGE_350M_V5_SPEC.name).toContain("ZQ8L0001")
     expect(DRAGOON_COMPACT_300M_V6_2048CTX_SPEC.id).toContain("experimental")
     expect(DRAGOON_COMPACT_300M_V6_2048CTX_SPEC.revision).toContain("quarantined")
+    expect(DRAGOON_COMPACT_300M_V62_2048CTX_SPEC.id).toContain("experimental")
+    expect(DRAGOON_COMPACT_300M_V62_2048CTX_SPEC.name).toContain("[QUARANTINED / EXPERIMENTAL]")
+    expect(DRAGOON_COMPACT_300M_V62_2048CTX_SPEC.revision).toContain("quarantined")
+    expect(DRAGOON_COMPACT_300M_V62_2048CTX_SPEC.shards[0]?.sha256).toBe(
+      "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157"
+    )
+    expect(DRAGOON_APPLY_300M_V43_2048CTX_SPEC.shards[0]?.sha256).toBe(
+      "f917f1400712b2d9e64cd6273150a58aafe58534e744d50e1e9910b6adb7c54b"
+    )
+    expect(DRAGOON_EVAL_300M_V2_2048CTX_SPEC.shards[0]?.sha256).toBe(
+      "ea7d468737891324c635af5bbd4ba04963d161c92232e3735d79041cdf283856"
+    )
+    expect(ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES).toHaveLength(8)
+    for (const c of ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES) {
+      expect(c.sha256).toMatch(hex64)
+      expect(c.expectedBytes).toBeGreaterThan(0)
+    }
   })
 
   it("keeps RECOMMENDED_LOCAL_MCP_CATALOG free of deprecated Linear SSE URLs", () => {

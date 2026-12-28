@@ -1,0 +1,263 @@
+{
+  "schemaVersion": "zealot.lane2.dragoon-eval-v2-bench.v1",
+  "generatedAt": "2026-12-28T10:47:08.325Z",
+  "dragoonHealth": {
+    "ok": true,
+    "status": "ok",
+    "service": "psionic-dragoon-serve",
+    "backend": "cuda-coax-dp4a-graph",
+    "ffnWidth": 1408,
+    "rssMb": 1081,
+    "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+    "tassadar": false,
+    "eval": true,
+    "models": {
+      "compact": {
+        "loaded": true,
+        "sha256": "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157"
+      },
+      "apply": {
+        "loaded": true,
+        "sha256": "f917f1400712b2d9e64cd6273150a58aafe58534e744d50e1e9910b6adb7c54b"
+      },
+      "tassadar": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "uiCmd": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "eval": {
+        "loaded": true,
+        "sha256": "ea7d468737891324c635af5bbd4ba04963d161c92232e3735d79041cdf283856"
+      }
+    }
+  },
+  "corpus": {
+    "atifSchemaVersion": "ATIF-v2.0",
+    "totalCorpusTrajectories": 71,
+    "trainSplitCount": 57,
+    "heldOutValidationCount": 14
+  },
+  "nonBlockingActiveTurn": {
+    "enqueuedCount": 14,
+    "totalSynchronousEnqueueWallMs": 0.107,
+    "p50ActiveTurnBlockingMs": 0.001,
+    "p99ActiveTurnBlockingMs": 0.012,
+    "maxActiveTurnBlockingMs": 0.033,
+    "backgroundDeferredConfirmed": true
+  },
+  "safetyAndSchemaGates": {
+    "invalidSchemaSkippedCleanly": true,
+    "allCh247BlindClean": true,
+    "allSecretsScrubbed": true
+  },
+  "synthesisAndVitestExecution": {
+    "ffnWidth": 1408,
+    "heldOutEvaluated": 14,
+    "synthesizedValidAstCount": 4,
+    "vitestPassedCount": 2,
+    "vitestPassRate": 0.1429,
+    "p50SynthesisLatencyMs": 2040.79,
+    "p50TokPerSec": 284.7,
+    "rows": [
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-115",
+        "turnNumber": 115,
+        "targetTestFile": "packages/ui/tests/darklit-inline-pair.test.ts",
+        "status": "passed",
+        "skipOrErrorReason": null,
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 1584.5,
+        "verificationLatencyMs": 542.7,
+        "tokPerSec": 409.6,
+        "testPassed": true,
+        "synthesizedDiffPreview": "diff --git a/packages/ui/tests/darklit-inline-pair.test.ts b/packages/ui/tests/darklit-inline-pair.test.ts\nindex 40b4f104b8..0039c1433e 100644\n--- a/packages/ui/tests/darklit-inline-pair.test.ts\n+++ b/packages/ui/tests/darklit-inline-pair.test.ts\n@@ -41,6 +41,28 @@ describe(\"InlinePair (#14429, COMPONENT-LIBRARY §4.2)\"",
+        "verificationOutputPreview": "RUN  v5.1.2 /workspace/work/oa-tw-lane2-dragoons/packages/ui\n\n ✓ tests/darklit-inline-pair.test.ts (5 tests) 10ms\n\n Test Files  1 passed (1)\n      Tests  5 passed (5)\n   Start at  04:46:32\n   Duration  287ms (import 91%, tests 5%, transform"
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-117",
+        "turnNumber": 117,
+        "targetTestFile": "apps/web/src/tests/ProjectsLiveStreamAndTeamReconcile.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "hunk_anchor_mismatch",
+        "activeTurnBlockingMs": 0.002,
+        "synthesisLatencyMs": 2609.98,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 270.3,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/ProjectsLiveStreamAndTeam.test.ts b/apps/web/src/tests/ProjectsLiveStreamAndTeam.test.ts\nindex 340a0c..49a247b3e 100644\n--- a/apps/web/src/tests/ProjectsLiveStreamAndTeam.test.ts\n+++ b/apps/web/src/tests/ProjectsLiveStreamAndTeam.test.ts\n@@ -29,4 +29,10 @@ import {\n   parseStatusProcedur",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-119",
+        "turnNumber": 119,
+        "targetTestFile": "packages/ui/src/ai/Reasoning.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2750.2,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 296.8,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/packages/ui/src/ai/Reasoning.ts b/packages/ui/src/ai/Reasoning.ts b/packages/ui/src/ai/Reasoning.ts\nindex 32b10469..e9321c739e 100644\n--- a/packages/ui/src/ai/Reasoning.ts\n+++ b/packages/ui/src/ai/Reasoning.ts\n@@ -148,7 +148,7 @@ describe(\"Reasoning & OpenTUI Live Styles, ISO-0144 (100644) and OpenTUI Live",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-121",
+        "turnNumber": 121,
+        "targetTestFile": "apps/web/src/tests/PrereleaseGate.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "hunk_anchor_mismatch",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 1031.53,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 448,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PrereleaseGate.test.ts b/apps/web/src/tests/PrereleaseGate.test.ts\nindex a408fb6f7e..7c696c0f79 100644\n--- a/apps/web/src/tests/PrereleaseGate.test.ts\n+++ b/apps/web/src/tests/PrereleaseGate.test.ts\n@@ -51,9 +51,12 @@ describe(\"Prerelease Gate & Coming Soon Splash\", () => {\n     ).toBe(t",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-123",
+        "turnNumber": 123,
+        "targetTestFile": "apps/web/src/tests/PrereleaseGate.test.ts",
+        "status": "passed",
+        "skipOrErrorReason": null,
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 806.61,
+        "verificationLatencyMs": 2300.58,
+        "tokPerSec": 512.6,
+        "testPassed": true,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PrereleaseGate.test.ts b/apps/web/src/tests/PrereleaseGate.test.ts\nindex b834047c07..a408fb6f7e 100644\n--- a/apps/web/src/tests/PrereleaseGate.test.ts\n+++ b/apps/web/src/tests/PrereleaseGate.test.ts\n@@ -90,9 +90,10 @@ describe(\"Prerelease Gate & Coming Soon Splash\", () => {\n     expect(l",
+        "verificationOutputPreview": "RUN  v5.1.2 /private/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-dragoon-eval-GOEKH9/apps/web\n\n ✓ src/tests/PrereleaseGate.test.ts (4 tests) 3ms\n\n Test Files  1 passed (1)\n      Tests  4 passed (4)\n   Start at  04:46:41\n   Duration  "
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-125",
+        "turnNumber": 125,
+        "targetTestFile": "apps/web/src/tests/PrereleaseGate.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "hunk_anchor_mismatch",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 1771.22,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 284.7,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PrereleaseGate.test.ts b/apps/web/src/tests/PrereleaseGate.test.ts\nindex 92a929b40..7c0e5850c1 100644\n--- a/apps/web/src/tests/PrereleaseGate.test.ts\n+++ b/apps/web/src/tests/PrereleaseGate.test.ts\n@@ -51,9 +51,12 @@ describe(\"Prerelease Gate & Coming Soon Splash\", () => {\n     expect(lo",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-127",
+        "turnNumber": 127,
+        "targetTestFile": "apps/web/src/tests/PrereleaseGate.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "hunk_anchor_mismatch",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 1782.72,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 411.2,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PrereleaseGate.test.ts b/apps/web/src/tests/PrereleaseGate.test.ts\nindex ed5884a9cc..e31869429c 100644\n--- a/apps/web/src/tests/PrereleaseGate.test.ts\n+++ b/apps/web/src/tests/PrereleaseGate.test.ts\n@@ -510,4 +510,42 @@ describe(\"Prerelease Gate & Coming Soon Splash\", () => {\n     expect",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-129",
+        "turnNumber": 129,
+        "targetTestFile": "apps/web/src/tests/PrereleaseGate.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2539.63,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 268.2,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PrereleaseGate.test.ts b/apps/web/src/tests/PrereleaseGate.test.ts\nindex 48a0ad53d5..f4fce015a1 100644\n--- a/apps/web/src/tests/PrereleaseGate.test.ts\n+++ b/apps/web/src/tests/PrereleaseGate.test.ts\n@@ -149,6 +149,11 @@ describe(\"Prerelease Gate & Coming Soon Splash\", () => {\n     expect",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-131",
+        "turnNumber": 131,
+        "targetTestFile": "apps/web/src/tests/GitHubTokenConnector.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2657.65,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 269.4,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/DesktopHostAuthRoutes.ts b/apps/web/src/tests/DesktopHostAuthRoutes.ts\nindex 340a0c15c..b498449e1a038f5c013a38c 16:4629 /tmp/round-trip (#14699 00A /tmp/loraparam)\n+    assert cc.returncode == 0, f\"test_calc.json must be a JSON object\"\n+    assert cc.returncode == 0, f\"test_calc.json mus",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-133",
+        "turnNumber": 133,
+        "targetTestFile": "apps/web/src/tests/StatusPage.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "vitest_exit_1",
+        "activeTurnBlockingMs": 0.001,
+        "synthesisLatencyMs": 2821.09,
+        "verificationLatencyMs": 677.8,
+        "tokPerSec": 274.2,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/StatusPage.test.ts b/apps/web/src/tests/StatusPage.test.ts\nindex 358f5d2400..a164e291cb3a0eab9 100644\n--- a/apps/web/src/tests/StatusPage.test.ts\n+++ b/apps/web/src/tests/StatusPage.test.ts\n@@ -34,6 +34,12 @@ import {\n   summarizePlaneProvisioning,\n   type StatusSnapshot\n } from \"@openag",
+        "verificationOutputPreview": "voidzero-dev/vite-plus-core/dist/vite/node/chunks/node.js:33287:23\n ❯ TransformPluginContext.transform ../../../../../../../../../workspace/work/oa-tw-lane2-dragoons/node_modules/.pnpm/@voidzero-dev+vite-plus-core@8.4.2000_@types+node@24.19"
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-135",
+        "turnNumber": 135,
+        "targetTestFile": "apps/desktop/src/main/psionic/earnControlSync.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2741.19,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 271.4,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/desktop/src/main/psionic/earnControl.test.ts b/apps/desktop/src/main/psionic/earnControl.test.ts\nnew file mode 100644\nindex 0000000000..fd959441b0\n--- /dev/null\n+++ b/apps/desktop/src/main/psionic/earnControl.test.ts\n@@ -0,0 +1,224 @@\n+import fs from \"node:fs\"\n+import os from \"node:os\"\n+import path fr",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-137",
+        "turnNumber": 137,
+        "targetTestFile": "apps/web/src/tests/MeshRoutes.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 1981.72,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 386.7,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/MeshRoutes.test.ts b/apps/web/src/tests/MeshRoutes.test.ts\nindex cb9410bdaa..d86811a80c 100644\n--- a/apps/web/src/tests/MeshRoutes.test.ts\n+++ b/apps/web/src/tests/MeshRoutes.test.ts\n@@ -31,7 +31,7 @@ import {\n   type TassadarRolloutLease,\n   type TassadarRolloutSubmitResult\n } from \"../",
+        "verificationOutputPreview": ""
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-139",
+        "turnNumber": 139,
+        "targetTestFile": "apps/web/src/tests/PlaygroundStream.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "vitest_exit_1",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2040.79,
+        "verificationLatencyMs": 3837.63,
+        "tokPerSec": 369.6,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/apps/web/src/tests/PlaygroundStream.test.ts b/apps/web/src/tests/PlaygroundStream.test.ts\nindex fa4851723e..a56b53a0c1 100644\n--- a/apps/web/src/tests/PlaygroundStream.test.ts\n+++ b/apps/web/src/tests/PlaygroundStream.test.ts\n@@ -38,8 +38,10 @@ describe(\"playgroundStream\", () => {\n     ]\n \n     let capture",
+        "verificationOutputPreview": "rs from /api/v1/chat/completions 14ms\n     ✓ maps HTTP 401 and 402 responses to structured error events with action links 2ms\n\n Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)\n   Start at  04:47:02\n   Duration  3.41s (transfor"
+      },
+      {
+        "trajectoryId": "dragoon-eval-bugfix-v1:step-141",
+        "turnNumber": 141,
+        "targetTestFile": "packages/agent/tests/confidential-qwen4-routing.test.ts",
+        "status": "rejected_verification",
+        "skipOrErrorReason": "unbalanced_delimiters",
+        "activeTurnBlockingMs": 0,
+        "synthesisLatencyMs": 2680.17,
+        "verificationLatencyMs": 0,
+        "tokPerSec": 270.8,
+        "testPassed": false,
+        "synthesizedDiffPreview": "diff --git a/packages/agent/tests/pairing-qwen4-routing-mode-swarm.test.ts b/packages/agent/tests/pairing-qwen4-routing-mode-swarm.test.ts\nindex 528c6487c1..d60c7fb981 100644\n--- a/packages/agent/tests/pairing-qwen4-routing-mode-swarm.test.ts\n+++ b/packages/agent/tests/pairing-qwen4-routing-mode-swarm.test.ts\n@@ -374,4",
+        "verificationOutputPreview": ""
+      }
+    ]
+  }
+}

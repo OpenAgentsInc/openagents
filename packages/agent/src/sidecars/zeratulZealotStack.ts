@@ -18,6 +18,7 @@ import {
   ZEALOT_CARTRIDGES_V2_COMPANIONS,
   ZEALOT_GATE_96M_Q8_V1_VARIANT,
   ZEALOT_GATE_MODEL_DIR_NAME,
+  ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES,
   ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
   ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES,
   type PsionicCompanionFile,
@@ -56,7 +57,7 @@ export interface ZeratulZealotDiskInspection {
   readonly tokenizerPath: string | null;
   readonly tokenizerSha256: string | null;
   readonly cartridgesDir?: string | null | undefined;
-  readonly cartridgePackGeneration?: "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" | undefined;
+  readonly cartridgePackGeneration?: "v3.5" | "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" | undefined;
   readonly cartridges: readonly VerifiedZealotCartridgeOnDisk[];
   readonly missingItems: readonly string[];
   readonly allArtifactsReady: boolean;
@@ -259,6 +260,9 @@ export function resolveExistingZealotCartridgePath(
   const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const expectedSha = "sha256" in companion && companion.sha256 ? companion.sha256 : null;
   const candidates = [
+    path.join(baseDir, "cartridges-v3.5-active8", companion.fileName),
+    path.join(baseDir, "cartridges-v3.5-96m", companion.id, companion.fileName),
+    path.join(baseDir, "cartridges-v3.5-96m", companion.fileName),
     path.join(baseDir, "cartridges-v3.4c-active8", companion.fileName),
     path.join(baseDir, "cartridges-v3.4-active8", companion.fileName),
     path.join(baseDir, "cartridges-v3.4-pack", companion.id, companion.fileName),
@@ -356,15 +360,15 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     missingItems.push(ZEALOT_BPE_32K_COMPANION.fileName);
   }
 
-  // Prefer Ironwood State-first v3.4c 8-head pack first, then calibrated v3.2/v3.3 8-head pack,
+  // Prefer Ironwood v3.5 active-8 pack first, then v3.4c 8-head pack, then calibrated v3.2/v3.3 8-head pack,
   // then Day-2 v3.2 active-8 pack, falling back cleanly to Wave-1 v2 5-head companions.
-  const calibratedV34cVerified: VerifiedZealotCartridgeOnDisk[] = [];
-  for (const spec of ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES) {
+  const activeV35Verified: VerifiedZealotCartridgeOnDisk[] = [];
+  for (const spec of ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES) {
     const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
     if (!foundPath) break;
     const sha = computeSmallFileSha256Sync(foundPath);
     if (sha !== spec.sha256) break;
-    calibratedV34cVerified.push({
+    activeV35Verified.push({
       id: spec.id,
       fileName: spec.fileName,
       path: foundPath,
@@ -374,8 +378,29 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     });
   }
 
+  const calibratedV34cVerified: VerifiedZealotCartridgeOnDisk[] = [];
+  if (activeV35Verified.length !== ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES.length) {
+    for (const spec of ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES) {
+      const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
+      if (!foundPath) break;
+      const sha = computeSmallFileSha256Sync(foundPath);
+      if (sha !== spec.sha256) break;
+      calibratedV34cVerified.push({
+        id: spec.id,
+        fileName: spec.fileName,
+        path: foundPath,
+        bytes: spec.expectedBytes,
+        sha256: sha,
+        verified: true,
+      });
+    }
+  }
+
   const calibratedV33Verified: VerifiedZealotCartridgeOnDisk[] = [];
-  if (calibratedV34cVerified.length !== ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length) {
+  if (
+    activeV35Verified.length !== ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES.length &&
+    calibratedV34cVerified.length !== ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length
+  ) {
     for (const spec of ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES) {
       const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
       if (!foundPath) break;
@@ -394,6 +419,7 @@ export function inspectZeratulZealotStackOnDisk(opts: {
 
   const v32Verified: VerifiedZealotCartridgeOnDisk[] = [];
   if (
+    activeV35Verified.length !== ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES.length &&
     calibratedV34cVerified.length !== ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length &&
     calibratedV33Verified.length !== ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length
   ) {
@@ -413,9 +439,17 @@ export function inspectZeratulZealotStackOnDisk(opts: {
 
   let cartridges: readonly VerifiedZealotCartridgeOnDisk[] = [];
   let cartridgesDir: string | null = null;
-  let cartridgePackGeneration: "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" = "none";
+  let cartridgePackGeneration: "v3.5" | "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" = "none";
 
-  if (calibratedV34cVerified.length === ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length) {
+  if (activeV35Verified.length === ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES.length) {
+    const staged = ensureFlatCartridgeStagingDir(
+      path.join(modelDir, "cartridges-v3.5-active8"),
+      activeV35Verified,
+    );
+    cartridges = staged.stagedEntries;
+    cartridgesDir = staged.dir;
+    cartridgePackGeneration = "v3.5";
+  } else if (calibratedV34cVerified.length === ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length) {
     const staged = ensureFlatCartridgeStagingDir(
       path.join(modelDir, "cartridges-v3.4c-active8"),
       calibratedV34cVerified,
@@ -493,9 +527,12 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],
     ["zealot-embed-350m-q8-v3", path.join(modelsRootDir, "zealot-embed-350m-q8-v3")],
     ["zealot-embed-350m-q8-v2", path.join(modelsRootDir, "zealot-embed-350m-q8-v2")],
+    ["dragoon-compact-300m-v6.2-2048ctx", path.join(modelsRootDir, "dragoon-compact-300m-v6.2-2048ctx", "oa.dragoon.compact-300m.v6.2-2048ctx.q8.dq8")],
     ["dragoon-compact-300m-v5.1-clean", path.join(modelsRootDir, "dragoon-compact-300m-v5.1-clean", "oa.dragoon.compact-300m.v5.1-clean.q8.dq8")],
     ["dragoon-compact-300m-q8-v4", path.join(modelsRootDir, "dragoon-compact-300m-q8-v4", "oa.dragoon.compact-300m.v4.q8.dq8")],
+    ["dragoon-apply-300m-v4.3-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4.3-2048ctx", "oa.dragoon.apply-300m.v4.3-2048ctx.q8.dq8")],
     ["dragoon-apply-300m-v4-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4-2048ctx", "oa.dragoon.apply-300m.v4-2048ctx.q8.dq8")],
+    ["dragoon-eval-300m-v2-2048ctx", path.join(modelsRootDir, "dragoon-eval-300m-v2-2048ctx", "oa.dragoon.eval-300m.v2-2048ctx.q8.dq8")],
     ["dragoon-tassadar-300m-v5.1-perfect", path.join(modelsRootDir, "dragoon-tassadar-300m-v5.1-perfect", "oa.dragoon.tassadar-300m.v5.1-perfect.q8.dq8")],
     ["dragoon-tassadar-300m-q8-v3", path.join(modelsRootDir, "dragoon-tassadar-300m-q8-v3", "oa.dragoon.tassadar-300m.v3.q8.dq8")],
     ["dragoon-ui-nav-300m-q8-v1", path.join(modelsRootDir, "dragoon-ui-nav-300m-q8-v1", "oa.dragoon.ui-jarvis-300m.v1.q8.dq8")],

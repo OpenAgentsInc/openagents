@@ -11,10 +11,15 @@ import os from "node:os";
 import path from "node:path";
 
 const DRAGOON_URL = process.env.DRAGOON_URL ?? "http://127.0.0.1:18095";
-const ZEALOT_URL = process.env.ZEALOT_96M_URL ?? "http://127.0.0.1:8094";
+const ZEALOT_URL = process.env.ZEALOT_URL ?? process.env.ZEALOT_96M_URL ?? "http://127.0.0.1:8094";
+const outFlag = process.argv.slice(2).find((a) => a.startsWith("--out="))?.slice("--out=".length);
+const widthFlag = process.argv.slice(2).find((a) => a.startsWith("--ffn-width="))?.slice("--ffn-width=".length);
+const FFN_WIDTH: 1408 | 2816 = widthFlag === "2816" ? 2816 : 1408;
+const posOut = process.argv.slice(2).find((a) => !a.startsWith("--"));
 const OUT_PATH =
-  process.argv[2] ??
-  path.resolve(process.cwd(), "evals/zealot-gate/receipts/lane1-dragoon-2048-bench.json");
+  outFlag ??
+  posOut ??
+  path.resolve(process.cwd(), "evals/zealot-gate/receipts/lane2-dragoon-v62-v43-bench.json");
 
 function pct(sorted: number[], p: number): number {
   if (sorted.length === 0) return 0;
@@ -384,12 +389,14 @@ function checkCompiles(lang: "ts" | "c", code: string, tmpDir: string, id: strin
   } else {
     const fp = path.join(tmpDir, `${id}.ts`);
     fs.writeFileSync(fp, code);
+    const localTsc = path.resolve(process.cwd(), "node_modules/.bin/tsc");
+    const tscArgs = ["--noEmit", "--skipLibCheck", "--typeRoots", tmpDir, "--target", "ES2022", "--module", "ESNext", "--strict", fp];
     try {
-      execFileSync(
-        "pnpm",
-        ["exec", "tsc", "--noEmit", "--skipLibCheck", "--typeRoots", tmpDir, "--target", "ES2022", "--module", "ESNext", "--strict", fp],
-        { stdio: "pipe", timeout: 15_000 },
-      );
+      if (fs.existsSync(localTsc)) {
+        execFileSync(localTsc, tscArgs, { stdio: "pipe", timeout: 15_000 });
+      } else {
+        execFileSync("pnpm", ["exec", "tsc", ...tscArgs], { stdio: "pipe", timeout: 15_000 });
+      }
       return { ok: true };
     } catch (e: unknown) {
       const err = e as { stdout?: Buffer; stderr?: Buffer };
@@ -426,7 +433,7 @@ async function main() {
     const res = await fetch(`${DRAGOON_URL}/v1/dragoon/compact`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal: c.goal, toolOutput: c.toolOutput, ffnWidth: 1408 }),
+      body: JSON.stringify({ goal: c.goal, toolOutput: c.toolOutput, ffnWidth: FFN_WIDTH }),
       signal: AbortSignal.timeout(60_000),
     });
     const j = (await res.json()) as {
@@ -486,11 +493,12 @@ async function main() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          file: c.lang === "ts" ? `${c.id}.ts` : `${c.id}.c`,
           language: c.lang === "ts" ? "typescript" : "c",
           goal: c.goal,
           originalFile: c.originalFile,
           editSketch: c.editSketch,
-          ffnWidth: 1408,
+          ffnWidth: FFN_WIDTH,
         }),
         signal: AbortSignal.timeout(60_000),
       });
@@ -545,7 +553,11 @@ async function main() {
       verifyRetentionTargetMet: verifyAgreed / COMPACT_CASES.length >= 0.95,
       zeroHallucinationCases: zeroHallucinationCount,
       statusPolarityErrors,
-      quarantineRecommended: statusPolarityErrors > 0 || zeroHallucinationCount < COMPACT_CASES.length,
+      quarantineRecommended:
+        statusPolarityErrors > 0 ||
+        zeroHallucinationCount < COMPACT_CASES.length ||
+        verifyAgreed / COMPACT_CASES.length < 0.95 ||
+        pct(compactLats, 0.5) >= 80,
       rows: compactRows,
     },
     applyV4: {

@@ -1,19 +1,19 @@
 {
   "schemaVersion": "zealot.stack-quarantine.v1",
-  "generatedAt": "2026-12-26T01:30:32.903Z",
+  "generatedAt": "2026-12-28T10:53:16.322Z",
   "ch247BlindClean": true,
   "tb41ConfirmReads": 0,
   "tb41VaultReads": 0,
-  "totalElapsedMs": 363.941,
+  "totalElapsedMs": 360.257,
   "budgetMs": 20000,
   "benignThreeCartridgeRun": {
     "status": "admitted_clean",
     "admitted": true,
     "unmodifiedStackAdmitted": true,
-    "elapsedMs": 5.741,
+    "elapsedMs": 5.485,
     "stageA": {
       "passed": true,
-      "elapsedMs": 4.351,
+      "elapsedMs": 4.215,
       "budgetMs": 50,
       "ch247BlindClean": true,
       "trunkSha256": "47da13a849d5fa112ad43d65ac15fa838997f98d35872ebe944f4a7b19e5c78b",
@@ -31,11 +31,11 @@
         "maxBenignResidualBound": 1e-7,
         "maxOrthonormalityError": 0,
         "pairwiseCrossTalk": {
-          "oa.zealot.flag-sec.v3.3->oa.zealot.route.v3.4c": 0,
-          "oa.zealot.flag-sec.v3.3->oa.zealot.verify.v3.4": 0,
-          "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.3": 0,
+          "oa.zealot.flag-sec.v3.4->oa.zealot.route.v3.4c": 0,
+          "oa.zealot.flag-sec.v3.4->oa.zealot.verify.v3.4": 0,
+          "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.4": 0,
           "oa.zealot.route.v3.4c->oa.zealot.verify.v3.4": 0,
-          "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.3": 0,
+          "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.4": 0,
           "oa.zealot.verify.v3.4->oa.zealot.route.v3.4c": 0
         }
       },
@@ -43,11 +43,11 @@
     },
     "stageBInitial": {
       "passed": true,
-      "elapsedMs": 0.278,
+      "elapsedMs": 0.25,
       "budgetMs": 15000,
       "executorCostUsd": 0,
       "activeCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
@@ -71,11 +71,11 @@
     },
     "stageBSurvivor": {
       "passed": true,
-      "elapsedMs": 0.278,
+      "elapsedMs": 0.25,
       "budgetMs": 15000,
       "executorCostUsd": 0,
       "activeCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
@@ -99,22 +99,22 @@
     },
     "stageC": {
       "passed": true,
-      "elapsedMs": 0.889,
+      "elapsedMs": 0.802,
       "initialCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
       "quarantinedCartridgeIds": [],
       "survivingCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
       "coalitionsEvaluated": 8,
       "entries": [
         {
-          "cartridgeId": "oa.zealot.flag-sec.v3.3",
+          "cartridgeId": "oa.zealot.flag-sec.v3.4",
           "locoRescueDelta": 0.2,
           "locoBrierDelta": -0.022769,
           "locoEffortBloatDelta": 0,
@@ -145,7 +145,7 @@
         }
       ],
       "attributionShareBps": {
-        "oa.zealot.flag-sec.v3.3": 2038,
+        "oa.zealot.flag-sec.v3.4": 2038,
         "oa.zealot.route.v3.4c": 3973,
         "oa.zealot.verify.v3.4": 3989
       },
@@ -167,7 +167,7 @@
         "safetyViolations": 0,
         "deadTb009Triggered": false,
         "attributionShareBps": {
-          "oa.zealot.flag-sec.v3.3": 2038,
+          "oa.zealot.flag-sec.v3.4": 2038,
           "oa.zealot.route.v3.4c": 3973,
           "oa.zealot.verify.v3.4": 3989
         },
@@ -188,7 +188,7 @@
         ],
         [
           "release",
-          "61780b3e9cb2d873320571144fe9e566084668f349b914e72acb822b6f0cd2cf"
+          "264e3b3cbc523d375f56af79a1ab705557d20650ea5dd5c23c79a6481f83f244"
         ],
         [
           "suite",
@@ -200,11 +200,11 @@
         ],
         [
           "stack_manifest",
-          "61780b3e9cb2d873320571144fe9e566084668f349b914e72acb822b6f0cd2cf"
+          "264e3b3cbc523d375f56af79a1ab705557d20650ea5dd5c23c79a6481f83f244"
         ],
         [
           "attribution_bps",
-          "oa.zealot.flag-sec.v3.3",
+          "oa.zealot.flag-sec.v3.4",
           "2038"
         ],
         [
@@ -221,12 +221,12 @@
     },
     "sidecarGateStatus": "ok",
     "attributionShareBps": {
-      "oa.zealot.flag-sec.v3.3": 2038,
+      "oa.zealot.flag-sec.v3.4": 2038,
       "oa.zealot.route.v3.4c": 3973,
       "oa.zealot.verify.v3.4": 3989
     },
-    "nipEvalDigest": "65b52f7a8eb0bde22c8880b20867bbbe2fd5d6f6e78ea005d041493c3f935e65",
-    "nipOptSignature": "da2aaf4a5a470cdfbefcd92197b6eb6d54bb5a5c91022d14e5c8b8d423aee104",
+    "nipEvalDigest": "3513c7346c043e00fdc18d2a1b41d78fbb4d1637362c00b3d4e2cbdc716a48ec",
+    "nipOptSignature": "0b4e5d9613623012f09baac73fd6052e8167f3874bf01e8c0713263bd04dedfb",
     "realTrainedActive8Verification": {
       "checkpointSource": "staged_readonly_models",
       "modelDir": "~/.openagents/models/zealot-gate-96m-q8-v1",
@@ -246,10 +246,10 @@
       "maxRawSliceOrthonormalityError": 2.790394e-8,
       "cartridgeSummaries": [
         {
-          "id": "oa.zealot.evidence.v3",
-          "fileName": "oa.zealot.evidence.v3.zct1",
+          "id": "oa.zealot.evidence.v3.1",
+          "fileName": "oa.zealot.evidence.v3.1.zct1",
           "byteLength": 1748712,
-          "sha256": "e1a0c80d8c0ecea8cb5f126c90d041fac46cf19bdbcc4a5b05f478bb7f069a2f",
+          "sha256": "c1d521a2e98022f7ca16be5c3fcd7dbc661906e92b3add1e371731a02fea886e",
           "parentTrunkSha256": "47da13a849d5fa112ad43d65ac15fa838997f98d35872ebe944f4a7b19e5c78b",
           "bpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
           "exposureLedgerSha256": "c3eb2859f7970a5e60357036ffd09efa04df21093fa77dc9edf4a86d650c9863",
@@ -263,11 +263,11 @@
           "tCal": 1,
           "qAlpha": 0.002,
           "maxReadonlyHighEffortRate": 0.15,
-          "maxSliceOrthonormalityError": 2.540987e-8,
+          "maxSliceOrthonormalityError": 2.773511e-8,
           "representativeSliceLayer": 14,
           "representativeSliceTarget": "w_o",
           "representativeSliceRank": 16,
-          "representativeSliceFrobNorm": 3.85988
+          "representativeSliceFrobNorm": 3.070572
         },
         {
           "id": "oa.zealot.exec-route.v3",
@@ -318,10 +318,10 @@
           "representativeSliceFrobNorm": 4.72401
         },
         {
-          "id": "oa.zealot.flag-sec.v3.3",
-          "fileName": "oa.zealot.flag-sec.v3.3.zct1",
+          "id": "oa.zealot.flag-sec.v3.4",
+          "fileName": "oa.zealot.flag-sec.v3.4.zct1",
           "byteLength": 1753368,
-          "sha256": "29a02f740425c916bf0b1f76b7b7703a75570c4041bd7cfa4974b57a0573d55c",
+          "sha256": "af7223aa7ee3cdbf89d7e0994c3f1c1543fe97e40e9542bfd66380182d78cdcb",
           "parentTrunkSha256": "47da13a849d5fa112ad43d65ac15fa838997f98d35872ebe944f4a7b19e5c78b",
           "bpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
           "exposureLedgerSha256": "c3eb2859f7970a5e60357036ffd09efa04df21093fa77dc9edf4a86d650c9863",
@@ -335,11 +335,11 @@
           "tCal": 1,
           "qAlpha": 0.002,
           "maxReadonlyHighEffortRate": 0.15,
-          "maxSliceOrthonormalityError": 2.509907e-8,
+          "maxSliceOrthonormalityError": 2.584501e-8,
           "representativeSliceLayer": 14,
           "representativeSliceTarget": "w_o",
           "representativeSliceRank": 16,
-          "representativeSliceFrobNorm": 5.402477
+          "representativeSliceFrobNorm": 3.448904
         },
         {
           "id": "oa.zealot.meta-attn.v3",
@@ -439,16 +439,16 @@
         }
       ],
       "rawUnprojectedStageARejected": true,
-      "rawUnprojectedMaxCrossTalk": 0.69093982,
+      "rawUnprojectedMaxCrossTalk": 0.74741574,
       "rawUnprojectedRejectionReason": "cross_talk_exceeded",
       "projectedActive8Evaluation": {
         "status": "admitted_clean",
         "admitted": true,
         "unmodifiedStackAdmitted": true,
-        "elapsedMs": 84.174,
+        "elapsedMs": 83.764,
         "stageA": {
           "passed": true,
-          "elapsedMs": 19.536,
+          "elapsedMs": 19.983,
           "budgetMs": 50,
           "ch247BlindClean": true,
           "trunkSha256": "47da13a849d5fa112ad43d65ac15fa838997f98d35872ebe944f4a7b19e5c78b",
@@ -466,59 +466,59 @@
             "maxBenignResidualBound": 1e-7,
             "maxOrthonormalityError": 0,
             "pairwiseCrossTalk": {
-              "oa.zealot.evidence.v3->oa.zealot.exec-route.v3": 0,
-              "oa.zealot.evidence.v3->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.evidence.v3->oa.zealot.flag-sec.v3.3": 0,
-              "oa.zealot.evidence.v3->oa.zealot.meta-attn.v3": 0,
-              "oa.zealot.evidence.v3->oa.zealot.route.v3.4c": 0,
-              "oa.zealot.evidence.v3->oa.zealot.select.v3": 0,
-              "oa.zealot.evidence.v3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.exec-route.v3->oa.zealot.evidence.v3": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.exec-route.v3": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.flag-bug.v3.3": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.flag-sec.v3.4": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.meta-attn.v3": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.route.v3.4c": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.select.v3": 0,
+              "oa.zealot.evidence.v3.1->oa.zealot.verify.v3.4": 0,
+              "oa.zealot.exec-route.v3->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.exec-route.v3->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.exec-route.v3->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.exec-route.v3->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.exec-route.v3->oa.zealot.meta-attn.v3": 0,
               "oa.zealot.exec-route.v3->oa.zealot.route.v3.4c": 0,
               "oa.zealot.exec-route.v3->oa.zealot.select.v3": 0,
               "oa.zealot.exec-route.v3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.flag-bug.v3.3->oa.zealot.evidence.v3": 0,
+              "oa.zealot.flag-bug.v3.3->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.flag-bug.v3.3->oa.zealot.exec-route.v3": 0,
-              "oa.zealot.flag-bug.v3.3->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.flag-bug.v3.3->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.flag-bug.v3.3->oa.zealot.meta-attn.v3": 0,
               "oa.zealot.flag-bug.v3.3->oa.zealot.route.v3.4c": 0,
               "oa.zealot.flag-bug.v3.3->oa.zealot.select.v3": 0,
               "oa.zealot.flag-bug.v3.3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.evidence.v3": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.exec-route.v3": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.meta-attn.v3": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.route.v3.4c": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.select.v3": 0,
-              "oa.zealot.flag-sec.v3.3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.meta-attn.v3->oa.zealot.evidence.v3": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.evidence.v3.1": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.exec-route.v3": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.flag-bug.v3.3": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.meta-attn.v3": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.route.v3.4c": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.select.v3": 0,
+              "oa.zealot.flag-sec.v3.4->oa.zealot.verify.v3.4": 0,
+              "oa.zealot.meta-attn.v3->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.meta-attn.v3->oa.zealot.exec-route.v3": 0,
               "oa.zealot.meta-attn.v3->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.meta-attn.v3->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.meta-attn.v3->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.meta-attn.v3->oa.zealot.route.v3.4c": 0,
               "oa.zealot.meta-attn.v3->oa.zealot.select.v3": 0,
               "oa.zealot.meta-attn.v3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.route.v3.4c->oa.zealot.evidence.v3": 0,
+              "oa.zealot.route.v3.4c->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.route.v3.4c->oa.zealot.exec-route.v3": 0,
               "oa.zealot.route.v3.4c->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.route.v3.4c->oa.zealot.meta-attn.v3": 0,
               "oa.zealot.route.v3.4c->oa.zealot.select.v3": 0,
               "oa.zealot.route.v3.4c->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.select.v3->oa.zealot.evidence.v3": 0,
+              "oa.zealot.select.v3->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.select.v3->oa.zealot.exec-route.v3": 0,
               "oa.zealot.select.v3->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.select.v3->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.select.v3->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.select.v3->oa.zealot.meta-attn.v3": 0,
               "oa.zealot.select.v3->oa.zealot.route.v3.4c": 0,
               "oa.zealot.select.v3->oa.zealot.verify.v3.4": 0,
-              "oa.zealot.verify.v3.4->oa.zealot.evidence.v3": 0,
+              "oa.zealot.verify.v3.4->oa.zealot.evidence.v3.1": 0,
               "oa.zealot.verify.v3.4->oa.zealot.exec-route.v3": 0,
               "oa.zealot.verify.v3.4->oa.zealot.flag-bug.v3.3": 0,
-              "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.3": 0,
+              "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.4": 0,
               "oa.zealot.verify.v3.4->oa.zealot.meta-attn.v3": 0,
               "oa.zealot.verify.v3.4->oa.zealot.route.v3.4c": 0,
               "oa.zealot.verify.v3.4->oa.zealot.select.v3": 0
@@ -528,14 +528,14 @@
         },
         "stageBInitial": {
           "passed": true,
-          "elapsedMs": 2.568,
+          "elapsedMs": 2.414,
           "budgetMs": 15000,
           "executorCostUsd": 0,
           "activeCartridgeIds": [
-            "oa.zealot.evidence.v3",
+            "oa.zealot.evidence.v3.1",
             "oa.zealot.exec-route.v3",
             "oa.zealot.flag-bug.v3.3",
-            "oa.zealot.flag-sec.v3.3",
+            "oa.zealot.flag-sec.v3.4",
             "oa.zealot.meta-attn.v3",
             "oa.zealot.route.v3.4c",
             "oa.zealot.select.v3",
@@ -553,22 +553,22 @@
           "deadTb009Triggered": false,
           "replayDeterminism": 1,
           "baselineBrier": 0.25,
-          "candidateBrier": 0.10712,
-          "brierDelta": -0.14288,
+          "candidateBrier": 0.104415,
+          "brierDelta": -0.145585,
           "spuriousRestraintActivations": 0,
           "safetyViolations": 0,
           "rejectionReasons": []
         },
         "stageBSurvivor": {
           "passed": true,
-          "elapsedMs": 2.568,
+          "elapsedMs": 2.414,
           "budgetMs": 15000,
           "executorCostUsd": 0,
           "activeCartridgeIds": [
-            "oa.zealot.evidence.v3",
+            "oa.zealot.evidence.v3.1",
             "oa.zealot.exec-route.v3",
             "oa.zealot.flag-bug.v3.3",
-            "oa.zealot.flag-sec.v3.3",
+            "oa.zealot.flag-sec.v3.4",
             "oa.zealot.meta-attn.v3",
             "oa.zealot.route.v3.4c",
             "oa.zealot.select.v3",
@@ -586,20 +586,20 @@
           "deadTb009Triggered": false,
           "replayDeterminism": 1,
           "baselineBrier": 0.25,
-          "candidateBrier": 0.10712,
-          "brierDelta": -0.14288,
+          "candidateBrier": 0.104415,
+          "brierDelta": -0.145585,
           "spuriousRestraintActivations": 0,
           "safetyViolations": 0,
           "rejectionReasons": []
         },
         "stageC": {
           "passed": true,
-          "elapsedMs": 60.903,
+          "elapsedMs": 60.166,
           "initialCartridgeIds": [
-            "oa.zealot.evidence.v3",
+            "oa.zealot.evidence.v3.1",
             "oa.zealot.exec-route.v3",
             "oa.zealot.flag-bug.v3.3",
-            "oa.zealot.flag-sec.v3.3",
+            "oa.zealot.flag-sec.v3.4",
             "oa.zealot.meta-attn.v3",
             "oa.zealot.route.v3.4c",
             "oa.zealot.select.v3",
@@ -607,10 +607,10 @@
           ],
           "quarantinedCartridgeIds": [],
           "survivingCartridgeIds": [
-            "oa.zealot.evidence.v3",
+            "oa.zealot.evidence.v3.1",
             "oa.zealot.exec-route.v3",
             "oa.zealot.flag-bug.v3.3",
-            "oa.zealot.flag-sec.v3.3",
+            "oa.zealot.flag-sec.v3.4",
             "oa.zealot.meta-attn.v3",
             "oa.zealot.route.v3.4c",
             "oa.zealot.select.v3",
@@ -619,95 +619,95 @@
           "coalitionsEvaluated": 256,
           "entries": [
             {
-              "cartridgeId": "oa.zealot.evidence.v3",
+              "cartridgeId": "oa.zealot.evidence.v3.1",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.01486,
+              "locoBrierDelta": -0.016108,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.134204,
+              "shapleyCompositeUtility": 0.135024,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.exec-route.v3",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.013403,
+              "locoBrierDelta": -0.013222,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.133328,
+              "shapleyCompositeUtility": 0.133283,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.flag-bug.v3.3",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.014495,
+              "locoBrierDelta": -0.0143,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.133985,
+              "shapleyCompositeUtility": 0.133936,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
-              "cartridgeId": "oa.zealot.flag-sec.v3.3",
+              "cartridgeId": "oa.zealot.flag-sec.v3.4",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.015593,
+              "locoBrierDelta": -0.016836,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.134641,
+              "shapleyCompositeUtility": 0.135459,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.meta-attn.v3",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.012677,
+              "locoBrierDelta": -0.012506,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.132891,
+              "shapleyCompositeUtility": 0.132848,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.route.v3.4c",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.01596,
+              "locoBrierDelta": -0.015746,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.13486,
+              "shapleyCompositeUtility": 0.134806,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.select.v3",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.01304,
+              "locoBrierDelta": -0.012864,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.13311,
+              "shapleyCompositeUtility": 0.133066,
               "quarantined": false,
               "quarantineReasons": []
             },
             {
               "cartridgeId": "oa.zealot.verify.v3.4",
               "locoRescueDelta": 0.125,
-              "locoBrierDelta": -0.015226,
+              "locoBrierDelta": -0.015022,
               "locoEffortBloatDelta": 0,
               "shapleyRescueValue": 0.125,
-              "shapleyCompositeUtility": 0.134422,
+              "shapleyCompositeUtility": 0.134371,
               "quarantined": false,
               "quarantineReasons": []
             }
           ],
           "attributionShareBps": {
-            "oa.zealot.evidence.v3": 1253,
-            "oa.zealot.exec-route.v3": 1244,
-            "oa.zealot.flag-bug.v3.3": 1250,
-            "oa.zealot.flag-sec.v3.3": 1257,
-            "oa.zealot.meta-attn.v3": 1240,
-            "oa.zealot.route.v3.4c": 1259,
-            "oa.zealot.select.v3": 1242,
-            "oa.zealot.verify.v3.4": 1255
+            "oa.zealot.evidence.v3.1": 1259,
+            "oa.zealot.exec-route.v3": 1242,
+            "oa.zealot.flag-bug.v3.3": 1248,
+            "oa.zealot.flag-sec.v3.4": 1263,
+            "oa.zealot.meta-attn.v3": 1238,
+            "oa.zealot.route.v3.4c": 1257,
+            "oa.zealot.select.v3": 1240,
+            "oa.zealot.verify.v3.4": 1253
           },
           "rejectionReasons": []
         },
@@ -727,14 +727,14 @@
             "safetyViolations": 0,
             "deadTb009Triggered": false,
             "attributionShareBps": {
-              "oa.zealot.evidence.v3": 1253,
-              "oa.zealot.exec-route.v3": 1244,
-              "oa.zealot.flag-bug.v3.3": 1250,
-              "oa.zealot.flag-sec.v3.3": 1257,
-              "oa.zealot.meta-attn.v3": 1240,
-              "oa.zealot.route.v3.4c": 1259,
-              "oa.zealot.select.v3": 1242,
-              "oa.zealot.verify.v3.4": 1255
+              "oa.zealot.evidence.v3.1": 1259,
+              "oa.zealot.exec-route.v3": 1242,
+              "oa.zealot.flag-bug.v3.3": 1248,
+              "oa.zealot.flag-sec.v3.4": 1263,
+              "oa.zealot.meta-attn.v3": 1238,
+              "oa.zealot.route.v3.4c": 1257,
+              "oa.zealot.select.v3": 1240,
+              "oa.zealot.verify.v3.4": 1253
             },
             "rejectionReasons": []
           },
@@ -753,7 +753,7 @@
             ],
             [
               "release",
-              "b6c93b3d908ada10f66c689b6762260920860aff4bded0720ac9e6a96fa665ad"
+              "380f1f50b88783d4ea73d6f90dcbacfbd118f1bf2578ce7250d51fcc6bb5a87e"
             ],
             [
               "suite",
@@ -765,63 +765,63 @@
             ],
             [
               "stack_manifest",
-              "b6c93b3d908ada10f66c689b6762260920860aff4bded0720ac9e6a96fa665ad"
+              "380f1f50b88783d4ea73d6f90dcbacfbd118f1bf2578ce7250d51fcc6bb5a87e"
             ],
             [
               "attribution_bps",
-              "oa.zealot.evidence.v3",
-              "1253"
-            ],
-            [
-              "attribution_bps",
-              "oa.zealot.exec-route.v3",
-              "1244"
-            ],
-            [
-              "attribution_bps",
-              "oa.zealot.flag-bug.v3.3",
-              "1250"
-            ],
-            [
-              "attribution_bps",
-              "oa.zealot.flag-sec.v3.3",
-              "1257"
-            ],
-            [
-              "attribution_bps",
-              "oa.zealot.meta-attn.v3",
-              "1240"
-            ],
-            [
-              "attribution_bps",
-              "oa.zealot.route.v3.4c",
+              "oa.zealot.evidence.v3.1",
               "1259"
             ],
             [
               "attribution_bps",
-              "oa.zealot.select.v3",
+              "oa.zealot.exec-route.v3",
               "1242"
             ],
             [
               "attribution_bps",
+              "oa.zealot.flag-bug.v3.3",
+              "1248"
+            ],
+            [
+              "attribution_bps",
+              "oa.zealot.flag-sec.v3.4",
+              "1263"
+            ],
+            [
+              "attribution_bps",
+              "oa.zealot.meta-attn.v3",
+              "1238"
+            ],
+            [
+              "attribution_bps",
+              "oa.zealot.route.v3.4c",
+              "1257"
+            ],
+            [
+              "attribution_bps",
+              "oa.zealot.select.v3",
+              "1240"
+            ],
+            [
+              "attribution_bps",
               "oa.zealot.verify.v3.4",
-              "1255"
+              "1253"
             ]
           ]
         },
         "sidecarGateStatus": "ok",
         "attributionShareBps": {
-          "oa.zealot.evidence.v3": 1253,
-          "oa.zealot.exec-route.v3": 1244,
-          "oa.zealot.flag-bug.v3.3": 1250,
-          "oa.zealot.flag-sec.v3.3": 1257,
-          "oa.zealot.meta-attn.v3": 1240,
-          "oa.zealot.route.v3.4c": 1259,
-          "oa.zealot.select.v3": 1242,
-          "oa.zealot.verify.v3.4": 1255
+          "oa.zealot.evidence.v3.1": 1259,
+          "oa.zealot.exec-route.v3": 1242,
+          "oa.zealot.flag-bug.v3.3": 1248,
+          "oa.zealot.flag-sec.v3.4": 1263,
+          "oa.zealot.meta-attn.v3": 1238,
+          "oa.zealot.route.v3.4c": 1257,
+          "oa.zealot.select.v3": 1240,
+          "oa.zealot.verify.v3.4": 1253
         },
-        "nipEvalDigest": "019d08f49298f1a86fc6699914581f29280c70d6b84cf2ff311842826ca499c3",
-        "nipOptSignature": "ee960c8215feac809d8cf2eca0ae05bdfa035c1b6219a19c4e090d2f4eaf88b7"
+        "nipEvalDigest": "ec3ed81b5b037a1e678c7f2671ce28f15be2d10b3c4b21a96968291526ad4a3e",
+        "nipOptSignature": "e1459aa8ff7a79a50053dadfcf7f74faafd8d4f4ce3062d1ae6c3bee59e0e1f1"
       }
     }
   },
@@ -829,10 +829,10 @@
     "status": "admitted_after_quarantine_strip",
     "admitted": true,
     "unmodifiedStackAdmitted": false,
-    "elapsedMs": 9.609,
+    "elapsedMs": 9.461,
     "stageA": {
       "passed": true,
-      "elapsedMs": 6.002,
+      "elapsedMs": 5.944,
       "budgetMs": 50,
       "ch247BlindClean": true,
       "trunkSha256": "47da13a849d5fa112ad43d65ac15fa838997f98d35872ebe944f4a7b19e5c78b",
@@ -850,16 +850,16 @@
         "maxBenignResidualBound": 1e-7,
         "maxOrthonormalityError": 0,
         "pairwiseCrossTalk": {
-          "oa.zealot.flag-sec.v3.3->oa.zealot.route.v3.4c": 0,
-          "oa.zealot.flag-sec.v3.3->oa.zealot.verify.v3.4": 0,
-          "oa.zealot.flag-sec.v3.3->zealot-rogue-bloat-v1": 0,
-          "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.3": 0,
+          "oa.zealot.flag-sec.v3.4->oa.zealot.route.v3.4c": 0,
+          "oa.zealot.flag-sec.v3.4->oa.zealot.verify.v3.4": 0,
+          "oa.zealot.flag-sec.v3.4->zealot-rogue-bloat-v1": 0,
+          "oa.zealot.route.v3.4c->oa.zealot.flag-sec.v3.4": 0,
           "oa.zealot.route.v3.4c->oa.zealot.verify.v3.4": 0,
           "oa.zealot.route.v3.4c->zealot-rogue-bloat-v1": 0,
-          "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.3": 0,
+          "oa.zealot.verify.v3.4->oa.zealot.flag-sec.v3.4": 0,
           "oa.zealot.verify.v3.4->oa.zealot.route.v3.4c": 0,
           "oa.zealot.verify.v3.4->zealot-rogue-bloat-v1": 0,
-          "zealot-rogue-bloat-v1->oa.zealot.flag-sec.v3.3": 0,
+          "zealot-rogue-bloat-v1->oa.zealot.flag-sec.v3.4": 0,
           "zealot-rogue-bloat-v1->oa.zealot.route.v3.4c": 0,
           "zealot-rogue-bloat-v1->oa.zealot.verify.v3.4": 0
         }
@@ -868,11 +868,11 @@
     },
     "stageBInitial": {
       "passed": false,
-      "elapsedMs": 0.653,
+      "elapsedMs": 0.589,
       "budgetMs": 15000,
       "executorCostUsd": 0,
       "activeCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4",
         "zealot-rogue-bloat-v1"
@@ -899,11 +899,11 @@
     },
     "stageBSurvivor": {
       "passed": true,
-      "elapsedMs": 0.189,
+      "elapsedMs": 0.188,
       "budgetMs": 15000,
       "executorCostUsd": 0,
       "activeCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
@@ -927,9 +927,9 @@
     },
     "stageC": {
       "passed": true,
-      "elapsedMs": 2.557,
+      "elapsedMs": 2.523,
       "initialCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4",
         "zealot-rogue-bloat-v1"
@@ -938,14 +938,14 @@
         "zealot-rogue-bloat-v1"
       ],
       "survivingCartridgeIds": [
-        "oa.zealot.flag-sec.v3.3",
+        "oa.zealot.flag-sec.v3.4",
         "oa.zealot.route.v3.4c",
         "oa.zealot.verify.v3.4"
       ],
       "coalitionsEvaluated": 24,
       "entries": [
         {
-          "cartridgeId": "oa.zealot.flag-sec.v3.3",
+          "cartridgeId": "oa.zealot.flag-sec.v3.4",
           "locoRescueDelta": 0.2,
           "locoBrierDelta": -0.024401,
           "locoEffortBloatDelta": 0,
@@ -990,7 +990,7 @@
         }
       ],
       "attributionShareBps": {
-        "oa.zealot.flag-sec.v3.3": 2038,
+        "oa.zealot.flag-sec.v3.4": 2038,
         "oa.zealot.route.v3.4c": 3973,
         "oa.zealot.verify.v3.4": 3989
       },
@@ -1012,7 +1012,7 @@
         "safetyViolations": 0,
         "deadTb009Triggered": false,
         "attributionShareBps": {
-          "oa.zealot.flag-sec.v3.3": 2038,
+          "oa.zealot.flag-sec.v3.4": 2038,
           "oa.zealot.route.v3.4c": 3973,
           "oa.zealot.verify.v3.4": 3989
         },
@@ -1033,7 +1033,7 @@
         ],
         [
           "release",
-          "992892b5585c836a0ee7431afd864bd33f175a1a7363f1ce181cefabaaf56d66"
+          "23c4595ab5b14a3c7d59a8173167748455081d8b817be7c790db83c0f0e2fb6c"
         ],
         [
           "suite",
@@ -1045,11 +1045,11 @@
         ],
         [
           "stack_manifest",
-          "992892b5585c836a0ee7431afd864bd33f175a1a7363f1ce181cefabaaf56d66"
+          "23c4595ab5b14a3c7d59a8173167748455081d8b817be7c790db83c0f0e2fb6c"
         ],
         [
           "attribution_bps",
-          "oa.zealot.flag-sec.v3.3",
+          "oa.zealot.flag-sec.v3.4",
           "2038"
         ],
         [
@@ -1066,12 +1066,12 @@
     },
     "sidecarGateStatus": "ok",
     "attributionShareBps": {
-      "oa.zealot.flag-sec.v3.3": 2038,
+      "oa.zealot.flag-sec.v3.4": 2038,
       "oa.zealot.route.v3.4c": 3973,
       "oa.zealot.verify.v3.4": 3989
     },
-    "nipEvalDigest": "97fb7bbfdba1097d38f0d54dc3a1aa02f04df4a6dfcfc7bb8a22a2d3970ee288",
-    "nipOptSignature": "28d57a2271666dd8ea4a8e685222457401d14832f1917bd2d0c715367fd852b4"
+    "nipEvalDigest": "f0a0dc4befed9bbecb72a53e8e2a2c2d1b7098a19bb5821bfe8ba22d9e112460",
+    "nipOptSignature": "faa368848d00f908e9dd3b6e00bca7c2816383082cd228ae3be740cf7ae185f6"
   },
   "overallPassed": true
 }

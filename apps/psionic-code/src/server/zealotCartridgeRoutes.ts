@@ -103,7 +103,15 @@ const ALLOWED_CARTRIDGES: Readonly<Record<string, string>> = {
   "oa.zealot.flag-bug.v3": "oa.zealot.flag-bug.v3",
   "oa.zealot.flag-lint.v3": "oa.zealot.flag-lint.v3",
   "oa.zealot.select.v3": "oa.zealot.select.v3",
-  "oa.zealot.span.v3": "oa.zealot.span.v3"
+  "oa.zealot.span.v3": "oa.zealot.span.v3",
+  "oa.zealot.evidence.v3.1": "oa.zealot.evidence.v3.1",
+  "oa.zealot.route.v3.2": "oa.zealot.route.v3.2",
+  "oa.zealot.verify.v3.2": "oa.zealot.verify.v3.2",
+  "oa.zealot.flag-sec.v3.3": "oa.zealot.flag-sec.v3.3",
+  "oa.zealot.flag-bug.v3.3": "oa.zealot.flag-bug.v3.3",
+  "oa.zealot.flag-sec.v3.4": "oa.zealot.flag-sec.v3.4",
+  "oa.zealot.verify.v3.4": "oa.zealot.verify.v3.4",
+  "oa.zealot.route.v3.4c": "oa.zealot.route.v3.4c"
 }
 
 const MAX_TEXT_CHARS = 65_536
@@ -232,7 +240,7 @@ export const handleDaemonZealotCartridgeRequestEffect = (
       const normalizedCartridge = ALLOWED_CARTRIDGES[rawCartridge]
       if (!normalizedCartridge) {
         return invalidRequestResponse(
-          "Field 'cartridge' must be one of: route, flag-sec, meta-attn, verify, evidence (or full oa.zealot.<name>.v2 ID)"
+          "Field 'cartridge' must be one of: route, flag-sec, meta-attn, verify, evidence, exec-route, flag-bug, select, span (or full oa.zealot.<name>.v2/v3.x ID)"
         )
       }
 

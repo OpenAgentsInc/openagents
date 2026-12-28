@@ -14,10 +14,12 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { execFileSync } from "node:child_process"
+import { getCachedDragoonBaseUrl } from "../../sidecars/dragoonStack.ts"
 
 export const DEFAULT_DRAGOON_BASE_URL = "http://127.0.0.1:8095"
 export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 1_200
 export const DEFAULT_DRAGOON_APPLY_TIMEOUT_MS = 1_500
+export const DEFAULT_DRAGOON_EVAL_TIMEOUT_MS = 10_000
 export const DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS = 350
 export const DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS = 150
 export const DRAGOON_SPILL_MIN_BYTES = 8 * 1024
@@ -37,11 +39,13 @@ export interface DragoonHealthStatus {
   readonly compactLoaded: boolean
   readonly applyLoaded: boolean
   readonly tassadarLoaded?: boolean | undefined
+  readonly evalLoaded?: boolean | undefined
   readonly ffnWidth: number
   readonly rssMb: number
   readonly compactSha256: string
   readonly applySha256: string
   readonly tassadarSha256?: string | undefined
+  readonly evalSha256?: string | undefined
   readonly checkedAtMs: number
 }
 
@@ -251,6 +255,7 @@ export async function probeDragoonHealth(
       compactLoaded: models["compact"]?.["loaded"] === true,
       applyLoaded: models["apply"]?.["loaded"] === true,
       tassadarLoaded: json["tassadar"] === true || models["tassadar"]?.["loaded"] === true,
+      evalLoaded: json["eval"] === true || models["eval"]?.["loaded"] === true,
       ffnWidth: typeof json["ffnWidth"] === "number" ? json["ffnWidth"] : 1408,
       rssMb: typeof json["rssMb"] === "number" ? json["rssMb"] : 0,
       compactSha256:
@@ -259,6 +264,8 @@ export async function probeDragoonHealth(
         typeof models["apply"]?.["sha256"] === "string" ? models["apply"]["sha256"] : "",
       tassadarSha256:
         typeof models["tassadar"]?.["sha256"] === "string" ? models["tassadar"]["sha256"] : "",
+      evalSha256:
+        typeof models["eval"]?.["sha256"] === "string" ? models["eval"]["sha256"] : "",
       checkedAtMs: nowMs
     }
     healthCache.set(cleanUrl, status)
@@ -861,6 +868,141 @@ export async function dragoonCompileTassadar(input: {
       program,
       raw,
       width: typeof payload.width === "number" ? payload.width : (payload.ffnWidth ?? cfg.ffnWidth),
+      latencyMs,
+      tokPerSec: typeof payload.tokPerSec === "number" ? payload.tokPerSec : 0
+    }
+  } catch (err) {
+    const latencyMs = performance.now() - t0
+    const isAbort = err instanceof Error && err.name === "AbortError"
+    return {
+      ok: false,
+      latencyMs,
+      tokPerSec: 0,
+      fallbackReason: isAbort ? "timeout" : "network_error"
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface DragoonEvalCallResult {
+  readonly ok: boolean
+  readonly testDiff?: string | undefined
+  readonly testFile?: string | undefined
+  readonly ffnWidth?: number | undefined
+  readonly inputTokens?: number | undefined
+  readonly outputTokens?: number | undefined
+  readonly latencyMs: number
+  readonly tokPerSec: number
+  readonly fallbackReason?: string | undefined
+}
+
+function isExplicitlyDisabledUrlToken(raw: string): boolean {
+  const lower = raw.trim().toLowerCase()
+  return lower === "0" || lower === "off" || lower === "false" || lower === "none"
+}
+
+export function resolveDragoonEvalBaseUrl(
+  explicitBaseUrl?: string | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  if (explicitBaseUrl !== undefined) {
+    const trimmed = explicitBaseUrl.trim()
+    if (trimmed.length === 0 || isExplicitlyDisabledUrlToken(trimmed)) {
+      return undefined
+    }
+    return trimmed.replace(/\/+$/, "")
+  }
+  const cached = getCachedDragoonBaseUrl()
+  if (cached && cached.trim().length > 0 && !isExplicitlyDisabledUrlToken(cached)) {
+    return cached.trim().replace(/\/+$/, "")
+  }
+  const envCandidates = [
+    env["OA_DRAGOON_BASE_URL"],
+    env["OA_DRAGOON_URL"],
+    env["PSIONIC_DRAGOON_URL"]
+  ]
+  for (const cand of envCandidates) {
+    if (cand === undefined) continue
+    const trimmed = cand.trim()
+    if (isExplicitlyDisabledUrlToken(trimmed)) {
+      return undefined
+    }
+    if (trimmed.length > 0) {
+      return trimmed.replace(/\/+$/, "")
+    }
+  }
+  return DEFAULT_DRAGOON_BASE_URL
+}
+
+export async function synthesizeEvalTestWithDragoon(input: {
+  readonly testFile: string
+  readonly bugSummary: string
+  readonly bugFixDiff: string
+  readonly baseUrl?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly ffnWidth?: 1408 | 2816 | undefined
+  readonly maxTokens?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<DragoonEvalCallResult> {
+  const resolvedBaseUrl = resolveDragoonEvalBaseUrl(input.baseUrl)
+  const cfg = resolveDragoonConfig({
+    baseUrl: resolvedBaseUrl ?? "",
+    ffnWidth: input.ffnWidth
+  })
+  const fetchImpl = input.fetchImpl ?? fetch
+  if (!cfg.baseUrl) {
+    return { ok: false, latencyMs: 0, tokPerSec: 0, fallbackReason: "disabled" }
+  }
+  const timeoutMs = input.timeoutMs ?? DEFAULT_DRAGOON_EVAL_TIMEOUT_MS
+  const t0 = performance.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), timeoutMs)
+  timer.unref?.()
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/v1/dragoon/eval`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        testFile: input.testFile,
+        bugSummary: input.bugSummary,
+        bugFixDiff: input.bugFixDiff,
+        maxTokens: input.maxTokens ?? 512,
+        ffnWidth: input.ffnWidth ?? cfg.ffnWidth
+      }),
+      signal: ac.signal
+    })
+    const latencyMs = performance.now() - t0
+    if (!res.ok) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: `http_${res.status}` }
+    }
+    const payload = (await res.json()) as {
+      readonly ok?: boolean
+      readonly testDiff?: string
+      readonly output?: string
+      readonly testFile?: string
+      readonly ffnWidth?: number
+      readonly width?: number
+      readonly inputTokens?: number
+      readonly outputTokens?: number
+      readonly tokPerSec?: number
+    }
+    const rawDiff = (payload.testDiff ?? payload.output ?? "").trim()
+    if (!rawDiff) {
+      return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_output" }
+    }
+    return {
+      ok: true,
+      testDiff: rawDiff,
+      testFile: payload.testFile ?? input.testFile,
+      ffnWidth:
+        typeof payload.ffnWidth === "number"
+          ? payload.ffnWidth
+          : typeof payload.width === "number"
+            ? payload.width
+            : cfg.ffnWidth,
+      ...(typeof payload.inputTokens === "number" ? { inputTokens: payload.inputTokens } : {}),
+      ...(typeof payload.outputTokens === "number" ? { outputTokens: payload.outputTokens } : {}),
       latencyMs,
       tokPerSec: typeof payload.tokPerSec === "number" ? payload.tokPerSec : 0
     }

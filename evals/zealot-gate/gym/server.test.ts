@@ -47,7 +47,7 @@ describe("Zealot Gym standalone server — unit invariants", () => {
     expect(PLAYGROUND_PRESETS.some((p) => p.id === "prompt_injection")).toBe(true)
   })
 
-  it("verifies pinned v3.4c-active8 (with v2 fallback) Stackable ZCT1 cartridges against disk", async () => {
+  it("verifies pinned v3.5-active8 (with v3.4c and v2 fallback) Stackable ZCT1 cartridges against disk", async () => {
     expect(PINNED_ZCT1_CARTRIDGES).toHaveLength(8)
     const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "zct1-empty-"))
     try {
@@ -60,9 +60,17 @@ describe("Zealot Gym standalone server — unit invariants", () => {
       fs.rmSync(emptyDir, { recursive: true, force: true })
     }
 
+    const v35Dir = path.join(defaultCfg.modelDir, "cartridges-v3.5-active8")
     const v34cDir = path.join(defaultCfg.modelDir, "cartridges-v3.4c-active8")
     const v2Dir = path.join(defaultCfg.modelDir, "cartridges-v2-psionic-native")
-    if (fs.existsSync(v34cDir)) {
+    if (fs.existsSync(v35Dir)) {
+      const liveRes = await verifyZct1Cartridges(defaultCfg.modelDir)
+      expect(liveRes.packGeneration).toBe("v3.5")
+      expect(liveRes.totalCount).toBe(8)
+      expect(liveRes.verifiedCount).toBe(8)
+      expect(liveRes.allVerified).toBe(true)
+      expect(liveRes.cartridges.every((c) => c.exists && c.verified)).toBe(true)
+    } else if (fs.existsSync(v34cDir)) {
       const liveRes = await verifyZct1Cartridges(defaultCfg.modelDir)
       expect(liveRes.packGeneration).toBe("v3.4c")
       expect(liveRes.totalCount).toBe(8)
@@ -171,8 +179,9 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(st.sha256Verified).toBe(true)
       expect(st.cleanMmapBytes).toBe(95_171_520)
       expect(st.kvEvictionBytes).toBe(0)
+      const hasV35 = fs.existsSync(path.join(defaultCfg.modelDir, "cartridges-v3.5-active8"))
       const hasV34c = fs.existsSync(path.join(defaultCfg.modelDir, "cartridges-v3.4c-active8"))
-      if (hasV34c) {
+      if (hasV35 || hasV34c) {
         expect(st.cartridges).toHaveLength(8)
         expect(st.cartridgesVerifiedCount).toBe(8)
         expect(st.cartridgesAllVerified).toBe(true)

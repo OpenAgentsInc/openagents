@@ -24,12 +24,24 @@ import {
 const LOOPBACK_IPV4 = ["127", "0", "0", "1"].join(".");
 export const DEFAULT_DRAGOON_SERVE_PORT = 8095;
 
+export const DRAGOON_COMPACT_300M_V62_DIR = "dragoon-compact-300m-v6.2-2048ctx";
+export const DRAGOON_COMPACT_300M_V62_FILE = "oa.dragoon.compact-300m.v6.2-2048ctx.q8.dq8";
+export const DRAGOON_COMPACT_300M_V51_DIR = "dragoon-compact-300m-v5.1-clean";
+export const DRAGOON_COMPACT_300M_V51_FILE = "oa.dragoon.compact-300m.v5.1-clean.q8.dq8";
 export const DRAGOON_COMPACT_300M_V4_DIR = "dragoon-compact-300m-q8-v4";
 export const DRAGOON_COMPACT_300M_V4_FILE = "oa.dragoon.compact-300m.v4.q8.dq8";
 export const DRAGOON_COMPACT_300M_DIR = "dragoon-compact-300m-q8-v3";
 export const DRAGOON_COMPACT_300M_FILE = "oa.dragoon.compact-300m.v3.q8.dq8";
+
+export const DRAGOON_APPLY_300M_V43_DIR = "dragoon-apply-300m-v4.3-2048ctx";
+export const DRAGOON_APPLY_300M_V43_FILE = "oa.dragoon.apply-300m.v4.3-2048ctx.q8.dq8";
+export const DRAGOON_APPLY_300M_V4_DIR = "dragoon-apply-300m-v4-2048ctx";
+export const DRAGOON_APPLY_300M_V4_FILE = "oa.dragoon.apply-300m.v4-2048ctx.q8.dq8";
 export const DRAGOON_APPLY_300M_DIR = "dragoon-apply-300m-q8-v2";
 export const DRAGOON_APPLY_300M_FILE = "oa.dragoon.apply-300m.v2.q8.dq8";
+
+export const DRAGOON_EVAL_300M_V2_DIR = "dragoon-eval-300m-v2-2048ctx";
+export const DRAGOON_EVAL_300M_V2_FILE = "oa.dragoon.eval-300m.v2-2048ctx.q8.dq8";
 
 export interface DragoonDiskInspection {
   readonly modelsRootDir: string;
@@ -37,6 +49,7 @@ export interface DragoonDiskInspection {
   readonly tokenizerPath: string | null;
   readonly compactModelPath: string | null;
   readonly applyModelPath: string | null;
+  readonly evalModelPath?: string | null | undefined;
   readonly anyModelReady: boolean;
   readonly allModelsReady: boolean;
   readonly missingItems: readonly string[];
@@ -47,6 +60,7 @@ export interface DragoonHealthProbe {
   readonly isDragoon: boolean;
   readonly compactLoaded: boolean;
   readonly applyLoaded: boolean;
+  readonly evalLoaded?: boolean | undefined;
   readonly ffnWidth?: number | undefined;
   readonly rssMb?: number | undefined;
 }
@@ -57,6 +71,7 @@ export interface DragoonStackReadyResult {
   readonly port: number | null;
   readonly compactLoaded: boolean;
   readonly applyLoaded: boolean;
+  readonly evalLoaded?: boolean | undefined;
   readonly disk: DragoonDiskInspection;
   readonly statusMessage?: string | undefined;
 }
@@ -112,24 +127,49 @@ export function inspectDragoonStackOnDisk(opts: {
     existingFilePath(path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME, ZEALOT_BPE_32K_COMPANION.fileName)) ??
     existingFilePath(path.join(modelsRootDir, "zealot-bpe-32k", ZEALOT_BPE_32K_COMPANION.fileName));
 
+  const allowExperimentalV62 = env["OA_DRAGOON_ENABLE_EXPERIMENTAL_V62"] === "1";
+  const allowExperimentalV43 = env["OA_DRAGOON_ENABLE_EXPERIMENTAL_V43"] === "1";
+
   const compactModelPath =
+    (allowExperimentalV62
+      ? existingFilePath(
+          path.join(modelsRootDir, DRAGOON_COMPACT_300M_V62_DIR, DRAGOON_COMPACT_300M_V62_FILE),
+        )
+      : null) ??
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_COMPACT_300M_V51_DIR, DRAGOON_COMPACT_300M_V51_FILE),
+    ) ??
     existingFilePath(
       path.join(modelsRootDir, DRAGOON_COMPACT_300M_V4_DIR, DRAGOON_COMPACT_300M_V4_FILE),
     ) ??
     existingFilePath(
       path.join(modelsRootDir, DRAGOON_COMPACT_300M_DIR, DRAGOON_COMPACT_300M_FILE),
     );
-  const applyModelPath = existingFilePath(
-    path.join(modelsRootDir, DRAGOON_APPLY_300M_DIR, DRAGOON_APPLY_300M_FILE),
+  const applyModelPath =
+    (allowExperimentalV43
+      ? existingFilePath(
+          path.join(modelsRootDir, DRAGOON_APPLY_300M_V43_DIR, DRAGOON_APPLY_300M_V43_FILE),
+        )
+      : null) ??
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_APPLY_300M_V4_DIR, DRAGOON_APPLY_300M_V4_FILE),
+    ) ??
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_APPLY_300M_DIR, DRAGOON_APPLY_300M_FILE),
+    );
+  const evalModelPath = existingFilePath(
+    path.join(modelsRootDir, DRAGOON_EVAL_300M_V2_DIR, DRAGOON_EVAL_300M_V2_FILE),
   );
 
   const missingItems: string[] = [];
   if (!binaryPath) missingItems.push("psionic-dragoon-serve");
   if (!tokenizerPath) missingItems.push(ZEALOT_BPE_32K_COMPANION.fileName);
-  if (!compactModelPath) missingItems.push(DRAGOON_COMPACT_300M_FILE);
-  if (!applyModelPath) missingItems.push(DRAGOON_APPLY_300M_FILE);
+  if (!compactModelPath) missingItems.push(DRAGOON_COMPACT_300M_V51_FILE);
+  if (!applyModelPath) missingItems.push(DRAGOON_APPLY_300M_V4_FILE);
 
-  const anyModelReady = Boolean(binaryPath && tokenizerPath && (compactModelPath || applyModelPath));
+  const anyModelReady = Boolean(
+    binaryPath && tokenizerPath && (compactModelPath || applyModelPath || evalModelPath),
+  );
   const allModelsReady = Boolean(binaryPath && tokenizerPath && compactModelPath && applyModelPath);
 
   return {
@@ -138,6 +178,7 @@ export function inspectDragoonStackOnDisk(opts: {
     tokenizerPath,
     compactModelPath,
     applyModelPath,
+    evalModelPath,
     anyModelReady,
     allModelsReady,
     missingItems,
@@ -234,14 +275,20 @@ export async function probeDragoonHealth(
       typeof models["apply"] === "object" && models["apply"] !== null
         ? (models["apply"] as Record<string, unknown>)
         : {};
+    const evalModel =
+      typeof models["eval"] === "object" && models["eval"] !== null
+        ? (models["eval"] as Record<string, unknown>)
+        : {};
     const compactLoaded = compact["loaded"] === true;
     const applyLoaded = apply["loaded"] === true;
+    const evalLoaded = raw["eval"] === true || evalModel["loaded"] === true;
     const ok = raw["ok"] === true || raw["status"] === "ok";
     return {
       healthy: ok,
       isDragoon: true,
       compactLoaded,
       applyLoaded,
+      evalLoaded,
       ...(typeof raw["ffnWidth"] === "number" ? { ffnWidth: raw["ffnWidth"] } : {}),
       ...(typeof raw["rssMb"] === "number" ? { rssMb: raw["rssMb"] } : {}),
     };
@@ -304,6 +351,7 @@ export async function ensureDragoonStackReady(
         port: null,
         compactLoaded: health.compactLoaded,
         applyLoaded: health.applyLoaded,
+        ...(health.evalLoaded !== undefined ? { evalLoaded: health.evalLoaded } : {}),
         disk,
       };
     }
@@ -319,6 +367,7 @@ export async function ensureDragoonStackReady(
       port: preferredPort,
       compactLoaded: existingHealth.compactLoaded,
       applyLoaded: existingHealth.applyLoaded,
+      ...(existingHealth.evalLoaded !== undefined ? { evalLoaded: existingHealth.evalLoaded } : {}),
       disk,
     };
   }
@@ -338,6 +387,7 @@ export async function ensureDragoonStackReady(
         port: managedDragoonProcess.port,
         compactLoaded: managedHealth.compactLoaded,
         applyLoaded: managedHealth.applyLoaded,
+        ...(managedHealth.evalLoaded !== undefined ? { evalLoaded: managedHealth.evalLoaded } : {}),
         disk,
       };
     }
@@ -365,6 +415,7 @@ export async function ensureDragoonStackReady(
   const spawnArgs: string[] = [
     ...(disk.compactModelPath ? ["--compact-model", disk.compactModelPath] : []),
     ...(disk.applyModelPath ? ["--apply-model", disk.applyModelPath] : []),
+    ...(disk.evalModelPath ? ["--eval-model", disk.evalModelPath] : []),
     "--zbpe",
     disk.tokenizerPath,
     "--host",
@@ -413,6 +464,7 @@ export async function ensureDragoonStackReady(
         port: targetPort,
         compactLoaded: probe.compactLoaded,
         applyLoaded: probe.applyLoaded,
+        ...(probe.evalLoaded !== undefined ? { evalLoaded: probe.evalLoaded } : {}),
         disk,
       };
     }

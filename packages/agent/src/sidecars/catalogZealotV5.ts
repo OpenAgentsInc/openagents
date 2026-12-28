@@ -1,4 +1,4 @@
-import type { PsionicDecisionModelSpec } from "./catalog.ts";
+import type { PsionicDecisionModelSpec, ZealotPinnedCartridgeSpec } from "./catalog.ts";
 
 const ZEALOT_BPE_32K_SHA256 =
   "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99";
@@ -163,11 +163,150 @@ export const DRAGOON_TASSADAR_300M_V51_PERFECT_SPEC: PsionicDecisionModelSpec = 
     "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-tassadar-300m-v5.1-perfect/",
 };
 
+/**
+ * QUARANTINED / EXPERIMENTAL — Do NOT auto-mount ahead of `v5.1-Clean` on `:8095/v1/dragoon/compact`.
+ * Live E2E verification (`#15072`) achieved `0/8` status-polarity errors and `0/8` fabricated paths,
+ * but `p50LatencyMs = 153.14ms` (`> 80ms`) and `zealotVerifyRetention = 0.375` (`< 0.95` gate).
+ */
+export const DRAGOON_COMPACT_300M_V62_2048CTX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-compact-300m-v6.2-2048ctx-experimental",
+  name: "Psionic Dragoon-Compact 300M v6.2-2048ctx [QUARANTINED / EXPERIMENTAL]",
+  modelId: "OpenAgents/dragoon-compact-300m-v6.2-2048ctx",
+  revision: "v6.2-2048ctx-q8-dq8-quarantined",
+  precision: "DQ8V0001",
+  architecture:
+    "QUARANTINED experimental Dragoon 300M 2048ctx MatFormer {1408, 2816} Q8_0 (0/8 status-polarity errors & 0/8 fabricated paths, but p50=153.14ms > 80ms and Zealot-Verify retention=0.375 < 0.95; keep v5.1-Clean active)",
+  license: "Apache-2.0",
+  totalBytes: 305_300_048,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.compact-300m.v6.2-2048ctx.q8.dq8",
+      bytes: 305_300_048,
+      sha256: "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157",
+    },
+  ],
+  tokenizerSha256: ZEALOT_BPE_32K_SHA256,
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v6.2-2048ctx/",
+};
+
+export const DRAGOON_APPLY_300M_V43_2048CTX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-apply-300m-v4.3-2048ctx",
+  name: "Psionic Dragoon-Apply 300M v4.3-2048ctx (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-apply-300m-v4.3-2048ctx",
+  revision: "v4.3-2048ctx-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M 2048ctx MatFormer {1408, 2816} Q8_0 (15,790 surgical edit samples, valTokAcc=0.9687 full / 0.9687 half, valPpl=1.266)",
+  license: "Apache-2.0",
+  totalBytes: 305_292_896,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.apply-300m.v4.3-2048ctx.q8.dq8",
+      bytes: 305_292_896,
+      sha256: "f917f1400712b2d9e64cd6273150a58aafe58534e744d50e1e9910b6adb7c54b",
+    },
+  ],
+  tokenizerSha256: ZEALOT_BPE_32K_SHA256,
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-apply-300m-v4.3-2048ctx/",
+};
+
+export const DRAGOON_EVAL_300M_V2_2048CTX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-eval-300m-v2-2048ctx",
+  name: "Psionic Dragoon-Eval 300M v2-2048ctx (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-eval-300m-v2-2048ctx",
+  revision: "v2-2048ctx-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M 2048ctx MatFormer {1408, 2816} Q8_0 (ATIF-v2.0 + R16 regression test synthesis specialist, non-blocking background /v1/dragoon/eval)",
+  license: "Apache-2.0",
+  totalBytes: 305_293_532,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.eval-300m.v2-2048ctx.q8.dq8",
+      bytes: 305_293_532,
+      sha256: "ea7d468737891324c635af5bbd4ba04963d161c92232e3735d79041cdf283856",
+    },
+  ],
+  tokenizerSha256: ZEALOT_BPE_32K_SHA256,
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-eval-300m-v2-2048ctx/",
+};
+
 export const ZEALOT_V5_AND_DRAGOON_2048CTX_SPECS: readonly PsionicDecisionModelSpec[] = [
   ZEALOT_LARGE_350M_V5_SPEC,
   DRAGOON_COMPACT_300M_V6_2048CTX_SPEC,
+  DRAGOON_COMPACT_300M_V62_2048CTX_SPEC,
   DRAGOON_APPLY_300M_V4_2048CTX_SPEC,
+  DRAGOON_APPLY_300M_V43_2048CTX_SPEC,
+  DRAGOON_EVAL_300M_V2_2048CTX_SPEC,
   DRAGOON_REPAIR_300M_V3_2048CTX_SPEC,
   DRAGOON_THINK_300M_V3_2048CTX_SPEC,
   DRAGOON_TASSADAR_300M_V51_PERFECT_SPEC,
+];
+
+/**
+ * Promoted Ironwood `v3.5` active-8 Zeratul System One cartridge bank
+ * (`route.v3.4c` + `verify.v3.4` + `flag-sec.v3.4` + `flag-bug.v3.3` + `evidence.v3.1` + `3× v3`),
+ * ordered strictly by 8-slot mount priority (`MAX_CARTRIDGES = 8` in `psionic-zealot-gate-serve`).
+ */
+export const ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES: readonly ZealotPinnedCartridgeSpec[] = [
+  {
+    id: "oa.zealot.route.v3.4c",
+    fileName: "oa.zealot.route.v3.4c.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3",
+  },
+  {
+    id: "oa.zealot.verify.v3.4",
+    fileName: "oa.zealot.verify.v3.4.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "96f889b2267bc29c495291e7253d9fffdd38b7bccb0592c05cfdb4493bb32d32",
+  },
+  {
+    id: "oa.zealot.flag-sec.v3.4",
+    fileName: "oa.zealot.flag-sec.v3.4.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "af7223aa7ee3cdbf89d7e0994c3f1c1543fe97e40e9542bfd66380182d78cdcb",
+  },
+  {
+    id: "oa.zealot.flag-bug.v3.3",
+    fileName: "oa.zealot.flag-bug.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c",
+  },
+  {
+    id: "oa.zealot.evidence.v3.1",
+    fileName: "oa.zealot.evidence.v3.1.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "c1d521a2e98022f7ca16be5c3fcd7dbc661906e92b3add1e371731a02fea886e",
+  },
+  {
+    id: "oa.zealot.meta-attn.v3",
+    fileName: "oa.zealot.meta-attn.v3.zct1",
+    expectedBytes: 1_751_040,
+    sha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072",
+  },
+  {
+    id: "oa.zealot.exec-route.v3",
+    fileName: "oa.zealot.exec-route.v3.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc",
+  },
+  {
+    id: "oa.zealot.select.v3",
+    fileName: "oa.zealot.select.v3.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0",
+  },
 ];

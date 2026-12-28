@@ -197,3 +197,9 @@ export const ZEALOT_PRM_350M_V42_TRUE2048_SPEC: PsionicDecisionModelSpec = {
   tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-prm-v42-true2048/",
 };
+
+export {
+  DRAGOON_APPLY_300M_V43_2048CTX_SPEC,
+  DRAGOON_COMPACT_300M_V62_2048CTX_SPEC,
+  DRAGOON_EVAL_300M_V2_2048CTX_SPEC,
+} from "./catalogZealotV5.ts";

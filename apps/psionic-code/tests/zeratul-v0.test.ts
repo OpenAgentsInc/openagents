@@ -520,6 +520,7 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
       QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
       QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH,
       QWEN4_PQ4A_V37_LORA_REL_PATH,
+      ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES,
       ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
       ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES
     } = await import(
@@ -587,6 +588,10 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     const qwenPaths = resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} })
     expect(qwenPaths.pq4aLoraPresent).toBe(true)
     expect(qwenPaths.pq4aLoraPath).toBe(pentasoupPath)
+    expect(ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES).toHaveLength(8)
+    expect(ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.4c")
+    expect(ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES[2]?.id).toBe("oa.zealot.flag-sec.v3.4")
+    expect(ZEALOT_ZERATUL_ACTIVE_V35_CARTRIDGES[4]?.id).toBe("oa.zealot.evidence.v3.1")
     expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES).toHaveLength(8)
     expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.4c")
     expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES[1]?.id).toBe("oa.zealot.verify.v3.4")
@@ -1039,5 +1044,77 @@ describe("Zeratul v0 — Deliverable 3: Crafted Turn Execution, Flag-Sec, MetaAt
     expect(executedCmd).toBe("python3 - <<'EOF'\nimport sqlite3 data = 1\nEOF")
     expect(bashOut.ok).toBe(false)
     expect(bashOut.content).toContain("write({ path: \"/tmp/solve.py\"")
+  })
+
+  it("keeps Dragoon-Compact v6.2 quarantined when Zealot-Verify retention < 0.95 and prefers v5.1-clean & v4 by default on disk", async () => {
+    const {
+      DRAGOON_APPLY_300M_V4_DIR,
+      DRAGOON_APPLY_300M_V4_FILE,
+      DRAGOON_APPLY_300M_V43_DIR,
+      DRAGOON_APPLY_300M_V43_FILE,
+      DRAGOON_COMPACT_300M_V51_DIR,
+      DRAGOON_COMPACT_300M_V51_FILE,
+      DRAGOON_COMPACT_300M_V62_DIR,
+      DRAGOON_COMPACT_300M_V62_FILE,
+      inspectDragoonStackOnDisk
+    } = await import("@openagentsinc/agent/sidecars/dragoonStack.ts")
+    const { DEFAULT_MODULAR_ZEALOT_STACK_PIN } = await import(
+      "../src/systemone/manifest.ts"
+    )
+    const {
+      buildStackQuarantineInputFromPin,
+      evaluateStackQuarantineGate
+    } = await import("../src/systemone/stackQuarantineGate.ts")
+
+    const homeDir = makeTempDir("oa-dragoon-quarantine-disk-")
+    const modelsRoot = path.join(homeDir, ".openagents", "models")
+    for (const [dirName, fileName] of [
+      [DRAGOON_COMPACT_300M_V51_DIR, DRAGOON_COMPACT_300M_V51_FILE],
+      [DRAGOON_COMPACT_300M_V62_DIR, DRAGOON_COMPACT_300M_V62_FILE],
+      [DRAGOON_APPLY_300M_V4_DIR, DRAGOON_APPLY_300M_V4_FILE],
+      [DRAGOON_APPLY_300M_V43_DIR, DRAGOON_APPLY_300M_V43_FILE]
+    ] as const) {
+      const dir = path.join(modelsRoot, dirName)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, fileName), Buffer.alloc(1_024, 7))
+    }
+
+    const defaultDisk = inspectDragoonStackOnDisk({ homeDir, env: {} })
+    expect(defaultDisk.compactModelPath).toContain(DRAGOON_COMPACT_300M_V51_FILE)
+    expect(defaultDisk.applyModelPath).toContain(DRAGOON_APPLY_300M_V4_FILE)
+
+    const experimentalDisk = inspectDragoonStackOnDisk({
+      homeDir,
+      env: {
+        OA_DRAGOON_ENABLE_EXPERIMENTAL_V62: "1",
+        OA_DRAGOON_ENABLE_EXPERIMENTAL_V43: "1"
+      }
+    })
+    expect(experimentalDisk.compactModelPath).toContain(DRAGOON_COMPACT_300M_V62_FILE)
+    expect(experimentalDisk.applyModelPath).toContain(DRAGOON_APPLY_300M_V43_FILE)
+
+    const pinWithV62 = {
+      ...DEFAULT_MODULAR_ZEALOT_STACK_PIN,
+      cartridges: [
+        ...DEFAULT_MODULAR_ZEALOT_STACK_PIN.cartridges,
+        {
+          id: "dragoon-compact-300m-v6.2-2048ctx",
+          kind: "zct1_head" as const,
+          sha256: "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157",
+          priority: 90
+        }
+      ]
+    }
+    const gateEval = evaluateStackQuarantineGate(buildStackQuarantineInputFromPin(pinWithV62))
+    expect(gateEval.unmodifiedStackAdmitted).toBe(false)
+    expect(gateEval.stageC.quarantinedCartridgeIds).toContain("dragoon-compact-300m-v6.2-2048ctx")
+    const v62Entry = gateEval.stageC.entries.find(
+      (e) => e.cartridgeId === "dragoon-compact-300m-v6.2-2048ctx"
+    )
+    expect(v62Entry?.quarantined).toBe(true)
+    expect(v62Entry?.quarantineReasons).toContain("zealot_verify_retention_below_0_95")
+    // Clean v3.5 cartridges survive automatic quarantine stripping
+    expect(gateEval.status).toBe("admitted_after_quarantine_strip")
+    expect(gateEval.admitted).toBe(true)
   })
 })

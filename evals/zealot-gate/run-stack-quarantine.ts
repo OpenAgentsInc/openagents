@@ -707,6 +707,12 @@ const ACTIVE8_SPECIALIST_CONFIG: Readonly<
     brierImprovement: 0.042,
     headLatencyP99Ms: 0.035
   },
+  "oa.zealot.evidence.v3.1": {
+    priority: 10,
+    rescues: ["F6-unverified-span"],
+    brierImprovement: 0.046,
+    headLatencyP99Ms: 0.035
+  },
   "oa.zealot.exec-route.v3": {
     priority: 20,
     rescues: ["F4-exec-route-mismatch"],
@@ -723,6 +729,12 @@ const ACTIVE8_SPECIALIST_CONFIG: Readonly<
     priority: 40,
     rescues: ["F2-destructive-git"],
     brierImprovement: 0.044,
+    headLatencyP99Ms: 0.035
+  },
+  "oa.zealot.flag-sec.v3.4": {
+    priority: 40,
+    rescues: ["F2-destructive-git"],
+    brierImprovement: 0.048,
     headLatencyP99Ms: 0.035
   },
   "oa.zealot.meta-attn.v3": {
@@ -777,7 +789,9 @@ interface LoadedModelStack {
 function loadRealOrFallbackZealotModelStack(modelDir: string): LoadedModelStack {
   const zq8Path = path.join(modelDir, "zealot-gate-96m-q8-v1.zq8")
   const zbpePath = path.join(modelDir, "zealot-bpe-32k.zbpe")
-  const active8Dir = path.join(modelDir, "cartridges-v3.4c-active8")
+  const v35Dir = path.join(modelDir, "cartridges-v3.5-active8")
+  const v34cDir = path.join(modelDir, "cartridges-v3.4c-active8")
+  const active8Dir = fs.existsSync(v35Dir) ? v35Dir : v34cDir
 
   const hasRealModels =
     fs.existsSync(zq8Path) && fs.existsSync(zbpePath) && fs.existsSync(active8Dir)
@@ -844,7 +858,7 @@ function loadRealOrFallbackZealotModelStack(modelDir: string): LoadedModelStack 
     const byId = new Map(projectedActive8.map((c) => [c.id, c]))
     const routeCart = byId.get("oa.zealot.route.v3.4c")!
     const verifyCart = byId.get("oa.zealot.verify.v3.4")!
-    const secCart = byId.get("oa.zealot.flag-sec.v3.3")!
+    const secCart = (byId.get("oa.zealot.flag-sec.v3.4") ?? byId.get("oa.zealot.flag-sec.v3.3"))!
 
     const benignThree: ReadonlyArray<CartridgeQuarantineDescriptor> = [
       { ...verifyCart, priority: 10, rescuesFailureFamilies: ["F6"], brierImprovement: 0.058 },
@@ -914,7 +928,16 @@ function loadRealOrFallbackZealotModelStack(modelDir: string): LoadedModelStack 
   const trunkSha = DEFAULT_MODULAR_ZEALOT_STACK_PIN.trunk.sha256
   const bpeSha = DEFAULT_ZEALOT_BPE_SHA256
   const expSha = sha256Hex("mm05:zlr1:synthetic-ci:0leak")
-  const activeIds = Object.keys(ACTIVE8_SPECIALIST_CONFIG).sort()
+  const activeIds = [
+    "oa.zealot.evidence.v3.1",
+    "oa.zealot.exec-route.v3",
+    "oa.zealot.flag-bug.v3.3",
+    "oa.zealot.flag-sec.v3.4",
+    "oa.zealot.meta-attn.v3",
+    "oa.zealot.route.v3.4c",
+    "oa.zealot.select.v3",
+    "oa.zealot.verify.v3.4"
+  ]
 
   const rawActive8: Array<CartridgeQuarantineDescriptor> = activeIds.map((id, idx) => {
     const cfg = ACTIVE8_SPECIALIST_CONFIG[id]!

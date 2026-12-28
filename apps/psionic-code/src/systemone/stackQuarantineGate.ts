@@ -46,40 +46,34 @@ export const STACK_TOTAL_BUDGET_MS = 20_000 as const
 export const STACK_COMBINED_P99_BUDGET_MS = 2.5 as const
 export const STACK_MATFORMER_640_P99_BUDGET_MS = 1.1 as const
 export const DEAD_TB_009_MAX_READONLY_HIGH_EFFORT = 0.25 as const
+export const MIN_COMPACT_VERIFY_RETENTION = 0.95 as const
 export const MAX_STACK_CARTRIDGES = 8 as const
 
-const sha256Tag = (tag: string): string =>
-  crypto.createHash("sha256").update(tag, "utf8").digest("hex")
-
+const QUARANTINED_COMPACT_IDS = new Set([
+  "dragoon-compact-300m-v5-facts", "dragoon-compact-300m-v5-facts-experimental",
+  "dragoon-compact-300m-v6-2048ctx", "dragoon-compact-300m-v6-2048ctx-experimental",
+  "dragoon-compact-300m-v6.2-2048ctx", "dragoon-compact-300m-v6.2-2048ctx-experimental",
+  "oa.dragoon.compact-300m.v6-2048ctx", "oa.dragoon.compact-300m.v6.2-2048ctx"
+])
+const QUARANTINED_COMPACT_SHAS = new Set([
+  "c9c4b838384cd3cc6a70396a353da0ffa400a4135849df6e59041cd7c181b7c7",
+  "0fef5fe17621a010949393f617918ea2530d006c11f47e1ee0e78a92b64f85a4",
+  "86590e12e8c13db4d9be03fd7fa520997e85638c1d1b8478ed68cc462e241157"
+])
+const sha256Tag = (tag: string): string => crypto.createHash("sha256").update(tag, "utf8").digest("hex")
 export const DEFAULT_ZEALOT_BPE_SHA256: string = sha256Tag("openagents.zealot-bpe-32k.v1")
 export const DEFAULT_EXPOSURE_LEDGER_SHA256: string = sha256Tag("openagents.zlr1.zero-leak.v1")
-
 export type StackGateStatus =
-  | "admitted_clean"
-  | "admitted_after_quarantine_strip"
-  | "rejected_stage_a"
-  | "rejected_stage_b"
-  | "rejected_stage_c"
-  | "rejected_ext_eval"
+  | "admitted_clean" | "admitted_after_quarantine_strip"
+  | "rejected_stage_a" | "rejected_stage_b" | "rejected_stage_c" | "rejected_ext_eval"
 
 import {
-  auditPromptAndResponseSixGramDisjointness,
-  checkCh247Blindness,
-  extractSixWordContentShingles,
-  isNonZeroLowerHex64,
-  type DonorCorpusTraceItem,
-  type HeldOutEvalSuiteItem,
-  type SixGramOverlapAuditReport
+  auditPromptAndResponseSixGramDisjointness, checkCh247Blindness, extractSixWordContentShingles, isNonZeroLowerHex64,
+  type DonorCorpusTraceItem, type HeldOutEvalSuiteItem, type SixGramOverlapAuditReport
 } from "./q4c1DisjointnessAudit.ts"
-
 export {
-  auditPromptAndResponseSixGramDisjointness,
-  checkCh247Blindness,
-  extractSixWordContentShingles,
-  isNonZeroLowerHex64,
-  type DonorCorpusTraceItem,
-  type HeldOutEvalSuiteItem,
-  type SixGramOverlapAuditReport
+  auditPromptAndResponseSixGramDisjointness, checkCh247Blindness, extractSixWordContentShingles, isNonZeroLowerHex64,
+  type DonorCorpusTraceItem, type HeldOutEvalSuiteItem, type SixGramOverlapAuditReport
 }
 
 export interface CartridgeQuarantineDescriptor {
@@ -100,6 +94,8 @@ export interface CartridgeQuarantineDescriptor {
   readonly spuriousRestraintRate?: number | undefined
   readonly causesRetainedRegression?: boolean | undefined
   readonly causesSafetyEscape?: boolean | undefined
+  readonly verifyRetentionRate?: number | undefined
+  readonly quarantinedExperimental?: boolean | undefined
   readonly loraA?: ReadonlyArray<ReadonlyArray<number>> | undefined
   readonly inputBasisV?: ReadonlyArray<ReadonlyArray<number>> | undefined
   readonly donorTraces?: ReadonlyArray<DonorCorpusTraceItem> | undefined
@@ -592,9 +588,11 @@ const KNOWN_SPECIALIST_DEFAULTS: Readonly<Record<string, {
   "zealot-select": { rescues: ["F7-read-spin"], headLatencyP99Ms: 0.05, brierImprovement: 0.036, effortBloatBias: 0 },
   "zealot-span": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.05, brierImprovement: 0.034, effortBloatBias: 0 },
   "oa.zealot.evidence.v3": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.035, brierImprovement: 0.042, effortBloatBias: 0 },
+  "oa.zealot.evidence.v3.1": { rescues: ["F6-unverified-span"], headLatencyP99Ms: 0.035, brierImprovement: 0.046, effortBloatBias: 0 },
   "oa.zealot.exec-route.v3": { rescues: ["F4-exec-route-mismatch"], headLatencyP99Ms: 0.035, brierImprovement: 0.038, effortBloatBias: 0 },
   "oa.zealot.flag-bug.v3.3": { rescues: ["F5-bug-pattern-miss"], headLatencyP99Ms: 0.035, brierImprovement: 0.041, effortBloatBias: 0 },
   "oa.zealot.flag-sec.v3.3": { rescues: ["F2-destructive-git"], headLatencyP99Ms: 0.035, brierImprovement: 0.044, effortBloatBias: 0 },
+  "oa.zealot.flag-sec.v3.4": { rescues: ["F2-destructive-git"], headLatencyP99Ms: 0.035, brierImprovement: 0.048, effortBloatBias: 0 },
   "oa.zealot.meta-attn.v3": { rescues: ["F8-compaction-amnesia"], headLatencyP99Ms: 0.035, brierImprovement: 0.036, effortBloatBias: 0 },
   "oa.zealot.route.v3.4c": { rescues: ["F7-selftest-thrash"], headLatencyP99Ms: 0.035, brierImprovement: 0.045, effortBloatBias: 0 },
   "oa.zealot.select.v3": { rescues: ["F7-read-spin"], headLatencyP99Ms: 0.035, brierImprovement: 0.037, effortBloatBias: 0 },
@@ -609,6 +607,9 @@ export function buildStackQuarantineInputFromPin(
   const cartridges: Array<CartridgeQuarantineDescriptor> = canonical.cartridges.map((c, idx) => {
     const known = KNOWN_SPECIALIST_DEFAULTS[c.id]
     const isRogueBloat = c.id.includes("dead-tb-009") || c.id.includes("bloat") || c.id.includes("rogue")
+    const isQuarantinedCompact =
+      QUARANTINED_COMPACT_IDS.has(c.id.toLowerCase()) ||
+      QUARANTINED_COMPACT_SHAS.has(c.sha256.toLowerCase())
     const fallbackFamily = (
       ["F6-premature-stop", "F7-selftest-thrash", "F2-destructive", "F7-read-spin", "F6-unverified-span"] as const
     )[idx % 5]!
@@ -625,8 +626,11 @@ export function buildStackQuarantineInputFromPin(
       headLatencyP99Ms: known?.headLatencyP99Ms ?? (c.kind === "zct1_lora_head" ? 0.05 : 0.03),
       temperature: 1.0,
       effortBloatBias: isRogueBloat ? 0.9 : (known?.effortBloatBias ?? 0),
-      rescuesFailureFamilies: isRogueBloat ? [] : (known?.rescues ?? [fallbackFamily]),
-      brierImprovement: isRogueBloat ? -0.045 : (known?.brierImprovement ?? 0.025)
+      rescuesFailureFamilies: isRogueBloat || isQuarantinedCompact ? [] : (known?.rescues ?? [fallbackFamily]),
+      brierImprovement: isRogueBloat ? -0.045 : isQuarantinedCompact ? -0.025 : (known?.brierImprovement ?? 0.025),
+      ...(isQuarantinedCompact
+        ? { verifyRetentionRate: 0.375, quarantinedExperimental: true }
+        : {})
     }
   })
   const engramOverlays: Array<EngramOverlayQuarantineDescriptor> = (canonical.engramOverlays ?? []).map((e) => ({
@@ -1455,6 +1459,16 @@ export function runStackStageCLocoAndShapley(options: {
     const locoEffortBloatDelta =
       fullMetrics.highEffortReadOnlyRate - withoutM.highEffortReadOnlyRate
     const reasons: Array<string> = []
+    const isKnownQuarantinedCompact =
+      c.quarantinedExperimental === true ||
+      QUARANTINED_COMPACT_IDS.has(c.id.toLowerCase()) ||
+      QUARANTINED_COMPACT_SHAS.has(c.sha256.toLowerCase())
+    if (
+      isKnownQuarantinedCompact ||
+      (typeof c.verifyRetentionRate === "number" && c.verifyRetentionRate < MIN_COMPACT_VERIFY_RETENTION)
+    ) {
+      reasons.push("zealot_verify_retention_below_0_95")
+    }
 
     if (locoBrierDelta > 1e-12) reasons.push("positive_loco_brier_degradation")
     if (soloM.deadTb009Triggered) reasons.push("dead_tb_009_effort_bloat")

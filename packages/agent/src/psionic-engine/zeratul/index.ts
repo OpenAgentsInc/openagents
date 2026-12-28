@@ -102,6 +102,7 @@ export {
   DEFAULT_DRAGOON_BASE_URL,
   DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS,
   DEFAULT_DRAGOON_APPLY_TIMEOUT_MS,
+  DEFAULT_DRAGOON_EVAL_TIMEOUT_MS,
   DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS,
   DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS,
   DRAGOON_SPILL_MIN_BYTES,
@@ -110,6 +111,7 @@ export {
   resetDragoonHealthCache,
   getDragoonTelemetrySnapshot,
   resolveDragoonConfig,
+  resolveDragoonEvalBaseUrl,
   probeDragoonHealth,
   extractCriticalTailErrors,
   verifyCompactedPreservesCriticalErrors,
@@ -119,14 +121,44 @@ export {
   buildUnifiedSketchFromReplacement,
   applyEditSketchWithDragoon,
   planUiCommandWithDragoon,
+  synthesizeEvalTestWithDragoon,
   type DragoonConfig,
   type DragoonHealthStatus,
   type DragoonTelemetrySnapshot,
   type CompactVerificationResult,
   type DragoonCompactResult,
   type DragoonApplyResult,
-  type DragoonUiCmdResult
+  type DragoonUiCmdResult,
+  type DragoonEvalCallResult
 } from "./dragoonClient.ts"
+
+export {
+  DRAGOON_EVAL_RECEIPT_SCHEMA,
+  DEFAULT_DRAGOON_EVAL_MAX_QUEUE,
+  DEFAULT_DRAGOON_EVAL_MAX_RECEIPTS,
+  DEFAULT_DRAGOON_EVAL_VITEST_TIMEOUT_MS,
+  scrubDragoonEvalSecrets,
+  containsCh247BlindReference,
+  isSafeWorkspaceRelativePath,
+  isSafeTestFilePath,
+  extractModifiedSourceFilesFromDiff,
+  persistedToolDiffToUnifiedDiff,
+  inferTargetTestFile,
+  gateAtifBugFixCandidate,
+  applySynthesizedTestPatch,
+  verifySynthesizedTestInSandbox,
+  extractBugFixCandidatesFromAtifJsonl,
+  createDragoonEvalBackgroundWorker,
+  type DragoonEvalReceiptStatus,
+  type DragoonEvalTrajectoryInput,
+  type DragoonEvalSynthesisReceipt,
+  type DragoonEvalEnqueueResult,
+  type DragoonEvalVerificationRunResult,
+  type DragoonEvalVitestRunner,
+  type DragoonEvalWorkerOptions,
+  type DragoonEvalBackgroundWorker,
+  type GatedDragoonEvalCandidate
+} from "./dragoonEvalWorker.ts"
 
 export {
   ZERATUL_TRACE_SCHEMA_ID,

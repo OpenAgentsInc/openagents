@@ -74,6 +74,73 @@ export interface CartridgeCheck {
   readonly verified: boolean
 }
 
+export const PINNED_ZCT1_V35_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
+  {
+    id: "oa.zealot.route.v3.4c",
+    head: "cls_3class",
+    filename: "oa.zealot.route.v3.4c.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.route.v3.4c.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3"
+  },
+  {
+    id: "oa.zealot.verify.v3.4",
+    head: "cls_3class",
+    filename: "oa.zealot.verify.v3.4.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.verify.v3.4.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "96f889b2267bc29c495291e7253d9fffdd38b7bccb0592c05cfdb4493bb32d32"
+  },
+  {
+    id: "oa.zealot.flag-sec.v3.4",
+    head: "line_7class",
+    filename: "oa.zealot.flag-sec.v3.4.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.flag-sec.v3.4.zct1",
+    expectedBytes: 1_753_368,
+    expectedSha256: "af7223aa7ee3cdbf89d7e0994c3f1c1543fe97e40e9542bfd66380182d78cdcb"
+  },
+  {
+    id: "oa.zealot.flag-bug.v3.3",
+    head: "line_7class",
+    filename: "oa.zealot.flag-bug.v3.3.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.flag-bug.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    expectedSha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c"
+  },
+  {
+    id: "oa.zealot.evidence.v3.1",
+    head: "cand_binary",
+    filename: "oa.zealot.evidence.v3.1.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.evidence.v3.1.zct1",
+    expectedBytes: 1_748_712,
+    expectedSha256: "c1d521a2e98022f7ca16be5c3fcd7dbc661906e92b3add1e371731a02fea886e"
+  },
+  {
+    id: "oa.zealot.meta-attn.v3",
+    head: "line_4class",
+    filename: "oa.zealot.meta-attn.v3.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.meta-attn.v3.zct1",
+    expectedBytes: 1_751_040,
+    expectedSha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072"
+  },
+  {
+    id: "oa.zealot.exec-route.v3",
+    head: "cls_3class",
+    filename: "oa.zealot.exec-route.v3.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.exec-route.v3.zct1",
+    expectedBytes: 1_750_264,
+    expectedSha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc"
+  },
+  {
+    id: "oa.zealot.select.v3",
+    head: "cand_binary",
+    filename: "oa.zealot.select.v3.zct1",
+    relativePath: "cartridges-v3.5-active8/oa.zealot.select.v3.zct1",
+    expectedBytes: 1_748_712,
+    expectedSha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0"
+  }
+] as const
+
 export const PINNED_ZCT1_V34C_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
   {
     id: "oa.zealot.route.v3.4c",
@@ -184,7 +251,7 @@ export const PINNED_ZCT1_V2_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = [
   }
 ] as const
 
-export const PINNED_ZCT1_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = PINNED_ZCT1_V34C_CARTRIDGES
+export const PINNED_ZCT1_CARTRIDGES: ReadonlyArray<PinnedCartridgeSpec> = PINNED_ZCT1_V35_CARTRIDGES
 
 export type BackendPreference = "auto" | "metal" | "neon"
 export type PolicyVerdict = "allow" | "prompt" | "block"
@@ -972,10 +1039,10 @@ export async function verifyModelBundle(modelDir: string): Promise<{
 async function verifyCartridgeSpecList(
   modelDir: string,
   specs: ReadonlyArray<PinnedCartridgeSpec>,
-  packGeneration: "v3.4c" | "v2",
+  packGeneration: "v3.5" | "v3.4c" | "v2",
   cartridgesSubdir: string
 ): Promise<{
-  readonly packGeneration: "v3.4c" | "v2" | "none"
+  readonly packGeneration: "v3.5" | "v3.4c" | "v2" | "none"
   readonly cartridgesDir: string | null
   readonly allPresent: boolean
   readonly allVerified: boolean
@@ -1029,7 +1096,7 @@ async function verifyCartridgeSpecList(
 }
 
 export async function verifyZct1Cartridges(modelDir: string): Promise<{
-  readonly packGeneration: "v3.4c" | "v2" | "none"
+  readonly packGeneration: "v3.5" | "v3.4c" | "v2" | "none"
   readonly cartridgesDir: string | null
   readonly allPresent: boolean
   readonly allVerified: boolean
@@ -1038,6 +1105,15 @@ export async function verifyZct1Cartridges(modelDir: string): Promise<{
   readonly totalBytes: number
   readonly cartridges: ReadonlyArray<CartridgeCheck>
 }> {
+  const v35 = await verifyCartridgeSpecList(
+    modelDir,
+    PINNED_ZCT1_V35_CARTRIDGES,
+    "v3.5",
+    "cartridges-v3.5-active8"
+  )
+  if (v35.allVerified || v35.verifiedCount > 0) {
+    return v35
+  }
   const v34c = await verifyCartridgeSpecList(
     modelDir,
     PINNED_ZCT1_V34C_CARTRIDGES,
@@ -1056,7 +1132,7 @@ export async function verifyZct1Cartridges(modelDir: string): Promise<{
   if (v2.verifiedCount > 0) {
     return v2
   }
-  return v34c
+  return v35
 }
 
 async function sampleProcessRssBytes(pid: number | undefined): Promise<number> {

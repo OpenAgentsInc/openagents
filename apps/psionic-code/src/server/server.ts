@@ -58,6 +58,7 @@ import {
   ensureDaemonZeratulStack,
   makeChatSessionDriver,
   suggestNextPromptWithPq4a,
+  type ChatSessionDriverOptions,
   type DaemonSessionFactory,
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
@@ -127,6 +128,7 @@ export interface PsionicDaemonServerOptions {
   readonly enableMemoryGuard?: boolean | undefined
   readonly decisionEndpointUrl?: string | undefined
   readonly writeServiceFile?: boolean | undefined
+  readonly dragoonEval?: ChatSessionDriverOptions["dragoonEval"]
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -418,7 +420,8 @@ export class PsionicDaemonServer {
           getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined),
           clientMcp: () => self.started?.handle.clientMcp,
           hasPairedMobileDevices: () => self.started?.handle.hasPairedMobileDevices() ?? false,
-          tbenchWorkbench
+          tbenchWorkbench,
+          dragoonEval: self.options.dragoonEval
         })
         const defaultDaemonDir = path.resolve(resolveDefaultPsionicServiceDir(self.options.homeDir))
         const daemonStateDir = path.dirname(self.serviceFile)

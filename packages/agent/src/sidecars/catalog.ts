@@ -1301,9 +1301,8 @@ export interface ZealotPinnedCartridgeSpec {
 }
 
 /**
- * Promoted Ironwood State-first compact `v3.4c` 8-cartridge Zeratul System One bank
- * (`route.v3.4c` + `verify.v3.4` + `flag-sec/bug.v3.3` + `4× v3`), ordered strictly by
- * 8-slot mount priority (`MAX_CARTRIDGES = 8` in `psionic-zealot-gate-serve`).
+ * Previous Ironwood State-first compact `v3.4c` 8-cartridge Zeratul System One bank
+ * (`route.v3.4c` + `verify.v3.4` + `flag-sec/bug.v3.3` + `4× v3`), retained as verified fallback.
  */
 export const ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES: readonly ZealotPinnedCartridgeSpec[] = [
   {
