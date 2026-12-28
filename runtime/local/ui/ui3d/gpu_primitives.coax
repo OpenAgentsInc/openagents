@@ -1,0 +1,956 @@
+// Workstream 8 (#15157): Pure-Coax `#authority` Zero-Alloc GPU Host Primitives.
+// Modeled on Blood `pkg/gpu/{layout,lease,ring,cache}.blood`:
+//   - Checked power-of-two alignment, 2D texture `RowLayout` pitch math, & `DeviceBox` clipping.
+//   - Epoch-stamped generational `LeaseTracker` with deferred out-of-order fence retirement.
+//   - N-slot `FrameRing` bump allocator with unique busy-fence tracking & idle-only growth.
+//   - 48 B `"CXGC"` `GpuCacheHeader`, 128-bit domain-separated `gpu_cache_key_128`, IEEE CRC-32,
+//     and bounded caller-slice `LruIndex` with byte-budget eviction.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs; `#budget(heap_allocs = 0)`
+// on all hot paths.
+
+#authority;
+
+// ---- Lease Slot States ----
+GPU_LEASE_FREE            :: cast(u32)0;
+GPU_LEASE_LIVE            :: cast(u32)1;
+GPU_LEASE_RETIRED_PENDING :: cast(u32)2;
+
+// ---- Lease Retire Return Codes ----
+GPU_RETIRE_REJECTED :: cast(u32)0;
+GPU_RETIRE_FREED    :: cast(u32)1;
+GPU_RETIRE_DEFERRED :: cast(u32)2;
+
+// ---- Cache Envelope Constants ----
+GPU_CACHE_MAGIC   :: cast(u32)0x43475843; // "CXGC" (little-endian)
+GPU_CACHE_VERSION :: cast(u32)1;
+
+// ---- LRU Touch Return Codes ----
+GPU_LRU_REJECTED :: cast(u32)0;
+GPU_LRU_HIT      :: cast(u32)1;
+GPU_LRU_INSERTED :: cast(u32)2;
+
+// ---- Hash & CRC Constants ----
+GPU_FNV64_OFFSET_LO :: cast(u64)0xcbf29ce484222325;
+GPU_FNV64_OFFSET_HI :: cast(u64)0x14650fb0739d0383;
+GPU_FNV64_PRIME     :: cast(u64)0x00000100000001b3;
+GPU_MIX64_CONST     :: cast(u64)0x9e3779b97f4a7c15;
+GPU_CRC32_POLY      :: cast(u32)0xedb88320;
+GPU_U64_MAX         :: cast(u64)0xFFFFFFFFFFFFFFFF;
+
+// ---- `@repr(C)` Structs (zero `bool` fields, zero implicit padding holes) ----
+
+// 32 B exact (4 x u32 + 2 x u64)
+RowLayout :: struct {
+  width_px: u32;
+  height_px: u32;
+  bytes_per_px: u32;
+  valid: u32;
+  row_pitch_bytes: u64;
+  total_bytes: u64;
+}
+
+// 16 B exact (4 x u32)
+DeviceBox :: struct {
+  x: u32;
+  y: u32;
+  w: u32;
+  h: u32;
+}
+
+// 24 B exact (gen:4, epoch:4, fence:8, state:4, pad0:4)
+GpuLeaseSlot :: struct {
+  gen: u32;
+  epoch: u32;
+  fence: u64;
+  state: u32;
+  pad0: u32;
+}
+
+// 16 B exact (4 x u32)
+GpuLeaseHandle :: struct {
+  slot: u32;
+  gen: u32;
+  epoch: u32;
+  valid: u32;
+}
+
+// 24 B exact (2 x u32 + 2 x u64)
+GpuFrameRing :: struct {
+  slot_count: u32;
+  active_slot: u32;
+  slot_cap_bytes: u64;
+  cursor_bytes: u64;
+}
+
+// 24 B exact (2 x u64 + 2 x u32)
+GpuRingAlloc :: struct {
+  offset_bytes: u64;
+  size_bytes: u64;
+  slot: u32;
+  ok: u32;
+}
+
+// 16 B exact (2 x u64)
+GpuCacheKey :: struct {
+  lo: u64;
+  hi: u64;
+}
+
+// 48 B exact (magic:4, version:4, key_lo:8, key_hi:8, payload_bytes:8, crc32:4, flags:4, reserved0:8)
+GpuCacheHeader :: struct {
+  magic: u32;
+  version: u32;
+  key_lo: u64;
+  key_hi: u64;
+  payload_bytes: u64;
+  crc32: u32;
+  flags: u32;
+  reserved0: u64;
+}
+
+// 40 B exact (key_lo:8, key_hi:8, bytes:8, last_tick:8, occupied:4, pad0:4)
+GpuLruEntry :: struct {
+  key_lo: u64;
+  key_hi: u64;
+  bytes: u64;
+  last_tick: u64;
+  occupied: u32;
+  pad0: u32;
+}
+
+// 32 B exact (total_bytes:8, budget_bytes:8, clock_tick:8, entry_count:4, pad0:4)
+GpuLruState :: struct {
+  total_bytes: u64;
+  budget_bytes: u64;
+  clock_tick: u64;
+  entry_count: u32;
+  pad0: u32;
+}
+
+// ============================================================================
+// 1. Layout Primitives
+// ============================================================================
+
+// Checked power-of-two alignment: returns 0 if `align` is not a power of two or on u64 overflow.
+gpu_align_up_pow2 :: (val: u64, align: u64) -> u64 #effects(traps) #budget(heap_allocs = 0) {
+  if align == 0 || (align & (align - 1)) != 0 {
+    return 0;
+  }
+  mask := align - 1;
+  if val > (GPU_U64_MAX - mask) {
+    return 0;
+  }
+  return (val + mask) & (mask ^ GPU_U64_MAX);
+}
+
+// Next power-of-two capacity >= `val` (`0` and `1` map to `1`; returns `0` on u64 overflow).
+gpu_next_cap_pow2 :: (val: u64) -> u64 #effects(traps) #budget(heap_allocs = 0) {
+  if val == 0 {
+    return 1;
+  }
+  max_pow2 := cast(u64)1 << 63;
+  if val > max_pow2 {
+    return 0;
+  }
+  x := val - 1;
+  x = x | (x >> 1);
+  x = x | (x >> 2);
+  x = x | (x >> 4);
+  x = x | (x >> 8);
+  x = x | (x >> 16);
+  x = x | (x >> 32);
+  return x + 1;
+}
+
+// Checked 2D texture row pitch and total byte footprint.
+gpu_row_layout :: (
+  width_px: u32,
+  height_px: u32,
+  bytes_per_px: u32,
+  pitch_align: u64
+) -> RowLayout #effects(traps) #budget(heap_allocs = 0) {
+  if width_px == 0 || height_px == 0 || bytes_per_px == 0 {
+    return RowLayout.{};
+  }
+  unaligned_row := cast(u64)width_px * cast(u64)bytes_per_px;
+  pitch := gpu_align_up_pow2(unaligned_row, pitch_align);
+  if pitch == 0 {
+    return RowLayout.{};
+  }
+  h64 := cast(u64)height_px;
+  if pitch > (GPU_U64_MAX / h64) {
+    return RowLayout.{};
+  }
+  return RowLayout.{
+    width_px = width_px,
+    height_px = height_px,
+    bytes_per_px = bytes_per_px,
+    valid = 1,
+    row_pitch_bytes = pitch,
+    total_bytes = pitch * h64
+  };
+}
+
+// Overflow-safe clipping of a signed rectangle `(x, y, w, h)` to `[0, surface_w) x [0, surface_h)`.
+gpu_device_box_clip :: (
+  x: s32,
+  y: s32,
+  w: s32,
+  h: s32,
+  surface_w: u32,
+  surface_h: u32
+) -> DeviceBox #effects(traps) #budget(heap_allocs = 0) {
+  x0: s64 = cast(s64)x;
+  y0: s64 = cast(s64)y;
+  x1: s64 = x0 + cast(s64)w;
+  y1: s64 = y0 + cast(s64)h;
+  sw: s64 = cast(s64)surface_w;
+  sh: s64 = cast(s64)surface_h;
+
+  cx0 := ifx x0 > 0 then x0 else 0;   // mutant: equivalent // max(x0, 0) returns 0 at equality
+  cy0 := ifx y0 > 0 then y0 else 0;   // mutant: equivalent // max(y0, 0) returns 0 at equality
+  cx1 := ifx x1 < sw then x1 else sw; // mutant: equivalent // min(x1, sw) returns sw at equality
+  cy1 := ifx y1 < sh then y1 else sh; // mutant: equivalent // min(y1, sh) returns sh at equality
+
+  if cx1 <= cx0 || cy1 <= cy0 {
+    return DeviceBox.{};
+  }
+  return DeviceBox.{
+    x = cast(u32)cx0,
+    y = cast(u32)cy0,
+    w = cast(u32)(cx1 - cx0),
+    h = cast(u32)(cy1 - cy0)
+  };
+}
+
+// ============================================================================
+// 2. Epoch-Stamped Generational LeaseTracker
+// ============================================================================
+
+// Acquires the first `FREE` slot, incrementing its generation (skipping 0) and stamping `active_epoch`.
+gpu_lease_acquire :: (
+  slots: [] GpuLeaseSlot,
+  active_epoch: u32
+) -> GpuLeaseHandle #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  for i: 0..<slots.count {
+    if slots[i].state == GPU_LEASE_FREE {
+      next_gen := add_wrap(slots[i].gen, cast(u32)1);
+      if next_gen == 0 {
+        next_gen = 1;
+      }
+      slots[i] = GpuLeaseSlot.{
+        gen = next_gen,
+        epoch = active_epoch,
+        fence = 0,
+        state = GPU_LEASE_LIVE,
+        pad0 = 0
+      };
+      return GpuLeaseHandle.{
+        slot = cast(u32)i,
+        gen = next_gen,
+        epoch = active_epoch,
+        valid = 1
+      };
+    }
+  }
+  return GpuLeaseHandle.{};
+}
+
+// Returns true iff `handle` currently names a `LIVE` slot matching generation and `active_epoch`.
+gpu_lease_is_live :: (
+  slots: [] const GpuLeaseSlot,
+  handle: GpuLeaseHandle,
+  active_epoch: u32
+) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if handle.valid == 0 || cast(int)handle.slot >= slots.count {
+    return false;
+  }
+  s := slots[cast(int)handle.slot];
+  return s.state == GPU_LEASE_LIVE &&
+         s.gen == handle.gen &&
+         s.epoch == handle.epoch &&
+         s.epoch == active_epoch;
+}
+
+// Retires a live lease handle:
+//   - If `retire_fence <= completed_fence`: transitions immediately to `FREE` (`GPU_RETIRE_FREED`).
+//   - Otherwise: defers release in `RETIRED_PENDING` (`GPU_RETIRE_DEFERRED`) until fence completion.
+//   - Rejects invalid, out-of-bounds, stale-gen, stale-epoch, or already-retired handles (`GPU_RETIRE_REJECTED`).
+gpu_lease_retire :: (
+  slots: [] GpuLeaseSlot,
+  handle: GpuLeaseHandle,
+  retire_fence: u64,
+  completed_fence: u64
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if handle.valid == 0 || cast(int)handle.slot >= slots.count {
+    return GPU_RETIRE_REJECTED;
+  }
+  idx := cast(int)handle.slot;
+  s := slots[idx];
+  if s.state != GPU_LEASE_LIVE || s.gen != handle.gen || s.epoch != handle.epoch {
+    return GPU_RETIRE_REJECTED;
+  }
+  if retire_fence <= completed_fence {
+    slots[idx].state = GPU_LEASE_FREE;
+    slots[idx].fence = 0;
+    return GPU_RETIRE_FREED;
+  }
+  slots[idx].state = GPU_LEASE_RETIRED_PENDING;
+  slots[idx].fence = retire_fence;
+  return GPU_RETIRE_DEFERRED;
+}
+
+// Reclaims all slots whose deferred fence completed (`fence <= completed_fence`) OR whose
+// stamped `epoch != active_epoch`, preserving `gen` so future acquisitions never alias live/stale handles.
+gpu_lease_reclaim :: (
+  slots: [] GpuLeaseSlot,
+  completed_fence: u64,
+  active_epoch: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  reclaimed: u32 = 0;
+  for i: 0..<slots.count {
+    s := slots[i];
+    if s.state == GPU_LEASE_RETIRED_PENDING {
+      if s.fence <= completed_fence || s.epoch != active_epoch {
+        slots[i].state = GPU_LEASE_FREE;
+        slots[i].fence = 0;
+        reclaimed = reclaimed + 1;
+      }
+    } else if s.state == GPU_LEASE_LIVE && s.epoch != active_epoch {
+      slots[i].state = GPU_LEASE_FREE;
+      slots[i].fence = 0;
+      reclaimed = reclaimed + 1;
+    }
+  }
+  return reclaimed;
+}
+
+// ============================================================================
+// 3. N-Slot FrameRing Bump Allocator
+// ============================================================================
+
+// Initializes an N-slot ring positioned so the first `gpu_ring_begin_frame` enters slot 0.
+gpu_ring_init :: (slot_count: u32, slot_cap_bytes: u64) -> GpuFrameRing #effects(traps) #budget(heap_allocs = 0) {
+  if slot_count == 0 || slot_cap_bytes == 0 {
+    return GpuFrameRing.{};
+  }
+  return GpuFrameRing.{
+    slot_count = slot_count,
+    active_slot = slot_count - 1,
+    slot_cap_bytes = slot_cap_bytes,
+    cursor_bytes = 0
+  };
+}
+
+// Idle-only growth invariant: returns true iff every slot's busy fence has completed.
+gpu_ring_can_grow :: (
+  fences: [] const u64,
+  completed_fence: u64
+) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  for i: 0..<fences.count {
+    if fences[i] > completed_fence {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Advances the ring to the next slot iff that slot is idle (`busy_fence <= completed_fence`)
+// and `new_fence` is non-zero, > `completed_fence`, and unique across all ring slots.
+gpu_ring_begin_frame :: (
+  ring: [] GpuFrameRing,
+  fences: [] u64,
+  completed_fence: u64,
+  new_fence: u64
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if ring.count == 0 || new_fence <= completed_fence {
+    return false;
+  }
+  r := ring[0];
+  if r.slot_count == 0 || cast(int)r.slot_count > fences.count {
+    return false;
+  }
+  next_slot := (r.active_slot + 1) % r.slot_count;
+  if fences[cast(int)next_slot] > completed_fence {
+    return false;
+  }
+  // Enforce unique busy fences across active slots.
+  for i: 0..<cast(int)r.slot_count {
+    if fences[i] == new_fence {
+      return false;
+    }
+  }
+  fences[cast(int)next_slot] = new_fence;
+  ring[0].active_slot = next_slot;
+  ring[0].cursor_bytes = 0;
+  return true;
+}
+
+// Bump-allocates `size` bytes aligned to power-of-two `align` within the active ring slot.
+gpu_ring_alloc :: (
+  ring: [] GpuFrameRing,
+  size: u64,
+  align: u64
+) -> GpuRingAlloc #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if ring.count == 0 || size == 0 {
+    return GpuRingAlloc.{};
+  }
+  r := ring[0];
+  if r.slot_count == 0 || align == 0 || (align & (align - 1)) != 0 {
+    return GpuRingAlloc.{};
+  }
+  aligned := gpu_align_up_pow2(r.cursor_bytes, align);
+  if aligned < r.cursor_bytes {
+    return GpuRingAlloc.{};
+  }
+  if size > r.slot_cap_bytes || aligned > (r.slot_cap_bytes - size) {
+    return GpuRingAlloc.{};
+  }
+  ring[0].cursor_bytes = aligned + size;
+  return GpuRingAlloc.{
+    offset_bytes = aligned,
+    size_bytes = size,
+    slot = r.active_slot,
+    ok = 1
+  };
+}
+
+// ============================================================================
+// 4. Pipeline Cache Envelope (128-bit Key, IEEE CRC-32, 48 B Header, Bounded LRU)
+// ============================================================================
+
+// Domain-separated 128-bit dual-lane FNV-1a + cross-lane avalanche mix.
+// Length-prefixes both `domain` and `payload` so boundary shifts cannot collide.
+gpu_cache_key_128 :: (
+  domain: [] const u8,
+  payload: [] const u8
+) -> GpuCacheKey #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  lo := GPU_FNV64_OFFSET_LO;
+  hi := GPU_FNV64_OFFSET_HI;
+
+  for i: 0..<domain.count {
+    b := cast(u64)domain[i];
+    lo = mul_wrap(lo ^ b, GPU_FNV64_PRIME);
+    hi = mul_wrap(hi ^ (b ^ 0x5a), GPU_FNV64_PRIME);
+  }
+  dlen := cast(u64)domain.count;
+  lo = mul_wrap(lo ^ dlen ^ 0xff, GPU_FNV64_PRIME);
+  hi = mul_wrap(hi ^ add_wrap(dlen, GPU_MIX64_CONST), GPU_FNV64_PRIME);
+
+  for i: 0..<payload.count {
+    b := cast(u64)payload[i];
+    lo = mul_wrap(lo ^ b, GPU_FNV64_PRIME);
+    hi = mul_wrap(hi ^ (b ^ 0xa5), GPU_FNV64_PRIME);
+  }
+  plen := cast(u64)payload.count;
+  lo = mul_wrap(lo ^ plen, GPU_FNV64_PRIME);
+  hi = mul_wrap(hi ^ add_wrap(plen, GPU_MIX64_CONST), GPU_FNV64_PRIME);
+
+  lo = mul_wrap(lo ^ (hi >> 33), GPU_FNV64_PRIME);
+  hi = mul_wrap(hi ^ (lo >> 29), GPU_FNV64_PRIME);
+  return GpuCacheKey.{ lo = lo, hi = hi };
+}
+
+// Standard IEEE 802.3 CRC-32 (`0xEDB88320`, check value `"123456789"` == `0xCBF43926`).
+gpu_crc32 :: (data: [] const u8) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  crc: u32 = 0xFFFFFFFF;
+  for i: 0..<data.count {
+    crc = crc ^ cast(u32)data[i];
+    for _: 0..<8 {
+      if (crc & 1) != 0 {
+        crc = (crc >> 1) ^ GPU_CRC32_POLY;
+      } else {
+        crc = crc >> 1;
+      }
+    }
+  }
+  return crc ^ 0xFFFFFFFF;
+}
+
+// Constructs a 48 B `"CXGC"` pipeline cache header for `(key, payload, flags)`.
+gpu_cache_header_make :: (
+  key: GpuCacheKey,
+  payload: [] const u8,
+  flags: u32
+) -> GpuCacheHeader #effects(reads, traps) #budget(heap_allocs = 0) {
+  return GpuCacheHeader.{
+    magic = GPU_CACHE_MAGIC,
+    version = GPU_CACHE_VERSION,
+    key_lo = key.lo,
+    key_hi = key.hi,
+    payload_bytes = cast(u64)payload.count,
+    crc32 = gpu_crc32(payload),
+    flags = flags,
+    reserved0 = 0
+  };
+}
+
+// Verifies magic, version, 128-bit key, payload byte length, reserved word, and IEEE CRC-32.
+gpu_cache_header_verify :: (
+  hdr: GpuCacheHeader,
+  expected_key: GpuCacheKey,
+  payload: [] const u8
+) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  return hdr.magic == GPU_CACHE_MAGIC &&
+         hdr.version == GPU_CACHE_VERSION &&
+         hdr.key_lo == expected_key.lo &&
+         hdr.key_hi == expected_key.hi &&
+         hdr.payload_bytes == cast(u64)payload.count &&
+         hdr.reserved0 == 0 &&
+         hdr.crc32 == gpu_crc32(payload);
+}
+
+// Evicts least-recently-used entries until `state[0].total_bytes <= state[0].budget_bytes`.
+// Returns the number of evicted entries.
+gpu_lru_evict_to_budget :: (
+  state: [] GpuLruState,
+  entries: [] GpuLruEntry
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if state.count == 0 {
+    return 0;
+  }
+  evicted: u32 = 0;
+  while state[0].total_bytes > state[0].budget_bytes {
+    victim: int = -1;
+    best_tick: u64 = GPU_U64_MAX;
+    for i: 0..<entries.count {
+      if entries[i].occupied != 0 && entries[i].last_tick < best_tick {
+        best_tick = entries[i].last_tick;
+        victim = i;
+      }
+    }
+    if victim < 0 {
+      break;
+    }
+    vbytes := entries[victim].bytes;
+    state[0].total_bytes = state[0].total_bytes - vbytes;
+    state[0].entry_count = state[0].entry_count - 1;
+    entries[victim] = GpuLruEntry.{};
+    evicted = evicted + 1;
+  }
+  return evicted;
+}
+
+// Touches or inserts `(key, bytes)` into a bounded caller-slice LRU index and enforces
+// `state[0].budget_bytes`. Returns `GPU_LRU_REJECTED (0)`, `GPU_LRU_HIT (1)`, or `GPU_LRU_INSERTED (2)`.
+gpu_lru_touch :: (
+  state: [] GpuLruState,
+  entries: [] GpuLruEntry,
+  key: GpuCacheKey,
+  bytes: u64
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if state.count == 0 || entries.count == 0 || bytes > state[0].budget_bytes {
+    return GPU_LRU_REJECTED;
+  }
+  next_tick := state[0].clock_tick + 1;
+  state[0].clock_tick = next_tick;
+
+  // Hit path: refresh recency and update byte footprint.
+  for i: 0..<entries.count {
+    if entries[i].occupied != 0 && entries[i].key_lo == key.lo && entries[i].key_hi == key.hi {
+      state[0].total_bytes = (state[0].total_bytes - entries[i].bytes) + bytes;
+      entries[i].bytes = bytes;
+      entries[i].last_tick = next_tick;
+      _ := gpu_lru_evict_to_budget(state, entries);
+      return GPU_LRU_HIT;
+    }
+  }
+
+  // Miss path: find first free slot or evict the oldest occupied slot.
+  slot: int = -1;
+  victim: int = 0;
+  best_tick: u64 = entries[0].last_tick;
+  for i: 0..<entries.count {
+    if entries[i].occupied == 0 {
+      if slot < 0 {
+        slot = i;
+      }
+    } else if entries[i].last_tick < best_tick {
+      best_tick = entries[i].last_tick;
+      victim = i;
+    }
+  }
+  if slot < 0 {
+    state[0].total_bytes = state[0].total_bytes - entries[victim].bytes;
+    state[0].entry_count = state[0].entry_count - 1;
+    slot = victim;
+  }
+
+  entries[slot] = GpuLruEntry.{
+    key_lo = key.lo,
+    key_hi = key.hi,
+    bytes = bytes,
+    last_tick = next_tick,
+    occupied = 1,
+    pad0 = 0
+  };
+  state[0].total_bytes = state[0].total_bytes + bytes;
+  state[0].entry_count = state[0].entry_count + 1;
+  _ := gpu_lru_evict_to_budget(state, entries);
+  return GPU_LRU_INSERTED;
+}
+
+// ============================================================================
+// Verification Suite (`#test` & `#forall`)
+// ============================================================================
+
+#test "ABI struct sizes, alignment math, RowLayout & DeviceBox clipping" #budget(heap_allocs = 0) {
+  #assert size_of(RowLayout) == 32;
+  #assert size_of(DeviceBox) == 16;
+  #assert size_of(GpuLeaseSlot) == 24;
+  #assert size_of(GpuLeaseHandle) == 16;
+  #assert size_of(GpuFrameRing) == 24;
+  #assert size_of(GpuRingAlloc) == 24;
+  #assert size_of(GpuCacheKey) == 16;
+  #assert size_of(GpuCacheHeader) == 48;
+  #assert size_of(GpuLruEntry) == 40;
+  #assert size_of(GpuLruState) == 32;
+
+  // gpu_align_up_pow2: invalid aligns, zero, exact multiples, unaligned, overflow boundary
+  #assert gpu_align_up_pow2(10, 0) == 0;
+  #assert gpu_align_up_pow2(10, 3) == 0;
+  #assert gpu_align_up_pow2(10, 6) == 0;
+  #assert gpu_align_up_pow2(0, 256) == 0;
+  #assert gpu_align_up_pow2(1, 1) == 1;
+  #assert gpu_align_up_pow2(1, 256) == 256;
+  #assert gpu_align_up_pow2(256, 256) == 256;
+  #assert gpu_align_up_pow2(257, 256) == 512;
+  #assert gpu_align_up_pow2(GPU_U64_MAX - 255, 256) == (GPU_U64_MAX - 255 + 255) & (cast(u64)255 ^ GPU_U64_MAX);
+  #assert gpu_align_up_pow2(GPU_U64_MAX - 254, 256) == 0;
+  #assert gpu_align_up_pow2(GPU_U64_MAX, 2) == 0;
+
+  // gpu_next_cap_pow2: exercises every bit-smear shift & overflow bound
+  #assert gpu_next_cap_pow2(0) == 1;
+  #assert gpu_next_cap_pow2(1) == 1;
+  #assert gpu_next_cap_pow2(2) == 2;
+  #assert gpu_next_cap_pow2(3) == 4;
+  #assert gpu_next_cap_pow2(5) == 8;
+  #assert gpu_next_cap_pow2(9) == 16;
+  #assert gpu_next_cap_pow2(17) == 32;
+  #assert gpu_next_cap_pow2(257) == 512;
+  #assert gpu_next_cap_pow2(65537) == 131072;
+  #assert gpu_next_cap_pow2(cast(u64)0x100000001) == (cast(u64)1 << 33);
+  #assert gpu_next_cap_pow2(cast(u64)1 << 63) == (cast(u64)1 << 63);
+  #assert gpu_next_cap_pow2((cast(u64)1 << 63) + 1) == 0;
+
+  // RowLayout: invalid dims, invalid pitch_align, normal RGBA8 256B pitch, overflow
+  r_bad_w := gpu_row_layout(0, 10, 4, 256);
+  #assert r_bad_w.valid == 0 && r_bad_w.total_bytes == 0;
+  r_bad_h := gpu_row_layout(10, 0, 4, 256);
+  #assert r_bad_h.valid == 0;
+  r_bad_b := gpu_row_layout(10, 10, 0, 256);
+  #assert r_bad_b.valid == 0;
+  r_bad_a := gpu_row_layout(10, 10, 4, 3);
+  #assert r_bad_a.valid == 0;
+  r_ok := gpu_row_layout(100, 50, 4, 256);
+  #assert r_ok.valid == 1 && r_ok.width_px == 100 && r_ok.height_px == 50 && r_ok.bytes_per_px == 4;
+  #assert r_ok.row_pitch_bytes == 512 && r_ok.total_bytes == 25600;
+  // Total-bytes overflow: pitch = 2^63, height = 2 -> exact boundary (2^63 <= U64_MAX/2 = 2^63 - 1 is false -> overflow!)
+  r_ovf := gpu_row_layout(1, 2, 1, cast(u64)1 << 63);
+  #assert r_ovf.valid == 0;
+  // Pitch fits at height = 1 and exact GPU_U64_MAX boundary (6700417 * 641 * 0xFFFFFFFF == U64_MAX)
+  r_fit := gpu_row_layout(1, 1, 1, cast(u64)1 << 63);
+  #assert r_fit.valid == 1 && r_fit.row_pitch_bytes == (cast(u64)1 << 63) && r_fit.total_bytes == (cast(u64)1 << 63);
+  r_exact_max := gpu_row_layout(6700417, 0xFFFFFFFF, 641, 1);
+  #assert r_exact_max.valid == 1 && r_exact_max.total_bytes == GPU_U64_MAX;
+
+  // DeviceBox clipping
+  b_zero_w := gpu_device_box_clip(0, 0, 0, 10, 100, 100);
+  #assert b_zero_w.w == 0 && b_zero_w.h == 0;
+  b_zero_h := gpu_device_box_clip(0, 0, 10, -5, 100, 100);
+  #assert b_zero_h.w == 0 && b_zero_h.h == 0;
+  b_zero_sw := gpu_device_box_clip(0, 0, 10, 10, 0, 100);
+  #assert b_zero_sw.w == 0;
+  b_zero_sh := gpu_device_box_clip(0, 0, 10, 10, 100, 0);
+  #assert b_zero_sh.w == 0;
+  b_neg := gpu_device_box_clip(-10, -20, 30, 50, 100, 100);
+  #assert b_neg.x == 0 && b_neg.y == 0 && b_neg.w == 20 && b_neg.h == 30;
+  b_one := gpu_device_box_clip(1, 1, 10, 10, 100, 100);
+  #assert b_one.x == 1 && b_one.y == 1 && b_one.w == 10 && b_one.h == 10;
+  b_far := gpu_device_box_clip(80, 90, 50, 40, 100, 100);
+  #assert b_far.x == 80 && b_far.y == 90 && b_far.w == 20 && b_far.h == 10;
+  b_miss_x := gpu_device_box_clip(100, 10, 20, 20, 100, 100);
+  #assert b_miss_x.w == 0 && b_miss_x.h == 0;
+  b_miss_y := gpu_device_box_clip(10, 100, 20, 20, 100, 100);
+  #assert b_miss_y.w == 0 && b_miss_y.h == 0;
+  b_inside := gpu_device_box_clip(15, 25, 40, 30, 100, 100);
+  #assert b_inside.x == 15 && b_inside.y == 25 && b_inside.w == 40 && b_inside.h == 30;
+}
+
+#test "LeaseTracker epoch stamping, out-of-order deferred retirement, and non-aliasing reclaim" #budget(heap_allocs = 0) {
+  slots: [3]GpuLeaseSlot;
+  epoch1: u32 = 1;
+
+  h0 := gpu_lease_acquire(slots[..], epoch1);
+  h1 := gpu_lease_acquire(slots[..], epoch1);
+  h2 := gpu_lease_acquire(slots[..], epoch1);
+  h_full := gpu_lease_acquire(slots[..], epoch1);
+  #assert h0.valid == 1 && h0.slot == 0 && h0.gen == 1 && h0.epoch == 1;
+  #assert slots[0].fence == 0 && slots[0].pad0 == 0;
+  #assert h1.valid == 1 && h1.slot == 1 && h1.gen == 1 && h1.epoch == 1;
+  #assert h2.valid == 1 && h2.slot == 2 && h2.gen == 1 && h2.epoch == 1;
+  #assert h_full.valid == 0;
+
+  #assert gpu_lease_is_live(slots[..], h0, epoch1);
+  #assert !gpu_lease_is_live(slots[..], h_full, epoch1);
+  #assert !gpu_lease_is_live(slots[..], GpuLeaseHandle.{ slot = 3, gen = 1, epoch = 1, valid = 1 }, epoch1);
+  #assert !gpu_lease_is_live(slots[..], h0, 2);
+
+  // Out-of-order retire: h0 retired at fence 10, h1 retired at fence 7 while completed_fence == 5.
+  #assert gpu_lease_retire(slots[..], h0, 10, 5) == GPU_RETIRE_DEFERRED;
+  #assert gpu_lease_retire(slots[..], h1, 7, 5) == GPU_RETIRE_DEFERRED;
+  // Double-retire, invalid handle, out-of-bounds slot, wrong gen, wrong epoch are rejected.
+  #assert gpu_lease_retire(slots[..], h0, 10, 5) == GPU_RETIRE_REJECTED;
+  #assert gpu_lease_retire(slots[..], h_full, 10, 5) == GPU_RETIRE_REJECTED;
+  #assert gpu_lease_retire(slots[..], GpuLeaseHandle.{ slot = 3, gen = 1, epoch = 1, valid = 1 }, 10, 5) == GPU_RETIRE_REJECTED;
+  #assert gpu_lease_retire(slots[..], GpuLeaseHandle.{ slot = 2, gen = 99, epoch = 1, valid = 1 }, 10, 5) == GPU_RETIRE_REJECTED;
+  #assert gpu_lease_retire(slots[..], GpuLeaseHandle.{ slot = 2, gen = 1, epoch = 2, valid = 1 }, 10, 5) == GPU_RETIRE_REJECTED;
+  #assert !gpu_lease_is_live(slots[..], h0, epoch1);
+  #assert !gpu_lease_is_live(slots[..], h1, epoch1);
+  #assert gpu_lease_is_live(slots[..], h2, epoch1);
+
+  // Table still has 0 FREE slots because h0 and h1 are RETIRED_PENDING.
+  #assert gpu_lease_acquire(slots[..], epoch1).valid == 0;
+  // Reclaim at fence 6: neither 10 nor 7 completed.
+  #assert gpu_lease_reclaim(slots[..], 6, epoch1) == 0;
+  // Reclaim at fence 7: h1 (fence 7) reclaimed (fence zeroed), h0 (fence 10) still pending, h2 still live.
+  #assert gpu_lease_reclaim(slots[..], 7, epoch1) == 1;
+  #assert slots[1].state == GPU_LEASE_FREE && slots[1].fence == 0;
+  #assert slots[0].state == GPU_LEASE_RETIRED_PENDING && slots[2].state == GPU_LEASE_LIVE;
+
+  // Re-acquiring slot 1 bumps generation to 2, so old h1 cannot alias h1_new.
+  h1_new := gpu_lease_acquire(slots[..], epoch1);
+  #assert h1_new.valid == 1 && h1_new.slot == 1 && h1_new.gen == 2 && h1_new.epoch == 1;
+  #assert gpu_lease_is_live(slots[..], h1_new, epoch1);
+  #assert !gpu_lease_is_live(slots[..], h1, epoch1);
+
+  // Immediate free when retire_fence <= completed_fence clears fence defensively.
+  slots[1].fence = 42;
+  #assert gpu_lease_retire(slots[..], h1_new, 7, 7) == GPU_RETIRE_FREED;
+  #assert slots[1].state == GPU_LEASE_FREE && slots[1].fence == 0;
+
+  // Generation wrap-around skips 0 (0xFFFFFFFF -> 1).
+  slots[1].gen = 0xFFFFFFFF;
+  h_wrap := gpu_lease_acquire(slots[..], epoch1);
+  #assert h_wrap.valid == 1 && h_wrap.slot == 1 && h_wrap.gen == 1;
+
+  // Epoch advance to epoch 2 reclaims BOTH stale RETIRED_PENDING (slot 0, fence 10 > 7)
+  // AND stale LIVE slots (slots 1 and 2) from epoch 1 without aliasing, clearing fences.
+  slots[2].fence = 55;
+  #assert gpu_lease_reclaim(slots[..], 7, 2) == 3;
+  #assert slots[0].state == GPU_LEASE_FREE && slots[0].fence == 0;
+  #assert slots[1].state == GPU_LEASE_FREE && slots[1].fence == 0;
+  #assert slots[2].state == GPU_LEASE_FREE && slots[2].fence == 0;
+  #assert !gpu_lease_is_live(slots[..], h2, 2);
+  h_e2 := gpu_lease_acquire(slots[..], 2);
+  #assert h_e2.valid == 1 && h_e2.slot == 0 && h_e2.gen == 2 && h_e2.epoch == 2;
+  #assert gpu_lease_is_live(slots[..], h_e2, 2);
+  #assert !gpu_lease_is_live(slots[..], GpuLeaseHandle.{ slot = 0, gen = 2, epoch = 1, valid = 1 }, 2);
+}
+
+#test "FrameRing N-slot cycling, unique busy fences, bump alignment & idle-only growth" #budget(heap_allocs = 0) {
+  #assert gpu_ring_init(0, 1024).slot_count == 0;
+  #assert gpu_ring_init(2, 0).slot_count == 0;
+
+  ring_arr: [1]GpuFrameRing;
+  ring_arr[0] = gpu_ring_init(3, 1024);
+  #assert ring_arr[0].cursor_bytes == 0 && ring_arr[0].active_slot == 2;
+  fences: [3]u64;
+  // Single-slot ring + exact full-capacity allocation
+  r1: [1]GpuFrameRing;
+  r1[0] = gpu_ring_init(1, 64);
+  a_full := gpu_ring_alloc(r1[..], 64, 16);
+  #assert a_full.ok == 1 && a_full.slot == 0 && a_full.offset_bytes == 0 && a_full.size_bytes == 64;
+  empty_ring: [1]GpuFrameRing;
+  short_fences: [2]u64;
+
+  // Empty/invalid guards
+  #assert !gpu_ring_begin_frame(empty_ring[0..<0], fences[..], 0, 1);
+  #assert !gpu_ring_begin_frame(ring_arr[..], fences[..], 5, 5);
+  #assert !gpu_ring_begin_frame(ring_arr[..], short_fences[..], 0, 1);
+  zero_ring: [1]GpuFrameRing;
+  #assert !gpu_ring_begin_frame(zero_ring[..], fences[..], 0, 1);
+
+  // Idle ring can grow
+  #assert gpu_ring_can_grow(fences[..], 0);
+
+  // Begin frames 1, 2, 3 across slots 0, 1, 2
+  #assert gpu_ring_begin_frame(ring_arr[..], fences[..], 0, 10);
+  #assert ring_arr[0].active_slot == 0 && ring_arr[0].cursor_bytes == 0 && fences[0] == 10;
+  #assert !gpu_ring_can_grow(fences[..], 9);
+  #assert gpu_ring_can_grow(fences[..], 10);
+
+  // Duplicate fence rejected
+  #assert !gpu_ring_begin_frame(ring_arr[..], fences[..], 0, 10);
+
+  // Bump allocations inside slot 0
+  #assert gpu_ring_alloc(empty_ring[0..<0], 16, 16).ok == 0;
+  #assert gpu_ring_alloc(zero_ring[..], 16, 16).ok == 0;
+  #assert gpu_ring_alloc(ring_arr[..], 0, 16).ok == 0;
+  #assert gpu_ring_alloc(ring_arr[..], 16, 0).ok == 0;
+  #assert gpu_ring_alloc(ring_arr[..], 16, 3).ok == 0;
+  #assert gpu_ring_alloc(ring_arr[..], 1025, 16).ok == 0;
+
+  a0 := gpu_ring_alloc(ring_arr[..], 20, 16);
+  #assert a0.ok == 1 && a0.slot == 0 && a0.offset_bytes == 0 && a0.size_bytes == 20;
+  a1 := gpu_ring_alloc(ring_arr[..], 64, 16);
+  #assert a1.ok == 1 && a1.slot == 0 && a1.offset_bytes == 32 && a1.size_bytes == 64;
+  // Exact remaining capacity: 1024 - 96 = 928 fits; 929 fails without mutating cursor.
+  #assert gpu_ring_alloc(ring_arr[..], 929, 1).ok == 0 && ring_arr[0].cursor_bytes == 96;
+  a2 := gpu_ring_alloc(ring_arr[..], 928, 1);
+  #assert a2.ok == 1 && a2.offset_bytes == 96 && ring_arr[0].cursor_bytes == 1024;
+
+  // Cursor align overflow guard
+  ovf_ring: [1]GpuFrameRing;
+  ovf_ring[0] = GpuFrameRing.{ slot_count = 1, active_slot = 0, slot_cap_bytes = GPU_U64_MAX, cursor_bytes = GPU_U64_MAX };
+  #assert gpu_ring_alloc(ovf_ring[..], 1, 16).ok == 0;
+
+  // Fill remaining slots 1 and 2
+  #assert gpu_ring_begin_frame(ring_arr[..], fences[..], 0, 20);
+  #assert ring_arr[0].active_slot == 1 && ring_arr[0].cursor_bytes == 0;
+  #assert gpu_ring_begin_frame(ring_arr[..], fences[..], 0, 30);
+  #assert ring_arr[0].active_slot == 2 && ring_arr[0].cursor_bytes == 0;
+
+  // Next slot is 0 (busy at fence 10): rejected while completed_fence == 9, allowed at 10.
+  #assert !gpu_ring_begin_frame(ring_arr[..], fences[..], 9, 40);
+  #assert gpu_ring_begin_frame(ring_arr[..], fences[..], 10, 40);
+  #assert ring_arr[0].active_slot == 0 && fences[0] == 40;
+  #assert !gpu_ring_can_grow(fences[..], 39);
+  #assert gpu_ring_can_grow(fences[..], 40);
+}
+
+#test "Pipeline Cache 48 B CXGC envelope, 128-bit domain key, CRC-32 & bounded LRU eviction" #budget(heap_allocs = 0) {
+  // Standard IEEE 802.3 CRC-32 vectors
+  empty_b: [1]u8;
+  #assert gpu_crc32(empty_b[0..<0]) == 0;
+  digits := [9]u8.['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  #assert gpu_crc32(digits[..]) == 0xCBF43926;
+
+  // Domain-separated 128-bit keys: distinct domains & boundary shifts never collide
+  d_ab := [2]u8.['a', 'b'];
+  p_cd := [2]u8.['c', 'd'];
+  d_a  := [1]u8.['a'];
+  p_bcd := [3]u8.['b', 'c', 'd'];
+  d_pso := [3]u8.['p', 's', 'o'];
+  d_msl := [3]u8.['m', 's', 'l'];
+
+  k1 := gpu_cache_key_128(d_ab[..], p_cd[..]);
+  k2 := gpu_cache_key_128(d_a[..], p_bcd[..]);
+  k3 := gpu_cache_key_128(d_pso[..], digits[..]);
+  k4 := gpu_cache_key_128(d_msl[..], digits[..]);
+  #assert k1.lo != k1.hi;
+  #assert k1.lo != k2.lo && k1.hi != k2.hi;
+  #assert k3.lo != k4.lo && k3.hi != k4.hi;
+  // Exact golden regression lock on k3 so every hash constant/shift is verified
+  #assert k3.lo == cast(u64)0x92dad3a3e3ef9bbb && k3.hi == cast(u64)0xacea3afe857ebdda;
+
+  // 48 B CacheHeader build + tamper checks on every field
+  hdr := gpu_cache_header_make(k3, digits[..], 7);
+  #assert hdr.magic == GPU_CACHE_MAGIC && hdr.version == GPU_CACHE_VERSION && hdr.flags == 7;
+  #assert gpu_cache_header_verify(hdr, k3, digits[..]);
+
+  h_bad_magic := hdr; h_bad_magic.magic = 0;
+  #assert !gpu_cache_header_verify(h_bad_magic, k3, digits[..]);
+  h_bad_ver := hdr; h_bad_ver.version = 2;
+  #assert !gpu_cache_header_verify(h_bad_ver, k3, digits[..]);
+  #assert !gpu_cache_header_verify(hdr, GpuCacheKey.{ lo = k3.lo ^ 1, hi = k3.hi }, digits[..]);
+  #assert !gpu_cache_header_verify(hdr, GpuCacheKey.{ lo = k3.lo, hi = k3.hi ^ 1 }, digits[..]);
+  h_bad_len := hdr; h_bad_len.payload_bytes = 8;
+  #assert !gpu_cache_header_verify(h_bad_len, k3, digits[..]);
+  h_bad_res := hdr; h_bad_res.reserved0 = 1;
+  #assert !gpu_cache_header_verify(h_bad_res, k3, digits[..]);
+  h_bad_crc := hdr; h_bad_crc.crc32 = hdr.crc32 ^ 1;
+  #assert !gpu_cache_header_verify(h_bad_crc, k3, digits[..]);
+  bad_payload := [9]u8.['1', '2', '3', '4', '5', '6', '7', '8', '0'];
+  #assert !gpu_cache_header_verify(hdr, k3, bad_payload[..]);
+
+  // Bounded LRU Index with byte-budget eviction
+  empty_st: [1]GpuLruState;
+  empty_en: [1]GpuLruEntry;
+  st: [1]GpuLruState;
+  st[0] = GpuLruState.{ total_bytes = 0, budget_bytes = 100, clock_tick = 0, entry_count = 0, pad0 = 0 };
+  entries: [3]GpuLruEntry;
+
+  #assert gpu_lru_evict_to_budget(empty_st[0..<0], entries[..]) == 0;
+  #assert gpu_lru_touch(empty_st[0..<0], entries[..], k1, 10) == GPU_LRU_REJECTED;
+  #assert gpu_lru_touch(st[..], empty_en[0..<0], k1, 10) == GPU_LRU_REJECTED;
+  #assert gpu_lru_touch(st[..], entries[..], k1, 101) == GPU_LRU_REJECTED;
+
+  // Insert k1 (40 B), k2 (40 B), k3 (20 B) -> total 100 B exact, 3 entries.
+  #assert gpu_lru_touch(st[..], entries[..], k1, 40) == GPU_LRU_INSERTED;
+  #assert st[0].clock_tick == 1 && entries[0].pad0 == 0;
+  // Empty-slot zero-key must NOT false-hit an unoccupied slot; same key_lo with different key_hi must NOT hit.
+  k_zero := GpuCacheKey.{ lo = 0, hi = 0 };
+  k1_diff_hi := GpuCacheKey.{ lo = k1.lo, hi = k1.hi ^ 1 };
+  #assert gpu_lru_touch(st[..], entries[..], k_zero, 10) == GPU_LRU_INSERTED;
+  #assert gpu_lru_touch(st[..], entries[..], k1_diff_hi, 10) == GPU_LRU_INSERTED;
+  // Reset cleanly for ordered LRU capacity + budget tests
+  st[0] = GpuLruState.{ total_bytes = 0, budget_bytes = 100, clock_tick = 0, entry_count = 0, pad0 = 0 };
+  entries[0] = GpuLruEntry.{};
+  entries[1] = GpuLruEntry.{};
+  entries[2] = GpuLruEntry.{};
+
+  // Exact-budget single entry fits (bytes == budget_bytes)
+  #assert gpu_lru_touch(st[..], entries[..], k1, 100) == GPU_LRU_INSERTED;
+  #assert st[0].total_bytes == 100 && st[0].entry_count == 1;
+  // Shrink back to 40 B via hit, then insert k2 (40 B) and k3 (20 B) -> slots [k1(t2), k2(t3), k3(t4)]
+  #assert gpu_lru_touch(st[..], entries[..], k1, 40) == GPU_LRU_HIT;
+  #assert gpu_lru_touch(st[..], entries[..], k2, 40) == GPU_LRU_INSERTED;
+  #assert gpu_lru_touch(st[..], entries[..], k3, 20) == GPU_LRU_INSERTED;
+  #assert st[0].total_bytes == 100 && st[0].entry_count == 3;
+
+  // Capacity-full insert k5 (10 B) while oldest entry is at index 0 (k1, tick 2 < k2 tick 3 < k3 tick 4):
+  // evicts index 0 (NOT the last index!), leaving [k5(t5,10), k2(t3,40), k3(t4,20)], total 70 B.
+  k5 := GpuCacheKey.{ lo = 555, hi = 666 };
+  #assert gpu_lru_touch(st[..], entries[..], k5, 10) == GPU_LRU_INSERTED;
+  #assert st[0].total_bytes == 70 && st[0].entry_count == 3;
+  #assert entries[0].key_lo == 555 && entries[0].key_hi == 666;
+  #assert entries[1].key_lo == k2.lo && entries[2].key_lo == k3.lo;
+
+  // Touch k2 (hit, refresh to tick 6, grow 40 -> 80 B): total 110 > 100 -> evicts oldest (k3 at tick 4, 20 B)!
+  #assert gpu_lru_touch(st[..], entries[..], k2, 80) == GPU_LRU_HIT;
+  #assert st[0].total_bytes == 90 && st[0].entry_count == 2;
+  #assert entries[0].occupied == 1 && entries[1].occupied == 1 && entries[2].occupied == 0;
+
+  // Insert k4 (10 B) into freed slot 2 -> [k5(t5,10), k2(t6,80), k4(t7,10)], total 100 B.
+  #assert gpu_lru_touch(st[..], entries[..], k4, 10) == GPU_LRU_INSERTED;
+  #assert st[0].total_bytes == 100 && st[0].entry_count == 3;
+
+  // Equal-tick tie-breaking: strict `<` breaks ties by lowest slot index in both evict & full-insert.
+  entries[0].last_tick = 10;
+  entries[1].last_tick = 10;
+  entries[2].last_tick = 20;
+  st[0].clock_tick = 20;
+  st[0].budget_bytes = 90;
+  #assert gpu_lru_evict_to_budget(st[..], entries[..]) == 1;
+  #assert entries[0].occupied == 0 && entries[1].occupied == 1 && entries[2].occupied == 1;
+  // Re-fill slot 0 and tie-break capacity-full insert: [slot0(t30,10), slot1(t10,80), slot2(t10,10)]
+  st[0].budget_bytes = 100;
+  #assert gpu_lru_touch(st[..], entries[..], k1, 10) == GPU_LRU_INSERTED;
+  entries[0].last_tick = 30;
+  entries[1].last_tick = 10;
+  entries[2].last_tick = 10;
+  st[0].clock_tick = 30;
+  #assert gpu_lru_touch(st[..], entries[..], k3, 10) == GPU_LRU_INSERTED;
+  #assert entries[1].key_lo == k3.lo && entries[2].key_lo == k4.lo;
+
+  // Direct budget shrink to 10 B: evicts oldest entries until <= 10 B.
+  st[0].budget_bytes = 10;
+  #assert gpu_lru_evict_to_budget(st[..], entries[..]) == 2;
+  #assert st[0].total_bytes == 10 && st[0].entry_count == 1;
+
+  // Defensive break when total_bytes > budget_bytes with no occupied entries
+  st[0].total_bytes = 50;
+  entries[0] = GpuLruEntry.{};
+  entries[1] = GpuLruEntry.{};
+  entries[2] = GpuLruEntry.{};
+  #assert gpu_lru_evict_to_budget(st[..], entries[..]) == 0;
+}
+
+#forall "gpu_align_up_pow2 is idempotent and >= val for all valid powers of two" v: 0..<64, s: 0..<6 {
+  align := cast(u64)1 << cast(u32)s;
+  a := gpu_align_up_pow2(cast(u64)v, align);
+  #assert a >= cast(u64)v && (a % align) == 0 && gpu_align_up_pow2(a, align) == a;
+  #assert a - cast(u64)v < align;
+}

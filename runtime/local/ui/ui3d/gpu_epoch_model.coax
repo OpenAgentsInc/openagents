@@ -1,0 +1,563 @@
+// Workstream 8 (#15157): Pure-Coax `#authority` GPU Device Epoch Replacement &
+// Windows TDR / Metal Device-Loss Quarantine Recovery Finite-State Model Checker.
+//
+// Modeled on Anomaly `isocast/blood/verify/models/gpu_gen.blood`:
+//   - Exhaustively explores the reachable state graph of GPU device epoch replacement,
+//     converter pre-submit vs submitted dispatch, active take draining, cache installation
+//     before epoch publication, and late stale-epoch device-loss filtering.
+//   - Proves safety invariants (no work/publish before cache install, no stale-epoch frame
+//     admitted after replacement, no active take dropped before in-flight drain, no
+//     pre-submit quarantine, no late stale-epoch repeat-loss quarantine) AND backward-
+//     reachability liveness (zero quarantine deadlocks; every reachable state can reach
+//     healthy post-recovery epoch execution).
+//   - Proves `MODE_FIXED` has 0 violations & full liveness, while all 5 injected buggy /
+//     mutant modes (`1..5`) are deterministically caught.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs; `#budget(heap_allocs = 0)`.
+
+#authority;
+
+// ---- Model Verification Modes (`GpuModelMode`) ----
+MODE_FIXED                        :: cast(u32)0;
+MODE_BUGGY_EARLY_TAKE_DROP        :: cast(u32)1;
+MODE_BUGGY_PUBLISH_BEFORE_INSTALL :: cast(u32)2;
+MODE_BUGGY_PRESUBMIT_QUARANTINE   :: cast(u32)3;
+MODE_MUTANT_STALE_FRAME           :: cast(u32)4;
+MODE_MUTANT_LATE_REPEAT_LOSS      :: cast(u32)5;
+
+// ---- Device Lifecycle States ----
+DEV_HEALTHY     :: cast(u32)0;
+DEV_LOST        :: cast(u32)1;
+DEV_REPLACING   :: cast(u32)2;
+DEV_QUARANTINED :: cast(u32)3;
+
+// ---- Transition Events ----
+EV_SUBMIT_FRAME_CURRENT :: cast(u32)0;
+EV_SUBMIT_FRAME_STALE   :: cast(u32)1;
+EV_COMPLETE_FRAME       :: cast(u32)2;
+EV_PRESUBMIT_ERROR      :: cast(u32)3;
+EV_SUBMITTED_TDR        :: cast(u32)4;
+EV_LATE_REPEAT_LOSS     :: cast(u32)5;
+EV_BEGIN_REPLACE        :: cast(u32)6;
+EV_DRAIN_COMPLETE       :: cast(u32)7;
+EV_INSTALL_CACHE        :: cast(u32)8;
+EV_PUBLISH_EPOCH        :: cast(u32)9;
+EV_COUNT                :: cast(u32)10;
+
+// Packed state-space cardinality: 2 * 4 * 2 * 2 * 2 * 2 * 3 * 3 * 2 = 2304.
+GPU_MODEL_MAX_STATES :: 2304;
+
+// ---- `@repr(C)` Structs (zero `bool` fields, zero implicit padding holes) ----
+
+// 36 B exact (9 x u32)
+GpuEpochState :: struct {
+  epoch: u32;                // 1..=2
+  dev_state: u32;            // 0..=3 (HEALTHY | LOST | REPLACING | QUARANTINED)
+  cache_installed: u32;      // 0..=1
+  epoch_published: u32;      // 0..=1
+  active_take: u32;          // 0..=1
+  in_flight: u32;            // 0..=1
+  inflight_epoch: u32;       // 0..=2
+  submitted_loss_count: u32; // 0..=2
+  recovered_healthy: u32;    // 0..=1
+}
+
+// 48 B exact (12 x u32)
+GpuStepResult :: struct {
+  next: GpuEpochState;
+  enabled: u32;
+  viol_early_take_drop: u32;
+  viol_late_repeat_loss: u32;
+}
+
+// 44 B exact (11 x u32)
+GpuModelReport :: struct {
+  mode: u32;
+  states_explored: u32;
+  transitions_explored: u32;
+  total_violations: u32;
+  viol_early_take_drop: u32;
+  viol_publish_before_install: u32;
+  viol_presubmit_quarantine: u32;
+  viol_stale_frame: u32;
+  viol_late_repeat_loss: u32;
+  quarantine_deadlocks: u32;
+  unrecoverable_states: u32;
+}
+
+// Initial healthy epoch-1 state with an active take open and cache installed & published.
+gpu_model_initial_state :: () -> GpuEpochState #pure #budget(heap_allocs = 0) {
+  return GpuEpochState.{
+    epoch = 1,
+    dev_state = DEV_HEALTHY,
+    cache_installed = 1,
+    epoch_published = 1,
+    active_take = 1,
+    in_flight = 0,
+    inflight_epoch = 0,
+    submitted_loss_count = 0,
+    recovered_healthy = 0
+  };
+}
+
+// Bijective mixed-radix state encoder into `[0, 2304)`.
+gpu_model_encode :: (st: GpuEpochState) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  id := st.epoch - 1;
+  id = id * 4 + st.dev_state;
+  id = id * 2 + st.cache_installed;
+  id = id * 2 + st.epoch_published;
+  id = id * 2 + st.active_take;
+  id = id * 2 + st.in_flight;
+  id = id * 3 + st.inflight_epoch;
+  id = id * 3 + st.submitted_loss_count;
+  id = id * 2 + st.recovered_healthy;
+  return id;
+}
+
+// Exact inverse of `gpu_model_encode`.
+gpu_model_decode :: (id_in: u32) -> GpuEpochState #effects(traps) #budget(heap_allocs = 0) {
+  x := id_in;
+  rh := x % 2; x = x / 2;
+  lc := x % 3; x = x / 3;
+  ie := x % 3; x = x / 3;
+  inf := x % 2; x = x / 2;
+  at := x % 2; x = x / 2;
+  ep := x % 2; x = x / 2;
+  ci := x % 2; x = x / 2;
+  ds := x % 4; x = x / 4;
+  e := x + 1;
+  return GpuEpochState.{
+    epoch = e,
+    dev_state = ds,
+    cache_installed = ci,
+    epoch_published = ep,
+    active_take = at,
+    in_flight = inf,
+    inflight_epoch = ie,
+    submitted_loss_count = lc,
+    recovered_healthy = rh
+  };
+}
+
+// Target predicate for healthy post-recovery execution on a replaced epoch.
+gpu_model_is_healthy_recovered :: (st: GpuEpochState) -> bool #pure #budget(heap_allocs = 0) {
+  return st.epoch == 2 &&
+         st.dev_state == DEV_HEALTHY &&
+         st.cache_installed == 1 &&
+         st.epoch_published == 1 &&
+         st.active_take == 1 &&
+         st.recovered_healthy == 1;
+}
+
+// Single deterministic FSM transition for `(st, ev, mode)`.
+gpu_model_step :: (st: GpuEpochState, ev: u32, mode: u32) -> GpuStepResult #effects(traps) #budget(heap_allocs = 0) {
+  nxt := st;
+
+  if ev == EV_SUBMIT_FRAME_CURRENT {
+    if st.dev_state != DEV_HEALTHY || st.epoch_published == 0 || st.in_flight != 0 {
+      return GpuStepResult.{};
+    }
+    nxt.in_flight = 1;
+    nxt.inflight_epoch = st.epoch;
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_SUBMIT_FRAME_STALE {
+    // A delayed converter packet carrying stale epoch `epoch - 1` arrives after epoch replacement.
+    if st.epoch < 2 || st.dev_state != DEV_HEALTHY || st.epoch_published == 0 || st.in_flight != 0 {
+      return GpuStepResult.{};
+    }
+    if mode == MODE_MUTANT_STALE_FRAME {
+      // Mutant omits the `frame_epoch == state.epoch` gate and admits the stale-epoch frame!
+      nxt.in_flight = 1;
+      nxt.inflight_epoch = st.epoch - 1;
+      return GpuStepResult.{ next = nxt, enabled = 1 };
+    }
+    // Fixed implementation rejects stale-epoch frames cleanly (no state corruption).
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_COMPLETE_FRAME {
+    if st.dev_state != DEV_HEALTHY || st.in_flight == 0 {
+      return GpuStepResult.{};
+    }
+    nxt.in_flight = 0;
+    nxt.inflight_epoch = 0;
+    nxt.submitted_loss_count = 0;
+    if st.epoch >= 2 && st.cache_installed == 1 && st.epoch_published == 1 {
+      nxt.recovered_healthy = 1;
+    }
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_PRESUBMIT_ERROR {
+    // Converter error detected BEFORE GPU command-buffer submission.
+    if st.dev_state != DEV_HEALTHY {
+      return GpuStepResult.{};
+    }
+    if mode == MODE_BUGGY_PRESUBMIT_QUARANTINE {
+      // Buggy implementation escalates a pre-submit error straight into permanent quarantine!
+      nxt.dev_state = DEV_QUARANTINED;
+      nxt.epoch_published = 0;
+      return GpuStepResult.{ next = nxt, enabled = 1 };
+    }
+    // Fixed implementation aborts only the unsubmitted packet; device remains healthy.
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_SUBMITTED_TDR {
+    // Real post-submit Windows TDR / Metal device-loss on initial epoch 1.
+    if st.epoch != 1 || st.dev_state != DEV_HEALTHY {
+      return GpuStepResult.{};
+    }
+    nxt.dev_state = DEV_LOST;
+    nxt.epoch_published = 0;
+    nxt.submitted_loss_count = 1;
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_LATE_REPEAT_LOSS {
+    // Delayed repeat device-loss callback stamped with OLD epoch 1 arriving after epoch 2 is live.
+    if st.epoch < 2 || st.dev_state != DEV_HEALTHY {
+      return GpuStepResult.{};
+    }
+    if mode == MODE_MUTANT_LATE_REPEAT_LOSS && st.submitted_loss_count >= 1 {
+      // Mutant forgets to filter stale `ev_epoch != state.epoch`, double-counting the old TDR
+      // and permanently quarantining the brand-new healthy epoch!
+      nxt.submitted_loss_count = 2;
+      nxt.dev_state = DEV_QUARANTINED;
+      nxt.epoch_published = 0;
+      return GpuStepResult.{ next = nxt, enabled = 1, viol_late_repeat_loss = 1 };
+    }
+    // Fixed implementation discards stale-epoch loss callbacks cleanly.
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_BEGIN_REPLACE {
+    if st.dev_state != DEV_LOST || st.epoch >= 2 {
+      return GpuStepResult.{};
+    }
+    nxt.dev_state = DEV_REPLACING;
+    nxt.cache_installed = 0;
+    nxt.epoch_published = 0;
+    if mode == MODE_BUGGY_EARLY_TAKE_DROP && st.active_take != 0 && st.in_flight != 0 {
+      // Buggy implementation drops the active take BEFORE in-flight frames finish draining!
+      nxt.active_take = 0;
+      return GpuStepResult.{ next = nxt, enabled = 1, viol_early_take_drop = 1 };
+    }
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_DRAIN_COMPLETE {
+    if st.dev_state != DEV_REPLACING || st.in_flight == 0 {
+      return GpuStepResult.{};
+    }
+    nxt.in_flight = 0;
+    nxt.inflight_epoch = 0;
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_INSTALL_CACHE {
+    if st.dev_state != DEV_REPLACING || st.in_flight != 0 || st.cache_installed != 0 {
+      return GpuStepResult.{};
+    }
+    nxt.cache_installed = 1;
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  if ev == EV_PUBLISH_EPOCH {
+    if st.dev_state != DEV_REPLACING || st.in_flight != 0 {
+      return GpuStepResult.{};
+    }
+    if st.cache_installed == 0 && mode != MODE_BUGGY_PUBLISH_BEFORE_INSTALL {
+      return GpuStepResult.{};
+    }
+    // `replace_generation` publishes the new epoch (`1 -> 2`).
+    nxt.epoch = st.epoch + 1;
+    nxt.epoch_published = 1;
+    nxt.dev_state = DEV_HEALTHY;
+    return GpuStepResult.{ next = nxt, enabled = 1 };
+  }
+
+  return GpuStepResult.{};
+}
+
+// Deterministic exhaustive BFS state-space explorer + reverse fixed-point liveness prover.
+gpu_model_explore :: (mode: u32) -> GpuModelReport #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  visited: [GPU_MODEL_MAX_STATES]bool;
+  queue: [GPU_MODEL_MAX_STATES]u16;
+  can_recover: [GPU_MODEL_MAX_STATES]bool;
+
+  init_st := gpu_model_initial_state();
+  init_id := gpu_model_encode(init_st);
+  visited[cast(int)init_id] = true;
+  queue[0] = cast(u16)init_id;
+
+  head: u32 = 0;
+  tail: u32 = 1;
+  transitions: u32 = 0;
+
+  viol_early_take: u32 = 0;
+  viol_pub_before_inst: u32 = 0;
+  viol_presub_quar: u32 = 0;
+  viol_stale: u32 = 0;
+  viol_late_loss: u32 = 0;
+  quar_deadlocks: u32 = 0;
+
+  while head < tail {
+    cur_id := cast(u32)queue[cast(int)head];
+    head = head + 1;
+    st := gpu_model_decode(cur_id);
+
+    // State safety invariants
+    if st.epoch_published != 0 && st.cache_installed == 0 {
+      viol_pub_before_inst = viol_pub_before_inst + 1;
+    }
+    if st.in_flight != 0 && st.inflight_epoch != st.epoch && st.dev_state == DEV_HEALTHY {
+      viol_stale = viol_stale + 1;
+    }
+    if st.dev_state == DEV_QUARANTINED {
+      quar_deadlocks = quar_deadlocks + 1;
+      if st.submitted_loss_count < 2 {
+        viol_presub_quar = viol_presub_quar + 1;
+      }
+    }
+
+    for ev: 0..<EV_COUNT {
+      step := gpu_model_step(st, ev, mode);
+      if step.enabled == 1 {
+        transitions = transitions + 1;
+        viol_early_take = viol_early_take + step.viol_early_take_drop;
+        viol_late_loss = viol_late_loss + step.viol_late_repeat_loss;
+
+        nxt_id := gpu_model_encode(step.next);
+        if !visited[cast(int)nxt_id] {
+          visited[cast(int)nxt_id] = true;
+          if gpu_model_is_healthy_recovered(step.next) {
+            can_recover[cast(int)nxt_id] = true;
+          }
+          queue[cast(int)tail] = cast(u16)nxt_id;
+          tail = tail + 1;
+        }
+      }
+    }
+  }
+
+  // Backward fixed-point liveness from reachable healthy-recovered target states.
+  changed := true;
+  while changed {
+    changed = false;
+    for i: 0..<tail {
+      sid := cast(u32)queue[cast(int)i];
+      if !can_recover[cast(int)sid] {
+        st := gpu_model_decode(sid);
+        for ev: 0..<EV_COUNT {
+          step := gpu_model_step(st, ev, mode);
+          if step.enabled == 1 {
+            nxt_id := gpu_model_encode(step.next);
+            if can_recover[cast(int)nxt_id] {
+              can_recover[cast(int)sid] = true;
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  recoverable: u32 = 0;
+  for i: 0..<tail {
+    sid := cast(u32)queue[cast(int)i];
+    if can_recover[cast(int)sid] {
+      recoverable = recoverable + 1;
+    }
+  }
+  unrecoverable := tail - recoverable;
+
+  total_v := viol_early_take + viol_pub_before_inst + viol_presub_quar + viol_stale + viol_late_loss;
+  return GpuModelReport.{
+    mode = mode,
+    states_explored = tail,
+    transitions_explored = transitions,
+    total_violations = total_v,
+    viol_early_take_drop = viol_early_take,
+    viol_publish_before_install = viol_pub_before_inst,
+    viol_presubmit_quarantine = viol_presub_quar,
+    viol_stale_frame = viol_stale,
+    viol_late_repeat_loss = viol_late_loss,
+    quarantine_deadlocks = quar_deadlocks,
+    unrecoverable_states = unrecoverable
+  };
+}
+
+// ============================================================================
+// Verification Suite (`#test` & `#forall`)
+// ============================================================================
+
+#test "gpu_model_initial_state, healthy_recovered predicate & step transition guards" #budget(heap_allocs = 0) {
+  init := gpu_model_initial_state();
+  #assert init.epoch == 1 && init.dev_state == DEV_HEALTHY && init.cache_installed == 1;
+  #assert init.epoch_published == 1 && init.active_take == 1 && init.in_flight == 0;
+  #assert init.inflight_epoch == 0 && init.submitted_loss_count == 0 && init.recovered_healthy == 0;
+
+  // Target predicate: true iff all 6 fields match
+  good := GpuEpochState.{
+    epoch = 2, dev_state = DEV_HEALTHY, cache_installed = 1,
+    epoch_published = 1, active_take = 1, in_flight = 0,
+    inflight_epoch = 0, submitted_loss_count = 0, recovered_healthy = 1
+  };
+  #assert gpu_model_is_healthy_recovered(good);
+  g_e := good; g_e.epoch = 1; #assert !gpu_model_is_healthy_recovered(g_e);
+  g_d := good; g_d.dev_state = DEV_LOST; #assert !gpu_model_is_healthy_recovered(g_d);
+  g_c := good; g_c.cache_installed = 0; #assert !gpu_model_is_healthy_recovered(g_c);
+  g_p := good; g_p.epoch_published = 0; #assert !gpu_model_is_healthy_recovered(g_p);
+  g_t := good; g_t.active_take = 0; #assert !gpu_model_is_healthy_recovered(g_t);
+  g_r := good; g_r.recovered_healthy = 0; #assert !gpu_model_is_healthy_recovered(g_r);
+
+  // EV_SUBMIT_FRAME_CURRENT guards
+  s_unpub := init; s_unpub.epoch_published = 0;
+  #assert gpu_model_step(s_unpub, EV_SUBMIT_FRAME_CURRENT, MODE_FIXED).enabled == 0;
+  s_busy := init; s_busy.in_flight = 1; s_busy.inflight_epoch = 1;
+  #assert gpu_model_step(s_busy, EV_SUBMIT_FRAME_CURRENT, MODE_FIXED).enabled == 0;
+  s_lost := init; s_lost.dev_state = DEV_LOST;
+  #assert gpu_model_step(s_lost, EV_SUBMIT_FRAME_CURRENT, MODE_FIXED).enabled == 0;
+
+  // EV_SUBMIT_FRAME_STALE guards + mutant behavior
+  e2_idle := GpuEpochState.{
+    epoch = 2, dev_state = DEV_HEALTHY, cache_installed = 1,
+    epoch_published = 1, active_take = 1, in_flight = 0,
+    inflight_epoch = 0, submitted_loss_count = 1, recovered_healthy = 0
+  };
+  #assert gpu_model_step(init, EV_SUBMIT_FRAME_STALE, MODE_FIXED).enabled == 0;
+  e2_lost := e2_idle; e2_lost.dev_state = DEV_LOST;
+  #assert gpu_model_step(e2_lost, EV_SUBMIT_FRAME_STALE, MODE_FIXED).enabled == 0;
+  e2_unpub := e2_idle; e2_unpub.epoch_published = 0;
+  #assert gpu_model_step(e2_unpub, EV_SUBMIT_FRAME_STALE, MODE_FIXED).enabled == 0;
+  e2_busy := e2_idle; e2_busy.in_flight = 1; e2_busy.inflight_epoch = 2;
+  #assert gpu_model_step(e2_busy, EV_SUBMIT_FRAME_STALE, MODE_FIXED).enabled == 0;
+  st_fix := gpu_model_step(e2_idle, EV_SUBMIT_FRAME_STALE, MODE_FIXED);
+  #assert st_fix.enabled == 1 && st_fix.next.in_flight == 0 && st_fix.next.inflight_epoch == 0;
+  st_mut := gpu_model_step(e2_idle, EV_SUBMIT_FRAME_STALE, MODE_MUTANT_STALE_FRAME);
+  #assert st_mut.enabled == 1 && st_mut.next.in_flight == 1 && st_mut.next.inflight_epoch == 1;
+
+  // EV_COMPLETE_FRAME exact field clearing & recovered_healthy gating
+  c_e2 := gpu_model_step(e2_busy, EV_COMPLETE_FRAME, MODE_FIXED);
+  #assert c_e2.enabled == 1 && c_e2.next.in_flight == 0 && c_e2.next.inflight_epoch == 0;
+  #assert c_e2.next.submitted_loss_count == 0 && c_e2.next.recovered_healthy == 1;
+  e2_busy_nocache := e2_busy; e2_busy_nocache.cache_installed = 0;
+  #assert gpu_model_step(e2_busy_nocache, EV_COMPLETE_FRAME, MODE_FIXED).next.recovered_healthy == 0;
+  e2_busy_unpub := e2_busy; e2_busy_unpub.epoch_published = 0;
+  #assert gpu_model_step(e2_busy_unpub, EV_COMPLETE_FRAME, MODE_FIXED).next.recovered_healthy == 0;
+
+  // EV_PRESUBMIT_ERROR guards & buggy quarantine
+  #assert gpu_model_step(s_lost, EV_PRESUBMIT_ERROR, MODE_FIXED).enabled == 0;
+  ps_fix := gpu_model_step(init, EV_PRESUBMIT_ERROR, MODE_FIXED);
+  #assert ps_fix.enabled == 1 && ps_fix.next.dev_state == DEV_HEALTHY && ps_fix.next.epoch_published == 1;
+  ps_bug := gpu_model_step(init, EV_PRESUBMIT_ERROR, MODE_BUGGY_PRESUBMIT_QUARANTINE);
+  #assert ps_bug.enabled == 1 && ps_bug.next.dev_state == DEV_QUARANTINED && ps_bug.next.epoch_published == 0;
+
+  // EV_SUBMITTED_TDR exact output fields
+  tdr := gpu_model_step(init, EV_SUBMITTED_TDR, MODE_FIXED);
+  #assert tdr.enabled == 1 && tdr.next.dev_state == DEV_LOST && tdr.next.epoch_published == 0 && tdr.next.submitted_loss_count == 1;
+
+  // EV_LATE_REPEAT_LOSS guards & mutant exact fields
+  #assert gpu_model_step(init, EV_LATE_REPEAT_LOSS, MODE_FIXED).enabled == 0;
+  #assert gpu_model_step(e2_lost, EV_LATE_REPEAT_LOSS, MODE_FIXED).enabled == 0;
+  lr_fix := gpu_model_step(e2_idle, EV_LATE_REPEAT_LOSS, MODE_FIXED);
+  #assert lr_fix.enabled == 1 && lr_fix.next.dev_state == DEV_HEALTHY && lr_fix.viol_late_repeat_loss == 0;
+  lr_mut := gpu_model_step(e2_idle, EV_LATE_REPEAT_LOSS, MODE_MUTANT_LATE_REPEAT_LOSS);
+  #assert lr_mut.enabled == 1 && lr_mut.next.dev_state == DEV_QUARANTINED && lr_mut.next.epoch_published == 0;
+  #assert lr_mut.next.submitted_loss_count == 2 && lr_mut.viol_late_repeat_loss == 1;
+
+  // EV_BEGIN_REPLACE guards, epoch_published clearing, & early take drop
+  #assert gpu_model_step(e2_lost, EV_BEGIN_REPLACE, MODE_FIXED).enabled == 0;
+  s_lost_pub := s_lost; s_lost_pub.epoch_published = 1;
+  br_ok := gpu_model_step(s_lost_pub, EV_BEGIN_REPLACE, MODE_FIXED);
+  #assert br_ok.enabled == 1 && br_ok.next.dev_state == DEV_REPLACING && br_ok.next.epoch_published == 0 && br_ok.next.cache_installed == 0;
+  #assert gpu_model_step(s_lost_pub, EV_BEGIN_REPLACE, MODE_BUGGY_EARLY_TAKE_DROP).viol_early_take_drop == 0;
+  s_lost_busy := s_lost; s_lost_busy.in_flight = 1; s_lost_busy.inflight_epoch = 1;
+  br_bug := gpu_model_step(s_lost_busy, EV_BEGIN_REPLACE, MODE_BUGGY_EARLY_TAKE_DROP);
+  #assert br_bug.enabled == 1 && br_bug.next.active_take == 0 && br_bug.viol_early_take_drop == 1;
+
+  // EV_DRAIN_COMPLETE & EV_INSTALL_CACHE guards & exact field clearing
+  rep_busy := GpuEpochState.{
+    epoch = 1, dev_state = DEV_REPLACING, cache_installed = 0,
+    epoch_published = 0, active_take = 1, in_flight = 1,
+    inflight_epoch = 1, submitted_loss_count = 1, recovered_healthy = 0
+  };
+  #assert gpu_model_step(s_busy, EV_DRAIN_COMPLETE, MODE_FIXED).enabled == 0;
+  dr := gpu_model_step(rep_busy, EV_DRAIN_COMPLETE, MODE_FIXED);
+  #assert dr.enabled == 1 && dr.next.in_flight == 0 && dr.next.inflight_epoch == 0;
+  #assert gpu_model_step(s_lost, EV_INSTALL_CACHE, MODE_FIXED).enabled == 0;
+  #assert gpu_model_step(rep_busy, EV_INSTALL_CACHE, MODE_FIXED).enabled == 0;
+  rep_cached := dr.next; rep_cached.cache_installed = 1;
+  #assert gpu_model_step(rep_cached, EV_INSTALL_CACHE, MODE_FIXED).enabled == 0;
+}
+
+#test "GPU epoch/TDR model proves MODE_FIXED safe & live and catches all 5 buggy/mutant modes" #budget(heap_allocs = 0) {
+  #assert size_of(GpuEpochState) == 36;
+  #assert size_of(GpuStepResult) == 48;
+  #assert size_of(GpuModelReport) == 44;
+
+  // Out-of-range event returns disabled step
+  #assert gpu_model_step(gpu_model_initial_state(), EV_COUNT, MODE_FIXED).enabled == 0;
+
+  // 0. MODE_FIXED: 0 safety violations, 0 quarantine deadlocks, 0 unrecoverable states!
+  r0 := gpu_model_explore(MODE_FIXED);
+  #assert r0.mode == MODE_FIXED;
+  #assert r0.states_explored == 11 && r0.transitions_explored == 25;
+  #assert r0.total_violations == 0;
+  #assert r0.viol_early_take_drop == 0;
+  #assert r0.viol_publish_before_install == 0;
+  #assert r0.viol_presubmit_quarantine == 0;
+  #assert r0.viol_stale_frame == 0;
+  #assert r0.viol_late_repeat_loss == 0;
+  #assert r0.quarantine_deadlocks == 0;
+  #assert r0.unrecoverable_states == 0;
+
+  // 1. MODE_BUGGY_EARLY_TAKE_DROP: caught by viol_early_take_drop == 1 AND unrecoverable > 0
+  r1 := gpu_model_explore(MODE_BUGGY_EARLY_TAKE_DROP);
+  #assert r1.mode == MODE_BUGGY_EARLY_TAKE_DROP;
+  #assert r1.states_explored == 17 && r1.transitions_explored == 41;
+  #assert r1.viol_early_take_drop == 1 && r1.total_violations == 1;
+  #assert r1.unrecoverable_states > 0;
+
+  // 2. MODE_BUGGY_PUBLISH_BEFORE_INSTALL: caught by viol_publish_before_install == 4
+  r2 := gpu_model_explore(MODE_BUGGY_PUBLISH_BEFORE_INSTALL);
+  #assert r2.mode == MODE_BUGGY_PUBLISH_BEFORE_INSTALL;
+  #assert r2.states_explored == 15 && r2.transitions_explored == 40;
+  #assert r2.viol_publish_before_install == 4 && r2.total_violations == 4;
+
+  // 3. MODE_BUGGY_PRESUBMIT_QUARANTINE: caught by viol_presubmit_quarantine == 6 + 6 quarantine deadlocks
+  r3 := gpu_model_explore(MODE_BUGGY_PRESUBMIT_QUARANTINE);
+  #assert r3.mode == MODE_BUGGY_PRESUBMIT_QUARANTINE;
+  #assert r3.states_explored == 17 && r3.transitions_explored == 25;
+  #assert r3.viol_presubmit_quarantine == 6 && r3.total_violations == 6;
+  #assert r3.quarantine_deadlocks == 6 && r3.unrecoverable_states == 6;
+
+  // 4. MODE_MUTANT_STALE_FRAME: caught by viol_stale_frame == 2
+  r4 := gpu_model_explore(MODE_MUTANT_STALE_FRAME);
+  #assert r4.mode == MODE_MUTANT_STALE_FRAME;
+  #assert r4.states_explored == 13 && r4.transitions_explored == 31;
+  #assert r4.viol_stale_frame == 2 && r4.total_violations == 2;
+
+  // 5. MODE_MUTANT_LATE_REPEAT_LOSS: caught by viol_late_repeat_loss == 2 + 2 quarantine deadlocks
+  r5 := gpu_model_explore(MODE_MUTANT_LATE_REPEAT_LOSS);
+  #assert r5.mode == MODE_MUTANT_LATE_REPEAT_LOSS;
+  #assert r5.states_explored == 13 && r5.transitions_explored == 25;
+  #assert r5.viol_late_repeat_loss == 2 && r5.total_violations == 2;
+  #assert r5.quarantine_deadlocks == 2 && r5.unrecoverable_states == 2;
+}
+
+#forall "gpu_model_encode and gpu_model_decode form an exact bijection over all 2304 states" idx: 0..<2304 {
+  id := cast(u32)idx;
+  st := gpu_model_decode(id);
+  #assert st.epoch >= 1 && st.epoch <= 2;
+  #assert st.dev_state <= 3;
+  #assert st.cache_installed <= 1 && st.epoch_published <= 1;
+  #assert st.active_take <= 1 && st.in_flight <= 1;
+  #assert st.inflight_epoch <= 2 && st.submitted_loss_count <= 2;
+  #assert st.recovered_healthy <= 1;
+  #assert gpu_model_encode(st) == id;
+}
