@@ -25,6 +25,13 @@ flowchart LR
 - **Frontier weights commoditize; the co-designed harness, reflexes, and open component network compound.** Every time a cloud frontier provider releases a faster or cheaper System-2 model, OpenAgents plugs it straight into `https://openagents.com/api/v1` while `Zeratul`'s local System One (`Zealot` + `Dragoon` + `Fenix × Tassadar`) cuts that model's token burn by `40–65%` and answers `15–20%+` of daily turns locally in `< 15 s` at `$0.00`.
 - **Radical Transparency as Marketing:** Published vendor GA list pricing on every benchmark, open `ATIF-v2.0` failure autopsies, live `/explorer` receipts (`realBitcoinMoved: true`), and zero locked-in seat taxes build developer trust that closed labs cannot copy.
 
+### Flagship Acquisition Wedge: The "Declaude" Initiative (`docs/anthropic/declaude-initiative.md`)
+Our highest-leverage commercial wedge is [**The Declaude Initiative**](../anthropic/declaude-initiative.md) — providing **60-second drop-in replacements for every layer of the Anthropic stack** for businesses, ML teams, and developers tired of OAuth cutoffs, `11.4M` account bans, `Opus 5.6` `92%–100%` AI-research/systems mid-stream refusals, **20×** top-5% Claude Code spend, and `$0` plugin revshare:
+- **`DC-1` (Repo & Harness Migration):** `psi declaude audit` / `migrate` + zero-config compatibility with `CLAUDE.md`, `.claude/{agents,rules,commands}`, `.mcp.json`, and `SKILL.md`.
+- **`DC-2` (1-Line `/v1/messages` API Swap):** Drop-in `POST /v1/messages`, `/count_tokens`, and `/models` compatibility adapter on `https://openagents.com/api/anthropic` and local daemon — routing existing Anthropic SDK clients strictly **off Anthropic** onto `Zeratul`, local `Psionic` weights, `--zdr` Confidential TEEs, and OpenAgents API Gemini 4 models.
+- **`DC-3` (Claude Projects & Export Importer):** Preview-first import of `projects.json` / `conversations.json` / files into owned Effuse PostgreSQL 17 (`khala-sync-pg`) + `ATIF-v2.0` + `OA3E v3` E2EE.
+- **`DC-4` (Enterprise Parity & CFO Proof):** Managed agents/sandboxes/analytics parity (`#15124`, `EC-M2d`), zero per-seat tax (`#15123`), and `psi declaude verify` before-and-after GA-cost & `0`-refusal receipts.
+
 ---
 
 ## 2. Compounding Knowledge, Group-Forming Networks & "Agentic npm"
