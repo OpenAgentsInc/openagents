@@ -11,8 +11,8 @@ import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { estimateAnthropicInputTokens } from "@openagentsinc/shared/gateway.ts"
 import { meshPrivacyTierSatisfies } from "@openagentsinc/shared/mesh.ts"
 import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/node/inference-compression.ts"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { Auth, AuthError } from "../Auth.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { DesktopHostHubApi } from "../DesktopHostHub.ts"
 import type { MeshServiceApi } from "../MeshService.ts"
@@ -84,7 +84,7 @@ export interface InferenceSecondaryHandlersContext {
   readonly teamProjectStore: TeamProjectStoreApi | null
   readonly meshService: MeshServiceApi | null
   readonly desktopHostHub: DesktopHostHubApi | null
-  readonly convexAdmin: ConvexAdminClientApi | null
+  readonly db: DbApi | null
   readonly checkpointRegistry: PlaygroundCheckpointRegistry
   readonly fleetRouter: OaFleetRouter
   readonly fetchImpl: typeof fetch
@@ -111,7 +111,7 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
     teamProjectStore,
     meshService,
     desktopHostHub,
-    convexAdmin,
+    db,
     checkpointRegistry,
     fleetRouter,
     fetchImpl,
@@ -295,7 +295,7 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
         yield* fleetRouter.ensureFreshHealth(fetchImpl, {
           maxStaleMs: 15_000,
           timeoutMs: 1_500,
-          convexAdmin
+          db
         })
       }
       const compRequireZdr = normalized.value.requireZdr || headerZdr

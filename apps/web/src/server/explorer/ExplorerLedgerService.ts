@@ -1,18 +1,20 @@
 /**
- * Canonical OpenAgents Transaction Explorer Ledger Service (`#15019` `EX-02`, `#15022` `EX-05`).
+ * Canonical OpenAgents Transaction Explorer Ledger Service (`#15019` `EX-02`, `#15133` `EC-M2c`).
  *
- * Composes:
- *   - `makeExplorerLedgerMemory` (`./explorerLedgerMemory.ts`)
- *   - `makeExplorerLedgerConvex` (`./explorerLedgerConvex.ts`)
- *   - `ExplorerLedgerService.layerFromEnv` (Convex when configured, in-memory Genesis fallback otherwise)
+ * Backed by Effuse `Db` (`sqlite://:memory:` or PostgreSQL 17 `PgWireClient`) across all
+ * 7 Domain-D6 SQL tables.
  */
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { Config, Context, Effect, Layer, Option } from "effect"
 import {
-  ConvexAdminClient,
-  resolveConvexAdminEnv,
-  type ConvexAdminClientApi
-} from "../ConvexAdminClient.ts"
-import { makeExplorerLedgerConvex } from "./explorerLedgerConvex.ts"
+  D6_MIGRATIONS,
+  makeExplorerLedgerEffuseDb,
+  resolveDomainDbFromEnv
+} from "../domains/d4-d6-fleet-gateway-explorer/index.ts"
+import {
+   makeExplorerLedgerConvex,
+  type LegacyExplorerRpcSink
+} from "./explorerLedgerConvex.ts"
 import { makeExplorerLedgerMemory } from "./explorerLedgerMemory.ts"
 import {
   ExplorerLedgerError,
@@ -46,28 +48,41 @@ export class ExplorerLedgerService extends Context.Service<
   ExplorerLedgerService,
   ExplorerLedgerServiceApi
 >()("openagents/ExplorerLedgerService") {
+  static readonly makeEffuseDb = (deps: {
+    readonly db: DbApi
+    readonly options?: ExplorerLedgerServiceOptions | undefined
+  }): ExplorerLedgerServiceApi =>
+    ExplorerLedgerService.of(
+      makeExplorerLedgerEffuseDb({
+        db: deps.db,
+        options: deps.options,
+        mode: "convex"
+      })
+    )
+
   static readonly makeMemory = (
     options: ExplorerLedgerServiceOptions = {}
   ): ExplorerLedgerServiceApi => ExplorerLedgerService.of(makeExplorerLedgerMemory(options))
 
+  /**
+   * @deprecated Use `ExplorerLedgerService.makeEffuseDb({ db, options })` (`#15133`).
+   */
   static readonly makeConvex = (
-    convex: ConvexAdminClientApi,
+    sink: LegacyExplorerRpcSink | DbApi,
     options: ExplorerLedgerServiceOptions = {}
   ): ExplorerLedgerServiceApi =>
-    ExplorerLedgerService.of(
-      makeExplorerLedgerConvex(convex, makeExplorerLedgerMemory(options), options)
-    )
+    ExplorerLedgerService.of(makeExplorerLedgerConvex(sink, undefined, options))
+
+  static readonly layerEffuseDb = (deps: {
+    readonly db: DbApi
+    readonly options?: ExplorerLedgerServiceOptions | undefined
+  }): Layer.Layer<ExplorerLedgerService> =>
+    Layer.sync(ExplorerLedgerService, () => ExplorerLedgerService.makeEffuseDb(deps))
 
   static readonly layerMemory = (
     options?: ExplorerLedgerServiceOptions
   ): Layer.Layer<ExplorerLedgerService> =>
     Layer.sync(ExplorerLedgerService, () => ExplorerLedgerService.makeMemory(options))
-
-  static readonly layerConvex = (
-    convex: ConvexAdminClientApi,
-    options?: ExplorerLedgerServiceOptions
-  ): Layer.Layer<ExplorerLedgerService> =>
-    Layer.sync(ExplorerLedgerService, () => ExplorerLedgerService.makeConvex(convex, options))
 
   static readonly layerFromEnv: Layer.Layer<ExplorerLedgerService> = Layer.effect(
     ExplorerLedgerService,
@@ -83,11 +98,14 @@ export class ExplorerLedgerService extends Context.Service<
         blindSaltSecret: Option.getOrUndefined(blindSaltOpt),
         sealEncryptionSecret: Option.getOrUndefined(sealSecretOpt)
       }
-      const convexEnv = resolveConvexAdminEnv()
-      if (convexEnv !== null) {
-        return ExplorerLedgerService.makeConvex(ConvexAdminClient.make(convexEnv), svcOpts)
-      }
-      return ExplorerLedgerService.makeMemory(svcOpts)
+      const resolved = yield* resolveDomainDbFromEnv(D6_MIGRATIONS).pipe(Effect.orDie)
+      return ExplorerLedgerService.of(
+        makeExplorerLedgerEffuseDb({
+          db: resolved.db,
+          options: svcOpts,
+          mode: resolved.mode === "effuse" ? "convex" : "memory"
+        })
+      )
     })
   )
 }

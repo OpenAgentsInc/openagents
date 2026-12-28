@@ -4,9 +4,12 @@ import { HttpRouter } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
 import { Auth } from "../server/Auth.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import {
+  createIsolatedMemoryDbBundleEffect,
+  D5_MIGRATIONS
+} from "../server/domains/d4-d6-fleet-gateway-explorer/index.ts"
 import { GatewayV1Service } from "../server/GatewayV1Service.ts"
 import { MeshService } from "../server/MeshService.ts"
 import { GatewayV1Routes } from "../server/routes/gatewayV1Routes.ts"
@@ -665,169 +668,90 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     expect(spec.servers[0]?.url).toBe("https://openagents.com/api/v1")
   })
 
-  it("GW-06: persists usage receipts, auto-recharge, and task budgets across cold restart via ConvexAdminClient", async () => {
-    // Shared Convex-shaped backing store simulating persistent Convex tables across two fresh GatewayV1Service instances
-    const receipts: Array<Record<string, unknown>> = []
-    const autoRecharge = new Map<string, Record<string, unknown>>()
-    const taskBudgets = new Map<string, Record<string, unknown>>()
+  it("GW-06: persists usage receipts, auto-recharge, and task budgets across cold restart via Effuse Db", async () => {
+    const bundle = await Effect.runPromise(createIsolatedMemoryDbBundleEffect(D5_MIGRATIONS))
+    try {
+      // Instance 1 writes state before cold restart
+      const gw1 = await Effect.runPromise(GatewayV1Service.makeEffuseDb({ db: bundle.db }))
+      await Effect.runPromise(
+        gw1.updateAutoRecharge("acct_persist", {
+          enabled: true,
+          thresholdUsd: 12,
+          rechargeAmountUsd: 40
+        })
+      )
+      const budget = (await Effect.runPromise(
+        gw1.createTaskBudget({
+          accountId: "acct_persist",
+          keyId: "key_1",
+          label: "CI Nightly",
+          capUsd: 2.0
+        })
+      )) as { id: string }
+      const hold = await Effect.runPromise(
+        gw1.holdTaskBudget({ accountId: "acct_persist", budgetId: budget.id, estMicros: 500_000 })
+      )
+      await Effect.runPromise(
+        gw1.settleTaskBudgetHold({
+          accountId: "acct_persist",
+          budgetId: budget.id,
+          holdMicros: hold.holdMicros,
+          actualMicros: 250_000
+        })
+      )
+      await Effect.runPromise(
+        gw1.recordUsageReceipt({
+          requestId: "req_persist_1",
+          accountId: "acct_persist",
+          model: "psionic-qwen4",
+          endpoint: "/api/v1/chat/completions",
+          status: "settled",
+          promptTokens: 1000,
+          completionTokens: 500,
+          cacheReadInputTokens: 200,
+          cacheWriteInputTokens: 0,
+          cacheReported: true,
+          billedCostUsdMicros: 1_000_000,
+          listCostUsdMicros: 2_000_000,
+          savedUsdMicros: 1_000_000,
+          plane: 3,
+          atLevel: 4,
+          modelMerkleRoot: "merkle_test_1",
+          totalLatencyMs: 320,
+          timeToFirstTokenMs: 90,
+          routingOverheadMs: 12,
+          experimentSlug: "cold-restart-exp",
+          experimentVariant: "a",
+          taskBudgetId: budget.id,
+          sellerAccountId: "acct_seller_pylon",
+          createdAtMs: 1_700_000_000_000,
+          completedAtMs: 1_700_000_000_320
+        })
+      )
 
-    const fakeConvex: ConvexAdminClientApi = {
-      url: "https://convex.test",
-      query: <T>(path: string, args: Record<string, unknown> = {}) =>
-        Effect.sync(() => {
-          switch (path) {
-            case "gateway:listUsageReceiptsByAccountInternal":
-              return receipts.filter((r) => r["accountId"] === args["accountId"]) as unknown as T
-            case "gateway:getAutoRechargeInternal":
-              return (autoRecharge.get(String(args["accountId"])) ?? null) as unknown as T
-            case "gateway:listTaskBudgetsInternal":
-              return Array.from(taskBudgets.values()).filter(
-                (b) =>
-                  b["accountId"] === args["accountId"] &&
-                  (args["keyId"] === undefined || b["keyId"] === args["keyId"])
-              ) as unknown as T
-            case "gateway:getTaskBudgetInternal":
-              return (taskBudgets.get(String(args["budgetId"])) ?? null) as unknown as T
-            default:
-              throw new Error(`Unexpected Convex query: ${path}`)
-          }
-        }),
-      mutation: <T>(path: string, args: Record<string, unknown> = {}) =>
-        Effect.sync(() => {
-          switch (path) {
-            case "gateway:recordUsageReceiptInternal": {
-              receipts.unshift({ ...args })
-              return { ok: true } as unknown as T
-            }
-            case "gateway:upsertAutoRechargeInternal": {
-              autoRecharge.set(String(args["accountId"]), { ...args })
-              return { ...args } as unknown as T
-            }
-            case "gateway:createTaskBudgetInternal": {
-              const doc = {
-                ...args,
-                spentUsdMicros: 0,
-                reservedUsdMicros: 0,
-                status: "open",
-                updatedAtMs: args["createdAtMs"],
-                closedAtMs: null
-              }
-              taskBudgets.set(String(args["budgetId"]), doc)
-              return doc as unknown as T
-            }
-            case "gateway:holdTaskBudgetInternal": {
-              const doc = taskBudgets.get(String(args["budgetId"]))
-              if (!doc || doc["accountId"] !== args["accountId"]) {
-                return { ok: false, code: "task_budget_not_found", holdMicros: 0 } as unknown as T
-              }
-              const est = Number(args["estMicros"])
-              if (
-                doc["status"] === "closed" ||
-                Number(doc["spentUsdMicros"]) + Number(doc["reservedUsdMicros"]) + est >
-                  Number(doc["capUsdMicros"])
-              ) {
-                return { ok: false, code: "task_budget_exceeded", holdMicros: 0 } as unknown as T
-              }
-              doc["reservedUsdMicros"] = Number(doc["reservedUsdMicros"]) + est
-              return { ok: true, holdMicros: est } as unknown as T
-            }
-            case "gateway:settleTaskBudgetInternal": {
-              const doc = taskBudgets.get(String(args["budgetId"]))
-              if (doc && doc["accountId"] === args["accountId"]) {
-                doc["spentUsdMicros"] = Number(doc["spentUsdMicros"]) + Number(args["actualMicros"])
-                doc["reservedUsdMicros"] = Math.max(
-                  0,
-                  Number(doc["reservedUsdMicros"]) - Number(args["holdMicros"])
-                )
-              }
-              return { ok: true } as unknown as T
-            }
-            default:
-              throw new Error(`Unexpected Convex mutation: ${path}`)
-          }
-        }),
-      action: () => Effect.die("unused"),
-      watchDesktopExec: () => Effect.succeed(null)
+      // Cold restart: brand-new GatewayV1Service instance with zero shared RAM
+      const gw2 = await Effect.runPromise(GatewayV1Service.makeEffuseDb({ db: bundle.db }))
+      const arAfter = (await Effect.runPromise(gw2.getAutoRecharge("acct_persist"))) as {
+        enabled: boolean
+        threshold_usd: number
+        recharge_amount_usd: number
+      }
+      expect(arAfter.enabled).toBe(true)
+      expect(arAfter.threshold_usd).toBe(12)
+      expect(arAfter.recharge_amount_usd).toBe(40)
+
+      const budgetAfter = (await Effect.runPromise(
+        gw2.getTaskBudget({ accountId: "acct_persist", keyId: "self", budgetId: budget.id })
+      )) as { spent_usd: string; reserved_usd: string }
+      expect(budgetAfter.spent_usd).toBe("0.250000")
+      expect(budgetAfter.reserved_usd).toBe("0.000000")
+
+      const reqsAfter = (await Effect.runPromise(
+        gw2.listUsageRequests({ accountId: "acct_persist" })
+      )) as { data: Array<{ request_id: string }> }
+      expect(reqsAfter.data.map((r) => r.request_id)).toEqual(["req_persist_1"])
+    } finally {
+      await Effect.runPromise(bundle.closeAll)
     }
-
-    // Instance 1 writes state before cold restart
-    const gw1 = await Effect.runPromise(GatewayV1Service.make({ convexAdmin: fakeConvex }))
-    await Effect.runPromise(
-      gw1.updateAutoRecharge("acct_persist", {
-        enabled: true,
-        thresholdUsd: 12,
-        rechargeAmountUsd: 40
-      })
-    )
-    const budget = (await Effect.runPromise(
-      gw1.createTaskBudget({
-        accountId: "acct_persist",
-        keyId: "key_1",
-        label: "CI Nightly",
-        capUsd: 2.0
-      })
-    )) as { id: string }
-    const hold = await Effect.runPromise(
-      gw1.holdTaskBudget({ accountId: "acct_persist", budgetId: budget.id, estMicros: 500_000 })
-    )
-    await Effect.runPromise(
-      gw1.settleTaskBudgetHold({
-        accountId: "acct_persist",
-        budgetId: budget.id,
-        holdMicros: hold.holdMicros,
-        actualMicros: 250_000
-      })
-    )
-    await Effect.runPromise(
-      gw1.recordUsageReceipt({
-        requestId: "req_persist_1",
-        accountId: "acct_persist",
-        model: "psionic-qwen4",
-        endpoint: "/api/v1/chat/completions",
-        status: "settled",
-        promptTokens: 1000,
-        completionTokens: 500,
-        cacheReadInputTokens: 200,
-        cacheWriteInputTokens: 0,
-        cacheReported: true,
-        billedCostUsdMicros: 1_000_000,
-        listCostUsdMicros: 2_000_000,
-        savedUsdMicros: 1_000_000,
-        plane: 3,
-        atLevel: 4,
-        modelMerkleRoot: "merkle_test_1",
-        totalLatencyMs: 320,
-        timeToFirstTokenMs: 90,
-        routingOverheadMs: 12,
-        experimentSlug: "cold-restart-exp",
-        experimentVariant: "a",
-        taskBudgetId: budget.id,
-        sellerAccountId: "acct_seller_pylon",
-        createdAtMs: 1_700_000_000_000,
-        completedAtMs: 1_700_000_000_320
-      })
-    )
-
-    // Cold restart: brand-new GatewayV1Service instance with zero shared RAM
-    const gw2 = await Effect.runPromise(GatewayV1Service.make({ convexAdmin: fakeConvex }))
-    const arAfter = (await Effect.runPromise(gw2.getAutoRecharge("acct_persist"))) as {
-      enabled: boolean
-      threshold_usd: number
-      recharge_amount_usd: number
-    }
-    expect(arAfter.enabled).toBe(true)
-    expect(arAfter.threshold_usd).toBe(12)
-    expect(arAfter.recharge_amount_usd).toBe(40)
-
-    const budgetAfter = (await Effect.runPromise(
-      gw2.getTaskBudget({ accountId: "acct_persist", keyId: "self", budgetId: budget.id })
-    )) as { spent_usd: string; reserved_usd: string }
-    expect(budgetAfter.spent_usd).toBe("0.250000")
-    expect(budgetAfter.reserved_usd).toBe("0.000000")
-
-    const reqsAfter = (await Effect.runPromise(
-      gw2.listUsageRequests({ accountId: "acct_persist" })
-    )) as { data: Array<{ request_id: string }> }
-    expect(reqsAfter.data.map((r) => r.request_id)).toEqual(["req_persist_1"])
   })
 })

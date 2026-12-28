@@ -21,7 +21,6 @@ import {
   formatUsdCredits,
   type CreditLedgerEntrySnapshot
 } from "@openagentsinc/shared/credits.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import { recordSwarmSettlementInExplorer } from "../explorer/explorerChannel1Hooks.ts"
 import {
@@ -541,7 +540,6 @@ const classifySwarmGrantRole = (entry: CreditLedgerEntrySnapshot): SwarmSettleme
 }
 
 export interface SwarmDualLedgerSettlerOptions {
-  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
 }
 

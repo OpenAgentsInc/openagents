@@ -13,14 +13,14 @@ import {
   type GatewayCatalogModel,
   type GatewayPriceCeiling
 } from "@openagentsinc/shared/gateway.ts"
-import {
-  ConvexAdminClient,
-  resolveConvexAdminEnv,
-  type ConvexAdminClientApi
-} from "./ConvexAdminClient.ts"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
-  makeGatewayV1ConvexStore,
+  D5_MIGRATIONS,
+  resolveDomainDbFromEnv
+} from "./domains/d4-d6-fleet-gateway-explorer/index.ts"
+import {
+  makeGatewayV1EffuseStore,
   makeGatewayV1MemoryStore,
   type GatewayTaskBudgetRecord,
   type GatewayUsageReceiptRecord
@@ -240,6 +240,15 @@ export interface GatewayV1ServiceApi {
     readonly holdMicros: number
     readonly actualMicros: number
   }) => Effect.Effect<void>
+
+  readonly settleStreamingBudgetDelta: (input: {
+    readonly accountId: string
+    readonly budgetId: string
+    readonly deltaMicros: number
+  }) => Effect.Effect<
+    { readonly settledMicros: number; readonly remainingMicros: number },
+    GatewayV1Error
+  >
 }
 
 const formatTaskBudgetWire = (b: GatewayTaskBudgetRecord): Record<string, unknown> => {
@@ -265,13 +274,15 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
   "openagents/GatewayV1Service"
 ) {
   static readonly make = (deps: {
+    readonly db?: DbApi | null | undefined
     readonly creditLedger?: CreditLedgerServiceApi | null | undefined
-    readonly convexAdmin?: ConvexAdminClientApi | null | undefined
+    /** @deprecated Use `db` (`GatewayV1Service.makeEffuseDb`) */
+    readonly convexAdmin?: unknown
   }): Effect.Effect<GatewayV1ServiceApi> =>
     Effect.gen(function*() {
       const store =
-        deps.convexAdmin !== null && deps.convexAdmin !== undefined
-          ? makeGatewayV1ConvexStore(deps.convexAdmin)
+        deps.db !== null && deps.db !== undefined
+          ? makeGatewayV1EffuseStore({ db: deps.db, backend: "effuse" })
           : yield* makeGatewayV1MemoryStore()
 
       const listCatalogModels: GatewayV1ServiceApi["listCatalogModels"] = (filter) =>
@@ -965,6 +976,40 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           })
         })
 
+      const settleStreamingBudgetDelta: GatewayV1ServiceApi["settleStreamingBudgetDelta"] = (
+        input
+      ) =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const res = yield* store.settleStreamingBudgetDelta({
+            accountId: input.accountId,
+            budgetId: input.budgetId,
+            deltaMicros: input.deltaMicros,
+            nowMs
+          })
+          if (!res.ok) {
+            if (res.code === "task_budget_exceeded") {
+              return yield* Effect.fail(
+                new GatewayV1Error({
+                  status: 402,
+                  code: "task_budget_exceeded",
+                  param: "X-OA-Task-Budget",
+                  message: `Task budget "${input.budgetId}" is closed or has insufficient remaining USD cap.`
+                })
+              )
+            }
+            return yield* Effect.fail(
+              new GatewayV1Error({
+                status: 404,
+                code: res.code ?? "task_budget_not_found",
+                param: "X-OA-Task-Budget",
+                message: `Task budget "${input.budgetId}" was not found.`
+              })
+            )
+          }
+          return { settledMicros: res.settledMicros, remainingMicros: res.remainingMicros }
+        })
+
       return GatewayV1Service.of({
         listCatalogModels,
         listPricingChanges,
@@ -982,20 +1027,34 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
         patchTaskBudget,
         closeTaskBudget,
         holdTaskBudget,
-        settleTaskBudgetHold
+        settleTaskBudgetHold,
+        settleStreamingBudgetDelta
       })
     })
+
+  static readonly makeEffuseDb = (deps: {
+    readonly db: DbApi
+    readonly creditLedger?: CreditLedgerServiceApi | null | undefined
+  }): Effect.Effect<GatewayV1ServiceApi> =>
+    GatewayV1Service.make({ db: deps.db, creditLedger: deps.creditLedger })
+
+  static readonly makeMemory = (deps?: {
+    readonly creditLedger?: CreditLedgerServiceApi | null | undefined
+  }): Effect.Effect<GatewayV1ServiceApi> =>
+    GatewayV1Service.make({ creditLedger: deps?.creditLedger ?? null })
 
   static readonly layer: Layer.Layer<GatewayV1Service, never, never> = Layer.effect(
     GatewayV1Service,
     Effect.gen(function*() {
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
-      const convexEnv = resolveConvexAdminEnv()
-      const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : null
+      const resolved = yield* resolveDomainDbFromEnv(D5_MIGRATIONS).pipe(Effect.orDie)
       return yield* GatewayV1Service.make({
-        creditLedger: creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null,
-        convexAdmin
+        db: resolved.db,
+        creditLedger: creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null
       })
     })
   )
+
+  static readonly layerFromEnv: Layer.Layer<GatewayV1Service, never, never> =
+    GatewayV1Service.layer
 }

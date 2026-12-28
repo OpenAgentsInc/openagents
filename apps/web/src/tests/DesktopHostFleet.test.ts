@@ -11,8 +11,11 @@ import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, signSessionToken } from "../server/Auth.ts"
-import { ConvexAdminError, type ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import {
+  createIsolatedMemoryDbBundleEffect,
+  D4_MIGRATIONS
+} from "../server/domains/d4-d6-fleet-gateway-explorer/index.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -36,36 +39,6 @@ const convexModules: Record<string, () => Promise<unknown>> = {
 
 const makeConfectTestLayer = () =>
   TestConfect_.layer(confectSchema, convexSchema, convexModules)
-
-const makeConvexClientFromTestConfect = (
-  c: {
-    readonly query: (ref: any, args?: any) => Effect.Effect<any, any>
-    readonly mutation: (ref: any, args?: any) => Effect.Effect<any, any>
-  }
-): ConvexAdminClientApi => {
-  const resolveRef = (refPath: string): any => {
-    const [mod, fn] = refPath.split(":")
-    const group = (refs.internal as Record<string, Record<string, unknown>>)[mod ?? ""]
-    if (!group || !(fn && fn in group)) {
-      throw new ConvexAdminError(`Unknown internal ref ${refPath}`, 404)
-    }
-    return group[fn]
-  }
-  const mapErr = (err: unknown) =>
-    err instanceof ConvexAdminError
-      ? err
-      : new ConvexAdminError(String(err), 500)
-
-  return {
-    url: "http://test-confect.local",
-    query: (refPath, args) =>
-      c.query(resolveRef(refPath), args ?? {}).pipe(Effect.mapError(mapErr)),
-    mutation: (refPath, args) =>
-      c.mutation(resolveRef(refPath), args ?? {}).pipe(Effect.mapError(mapErr)),
-    action: () => Effect.fail(new ConvexAdminError("action not used in fleet tests", 501)),
-    watchDesktopExec: () => Effect.succeed(null)
-  }
-}
 
 const makeTestHttpHandler = (secret: string, hubLayer: Layer.Layer<DesktopHostHub> = DesktopHostHub.layerMemory) => {
   const testLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
@@ -1157,9 +1130,14 @@ describe("Zero-VNC Fleet Daemon Control Plane (#14174)", () => {
             assert.notInclude(pubHb.lastCrashSummary ?? "", "secret_convex_pub_123")
             assert.include(pubHb.lastCrashSummary ?? "", "[REDACTED]")
 
-            // B. Full DesktopHostHub.makeConvex backed by real TestConfect internal mutations/queries
-            const convexClient = makeConvexClientFromTestConfect(c)
-            const hub = DesktopHostHub.makeConvex(convexClient)
+            // B. Full DesktopHostHub.makeEffuseDb backed by real Effuse SQL tables
+            const bundle = yield* createIsolatedMemoryDbBundleEffect(D4_MIGRATIONS).pipe(
+              Effect.orDie
+            )
+            const hub = DesktopHostHub.makeEffuseDb({
+              db: bundle.db,
+              blobRegistry: bundle.blobRegistry
+            })
             const hostId = "c".repeat(64)
 
             const registered = yield* hub.registerHost("acct_convex_alice", {

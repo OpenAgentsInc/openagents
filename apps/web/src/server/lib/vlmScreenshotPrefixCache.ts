@@ -14,7 +14,6 @@
  */
 import crypto from "node:crypto"
 import { Clock, Context, Effect, Layer, Ref, Schema } from "effect"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
   decodeBmpToRgb,
   decodeImageToCanonicalRgb,
@@ -81,8 +80,19 @@ export interface VlmTileDigestStore {
   ) => Effect.Effect<void>
 }
 
+export interface VlmTileDigestRpcClient {
+  readonly query: <A = unknown>(
+    path: string,
+    args?: Record<string, unknown>
+  ) => Effect.Effect<A, unknown>
+  readonly mutation: <A = unknown>(
+    path: string,
+    args?: Record<string, unknown>
+  ) => Effect.Effect<A, unknown>
+}
+
 export const makeConvexVlmTileDigestStore = (
-  convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation">
+  convexAdmin: VlmTileDigestRpcClient
 ): VlmTileDigestStore => ({
   hasDigests: (tileKeysHex, nowMs) =>
     tileKeysHex.length === 0
@@ -114,7 +124,7 @@ export interface VlmTileCacheConfig {
   readonly ttlMs: number
   readonly maxVisualTokens: number
   readonly digestStore?: VlmTileDigestStore | undefined
-  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | null | undefined
+  readonly convexAdmin?: VlmTileDigestRpcClient | null | undefined
 }
 
 export const DEFAULT_VLM_TILE_CACHE_CONFIG: VlmTileCacheConfig = {

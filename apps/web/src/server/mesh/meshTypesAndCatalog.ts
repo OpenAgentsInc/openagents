@@ -29,9 +29,9 @@ import {
   type MeshTopology,
   type UpdateMeshApiKeyRequest
 } from "@openagentsinc/shared/mesh.ts"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import swarmContent from "../../client/content/swarm.json" with { type: "json" }
 import type { MeshApiKeyAuthRecord, MeshApiKeyVerifier } from "../Auth.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { DesktopHostHubApi } from "../DesktopHostHub.ts"
 import type { NostrRelayPublisherApi, WebSocketFactory } from "../lib/nostrRelayPublisher.ts"
@@ -119,10 +119,6 @@ export interface PirateFaceCatalogEntry {
 }
 
 export interface MemoryMeshState {
-  readonly apiKeysById: ReadonlyMap<string, StoredMeshApiKey>
-  readonly apiKeyIdByHash: ReadonlyMap<string, string>
-  readonly swarmPylonsById: ReadonlyMap<string, StoredSwarmPylonEntry>
-  readonly cacheAffinityByPeerId: ReadonlyMap<string, SignedCacheAffinityHint>
   readonly pfPyramidCache: SwrCacheEntry<MeshPirateFacePyramidResponse> | null
   readonly pfSearchCache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceSearchResponse>>
   readonly pfBySha256Cache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceBySha256Response>>
@@ -818,7 +814,7 @@ export const toHostPosture = (host: DesktopHostPresence): MeshHostPosture => ({
 })
 
 export interface MeshServiceApi {
-  readonly persistenceMode: "convex" | "memory"
+  readonly persistenceMode: "effuse" | "convex" | "memory"
   readonly getOverview: (accountId: string | null) => Effect.Effect<MeshOverview, MeshServiceError>
   readonly getTopology: (accountId: string) => Effect.Effect<MeshTopology, MeshServiceError>
   readonly listApiKeys: (
@@ -895,7 +891,9 @@ export interface MeshServiceApi {
 export interface MeshServiceDependencies {
   readonly creditLedger: CreditLedgerServiceApi
   readonly desktopHostHub: DesktopHostHubApi
-  readonly convexAdmin?: ConvexAdminClientApi | undefined
+  readonly db?: DbApi | undefined
+  /** @deprecated Use `db` (`MeshService.makeEffuseDb`) */
+  readonly convexAdmin?: unknown
   readonly nostrPublisher?: NostrRelayPublisherApi | undefined
   readonly fleetEnv?: Readonly<Record<string, string | undefined>> | undefined
   readonly piratefaceBaseUrl?: string | undefined

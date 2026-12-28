@@ -23,7 +23,8 @@
  *
  * Strict Effect v4 (`0` `console.*`, `0` `Date.now()`, `0` `*Unsafe`, `0` `new Promise`).
  */
-import { Clock, Context, Effect, Layer, Ref } from "effect"
+import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Clock, Context, Effect, Layer, Option, Ref } from "effect"
 import * as Schema from "effect/Schema"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { PYLON_WAKEUP_BEACON_SCHEMA } from "@openagentsinc/shared/desktop-host.ts"
@@ -33,9 +34,8 @@ import {
   verifyNostrEvent,
   type SignedNostrEvent
 } from "@openagentsinc/shared/nip-schnorr.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
-import { loadFleetTcoWakeupStateFromConvex, saveFleetTcoWakeupStateToConvex } from "./fleetTcoWakeupConvexStore.ts"
+import { loadFleetTcoWakeupStateFromDb, saveFleetTcoWakeupStateToDb } from "./fleetTcoWakeupConvexStore.ts"
 
 export const TCO_WEEKLY_REPORT_SCHEMA = "openagents.tco.weekly-report.v2" as const
 export const TCO_WAKEUP_BEACON_SCHEMA = PYLON_WAKEUP_BEACON_SCHEMA
@@ -1245,7 +1245,7 @@ export interface FleetTcoWakeupControllerConfig {
   readonly fetchImpl?: typeof fetch | undefined
   readonly scrapeTimeoutMs?: number | undefined
   readonly creditLedger?: CreditLedgerServiceApi | null | undefined
-  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly db?: DbApi | null | undefined
   readonly stateKey?: string | undefined
   readonly swarmLedgerAccountIds?: ReadonlyArray<string> | undefined
   readonly publishBeacon?: ((event: SignedNostrEvent) => Effect.Effect<void, FleetTcoWakeupError>) | undefined
@@ -1309,14 +1309,16 @@ export const makeFleetTcoWakeupController = (
     const scrapeTimeoutMs = config.scrapeTimeoutMs ?? 5_000
 
     const stateKey = (config.stateKey ?? "singleton").trim() || "singleton"
-    const hydrated = config.convexAdmin ? yield* loadFleetTcoWakeupStateFromConvex<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(config.convexAdmin, stateKey) : null
+    const ctxDbOpt = yield* Effect.serviceOption(Db)
+    const db = config.db ?? Option.getOrNull(ctxDbOpt)
+    const hydrated = db ? yield* loadFleetTcoWakeupStateFromDb<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(db, stateKey) : null
     const stateRef = yield* Ref.make<InternalWakeupState>(hydrated ?? {
       armed: false, armedAtMs: null, lastAction: "disarmed", currentTpuOverflowPct: initialOverflowPct,
       beaconEmitCount: 0, flexStartTriggerCount: 0, latestBeacon: null, latestBeaconEvent: null, lastEvaluation: null
     })
 
-    const syncFromConvex = config.convexAdmin
-      ? loadFleetTcoWakeupStateFromConvex<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(config.convexAdmin, stateKey).pipe(
+    const syncFromDb = db
+      ? loadFleetTcoWakeupStateFromDb<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(db, stateKey).pipe(
           Effect.tap((remote) => (remote ? Ref.set(stateRef, remote) : Effect.void)),
           Effect.ignore
         )
@@ -1354,7 +1356,7 @@ export const makeFleetTcoWakeupController = (
         : report.totals.cloudQueueDepth
       const verifiedWarmPylons = Math.max(0, Math.trunc(input.verifiedWarmPylons))
 
-      yield* syncFromConvex
+      yield* syncFromDb
       const prev = yield* Ref.get(stateRef)
       const elapsedSinceArmedSec = prev.armed && prev.armedAtMs !== null ? Math.max(0, Math.trunc((nowMs - prev.armedAtMs) / 1000)) : 0
       const wakeupAction = evaluateWakeupStep({
@@ -1442,12 +1444,12 @@ export const makeFleetTcoWakeupController = (
         beaconEmitCount, flexStartTriggerCount, latestBeacon, latestBeaconEvent, lastEvaluation: result
       }
       yield* Ref.set(stateRef, nextState)
-      if (config.convexAdmin) yield* saveFleetTcoWakeupStateToConvex(config.convexAdmin, nextState, nowMs, stateKey)
+      if (db) yield* saveFleetTcoWakeupStateToDb(db, nextState, nowMs, stateKey)
       return result
     })
 
     const getWebStatusSnapshot = Effect.fn("FleetTcoWakeupController.getWebStatusSnapshot")(function*() {
-      yield* syncFromConvex
+      yield* syncFromDb
       const nowMs = yield* Clock.currentTimeMillis
       const st = yield* Ref.get(stateRef)
       const elapsedSec = st.armed && st.armedAtMs !== null ? Math.max(0, Math.trunc((nowMs - st.armedAtMs) / 1000)) : 0
@@ -1471,7 +1473,7 @@ export const makeFleetTcoWakeupController = (
     })
 
     const getLatestSignedBeaconEvent = Effect.fn("FleetTcoWakeupController.getLatestSignedBeaconEvent")(function*() {
-      yield* syncFromConvex
+      yield* syncFromDb
       return (yield* Ref.get(stateRef)).latestBeaconEvent
     })
 

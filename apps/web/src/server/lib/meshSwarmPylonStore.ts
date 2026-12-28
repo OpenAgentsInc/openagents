@@ -4,10 +4,16 @@
  *
  * Strict Effect v4 (`0` `process.env`, `0` `Date.now()`, `0` `new Promise`, `0` raw `fetch`).
  */
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { Effect } from "effect"
 import * as Schema from "effect/Schema"
 import { verifyNostrEvent, type SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
+import {
+  listActiveSwarmPylonsSql,
+  recordSwarmCacheAffinitySql,
+  removeSwarmPylonSql,
+  upsertSwarmPylonSql
+} from "../domains/d4-d6-fleet-gateway-explorer/index.ts"
 import type {
   FleetAtLevel,
   FleetModelFamily,
@@ -342,116 +348,33 @@ export const convexDocToSwarmCandidate = (
   ...(doc.queueDepth !== undefined ? { queueDepth: doc.queueDepth } : {})
 })
 
-export const upsertSwarmPylonInConvex = (
-  convex: Pick<ConvexAdminClientApi, "query" | "mutation">,
+export {
+  listActiveSwarmPylonsSql,
+  recordSwarmCacheAffinitySql,
+  removeSwarmPylonSql,
+  upsertSwarmPylonSql
+}
+
+export const upsertSwarmPylonInEffuseDb = (
+  db: DbApi,
   pylon: FleetPylonSwarmCandidate,
   nowMs: number,
   opts?: { readonly ownerAccountId?: string | undefined; readonly beaconEventJson?: string | undefined }
-): Effect.Effect<ConvexSwarmPylonDoc | null> =>
-  convex
-    .mutation<ConvexSwarmPylonDoc>("mesh:upsertSwarmPylonInternal", {
-      pylonId: pylon.pylonId,
-      ...(opts?.ownerAccountId !== undefined ? { ownerAccountId: opts.ownerAccountId } : {}),
-      ...(pylon.pylonPubkey !== undefined ? { pylonPubkey: pylon.pylonPubkey } : {}),
-      ...(pylon.label !== undefined ? { label: pylon.label } : {}),
-      endpointUrl: pylon.endpointUrl,
-      ...(pylon.oaciKeysUrl !== undefined ? { oaciKeysUrl: pylon.oaciKeysUrl } : {}),
-      ...(pylon.oaciEnabled !== undefined ? { oaciEnabled: pylon.oaciEnabled } : {}),
-      ...(pylon.token !== undefined ? { token: pylon.token } : {}),
-      region: pylon.region,
-      healthy: pylon.healthy,
-      atLevel: pylon.atLevel,
-      zdrCapable: pylon.zdrCapable,
-      pylonXpLevel: pylon.pylonXpLevel,
-      strikes: pylon.strikes,
-      maxCtxTokens: pylon.maxCtxTokens,
-      productMask: pylon.productMask,
-      ...(pylon.swarmMode !== undefined ? { swarmMode: pylon.swarmMode } : {}),
-      ...(pylon.rttMs !== undefined ? { rttMs: pylon.rttMs } : {}),
-      estimatedTtftMs: pylon.estimatedTtftMs,
-      modelMerkleRoot: pylon.modelMerkleRoot,
-      ...(pylon.loraSha256 !== undefined ? { loraSha256: pylon.loraSha256 } : {}),
-      ...(pylon.warmLoras !== undefined ? { warmLoras: [...pylon.warmLoras] } : {}),
-      ...(pylon.modelFamily !== undefined ? { modelFamily: pylon.modelFamily } : {}),
-      ...(pylon.supportsCompletions !== undefined
-        ? { supportsCompletions: pylon.supportsCompletions }
-        : {}),
-      ...(pylon.supportsVision !== undefined ? { supportsVision: pylon.supportsVision } : {}),
-      ...(pylon.supportsDynamicLora !== undefined
-        ? { supportsDynamicLora: pylon.supportsDynamicLora }
-        : {}),
-      ...(pylon.activeSlots !== undefined ? { activeSlots: pylon.activeSlots } : {}),
-      ...(pylon.maxSlots !== undefined ? { maxSlots: pylon.maxSlots } : {}),
-      ...(pylon.inflightPrefillTokens !== undefined
-        ? { inflightPrefillTokens: pylon.inflightPrefillTokens }
-        : {}),
-      ...(pylon.prefillTps !== undefined ? { prefillTps: pylon.prefillTps } : {}),
-      ...(pylon.queueDepth !== undefined ? { queueDepth: pylon.queueDepth } : {}),
-      ...(opts?.beaconEventJson !== undefined ? { beaconEventJson: opts.beaconEventJson } : {}),
-      updatedAtMs: nowMs,
-      expiresAtMs: nowMs + DEFAULT_SWARM_PYLON_TTL_MS
-    })
-    .pipe(Effect.orElseSucceed(() => null))
+): Effect.Effect<FleetPylonSwarmCandidate> => upsertSwarmPylonSql(db, pylon, nowMs, opts)
 
-export const removeSwarmPylonInConvex = (
-  convex: Pick<ConvexAdminClientApi, "query" | "mutation">,
+export const removeSwarmPylonInEffuseDb = (
+  db: DbApi,
   pylonId: string,
   callerAccountId?: string
-): Effect.Effect<{ readonly ok: boolean; readonly removed: boolean; readonly code?: string | undefined }> =>
-  convex
-    .mutation<{ readonly ok: boolean; readonly removed: boolean; readonly code?: string | undefined }>(
-      "mesh:removeSwarmPylonInternal",
-      {
-        pylonId,
-        ...(callerAccountId !== undefined ? { callerAccountId } : {})
-      }
-    )
-    .pipe(Effect.orElseSucceed(() => ({ ok: true, removed: false })))
+) => removeSwarmPylonSql(db, pylonId, callerAccountId)
 
-export const recordSwarmCacheAffinityInConvex = (
-  convex: Pick<ConvexAdminClientApi, "query" | "mutation">,
+export const recordSwarmCacheAffinityInEffuseDb = (
+  db: DbApi,
   hint: SignedCacheAffinityHint,
   nowMs: number
-): Effect.Effect<boolean> =>
-  convex
-    .mutation<{ readonly accepted: boolean }>("mesh:recordSwarmCacheAffinityInternal", {
-      peerId: hint.peerId,
-      prefixHashes: [...hint.prefixHashes],
-      seq: hint.seq,
-      issuedAtMs: hint.issuedAtMs,
-      ttlMs: hint.ttlMs,
-      signatureValid: hint.signatureValid,
-      nowMs
-    })
-    .pipe(
-      Effect.map((r) => r.accepted),
-      Effect.orElseSucceed(() => false)
-    )
+): Effect.Effect<boolean> => recordSwarmCacheAffinitySql(db, hint, nowMs)
 
-export const listActiveSwarmPylonsFromConvex = (
-  convex: Pick<ConvexAdminClientApi, "query" | "mutation">,
+export const listActiveSwarmPylonsFromEffuseDb = (
+  db: DbApi,
   nowMs: number
-): Effect.Effect<
-  ReadonlyArray<{
-    readonly candidate: FleetPylonSwarmCandidate
-    readonly ownerAccountId?: string | undefined
-  }>
-> =>
-  convex
-    .query<
-      ReadonlyArray<{
-        readonly pylon: ConvexSwarmPylonDoc
-        readonly affinity: ConvexCacheAffinityDoc | null
-      }>
-    >("mesh:listActiveSwarmPylonsInternal", { nowMs })
-    .pipe(
-      Effect.map((rows) =>
-        rows.map((row) => ({
-          candidate: convexDocToSwarmCandidate(row.pylon, row.affinity),
-          ...(row.pylon.ownerAccountId !== undefined
-            ? { ownerAccountId: row.pylon.ownerAccountId }
-            : {})
-        }))
-      ),
-      Effect.orElseSucceed(() => [])
-    )
+) => listActiveSwarmPylonsSql(db, nowMs)

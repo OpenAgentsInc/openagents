@@ -3,9 +3,9 @@ import { type HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import { applyVertexThinkingConfig } from "@openagentsinc/shared/vertex-thoughts.ts"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import type { AuthPrincipal } from "../Auth.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import { buildChildProcessEnv } from "../ServerEnvConfig.ts"
 import {
   FleetTcoWakeupError,
@@ -1310,7 +1310,9 @@ export interface InferenceRoutesOptions {
   readonly fleetRouter?: OaFleetRouter | undefined
   readonly oaciDispatcher?: OaciSwarmDispatcher | undefined
   readonly nostrPublisher?: NostrRelayPublisherApi | undefined
-  readonly convexAdmin?: ConvexAdminClientApi | null | undefined
+  readonly db?: DbApi | null | undefined
+  /** @deprecated Use `db` (`#15133`). */
+  readonly convexAdmin?: unknown
   readonly ir7Checker?: SwarmIr7CheckerFn | undefined
   readonly validatorAccountId?: string | undefined
   readonly tcoWakeupController?: FleetTcoWakeupControllerApi | undefined

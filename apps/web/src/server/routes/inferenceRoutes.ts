@@ -47,8 +47,8 @@ import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
 } from "@openagentsinc/shared/vertex-media.ts"
+import { Db } from "@openagentsinc/effuse/server"
 import { Auth, AuthError } from "../Auth.ts"
-import { ConvexAdminClient } from "../ConvexAdminClient.ts"
 import {
   CreditLedgerService,
   isHeliumFreePromoEnabled,
@@ -241,13 +241,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const meshServiceOpt = yield* Effect.serviceOption(MeshService)
       const meshService = meshServiceOpt._tag === "Some" ? meshServiceOpt.value : null
-      const convexAdminOpt = yield* Effect.serviceOption(ConvexAdminClient)
-      const convexAdmin =
-        options?.convexAdmin !== undefined
-          ? options.convexAdmin
-          : convexAdminOpt._tag === "Some"
-            ? convexAdminOpt.value
-            : null
+      const dbOpt = yield* Effect.serviceOption(Db)
+      const db = options?.db !== undefined ? options.db : dbOpt._tag === "Some" ? dbOpt.value : null
       const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const desktopHostHub = desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null
       const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
@@ -288,7 +283,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               creditLedger,
               prometheusEndpoints,
               publishBeacon: makeWakeupBeaconPublisher(nostrPublisher),
-              ...(convexAdmin ? { convexAdmin } : {})
+              ...(db ? { db } : {})
             }))
       const initialWakeupStatus = yield* tcoWakeupController
         .getWebStatusSnapshot()
@@ -299,8 +294,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         )
       }
       const checkpointRegistry =
-        options?.checkpointRegistry ??
-        new PlaygroundCheckpointRegistry(undefined, convexAdmin ? { convexAdmin } : undefined)
+        options?.checkpointRegistry ?? new PlaygroundCheckpointRegistry()
       const rawFreeLimitEnv = Number(env["OA_PLAYGROUND_FREE_TIER_RPM"])
       const freeTierRateLimiter =
         options?.freeTierRateLimiter ??
@@ -338,9 +332,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             : DEFAULT_INFERENCE_SSE_KEEPALIVE_MS
       const servedTier: MeshPrivacyTier =
         options?.servedTier ?? parseMeshPrivacyTier(env["OA_INFERENCE_SERVED_TIER"]) ?? "private"
-      const vlmPrefixCache = yield* makeVlmScreenshotPrefixCache(
-        convexAdmin ? { convexAdmin } : undefined
-      )
+      const vlmPrefixCache = yield* makeVlmScreenshotPrefixCache()
 
       const handlePrewarmOptions = () =>
         Effect.succeed(
@@ -1039,7 +1031,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             yield* fleetRouter.ensureFreshHealth(fetchImpl, {
               maxStaleMs: 15_000,
               timeoutMs: 1_500,
-              convexAdmin
+              db
             })
           }
           const fleetPlan = isPsionicRoute ? fleetRouter.selectRoutePlan(fleetSelectInput) : null
@@ -1428,7 +1420,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         teamProjectStore,
         meshService,
         desktopHostHub,
-        convexAdmin,
+        db,
         checkpointRegistry,
         fleetRouter,
         fetchImpl,

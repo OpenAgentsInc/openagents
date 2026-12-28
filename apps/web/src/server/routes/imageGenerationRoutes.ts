@@ -32,11 +32,19 @@ import {
   type ImageGenerationResponse,
   isAllowedImageMimeType
 } from "@openagentsinc/shared/image-generation.ts"
+import { Db, Storage, type StorageApi } from "@openagentsinc/effuse/server"
 import { Auth, AuthError } from "../Auth.ts"
-import { ConvexAdminClient, type ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
+import {
+  type BlobRegistryApi,
+  BlobRegistryService,
+  makeBlobRegistryService
+} from "../db/index.ts"
+import {
+  D4_D6_MIGRATIONS,
+  ensureDomainMigrations
+} from "../domains/d4-d6-fleet-gateway-explorer/index.ts"
 import { GatewayV1Error, GatewayV1Service, type GatewayV1ServiceApi } from "../GatewayV1Service.ts"
-import { effectFetchBytes, effectUploadConvexBlob } from "../http/effectHttp.ts"
 import {
   ImageGenerationInvalidRequest,
   ImageGenerationService,
@@ -320,7 +328,10 @@ export const createMeteredImageGenerationController = (deps: {
   readonly imageService: ImageGenerationServiceApi
   readonly creditLedger: CreditLedgerServiceApi | null
   readonly gatewayV1: GatewayV1ServiceApi | null
-  readonly convexAdmin: ConvexAdminClientApi | null
+  readonly blobRegistry?: BlobRegistryApi | null | undefined
+  readonly storage?: StorageApi | null | undefined
+  /** @deprecated Use `blobRegistry` / `storage` (`#15133`). */
+  readonly convexAdmin?: unknown
   readonly artifactHmacSecret: string
   /** Set `0` in deterministic fiber-scheduled model tests to skip wall-clock timeout timers. */
   readonly timeoutMs: number
@@ -355,39 +366,40 @@ export const createMeteredImageGenerationController = (deps: {
       const randId = crypto.randomUUID().replace(/-/g, "").slice(0, 16)
       const key = `generated-images/${accountHash}/${date}/${randId}-${args.index}.${extensionForMime(args.mimeType)}`
 
-      if (deps.convexAdmin !== null) {
-        const convexAdmin = deps.convexAdmin
-        const storageId = yield* convexAdmin
-          .mutation<string>(
-            "events:generateUploadUrl",
-            {},
-            { actingAsAccountId: args.billingAccountId }
-          )
+      if (deps.blobRegistry) {
+        const blob = yield* deps.blobRegistry
+          .putBlob({
+            accountId: args.billingAccountId,
+            objectKey: key,
+            contentType: args.mimeType,
+            bytes: args.bytes
+          })
           .pipe(
-            Effect.flatMap((uploadUrl) =>
-              effectUploadConvexBlob(uploadUrl, args.bytes, args.mimeType).pipe(
-                Effect.flatMap((up) =>
-                  up.ok && up.storageId
-                    ? Effect.succeed(up.storageId)
-                    : Effect.fail(
-                        new StorageFailed({ message: "Failed uploading image artifact blob." })
-                      )
-                )
-              )
-            ),
             Effect.mapError(
-              (err) =>
-                new StorageFailed({
-                  message:
-                    err instanceof StorageFailed
-                      ? err.message
-                      : "Failed persisting generated image artifact."
-                })
+              () =>
+                new StorageFailed({ message: "Failed persisting generated image artifact." })
             )
           )
         const token = signArtifactToken(
           deps.artifactHmacSecret,
-          JSON.stringify({ key, accountHash, mimeType: args.mimeType, storageId })
+          JSON.stringify({ key, accountHash, mimeType: args.mimeType, storageId: blob.blobId })
+        )
+        return `${args.origin}/api/v1/images/artifacts/${encodeURIComponent(key)}?token=${encodeURIComponent(token)}`
+      }
+
+      if (deps.storage) {
+        yield* deps.storage
+          .disk()
+          .putBytes(key, args.bytes, { contentType: args.mimeType })
+          .pipe(
+            Effect.mapError(
+              () =>
+                new StorageFailed({ message: "Failed persisting generated image artifact." })
+            )
+          )
+        const token = signArtifactToken(
+          deps.artifactHmacSecret,
+          JSON.stringify({ key, accountHash, mimeType: args.mimeType, storageId: key })
         )
         return `${args.origin}/api/v1/images/artifacts/${encodeURIComponent(key)}?token=${encodeURIComponent(token)}`
       }
@@ -939,8 +951,29 @@ export const makeImageGenerationRoutes = (options?: ImageGenerationRoutesOptions
         teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const gatewayV1Opt = yield* Effect.serviceOption(GatewayV1Service)
       const gatewayV1 = gatewayV1Opt._tag === "Some" ? gatewayV1Opt.value : null
-      const convexAdminOpt = yield* Effect.serviceOption(ConvexAdminClient)
-      const convexAdmin = convexAdminOpt._tag === "Some" ? convexAdminOpt.value : null
+      const blobRegistryOpt = yield* Effect.serviceOption(BlobRegistryService)
+      const storageOpt = yield* Effect.serviceOption(Storage)
+      const dbOpt = yield* Effect.serviceOption(Db)
+      const storage: StorageApi | null = Option.getOrNull(storageOpt)
+      const blobRegistry: BlobRegistryApi | null =
+        Option.isSome(blobRegistryOpt)
+          ? blobRegistryOpt.value
+          : Option.isSome(dbOpt)
+            ? yield* Effect.gen(function* () {
+                yield* ensureDomainMigrations(dbOpt.value, D4_D6_MIGRATIONS).pipe(Effect.ignore)
+                const effectiveStorage =
+                  storage ??
+                  (yield* Effect.gen(function* () {
+                    return yield* Storage
+                  }).pipe(
+                    Effect.provide(Storage.memoryDiskLayer(["private", "publicAssets", "artifacts"]))
+                  ))
+                return yield* makeBlobRegistryService.pipe(
+                  Effect.provideService(Db, dbOpt.value),
+                  Effect.provideService(Storage, effectiveStorage)
+                )
+              })
+            : null
       const injectedImageServiceOpt = yield* Effect.serviceOption(ImageGenerationService)
 
       const env = options?.env ?? buildChildProcessEnv()
@@ -961,7 +994,8 @@ export const makeImageGenerationRoutes = (options?: ImageGenerationRoutesOptions
         imageService,
         creditLedger,
         gatewayV1,
-        convexAdmin,
+        blobRegistry,
+        storage,
         artifactHmacSecret,
         timeoutMs
       })
@@ -1062,11 +1096,11 @@ export const makeImageGenerationRoutes = (options?: ImageGenerationRoutesOptions
             })
           }
 
-          if (verified.storageId && convexAdmin !== null) {
-            const blobUrl = yield* convexAdmin
-              .query<string | null>("events:getBlobUrl", { storageId: verified.storageId })
-              .pipe(Effect.catch(() => Effect.succeed(null)))
-            if (!blobUrl) {
+          if (verified.storageId && blobRegistry !== null) {
+            const loaded = yield* blobRegistry
+              .getBlobBytes(verified.storageId)
+              .pipe(Effect.option)
+            if (Option.isNone(loaded)) {
               return yield* openAiErrorResponse(
                 404,
                 "invalid_request_error",
@@ -1074,16 +1108,30 @@ export const makeImageGenerationRoutes = (options?: ImageGenerationRoutesOptions
                 "Generated image artifact blob was not found."
               )
             }
-            const fetched = yield* effectFetchBytes(blobUrl)
-            if (!fetched.ok) {
+            return HttpServerResponse.uint8Array(loaded.value.bytes, {
+              status: 200,
+              headers: {
+                "content-type": verified.mimeType,
+                "cache-control": "private, no-store",
+                "x-content-type-options": "nosniff"
+              }
+            })
+          }
+
+          if (verified.storageId && storage !== null) {
+            const loadedBytes = yield* storage
+              .disk()
+              .getBytes(verified.storageId)
+              .pipe(Effect.option)
+            if (Option.isNone(loadedBytes)) {
               return yield* openAiErrorResponse(
-                502,
-                "api_error",
-                "artifact_fetch_failed",
-                "Failed retrieving generated image artifact bytes."
+                404,
+                "invalid_request_error",
+                "artifact_not_found",
+                "Generated image artifact blob was not found."
               )
             }
-            return HttpServerResponse.uint8Array(fetched.bytes, {
+            return HttpServerResponse.uint8Array(loadedBytes.value, {
               status: 200,
               headers: {
                 "content-type": verified.mimeType,

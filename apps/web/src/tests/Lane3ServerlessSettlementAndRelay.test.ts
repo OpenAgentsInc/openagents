@@ -53,9 +53,12 @@ import {
 } from "@openagentsinc/shared/sha256.ts"
 import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import {
+  createIsolatedMemoryDbBundleEffect,
+  D5_MIGRATIONS
+} from "../server/domains/d4-d6-fleet-gateway-explorer/index.ts"
 import {
   derivePlane0GrantSecret32,
   projectOwnedHostCandidates,
@@ -191,259 +194,6 @@ const createMockNostrRelay = (initialBeacons: ReadonlyArray<SignedNostrEvent> = 
   }
 
   return { publishedEvents, reqFilters, seedBeacons, factory }
-}
-
-/**
- * Stateful in-memory simulator of our Convex internal functions (`accounts:deductCreditsInternal`
- * with `by_account_turn` idempotency, `mesh:settleSwarmTurnAtomicInternal`, `mesh:getSwarmWithheldCountInternal`,
- * `mesh:getFleetTcoWakeupStateInternal`, `mesh:saveFleetTcoWakeupStateInternal`,
- * `mesh:listFleetBackendHealthInternal`, `mesh:upsertFleetBackendHealthBatchInternal`).
- */
-const createMockLane3ConvexAdmin = () => {
-  const balances = new Map<string, number>()
-  const debitByAccountTurn = new Map<string, number>()
-  const grantedIds = new Set<string>()
-  const settlementsByReceipt = new Map<string, Record<string, unknown>>()
-  const withheldCounts = new Map<string, number>()
-  const wakeupStates = new Map<string, Record<string, unknown>>()
-  const backendHealth = new Map<string, Record<string, unknown>>()
-  let atomicSettlementCalls = 0
-
-  const seedBalance = (accountId: string, micros: number) => {
-    balances.set(accountId, (balances.get(accountId) ?? 0) + micros)
-  }
-
-  const getBalance = (accountId: string): number => balances.get(accountId) ?? 0
-
-  const deductInTx = (accountId: string, amountMicros: number, turnId?: string) => {
-    const cleanTurn = turnId?.trim() ?? ""
-    if (cleanTurn.length > 0) {
-      const existing = debitByAccountTurn.get(`${accountId}::${cleanTurn}`)
-      if (existing !== undefined) {
-        return {
-          ok: true,
-          deductedMicros: existing,
-          alreadyDeducted: true,
-          balanceAfterMicros: getBalance(accountId)
-        }
-      }
-    }
-    const cur = getBalance(accountId)
-    if (cur < amountMicros) {
-      return { ok: false, deductedMicros: 0, alreadyDeducted: false, balanceAfterMicros: cur }
-    }
-    const next = cur - amountMicros
-    balances.set(accountId, next)
-    if (cleanTurn.length > 0) {
-      debitByAccountTurn.set(`${accountId}::${cleanTurn}`, amountMicros)
-    }
-    return { ok: true, deductedMicros: amountMicros, alreadyDeducted: false, balanceAfterMicros: next }
-  }
-
-  const grantInTx = (accountId: string, grantId: string, amountMicros: number) => {
-    if (grantedIds.has(grantId)) {
-      return { ok: true, alreadyGranted: true }
-    }
-    grantedIds.add(grantId)
-    balances.set(accountId, getBalance(accountId) + amountMicros)
-    return { ok: true, alreadyGranted: false }
-  }
-
-  const playgroundCkpts: Array<Record<string, unknown>> = []
-  const swarmPylonDocs = new Map<string, Record<string, unknown>>()
-
-  const client: Pick<ConvexAdminClientApi, "query" | "mutation"> = {
-    query: <A = unknown>(name: string, args: Record<string, unknown> = {}) =>
-      Effect.sync(() => {
-        if (name === "mesh:getSwarmWithheldCountInternal") {
-          return {
-            accountId: String(args["accountId"]),
-            withheldCount: withheldCounts.get(String(args["accountId"])) ?? 0
-          } as unknown as A
-        }
-        if (name === "mesh:getFleetTcoWakeupStateInternal") {
-          return (wakeupStates.get(String(args["stateKey"])) ?? null) as unknown as A
-        }
-        if (name === "mesh:listFleetBackendHealthInternal") {
-          const sinceMs = typeof args["sinceMs"] === "number" ? args["sinceMs"] : 0
-          const rows = Array.from(backendHealth.values()).filter(
-            (r) => Number(r["checkedAtMs"] ?? 0) >= sinceMs
-          )
-          return rows as unknown as A
-        }
-        if (name === "mesh:listActiveSwarmPylonsInternal") {
-          return Array.from(swarmPylonDocs.values()).map((pylon) => ({
-            pylon,
-            affinity: null
-          })) as unknown as A
-        }
-        if (name === "mesh:listPlaygroundCheckpointsByOrgInternal") {
-          const orgId = String(args["orgId"] ?? "")
-          return playgroundCkpts.filter((c) => c["orgId"] === orgId) as unknown as A
-        }
-        if (name === "mesh:getPlaygroundCheckpointInternal") {
-          const orgId = String(args["orgId"] ?? "")
-          const checkpointId = String(args["checkpointId"] ?? "")
-          return (
-            playgroundCkpts.find(
-              (c) => c["orgId"] === orgId && c["checkpointId"] === checkpointId
-            ) ?? null
-          ) as unknown as A
-        }
-        if (name.includes(":list")) {
-          return [] as unknown as A
-        }
-        return null as unknown as A
-      }),
-    mutation: <A = unknown>(name: string, args: Record<string, unknown> = {}) =>
-      Effect.sync(() => {
-        if (name === "accounts:deductCreditsInternal") {
-          return deductInTx(
-            String(args["accountId"]),
-            Number(args["amountMicros"]),
-            typeof args["turnId"] === "string" ? args["turnId"] : undefined
-          ) as unknown as A
-        }
-        if (name === "mesh:upsertSwarmPylonInternal") {
-          const pylonId = String(args["pylonId"])
-          const doc = { ...args }
-          swarmPylonDocs.set(pylonId, doc)
-          return doc as unknown as A
-        }
-        if (name === "mesh:removeSwarmPylonInternal") {
-          const pylonId = String(args["pylonId"])
-          const removed = swarmPylonDocs.delete(pylonId)
-          return { ok: true, removed } as unknown as A
-        }
-        if (name === "mesh:upsertPlaygroundCheckpointInternal") {
-          const idx = playgroundCkpts.findIndex(
-            (c) =>
-              c["orgId"] === args["orgId"] && c["checkpointId"] === args["checkpointId"]
-          )
-          const doc = { ...args }
-          if (idx >= 0) playgroundCkpts[idx] = doc
-          else playgroundCkpts.push(doc)
-          return doc as unknown as A
-        }
-        if (name === "mesh:settleSwarmTurnAtomicInternal") {
-          atomicSettlementCalls += 1
-          const receiptId = String(args["receiptId"])
-          const existing = settlementsByReceipt.get(receiptId)
-          if (existing) {
-            return { ok: true, idempotentReplay: true, settlement: existing } as unknown as A
-          }
-          const buyerAccountId = String(args["buyerAccountId"])
-          const effectiveDebit = Number(args["totalBuyerDebitMicros"] ?? 0)
-          const turnId = typeof args["turnId"] === "string" ? args["turnId"] : `swarm_turn:${receiptId}`
-          let buyerBalanceAfterMicros = getBalance(buyerAccountId)
-          let buyerDebitedMicros = 0
-          if (effectiveDebit > 0) {
-            const ded = deductInTx(buyerAccountId, effectiveDebit, turnId)
-            if (!ded.ok && args["enforceBalance"] === true) {
-              return {
-                ok: false,
-                code: "insufficient_credits",
-                idempotentReplay: false,
-                settlement: null
-              } as unknown as A
-            }
-            buyerDebitedMicros = ded.deductedMicros
-            buyerBalanceAfterMicros = ded.balanceAfterMicros
-          }
-          const grantLegs = (args["grantLegs"] as ReadonlyArray<{
-            readonly legKey: string
-            readonly role: string
-            readonly stageIdx: number
-            readonly recipientAccountId: string | null
-            readonly allocatedMicros: number
-            readonly isWithheld: boolean
-          }>) ?? []
-          let totalCreditedMicros = 0
-          let totalWithheldMicros = 0
-          const materializedLegs = grantLegs.map((leg) => {
-            if (leg.isWithheld) {
-              totalWithheldMicros += leg.allocatedMicros
-              if (leg.recipientAccountId) {
-                withheldCounts.set(
-                  leg.recipientAccountId,
-                  (withheldCounts.get(leg.recipientAccountId) ?? 0) + 1
-                )
-              }
-              return {
-                legKey: leg.legKey,
-                role: leg.role,
-                stageIdx: leg.stageIdx,
-                recipientAccountId: leg.recipientAccountId,
-                allocatedMicros: leg.allocatedMicros,
-                paidMicros: 0,
-                withheldMicros: leg.allocatedMicros,
-                status: "withheld"
-              }
-            }
-            if (leg.role === "platform" || !leg.recipientAccountId) {
-              return {
-                legKey: leg.legKey,
-                role: "platform",
-                stageIdx: 0,
-                recipientAccountId: null,
-                allocatedMicros: leg.allocatedMicros,
-                paidMicros: leg.allocatedMicros,
-                withheldMicros: 0,
-                status: "retained_platform"
-              }
-            }
-            const gRes = grantInTx(leg.recipientAccountId, leg.legKey, leg.allocatedMicros)
-            totalCreditedMicros += leg.allocatedMicros
-            return {
-              legKey: leg.legKey,
-              role: leg.role,
-              stageIdx: leg.stageIdx,
-              recipientAccountId: leg.recipientAccountId,
-              allocatedMicros: leg.allocatedMicros,
-              paidMicros: leg.allocatedMicros,
-              withheldMicros: 0,
-              status: gRes.alreadyGranted ? "already_credited" : "credited"
-            }
-          })
-          const doc = {
-            receiptId,
-            verdict: args["verdict"],
-            buyerAccountId,
-            buyerDebitedMicros,
-            buyerBalanceAfterMicros,
-            plan: args["plan"],
-            legs: materializedLegs,
-            totalCreditedMicros,
-            totalWithheldMicros,
-            settledAtMs: args["nowMs"]
-          }
-          settlementsByReceipt.set(receiptId, doc)
-          return { ok: true, idempotentReplay: false, settlement: doc } as unknown as A
-        }
-        if (name === "mesh:saveFleetTcoWakeupStateInternal") {
-          const key = String(args["stateKey"])
-          wakeupStates.set(key, { ...args })
-          return { ...args } as unknown as A
-        }
-        if (name === "mesh:upsertFleetBackendHealthBatchInternal") {
-          const items = (args["items"] as ReadonlyArray<Record<string, unknown>>) ?? []
-          for (const item of items) {
-            backendHealth.set(String(item["backendId"]), item)
-          }
-          return { updatedCount: items.length } as unknown as A
-        }
-        return { ok: true } as unknown as A
-      })
-  }
-
-  return {
-    client: client as ConvexAdminClientApi,
-    seedBalance,
-    getBalance,
-    getAtomicSettlementCalls: () => atomicSettlementCalls,
-    wakeupStates,
-    backendHealth
-  }
 }
 
 const startOpenTierOaciPylon = async (opts: {
@@ -805,41 +555,46 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       loraSha256: loraSha
     })
 
-    const mockConvex = createMockLane3ConvexAdmin()
-    mockConvex.seedBalance("acct_buyer", 10_000_000) // $10.00
+    const d5Bundle = await Effect.runPromise(createIsolatedMemoryDbBundleEffect(D5_MIGRATIONS))
+    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: false })
+    await Effect.runPromise(
+      creditLedger.grantCredits!({
+        accountId: "acct_buyer",
+        amountMicros: 10_000_000,
+        expiresAtMs: Date.now() + 86_400_000,
+        reason: "test_seed",
+        grantId: "seed:acct_buyer:10usd"
+      })
+    )
 
-    // Verify deductCreditsInternal turnId idempotency (alreadyDeducted: true, zero double-debit!)
+    // Verify deduct turnId/idempotencyKey idempotency (alreadyDeducted: true, zero double-debit!)
     const ded1 = await Effect.runPromise(
-      mockConvex.client.mutation<{
-        readonly ok: boolean
-        readonly deductedMicros: number
-        readonly alreadyDeducted?: boolean
-      }>("accounts:deductCreditsInternal", {
+      creditLedger.deduct({
         accountId: "acct_buyer",
         amountMicros: 25_000,
-        turnId: "idemp-turn-001"
+        reason: "swarm_turn",
+        turnId: "idemp-turn-001",
+        idempotencyKey: "idemp-turn-001"
       })
     )
     const ded2 = await Effect.runPromise(
-      mockConvex.client.mutation<{
-        readonly ok: boolean
-        readonly deductedMicros: number
-        readonly alreadyDeducted?: boolean
-      }>("accounts:deductCreditsInternal", {
+      creditLedger.deduct({
         accountId: "acct_buyer",
         amountMicros: 25_000,
-        turnId: "idemp-turn-001"
+        reason: "swarm_turn",
+        turnId: "idemp-turn-001",
+        idempotencyKey: "idemp-turn-001"
       })
     )
     expect(ded1.alreadyDeducted).toBe(false)
     expect(ded2.alreadyDeducted).toBe(true)
-    expect(mockConvex.getBalance("acct_buyer")).toBe(9_975_000)
-
-    // Verify atomic single-mutation settler replay idempotency
-    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: false })
-    const directSettler = await Effect.runPromise(
-      makeSwarmDualLedgerSettler(creditLedger, { convexAdmin: mockConvex.client })
+    const buyerSummaryAfterDed = await Effect.runPromise(
+      creditLedger.getAccountSummary("acct_buyer")
     )
+    expect(buyerSummaryAfterDed.balanceUsdMicros).toBe(9_975_000)
+
+    // Verify atomic settler replay idempotency
+    const directSettler = await Effect.runPromise(makeSwarmDualLedgerSettler(creditLedger))
     const directRes1 = await Effect.runPromise(
       directSettler.settleTurn({
         receiptId: "rcpt-atomic-direct-1",
@@ -896,7 +651,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         creditLedger,
         desktopHostHub,
         nostrPublisher,
-        convexAdmin: mockConvex.client
+        db: d5Bundle.db
       })
     )
 
@@ -915,7 +670,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         env: { OA_PSIONIC_SALT_SECRET: "lane3-salt-secret" },
         fetchImpl: globalThis.fetch,
         nostrPublisher,
-        convexAdmin: mockConvex.client,
+        db: d5Bundle.db,
         validatorAccountId: "acct_validator"
       }),
       HttpServer.layerServices
@@ -1040,10 +795,11 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       expect(honestOpenPylon.getKeysFetchCount()).toBe(1)
     } finally {
       await dispose()
+      await Effect.runPromise(d5Bundle.closeAll)
     }
   })
 
-  it("3. publishes OO-22 kind:31991 wakeup beacons over WSS, feeds recommendedTpuOverflowPct into OaFleetRouter, and refreshes stale /health via Convex SWR", async () => {
+  it("3. publishes OO-22 kind:31991 wakeup beacons over WSS, feeds recommendedTpuOverflowPct into OaFleetRouter, and refreshes stale /health via Effuse Db SWR", async () => {
     let usHealthHits = 0
     const mockTpuUs = http.createServer((req, res) => {
       if (req.url === "/health") {
@@ -1084,7 +840,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         webSocketFactory: relay.factory
       })
     )
-    const mockConvex = createMockLane3ConvexAdmin()
+    const tcoDbBundle = await Effect.runPromise(createIsolatedMemoryDbBundleEffect(D5_MIGRATIONS))
 
     let fakeNowMs = 1_765_700_000_000
     const env = {
@@ -1112,7 +868,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         fetchImpl: globalThis.fetch,
         fleetRouter,
         nostrPublisher,
-        convexAdmin: mockConvex.client,
+        db: tcoDbBundle.db,
         enableFleetHealthPolling: false
       }),
       HttpServer.layerServices
@@ -1120,18 +876,24 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
 
     try {
-      // Advance clock > 15s so ensureFreshHealth triggers on-demand SWR probe & writes fleetBackendHealth
+      // Advance clock > 15s so ensureFreshHealth triggers on-demand SWR probe & writes fleet_backend_health
       fakeNowMs += 20_000
       const refreshedCount = await Effect.runPromise(
         fleetRouter.ensureFreshHealth(globalThis.fetch, {
           maxStaleMs: 15_000,
           timeoutMs: 1_500,
-          convexAdmin: mockConvex.client
+          db: tcoDbBundle.db
         })
       )
       expect(refreshedCount).toBe(1)
       expect(usHealthHits).toBe(1)
-      expect(mockConvex.backendHealth.size).toBe(1)
+      const healthRows = await Effect.runPromise(
+        tcoDbBundle.db.query<Record<string, unknown>>(
+          `SELECT * FROM "fleet_backend_health"`,
+          []
+        )
+      )
+      expect(healthRows.length).toBe(1)
 
       // At 70% TPU load and default 80% overflow threshold, P0 traffic stays on TPU US (not swarm overflow)
       const swarmCandidate = {
@@ -1202,15 +964,21 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       expect(eval1Body.overflowControl.recommendedTpuOverflowPct).toBe(75)
       expect(relay.publishedEvents.some((ev) => ev.kind === 31991)).toBe(true)
 
-      // Advance persisted Convex state armedAtMs back past 900s hold window so fresh instance re-emits & steps 75 -> 70!
-      const savedState = mockConvex.wakeupStates.get("singleton")
-      expect(savedState).toBeDefined()
-      if (savedState && typeof savedState["armedAtMs"] === "number") {
-        mockConvex.wakeupStates.set("singleton", {
-          ...savedState,
-          armedAtMs: Number(savedState["armedAtMs"]) - 960_000
-        })
-      }
+      // Advance persisted Effuse SQL state armed_at_ms back past 900s hold window so fresh instance re-emits & steps 75 -> 70!
+      const savedRows = await Effect.runPromise(
+        tcoDbBundle.db.query<Record<string, unknown>>(
+          `SELECT * FROM "fleet_tco_wakeup_state" WHERE "state_key" = ? LIMIT 1`,
+          ["singleton"]
+        )
+      )
+      expect(savedRows.length).toBe(1)
+      await Effect.runPromise(
+        tcoDbBundle.db.exec(
+          `UPDATE "fleet_tco_wakeup_state" SET "armed_at_ms" = "armed_at_ms" - 960000 WHERE "state_key" = ?`,
+          ["singleton"],
+          { role: "write" }
+        )
+      )
 
       const routerLayer2 = Layer.mergeAll(
         makeInferenceRoutes({
@@ -1218,7 +986,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
           fetchImpl: globalThis.fetch,
           fleetRouter,
           nostrPublisher,
-          convexAdmin: mockConvex.client,
+          db: tcoDbBundle.db,
           enableFleetHealthPolling: false
         }),
         HttpServer.layerServices
@@ -1254,6 +1022,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       }
     } finally {
       await dispose()
+      await Effect.runPromise(tcoDbBundle.closeAll)
     }
   })
 
