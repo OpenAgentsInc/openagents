@@ -87,6 +87,12 @@ const normalizeEmittedBundle = (rawCode, header, footer) => {
   return `${parts.join("\n")}\n`
 }
 
+const FORBIDDEN_STANDALONE_PATTERNS = [
+  { id: "convex-browser", pattern: /convex\/browser/ },
+  { id: "convex-server", pattern: /convex\/server/ },
+  { id: "convex-origin", pattern: /convex\.openagents\.com/ }
+]
+
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-standalone-clis-"))
 
 try {
@@ -105,7 +111,7 @@ try {
         minify: false,
         sourcemap: false,
         rollupOptions: {
-          external: [/^node:/, "convex/browser", "convex/server"],
+          external: [/^node:/],
           output: {
             entryFileNames: target.outFile,
             format: target.format,
@@ -121,6 +127,13 @@ try {
 
     const rawBuilt = fs.readFileSync(path.join(tmpDir, target.outFile), "utf8")
     const normalized = normalizeEmittedBundle(rawBuilt, target.header, target.footer)
+    for (const rule of FORBIDDEN_STANDALONE_PATTERNS) {
+      if (rule.pattern.test(normalized)) {
+        throw new Error(
+          `Standalone bundle ${target.outFile} contains forbidden legacy pattern [${rule.id}]`
+        )
+      }
+    }
     builtOutputs.set(target.outFile, Buffer.from(normalized, "utf8"))
   }
 

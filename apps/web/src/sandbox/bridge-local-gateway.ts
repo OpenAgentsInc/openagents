@@ -30,8 +30,8 @@ import {
 import {
   BRIDGE_BOOT_ID,
   bridgeLogError,
-  canUseConvexForAccount,
-  convexBridge,
+  canUseCloudSyncForAccount,
+  cloudSyncBridge,
   fetchBridgeWithTimeoutEffect,
   findWorkerByDesktopSecret,
   isBridgePersisting,
@@ -42,7 +42,7 @@ import {
   TOKEN
 } from "./bridge-state.ts"
 import type { LiveSandboxWorker } from "./bridge-types.ts"
-import { ConvexBridgeError } from "./convex-client.ts"
+import { CloudSyncBridgeError } from "./cloud-sync-client.ts"
 import type { LocalGatewayOp } from "./providers.ts"
 
 export const sendSideEffectBlocked = (
@@ -116,9 +116,9 @@ export const persistSideEffectEventImmediately = async (
     live.sideEffectLedger = applySideEffectEventToEntries(live.sideEffectLedger, ev)
     return true
   }
-  if (canUseConvexForAccount(live.accountId) && convexBridge) {
+  if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
     try {
-      const doc = await convexBridge.appendTurnEvent({
+      const doc = await cloudSyncBridge.appendTurnEvent({
         accountId: live.accountId,
         conversationId: live.sessionId,
         turnId: ev.turnId,
@@ -237,8 +237,8 @@ export const handleLocalDesktopRoute = async (
   const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
   try {
     if (req.method === "GET" && pathname === "/local/desktop/hosts") {
-      if (canUseConvexForAccount(live.accountId) && convexBridge) {
-        const summaries = await convexBridge.listDesktopHosts(live.accountId)
+      if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
+        const summaries = await cloudSyncBridge.listDesktopHosts(live.accountId)
         sendJson(res, 200, { hosts: summaries.map(mapConvexDesktopSummaryToCliHost) })
         return true
       }
@@ -333,8 +333,8 @@ export const handleLocalDesktopRoute = async (
         }
       }
 
-      if (canUseConvexForAccount(live.accountId) && convexBridge) {
-        const summaries = await convexBridge.listDesktopHosts(live.accountId)
+      if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
+        const summaries = await cloudSyncBridge.listDesktopHosts(live.accountId)
         const resolved = resolveDesktopHostInSummaries(summaries, hostIdArg)
         if (!resolved.ok) {
           const status =
@@ -388,7 +388,7 @@ export const handleLocalDesktopRoute = async (
           }
         }
         try {
-          const enqueued = await convexBridge.enqueueDesktopExec({
+          const enqueued = await cloudSyncBridge.enqueueDesktopExec({
             accountId: live.accountId,
             hostId: target.host.hostId,
             grantId: grant.grantId,
@@ -397,7 +397,7 @@ export const handleLocalDesktopRoute = async (
             cwd: cwdArg,
             timeoutMs
           })
-          const completed = await convexBridge.watchExecResult(
+          const completed = await cloudSyncBridge.watchExecResult(
             enqueued.execId,
             timeoutMs + 10_000,
             { accountId: live.accountId }
@@ -451,12 +451,12 @@ export const handleLocalDesktopRoute = async (
                 turnId: live.currentTurnId,
                 toolCallId,
                 status: "failed",
-                httpStatus: err instanceof ConvexBridgeError ? err.status : 502,
+                httpStatus: err instanceof CloudSyncBridgeError ? err.status : 502,
                 error: err instanceof Error ? err.message : String(err)
               })
             )
           }
-          if (err instanceof ConvexBridgeError) {
+          if (err instanceof CloudSyncBridgeError) {
             const data =
               typeof err.errorData === "object" && err.errorData !== null
                 ? (err.errorData as Record<string, unknown>)

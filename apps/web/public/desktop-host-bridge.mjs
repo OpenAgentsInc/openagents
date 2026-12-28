@@ -4,7 +4,7 @@ import nodePath from "node:path";
 import fsp from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import { promisify } from "node:util";
@@ -8106,6 +8106,24 @@ function TaggedStruct(value, fields) {
 		...fields
 	});
 }
+var makeFilter = makeFilter$1;
+function isInt(annotations) {
+	return makeFilter((n) => globalThis.Number.isSafeInteger(n), {
+		expected: "an integer",
+		representation: {
+			id: "effect/schema/isInt",
+			payload: null
+		},
+		toJsonSchema: () => ({
+			type: "integer",
+			minimum: globalThis.Number.MIN_SAFE_INTEGER,
+			maximum: globalThis.Number.MAX_SAFE_INTEGER
+		}),
+		arbitraryConstraint: { number: "integer" },
+		...annotations
+	});
+}
+var Int = Number$1.check(isInt());
 globalThis.RegExp;
 globalThis.URL;
 var JsonString = String$2.annotate({ expected: "a string that will be decoded as JSON" });
@@ -11298,7 +11316,8 @@ var executeDesktopChatsCommand = (command, { allowChatHistory = false, chatHisto
 };
 // src/standalone/desktop-host-bridge/constants-and-env.ts
 var MAX_OUTPUT_BYTES = 262144;
-var MAX_CONVEX_CAPTURE_BYTES = 8388608;
+var MAX_SYNC_CAPTURE_BYTES = 8388608;
+var MAX_CONVEX_CAPTURE_BYTES = MAX_SYNC_CAPTURE_BYTES;
 var DESKTOP_CHATS_CAPABILITY = "chats_read";
 var DESKTOP_WORKTREE_COMMAND_PREFIX = "__oa_worktree__ ";
 var DESKTOP_WORKTREE_CAPABILITY = "worktree_iso";
@@ -11344,6 +11363,11 @@ var sliceUtf8Bytes = (str, maxBytes) => {
 };
 var DESKTOP_SENSITIVE_ENV_KEYS = [
 	"OA_SANDBOX_BRIDGE_TOKEN",
+	"OA_CLOUD_SYNC_TOKEN",
+	"OA_SYNC_TOKEN",
+	"OA_SYNC_INTERNAL_SECRET",
+	"OA_API_TOKEN",
+	"OA_OA3E_TOKEN",
 	"CONVEX_DEPLOY_KEY",
 	"OA_CONVEX_INTERNAL_SECRET",
 	"OA_GEMINI_DECISIONS_KEY",
@@ -11415,7 +11439,7 @@ var redactDesktopSecrets = (input) => {
 	out = out.replace(/((?:x-(?:goog-)?api-key|x-oa-[a-z0-9-]+)\s*:\s*(?:\\+"|["'])?)[^\s\r\n",}'\\]+/gi, "$1[REDACTED]");
 	out = out.replace(/([?&]key=(?:\\+"|["'])?)[^\s&"';\r\n\\]+/gi, "$1[REDACTED]");
 	out = out.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi, "$1[REDACTED]");
-	out = out.replace(/(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|AIza[0-9A-Za-z_-]{10,}|AKIA[0-9A-Z]{16}|github_pat_|gh[pousr]_|xox[baprs]-|nsec1|oa_(?:sess|lbp|ptk|gtw)_)[A-Za-z0-9._~+/=-]{6,}/gi, "[REDACTED]");
+	out = out.replace(/(?<![A-Za-z0-9_])(?:pss1\.[A-Za-z0-9._~+/=-]{6,}|(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|AIza[0-9A-Za-z_-]{10,}|AKIA[0-9A-Z]{16}|github_pat_|gh[pousr]_|xox[baprs]-|nsec1|oa_(?:sess|lbp|ptk|gtw|pat|sync)_)[A-Za-z0-9._~+/=-]{6,})/gi, "[REDACTED]");
 	out = out.replace(/(?<![A-Za-z0-9_])eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g, "[REDACTED]");
 	out = out.replace(/(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret|private_key|privatekey|password|cookie))\s*=\s*(?:\\+"|["'])?)[^\s&"';\r\n\\]+/gi, "$1[REDACTED]");
 	out = out.replace(/(\\"(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token)\\"\s*:\s*\\")((?:\\\\.|[^"\\])*)(\\")/gi, "$1[REDACTED]$3");
@@ -11423,11 +11447,13 @@ var redactDesktopSecrets = (input) => {
 	return out;
 };
 var parseArgs = (argv, env = BRIDGE_HOST_ENV) => {
+	const initialSyncUrl = (env["OA_CLOUD_SYNC_URL"] || env["OA_API_URL"] || env["OA_CONVEX_URL"] || env["CONVEX_URL"] || "").trim().replace(/\/+$/, "");
 	const opts = {
 		origin: (env["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, ""),
 		token: (env["OA_DESKTOP_TOKEN"] || "").trim(),
 		cookie: (env["OA_DESKTOP_COOKIE"] || "").trim(),
-		convexUrl: (env["OA_CONVEX_URL"] || env["CONVEX_URL"] || "").trim().replace(/\/+$/, ""),
+		syncUrl: initialSyncUrl,
+		convexUrl: initialSyncUrl,
 		hostId: (env["OA_DESKTOP_HOST_ID"] || "").trim(),
 		label: (env["OA_DESKTOP_LABEL"] || os.hostname()).trim(),
 		workspaces: [],
@@ -11448,8 +11474,11 @@ var parseArgs = (argv, env = BRIDGE_HOST_ENV) => {
 		if ((a === "--origin" || a === "-o") && i + 1 < argv.length) opts.origin = (argv[++i] ?? "").trim().replace(/\/+$/, "");
 		else if ((a === "--token" || a === "-t") && i + 1 < argv.length) opts.token = (argv[++i] ?? "").trim();
 		else if (a === "--cookie" && i + 1 < argv.length) opts.cookie = (argv[++i] ?? "").trim();
-		else if (a === "--convex-url" && i + 1 < argv.length) opts.convexUrl = (argv[++i] ?? "").trim().replace(/\/+$/, "");
-		else if ((a === "--workspace" || a === "-w") && i + 1 < argv.length) {
+		else if ((a === "--sync-url" || a === "--api-url" || a === "--convex-url") && i + 1 < argv.length) {
+			const parsedSyncUrl = (argv[++i] ?? "").trim().replace(/\/+$/, "");
+			opts.syncUrl = parsedSyncUrl;
+			opts.convexUrl = parsedSyncUrl;
+		} else if ((a === "--workspace" || a === "-w") && i + 1 < argv.length) {
 			for (const part of (argv[++i] ?? "").split(",")) if (part.trim()) opts.workspaces.push(part.trim());
 		} else if (a === "--host-id" && i + 1 < argv.length) opts.hostId = (argv[++i] ?? "").trim();
 		else if (a === "--label" && i + 1 < argv.length) opts.label = (argv[++i] ?? "").trim();
@@ -12349,22 +12378,28 @@ var acquireSyncToken = async (opts, fetchImpl = fetch) => {
 			error: typeof resBody.error === "string" && resBody.error ? resBody.error : `HTTP ${res.status}`
 		};
 		const token = typeof resBody.token === "string" ? resBody.token.trim() : "";
-		const convexUrl = ((typeof resBody.convexUrl === "string" ? resBody.convexUrl.trim() : "") || (typeof opts.convexUrl === "string" ? opts.convexUrl.trim() : "")).replace(/\/+$/, "");
 		if (!token) return {
 			ok: false,
 			reason: "missing_token",
 			status: res.status
 		};
-		if (!convexUrl) return {
+		if ("syncUrl" in resBody && resBody.syncUrl === null || "effuseUrl" in resBody && resBody.effuseUrl === null || "convexUrl" in resBody && resBody.convexUrl === null && typeof resBody.syncUrl !== "string" && typeof resBody.effuseUrl !== "string") return {
 			ok: false,
-			reason: "convex_unconfigured",
+			reason: "sync_unconfigured",
+			status: res.status
+		};
+		const syncUrl = ((typeof resBody.syncUrl === "string" ? resBody.syncUrl.trim() : "") || (typeof resBody.effuseUrl === "string" ? resBody.effuseUrl.trim() : "") || (typeof resBody.convexUrl === "string" ? resBody.convexUrl.trim() : "") || (typeof opts.syncUrl === "string" ? opts.syncUrl.trim() : "") || (typeof opts.convexUrl === "string" ? opts.convexUrl.trim() : "") || opts.origin.trim()).replace(/\/+$/, "");
+		if (!syncUrl) return {
+			ok: false,
+			reason: "sync_unconfigured",
 			status: res.status
 		};
 		return {
 			ok: true,
 			token,
 			expiresAtMs: typeof resBody.expiresAtMs === "number" && Number.isFinite(resBody.expiresAtMs) ? resBody.expiresAtMs : Date.now() + 54e4,
-			convexUrl,
+			syncUrl,
+			convexUrl: syncUrl,
 			accountId: typeof resBody.accountId === "string" ? resBody.accountId : "",
 			sid: typeof resBody.sid === "string" ? resBody.sid : ""
 		};
@@ -18249,6 +18284,30 @@ var PluginEvalSuiteSlotSchema = Struct({
 	path: String$2,
 	suiteDigest: String$2
 });
+var PluginBudgetProfileKindSchema = Literals([
+	"frugal",
+	"balanced",
+	"max-speed"
+]);
+var PluginAgentProfileCartridgeRefSchema = Struct({
+	id: String$2,
+	sha256: String$2
+});
+var PluginAgentProfileSlotSchema = Struct({
+	id: String$2,
+	defaultProfile: PluginBudgetProfileKindSchema,
+	recommendedBudgetUsdMicros: Int,
+	recommendedPerTaskCapUsdMicros: Int,
+	maxConcurrency: Int,
+	maxFixIterationsPerTask: Int,
+	delegationDefaults: Struct({
+		easyHarness: String$2,
+		standardHarness: String$2,
+		escalateHarness: String$2,
+		deepEscalateHarness: String$2
+	}),
+	cartridgeRef: optionalKey(PluginAgentProfileCartridgeRefSchema)
+});
 var PluginCapabilitiesSpecSchema = Struct({
 	skills: ArraySchema(PluginSkillSlotSchema),
 	commands: ArraySchema(PluginCommandSlotSchema),
@@ -18259,7 +18318,8 @@ var PluginCapabilitiesSpecSchema = Struct({
 	cliShims: ArraySchema(PluginCliShimSlotSchema),
 	mods: ArraySchema(PluginModSlotSchema),
 	uiApps: ArraySchema(PluginUiAppSlotSchema),
-	evalSuites: ArraySchema(PluginEvalSuiteSlotSchema)
+	evalSuites: ArraySchema(PluginEvalSuiteSlotSchema),
+	agentProfile: optionalKey(PluginAgentProfileSlotSchema)
 });
 var PartialPluginCapabilitiesSpecSchema = Struct({
 	skills: optionalKey(ArraySchema(PluginSkillSlotSchema)),
@@ -18271,7 +18331,8 @@ var PartialPluginCapabilitiesSpecSchema = Struct({
 	cliShims: optionalKey(ArraySchema(PluginCliShimSlotSchema)),
 	mods: optionalKey(ArraySchema(PluginModSlotSchema)),
 	uiApps: optionalKey(ArraySchema(PluginUiAppSlotSchema)),
-	evalSuites: optionalKey(ArraySchema(PluginEvalSuiteSlotSchema))
+	evalSuites: optionalKey(ArraySchema(PluginEvalSuiteSlotSchema)),
+	agentProfile: optionalKey(PluginAgentProfileSlotSchema)
 });
 Struct({
 	$schema: optionalKey(String$2),
@@ -21910,13 +21971,528 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 		durationMs: Date.now() - startedAt
 	};
 };
-// src/standalone/desktop-host-bridge/relay-convex.ts
+// ../../packages/effuse/src/liveClient.ts
+var DEFAULT_RECONNECT_INITIAL_DELAY_MS = 250;
+var DEFAULT_RECONNECT_MAX_DELAY_MS = 1e4;
+function unrefTimerIfSupported(handle) {
+	if (typeof handle === "object" && handle !== null && "unref" in handle) {
+		const fn = handle.unref;
+		if (typeof fn === "function") fn.call(handle);
+	}
+}
+function createEffuseLiveClient(options) {
+	let ws = null;
+	let nextSubId = 1;
+	let state = "closed";
+	let explicitlyClosed = false;
+	let reconnectAttempt = 0;
+	let reconnectTimer = null;
+	let pingTimer = null;
+	const reconnectEnabled = options.reconnect !== false;
+	const reconnectConfig = {
+		initialDelayMs: Math.max(1, typeof options.reconnect === "object" && options.reconnect !== null ? options.reconnect.initialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS : DEFAULT_RECONNECT_INITIAL_DELAY_MS),
+		maxDelayMs: Math.max(1, typeof options.reconnect === "object" && options.reconnect !== null ? options.reconnect.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS : DEFAULT_RECONNECT_MAX_DELAY_MS),
+		maxAttempts: typeof options.reconnect === "object" && options.reconnect !== null && options.reconnect.maxAttempts !== void 0 ? Math.max(0, Math.trunc(options.reconnect.maxAttempts)) : Number.POSITIVE_INFINITY,
+		random: typeof options.reconnect === "object" && options.reconnect !== null && options.reconnect.random ? options.reconnect.random : Math.random
+	};
+	const setState = (next) => {
+		if (state === next) return;
+		state = next;
+		options.onConnectionStateChange?.(next);
+	};
+	const clearPingTimer = () => {
+		if (pingTimer !== null) {
+			clearInterval(pingTimer);
+			pingTimer = null;
+		}
+	};
+	const clearReconnectTimer = () => {
+		if (reconnectTimer !== null) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
+	};
+	const channelHandlers = new Map();
+	const queryHandlers = new Map();
+	const sendIfOpen = (frame) => {
+		if (ws !== null && ws.readyState === 1) ws.send(JSON.stringify(frame));
+	};
+	const replayActiveSubscriptions = (sock) => {
+		for (const [channel, subOpts] of channelHandlers.entries()) {
+			if (sock.readyState !== 1) return;
+			sock.send(JSON.stringify({
+				type: "subscribe",
+				channel,
+				...subOpts.channelData !== void 0 ? { channelData: subOpts.channelData } : {}
+			}));
+		}
+		for (const [subscriptionId, qh] of queryHandlers.entries()) {
+			if (sock.readyState !== 1) return;
+			sock.send(JSON.stringify({
+				type: "live_query.subscribe",
+				subscriptionId,
+				query: qh.query,
+				args: qh.args,
+				...qh.lastKnownDigest !== void 0 ? { lastKnownDigest: qh.lastKnownDigest } : {}
+			}));
+		}
+	};
+	const resolveTargetUrl = async () => {
+		const resolver = options.resolveUrl ?? options.resolveWebSocketUrl;
+		const trimmed = (resolver ? await resolver() : options.url ?? "").trim();
+		if (trimmed.length === 0) throw new Error("EffuseLiveClient requires a non-empty url or resolveUrl() result.");
+		return trimmed;
+	};
+	const computeReconnectDelayMs = (attemptIdx) => {
+		const expCap = Math.min(reconnectConfig.maxDelayMs, reconnectConfig.initialDelayMs * Math.pow(2, attemptIdx));
+		const minFloor = Math.min(25, reconnectConfig.initialDelayMs);
+		const span = Math.max(0, expCap - minFloor);
+		const u = Math.max(0, Math.min(1, reconnectConfig.random()));
+		return Math.trunc(minFloor + u * span);
+	};
+	const scheduleReconnect = () => {
+		if (explicitlyClosed || !reconnectEnabled) {
+			setState("closed");
+			return;
+		}
+		if (reconnectAttempt >= reconnectConfig.maxAttempts) {
+			setState("closed");
+			return;
+		}
+		if (reconnectTimer !== null) return;
+		setState("reconnecting");
+		const delayMs = computeReconnectDelayMs(reconnectAttempt);
+		reconnectAttempt += 1;
+		reconnectTimer = setTimeout(() => {
+			reconnectTimer = null;
+			if (explicitlyClosed) return;
+			openSocket(true).catch(() => {
+				if (!explicitlyClosed) scheduleReconnect();
+			});
+		}, delayMs);
+		unrefTimerIfSupported(reconnectTimer);
+	};
+	const startPingLoop = (sock) => {
+		clearPingTimer();
+		const intervalMs = options.pingIntervalMs;
+		if (intervalMs === void 0 || !Number.isFinite(intervalMs) || intervalMs <= 0) return;
+		pingTimer = setInterval(() => {
+			if (ws === sock && sock.readyState === 1) try {
+				sock.send(JSON.stringify({ type: "ping" }));
+			} catch {}
+		}, Math.max(10, Math.trunc(intervalMs)));
+		unrefTimerIfSupported(pingTimer);
+	};
+	const openSocket = async (isReconnect) => {
+		if (!isReconnect) setState("connecting");
+		const targetUrl = await resolveTargetUrl();
+		if (explicitlyClosed) {
+			setState("closed");
+			return;
+		}
+		const factory = options.webSocketFactory ?? ((u) => new globalThis.WebSocket(u));
+		await new Promise((resolve, reject) => {
+			let sock;
+			try {
+				sock = factory(targetUrl);
+			} catch (err) {
+				reject(err instanceof Error ? err : new Error(String(err)));
+				return;
+			}
+			ws = sock;
+			let settled = false;
+			sock.addEventListener("open", () => {
+				if (explicitlyClosed || ws !== sock) {
+					try {
+						sock.close(1e3, "Client closed");
+					} catch {}
+					if (!settled) {
+						settled = true;
+						resolve();
+					}
+					return;
+				}
+				reconnectAttempt = 0;
+				setState("connected");
+				startPingLoop(sock);
+				replayActiveSubscriptions(sock);
+				if (!settled) {
+					settled = true;
+					resolve();
+				}
+			});
+			sock.addEventListener("error", (err) => {
+				if (!settled) {
+					settled = true;
+					reject(err instanceof Error ? err : new Error("Effuse WebSocket connection failed."));
+				}
+			});
+			sock.addEventListener("close", () => {
+				if (ws === sock) {
+					clearPingTimer();
+					ws = null;
+				}
+				if (explicitlyClosed) {
+					setState("closed");
+					if (!settled) {
+						settled = true;
+						resolve();
+					}
+					return;
+				}
+				if (!settled) {
+					settled = true;
+					reject(new Error("Effuse WebSocket closed before open."));
+					return;
+				}
+				scheduleReconnect();
+			});
+			sock.addEventListener("message", (ev) => {
+				const raw = typeof ev.data === "string" ? ev.data : String(ev.data ?? "");
+				let parsed;
+				try {
+					parsed = JSON.parse(raw);
+				} catch {
+					return;
+				}
+				const kind = parsed["type"];
+				if (kind === "event") {
+					const ch = String(parsed["channel"] ?? "");
+					const handler = channelHandlers.get(ch);
+					if (handler) handler.onEvent(String(parsed["event"] ?? ""), parsed["payload"], parsed);
+				} else if (kind === "subscribed") {
+					const ch = String(parsed["channel"] ?? "");
+					channelHandlers.get(ch)?.onSubscribed?.({
+						socketId: String(parsed["socketId"] ?? ""),
+						...Array.isArray(parsed["members"]) ? { members: parsed["members"] } : {}
+					});
+				} else if (kind === "error") {
+					const ch = String(parsed["channel"] ?? "");
+					channelHandlers.get(ch)?.onError?.({
+						code: String(parsed["code"] ?? "error"),
+						message: String(parsed["message"] ?? "")
+					});
+				} else if (kind === "live_query.snapshot") {
+					const subId = String(parsed["subscriptionId"] ?? "");
+					const qh = queryHandlers.get(subId);
+					if (qh) {
+						if (typeof parsed["digest"] === "string" && parsed["digest"].length > 0) qh.lastKnownDigest = parsed["digest"];
+						qh.onSnapshot(parsed);
+					}
+				} else if (kind === "live_query.unchanged") {
+					const subId = String(parsed["subscriptionId"] ?? "");
+					const qh = queryHandlers.get(subId);
+					if (qh) {
+						if (typeof parsed["digest"] === "string" && parsed["digest"].length > 0) qh.lastKnownDigest = parsed["digest"];
+						qh.onUnchanged?.(parsed);
+					}
+				} else if (kind === "live_query.error") {
+					const subId = String(parsed["subscriptionId"] ?? "");
+					queryHandlers.get(subId)?.onError?.(parsed);
+				}
+			});
+		});
+	};
+	const connect = async () => {
+		explicitlyClosed = false;
+		reconnectAttempt = 0;
+		clearReconnectTimer();
+		await openSocket(false);
+	};
+	return {
+		connect,
+		connectionState: () => state,
+		close: () => {
+			explicitlyClosed = true;
+			clearReconnectTimer();
+			clearPingTimer();
+			if (ws !== null) {
+				const active = ws;
+				ws = null;
+				try {
+					active.close(1e3, "Client closed");
+				} catch {}
+			}
+			setState("closed");
+		},
+		subscribeChannel: (channel, subOpts) => {
+			channelHandlers.set(channel, subOpts);
+			sendIfOpen({
+				type: "subscribe",
+				channel,
+				...subOpts.channelData !== void 0 ? { channelData: subOpts.channelData } : {}
+			});
+			return () => {
+				channelHandlers.delete(channel);
+				sendIfOpen({
+					type: "unsubscribe",
+					channel
+				});
+			};
+		},
+		watchQuery: (query, args, watchOpts) => {
+			const subscriptionId = `lq_${nextSubId++}`;
+			queryHandlers.set(subscriptionId, {
+				query,
+				args,
+				onSnapshot: watchOpts.onSnapshot,
+				onUnchanged: watchOpts.onUnchanged,
+				onError: watchOpts.onError,
+				lastKnownDigest: void 0
+			});
+			sendIfOpen({
+				type: "live_query.subscribe",
+				subscriptionId,
+				query,
+				args
+			});
+			return () => {
+				queryHandlers.delete(subscriptionId);
+				sendIfOpen({
+					type: "live_query.unsubscribe",
+					subscriptionId
+				});
+			};
+		}
+	};
+}
+// src/standalone/desktop-host-bridge/relay-effuse-client.ts
 var DesktopBridgeError = class extends TaggedError$1("DesktopBridgeError") {};
 var formatBridgeError = (err) => err instanceof Error ? err.message : String(err);
 var toBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
 	message: formatBridgeError(err),
 	cause: err
 });
+var stripUndefinedArgs = (obj) => {
+	const out = {};
+	for (const [k, v] of Object.entries(obj)) if (v !== void 0) out[k] = v;
+	return out;
+};
+var toEffuseWsUrl = (baseUrl) => {
+	const clean = baseUrl.trim().replace(/\/+$/, "");
+	if (clean.startsWith("wss://") || clean.startsWith("ws://")) return clean.endsWith("/_effuse/ws") ? clean : `${clean}/_effuse/ws`;
+	if (clean.startsWith("https://")) return `wss://${clean.slice(8)}/_effuse/ws`;
+	if (clean.startsWith("http://")) return `ws://${clean.slice(7)}/_effuse/ws`;
+	return `wss://${clean}/_effuse/ws`;
+};
+var createDefaultEffuseRelayClient = (syncUrl, options = {}) => {
+	const fetchFn = options.fetchImpl ?? globalThis.fetch;
+	const cleanBase = syncUrl.trim().replace(/\/+$/, "");
+	const wsUrl = toEffuseWsUrl(cleanBase);
+	let tokenFetcher = null;
+	let latestBearer = "";
+	const wsFactory = (targetUrl) => {
+		const headers = {};
+		if (latestBearer) headers["authorization"] = `Bearer ${latestBearer}`;
+		if (options.cookie) headers["cookie"] = options.cookie;
+		if (options.webSocketFactory) return options.webSocketFactory(targetUrl, headers);
+		const WsCtor = globalThis.WebSocket;
+		return Object.keys(headers).length > 0 ? new WsCtor(targetUrl, { headers }) : new WsCtor(targetUrl);
+	};
+	const liveClient = createEffuseLiveClient({
+		resolveUrl: async () => {
+			if (tokenFetcher) {
+				const refreshed = await tokenFetcher({ forceRefreshToken: false });
+				if (typeof refreshed === "string" && refreshed.trim().length > 0) latestBearer = refreshed.trim();
+			}
+			return wsUrl;
+		},
+		webSocketFactory: wsFactory,
+		reconnect: {
+			initialDelayMs: 250,
+			maxDelayMs: 1e4
+		},
+		pingIntervalMs: 25e3
+	});
+	return {
+		setAuth: (fetchToken, onChange) => {
+			tokenFetcher = fetchToken;
+			(async () => {
+				try {
+					const initial = await fetchToken({ forceRefreshToken: false });
+					if (!initial || !initial.trim()) {
+						onChange?.(false);
+						return;
+					}
+					latestBearer = initial.trim();
+					await liveClient.connect();
+					onChange?.(true);
+				} catch {
+					onChange?.(false);
+				}
+			})();
+		},
+		mutation: async (fnRef, args) => {
+			if (tokenFetcher) {
+				const fresh = await tokenFetcher({ forceRefreshToken: false });
+				if (typeof fresh === "string" && fresh.trim().length > 0) latestBearer = fresh.trim();
+			}
+			const headers = {
+				accept: "application/json",
+				"content-type": "application/json",
+				"Idempotency-Key": randomUUID(),
+				...latestBearer ? { authorization: `Bearer ${latestBearer}` } : {},
+				...options.cookie ? { cookie: options.cookie } : {}
+			};
+			const res = await fetchFn(`${cleanBase}/api/sync/mutate`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					path: String(fnRef),
+					args: stripUndefinedArgs(args)
+				})
+			});
+			const rawText = await res.text();
+			let parsed = null;
+			try {
+				const decoded = JSON.parse(rawText);
+				if (isObj(decoded)) parsed = decoded;
+			} catch {
+				parsed = null;
+			}
+			if (res.ok && parsed) {
+				if (parsed["status"] === "success") return parsed["value"];
+				if (parsed["status"] !== "error") {
+					if ("data" in parsed) return parsed["data"];
+					if ("value" in parsed) return parsed["value"];
+					return parsed;
+				}
+			}
+			throw new DesktopBridgeError({
+				message: parsed && typeof parsed["errorMessage"] === "string" && parsed["errorMessage"] || parsed && typeof parsed["message"] === "string" && parsed["message"] || parsed && typeof parsed["error"] === "string" && parsed["error"] || rawText.slice(0, 240) || `Effuse mutation ${String(fnRef)} failed (HTTP ${res.status})`,
+				status: res.status
+			});
+		},
+		onUpdate: (fnRef, args, callback, onError) => liveClient.watchQuery(String(fnRef), stripUndefinedArgs(args), {
+			onSnapshot: (snap) => {
+				callback(Array.isArray(snap.data) ? snap.data : []);
+			},
+			onError: (err) => {
+				onError?.(new Error(`${err.code}: ${err.message}`));
+			}
+		}),
+		close: async () => {
+			liveClient.close();
+		}
+	};
+};
+var uploadDesktopBlobEffect = ({ syncUrl, convexUrl, generateUploadUrl, payload, contentType = "text/plain; charset=utf-8", fetchImpl = fetch }) => gen(function* () {
+	const baseUrl = (syncUrl || convexUrl || "https://openagents.com").trim().replace(/\/+$/, "");
+	const rawSpec = yield* tryPromise({
+		try: () => generateUploadUrl(),
+		catch: toBridgeError
+	});
+	let rawUploadUrl = "";
+	let method = "POST";
+	const headers = { "content-type": contentType };
+	let preallocatedStorageId;
+	if (typeof rawSpec === "string" && rawSpec.trim().length > 0) {
+		rawUploadUrl = rawSpec.trim();
+		if (rawUploadUrl.includes("X-Amz-Signature=") || rawUploadUrl.includes("/_effuse/storage/upload/")) method = "PUT";
+	} else if (isObj(rawSpec) && typeof rawSpec["url"] === "string" && rawSpec["url"].trim()) {
+		rawUploadUrl = rawSpec["url"].trim();
+		method = rawSpec["method"] === "POST" ? "POST" : "PUT";
+		if (isObj(rawSpec["headers"])) {
+			for (const [hk, hv] of Object.entries(rawSpec["headers"])) if (typeof hv === "string") headers[hk] = hv;
+		}
+		const idCandidate = rawSpec["storageId"] ?? rawSpec["blobId"];
+		if (typeof idCandidate === "string" && idCandidate.trim().length > 0) preallocatedStorageId = idCandidate.trim();
+	}
+	if (!rawUploadUrl) return yield* fail$4(new DesktopBridgeError({ message: "events:generateUploadUrl returned empty URL" }));
+	const uploadUrl = rawUploadUrl.startsWith("http://") || rawUploadUrl.startsWith("https://") ? rawUploadUrl : `${baseUrl}${rawUploadUrl.startsWith("/") ? "" : "/"}${rawUploadUrl}`;
+	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), "utf8");
+	const res = yield* tryPromise({
+		try: () => fetchImpl(uploadUrl, {
+			method,
+			headers,
+			body: new Uint8Array(bytes)
+		}),
+		catch: toBridgeError
+	});
+	if (!res.ok) return yield* fail$4(new DesktopBridgeError({ message: `Cloud storage upload failed (HTTP ${res.status})` }));
+	const rawBody = yield* tryPromise({
+		try: () => res.text(),
+		catch: toBridgeError
+	});
+	let responseStorageId;
+	if (rawBody.trim().length > 0) try {
+		const parsed = JSON.parse(rawBody);
+		const bodyObj = asObj(parsed);
+		const idField = bodyObj["storageId"] ?? bodyObj["blobId"];
+		if (isObj(parsed) && typeof idField === "string" && idField.length > 0) responseStorageId = idField;
+	} catch {
+		responseStorageId = void 0;
+	}
+	const finalStorageId = responseStorageId ?? preallocatedStorageId;
+	if (typeof finalStorageId !== "string" || finalStorageId.length === 0) return yield* fail$4(new DesktopBridgeError({ message: "Cloud storage upload response missing storageId" }));
+	return {
+		storageId: finalStorageId,
+		byteLength: bytes.byteLength
+	};
+});
+var uploadDesktopBlob = (options) => desktopBridgeRuntime.runPromise(uploadDesktopBlobEffect(options));
+var uploadDesktopBlobToConvex = uploadDesktopBlob;
+var prepareCompleteExecPayloadEffect = ({ execId, result, syncUrl, convexUrl, generateUploadUrl, fetchImpl = fetch }) => gen(function* () {
+	const rawStdout = String(result.stdout || "");
+	const rawStderr = String(result.stderr || "");
+	const stdoutBytes = utf8ByteLength(rawStdout);
+	const stderrBytes = utf8ByteLength(rawStderr);
+	let inlineStdout = rawStdout;
+	let inlineStderr = rawStderr;
+	let stdoutStorageId = void 0;
+	let truncated = Boolean(result.truncated);
+	if (stdoutBytes > 262144 || stderrBytes > 262144) {
+		const uploadAsJson = stderrBytes > MAX_OUTPUT_BYTES;
+		const blobContent = uploadAsJson ? JSON.stringify({
+			stdout: rawStdout,
+			stderr: rawStderr
+		}) : rawStdout;
+		const uploaded = yield* uploadDesktopBlobEffect({
+			syncUrl: syncUrl ?? convexUrl,
+			generateUploadUrl,
+			payload: blobContent,
+			contentType: uploadAsJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
+			fetchImpl
+		}).pipe(matchEffect({
+			onFailure: (err) => logDebug(`[desktop-bridge] Cloud storage offload failed; truncating inline output: ${err.message}`).pipe(as(null)),
+			onSuccess: (res) => succeed$1(res)
+		}));
+		if (uploaded) {
+			stdoutStorageId = uploaded.storageId;
+			if (stdoutBytes > 262144) {
+				const notice = `\n[desktop-host-bridge: ${stdoutBytes} bytes offloaded to cloud storage ${uploaded.storageId}]`;
+				inlineStdout = `${sliceUtf8Bytes(rawStdout, Math.max(512, INLINE_PREVIEW_BYTES - utf8ByteLength(notice)))}${notice}`;
+			}
+			if (stderrBytes > 262144) {
+				const notice = `\n[desktop-host-bridge: ${stderrBytes} bytes offloaded to cloud storage ${uploaded.storageId}]`;
+				inlineStderr = `${sliceUtf8Bytes(rawStderr, Math.max(512, INLINE_PREVIEW_BYTES - utf8ByteLength(notice)))}${notice}`;
+			}
+		} else {
+			if (stdoutBytes > 262144) {
+				inlineStdout = sliceUtf8Bytes(rawStdout, MAX_OUTPUT_BYTES);
+				truncated = true;
+			}
+			if (stderrBytes > 262144) {
+				inlineStderr = sliceUtf8Bytes(rawStderr, MAX_OUTPUT_BYTES);
+				truncated = true;
+			}
+		}
+	}
+	return {
+		execId,
+		status: result.status === "timeout" ? "timeout" : result.status === "failed" ? "failed" : "completed",
+		exitCode: typeof result.exitCode === "number" ? result.exitCode : null,
+		signal: typeof result.signal === "string" ? result.signal : null,
+		stdout: inlineStdout,
+		...stdoutStorageId ? { stdoutStorageId } : {},
+		stderr: inlineStderr,
+		truncated,
+		durationMs: typeof result.durationMs === "number" ? result.durationMs : 0,
+		...result.error ? { error: String(result.error) } : {}
+	};
+});
+var prepareCompleteExecPayload = (options) => desktopBridgeRuntime.runPromise(prepareCompleteExecPayloadEffect(options));
+// src/standalone/desktop-host-bridge/relay-effuse.ts
 var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => gen(function* () {
 	const startedAt = yield* currentTimeMillis;
 	const isWin = process.platform === "win32";
@@ -22056,149 +22632,33 @@ var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OU
 	};
 });
 var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => desktopBridgeRuntime.runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes));
-var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, contentType = "text/plain; charset=utf-8", fetchImpl = fetch }) => gen(function* () {
-	const rawUploadUrl = yield* tryPromise({
-		try: () => generateUploadUrl(),
-		catch: toBridgeError
-	});
-	if (typeof rawUploadUrl !== "string" || rawUploadUrl.trim().length === 0) return yield* fail$4(new DesktopBridgeError({ message: "events:generateUploadUrl returned empty URL" }));
-	const uploadUrl = rawUploadUrl.startsWith("http://") || rawUploadUrl.startsWith("https://") ? rawUploadUrl : `${convexUrl.replace(/\/+$/, "")}${rawUploadUrl.startsWith("/") ? "" : "/"}${rawUploadUrl}`;
-	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), "utf8");
-	const res = yield* tryPromise({
-		try: () => fetchImpl(uploadUrl, {
-			method: "POST",
-			headers: { "content-type": contentType },
-			body: new Uint8Array(bytes)
-		}),
-		catch: toBridgeError
-	});
-	if (!res.ok) return yield* fail$4(new DesktopBridgeError({ message: `Convex storage upload failed (HTTP ${res.status})` }));
-	const body = yield* tryPromise({
-		try: () => res.json(),
-		catch: toBridgeError
-	});
-	const storageId = asObj(body)["storageId"];
-	if (!isObj(body) || typeof storageId !== "string" || storageId.length === 0) return yield* fail$4(new DesktopBridgeError({ message: "Convex storage upload response missing storageId" }));
-	return {
-		storageId,
-		byteLength: bytes.byteLength
-	};
-});
-var uploadDesktopBlobToConvex = (options) => desktopBridgeRuntime.runPromise(uploadDesktopBlobToConvexEffect(options));
-var prepareCompleteExecPayloadEffect = ({ execId, result, convexUrl, generateUploadUrl, fetchImpl = fetch }) => gen(function* () {
-	const rawStdout = String(result.stdout || "");
-	const rawStderr = String(result.stderr || "");
-	const stdoutBytes = utf8ByteLength(rawStdout);
-	const stderrBytes = utf8ByteLength(rawStderr);
-	let inlineStdout = rawStdout;
-	let inlineStderr = rawStderr;
-	let stdoutStorageId = void 0;
-	let truncated = Boolean(result.truncated);
-	if (stdoutBytes > 262144 || stderrBytes > 262144) {
-		const uploadAsJson = stderrBytes > MAX_OUTPUT_BYTES;
-		const uploaded = yield* uploadDesktopBlobToConvexEffect({
-			convexUrl,
-			generateUploadUrl,
-			payload: uploadAsJson ? JSON.stringify({
-				stdout: rawStdout,
-				stderr: rawStderr
-			}) : rawStdout,
-			contentType: uploadAsJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
-			fetchImpl
-		}).pipe(matchEffect({
-			onFailure: (err) => logDebug(`[desktop-bridge] Convex storage offload failed; truncating inline output: ${err.message}`).pipe(as(null)),
-			onSuccess: (res) => succeed$1(res)
-		}));
-		if (uploaded) {
-			stdoutStorageId = uploaded.storageId;
-			if (stdoutBytes > 262144) {
-				const notice = `\n[desktop-host-bridge: ${stdoutBytes} bytes offloaded to Convex storage ${uploaded.storageId}]`;
-				inlineStdout = `${sliceUtf8Bytes(rawStdout, Math.max(512, INLINE_PREVIEW_BYTES - utf8ByteLength(notice)))}${notice}`;
-			}
-			if (stderrBytes > 262144) {
-				const notice = `\n[desktop-host-bridge: ${stderrBytes} bytes offloaded to Convex storage ${uploaded.storageId}]`;
-				inlineStderr = `${sliceUtf8Bytes(rawStderr, Math.max(512, INLINE_PREVIEW_BYTES - utf8ByteLength(notice)))}${notice}`;
-			}
-		} else {
-			if (stdoutBytes > 262144) {
-				inlineStdout = sliceUtf8Bytes(rawStdout, MAX_OUTPUT_BYTES);
-				truncated = true;
-			}
-			if (stderrBytes > 262144) {
-				inlineStderr = sliceUtf8Bytes(rawStderr, MAX_OUTPUT_BYTES);
-				truncated = true;
-			}
-		}
-	}
-	return {
-		execId,
-		status: result.status === "timeout" ? "timeout" : result.status === "failed" ? "failed" : "completed",
-		exitCode: typeof result.exitCode === "number" ? result.exitCode : null,
-		signal: typeof result.signal === "string" ? result.signal : null,
-		stdout: inlineStdout,
-		...stdoutStorageId ? { stdoutStorageId } : {},
-		stderr: inlineStderr,
-		truncated,
-		durationMs: typeof result.durationMs === "number" ? result.durationMs : 0,
-		...result.error ? { error: String(result.error) } : {}
-	};
-});
-var prepareCompleteExecPayload = (options) => desktopBridgeRuntime.runPromise(prepareCompleteExecPayloadEffect(options));
-var loadConvexModulesEffect = () => tryPromise({
-	try: async () => {
-		const [browserMod, serverMod] = await Promise.all([import("convex/browser"), import("convex/server")]);
-		if (typeof browserMod.ConvexClient === "function" && typeof serverMod.makeFunctionReference === "function") return {
-			ConvexClient: browserMod.ConvexClient,
-			makeFunctionReference: serverMod.makeFunctionReference
-		};
-		return null;
-	},
-	catch: (err) => formatBridgeError(err)
-}).pipe(catch_((reason) => logDebug(`[desktop-bridge] convex/browser modules unavailable: ${reason}`).pipe(as(null))));
 var writeStateFileIfConfigured = (opts, payload) => {
 	if (!opts.stateFile) return;
 	fs.writeFileSync(opts.stateFile, JSON.stringify(payload, null, 2), { mode: 384 });
 };
-var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fetchImpl = fetch, createClientImpl = null, makeFunctionRefImpl = null, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0, authTimeoutMs = 12e3 }) => scoped(gen(function* () {
+var runEffuseRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fetchImpl = fetch, webSocketFactory = void 0, createClientImpl = null, makeFunctionRefImpl = null, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0, authTimeoutMs = 12e3 }) => scoped(gen(function* () {
 	const ctx = yield* context();
 	const runFork = runForkWith(ctx);
 	const runPromise = runPromiseWith(ctx);
-	let ConvexClientCtor = null;
-	let makeFnRef = makeFunctionRefImpl;
-	if (!createClientImpl || !makeFnRef) {
-		const loaded = yield* loadConvexModulesEffect();
-		if (!loaded) return {
-			started: false,
-			reason: "convex_browser_unavailable"
-		};
-		ConvexClientCtor = loaded.ConvexClient;
-		if (!makeFnRef) makeFnRef = loaded.makeFunctionReference;
-	}
-	if (!makeFnRef) return {
+	const effectiveSyncUrl = (syncAuth.syncUrl || syncAuth.convexUrl || opts.syncUrl || opts.convexUrl || opts.origin || "https://openagents.com").trim().replace(/\/+$/, "");
+	if (!createClientImpl && !webSocketFactory && typeof globalThis.WebSocket !== "function") return {
 		started: false,
-		reason: "convex_browser_unavailable"
+		reason: "websocket_unavailable"
 	};
+	const makeFnRef = makeFunctionRefImpl ?? ((name) => name);
 	let cachedToken = syncAuth.token;
 	let cachedExpiresAtMs = syncAuth.expiresAtMs;
 	let stopping = false;
-	const wsCtor = typeof globalThis.WebSocket === "function" ? globalThis.WebSocket : void 0;
 	const clientOpts = {
-		skipConvexDeploymentUrlCheck: true,
-		unsavedChangesWarning: false,
-		logger: false,
-		...wsCtor ? { webSocketConstructor: wsCtor } : {}
+		fetchImpl,
+		...webSocketFactory ? { webSocketFactory } : {},
+		...opts.cookie ? { cookie: opts.cookie } : {}
 	};
-	let client;
-	if (createClientImpl) client = createClientImpl(syncAuth.convexUrl, clientOpts);
-	else if (ConvexClientCtor) client = new ConvexClientCtor(syncAuth.convexUrl, clientOpts);
-	else return {
-		started: false,
-		reason: "convex_browser_unavailable"
-	};
+	const client = createClientImpl ? createClientImpl(effectiveSyncUrl, clientOpts) : createDefaultEffuseRelayClient(effectiveSyncUrl, clientOpts);
 	const closeClientSafeEffect = () => tryPromise({
 		try: () => client.close(),
 		catch: (err) => formatBridgeError(err)
-	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] Convex client close ignored: ${reason}`)));
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] Effuse client close ignored: ${reason}`)));
 	const mutateEffect = (fnRef, args) => tryPromise({
 		try: () => client.mutation(fnRef, args),
 		catch: toBridgeError
@@ -22229,20 +22689,20 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		if (!authSettled) {
 			authSettled = true;
 			doneUnsafe(authDeferred, succeed$3(Boolean(isAuthenticated)));
-		} else if (!isAuthenticated && !stopping) runFork(logWarning("[desktop-bridge] Convex auth dropped; awaiting JWT refresh…"));
+		} else if (!isAuthenticated && !stopping) runFork(logWarning("[desktop-bridge] Effuse WS auth dropped; refreshing…"));
 	});
 	if (!getOrElse(yield* _await(authDeferred).pipe(timeoutOption(millis(Math.max(1, authTimeoutMs)))), () => false)) {
 		yield* closeClientSafeEffect();
 		return {
 			started: false,
-			reason: "convex_auth_failed"
+			reason: "effuse_auth_failed"
 		};
 	}
 	const refRegisterHost = makeFnRef("desktop:registerHost");
 	const refHeartbeatHost = makeFnRef("desktop:heartbeatHost");
 	const refIssueGrant = makeFnRef("desktop:issueGrant");
 	const refRevokeHost = makeFnRef("desktop:revokeHost");
-	const refPendingForHost = makeFnRef("desktop:pendingForHost");
+	const refPendingExecs = makeFnRef("desktop:pendingExecs");
 	const refClaimExec = makeFnRef("desktop:claimExec");
 	const refCompleteExec = makeFnRef("desktop:completeExec");
 	const refGenerateUploadUrl = makeFnRef("events:generateUploadUrl");
@@ -22266,7 +22726,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: (err) => formatBridgeError(err)
 		}).pipe(asVoid, catch_((reason) => logDebug(`[desktop-bridge] refreshLocalModels ignored: ${reason}`)));
 	};
-	const syncDiscoveredLocalAccountsConvexEffect = () => gen(function* () {
+	const syncDiscoveredLocalAccountsEffect = () => gen(function* () {
 		const payloadAccounts = probeLocalProviderClis({
 			hostId,
 			hostLabel: opts.label
@@ -22321,14 +22781,14 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
 	}));
-	yield* syncDiscoveredLocalAccountsConvexEffect();
+	yield* syncDiscoveredLocalAccountsEffect();
 	const fallbackEpoch = typeof hostDoc["epoch"] === "number" ? hostDoc["epoch"] : 1;
 	let currentEpoch = typeof grantDoc["epoch"] === "number" ? grantDoc["epoch"] : fallbackEpoch;
 	const activeGrantId = typeof grantDoc["grantId"] === "string" ? grantDoc["grantId"] : String(grantDoc["grantId"] ?? "");
 	const activeGrantEpoch = grantDoc["epoch"];
 	writeStateFileIfConfigured(opts, {
-		transport: "convex",
-		convexUrl: syncAuth.convexUrl,
+		transport: "effuse",
+		syncUrl: effectiveSyncUrl,
 		hostId,
 		grantId: activeGrantId,
 		epoch: currentEpoch,
@@ -22336,7 +22796,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		workspaceRoots: realRoots,
 		startedAtMs: yield* currentTimeMillis
 	});
-	yield* logInfo(`[desktop-bridge] connected (convex) url=${syncAuth.convexUrl} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
+	yield* logInfo(`[desktop-bridge] connected (effuse) url=${effectiveSyncUrl} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
 	yield* logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
 	if (opts.allowChatHistory) yield* logInfo(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
 	let unsubPending = null;
@@ -22357,7 +22817,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			yield* logInfo(`[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${hbEpoch}); local grant ${activeGrantId} revoked.`);
 			currentEpoch = hbEpoch;
 		}
-		yield* syncDiscoveredLocalAccountsConvexEffect();
+		yield* syncDiscoveredLocalAccountsEffect();
 	}).pipe(catch_((err) => stopping ? void_ : logWarning(`[desktop-bridge] heartbeatHost failed: ${formatBridgeError(err)}`)));
 	const heartbeatInterval = millis(Math.max(1, opts.heartbeatMs));
 	const heartbeatFiber = yield* forkScoped(sleep(heartbeatInterval).pipe(andThen(repeat(publishHeartbeatEffect(), spaced(heartbeatInterval)))));
@@ -22383,10 +22843,10 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 	yield* addFinalizer(() => stopping ? void_ : cleanupAndStopEffect("desktop-bridge scope closed", false));
 	yield* acquireRelease(sync(() => {
 		const onSigInt = () => {
-			runFork(logInfo("[desktop-bridge] SIGINT received — revoking NIP-HOST grant and closing Convex socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGINT)", true))));
+			runFork(logInfo("[desktop-bridge] SIGINT received — revoking NIP-HOST grant and closing Effuse socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGINT)", true))));
 		};
 		const onSigTerm = () => {
-			runFork(logInfo("[desktop-bridge] SIGTERM received — revoking NIP-HOST grant and closing Convex socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGTERM)", true))));
+			runFork(logInfo("[desktop-bridge] SIGTERM received — revoking NIP-HOST grant and closing Effuse socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGTERM)", true))));
 		};
 		process.on("SIGINT", onSigInt);
 		process.on("SIGTERM", onSigTerm);
@@ -22400,6 +22860,13 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 	}));
 	const seenExecIds = new Set();
 	let pendingExecCount = 0;
+	const completeWithPreparedEffect = (execId, result) => prepareCompleteExecPayloadEffect({
+		execId,
+		result,
+		syncUrl: effectiveSyncUrl,
+		generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
+		fetchImpl
+	}).pipe(flatMap((payload) => mutateEffect(refCompleteExec, payload)), asVoid);
 	const processExecEffect = (exec) => gen(function* () {
 		const rawExecId = exec["execId"];
 		if (stopping || typeof rawExecId !== "string" || !rawExecId) return;
@@ -22444,15 +22911,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 				})));
 				return;
 			}
-			yield* logInfo(`[desktop-bridge] CHATS (convex) exec=${execId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: chatsOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] CHATS (effuse) exec=${execId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, chatsOutcome);
 			return;
 		}
 		const worktreeOutcome = yield* tryPromise({
@@ -22469,15 +22929,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: toBridgeError
 		});
 		if (worktreeOutcome !== null) {
-			yield* logInfo(`[desktop-bridge] WORKTREE (convex) exec=${execId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: worktreeOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] WORKTREE (effuse) exec=${execId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, worktreeOutcome);
 			return;
 		}
 		const workspaceOutcome = yield* tryPromise({
@@ -22489,15 +22942,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: toBridgeError
 		});
 		if (workspaceOutcome !== null) {
-			yield* logInfo(`[desktop-bridge] WORKSPACE (convex) exec=${execId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: workspaceOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] WORKSPACE (effuse) exec=${execId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, workspaceOutcome);
 			return;
 		}
 		const handoffOutcome = yield* tryPromise({
@@ -22512,15 +22958,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: toBridgeError
 		});
 		if (handoffOutcome !== null) {
-			yield* logInfo(`[desktop-bridge] HANDOFF (convex) exec=${execId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: handoffOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] HANDOFF (effuse) exec=${execId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, handoffOutcome);
 			return;
 		}
 		const previewOutcome = yield* tryPromise({
@@ -22528,15 +22967,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: toBridgeError
 		});
 		if (previewOutcome !== null) {
-			yield* logInfo(`[desktop-bridge] PREVIEW (convex) exec=${execId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: previewOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] PREVIEW (effuse) exec=${execId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, previewOutcome);
 			return;
 		}
 		const acpRuntimeOutcome = yield* tryPromise({
@@ -22544,15 +22976,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			catch: toBridgeError
 		});
 		if (acpRuntimeOutcome !== null) {
-			yield* logInfo(`[desktop-bridge] ACP_RUNTIME (convex) exec=${execId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: acpRuntimeOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] ACP_RUNTIME (effuse) exec=${execId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, acpRuntimeOutcome);
 			return;
 		}
 		const providerTurnOutcome = yield* tryPromise({
@@ -22581,15 +23006,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 				});
 				return;
 			}
-			yield* logInfo(`[desktop-bridge] PROVIDER_TURN (convex) exec=${execId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
-			const payload = yield* prepareCompleteExecPayloadEffect({
-				execId,
-				result: providerTurnOutcome,
-				convexUrl: syncAuth.convexUrl,
-				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-				fetchImpl
-			});
-			yield* mutateEffect(refCompleteExec, payload);
+			yield* logInfo(`[desktop-bridge] PROVIDER_TURN (effuse) exec=${execId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
+			yield* completeWithPreparedEffect(execId, providerTurnOutcome);
 			return;
 		}
 		const effectiveRoots = admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots;
@@ -22609,33 +23027,28 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			return;
 		}
 		const reqTimeoutMs = typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 6e4;
-		const payload = yield* prepareCompleteExecPayloadEffect({
-			execId,
-			result: yield* acquireUseRelease(sync(() => {
-				activeExecCount += 1;
-				if (!opts.once) runFork(publishHeartbeatEffect());
-			}), () => gen(function* () {
-				yield* logInfo(`[desktop-bridge] EXEC (convex) exec=${execId} active=${activeExecCount}/${maxRuns} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
-				const cmdResult = runCommandImpl === runBoundedCommand ? yield* runBoundedCommandEffect(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_CONVEX_CAPTURE_BYTES) : yield* tryPromise({
-					try: () => runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_CONVEX_CAPTURE_BYTES),
-					catch: toBridgeError
-				});
-				yield* logInfo(`[desktop-bridge] DONE (convex) exec=${execId} status=${cmdResult.status} exit=${String(cmdResult.exitCode)} duration=${cmdResult.durationMs}ms`);
-				return cmdResult;
-			}), () => sync(() => {
-				activeExecCount = Math.max(0, activeExecCount - 1);
-				if (!opts.once) runFork(publishHeartbeatEffect());
-			})),
-			convexUrl: syncAuth.convexUrl,
-			generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-			fetchImpl
-		});
-		yield* mutateEffect(refCompleteExec, payload);
+		const result = yield* acquireUseRelease(sync(() => {
+			activeExecCount += 1;
+			if (!opts.once) runFork(publishHeartbeatEffect());
+		}), () => gen(function* () {
+			yield* logInfo(`[desktop-bridge] EXEC (effuse) exec=${execId} active=${activeExecCount}/${maxRuns} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
+			const cmdResult = runCommandImpl === runBoundedCommand ? yield* runBoundedCommandEffect(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_SYNC_CAPTURE_BYTES) : yield* tryPromise({
+				try: () => runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_SYNC_CAPTURE_BYTES),
+				catch: toBridgeError
+			});
+			yield* logInfo(`[desktop-bridge] DONE (effuse) exec=${execId} status=${cmdResult.status} exit=${String(cmdResult.exitCode)} duration=${cmdResult.durationMs}ms`);
+			return cmdResult;
+		}), () => sync(() => {
+			activeExecCount = Math.max(0, activeExecCount - 1);
+			if (!opts.once) runFork(publishHeartbeatEffect());
+		}));
+		yield* completeWithPreparedEffect(execId, result);
 	});
-	unsubPending = client.onUpdate(refPendingForHost, {
-		hostId,
-		limit: 20
-	}, (pendingList) => {
+	const pendingQueryArgs = typeof syncAuth.accountId === "string" && syncAuth.accountId.trim().length > 0 ? {
+		accountId: syncAuth.accountId.trim(),
+		hostId
+	} : { hostId };
+	unsubPending = client.onUpdate(refPendingExecs, pendingQueryArgs, (pendingList) => {
 		if (stopping) return;
 		const items = Array.isArray(pendingList) ? pendingList : [];
 		const newlyQueued = [];
@@ -22657,7 +23070,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		})))));
 		if (opts.once && items.length === 0 && pendingExecCount === 0) runFork(cleanupAndStopEffect("desktop-bridge --once idle", false));
 	}, (err) => {
-		if (!stopping) runFork(logError(`[desktop-bridge] pendingForHost subscription error: ${formatBridgeError(err)}`));
+		if (!stopping) runFork(logError(`[desktop-bridge] pendingExecs subscription error: ${formatBridgeError(err)}`));
 	});
 	yield* _await(doneDeferred);
 	return {
@@ -22667,7 +23080,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		epoch: currentEpoch
 	};
 }));
-var runConvexRelay = (options) => desktopBridgeRuntime.runPromise(runConvexRelayEffect(options));
+var runEffuseRelay = (options) => desktopBridgeRuntime.runPromise(runEffuseRelayEffect(options));
+var runConvexRelay = runEffuseRelay;
 // src/standalone/desktop-host-bridge/relay-http.ts
 var formatHttpRelayError = (err) => err instanceof Error ? err.message : String(err);
 var toHttpBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
@@ -23041,14 +23455,15 @@ var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 			try: () => acquireSyncToken(opts, fetchImpl),
 			catch: toHttpBridgeError
 		});
-		if (syncAuth.ok && typeof syncAuth.token === "string" && typeof syncAuth.convexUrl === "string") {
+		if (syncAuth.ok && typeof syncAuth.token === "string" && typeof syncAuth.syncUrl === "string") {
 			const nowMs = yield* currentTimeMillis;
-			const convexOutcome = yield* runConvexRelayEffect({
+			const effuseOutcome = yield* runEffuseRelayEffect({
 				opts,
 				syncAuth: {
 					token: syncAuth.token,
 					expiresAtMs: typeof syncAuth.expiresAtMs === "number" ? syncAuth.expiresAtMs : nowMs + 54e4,
-					convexUrl: syncAuth.convexUrl,
+					syncUrl: syncAuth.syncUrl,
+					convexUrl: syncAuth.syncUrl,
 					...typeof syncAuth.accountId === "string" ? { accountId: syncAuth.accountId } : {},
 					...typeof syncAuth.sid === "string" ? { sid: syncAuth.sid } : {}
 				},
@@ -23056,18 +23471,19 @@ var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 				realRoots,
 				generation,
 				fetchImpl,
+				webSocketFactory: deps.webSocketFactory,
 				createClientImpl: deps.createClientImpl || null,
 				makeFunctionRefImpl: deps.makeFunctionRefImpl || null,
 				runCommandImpl,
 				chatHistoryOpts: deps.chatHistoryOpts,
 				worktreeOpts: deps.worktreeOpts
 			});
-			if (convexOutcome.started) return {
-				transport: "convex",
-				...convexOutcome
+			if (effuseOutcome.started) return {
+				transport: "effuse",
+				...effuseOutcome
 			};
-			yield* logInfo(`[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`);
-		} else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") yield* logInfo(`[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`);
+			yield* logInfo(`[desktop-bridge] Effuse reactive relay unavailable (${effuseOutcome.reason}); falling back to HTTP long-poll.`);
+		} else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") yield* logInfo(`[desktop-bridge] sync-token did not return Effuse sync endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`);
 	}
 	return yield* runHttpLongPollRelayEffect({
 		opts,
@@ -23086,4 +23502,4 @@ if (Boolean(process.argv[1]) && nodePath.resolve(process.argv[1]) === nodePath.r
 	const opts = parseArgs(process.argv.slice(2));
 	desktopBridgeRuntime.runPromise(startDesktopHostBridgeEffect(opts).pipe(catchCause((cause) => logError(`[desktop-bridge] fatal: ${String(cause)}`).pipe(andThen(sync(() => process.exit(1)))))));
 }
-export { DESKTOP_ACP_RUNTIME_CAPABILITY, DESKTOP_ACP_RUNTIME_COMMAND_PREFIX, DESKTOP_CHATS_CAPABILITY, DESKTOP_CHATS_COMMAND_PREFIX, DESKTOP_CHATS_DISABLED_ERROR, DESKTOP_CHATS_REFUSAL_CODE, DESKTOP_CONSULT_READ_CAPABILITY, DESKTOP_CONSULT_READ_COMMAND_PREFIX, DESKTOP_HANDOFF_CAPABILITY, DESKTOP_HANDOFF_COMMAND_PREFIX, DESKTOP_PREVIEW_CAPABILITY, DESKTOP_PREVIEW_COMMAND_PREFIX, DESKTOP_PROVIDER_TURN_CAPABILITY, DESKTOP_PROVIDER_TURN_COMMAND_PREFIX, DESKTOP_SENSITIVE_ENV_KEYS, DESKTOP_SENSITIVE_ENV_PATTERN, DESKTOP_WORKSPACE_CAPABILITY, DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY, DESKTOP_WORKSPACE_COMMAND_PREFIX, DESKTOP_WORKSPACE_GIT_CAPABILITY, DESKTOP_WORKSPACE_WRITE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_COMMAND_PREFIX, LOCAL_LLM_CAPABILITY_PREFIX, MAX_CONVEX_CAPTURE_BYTES, MAX_OUTPUT_BYTES, acquireSyncToken, apiJson, buildSanitizedDesktopChildEnv, createDesktopLoopbackProviderServer, createHostTelemetryCollector, detectDesktopAcpPlatformTarget, discoverDesktopListeningPorts, discoverLocalRepos, executeDesktopAcpRuntimeCommand, executeDesktopChatsCommand, executeDesktopHandoffCommand, executeDesktopPreviewCommand, executeDesktopProviderTurnCommand, executeDesktopWorkspaceCommand, executeDesktopWorktreeCommand, handleDesktopChatsRequest, handleDesktopHandoffRequest, handleDesktopPreviewRequest, handleDesktopWorkspaceRequest, handleDesktopWorktreeRequest, installDesktopAcpDistribution, isRealPathAllowed, isSymlinkOrDangling, materializeWorktreeProjectContext, parseArgs, prepareCompleteExecPayload, probeLocalAcpRuntimes, probeLocalOpenWeightModels, probeLocalProviderClis, redactDesktopSecrets, resolveManagedWorktreeRoot, runBoundedCommand, runConvexRelay, runHttpLongPollRelay, scrubChatSecrets, startDesktopHostBridge, uploadDesktopBlobToConvex, validateDesktopPreviewTarget, verifyDesktopArchiveSha256 };
+export { DESKTOP_ACP_RUNTIME_CAPABILITY, DESKTOP_ACP_RUNTIME_COMMAND_PREFIX, DESKTOP_CHATS_CAPABILITY, DESKTOP_CHATS_COMMAND_PREFIX, DESKTOP_CHATS_DISABLED_ERROR, DESKTOP_CHATS_REFUSAL_CODE, DESKTOP_CONSULT_READ_CAPABILITY, DESKTOP_CONSULT_READ_COMMAND_PREFIX, DESKTOP_HANDOFF_CAPABILITY, DESKTOP_HANDOFF_COMMAND_PREFIX, DESKTOP_PREVIEW_CAPABILITY, DESKTOP_PREVIEW_COMMAND_PREFIX, DESKTOP_PROVIDER_TURN_CAPABILITY as DESKTOP_PROVIDER_CAPABILITY, DESKTOP_PROVIDER_TURN_CAPABILITY, DESKTOP_PROVIDER_TURN_COMMAND_PREFIX, DESKTOP_SENSITIVE_ENV_KEYS, DESKTOP_SENSITIVE_ENV_PATTERN, DESKTOP_WORKSPACE_CAPABILITY, DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY, DESKTOP_WORKSPACE_COMMAND_PREFIX, DESKTOP_WORKSPACE_GIT_CAPABILITY, DESKTOP_WORKSPACE_WRITE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_COMMAND_PREFIX, LOCAL_LLM_CAPABILITY_PREFIX, MAX_CONVEX_CAPTURE_BYTES, MAX_OUTPUT_BYTES, MAX_SYNC_CAPTURE_BYTES, acquireSyncToken, apiJson, buildSanitizedDesktopChildEnv, createDefaultEffuseRelayClient, createDesktopLoopbackProviderServer, createHostTelemetryCollector, detectDesktopAcpPlatformTarget, discoverDesktopListeningPorts, discoverLocalRepos, executeDesktopAcpRuntimeCommand, executeDesktopChatsCommand, executeDesktopHandoffCommand, executeDesktopPreviewCommand, executeDesktopProviderTurnCommand, executeDesktopWorkspaceCommand, executeDesktopWorktreeCommand, handleDesktopChatsRequest, handleDesktopHandoffRequest, handleDesktopPreviewRequest, handleDesktopWorkspaceRequest, handleDesktopWorktreeRequest, installDesktopAcpDistribution, isRealPathAllowed, isSymlinkOrDangling, materializeWorktreeProjectContext, parseArgs, prepareCompleteExecPayload, probeLocalAcpRuntimes, probeLocalOpenWeightModels, probeLocalProviderClis, redactDesktopSecrets, resolveManagedWorktreeRoot, runBoundedCommand, runConvexRelay, runEffuseRelay, runHttpLongPollRelay, scrubChatSecrets, startDesktopHostBridge, uploadDesktopBlob, uploadDesktopBlobToConvex, validateDesktopPreviewTarget, verifyDesktopArchiveSha256 };

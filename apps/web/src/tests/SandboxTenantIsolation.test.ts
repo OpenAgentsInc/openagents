@@ -3,28 +3,15 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
+import { bootMigratedEffuseDeps } from "../server/domains/d2-d3-e2ee-conversations/index.ts"
+import { SessionEventStore } from "../server/SessionEventStore.ts"
 import {
   buildSessionIsolationEnv,
   SessionIsolationManager,
   SessionTenantConflictError
 } from "../sandbox/session-isolation.ts"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const confectModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -167,6 +154,9 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
           OA_SANDBOX_TMP_ROOT: tmpRoot,
           OA_SANDBOX_META_ROOT: metaRoot,
           OA_DEFAULT_REPOS: "",
+          OA_API_URL: "",
+          OA_CLOUD_SYNC_URL: "",
+          OA_CLOUD_SYNC_TOKEN: "",
           CONVEX_URL: "",
           CONVEX_DEPLOY_KEY: "",
           OA_CONVEX_INTERNAL_SECRET: "should-never-leak-internal-secret"
@@ -176,12 +166,13 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
 
       await waitForBridgeReady(baseUrl, token)
 
-      // 1. Health reports tenantIsolation & convexEnabled: false
+      // 1. Health reports tenantIsolation & cloudSyncEnabled: false
       const healthRes = await fetch(`${baseUrl}/health`, {
         headers: { "x-oa-sandbox-token": token }
       })
       expect(healthRes.status).toBe(200)
       const health = (await healthRes.json()) as Record<string, unknown>
+      expect(health["cloudSyncEnabled"]).toBe(false)
       expect(health["convexEnabled"]).toBe(false)
       expect(["per_session_uid", "per_session_dir"]).toContain(health["tenantIsolation"])
 
@@ -278,53 +269,52 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
     }
   }, 30_000)
 
-  it.effect("Convex projectWorkspace & conversations block cross-tenant conversation hijack via externalId collisions", () =>
-    Effect.gen(function* () {
-      const testConfect = yield* TestConfect
-      const alice = testConfect.withIdentity({
-        subject: "wos_user_alice_iso",
-        issuer: "https://openagents.com",
-        email: "alice-iso@openagents.com",
-        sid: "sid_alice_iso",
-        tokenIdentifier: "https://openagents.com|wos_user_alice_iso"
-      })
-      const bob = testConfect.withIdentity({
-        subject: "wos_user_bob_iso",
-        issuer: "https://openagents.com",
-        email: "bob-iso@openagents.com",
-        sid: "sid_bob_iso",
-        tokenIdentifier: "https://openagents.com|wos_user_bob_iso"
-      })
+  it("Effuse SQL SessionEventStore blocks cross-tenant conversation read/write/delete collisions across externalId", async () => {
+    const booted = await Effect.runPromise(
+      bootMigratedEffuseDeps({ dialect: "sqlite", writeUrl: "sqlite://:memory:" })
+    )
+    const { db, blobRegistry, closeAll } = booted
+    try {
+      const store = SessionEventStore.makeEffuseDb({ db, blobRegistry })
 
-      // 1. Alice creates a private personal conversation
-      yield* alice.mutation(refs.public.conversations.ensure, {
-        externalId: "conv-alice-private-1",
-        title: "Alice Private Secrets",
-        workspace: "/workspace/conv-alice-private-1"
-      })
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const created = yield* store.ensureConversation(
+            "wos_user_alice_iso",
+            "conv-alice-private-1",
+            {
+              title: "Alice Private Secrets",
+              workspace: "/workspace/conv-alice-private-1"
+            }
+          )
+          expect(created.id).toBe("conv-alice-private-1")
+          expect(created.title).toBe("Alice Private Secrets")
 
-      // 2. Verify Alice's private conversation is completely untouched and unreadable by Bob
-      const aliceConv = yield* alice.query(refs.public.conversations.get, {
-        externalId: "conv-alice-private-1"
-      })
-      expect(aliceConv).not.toBeNull()
-      expect(aliceConv!.accountId).toBe("wos_user_alice_iso")
-      expect(aliceConv!.projectId).toBeUndefined()
+          const aliceConv = yield* store.getConversation("wos_user_alice_iso", "conv-alice-private-1")
+          expect(aliceConv).not.toBeNull()
+          expect(aliceConv?.title).toBe("Alice Private Secrets")
 
-      const bobReadAlice = yield* bob.query(refs.public.conversations.get, {
-        externalId: "conv-alice-private-1"
-      })
-      expect(bobReadAlice).toBeNull()
+          const bobReadAlice = yield* store.getConversation(
+            "wos_user_bob_iso",
+            "conv-alice-private-1"
+          )
+          expect(bobReadAlice).toBeNull()
 
-      // 7. Bob cannot auto-settle Alice's conversation via autoSettleForMergedPrInternal
-      const settleAttempt = yield* testConfect.mutation(
-        refs.internal.conversations.autoSettleForMergedPrInternal,
-        {
-          accountId: "wos_user_bob_iso",
-          conversationId: "conv-alice-private-1"
-        }
+          const bobDelete = yield* store.deleteConversation(
+            "wos_user_bob_iso",
+            "conv-alice-private-1"
+          )
+          expect(bobDelete.deleted).toBe(false)
+
+          const stillIntact = yield* store.getConversation(
+            "wos_user_alice_iso",
+            "conv-alice-private-1"
+          )
+          expect(stillIntact?.title).toBe("Alice Private Secrets")
+        })
       )
-      expect(settleAttempt.settledCount).toBe(0)
-    }).pipe(Effect.provide(TestConfect_.layer(confectSchema, convexSchema, confectModules)))
-  )
+    } finally {
+      await Effect.runPromise(closeAll)
+    }
+  })
 })

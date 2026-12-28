@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 // src/standalone/env-utils.ts
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -5715,31 +5716,38 @@ var mcpHttpRequest = (url, options) => mcpHttpRuntime.runPromise(mcpHttpRequestE
 var resolveMcpConfig = (env = process.env) => {
 	const fileVars = parseEnvFile(path.join(os.homedir(), ".openagents", "desktop-bridge", "bridge.env"));
 	const token = String(env["OA_DESKTOP_TOKEN"] || env["OA_API_TOKEN"] || fileVars["OA_DESKTOP_TOKEN"] || "").trim();
-	const origin = String(env["OA_DESKTOP_ORIGIN"] || env["OA_API_ORIGIN"] || fileVars["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, "");
-	const convexUrl = String(env["OA_CONVEX_URL"] || env["CONVEX_URL"] || fileVars["OA_CONVEX_URL"] || "").trim().replace(/\/+$/, "");
-	const syncToken = String(env["OA_SYNC_TOKEN"] || fileVars["OA_SYNC_TOKEN"] || "").trim();
+	const origin = String(env["OA_DESKTOP_ORIGIN"] || env["OA_API_ORIGIN"] || env["OA_API_URL"] || fileVars["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, "");
+	const syncUrl = String(env["OA_CLOUD_SYNC_URL"] || env["OA_CONVEX_URL"] || env["CONVEX_URL"] || fileVars["OA_CLOUD_SYNC_URL"] || fileVars["OA_CONVEX_URL"] || "").trim().replace(/\/+$/, "");
+	const syncToken = String(env["OA_CLOUD_SYNC_TOKEN"] || env["OA_SYNC_TOKEN"] || fileVars["OA_CLOUD_SYNC_TOKEN"] || fileVars["OA_SYNC_TOKEN"] || "").trim();
 	const httpOnly = env["OA_MCP_HTTP_ONLY"] === "1" || env["OA_MCP_HTTP_ONLY"] === "true";
 	return {
 		token,
 		origin,
-		...convexUrl ? { convexUrl } : {},
+		...syncUrl ? {
+			syncUrl,
+			convexUrl: syncUrl
+		} : {},
 		...syncToken ? { syncToken } : {},
 		...httpOnly ? { httpOnly } : {}
 	};
 };
 var syncTokenCache = new Map();
-var resolveMcpConvexSession = async (cfg, fetchImpl) => {
+var resolveMcpSyncSession = async (cfg, fetchImpl) => {
 	if (!cfg || cfg.httpOnly) return null;
-	const explicitConvexUrl = typeof cfg.convexUrl === "string" ? cfg.convexUrl.trim().replace(/\/+$/, "") : "";
+	const explicitSyncUrl = (typeof cfg.syncUrl === "string" && cfg.syncUrl.trim().length > 0 ? cfg.syncUrl : typeof cfg.convexUrl === "string" ? cfg.convexUrl : "").trim().replace(/\/+$/, "");
 	const explicitSyncToken = typeof cfg.syncToken === "string" ? cfg.syncToken.trim() : "";
-	if (!explicitConvexUrl && !explicitSyncToken) return null;
-	if (explicitConvexUrl && explicitSyncToken) return {
-		convexUrl: explicitConvexUrl,
-		token: explicitSyncToken,
-		expiresAtMs: Number.MAX_SAFE_INTEGER
-	};
+	if (!explicitSyncUrl && !explicitSyncToken) return null;
+	if (explicitSyncToken) {
+		const resolvedUrl = explicitSyncUrl || cfg.origin || "https://openagents.com";
+		return {
+			syncUrl: resolvedUrl,
+			convexUrl: resolvedUrl,
+			token: explicitSyncToken,
+			expiresAtMs: Number.MAX_SAFE_INTEGER
+		};
+	}
 	if (!cfg.token || !cfg.origin) return null;
-	const cacheKey = `${cfg.origin}|${cfg.token.slice(0, 24)}|${explicitConvexUrl}`;
+	const cacheKey = `${cfg.origin}|${cfg.token.slice(0, 24)}|${explicitSyncUrl}`;
 	const cached = syncTokenCache.get(cacheKey);
 	if (cached && Date.now() < cached.expiresAtMs - 6e4) return cached;
 	try {
@@ -5775,9 +5783,11 @@ var resolveMcpConvexSession = async (cfg, fetchImpl) => {
 		if (!ok) return null;
 		const body = isRecord(bodyRaw) ? bodyRaw : null;
 		const jwt = body && typeof body["token"] === "string" ? body["token"].trim() : "";
-		const url = (explicitConvexUrl || (body && typeof body["convexUrl"] === "string" ? body["convexUrl"].trim() : "")).replace(/\/+$/, "");
+		if (body !== null && ("syncUrl" in body && body["syncUrl"] === null || "effuseUrl" in body && body["effuseUrl"] === null || "convexUrl" in body && body["convexUrl"] === null && typeof body["syncUrl"] !== "string" && typeof body["effuseUrl"] !== "string")) return null;
+		const url = (explicitSyncUrl || (body && typeof body["syncUrl"] === "string" ? body["syncUrl"].trim() : "") || (body && typeof body["effuseUrl"] === "string" ? body["effuseUrl"].trim() : "") || (body && typeof body["convexUrl"] === "string" ? body["convexUrl"].trim() : "") || cfg.origin).replace(/\/+$/, "");
 		if (!jwt || !url) return null;
 		const session = {
+			syncUrl: url,
 			convexUrl: url,
 			token: jwt,
 			expiresAtMs: body && typeof body["expiresAtMs"] === "number" ? body["expiresAtMs"] : Date.now() + 54e4
@@ -5788,37 +5798,46 @@ var resolveMcpConvexSession = async (cfg, fetchImpl) => {
 		return null;
 	}
 };
-var convexHttpRequest = async (session, endpoint, fnPath, args = {}, timeoutMs = 3e4, parentSignal) => {
+var resolveMcpConvexSession = resolveMcpSyncSession;
+var effuseSyncHttpRequest = async (session, endpoint, fnPath, args = {}, timeoutMs = 3e4, parentSignal) => {
 	const cleanArgs = {};
 	for (const [k, v] of Object.entries(args ?? {})) if (v !== void 0) cleanArgs[k] = v;
-	const res = await mcpHttpRequest(`${session.convexUrl}/api/${endpoint}`, {
+	const baseUrl = (session.syncUrl || session.convexUrl || "https://openagents.com").replace(/\/+$/, "");
+	const isMutate = endpoint === "mutate" || endpoint === "mutation";
+	const res = await mcpHttpRequest(`${baseUrl}/api/sync/${isMutate ? "mutate" : "query"}`, {
 		method: "POST",
 		headers: {
 			accept: "application/json",
 			"content-type": "application/json",
-			authorization: `Bearer ${session.token}`
+			authorization: `Bearer ${session.token}`,
+			...isMutate ? { "Idempotency-Key": randomUUID() } : {}
 		},
 		body: JSON.stringify({
 			path: fnPath,
-			args: cleanArgs,
-			format: "json"
+			args: cleanArgs
 		}),
 		timeoutMs,
 		signal: parentSignal
 	});
 	const parsed = parseJsonSafe(res.text);
 	const doc = parsed.ok && isRecord(parsed.value) ? parsed.value : null;
-	if (res.ok && doc && doc["status"] === "success") return {
-		ok: true,
-		value: doc["value"]
-	};
+	if (res.ok && doc) {
+		if (doc["status"] === "success") return {
+			ok: true,
+			value: doc["value"]
+		};
+		if (doc["status"] !== "error" && "data" in doc) return {
+			ok: true,
+			value: doc["data"]
+		};
+	}
 	return {
 		ok: false,
 		status: res.status,
-		error: doc && typeof doc["errorMessage"] === "string" && doc["errorMessage"] || res.text || `HTTP ${res.status}`
+		error: doc && typeof doc["errorMessage"] === "string" && doc["errorMessage"] || doc && typeof doc["message"] === "string" && doc["message"] || res.text || `HTTP ${res.status}`
 	};
 };
-var mapConvexConvToMcp = (docRaw) => {
+var mapSyncConvToMcp = (docRaw) => {
 	const doc = isRecord(docRaw) ? docRaw : {};
 	return {
 		id: doc["externalId"],
@@ -5831,7 +5850,7 @@ var mapConvexConvToMcp = (docRaw) => {
 		updatedAtMs: doc["updatedMs"]
 	};
 };
-var mapConvexEventToMcp = (evRaw) => {
+var mapSyncEventToMcp = (evRaw) => {
 	const ev = isRecord(evRaw) ? evRaw : {};
 	return {
 		id: ev["sequence"],
@@ -5845,9 +5864,9 @@ var mapConvexEventToMcp = (evRaw) => {
 		createdAtMs: ev["createdMs"]
 	};
 };
-var mapConvexHostSummaryToMcp = (sRaw) => {
+var mapSyncHostSummaryToMcp = (sRaw) => {
 	const s = isRecord(sRaw) ? sRaw : {};
-	const host = isRecord(s["host"]) ? s["host"] : {};
+	const host = isRecord(s["host"]) ? s["host"] : s;
 	const grants = Array.isArray(s["activeGrants"]) ? s["activeGrants"] : [];
 	return {
 		id: host["hostId"],
@@ -5940,18 +5959,18 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 	const args = isRecord(rawArgs) ? rawArgs : {};
 	const signal = opts.signal;
 	const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
-	const convexSession = await resolveMcpConvexSession(cfg);
+	const syncSession = await resolveMcpSyncSession(cfg);
 	if (name === "list_conversations") {
 		const limit = Number.isFinite(Number(args["limit"])) ? Number(args["limit"]) : 25;
 		const archivedBool = args["archived"] === true;
-		if (convexSession) {
-			const cRes = await convexHttpRequest(convexSession, "query", "conversations:list", {
+		if (syncSession) {
+			const cRes = await effuseSyncHttpRequest(syncSession, "query", "conversations:list", {
 				archived: archivedBool,
 				limit
 			}, 3e4, signal);
 			if (cRes.ok && Array.isArray(cRes.value)) return {
-				conversations: cRes.value.map(mapConvexConvToMcp),
-				transport: "convex"
+				conversations: cRes.value.map(mapSyncConvToMcp),
+				transport: "effuse"
 			};
 		}
 		const res = await apiRequest(cfg, "GET", `/api/v1/conversations?limit=${limit}&archived=${archivedBool ? "true" : "false"}`, void 0, 6e4, signal);
@@ -5959,17 +5978,17 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 		return res.body;
 	}
 	if (name === "create_conversation") {
-		if (convexSession) {
-			const cRes = await convexHttpRequest(convexSession, "mutation", "conversations:ensure", {
+		if (syncSession) {
+			const cRes = await effuseSyncHttpRequest(syncSession, "mutate", "conversations:ensure", {
 				...args["title"] ? { title: String(args["title"]) } : {},
 				sourceDevice: "openagents-mcp"
 			}, 3e4, signal);
 			if (cRes.ok && isRecord(cRes.value) && cRes.value["externalId"]) {
-				const conversation = mapConvexConvToMcp(cRes.value);
+				const conversation = mapSyncConvToMcp(cRes.value);
 				return {
 					conversation,
 					url: `${cfg.origin}/chat/${String(conversation["id"] ?? "")}`,
-					transport: "convex"
+					transport: "effuse"
 				};
 			}
 		}
@@ -6057,20 +6076,20 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 		if (!cid) throw new Error("conversation_id is required");
 		const after = Number.isFinite(Number(args["after_event_id"])) ? Number(args["after_event_id"]) : 0;
 		const limit = Number.isFinite(Number(args["limit"])) ? Number(args["limit"]) : 100;
-		if (convexSession) {
-			const [cConv, cEvs] = await Promise.all([convexHttpRequest(convexSession, "query", "conversations:get", { externalId: cid }, 3e4, signal), convexHttpRequest(convexSession, "query", "events:listEvents", {
+		if (syncSession) {
+			const [cConv, cEvs] = await Promise.all([effuseSyncHttpRequest(syncSession, "query", "conversations:get", { externalId: cid }, 3e4, signal), effuseSyncHttpRequest(syncSession, "query", "events:listEvents", {
 				conversationId: cid,
 				...after > 0 ? { afterSeq: after } : {},
 				limit
 			}, 3e4, signal)]);
 			if (cConv.ok && cConv.value) {
-				const events = cEvs.ok && Array.isArray(cEvs.value) ? cEvs.value.map(mapConvexEventToMcp) : [];
+				const events = cEvs.ok && Array.isArray(cEvs.value) ? cEvs.value.map(mapSyncEventToMcp) : [];
 				return {
-					conversation: mapConvexConvToMcp(cConv.value),
+					conversation: mapSyncConvToMcp(cConv.value),
 					url: `${cfg.origin}/chat/${cid}`,
 					summary: summarizeEvents(events),
 					events,
-					transport: "convex"
+					transport: "effuse"
 				};
 			}
 		}
@@ -6098,11 +6117,11 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 		};
 	}
 	if (name === "list_desktop_hosts") {
-		if (convexSession) {
-			const cRes = await convexHttpRequest(convexSession, "query", "desktop:listHosts", {}, 3e4, signal);
+		if (syncSession) {
+			const cRes = await effuseSyncHttpRequest(syncSession, "query", "desktop:listHosts", {}, 3e4, signal);
 			if (cRes.ok && Array.isArray(cRes.value)) return {
-				hosts: cRes.value.map(mapConvexHostSummaryToMcp),
-				transport: "convex"
+				hosts: cRes.value.map(mapSyncHostSummaryToMcp),
+				transport: "effuse"
 			};
 		}
 		const res = await apiRequest(cfg, "GET", "/api/desktop/hosts", void 0, 6e4, signal);
@@ -6126,14 +6145,14 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 		const hostId = String(args["host_id"] ?? "").trim();
 		if (!hostId) throw new Error("host_id is required");
 		const reason = String(args["reason"] || "Revoked via openagents-mcp");
-		if (convexSession) {
-			const cRes = await convexHttpRequest(convexSession, "mutation", "desktop:revokeHost", {
+		if (syncSession) {
+			const cRes = await effuseSyncHttpRequest(syncSession, "mutate", "desktop:revokeHost", {
 				hostId,
 				reason
 			}, 3e4, signal);
 			if (cRes.ok && isRecord(cRes.value)) return {
 				...cRes.value,
-				transport: "convex"
+				transport: "effuse"
 			};
 		}
 		const res = await apiRequest(cfg, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`, { reason }, 6e4, signal);
@@ -6541,4 +6560,4 @@ if (Boolean(process.argv[1]) && resolveRealPath(process.argv[1]) === resolveReal
 		});
 	});
 }
-export { LATEST_PROTOCOL_VERSION, MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, MCP_TOOLS, SUPPORTED_PROTOCOL_VERSIONS, callMcpTool, handleJsonRpcMessage, resolveMcpConfig, resolveMcpConvexSession };
+export { LATEST_PROTOCOL_VERSION, MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, MCP_TOOLS, SUPPORTED_PROTOCOL_VERSIONS, callMcpTool, handleJsonRpcMessage, resolveMcpConfig, resolveMcpConvexSession, resolveMcpSyncSession };

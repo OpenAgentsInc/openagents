@@ -8,12 +8,12 @@ import {
   DesktopBridgeError,
   runBoundedCommand,
   runBoundedCommandEffect,
-  runConvexRelayEffect,
+  runEffuseRelayEffect,
   writeStateFileIfConfigured,
-  type ConvexClientOptionsLike,
-  type ConvexRelayClient,
+  type EffuseClientOptionsLike,
+  type EffuseRelayClient,
   type RunCommandFn
-} from "./relay-convex.ts"
+} from "./relay-effuse.ts"
 import {
   DESKTOP_CHATS_CAPABILITY,
   MAX_OUTPUT_BYTES,
@@ -54,11 +54,12 @@ export interface HttpRelayOutcome {
   readonly epoch: number
 }
 
-export interface StartDesktopHostBridgeDeps<TFnRef = unknown> {
+export interface StartDesktopHostBridgeDeps<TFnRef = string> {
   readonly fetchImpl?: typeof fetch | undefined
   readonly runCommandImpl?: RunCommandFn | undefined
+  readonly webSocketFactory?: EffuseClientOptionsLike["webSocketFactory"] | undefined
   readonly createClientImpl?:
-    | ((convexUrl: string, options: ConvexClientOptionsLike) => ConvexRelayClient<TFnRef>)
+    | ((syncUrl: string, options: EffuseClientOptionsLike) => EffuseRelayClient<TFnRef>)
     | null
     | undefined
   readonly makeFunctionRefImpl?: ((name: string) => TFnRef) | null | undefined
@@ -68,7 +69,7 @@ export interface StartDesktopHostBridgeDeps<TFnRef = unknown> {
 
 export type DesktopHostBridgeOutcome =
   | {
-      readonly transport: "convex"
+      readonly transport: "effuse"
       readonly started: true
       readonly hostId: string
       readonly grantId: string
@@ -630,7 +631,7 @@ export const runHttpLongPollRelay = (
   options: RunHttpLongPollRelayOptions
 ): Promise<HttpRelayOutcome> => desktopBridgeRuntime.runPromise(runHttpLongPollRelayEffect(options))
 
-export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
+export const startDesktopHostBridgeEffect = <TFnRef = string>(
   opts: DesktopBridgeParsedArgs,
   deps: StartDesktopHostBridgeDeps<TFnRef> = {}
 ): Effect.Effect<DesktopHostBridgeOutcome, DesktopBridgeError> =>
@@ -649,10 +650,10 @@ export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
       if (
         syncAuth.ok &&
         typeof syncAuth.token === "string" &&
-        typeof syncAuth.convexUrl === "string"
+        typeof syncAuth.syncUrl === "string"
       ) {
         const nowMs = yield* Clock.currentTimeMillis
-        const convexOutcome = yield* runConvexRelayEffect({
+        const effuseOutcome = yield* runEffuseRelayEffect({
           opts,
           syncAuth: {
             token: syncAuth.token,
@@ -660,7 +661,8 @@ export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
               typeof syncAuth.expiresAtMs === "number"
                 ? syncAuth.expiresAtMs
                 : nowMs + 9 * 60_000,
-            convexUrl: syncAuth.convexUrl,
+            syncUrl: syncAuth.syncUrl,
+            convexUrl: syncAuth.syncUrl,
             ...(typeof syncAuth.accountId === "string" ? { accountId: syncAuth.accountId } : {}),
             ...(typeof syncAuth.sid === "string" ? { sid: syncAuth.sid } : {})
           },
@@ -668,21 +670,22 @@ export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
           realRoots,
           generation,
           fetchImpl,
+          webSocketFactory: deps.webSocketFactory,
           createClientImpl: deps.createClientImpl || null,
           makeFunctionRefImpl: deps.makeFunctionRefImpl || null,
           runCommandImpl,
           chatHistoryOpts: deps.chatHistoryOpts,
           worktreeOpts: deps.worktreeOpts
         })
-        if (convexOutcome.started) {
-          return { transport: "convex" as const, ...convexOutcome }
+        if (effuseOutcome.started) {
+          return { transport: "effuse" as const, ...effuseOutcome }
         }
         yield* Effect.logInfo(
-          `[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`
+          `[desktop-bridge] Effuse reactive relay unavailable (${effuseOutcome.reason}); falling back to HTTP long-poll.`
         )
       } else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") {
         yield* Effect.logInfo(
-          `[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`
+          `[desktop-bridge] sync-token did not return Effuse sync endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`
         )
       }
     }
@@ -699,7 +702,7 @@ export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
     })
   })
 
-export const startDesktopHostBridge = <TFnRef = unknown>(
+export const startDesktopHostBridge = <TFnRef = string>(
   opts: DesktopBridgeParsedArgs,
   deps: StartDesktopHostBridgeDeps<TFnRef> = {}
 ): Promise<DesktopHostBridgeOutcome> =>

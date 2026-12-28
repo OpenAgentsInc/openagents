@@ -19,7 +19,9 @@ import {
 
 export const MAX_OUTPUT_BYTES = 262_144
 
-export const MAX_CONVEX_CAPTURE_BYTES = 8 * 1024 * 1024
+export const MAX_SYNC_CAPTURE_BYTES = 8 * 1024 * 1024
+
+export const MAX_CONVEX_CAPTURE_BYTES = MAX_SYNC_CAPTURE_BYTES
 
 export {
   DESKTOP_CHATS_COMMAND_PREFIX,
@@ -105,6 +107,11 @@ export const sliceUtf8Bytes = (str: unknown, maxBytes: number): string => {
 
 export const DESKTOP_SENSITIVE_ENV_KEYS: ReadonlyArray<string> = [
   "OA_SANDBOX_BRIDGE_TOKEN",
+  "OA_CLOUD_SYNC_TOKEN",
+  "OA_SYNC_TOKEN",
+  "OA_SYNC_INTERNAL_SECRET",
+  "OA_API_TOKEN",
+  "OA_OA3E_TOKEN",
   "CONVEX_DEPLOY_KEY",
   "OA_CONVEX_INTERNAL_SECRET",
   "OA_GEMINI_DECISIONS_KEY",
@@ -209,7 +216,7 @@ export const redactDesktopSecrets = (input: unknown): string => {
   out = out.replace(/([?&]key=(?:\\+"|["'])?)[^\s&"';\r\n\\]+/gi, "$1[REDACTED]")
   out = out.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi, "$1[REDACTED]")
   out = out.replace(
-    /(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|AIza[0-9A-Za-z_-]{10,}|AKIA[0-9A-Z]{16}|github_pat_|gh[pousr]_|xox[baprs]-|nsec1|oa_(?:sess|lbp|ptk|gtw)_)[A-Za-z0-9._~+/=-]{6,}/gi,
+    /(?<![A-Za-z0-9_])(?:pss1\.[A-Za-z0-9._~+/=-]{6,}|(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|AIza[0-9A-Za-z_-]{10,}|AKIA[0-9A-Z]{16}|github_pat_|gh[pousr]_|xox[baprs]-|nsec1|oa_(?:sess|lbp|ptk|gtw|pat|sync)_)[A-Za-z0-9._~+/=-]{6,})/gi,
     "[REDACTED]"
   )
   out = out.replace(
@@ -235,6 +242,8 @@ export interface DesktopBridgeParsedArgs {
   origin: string
   token: string
   cookie: string
+  syncUrl: string
+  /** @deprecated Compatibility alias for `syncUrl` */
   convexUrl: string
   hostId: string
   label: string
@@ -253,11 +262,21 @@ export const parseArgs = (
   argv: ReadonlyArray<string>,
   env: Readonly<Record<string, string | undefined>> = BRIDGE_HOST_ENV
 ): DesktopBridgeParsedArgs => {
+  const initialSyncUrl = (
+    env["OA_CLOUD_SYNC_URL"] ||
+    env["OA_API_URL"] ||
+    env["OA_CONVEX_URL"] ||
+    env["CONVEX_URL"] ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "")
   const opts: DesktopBridgeParsedArgs = {
     origin: (env["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, ""),
     token: (env["OA_DESKTOP_TOKEN"] || "").trim(),
     cookie: (env["OA_DESKTOP_COOKIE"] || "").trim(),
-    convexUrl: (env["OA_CONVEX_URL"] || env["CONVEX_URL"] || "").trim().replace(/\/+$/, ""),
+    syncUrl: initialSyncUrl,
+    convexUrl: initialSyncUrl,
     hostId: (env["OA_DESKTOP_HOST_ID"] || "").trim(),
     label: (env["OA_DESKTOP_LABEL"] || os.hostname()).trim(),
     workspaces: [],
@@ -290,8 +309,13 @@ export const parseArgs = (
       opts.token = (argv[++i] ?? "").trim()
     } else if (a === "--cookie" && i + 1 < argv.length) {
       opts.cookie = (argv[++i] ?? "").trim()
-    } else if (a === "--convex-url" && i + 1 < argv.length) {
-      opts.convexUrl = (argv[++i] ?? "").trim().replace(/\/+$/, "")
+    } else if (
+      (a === "--sync-url" || a === "--api-url" || a === "--convex-url") &&
+      i + 1 < argv.length
+    ) {
+      const parsedSyncUrl = (argv[++i] ?? "").trim().replace(/\/+$/, "")
+      opts.syncUrl = parsedSyncUrl
+      opts.convexUrl = parsedSyncUrl
     } else if ((a === "--workspace" || a === "-w") && i + 1 < argv.length) {
       for (const part of (argv[++i] ?? "").split(",")) {
         if (part.trim()) opts.workspaces.push(part.trim())

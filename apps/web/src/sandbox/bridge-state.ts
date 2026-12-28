@@ -23,7 +23,7 @@ import type {
   LiveSandboxWorker,
   PassiveStreamClient
 } from "./bridge-types.ts"
-import { createSandboxConvexClient } from "./convex-client.ts"
+import { createSandboxCloudSyncClient } from "./cloud-sync-client.ts"
 import { createPreviewManager } from "./preview-manager.ts"
 import { SessionIsolationManager } from "./session-isolation.ts"
 
@@ -50,22 +50,27 @@ export const TOKEN = Option.match(BRIDGE_CFG.bridgeToken, {
   onNone: () => "",
   onSome: (r) => Redacted.value(r)
 })
-export const CONVEX_URL = Option.getOrElse(BRIDGE_CFG.convexUrl, () => "")
-export const CONVEX_DEPLOY_KEY = Option.match(BRIDGE_CFG.convexDeployKey, {
+export const CLOUD_SYNC_URL = Option.getOrElse(BRIDGE_CFG.cloudSyncUrl, () => "")
+export const CLOUD_SYNC_TOKEN = Option.match(BRIDGE_CFG.cloudSyncToken, {
   onNone: () => "",
   onSome: (r) => Redacted.value(r)
 })
-export const convexBridge =
-  CONVEX_URL.length > 0 && CONVEX_DEPLOY_KEY.length > 0
-    ? createSandboxConvexClient({
-        convexUrl: CONVEX_URL,
-        adminKey: CONVEX_DEPLOY_KEY
+export const CONVEX_URL = CLOUD_SYNC_URL
+export const CONVEX_DEPLOY_KEY = CLOUD_SYNC_TOKEN
+export const cloudSyncBridge =
+  CLOUD_SYNC_URL.length > 0 && CLOUD_SYNC_TOKEN.length > 0
+    ? createSandboxCloudSyncClient({
+        baseUrl: CLOUD_SYNC_URL,
+        adminKey: CLOUD_SYNC_TOKEN
       })
     : null
+export const convexBridge = cloudSyncBridge
 // Scrub sensitive control-plane secrets from `process.env` immediately after reading
 // so no child process or diagnostic dump inside the container can inherit them.
 for (const secretKey of [
   "OA_SANDBOX_BRIDGE_TOKEN",
+  "OA_CLOUD_SYNC_TOKEN",
+  "OA_SYNC_INTERNAL_SECRET",
   "CONVEX_DEPLOY_KEY",
   "OA_CONVEX_DEPLOY_KEY",
   "OA_CONVEX_INTERNAL_SECRET",
@@ -441,11 +446,14 @@ export const readCgroupMemory = (): CgroupMemorySnapshot | null => {
   }
 }
 
-export const canUseConvexForAccount = (accountId: string): boolean =>
-  convexBridge !== null && accountId.trim().startsWith("acct_")
+export const canUseCloudSyncForAccount = (accountId: string): boolean =>
+  cloudSyncBridge !== null && accountId.trim().startsWith("acct_")
+
+export const canUseConvexForAccount = canUseCloudSyncForAccount
 
 export const isBridgePersisting = (live: LiveSandboxWorker): boolean =>
-  live.accountId.length > 0 && (canUseConvexForAccount(live.accountId) || live.callbackUrl.length > 0)
+  live.accountId.length > 0 &&
+  (canUseCloudSyncForAccount(live.accountId) || live.callbackUrl.length > 0)
 
 export const isLoopbackAddress = (addr: string | undefined): boolean =>
   addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1"

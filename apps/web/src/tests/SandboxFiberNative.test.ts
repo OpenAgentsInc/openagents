@@ -16,9 +16,9 @@ import {
 } from "../sandbox/bridge-state.ts"
 import { runStartupRecoveryLoopEffect } from "../sandbox/bridge-turn-recovery.ts"
 import {
-  ConvexBridgeError,
+  CloudSyncBridgeError,
   watchDesktopExecSubscriptionEffect
-} from "../sandbox/convex-client.ts"
+} from "../sandbox/cloud-sync-client.ts"
 import {
   createJsonRpcLineTransport,
   killChildGracefullyEffect
@@ -239,14 +239,38 @@ describe("Sandbox & SandboxBridge fiber-native TestClock semantics (#14538)", ()
       yield* Fiber.interrupt(intFiber)
       expect(unsubInterruptCalls).toBe(1)
 
-      // 3. Terminal status wakes immediately and unsubscribes
+      // 3. Terminal status wakes immediately and unsubscribes via Effuse watchQuery
       let unsubDoneCalls = 0
-      const emitRef: { fn: ((val: unknown) => void) | null } = { fn: null }
+      const emitSnapRef: {
+        fn: ((snap: {
+          readonly type: "live_query.snapshot"
+          readonly subscriptionId: string
+          readonly query: string
+          readonly version: number
+          readonly digest: string
+          readonly data: unknown
+          readonly sentAtIso: string
+        }) => void) | null
+      } = { fn: null }
       const doneFiber = yield* Effect.forkChild(
         watchDesktopExecSubscriptionEffect(
           {
-            onUpdate: (_q, _args, onUpdate) => {
-              emitRef.fn = onUpdate
+            watchQuery: <Data = unknown>(
+              _q: string,
+              _args: Readonly<Record<string, unknown>>,
+              opts: {
+                readonly onSnapshot: (snap: {
+                  readonly type: "live_query.snapshot"
+                  readonly subscriptionId: string
+                  readonly query: string
+                  readonly version: number
+                  readonly digest: string
+                  readonly data: Data
+                  readonly sentAtIso: string
+                }) => void
+              }
+            ) => {
+              emitSnapRef.fn = opts.onSnapshot as typeof emitSnapRef.fn
               return () => {
                 unsubDoneCalls += 1
               }
@@ -254,12 +278,29 @@ describe("Sandbox & SandboxBridge fiber-native TestClock semantics (#14538)", ()
           },
           "desktop:watchExec",
           "exec_done",
-          30_000
+          30_000,
+          "acct_fiber_test"
         )
       )
       yield* Effect.yieldNow
-      emitRef.fn?.({ execId: "exec_done", status: "running" })
-      emitRef.fn?.({ execId: "exec_done", status: "completed", stdout: "ok" })
+      emitSnapRef.fn?.({
+        type: "live_query.snapshot",
+        subscriptionId: "lq_1",
+        query: "desktop:watchExec",
+        version: 1,
+        digest: "d1",
+        data: { execId: "exec_done", status: "claimed" },
+        sentAtIso: new Date(0).toISOString()
+      })
+      emitSnapRef.fn?.({
+        type: "live_query.snapshot",
+        subscriptionId: "lq_1",
+        query: "desktop:watchExec",
+        version: 2,
+        digest: "d2",
+        data: { execId: "exec_done", status: "completed", stdout: "ok" },
+        sentAtIso: new Date(0).toISOString()
+      })
       const doc = yield* Fiber.join(doneFiber)
       expect(doc.status).toBe("completed")
       expect(doc.stdout).toBe("ok")
@@ -267,7 +308,7 @@ describe("Sandbox & SandboxBridge fiber-native TestClock semantics (#14538)", ()
     }).pipe(Effect.provide(TestClock.layer()))
 
     await Effect.runPromise(program)
-    expect(ConvexBridgeError).toBeDefined()
+    expect(CloudSyncBridgeError).toBeDefined()
   })
 
   it("killChildGracefullyEffect escalates SIGINT -> SIGTERM -> SIGKILL under TestClock and short-circuits on close", async () => {

@@ -140,6 +140,8 @@ export interface BridgeApiClientOptions {
   readonly token?: string | undefined
   readonly cookie?: string | undefined
   readonly httpOnly?: boolean | undefined
+  readonly syncUrl?: string | undefined
+  /** @deprecated Compatibility alias for `syncUrl` */
   readonly convexUrl?: string | undefined
 }
 
@@ -157,6 +159,7 @@ export type AcquireSyncTokenResult =
       readonly error?: string | undefined
       readonly token?: undefined
       readonly expiresAtMs?: undefined
+      readonly syncUrl?: undefined
       readonly convexUrl?: undefined
       readonly accountId?: undefined
       readonly sid?: undefined
@@ -165,6 +168,8 @@ export type AcquireSyncTokenResult =
       readonly ok: true
       readonly token: string
       readonly expiresAtMs: number
+      readonly syncUrl: string
+      /** @deprecated Compatibility alias for `syncUrl` */
       readonly convexUrl: string
       readonly accountId: string
       readonly sid: string
@@ -662,15 +667,29 @@ export const acquireSyncToken = async (
       }
     }
     const token = typeof resBody.token === "string" ? resBody.token.trim() : ""
-    const rawConvexUrl =
-      (typeof resBody.convexUrl === "string" ? resBody.convexUrl.trim() : "") ||
-      (typeof opts.convexUrl === "string" ? opts.convexUrl.trim() : "")
-    const convexUrl = rawConvexUrl.replace(/\/+$/, "")
     if (!token) {
       return { ok: false, reason: "missing_token", status: res.status }
     }
-    if (!convexUrl) {
-      return { ok: false, reason: "convex_unconfigured", status: res.status }
+    const explicitlyDisabled =
+      ("syncUrl" in resBody && resBody.syncUrl === null) ||
+      ("effuseUrl" in resBody && resBody.effuseUrl === null) ||
+      ("convexUrl" in resBody &&
+        resBody.convexUrl === null &&
+        typeof resBody.syncUrl !== "string" &&
+        typeof resBody.effuseUrl !== "string")
+    if (explicitlyDisabled) {
+      return { ok: false, reason: "sync_unconfigured", status: res.status }
+    }
+    const rawSyncUrl =
+      (typeof resBody.syncUrl === "string" ? resBody.syncUrl.trim() : "") ||
+      (typeof resBody.effuseUrl === "string" ? resBody.effuseUrl.trim() : "") ||
+      (typeof resBody.convexUrl === "string" ? resBody.convexUrl.trim() : "") ||
+      (typeof opts.syncUrl === "string" ? opts.syncUrl.trim() : "") ||
+      (typeof opts.convexUrl === "string" ? opts.convexUrl.trim() : "") ||
+      opts.origin.trim()
+    const syncUrl = rawSyncUrl.replace(/\/+$/, "")
+    if (!syncUrl) {
+      return { ok: false, reason: "sync_unconfigured", status: res.status }
     }
     const expiresAtMs =
       typeof resBody.expiresAtMs === "number" && Number.isFinite(resBody.expiresAtMs)
@@ -680,7 +699,8 @@ export const acquireSyncToken = async (
       ok: true,
       token,
       expiresAtMs,
-      convexUrl,
+      syncUrl,
+      convexUrl: syncUrl,
       accountId: typeof resBody.accountId === "string" ? resBody.accountId : "",
       sid: typeof resBody.sid === "string" ? resBody.sid : ""
     }

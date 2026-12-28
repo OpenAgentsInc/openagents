@@ -27,7 +27,7 @@ import {
 import { recordAndBroadcastLine } from "./bridge-persistence.ts"
 import {
   assertSessionAccountAccess,
-  canUseConvexForAccount,
+  canUseCloudSyncForAccount,
   DEFAULT_CALLBACK_URL,
   isAllowedCallbackUrl,
   isBridgePersisting,
@@ -97,7 +97,7 @@ export const handleSessionControlRoute = async (
           headerCb || (isAllowedCallbackUrl(DEFAULT_CALLBACK_URL) ? DEFAULT_CALLBACK_URL : "")
         const bridgePersists =
           headerAcct.length > 0 &&
-          (canUseConvexForAccount(headerAcct) || effectiveCallback.length > 0)
+          (canUseCloudSyncForAccount(headerAcct) || effectiveCallback.length > 0)
         const existingSet = passiveStreams.get(sessionId) ?? new Set<PassiveStreamClient>()
         const isPrimaryPassive = !bridgePersists && existingSet.size === 0
 

@@ -39,7 +39,11 @@ export interface SandboxBridgeConfig {
   readonly previewUid: Option.Option<number>
   readonly previewGid: Option.Option<number>
   readonly bridgeToken: Option.Option<Redacted.Redacted<string>>
+  readonly cloudSyncUrl: Option.Option<string>
+  readonly cloudSyncToken: Option.Option<Redacted.Redacted<string>>
+  /** @deprecated Compatibility alias for `cloudSyncUrl` */
   readonly convexUrl: Option.Option<string>
+  /** @deprecated Compatibility alias for `cloudSyncToken` */
   readonly convexDeployKey: Option.Option<Redacted.Redacted<string>>
   readonly rawWorkerBin: string
   readonly explicitWorkerEngine: string
@@ -73,8 +77,12 @@ export const sandboxBridgeConfig: Config.Config<SandboxBridgeConfig> = Config.al
   previewUid: optInt("OA_PREVIEW_UID"),
   previewGid: optInt("OA_PREVIEW_GID"),
   bridgeToken: optRedacted("OA_SANDBOX_BRIDGE_TOKEN"),
+  apiUrlPrimary: optString("OA_API_URL"),
+  cloudSyncUrlPrimary: optString("OA_CLOUD_SYNC_URL"),
   convexUrlPrimary: optString("CONVEX_URL"),
   convexUrlFallback: optString("OA_CONVEX_URL"),
+  cloudSyncTokenPrimary: optRedacted("OA_CLOUD_SYNC_TOKEN"),
+  cloudSyncTokenFallback: optRedacted("OA_SYNC_INTERNAL_SECRET"),
   convexDeployKey: optRedacted("CONVEX_DEPLOY_KEY"),
   rawWorkerBin: optString("OA_WORKER_BIN"),
   explicitWorkerEngine: optString("OA_SANDBOX_WORKER_ENGINE"),
@@ -101,9 +109,19 @@ export const sandboxBridgeConfig: Config.Config<SandboxBridgeConfig> = Config.al
   controlPlaneOrigin: optString("OA_CONTROL_PLANE_ORIGIN")
 }).pipe(
   Config.map((raw): SandboxBridgeConfig => {
-    const convexUrlOpt = Option.orElse(raw.convexUrlPrimary, () => raw.convexUrlFallback).pipe(
-      Option.map((u) => u.replace(/\/+$/, ""))
+    const cloudSyncTokenOpt = Option.orElse(raw.cloudSyncTokenPrimary, () =>
+      Option.orElse(raw.cloudSyncTokenFallback, () => raw.convexDeployKey)
     )
+    const explicitSyncUrlOpt = Option.orElse(raw.cloudSyncUrlPrimary, () =>
+      Option.orElse(raw.apiUrlPrimary, () =>
+        Option.orElse(raw.convexUrlFallback, () => raw.convexUrlPrimary)
+      )
+    ).pipe(Option.map((u) => u.replace(/\/+$/, "")))
+    const resolvedSyncUrlOpt = Option.isSome(explicitSyncUrlOpt)
+      ? explicitSyncUrlOpt
+      : Option.isSome(cloudSyncTokenOpt)
+        ? Option.some("https://openagents.com")
+        : Option.none()
     return {
       port: Option.getOrElse(
         Option.orElse(raw.portPrimary, () => raw.portFallback),
@@ -113,8 +131,10 @@ export const sandboxBridgeConfig: Config.Config<SandboxBridgeConfig> = Config.al
       previewUid: raw.previewUid,
       previewGid: raw.previewGid,
       bridgeToken: raw.bridgeToken,
-      convexUrl: convexUrlOpt,
-      convexDeployKey: raw.convexDeployKey,
+      cloudSyncUrl: resolvedSyncUrlOpt,
+      cloudSyncToken: cloudSyncTokenOpt,
+      convexUrl: resolvedSyncUrlOpt,
+      convexDeployKey: cloudSyncTokenOpt,
       rawWorkerBin: Option.getOrElse(raw.rawWorkerBin, () => ""),
       explicitWorkerEngine: Option.getOrElse(raw.explicitWorkerEngine, () => "").toLowerCase(),
       opencodeWorkerCli: raw.opencodeWorkerCli,

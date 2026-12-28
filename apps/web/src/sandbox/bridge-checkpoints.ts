@@ -23,9 +23,9 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { CHECKPOINT_BASELINE_TURN } from "@openagentsinc/shared/workspace-core.ts"
 import {
-  canUseConvexForAccount,
+  canUseCloudSyncForAccount,
   CHECKPOINT_DEBOUNCE_MS,
-  convexBridge,
+  cloudSyncBridge,
   DEFAULT_CALLBACK_URL,
   resolveControlPlaneOrigin,
   runExecEffect,
@@ -241,10 +241,10 @@ export const sendWorkspaceCheckpointEffect = (
       if (live.checkpointing) return false
     }
     if (live.accountId.length === 0 || live.currentTurnId.length === 0) return false
-    const useConvex = canUseConvexForAccount(live.accountId) && convexBridge !== null
+    const useCloudSync = canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge !== null
     const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
     if (
-      !useConvex &&
+      !useCloudSync &&
       live.callbackUrl.length === 0 &&
       DEFAULT_CALLBACK_URL.length === 0 &&
       !cpOrigin
@@ -256,10 +256,10 @@ export const sendWorkspaceCheckpointEffect = (
       const checkpoint = yield* captureWorkspaceCheckpointEffect(live, reason)
       live.dirtySinceCheckpoint = false
       if (checkpoint.repos.length === 0 && reason === "periodic") return true
-      if (useConvex && convexBridge) {
+      if (useCloudSync && cloudSyncBridge) {
         yield* Effect.tryPromise({
           try: () =>
-            convexBridge!.updateTurnCheckpoint({
+            cloudSyncBridge!.updateTurnCheckpoint({
               accountId: live.accountId,
               turnId: live.currentTurnId,
               workspace: checkpoint
@@ -321,7 +321,7 @@ export const cancelWorkspaceCheckpointTimer = (live: LiveSandboxWorker): void =>
 export const scheduleWorkspaceCheckpoint = (live: LiveSandboxWorker) => {
   if (live.shuttingDown || !live.running) return
   if (live.accountId.length === 0) return
-  if (!canUseConvexForAccount(live.accountId) && live.callbackUrl.length === 0) return
+  if (!canUseCloudSyncForAccount(live.accountId) && live.callbackUrl.length === 0) return
   live.dirtySinceCheckpoint = true
   if (live.checkpointTimer !== null) return
   live.checkpointTimer = sandboxRuntime.runFork(
@@ -385,8 +385,8 @@ export const enqueueTurnGitCheckpoint = (
           ...(r.deletions !== undefined ? { deletions: r.deletions } : {})
         }))
       }
-      if (canUseConvexForAccount(live.accountId) && convexBridge) {
-        await convexBridge.saveTurnGitCheckpoint({
+      if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
+        await cloudSyncBridge.saveTurnGitCheckpoint({
           accountId: live.accountId,
           turnId,
           checkpointRef: captured.ref,

@@ -34,8 +34,8 @@ import {
   bridgeLogError,
   bridgeLogWarning,
   broadcastLine,
-  canUseConvexForAccount,
-  convexBridge,
+  canUseCloudSyncForAccount,
+  cloudSyncBridge,
   fetchBridgeWithTimeoutEffect,
   isBridgePersisting,
   MAX_HISTORY_ENTRIES,
@@ -53,10 +53,10 @@ import type {
   PersistBatchItem
 } from "./bridge-types.ts"
 import {
-  CONVEX_INLINE_EVENT_CAP_BYTES,
-  ConvexBridgeError,
+  CLOUD_SYNC_INLINE_EVENT_CAP_BYTES,
+  CloudSyncBridgeError,
   splitUtf8ByCap
-} from "./convex-client.ts"
+} from "./cloud-sync-client.ts"
 
 export const parsePermitOptions = (v: unknown): Array<string> => {
   let list: unknown = v
@@ -520,7 +520,7 @@ export const computePersistFlushDelayMs = (
   return PERSIST_DEBOUNCE_MS
 }
 
-export const flushPersistBatchToConvex = async (
+export const flushPersistBatchToCloudSync = async (
   live: LiveSandboxWorker,
   batch: Array<PersistBatchItem>
 ): Promise<{
@@ -528,7 +528,7 @@ export const flushPersistBatchToConvex = async (
   readonly lastEventId: number
   readonly error?: unknown
 }> => {
-  if (!convexBridge) {
+  if (!cloudSyncBridge) {
     return { remaining: batch, lastEventId: live.lastPersistedEventId }
   }
   let lastEventId = live.lastPersistedEventId
@@ -536,14 +536,14 @@ export const flushPersistBatchToConvex = async (
     const item = batch[i]!
     try {
       if (item.title && item.title.length > 0) {
-        await convexBridge
+        await cloudSyncBridge
           .updateConversationMeta({
             accountId: item.accountId,
             externalId: live.sessionId,
             title: item.title
           })
           .catch((err) => {
-            recordNonFatalError("bridge-persistence", err, "convex.updateConversationMeta")
+            recordNonFatalError("bridge-persistence", err, "cloudSync.updateConversationMeta")
           })
       }
       if (item.event) {
@@ -556,9 +556,9 @@ export const flushPersistBatchToConvex = async (
           }
           const deltaText = asString(ev["text"])
           const startSeq = live.convexDeltaSeq + 1
-          const chunkCount = splitUtf8ByCap(deltaText, CONVEX_INLINE_EVENT_CAP_BYTES).length
+          const chunkCount = splitUtf8ByCap(deltaText, CLOUD_SYNC_INLINE_EVENT_CAP_BYTES).length
           live.convexDeltaSeq += chunkCount
-          await convexBridge.appendStreamDelta({
+          await cloudSyncBridge.appendStreamDelta({
             accountId: item.accountId,
             conversationId: live.sessionId,
             turnId: item.turnId,
@@ -580,7 +580,7 @@ export const flushPersistBatchToConvex = async (
             (live.hasUncompactedConvexDeltas ||
               (isTerminalKind && live.convexDeltaTurnId === item.turnId))
           ) {
-            const compacted = await convexBridge.compactStreamDeltas({
+            const compacted = await cloudSyncBridge.compactStreamDeltas({
               accountId: item.accountId,
               conversationId: live.sessionId,
               turnId: item.turnId,
@@ -612,7 +612,7 @@ export const flushPersistBatchToConvex = async (
                     )
                   )
                 : 0
-          const doc = await convexBridge.appendTurnEvent({
+          const doc = await cloudSyncBridge.appendTurnEvent({
             accountId: item.accountId,
             conversationId: live.sessionId,
             turnId: item.turnId,
@@ -663,9 +663,9 @@ export const flushPersistBatchToConvex = async (
         entry.persistedEventId = lastEventId > 0 ? lastEventId : 1
       }
     } catch (err) {
-      if (err instanceof ConvexBridgeError && !err.retryable) {
+      if (err instanceof CloudSyncBridgeError && !err.retryable) {
         bridgeLogError(
-          `[bridge] convex persist rejected (${err.status}) session=${live.sessionId} path=${err.path}: ${err.message.slice(0, 200)}`
+          `[bridge] cloud-sync persist rejected (${err.status}) session=${live.sessionId} path=${err.path}: ${err.message.slice(0, 200)}`
         )
         continue
       }
@@ -674,6 +674,8 @@ export const flushPersistBatchToConvex = async (
   }
   return { remaining: [], lastEventId }
 }
+
+export const flushPersistBatchToConvex = flushPersistBatchToCloudSync
 
 const activeFlushFibers = new WeakMap<LiveSandboxWorker, Fiber.Fiber<void, never>>()
 
@@ -763,8 +765,8 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
   const lastSeq = batch[batch.length - 1]!.seq
   const operation = `sbx_${BRIDGE_BOOT_ID}_${head.turnId}_${firstSeq}_${lastSeq}`
 
-  if (canUseConvexForAccount(head.accountId)) {
-    const result = await flushPersistBatchToConvex(live, batch)
+  if (canUseCloudSyncForAccount(head.accountId)) {
+    const result = await flushPersistBatchToCloudSync(live, batch)
     if (result.lastEventId > live.lastPersistedEventId) {
       live.lastPersistedEventId = result.lastEventId
     }
@@ -1008,7 +1010,7 @@ export const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string)
       typeof tail.event["text"] === "string" &&
       typeof parsed.event?.["text"] === "string" &&
       Buffer.byteLength(tail.event["text"], "utf8") + Buffer.byteLength(parsed.event["text"], "utf8") <=
-        CONVEX_INLINE_EVENT_CAP_BYTES
+        CLOUD_SYNC_INLINE_EVENT_CAP_BYTES
     ) {
       tail.event["text"] = `${tail.event["text"]}${parsed.event["text"]}`
       tail.historyEntries.push(entry)
@@ -1182,7 +1184,7 @@ export const recordCanonicalNativeEvent = (
       typeof canonicalPayload["text"] === "string" &&
       Buffer.byteLength(tail.event["text"], "utf8") +
         Buffer.byteLength(canonicalPayload["text"], "utf8") <=
-        CONVEX_INLINE_EVENT_CAP_BYTES
+        CLOUD_SYNC_INLINE_EVENT_CAP_BYTES
     ) {
       tail.event["text"] = `${tail.event["text"]}${canonicalPayload["text"]}`
       tail.historyEntries.push(...historyEntries)

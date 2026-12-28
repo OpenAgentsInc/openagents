@@ -1,21 +1,38 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import http from "node:http"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { assert, describe, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
 import {
-  buildConvexAuthHeader,
-  CONVEX_CHECKPOINT_INLINE_CAP_BYTES,
-  CONVEX_INLINE_EVENT_CAP_BYTES,
-  ConvexBridgeError,
-  createSandboxConvexClient,
+  attachEffuseWebSocketServer,
+  createBroadcastHub,
+  createChannelRegistry,
+  createLiveQueryEngine,
+  createLiveQueryInvalidator,
+  createLiveQueryRegistry,
+  ensureLiveQueryInternalChannelRegistered,
+  LiveQuery
+} from "@openagentsinc/effuse/server"
+import {
+  buildCloudSyncAuthHeader,
+  CLOUD_SYNC_CHECKPOINT_INLINE_CAP_BYTES,
+  CLOUD_SYNC_DESKTOP_STDOUT_INLINE_CAP_BYTES,
+  CLOUD_SYNC_INLINE_EVENT_CAP_BYTES,
+  CloudSyncBridgeError,
+  conversationStreamChannel,
+  createSandboxCloudSyncClient,
+  DEFAULT_CLOUD_SYNC_ORIGIN,
+  DEFAULT_STREAM_DELTA_DEBOUNCE_MS,
+  IDEMPOTENCY_KEY_HEADER,
   StreamDeltaBatcher,
+  toEffuseWebSocketUrl,
   utf8ByteLength,
-  type ConvexDesktopExecDoc,
-  type ConvexWsClientLike
-} from "../sandbox/convex-client.ts"
+  type CloudSyncDesktopExecDoc
+} from "../sandbox/cloud-sync-client.ts"
 import type { WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 
 const getFreePort = (): Promise<number> =>
@@ -44,7 +61,11 @@ const waitForHealth = async (url: string, headers: Record<string, string>, timeo
   throw new Error(`Timed out waiting for ${url}`)
 }
 
-const waitUntil = async (predicate: () => boolean, timeoutMs = 10_000, stepMs = 40): Promise<void> => {
+const waitUntil = async (
+  predicate: () => boolean,
+  timeoutMs = 10_000,
+  stepMs = 40
+): Promise<void> => {
   const deadline = Date.now() + timeoutMs
   // arch-allow-timer: live sandbox bridge subprocess event poll
   while (Date.now() < deadline) {
@@ -54,21 +75,65 @@ const waitUntil = async (predicate: () => boolean, timeoutMs = 10_000, stepMs = 
   throw new Error("Timed out waiting for condition")
 }
 
-interface RecordedConvexCall {
-  readonly endpoint: string
+interface RecordedSyncCall {
+  readonly endpoint: "query" | "mutate"
   readonly path: string
   readonly args: Record<string, unknown>
+  readonly actingAs: string | undefined
   readonly authHeader: string
+  readonly idempotencyKey: string
 }
 
-const createMockConvexServer = async () => {
-  const calls: Array<RecordedConvexCall> = []
-  const blobs = new Map<string, { readonly contentType: string; readonly bytes: Buffer }>()
+const createMockEffuseSyncServer = async (opts: {
+  readonly uploadMode?: "presigned_put" | "legacy_post" | undefined
+} = {}) => {
+  const uploadMode = opts.uploadMode ?? "presigned_put"
+  const calls: Array<RecordedSyncCall> = []
+  const blobs = new Map<
+    string,
+    { readonly contentType: string; readonly bytes: Buffer; readonly method: string }
+  >()
+  const execDocs = new Map<string, CloudSyncDesktopExecDoc>()
+  let pendingDesktopExecs: Array<Record<string, unknown>> = []
   let blobSeq = 0
   let eventSeq = 0
   let recoverableTurns: Array<Record<string, unknown>> = []
   const claimedTurns = new Set<string>()
   let port = 0
+
+  const hub = createBroadcastHub({ registry: createChannelRegistry() })
+  ensureLiveQueryInternalChannelRegistered(hub)
+  await Effect.runPromise(Effect.ignore(hub.startBackplane()))
+  const invalidator = createLiveQueryInvalidator(hub)
+
+  const watchExecDef = LiveQuery.define({
+    name: "desktop:watchExec",
+    argsSchema: Schema.Struct({
+      execId: Schema.String,
+      accountId: Schema.optional(Schema.String)
+    }),
+    resultSchema: Schema.Unknown,
+    topics: (args) => [`desktop:exec:${args.execId}`],
+    authorize: () => true,
+    run: (args) => Effect.succeed(execDocs.get(args.execId) ?? null)
+  })
+
+  const pendingExecsDef = LiveQuery.define({
+    name: "desktop:pendingExecs",
+    argsSchema: Schema.Struct({
+      hostId: Schema.String,
+      accountId: Schema.optional(Schema.String)
+    }),
+    resultSchema: Schema.Unknown,
+    topics: (args) => [`desktop:pending:${args.hostId}`],
+    authorize: () => true,
+    run: () => Effect.succeed(pendingDesktopExecs)
+  })
+
+  const liveQueryEngine = createLiveQueryEngine({
+    hub,
+    registry: createLiveQueryRegistry([watchExecDef, pendingExecsDef])
+  })
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://127.0.0.1:${port}`)
@@ -76,11 +141,24 @@ const createMockConvexServer = async () => {
     for await (const c of req) chunks.push(Buffer.from(c))
     const rawBody = Buffer.concat(chunks)
 
-    if (req.method === "POST" && url.pathname.startsWith("/upload/")) {
-      const id = `kg2storage_${++blobSeq}`
+    if (req.method === "PUT" && url.pathname.startsWith("/_effuse/storage/upload/")) {
+      const id = url.pathname.slice("/_effuse/storage/upload/".length)
       blobs.set(id, {
         contentType: String(req.headers["content-type"] || "application/octet-stream"),
-        bytes: rawBody
+        bytes: rawBody,
+        method: "PUT"
+      })
+      res.writeHead(200)
+      res.end()
+      return
+    }
+
+    if (req.method === "POST" && url.pathname.startsWith("/upload/")) {
+      const id = `blob_post_${++blobSeq}`
+      blobs.set(id, {
+        contentType: String(req.headers["content-type"] || "application/octet-stream"),
+        bytes: rawBody,
+        method: "POST"
       })
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ storageId: id }))
@@ -100,17 +178,37 @@ const createMockConvexServer = async () => {
       return
     }
 
-    if (req.method === "POST" && (url.pathname === "/api/query" || url.pathname === "/api/mutation")) {
-      const endpoint = url.pathname.slice("/api/".length)
+    if (req.method === "POST" && url.pathname === "/api/auth/sync-token") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          token: "oa3e_test_sync_token",
+          expiresAtMs: Date.now() + 600_000,
+          syncUrl: `http://127.0.0.1:${port}`,
+          accountId: "acct_dhb_live",
+          sid: "sid_dhb_live"
+        })
+      )
+      return
+    }
+
+    if (
+      req.method === "POST" &&
+      (url.pathname === "/api/sync/query" || url.pathname === "/api/sync/mutate")
+    ) {
+      const endpoint = url.pathname.endsWith("/mutate") ? "mutate" : "query"
       const body = JSON.parse(rawBody.toString("utf8")) as {
         path: string
         args: Record<string, unknown>
+        actingAs?: string | undefined
       }
       calls.push({
         endpoint,
         path: body.path,
         args: body.args ?? {},
-        authHeader: String(req.headers.authorization || "")
+        actingAs: body.actingAs,
+        authHeader: String(req.headers.authorization || ""),
+        idempotencyKey: String(req.headers["idempotency-key"] || "")
       })
 
       const ok = (value: unknown) => {
@@ -119,9 +217,21 @@ const createMockConvexServer = async () => {
       }
 
       switch (body.path) {
-        case "events:generateUploadUrl":
-          ok(`http://127.0.0.1:${port}/upload/${blobSeq + 1}`)
+        case "events:generateUploadUrl": {
+          if (uploadMode === "presigned_put") {
+            const id = `blob_put_${++blobSeq}`
+            ok({
+              url: `http://127.0.0.1:${port}/_effuse/storage/upload/${id}`,
+              method: "PUT",
+              headers: { "x-effuse-storage-disk": "local" },
+              storageId: id,
+              expiresAtIso: new Date(Date.now() + 300_000).toISOString()
+            })
+          } else {
+            ok(`http://127.0.0.1:${port}/upload/${blobSeq + 1}`)
+          }
           return
+        }
         case "events:getBlobUrl": {
           const storageId = String(body.args["storageId"] || "")
           ok(blobs.has(storageId) ? `http://127.0.0.1:${port}/blob/${storageId}` : null)
@@ -129,7 +239,11 @@ const createMockConvexServer = async () => {
         }
         case "conversations:ensure":
         case "conversations:updateMeta":
-          ok({ externalId: body.args["externalId"] ?? "conv_1", title: body.args["title"] ?? "Chat" })
+          ok({
+            externalId: body.args["externalId"] ?? "conv_effuse_1",
+            title: body.args["title"] ?? "Chat",
+            updatedMs: Date.now()
+          })
           return
         case "turns:recordStart":
           ok({ turnId: body.args["turnId"], state: 1 })
@@ -189,7 +303,47 @@ const createMockConvexServer = async () => {
           return
         }
         case "desktop:listHosts":
-          ok([])
+          ok([
+            {
+              host: {
+                hostId: "host_1",
+                label: "Mac Studio",
+                hostname: "mac.local",
+                platform: "darwin",
+                arch: "arm64",
+                generation: 1,
+                epoch: 1,
+                workspaceRoots: ["/work"],
+                capabilities: ["terminal"],
+                lastSeenMs: Date.now(),
+                updatedMs: Date.now()
+              },
+              online: true,
+              activeGrants: []
+            }
+          ])
+          return
+        case "desktop:registerHost":
+          ok({ hostId: body.args["hostId"], epoch: 1 })
+          return
+        case "desktop:issueGrant":
+          ok({ grantId: "grt_effuse_1", epoch: 1 })
+          return
+        case "desktop:heartbeatHost":
+          ok({ epoch: 1 })
+          return
+        case "desktop:claimExec": {
+          const eid = String(body.args["execId"] || "")
+          const found = pendingDesktopExecs.find((e) => e["execId"] === eid) ?? null
+          pendingDesktopExecs = pendingDesktopExecs.filter((e) => e["execId"] !== eid)
+          ok(found)
+          return
+        }
+        case "desktop:completeExec":
+          ok({ ok: true })
+          return
+        case "desktop:revokeHost":
+          ok({ revoked: true, hostId: body.args["hostId"] })
           return
         default:
           ok(null)
@@ -201,54 +355,79 @@ const createMockConvexServer = async () => {
     res.end("not found")
   })
 
+  let attachedWs = attachEffuseWebSocketServer({
+    server,
+    hub,
+    liveQueryEngine,
+    path: "/_effuse/ws"
+  })
+
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
   port = (server.address() as { port: number }).port
 
   return {
     url: `http://127.0.0.1:${port}`,
+    wsUrl: `ws://127.0.0.1:${port}/_effuse/ws`,
     calls,
     blobs,
+    activeWsCount: () => attachedWs.activeConnectionCount(),
+    dropActiveWebSockets: async (code = 1001, reason = "rolling deploy") => {
+      await attachedWs.closeAll(code, reason)
+      attachedWs = attachEffuseWebSocketServer({
+        server,
+        hub,
+        liveQueryEngine,
+        path: "/_effuse/ws"
+      })
+    },
     setRecoverableTurns: (turns: Array<Record<string, unknown>>) => {
       recoverableTurns = turns
     },
     seedBlob: (id: string, content: string, contentType = "application/json") => {
-      blobs.set(id, { contentType, bytes: Buffer.from(content, "utf8") })
+      blobs.set(id, { contentType, bytes: Buffer.from(content, "utf8"), method: "SEED" })
     },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    publishExecDoc: async (doc: CloudSyncDesktopExecDoc) => {
+      execDocs.set(doc.execId, doc)
+      await Effect.runPromise(invalidator.invalidateTopics([`desktop:exec:${doc.execId}`]))
+    },
+    publishPendingExecs: async (hostId: string, items: Array<Record<string, unknown>>) => {
+      pendingDesktopExecs = items
+      await Effect.runPromise(invalidator.invalidateTopics([`desktop:pending:${hostId}`]))
+    },
+    close: async () => {
+      await attachedWs.closeAll(1000, "test done")
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   }
 }
 
-describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
-  it("constructs admin, acting-as admin, and bearer JWT Convex authorization headers accurately", () => {
+describe("EC-M3b (#15136): Sandbox Cloud Sync Bridge & Standalone Effuse CLI Relays", () => {
+  it("resolves Effuse endpoints, Bearer headers, and /_effuse/ws URLs with zero legacy hostnames", () => {
+    assert.strictEqual(DEFAULT_CLOUD_SYNC_ORIGIN, "https://openagents.com")
+    assert.strictEqual(DEFAULT_STREAM_DELTA_DEBOUNCE_MS, 250)
     assert.strictEqual(
-      buildConvexAuthHeader({ adminKey: "prod:secret_key" }),
-      "Convex prod:secret_key"
+      conversationStreamChannel("conv_abc"),
+      "conversations.conv_abc.stream"
     )
-
-    const actingAs = buildConvexAuthHeader(
-      { adminKey: "prod:secret_key" },
-      "acct_alice_42"
-    )
-    assert.isDefined(actingAs)
-    assert.isTrue(actingAs!.startsWith("Convex prod:secret_key:"))
-    const b64Part = actingAs!.slice("Convex prod:secret_key:".length)
-    const decoded = JSON.parse(Buffer.from(b64Part, "base64").toString("utf8")) as {
-      subject: string
-      issuer: string
-      tokenIdentifier: string
-      sid: string
-      trust: string
-    }
-    assert.strictEqual(decoded.subject, "acct_alice_42")
-    assert.strictEqual(decoded.issuer, "https://openagents.com")
-    assert.strictEqual(decoded.tokenIdentifier, "https://openagents.com|acct_alice_42")
-    assert.strictEqual(decoded.sid, "")
-    assert.strictEqual(decoded.trust, "L1")
-
     assert.strictEqual(
-      buildConvexAuthHeader({ bearerToken: "eyJhbGciOiJSUzI1NiJ9.payload.sig" }),
-      "Bearer eyJhbGciOiJSUzI1NiJ9.payload.sig"
+      toEffuseWebSocketUrl("https://openagents.com"),
+      "wss://openagents.com/_effuse/ws"
     )
+    assert.strictEqual(
+      toEffuseWebSocketUrl("http://127.0.0.1:5179/"),
+      "ws://127.0.0.1:5179/_effuse/ws"
+    )
+    assert.strictEqual(
+      buildCloudSyncAuthHeader({ bearerToken: "pss1.oa3e_token" }),
+      "Bearer pss1.oa3e_token"
+    )
+    assert.strictEqual(
+      buildCloudSyncAuthHeader({ adminKey: "sbx_sync_secret" }, "acct_alice_42"),
+      "Bearer sbx_sync_secret"
+    )
+    const defaultClient = createSandboxCloudSyncClient({ bearerToken: "pss1.tok" })
+    assert.strictEqual(defaultClient.baseUrl, "https://openagents.com")
+    void defaultClient.dispose()
   })
 
   it("batches rapid stream deltas at 250ms cadence via StreamDeltaBatcher with monotonic deltaSeq", async () => {
@@ -280,7 +459,6 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
       debounceMs: 60
     })
 
-    // Rapid per-token pushes coalesce in memory (0 calls immediately)
     batcher.push("thinking_delta", "Inspecting ")
     batcher.push("thinking_delta", "files...")
     batcher.push("text_delta", "Hello ")
@@ -303,7 +481,6 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
     })
     assert.strictEqual(batcher.flushedCount, 2)
 
-    // Explicit flush drains immediately without waiting for timer
     batcher.push("text_delta", " Done.")
     await batcher.flush()
     assert.strictEqual(received.length, 3)
@@ -312,12 +489,12 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
     batcher.dispose()
   })
 
-  it("offloads >128 KiB tool_result outputs and >64 KiB workspace checkpoints to Convex File Storage", async () => {
-    const mock = await createMockConvexServer()
+  it("offloads >128 KiB event payloads and >64 KiB workspace checkpoints via Storage.temporaryUploadUrl presigned PUT", async () => {
+    const mock = await createMockEffuseSyncServer({ uploadMode: "presigned_put" })
     try {
-      const client = createSandboxConvexClient({
-        convexUrl: mock.url,
-        adminKey: "admin_key_test"
+      const client = createSandboxCloudSyncClient({
+        baseUrl: mock.url,
+        adminKey: "sync_secret_test"
       })
 
       // 1. Small tool_result stays inline (no upload)
@@ -332,8 +509,8 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
       })
       assert.strictEqual(mock.blobs.size, 0)
 
-      // 2. >128 KiB tool_result offloads to Convex File Storage
-      const hugeOutput = "A".repeat(CONVEX_INLINE_EVENT_CAP_BYTES + 10_000)
+      // 2. >128 KiB tool_result offloads via presigned PUT
+      const hugeOutput = "A".repeat(CLOUD_SYNC_INLINE_EVENT_CAP_BYTES + 10_000)
       const evDoc = await client.appendTurnEvent({
         accountId: "acct_offload",
         conversationId: "conv_1",
@@ -347,10 +524,9 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
       assert.isDefined(evDoc.blobStorageId)
       assert.strictEqual(evDoc.blobByteLength, utf8ByteLength(hugeOutput))
       assert.isBelow(utf8ByteLength(evDoc.text), 8 * 1024)
-      assert.strictEqual(
-        mock.blobs.get(evDoc.blobStorageId!)!.bytes.toString("utf8"),
-        hugeOutput
-      )
+      const uploadedEventBlob = mock.blobs.get(evDoc.blobStorageId!)!
+      assert.strictEqual(uploadedEventBlob.method, "PUT")
+      assert.strictEqual(uploadedEventBlob.bytes.toString("utf8"), hugeOutput)
 
       // 3. Small workspace checkpoint (<= 64 KiB) stays inline
       const smallCkpt: WorkspaceCheckpoint = {
@@ -359,7 +535,7 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
         reason: "periodic",
         repos: [
           {
-            dir: "openagents.com",
+            dir: "openagents",
             branch: "main",
             headSha: "abc123",
             patch: "diff --git a/a.ts b/a.ts\n+ok\n",
@@ -374,15 +550,15 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
       })
       assert.strictEqual(mock.blobs.size, 1)
 
-      // 4. Oversized workspace checkpoint (> 64 KiB) offloads full JSON to Convex File Storage
-      const bigPatch = `+${"X".repeat(CONVEX_CHECKPOINT_INLINE_CAP_BYTES + 8_192)}\n`
+      // 4. Oversized workspace checkpoint (> 64 KiB) offloads full JSON via presigned PUT
+      const bigPatch = `+${"X".repeat(CLOUD_SYNC_CHECKPOINT_INLINE_CAP_BYTES + 8_192)}\n`
       const bigCkpt: WorkspaceCheckpoint = {
         version: 1,
         capturedAtMs: Date.now(),
         reason: "shutdown",
         repos: [
           {
-            dir: "openagents.com",
+            dir: "openagents",
             branch: "main",
             headSha: "def456",
             patch: bigPatch,
@@ -397,29 +573,51 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
       })
       assert.strictEqual(mock.blobs.size, 2)
       assert.isDefined(ckptDoc.checkpointStorageId)
-      const storedCkptRaw = mock.blobs.get(ckptDoc.checkpointStorageId!)!.bytes.toString("utf8")
-      const storedCkpt = JSON.parse(storedCkptRaw) as WorkspaceCheckpoint
+      const storedCkptEntry = mock.blobs.get(ckptDoc.checkpointStorageId!)!
+      assert.strictEqual(storedCkptEntry.method, "PUT")
+      const storedCkpt = JSON.parse(storedCkptEntry.bytes.toString("utf8")) as WorkspaceCheckpoint
       assert.strictEqual(storedCkpt.repos[0]!.patch, bigPatch)
       assert.strictEqual(storedCkpt.repos[0]!.untrackedFiles[0]!.path, "src/new.ts")
-      // Inline summary on turn row stays compact (< 1 KiB)
       assert.isBelow(utf8ByteLength(JSON.stringify(ckptDoc.snapshot.workspace)), 1024)
+
+      await client.dispose()
     } finally {
       await mock.close()
     }
   })
 
-  it("retries transient 503/429 errors, fails fast on 401, and auto-ensures missing conversation", async () => {
-    let attempts = 0
+  it("preserves Idempotency-Key across 502/503 retries, tolerates { data } responses, fails fast on 401, and auto-ensures missing conversation", async () => {
+    let queryAttempts = 0
+    let mutateAttempts = 0
+    const mutateIdempotencyKeys: Array<string> = []
     const pathsSeen: Array<string> = []
-    const mockFetch: typeof fetch = async (_input, init) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { path: string }
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        path: string
+        actingAs?: string
+      }
+      const headersObj = (init?.headers ?? {}) as Record<string, string>
       pathsSeen.push(body.path)
 
       if (body.path === "turns:listRecoverableInternal") {
-        attempts += 1
-        if (attempts === 1) return new Response("overloaded", { status: 503 })
-        if (attempts === 2) return new Response("rate limited", { status: 429 })
-        return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 })
+        assert.isTrue(reqUrl.endsWith("/api/sync/query"))
+        queryAttempts += 1
+        if (queryAttempts === 1) return new Response("bad gateway", { status: 502 })
+        if (queryAttempts === 2) return new Response("rate limited", { status: 429 })
+        // Direct { data } response shape
+        return new Response(JSON.stringify({ data: [] }), { status: 200 })
+      }
+      if (body.path === "conversations:updateMeta") {
+        assert.isTrue(reqUrl.endsWith("/api/sync/mutate"))
+        assert.strictEqual(body.actingAs, "acct_idem")
+        mutateIdempotencyKeys.push(String(headersObj[IDEMPOTENCY_KEY_HEADER] || ""))
+        mutateAttempts += 1
+        if (mutateAttempts < 3) return new Response("service unavailable", { status: 503 })
+        return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+          status: 200
+        })
       }
       if (body.path === "accounts:me") {
         return new Response("unauthorized", { status: 401 })
@@ -433,7 +631,7 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
               errorMessage: "EventConversationNotFoundError",
               errorData: { _tag: "EventConversationNotFoundError", conversationId: "conv_missing" }
             }),
-            { status: 560 }
+            { status: 404 }
           )
         }
         return new Response(
@@ -442,37 +640,46 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
         )
       }
       if (body.path === "conversations:ensure") {
-        return new Response(JSON.stringify({ status: "success", value: { externalId: "conv_missing" } }), {
-          status: 200
-        })
+        return new Response(
+          JSON.stringify({ status: "success", value: { externalId: "conv_missing" } }),
+          { status: 200 }
+        )
       }
       return new Response("not found", { status: 404 })
     }
 
-    const client = createSandboxConvexClient({
-      convexUrl: "https://convex.test",
-      adminKey: "admin_k",
+    const client = createSandboxCloudSyncClient({
+      baseUrl: "https://openagents.test",
+      adminKey: "sync_k",
       fetchImpl: mockFetch,
       maxRetries: 3,
       baseRetryDelayMs: 10
     })
 
-    // Retries 503 + 429 and succeeds on 3rd attempt
     const turns = await client.listRecoverableTurns()
     assert.deepStrictEqual(turns, [])
-    assert.strictEqual(attempts, 3)
+    assert.strictEqual(queryAttempts, 3)
 
-    // Fails immediately without retrying on 401
+    await client.updateConversationMeta({
+      accountId: "acct_idem",
+      externalId: "conv_idem",
+      title: "Idempotent Title"
+    })
+    assert.strictEqual(mutateAttempts, 3)
+    assert.strictEqual(mutateIdempotencyKeys.length, 3)
+    assert.isAbove(mutateIdempotencyKeys[0]!.length, 8)
+    assert.strictEqual(mutateIdempotencyKeys[1], mutateIdempotencyKeys[0])
+    assert.strictEqual(mutateIdempotencyKeys[2], mutateIdempotencyKeys[0])
+
     let got401 = false
     try {
       await client.query("accounts:me", {}, { accountId: "acct_1" })
     } catch (err) {
-      got401 = err instanceof ConvexBridgeError && err.status === 401 && !err.retryable
+      got401 = err instanceof CloudSyncBridgeError && err.status === 401 && !err.retryable
     }
     assert.isTrue(got401)
     assert.strictEqual(pathsSeen.filter((p) => p === "accounts:me").length, 1)
 
-    // Auto-ensures missing conversation on EventConversationNotFoundError
     const ev = await client.appendTurnEvent({
       accountId: "acct_1",
       conversationId: "conv_missing",
@@ -482,54 +689,59 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
     })
     assert.strictEqual(ev.sequence, 1)
     assert.include(pathsSeen, "conversations:ensure")
+    await client.dispose()
   })
 
-  it("wakes up immediately on reactive watchExecResult completion and downloads stdoutStorageId", async () => {
-    const mock = await createMockConvexServer()
-    mock.seedBlob("kg2_big_stdout", "FULL_OFFLOADED_OUTPUT_FROM_DESKTOP\n", "text/plain")
-
-    let wsClosed = false
-    let unsubCalled = false
-    let authCalledWithAdmin = false
-    const pushUpdateRef: { fn: ((val: unknown) => void) | null } = { fn: null }
-
-    const fakeWsClient: ConvexWsClientLike = {
-      setAuth: () => {},
-      setAdminAuth: (token, identity) => {
-        authCalledWithAdmin = token === "adm_ws" && identity?.["subject"] === "acct_watch"
-      },
-      onUpdate: (_query, _args, callback) => {
-        pushUpdateRef.fn = callback
-        return () => {
-          unsubCalled = true
-        }
-      },
-      close: async () => {
-        wsClosed = true
-      }
-    }
+  it("wakes up immediately over real RFC 6455 /_effuse/ws LiveQuery (0 polling), survives socket drop reconnect, and hydrates >256 KiB stdoutStorageId", async () => {
+    const mock = await createMockEffuseSyncServer()
+    const bigStdout = `${"OUT_LINE_".repeat(32_000)}\n`
+    assert.isAbove(utf8ByteLength(bigStdout), CLOUD_SYNC_DESKTOP_STDOUT_INLINE_CAP_BYTES)
+    mock.seedBlob("blob_big_exec_stdout", bigStdout, "text/plain")
 
     try {
-      const client = createSandboxConvexClient({
-        convexUrl: mock.url,
-        adminKey: "adm_ws",
-        createWsClient: () => fakeWsClient
+      await mock.publishExecDoc({
+        execId: "exe_ws_live_1",
+        accountId: "acct_watch",
+        hostId: "host_1",
+        grantId: "grt_1",
+        epoch: 1,
+        status: "pending",
+        command: "cat big.txt",
+        cwd: "/work",
+        timeoutMs: 10_000,
+        exitCode: null,
+        signal: null,
+        stdout: "",
+        stderr: "",
+        truncated: false,
+        createdMs: Date.now()
       })
 
-      const watchPromise = client.watchExecResult("exe_fast_1", 5_000, {
+      const client = createSandboxCloudSyncClient({
+        baseUrl: mock.url,
+        adminKey: "adm_ws_live",
+        baseRetryDelayMs: 25
+      })
+
+      const watchPromise = client.watchExecResult("exe_ws_live_1", 8_000, {
         accountId: "acct_watch"
       })
 
-      assert.isTrue(authCalledWithAdmin)
-      assert.isNotNull(pushUpdateRef.fn)
+      await waitUntil(() => mock.activeWsCount() === 1, 3_000, 15)
 
-      // Push non-terminal states first (should keep waiting)
-      pushUpdateRef.fn!({ execId: "exe_fast_1", status: "pending" })
-      pushUpdateRef.fn!({ execId: "exe_fast_1", status: "claimed" })
+      // Force server-side 1001 Going Away disconnect -> client reconnects & replays subscription
+      await mock.dropActiveWebSockets(1001, "rolling deploy")
+      await waitUntil(() => mock.activeWsCount() === 1, 4_000, 15)
 
-      // Push terminal completed state with offloaded stdoutStorageId -> instant wakeup!
-      const completedDoc: ConvexDesktopExecDoc = {
-        execId: "exe_fast_1",
+      // Zero HTTP polling occurred during wait (only 0 query calls so far)
+      assert.strictEqual(
+        mock.calls.filter((c) => c.path === "desktop:watchExec").length,
+        0
+      )
+
+      const publishStart = Date.now()
+      await mock.publishExecDoc({
+        execId: "exe_ws_live_1",
         accountId: "acct_watch",
         hostId: "host_1",
         grantId: "grt_1",
@@ -541,28 +753,29 @@ describe("Phase 2B Sandbox Convex Bridge & Reactive Desktop Relay", () => {
         exitCode: 0,
         signal: null,
         stdout: "preview...",
-        stdoutStorageId: "kg2_big_stdout",
+        stdoutStorageId: "blob_big_exec_stdout",
         stderr: "",
         truncated: false,
-        durationMs: 18,
-        createdMs: Date.now()
-      }
-      pushUpdateRef.fn!(completedDoc)
+        durationMs: 14,
+        createdMs: Date.now(),
+        completedMs: Date.now()
+      })
 
       const result = await watchPromise
+      const wakeupElapsedMs = Date.now() - publishStart
       assert.strictEqual(result.status, "completed")
-      assert.strictEqual(result.stdout, "FULL_OFFLOADED_OUTPUT_FROM_DESKTOP\n")
-      assert.isTrue(unsubCalled)
-      assert.isTrue(wsClosed)
+      assert.strictEqual(result.stdout, bigStdout)
+      assert.isBelow(wakeupElapsedMs, 1_500)
+      await client.dispose()
     } finally {
       await mock.close()
     }
   })
 
-  it("drives bridge-server.ts end-to-end in Convex mode: debounced deltas, >128KB offload, compaction, secret isolation, and startup recovery", async () => {
-    const mock = await createMockConvexServer()
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-convex-bridge-e2e-"))
-    const workerScript = path.join(tmpDir, "convex-worker.mjs")
+  it("drives bridge-server.ts E2E under bare node --experimental-strip-types: debounced deltas, >128 KiB PUT offload, compaction, secret scrubbing, and crash recovery", async () => {
+    const mock = await createMockEffuseSyncServer({ uploadMode: "presigned_put" })
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-effuse-bridge-e2e-"))
+    const workerScript = path.join(tmpDir, "effuse-worker.mjs")
     const ws1 = path.join(tmpDir, "ws1")
     const ws2 = path.join(tmpDir, "ws2")
     const cacheDir = path.join(tmpDir, "cache")
@@ -588,22 +801,20 @@ import fs from "node:fs"
 import path from "node:path"
 import readline from "node:readline"
 if (process.argv.includes("--auth")) {
-  process.stdout.write(JSON.stringify({ ready: true, source: "mock", label: "Convex Mock Worker" }) + "\\n")
+  process.stdout.write(JSON.stringify({ ready: true, source: "mock", label: "Effuse Mock Worker" }) + "\\n")
   process.exit(0)
 }
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n")
 emit({ kind: "ready" })
 const rl = readline.createInterface({ input: process.stdin })
-let turn = 0
 rl.on("line", (line) => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
   if (msg.stop) process.exit(0)
   if (typeof msg.task !== "string") return
-  turn += 1
-  const leakedDeployKey = Boolean(process.env.CONVEX_DEPLOY_KEY)
-  const leakedInternalSecret = Boolean(process.env.OA_CONVEX_INTERNAL_SECRET)
-  emit({ kind: "thought", text: "Checking secrets=" + leakedDeployKey + "/" + leakedInternalSecret + ". " })
+  const leakedSyncToken = Boolean(process.env.OA_CLOUD_SYNC_TOKEN)
+  const leakedInternalSecret = Boolean(process.env.OA_SYNC_INTERNAL_SECRET)
+  emit({ kind: "thought", text: "Checking secrets=" + leakedSyncToken + "/" + leakedInternalSecret + ". " })
   emit({ kind: "thought", text: "Running huge command." })
   if (msg.task.includes("[Automatic Continuation after Sandbox Restart")) {
     const restored = fs.readFileSync(path.join(msg.cwd, "demo", "app.txt"), "utf8")
@@ -623,7 +834,7 @@ rl.on("line", (line) => {
 
     const bridgePort = await getFreePort()
     const bridgeBaseUrl = `http://127.0.0.1:${bridgePort}`
-    const bridgeToken = "convex_bridge_tok_123"
+    const bridgeToken = "effuse_bridge_tok_123"
     let bridge1: ChildProcess | null = null
     let bridge2: ChildProcess | null = null
 
@@ -631,16 +842,20 @@ rl.on("line", (line) => {
       const spawnBridge = (workspaceDir: string) =>
         spawn(
           process.execPath,
-          ["--experimental-strip-types", path.resolve("src/sandbox/bridge-server.ts")],
+          [
+            "--conditions=development",
+            "--experimental-strip-types",
+            path.resolve("src/sandbox/bridge-server.ts")
+          ],
           {
             env: {
               ...process.env,
               PORT: String(bridgePort),
               OA_SANDBOX_BRIDGE_HOST: "127.0.0.1",
               OA_SANDBOX_BRIDGE_TOKEN: bridgeToken,
-              CONVEX_URL: mock.url,
-              CONVEX_DEPLOY_KEY: "prod:convex_admin_secret",
-              OA_CONVEX_INTERNAL_SECRET: "internal_secret_must_not_leak",
+              OA_API_URL: mock.url,
+              OA_CLOUD_SYNC_TOKEN: "prod_cloud_sync_secret",
+              OA_SYNC_INTERNAL_SECRET: "internal_secret_must_not_leak",
               OA_WORKER_BIN: workerScript,
               OA_SANDBOX_WORKSPACE: workspaceDir,
               OA_SANDBOX_REPO_CACHE: cacheDir,
@@ -655,9 +870,9 @@ rl.on("line", (line) => {
       const health = await waitForHealth(`${bridgeBaseUrl}/health`, {
         "x-oa-sandbox-token": bridgeToken
       })
-      assert.strictEqual(health["convexEnabled"], true)
+      assert.strictEqual(health["cloudSyncEnabled"], true)
 
-      const turnRes = await fetch(`${bridgeBaseUrl}/sessions/conv_convex_1/turn`, {
+      const turnRes = await fetch(`${bridgeBaseUrl}/sessions/conv_effuse_1/turn`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -665,8 +880,8 @@ rl.on("line", (line) => {
         },
         body: JSON.stringify({
           accountId: "acct_bridge_e2e",
-          turnId: "trn_convex_1",
-          task: "Run convex test",
+          turnId: "trn_effuse_1",
+          task: "Run effuse sync test",
           repos: []
         })
       })
@@ -680,28 +895,28 @@ rl.on("line", (line) => {
         )
       )
 
-      // Verify stream deltas flushed and verified secret isolation (`false/false`)
       const deltaCalls = mock.calls.filter((c) => c.path === "events:appendStreamDelta")
       assert.isTrue(deltaCalls.length >= 1)
       const allDeltaText = deltaCalls.map((c) => String(c.args["text"] || "")).join("")
       assert.include(allDeltaText, "secrets=false/false")
 
-      // Verify >128 KiB tool output was offloaded to Convex File Storage
       const toolResultCall = mock.calls.find(
         (c) => c.path === "events:appendEvent" && c.args["kind"] === "tool_result"
       )
       assert.isDefined(toolResultCall)
       assert.isDefined(toolResultCall!.args["blobStorageId"])
       assert.strictEqual(toolResultCall!.args["blobByteLength"], 140 * 1024)
+      assert.strictEqual(
+        mock.blobs.get(String(toolResultCall!.args["blobStorageId"]))?.method,
+        "PUT"
+      )
 
-      // Verify compactStreamDeltas was called BEFORE completed event
       const compactIdx = mock.calls.findIndex((c) => c.path === "events:compactStreamDeltas")
       const completedIdx = mock.calls.findIndex(
         (c) => c.path === "events:appendEvent" && c.args["kind"] === "completed"
       )
       assert.isTrue(compactIdx >= 0 && completedIdx > compactIdx)
 
-      // Stop bridge1 before starting bridge2 with a recoverable turn backed by >64KB checkpointStorageId
       bridge1.kill("SIGTERM")
       await new Promise<void>((resolve) => bridge1!.once("exit", () => resolve()))
       bridge1 = null
@@ -715,12 +930,13 @@ rl.on("line", (line) => {
             dir: "demo",
             branch: "main",
             headSha: "abc",
-            patch: "diff --git a/app.txt b/app.txt\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1,2 @@\n base\n+restored_from_convex_storage\n",
+            patch:
+              "diff --git a/app.txt b/app.txt\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1,2 @@\n base\n+restored_from_effuse_storage\n",
             untrackedFiles: []
           }
         ]
       }
-      mock.seedBlob("kg2_ckpt_blob", JSON.stringify(offloadedCkpt))
+      mock.seedBlob("blob_ckpt_1", JSON.stringify(offloadedCkpt))
       mock.setRecoverableTurns([
         {
           accountId: "acct_bridge_e2e",
@@ -735,7 +951,7 @@ rl.on("line", (line) => {
             repos: [{ slug: "OpenAgentsInc/demo", ref: "main", dir: "demo" }]
           },
           snapshot: { resumeAttempts: 0 },
-          checkpointStorageId: "kg2_ckpt_blob",
+          checkpointStorageId: "blob_ckpt_1",
           model: "google/gemini-4-neon",
           compute: "sandbox",
           costMsat: 0,
@@ -769,7 +985,7 @@ rl.on("line", (line) => {
           c.args["conversationId"] === "conv_recover_1" &&
           c.args["kind"] === "completed"
       )
-      assert.include(String(recoveredCompleted!.args["text"]), "restored_from_convex_storage")
+      assert.include(String(recoveredCompleted!.args["text"]), "restored_from_effuse_storage")
     } finally {
       if (bridge1 && bridge1.exitCode === null) bridge1.kill("SIGKILL")
       if (bridge2 && bridge2.exitCode === null) bridge2.kill("SIGKILL")
@@ -778,23 +994,23 @@ rl.on("line", (line) => {
     }
   }, 20_000)
 
-  it("tests desktop-host-bridge.mjs sync-token acquisition, reactive Convex relay, >256 KiB offload, and HTTP fallback", async () => {
+  it("drives standalone desktop-host-bridge.mjs over live Effuse /_effuse/ws + presigned PUT >256 KiB offload + HTTP fallback", async () => {
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = await import("../../scripts/desktop-host-bridge.mjs")
-    const tmpWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "oa-dhb-ws-"))
+    const tmpWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "oa-dhb-effuse-ws-"))
     const realWs = await fs.realpath(tmpWorkspace)
+    const mock = await createMockEffuseSyncServer({ uploadMode: "presigned_put" })
 
     try {
-      // 1. acquireSyncToken succeeds when /api/auth/sync-token returns token + convexUrl
+      // 1. acquireSyncToken defaults syncUrl to same-origin https://openagents.com when omitted
       const okAuth = await bridgeMod.acquireSyncToken(
-        { origin: "https://openagents.com", token: "tok_desktop", httpOnly: false },
+        { origin: "https://openagents.com", token: "pss1.desktop_tok", httpOnly: false },
         async (url: string) => {
           assert.strictEqual(url, "https://openagents.com/api/auth/sync-token")
           return new Response(
             JSON.stringify({
-              token: "rs256.jwt.value",
+              token: "pss1.scoped_sync_token",
               expiresAtMs: Date.now() + 600_000,
-              convexUrl: "https://convex.openagents.com",
               accountId: "acct_dhb"
             }),
             { status: 200 }
@@ -802,31 +1018,32 @@ rl.on("line", (line) => {
         }
       )
       assert.isTrue(okAuth.ok)
-      assert.strictEqual(okAuth.convexUrl, "https://convex.openagents.com")
-      assert.strictEqual(okAuth.token, "rs256.jwt.value")
+      assert.strictEqual(okAuth.syncUrl, "https://openagents.com")
+      assert.strictEqual(okAuth.token, "pss1.scoped_sync_token")
 
-      // 2. acquireSyncToken gracefully signals fallback when convexUrl is null or --http-only is set
-      const noConvex = await bridgeMod.acquireSyncToken(
-        { origin: "https://openagents.com", token: "tok_desktop", httpOnly: false },
+      // 2. acquireSyncToken signals fallback when syncUrl is null or --http-only is set
+      const disabledSync = await bridgeMod.acquireSyncToken(
+        { origin: "https://openagents.com", token: "pss1.tok", httpOnly: false },
         async () =>
-          new Response(JSON.stringify({ token: "jwt", convexUrl: null }), { status: 200 })
+          new Response(JSON.stringify({ token: "jwt", syncUrl: null }), { status: 200 })
       )
-      assert.isFalse(noConvex.ok)
-      assert.strictEqual(noConvex.reason, "convex_unconfigured")
+      assert.isFalse(disabledSync.ok)
+      assert.strictEqual(disabledSync.reason, "sync_unconfigured")
 
       const forcedHttp = await bridgeMod.acquireSyncToken({
         origin: "https://openagents.com",
-        token: "tok_desktop",
+        token: "pss1.tok",
         httpOnly: true
       })
       assert.isFalse(forcedHttp.ok)
       assert.strictEqual(forcedHttp.reason, "http_only_requested")
 
-      // 3. prepareCompleteExecPayload offloads >256 KiB stdout to Convex File Storage
+      // 3. prepareCompleteExecPayload offloads >256 KiB stdout via presigned PUT
+      let uploadedMethod = ""
       let uploadedBytes = 0
       const hugeStdout = "O".repeat(bridgeMod.MAX_OUTPUT_BYTES + 12_345)
       const prepared = await bridgeMod.prepareCompleteExecPayload({
-        execId: "exe_big",
+        execId: "exe_big_put",
         result: {
           status: "completed",
           exitCode: 0,
@@ -834,114 +1051,75 @@ rl.on("line", (line) => {
           stdout: hugeStdout,
           stderr: "",
           truncated: false,
-          durationMs: 55
+          durationMs: 42
         },
-        convexUrl: "https://convex.openagents.com",
-        generateUploadUrl: async () => "https://convex.openagents.com/upload/big",
+        syncUrl: "https://openagents.com",
+        generateUploadUrl: async () => ({
+          url: "https://storage.googleapis.com/upload/exe_big_put?X-Amz-Signature=abc",
+          method: "PUT",
+          storageId: "blob_exec_stdout_put_1"
+        }),
         fetchImpl: async (_url: string, init?: RequestInit) => {
+          uploadedMethod = String(init?.method || "")
           const body = init?.body as Uint8Array
           uploadedBytes = body.byteLength
-          return new Response(JSON.stringify({ storageId: "kg2_exec_stdout_1" }), { status: 200 })
+          return new Response("", { status: 200 })
         }
       })
-      assert.strictEqual(prepared.stdoutStorageId, "kg2_exec_stdout_1")
+      assert.strictEqual(uploadedMethod, "PUT")
+      assert.strictEqual(prepared.stdoutStorageId, "blob_exec_stdout_put_1")
       assert.strictEqual(uploadedBytes, utf8ByteLength(hugeStdout))
       assert.isBelow(utf8ByteLength(prepared.stdout), bridgeMod.MAX_OUTPUT_BYTES)
 
-      // 4. Reactive Convex relay end-to-end with mock ConvexClient
-      const mutations: Array<{ fn: string; args: Record<string, unknown> }> = []
-      let pushPending: ((items: Array<Record<string, unknown>>) => void) | null = null
-      let closed = false
-
-      const fakeConvexClient = {
-        setAuth: (_fetchToken: unknown, onChange?: (authed: boolean) => void) => {
-          queueMicrotask(() => onChange?.(true))
-        },
-        mutation: async (fnRef: string, args: Record<string, unknown>) => {
-          mutations.push({ fn: fnRef, args })
-          if (fnRef === "desktop:registerHost") return { hostId: args["hostId"], epoch: 1 }
-          if (fnRef === "desktop:issueGrant") return { grantId: "grt_live_1", epoch: 1 }
-          if (fnRef === "desktop:claimExec") {
-            return {
-              execId: args["execId"],
-              grantId: "grt_live_1",
-              epoch: 1,
-              cwd: realWs,
-              command: "echo convex-reactive-ok",
-              timeoutMs: 5_000
-            }
-          }
-          return { ok: true }
-        },
-        onUpdate: (_fnRef: string, _args: Record<string, unknown>, cb: (items: Array<Record<string, unknown>>) => void) => {
-          pushPending = cb
-          queueMicrotask(() => {
-            cb([
-              {
-                execId: "exe_reactive_1",
-                grantId: "grt_live_1",
-                epoch: 1,
-                cwd: realWs,
-                command: "echo convex-reactive-ok",
-                timeoutMs: 5_000
-              }
-            ])
-          })
-          return () => {}
-        },
-        close: async () => {
-          closed = true
+      // 4. Real built-in Effuse relay end-to-end against live /_effuse/ws + /api/sync/mutate
+      await mock.publishPendingExecs("host_effuse_live", [
+        {
+          execId: "exe_effuse_live_1",
+          grantId: "grt_effuse_1",
+          epoch: 1,
+          cwd: realWs,
+          command: "echo effuse-reactive-ok",
+          timeoutMs: 5_000,
+          createdMs: Date.now()
         }
-      }
+      ])
 
-      const convexResult = await bridgeMod.startDesktopHostBridge(
+      const effuseResult = await bridgeMod.startDesktopHostBridge(
         bridgeMod.parseArgs([
           "--origin",
-          "https://openagents.com",
+          mock.url,
           "--token",
-          "tok_1",
+          "pss1.live_tok",
           "--host-id",
-          "host_reactive_test",
+          "host_effuse_live",
           "--workspace",
           realWs,
           "--once"
         ]),
         {
-          fetchImpl: async () =>
-            new Response(
-              JSON.stringify({
-                token: "jwt_live",
-                expiresAtMs: Date.now() + 600_000,
-                convexUrl: "https://convex.openagents.com"
-              }),
-              { status: 200 }
-            ),
-          createClientImpl: () => fakeConvexClient,
-          makeFunctionRefImpl: (name: string) => name,
           runCommandImpl: async () => ({
             status: "completed",
             exitCode: 0,
             signal: null,
-            stdout: "convex-reactive-ok\n",
+            stdout: "effuse-reactive-ok\n",
             stderr: "",
             truncated: false,
-            durationMs: 12
+            durationMs: 9
           })
         }
       )
 
-      assert.strictEqual(convexResult.transport, "convex")
-      assert.isNotNull(pushPending)
-      assert.isTrue(closed)
-      assert.isTrue(mutations.some((m) => m.fn === "desktop:registerHost"))
-      assert.isTrue(mutations.some((m) => m.fn === "desktop:issueGrant"))
-      assert.isTrue(mutations.some((m) => m.fn === "desktop:claimExec"))
-      const completedMut = mutations.find((m) => m.fn === "desktop:completeExec")
+      assert.strictEqual(effuseResult.transport, "effuse")
+      assert.isTrue(mock.calls.some((c) => c.path === "desktop:registerHost"))
+      assert.isTrue(mock.calls.some((c) => c.path === "desktop:issueGrant"))
+      assert.isTrue(mock.calls.some((c) => c.path === "desktop:claimExec"))
+      const completedMut = mock.calls.find((c) => c.path === "desktop:completeExec")
       assert.isDefined(completedMut)
-      assert.strictEqual(completedMut!.args["stdout"], "convex-reactive-ok\n")
-      assert.isTrue(mutations.some((m) => m.fn === "desktop:revokeHost"))
+      assert.strictEqual(completedMut!.args["stdout"], "effuse-reactive-ok\n")
+      assert.isAbove(completedMut!.idempotencyKey.length, 8)
+      assert.isTrue(mock.calls.some((c) => c.path === "desktop:revokeHost"))
 
-      // 5. Graceful fallback to HTTP long-poll when /api/auth/sync-token returns convexUrl: null
+      // 5. Graceful fallback to HTTP long-poll when /api/auth/sync-token returns syncUrl: null
       const httpPaths: Array<string> = []
       const httpResult = await bridgeMod.startDesktopHostBridge(
         bridgeMod.parseArgs([
@@ -960,7 +1138,7 @@ rl.on("line", (line) => {
             const pathname = new URL(url).pathname
             httpPaths.push(pathname)
             if (pathname === "/api/auth/sync-token") {
-              return new Response(JSON.stringify({ token: "jwt", convexUrl: null }), { status: 200 })
+              return new Response(JSON.stringify({ token: "jwt", syncUrl: null }), { status: 200 })
             }
             if (pathname === "/api/desktop/hosts/register") {
               return new Response(JSON.stringify({ host: { id: "host_http_fallback", epoch: 0 } }), {
@@ -984,61 +1162,90 @@ rl.on("line", (line) => {
       assert.include(httpPaths, "/api/desktop/hosts/register")
       assert.include(httpPaths, "/api/desktop/hosts/host_http_fallback/poll")
     } finally {
+      await mock.close()
       await fs.rm(tmpWorkspace, { recursive: true, force: true })
     }
-  })
+  }, 20_000)
 
-  it("supports optional Convex path in openagents-mcp.mjs", async () => {
+  it("drives standalone openagents-mcp.mjs over Effuse /api/sync/{query,mutate} with Idempotency-Key", async () => {
     // @ts-expect-error ESM script module outside src/
     const mcp = await import("../../scripts/openagents-mcp.mjs")
     const cfg = mcp.resolveMcpConfig({
       OA_DESKTOP_TOKEN: "tok",
       OA_DESKTOP_ORIGIN: "https://openagents.com",
-      OA_CONVEX_URL: "https://convex.openagents.com/",
-      OA_SYNC_TOKEN: "sync_jwt"
+      OA_CLOUD_SYNC_URL: "https://openagents.com/",
+      OA_CLOUD_SYNC_TOKEN: "pss1.mcp_sync"
     })
-    assert.strictEqual(cfg.convexUrl, "https://convex.openagents.com")
-    assert.strictEqual(cfg.syncToken, "sync_jwt")
+    assert.strictEqual(cfg.syncUrl, "https://openagents.com")
+    assert.strictEqual(cfg.syncToken, "pss1.mcp_sync")
 
-    const mock = await createMockConvexServer()
+    const mock = await createMockEffuseSyncServer()
     try {
       const hostsRes = await mcp.callMcpTool(
         "list_desktop_hosts",
         {},
-        { origin: "https://openagents.com", token: "tok", convexUrl: mock.url, syncToken: "sync_jwt" }
+        { origin: "https://openagents.com", token: "tok", syncUrl: mock.url, syncToken: "pss1.mcp_sync" }
       )
-      assert.strictEqual(hostsRes.transport, "convex")
+      assert.strictEqual(hostsRes.transport, "effuse")
       assert.isArray(hostsRes.hosts)
-      assert.isTrue(
-        mock.calls.some(
-          (c) => c.path === "desktop:listHosts" && c.authHeader === "Bearer sync_jwt"
-        )
+      assert.strictEqual(hostsRes.hosts.length, 1)
+
+      const createdConv = await mcp.callMcpTool(
+        "create_conversation",
+        { title: "Effuse MCP Sync Chat" },
+        { origin: "https://openagents.com", token: "tok", syncUrl: mock.url, syncToken: "pss1.mcp_sync" }
       )
+      assert.strictEqual(createdConv.transport, "effuse")
+      const ensureCall = mock.calls.find((c) => c.path === "conversations:ensure")
+      assert.isDefined(ensureCall)
+      assert.strictEqual(ensureCall!.endpoint, "mutate")
+      assert.strictEqual(ensureCall!.authHeader, "Bearer pss1.mcp_sync")
+      assert.isAbove(ensureCall!.idempotencyKey.length, 8)
     } finally {
       await mock.close()
     }
   })
 
-  it("passes shell/node syntax verification and wires Convex client in Dockerfile.sandbox", async () => {
-    const deployPath = path.resolve("scripts/deploy-sandbox-bridge.sh")
+  it("enforces 0 convex/browser imports or legacy convex endpoints across sandbox, standalone, public bundles, and Dockerfile.sandbox", async () => {
     execFileSync(process.execPath, ["--check", path.resolve("scripts/desktop-host-bridge.mjs")])
     execFileSync(process.execPath, ["--check", path.resolve("scripts/openagents-mcp.mjs")])
+    execFileSync(process.execPath, ["--check", path.resolve("public/desktop-host-bridge.mjs")])
+    execFileSync(process.execPath, ["--check", path.resolve("public/openagents-mcp.mjs")])
 
-    try {
-      await fs.access(deployPath)
-      execFileSync("bash", ["-n", deployPath])
-      const deployScript = await fs.readFile(deployPath, "utf8")
-      assert.include(deployScript, "CONVEX_DEPLOY_KEY=")
-      assert.include(deployScript, "OA_CONVEX_INTERNAL_SECRET=")
-      assert.include(deployScript, "src/sandbox/convex-client.ts")
-    } catch {
-      // Private GCP Cloud Run deploy script lives in OpenAgentsInc/openagents.com
+    const walkTsAndMjs = (dir: string): Array<string> => {
+      const out: Array<string> = []
+      for (const entry of fsSync.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) out.push(...walkTsAndMjs(full))
+        else if (/\.(ts|mjs|cjs|js)$/.test(entry.name)) out.push(full)
+      }
+      return out
+    }
+
+    const auditedFiles = [
+      ...walkTsAndMjs(path.resolve("src/sandbox")),
+      ...walkTsAndMjs(path.resolve("src/standalone")),
+      path.resolve("public/desktop-host-bridge.mjs"),
+      path.resolve("public/openagents-mcp.mjs"),
+      path.resolve("Dockerfile.sandbox")
+    ]
+
+    const legacyPkg = ["convex", "browser"].join("/")
+    const legacySrv = ["convex", "server"].join("/")
+    const legacyHost = ["convex", "openagents", "com"].join(".")
+
+    for (const filePath of auditedFiles) {
+      const content = await fs.readFile(filePath, "utf8")
+      assert.notInclude(content, legacyPkg, `${filePath} must not reference ${legacyPkg}`)
+      assert.notInclude(content, legacySrv, `${filePath} must not reference ${legacySrv}`)
+      assert.notInclude(content, legacyHost, `${filePath} must not reference ${legacyHost}`)
     }
 
     const dockerfile = await fs.readFile(path.resolve("Dockerfile.sandbox"), "utf8")
     assert.include(dockerfile, "FROM node:24-trixie-slim")
     assert.include(dockerfile, "COPY src/sandbox/ ./src/sandbox/")
-    assert.include(dockerfile, "NODE_PATH=/opt/openagents-bridge/node_modules")
-    assert.include(dockerfile, "dependencies: { convex:")
+    assert.include(dockerfile, "COPY packages/effuse/ ./packages/effuse/")
+    assert.include(dockerfile, "ln -s /opt/openagents-bridge/packages/effuse ./node_modules/@openagentsinc/effuse")
+    assert.notInclude(dockerfile, "CONVEX_VER")
   })
 })

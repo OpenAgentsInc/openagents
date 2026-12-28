@@ -1,4 +1,5 @@
-// Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp HTTP/Convex transport, #14322).
+// Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp HTTP/Effuse sync transport, #14322, #15136).
+import { randomUUID } from "node:crypto"
 import os from "node:os"
 import path from "node:path"
 import { Duration, Effect, ManagedRuntime, Option } from "effect"
@@ -118,6 +119,8 @@ export const mcpHttpRequest = (
 export interface McpConfig {
   readonly token: string
   readonly origin: string
+  readonly syncUrl?: string | undefined
+  /** @deprecated Compatibility alias for `syncUrl` */
   readonly convexUrl?: string | undefined
   readonly syncToken?: string | undefined
   readonly httpOnly?: boolean | undefined
@@ -132,55 +135,79 @@ export const resolveMcpConfig = (env: EnvMap = process.env): McpConfig => {
   const origin = String(
     env["OA_DESKTOP_ORIGIN"] ||
       env["OA_API_ORIGIN"] ||
+      env["OA_API_URL"] ||
       fileVars["OA_DESKTOP_ORIGIN"] ||
       "https://openagents.com"
   )
     .trim()
     .replace(/\/+$/, "")
-  const convexUrl = String(
-    env["OA_CONVEX_URL"] || env["CONVEX_URL"] || fileVars["OA_CONVEX_URL"] || ""
+  const syncUrl = String(
+    env["OA_CLOUD_SYNC_URL"] ||
+      env["OA_CONVEX_URL"] ||
+      env["CONVEX_URL"] ||
+      fileVars["OA_CLOUD_SYNC_URL"] ||
+      fileVars["OA_CONVEX_URL"] ||
+      ""
   )
     .trim()
     .replace(/\/+$/, "")
-  const syncToken = String(env["OA_SYNC_TOKEN"] || fileVars["OA_SYNC_TOKEN"] || "").trim()
+  const syncToken = String(
+    env["OA_CLOUD_SYNC_TOKEN"] ||
+      env["OA_SYNC_TOKEN"] ||
+      fileVars["OA_CLOUD_SYNC_TOKEN"] ||
+      fileVars["OA_SYNC_TOKEN"] ||
+      ""
+  ).trim()
   const httpOnly = env["OA_MCP_HTTP_ONLY"] === "1" || env["OA_MCP_HTTP_ONLY"] === "true"
   return {
     token,
     origin,
-    ...(convexUrl ? { convexUrl } : {}),
+    ...(syncUrl ? { syncUrl, convexUrl: syncUrl } : {}),
     ...(syncToken ? { syncToken } : {}),
     ...(httpOnly ? { httpOnly } : {})
   }
 }
 
-export interface McpConvexSession {
+export interface McpSyncSession {
+  readonly syncUrl: string
+  /** @deprecated Compatibility alias for `syncUrl` */
   readonly convexUrl: string
   readonly token: string
   readonly expiresAtMs: number
 }
+export type McpConvexSession = McpSyncSession
 
-const syncTokenCache = new Map<string, McpConvexSession>()
+const syncTokenCache = new Map<string, McpSyncSession>()
 
-export const resolveMcpConvexSession = async (
+export const resolveMcpSyncSession = async (
   cfg: McpConfig | null | undefined,
   fetchImpl?: FetchLike | undefined
-): Promise<McpConvexSession | null> => {
+): Promise<McpSyncSession | null> => {
   if (!cfg || cfg.httpOnly) return null
-  const explicitConvexUrl =
-    typeof cfg.convexUrl === "string" ? cfg.convexUrl.trim().replace(/\/+$/, "") : ""
+  const explicitSyncUrl = (
+    typeof cfg.syncUrl === "string" && cfg.syncUrl.trim().length > 0
+      ? cfg.syncUrl
+      : typeof cfg.convexUrl === "string"
+        ? cfg.convexUrl
+        : ""
+  )
+    .trim()
+    .replace(/\/+$/, "")
   const explicitSyncToken = typeof cfg.syncToken === "string" ? cfg.syncToken.trim() : ""
-  if (!explicitConvexUrl && !explicitSyncToken) return null
+  if (!explicitSyncUrl && !explicitSyncToken) return null
 
-  if (explicitConvexUrl && explicitSyncToken) {
+  if (explicitSyncToken) {
+    const resolvedUrl = explicitSyncUrl || cfg.origin || "https://openagents.com"
     return {
-      convexUrl: explicitConvexUrl,
+      syncUrl: resolvedUrl,
+      convexUrl: resolvedUrl,
       token: explicitSyncToken,
       expiresAtMs: Number.MAX_SAFE_INTEGER
     }
   }
 
   if (!cfg.token || !cfg.origin) return null
-  const cacheKey = `${cfg.origin}|${cfg.token.slice(0, 24)}|${explicitConvexUrl}`
+  const cacheKey = `${cfg.origin}|${cfg.token.slice(0, 24)}|${explicitSyncUrl}`
   const cached = syncTokenCache.get(cacheKey)
   if (cached && Date.now() < cached.expiresAtMs - 60_000) {
     return cached
@@ -218,12 +245,25 @@ export const resolveMcpConvexSession = async (
     if (!ok) return null
     const body = isRecord(bodyRaw) ? bodyRaw : null
     const jwt = body && typeof body["token"] === "string" ? body["token"].trim() : ""
+    const explicitlyDisabled =
+      body !== null &&
+      (("syncUrl" in body && body["syncUrl"] === null) ||
+        ("effuseUrl" in body && body["effuseUrl"] === null) ||
+        ("convexUrl" in body &&
+          body["convexUrl"] === null &&
+          typeof body["syncUrl"] !== "string" &&
+          typeof body["effuseUrl"] !== "string"))
+    if (explicitlyDisabled) return null
     const url = (
-      explicitConvexUrl ||
-      (body && typeof body["convexUrl"] === "string" ? body["convexUrl"].trim() : "")
+      explicitSyncUrl ||
+      (body && typeof body["syncUrl"] === "string" ? body["syncUrl"].trim() : "") ||
+      (body && typeof body["effuseUrl"] === "string" ? body["effuseUrl"].trim() : "") ||
+      (body && typeof body["convexUrl"] === "string" ? body["convexUrl"].trim() : "") ||
+      cfg.origin
     ).replace(/\/+$/, "")
     if (!jwt || !url) return null
-    const session: McpConvexSession = {
+    const session: McpSyncSession = {
+      syncUrl: url,
       convexUrl: url,
       token: jwt,
       expiresAtMs:
@@ -237,6 +277,8 @@ export const resolveMcpConvexSession = async (
     return null
   }
 }
+
+export const resolveMcpConvexSession = resolveMcpSyncSession
 
 export const combineAbortSignals = (
   parentSignal: AbortSignal | undefined,
@@ -261,49 +303,65 @@ export const combineAbortSignals = (
   }
 }
 
-export type ConvexRequestResult =
+export type SyncRequestResult =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly status: number; readonly error: string }
+export type ConvexRequestResult = SyncRequestResult
 
-export const convexHttpRequest = async (
-  session: McpConvexSession,
-  endpoint: string,
+export const effuseSyncHttpRequest = async (
+  session: McpSyncSession,
+  endpoint: "query" | "mutate" | "mutation",
   fnPath: string,
   args: Readonly<Record<string, unknown>> = {},
   timeoutMs = 30_000,
   parentSignal?: AbortSignal | undefined
-): Promise<ConvexRequestResult> => {
+): Promise<SyncRequestResult> => {
   const cleanArgs: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(args ?? {})) {
     if (v !== undefined) cleanArgs[k] = v
   }
-  const res = await mcpHttpRequest(`${session.convexUrl}/api/${endpoint}`, {
+  const baseUrl = (session.syncUrl || session.convexUrl || "https://openagents.com").replace(
+    /\/+$/,
+    ""
+  )
+  const isMutate = endpoint === "mutate" || endpoint === "mutation"
+  const route = isMutate ? "mutate" : "query"
+  const res = await mcpHttpRequest(`${baseUrl}/api/sync/${route}`, {
     method: "POST",
     headers: {
       accept: "application/json",
       "content-type": "application/json",
-      authorization: `Bearer ${session.token}`
+      authorization: `Bearer ${session.token}`,
+      ...(isMutate ? { "Idempotency-Key": randomUUID() } : {})
     },
-    body: JSON.stringify({ path: fnPath, args: cleanArgs, format: "json" }),
+    body: JSON.stringify({ path: fnPath, args: cleanArgs }),
     timeoutMs,
     signal: parentSignal
   })
   const parsed = parseJsonSafe(res.text)
   const doc = parsed.ok && isRecord(parsed.value) ? parsed.value : null
-  if (res.ok && doc && doc["status"] === "success") {
-    return { ok: true, value: doc["value"] }
+  if (res.ok && doc) {
+    if (doc["status"] === "success") {
+      return { ok: true, value: doc["value"] }
+    }
+    if (doc["status"] !== "error" && "data" in doc) {
+      return { ok: true, value: doc["data"] }
+    }
   }
   return {
     ok: false,
     status: res.status,
     error:
       (doc && typeof doc["errorMessage"] === "string" && doc["errorMessage"]) ||
+      (doc && typeof doc["message"] === "string" && doc["message"]) ||
       res.text ||
       `HTTP ${res.status}`
   }
 }
 
-export const mapConvexConvToMcp = (docRaw: unknown): Record<string, unknown> => {
+export const convexHttpRequest = effuseSyncHttpRequest
+
+export const mapSyncConvToMcp = (docRaw: unknown): Record<string, unknown> => {
   const doc = isRecord(docRaw) ? docRaw : {}
   return {
     id: doc["externalId"],
@@ -316,8 +374,9 @@ export const mapConvexConvToMcp = (docRaw: unknown): Record<string, unknown> => 
     updatedAtMs: doc["updatedMs"]
   }
 }
+export const mapConvexConvToMcp = mapSyncConvToMcp
 
-export const mapConvexEventToMcp = (evRaw: unknown): Record<string, unknown> => {
+export const mapSyncEventToMcp = (evRaw: unknown): Record<string, unknown> => {
   const ev = isRecord(evRaw) ? evRaw : {}
   return {
     id: ev["sequence"],
@@ -331,10 +390,11 @@ export const mapConvexEventToMcp = (evRaw: unknown): Record<string, unknown> => 
     createdAtMs: ev["createdMs"]
   }
 }
+export const mapConvexEventToMcp = mapSyncEventToMcp
 
-export const mapConvexHostSummaryToMcp = (sRaw: unknown): Record<string, unknown> => {
+export const mapSyncHostSummaryToMcp = (sRaw: unknown): Record<string, unknown> => {
   const s = isRecord(sRaw) ? sRaw : {}
-  const host = isRecord(s["host"]) ? s["host"] : {}
+  const host = isRecord(s["host"]) ? s["host"] : s
   const grants = Array.isArray(s["activeGrants"]) ? s["activeGrants"] : []
   return {
     id: host["hostId"],
@@ -354,6 +414,7 @@ export const mapConvexHostSummaryToMcp = (sRaw: unknown): Record<string, unknown
     }))
   }
 }
+export const mapConvexHostSummaryToMcp = mapSyncHostSummaryToMcp
 
 export interface ApiRequestResult {
   readonly ok: boolean

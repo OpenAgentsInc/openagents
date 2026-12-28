@@ -21,8 +21,8 @@ import {
 import {
   CACHE_REFRESH_TTL_MS,
   cacheRefreshedAt,
-  canUseConvexForAccount,
-  convexBridge,
+  canUseCloudSyncForAccount,
+  cloudSyncBridge,
   DESKTOP_HOSTS_CACHE_TTL_MS,
   desktopHostsCache,
   inflightCacheRefresh,
@@ -45,7 +45,7 @@ import type {
   LiveSandboxWorker,
   RepoSpec
 } from "./bridge-types.ts"
-import type { ConvexDesktopHostSummary } from "./convex-client.ts"
+import type { CloudSyncDesktopHostSummary } from "./cloud-sync-client.ts"
 import {
   buildSessionIsolationEnv,
   chownSessionPathEffect,
@@ -915,10 +915,10 @@ export const hydrateSingleRepo = async (
   )
 
 export const resolveDesktopHostInSummaries = (
-  summaries: ReadonlyArray<ConvexDesktopHostSummary>,
+  summaries: ReadonlyArray<CloudSyncDesktopHostSummary>,
   selectorRaw?: string
 ):
-  | { readonly ok: true; readonly summary: ConvexDesktopHostSummary }
+  | { readonly ok: true; readonly summary: CloudSyncDesktopHostSummary }
   | { readonly ok: false; readonly code: string; readonly error: string } => {
   const selector = (selectorRaw ?? "").trim()
   if (selector.length === 0) {
@@ -952,7 +952,7 @@ export const resolveDesktopHostInSummaries = (
   return { ok: false, code: "not_found", error: `Desktop host "${selector}" not found.` }
 }
 
-export const mapConvexDesktopSummaryToCliHost = (s: ConvexDesktopHostSummary) => ({
+export const mapConvexDesktopSummaryToCliHost = (s: CloudSyncDesktopHostSummary) => ({
   id: s.host.hostId,
   label: s.host.label,
   hostname: s.host.hostname,
@@ -990,9 +990,9 @@ export const fetchLiveDesktopHosts = async (
     desktopHostsCache.set(live.accountId, { hosts, fetchedAtMs: Date.now() })
     return hosts
   }
-  if (canUseConvexForAccount(live.accountId) && convexBridge) {
+  if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
     try {
-      const summaries = await convexBridge.listDesktopHosts(live.accountId)
+      const summaries = await cloudSyncBridge.listDesktopHosts(live.accountId)
       return cacheAndReturn(
         summaries.map((s) => ({
           id: s.host.hostId,

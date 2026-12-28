@@ -42,7 +42,7 @@ import {
   bridgeLogInfo,
   bridgeLogWarning,
   BridgeTransportError,
-  convexBridge,
+  cloudSyncBridge,
   DEFAULT_CALLBACK_URL,
   fetchBridgeWithTimeoutEffect,
   isAllowedCallbackUrl,
@@ -66,17 +66,17 @@ import {
   recycleOaWorkerForRuntime,
   writeWorkerLine
 } from "./bridge-worker-proc.ts"
-import { ConvexBridgeError, type ConvexTurnDoc } from "./convex-client.ts"
+import { CloudSyncBridgeError, type CloudSyncTurnDoc } from "./cloud-sync-client.ts"
 import type { NativeProviderHarness } from "./provider-drivers.ts"
 import { buildSessionIsolationEnv } from "./session-isolation.ts"
 import { sandboxRuntime } from "./sandbox-runtime.ts"
 
-export const resumeTurnFromConvex = async (
-  claimedTurn: ConvexTurnDoc,
+export const resumeTurnFromCloudSync = async (
+  claimedTurn: CloudSyncTurnDoc,
   attempt: number,
   deps: BridgeDriverDeps
 ): Promise<boolean> => {
-  if (!convexBridge) return false
+  if (!cloudSyncBridge) return false
   if (claimedTurn.compute === "local" || claimedTurn.request?.local === true) return false
   const sessionId = claimedTurn.conversationId
   const existing = workers.get(sessionId)
@@ -85,7 +85,7 @@ export const resumeTurnFromConvex = async (
   let checkpoint: WorkspaceCheckpoint | undefined = undefined
   if (claimedTurn.checkpointStorageId) {
     try {
-      const blob = await convexBridge.downloadBlobFromConvexStorage(
+      const blob = await cloudSyncBridge.downloadBlobBytes(
         claimedTurn.checkpointStorageId,
         { accountId: claimedTurn.accountId }
       )
@@ -102,14 +102,14 @@ export const resumeTurnFromConvex = async (
   }
 
   const [priorEvents, priorDeltas] = await Promise.all([
-    convexBridge
+    cloudSyncBridge
       .listEvents({
         accountId: claimedTurn.accountId,
         conversationId: sessionId,
         limit: 500
       })
       .catch(() => []),
-    convexBridge
+    cloudSyncBridge
       .listStreamDeltas({
         accountId: claimedTurn.accountId,
         turnId: claimedTurn.turnId
@@ -447,9 +447,11 @@ export const runStartupRecoveryLoopEffect = <R = never>(opts: {
     }
   })
 
+export const resumeTurnFromConvex = resumeTurnFromCloudSync
+
 export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
-  if (convexBridge !== null) {
-    const bridge = convexBridge
+  if (cloudSyncBridge !== null) {
+    const bridge = cloudSyncBridge
     sandboxRuntime.runFork(
       runStartupRecoveryLoopEffect({
         initialDelayMs: RECOVERY_INITIAL_DELAY_MS,
@@ -475,17 +477,17 @@ export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
                   maxAttempts: MAX_AUTO_RESUME_ATTEMPTS
                 })
                 if (claim.claimed && claim.turn) {
-                  const ok = await resumeTurnFromConvex(claim.turn, claim.attempt, deps)
+                  const ok = await resumeTurnFromCloudSync(claim.turn, claim.attempt, deps)
                   if (ok) resumedCount += 1
                 }
               }
               if (resumedCount > 0) {
-                bridgeLogInfo(`[bridge] convex startup recovery resumed ${resumedCount} active turn(s)`)
+                bridgeLogInfo(`[bridge] cloud-sync startup recovery resumed ${resumedCount} active turn(s)`)
               }
               return "done" as const
             },
             catch: (err) =>
-              err instanceof ConvexBridgeError
+              err instanceof CloudSyncBridgeError
                 ? err
                 : new BridgeTransportError({
                     message: err instanceof Error ? err.message : String(err),
@@ -493,13 +495,13 @@ export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
                   })
           }).pipe(
             Effect.catch((err) => {
-              if (err instanceof ConvexBridgeError && !err.retryable) {
+              if (err instanceof CloudSyncBridgeError && !err.retryable) {
                 bridgeLogWarning(
-                  `[bridge] convex startup recovery stopped (${err.status}): ${err.message.slice(0, 200)}`
+                  `[bridge] cloud-sync startup recovery stopped (${err.status}): ${err.message.slice(0, 200)}`
                 )
                 return Effect.succeed("done" as const)
               }
-              recordNonFatalError("bridge-turn-recovery", err, "convexRecovery.attempt")
+              recordNonFatalError("bridge-turn-recovery", err, "cloudSyncRecovery.attempt")
               return Effect.succeed("retry" as const)
             })
           )

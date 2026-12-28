@@ -13,9 +13,9 @@ import {
   killDesktopChildGracefullyEffect
 } from "../standalone/desktop-host-bridge/provider-loopback.ts"
 import {
-  runConvexRelayEffect,
-  type ConvexRelayClient
-} from "../standalone/desktop-host-bridge/relay-convex.ts"
+  runEffuseRelayEffect,
+  type EffuseRelayClient
+} from "../standalone/desktop-host-bridge/relay-effuse.ts"
 import { runHttpLongPollRelayEffect } from "../standalone/desktop-host-bridge/relay-http.ts"
 
 const makeMockChildProcess = () => {
@@ -61,11 +61,11 @@ const waitForTestClockSleepDeltaMs = Effect.gen(function* () {
 })
 
 describe("DesktopHostBridge Effect v4 & TestClock determinism (#14545)", () => {
-  it("runConvexRelayEffect times out initial auth deterministically under TestClock and closes client", async () => {
+  it("runEffuseRelayEffect times out initial auth deterministically under TestClock and closes client", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-bridge-auth-"))
     let closed = false
 
-    const client: ConvexRelayClient<string> = {
+    const client: EffuseRelayClient<string> = {
       setAuth: (_fetchToken, _onChange) => {
         // Deliberately never invoke onChange to trigger authTimeoutMs
       },
@@ -90,12 +90,12 @@ describe("DesktopHostBridge Effect v4 & TestClock determinism (#14545)", () => {
       const outcome = await Effect.runPromise(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
-            runConvexRelayEffect({
+            runEffuseRelayEffect({
               opts,
               syncAuth: {
                 token: "jwt_initial",
                 expiresAtMs: Date.now() + 600_000,
-                convexUrl: "https://test.convex.cloud"
+                syncUrl: "https://openagents.test"
               },
               hostId: "host_auth_timeout",
               realRoots: [fs.realpathSync(tmpRoot)],
@@ -111,14 +111,14 @@ describe("DesktopHostBridge Effect v4 & TestClock determinism (#14545)", () => {
         }).pipe(Effect.provide(TestClock.layer()))
       )
 
-      expect(outcome).toEqual({ started: false, reason: "convex_auth_failed" })
+      expect(outcome).toEqual({ started: false, reason: "effuse_auth_failed" })
       expect(closed).toBe(true)
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
 
-  it("runConvexRelayEffect drives periodic heartbeats under TestClock and cleans up on interrupt", async () => {
+  it("runEffuseRelayEffect drives periodic heartbeats under TestClock and cleans up on interrupt", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-bridge-hb-"))
     let heartbeatCount = 0
     let unsubscribed = false
@@ -129,7 +129,7 @@ describe("DesktopHostBridge Effect v4 & TestClock determinism (#14545)", () => {
     const hb1Deferred = Effect.runSync(Deferred.make<void>())
     const hb2Deferred = Effect.runSync(Deferred.make<void>())
 
-    const client: ConvexRelayClient<string> = {
+    const client: EffuseRelayClient<string> = {
       setAuth: (_fetchToken, onChange) => {
         onChange?.(true)
       },
@@ -175,12 +175,12 @@ describe("DesktopHostBridge Effect v4 & TestClock determinism (#14545)", () => {
       await Effect.runPromise(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
-            runConvexRelayEffect({
+            runEffuseRelayEffect({
               opts,
               syncAuth: {
                 token: "jwt_initial",
                 expiresAtMs: 9_999_999_999,
-                convexUrl: "https://test.convex.cloud"
+                syncUrl: "https://openagents.test"
               },
               hostId: "host_hb_test",
               realRoots: [fs.realpathSync(tmpRoot)],

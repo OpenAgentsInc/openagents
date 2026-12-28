@@ -4,12 +4,12 @@ import { LATEST_PROTOCOL_VERSION } from "./catalog-core.ts"
 import {
   type McpConfig,
   apiRequest,
-  convexHttpRequest,
-  mapConvexConvToMcp,
-  mapConvexEventToMcp,
-  mapConvexHostSummaryToMcp,
+  effuseSyncHttpRequest,
+  mapSyncConvToMcp,
+  mapSyncEventToMcp,
+  mapSyncHostSummaryToMcp,
   mcpHttpRequest,
-  resolveMcpConvexSession,
+  resolveMcpSyncSession,
   sleepAbortable,
   summarizeEvents
 } from "./transport.ts"
@@ -34,14 +34,14 @@ export const callMcpTool = async (
   const args: Readonly<Record<string, unknown>> = isRecord(rawArgs) ? rawArgs : {}
   const signal = opts.signal
   const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
-  const convexSession = await resolveMcpConvexSession(cfg)
+  const syncSession = await resolveMcpSyncSession(cfg)
 
   if (name === "list_conversations") {
     const limit = Number.isFinite(Number(args["limit"])) ? Number(args["limit"]) : 25
     const archivedBool = args["archived"] === true
-    if (convexSession) {
-      const cRes = await convexHttpRequest(
-        convexSession,
+    if (syncSession) {
+      const cRes = await effuseSyncHttpRequest(
+        syncSession,
         "query",
         "conversations:list",
         { archived: archivedBool, limit },
@@ -49,7 +49,7 @@ export const callMcpTool = async (
         signal
       )
       if (cRes.ok && Array.isArray(cRes.value)) {
-        return { conversations: cRes.value.map(mapConvexConvToMcp), transport: "convex" }
+        return { conversations: cRes.value.map(mapSyncConvToMcp), transport: "effuse" }
       }
     }
     const archived = archivedBool ? "true" : "false"
@@ -68,10 +68,10 @@ export const callMcpTool = async (
   }
 
   if (name === "create_conversation") {
-    if (convexSession) {
-      const cRes = await convexHttpRequest(
-        convexSession,
-        "mutation",
+    if (syncSession) {
+      const cRes = await effuseSyncHttpRequest(
+        syncSession,
+        "mutate",
         "conversations:ensure",
         {
           ...(args["title"] ? { title: String(args["title"]) } : {}),
@@ -81,11 +81,11 @@ export const callMcpTool = async (
         signal
       )
       if (cRes.ok && isRecord(cRes.value) && cRes.value["externalId"]) {
-        const conversation = mapConvexConvToMcp(cRes.value)
+        const conversation = mapSyncConvToMcp(cRes.value)
         return {
           conversation,
           url: `${cfg.origin}/chat/${String(conversation["id"] ?? "")}`,
-          transport: "convex"
+          transport: "effuse"
         }
       }
     }
@@ -248,18 +248,18 @@ export const callMcpTool = async (
       ? Number(args["after_event_id"])
       : 0
     const limit = Number.isFinite(Number(args["limit"])) ? Number(args["limit"]) : 100
-    if (convexSession) {
+    if (syncSession) {
       const [cConv, cEvs] = await Promise.all([
-        convexHttpRequest(
-          convexSession,
+        effuseSyncHttpRequest(
+          syncSession,
           "query",
           "conversations:get",
           { externalId: cid },
           30_000,
           signal
         ),
-        convexHttpRequest(
-          convexSession,
+        effuseSyncHttpRequest(
+          syncSession,
           "query",
           "events:listEvents",
           { conversationId: cid, ...(after > 0 ? { afterSeq: after } : {}), limit },
@@ -269,13 +269,13 @@ export const callMcpTool = async (
       ])
       if (cConv.ok && cConv.value) {
         const events =
-          cEvs.ok && Array.isArray(cEvs.value) ? cEvs.value.map(mapConvexEventToMcp) : []
+          cEvs.ok && Array.isArray(cEvs.value) ? cEvs.value.map(mapSyncEventToMcp) : []
         return {
-          conversation: mapConvexConvToMcp(cConv.value),
+          conversation: mapSyncConvToMcp(cConv.value),
           url: `${cfg.origin}/chat/${cid}`,
           summary: summarizeEvents(events),
           events,
-          transport: "convex"
+          transport: "effuse"
         }
       }
     }
@@ -338,9 +338,9 @@ export const callMcpTool = async (
   }
 
   if (name === "list_desktop_hosts") {
-    if (convexSession) {
-      const cRes = await convexHttpRequest(
-        convexSession,
+    if (syncSession) {
+      const cRes = await effuseSyncHttpRequest(
+        syncSession,
         "query",
         "desktop:listHosts",
         {},
@@ -348,7 +348,7 @@ export const callMcpTool = async (
         signal
       )
       if (cRes.ok && Array.isArray(cRes.value)) {
-        return { hosts: cRes.value.map(mapConvexHostSummaryToMcp), transport: "convex" }
+        return { hosts: cRes.value.map(mapSyncHostSummaryToMcp), transport: "effuse" }
       }
     }
     const res = await apiRequest(cfg, "GET", "/api/desktop/hosts", undefined, 60_000, signal)
@@ -387,17 +387,17 @@ export const callMcpTool = async (
     const hostId = String(args["host_id"] ?? "").trim()
     if (!hostId) throw new Error("host_id is required")
     const reason = String(args["reason"] || "Revoked via openagents-mcp")
-    if (convexSession) {
-      const cRes = await convexHttpRequest(
-        convexSession,
-        "mutation",
+    if (syncSession) {
+      const cRes = await effuseSyncHttpRequest(
+        syncSession,
+        "mutate",
         "desktop:revokeHost",
         { hostId, reason },
         30_000,
         signal
       )
       if (cRes.ok && isRecord(cRes.value)) {
-        return { ...cRes.value, transport: "convex" }
+        return { ...cRes.value, transport: "effuse" }
       }
     }
     const res = await apiRequest(

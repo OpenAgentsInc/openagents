@@ -71,8 +71,8 @@ import {
   bridgeLogError,
   bridgeLogInfo,
   bridgeLogWarning,
-  canUseConvexForAccount,
-  convexBridge,
+  canUseCloudSyncForAccount,
+  cloudSyncBridge,
   isAllowedCallbackUrl,
   isBridgePersisting,
   makeTurnId,
@@ -346,19 +346,19 @@ export const handleSessionTurnAction = async (
     live.sideEffectLedger = [...seeded.entries]
     if (
       live.sideEffectLedger.length === 0 &&
-      canUseConvexForAccount(live.accountId) &&
-      convexBridge
+      canUseCloudSyncForAccount(live.accountId) &&
+      cloudSyncBridge
     ) {
-      const priorConvexEvents = await convexBridge
+      const priorEvents = await cloudSyncBridge
         .listEvents({
           accountId: live.accountId,
           conversationId: sessionId,
           limit: 500
         })
         .catch(() => [])
-      if (priorConvexEvents.length > 0) {
+      if (priorEvents.length > 0) {
         live.sideEffectLedger = [
-          ...reconcileSideEffects(priorConvexEvents, { turnId: live.currentTurnId }).entries
+          ...reconcileSideEffects(priorEvents, { turnId: live.currentTurnId }).entries
         ]
       }
     }
@@ -379,8 +379,8 @@ export const handleSessionTurnAction = async (
   live.convexDeltaTurnId = live.currentTurnId
   live.hasUncompactedConvexDeltas = false
 
-  if (canUseConvexForAccount(live.accountId) && convexBridge) {
-    await convexBridge
+  if (canUseCloudSyncForAccount(live.accountId) && cloudSyncBridge) {
+    await cloudSyncBridge
       .ensureConversation({
         accountId: live.accountId,
         externalId: sessionId,
@@ -388,10 +388,10 @@ export const handleSessionTurnAction = async (
         sourceDevice: "cloud-sandbox"
       })
       .catch((err) => {
-        recordNonFatalError("bridge-turn-runner", err, "convex.ensureConversation")
+        recordNonFatalError("bridge-turn-runner", err, "cloudSync.ensureConversation")
       })
     if (!isResume) {
-      await convexBridge
+      await cloudSyncBridge
         .recordTurnStart({
           accountId: live.accountId,
           turnId: live.currentTurnId,
@@ -741,15 +741,15 @@ export const handleSessionTurnAction = async (
     liveDesktopHosts = fetchedHosts
     const needsCheckpointBlobDownload =
       checkpointStorageId.length > 0 &&
-      canUseConvexForAccount(live.accountId) &&
-      convexBridge !== null &&
+      canUseCloudSyncForAccount(live.accountId) &&
+      cloudSyncBridge !== null &&
       (isResume || missingRepos.length > 0) &&
       (!workspaceCheckpoint ||
         workspaceCheckpoint.repos.length === 0 ||
         workspaceCheckpoint.repos.some((r) => r.truncated === true && r.patch.length === 0))
-    if (needsCheckpointBlobDownload && convexBridge) {
+    if (needsCheckpointBlobDownload && cloudSyncBridge) {
       try {
-        const blob = await convexBridge.downloadBlobFromConvexStorage(checkpointStorageId, {
+        const blob = await cloudSyncBridge.downloadBlobBytes(checkpointStorageId, {
           accountId: live.accountId
         })
         if (blob !== null) {

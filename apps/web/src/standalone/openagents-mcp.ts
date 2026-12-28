@@ -28,13 +28,15 @@ import {
 import {
   type McpConfig,
   resolveMcpConfig,
-  resolveMcpConvexSession
+  resolveMcpConvexSession,
+  resolveMcpSyncSession
 } from "./openagents-mcp/transport.ts"
 
 export {
   LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
   resolveMcpConfig,
+  resolveMcpSyncSession,
   resolveMcpConvexSession,
   MCP_TOOLS,
   MCP_RESOURCES,
