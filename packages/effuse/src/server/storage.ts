@@ -656,6 +656,7 @@ function buildS3PresignedGetUrl(params: {
   readonly creds: S3Credentials
   readonly nowMs: number
   readonly expiresSec: number
+  readonly method?: "GET" | "DELETE" | undefined
   readonly responseContentDisposition?: string | undefined
 }): string {
   const iso = new Date(params.nowMs).toISOString().replace(/[:-]|\.\d{3}/g, "")
@@ -681,7 +682,7 @@ function buildS3PresignedGetUrl(params: {
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("&")
   const canonicalRequest = [
-    "GET",
+    params.method ?? "GET",
     url.pathname,
     canonicalQuery,
     `host:${url.host}\n`,
@@ -976,6 +977,7 @@ function createDiskInstance(
     }
     const fetchFn = cfg.fetchImpl ?? globalThis.fetch
     const endpoint = (cfg.endpoint ?? `https://s3.${cfg.region}.amazonaws.com`).replace(/\/+$/, "")
+    const nowMs = yield* Clock.currentTimeMillis
     const creds = yield* Effect.tryPromise({
       try: async () => await cfg.credentialsProvider(),
       catch: (cause) =>
@@ -986,17 +988,27 @@ function createDiskInstance(
           cause
         })
     })
-    const targetUrl = `${endpoint}/${encodeURIComponent(cfg.bucket)}/${segs.map(encodeURIComponent).join("/")}`
     const bodyCopy = new Uint8Array(bytes.byteLength)
     bodyCopy.set(bytes)
+    const contentType = options?.contentType ?? contentTypeForFilename(normalizedKey)
+    const presigned = buildS3PresignedPutUrl({
+      endpoint,
+      bucket: cfg.bucket,
+      region: cfg.region,
+      key: normalizedKey,
+      creds,
+      nowMs,
+      expiresSec: 300,
+      contentType,
+      contentLength: bodyCopy.byteLength
+    })
     yield* Effect.tryPromise({
       try: async () => {
-        const res = await fetchFn(targetUrl, {
+        const res = await fetchFn(presigned.url, {
           method: "PUT",
           headers: {
-            "Content-Type": options?.contentType ?? contentTypeForFilename(normalizedKey),
-            ...(options?.cacheControl !== undefined ? { "Cache-Control": options.cacheControl } : {}),
-            "X-Amz-Access-Key-Hint": creds.accessKeyId.slice(0, 4)
+            ...presigned.headers,
+            ...(options?.cacheControl !== undefined ? { "Cache-Control": options.cacheControl } : {})
           },
           body: bodyCopy
         })
@@ -1090,10 +1102,29 @@ function createDiskInstance(
     }
     const fetchFn = cfg.fetchImpl ?? globalThis.fetch
     const endpoint = (cfg.endpoint ?? `https://s3.${cfg.region}.amazonaws.com`).replace(/\/+$/, "")
-    const targetUrl = `${endpoint}/${encodeURIComponent(cfg.bucket)}/${segs.map(encodeURIComponent).join("/")}`
+    const nowMs = yield* Clock.currentTimeMillis
+    const creds = yield* Effect.tryPromise({
+      try: async () => await cfg.credentialsProvider(),
+      catch: (cause) =>
+        new StorageError({
+          code: "io_error",
+          path: normalizedKey,
+          message: "Failed acquiring S3 credentials.",
+          cause
+        })
+    })
+    const presignedUrl = buildS3PresignedGetUrl({
+      endpoint,
+      bucket: cfg.bucket,
+      region: cfg.region,
+      key: normalizedKey,
+      creds,
+      nowMs,
+      expiresSec: 300
+    })
     const bytes = yield* Effect.tryPromise({
       try: async () => {
-        const res = await fetchFn(targetUrl, { method: "GET" })
+        const res = await fetchFn(presignedUrl, { method: "GET" })
         if (res.status === 404) {
           throw new StorageError({
             code: "not_found",
@@ -1169,6 +1200,44 @@ function createDiskInstance(
       yield* emitTelemetry("delete", normalizedKey)
       return
     }
+    const fetchFn = cfg.fetchImpl ?? globalThis.fetch
+    const endpoint = (cfg.endpoint ?? `https://s3.${cfg.region}.amazonaws.com`).replace(/\/+$/, "")
+    const nowMs = yield* Clock.currentTimeMillis
+    const creds = yield* Effect.tryPromise({
+      try: async () => await cfg.credentialsProvider(),
+      catch: (cause) =>
+        new StorageError({
+          code: "io_error",
+          path: normalizedKey,
+          message: "Failed acquiring S3 credentials.",
+          cause
+        })
+    })
+    const presignedUrl = buildS3PresignedGetUrl({
+      endpoint,
+      bucket: cfg.bucket,
+      region: cfg.region,
+      key: normalizedKey,
+      creds,
+      nowMs,
+      expiresSec: 300,
+      method: "DELETE"
+    })
+    yield* Effect.tryPromise({
+      try: async () => {
+        const res = await fetchFn(presignedUrl, { method: "DELETE" })
+        if (!res.ok && res.status !== 404) {
+          throw new Error(`S3 DELETE status=${res.status}`)
+        }
+      },
+      catch: (cause) =>
+        new StorageError({
+          code: "io_error",
+          path: normalizedKey,
+          message: "S3 object delete failed.",
+          cause
+        })
+    })
     yield* emitTelemetry("delete", normalizedKey)
   })
 
