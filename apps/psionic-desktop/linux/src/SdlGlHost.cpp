@@ -709,6 +709,7 @@ static int runInteractive(const std::string &resDir) {
     void *pipe = curl_pipe_create(envUrl ? envUrl : "http://127.0.0.1:8099", host.state);
     curl_pipe_start_sse(pipe, "/api/events");
     curl_pipe_get(pipe, "/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON);
+    curl_pipe_get(pipe, "/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON);
     curl_pipe_get(pipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON);
     curl_pipe_get(pipe, "/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON);
     SDL_StartTextInput(win);
@@ -744,7 +745,7 @@ static int runInteractive(const std::string &resDir) {
                 cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), draft.size());
                 needsRedraw = true;
             } else if (e.type == SDL_EVENT_KEY_DOWN) {
-                uint32_t mods = (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) ? CUI3D_MOD_CMD : 0u;
+                uint32_t mods = ((e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) ? CUI3D_MOD_CMD : 0u) | ((e.key.mod & SDL_KMOD_SHIFT) ? CUI3D_MOD_SHIFT : 0u);
                 uint32_t kc = 0;
                 if (e.key.key == SDLK_RETURN) { kc = CUI3D_KEY_ENTER; draft.clear(); }
                 else if (e.key.key == SDLK_ESCAPE) kc = CUI3D_KEY_ESCAPE;

@@ -95,6 +95,8 @@ UI3D_HTTP_NEW_SESSION     :: 11;
 UI3D_HTTP_SET_PERMISSION  :: 12;
 UI3D_HTTP_SET_MODEL       :: 13;
 UI3D_HTTP_SETTLE_APPROVAL :: 14;
+UI3D_HTTP_DAYTODAY_GET    :: 15;
+UI3D_HTTP_DAYTODAY_SET    :: 16;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -144,8 +146,8 @@ UI3D_MOD_SHIFT     :: 2;
 
 // ---- Fixed Arena Capacities ----
 UI3D_APP_MAX_MSGS     :: 64;
-UI3D_APP_MAX_PLUGINS  :: 24;
-UI3D_APP_MAX_CMDS     :: 20;
+UI3D_APP_MAX_PLUGINS  :: 48;
+UI3D_APP_MAX_CMDS     :: 32;
 UI3D_APP_MAX_SESSIONS :: 16;
 UI3D_APP_MAX_TBENCH   :: 16;
 UI3D_APP_MAX_HITS     :: 192;
@@ -329,7 +331,7 @@ Ui3dAppState :: struct {
   static_pause_eligible: u32;
   onboard_done_count: u32;
   last_a11y_count: u32;
-  pad_state: u32;
+  daytoday_budget_cap_micros: u32;
 
   reveal_anim: f32;
   diff_anim: f32;
@@ -358,8 +360,8 @@ Ui3dAppState :: struct {
   ascii_adv: [1152] f32;
   last_hits: [192] Ui3dHitRect;
   msgs: [64] Ui3dAppMessage;
-  plugins: [24] Ui3dAppPlugin;
-  cmds: [20] Ui3dAppCommand;
+  plugins: [48] Ui3dAppPlugin;
+  cmds: [32] Ui3dAppCommand;
   sessions: [16] Ui3dAppSession;
   tbench_tasks: [16] Ui3dAppTBenchTask;
   draft: [1024] u8;
@@ -587,6 +589,7 @@ cui3d_app_init :: (
   st[0].static_pause_eligible = 0;
   st[0].onboard_done_count = 0;
   st[0].last_a11y_count = 0;
+  st[0].daytoday_budget_cap_micros = 25000000;
 
   for i: 0..<6 {
     st[0].onboard_statuses[i] = UI3D_ONBOARDING_PENDING;
@@ -677,11 +680,38 @@ cui3d_app_append_msg :: (
   return 1;
 }
 
+// Prefills composer draft from a string literal and emits airlock sync + focus effects.
+app_prefill_draft_str :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32, s: string) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ifx s.count > UI3D_APP_DRAFT_CAP then UI3D_APP_DRAFT_CAP else s.count;
+  for i: 0..<n {
+    st[0].draft[i] = s[i];
+  }
+  st[0].draft_len = cast(u32)n;
+  st[0].cursor_utf8 = cast(u32)n;
+  st[0].composer_focused = 1;
+  st[0].needs_redraw = 1;
+  off := app_arena_push_str(st, s);
+  c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, off, cast(u32)n, app_airlock_v4(st[0].last_airlock), 0);
+  return app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+}
+
 // Submits current composer draft as a user message and emits `UI3D_EFFECT_HTTP_POST (SEND_PROMPT)`.
 app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := cast(int)st[0].draft_len;
   if n <= 0 {
     return ec;
+  }
+  // Exact `/plugins` command opens Plugins Control Center locally without sending a prompt
+  if n == 8 && st[0].draft[0] == '/' && st[0].draft[1] == 'p' && st[0].draft[2] == 'l' && st[0].draft[3] == 'u' && st[0].draft[4] == 'g' && st[0].draft[5] == 'i' && st[0].draft[6] == 'n' && st[0].draft[7] == 's' {
+    st[0].draft_len = 0;
+    st[0].cursor_utf8 = 0;
+    st[0].active_popover = UI3D_APP_POPOVER_NONE;
+    st[0].active_modal = UI3D_MODAL_PLUGINS;
+    st[0].needs_redraw = 1;
+    c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
   st[0].active_popover = UI3D_APP_POPOVER_NONE;
   you := [3]u8.['Y', 'o', 'u'];
@@ -808,6 +838,7 @@ cui3d_app_push_input :: (
     }
     if has_shift && evt.key_code == UI3D_KEY_TAB && cui3d_app_plugin_enabled(st, UI3D_PLUG_DAYTODAY) != 0 {
       st[0].profile_code = cui3d_daytoday_cycle_profile(st[0].profile_code);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_DAYTODAY_SET, st[0].profile_code, v4(0.0, 0.0, 0.0, 0.0), 0);
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if evt.key_code == UI3D_KEY_DOWN && st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
@@ -827,6 +858,15 @@ cui3d_app_push_input :: (
   // ---- Mouse Scroll Wheel ----
   if evt.event_kind == UI3D_EVT_SCROLL_WHEEL {
     dy := gpu_sanitize_f32(evt.delta_y_pt, 0.0);
+    if st[0].active_modal == UI3D_MODAL_PLUGINS {
+      mh := min_f32(480.0, st[0].viewport_h - 80.0);
+      list_h := max_f32(120.0, mh - 96.0);
+      max_ps := max_f32(0.0, cast(f32)st[0].plugin_count * 48.0 - list_h);
+      ps := cui3d_scroll_bubble_step(0.0, 0.0, st[0].plugins_scroll_y, max_ps, 0.0 - dy);
+      st[0].plugins_scroll_y = ps.y;
+      st[0].needs_redraw = 1;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
     sb := cui3d_scroll_bubble_step(0.0, 0.0, st[0].scroll_y, st[0].max_scroll_y, 0.0 - dy);
     st[0].scroll_y = sb.y;
     if dy > 2.0 {
@@ -906,8 +946,12 @@ cui3d_app_push_input :: (
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SET_PERMISSION, st[0].permission_mode, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_APP_PROFILE_CYCLE {
       st[0].profile_code = cui3d_daytoday_cycle_profile(st[0].profile_code);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_DAYTODAY_SET, st[0].profile_code, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_APP_DAYTODAY_COST_CHIP {
       st[0].active_popover = ifx st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY then UI3D_APP_POPOVER_NONE else UI3D_APP_POPOVER_DAYTODAY;
+      if st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY {
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      }
     } else if h_kind == UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE {
       st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY_SUITE;
       st[0].bare_model_mode = 0;
@@ -916,19 +960,75 @@ cui3d_app_push_input :: (
           st[0].plugins[i].enabled = 1;
         }
       }
-      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_PLUGINS_TOGGLE, UI3D_PLUG_DAYTODAY_SUITE, v4(1.0, 0.0, 0.0, 0.0), h_hash);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_DAYTODAY_SET, st[0].profile_code, v4(1.0, 1.0, 0.0, 0.0), h_hash);
     } else if h_kind == UI3D_HIT_APP_ADD_CHOICE {
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       if h_index == 100 {
         st[0].active_modal = UI3D_MODAL_PLUGINS;
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 101 {
         st[0].msg_count = 0;
         st[0].draft_len = 0;
         st[0].composer_focused = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 1 {
         st[0].active_popover = UI3D_APP_POPOVER_DAYTODAY;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 2 {
+        ec = app_prefill_draft_str(st, out_effects, ec, "/issue-closer ");
+      } else if h_index == 3 {
+        ec = app_prefill_draft_str(st, out_effects, ec, "/forensics ");
+      } else if h_index == 4 {
+        ec = app_prefill_draft_str(st, out_effects, ec, "/handoff");
+      } else if h_index == 5 {
+        ec = app_prefill_draft_str(st, out_effects, ec, "/fleet ");
+      }
+    } else if h_kind == UI3D_HIT_APP_SLASH_ROW && h_index >= 0 && cast(u32)h_index < st[0].cmd_count {
+      st[0].active_popover = UI3D_APP_POPOVER_NONE;
+      ci := cast(int)h_index;
+      cmd := st[0].cmds[ci];
+      clen := cast(int)cmd.id_len;
+      coff := cast(int)cmd.id_off;
+      if clen > 0 && coff + clen <= UI3D_APP_ARENA_CAP {
+        if clen == 7 && st[0].arena[coff] == 'p' && st[0].arena[coff + 1] == 'l' && st[0].arena[coff + 2] == 'u' && st[0].arena[coff + 3] == 'g' && st[0].arena[coff + 4] == 'i' && st[0].arena[coff + 5] == 'n' && st[0].arena[coff + 6] == 's' {
+          st[0].draft_len = 0;
+          st[0].cursor_utf8 = 0;
+          st[0].active_modal = UI3D_MODAL_PLUGINS;
+          ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+          ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+          ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        } else {
+          need := ifx cmd.inserts_space != 0 then (clen + 2) else (clen + 1);
+          if need <= UI3D_APP_DRAFT_CAP {
+            st[0].draft[0] = '/';
+            for i: 0..<clen { st[0].draft[1 + i] = st[0].arena[coff + i]; }
+            if cmd.inserts_space != 0 { st[0].draft[1 + clen] = ' '; }
+            st[0].draft_len = cast(u32)need;
+            st[0].cursor_utf8 = cast(u32)need;
+            d_off := app_arena_push(st, st[0].draft[0..<need]);
+            ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, d_off, cast(u32)need, app_airlock_v4(st[0].last_airlock), 0);
+            ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+          }
+        }
+      }
+    } else if h_kind == UI3D_HIT_CMD_PALETTE_ROW {
+      st[0].active_modal = UI3D_MODAL_NONE;
+      if h_index == 0 {
+        st[0].active_modal = UI3D_MODAL_PLUGINS;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 1 {
+        st[0].msg_count = 0;
+        st[0].draft_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 2 {
+        st[0].sidebar_open_mode = cui3d_ergo_cycle_open_mode(st[0].sidebar_open_mode);
+      } else if h_index == 3 {
+        st[0].theme_code = (st[0].theme_code + 1) % 3;
       }
     } else if h_kind == UI3D_HIT_APP_VOICE_TOGGLE {
       st[0].voice_live = ifx st[0].voice_live != 0 then 0 else 1;
@@ -1097,17 +1197,17 @@ cui3d_app_push_input :: (
   }
   #assert st[0].onboard_done_count == 6 && cui3d_app_step_onboarding(st[..]) == 0;
 
-  // Day-to-Day Dev is OFF by default: Shift+Tab does not cycle until enabled; 1-click suite enables all 4 bits
+  // Day-to-Day Dev is OFF by default: Shift+Tab does not cycle until enabled; when enabled emits HTTP_POST (DAYTODAY_SET)
   #assert cui3d_app_plugin_enabled(st[..], UI3D_PLUG_DAYTODAY) == 0;
   _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
     event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_TAB, modifiers = UI3D_MOD_SHIFT
   }, eff[..]);
   #assert st[0].profile_code == UI3D_PROFILE_BALANCED;
   st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY;
-  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+  n_st := cui3d_app_push_input(st[..], Ui3dInputEvent.{
     event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_TAB, modifiers = UI3D_MOD_SHIFT
   }, eff[..]);
-  #assert st[0].profile_code == UI3D_PROFILE_MAX_SPEED;
+  #assert st[0].profile_code == UI3D_PROFILE_MAX_SPEED && n_st == 2 && eff[0].kind == UI3D_EFFECT_HTTP_POST && eff[0].arg0 == UI3D_HTTP_DAYTODAY_SET && eff[0].arg1 == UI3D_PROFILE_MAX_SPEED;
   st[0].last_hit_count = 1;
   st[0].last_hits[0] = Ui3dHitRect.{
     rect = v4(400.0, 200.0, 120.0, 24.0), target_id_hash = 777,
@@ -1115,10 +1215,20 @@ cui3d_app_push_input :: (
     cursor_kind = UI3D_CURSOR_POINTER, a11y_role = GPU_A11Y_ROLE_BUTTON,
     label_offset = 0, label_len = 0
   };
-  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+  n_en := cui3d_app_push_input(st[..], Ui3dInputEvent.{
     event_kind = UI3D_EVT_MOUSE_UP, x_pt = 440.0, y_pt = 210.0
   }, eff[..]);
-  #assert (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) == UI3D_PLUG_DAYTODAY_SUITE;
+  #assert (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) == UI3D_PLUG_DAYTODAY_SUITE && n_en == 2 && eff[0].arg0 == UI3D_HTTP_DAYTODAY_SET && eff[0].rect.y > 0.5;
+
+  // Plugins Control Center modal routes scroll wheel to `plugins_scroll_y` instead of transcript `scroll_y`
+  st[0].active_modal = UI3D_MODAL_PLUGINS;
+  st[0].plugin_count = 16;
+  st[0].plugins_scroll_y = 0.0;
+  st[0].scroll_y = 0.0;
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_SCROLL_WHEEL, delta_y_pt = -120.0, viewport_w_pt = 1280.0, viewport_h_pt = 840.0
+  }, eff[..]);
+  #assert st[0].plugins_scroll_y > 0.0 && st[0].scroll_y == 0.0;
 }
 
 #forall "single-winner approval never changes winner once settled" first_a: 0..<2, second_a: 0..<2 {

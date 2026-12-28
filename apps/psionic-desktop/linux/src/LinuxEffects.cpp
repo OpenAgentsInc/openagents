@@ -82,24 +82,20 @@ static void dispatchHttpEffect(const cui3d_app_state_t *state, void *curlPipe, c
             }
             break;
         }
-        case CUI3D_HTTP_PLUGINS_DISABLE:
-            curl_pipe_post(curlPipe, "/api/plugins/disable-all", "{}", CUI3D_DAEMON_KIND_PLUGINS_JSON);
+        case CUI3D_HTTP_PLUGINS_DISABLE: curl_pipe_post(curlPipe, "/api/plugins/disable-all", "{}", CUI3D_DAEMON_KIND_PLUGINS_JSON); break;
+        case CUI3D_HTTP_PLUGINS_RESET: curl_pipe_post(curlPipe, "/api/plugins/reset-defaults", "{}", CUI3D_DAEMON_KIND_PLUGINS_JSON); break;
+        case CUI3D_HTTP_COMMANDS_LIST: curl_pipe_get(curlPipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON); break;
+        case CUI3D_HTTP_TBENCH_LIST: curl_pipe_get(curlPipe, "/api/tbench/catalog", CUI3D_DAEMON_KIND_TBENCH_JSON); break;
+        case CUI3D_HTTP_FENIX_STATUS: curl_pipe_get(curlPipe, "/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON); break;
+        case CUI3D_HTTP_FENIX_COMMAND: curl_pipe_post(curlPipe, "/api/fenix/command", "{\"command\":\"status\"}", CUI3D_DAEMON_KIND_FENIX_JSON); break;
+        case CUI3D_HTTP_DAYTODAY_GET: curl_pipe_get(curlPipe, "/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON); break;
+        case CUI3D_HTTP_DAYTODAY_SET: {
+            const char *p = fx.arg1 == CUI3D_PROFILE_FRUGAL ? "frugal" : (fx.arg1 == CUI3D_PROFILE_MAX_SPEED ? "max-speed" : "balanced");
+            std::string body = std::string("{\"profile\":\"") + p + (fx.rect.y > 0.5f ? "\",\"enabled\":true,\"enableCompanions\":true}" : "\"}");
+            curl_pipe_post(curlPipe, "/api/plugins/daytoday", body.c_str(), CUI3D_DAEMON_KIND_DAYTODAY_JSON);
+            if (fx.rect.y > 0.5f) { curl_pipe_get(curlPipe, "/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON); curl_pipe_get(curlPipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON); }
             break;
-        case CUI3D_HTTP_PLUGINS_RESET:
-            curl_pipe_post(curlPipe, "/api/plugins/reset-defaults", "{}", CUI3D_DAEMON_KIND_PLUGINS_JSON);
-            break;
-        case CUI3D_HTTP_COMMANDS_LIST:
-            curl_pipe_get(curlPipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON);
-            break;
-        case CUI3D_HTTP_TBENCH_LIST:
-            curl_pipe_get(curlPipe, "/api/tbench/catalog", CUI3D_DAEMON_KIND_TBENCH_JSON);
-            break;
-        case CUI3D_HTTP_FENIX_STATUS:
-            curl_pipe_get(curlPipe, "/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON);
-            break;
-        case CUI3D_HTTP_FENIX_COMMAND:
-            curl_pipe_post(curlPipe, "/api/fenix/command", "{\"command\":\"status\"}", CUI3D_DAEMON_KIND_FENIX_JSON);
-            break;
+        }
         case CUI3D_HTTP_SEND_PROMPT: {
             std::string prompt = readArenaStr(state, fx.arg1, fx.arg2);
             if (!prompt.empty()) {

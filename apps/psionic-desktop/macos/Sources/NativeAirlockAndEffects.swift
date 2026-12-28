@@ -10,13 +10,12 @@ final class NativeAirlockField: NSTextField {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var mods: UInt32 = 0
-        if flags.contains(.command) { mods |= CUI3D_MOD_CMD }
-        if flags.contains(.shift) { mods |= CUI3D_MOD_SHIFT }
-        if mods != 0, let chars = event.charactersIgnoringModifiers?.lowercased(), let first = chars.unicodeScalars.first {
-            if onKeyAction?(first.value, mods) == true {
-                return true
-            }
+        var mods: UInt32 = (flags.contains(.command) ? CUI3D_MOD_CMD : 0) | (flags.contains(.shift) ? CUI3D_MOD_SHIFT : 0)
+        if event.keyCode == 48 && flags.contains(.shift) {
+            if onKeyAction?(CUI3D_KEY_TAB, CUI3D_MOD_SHIFT) == true { return true }
+        }
+        if (mods & CUI3D_MOD_CMD) != 0, let first = event.charactersIgnoringModifiers?.lowercased().unicodeScalars.first {
+            if onKeyAction?(first.value, mods) == true { return true }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -133,43 +132,29 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            onPushKey?(CUI3D_KEY_ENTER, 0)
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            onPushKey?(CUI3D_KEY_ESCAPE, 0)
-            return true
-        }
-        if commandSelector == #selector(NSResponder.moveUp(_:)) {
-            onPushKey?(CUI3D_KEY_UP, 0)
-            return true
-        }
-        if commandSelector == #selector(NSResponder.moveDown(_:)) {
-            onPushKey?(CUI3D_KEY_DOWN, 0)
-            return true
-        }
-        if commandSelector == #selector(NSResponder.insertTab(_:)) {
-            onPushKey?(CUI3D_KEY_TAB, 0)
-            return true
-        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) { onPushKey?(CUI3D_KEY_ENTER, 0); return true }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) { onPushKey?(CUI3D_KEY_ESCAPE, 0); return true }
+        if commandSelector == #selector(NSResponder.moveUp(_:)) { onPushKey?(CUI3D_KEY_UP, 0); return true }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) { onPushKey?(CUI3D_KEY_DOWN, 0); return true }
+        if commandSelector == #selector(NSResponder.insertBacktab(_:)) { onPushKey?(CUI3D_KEY_TAB, CUI3D_MOD_SHIFT); return true }
+        if commandSelector == #selector(NSResponder.insertTab(_:)) { onPushKey?(CUI3D_KEY_TAB, 0); return true }
         return false
     }
 
     func hydrateDaemonInitialState() {
         let pipe = httpPipe
+        let endpoints: [(String, UInt32)] = [
+            ("/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON),
+            ("/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON),
+            ("/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON),
+            ("/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON),
+            ("/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON)
+        ]
         Task { [weak self] in
-            if let d = await pipe.getRawBytes(path: "/api/plugins") {
-                await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, d) }
-            }
-            if let d = await pipe.getRawBytes(path: "/api/commands") {
-                await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_COMMANDS_JSON, d) }
-            }
-            if let d = await pipe.getRawBytes(path: "/api/fenix/status") {
-                await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_FENIX_JSON, d) }
-            }
-            if let d = await pipe.getRawBytes(path: "/api/setup/status") {
-                await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SETUP_JSON, d) }
+            for (path, kind) in endpoints {
+                if let d = await pipe.getRawBytes(path: path) {
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
+                }
             }
         }
     }
@@ -246,6 +231,7 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
         case CUI3D_HTTP_COMMANDS_LIST: path = "/api/commands"; kind = CUI3D_DAEMON_KIND_COMMANDS_JSON
         case CUI3D_HTTP_TBENCH_LIST: path = "/api/tbench/workbench/tasks"; kind = CUI3D_DAEMON_KIND_TBENCH_JSON
         case CUI3D_HTTP_FENIX_STATUS: path = "/api/fenix/status"; kind = CUI3D_DAEMON_KIND_FENIX_JSON
+        case CUI3D_HTTP_DAYTODAY_GET: path = "/api/plugins/daytoday"; kind = CUI3D_DAEMON_KIND_DAYTODAY_JSON
         default: return
         }
         Task { [weak self] in
@@ -298,6 +284,20 @@ final class NativeAirlockAndEffects: NSObject, NSTextFieldDelegate {
             Task { [weak self] in
                 if let d = await pipe.postRawBytes(path: "/api/plugins/reset-defaults") {
                     await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, d) }
+                }
+            }
+        case CUI3D_HTTP_DAYTODAY_SET:
+            let prof = effect.arg1 == CUI3D_PROFILE_FRUGAL ? "frugal" : (effect.arg1 == CUI3D_PROFILE_MAX_SPEED ? "max-speed" : "balanced")
+            var body: [String: Any] = ["profile": prof]
+            let enableSuite = effect.rect.y > 0.5
+            if enableSuite { body["enabled"] = true; body["enableCompanions"] = true }
+            Task { [weak self] in
+                if let d = await pipe.postRawBytes(path: "/api/plugins/daytoday", jsonBody: body) {
+                    await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_DAYTODAY_JSON, d) }
+                }
+                if enableSuite {
+                    if let p = await pipe.getRawBytes(path: "/api/plugins") { await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_PLUGINS_JSON, p) } }
+                    if let c = await pipe.getRawBytes(path: "/api/commands") { await MainActor.run { self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_COMMANDS_JSON, c) } }
                 }
             }
         default:

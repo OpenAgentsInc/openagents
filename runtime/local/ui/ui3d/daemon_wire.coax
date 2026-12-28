@@ -18,6 +18,7 @@ UI3D_DAEMON_KIND_FENIX_JSON   :: 4;
 UI3D_DAEMON_KIND_SETUP_JSON   :: 5;
 UI3D_DAEMON_KIND_SESSIONS_JSON :: 6;
 UI3D_DAEMON_KIND_DRAFT_UTF8   :: 7;
+UI3D_DAEMON_KIND_DAYTODAY_JSON :: 8;
 
 // 16 B exact span inside input bytes (zero bool fields)
 Ui3dByteSpan :: struct {
@@ -183,6 +184,9 @@ dw_find_json_usd_micros :: (buf: [] const u8, start: int, end_pos: int, key: str
       cur = cur + 1;
     }
   }
+  if dollars > 4000 {
+    dollars = 4000;
+  }
   return dollars * 1000000 + frac;
 }
 
@@ -238,7 +242,10 @@ dw_parse_kv_usd_micros :: (buf: [] const u8, off: int, slen: int, key: string, d
           cur = cur + 1;
         }
       }
-      return dollars * 1000000 + frac;
+      if dollars > 4000 {
+    dollars = 4000;
+  }
+  return dollars * 1000000 + frac;
     }
   }
   return default_val;
@@ -609,6 +616,44 @@ dw_reduce_fenix_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
   st[0].needs_redraw = 1;
 }
 
+dw_reduce_daytoday_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  st[0].daemon_connected = 1;
+  prof := dw_find_json_str(bytes, 0, n, "profile");
+  if prof.found != 0 && prof.len > 0 {
+    po := cast(int)prof.off;
+    pl := cast(int)prof.len;
+    if dw_bytes_eq_str(bytes, po, pl, "frugal") {
+      st[0].profile_code = UI3D_PROFILE_FRUGAL;
+    } else if dw_bytes_eq_str(bytes, po, pl, "max-speed") {
+      st[0].profile_code = UI3D_PROFILE_MAX_SPEED;
+    } else if dw_bytes_eq_str(bytes, po, pl, "balanced") {
+      st[0].profile_code = UI3D_PROFILE_BALANCED;
+    }
+  }
+  bud := dw_find_json_usd_micros(bytes, 0, n, "budgetUsd", 0);
+  if bud >= 1000000 {
+    st[0].daytoday_budget_cap_micros = bud;
+  }
+  en := dw_find_json_bool(bytes, 0, n, "enabled", 2);
+  if en == 1 {
+    st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY;
+    st[0].bare_model_mode = 0;
+  } else if en == 0 {
+    st[0].plugins_mask = st[0].plugins_mask & (0xFFFFFFFF ^ UI3D_PLUG_DAYTODAY);
+  }
+  ic := dw_find_json_bool(bytes, 0, n, "issueCloser", 2);
+  if ic == 1 { st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_ISSUE_CLOSER; }
+  else if ic == 0 { st[0].plugins_mask = st[0].plugins_mask & (0xFFFFFFFF ^ UI3D_PLUG_ISSUE_CLOSER); }
+  cf := dw_find_json_bool(bytes, 0, n, "chatForensics", 2);
+  if cf == 1 { st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_CHAT_FORENSICS; }
+  else if cf == 0 { st[0].plugins_mask = st[0].plugins_mask & (0xFFFFFFFF ^ UI3D_PLUG_CHAT_FORENSICS); }
+  fo := dw_find_json_bool(bytes, 0, n, "fleetOps", 2);
+  if fo == 1 { st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_FLEET_OPS; }
+  else if fo == 0 { st[0].plugins_mask = st[0].plugins_mask & (0xFFFFFFFF ^ UI3D_PLUG_FLEET_OPS); }
+  st[0].needs_redraw = 1;
+}
+
 dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := ifx bytes.count > UI3D_APP_DRAFT_CAP then UI3D_APP_DRAFT_CAP else bytes.count;
   for i: 0..<n {
@@ -654,6 +699,8 @@ cui3d_app_push_daemon_bytes :: (
     st[0].needs_redraw = 1;
   } else if kind == UI3D_DAEMON_KIND_DRAFT_UTF8 {
     dw_reduce_draft_utf8(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_DAYTODAY_JSON {
+    dw_reduce_daytoday_json(st, bytes);
   }
 }
 
@@ -739,4 +786,12 @@ cui3d_app_push_daemon_bytes :: (
   prev_msgs := st[0].msg_count;
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, ben[0..<en.count]);
   #assert st[0].ga_cost_micros == 290000 && st[0].active_backend == 1 && st[0].msg_count == prev_msgs + 1;
+
+  // 7. /api/plugins/daytoday JSON hydrates profile, budget cap, and 4-plugin suite bitmask
+  dj := "{\"enabled\":true,\"companionsEnabled\":{\"issueCloser\":true,\"chatForensics\":true,\"fleetOps\":true},\"profile\":\"max-speed\",\"budgetUsd\":100}";
+  bdj: [192]u8;
+  for i: 0..<dj.count { bdj[i] = dj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_DAYTODAY_JSON, bdj[0..<dj.count]);
+  #assert st[0].profile_code == UI3D_PROFILE_MAX_SPEED && st[0].daytoday_budget_cap_micros == 100000000;
+  #assert (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) == UI3D_PLUG_DAYTODAY_SUITE;
 }

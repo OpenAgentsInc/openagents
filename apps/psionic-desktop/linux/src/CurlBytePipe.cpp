@@ -52,6 +52,7 @@ struct CurlBytePipe {
         std::vector<std::string> cands;
         if (envDir && *envDir) cands.push_back(std::string(envDir) + "/service.json");
         if (home && *home) {
+            cands.push_back(std::string(home) + "/.openagents/psionic-code/service.json");
             cands.push_back(std::string(home) + "/.openagents/service.json");
             cands.push_back(std::string(home) + "/.openagents/daemon/service.json");
         }

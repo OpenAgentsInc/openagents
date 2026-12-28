@@ -61,6 +61,7 @@ final class HttpBytePipe: @unchecked Sendable {
         let explicit = env["PSIONIC_DAEMON_DIR"]
         let candidates = [
             explicit.map { "\($0)/service.json" },
+            "\(home)/.openagents/psionic-code/service.json",
             "\(home)/.openagents/service.json",
             "\(home)/.openagents/daemon/service.json"
         ].compactMap { $0 }
@@ -71,14 +72,8 @@ final class HttpBytePipe: @unchecked Sendable {
                   let url = obj["url"] as? String, !url.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { continue }
-            let reg = DaemonServiceReg(
-                url: url.hasSuffix("/") ? String(url.dropLast()) : url,
-                token: token,
-                pid: (obj["pid"] as? Int) ?? 0,
-                version: (obj["version"] as? String) ?? ""
-            )
-            cachedReg = reg
-            return reg
+            let reg = DaemonServiceReg(url: url.hasSuffix("/") ? String(url.dropLast()) : url, token: token, pid: (obj["pid"] as? Int) ?? 0, version: (obj["version"] as? String) ?? "")
+            cachedReg = reg; return reg
         }
         return nil
     }
