@@ -1,0 +1,83 @@
+{
+  "schema": "psionic-perf-baseline/1",
+  "issue": "#15119",
+  "updatedAt": "2026-12-28T03:55:56.545Z",
+  "surfaces": {
+    "desktop": {
+      "metrics": {
+        "ttftMs": {
+          "baselineMs": 114.726,
+          "maxAllowedMs": 155.408,
+          "absoluteCeilingMs": 200
+        },
+        "ttffMs": {
+          "baselineMs": 104.977,
+          "maxAllowedMs": 143.221,
+          "absoluteCeilingMs": 185
+        },
+        "engineTotalInitMs": {
+          "baselineMs": 2.707,
+          "maxAllowedMs": 5.154,
+          "absoluteCeilingMs": 10
+        },
+        "fenixSandboxInitMs": {
+          "baselineMs": 0.347,
+          "maxAllowedMs": 1.12,
+          "absoluteCeilingMs": 2
+        },
+        "onboardingBackdropMs": {
+          "baselineMs": 0,
+          "maxAllowedMs": 0.05,
+          "absoluteCeilingMs": 0.1
+        },
+        "glyphAtlasInitMs": {
+          "baselineMs": 0.801,
+          "maxAllowedMs": 1.721,
+          "absoluteCeilingMs": 3
+        },
+        "keystrokeToPixelP50Ms": {
+          "baselineMs": 0.643,
+          "maxAllowedMs": 1.468,
+          "absoluteCeilingMs": 4
+        },
+        "keystrokeToPixelP95Ms": {
+          "baselineMs": 1.681,
+          "maxAllowedMs": 3.269,
+          "absoluteCeilingMs": 8.33
+        },
+        "frameCpuP95Ms": {
+          "baselineMs": 0.197,
+          "maxAllowedMs": 0.886,
+          "absoluteCeilingMs": 3
+        },
+        "frameGpuP95Ms": {
+          "baselineMs": 0.394,
+          "maxAllowedMs": 1.171,
+          "absoluteCeilingMs": 3
+        }
+      },
+      "platform": "macos-metal",
+      "referenceDevice": "Apple M5 Max",
+      "binaryBytes": 3023920
+    },
+    "tui": {
+      "metrics": {
+        "cliVersionMedianMs": {
+          "baselineMs": 80.774,
+          "maxAllowedMs": 120.006,
+          "absoluteCeilingMs": 150
+        },
+        "cliHelpMedianMs": {
+          "baselineMs": 84.504,
+          "maxAllowedMs": 124.855,
+          "absoluteCeilingMs": 150
+        }
+      },
+      "runtime": "bun"
+    },
+    "mobile": {
+      "status": "planned-phase-3",
+      "metrics": {}
+    }
+  }
+}

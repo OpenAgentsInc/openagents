@@ -55,6 +55,14 @@ final class AirlockFieldEditor: NSTextView {
         allowsUndo = true
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticTextCompletionEnabled = false
+        isAutomaticDataDetectionEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        smartInsertDeleteEnabled = false
         self.font = font
         textContainerInset = .zero
         textContainer?.lineFragmentPadding = 0
@@ -183,6 +191,23 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
+        syncAirlockFrame()
+    }
+
+    func focusComposerImmediately() {
+        composerField.isHidden = false
+        let r = engine.hitComposerTextInnerRect
+        if !r.isEmpty && composerField.frame != r {
+            composerField.frame = r
+        } else if composerField.frame.isEmpty {
+            composerField.frame = NSRect(x: 24, y: max(0, bounds.height - 84), width: max(200, bounds.width - 48), height: 28)
+        }
+        window?.makeFirstResponder(composerField)
+        engine.isComposerFocused = true
+        engine.minimalChat.needsInitialFocus = false
+    }
+
+    func syncAirlockFrameAfterBenchRender() {
         syncAirlockFrame()
     }
 
@@ -640,18 +665,6 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let appIcon = Bundle.main.image(forResource: "AppIcon") {
-            NSApplication.shared.applicationIconImage = appIcon
-        } else {
-            let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-            let icnsURL = execURL
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent("Resources/AppIcon.icns")
-            if let fallbackIcon = NSImage(contentsOf: icnsURL) {
-                NSApplication.shared.applicationIconImage = fallbackIcon
-            }
-        }
         setupMainMenu()
 
         let defaultRect = NSRect(x: 0, y: 0, width: 1280, height: 840)
@@ -688,10 +701,29 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
         } else if launchCfg.screen == .minimalChat && launchCfg.mode == .demo {
             win.makeFirstResponder(gpuView)
         } else {
-            win.makeFirstResponder(gpuView.composerField)
+            // Instant-boot (#15119): position airlock, focus composer, and submit Frame 1 immediately
+            // without waiting for the next DisplayLink vsync tick.
+            gpuView.focusComposerImmediately()
         }
+        gpuView.metalView.draw()
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.window = win
+
+        // Defer Dock AppIcon fallback decode off the Frame-1 critical path (Info.plist already supplies CFBundleIconFile).
+        DispatchQueue.main.async {
+            if let appIcon = Bundle.main.image(forResource: "AppIcon") {
+                NSApplication.shared.applicationIconImage = appIcon
+            } else {
+                let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+                let icnsURL = execURL
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("Resources/AppIcon.icns")
+                if let fallbackIcon = NSImage(contentsOf: icnsURL) {
+                    NSApplication.shared.applicationIconImage = fallbackIcon
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -1411,7 +1443,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             liveMc.enterMinimalChat(mode: .live, startDemoScript: false)
             liveMc.ingestDaemonEventBatch([
                 #"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Write a tiny factorial in TypeScript"}"#,
-                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Step 1: Checking edge case n <= 1 and inspecting repository structure.\nStep 2: Verifying shift sequence modulo 26 for interleaved keys.\nStep 3: Testing even indices (0, 2, 4, ...) and odd indices (1, 3, 5, ...).\nStep 4: Confirming non-alpha character preservation across ciphertext.\nStep 5: Checking case preservation on uppercase and lowercase letters.\nStep 6: Verifying TypeScript arrow function handles n = 0 and n = 1.\nStep 7: Running git status and checking test suite baseline.\nStep 8: Ready to write clean solution and verify output."}}"#,
+                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Step 1: Checking edge case n <= 1 and inspecting repository structure.\nStep 2: Verifying shift sequence modulo 26 for interleaved keys.\nStep 3: Testing even indices (0, 2, 4, ...) and odd indices (1, 3, 5, ...).\nStep 4: Confirming non-alpha character preservation across ciphertext.\nStep 5: Checking case preservation on uppercase and lowercase letters.\nStep 6: Verifying TypeScript arrow function handles n = 0 and n = 1.\nStep 7: Running git status and checking test suite baseline.\nStep 8: Reviewing module boundaries and strict TypeScript types.\nStep 9: Checking stack depth for small integer factorials.\nStep 10: Confirming zero heap allocations in base case.\nStep 11: Verifying tail semantics and numeric bounds.\nStep 12: Checking markdown table formatting for summary.\nStep 13: Confirming fenced TypeScript syntax highlighting.\nStep 14: Reviewing copy-button payload registration.\nStep 15: Checking darklit/psionic contrast ratios.\nStep 16: Confirming zero loading indicators on boot.\nStep 17: Verifying final output structure.\nStep 18: Ready to write clean solution and verify output."}}"#,
                 #"{"seq":3,"timestamp":"2026-12-26T14:51:36.180Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t0","name":"read","rawArgs":"{\"path\":\"packages/shared/src/tbench-workbench.ts\"}"}}"#,
                 #"{"seq":4,"timestamp":"2026-12-26T14:51:36.220Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t0","name":"read","ok":true,"preview":"export const TBENCH_WORKBENCH_TASKS = [...]"}}"#,
                 #"{"seq":5,"timestamp":"2026-12-26T14:51:36.250Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb && ls -la packages/\"}"}}"#,
@@ -1442,7 +1474,13 @@ private func runSelfTest(args: [String]) -> Int32 {
                 }
             }
 
-            // 2. Verify fixed-height scrollable Reasoning inner viewport:
+            // Keep the Activity Group scrolled into view while testing Thought + Bash tool expand/scroll
+            liveMc.minimalChat.isFollowingTail = false
+            liveMc.minimalChat.scrollY = 0
+            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 4)
+
+            // 2. Verify collapsible labeled Thought header (`Thought · N lines`) + fixed-height scrollable Reasoning inner viewport:
+            //    - Expands cleanly on click
             //    - Starts auto-following tail (scrollY == maxScrollY > 0)
             //    - Scrolling UP inside reasoning breaks inner autoscroll (isFollowingTail == false, scrollY decreases)
             //    - Scrolling back DOWN to bottom re-engages autoscroll (isFollowingTail == true)
@@ -1450,6 +1488,14 @@ private func runSelfTest(args: [String]) -> Int32 {
             var reasoningExpandedOk = false
             if let rIdx = liveMc.zeratulItems.firstIndex(where: { $0.kind == .thinking }) {
                 let rId = liveMc.zeratulItems[rIdx].id
+                let rRect = liveMc.rect(for: .zeratulToggle(rIdx))
+                if !rRect.isEmpty {
+                    let pt = CGPoint(x: rRect.midX, y: rRect.midY)
+                    liveMc.handleMouseDown(at: pt)
+                    liveMc.handleMouseUp(at: pt)
+                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
+                    reasoningExpandedOk = liveMc.zeratulItems[rIdx].expanded && liveMc.zeratulItems[rIdx].expandAnim > 0.95
+                }
                 if let before = liveMc.minimalChat.zeronInnerScrolls[rId], before.maxScrollY > 5.0 && !before.rect.isEmpty {
                     let center = CGPoint(x: before.rect.midX, y: before.rect.midY)
                     let startedAtTail = before.isFollowingTail && abs(before.scrollY - before.maxScrollY) < 2.0
@@ -1460,14 +1506,6 @@ private func runSelfTest(args: [String]) -> Int32 {
                     let afterDown = liveMc.minimalChat.zeronInnerScrolls[rId]
                     let resumedFollow = (afterDown?.isFollowingTail == true)
                     reasoningScrollOk = startedAtTail && brokeFollow && resumedFollow
-                }
-                let rRect = liveMc.rect(for: .zeratulToggle(rIdx))
-                if !rRect.isEmpty {
-                    let pt = CGPoint(x: rRect.midX, y: rRect.midY)
-                    liveMc.handleMouseDown(at: pt)
-                    liveMc.handleMouseUp(at: pt)
-                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
-                    reasoningExpandedOk = liveMc.zeratulItems[rIdx].expanded && liveMc.zeratulItems[rIdx].expandAnim > 0.95
                 }
             }
             var toolCompactExpandOk = false
@@ -1482,6 +1520,10 @@ private func runSelfTest(args: [String]) -> Int32 {
                     toolCompactExpandOk = collapsedHeightOk && liveMc.zeratulItems[tIdx].expanded && liveMc.zeratulItems[tIdx].expandAnim > 0.95
                 }
             }
+            // Scroll to tail so the assistant turn (GFM table, syntax-highlighted code block, Copy button, Info drawer) is in view
+            liveMc.minimalChat.isFollowingTail = true
+            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 18)
+
             var infoExpandedOk = false
             if let aIdx = liveMc.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
                 let iRect = liveMc.rect(for: .zeratulInfo(aIdx))
@@ -1494,9 +1536,8 @@ private func runSelfTest(args: [String]) -> Int32 {
                 }
             }
 
-            liveMc.minimalChat.isFollowingTail = false
-            liveMc.minimalChat.scrollY = 0
-            let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
+            liveMc.minimalChat.isFollowingTail = true
+            let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 18)
             if !outLiveMinimalPng.isEmpty, let liveRender {
                 try? writeBGRA8ToPNG(rawBGRA: liveRender.rawBGRA, widthPx: liveRender.widthPx, heightPx: liveRender.heightPx, outPath: outLiveMinimalPng)
             }
@@ -1580,6 +1621,8 @@ private func runSelfTest(args: [String]) -> Int32 {
             liveMc.handleMouseDown(at: outsidePt)
             liveMc.handleMouseUp(at: outsidePt)
             let outsideDismissOk = !liveMc.tbenchWorkbench.isOpen
+            liveMc.minimalChat.isFollowingTail = false
+            liveMc.minimalChat.scrollY = 0
             _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 3)
 
             let briefToggleRect = liveMc.rect(for: .tbenchTaskBriefToggle)
@@ -1960,6 +2003,7 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
 @main
 struct PsionicDesktopMain {
     static func main() {
+        let mainEntryNs = psionicMonotonicRawNs()
         let args = Array(CommandLine.arguments.dropFirst())
         if let idx = args.firstIndex(of: "--httpfs-sync-test"), idx + 2 < args.count {
             let urlStr = args[idx + 1]
@@ -2050,6 +2094,12 @@ struct PsionicDesktopMain {
                 fputs("ERROR: --tassadar-parity failed: \(error.localizedDescription)\n", stderr)
                 exit(2)
             }
+        }
+        if args.contains("--perf-bench") {
+            let code = MainActor.assumeIsolated {
+                runPerfBench(args: args, mainEntryNs: mainEntryNs)
+            }
+            exit(code)
         }
         if args.contains("--self-test") {
             let code = MainActor.assumeIsolated {

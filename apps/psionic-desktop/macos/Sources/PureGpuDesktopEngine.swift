@@ -301,9 +301,13 @@ final class PureGpuDesktopEngine {
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
     let atlas: Cui3dGlyphAtlas
+    private let shaderLibrary: MTLLibrary
     private let bgPipeline: MTLRenderPipelineState
-    private let onboardingBgPipeline: MTLRenderPipelineState?
-    let onboardingBgTexture: MTLTexture?
+    private var onboardingBgPipeline: MTLRenderPipelineState?
+    private(set) var onboardingBgTexture: MTLTexture?
+    private var onboardingResourcesLoaded: Bool = false
+    private var hasSeededWorkbenchStream: Bool = false
+    private var deferredLiveHydrationTask: Task<Void, Never>? = nil
     private let slabPipeline: MTLRenderPipelineState
     private let glyphPipeline: MTLRenderPipelineState
     private let slabBuffer: MTLBuffer
@@ -318,7 +322,9 @@ final class PureGpuDesktopEngine {
     let minimalChat = PureGpuMinimalChatState()
     let minimalChatSidebar = PureGpuZeronSidebarState()
     let tbenchWorkbench = TBenchWorkbenchPickerState()
-    var fenixSandbox = DesktopFenixSandbox()
+    var bootPhaseTimings = DesktopBootPhaseTimings()
+    let loadedPrecompiledMetallib: Bool
+    var fenixSandbox: DesktopFenixSandbox
     var fenixPendingContextForDaemon: [(user: String, assistant: String)] = []
     var pendingDaemonWirePrompt: String? = nil
 
@@ -368,7 +374,7 @@ final class PureGpuDesktopEngine {
     private var lastCaretActivityAt: Double = 0
     var hitComposerInputRect: CGRect = .zero
     var hitComposerTextInnerRect: CGRect = .zero
-    private(set) var lastComposerCaretRectPt: CGRect = .zero
+    var lastComposerCaretRectPt: CGRect = .zero
 
     func syncComposerState(text: String, selection: NSRange, focused: Bool) {
         let nsLen = (text as NSString).length
@@ -479,17 +485,26 @@ final class PureGpuDesktopEngine {
     """
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice(), dpr: CGFloat = 2.0) {
+        let tEngine0 = psionicMonotonicRawNs()
         precondition(MemoryLayout<Uniforms>.stride == 112, "Uniforms stride must match Metal Cui3dUniforms (112 B)")
         precondition(MemoryLayout<SlabInstance>.stride == 96, "SlabInstance stride must match Metal (96 B)")
         precondition(MemoryLayout<GlyphInstance>.stride == 64, "GlyphInstance stride must match Metal (64 B)")
 
+        let tFenix0 = psionicMonotonicRawNs()
+        // Instant-boot (#15119): construct Fenix sandbox with zero synchronous disk/Zstd/JSON I/O;
+        // background hydration mounts the last active / bundled OARP1 pack after Frame 1.
+        let fenix = DesktopFenixSandbox(autoMountBundledDemo: false, deferDirectoryCreation: true)
+        let tFenix1 = psionicMonotonicRawNs()
+
+        let tMetal0 = psionicMonotonicRawNs()
         guard let dev = device,
-              let queue = dev.makeCommandQueue(),
-              let lib = Self.loadShaderLibrary(device: dev),
-              let glyphAtlas = Cui3dGlyphAtlas(device: dev, dpr: dpr),
-              let sBuf = dev.makeBuffer(length: maxSlabs * MemoryLayout<SlabInstance>.stride, options: .storageModeShared),
-              let gBuf = dev.makeBuffer(length: maxGlyphs * MemoryLayout<GlyphInstance>.stride, options: .storageModeShared)
+              let queue = dev.makeCommandQueue()
         else { return nil }
+        let tMetal1 = psionicMonotonicRawNs()
+
+        let tShader0 = psionicMonotonicRawNs()
+        let (loadedLib, precompiledMetallib) = Self.loadShaderLibraryWithProvenance(device: dev)
+        guard let lib = loadedLib else { return nil }
 
         let fmt: MTLPixelFormat = .bgra8Unorm
         guard let bv = lib.makeFunction(name: "cui3dBgVertex"),
@@ -505,15 +520,6 @@ final class PureGpuDesktopEngine {
         bgDesc.fragmentFunction = bf
         bgDesc.colorAttachments[0].pixelFormat = fmt
 
-        var onboardingBgPSO: MTLRenderPipelineState? = nil
-        if let obf = lib.makeFunction(name: "cui3dOnboardingBgFragment") {
-            let obDesc = MTLRenderPipelineDescriptor()
-            obDesc.vertexFunction = bv
-            obDesc.fragmentFunction = obf
-            obDesc.colorAttachments[0].pixelFormat = fmt
-            onboardingBgPSO = try? dev.makeRenderPipelineState(descriptor: obDesc)
-        }
-
         let slabDesc = MTLRenderPipelineDescriptor()
         slabDesc.vertexFunction = sv
         slabDesc.fragmentFunction = sf
@@ -528,21 +534,105 @@ final class PureGpuDesktopEngine {
               let slabPSO = try? dev.makeRenderPipelineState(descriptor: slabDesc),
               let glyphPSO = try? dev.makeRenderPipelineState(descriptor: glyphDesc)
         else { return nil }
+        let tShader1 = psionicMonotonicRawNs()
 
+        let tAtlas0 = psionicMonotonicRawNs()
+        guard let glyphAtlas = Cui3dGlyphAtlas(device: dev, dpr: dpr),
+              let sBuf = dev.makeBuffer(length: maxSlabs * MemoryLayout<SlabInstance>.stride, options: .storageModeShared),
+              let gBuf = dev.makeBuffer(length: maxGlyphs * MemoryLayout<GlyphInstance>.stride, options: .storageModeShared)
+        else { return nil }
+        let tAtlas1 = psionicMonotonicRawNs()
+
+        self.fenixSandbox = fenix
         self.device = dev
         self.commandQueue = queue
         self.atlas = glyphAtlas
+        self.loadedPrecompiledMetallib = precompiledMetallib
+        self.shaderLibrary = lib
         self.bgPipeline = bgPSO
-        self.onboardingBgPipeline = onboardingBgPSO
-        self.onboardingBgTexture = Self.loadOnboardingBackdropTexture(device: dev)
+        self.onboardingBgPipeline = nil
+        self.onboardingBgTexture = nil
         self.slabPipeline = slabPSO
         self.glyphPipeline = glyphPSO
         self.slabBuffer = sBuf
         self.glyphBuffer = gBuf
         self.approvalBroker = cui3d_bridge_zeratul_approval_init(1001, 4200)
 
-        seedInitialStream()
+        let tJarvis0 = psionicMonotonicRawNs()
         bootstrapDesktopJarvis()
+        let tJarvis1 = psionicMonotonicRawNs()
+
+        let tEngine1 = psionicMonotonicRawNs()
+        self.bootPhaseTimings = DesktopBootPhaseTimings(
+            fenixSandboxInitMs: (psionicElapsedMs(from: tFenix0, to: tFenix1) * 1000.0).rounded() / 1000.0,
+            metalDeviceAndQueueMs: (psionicElapsedMs(from: tMetal0, to: tMetal1) * 1000.0).rounded() / 1000.0,
+            shaderLibraryAndPipelinesMs: (psionicElapsedMs(from: tShader0, to: tShader1) * 1000.0).rounded() / 1000.0,
+            glyphAtlasInitMs: (psionicElapsedMs(from: tAtlas0, to: tAtlas1) * 1000.0).rounded() / 1000.0,
+            onboardingBackdropMs: 0.0,
+            seedInitialStreamMs: 0.0,
+            jarvisBootstrapMs: (psionicElapsedMs(from: tJarvis0, to: tJarvis1) * 1000.0).rounded() / 1000.0,
+            engineTotalInitMs: (psionicElapsedMs(from: tEngine0, to: tEngine1) * 1000.0).rounded() / 1000.0
+        )
+    }
+
+    /// Lazily builds onboarding backdrop PSO + JPEG texture only when `.onboarding` is explicitly opened.
+    func ensureOnboardingResourcesLoaded() {
+        guard !onboardingResourcesLoaded else { return }
+        onboardingResourcesLoaded = true
+        if onboardingBgPipeline == nil,
+           let bv = shaderLibrary.makeFunction(name: "cui3dBgVertex"),
+           let obf = shaderLibrary.makeFunction(name: "cui3dOnboardingBgFragment")
+        {
+            let obDesc = MTLRenderPipelineDescriptor()
+            obDesc.vertexFunction = bv
+            obDesc.fragmentFunction = obf
+            obDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+            onboardingBgPipeline = try? device.makeRenderPipelineState(descriptor: obDesc)
+        }
+        if onboardingBgTexture == nil {
+            onboardingBgTexture = Self.loadOnboardingBackdropTexture(device: device)
+        }
+    }
+
+    /// Lazily populates demo workbench cards only when `.workbench` is rendered without live Zeratul.
+    func ensureWorkbenchStreamSeeded() {
+        guard !hasSeededWorkbenchStream else { return }
+        hasSeededWorkbenchStream = true
+        seedInitialStream()
+    }
+
+    /// Schedules non-blocking background hydration (Zeratul daemon, Fenix OARP1 pack, TBench catalog)
+    /// so Frame 1 and first keystroke execute with zero main-thread I/O or network wait.
+    func scheduleDeferredLiveHydration() {
+        deferredLiveHydrationTask?.cancel()
+        let sandbox = self.fenixSandbox
+        deferredLiveHydrationTask = Task { @MainActor [weak self] in
+            // Yield so the first GPU frame + composer focus land before background hydration starts.
+            await Task.yield()
+            guard let self, !Task.isCancelled else { return }
+            if !self.liveZeratulEnabled {
+                self.enableLiveZeratul()
+            }
+            self.refreshTBenchWorkbenchCatalogAsync(refresh: false)
+            Task.detached(priority: .utility) { [weak self] in
+                sandbox.hydrateInBackgroundIfNeeded()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.composerText.isEmpty && self.composerSuggestion.hasPrefix("Explain the architecture of ") {
+                        let repoName = self.fenixSandbox.summary.repo
+                        if !repoName.isEmpty && repoName != "unmounted" {
+                            let shortRepo = repoName.split(separator: "/").last.map(String.init) ?? "openagents"
+                            self.composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func cancelDeferredLiveHydration() {
+        deferredLiveHydrationTask?.cancel()
+        deferredLiveHydrationTask = nil
     }
 
     private static func configureAlphaBlend(_ att: MTLRenderPipelineColorAttachmentDescriptor, pixelFormat: MTLPixelFormat) {
@@ -556,7 +646,7 @@ final class PureGpuDesktopEngine {
         att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     }
 
-    private static func loadShaderLibrary(device: MTLDevice) -> MTLLibrary? {
+    private static func loadShaderLibraryWithProvenance(device: MTLDevice) -> (MTLLibrary?, Bool) {
         let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
         let resourcesDir = execURL.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
 
@@ -566,7 +656,7 @@ final class PureGpuDesktopEngine {
                 : nil),
            let compiled = try? device.makeLibrary(URL: metallibURL)
         {
-            return compiled
+            return (compiled, true)
         }
 
         if let srcURL = Bundle.main.url(forResource: "PureGpuDesktopShaders", withExtension: "metal")
@@ -576,10 +666,10 @@ final class PureGpuDesktopEngine {
            let src = try? String(contentsOf: srcURL, encoding: .utf8),
            let lib = try? device.makeLibrary(source: src, options: nil)
         {
-            return lib
+            return (lib, false)
         }
 
-        return device.makeDefaultLibrary()
+        return (device.makeDefaultLibrary(), false)
     }
 
     // MARK: - Streaming Cards & Prompt Handling
@@ -647,6 +737,7 @@ final class PureGpuDesktopEngine {
     }
 
     func seedInitialStream() {
+        hasSeededWorkbenchStream = true
         cards = [
             ChatStreamCard(
                 isUser: false,
@@ -1524,7 +1615,8 @@ final class PureGpuDesktopEngine {
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
             enc.label = "PsionicDesktopOnboarding3PassEncoder"
 
-            // Pass 1: Full-screen Zeratul background artwork (with graceful fallback to horizon grid)
+            // Pass 1: Full-screen Zeratul background artwork (lazily loaded only when onboarding is rendered)
+            ensureOnboardingResourcesLoaded()
             if let obPSO = onboardingBgPipeline, let obTex = onboardingBgTexture {
                 enc.setRenderPipelineState(obPSO)
                 enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -1632,6 +1724,10 @@ final class PureGpuDesktopEngine {
 
             enc.endEncoding()
             return
+        }
+
+        if !liveZeratulEnabled {
+            ensureWorkbenchStreamSeeded()
         }
 
         let headerH: Float = 56

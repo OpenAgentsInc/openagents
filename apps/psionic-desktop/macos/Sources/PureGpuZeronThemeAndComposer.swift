@@ -517,6 +517,7 @@ extension PureGpuDesktopEngine {
 
         if isComposerFocused && selLen == 0 {
             let caretX = min(max(((textOriginX + caretAdvancePt - scrollOffset) * dpr).rounded() / dpr, textOriginX), textRightEdge - 4)
+            lastComposerCaretRectPt = CGRect(x: CGFloat(caretX), y: CGFloat(caretY), width: 1.8, height: CGFloat(caretH))
             let blinkVisible = reducedMotion || (sin(Float(simClock) * 6.0) >= -0.20)
             if blinkVisible {
                 pushSlab(caretX, caretY, 1.8, caretH, textClip, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), .zero, 0.8, 0, 0, 6, 0, 0, 0, 0)

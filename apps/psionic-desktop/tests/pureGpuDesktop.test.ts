@@ -167,6 +167,37 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
     },
     150_000,
   )
+
+  it(
+    "meets instant-boot zero-loader TTFT and 120Hz keystroke-to-pixel performance ratchet guard (#15119)",
+    () => {
+      const guardScript = resolve(appDir, "..", "..", "scripts", "psionic-perf-guard.mjs")
+      const out = execFileSync("node", [guardScript, "--check", "--surface", "desktop", "--samples", "5", "--json"], {
+        cwd: resolve(appDir, "..", ".."),
+        encoding: "utf8",
+        timeout: 90_000,
+      })
+      const report = JSON.parse(out) as {
+        readonly ok: boolean
+        readonly results: {
+          readonly desktop: {
+            readonly ok: boolean
+            readonly measured: Record<string, number>
+            readonly failures: ReadonlyArray<string>
+          }
+        }
+      }
+      expect(report.ok).toBe(true)
+      expect(report.results.desktop.ok).toBe(true)
+      expect(report.results.desktop.failures).toEqual([])
+      expect(report.results.desktop.measured.ttftMs).toBeLessThanOrEqual(200)
+      expect(report.results.desktop.measured.engineTotalInitMs).toBeLessThanOrEqual(10)
+      expect(report.results.desktop.measured.fenixSandboxInitMs).toBeLessThanOrEqual(2)
+      expect(report.results.desktop.measured.onboardingBackdropMs).toBeLessThanOrEqual(0.1)
+      expect(report.results.desktop.measured.keystrokeToPixelP95Ms).toBeLessThanOrEqual(8.33)
+    },
+    120_000,
+  )
 })
 
 describe.runIf(process.platform === "linux")("Psionic Code Desktop (Linux) — Coalesce Pure-GPU E2E", () => {

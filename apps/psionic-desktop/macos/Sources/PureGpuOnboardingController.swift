@@ -19,7 +19,9 @@ enum DesktopRunMode: String, Codable, CaseIterable {
 }
 
 struct DesktopLaunchConfig: Equatable {
-    var screen: DesktopScreen = .onboarding
+    /// Instant-boot invariant (#15119): default launch opens straight into interactive live chat
+    /// with zero onboarding loading screen or spinner gate. Pass `--onboarding` to view onboarding.
+    var screen: DesktopScreen = .minimalChat
     var mode: DesktopRunMode = .live
     var themeOverride: PureGpuDesktopEngine.DesktopTheme? = nil
     var onboardingAutoAdvance: Bool = true
@@ -329,6 +331,7 @@ extension PureGpuDesktopEngine {
     }
 
     func startOnboarding(mode: DesktopRunMode, autoAdvance: Bool = true) {
+        ensureOnboardingResourcesLoaded()
         activeScreen = .onboarding
         onboarding.reset(now: simClock, mode: mode, autoAdvance: autoAdvance)
         if mode == .live {

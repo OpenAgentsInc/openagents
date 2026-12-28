@@ -228,6 +228,14 @@ final class RepoPackWorkspace: @unchecked Sendable {
     }
 
     @discardableResult
+    func restoreOrMountBundledDemoPack() -> Bool {
+        if restoreLastActivePackIfPresent() {
+            return true
+        }
+        return mountBundledDemoPack()
+    }
+
+    @discardableResult
     func mountBundledDemoPack(from explicitUrl: URL? = nil) -> Bool {
         guard let zstUrl = explicitUrl ?? Self.bundledDemoPackURL() else { return false }
         return (try? mountCompressedPack(at: zstUrl, isDemoPack: true)) != nil

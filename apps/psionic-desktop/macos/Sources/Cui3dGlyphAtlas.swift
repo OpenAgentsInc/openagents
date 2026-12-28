@@ -51,6 +51,8 @@ final class Cui3dGlyphAtlas {
         return Int((Double(usedRows) / Double(atlasSize)) * 100.0)
     }
 
+    private static let emptyAtlasZeroes = [UInt8](repeating: 0, count: 1024 * 1024)
+
     init?(device: MTLDevice, dpr: CGFloat) {
         self.dpr = max(min(dpr, 3.0), 2.0)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -65,27 +67,32 @@ final class Cui3dGlyphAtlas {
         self.texture = tex
         self.scratch = [UInt8](repeating: 0, count: 160 * 160)
 
-        let zero = [UInt8](repeating: 0, count: atlasSize * atlasSize)
-        tex.replace(
-            region: MTLRegionMake2D(0, 0, atlasSize, atlasSize),
-            mipmapLevel: 0,
-            withBytes: zero,
-            bytesPerRow: atlasSize
-        )
+        Self.emptyAtlasZeroes.withUnsafeBytes { raw in
+            if let ptr = raw.baseAddress {
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, atlasSize, atlasSize),
+                    mipmapLevel: 0,
+                    withBytes: ptr,
+                    bytesPerRow: atlasSize
+                )
+            }
+        }
 
-        var sansLoaded = false
-        var monoLoaded = false
-        fonts[.sansHero]   = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 21.0, weight: 620, loadedFromBundle: &sansLoaded)
-        fonts[.sansTitle]  = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 16.5, weight: 600, loadedFromBundle: &sansLoaded)
-        fonts[.sansBody]   = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue", size: 13.5, weight: 440, loadedFromBundle: &sansLoaded)
-        fonts[.sansBold]   = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 13.5, weight: 600, loadedFromBundle: &sansLoaded)
-        fonts[.sansSmall]  = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue", size: 12.0, weight: 500, loadedFromBundle: &sansLoaded)
-        fonts[.sansButton] = Self.makeFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 13.0, weight: 580, loadedFromBundle: &sansLoaded)
-        fonts[.monoCode]   = Self.makeFont(resource: "PsionicMono-Variable", fallback: "Menlo-Regular", size: 12.0, weight: 460, loadedFromBundle: &monoLoaded)
-        fonts[.monoBold]   = Self.makeFont(resource: "PsionicMono-Variable", fallback: "Menlo-Bold", size: 12.0, weight: 600, loadedFromBundle: &monoLoaded)
-        fonts[.monoStat]   = Self.makeFont(resource: "PsionicMono-Variable", fallback: "Menlo-Regular", size: 11.0, weight: 490, loadedFromBundle: &monoLoaded)
-        self.loadedPsionicSans = sansLoaded
-        self.loadedPsionicMono = monoLoaded
+        // Parse each variable TTF font descriptor ONCE (2 parses instead of 9, #15119).
+        let sansBase = Self.loadBaseDescriptor(resource: "PsionicSans-Variable")
+        let monoBase = Self.loadBaseDescriptor(resource: "PsionicMono-Variable")
+        self.loadedPsionicSans = (sansBase != nil)
+        self.loadedPsionicMono = (monoBase != nil)
+
+        fonts[.sansHero]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 21.0, weight: 620)
+        fonts[.sansTitle]  = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 16.5, weight: 600)
+        fonts[.sansBody]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 13.5, weight: 440)
+        fonts[.sansBold]   = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.5, weight: 600)
+        fonts[.sansSmall]  = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue", size: 12.0, weight: 500)
+        fonts[.sansButton] = Self.makeFont(base: sansBase, isSans: true, fallback: "HelveticaNeue-Medium", size: 13.0, weight: 580)
+        fonts[.monoCode]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 12.0, weight: 460)
+        fonts[.monoBold]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Bold", size: 12.0, weight: 600)
+        fonts[.monoStat]   = Self.makeFont(base: monoBase, isSans: false, fallback: "Menlo-Regular", size: 11.0, weight: 490)
     }
 
     private static func resolveResourceURL(name: String, ext: String) -> URL? {
@@ -102,21 +109,24 @@ final class Cui3dGlyphAtlas {
         return nil
     }
 
+    private static func loadBaseDescriptor(resource: String) -> CTFontDescriptor? {
+        guard let url = resolveResourceURL(name: resource, ext: "ttf"),
+              let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
+        else { return nil }
+        return descs.first
+    }
+
     private static func makeFont(
-        resource: String,
+        base: CTFontDescriptor?,
+        isSans: Bool,
         fallback: String,
         size: CGFloat,
-        weight: Double,
-        loadedFromBundle: inout Bool
+        weight: Double
     ) -> CTFont {
-        if let url = resolveResourceURL(name: resource, ext: "ttf"),
-           let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
-           let base = descs.first
-        {
-            loadedFromBundle = true
+        if let base {
             let wghtTag = NSNumber(value: 0x77676874 as UInt32) // 'wght'
             var varied = CTFontDescriptorCreateCopyWithVariation(base, wghtTag, CGFloat(weight))
-            if resource == "PsionicSans-Variable" {
+            if isSans {
                 let opszTag = NSNumber(value: 0x6F70737A as UInt32) // 'opsz' (14..32)
                 let clampedOpsz = min(max(size, 14.0), 32.0)
                 varied = CTFontDescriptorCreateCopyWithVariation(varied, opszTag, clampedOpsz)

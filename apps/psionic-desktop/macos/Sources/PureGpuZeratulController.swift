@@ -244,6 +244,7 @@ extension PureGpuDesktopEngine {
     }
 
     func shutdownLiveZeratul() {
+        cancelDeferredLiveHydration()
         bootstrapTask?.cancel()
         stackPollTask?.cancel()
         suggestionTask?.cancel()
@@ -594,36 +595,10 @@ extension PureGpuDesktopEngine {
             return
         }
 
-        if activeSessionId == nil {
-            if let boot = bootstrapTask {
-                await boot.value
-            }
-            if activeSessionId == nil {
-                await createFreshZeratulSession(andSendPrompt: trimmed, preserveLocalTranscript: true)
-                return
-            }
-        }
-        // If a non-demo Fenix repo is mounted, ensure the live session cwd points at its materialized tree
-        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
-           let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo(),
-           workspaceCwd != matDir.path
-        {
-            workspaceCwd = matDir.path
-            await createFreshZeratulSession(andSendPrompt: nil, preserveLocalTranscript: true)
-        }
-        guard let sid = activeSessionId else { return }
         clearComposerSuggestion()
 
-        // If the user just clicked Stop, wait for the daemon abort to settle before sending
-        // the next prompt so we never race with HTTP 409 ("already has an active turn in progress").
-        var waitedForAbort = false
-        if let abortTask = pendingAbortTask {
-            waitedForAbort = true
-            zeratulActivity = "Finishing stop..."
-            await abortTask.value
-        }
-
-        // Optimistic user turn card (tracked by ID so we roll it back cleanly if daemon rejects send)
+        // Append optimistic user turn card IMMEDIATELY (even if daemon handshake is still in flight
+        // during sub-100ms instant-boot prompts) so the user's message renders on the very next frame.
         var optimisticUserId: String? = nil
         let alreadyLastUser = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == trimmed)
         if !alreadyLastUser {
@@ -643,6 +618,34 @@ extension PureGpuDesktopEngine {
         zeratulActivity = "Routing via S1 Zealot..."
         isFollowingTail = true
         scrollToBottomActive = true
+
+        if activeSessionId == nil {
+            if let boot = bootstrapTask {
+                await boot.value
+            }
+            if activeSessionId == nil {
+                await createFreshZeratulSession(andSendPrompt: trimmed, preserveLocalTranscript: true)
+                return
+            }
+        }
+        // If a non-demo Fenix repo is mounted, ensure the live session cwd points at its materialized tree
+        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
+           let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo(),
+           workspaceCwd != matDir.path
+        {
+            workspaceCwd = matDir.path
+            await createFreshZeratulSession(andSendPrompt: nil, preserveLocalTranscript: true)
+        }
+        guard let sid = activeSessionId else { return }
+
+        // If the user just clicked Stop, wait for the daemon abort to settle before sending
+        // the next prompt so we never race with HTTP 409 ("already has an active turn in progress").
+        var waitedForAbort = false
+        if let abortTask = pendingAbortTask {
+            waitedForAbort = true
+            zeratulActivity = "Finishing stop..."
+            await abortTask.value
+        }
 
         // App-owned pre-turn stack guard: if any local stack component dropped offline while idle,
         // automatically bring it back up (or route cleanly to fast Cloud PQ4A) before dispatching.

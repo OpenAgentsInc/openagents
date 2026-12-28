@@ -33,11 +33,15 @@ final class DesktopFenixSandbox: @unchecked Sendable {
         "pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock"
     ]
 
+    private let hydrationLock = NSLock()
+    private var hasHydratedBackgroundPack: Bool = false
+
     init(
         workspacesRoot: URL? = nil,
         cachesRoot: URL? = nil,
         patchesRoot: URL? = nil,
-        autoMountBundledDemo: Bool = true
+        autoMountBundledDemo: Bool = true,
+        deferDirectoryCreation: Bool = false
     ) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let desktopBase = home
@@ -46,13 +50,32 @@ final class DesktopFenixSandbox: @unchecked Sendable {
         let wsRoot = workspacesRoot ?? desktopBase.appendingPathComponent("workspaces", isDirectory: true)
         let pkRoot = cachesRoot ?? desktopBase.appendingPathComponent("repo-packs", isDirectory: true)
         let ptRoot = patchesRoot ?? desktopBase.appendingPathComponent("patches", isDirectory: true)
-        try? FileManager.default.createDirectory(at: ptRoot, withIntermediateDirectories: true)
+        if !deferDirectoryCreation {
+            try? FileManager.default.createDirectory(at: ptRoot, withIntermediateDirectories: true)
+        }
         self.patchesRoot = ptRoot
+        self.hasHydratedBackgroundPack = autoMountBundledDemo
         self.workspace = RepoPackWorkspace(
             workspacesRoot: wsRoot,
             cachesRoot: pkRoot,
             autoMountBundledDemo: autoMountBundledDemo
         )
+    }
+
+    /// Mounts the last active or bundled OARP1 repo pack off the main thread after Frame 1.
+    func hydrateInBackgroundIfNeeded() {
+        hydrationLock.lock()
+        if hasHydratedBackgroundPack {
+            hydrationLock.unlock()
+            return
+        }
+        hasHydratedBackgroundPack = true
+        hydrationLock.unlock()
+
+        try? FileManager.default.createDirectory(at: patchesRoot, withIntermediateDirectories: true)
+        if workspace.currentSummary().fileCount == 0 {
+            _ = workspace.restoreOrMountBundledDemoPack()
+        }
     }
 
     var summary: RepoPackWorkspace.RepoSummary {
@@ -265,6 +288,7 @@ final class DesktopFenixSandbox: @unchecked Sendable {
         let s = summary
         let safeKey = RepoPackWorkspace.sanitizeRepoKey(s.repo)
         let ts = Int(Date().timeIntervalSince1970)
+        try? FileManager.default.createDirectory(at: patchesRoot, withIntermediateDirectories: true)
         let outUrl = patchesRoot.appendingPathComponent("\(safeKey)-\(s.shortSha)-\(ts).patch")
         try diff.patch.write(to: outUrl, atomically: true, encoding: .utf8)
         NSPasteboard.general.clearContents()

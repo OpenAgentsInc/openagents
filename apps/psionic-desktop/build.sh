@@ -227,6 +227,7 @@ swiftc -O \
   "$macos_dir/Sources/PureGpuMinimalChatController.swift" \
   "$macos_dir/Sources/PureGpuOnboardingController.swift" \
   "$macos_dir/Sources/PureGpuZeratulController.swift" \
+  "$macos_dir/Sources/PureGpuDesktopPerfBench.swift" \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \

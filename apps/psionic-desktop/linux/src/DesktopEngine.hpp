@@ -39,7 +39,8 @@ enum class PermissionMode {
 };
 
 struct DesktopLaunchConfig {
-    DesktopScreen screen = DesktopScreen::Onboarding;
+    // Instant-boot invariant (#15119): open directly into interactive live chat (zero onboarding loader).
+    DesktopScreen screen = DesktopScreen::MinimalChat;
     DesktopRunMode mode = DesktopRunMode::Live;
     bool hasThemeOverride = false;
     DesktopTheme themeOverride = DesktopTheme::Psionic;

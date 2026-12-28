@@ -1,6 +1,12 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (16 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (17 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+
+## Psionic Code Desktop launches directly into instant-type chat with zero loaders and monotonic perf ratchet (`#15119`)
+
+Psionic Code Desktop (`apps/psionic-desktop`) MUST default `DesktopLaunchConfig.screen` to `.minimalChat` (`mode = .live`) on both macOS and Linux with `revealAnim = 1.0` on Frame 0, zero onboarding loading-spinner gate, immediate `composerField` first-responder focus, lazy onboarding backdrop/pipeline and workbench demo seeding, deferred off-main-thread Fenix OARP1 pack hydration, cached `2×` TTF descriptor loading, and precompiled `default.metallib` shaders. Cold-spawn Time-To-First-Type (`ttftMs`), Time-To-First-Frame (`ttffMs`), engine init, and 120 Hz keystroke-to-pixel latency are enforced monotonically against `docs/audits/psionic-perf-baseline.json` so startup and input responsiveness only get faster, never slower.
+
+Checks: `pnpm perf:psionic:check`, `pnpm --dir apps/psionic-desktop test`, `node --test scripts/tests/psionic-perf-guard.test.mjs`, and `bash scripts/pre-push-perf.sh --all`.
 
 ## Psionic Code defaults to allow-all (`bypassPermissions`) across TUI, daemon, and Mobile
 

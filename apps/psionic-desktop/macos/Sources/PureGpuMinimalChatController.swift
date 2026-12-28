@@ -116,7 +116,8 @@ final class PureGpuMinimalChatState {
     func reset(now: Double, mode: DesktopRunMode, startDemoScript: Bool) {
         self.mode = mode
         self.messages.removeAll(keepingCapacity: true)
-        self.revealAnim = 0.0
+        // Live mode opens at full opacity on Frame 0 (zero 560ms fade-in delay, #15119).
+        self.revealAnim = (mode == .live && !startDemoScript) ? 1.0 : 0.0
         self.revealStartAt = now
         self.scrollY = 0.0
         self.maxScrollY = 0.0
@@ -314,13 +315,11 @@ extension PureGpuDesktopEngine {
         minimalChat.reset(now: simClock, mode: mode, startDemoScript: (mode == .demo && startDemoScript))
 
         if mode == .live {
-            // Live Local Zeratul mode: stream real stack-aware greeting at top & ensure live daemon session is ready
-            appendLiveZeratulGreeting(streamed: true)
-            if !liveZeratulEnabled {
-                enableLiveZeratul()
-            }
-            ensureTBenchCatalogPopulated()
-            refreshTBenchWorkbenchCatalogAsync(refresh: false)
+            // Instant-boot live mode (#15119): render greeting immediately (zero fade/stream delay)
+            // and kick off Zeratul daemon + Fenix OARP1 pack + TBench catalog hydration asynchronously
+            // off the Frame-1 / first-keystroke critical path.
+            appendLiveZeratulGreeting(streamed: false)
+            scheduleDeferredLiveHydration()
         } else if !startDemoScript {
             appendZeratulIntroMessage(streamed: true)
         }
@@ -683,7 +682,10 @@ extension PureGpuDesktopEngine {
         minimalChat.messages = [msg]
         minimalChat.nextStreamUnitAt = simClock + 0.04
         if composerSuggestion.isEmpty && composerText.isEmpty {
-            let shortRepo = fenixSandbox.summary.repo.split(separator: "/").last.map(String.init) ?? "openagents"
+            let repoName = fenixSandbox.summary.repo
+            let shortRepo = (!repoName.isEmpty && repoName != "unmounted")
+                ? (repoName.split(separator: "/").last.map(String.init) ?? "openagents")
+                : "openagents"
             composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
         }
     }
@@ -789,14 +791,16 @@ extension PureGpuDesktopEngine {
 
         tickMinimalChatSidebar(dt: dt)
 
-        // Smooth reveal fade & upward slide of chat canvas + composer text box
-        if reducedMotion {
-            minimalChat.revealAnim = 1.0
-        } else {
-            let elapsed = Float(max(0, simClock - minimalChat.revealStartAt))
-            let t = min(1.0, elapsed / 0.56)
-            let eased = 1.0 - pow(1.0 - t, 3.0)
-            minimalChat.revealAnim = eased
+        // Smooth reveal fade & upward slide of chat canvas + composer text box (skipped when already 1.0)
+        if minimalChat.revealAnim < 1.0 {
+            if reducedMotion {
+                minimalChat.revealAnim = 1.0
+            } else {
+                let elapsed = Float(max(0, simClock - minimalChat.revealStartAt))
+                let t = min(1.0, elapsed / 0.56)
+                let eased = 1.0 - pow(1.0 - t, 3.0)
+                minimalChat.revealAnim = eased
+            }
         }
 
         if minimalChat.sendFlashAnim > 0 {
