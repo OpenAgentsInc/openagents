@@ -15,17 +15,28 @@ import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
+import { publicProjectsTable } from "../server/db/catalogDomainsPart3.ts"
+import {
+  conversationsTable,
+  teamMembersTable,
+  teamsTable,
+  turnEventsTable
+} from "../server/db/index.ts"
+import type {
+  ConversationSqlDoc,
+  TurnEventSqlDoc
+} from "../server/domains/d2-d3-e2ee-conversations/conversationAccessSql.ts"
+import {
+  bootMigratedEffuseDeps,
+  queryCatalogDocs,
+  queryFirstCatalogDoc,
+  upsertCatalogDoc
+} from "../server/domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 import {
   importConversationFromRaw,
   importConversationsBatch
 } from "../server/ConversationImportService.ts"
 import { EventStoreError, SessionEventStore } from "../server/SessionEventStore.ts"
-import type {
-  ConvexConversationDoc,
-  ConvexTurnDoc,
-  ConvexTurnEventDoc
-} from "../server/sessionEventConvex.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../server/TraceArchiveStore.ts"
@@ -93,246 +104,207 @@ describe("Issues #14512 & #14513: KMS/CMEK Parity Across Import, TraceArchive, T
       })
     )
 
-    const conversations = new Map<string, ConvexConversationDoc>()
-    const turns = new Map<string, ConvexTurnDoc>()
-    const eventsByConv = new Map<string, Array<ConvexTurnEventDoc>>()
-    let batchMutationCalls = 0
-    let singleAppendCalls = 0
+    const { db, blobRegistry, closeAll } = await Effect.runPromise(
+      bootMigratedEffuseDeps({ dialect: "sqlite", writeUrl: "sqlite://:memory:" })
+    )
 
-    const mockConvex: ConvexAdminClientApi = {
-      url: "https://mock.convex.local",
-      query: <T>(pathName: string, args?: Record<string, unknown>) => {
-        if (pathName === "snapshots:resolveConversationTenantInternal") {
-          const acct = String(args?.["accountId"] ?? "")
-          const reqProj = typeof args?.["projectId"] === "string" ? args["projectId"] : ""
-          const reqTeam = typeof args?.["teamId"] === "string" ? args["teamId"] : ""
-          const isMember = acct === aliceId || acct === bobId
-          if (reqProj === projectId) {
-            return Effect.succeed({
-              authorized: isMember,
-              effectiveTeamId: teamId
-            } as unknown as T)
-          }
-          if (reqTeam === teamId) {
-            return Effect.succeed({
-              authorized: isMember,
-              effectiveTeamId: teamId
-            } as unknown as T)
-          }
-          return Effect.succeed({ authorized: false, effectiveTeamId: null } as unknown as T)
-        }
-        if (pathName === "snapshots:getConversationInternal") {
-          const ext = String(args?.["externalId"] ?? "")
-          const doc = conversations.get(ext) ?? null
-          return Effect.succeed(doc as unknown as T)
-        }
-        if (pathName === "snapshots:listConversationsInternal") {
-          const rows = [...conversations.values()]
-          return Effect.succeed(rows as unknown as T)
-        }
-        if (pathName === "snapshots:listEventsInternal") {
-          const convId = String(args?.["conversationId"] ?? "")
-          const afterSeq = Number(args?.["afterSeq"] ?? 0)
-          const limit = Number(args?.["limit"] ?? 500)
-          const list = (eventsByConv.get(convId) ?? [])
-            .filter((e) => e.sequence > afterSeq)
-            .slice(0, limit)
-          return Effect.succeed(list as unknown as T)
-        }
-        if (pathName === "snapshots:listTurnsInternal") {
-          const convId = String(args?.["conversationId"] ?? "")
-          return Effect.succeed(
-            [...turns.values()].filter((t) => t.conversationId === convId) as unknown as T
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* upsertCatalogDoc(
+            db,
+            teamsTable,
+            {
+              teamId,
+              name: "Alpha KMS Team",
+              slug: "alpha-kms-team",
+              plan: "enterprise",
+              status: "active",
+              ownerAccountId: aliceId,
+              createdMs: 1_000,
+              updatedMs: 1_000
+            },
+            1_000
           )
-        }
-        return Effect.succeed(null as unknown as T)
-      },
-      mutation: <T>(pathName: string, args?: Record<string, unknown>) => {
-        const now = Date.now()
-        if (pathName === "snapshots:ensureConversationInternal") {
-          const ext = String(args?.["externalId"] ?? "")
-          const doc: ConvexConversationDoc = {
-            accountId: String(args?.["accountId"] ?? ""),
-            externalId: ext,
-            revision: 1,
-            title: String(args?.["title"] ?? ""),
-            sourceDevice: String(args?.["sourceDevice"] ?? "import"),
-            workspace: String(args?.["workspace"] ?? ""),
-            teamId,
-            ...(typeof args?.["projectId"] === "string" ? { projectId: args["projectId"] } : {}),
-            ...(typeof args?.["access"] === "string"
-              ? { access: args["access"] as ConvexConversationDoc["access"] }
-              : { access: "team" }),
-            ...(Array.isArray(args?.["memberAccountIds"])
-              ? { memberAccountIds: args["memberAccountIds"] as Array<string> }
-              : {}),
-            ...(typeof args?.["encryptionTier"] === "string"
-              ? {
-                  encryptionTier:
-                    args["encryptionTier"] as ConvexConversationDoc["encryptionTier"]
-                }
-              : {}),
-            pinned: false,
-            archived: false,
-            lastEventSeq: 0,
-            createdMs: now,
-            updatedMs: now
-          }
-          conversations.set(ext, doc)
-          return Effect.succeed(doc as unknown as T)
-        }
-        if (pathName === "snapshots:appendEventInternal") {
-          singleAppendCalls += 1
-          return Effect.succeed({} as unknown as T)
-        }
-        if (pathName === "snapshots:importEventsBatchInternal") {
-          batchMutationCalls += 1
-          const convId = String(args?.["conversationId"] ?? "")
-          const acct = String(args?.["accountId"] ?? "")
-          const incoming = (args?.["events"] as Array<Record<string, unknown>>) ?? []
-          const list = eventsByConv.get(convId) ?? []
-          const inserted: Array<ConvexTurnEventDoc> = []
-          for (const item of incoming) {
-            const seq = list.length + 1
-            const ev: ConvexTurnEventDoc = {
-              accountId: acct,
-              conversationId: convId,
-              turnId: String(item["turnId"] ?? ""),
-              sequence: seq,
-              kind: (item["kind"] as ConvexTurnEventDoc["kind"]) ?? "text_delta",
-              text: String(item["text"] ?? ""),
-              toolId: String(item["toolId"] ?? ""),
-              toolName: String(item["toolName"] ?? ""),
-              toolArgs: String(item["toolArgs"] ?? ""),
-              diff: String(item["diff"] ?? ""),
-              failed: Boolean(item["failed"]),
-              approvalStatus:
-                (item["approvalStatus"] as ConvexTurnEventDoc["approvalStatus"]) ?? "",
-              compute: String(item["compute"] ?? "cloud"),
-              model: String(item["model"] ?? ""),
-              costMsat: Number(item["costMsat"] ?? 0),
-              sourceDevice: String(item["sourceDevice"] ?? "import"),
-              workspace: String(item["workspace"] ?? ""),
-              usage: null,
-              stopReason: String(item["stopReason"] ?? ""),
-              createdMs: Number(item["createdMs"] ?? now)
-            }
-            list.push(ev)
-            inserted.push(ev)
-          }
-          eventsByConv.set(convId, list)
-          const conv = conversations.get(convId)
-          if (conv) {
-            conversations.set(convId, { ...conv, lastEventSeq: list.length, updatedMs: now })
-          }
-          return Effect.succeed({
-            insertedCount: inserted.length,
-            lastEventSeq: list.length,
-            events: inserted
-          } as unknown as T)
-        }
-        return Effect.succeed(null as unknown as T)
-      },
-      action: <T>() => Effect.succeed(null as unknown as T),
-      watchDesktopExec: () => Effect.succeed(null)
-    }
-
-    const writerStore = SessionEventStore.makeConvex(mockConvex, { encryptionService })
-    const traceStore = TraceArchiveStore.makeMemory({ encryptionService })
-
-    // Generate a 250-turn (1,000-event) transcript with ONLY `projectId` (omitting `teamId`!)
-    const secretPromptSentinel = "PROJECT_ONLY_PROMPT_SENTINEL_774411"
-    const secretReplySentinel = "PROJECT_ONLY_REPLY_SENTINEL_885522"
-    const turnsInput = Array.from({ length: 250 }, (_, idx) => ({
-      user:
-        idx === 0
-          ? `Design ${secretPromptSentinel} workflow step ${idx}`
-          : `Follow-up turn ${idx}`,
-      assistant:
-        idx === 0
-          ? `Implemented ${secretReplySentinel} architecture.`
-          : `Completed turn ${idx}.`
-    }))
-
-    const startMs = Date.now()
-    const imported = await Effect.runPromise(
-      importConversationFromRaw(
-        { store: writerStore, traceStore },
-        aliceId,
-        {
-          content: makeClaudeJsonl({
-            sessionId: "ses_proj_only_1000",
-            cwd: "/Users/private-local-user/secret-repo",
-            turns: turnsInput
-          }),
-          projectId
-          // Notice: teamId intentionally omitted!
-        }
+          yield* upsertCatalogDoc(
+            db,
+            teamMembersTable,
+            {
+              teamId,
+              accountId: aliceId,
+              role: "owner",
+              joinedMs: 1_000,
+              updatedMs: 1_000
+            },
+            1_000
+          )
+          yield* upsertCatalogDoc(
+            db,
+            teamMembersTable,
+            {
+              teamId,
+              accountId: bobId,
+              role: "member",
+              joinedMs: 1_000,
+              updatedMs: 1_000
+            },
+            1_000
+          )
+          yield* upsertCatalogDoc(
+            db,
+            publicProjectsTable,
+            {
+              projectId,
+              accountId: aliceId,
+              teamId,
+              slug: "alpha-kms",
+              name: "Alpha KMS Project",
+              visibility: "private",
+              githubRepo: "",
+              createdMs: 1_000,
+              updatedMs: 1_000
+            },
+            1_000
+          )
+        })
       )
-    )
-    const elapsedMs = Date.now() - startMs
-    assert.isBelow(elapsedMs, 3_000)
-    assert.strictEqual(imported.importedTurns, 250)
-    assert.strictEqual(imported.importedEvents, 1_000)
-    assert.strictEqual(singleAppendCalls, 0)
-    assert.strictEqual(batchMutationCalls, 4) // 1,000 events / 250 per chunk = 4 mutations!
-    assert.strictEqual(imported.conversation.teamId, teamId)
 
-    // Verify raw Convex rows contain ONLY oa_v2: ciphertext and ZERO plaintext sentinels
-    const rawConv = conversations.get(imported.conversation.id)!
-    assert.isTrue(isVaultCryptoV2Envelope(rawConv.title))
-    assert.notInclude(rawConv.title, secretPromptSentinel)
+      const baseWriter = SessionEventStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      let batchMutationCalls = 0
+      let singleAppendCalls = 0
+      const writerStore = {
+        ...baseWriter,
+        appendEvent: (...args: Parameters<typeof baseWriter.appendEvent>) => {
+          singleAppendCalls += 1
+          return baseWriter.appendEvent(...args)
+        },
+        appendEventsBatch: (
+          ...args: Parameters<NonNullable<typeof baseWriter.appendEventsBatch>>
+        ) => {
+          batchMutationCalls += 1
+          return baseWriter.appendEventsBatch!(...args)
+        }
+      }
+      const traceStore = TraceArchiveStore.makeMemory({ encryptionService })
 
-    const rawEvents = eventsByConv.get(imported.conversation.id)!
-    assert.strictEqual(rawEvents.length, 1_000)
-    assert.isTrue(isVaultCryptoV2Envelope(rawEvents[0]!.text))
-    for (const ev of rawEvents) {
-      assert.notInclude(ev.text, secretPromptSentinel)
-      assert.notInclude(ev.text, secretReplySentinel)
+      // Generate a 250-turn (1,000-event) transcript with ONLY `projectId` (omitting `teamId`!)
+      const secretPromptSentinel = "PROJECT_ONLY_PROMPT_SENTINEL_774411"
+      const secretReplySentinel = "PROJECT_ONLY_REPLY_SENTINEL_885522"
+      const turnsInput = Array.from({ length: 250 }, (_, idx) => ({
+        user:
+          idx === 0
+            ? `Design ${secretPromptSentinel} workflow step ${idx}`
+            : `Follow-up turn ${idx}`,
+        assistant:
+          idx === 0
+            ? `Implemented ${secretReplySentinel} architecture.`
+            : `Completed turn ${idx}.`
+      }))
+
+      const startMs = Date.now()
+      const imported = await Effect.runPromise(
+        importConversationFromRaw(
+          { store: writerStore, traceStore },
+          aliceId,
+          {
+            content: makeClaudeJsonl({
+              sessionId: "ses_proj_only_1000",
+              cwd: "/Users/private-local-user/secret-repo",
+              turns: turnsInput
+            }),
+            projectId
+            // Notice: teamId intentionally omitted!
+          }
+        )
+      )
+      const elapsedMs = Date.now() - startMs
+      assert.isBelow(elapsedMs, 3_000)
+      assert.strictEqual(imported.importedTurns, 250)
+      assert.strictEqual(imported.importedEvents, 1_000)
+      assert.strictEqual(singleAppendCalls, 0)
+      assert.strictEqual(batchMutationCalls, 1) // 1,000 events persisted in 1 atomic SQL batch call!
+      assert.strictEqual(imported.conversation.teamId, teamId)
+
+      // Verify raw SQL rows contain ONLY oa_v2: ciphertext and ZERO plaintext sentinels
+      const rawConv = (await Effect.runPromise(
+        queryFirstCatalogDoc<ConversationSqlDoc>(
+          db,
+          conversationsTable,
+          "WHERE external_id = ?",
+          [imported.conversation.id]
+        )
+      ))!
+      assert.isTrue(isVaultCryptoV2Envelope(rawConv.title))
+      assert.notInclude(rawConv.title, secretPromptSentinel)
+
+      const rawEvents = await Effect.runPromise(
+        queryCatalogDocs<TurnEventSqlDoc>(
+          db,
+          turnEventsTable,
+          "WHERE conversation_id = ? ORDER BY sequence ASC",
+          [imported.conversation.id]
+        )
+      )
+      assert.strictEqual(rawEvents.length, 1_000)
+      assert.isTrue(isVaultCryptoV2Envelope(rawEvents[0]!.text))
+      for (const ev of rawEvents) {
+        assert.notInclude(ev.text, secretPromptSentinel)
+        assert.notInclude(ev.text, secretReplySentinel)
+      }
+
+      // Verify archived trace ALSO inherited resolved `teamId` and encrypted `title` + `cwd` + `rawAtif`!
+      assert.isDefined(imported.traceId)
+      const rawTrace = await Effect.runPromise(
+        traceStore.getRawStoredTraceForInspection!(aliceId, imported.traceId!)
+      )
+      assert.isNotNull(rawTrace)
+      assert.strictEqual(rawTrace!.teamId, teamId)
+      assert.isTrue(isVaultCryptoV2Envelope(rawTrace!.rawAtif))
+      assert.notInclude(rawTrace!.rawAtif, secretPromptSentinel)
+      assert.notInclude(rawTrace!.cwd, "private-local-user")
+
+      // Cold read from a brand-new SessionEventStore instance MUST decrypt cleanly!
+      const coldReaderStore = SessionEventStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      const coldConv = await Effect.runPromise(
+        coldReaderStore.getConversation(bobId, imported.conversation.id)
+      )
+      assert.isNotNull(coldConv)
+      assert.include(coldConv!.title, secretPromptSentinel)
+
+      const coldEvents = await Effect.runPromise(
+        coldReaderStore.listEvents(bobId, imported.conversation.id, 0, 10)
+      )
+      assert.isTrue(coldEvents.some((e) => e.text.includes(secretPromptSentinel)))
+      assert.isTrue(coldEvents.some((e) => e.text.includes(secretReplySentinel)))
+
+      // Disable Team CMEK + evict cached DEKs -> both conversation & trace reads fail closed with 423 Locked!
+      localKms.disableKey(TEAM_CMEK)
+      await Effect.runPromise(encryptionService.evictTeamDeks(teamId))
+
+      const lockedConvExit = await Effect.runPromiseExit(
+        coldReaderStore.getConversation(bobId, imported.conversation.id)
+      )
+      const lockedConvErr = extractFailure(lockedConvExit) as EventStoreError | null
+      assert.isNotNull(lockedConvErr)
+      assert.strictEqual(lockedConvErr!.status, 423)
+
+      const lockedTraceExit = await Effect.runPromiseExit(
+        traceStore.getTrace(bobId, imported.traceId!)
+      )
+      const lockedTraceErr = extractFailure(lockedTraceExit) as TraceArchiveStoreError | null
+      assert.isNotNull(lockedTraceErr)
+      assert.strictEqual(lockedTraceErr!.status, 423)
+    } finally {
+      await Effect.runPromise(closeAll)
     }
-
-    // Verify archived trace ALSO inherited resolved `teamId` and encrypted `title` + `cwd` + `rawAtif`!
-    assert.isDefined(imported.traceId)
-    const rawTrace = await Effect.runPromise(
-      traceStore.getRawStoredTraceForInspection!(aliceId, imported.traceId!)
-    )
-    assert.isNotNull(rawTrace)
-    assert.strictEqual(rawTrace!.teamId, teamId)
-    assert.isTrue(isVaultCryptoV2Envelope(rawTrace!.rawAtif))
-    assert.notInclude(rawTrace!.rawAtif, secretPromptSentinel)
-    assert.notInclude(rawTrace!.cwd, "private-local-user")
-
-    // Cold read from a brand-new SessionEventStore instance (empty RAM tenant cache!) MUST decrypt cleanly!
-    const coldReaderStore = SessionEventStore.makeConvex(mockConvex, { encryptionService })
-    const coldConv = await Effect.runPromise(
-      coldReaderStore.getConversation(bobId, imported.conversation.id)
-    )
-    assert.isNotNull(coldConv)
-    assert.include(coldConv!.title, secretPromptSentinel)
-
-    const coldEvents = await Effect.runPromise(
-      coldReaderStore.listEvents(bobId, imported.conversation.id, 0, 10)
-    )
-    assert.isTrue(coldEvents.some((e) => e.text.includes(secretPromptSentinel)))
-    assert.isTrue(coldEvents.some((e) => e.text.includes(secretReplySentinel)))
-
-    // Disable Team CMEK + evict cached DEKs -> both conversation & trace reads fail closed with 423 Locked!
-    localKms.disableKey(TEAM_CMEK)
-    await Effect.runPromise(encryptionService.evictTeamDeks(teamId))
-
-    const lockedConvExit = await Effect.runPromiseExit(
-      coldReaderStore.getConversation(bobId, imported.conversation.id)
-    )
-    const lockedConvErr = extractFailure(lockedConvExit) as EventStoreError | null
-    assert.isNotNull(lockedConvErr)
-    assert.strictEqual(lockedConvErr!.status, 423)
-
-    const lockedTraceExit = await Effect.runPromiseExit(
-      traceStore.getTrace(bobId, imported.traceId!)
-    )
-    const lockedTraceErr = extractFailure(lockedTraceExit) as TraceArchiveStoreError | null
-    assert.isNotNull(lockedTraceErr)
-    assert.strictEqual(lockedTraceErr!.status, 423)
   })
 
   it("enforces private / people / team conversation & trace ACLs across Alice, Bob, Carol, and removed members", async () => {

@@ -7,7 +7,6 @@ import { makeMcpHttpRoutes } from "../mcp/HttpRoutes.ts"
 import { signMcpAccessToken } from "../mcp/OAuthServer.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, signNativeAccessToken, signSessionToken } from "../server/Auth.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import {
   ConversationImportUploadStore,
   IMPORT_UPLOAD_TTL_MS,
@@ -21,6 +20,7 @@ import {
   makeEncryptionKeyService
 } from "../server/crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "../server/crypto/VaultCryptoV2.ts"
+import { bootMigratedEffuseDeps } from "../server/domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -947,145 +947,111 @@ describe("Multi-part (chunked) conversation import", () => {
     }
   })
 
-  it("persists encrypted oa_v2: parts across independent serverless Convex store instances with zero in-memory state", async () => {
+  it("persists encrypted oa_v2: parts across independent stateless Effuse SQL store instances with zero in-memory state", async () => {
     const encryptionService = makeEncryptionKeyService({
-      kmsProvider: new LocalDevKmsAdapter({ seed: "serverless-convex-chunked-seed" }),
+      kmsProvider: new LocalDevKmsAdapter({ seed: "serverless-effuse-chunked-seed" }),
       defaultKeyResource:
         "projects/example-project/locations/us-central1/keyRings/oa-ring/cryptoKeys/oa-kek"
     })
-    const uploadRows = new Map<string, Record<string, unknown>>()
-    const chunkRows = new Map<string, Record<string, unknown>>()
-    const blobs = new Map<string, Uint8Array>()
-    let blobSeq = 0
+    const { db, blobRegistry, closeAll } = await Effect.runPromise(
+      bootMigratedEffuseDeps({ dialect: "sqlite", writeUrl: "sqlite://:memory:" })
+    )
 
-    const mockConvex: ConvexAdminClientApi = {
-      url: "https://mock.convex.local",
-      query: <T>(pathName: string, args?: Record<string, unknown>) => {
-        if (pathName === "traces:getChunkUploadInternal") {
-          const acct = String(args?.["accountId"] ?? "")
-          const uid = String(args?.["uploadId"] ?? "")
-          const upload = uploadRows.get(`${acct}\0${uid}`)
-          if (!upload) return Effect.succeed(null as unknown as T)
-          const chunks = [...chunkRows.values()].filter(
-            (c) => c["accountId"] === acct && c["uploadId"] === uid
-          )
-          return Effect.succeed({ upload, chunks } as unknown as T)
-        }
-        if (pathName === "traces:getTraceBlobUrlInternal") {
-          const sid = String(args?.["storageId"] ?? "")
-          return Effect.succeed((blobs.has(sid) ? `https://blob.mock/${sid}` : null) as unknown as T)
-        }
-        return Effect.succeed(null as unknown as T)
-      },
-      mutation: <T>(pathName: string, args?: Record<string, unknown>) => {
-        if (pathName === "traces:startChunkUploadInternal") {
-          const acct = String(args?.["accountId"] ?? "")
-          const uid = String(args?.["uploadId"] ?? "")
-          const now = Number(args?.["nowMs"] ?? Date.now())
-          const doc = {
-            ...args,
-            createdMs: now,
-            expiresMs: now + IMPORT_UPLOAD_TTL_MS
-          }
-          uploadRows.set(`${acct}\0${uid}`, doc)
-          return Effect.succeed(doc as unknown as T)
-        }
-        if (pathName === "traces:generateTraceUploadUrlInternal") {
-          blobSeq += 1
-          return Effect.succeed(`https://upload.mock/blob_${blobSeq}` as unknown as T)
-        }
-        if (pathName === "traces:putUploadChunkInternal") {
-          const acct = String(args?.["accountId"] ?? "")
-          const uid = String(args?.["uploadId"] ?? "")
-          const idx = Number(args?.["chunkIndex"] ?? 0)
-          chunkRows.set(`${acct}\0${uid}\0${idx}`, { ...(args ?? {}) })
-          return Effect.succeed({ ok: true, chunkIndex: idx } as unknown as T)
-        }
-        if (pathName === "traces:cleanupChunkUploadInternal") {
-          const acct = String(args?.["accountId"] ?? "")
-          const uid = String(args?.["uploadId"] ?? "")
-          uploadRows.delete(`${acct}\0${uid}`)
-          for (const key of [...chunkRows.keys()]) {
-            if (key.startsWith(`${acct}\0${uid}\0`)) chunkRows.delete(key)
-          }
-          return Effect.succeed(null as unknown as T)
-        }
-        return Effect.succeed(null as unknown as T)
-      },
-      action: <T>() => Effect.succeed(null as unknown as T),
-      watchDesktopExec: () => Effect.succeed(null)
-    }
+    try {
+      const sentinel = "SERVERLESS_PART_PLAINTEXT_SENTINEL_9988"
+      const payload = `${sentinel}-part0|${sentinel}-part1`
 
-    const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith("https://upload.mock/")) {
-        const storageId = url.slice("https://upload.mock/".length)
-        const body = init?.body as Buffer | Uint8Array
-        blobs.set(storageId, Uint8Array.from(body))
-        return new Response(JSON.stringify({ storageId }), {
-          status: 200,
-          headers: { "content-type": "application/json" }
+      // Invocation 1: fresh store instance starts upload
+      const store1 = ConversationImportUploadStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      const started = await Effect.runPromise(
+        store1.startUpload("acct_serverless", {
+          title: `Title ${sentinel}`,
+          contentEncoding: "identity"
         })
+      )
+
+      // Invocation 2 & 3: fresh store instances upload parts out-of-order
+      const store2 = ConversationImportUploadStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      await Effect.runPromise(
+        store2.putPart(
+          "acct_serverless",
+          started.uploadId,
+          1,
+          Buffer.from(`|${sentinel}-part1`, "utf8")
+        )
+      )
+      const store3 = ConversationImportUploadStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      await Effect.runPromise(
+        store3.putPart(
+          "acct_serverless",
+          started.uploadId,
+          0,
+          Buffer.from(`${sentinel}-part0`, "utf8")
+        )
+      )
+
+      // Verify stored blobs and metadata in SQLite are oa_v2: encrypted and contain zero plaintext
+      const blobRows = await Effect.runPromise(
+        db.query<{ readonly blob_id: string }>(
+          "SELECT blob_id FROM storage_blobs ORDER BY blob_id ASC"
+        )
+      )
+      expect(blobRows.length).toBe(2)
+      for (const row of blobRows) {
+        const storedBlob = await Effect.runPromise(blobRegistry.getBlobBytes(row.blob_id))
+        expect(hasVaultV2BytesPrefix(storedBlob.bytes)).toBe(true)
+        expect(Buffer.from(storedBlob.bytes).toString("utf8")).not.toContain(sentinel)
       }
-      if (url.startsWith("https://blob.mock/")) {
-        const storageId = url.slice("https://blob.mock/".length)
-        const data = blobs.get(storageId)
-        if (!data) return new Response("not found", { status: 404 })
-        return new Response(Buffer.from(data), { status: 200 })
-      }
-      return new Response("unexpected url", { status: 500 })
-    }) as typeof fetch
 
-    const sentinel = "SERVERLESS_PART_PLAINTEXT_SENTINEL_9988"
-    const payload = `${sentinel}-part0|${sentinel}-part1`
+      const uploadRows = await Effect.runPromise(
+        db.query<{ readonly title: string }>(
+          "SELECT title FROM atif_trace_uploads WHERE account_id = ? AND upload_id = ?",
+          ["acct_serverless", started.uploadId]
+        )
+      )
+      expect(uploadRows.length).toBe(1)
+      expect(isVaultCryptoV2Envelope(String(uploadRows[0]?.title ?? ""))).toBe(true)
+      expect(String(uploadRows[0]?.title ?? "")).not.toContain(sentinel)
 
-    // Invocation 1: fresh store instance starts upload
-    const store1 = ConversationImportUploadStore.makeConvex(mockConvex, {
-      encryptionService,
-      fetchImpl: mockFetch
-    })
-    const started = await Effect.runPromise(
-      store1.startUpload("acct_serverless", { title: `Title ${sentinel}`, contentEncoding: "identity" })
-    )
+      // Invocation 4: fresh store instance assembles and cleans up (including ON DELETE CASCADE + storage_blobs)
+      const store4 = ConversationImportUploadStore.makeEffuseDb({
+        db,
+        blobRegistry,
+        encryptionService
+      })
+      const assembled = await Effect.runPromise(
+        store4.assembleUpload("acct_serverless", started.uploadId, 2)
+      )
+      expect(assembled.joinedBytes.toString("utf8")).toBe(payload)
+      expect(assembled.metadata.title).toBe(`Title ${sentinel}`)
+      await Effect.runPromise(store4.cleanupUpload("acct_serverless", started.uploadId))
 
-    // Invocation 2 & 3: fresh store instances upload parts
-    const store2 = ConversationImportUploadStore.makeConvex(mockConvex, {
-      encryptionService,
-      fetchImpl: mockFetch
-    })
-    await Effect.runPromise(
-      store2.putPart("acct_serverless", started.uploadId, 1, Buffer.from(`|${sentinel}-part1`, "utf8"))
-    )
-    const store3 = ConversationImportUploadStore.makeConvex(mockConvex, {
-      encryptionService,
-      fetchImpl: mockFetch
-    })
-    await Effect.runPromise(
-      store3.putPart("acct_serverless", started.uploadId, 0, Buffer.from(`${sentinel}-part0`, "utf8"))
-    )
-
-    // Verify stored blobs and metadata in Convex are oa_v2: encrypted and contain zero plaintext
-    expect(blobs.size).toBe(2)
-    for (const storedBlob of blobs.values()) {
-      expect(hasVaultV2BytesPrefix(storedBlob)).toBe(true)
-      expect(Buffer.from(storedBlob).toString("utf8")).not.toContain(sentinel)
+      const remUploads = await Effect.runPromise(
+        db.query<{ readonly cnt: number }>("SELECT COUNT(*) AS cnt FROM atif_trace_uploads")
+      )
+      const remChunks = await Effect.runPromise(
+        db.query<{ readonly cnt: number }>("SELECT COUNT(*) AS cnt FROM atif_trace_upload_chunks")
+      )
+      const remBlobs = await Effect.runPromise(
+        db.query<{ readonly cnt: number }>("SELECT COUNT(*) AS cnt FROM storage_blobs")
+      )
+      expect(Number(remUploads[0]?.cnt ?? 0)).toBe(0)
+      expect(Number(remChunks[0]?.cnt ?? 0)).toBe(0)
+      expect(Number(remBlobs[0]?.cnt ?? 0)).toBe(0)
+    } finally {
+      await Effect.runPromise(closeAll)
     }
-    const storedUpload = uploadRows.get(`acct_serverless\0${started.uploadId}`)
-    expect(isVaultCryptoV2Envelope(String(storedUpload?.["title"] ?? ""))).toBe(true)
-    expect(String(storedUpload?.["title"] ?? "")).not.toContain(sentinel)
-
-    // Invocation 4: fresh store instance assembles and cleans up
-    const store4 = ConversationImportUploadStore.makeConvex(mockConvex, {
-      encryptionService,
-      fetchImpl: mockFetch
-    })
-    const assembled = await Effect.runPromise(
-      store4.assembleUpload("acct_serverless", started.uploadId, 2)
-    )
-    expect(assembled.joinedBytes.toString("utf8")).toBe(payload)
-    expect(assembled.metadata.title).toBe(`Title ${sentinel}`)
-    await Effect.runPromise(store4.cleanupUpload("acct_serverless", started.uploadId))
-    expect(uploadRows.size).toBe(0)
-    expect(chunkRows.size).toBe(0)
   })
 })

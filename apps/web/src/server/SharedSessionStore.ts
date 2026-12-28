@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import {
   decodeBase64Url,
@@ -19,13 +19,15 @@ import {
   type SharedSessionVisibility
 } from "@openagentsinc/shared/session-shares.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
+import { Context, Effect, Layer, Option, Schema } from "effect"
+import { type BlobRegistryApi, sharedSessionSnapshotsTable } from "./db/index.ts"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
-import { effectFetchText, effectUploadConvexBlob } from "./http/effectHttp.ts"
+  acquireAmbientOrEnvEffuseDeps,
+  createLazyIsolatedEffuseDeps,
+  makeBlobRegistryFromDbAndStorage,
+  queryFirstCatalogDoc,
+  upsertCatalogDoc
+} from "./domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 
 export class SharedSessionStoreError extends Schema.TaggedError<
   SharedSessionStoreError,
@@ -74,25 +76,9 @@ export interface SharedSessionStoreApi {
   ) => Effect.Effect<RevokeSharedSessionResponse, SharedSessionStoreError>
 }
 
-interface StoredMemoryShare {
-  readonly shareId: string
-  readonly ownerAccountId?: string | undefined
-  readonly visibility: SharedSessionVisibility
-  readonly encryptionAlg?: string | undefined
-  readonly ivBase64Url?: string | undefined
-  readonly ciphertext?: string | undefined
-  readonly plaintextSnapshot?: string | undefined
-  readonly publicMeta?: SharedSessionPublicMeta | undefined
-  readonly byteLength: number
-  readonly payloadSha256: string
-  readonly revokeSalt: string
-  readonly revokeTokenHash: string
-  readonly createdAtMs: number
-  readonly expiresAtMs?: number | undefined
-}
-
-interface ConvexSharedSessionDoc {
+interface SharedSessionSqlDoc extends Record<string, unknown> {
   readonly _id: string
+  readonly _creationTime: number
   readonly shareId: string
   readonly ownerAccountId?: string | undefined
   readonly visibility: SharedSessionVisibility
@@ -113,11 +99,6 @@ interface ConvexSharedSessionDoc {
   readonly createdAtMs: number
   readonly expiresAtMs?: number | undefined
   readonly revokedAtMs?: number | undefined
-}
-
-interface ConvexActiveShareLookup {
-  readonly doc: ConvexSharedSessionDoc
-  readonly blobUrl: string | null
 }
 
 const mintShareId = (): string => `shr_${encodeBase64Url(randomBytes(18))}`
@@ -262,7 +243,6 @@ const validateCreateShareInput = (
       }
     }
 
-    // `visibility === "public"`
     const rawPlaintext = input.plaintextSnapshot ?? ""
     const rawBytes = Buffer.byteLength(rawPlaintext, "utf8")
     if (rawBytes === 0 || rawBytes > MAX_SHARED_SESSION_BYTES) {
@@ -341,8 +321,8 @@ const validateCreateShareInput = (
     }
   })
 
-const extractPublicMetaFromConvexDoc = (
-  doc: ConvexSharedSessionDoc
+const extractPublicMetaFromSqlDoc = (
+  doc: SharedSessionSqlDoc
 ): SharedSessionPublicMeta | undefined => {
   if (doc.visibility !== "public" || doc.publicTitle === undefined) return undefined
   return {
@@ -354,184 +334,70 @@ const extractPublicMetaFromConvexDoc = (
   }
 }
 
-const mapConvexErr = (err: unknown): SharedSessionStoreError =>
-  new SharedSessionStoreError({
-    message: err instanceof Error ? err.message : String(err),
-    status: 502,
-    code: "convex_error"
-  })
+const mapDbErr = (err: unknown): SharedSessionStoreError =>
+  err instanceof SharedSessionStoreError
+    ? err
+    : new SharedSessionStoreError({
+        message: err instanceof Error ? err.message : String(err),
+        status: 503,
+        code: "share_storage_error"
+      })
 
 export class SharedSessionStore extends Context.Service<
   SharedSessionStore,
   SharedSessionStoreApi
 >()("openagents/SharedSessionStore") {
-  static readonly makeMemory = (): SharedSessionStoreApi => {
-    const shares = new Map<string, StoredMemoryShare>()
+  static readonly makeEffuseDb = (deps: {
+    readonly db: DbApi
+    readonly blobRegistry?: BlobRegistryApi | undefined
+    readonly mode?: "convex" | "memory" | undefined
+  }): SharedSessionStoreApi => {
+    const { db } = deps
+    const q = db.quoteIdent
+    let lazyBlobReg: BlobRegistryApi | null = deps.blobRegistry ?? null
 
-    const getActive = (shareId: string, nowMs?: number | undefined): StoredMemoryShare | null => {
-      const clean = shareId.trim()
-      if (!isValidShareId(clean)) return null
-      const entry = shares.get(clean)
-      if (!entry) return null
-      const now = resolveNowMs(nowMs)
-      if (entry.expiresAtMs !== undefined && now >= entry.expiresAtMs) {
-        shares.delete(clean)
-        return null
-      }
-      return entry
+    const getBlobRegistry = (): Effect.Effect<BlobRegistryApi> => {
+      if (lazyBlobReg !== null) return Effect.succeed(lazyBlobReg)
+      return Effect.map(makeBlobRegistryFromDbAndStorage(db), (reg) => {
+        lazyBlobReg = reg
+        return reg
+      })
     }
 
-    return SharedSessionStore.of({
-      mode: "memory",
-
-      createShare: (input) =>
-        Effect.gen(function* () {
-          const validated = yield* validateCreateShareInput(input)
-          const shareId = mintShareId()
-          const revokeSalt = mintRevokeSalt()
-          const revokeToken = mintRevokeToken()
-          const revokeTokenHash = computeShareRevokeHmac(shareId, revokeSalt, revokeToken)
-
-          shares.set(shareId, {
-            shareId,
-            ...(input.ownerAccountId ? { ownerAccountId: input.ownerAccountId } : {}),
-            visibility: validated.visibility,
-            ...(validated.encryptionAlg ? { encryptionAlg: validated.encryptionAlg } : {}),
-            ...(validated.ivBase64Url ? { ivBase64Url: validated.ivBase64Url } : {}),
-            ...(validated.visibility === "e2ee"
-              ? { ciphertext: validated.payloadBody }
-              : { plaintextSnapshot: validated.payloadBody }),
-            ...(validated.publicMeta ? { publicMeta: validated.publicMeta } : {}),
-            byteLength: validated.byteLength,
-            payloadSha256: validated.payloadSha256,
-            revokeSalt,
-            revokeTokenHash,
-            createdAtMs: validated.createdAtMs,
-            ...(validated.expiresAtMs !== undefined ? { expiresAtMs: validated.expiresAtMs } : {})
-          })
-
-          return {
-            ok: true as const,
-            shareId,
-            revokeToken,
-            visibility: validated.visibility,
-            createdAtMs: validated.createdAtMs,
-            ...(validated.expiresAtMs !== undefined ? { expiresAtMs: validated.expiresAtMs } : {})
-          }
-        }),
-
-      getShareMeta: (shareId, nowMs) =>
-        Effect.sync(() => {
-          const entry = getActive(shareId, nowMs)
-          if (!entry) return null
-          return {
-            shareId: entry.shareId,
-            visibility: entry.visibility,
-            ...(entry.publicMeta ? { publicMeta: entry.publicMeta } : {}),
-            createdAtMs: entry.createdAtMs,
-            ...(entry.expiresAtMs !== undefined ? { expiresAtMs: entry.expiresAtMs } : {})
-          }
-        }),
-
-      getShare: (shareId, nowMs) =>
-        Effect.sync(() => {
-          const entry = getActive(shareId, nowMs)
-          if (!entry) return null
-          return {
-            shareId: entry.shareId,
-            visibility: entry.visibility,
-            ...(entry.encryptionAlg ? { encryptionAlg: entry.encryptionAlg } : {}),
-            ...(entry.ivBase64Url ? { ivBase64Url: entry.ivBase64Url } : {}),
-            ...(entry.ciphertext ? { ciphertext: entry.ciphertext } : {}),
-            ...(entry.plaintextSnapshot ? { plaintextSnapshot: entry.plaintextSnapshot } : {}),
-            ...(entry.publicMeta ? { publicMeta: entry.publicMeta } : {}),
-            byteLength: entry.byteLength,
-            createdAtMs: entry.createdAtMs,
-            ...(entry.expiresAtMs !== undefined ? { expiresAtMs: entry.expiresAtMs } : {})
-          }
-        }),
-
-      revokeShare: (input) =>
-        Effect.gen(function* () {
-          const cleanId = input.shareId.trim()
-          const entry = getActive(cleanId, input.nowMs)
-          if (!entry) {
-            return yield* Effect.fail(
-              new SharedSessionStoreError({
-                message: "Shared session not found or already expired.",
-                status: 404,
-                code: "not_found"
-              })
-            )
-          }
-          const hmacMatches =
-            input.revokeToken !== undefined &&
-            verifyShareRevokeHmac({
-              shareId: entry.shareId,
-              revokeSalt: entry.revokeSalt,
-              expectedHashHex: entry.revokeTokenHash,
-              candidateToken: input.revokeToken
-            })
-          const ownerMatches =
-            input.callerAccountId !== undefined &&
-            entry.ownerAccountId !== undefined &&
-            input.callerAccountId === entry.ownerAccountId
-
-          if (!hmacMatches && !ownerMatches) {
-            return yield* Effect.fail(
-              new SharedSessionStoreError({
-                message:
-                  input.revokeToken || input.callerAccountId
-                    ? "Invalid revocation credentials for this shared session."
-                    : "Revocation token or owner authentication is required.",
-                status: input.revokeToken || input.callerAccountId ? 403 : 401,
-                code: input.revokeToken || input.callerAccountId ? "forbidden" : "unauthorized"
-              })
-            )
-          }
-          shares.delete(cleanId)
-          return {
-            ok: true as const,
-            shareId: cleanId,
-            revoked: true as const
-          }
-        })
-    })
-  }
-
-  static readonly makeConvex = (client: ConvexAdminClientApi): SharedSessionStoreApi => {
-    const uploadLargeSharePayload = (
-      payloadBody: string,
-      contentType: string
-    ): Effect.Effect<string, SharedSessionStoreError> =>
+    const loadActiveShareDoc = (
+      shareId: string,
+      nowMs?: number | undefined
+    ): Effect.Effect<SharedSessionSqlDoc | null, SharedSessionStoreError> =>
       Effect.gen(function* () {
-        const uploadUrl = yield* client
-          .mutation<string>("shares:generateShareUploadUrlInternal", {})
-          .pipe(Effect.mapError(mapConvexErr))
-        const uploadRes = yield* effectUploadConvexBlob(uploadUrl, payloadBody, contentType).pipe(
-          Effect.mapError(
-            (err) =>
-              new SharedSessionStoreError({
-                message: `Share blob upload failed: ${err.message}`,
-                status: 502,
-                code: "blob_upload_failed"
-              })
-          )
-        )
-        if (!uploadRes.ok || !uploadRes.storageId) {
-          return yield* Effect.fail(
-            new SharedSessionStoreError({
-              message: `Share blob upload failed (HTTP ${uploadRes.status}).`,
-              status: 502,
-              code: "blob_upload_failed"
-            })
-          )
+        const cleanId = shareId.trim()
+        if (!isValidShareId(cleanId)) return null
+        const doc = yield* queryFirstCatalogDoc<SharedSessionSqlDoc>(
+          db,
+          sharedSessionSnapshotsTable,
+          `WHERE ${q("share_id")} = ?`,
+          [cleanId]
+        ).pipe(Effect.mapError(mapDbErr))
+        if (!doc || doc.revokedAtMs !== undefined) return null
+        const now = resolveNowMs(nowMs)
+        if (doc.expiresAtMs !== undefined && now >= doc.expiresAtMs) {
+          yield* db
+            .exec(
+              `DELETE FROM ${q(sharedSessionSnapshotsTable.sqlName)} WHERE ${q("id")} = ?`,
+              [doc._id],
+              { role: "write" }
+            )
+            .pipe(Effect.ignore)
+          if (doc.blobStorageId) {
+            const reg = yield* getBlobRegistry()
+            yield* reg.deleteBlob(doc.blobStorageId).pipe(Effect.ignore)
+          }
+          return null
         }
-        return uploadRes.storageId
+        return doc
       })
 
     return SharedSessionStore.of({
-      mode: "convex",
+      mode: deps.mode ?? "memory",
 
       createShare: (input) =>
         Effect.gen(function* () {
@@ -543,17 +409,28 @@ export class SharedSessionStore extends Context.Service<
 
           const payloadUtf8Bytes = Buffer.byteLength(validated.payloadBody, "utf8")
           const storeInBlob = payloadUtf8Bytes > INLINE_SHARED_SESSION_MAX_BYTES
-          const blobStorageId = storeInBlob
-            ? yield* uploadLargeSharePayload(
-                validated.payloadBody,
-                validated.visibility === "e2ee"
-                  ? "application/octet-stream"
-                  : "application/json; charset=utf-8"
-              )
-            : undefined
+          let blobStorageId: string | undefined
+          if (storeInBlob) {
+            const reg = yield* getBlobRegistry()
+            const savedBlob = yield* reg
+              .putBlob({
+                accountId: input.ownerAccountId ?? null,
+                contentType:
+                  validated.visibility === "e2ee"
+                    ? "application/octet-stream"
+                    : "application/json; charset=utf-8",
+                bytes: Buffer.from(validated.payloadBody, "utf8"),
+                createdAtMs: validated.createdAtMs,
+                expiresAtMs: validated.expiresAtMs ?? null
+              })
+              .pipe(Effect.mapError(mapDbErr))
+            blobStorageId = savedBlob.blobId
+          }
 
-          yield* client
-            .mutation("shares:createShareInternal", {
+          yield* upsertCatalogDoc<SharedSessionSqlDoc>(
+            db,
+            sharedSessionSnapshotsTable,
+            {
               shareId,
               ...(input.ownerAccountId ? { ownerAccountId: input.ownerAccountId } : {}),
               visibility: validated.visibility,
@@ -581,8 +458,9 @@ export class SharedSessionStore extends Context.Service<
                 : {}),
               createdAtMs: validated.createdAtMs,
               ...(validated.expiresAtMs !== undefined ? { expiresAtMs: validated.expiresAtMs } : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
+            },
+            validated.createdAtMs
+          ).pipe(Effect.mapError(mapDbErr))
 
           return {
             ok: true as const,
@@ -596,57 +474,34 @@ export class SharedSessionStore extends Context.Service<
 
       getShareMeta: (shareId, nowMs) =>
         Effect.gen(function* () {
-          const cleanId = shareId.trim()
-          if (!isValidShareId(cleanId)) return null
-          const found = yield* client
-            .query<ConvexActiveShareLookup | null>("shares:getActiveShareInternal", {
-              shareId: cleanId,
-              ...(nowMs !== undefined ? { nowMs } : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          if (!found) return null
-          const publicMeta = extractPublicMetaFromConvexDoc(found.doc)
+          const doc = yield* loadActiveShareDoc(shareId, nowMs)
+          if (!doc) return null
+          const publicMeta = extractPublicMetaFromSqlDoc(doc)
           return {
-            shareId: found.doc.shareId,
-            visibility: found.doc.visibility,
+            shareId: doc.shareId,
+            visibility: doc.visibility,
             ...(publicMeta ? { publicMeta } : {}),
-            createdAtMs: found.doc.createdAtMs,
-            ...(found.doc.expiresAtMs !== undefined ? { expiresAtMs: found.doc.expiresAtMs } : {})
+            createdAtMs: doc.createdAtMs,
+            ...(doc.expiresAtMs !== undefined ? { expiresAtMs: doc.expiresAtMs } : {})
           }
         }),
 
       getShare: (shareId, nowMs) =>
         Effect.gen(function* () {
-          const cleanId = shareId.trim()
-          if (!isValidShareId(cleanId)) return null
-          const found = yield* client
-            .query<ConvexActiveShareLookup | null>("shares:getActiveShareInternal", {
-              shareId: cleanId,
-              ...(nowMs !== undefined ? { nowMs } : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          if (!found) return null
-          const { doc, blobUrl } = found
+          const doc = yield* loadActiveShareDoc(shareId, nowMs)
+          if (!doc) return null
 
           let payloadBody =
             doc.visibility === "e2ee" ? doc.inlineCiphertext : doc.inlinePlaintext
           if (payloadBody === undefined) {
-            if (!blobUrl) return null
-            const fetched = yield* effectFetchText(blobUrl).pipe(
-              Effect.mapError(
-                (err) =>
-                  new SharedSessionStoreError({
-                    message: `Failed to fetch share blob: ${err.message}`,
-                    status: 502,
-                    code: "blob_fetch_failed"
-                  })
-              )
-            )
-            if (!fetched.ok) return null
-            payloadBody = fetched.text
+            if (!doc.blobStorageId) return null
+            const reg = yield* getBlobRegistry()
+            const blobOpt = yield* reg.getBlobBytes(doc.blobStorageId).pipe(Effect.option)
+            if (Option.isNone(blobOpt)) return null
+            payloadBody = Buffer.from(blobOpt.value.bytes).toString("utf8")
           }
 
-          const publicMeta = extractPublicMetaFromConvexDoc(doc)
+          const publicMeta = extractPublicMetaFromSqlDoc(doc)
           return {
             shareId: doc.shareId,
             visibility: doc.visibility,
@@ -674,13 +529,8 @@ export class SharedSessionStore extends Context.Service<
               })
             )
           }
-          const found = yield* client
-            .query<ConvexActiveShareLookup | null>("shares:getActiveShareInternal", {
-              shareId: cleanId,
-              ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          if (!found) {
+          const doc = yield* loadActiveShareDoc(cleanId, input.nowMs)
+          if (!doc) {
             return yield* Effect.fail(
               new SharedSessionStoreError({
                 message: "Shared session not found or already expired.",
@@ -689,7 +539,7 @@ export class SharedSessionStore extends Context.Service<
               })
             )
           }
-          const { doc } = found
+
           const hmacMatches =
             input.revokeToken !== undefined &&
             verifyShareRevokeHmac({
@@ -716,9 +566,19 @@ export class SharedSessionStore extends Context.Service<
             )
           }
 
-          yield* client
-            .mutation("shares:deleteShareInternal", { shareId: cleanId })
-            .pipe(Effect.mapError(mapConvexErr))
+          yield* db
+            .exec(
+              `DELETE FROM ${q(sharedSessionSnapshotsTable.sqlName)} WHERE ${q("id")} = ?`,
+              [doc._id],
+              { role: "write" }
+            )
+            .pipe(Effect.mapError(mapDbErr))
+
+          if (doc.blobStorageId) {
+            const reg = yield* getBlobRegistry()
+            yield* reg.deleteBlob(doc.blobStorageId).pipe(Effect.ignore)
+          }
+
           return {
             ok: true as const,
             shareId: cleanId,
@@ -728,19 +588,53 @@ export class SharedSessionStore extends Context.Service<
     })
   }
 
-  static readonly layerMemory = Layer.succeed(SharedSessionStore, SharedSessionStore.makeMemory())
+  static readonly makeMemory = (): SharedSessionStoreApi => {
+    const lazy = createLazyIsolatedEffuseDeps()
+    let cached: SharedSessionStoreApi | null = null
 
-  static readonly layerConvex = (config: ConvexAdminClientConfig) =>
-    Layer.succeed(SharedSessionStore, SharedSessionStore.makeConvex(ConvexAdminClient.make(config)))
+    const getStore = (): Effect.Effect<SharedSessionStoreApi, SharedSessionStoreError> => {
+      if (cached !== null) return Effect.succeed(cached)
+      return lazy.getDeps().pipe(
+        Effect.map((deps) => {
+          if (cached === null) {
+            cached = SharedSessionStore.makeEffuseDb({
+              db: deps.db,
+              blobRegistry: deps.blobRegistry,
+              mode: "memory"
+            })
+          }
+          return cached
+        }),
+        Effect.mapError(mapDbErr)
+      )
+    }
+
+    return SharedSessionStore.of({
+      mode: "memory",
+      createShare: (input) => Effect.flatMap(getStore(), (s) => s.createShare(input)),
+      getShareMeta: (id, now) => Effect.flatMap(getStore(), (s) => s.getShareMeta(id, now)),
+      getShare: (id, now) => Effect.flatMap(getStore(), (s) => s.getShare(id, now)),
+      revokeShare: (input) => Effect.flatMap(getStore(), (s) => s.revokeShare(input))
+    })
+  }
+
+  static readonly layerEffuseDb = (deps: {
+    readonly db: DbApi
+    readonly blobRegistry?: BlobRegistryApi | undefined
+  }): Layer.Layer<SharedSessionStore> =>
+    Layer.succeed(SharedSessionStore, SharedSessionStore.makeEffuseDb(deps))
+
+  static readonly layerMemory = Layer.sync(SharedSessionStore, SharedSessionStore.makeMemory)
 
   static readonly layerFromEnv = Layer.effect(
     SharedSessionStore,
-    Effect.sync(() => {
-      const convexEnv = resolveConvexAdminEnv()
-      if (convexEnv) {
-        return SharedSessionStore.makeConvex(ConvexAdminClient.make(convexEnv))
-      }
-      return SharedSessionStore.makeMemory()
+    Effect.gen(function* () {
+      const deps = yield* acquireAmbientOrEnvEffuseDeps().pipe(Effect.orDie)
+      return SharedSessionStore.makeEffuseDb({
+        db: deps.db,
+        blobRegistry: deps.blobRegistry,
+        mode: deps.isEphemeralMemory ? "memory" : "convex"
+      })
     })
   )
 }

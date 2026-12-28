@@ -8,9 +8,17 @@
  * and `BehavioralSurgeryMarketplaceService`.
  */
 import crypto from "node:crypto"
-import { Clock, Config, ConfigProvider, Effect } from "effect"
+import { type DbApi } from "@openagentsinc/effuse/server"
+import { Clock, Config, ConfigProvider, Context, Effect, Layer } from "effect"
 import { EXA_DEFAULT_BASE_URL } from "@openagentsinc/shared/web-reader.ts"
-import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
+import { playgroundCheckpointsTable } from "../db/index.ts"
+import {
+  acquireAmbientOrEnvEffuseDeps,
+  createLazyIsolatedEffuseDeps,
+  queryCatalogDocs,
+  queryFirstCatalogDoc,
+  upsertCatalogDoc
+} from "../domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 import {
   FLEET_GPU_MAX_CTX_TOKENS,
   FLEET_INKLING_BASE_MAX_CTX_TOKENS,
@@ -237,7 +245,9 @@ const slugifyCheckpointName = (name: string): string => {
   return base.length > 0 ? `${base}-${suffix}` : `adapter-${suffix}`
 }
 
-interface ConvexPlaygroundCheckpointDoc {
+interface PlaygroundCheckpointSqlDoc extends Record<string, unknown> {
+  readonly _id: string
+  readonly _creationTime: number
   readonly checkpointId: string
   readonly displayId: string
   readonly orgId: string
@@ -256,7 +266,18 @@ interface ConvexPlaygroundCheckpointDoc {
   readonly updatedAtMs: number
 }
 
-const fromConvexCheckpointDoc = (doc: ConvexPlaygroundCheckpointDoc): PlaygroundCheckpointRecord => ({
+interface LegacyCheckpointRpcLike {
+  readonly query: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown>
+  ) => Effect.Effect<T, unknown>
+  readonly mutation: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown>
+  ) => Effect.Effect<T, unknown>
+}
+
+const fromSqlCheckpointDoc = (doc: PlaygroundCheckpointSqlDoc): PlaygroundCheckpointRecord => ({
   id: doc.displayId || doc.checkpointId,
   orgId: doc.orgId,
   name: doc.name,
@@ -276,15 +297,42 @@ const fromConvexCheckpointDoc = (doc: ConvexPlaygroundCheckpointDoc): Playground
 export class PlaygroundCheckpointRegistry {
   private readonly stockById = new Map<string, PlaygroundCheckpointRecord>()
   private readonly orgCheckpoints = new Map<string, Map<string, PlaygroundCheckpointRecord>>()
-  private readonly convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  private readonly getDbEffect: Effect.Effect<DbApi, unknown> | undefined
+  private readonly legacyRpc: LegacyCheckpointRpcLike | undefined
+
+  static makeEffuseDb(opts: {
+    readonly db: DbApi
+    readonly initialStock?: ReadonlyArray<PlaygroundCheckpointRecord> | undefined
+  }): PlaygroundCheckpointRegistry {
+    return new PlaygroundCheckpointRegistry(opts.initialStock, { db: opts.db })
+  }
+
+  static makeMemory(
+    initialStock: ReadonlyArray<PlaygroundCheckpointRecord> = STOCK_PLAYGROUND_CHECKPOINTS
+  ): PlaygroundCheckpointRegistry {
+    const lazy = createLazyIsolatedEffuseDeps()
+    return new PlaygroundCheckpointRegistry(initialStock, {
+      getDbEffect: Effect.map(lazy.getDeps(), (d) => d.db)
+    })
+  }
 
   constructor(
     initialStock: ReadonlyArray<PlaygroundCheckpointRecord> = STOCK_PLAYGROUND_CHECKPOINTS,
     opts?: {
-      readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+      readonly db?: DbApi | undefined
+      readonly getDbEffect?: Effect.Effect<DbApi, unknown> | undefined
+      readonly convexAdmin?: LegacyCheckpointRpcLike | undefined
     }
   ) {
-    this.convexAdmin = opts?.convexAdmin
+    this.getDbEffect =
+      opts?.db !== undefined
+        ? Effect.succeed(opts.db)
+        : opts?.getDbEffect !== undefined
+          ? opts.getDbEffect
+          : opts?.convexAdmin === undefined
+            ? Effect.map(createLazyIsolatedEffuseDeps().getDeps(), (d) => d.db)
+            : undefined
+    this.legacyRpc = opts?.convexAdmin
     for (const ckpt of initialStock) {
       this.stockById.set(ckpt.id.toLowerCase(), ckpt)
     }
@@ -292,23 +340,48 @@ export class PlaygroundCheckpointRegistry {
 
   hydrateForOrgEffect(orgId: string): Effect.Effect<ReadonlyArray<PlaygroundCheckpointRecord>> {
     const cleanOrg = orgId.trim()
-    if (!this.convexAdmin || cleanOrg.length === 0) {
+    if (cleanOrg.length === 0) {
       return Effect.succeed([])
     }
-    const admin = this.convexAdmin
-    return admin
-      .query<ReadonlyArray<ConvexPlaygroundCheckpointDoc>>(
+    const self = this
+    if (self.getDbEffect) {
+      return Effect.gen(function* () {
+        const db = yield* self.getDbEffect!
+        const q = db.quoteIdent
+        const docs = yield* queryCatalogDocs<PlaygroundCheckpointSqlDoc>(
+          db,
+          playgroundCheckpointsTable,
+          `WHERE ${q("org_id")} = ? ORDER BY ${q("created_at")} DESC`,
+          [cleanOrg]
+        )
+        let orgMap = self.orgCheckpoints.get(cleanOrg)
+        if (!orgMap) {
+          orgMap = new Map<string, PlaygroundCheckpointRecord>()
+          self.orgCheckpoints.set(cleanOrg, orgMap)
+        }
+        const records = docs.map(fromSqlCheckpointDoc)
+        for (const rec of records) {
+          orgMap.set(rec.id.toLowerCase(), rec)
+        }
+        return records
+      }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<PlaygroundCheckpointRecord>))
+    }
+    if (!self.legacyRpc) {
+      return Effect.succeed([])
+    }
+    return self.legacyRpc
+      .query<ReadonlyArray<PlaygroundCheckpointSqlDoc>>(
         "mesh:listPlaygroundCheckpointsByOrgInternal",
         { orgId: cleanOrg }
       )
       .pipe(
         Effect.map((docs) => {
-          let orgMap = this.orgCheckpoints.get(cleanOrg)
+          let orgMap = self.orgCheckpoints.get(cleanOrg)
           if (!orgMap) {
             orgMap = new Map<string, PlaygroundCheckpointRecord>()
-            this.orgCheckpoints.set(cleanOrg, orgMap)
+            self.orgCheckpoints.set(cleanOrg, orgMap)
           }
-          const records = docs.map(fromConvexCheckpointDoc)
+          const records = docs.map(fromSqlCheckpointDoc)
           for (const rec of records) {
             orgMap.set(rec.id.toLowerCase(), rec)
           }
@@ -324,18 +397,39 @@ export class PlaygroundCheckpointRegistry {
     extraCheckpoints?: ReadonlyArray<PlaygroundCheckpointRecord>
   ): Effect.Effect<PlaygroundCheckpointRecord | null> {
     const self = this
-    return Effect.gen(function*() {
+    return Effect.gen(function* () {
       const cleanOrg = orgId.trim()
-      if (self.convexAdmin && cleanOrg.length > 0) {
-        const normId = normalizeCheckpointId(checkpointId).toLowerCase()
-        const doc = yield* self.convexAdmin
-          .query<ConvexPlaygroundCheckpointDoc | null>("mesh:getPlaygroundCheckpointInternal", {
+      const normId = normalizeCheckpointId(checkpointId).toLowerCase()
+      if (self.getDbEffect && cleanOrg.length > 0) {
+        const doc = yield* Effect.gen(function* () {
+          const db = yield* self.getDbEffect!
+          const q = db.quoteIdent
+          return yield* queryFirstCatalogDoc<PlaygroundCheckpointSqlDoc>(
+            db,
+            playgroundCheckpointsTable,
+            `WHERE ${q("org_id")} = ? AND ${q("checkpoint_id")} = ?`,
+            [cleanOrg, normId]
+          )
+        }).pipe(Effect.orElseSucceed(() => null))
+        if (doc !== null) {
+          const rec = fromSqlCheckpointDoc(doc)
+          let orgMap = self.orgCheckpoints.get(cleanOrg)
+          if (!orgMap) {
+            orgMap = new Map<string, PlaygroundCheckpointRecord>()
+            self.orgCheckpoints.set(cleanOrg, orgMap)
+          }
+          orgMap.set(normId, rec)
+          return rec
+        }
+      } else if (self.legacyRpc && cleanOrg.length > 0) {
+        const doc = yield* self.legacyRpc
+          .query<PlaygroundCheckpointSqlDoc | null>("mesh:getPlaygroundCheckpointInternal", {
             orgId: cleanOrg,
             checkpointId: normId
           })
           .pipe(Effect.orElseSucceed(() => null))
         if (doc !== null) {
-          const rec = fromConvexCheckpointDoc(doc)
+          const rec = fromSqlCheckpointDoc(doc)
           let orgMap = self.orgCheckpoints.get(cleanOrg)
           if (!orgMap) {
             orgMap = new Map<string, PlaygroundCheckpointRecord>()
@@ -358,7 +452,7 @@ export class PlaygroundCheckpointRegistry {
     }
   ): Effect.Effect<ReadonlyArray<PlaygroundCheckpointRecord>> {
     const self = this
-    return Effect.gen(function*() {
+    return Effect.gen(function* () {
       yield* self.hydrateForOrgEffect(orgId)
       return self.listForOrg(orgId, opts)
     })
@@ -369,15 +463,65 @@ export class PlaygroundCheckpointRegistry {
     input: RegisterPlaygroundCheckpointInput
   ): Effect.Effect<RegisterCheckpointResult> {
     const self = this
-    return Effect.gen(function*() {
+    return Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis
       const localRes = self.registerForOrg(orgId, input, nowMs)
-      if (!localRes.ok || !self.convexAdmin) {
+      if (!localRes.ok) {
         return localRes
       }
       const rec = localRes.checkpoint
-      const saved = yield* self.convexAdmin
-        .mutation<ConvexPlaygroundCheckpointDoc>("mesh:upsertPlaygroundCheckpointInternal", {
+      if (self.getDbEffect) {
+        const savedOpt = yield* Effect.gen(function* () {
+          const db = yield* self.getDbEffect!
+          const q = db.quoteIdent
+          const existing = yield* queryFirstCatalogDoc<PlaygroundCheckpointSqlDoc>(
+            db,
+            playgroundCheckpointsTable,
+            `WHERE ${q("org_id")} = ? AND ${q("checkpoint_id")} = ?`,
+            [rec.orgId, rec.id.toLowerCase()]
+          )
+          return yield* upsertCatalogDoc<PlaygroundCheckpointSqlDoc>(
+            db,
+            playgroundCheckpointsTable,
+            {
+              ...(existing ? { _id: existing._id, _creationTime: existing._creationTime } : {}),
+              checkpointId: rec.id.toLowerCase(),
+              displayId: rec.id,
+              orgId: rec.orgId,
+              name: rec.name,
+              ...(rec.description !== undefined ? { description: rec.description } : {}),
+              baseModel: rec.baseModel,
+              modelFamily: rec.modelFamily,
+              mode: rec.mode,
+              rank: rec.rank,
+              gcsUri: rec.gcsUri,
+              sha256: rec.sha256,
+              ...(rec.manifestSig !== undefined ? { manifestSig: rec.manifestSig } : {}),
+              quarantineStatus: rec.quarantineStatus,
+              source: rec.source,
+              createdAt: rec.createdAt,
+              updatedAtMs: nowMs
+            },
+            nowMs
+          )
+        }).pipe(Effect.option)
+
+        if (savedOpt._tag === "None") {
+          return {
+            ok: false as const,
+            status: 503,
+            code: "storage_error",
+            error: "Failed to persist registered checkpoint to database."
+          }
+        }
+        return { ok: true as const, checkpoint: fromSqlCheckpointDoc(savedOpt.value) }
+      }
+
+      if (!self.legacyRpc) {
+        return localRes
+      }
+      const saved = yield* self.legacyRpc
+        .mutation<PlaygroundCheckpointSqlDoc>("mesh:upsertPlaygroundCheckpointInternal", {
           checkpointId: rec.id.toLowerCase(),
           displayId: rec.id,
           orgId: rec.orgId,
@@ -402,10 +546,10 @@ export class PlaygroundCheckpointRegistry {
           ok: false as const,
           status: 503,
           code: "storage_error",
-          error: "Failed to persist registered checkpoint to Convex."
+          error: "Failed to persist registered checkpoint to storage."
         }
       }
-      return { ok: true as const, checkpoint: fromConvexCheckpointDoc(saved.value) }
+      return { ok: true as const, checkpoint: fromSqlCheckpointDoc(saved.value) }
     })
   }
 
@@ -895,3 +1039,34 @@ export const formatWebSearchSseComment = (outcome: PlaygroundWebSearchOutcome): 
     })),
     ...(outcome.note !== undefined ? { note: outcome.note } : {})
   })}\n\n`
+
+export class PlaygroundCheckpointService extends Context.Service<
+  PlaygroundCheckpointService,
+  PlaygroundCheckpointRegistry
+>()("openagents/PlaygroundCheckpointService") {
+  static readonly makeEffuseDb = PlaygroundCheckpointRegistry.makeEffuseDb
+  static readonly makeMemory = PlaygroundCheckpointRegistry.makeMemory
+
+  static readonly layerEffuseDb = (opts: {
+    readonly db: DbApi
+    readonly initialStock?: ReadonlyArray<PlaygroundCheckpointRecord> | undefined
+  }): Layer.Layer<PlaygroundCheckpointService> =>
+    Layer.succeed(
+      PlaygroundCheckpointService,
+      PlaygroundCheckpointService.of(PlaygroundCheckpointRegistry.makeEffuseDb(opts))
+    )
+
+  static readonly layerMemory = Layer.sync(PlaygroundCheckpointService, () =>
+    PlaygroundCheckpointService.of(PlaygroundCheckpointRegistry.makeMemory())
+  )
+
+  static readonly layerFromEnv: Layer.Layer<PlaygroundCheckpointService> = Layer.effect(
+    PlaygroundCheckpointService,
+    Effect.gen(function* () {
+      const deps = yield* acquireAmbientOrEnvEffuseDeps().pipe(Effect.orDie)
+      return PlaygroundCheckpointService.of(
+        PlaygroundCheckpointRegistry.makeEffuseDb({ db: deps.db })
+      )
+    })
+  )
+}

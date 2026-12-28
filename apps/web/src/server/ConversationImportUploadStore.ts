@@ -1,31 +1,13 @@
 /**
- * Serverless-safe, account-scoped, `oa_v2:`-encrypted multi-part upload store
- * for large conversation imports (`POST /api/v1/conversations/import/uploads*`).
- *
- * Security & durability invariants:
- * - Zero in-memory or local-disk state between serverless invocations in Convex
- *   mode (`makeConvex`): upload metadata lives in `atifTraceUploads` (scoped by
- *   `accountId` with a 1-hour `expiresMs`), and encrypted part bytes (`oa_v2:`)
- *   live in Convex File Storage referenced by tiny chunk pointer rows in
- *   `atifTraceUploadChunks`.
- * - Every part and metadata payload is envelope-encrypted at rest under the
- *   uploading account's DEK (`oa_v2:`, `tableName: "conversationImportUploads"`).
- * - Unknown, foreign-account, or expired uploads fail closed with HTTP `404`.
- * - Missing part indices at completion fail with HTTP `409 Conflict` without
- *   discarding already-uploaded parts so callers can upload missing parts and retry.
- * - Parts are deleted immediately after successful completion or explicit abort.
+ * Account-scoped, `oa_v2:`-encrypted multi-part upload store for large conversation imports
+ * (`POST /api/v1/conversations/import/uploads*`), backed 100% by Effuse SQL
+ * (`atif_trace_uploads` + `atif_trace_upload_chunks` `ON DELETE CASCADE` + `storage_blobs`).
  */
 import { createHash, randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import type { ImportConversationFormat } from "@openagentsinc/shared/atif-conversation-import.ts"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
-import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { ConversationImportError } from "./ConversationImportService.ts"
 import {
   EncryptionKeyService,
@@ -33,14 +15,22 @@ import {
   type EncryptionKeyServiceApi
 } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
+import {
+  atifTraceUploadChunksTable,
+  atifTraceUploadsTable
+} from "./db/catalogDomainsPart3.ts"
+import type { BlobRegistryApi } from "./db/index.ts"
+import {
+  acquireAmbientOrEnvEffuseDeps,
+  createLazyIsolatedEffuseDeps,
+  makeBlobRegistryFromDbAndStorage,
+  queryCatalogDocs,
+  queryFirstCatalogDoc,
+  upsertCatalogDoc
+} from "./domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 
-/** Maximum raw byte size per uploaded part (3.5 MB, safely below Vercel's ~4.5 MB payload limit). */
 export const MAX_IMPORT_UPLOAD_PART_BYTES = 3_500_000
-
-/** Maximum number of parts per multi-part conversation import upload (32 * 3.5 MB = 112 MB encoded). */
 export const MAX_IMPORT_UPLOAD_PARTS = 32
-
-/** Lifetime of an incomplete upload session before automatic expiration (1 hour). */
 export const IMPORT_UPLOAD_TTL_MS = 60 * 60 * 1_000
 
 const UPLOAD_TABLE_NAME = "conversationImportUploads"
@@ -108,7 +98,6 @@ export interface ConversationImportUploadStoreOptions {
   readonly encryptAtRest?: boolean | undefined
   readonly ttlMs?: number | undefined
   readonly nowMs?: (() => number) | undefined
-  readonly fetchImpl?: typeof fetch | undefined
 }
 
 export interface ConversationImportUploadStoreApi {
@@ -134,18 +123,24 @@ export interface ConversationImportUploadStoreApi {
   readonly abortUpload: (
     accountId: string,
     uploadId: string
-  ) => Effect.Effect<{ readonly ok: true; readonly uploadId: string; readonly aborted: true }, ConversationImportError>
+  ) => Effect.Effect<
+    { readonly ok: true; readonly uploadId: string; readonly aborted: true },
+    ConversationImportError
+  >
   readonly getRawStoredUploadForInspection?: (
     accountId: string,
     uploadId: string
   ) => Effect.Effect<RawStoredImportUploadInspection | null>
 }
 
-interface ConvexChunkUploadDoc {
+interface UploadSqlDoc extends Record<string, unknown> {
+  readonly _id: string
+  readonly _creationTime: number
   readonly uploadId: string
   readonly accountId: string
   readonly externalSessionId?: string | undefined
   readonly title?: string | undefined
+  readonly tags: ReadonlyArray<string>
   readonly totalChunks: number
   readonly totalBytes: number
   readonly expectedSha256: string
@@ -153,14 +148,19 @@ interface ConvexChunkUploadDoc {
   readonly expiresMs: number
 }
 
-interface ConvexChunkRow {
+interface UploadChunkSqlDoc extends Record<string, unknown> {
+  readonly _id: string
+  readonly _creationTime: number
+  readonly uploadId: string
+  readonly accountId: string
   readonly chunkIndex: number
   readonly sha256: string
   readonly data: string
   readonly byteLength: number
+  readonly createdMs: number
 }
 
-interface ConvexPartPointer {
+interface PartPointer {
   readonly v: 1
   readonly storageId: string
   readonly encrypted: boolean
@@ -168,42 +168,20 @@ interface ConvexPartPointer {
   readonly sha256: string
 }
 
-interface StoredMemoryPart {
-  readonly index: number
-  readonly byteLength: number
-  readonly sha256: string
-  readonly encrypted: boolean
-  readonly storedBytes: Uint8Array
-}
-
-interface StoredMemoryUpload {
-  readonly uploadId: string
-  readonly accountId: string
-  readonly storedMetadata: string
-  readonly metadataEncrypted: boolean
-  readonly createdAtMs: number
-  readonly expiresAtMs: number
-  readonly parts: Map<number, StoredMemoryPart>
-}
-
 const makeImportUploadId = (): string => `iupl_${randomUUID().replace(/-/g, "")}`
-
 const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex")
 
 const mapCryptoError = (err: VaultCryptoError): ConversationImportError =>
   new ConversationImportError(err.message, err.status, err.reason)
 
-const mapConvexError = (err: ConvexAdminError): ConversationImportError => {
-  const msg = err.message || "Convex upload storage error."
-  if (/TraceUploadNotFoundError|not found/i.test(msg)) {
-    return new ConversationImportError("Upload session not found.", 404, "upload_not_found")
-  }
-  return new ConversationImportError(
-    msg,
-    err.status >= 400 && err.status < 600 ? err.status : 502,
-    "upload_storage_error"
-  )
-}
+const mapDbErr = (err: unknown): ConversationImportError =>
+  err instanceof ConversationImportError
+    ? err
+    : new ConversationImportError(
+        err instanceof Error ? err.message : String(err),
+        503,
+        "upload_storage_error"
+      )
 
 const shouldForceEncrypt = (
   encryptionService: EncryptionKeyServiceApi | null | undefined,
@@ -247,7 +225,9 @@ const validatePartCount = (partCount: number): ConversationImportError | null =>
 const validatePartBytes = (
   bytes: Uint8Array,
   expectedSha256?: string | undefined
-): { readonly ok: true; readonly sha256: string } | { readonly ok: false; readonly err: ConversationImportError } => {
+):
+  | { readonly ok: true; readonly sha256: string }
+  | { readonly ok: false; readonly err: ConversationImportError } => {
   if (bytes.byteLength === 0) {
     return {
       ok: false,
@@ -289,7 +269,9 @@ const sanitizeMetadata = (input?: ImportUploadMetadata): ImportUploadMetadata =>
     ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
     ...(input.teamId !== undefined ? { teamId: input.teamId } : {}),
     ...(input.access !== undefined ? { access: input.access } : {}),
-    ...(input.memberAccountIds !== undefined ? { memberAccountIds: [...input.memberAccountIds] } : {}),
+    ...(input.memberAccountIds !== undefined
+      ? { memberAccountIds: [...input.memberAccountIds] }
+      : {}),
     ...(input.tags !== undefined ? { tags: [...input.tags] } : {}),
     ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
@@ -309,7 +291,7 @@ const parseMetadataJson = (raw: string): ImportUploadMetadata => {
   return sanitizeMetadata(parsed as ImportUploadMetadata)
 }
 
-const parsePartPointer = (raw: string): ConvexPartPointer | null => {
+const parsePartPointer = (raw: string): PartPointer | null => {
   const decoded = Schema.decodeUnknownOption(JsonUnknownFromString)(raw)
   if (Option.isNone(decoded)) return null
   const parsed = decoded.value
@@ -339,7 +321,7 @@ const encryptMetadataString = (
   accountId: string,
   uploadId: string,
   metadata: ImportUploadMetadata
-): Effect.Effect<{ readonly encrypted: boolean; readonly value: string }, ConversationImportError> => {
+) => {
   const plaintext = JSON.stringify(sanitizeMetadata(metadata))
   if (!encryptionService) {
     return Effect.succeed({ encrypted: false, value: plaintext })
@@ -399,7 +381,7 @@ const encryptPartBytes = (
   uploadId: string,
   partIndex: number,
   bytes: Uint8Array
-): Effect.Effect<{ readonly encrypted: boolean; readonly bytes: Uint8Array }, ConversationImportError> => {
+) => {
   if (!encryptionService) {
     return Effect.succeed({ encrypted: false, bytes })
   }
@@ -427,13 +409,9 @@ const decryptPartBytes = (
   partIndex: number,
   stored: Uint8Array
 ): Effect.Effect<Uint8Array, ConversationImportError> => {
-  if (!hasVaultV2BytesPrefix(stored)) {
-    return Effect.succeed(stored)
-  }
+  if (!hasVaultV2BytesPrefix(stored)) return Effect.succeed(stored)
   const asUtf8 = Buffer.from(stored).toString("utf8")
-  if (!isVaultCryptoV2Envelope(asUtf8)) {
-    return Effect.succeed(stored)
-  }
+  if (!isVaultCryptoV2Envelope(asUtf8)) return Effect.succeed(stored)
   if (!encryptionService) {
     return Effect.fail(
       new ConversationImportError(
@@ -455,90 +433,101 @@ const decryptPartBytes = (
     .pipe(Effect.mapError(mapCryptoError))
 }
 
-const checkMissingPartIndices = (
-  partCount: number,
-  hasIndex: (index: number) => boolean
-): ConversationImportError | null => {
-  const missing: Array<number> = []
-  for (let i = 0; i < partCount; i += 1) {
-    if (!hasIndex(i)) missing.push(i)
-  }
-  if (missing.length > 0) {
-    return new ConversationImportError(
-      `Missing upload part(s): ${missing.join(", ")} (expected ${partCount} parts: 0..${partCount - 1}).`,
-      409,
-      "missing_part"
-    )
-  }
-  return null
-}
-
-const verifyJoinedSha256 = (
-  joinedBytes: Buffer,
-  expectedSha256?: string | undefined
-): { readonly ok: true; readonly sha256: string } | { readonly ok: false; readonly err: ConversationImportError } => {
-  const actualSha = sha256Hex(joinedBytes)
-  const cleanExpected = expectedSha256?.trim().toLowerCase()
-  if (cleanExpected && cleanExpected.length > 0 && cleanExpected !== actualSha) {
-    return {
-      ok: false,
-      err: new ConversationImportError(
-        `Assembled upload SHA-256 mismatch (expected ${cleanExpected}, got ${actualSha}).`,
-        400,
-        "sha256_mismatch"
-      )
-    }
-  }
-  return { ok: true, sha256: actualSha }
-}
-
 export class ConversationImportUploadStore extends Context.Service<
   ConversationImportUploadStore,
   ConversationImportUploadStoreApi
 >()("openagents/ConversationImportUploadStore") {
-  static readonly makeMemory = (
-    options?: ConversationImportUploadStoreOptions
+  static readonly makeEffuseDb = (
+    deps: {
+      readonly db: DbApi
+      readonly blobRegistry?: BlobRegistryApi | undefined
+      readonly mode?: "convex" | "memory" | undefined
+    } & ConversationImportUploadStoreOptions
   ): ConversationImportUploadStoreApi => {
-    const encryptionService = options?.encryptionService ?? null
-    const encryptAtRest = options?.encryptAtRest
-    const ttlMs = options?.ttlMs ?? IMPORT_UPLOAD_TTL_MS
-    const nowFn = options?.nowMs ?? (() => Date.now())
-    const uploads = new Map<string, StoredMemoryUpload>()
+    const { db } = deps
+    const q = db.quoteIdent
+    const encryptionService = deps.encryptionService ?? null
+    const encryptAtRest = deps.encryptAtRest
+    const ttlMs = deps.ttlMs ?? IMPORT_UPLOAD_TTL_MS
+    const nowFn = deps.nowMs ?? (() => Date.now())
+    let lazyBlobReg: BlobRegistryApi | null = deps.blobRegistry ?? null
 
-    const evictExpired = (now: number): void => {
-      for (const [id, u] of uploads) {
-        if (u.expiresAtMs <= now) uploads.delete(id)
-      }
+    const getBlobRegistry = (): Effect.Effect<BlobRegistryApi> => {
+      if (lazyBlobReg !== null) return Effect.succeed(lazyBlobReg)
+      return Effect.map(makeBlobRegistryFromDbAndStorage(db), (reg) => {
+        lazyBlobReg = reg
+        return reg
+      })
     }
+
+    const deleteUploadAndBlobs = (accountId: string, uploadId: string): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const chunks = yield* queryCatalogDocs<UploadChunkSqlDoc>(
+          db,
+          atifTraceUploadChunksTable,
+          `WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ?`,
+          [accountId, uploadId]
+        )
+        // Single DELETE cascades `atif_trace_upload_chunks` via FK `ON DELETE CASCADE`
+        yield* db.exec(
+          `DELETE FROM ${q(atifTraceUploadsTable.sqlName)} WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ?`,
+          [accountId, uploadId],
+          { role: "write" }
+        )
+        const reg = yield* getBlobRegistry()
+        for (const ch of chunks) {
+          const ptr = parsePartPointer(ch.data)
+          if (ptr) {
+            yield* reg.deleteBlob(ptr.storageId).pipe(Effect.ignore)
+          }
+        }
+      }).pipe(Effect.ignore)
 
     const resolveActiveUpload = (
       accountId: string,
       uploadId: string
-    ): Effect.Effect<StoredMemoryUpload, ConversationImportError> =>
-      Effect.gen(function*() {
-        const now = nowFn()
-        const existing = uploads.get(uploadId)
-        if (!existing || existing.accountId !== accountId) {
+    ): Effect.Effect<
+      { readonly upload: UploadSqlDoc; readonly chunks: ReadonlyArray<UploadChunkSqlDoc> },
+      ConversationImportError
+    > =>
+      Effect.gen(function* () {
+        const upload = yield* queryFirstCatalogDoc<UploadSqlDoc>(
+          db,
+          atifTraceUploadsTable,
+          `WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ?`,
+          [accountId, uploadId]
+        ).pipe(Effect.mapError(mapDbErr))
+
+        if (!upload || upload.externalSessionId !== UPLOAD_KIND_MARKER) {
           return yield* Effect.fail(
             new ConversationImportError("Upload session not found.", 404, "upload_not_found")
           )
         }
-        if (existing.expiresAtMs <= now) {
-          uploads.delete(uploadId)
+
+        const now = nowFn()
+        if (upload.expiresMs <= now) {
+          yield* deleteUploadAndBlobs(accountId, uploadId)
           return yield* Effect.fail(
             new ConversationImportError("Upload session has expired.", 404, "upload_expired")
           )
         }
-        return existing
+
+        const chunks = yield* queryCatalogDocs<UploadChunkSqlDoc>(
+          db,
+          atifTraceUploadChunksTable,
+          `WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ? ORDER BY ${q("chunk_index")} ASC`,
+          [accountId, uploadId]
+        ).pipe(Effect.mapError(mapDbErr))
+
+        return { upload, chunks }
       })
 
     return ConversationImportUploadStore.of({
-      mode: "memory",
+      mode: deps.mode ?? "memory",
 
       startUpload: (accountId, metadata) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const now = nowFn()
-          evictExpired(now)
           const uploadId = makeImportUploadId()
           const encMeta = yield* encryptMetadataString(
             encryptionService,
@@ -548,15 +537,24 @@ export class ConversationImportUploadStore extends Context.Service<
             metadata ?? {}
           )
           const expiresAtMs = now + ttlMs
-          uploads.set(uploadId, {
-            uploadId,
-            accountId,
-            storedMetadata: encMeta.value,
-            metadataEncrypted: encMeta.encrypted,
-            createdAtMs: now,
-            expiresAtMs,
-            parts: new Map()
-          })
+          yield* upsertCatalogDoc<UploadSqlDoc>(
+            db,
+            atifTraceUploadsTable,
+            {
+              uploadId,
+              accountId,
+              externalSessionId: UPLOAD_KIND_MARKER,
+              title: encMeta.value,
+              tags: ["conversation-import-upload"],
+              totalChunks: MAX_IMPORT_UPLOAD_PARTS,
+              totalBytes: MAX_IMPORT_UPLOAD_PARTS * MAX_IMPORT_UPLOAD_PART_BYTES,
+              expectedSha256: "0".repeat(64),
+              createdMs: now,
+              expiresMs: expiresAtMs
+            },
+            now
+          ).pipe(Effect.mapError(mapDbErr))
+
           return {
             uploadId,
             maxPartBytes: MAX_IMPORT_UPLOAD_PART_BYTES,
@@ -566,13 +564,13 @@ export class ConversationImportUploadStore extends Context.Service<
         }),
 
       putPart: (accountId, uploadId, partIndex, bytes, expectedSha256) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const idxErr = validatePartIndex(partIndex)
           if (idxErr) return yield* Effect.fail(idxErr)
           const bytesCheck = validatePartBytes(bytes, expectedSha256)
           if (!bytesCheck.ok) return yield* Effect.fail(bytesCheck.err)
 
-          const upload = yield* resolveActiveUpload(accountId, uploadId)
+          const active = yield* resolveActiveUpload(accountId, uploadId)
           const copy = Uint8Array.from(bytes)
           const enc = yield* encryptPartBytes(
             encryptionService,
@@ -582,13 +580,51 @@ export class ConversationImportUploadStore extends Context.Service<
             partIndex,
             copy
           )
-          upload.parts.set(partIndex, {
-            index: partIndex,
-            byteLength: bytes.byteLength,
-            sha256: bytesCheck.sha256,
+
+          const reg = yield* getBlobRegistry()
+          const blob = yield* reg
+            .putBlob({
+              accountId,
+              contentType: "application/octet-stream",
+              bytes: enc.bytes
+            })
+            .pipe(Effect.mapError(mapDbErr))
+
+          const pointer: PartPointer = {
+            v: 1,
+            storageId: blob.blobId,
             encrypted: enc.encrypted,
-            storedBytes: enc.bytes
-          })
+            byteLength: bytes.byteLength,
+            sha256: bytesCheck.sha256
+          }
+
+          const existingChunk = active.chunks.find((c) => c.chunkIndex === partIndex)
+          const now = nowFn()
+          yield* upsertCatalogDoc<UploadChunkSqlDoc>(
+            db,
+            atifTraceUploadChunksTable,
+            {
+              ...(existingChunk
+                ? { _id: existingChunk._id, _creationTime: existingChunk._creationTime }
+                : {}),
+              uploadId,
+              accountId,
+              chunkIndex: partIndex,
+              sha256: bytesCheck.sha256,
+              data: JSON.stringify(pointer),
+              byteLength: bytes.byteLength,
+              createdMs: now
+            },
+            now
+          ).pipe(Effect.mapError(mapDbErr))
+
+          if (existingChunk) {
+            const oldPtr = parsePartPointer(existingChunk.data)
+            if (oldPtr && oldPtr.storageId !== blob.blobId) {
+              yield* reg.deleteBlob(oldPtr.storageId).pipe(Effect.ignore)
+            }
+          }
+
           return {
             ok: true as const,
             uploadId,
@@ -599,405 +635,229 @@ export class ConversationImportUploadStore extends Context.Service<
         }),
 
       assembleUpload: (accountId, uploadId, partCount, expectedSha256) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const countErr = validatePartCount(partCount)
           if (countErr) return yield* Effect.fail(countErr)
-          const upload = yield* resolveActiveUpload(accountId, uploadId)
-          const missingErr = checkMissingPartIndices(partCount, (i) => upload.parts.has(i))
-          if (missingErr) return yield* Effect.fail(missingErr)
+          const active = yield* resolveActiveUpload(accountId, uploadId)
+          const byIndex = new Map(active.chunks.map((c) => [c.chunkIndex, c]))
+
+          const missing: Array<number> = []
+          for (let i = 0; i < partCount; i += 1) {
+            if (!byIndex.has(i)) missing.push(i)
+          }
+          if (missing.length > 0) {
+            return yield* Effect.fail(
+              new ConversationImportError(
+                `Missing upload part(s): ${missing.join(", ")} (expected ${partCount} parts: 0..${partCount - 1}).`,
+                409,
+                "missing_part"
+              )
+            )
+          }
 
           const metadata = yield* decryptMetadataString(
             encryptionService,
             accountId,
             uploadId,
-            upload.storedMetadata
+            active.upload.title
           )
+          const reg = yield* getBlobRegistry()
           const buffers: Array<Buffer> = []
+
           for (let i = 0; i < partCount; i += 1) {
-            const part = upload.parts.get(i)!
+            const row = byIndex.get(i)!
+            const ptr = parsePartPointer(row.data)
+            if (!ptr) {
+              return yield* Effect.fail(
+                new ConversationImportError(
+                  `Corrupted upload part metadata at index ${i}.`,
+                  500,
+                  "corrupted_part_pointer"
+                )
+              )
+            }
+            const blobOpt = yield* reg.getBlobBytes(ptr.storageId).pipe(Effect.option)
+            if (Option.isNone(blobOpt)) {
+              return yield* Effect.fail(
+                new ConversationImportError(
+                  "Upload part blob was not found in storage.",
+                  404,
+                  "part_blob_not_found"
+                )
+              )
+            }
             const plainBytes = yield* decryptPartBytes(
               encryptionService,
               accountId,
               uploadId,
               i,
-              part.storedBytes
+              blobOpt.value.bytes
             )
+            if (sha256Hex(plainBytes) !== ptr.sha256) {
+              return yield* Effect.fail(
+                new ConversationImportError(
+                  `Stored upload part ${i} failed integrity verification.`,
+                  500,
+                  "part_integrity_failed"
+                )
+              )
+            }
             buffers.push(Buffer.from(plainBytes))
           }
+
           const joinedBytes = Buffer.concat(buffers)
-          const shaCheck = verifyJoinedSha256(joinedBytes, expectedSha256)
-          if (!shaCheck.ok) return yield* Effect.fail(shaCheck.err)
+          const actualSha = sha256Hex(joinedBytes)
+          const cleanExpected = expectedSha256?.trim().toLowerCase()
+          if (cleanExpected && cleanExpected.length > 0 && cleanExpected !== actualSha) {
+            return yield* Effect.fail(
+              new ConversationImportError(
+                `Assembled upload SHA-256 mismatch (expected ${cleanExpected}, got ${actualSha}).`,
+                400,
+                "sha256_mismatch"
+              )
+            )
+          }
+
           return {
             uploadId,
             metadata,
             joinedBytes,
             partCount,
             totalBytes: joinedBytes.byteLength,
-            sha256: shaCheck.sha256
+            sha256: actualSha
           }
         }),
 
-      cleanupUpload: (accountId, uploadId) =>
-        Effect.sync(() => {
-          const existing = uploads.get(uploadId)
-          if (existing && existing.accountId === accountId) {
-            uploads.delete(uploadId)
-          }
-        }),
+      cleanupUpload: deleteUploadAndBlobs,
 
       abortUpload: (accountId, uploadId) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           yield* resolveActiveUpload(accountId, uploadId)
-          uploads.delete(uploadId)
+          yield* deleteUploadAndBlobs(accountId, uploadId)
           return { ok: true as const, uploadId, aborted: true as const }
         }),
 
       getRawStoredUploadForInspection: (accountId, uploadId) =>
-        Effect.sync(() => {
-          const existing = uploads.get(uploadId)
-          if (!existing || existing.accountId !== accountId) return null
-          return {
-            uploadId: existing.uploadId,
-            accountId: existing.accountId,
-            storedMetadata: existing.storedMetadata,
-            metadataEncrypted:
-              existing.metadataEncrypted || isVaultCryptoV2Envelope(existing.storedMetadata),
-            expiresAtMs: existing.expiresAtMs,
-            parts: [...existing.parts.values()]
-              .sort((a, b) => a.index - b.index)
-              .map((p) => ({
-                index: p.index,
-                byteLength: p.byteLength,
-                sha256: p.sha256,
-                encrypted: p.encrypted || hasVaultV2BytesPrefix(p.storedBytes),
-                storedBytes: p.storedBytes
-              }))
+        Effect.gen(function* () {
+          const upload = yield* queryFirstCatalogDoc<UploadSqlDoc>(
+            db,
+            atifTraceUploadsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ?`,
+            [accountId, uploadId]
+          )
+          if (!upload || upload.externalSessionId !== UPLOAD_KIND_MARKER) return null
+
+          const chunks = yield* queryCatalogDocs<UploadChunkSqlDoc>(
+            db,
+            atifTraceUploadChunksTable,
+            `WHERE ${q("account_id")} = ? AND ${q("upload_id")} = ? ORDER BY ${q("chunk_index")} ASC`,
+            [accountId, uploadId]
+          )
+          const reg = yield* getBlobRegistry()
+          const parts: Array<RawStoredImportUploadInspection["parts"][number]> = []
+          for (const ch of chunks) {
+            const ptr = parsePartPointer(ch.data)
+            if (!ptr) continue
+            const blobOpt = yield* reg.getBlobBytes(ptr.storageId).pipe(Effect.option)
+            const storedBytes = Option.isSome(blobOpt) ? blobOpt.value.bytes : new Uint8Array(0)
+            parts.push({
+              index: ch.chunkIndex,
+              byteLength: ptr.byteLength,
+              sha256: ptr.sha256,
+              encrypted: ptr.encrypted || hasVaultV2BytesPrefix(storedBytes),
+              storedBytes
+            })
           }
-        })
+          const storedMetadata = upload.title ?? ""
+          return {
+            uploadId: upload.uploadId,
+            accountId: upload.accountId,
+            storedMetadata,
+            metadataEncrypted: isVaultCryptoV2Envelope(storedMetadata),
+            expiresAtMs: upload.expiresMs,
+            parts
+          } satisfies RawStoredImportUploadInspection
+        }).pipe(Effect.orElseSucceed(() => null))
     })
   }
 
-  static readonly makeConvex = (
-    client: ConvexAdminClientApi,
+  static readonly makeMemory = (
     options?: ConversationImportUploadStoreOptions
   ): ConversationImportUploadStoreApi => {
-    const encryptionService = options?.encryptionService ?? null
-    const encryptAtRest = options?.encryptAtRest
-    const nowFn = options?.nowMs ?? (() => Date.now())
-    const fetchFn = options?.fetchImpl ?? fetch
+    const lazy = createLazyIsolatedEffuseDeps()
+    let cached: ConversationImportUploadStoreApi | null = null
 
-    const cleanupQuietly = (accountId: string, uploadId: string): Effect.Effect<void> =>
-      client
-        .mutation("traces:cleanupChunkUploadInternal", { accountId, uploadId })
-        .pipe(Effect.asVoid, Effect.ignore)
-
-    const fetchActiveConvexUpload = (
-      accountId: string,
-      uploadId: string
-    ): Effect.Effect<
-      { readonly upload: ConvexChunkUploadDoc; readonly chunks: ReadonlyArray<ConvexChunkRow> },
+    const getStore = (): Effect.Effect<
+      ConversationImportUploadStoreApi,
       ConversationImportError
-    > =>
-      Effect.gen(function*() {
-        const collected = yield* client
-          .query<{
-            readonly upload: ConvexChunkUploadDoc
-            readonly chunks: ReadonlyArray<ConvexChunkRow>
-          } | null>("traces:getChunkUploadInternal", { accountId, uploadId })
-          .pipe(Effect.mapError(mapConvexError))
-        if (!collected || collected.upload.externalSessionId !== UPLOAD_KIND_MARKER) {
-          return yield* Effect.fail(
-            new ConversationImportError("Upload session not found.", 404, "upload_not_found")
-          )
-        }
-        const now = nowFn()
-        if (collected.upload.expiresMs <= now) {
-          yield* cleanupQuietly(accountId, uploadId)
-          return yield* Effect.fail(
-            new ConversationImportError("Upload session has expired.", 404, "upload_expired")
-          )
-        }
-        return collected
-      })
-
-    const uploadPartBlobToConvex = (
-      accountId: string,
-      storedBytes: Uint8Array
-    ): Effect.Effect<string, ConversationImportError> =>
-      Effect.gen(function*() {
-        const uploadUrl = yield* client
-          .mutation<string>("traces:generateTraceUploadUrlInternal", { accountId })
-          .pipe(Effect.mapError(mapConvexError))
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const res = await fetchFn(uploadUrl, {
-              method: "POST",
-              headers: { "content-type": "application/octet-stream" },
-              body: Buffer.from(storedBytes)
+    > => {
+      if (cached !== null) return Effect.succeed(cached)
+      return lazy.getDeps().pipe(
+        Effect.map((deps) => {
+          if (cached === null) {
+            cached = ConversationImportUploadStore.makeEffuseDb({
+              ...options,
+              db: deps.db,
+              blobRegistry: deps.blobRegistry,
+              mode: "memory"
             })
-            if (!res.ok) {
-              throw new ConversationImportError(
-                `Upload part storage write failed (HTTP ${res.status}).`,
-                res.status >= 400 && res.status < 600 ? res.status : 502,
-                "part_blob_upload_failed"
-              )
-            }
-            const json = (await res.json()) as Record<string, unknown>
-            const storageId = typeof json["storageId"] === "string" ? json["storageId"].trim() : ""
-            if (storageId.length === 0) {
-              throw new ConversationImportError(
-                "Upload storage did not return a storageId.",
-                502,
-                "part_blob_upload_failed"
-              )
-            }
-            return storageId
-          },
-          catch: (err) =>
-            err instanceof ConversationImportError
-              ? err
-              : new ConversationImportError(
-                  `Upload part storage write failed: ${String(err)}`,
-                  502,
-                  "part_blob_upload_failed"
-                )
-        })
-      })
-
-    const downloadPartBlobFromConvex = (
-      accountId: string,
-      storageId: string
-    ): Effect.Effect<Uint8Array, ConversationImportError> =>
-      Effect.gen(function*() {
-        const url = yield* client
-          .query<string | null>("traces:getTraceBlobUrlInternal", {
-            accountId,
-            storageId
-          })
-          .pipe(Effect.mapError(mapConvexError))
-        if (!url) {
-          return yield* Effect.fail(
-            new ConversationImportError(
-              "Upload part blob was not found in storage.",
-              404,
-              "part_blob_not_found"
-            )
-          )
-        }
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const res = await fetchFn(url)
-            if (!res.ok) {
-              throw new ConversationImportError(
-                `Failed to fetch upload part blob (HTTP ${res.status}).`,
-                502,
-                "part_blob_fetch_failed"
-              )
-            }
-            return new Uint8Array(await res.arrayBuffer())
-          },
-          catch: (err) =>
-            err instanceof ConversationImportError
-              ? err
-              : new ConversationImportError(
-                  `Failed to fetch upload part blob: ${String(err)}`,
-                  502,
-                  "part_blob_fetch_failed"
-                )
-        })
-      })
+          }
+          return cached
+        }),
+        Effect.mapError(mapDbErr)
+      )
+    }
 
     return ConversationImportUploadStore.of({
-      mode: "convex",
-
-      startUpload: (accountId, metadata) =>
-        Effect.gen(function*() {
-          const now = nowFn()
-          const uploadId = makeImportUploadId()
-          const encMeta = yield* encryptMetadataString(
-            encryptionService,
-            encryptAtRest,
-            accountId,
-            uploadId,
-            metadata ?? {}
-          )
-          const doc = yield* client
-            .mutation<ConvexChunkUploadDoc>("traces:startChunkUploadInternal", {
-              accountId,
-              uploadId,
-              externalSessionId: UPLOAD_KIND_MARKER,
-              title: encMeta.value,
-              tags: ["conversation-import-upload"],
-              totalChunks: MAX_IMPORT_UPLOAD_PARTS,
-              totalBytes: MAX_IMPORT_UPLOAD_PARTS * MAX_IMPORT_UPLOAD_PART_BYTES,
-              expectedSha256: "0".repeat(64),
-              nowMs: now
-            })
-            .pipe(Effect.mapError(mapConvexError))
-          return {
-            uploadId,
-            maxPartBytes: MAX_IMPORT_UPLOAD_PART_BYTES,
-            maxParts: MAX_IMPORT_UPLOAD_PARTS,
-            expiresAtMs: doc.expiresMs
-          }
-        }),
-
-      putPart: (accountId, uploadId, partIndex, bytes, expectedSha256) =>
-        Effect.gen(function*() {
-          const idxErr = validatePartIndex(partIndex)
-          if (idxErr) return yield* Effect.fail(idxErr)
-          const bytesCheck = validatePartBytes(bytes, expectedSha256)
-          if (!bytesCheck.ok) return yield* Effect.fail(bytesCheck.err)
-
-          // Verify existence, ownership, kind marker, and expiry before writing blob.
-          yield* fetchActiveConvexUpload(accountId, uploadId)
-
-          const enc = yield* encryptPartBytes(
-            encryptionService,
-            encryptAtRest,
-            accountId,
-            uploadId,
-            partIndex,
-            bytes
-          )
-          const storageId = yield* uploadPartBlobToConvex(accountId, enc.bytes)
-          const pointer: ConvexPartPointer = {
-            v: 1,
-            storageId,
-            encrypted: enc.encrypted,
-            byteLength: bytes.byteLength,
-            sha256: bytesCheck.sha256
-          }
-          yield* client
-            .mutation("traces:putUploadChunkInternal", {
-              accountId,
-              uploadId,
-              chunkIndex: partIndex,
-              sha256: bytesCheck.sha256,
-              data: JSON.stringify(pointer),
-              byteLength: bytes.byteLength,
-              nowMs: nowFn()
-            })
-            .pipe(Effect.mapError(mapConvexError))
-          return {
-            ok: true as const,
-            uploadId,
-            index: partIndex,
-            byteLength: bytes.byteLength,
-            sha256: bytesCheck.sha256
-          }
-        }),
-
-      assembleUpload: (accountId, uploadId, partCount, expectedSha256) =>
-        Effect.gen(function*() {
-          const countErr = validatePartCount(partCount)
-          if (countErr) return yield* Effect.fail(countErr)
-          const collected = yield* fetchActiveConvexUpload(accountId, uploadId)
-          const byIndex = new Map(collected.chunks.map((c) => [c.chunkIndex, c]))
-          const missingErr = checkMissingPartIndices(partCount, (i) => byIndex.has(i))
-          if (missingErr) return yield* Effect.fail(missingErr)
-
-          const metadata = yield* decryptMetadataString(
-            encryptionService,
-            accountId,
-            uploadId,
-            collected.upload.title
-          )
-
-          const indices = Array.from({ length: partCount }, (_, i) => i)
-          const partBuffers = yield* Effect.forEach(
-            indices,
-            (i) =>
-              Effect.gen(function*() {
-                const row = byIndex.get(i)!
-                const ptr = parsePartPointer(row.data)
-                if (!ptr) {
-                  return yield* Effect.fail(
-                    new ConversationImportError(
-                      `Corrupted upload part metadata at index ${i}.`,
-                      500,
-                      "corrupted_part_pointer"
-                    )
-                  )
-                }
-                const storedBytes = yield* downloadPartBlobFromConvex(accountId, ptr.storageId)
-                const plainBytes = yield* decryptPartBytes(
-                  encryptionService,
-                  accountId,
-                  uploadId,
-                  i,
-                  storedBytes
-                )
-                const actualSha = sha256Hex(plainBytes)
-                if (actualSha !== ptr.sha256) {
-                  return yield* Effect.fail(
-                    new ConversationImportError(
-                      `Stored upload part ${i} failed integrity verification.`,
-                      500,
-                      "part_integrity_failed"
-                    )
-                  )
-                }
-                return Buffer.from(plainBytes)
-              }),
-            { concurrency: 4 }
-          )
-
-          const joinedBytes = Buffer.concat(partBuffers)
-          const shaCheck = verifyJoinedSha256(joinedBytes, expectedSha256)
-          if (!shaCheck.ok) return yield* Effect.fail(shaCheck.err)
-          return {
-            uploadId,
-            metadata,
-            joinedBytes,
-            partCount,
-            totalBytes: joinedBytes.byteLength,
-            sha256: shaCheck.sha256
-          }
-        }),
-
-      cleanupUpload: cleanupQuietly,
-
-      abortUpload: (accountId, uploadId) =>
-        Effect.gen(function*() {
-          yield* fetchActiveConvexUpload(accountId, uploadId)
-          yield* cleanupQuietly(accountId, uploadId)
-          return { ok: true as const, uploadId, aborted: true as const }
-        })
+      mode: "memory",
+      startUpload: (a, m) => Effect.flatMap(getStore(), (s) => s.startUpload(a, m)),
+      putPart: (a, u, i, b, sha) => Effect.flatMap(getStore(), (s) => s.putPart(a, u, i, b, sha)),
+      assembleUpload: (a, u, c, sha) =>
+        Effect.flatMap(getStore(), (s) => s.assembleUpload(a, u, c, sha)),
+      cleanupUpload: (a, u) =>
+        Effect.flatMap(getStore().pipe(Effect.orDie), (s) => s.cleanupUpload(a, u)),
+      abortUpload: (a, u) => Effect.flatMap(getStore(), (s) => s.abortUpload(a, u)),
+      getRawStoredUploadForInspection: (a, u) =>
+        Effect.flatMap(
+          getStore().pipe(Effect.orDie),
+          (s) => s.getRawStoredUploadForInspection!(a, u)
+        )
     })
   }
 
-  static readonly layerMemory = (options?: ConversationImportUploadStoreOptions) =>
+  static readonly layerEffuseDb = (
+    deps: {
+      readonly db: DbApi
+      readonly blobRegistry?: BlobRegistryApi | undefined
+    } & ConversationImportUploadStoreOptions
+  ) =>
     Layer.effect(
       ConversationImportUploadStore,
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const ctxEnc = yield* Effect.serviceOption(EncryptionKeyService)
-        return ConversationImportUploadStore.makeMemory({
-          ...options,
+        return ConversationImportUploadStore.makeEffuseDb({
+          ...deps,
           encryptionService:
-            options?.encryptionService !== undefined
-              ? options.encryptionService
-              : ctxEnc._tag === "Some"
+            deps.encryptionService !== undefined
+              ? deps.encryptionService
+              : Option.isSome(ctxEnc)
                 ? ctxEnc.value
                 : null
         })
       })
     )
 
-  static readonly layerConvex = (
-    config: ConvexAdminClientConfig,
-    options?: ConversationImportUploadStoreOptions
-  ) =>
+  static readonly layerMemory = (options?: ConversationImportUploadStoreOptions) =>
     Layer.effect(
       ConversationImportUploadStore,
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const ctxEnc = yield* Effect.serviceOption(EncryptionKeyService)
-        return ConversationImportUploadStore.makeConvex(ConvexAdminClient.make(config), {
+        return ConversationImportUploadStore.makeMemory({
           ...options,
           encryptionService:
             options?.encryptionService !== undefined
               ? options.encryptionService
-              : ctxEnc._tag === "Some"
+              : Option.isSome(ctxEnc)
                 ? ctxEnc.value
                 : null
         })
@@ -1006,16 +866,15 @@ export class ConversationImportUploadStore extends Context.Service<
 
   static readonly layerFromEnv = Layer.effect(
     ConversationImportUploadStore,
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const ctxEnc = yield* Effect.serviceOption(EncryptionKeyService)
-      const encryptionService = ctxEnc._tag === "Some" ? ctxEnc.value : null
-      const convexEnv = resolveConvexAdminEnv()
-      if (convexEnv) {
-        return ConversationImportUploadStore.makeConvex(ConvexAdminClient.make(convexEnv), {
-          encryptionService
-        })
-      }
-      return ConversationImportUploadStore.makeMemory({ encryptionService })
+      const deps = yield* acquireAmbientOrEnvEffuseDeps().pipe(Effect.orDie)
+      return ConversationImportUploadStore.makeEffuseDb({
+        db: deps.db,
+        blobRegistry: deps.blobRegistry,
+        mode: deps.isEphemeralMemory ? "memory" : "convex",
+        encryptionService: Option.isSome(ctxEnc) ? ctxEnc.value : null
+      })
     })
   )
 }

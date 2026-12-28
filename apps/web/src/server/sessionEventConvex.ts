@@ -1,9 +1,23 @@
 // Firm reason: 1 (Convex adapter for SessionEventStore with VaultCryptoV2 Cloud KMS & Team CMEK at-rest envelope encryption, extracted to keep SessionEventStore modular under check:arch).
 import { Effect, PubSub, Stream } from "effect"
-import type {
-  ConvexAdminClientApi,
-  ConvexAdminError
-} from "./ConvexAdminClient.ts"
+export interface LegacySessionRpcError {
+  readonly message: string
+  readonly status: number
+}
+
+export interface LegacySessionRpcClient {
+  readonly url: string
+  readonly query: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown>,
+    options?: { readonly actingAsAccountId?: string | undefined }
+  ) => Effect.Effect<T, LegacySessionRpcError>
+  readonly mutation: <T = unknown>(
+    path: string,
+    args?: Record<string, unknown>,
+    options?: { readonly actingAsAccountId?: string | undefined }
+  ) => Effect.Effect<T, LegacySessionRpcError>
+}
 import {
   CC_ACCT_EVENT_SCHEMA,
   CC_EVENT_SCHEMA,
@@ -177,7 +191,7 @@ interface ConvexClaimResumeResult {
 }
 
 export const buildConvexSessionEventStoreApi = (
-  client: ConvexAdminClientApi,
+  client: LegacySessionRpcClient,
   options?: SessionEventStoreOptions
 ): SessionEventStoreApi => {
   const convPubSubs = new Map<string, PubSub.PubSub<CloudChatEvent>>()
@@ -247,7 +261,7 @@ export const buildConvexSessionEventStoreApi = (
       return resolved.effectiveTeamId ?? undefined
     })
 
-  const mapConvexErr = (err: ConvexAdminError) =>
+  const mapConvexErr = (err: LegacySessionRpcError) =>
     new EventStoreError(err.message, err.status)
 
   const recordConvTenant = (doc: ConvexConversationDoc): SessionTenantContext => {

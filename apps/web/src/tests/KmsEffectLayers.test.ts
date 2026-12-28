@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { Db } from "@openagentsinc/effuse/server"
 import { Effect, Layer, Option, Redacted } from "effect"
-import { ConvexAdminClient } from "../server/ConvexAdminClient.ts"
 import { CmekUnavailableError } from "../server/crypto/CloudKmsProvider.ts"
 import {
-  ConvexDekStoreLive,
+  EffuseDekStoreLive,
   EncryptionKeyService,
   KmsProviderService,
   readKmsEnvConfig,
@@ -11,6 +11,7 @@ import {
   TenantDekStoreService
 } from "../server/crypto/EncryptionKeyService.ts"
 import { VaultCryptoError } from "../server/crypto/VaultCryptoV2.ts"
+import { bootMigratedEffuseDeps } from "../server/domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 import { ProviderVaultCryptoError } from "../server/ProviderVaultCrypto.ts"
 
 describe("KMS & DEK Effect v4 Services and Layers (#14504)", () => {
@@ -98,35 +99,71 @@ describe("KMS & DEK Effect v4 Services and Layers (#14504)", () => {
     expect(pErr._tag).toBe("ProviderVaultCryptoError")
   })
 
-  it("ConvexDekStoreLive composes ConvexAdminClient directly without mid-stack Effect.runPromise", async () => {
-    const calls: Array<string> = []
-    const mockConvex = Layer.succeed(
-      ConvexAdminClient,
-      ConvexAdminClient.of({
-        url: "https://convex.example.test",
-        query: <T>(path: string) => {
-          calls.push(`query:${path}`)
-          return Effect.succeed(null as T)
-        },
-        mutation: <T>(path: string, args?: Record<string, unknown>) => {
-          calls.push(`mutation:${path}`)
-          return Effect.succeed(args as unknown as T)
-        },
-        action: <T>(path: string) => {
-          calls.push(`action:${path}`)
-          return Effect.succeed(null as T)
-        },
-        watchDesktopExec: () => Effect.succeed(() => undefined)
-      } as unknown as ConvexAdminClient["Service"])
+  it("EffuseDekStoreLive persists DEKs, rotates active epochs, and stores CMKs in real SQL tables", async () => {
+    const { db, closeAll } = await Effect.runPromise(
+      bootMigratedEffuseDeps({ dialect: "sqlite", writeUrl: "sqlite://:memory:" })
     )
+    try {
+      const dbLayer = Layer.succeed(Db, db)
+      const dekLayer = EffuseDekStoreLive.pipe(Layer.provide(dbLayer))
 
-    const active = await Effect.runPromise(
-      Effect.gen(function*() {
-        const store = yield* TenantDekStoreService
-        return yield* store.getActiveKey("account", "acct_convex_1")
-      }).pipe(Effect.provide(ConvexDekStoreLive.pipe(Layer.provide(mockConvex))))
-    )
-    expect(active).toBeNull()
-    expect(calls).toEqual(["query:encryptionKeys:getActiveTenantKeyInternal"])
+      await Effect.runPromise(
+        Effect.gen(function*() {
+          const store = yield* TenantDekStoreService
+          const initial = yield* store.getActiveKey("account", "acct_effuse_1")
+          expect(initial).toBeNull()
+
+          yield* store.saveKey({
+            tenantScope: "account",
+            tenantId: "acct_effuse_1",
+            keyEpoch: 1,
+            kmsProvider: "gcp_kms",
+            kmsKeyResource: "projects/p/locations/global/keyRings/r/cryptoKeys/k1",
+            kmsKeyVersion: "projects/p/locations/global/keyRings/r/cryptoKeys/k1/cryptoKeyVersions/1",
+            wrappedDekB64: "d3JhcHBlZF9kZWtfMQ==",
+            status: "active",
+            writeCountEstimate: 0,
+            createdMs: 1_000
+          })
+          const ep1 = yield* store.getActiveKey("account", "acct_effuse_1")
+          expect(ep1?.keyEpoch).toBe(1)
+
+          // Saving epoch 2 atomically demotes epoch 1 to decrypt_only
+          yield* store.saveKey({
+            tenantScope: "account",
+            tenantId: "acct_effuse_1",
+            keyEpoch: 2,
+            kmsProvider: "gcp_kms",
+            kmsKeyResource: "projects/p/locations/global/keyRings/r/cryptoKeys/k1",
+            kmsKeyVersion: "projects/p/locations/global/keyRings/r/cryptoKeys/k1/cryptoKeyVersions/2",
+            wrappedDekB64: "d3JhcHBlZF9kZWtfMg==",
+            status: "active",
+            writeCountEstimate: 0,
+            createdMs: 2_000
+          })
+          const active = yield* store.getActiveKey("account", "acct_effuse_1")
+          expect(active?.keyEpoch).toBe(2)
+          const oldEpoch = yield* store.getKeyByEpoch("account", "acct_effuse_1", 1)
+          expect(oldEpoch?.status).toBe("decrypt_only")
+
+          yield* store.saveTeamCmk({
+            teamId: "team_effuse_1",
+            cmkKeyId: "cmk_effuse_1",
+            kmsProvider: "gcp_kms",
+            kmsKeyResource: "projects/cust/locations/us/keyRings/r/cryptoKeys/cmk",
+            serviceAccountEmail: "kms@openagents.iam.gserviceaccount.com",
+            status: "active",
+            lastVerifiedMs: 2_500,
+            createdMs: 2_500
+          })
+          const cmk = yield* store.getTeamCmk("team_effuse_1")
+          expect(cmk?.kmsKeyResource).toBe(
+            "projects/cust/locations/us/keyRings/r/cryptoKeys/cmk"
+          )
+        }).pipe(Effect.provide(dekLayer))
+      )
+    } finally {
+      await Effect.runPromise(closeAll)
+    }
   })
 })

@@ -1,38 +1,36 @@
 /**
- * Session-scoped multi-format file upload store.
- *
- * Security & storage invariants:
- * - Uploaded bytes are NEVER written inside the project git working tree.
- *   `assertStorageRootOutsideGitTree` enforces that local fallback storage lives
- *   strictly outside `process.cwd()` and any git repository root (defaults to `os.tmpdir()`).
- * - When Convex is configured (`CONVEX_URL` + `CONVEX_DEPLOY_KEY`), blobs are also
- *   persisted to Convex File Storage via `events:generateUploadUrl` / `events:getBlobUrl`.
- * - Every non-image document/code/text upload runs through the isolated `DocumentText`
- *   child-process extractor (`--max-old-space-size=192`, 15s timeout, 16 MiB cap).
+ * Session-scoped multi-format file upload store backed by Effuse SQL `storage_blobs`
+ * (`BlobRegistryService`) + confined local staging (`assertStorageRootOutsideGitTree`).
  */
 import crypto from "node:crypto"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Data, Context, Effect, Layer } from "effect"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import {
   classifyAttachmentFile,
   extractExtension,
   MAX_DOCUMENT_UPLOAD_BYTES
 } from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
-import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
-import { effectFetchBytes, effectUploadConvexBlob } from "./http/effectHttp.ts"
+import { Config, ConfigProvider, Context, Data, Effect, Layer, Option, Schema } from "effect"
 import {
   EncryptionKeyService,
-  type EncryptionKeyServiceApi,
-  hasVaultV2BytesPrefix
+  hasVaultV2BytesPrefix,
+  type EncryptionKeyServiceApi
 } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
+import type { BlobRegistryApi } from "./db/index.ts"
 import { DocumentText, DocumentTextError } from "./DocumentText.ts"
+import {
+  acquireAmbientOrEnvEffuseDeps,
+  createLazyIsolatedEffuseDeps,
+  makeBlobRegistryFromDbAndStorage
+} from "./domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 
 const MAX_STORED_UPLOADS_PER_SESSION = 64
+const META_BLOB_PREFIX = "supl_meta:"
 
 export class SessionUploadError extends Data.TaggedError("SessionUploadError")<{
   readonly status: number
@@ -47,6 +45,16 @@ export class SessionUploadError extends Data.TaggedError("SessionUploadError")<{
 
 const mapUploadCryptoError = (err: VaultCryptoError): SessionUploadError =>
   new SessionUploadError(err.message, err.status, err.reason, err)
+
+const mapDbErr = (err: unknown): SessionUploadError =>
+  err instanceof SessionUploadError
+    ? err
+    : new SessionUploadError(
+        err instanceof Error ? err.message : String(err),
+        503,
+        "storage_error",
+        err
+      )
 
 export interface StoredSessionUpload {
   readonly uploadId: string
@@ -89,7 +97,10 @@ export interface SessionUploadStoreApi {
     accountId: string,
     sessionId: string,
     uploadId: string
-  ) => Effect.Effect<{ readonly bytes: Uint8Array; readonly mimeType: string; readonly name: string } | null, SessionUploadError>
+  ) => Effect.Effect<
+    { readonly bytes: Uint8Array; readonly mimeType: string; readonly name: string } | null,
+    SessionUploadError
+  >
   readonly resolveAttachmentsForTurn: (
     accountId: string,
     sessionId: string,
@@ -126,9 +137,6 @@ const findEnclosingGitRoot = (startDir: string): string | null => {
   return null
 }
 
-/**
- * Ensures the upload directory NEVER sits inside the project git working tree.
- */
 export const assertStorageRootOutsideGitTree = (candidateDir: string): string => {
   const resolved = path.resolve(candidateDir)
   const cwd = path.resolve(process.cwd())
@@ -160,7 +168,11 @@ export const assertStorageRootOutsideGitTree = (candidateDir: string): string =>
 }
 
 export const defaultUploadStorageRoot = (): string => {
-  const configured = (process.env["OA_SESSION_UPLOAD_DIR"] ?? "").trim()
+  const configured = Effect.runSync(
+    Config.withDefault(Config.String("OA_SESSION_UPLOAD_DIR"), "")
+      .parse(ConfigProvider.fromEnv())
+      .pipe(Effect.orElseSucceed(() => ""))
+  ).trim()
   if (configured.length > 0) {
     return assertStorageRootOutsideGitTree(configured)
   }
@@ -176,10 +188,19 @@ const sanitizeFileName = (raw: string): string => {
 const sanitizePathSegment = (raw: string): string =>
   raw.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 96) || "default"
 
+const metaBlobIdFor = (sessionId: string, uploadId: string): string =>
+  `${META_BLOB_PREFIX}${encodeURIComponent(sessionId)}:${uploadId}`
+
+const sessionMetaPrefixFor = (sessionId: string): string =>
+  `${META_BLOB_PREFIX}${encodeURIComponent(sessionId)}:`
+
+const StoredUploadJsonSchema = Schema.fromJsonString(Schema.Unknown)
+
 export interface SessionUploadStoreConfig {
+  readonly db?: DbApi | undefined
+  readonly blobRegistry?: BlobRegistryApi | undefined
   readonly storageRoot?: string | undefined
   readonly documentText?: typeof DocumentText.Service | undefined
-  readonly convexAdmin?: typeof ConvexAdminClient.Service | null | undefined
   readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
   readonly encryptAtRest?: boolean | undefined
 }
@@ -188,20 +209,78 @@ export class SessionUploadStore extends Context.Service<
   SessionUploadStore,
   SessionUploadStoreApi
 >()("openagents/SessionUploadStore") {
-  static readonly make = (config?: SessionUploadStoreConfig): SessionUploadStoreApi => {
+  static readonly makeEffuseDb = (
+    config: SessionUploadStoreConfig & { readonly db: DbApi }
+  ): SessionUploadStoreApi => {
     const storageRoot =
-      config?.storageRoot !== undefined
+      config.storageRoot !== undefined
         ? assertStorageRootOutsideGitTree(config.storageRoot)
         : defaultUploadStorageRoot()
-    const docText = config?.documentText ?? DocumentText.make()
-    const convexAdmin = config?.convexAdmin ?? null
-    const encryptionService = config?.encryptionService ?? null
-    const encryptAtRest = config?.encryptAtRest
+    const docText = config.documentText ?? DocumentText.make()
+    const encryptionService = config.encryptionService ?? null
+    const encryptAtRest = config.encryptAtRest
+    const { db } = config
+    const q = db.quoteIdent
+    let lazyBlobReg: BlobRegistryApi | null = config.blobRegistry ?? null
 
-    // Keyed by `${accountId}\0${sessionId}` -> Map<uploadId, StoredSessionUpload>
-    const bySession = new Map<string, Map<string, StoredSessionUpload>>()
+    const getBlobRegistry = (): Effect.Effect<BlobRegistryApi> => {
+      if (lazyBlobReg !== null) return Effect.succeed(lazyBlobReg)
+      return Effect.map(makeBlobRegistryFromDbAndStorage(db), (reg) => {
+        lazyBlobReg = reg
+        return reg
+      })
+    }
 
-    const sessionKey = (accountId: string, sessionId: string) => `${accountId}\0${sessionId}`
+    const loadRawUploadRecord = (
+      accountId: string,
+      sessionId: string,
+      uploadId: string
+    ): Effect.Effect<StoredSessionUpload | null, SessionUploadError> =>
+      Effect.gen(function* () {
+        const reg = yield* getBlobRegistry()
+        const metaId = metaBlobIdFor(sessionId, uploadId)
+        const opt = yield* reg.getBlobBytes(metaId).pipe(Effect.option)
+        if (Option.isNone(opt)) return null
+        if (opt.value.metadata.accountId !== accountId) return null
+        const rawJson = Buffer.from(opt.value.bytes).toString("utf8")
+        const parsedOpt = Schema.decodeUnknownOption(StoredUploadJsonSchema)(rawJson)
+        if (Option.isNone(parsedOpt) || typeof parsedOpt.value !== "object" || parsedOpt.value === null) {
+          return null
+        }
+        const rec = parsedOpt.value as StoredSessionUpload
+        if (rec.accountId !== accountId || rec.sessionId !== sessionId) return null
+        return rec
+      })
+
+    const listRawSessionRecords = (
+      accountId: string,
+      sessionId: string
+    ): Effect.Effect<ReadonlyArray<StoredSessionUpload>, SessionUploadError> =>
+      Effect.gen(function* () {
+        const prefix = sessionMetaPrefixFor(sessionId)
+        const rows = yield* db
+          .query<{ readonly blob_id: string }>(
+            `SELECT ${q("blob_id")} FROM ${q("storage_blobs")} WHERE ${q("account_id")} = ? AND ${q("blob_id")} LIKE ? ORDER BY ${q("created_at_ms")} ASC`,
+            [accountId, `${prefix}%`]
+          )
+          .pipe(Effect.mapError(mapDbErr))
+        const reg = yield* getBlobRegistry()
+        const out: Array<StoredSessionUpload> = []
+        for (const row of rows) {
+          const opt = yield* reg.getBlobBytes(row.blob_id).pipe(Effect.option)
+          if (Option.isNone(opt)) continue
+          const parsedOpt = Schema.decodeUnknownOption(StoredUploadJsonSchema)(
+            Buffer.from(opt.value.bytes).toString("utf8")
+          )
+          if (Option.isSome(parsedOpt) && typeof parsedOpt.value === "object" && parsedOpt.value !== null) {
+            const rec = parsedOpt.value as StoredSessionUpload
+            if (rec.accountId === accountId && rec.sessionId === sessionId) {
+              out.push(rec)
+            }
+          }
+        }
+        return out.sort((a, b) => a.createdAtMs - b.createdAtMs)
+      })
 
     const decryptStoredText = (
       record: StoredSessionUpload,
@@ -237,13 +316,9 @@ export class SessionUploadStore extends Context.Service<
       record: StoredSessionUpload,
       rawBytes: Uint8Array
     ): Effect.Effect<Uint8Array, SessionUploadError> => {
-      if (!hasVaultV2BytesPrefix(rawBytes)) {
-        return Effect.succeed(rawBytes)
-      }
+      if (!hasVaultV2BytesPrefix(rawBytes)) return Effect.succeed(rawBytes)
       const asUtf8 = Buffer.from(rawBytes).toString("utf8")
-      if (!isVaultCryptoV2Envelope(asUtf8)) {
-        return Effect.succeed(rawBytes)
-      }
+      if (!isVaultCryptoV2Envelope(asUtf8)) return Effect.succeed(rawBytes)
       if (!encryptionService) {
         return Effect.fail(
           new SessionUploadError(
@@ -270,11 +345,9 @@ export class SessionUploadStore extends Context.Service<
     const hydrateUploadRecord = (
       record: StoredSessionUpload
     ): Effect.Effect<StoredSessionUpload, SessionUploadError> =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const plainText = yield* decryptStoredText(record, record.attachment.extractedText)
-        if (plainText === record.attachment.extractedText) {
-          return record
-        }
+        if (plainText === record.attachment.extractedText) return record
         return {
           ...record,
           attachment: {
@@ -284,28 +357,8 @@ export class SessionUploadStore extends Context.Service<
         }
       })
 
-    const uploadToConvexBlob = (
-      accountId: string,
-      bytes: Uint8Array,
-      mimeType: string
-    ): Effect.Effect<string | undefined> => {
-      if (convexAdmin === null) return Effect.succeed(undefined)
-      return convexAdmin
-        .mutation<string>("events:generateUploadUrl", {}, { actingAsAccountId: accountId })
-        .pipe(
-          Effect.flatMap((uploadUrl) =>
-            effectUploadConvexBlob(
-              uploadUrl,
-              bytes,
-              mimeType || "application/octet-stream"
-            ).pipe(Effect.map((res) => (res.ok && res.storageId ? res.storageId : undefined)))
-          ),
-          Effect.catch(() => Effect.succeed(undefined))
-        )
-    }
-
     const saveUpload: SessionUploadStoreApi["saveUpload"] = (input) =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const cleanName = sanitizeFileName(input.fileName)
         if (input.bytes.byteLength === 0) {
           return yield* Effect.fail(
@@ -358,14 +411,11 @@ export class SessionUploadStore extends Context.Service<
               .pipe(Effect.mapError(mapUploadCryptoError))
           : { encrypted: false, bytes: input.bytes }
 
-        // Extract text in isolated child process for all non-image attachments.
-        // When KMS/CMEK encryption is active, stage plaintext in an ephemeral 0o600
-        // file solely for extraction and immediately unlink it before writing oa_v2: bytes.
-        let extractedText: string | undefined = undefined
-        let extractedChars: number | undefined = undefined
-        let truncated: boolean | undefined = undefined
-        let pageCount: number | undefined = undefined
-        let likelyVisualOrScanned: boolean | undefined = undefined
+        let extractedText: string | undefined
+        let extractedChars: number | undefined
+        let truncated: boolean | undefined
+        let pageCount: number | undefined
+        let likelyVisualOrScanned: boolean | undefined
 
         if (bytesEnc.encrypted) {
           if (classified.category !== "image") {
@@ -386,10 +436,13 @@ export class SessionUploadStore extends Context.Service<
               .extractFile(tempExtractPath, { fileName: cleanName })
               .pipe(
                 Effect.ensuring(
-                  Effect.promise(() => fs.rm(tempExtractPath, { force: true }).catch(() => undefined))
+                  Effect.promise(() =>
+                    fs.rm(tempExtractPath, { force: true }).catch(() => undefined)
+                  )
                 ),
-                Effect.mapError((err: DocumentTextError) =>
-                  new SessionUploadError(err.message, err.status, err.code)
+                Effect.mapError(
+                  (err: DocumentTextError) =>
+                    new SessionUploadError(err.message, err.status, err.code)
                 )
               )
             extractedText = extraction.text
@@ -424,14 +477,12 @@ export class SessionUploadStore extends Context.Service<
               )
           })
           if (classified.category !== "image") {
-            const extraction = yield* docText
-              .extractFile(diskPath, { fileName: cleanName })
-              .pipe(
-                Effect.mapError((err: DocumentTextError) => {
-                  void fs.rm(diskPath, { force: true }).catch(() => undefined)
-                  return new SessionUploadError(err.message, err.status, err.code)
-                })
-              )
+            const extraction = yield* docText.extractFile(diskPath, { fileName: cleanName }).pipe(
+              Effect.mapError((err: DocumentTextError) => {
+                void fs.rm(diskPath, { force: true }).catch(() => undefined)
+                return new SessionUploadError(err.message, err.status, err.code)
+              })
+            )
             extractedText = extraction.text
             extractedChars = extraction.charCount
             truncated = extraction.truncated
@@ -458,12 +509,18 @@ export class SessionUploadStore extends Context.Service<
               ).value
             : extractedText
 
-        const storageId = yield* uploadToConvexBlob(
-          input.accountId,
-          bytesEnc.bytes,
-          bytesEnc.encrypted ? "application/octet-stream" : classified.mimeType
-        )
+        const reg = yield* getBlobRegistry()
+        const payloadBlob = yield* reg
+          .putBlob({
+            blobId: uploadId,
+            accountId: input.accountId,
+            contentType: bytesEnc.encrypted ? "application/octet-stream" : classified.mimeType,
+            bytes: bytesEnc.bytes
+          })
+          .pipe(Effect.mapError(mapDbErr))
+        const storageId = payloadBlob.blobId
 
+        const now = Date.now()
         const category =
           input.source === "pasted-text" ? ("pasted-text" as const) : classified.category
         const baseAttachment: FileAttachmentRef = {
@@ -477,10 +534,11 @@ export class SessionUploadStore extends Context.Service<
           ...(truncated !== undefined ? { truncated } : {}),
           ...(pageCount !== undefined ? { pageCount } : {}),
           ...(likelyVisualOrScanned !== undefined ? { likelyVisualOrScanned } : {}),
-          ...(storageId !== undefined ? { storageId } : {}),
+          storageId,
           source: input.source ?? "upload",
           status: "ready"
         }
+
         const storedRecord: StoredSessionUpload = {
           uploadId,
           accountId: input.accountId,
@@ -490,53 +548,62 @@ export class SessionUploadStore extends Context.Service<
             ...(storedExtractedText !== undefined ? { extractedText: storedExtractedText } : {})
           },
           diskPath,
-          ...(storageId !== undefined ? { storageId } : {}),
+          storageId,
           ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
           encrypted: bytesEnc.encrypted,
           ...("cmkKeyId" in bytesEnc && bytesEnc.cmkKeyId !== undefined
             ? { cmkKeyId: bytesEnc.cmkKeyId }
             : {}),
-          createdAtMs: Date.now()
+          createdAtMs: now
         }
-        const returnRecord: StoredSessionUpload = {
+
+        yield* reg
+          .putBlob({
+            blobId: metaBlobIdFor(input.sessionId, uploadId),
+            accountId: input.accountId,
+            contentType: "application/json; charset=utf-8",
+            bytes: Buffer.from(JSON.stringify(storedRecord), "utf8"),
+            createdAtMs: now
+          })
+          .pipe(Effect.mapError(mapDbErr))
+
+        const allSessionRecords = yield* listRawSessionRecords(input.accountId, input.sessionId)
+        if (allSessionRecords.length > MAX_STORED_UPLOADS_PER_SESSION) {
+          const overflow = allSessionRecords.slice(
+            0,
+            allSessionRecords.length - MAX_STORED_UPLOADS_PER_SESSION
+          )
+          for (const old of overflow) {
+            yield* reg.deleteBlob(metaBlobIdFor(input.sessionId, old.uploadId)).pipe(Effect.ignore)
+            if (old.storageId) {
+              yield* reg.deleteBlob(old.storageId).pipe(Effect.ignore)
+            }
+            yield* Effect.promise(() => fs.rm(old.diskPath, { force: true }).catch(() => undefined))
+          }
+        }
+
+        return {
           ...storedRecord,
           attachment: {
             ...baseAttachment,
             ...(extractedText !== undefined ? { extractedText } : {})
           }
         }
-
-        const key = sessionKey(input.accountId, input.sessionId)
-        let bucket = bySession.get(key)
-        if (!bucket) {
-          bucket = new Map()
-          bySession.set(key, bucket)
-        }
-        bucket.set(uploadId, storedRecord)
-        if (bucket.size > MAX_STORED_UPLOADS_PER_SESSION) {
-          const oldest = Array.from(bucket.values()).sort((a, b) => a.createdAtMs - b.createdAtMs)[0]
-          if (oldest) {
-            bucket.delete(oldest.uploadId)
-            void fs.rm(oldest.diskPath, { force: true }).catch(() => undefined)
-          }
-        }
-
-        return returnRecord
       })
 
     const getUpload: SessionUploadStoreApi["getUpload"] = (accountId, sessionId, uploadId) =>
-      Effect.gen(function*() {
-        const bucket = bySession.get(sessionKey(accountId, sessionId))
-        const raw = bucket?.get(uploadId) ?? null
+      Effect.gen(function* () {
+        const raw = yield* loadRawUploadRecord(accountId, sessionId, uploadId)
         if (!raw) return null
         return yield* hydrateUploadRecord(raw)
       })
 
-    const listSessionUploads: SessionUploadStoreApi["listSessionUploads"] = (accountId, sessionId) =>
-      Effect.gen(function*() {
-        const bucket = bySession.get(sessionKey(accountId, sessionId))
-        if (!bucket) return []
-        const sorted = Array.from(bucket.values()).sort((a, b) => a.createdAtMs - b.createdAtMs)
+    const listSessionUploads: SessionUploadStoreApi["listSessionUploads"] = (
+      accountId,
+      sessionId
+    ) =>
+      Effect.gen(function* () {
+        const sorted = yield* listRawSessionRecords(accountId, sessionId)
         const hydrated = yield* Effect.forEach(sorted, hydrateUploadRecord)
         return hydrated.map((rec) => rec.attachment)
       })
@@ -546,9 +613,8 @@ export class SessionUploadStore extends Context.Service<
       sessionId,
       uploadId
     ) =>
-      Effect.gen(function*() {
-        const bucket = bySession.get(sessionKey(accountId, sessionId))
-        const rawRecord = bucket?.get(uploadId) ?? null
+      Effect.gen(function* () {
+        const rawRecord = yield* loadRawUploadRecord(accountId, sessionId, uploadId)
         if (!rawRecord) return null
         const localBytes = yield* Effect.tryPromise({
           try: () => fs.readFile(rawRecord.diskPath),
@@ -562,26 +628,15 @@ export class SessionUploadStore extends Context.Service<
             name: rawRecord.attachment.name
           }
         }
-        if (convexAdmin !== null && rawRecord.storageId) {
-          const blobUrl = yield* convexAdmin
-            .query<string | null>(
-              "events:getBlobUrl",
-              { storageId: rawRecord.storageId },
-              { actingAsAccountId: accountId }
-            )
-            .pipe(Effect.orElseSucceed(() => null))
-          if (typeof blobUrl === "string" && blobUrl.length > 0) {
-            const remoteBytes = yield* effectFetchBytes(blobUrl).pipe(
-              Effect.map((res) => (res.ok ? res.bytes : null)),
-              Effect.orElseSucceed(() => null)
-            )
-            if (remoteBytes !== null) {
-              const plainBytes = yield* decryptStoredBytes(rawRecord, remoteBytes)
-              return {
-                bytes: plainBytes,
-                mimeType: rawRecord.attachment.mimeType,
-                name: rawRecord.attachment.name
-              }
+        if (rawRecord.storageId) {
+          const reg = yield* getBlobRegistry()
+          const blobOpt = yield* reg.getBlobBytes(rawRecord.storageId).pipe(Effect.option)
+          if (Option.isSome(blobOpt)) {
+            const plainBytes = yield* decryptStoredBytes(rawRecord, blobOpt.value.bytes)
+            return {
+              bytes: plainBytes,
+              mimeType: rawRecord.attachment.mimeType,
+              name: rawRecord.attachment.name
             }
           }
         }
@@ -593,7 +648,7 @@ export class SessionUploadStore extends Context.Service<
       sessionId,
       refs
     ) =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         if (refs.length === 0) return []
         const out: Array<FileAttachmentRef> = []
         for (const ref of refs) {
@@ -640,40 +695,87 @@ export class SessionUploadStore extends Context.Service<
       readUploadBytes,
       resolveAttachmentsForTurn,
       getRawStoredUploadForInspection: (accountId, sessionId, uploadId) =>
-        Effect.sync(() => {
-          const bucket = bySession.get(sessionKey(accountId, sessionId))
-          const raw = bucket?.get(uploadId) ?? null
-          if (!raw) return null
-          return {
-            diskPath: raw.diskPath,
-            ...(raw.attachment.extractedText !== undefined
-              ? { storedExtractedText: raw.attachment.extractedText }
-              : {}),
-            encrypted: Boolean(raw.encrypted || isVaultCryptoV2Envelope(raw.attachment.extractedText)),
-            ...(raw.teamId !== undefined ? { teamId: raw.teamId } : {}),
-            ...(raw.cmkKeyId !== undefined ? { cmkKeyId: raw.cmkKeyId } : {})
-          }
-        })
+        loadRawUploadRecord(accountId, sessionId, uploadId).pipe(
+          Effect.map((raw) => {
+            if (!raw) return null
+            return {
+              diskPath: raw.diskPath,
+              ...(raw.attachment.extractedText !== undefined
+                ? { storedExtractedText: raw.attachment.extractedText }
+                : {}),
+              encrypted: Boolean(
+                raw.encrypted || isVaultCryptoV2Envelope(raw.attachment.extractedText)
+              ),
+              ...(raw.teamId !== undefined ? { teamId: raw.teamId } : {}),
+              ...(raw.cmkKeyId !== undefined ? { cmkKeyId: raw.cmkKeyId } : {})
+            }
+          }),
+          Effect.orElseSucceed(() => null)
+        )
     })
   }
 
+  static readonly make = (config?: SessionUploadStoreConfig): SessionUploadStoreApi => {
+    if (config?.db !== undefined) {
+      return SessionUploadStore.makeEffuseDb({ ...config, db: config.db })
+    }
+    const resolvedRoot =
+      config?.storageRoot !== undefined
+        ? assertStorageRootOutsideGitTree(config.storageRoot)
+        : defaultUploadStorageRoot()
+    const lazy = createLazyIsolatedEffuseDeps()
+    let cached: SessionUploadStoreApi | null = null
+
+    const getStore = (): Effect.Effect<SessionUploadStoreApi, SessionUploadError> => {
+      if (cached !== null) return Effect.succeed(cached)
+      return lazy.getDeps().pipe(
+        Effect.map((deps) => {
+          if (cached === null) {
+            cached = SessionUploadStore.makeEffuseDb({
+              ...config,
+              storageRoot: resolvedRoot,
+              db: deps.db,
+              blobRegistry: deps.blobRegistry
+            })
+          }
+          return cached
+        }),
+        Effect.mapError(mapDbErr)
+      )
+    }
+
+    return SessionUploadStore.of({
+      storageRoot: resolvedRoot,
+      saveUpload: (i) => Effect.flatMap(getStore(), (s) => s.saveUpload(i)),
+      getUpload: (a, sid, uid) => Effect.flatMap(getStore(), (s) => s.getUpload(a, sid, uid)),
+      listSessionUploads: (a, sid) =>
+        Effect.flatMap(getStore(), (s) => s.listSessionUploads(a, sid)),
+      readUploadBytes: (a, sid, uid) =>
+        Effect.flatMap(getStore(), (s) => s.readUploadBytes(a, sid, uid)),
+      resolveAttachmentsForTurn: (a, sid, refs) =>
+        Effect.flatMap(getStore().pipe(Effect.orDie), (s) =>
+          s.resolveAttachmentsForTurn(a, sid, refs)
+        ),
+      getRawStoredUploadForInspection: (a, sid, uid) =>
+        Effect.flatMap(getStore().pipe(Effect.orDie), (s) =>
+          s.getRawStoredUploadForInspection!(a, sid, uid)
+        )
+    })
+  }
+
+  static readonly makeMemory = SessionUploadStore.make
+
   static readonly layerFromEnv: Layer.Layer<SessionUploadStore, never, DocumentText> = Layer.effect(
     SessionUploadStore,
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const docText = yield* DocumentText
       const ctxEnc = yield* Effect.serviceOption(EncryptionKeyService)
-      const convexEnv = resolveConvexAdminEnv()
-      const convexAdmin =
-        convexEnv !== null
-          ? ConvexAdminClient.make({
-              convexUrl: convexEnv.convexUrl,
-              deployKey: convexEnv.deployKey
-            })
-          : null
-      return SessionUploadStore.make({
+      const deps = yield* acquireAmbientOrEnvEffuseDeps().pipe(Effect.orDie)
+      return SessionUploadStore.makeEffuseDb({
+        db: deps.db,
+        blobRegistry: deps.blobRegistry,
         documentText: docText,
-        convexAdmin,
-        encryptionService: ctxEnc._tag === "Some" ? ctxEnc.value : null
+        encryptionService: Option.isSome(ctxEnc) ? ctxEnc.value : null
       })
     })
   )

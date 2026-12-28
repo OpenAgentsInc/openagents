@@ -1,15 +1,32 @@
+/**
+ * Domain D2/D3 KMS Envelope Backfill & Deterministic Hydration Digest Verifier
+ * (`conversations`, `turns`, `turn_events`) backed by Effuse SQL `Db` (`#15132`).
+ */
 import { createHash } from "node:crypto"
-import { Effect } from "effect"
+import type { DbApi } from "@openagentsinc/effuse/server"
 import type { DurableTurnRequest, TurnCheckpointSnapshot } from "@openagentsinc/shared/turn-recovery.ts"
-import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
+import { Effect } from "effect"
 import type { EncryptionKeyServiceApi } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
+import {
+  accountsTable,
+  type BlobRegistryApi,
+  conversationsTable,
+  turnEventsTable,
+  turnsTable
+} from "./db/index.ts"
+import {
+  type ConversationSqlDoc,
+  mapSqlToEventStoreError,
+  type TurnEventSqlDoc,
+  type TurnSqlDoc
+} from "./domains/d2-d3-e2ee-conversations/conversationAccessSql.ts"
+import { buildEffuseSessionEventStoreApi } from "./domains/d2-d3-e2ee-conversations/d3SessionEventStoreSql.ts"
+import { queryCatalogDocs, upsertCatalogDoc } from "./domains/d2-d3-e2ee-conversations/runtimeEnv.ts"
 import { EventStoreError, loadAllConversationEvents } from "./sessionEventCompaction.ts"
 import {
   buildConvexSessionEventStoreApi,
-  type ConvexConversationDoc,
-  type ConvexTurnDoc,
-  type ConvexTurnEventDoc
+  type LegacySessionRpcClient
 } from "./sessionEventConvex.ts"
 import {
   decryptConversationStrings,
@@ -28,18 +45,9 @@ import {
   type SessionTenantContext
 } from "./sessionEventCrypto.ts"
 
-export interface BackfillConvexConversationRow extends ConvexConversationDoc {
-  readonly _id: string
-}
-
-export interface BackfillConvexTurnRow extends ConvexTurnDoc {
-  readonly _id: string
-}
-
-export interface BackfillConvexTurnEventRow extends ConvexTurnEventDoc {
-  readonly _id: string
-  readonly accountId: string
-}
+export type BackfillConvexConversationRow = ConversationSqlDoc
+export type BackfillConvexTurnRow = TurnSqlDoc
+export type BackfillConvexTurnEventRow = TurnEventSqlDoc
 
 export interface BackfillAccountSummary {
   readonly accountId: string
@@ -49,14 +57,10 @@ export interface BackfillAccountSummary {
   readonly conversationSampleCount: number
 }
 
-interface PaginatedResult<T> {
-  readonly page: ReadonlyArray<T>
-  readonly isDone: boolean
-  readonly continueCursor: string
-}
-
 export interface SessionEventsKmsBackfillOptions {
-  readonly client: ConvexAdminClientApi
+  readonly db?: DbApi | undefined
+  readonly blobRegistry?: BlobRegistryApi | undefined
+  readonly client?: LegacySessionRpcClient | undefined
   readonly encryptionService: EncryptionKeyServiceApi
   readonly dryRun?: boolean | undefined
   readonly accountId?: string | undefined
@@ -102,8 +106,6 @@ export interface AccountHydrationDigestReport {
 }
 
 const DEFAULT_PAGE_SIZE = 50
-const DEFAULT_PATCH_BATCH_SIZE = 25
-const DEFAULT_MAX_PATCH_BATCH_BYTES = 1_500_000
 
 const stableJson = (value: unknown): string =>
   JSON.stringify(value, (_k, v) => {
@@ -118,8 +120,7 @@ const stableJson = (value: unknown): string =>
     return v
   })
 
-const sha256Hex = (input: string): string =>
-  createHash("sha256").update(input, "utf8").digest("hex")
+const sha256Hex = (input: string): string => createHash("sha256").update(input, "utf8").digest("hex")
 
 const snapshotNeedsEncryption = (snapshot: TurnCheckpointSnapshot): boolean => {
   if (snapshot.workspace) {
@@ -141,57 +142,153 @@ const snapshotNeedsEncryption = (snapshot: TurnCheckpointSnapshot): boolean => {
   return false
 }
 
+const isDbApi = (candidate: unknown): candidate is DbApi =>
+  typeof candidate === "object" &&
+  candidate !== null &&
+  "dialect" in candidate &&
+  "query" in candidate &&
+  "transaction" in candidate
+
 export const listAccountsForKmsBackfill = (
-  client: ConvexAdminClientApi,
+  dbOrClient: DbApi | LegacySessionRpcClient,
   opts?: {
     readonly query?: string | undefined
     readonly accountId?: string | undefined
     readonly limit?: number | undefined
   }
-): Effect.Effect<ReadonlyArray<BackfillAccountSummary>, EventStoreError> =>
-  client
-    .query<ReadonlyArray<BackfillAccountSummary>>(
-      "encryptionKeys:listAccountsForBackfillInternal",
-      {
-        ...(opts?.query ? { query: opts.query } : {}),
-        ...(opts?.accountId ? { accountId: opts.accountId } : {}),
-        ...(opts?.limit !== undefined ? { limit: opts.limit } : {})
-      }
-    )
-    .pipe(Effect.mapError((err) => new EventStoreError(err.message, err.status)))
+): Effect.Effect<ReadonlyArray<BackfillAccountSummary>, EventStoreError> => {
+  if (!isDbApi(dbOrClient)) {
+    return dbOrClient
+      .query<ReadonlyArray<BackfillAccountSummary>>(
+        "encryptionKeys:listAccountsForBackfillInternal",
+        {
+          ...(opts?.query ? { query: opts.query } : {}),
+          ...(opts?.accountId ? { accountId: opts.accountId } : {}),
+          ...(opts?.limit !== undefined ? { limit: opts.limit } : {})
+        }
+      )
+      .pipe(Effect.mapError((err) => new EventStoreError(err.message, err.status)))
+  }
+
+  const db = dbOrClient
+  const q = db.quoteIdent
+  const cap = Math.min(Math.max(Math.trunc(opts?.limit ?? 50), 1), 500)
+  const search = opts?.query?.trim().toLowerCase() ?? ""
+
+  return Effect.gen(function* () {
+    const acctRows = opts?.accountId
+      ? yield* queryCatalogDocs<{
+          readonly _id: string
+          readonly accountId: string
+          readonly email?: string | undefined
+          readonly displayName?: string | undefined
+          readonly githubLogin?: string | undefined
+        }>(db, accountsTable, `WHERE ${q("account_id")} = ? LIMIT ?`, [opts.accountId, cap]).pipe(
+          Effect.mapError(mapSqlToEventStoreError)
+        )
+      : yield* queryCatalogDocs<{
+          readonly _id: string
+          readonly accountId: string
+          readonly email?: string | undefined
+          readonly displayName?: string | undefined
+          readonly githubLogin?: string | undefined
+        }>(db, accountsTable, `LIMIT 1000`, []).pipe(Effect.mapError(mapSqlToEventStoreError))
+
+    const filtered = acctRows
+      .filter((a) => {
+        if (search.length === 0) return true
+        const hay = `${a.accountId} ${a.email ?? ""} ${a.displayName ?? ""} ${a.githubLogin ?? ""}`.toLowerCase()
+        return hay.includes(search)
+      })
+      .slice(0, cap)
+
+    const out: Array<BackfillAccountSummary> = []
+    for (const a of filtered) {
+      const countRows = yield* db
+        .query<{ readonly cnt: number | string }>(
+          `SELECT COUNT(*) AS ${q("cnt")} FROM ${q(conversationsTable.sqlName)} WHERE ${q("account_id")} = ?`,
+          [a.accountId]
+        )
+        .pipe(Effect.mapError(mapSqlToEventStoreError))
+      out.push({
+        accountId: a.accountId,
+        ...(a.email !== undefined ? { email: a.email } : {}),
+        ...(a.displayName !== undefined ? { displayName: a.displayName } : {}),
+        ...(a.githubLogin !== undefined ? { githubLogin: a.githubLogin } : {}),
+        conversationSampleCount: Number(countRows[0]?.cnt ?? 0)
+      })
+    }
+    return out
+  })
+}
 
 export const computeAccountSessionHydrationDigest = (params: {
-  readonly client: ConvexAdminClientApi
+  readonly db?: DbApi | undefined
+  readonly blobRegistry?: BlobRegistryApi | undefined
+  readonly client?: LegacySessionRpcClient | undefined
   readonly encryptionService: EncryptionKeyServiceApi
   readonly accountId: string
   readonly conversationId?: string | undefined
 }): Effect.Effect<AccountHydrationDigestReport, EventStoreError> =>
-  Effect.gen(function*() {
-    const store = buildConvexSessionEventStoreApi(params.client, {
-      encryptionService: params.encryptionService,
-      encryptAtRest: true
-    })
+  Effect.gen(function* () {
+    const store =
+      params.db !== undefined
+        ? buildEffuseSessionEventStoreApi({
+            db: params.db,
+            blobRegistry: params.blobRegistry,
+            encryptionService: params.encryptionService,
+            encryptAtRest: true
+          })
+        : params.client !== undefined
+          ? buildConvexSessionEventStoreApi(params.client, {
+              encryptionService: params.encryptionService,
+              encryptAtRest: true
+            })
+          : yield* Effect.fail(
+              new EventStoreError("computeAccountSessionHydrationDigest requires db.", 500)
+            )
 
     const convIds: Array<string> = []
-    let cursor: string | null = null
-    for (;;) {
-      const page: PaginatedResult<BackfillConvexConversationRow> = yield* params.client
-        .query<PaginatedResult<BackfillConvexConversationRow>>(
-          "encryptionKeys:listConversationsPageForBackfillInternal",
-          {
-            accountId: params.accountId,
-            ...(params.conversationId ? { externalId: params.conversationId } : {}),
-            cursor,
-            limit: 100
-          }
-        )
-        .pipe(Effect.mapError((err) => new EventStoreError(err.message, err.status)))
-
-      for (const doc of page.page) {
-        convIds.push(doc.externalId)
+    if (params.db !== undefined) {
+      const q = params.db.quoteIdent
+      const docs = params.conversationId
+        ? yield* queryCatalogDocs<ConversationSqlDoc>(
+            params.db,
+            conversationsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("external_id")} = ?`,
+            [params.accountId, params.conversationId]
+          ).pipe(Effect.mapError(mapSqlToEventStoreError))
+        : yield* queryCatalogDocs<ConversationSqlDoc>(
+            params.db,
+            conversationsTable,
+            `WHERE ${q("account_id")} = ?`,
+            [params.accountId]
+          ).pipe(Effect.mapError(mapSqlToEventStoreError))
+      for (const doc of docs) convIds.push(doc.externalId)
+    } else if (params.client !== undefined) {
+      let cursor: string | null = null
+      for (;;) {
+        const queryArgs: Record<string, unknown> = {
+          accountId: params.accountId,
+          ...(params.conversationId ? { externalId: params.conversationId } : {}),
+          cursor,
+          limit: 100
+        }
+        const page: {
+          readonly page: ReadonlyArray<ConversationSqlDoc>
+          readonly isDone: boolean
+          readonly continueCursor: string
+        } = yield* params.client
+          .query<{
+            readonly page: ReadonlyArray<ConversationSqlDoc>
+            readonly isDone: boolean
+            readonly continueCursor: string
+          }>("encryptionKeys:listConversationsPageForBackfillInternal", queryArgs)
+          .pipe(Effect.mapError((err) => new EventStoreError(err.message, err.status)))
+        for (const doc of page.page) convIds.push(doc.externalId)
+        if (page.isDone || page.page.length === 0) break
+        cursor = page.continueCursor
       }
-      if (page.isDone || page.page.length === 0) break
-      cursor = page.continueCursor
     }
 
     convIds.sort()
@@ -206,20 +303,18 @@ export const computeAccountSessionHydrationDigest = (params: {
       totalTurns += turns.length
       totalEvents += events.length
 
-      // Normalize workspace fallback on turns where legacy workspace was empty and cwd was non-empty
       const normalizedTurns = turns.map((t) => ({
         ...t,
         workspace: t.workspace || t.request.cwd
       }))
 
-      const digest = sha256Hex(
+      perConversationSha256[convId] = sha256Hex(
         stableJson({
           conversation: conv,
           turns: normalizedTurns,
           events
         })
       )
-      perConversationSha256[convId] = digest
     }
 
     return {
@@ -235,24 +330,20 @@ export const computeAccountSessionHydrationDigest = (params: {
 export const runSessionEventsKmsBackfill = (
   options: SessionEventsKmsBackfillOptions
 ): Effect.Effect<SessionEventsKmsBackfillStats, EventStoreError> =>
-  Effect.gen(function*() {
+  Effect.gen(function* () {
+    const db = options.db
+    if (!db) {
+      return yield* Effect.fail(
+        new EventStoreError("runSessionEventsKmsBackfill requires an Effuse Db instance.", 500)
+      )
+    }
+    const q = db.quoteIdent
     const dryRun = options.dryRun === true
     const pageSize = Math.min(Math.max(options.pageSize ?? DEFAULT_PAGE_SIZE, 1), 200)
-    const patchBatchSize = Math.min(
-      Math.max(options.patchBatchSize ?? DEFAULT_PATCH_BATCH_SIZE, 1),
-      100
-    )
-    const maxPatchBatchBytes = Math.max(
-      options.maxPatchBatchBytes ?? DEFAULT_MAX_PATCH_BATCH_BYTES,
-      64_000
-    )
     const storeOpts: SessionEventStoreOptions = {
       encryptionService: options.encryptionService,
       encryptAtRest: true
     }
-
-    const mapConvexErr = (err: { readonly message: string; readonly status: number }) =>
-      new EventStoreError(err.message, err.status)
 
     const touchedAccounts = new Set<string>()
     let conversationsScanned = 0
@@ -301,8 +392,8 @@ export const runSessionEventsKmsBackfill = (
       eventsCasSkipped
     })
 
-    const processConversation = (convDoc: BackfillConvexConversationRow) =>
-      Effect.gen(function*() {
+    const processConversation = (convDoc: ConversationSqlDoc) =>
+      Effect.gen(function* () {
         touchedAccounts.add(convDoc.accountId)
         conversationsScanned += 1
 
@@ -333,11 +424,16 @@ export const runSessionEventsKmsBackfill = (
           conversationsAlreadySealed += 1
         } else {
           conversationsNeedingBackfill += 1
-          const encConv = yield* encryptConversationStrings(storeOpts, convCtx, convDoc.externalId, {
-            ...(needsTitle ? { title: convDoc.title } : {}),
-            ...(needsTriage ? { triageSummary: convDoc.triageSummary } : {}),
-            ...(needsBlocked ? { blockedQuestion: convDoc.blockedQuestion } : {})
-          })
+          const encConv = yield* encryptConversationStrings(
+            storeOpts,
+            convCtx,
+            convDoc.externalId,
+            {
+              ...(needsTitle ? { title: convDoc.title } : {}),
+              ...(needsTriage ? { triageSummary: convDoc.triageSummary } : {}),
+              ...(needsBlocked ? { blockedQuestion: convDoc.blockedQuestion } : {})
+            }
+          )
           if (needsTitle && !isVaultCryptoV2Envelope(encConv.title)) {
             return yield* Effect.fail(
               new EventStoreError(
@@ -346,7 +442,6 @@ export const runSessionEventsKmsBackfill = (
               )
             )
           }
-          // Mandatory pre-patch round-trip verification
           const roundTripConv = yield* decryptConversationStrings(
             storeOpts,
             convCtx,
@@ -377,85 +472,63 @@ export const runSessionEventsKmsBackfill = (
           }
 
           if (!dryRun) {
-            const patchRes = yield* options.client
-              .mutation<{ readonly patched: boolean; readonly skippedReason?: string }>(
-                "encryptionKeys:patchConversationBackfillInternal",
-                {
-                  docId: convDoc._id,
-                  accountId: convDoc.accountId,
-                  externalId: convDoc.externalId,
-                  ...(needsTitle && encConv.title !== undefined
-                    ? { expectedTitle: convDoc.title, title: encConv.title }
-                    : {}),
-                  ...(needsTriage && typeof encConv.triageSummary === "string"
-                    ? {
-                        expectedTriageSummary: convDoc.triageSummary,
-                        triageSummary: encConv.triageSummary
-                      }
-                    : {}),
-                  ...(needsBlocked && typeof encConv.blockedQuestion === "string"
-                    ? {
-                        expectedBlockedQuestion: convDoc.blockedQuestion,
-                        blockedQuestion: encConv.blockedQuestion
-                      }
-                    : {})
-                }
+            const patched = yield* db
+              .transaction(
+                Effect.gen(function* () {
+                  const liveRows = yield* queryCatalogDocs<ConversationSqlDoc>(
+                    db,
+                    conversationsTable,
+                    `WHERE ${q("id")} = ? LIMIT 1`,
+                    [convDoc._id]
+                  )
+                  const live = liveRows[0]
+                  if (
+                    !live ||
+                    (needsTitle && live.title !== convDoc.title) ||
+                    (needsTriage && live.triageSummary !== convDoc.triageSummary) ||
+                    (needsBlocked && live.blockedQuestion !== convDoc.blockedQuestion)
+                  ) {
+                    return false
+                  }
+                  yield* upsertCatalogDoc<ConversationSqlDoc>(
+                    db,
+                    conversationsTable,
+                    {
+                      ...live,
+                      ...(needsTitle && encConv.title !== undefined ? { title: encConv.title } : {}),
+                      ...(needsTriage && typeof encConv.triageSummary === "string"
+                        ? { triageSummary: encConv.triageSummary }
+                        : {}),
+                      ...(needsBlocked && typeof encConv.blockedQuestion === "string"
+                        ? { blockedQuestion: encConv.blockedQuestion }
+                        : {})
+                    },
+                    live.updatedMs
+                  )
+                  return true
+                })
               )
-              .pipe(Effect.mapError(mapConvexErr))
+              .pipe(Effect.mapError(mapSqlToEventStoreError))
 
-            if (patchRes.patched) {
-              conversationsPatched += 1
-            } else {
-              conversationsCasSkipped += 1
-            }
+            if (patched) conversationsPatched += 1
+            else conversationsCasSkipped += 1
           }
         }
 
-        // ---- 2. Turns for this conversation ----
-        interface PendingTurnPatch {
-          readonly docId: string
-          readonly accountId: string
-          readonly turnId: string
-          readonly expectedUpdatedMs: number
-          readonly request?: DurableTurnRequest | undefined
-          readonly workspace?: string | undefined
-          readonly snapshot?: TurnCheckpointSnapshot | undefined
-          readonly error?: string | undefined
-        }
-
-        const flushTurnPatches = (batch: Array<PendingTurnPatch>) =>
-          Effect.gen(function*() {
-            if (batch.length === 0 || dryRun) return
-            const res = yield* options.client
-              .mutation<{
-                readonly patchedCount: number
-                readonly skippedTurnIds: ReadonlyArray<string>
-              }>("encryptionKeys:patchTurnsBackfillBatchInternal", {
-                patches: batch
-              })
-              .pipe(Effect.mapError(mapConvexErr))
-            turnsPatched += res.patchedCount
-            turnsCasSkipped += res.skippedTurnIds.length
-          })
-
-        let turnCursor: string | null = null
-        let turnBatch: Array<PendingTurnPatch> = []
-        let turnBatchBytes = 0
-
+        // ---- 2. Turns (paginated by ordinal) ----
+        let lastOrdinal = -1
         for (;;) {
-          const turnPage: PaginatedResult<BackfillConvexTurnRow> = yield* options.client
-            .query<PaginatedResult<BackfillConvexTurnRow>>(
-              "encryptionKeys:listTurnsPageForBackfillInternal",
-              {
-                accountId: convDoc.accountId,
-                conversationId: convDoc.externalId,
-                cursor: turnCursor,
-                limit: pageSize
-              }
-            )
-            .pipe(Effect.mapError(mapConvexErr))
+          const turnRows = yield* queryCatalogDocs<TurnSqlDoc>(
+            db,
+            turnsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("conversation_id")} = ? AND ${q("ordinal")} > ? ORDER BY ${q("ordinal")} ASC LIMIT ?`,
+            [convDoc.accountId, convDoc.externalId, lastOrdinal, pageSize]
+          ).pipe(Effect.mapError(mapSqlToEventStoreError))
 
-          for (const turnDoc of turnPage.page) {
+          if (turnRows.length === 0) break
+
+          for (const turnDoc of turnRows) {
+            lastOrdinal = turnDoc.ordinal
             turnsScanned += 1
             const turnCtx: SessionTenantContext = {
               accountId: convDoc.accountId,
@@ -474,8 +547,7 @@ export const runSessionEventsKmsBackfill = (
               turnDoc.workspace.length > 0 &&
               !isAlreadySealedPayload(turnDoc.workspace)
             const needsSnap = snapshotNeedsEncryption(turnDoc.snapshot)
-            const needsErr =
-              turnDoc.error.length > 0 && !isAlreadySealedPayload(turnDoc.error)
+            const needsErr = turnDoc.error.length > 0 && !isAlreadySealedPayload(turnDoc.error)
 
             if (!needsReq && !needsWsOnly && !needsSnap && !needsErr) {
               turnsAlreadySealed += 1
@@ -545,9 +617,7 @@ export const runSessionEventsKmsBackfill = (
                 turnDoc.checkpointRef,
                 turnDoc.snapshot
               )
-              if (snapEnc.encrypted) {
-                nextSnapshot = snapEnc.snapshot
-              }
+              if (snapEnc.encrypted) nextSnapshot = snapEnc.snapshot
             }
 
             let nextError: string | undefined
@@ -562,7 +632,6 @@ export const runSessionEventsKmsBackfill = (
               nextError = errEnc.value
             }
 
-            // Mandatory pre-patch decrypt round-trip verification
             const candidateRequest = nextRequest ?? turnDoc.request
             const candidateWorkspace = nextWorkspace ?? turnDoc.workspace
             const candidateSnapshot = nextSnapshot ?? turnDoc.snapshot
@@ -605,81 +674,57 @@ export const runSessionEventsKmsBackfill = (
               )
             }
 
-            const patchItem: PendingTurnPatch = {
-              docId: turnDoc._id,
-              accountId: turnDoc.accountId,
-              turnId: turnDoc.turnId,
-              expectedUpdatedMs: turnDoc.updatedMs,
-              ...(nextRequest !== undefined ? { request: nextRequest } : {}),
-              ...(nextWorkspace !== undefined ? { workspace: nextWorkspace } : {}),
-              ...(nextSnapshot !== undefined ? { snapshot: nextSnapshot } : {}),
-              ...(nextError !== undefined ? { error: nextError } : {})
+            if (!dryRun) {
+              const patched = yield* db
+                .transaction(
+                  Effect.gen(function* () {
+                    const liveRows = yield* queryCatalogDocs<TurnSqlDoc>(
+                      db,
+                      turnsTable,
+                      `WHERE ${q("id")} = ? LIMIT 1`,
+                      [turnDoc._id]
+                    )
+                    const live = liveRows[0]
+                    if (!live || live.updatedMs !== turnDoc.updatedMs) {
+                      return false
+                    }
+                    yield* upsertCatalogDoc<TurnSqlDoc>(
+                      db,
+                      turnsTable,
+                      {
+                        ...live,
+                        request: candidateRequest,
+                        workspace: candidateWorkspace,
+                        snapshot: candidateSnapshot,
+                        error: candidateError
+                      },
+                      live.updatedMs
+                    )
+                    return true
+                  })
+                )
+                .pipe(Effect.mapError(mapSqlToEventStoreError))
+
+              if (patched) turnsPatched += 1
+              else turnsCasSkipped += 1
             }
-            const itemBytes = Buffer.byteLength(JSON.stringify(patchItem), "utf8")
-            if (
-              turnBatch.length >= patchBatchSize ||
-              (turnBatch.length > 0 && turnBatchBytes + itemBytes > maxPatchBatchBytes)
-            ) {
-              yield* flushTurnPatches(turnBatch)
-              turnBatch = []
-              turnBatchBytes = 0
-            }
-            turnBatch.push(patchItem)
-            turnBatchBytes += itemBytes
           }
-
-          if (turnPage.isDone || turnPage.page.length === 0) break
-          turnCursor = turnPage.continueCursor
-        }
-        yield* flushTurnPatches(turnBatch)
-
-        // ---- 3. TurnEvents for this conversation ----
-        interface PendingEventPatch {
-          readonly docId: string
-          readonly accountId: string
-          readonly conversationId: string
-          readonly sequence: number
-          readonly expectedText?: string | undefined
-          readonly text?: string | undefined
-          readonly expectedToolArgs?: string | undefined
-          readonly toolArgs?: string | undefined
-          readonly expectedDiff?: string | undefined
-          readonly diff?: string | undefined
         }
 
-        const flushEventPatches = (batch: Array<PendingEventPatch>) =>
-          Effect.gen(function*() {
-            if (batch.length === 0 || dryRun) return
-            const res = yield* options.client
-              .mutation<{
-                readonly patchedCount: number
-                readonly skippedSequences: ReadonlyArray<number>
-              }>("encryptionKeys:patchTurnEventsBackfillBatchInternal", {
-                patches: batch
-              })
-              .pipe(Effect.mapError(mapConvexErr))
-            eventsPatched += res.patchedCount
-            eventsCasSkipped += res.skippedSequences.length
-          })
-
-        let evCursor: string | null = null
-        let evBatch: Array<PendingEventPatch> = []
-        let evBatchBytes = 0
-
+        // ---- 3. TurnEvents (paginated by sequence) ----
+        let lastSeq = 0
         for (;;) {
-          const evPage: PaginatedResult<BackfillConvexTurnEventRow> = yield* options.client
-            .query<PaginatedResult<BackfillConvexTurnEventRow>>(
-              "encryptionKeys:listTurnEventsPageForBackfillInternal",
-              {
-                accountId: convDoc.accountId,
-                conversationId: convDoc.externalId,
-                cursor: evCursor,
-                limit: Math.min(pageSize * 2, 200)
-              }
-            )
-            .pipe(Effect.mapError(mapConvexErr))
+          const evRows = yield* queryCatalogDocs<TurnEventSqlDoc>(
+            db,
+            turnEventsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("conversation_id")} = ? AND ${q("sequence")} > ? ORDER BY ${q("sequence")} ASC LIMIT ?`,
+            [convDoc.accountId, convDoc.externalId, lastSeq, Math.min(pageSize * 2, 200)]
+          ).pipe(Effect.mapError(mapSqlToEventStoreError))
 
-          for (const evDoc of evPage.page) {
+          if (evRows.length === 0) break
+
+          for (const evDoc of evRows) {
+            lastSeq = evDoc.sequence
             eventsScanned += 1
             const evCtx: SessionTenantContext = {
               accountId: evDoc.accountId || convDoc.accountId,
@@ -728,7 +773,6 @@ export const runSessionEventsKmsBackfill = (
               )
             }
 
-            // Mandatory pre-patch decrypt round-trip verification
             const decEv = yield* decryptTurnEventStrings(
               storeOpts,
               evCtx,
@@ -753,38 +797,48 @@ export const runSessionEventsKmsBackfill = (
               )
             }
 
-            const patchItem: PendingEventPatch = {
-              docId: evDoc._id,
-              accountId: evDoc.accountId || convDoc.accountId,
-              conversationId: evDoc.conversationId,
-              sequence: evDoc.sequence,
-              ...(needsText && encEv.text !== undefined
-                ? { expectedText: evDoc.text, text: encEv.text }
-                : {}),
-              ...(needsToolArgs && encEv.toolArgs !== undefined
-                ? { expectedToolArgs: evDoc.toolArgs, toolArgs: encEv.toolArgs }
-                : {}),
-              ...(needsDiff && encEv.diff !== undefined
-                ? { expectedDiff: evDoc.diff, diff: encEv.diff }
-                : {})
-            }
-            const itemBytes = Buffer.byteLength(JSON.stringify(patchItem), "utf8")
-            if (
-              evBatch.length >= patchBatchSize ||
-              (evBatch.length > 0 && evBatchBytes + itemBytes > maxPatchBatchBytes)
-            ) {
-              yield* flushEventPatches(evBatch)
-              evBatch = []
-              evBatchBytes = 0
-            }
-            evBatch.push(patchItem)
-            evBatchBytes += itemBytes
-          }
+            if (!dryRun) {
+              const patched = yield* db
+                .transaction(
+                  Effect.gen(function* () {
+                    const liveRows = yield* queryCatalogDocs<TurnEventSqlDoc>(
+                      db,
+                      turnEventsTable,
+                      `WHERE ${q("id")} = ? LIMIT 1`,
+                      [evDoc._id]
+                    )
+                    const live = liveRows[0]
+                    if (
+                      !live ||
+                      (needsText && live.text !== evDoc.text) ||
+                      (needsToolArgs && live.toolArgs !== evDoc.toolArgs) ||
+                      (needsDiff && live.diff !== evDoc.diff)
+                    ) {
+                      return false
+                    }
+                    yield* upsertCatalogDoc<TurnEventSqlDoc>(
+                      db,
+                      turnEventsTable,
+                      {
+                        ...live,
+                        ...(needsText && encEv.text !== undefined ? { text: encEv.text } : {}),
+                        ...(needsToolArgs && encEv.toolArgs !== undefined
+                          ? { toolArgs: encEv.toolArgs }
+                          : {}),
+                        ...(needsDiff && encEv.diff !== undefined ? { diff: encEv.diff } : {})
+                      },
+                      live.createdMs
+                    )
+                    return true
+                  })
+                )
+                .pipe(Effect.mapError(mapSqlToEventStoreError))
 
-          if (evPage.isDone || evPage.page.length === 0) break
-          evCursor = evPage.continueCursor
+              if (patched) eventsPatched += 1
+              else eventsCasSkipped += 1
+            }
+          }
         }
-        yield* flushEventPatches(evBatch)
       }).pipe(
         Effect.catch((err) => {
           if (err.status === 423 && options.strict !== true) {
@@ -795,27 +849,38 @@ export const runSessionEventsKmsBackfill = (
         })
       )
 
-    let convCursor: string | null = null
+    let lastId = ""
     for (;;) {
-      const convPage: PaginatedResult<BackfillConvexConversationRow> = yield* options.client
-        .query<PaginatedResult<BackfillConvexConversationRow>>(
-          "encryptionKeys:listConversationsPageForBackfillInternal",
-          {
-            ...(options.accountId ? { accountId: options.accountId } : {}),
-            ...(options.conversationId ? { externalId: options.conversationId } : {}),
-            cursor: convCursor,
-            limit: pageSize
-          }
-        )
-        .pipe(Effect.mapError(mapConvexErr))
+      const clauses: Array<string> = []
+      const params: Array<unknown> = []
+      if (options.accountId) {
+        clauses.push(`${q("account_id")} = ?`)
+        params.push(options.accountId)
+      }
+      if (options.conversationId) {
+        clauses.push(`${q("external_id")} = ?`)
+        params.push(options.conversationId)
+      }
+      if (lastId.length > 0) {
+        clauses.push(`${q("id")} > ?`)
+        params.push(lastId)
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")} ` : ""
+      params.push(pageSize)
 
-      for (const convDoc of convPage.page) {
+      const convRows = yield* queryCatalogDocs<ConversationSqlDoc>(
+        db,
+        conversationsTable,
+        `${whereSql}ORDER BY ${q("id")} ASC LIMIT ?`,
+        params
+      ).pipe(Effect.mapError(mapSqlToEventStoreError))
+
+      if (convRows.length === 0) break
+      for (const convDoc of convRows) {
+        lastId = convDoc._id
         yield* processConversation(convDoc)
         options.onProgress?.(snapshotStats())
       }
-
-      if (convPage.isDone || convPage.page.length === 0) break
-      convCursor = convPage.continueCursor
     }
 
     return snapshotStats()
