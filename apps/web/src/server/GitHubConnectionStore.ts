@@ -1,13 +1,17 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
-import { Data, Context, Effect, Layer, Redacted } from "effect"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Context, Data, Effect, Layer, Option, Redacted } from "effect"
 import { isProductionEnvironment } from "./Auth.ts"
+import { makeGitHubVaultRepo } from "./domains/d7-d8-agents-vaults-ops/d7VaultsAndWebhooksRepo.ts"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+  createLazyMemoryEffuseDeps,
+  type EffuseDomainDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeStructuralHttpRpcClient,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   decryptAndLazyRotateProviderSecret,
@@ -47,7 +51,7 @@ export interface GitHubOAuthExchangeResult {
 }
 
 export interface GitHubConnectionStoreApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly oauthConfigured: boolean
   readonly clientId: string
   readonly buildAuthorizeUrl: (opts: {
@@ -113,7 +117,8 @@ export const decryptGitHubToken = (ciphertext: string, secret: string): string |
     const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8")
-  } catch {
+  } catch (err) {
+    void err
     return null
   }
 }
@@ -160,12 +165,12 @@ const decryptGitHubEnvelope = (
         },
         needsMigration: rotated !== undefined
       }
-    } catch {
+    } catch (err) {
+      void err
       return null
     }
   }
 
-  // Backward-compatible legacy v1 read path (strictly enforces 12B IV + 16B GCM tag)
   const cleanLegacy = (legacySecret ?? "").trim()
   if (cleanLegacy.length === 0) return null
   const decrypted = decryptGitHubToken(tokenEnc, cleanLegacy)
@@ -182,7 +187,8 @@ const decryptGitHubEnvelope = (
         },
         needsMigration: true
       }
-    } catch {
+    } catch (err) {
+      void err
       return null
     }
   }
@@ -220,8 +226,8 @@ export const resolveGitHubEncryptionConfig = (
       if (typeof parsed["token_encryption_key"] === "string") {
         legacyKey = parsed["token_encryption_key"].trim()
       }
-    } catch {
-      // ignore invalid JSON
+    } catch (err) {
+      void err
     }
   }
 
@@ -305,8 +311,8 @@ export const parseGitHubEnvConfig = (
       if (!clientSecret && typeof parsed["client_secret"] === "string") {
         clientSecret = parsed["client_secret"].trim()
       }
-    } catch {
-      // ignore invalid JSON
+    } catch (err) {
+      void err
     }
   }
 
@@ -344,10 +350,10 @@ const makeOAuthHelpers = (config: {
       }
       const u = new URL("https://github.com/login/oauth/authorize")
       u.searchParams.set("client_id", config.clientId)
-      // Intentionally omit redirect_uri so GitHub always uses the exact Authorization
-      // callback URL registered on the GitHub OAuth App (`/auth/github/callback`),
-      // preventing redirect_uri mismatch errors.
-      u.searchParams.set("scope", (scopes && scopes.length > 0 ? scopes : DEFAULT_GITHUB_SCOPES).join(" "))
+      u.searchParams.set(
+        "scope",
+        (scopes && scopes.length > 0 ? scopes : DEFAULT_GITHUB_SCOPES).join(" ")
+      )
       u.searchParams.set("state", state)
       return Effect.succeed(u.toString())
     },
@@ -380,7 +386,11 @@ const makeOAuthHelpers = (config: {
               signal: controller.signal
             })
             const data = (await res.json()) as Record<string, unknown>
-            if (!res.ok || typeof data["access_token"] !== "string" || data["access_token"].length === 0) {
+            if (
+              !res.ok ||
+              typeof data["access_token"] !== "string" ||
+              data["access_token"].length === 0
+            ) {
               const errMsg =
                 (typeof data["error_description"] === "string" && data["error_description"]) ||
                 (typeof data["error"] === "string" && data["error"]) ||
@@ -404,9 +414,9 @@ const makeOAuthHelpers = (config: {
           err instanceof GitHubConnectionError
             ? err
             : new GitHubConnectionError(
-              err instanceof Error ? err.message : String(err),
-              502
-            )
+                err instanceof Error ? err.message : String(err),
+                502
+              )
       })
     },
 
@@ -455,9 +465,11 @@ const makeOAuthHelpers = (config: {
                 : typeof rawId === "string"
                   ? rawId.trim()
                   : ""
-            const rawCreated = typeof data["created_at"] === "string" ? data["created_at"].trim() : ""
+            const rawCreated =
+              typeof data["created_at"] === "string" ? data["created_at"].trim() : ""
             const parsedCreated = rawCreated.length > 0 ? Date.parse(rawCreated) : Number.NaN
-            const createdAtMs = Number.isFinite(parsedCreated) && parsedCreated > 0 ? parsedCreated : null
+            const createdAtMs =
+              Number.isFinite(parsedCreated) && parsedCreated > 0 ? parsedCreated : null
             const login = typeof data["login"] === "string" ? data["login"].trim() : ""
             const name =
               (typeof data["name"] === "string" && data["name"].trim().length > 0
@@ -506,8 +518,8 @@ const makeOAuthHelpers = (config: {
                     }
                   }
                 }
-              } catch {
-                // ignore optional /user/emails lookup failure and fall back cleanly
+              } catch (err) {
+                void err
               }
             }
             const email =
@@ -519,8 +531,7 @@ const makeOAuthHelpers = (config: {
             clearTimeout(timer)
           }
         },
-        catch: () =>
-          new GitHubConnectionError("profile fetch failed", 502)
+        catch: () => new GitHubConnectionError("profile fetch failed", 502)
       }).pipe(
         Effect.orElseSucceed(() => ({
           id: "",
@@ -533,10 +544,135 @@ const makeOAuthHelpers = (config: {
   }
 }
 
+export interface GitHubConnectionEffuseOptions {
+  readonly clientId?: string | undefined
+  readonly clientSecret?: string | undefined
+  readonly encryptionKey?: string | undefined
+  readonly keyRing?: ProviderVaultKeyRing | undefined
+  readonly legacyEncryptionKey?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly modeOverride?: "effuse" | "memory" | undefined
+}
+
+const mapDbErr = (err: DbError): GitHubConnectionError =>
+  new GitHubConnectionError(err.message, 503)
+
 export class GitHubConnectionStore extends Context.Service<
   GitHubConnectionStore,
   GitHubConnectionStoreApi
 >()("openagents/GitHubConnectionStore") {
+  static readonly makeEffuseDb = (
+    deps: EffuseDomainDeps & GitHubConnectionEffuseOptions
+  ): GitHubConnectionStoreApi => {
+    const repo = makeGitHubVaultRepo({
+      db: deps.db,
+      liveQueryInvalidator: deps.liveQueryInvalidator
+    })
+    const cryptoCfg = resolveGitHubEncryptionConfig(deps.env ?? process.env, {
+      keyRing: deps.keyRing,
+      encryptionKey: deps.encryptionKey
+    })
+    const keyRing = cryptoCfg.keyRing
+    const legacyKey = deps.legacyEncryptionKey ?? cryptoCfg.legacyEncryptionKey
+    const helpers = makeOAuthHelpers({
+      clientId: deps.clientId ?? "",
+      clientSecret: deps.clientSecret ?? "",
+      fetchImpl: deps.fetchImpl
+    })
+
+    return GitHubConnectionStore.of({
+      mode: deps.modeOverride ?? "effuse",
+      ...helpers,
+      save: (account, input) => {
+        const encrypted = encryptGitHubEnvelope(keyRing, account, {
+          token: input.token,
+          name: input.name,
+          email: input.email
+        })
+        return repo
+          .setConnection({
+            accountId: account,
+            connected: true,
+            login: input.login,
+            scopes: input.scopes,
+            needsReauth: false,
+            tokenEnc: encrypted.tokenEnc,
+            keyVersion: encrypted.keyVersion,
+            nowMs: Date.now()
+          })
+          .pipe(Effect.mapError(mapDbErr))
+      },
+      get: (account) =>
+        repo.getTokenAndStatus(account).pipe(
+          Effect.mapError(mapDbErr),
+          Effect.flatMap(({ tokenDoc, statusDoc }) => {
+            if (!tokenDoc) return Effect.succeed(null)
+            const decoded = decryptGitHubEnvelope(
+              keyRing,
+              account,
+              tokenDoc.tokenEnc,
+              tokenDoc.keyVersion,
+              legacyKey
+            )
+            if (!decoded) return Effect.succeed(null)
+            const login = statusDoc?.login ?? ""
+            const scopes = statusDoc ? [...statusDoc.scopes] : []
+            const resolvedName = decoded.envelope.name || login || "OpenAgents User"
+            const resolvedEmail =
+              decoded.envelope.email || (login ? `${login}@users.noreply.github.com` : "")
+            const result: StoredGitHubConnection = {
+              token: Redacted.make(decoded.envelope.token),
+              login,
+              name: resolvedName,
+              email: resolvedEmail,
+              scopes
+            }
+            if (!decoded.needsMigration) {
+              return Effect.succeed(result)
+            }
+            const migrated = encryptGitHubEnvelope(keyRing, account, {
+              token: decoded.envelope.token,
+              name: resolvedName,
+              email: resolvedEmail
+            })
+            return repo
+              .setConnection({
+                accountId: account,
+                connected: true,
+                login,
+                scopes,
+                needsReauth: statusDoc?.needsReauth ?? false,
+                tokenEnc: migrated.tokenEnc,
+                keyVersion: migrated.keyVersion,
+                nowMs: Date.now()
+              })
+              .pipe(
+                Effect.as(result),
+                Effect.orElseSucceed(() => result)
+              )
+          })
+        ),
+      remove: (account) => repo.disconnect(account).pipe(Effect.asVoid, Effect.mapError(mapDbErr))
+    })
+  }
+
+  static readonly layerEffuseDb = (
+    opts?: GitHubConnectionEffuseOptions
+  ): Layer.Layer<GitHubConnectionStore, never, Db> =>
+    Layer.effect(
+      GitHubConnectionStore,
+      Effect.gen(function* () {
+        const db = yield* Db
+        const invOpt = yield* Effect.serviceOption(LiveQueryInvalidator)
+        return GitHubConnectionStore.makeEffuseDb({
+          ...opts,
+          db,
+          liveQueryInvalidator: Option.getOrUndefined(invOpt)
+        })
+      })
+    )
+
   static readonly makeMemory = (opts?: {
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
@@ -545,17 +681,7 @@ export class GitHubConnectionStore extends Context.Service<
     readonly legacyEncryptionKey?: string | undefined
     readonly fetchImpl?: typeof fetch | undefined
   }): GitHubConnectionStoreApi => {
-    const byAccount = new Map<
-      string,
-      {
-        readonly tokenEnc: string
-        readonly keyVersion: string
-        readonly login: string
-        readonly name: string
-        readonly email: string
-        readonly scopes: ReadonlyArray<string>
-      }
-    >()
+    const lazy = createLazyMemoryEffuseDeps()
     const keyRing =
       opts?.keyRing ??
       makeProviderVaultKeyRing({
@@ -563,64 +689,17 @@ export class GitHubConnectionStore extends Context.Service<
         keys: { v1: opts?.encryptionKey || "oa-memory-github-enc-key" },
         ephemeral: !opts?.encryptionKey
       })
-    const legacyKey = opts?.legacyEncryptionKey ?? opts?.encryptionKey ?? "oa-memory-github-enc-key"
-    const helpers = makeOAuthHelpers({
-      clientId: opts?.clientId ?? "",
-      clientSecret: opts?.clientSecret ?? "",
+    const legacyKey =
+      opts?.legacyEncryptionKey ?? opts?.encryptionKey ?? "oa-memory-github-enc-key"
+    return GitHubConnectionStore.makeEffuseDb({
+      db: lazy.db,
+      blobRegistry: lazy.blobRegistry,
+      modeOverride: "memory",
+      clientId: opts?.clientId,
+      clientSecret: opts?.clientSecret,
+      keyRing,
+      legacyEncryptionKey: legacyKey,
       fetchImpl: opts?.fetchImpl
-    })
-
-    return GitHubConnectionStore.of({
-      mode: "memory",
-      ...helpers,
-      save: (account, input) =>
-        Effect.sync(() => {
-          const encrypted = encryptGitHubEnvelope(keyRing, account, {
-            token: input.token,
-            name: input.name,
-            email: input.email
-          })
-          byAccount.set(account, {
-            tokenEnc: encrypted.tokenEnc,
-            keyVersion: encrypted.keyVersion,
-            login: input.login,
-            name: input.name,
-            email: input.email,
-            scopes: [...input.scopes]
-          })
-        }),
-      get: (account) =>
-        Effect.sync(() => {
-          const row = byAccount.get(account)
-          if (!row) return null
-          const decoded = decryptGitHubEnvelope(
-            keyRing,
-            account,
-            row.tokenEnc,
-            row.keyVersion,
-            legacyKey
-          )
-          if (!decoded) return null
-          if (decoded.needsMigration) {
-            const migrated = encryptGitHubEnvelope(keyRing, account, decoded.envelope)
-            byAccount.set(account, {
-              ...row,
-              tokenEnc: migrated.tokenEnc,
-              keyVersion: migrated.keyVersion
-            })
-          }
-          return {
-            token: Redacted.make(decoded.envelope.token),
-            login: row.login,
-            name: decoded.envelope.name || row.name,
-            email: decoded.envelope.email || row.email,
-            scopes: [...row.scopes]
-          }
-        }),
-      remove: (account) =>
-        Effect.sync(() => {
-          byAccount.delete(account)
-        })
     })
   }
 
@@ -628,8 +707,9 @@ export class GitHubConnectionStore extends Context.Service<
     GitHubConnectionStore.makeMemory()
   )
 
+  /** @deprecated Legacy RPC shim retained for unmigrated mock tests (`EncryptionSecurityHardening.test.ts`). */
   static readonly makeConvex = (config: {
-    readonly client: ConvexAdminClientApi
+    readonly client: LegacyRpcClientLike
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
     readonly encryptionKey?: string | undefined
@@ -662,7 +742,7 @@ export class GitHubConnectionStore extends Context.Service<
       clientSecret: config.clientSecret ?? "",
       fetchImpl: config.fetchImpl
     })
-    const mapConvexErr = (err: ConvexAdminError) =>
+    const mapConvexErr = (err: LegacyRpcErrorLike) =>
       new GitHubConnectionError(err.message, err.status)
 
     return GitHubConnectionStore.of({
@@ -708,8 +788,7 @@ export class GitHubConnectionStore extends Context.Service<
             if (!decoded) return Effect.succeed(null)
             const login = statusDoc?.login ?? ""
             const scopes = statusDoc ? [...statusDoc.scopes] : []
-            const resolvedName =
-              decoded.envelope.name || login || "OpenAgents User"
+            const resolvedName = decoded.envelope.name || login || "OpenAgents User"
             const resolvedEmail =
               decoded.envelope.email || (login ? `${login}@users.noreply.github.com` : "")
             const result: StoredGitHubConnection = {
@@ -739,7 +818,7 @@ export class GitHubConnectionStore extends Context.Service<
               })
               .pipe(
                 Effect.as(result),
-                Effect.catch(() => Effect.succeed(result))
+                Effect.orElseSucceed(() => result)
               )
           })
         ),
@@ -750,8 +829,9 @@ export class GitHubConnectionStore extends Context.Service<
     })
   }
 
+  /** @deprecated Legacy RPC layer shim; production uses `layerEffuseDb` / `layerFromEnv`. */
   static readonly layerConvex = (
-    config: ConvexAdminClientConfig & {
+    config: LegacyRpcConfigLike & {
       readonly clientId?: string | undefined
       readonly clientSecret?: string | undefined
       readonly encryptionKey?: string | undefined
@@ -762,7 +842,7 @@ export class GitHubConnectionStore extends Context.Service<
   ): Layer.Layer<GitHubConnectionStore> =>
     Layer.sync(GitHubConnectionStore, () =>
       GitHubConnectionStore.makeConvex({
-        client: ConvexAdminClient.make(config),
+        client: makeStructuralHttpRpcClient(config),
         clientId: config.clientId,
         clientSecret: config.clientSecret,
         encryptionKey: config.encryptionKey,
@@ -773,17 +853,18 @@ export class GitHubConnectionStore extends Context.Service<
       })
     )
 
-  static readonly layerFromEnv = Layer.unwrap(
-    Effect.sync(() => {
+  static readonly layerFromEnv = Layer.effect(
+    GitHubConnectionStore,
+    Effect.gen(function* () {
       const cfg = parseGitHubEnvConfig()
-      const convex = resolveConvexAdminEnv()
-      if (convex !== null) {
-        return GitHubConnectionStore.layerConvex({
-          ...convex,
-          ...cfg
-        })
-      }
-      return Layer.succeed(GitHubConnectionStore, GitHubConnectionStore.makeMemory(cfg))
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
+      return GitHubConnectionStore.makeEffuseDb({
+        db: resolved.db,
+        blobRegistry: resolved.blobRegistry,
+        liveQueryInvalidator: resolved.liveQueryInvalidator,
+        modeOverride: resolved.mode,
+        ...cfg
+      })
     })
   )
 }

@@ -1,19 +1,21 @@
 // Firm reason: 1 (Zero-install RFC 8628-compatible browser-approved agent device authorization and scoped oa_mcp1.* token management service #14514).
 import { createHash, randomBytes } from "node:crypto"
-import { Context, Data, Effect, Layer } from "effect"
+import { type DbApi, type DbError } from "@openagentsinc/effuse/server"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
+import { Context, Data, Effect, Layer, Option } from "effect"
 import { Auth, type AuthPrincipal } from "./Auth.ts"
-import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
 import {
   EncryptionKeyService,
   type EncryptionKeyServiceApi
 } from "./crypto/EncryptionKeyService.ts"
 import { resolveMcpSigningSecret, signMcpAccessToken } from "./crypto/McpTokenCodec.ts"
 import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
+import { makeAgentDeviceCodesRepo } from "./domains/d7-d8-agents-vaults-ops/d7AgentsRepo.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  type LegacyRpcClientLike,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import { SyncTokenService, type SyncTokenServiceApi } from "./SyncTokenService.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
@@ -112,7 +114,12 @@ export interface ApproveDeviceAuthInput {
 }
 
 export interface PollDeviceAuthResult {
-  readonly status: "approved" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token"
+  readonly status:
+    | "approved"
+    | "authorization_pending"
+    | "slow_down"
+    | "access_denied"
+    | "expired_token"
   readonly tokenResponse?: {
     readonly access_token: string
     readonly token_type: "Bearer"
@@ -155,7 +162,7 @@ export interface IssueDirectAgentTokenInput {
 }
 
 export interface AgentDeviceAuthServiceApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly startDeviceAuth: (
     input: StartDeviceAuthInput
   ) => Effect.Effect<StartDeviceAuthResult, AgentDeviceAuthError>
@@ -224,21 +231,15 @@ interface StoredDeviceRecord {
   readonly teamHint?: string | undefined
   readonly projectHint?: string | undefined
   readonly accessHint?: ConversationAccess | undefined
-  status: "pending" | "approved" | "denied" | "consumed" | "expired" | "revoked"
-  approvedByAccountId?: string | undefined
-  approvedTeamId?: string | undefined
-  approvedProjectId?: string | undefined
-  approvedDefaultAccess?: ConversationAccess | undefined
-  approvedScopes?: ReadonlyArray<string> | undefined
-  tokenSessionId?: string | undefined
-  encryptedToken?: string | undefined
-  tokenExpiresAtMs?: number | undefined
-  approvedAtMs?: number | undefined
-  consumedAtMs?: number | undefined
-  revokedAtMs?: number | undefined
-  lastPolledAtMs?: number | undefined
-  readonly createdMs: number
-  readonly expiresAtMs: number
+  readonly status: "pending" | "approved" | "denied" | "consumed" | "expired" | "revoked"
+  readonly approvedByAccountId?: string | undefined
+  readonly approvedTeamId?: string | undefined
+  readonly approvedProjectId?: string | undefined
+  readonly approvedDefaultAccess?: ConversationAccess | undefined
+  readonly approvedScopes?: ReadonlyArray<string> | undefined
+  readonly tokenSessionId?: string | undefined
+  readonly encryptedToken?: string | undefined
+  readonly tokenExpiresAtMs?: number | undefined
 }
 
 const resolveSigningSecret = resolveMcpSigningSecret
@@ -294,26 +295,31 @@ const decryptTransientToken = (
     .pipe(Effect.mapError((e) => new AgentDeviceAuthError(e.message, e.status, e.reason)))
 }
 
+const mapDbErr = (err: DbError): AgentDeviceAuthError =>
+  new AgentDeviceAuthError(err.message, 503, "db_error")
+
+export interface AgentDeviceAuthEffuseDeps {
+  readonly db: DbApi
+  readonly modeOverride?: "effuse" | "memory" | undefined
+  readonly sessionSecret: string
+  readonly syncTokens: SyncTokenServiceApi
+  readonly teamProjectStore: TeamProjectStoreApi
+  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+}
+
 export class AgentDeviceAuthService extends Context.Service<
   AgentDeviceAuthService,
   AgentDeviceAuthServiceApi
 >()("openagents/AgentDeviceAuthService") {
-  static readonly make = (deps: {
-    readonly sessionSecret: string
-    readonly syncTokens: SyncTokenServiceApi
-    readonly teamProjectStore: TeamProjectStoreApi
-    readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
-    readonly convexClient?: ConvexAdminClientApi | null | undefined
-  }): AgentDeviceAuthServiceApi => {
+  static readonly makeEffuseDb = (deps: AgentDeviceAuthEffuseDeps): AgentDeviceAuthServiceApi => {
     const secret = resolveSigningSecret(deps.sessionSecret)
-    const byHash = new Map<string, StoredDeviceRecord>()
-    const byUserCode = new Map<string, StoredDeviceRecord>()
+    const repo = makeAgentDeviceCodesRepo({ db: deps.db })
 
     const verifyTeamMembership = (
       accountId: string,
       teamId?: string | undefined
     ): Effect.Effect<string | undefined, AgentDeviceAuthError> =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const cleanTeam = teamId?.trim() ?? ""
         if (cleanTeam.length === 0) return undefined
         const team = yield* deps.teamProjectStore
@@ -367,14 +373,13 @@ export class AgentDeviceAuthService extends Context.Service<
     }
 
     return AgentDeviceAuthService.of({
-      mode: deps.convexClient ? "convex" : "memory",
+      mode: deps.modeOverride ?? "effuse",
 
       startDeviceAuth: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const now = input.nowMs ?? Date.now()
           const deviceCode = generateDeviceCode()
           const deviceCodeHash = hashDeviceCode(deviceCode)
-          const userCode = generateUserCode()
           const clientName = (input.clientName ?? "").trim().slice(0, 80) || "Local Coding Agent"
           const requestedScopes = normalizeScopes(input.requestedScopes)
           const teamHint = input.teamHint?.trim().slice(0, 120) || undefined
@@ -382,39 +387,23 @@ export class AgentDeviceAuthService extends Context.Service<
           const expiresAtMs = now + DEFAULT_DEVICE_TTL_SEC * 1000
           const cleanOrigin = input.origin.replace(/\/+$/, "")
 
-          if (deps.convexClient) {
-            yield* deps.convexClient
-              .mutation("agentDeviceAuth:createDeviceCodeInternal", {
+          let userCode = generateUserCode()
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const created = yield* repo
+              .createCode({
                 deviceCodeHash,
                 userCode,
                 clientName,
-                requestedScopes: [...requestedScopes],
-                ...(teamHint ? { teamHint } : {}),
-                ...(projectHint ? { projectHint } : {}),
-                ...(input.accessHint ? { accessHint: input.accessHint } : {}),
+                requestedScopes,
+                teamHint,
+                projectHint,
+                accessHint: input.accessHint,
                 createdMs: now,
                 expiresAtMs
               })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
-              )
-          } else {
-            const rec: StoredDeviceRecord = {
-              deviceCodeHash,
-              userCode,
-              clientName,
-              requestedScopes,
-              ...(teamHint ? { teamHint } : {}),
-              ...(projectHint ? { projectHint } : {}),
-              ...(input.accessHint ? { accessHint: input.accessHint } : {}),
-              status: "pending",
-              createdMs: now,
-              expiresAtMs
-            }
-            byHash.set(deviceCodeHash, rec)
-            byUserCode.set(userCode, rec)
+              .pipe(Effect.mapError(mapDbErr))
+            if (!created.collision) break
+            userCode = generateUserCode()
           }
 
           const teamQuery = teamHint ? `&team=${encodeURIComponent(teamHint)}` : ""
@@ -429,53 +418,413 @@ export class AgentDeviceAuthService extends Context.Service<
         }),
 
       lookupUserCode: (rawUserCode, nowMs = Date.now()) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const userCode = normalizeUserCode(rawUserCode)
           if (userCode.length < 4) {
             return { found: false, userCode }
           }
-          if (deps.convexClient) {
-            const doc = yield* deps.convexClient
-              .query<StoredDeviceRecord | null>("agentDeviceAuth:getDeviceCodeByUserCodeInternal", {
-                userCode
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
-              )
-            if (!doc) return { found: false, userCode }
-            return {
-              found: true,
-              userCode: doc.userCode,
-              status: nowMs >= doc.expiresAtMs && doc.status === "pending" ? "expired" : doc.status,
-              clientName: doc.clientName,
-              requestedScopes: doc.requestedScopes,
-              ...(doc.teamHint ? { teamHint: doc.teamHint } : {}),
-              ...(doc.projectHint ? { projectHint: doc.projectHint } : {}),
-              ...(doc.accessHint ? { accessHint: doc.accessHint } : {}),
-              expiresAtMs: doc.expiresAtMs,
-              expired: nowMs >= doc.expiresAtMs
-            }
-          }
-          const rec = byUserCode.get(userCode)
-          if (!rec) return { found: false, userCode }
+          const doc = yield* repo.getByUserCode(userCode, nowMs).pipe(Effect.mapError(mapDbErr))
+          if (!doc) return { found: false, userCode }
           return {
             found: true,
-            userCode: rec.userCode,
-            status: nowMs >= rec.expiresAtMs && rec.status === "pending" ? "expired" : rec.status,
-            clientName: rec.clientName,
-            requestedScopes: rec.requestedScopes,
-            ...(rec.teamHint ? { teamHint: rec.teamHint } : {}),
-            ...(rec.projectHint ? { projectHint: rec.projectHint } : {}),
-            ...(rec.accessHint ? { accessHint: rec.accessHint } : {}),
-            expiresAtMs: rec.expiresAtMs,
-            expired: nowMs >= rec.expiresAtMs
+            userCode: doc.userCode,
+            status: doc.status,
+            clientName: doc.clientName,
+            requestedScopes: doc.requestedScopes,
+            ...(doc.teamHint ? { teamHint: doc.teamHint } : {}),
+            ...(doc.projectHint ? { projectHint: doc.projectHint } : {}),
+            ...(doc.accessHint ? { accessHint: doc.accessHint } : {}),
+            expiresAtMs: doc.expiresAtMs,
+            expired: nowMs >= doc.expiresAtMs || doc.status === "expired"
           }
         }),
 
       approveDeviceAuth: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
+          const now = input.nowMs ?? Date.now()
+          const userCode = normalizeUserCode(input.userCode)
+          const verifiedTeamId = yield* verifyTeamMembership(
+            input.principal.accountId,
+            input.teamId
+          )
+          const cleanProjectId = input.projectId?.trim() || undefined
+          const scopes = normalizeScopes(input.scopes)
+          const ttlSec = clampTokenTtl(input.ttlSeconds)
+          const tokenExpiresAtMs = now + ttlSec * 1000
+          const defaultAccess: ConversationAccess =
+            input.defaultAccess ?? (verifiedTeamId ? "team" : "private")
+          const { tokenSessionId, accessToken } = mintScopedToken({
+            origin: input.origin,
+            principal: input.principal,
+            scopes,
+            ttlSeconds: ttlSec,
+            teamId: verifiedTeamId,
+            projectId: cleanProjectId,
+            defaultAccess,
+            nowMs: now
+          })
+          const encryptedToken = yield* encryptTransientToken(
+            deps.encryptionService,
+            input.principal.accountId,
+            tokenSessionId,
+            accessToken
+          )
+
+          const res = yield* repo
+            .approveByUserCode({
+              accountId: input.principal.accountId,
+              userCode,
+              approvedTeamId: verifiedTeamId,
+              approvedProjectId: cleanProjectId,
+              approvedDefaultAccess: defaultAccess,
+              approvedScopes: scopes,
+              tokenSessionId,
+              encryptedToken,
+              tokenExpiresAtMs,
+              nowMs: now
+            })
+            .pipe(Effect.mapError(mapDbErr))
+
+          if (res.status === "not_found") {
+            return yield* Effect.fail(
+              new AgentDeviceAuthError("Verification code not found.", 404, "not_found")
+            )
+          }
+          if (res.status === "expired") {
+            return yield* Effect.fail(
+              new AgentDeviceAuthError("Verification code has expired.", 409, "expired")
+            )
+          }
+          if (res.status === "already_processed") {
+            const st = res.currentStatus ?? "processed"
+            return yield* Effect.fail(
+              new AgentDeviceAuthError(
+                `Verification code was already ${st}.`,
+                409,
+                `already_${st}`
+              )
+            )
+          }
+
+          return {
+            ok: true as const,
+            userCode,
+            tokenSessionId,
+            ...(verifiedTeamId ? { approvedTeamId: verifiedTeamId } : {}),
+            approvedDefaultAccess: defaultAccess,
+            scopes,
+            expiresAtMs: tokenExpiresAtMs
+          }
+        }),
+
+      denyDeviceAuth: (accountId, rawUserCode, nowMs = Date.now()) =>
+        Effect.gen(function* () {
+          const userCode = normalizeUserCode(rawUserCode)
+          const res = yield* repo
+            .denyByUserCode({ accountId, userCode, nowMs })
+            .pipe(Effect.mapError(mapDbErr))
+          return { ok: res.status === "denied" }
+        }),
+
+      pollDeviceAuth: (origin, rawDeviceCode, nowMs = Date.now()) =>
+        Effect.gen(function* () {
+          const cleanCode = rawDeviceCode.trim()
+          if (cleanCode.length === 0) {
+            return yield* Effect.fail(
+              new AgentDeviceAuthError("device_code is required.", 400, "invalid_request")
+            )
+          }
+          const deviceCodeHash = hashDeviceCode(cleanCode)
+          const cleanOrigin = origin.replace(/\/+$/, "")
+
+          const polled = yield* repo
+            .pollByDeviceCodeHash(deviceCodeHash, nowMs, MIN_POLL_INTERVAL_MS)
+            .pipe(Effect.mapError(mapDbErr))
+
+          if (
+            polled.status === "not_found" ||
+            polled.status === "expired" ||
+            polled.status === "consumed" ||
+            polled.status === "revoked"
+          ) {
+            return { status: "expired_token" as const }
+          }
+          if (polled.status === "denied") {
+            return { status: "access_denied" as const }
+          }
+          if (polled.status === "pending") {
+            return { status: "authorization_pending" as const }
+          }
+          if (polled.status === "slow_down") {
+            return { status: "slow_down" as const }
+          }
+          if (polled.status !== "approved") {
+            return { status: "expired_token" as const }
+          }
+
+          const accessToken = yield* decryptTransientToken(
+            deps.encryptionService,
+            polled.accountId,
+            polled.tokenSessionId,
+            polled.encryptedToken
+          )
+          const expiresInSec = Math.max(
+            1,
+            Math.floor((polled.tokenExpiresAtMs - nowMs) / 1000)
+          )
+          return {
+            status: "approved" as const,
+            tokenResponse: {
+              access_token: accessToken,
+              token_type: "Bearer" as const,
+              expires_in: expiresInSec,
+              scope: polled.scopes.join(" "),
+              account_id: polled.accountId,
+              ...(polled.approvedTeamId ? { default_team_id: polled.approvedTeamId } : {}),
+              ...(polled.approvedProjectId ? { default_project_id: polled.approvedProjectId } : {}),
+              ...(polled.approvedDefaultAccess
+                ? { default_access: polled.approvedDefaultAccess }
+                : {}),
+              mcp_url: `${cleanOrigin}/mcp`,
+              mcp_gateway_url: `${cleanOrigin}/mcp/gateway`,
+              api_base_url: `${cleanOrigin}/api/v1`
+            }
+          }
+        }),
+
+      issueDirectToken: (input) =>
+        Effect.gen(function* () {
+          const now = input.nowMs ?? Date.now()
+          const verifiedTeamId = yield* verifyTeamMembership(
+            input.principal.accountId,
+            input.teamId
+          )
+          const cleanProjectId = input.projectId?.trim() || undefined
+          const scopes = normalizeScopes(input.scopes)
+          const ttlSec = clampTokenTtl(input.ttlSeconds)
+          const tokenExpiresAtMs = now + ttlSec * 1000
+          const defaultAccess: ConversationAccess =
+            input.defaultAccess ?? (verifiedTeamId ? "team" : "private")
+          const clientName = (input.clientName ?? "").trim().slice(0, 80) || "Scoped Agent Token"
+          const { tokenSessionId, accessToken, cleanOrigin } = mintScopedToken({
+            origin: input.origin,
+            principal: input.principal,
+            scopes,
+            ttlSeconds: ttlSec,
+            teamId: verifiedTeamId,
+            projectId: cleanProjectId,
+            defaultAccess,
+            nowMs: now
+          })
+          const syntheticHash = hashDeviceCode(`direct:${tokenSessionId}`)
+          const syntheticCode = `TOK-${tokenSessionId.slice(-4).toUpperCase()}`
+          yield* repo
+            .recordDirectToken({
+              deviceCodeHash: syntheticHash,
+              userCode: syntheticCode,
+              clientName,
+              approvedByAccountId: input.principal.accountId,
+              approvedTeamId: verifiedTeamId,
+              approvedProjectId: cleanProjectId,
+              approvedDefaultAccess: defaultAccess,
+              approvedScopes: scopes,
+              tokenSessionId,
+              tokenExpiresAtMs,
+              nowMs: now
+            })
+            .pipe(Effect.ignore)
+          return {
+            access_token: accessToken,
+            token_type: "Bearer" as const,
+            token_session_id: tokenSessionId,
+            expires_in: ttlSec,
+            expires_at_ms: tokenExpiresAtMs,
+            scope: scopes.join(" "),
+            ...(verifiedTeamId ? { default_team_id: verifiedTeamId } : {}),
+            ...(cleanProjectId ? { default_project_id: cleanProjectId } : {}),
+            default_access: defaultAccess,
+            mcp_url: `${cleanOrigin}/mcp`,
+            api_base_url: `${cleanOrigin}/api/v1`
+          }
+        }),
+
+      listTokens: (accountId, teamId) =>
+        repo.listTokensForAccount(accountId, teamId, 50).pipe(Effect.mapError(mapDbErr)),
+
+      revokeToken: (accountId, tokenSessionId, nowMs = Date.now()) =>
+        Effect.gen(function* () {
+          const cleanSid = tokenSessionId.trim()
+          if (cleanSid.length === 0) return { ok: false }
+          yield* deps.syncTokens.revokeSession(accountId, cleanSid).pipe(Effect.ignore)
+          yield* repo.revokeToken(accountId, cleanSid, nowMs).pipe(Effect.ignore)
+          return { ok: true }
+        })
+    })
+  }
+
+  static readonly make = (deps: {
+    readonly sessionSecret: string
+    readonly syncTokens: SyncTokenServiceApi
+    readonly teamProjectStore: TeamProjectStoreApi
+    readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+    readonly db?: DbApi | undefined
+    /** @deprecated Legacy RPC client shim; production uses `db` (`makeEffuseDb`). */
+    readonly convexClient?: LegacyRpcClientLike | null | undefined
+  }): AgentDeviceAuthServiceApi => {
+    if (deps.db) {
+      return AgentDeviceAuthService.makeEffuseDb({
+        db: deps.db,
+        modeOverride: "effuse",
+        sessionSecret: deps.sessionSecret,
+        syncTokens: deps.syncTokens,
+        teamProjectStore: deps.teamProjectStore,
+        encryptionService: deps.encryptionService
+      })
+    }
+
+    if (!deps.convexClient) {
+      const lazy = createLazyMemoryEffuseDeps()
+      return AgentDeviceAuthService.makeEffuseDb({
+        db: lazy.db,
+        modeOverride: "memory",
+        sessionSecret: deps.sessionSecret,
+        syncTokens: deps.syncTokens,
+        teamProjectStore: deps.teamProjectStore,
+        encryptionService: deps.encryptionService
+      })
+    }
+
+    const client = deps.convexClient
+    const secret = resolveSigningSecret(deps.sessionSecret)
+
+    const verifyTeamMembership = (
+      accountId: string,
+      teamId?: string | undefined
+    ): Effect.Effect<string | undefined, AgentDeviceAuthError> =>
+      Effect.gen(function* () {
+        const cleanTeam = teamId?.trim() ?? ""
+        if (cleanTeam.length === 0) return undefined
+        const team = yield* deps.teamProjectStore
+          .getTeam(accountId, cleanTeam)
+          .pipe(
+            Effect.mapError((e) => new AgentDeviceAuthError(e.message, e.status, "team_error"))
+          )
+        if (!team) {
+          return yield* Effect.fail(
+            new AgentDeviceAuthError("You are not a member of the selected team.", 403, "forbidden")
+          )
+        }
+        return team.team.id
+      })
+
+    const mintScopedToken = (params: {
+      readonly origin: string
+      readonly principal: AuthPrincipal
+      readonly scopes: ReadonlyArray<string>
+      readonly ttlSeconds: number
+      readonly teamId?: string | undefined
+      readonly projectId?: string | undefined
+      readonly defaultAccess?: ConversationAccess | undefined
+      readonly nowMs: number
+    }) => {
+      const cleanOrigin = params.origin.replace(/\/+$/, "")
+      const tokenSessionId = `ses_mcp_${randomBytes(16).toString("hex")}`
+      const accessToken = signMcpAccessToken(
+        {
+          accountId: params.principal.accountId,
+          kind: params.principal.kind,
+          label: params.principal.label,
+          ...(params.principal.email ? { email: params.principal.email } : {}),
+          sessionId: tokenSessionId,
+          aud: `${cleanOrigin}/mcp`,
+          audiences: [
+            `${cleanOrigin}/mcp`,
+            `${cleanOrigin}/mcp/gateway`,
+            `${cleanOrigin}/api/v1`
+          ],
+          ...(params.teamId ? { defaultTeamId: params.teamId } : {}),
+          ...(params.projectId ? { defaultProjectId: params.projectId } : {}),
+          ...(params.defaultAccess ? { defaultAccess: params.defaultAccess } : {}),
+          scopes: params.scopes,
+          ttlSeconds: params.ttlSeconds
+        },
+        secret,
+        params.nowMs
+      )
+      return { tokenSessionId, accessToken, cleanOrigin }
+    }
+
+    return AgentDeviceAuthService.of({
+      mode: "convex",
+      startDeviceAuth: (input) =>
+        Effect.gen(function* () {
+          const now = input.nowMs ?? Date.now()
+          const deviceCode = generateDeviceCode()
+          const deviceCodeHash = hashDeviceCode(deviceCode)
+          const userCode = generateUserCode()
+          const clientName = (input.clientName ?? "").trim().slice(0, 80) || "Local Coding Agent"
+          const requestedScopes = normalizeScopes(input.requestedScopes)
+          const teamHint = input.teamHint?.trim().slice(0, 120) || undefined
+          const projectHint = input.projectHint?.trim().slice(0, 120) || undefined
+          const expiresAtMs = now + DEFAULT_DEVICE_TTL_SEC * 1000
+          const cleanOrigin = input.origin.replace(/\/+$/, "")
+          yield* client
+            .mutation("agentDeviceAuth:createDeviceCodeInternal", {
+              deviceCodeHash,
+              userCode,
+              clientName,
+              requestedScopes: [...requestedScopes],
+              ...(teamHint ? { teamHint } : {}),
+              ...(projectHint ? { projectHint } : {}),
+              ...(input.accessHint ? { accessHint: input.accessHint } : {}),
+              createdMs: now,
+              expiresAtMs
+            })
+            .pipe(
+              Effect.mapError(
+                (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
+              )
+            )
+          const teamQuery = teamHint ? `&team=${encodeURIComponent(teamHint)}` : ""
+          return {
+            device_code: deviceCode,
+            user_code: userCode,
+            verification_uri: `${cleanOrigin}/activate`,
+            verification_uri_complete: `${cleanOrigin}/activate?code=${encodeURIComponent(userCode)}${teamQuery}`,
+            expires_in: DEFAULT_DEVICE_TTL_SEC,
+            interval: DEFAULT_POLL_INTERVAL_SEC
+          }
+        }),
+      lookupUserCode: (rawUserCode, nowMs = Date.now()) =>
+        Effect.gen(function* () {
+          const userCode = normalizeUserCode(rawUserCode)
+          if (userCode.length < 4) return { found: false, userCode }
+          const doc = yield* client
+            .query<(StoredDeviceRecord & { readonly expiresAtMs: number }) | null>(
+              "agentDeviceAuth:getDeviceCodeByUserCodeInternal",
+              { userCode }
+            )
+            .pipe(
+              Effect.mapError(
+                (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
+              )
+            )
+          if (!doc) return { found: false, userCode }
+          return {
+            found: true,
+            userCode: doc.userCode,
+            status: nowMs >= doc.expiresAtMs && doc.status === "pending" ? "expired" : doc.status,
+            clientName: doc.clientName,
+            requestedScopes: doc.requestedScopes,
+            ...(doc.teamHint ? { teamHint: doc.teamHint } : {}),
+            ...(doc.projectHint ? { projectHint: doc.projectHint } : {}),
+            ...(doc.accessHint ? { accessHint: doc.accessHint } : {}),
+            expiresAtMs: doc.expiresAtMs,
+            expired: nowMs >= doc.expiresAtMs
+          }
+        }),
+      approveDeviceAuth: (input) =>
+        Effect.gen(function* () {
           const now = input.nowMs ?? Date.now()
           const userCode = normalizeUserCode(input.userCode)
           const verifiedTeamId = yield* verifyTeamMembership(
@@ -504,13 +853,10 @@ export class AgentDeviceAuthService extends Context.Service<
             tokenSessionId,
             accessToken
           )
-
-          if (deps.convexClient) {
-            const res = yield* deps.convexClient
-              .mutation<{
-                readonly ok: boolean
-                readonly reason?: string | undefined
-              }>("agentDeviceAuth:approveDeviceCodeInternal", {
+          const res = yield* client
+            .mutation<{ readonly ok: boolean; readonly reason?: string | undefined }>(
+              "agentDeviceAuth:approveDeviceCodeInternal",
+              {
                 userCode,
                 approvedByAccountId: input.principal.accountId,
                 ...(verifiedTeamId ? { approvedTeamId: verifiedTeamId } : {}),
@@ -521,61 +867,24 @@ export class AgentDeviceAuthService extends Context.Service<
                 encryptedToken,
                 tokenExpiresAtMs,
                 nowMs: now
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
+              }
+            )
+            .pipe(
+              Effect.mapError(
+                (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
               )
-            if (!res.ok) {
-              const status =
-                res.reason === "not_found"
-                  ? 404
-                  : res.reason === "not_team_member"
-                    ? 403
-                    : 409
-              return yield* Effect.fail(
-                new AgentDeviceAuthError(
-                  `Device code cannot be approved (${res.reason ?? "invalid_state"}).`,
-                  status,
-                  res.reason ?? "invalid_state"
-                )
+            )
+          if (!res.ok) {
+            const status =
+              res.reason === "not_found" ? 404 : res.reason === "not_team_member" ? 403 : 409
+            return yield* Effect.fail(
+              new AgentDeviceAuthError(
+                `Device code cannot be approved (${res.reason ?? "invalid_state"}).`,
+                status,
+                res.reason ?? "invalid_state"
               )
-            }
-          } else {
-            const rec = byUserCode.get(userCode)
-            if (!rec) {
-              return yield* Effect.fail(
-                new AgentDeviceAuthError("Verification code not found.", 404, "not_found")
-              )
-            }
-            if (now >= rec.expiresAtMs || rec.status === "expired") {
-              rec.status = "expired"
-              return yield* Effect.fail(
-                new AgentDeviceAuthError("Verification code has expired.", 409, "expired")
-              )
-            }
-            if (rec.status !== "pending") {
-              return yield* Effect.fail(
-                new AgentDeviceAuthError(
-                  `Verification code was already ${rec.status}.`,
-                  409,
-                  `already_${rec.status}`
-                )
-              )
-            }
-            rec.status = "approved"
-            rec.approvedByAccountId = input.principal.accountId
-            rec.approvedTeamId = verifiedTeamId
-            rec.approvedProjectId = cleanProjectId
-            rec.approvedDefaultAccess = defaultAccess
-            rec.approvedScopes = [...scopes]
-            rec.tokenSessionId = tokenSessionId
-            rec.encryptedToken = encryptedToken
-            rec.tokenExpiresAtMs = tokenExpiresAtMs
-            rec.approvedAtMs = now
+            )
           }
-
           return {
             ok: true as const,
             userCode,
@@ -586,32 +895,18 @@ export class AgentDeviceAuthService extends Context.Service<
             expiresAtMs: tokenExpiresAtMs
           }
         }),
-
       denyDeviceAuth: (accountId, rawUserCode, nowMs = Date.now()) =>
-        Effect.gen(function*() {
-          const userCode = normalizeUserCode(rawUserCode)
-          if (deps.convexClient) {
-            return yield* deps.convexClient
-              .mutation<{ readonly ok: boolean }>("agentDeviceAuth:denyDeviceCodeInternal", {
-                userCode,
-                actorAccountId: accountId,
-                nowMs
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
-              )
-          }
-          const rec = byUserCode.get(userCode)
-          if (!rec || rec.status !== "pending") return { ok: false }
-          rec.status = "denied"
-          rec.approvedAtMs = nowMs
-          return { ok: true }
-        }),
-
+        client
+          .mutation<{ readonly ok: boolean }>("agentDeviceAuth:denyDeviceCodeInternal", {
+            userCode: normalizeUserCode(rawUserCode),
+            actorAccountId: accountId,
+            nowMs
+          })
+          .pipe(
+            Effect.mapError((e) => new AgentDeviceAuthError(e.message, e.status, "convex_error"))
+          ),
       pollDeviceAuth: (origin, rawDeviceCode, nowMs = Date.now()) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const cleanCode = rawDeviceCode.trim()
           if (cleanCode.length === 0) {
             return yield* Effect.fail(
@@ -620,115 +915,55 @@ export class AgentDeviceAuthService extends Context.Service<
           }
           const deviceCodeHash = hashDeviceCode(cleanCode)
           const cleanOrigin = origin.replace(/\/+$/, "")
-
-          if (deps.convexClient) {
-            const polled = yield* deps.convexClient
-              .mutation<{
-                readonly outcome:
-                  | "authorization_pending"
-                  | "approved"
-                  | "access_denied"
-                  | "expired_token"
-                  | "not_found"
-                  | "slow_down"
-                readonly doc: StoredDeviceRecord | null
-                readonly encryptedToken?: string | undefined
-              }>("agentDeviceAuth:pollDeviceCodeInternal", {
-                deviceCodeHash,
-                minIntervalMs: MIN_POLL_INTERVAL_MS,
-                nowMs
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
+          const polled = yield* client
+            .mutation<{
+              readonly outcome:
+                | "authorization_pending"
+                | "approved"
+                | "access_denied"
+                | "expired_token"
+                | "not_found"
+                | "slow_down"
+              readonly doc: StoredDeviceRecord | null
+              readonly encryptedToken?: string | undefined
+            }>("agentDeviceAuth:pollDeviceCodeInternal", {
+              deviceCodeHash,
+              minIntervalMs: MIN_POLL_INTERVAL_MS,
+              nowMs
+            })
+            .pipe(
+              Effect.mapError(
+                (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
               )
-            if (polled.outcome === "not_found" || polled.outcome === "expired_token") {
-              return { status: "expired_token" as const }
-            }
-            if (
-              polled.outcome === "authorization_pending" ||
-              polled.outcome === "slow_down" ||
-              polled.outcome === "access_denied"
-            ) {
-              return { status: polled.outcome }
-            }
-            if (!polled.doc || !polled.encryptedToken || !polled.doc.approvedByAccountId || !polled.doc.tokenSessionId) {
-              return { status: "expired_token" as const }
-            }
-            const accessToken = yield* decryptTransientToken(
-              deps.encryptionService,
-              polled.doc.approvedByAccountId,
-              polled.doc.tokenSessionId,
-              polled.encryptedToken
             )
-            const scopes = polled.doc.approvedScopes ?? polled.doc.requestedScopes
-            const expiresInSec = Math.max(
-              1,
-              Math.floor(((polled.doc.tokenExpiresAtMs ?? nowMs + 3600_000) - nowMs) / 1000)
-            )
-            return {
-              status: "approved" as const,
-              tokenResponse: {
-                access_token: accessToken,
-                token_type: "Bearer" as const,
-                expires_in: expiresInSec,
-                scope: scopes.join(" "),
-                account_id: polled.doc.approvedByAccountId,
-                ...(polled.doc.approvedTeamId
-                  ? { default_team_id: polled.doc.approvedTeamId }
-                  : {}),
-                ...(polled.doc.approvedProjectId
-                  ? { default_project_id: polled.doc.approvedProjectId }
-                  : {}),
-                ...(polled.doc.approvedDefaultAccess
-                  ? { default_access: polled.doc.approvedDefaultAccess }
-                  : {}),
-                mcp_url: `${cleanOrigin}/mcp`,
-                mcp_gateway_url: `${cleanOrigin}/mcp/gateway`,
-                api_base_url: `${cleanOrigin}/api/v1`
-              }
-            }
-          }
-
-          const rec = byHash.get(deviceCodeHash)
-          if (!rec) return { status: "expired_token" as const }
-          if ((rec.status === "pending" || rec.status === "approved") && nowMs >= rec.expiresAtMs) {
-            rec.status = "expired"
-            rec.encryptedToken = undefined
+          if (polled.outcome === "not_found" || polled.outcome === "expired_token") {
             return { status: "expired_token" as const }
           }
-          if (rec.status === "expired" || rec.status === "consumed" || rec.status === "revoked") {
-            return { status: "expired_token" as const }
+          if (
+            polled.outcome === "authorization_pending" ||
+            polled.outcome === "slow_down" ||
+            polled.outcome === "access_denied"
+          ) {
+            return { status: polled.outcome }
           }
-          if (rec.status === "denied") {
-            return { status: "access_denied" as const }
-          }
-          if (rec.status === "pending") {
-            const tooFast =
-              rec.lastPolledAtMs !== undefined &&
-              nowMs - rec.lastPolledAtMs < MIN_POLL_INTERVAL_MS
-            rec.lastPolledAtMs = nowMs
-            return { status: tooFast ? ("slow_down" as const) : ("authorization_pending" as const) }
-          }
-          const cipher = rec.encryptedToken
-          rec.status = "consumed"
-          rec.encryptedToken = undefined
-          rec.consumedAtMs = nowMs
-          rec.lastPolledAtMs = nowMs
-          if (!cipher || !rec.approvedByAccountId || !rec.tokenSessionId) {
+          if (
+            !polled.doc ||
+            !polled.encryptedToken ||
+            !polled.doc.approvedByAccountId ||
+            !polled.doc.tokenSessionId
+          ) {
             return { status: "expired_token" as const }
           }
           const accessToken = yield* decryptTransientToken(
             deps.encryptionService,
-            rec.approvedByAccountId,
-            rec.tokenSessionId,
-            cipher
+            polled.doc.approvedByAccountId,
+            polled.doc.tokenSessionId,
+            polled.encryptedToken
           )
-          const scopes = rec.approvedScopes ?? rec.requestedScopes
+          const scopes = polled.doc.approvedScopes ?? polled.doc.requestedScopes
           const expiresInSec = Math.max(
             1,
-            Math.floor(((rec.tokenExpiresAtMs ?? nowMs + 3600_000) - nowMs) / 1000)
+            Math.floor(((polled.doc.tokenExpiresAtMs ?? nowMs + 3600_000) - nowMs) / 1000)
           )
           return {
             status: "approved" as const,
@@ -737,11 +972,13 @@ export class AgentDeviceAuthService extends Context.Service<
               token_type: "Bearer" as const,
               expires_in: expiresInSec,
               scope: scopes.join(" "),
-              account_id: rec.approvedByAccountId,
-              ...(rec.approvedTeamId ? { default_team_id: rec.approvedTeamId } : {}),
-              ...(rec.approvedProjectId ? { default_project_id: rec.approvedProjectId } : {}),
-              ...(rec.approvedDefaultAccess
-                ? { default_access: rec.approvedDefaultAccess }
+              account_id: polled.doc.approvedByAccountId,
+              ...(polled.doc.approvedTeamId ? { default_team_id: polled.doc.approvedTeamId } : {}),
+              ...(polled.doc.approvedProjectId
+                ? { default_project_id: polled.doc.approvedProjectId }
+                : {}),
+              ...(polled.doc.approvedDefaultAccess
+                ? { default_access: polled.doc.approvedDefaultAccess }
                 : {}),
               mcp_url: `${cleanOrigin}/mcp`,
               mcp_gateway_url: `${cleanOrigin}/mcp/gateway`,
@@ -749,9 +986,8 @@ export class AgentDeviceAuthService extends Context.Service<
             }
           }
         }),
-
       issueDirectToken: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const now = input.nowMs ?? Date.now()
           const verifiedTeamId = yield* verifyTeamMembership(
             input.principal.accountId,
@@ -776,42 +1012,21 @@ export class AgentDeviceAuthService extends Context.Service<
           })
           const syntheticHash = hashDeviceCode(`direct:${tokenSessionId}`)
           const syntheticCode = `TOK-${tokenSessionId.slice(-4).toUpperCase()}`
-          if (deps.convexClient) {
-            yield* deps.convexClient
-              .mutation("agentDeviceAuth:recordIssuedAgentTokenInternal", {
-                deviceCodeHash: syntheticHash,
-                userCode: syntheticCode,
-                clientName,
-                approvedByAccountId: input.principal.accountId,
-                ...(verifiedTeamId ? { approvedTeamId: verifiedTeamId } : {}),
-                ...(cleanProjectId ? { approvedProjectId: cleanProjectId } : {}),
-                ...(defaultAccess ? { approvedDefaultAccess: defaultAccess } : {}),
-                approvedScopes: [...scopes],
-                tokenSessionId,
-                tokenExpiresAtMs,
-                nowMs: now
-              })
-              .pipe(Effect.catch(() => Effect.void))
-          } else {
-            byHash.set(syntheticHash, {
+          yield* client
+            .mutation("agentDeviceAuth:recordIssuedAgentTokenInternal", {
               deviceCodeHash: syntheticHash,
               userCode: syntheticCode,
               clientName,
-              requestedScopes: scopes,
-              status: "consumed",
               approvedByAccountId: input.principal.accountId,
-              approvedTeamId: verifiedTeamId,
-              approvedProjectId: cleanProjectId,
-              approvedDefaultAccess: defaultAccess,
-              approvedScopes: scopes,
+              ...(verifiedTeamId ? { approvedTeamId: verifiedTeamId } : {}),
+              ...(cleanProjectId ? { approvedProjectId: cleanProjectId } : {}),
+              ...(defaultAccess ? { approvedDefaultAccess: defaultAccess } : {}),
+              approvedScopes: [...scopes],
               tokenSessionId,
               tokenExpiresAtMs,
-              approvedAtMs: now,
-              consumedAtMs: now,
-              createdMs: now,
-              expiresAtMs: tokenExpiresAtMs
+              nowMs: now
             })
-          }
+            .pipe(Effect.ignore)
           return {
             access_token: accessToken,
             token_type: "Bearer" as const,
@@ -826,82 +1041,33 @@ export class AgentDeviceAuthService extends Context.Service<
             api_base_url: `${cleanOrigin}/api/v1`
           }
         }),
-
       listTokens: (accountId, teamId) =>
-        Effect.gen(function*() {
-          if (deps.convexClient) {
-            return yield* deps.convexClient
-              .query<ReadonlyArray<AgentTokenSummary>>(
-                "agentDeviceAuth:listAgentTokensByAccountInternal",
-                {
-                  accountId,
-                  ...(teamId && teamId.trim().length > 0 ? { teamId: teamId.trim() } : {}),
-                  limit: 50
-                }
-              )
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
-              )
-          }
-          const cleanTeam = teamId?.trim() ?? ""
-          return Array.from(byHash.values())
-            .filter(
-              (r) =>
-                r.approvedByAccountId === accountId &&
-                Boolean(r.tokenSessionId) &&
-                (cleanTeam.length === 0 || r.approvedTeamId === cleanTeam)
-            )
-            .sort((a, b) => b.createdMs - a.createdMs)
-            .map((r) => ({
-              tokenSessionId: r.tokenSessionId!,
-              clientName: r.clientName,
-              scopes: r.approvedScopes ?? r.requestedScopes,
-              ...(r.approvedTeamId ? { approvedTeamId: r.approvedTeamId } : {}),
-              ...(r.approvedProjectId ? { approvedProjectId: r.approvedProjectId } : {}),
-              ...(r.approvedDefaultAccess
-                ? { approvedDefaultAccess: r.approvedDefaultAccess }
-                : {}),
-              status: r.status,
-              createdMs: r.createdMs,
-              ...(r.approvedAtMs !== undefined ? { approvedAtMs: r.approvedAtMs } : {}),
-              ...(r.tokenExpiresAtMs !== undefined
-                ? { tokenExpiresAtMs: r.tokenExpiresAtMs }
-                : {}),
-              ...(r.revokedAtMs !== undefined ? { revokedAtMs: r.revokedAtMs } : {})
-            }))
-        }),
-
+        client
+          .query<ReadonlyArray<AgentTokenSummary>>(
+            "agentDeviceAuth:listAgentTokensByAccountInternal",
+            {
+              accountId,
+              ...(teamId && teamId.trim().length > 0 ? { teamId: teamId.trim() } : {}),
+              limit: 50
+            }
+          )
+          .pipe(
+            Effect.mapError((e) => new AgentDeviceAuthError(e.message, e.status, "convex_error"))
+          ),
       revokeToken: (accountId, tokenSessionId, nowMs = Date.now()) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const cleanSid = tokenSessionId.trim()
           if (cleanSid.length === 0) return { ok: false }
-          yield* deps.syncTokens
-            .revokeSession(accountId, cleanSid)
-            .pipe(Effect.catch(() => Effect.void))
-          if (deps.convexClient) {
-            return yield* deps.convexClient
-              .mutation<{ readonly ok: boolean }>("agentDeviceAuth:revokeAgentTokenInternal", {
-                accountId,
-                tokenSessionId: cleanSid,
-                nowMs
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentDeviceAuthError(e.message, e.status, "convex_error")
-                )
-              )
-          }
-          for (const rec of byHash.values()) {
-            if (rec.tokenSessionId === cleanSid && rec.approvedByAccountId === accountId) {
-              rec.status = "revoked"
-              rec.encryptedToken = undefined
-              rec.revokedAtMs = nowMs
-              return { ok: true }
-            }
-          }
-          return { ok: true }
+          yield* deps.syncTokens.revokeSession(accountId, cleanSid).pipe(Effect.ignore)
+          return yield* client
+            .mutation<{ readonly ok: boolean }>("agentDeviceAuth:revokeAgentTokenInternal", {
+              accountId,
+              tokenSessionId: cleanSid,
+              nowMs
+            })
+            .pipe(
+              Effect.mapError((e) => new AgentDeviceAuthError(e.message, e.status, "convex_error"))
+            )
         })
     })
   }
@@ -912,18 +1078,19 @@ export class AgentDeviceAuthService extends Context.Service<
     Auth | SyncTokenService | TeamProjectStore
   > = Layer.effect(
     AgentDeviceAuthService,
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const auth = yield* Auth
       const syncTokens = yield* SyncTokenService
       const teamProjectStore = yield* TeamProjectStore
       const encOpt = yield* Effect.serviceOption(EncryptionKeyService)
-      const convexEnv = resolveConvexAdminEnv()
-      return AgentDeviceAuthService.make({
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
+      return AgentDeviceAuthService.makeEffuseDb({
+        db: resolved.db,
+        modeOverride: resolved.mode,
         sessionSecret: auth.sessionSecret,
         syncTokens,
         teamProjectStore,
-        encryptionService: encOpt._tag === "Some" ? encOpt.value : null,
-        convexClient: convexEnv ? ConvexAdminClient.make(convexEnv) : null
+        encryptionService: Option.getOrNull(encOpt)
       })
     })
   )

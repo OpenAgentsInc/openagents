@@ -15,7 +15,7 @@ import {
   type RememberMemoryFactRequest,
   type ReviseMemoryFactRequest
 } from "@openagentsinc/shared/memory-ledger.ts"
-import type { ConvexAdminError } from "./ConvexAdminClient.ts"
+import type { LegacyRpcErrorLike } from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import type { EncryptionKeyServiceApi } from "./crypto/EncryptionKeyService.ts"
 import {
   isVaultCryptoV2Envelope,
@@ -249,7 +249,7 @@ export const pickOptionalProvenance = (input: {
     : {})
 })
 
-export const mapConvexMemoryError = (err: ConvexAdminError): MemoryLedgerStoreError => {
+export const mapConvexMemoryError = (err: LegacyRpcErrorLike): MemoryLedgerStoreError => {
   const data = err.errorData
   if (data !== null && typeof data === "object") {
     const rec = data as Record<string, unknown>

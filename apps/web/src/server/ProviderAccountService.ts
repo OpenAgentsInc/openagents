@@ -6,7 +6,8 @@ import {
   verify as cryptoVerify,
   type JsonWebKey
 } from "node:crypto"
-import { Data, Clock, Context, Effect, Layer, Redacted } from "effect"
+import { Db, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Data, Clock, Context, Effect, Layer, Option, Redacted } from "effect"
 import {
   defaultModelsForProvider,
   deriveExecutionScope,
@@ -31,12 +32,16 @@ import {
   type StartProviderOAuthResponse
 } from "@openagentsinc/shared/provider-accounts.ts"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+  createLazyMemoryEffuseDeps,
+  type EffuseDomainDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeProviderAccountsRepo,
+  makeStructuralHttpRpcClient,
+  type ProviderAccountsRepoError,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/index.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   decryptAndLazyRotateProviderSecret,
@@ -277,7 +282,7 @@ export interface ProviderAccountServiceConfig {
 }
 
 export interface ProviderAccountServiceApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly listAccounts: (
     accountId: string,
     opts?: {
@@ -536,11 +541,12 @@ const mapCryptoError = (err: unknown): ProviderAccountError => {
   )
 }
 
-const mapConvexError = (err: ConvexAdminError): ProviderAccountError => {
+const mapConvexError = (err: LegacyRpcErrorLike): ProviderAccountError => {
   const msg = err.message || "Provider account persistence error."
   const lower = msg.toLowerCase()
+  const status = err.status ?? 502
   if (
-    err.status === 403 ||
+    status === 403 ||
     lower.includes("forbidden") ||
     lower.includes("permission") ||
     lower.includes("only team owners")
@@ -550,7 +556,20 @@ const mapConvexError = (err: ConvexAdminError): ProviderAccountError => {
   if (lower.includes("invalid")) {
     return new ProviderAccountError(msg, 400, "invalid_input")
   }
-  return new ProviderAccountError(msg, err.status >= 400 ? err.status : 502, "persistence_error")
+  return new ProviderAccountError(msg, status >= 400 ? status : 502, "persistence_error")
+}
+
+const mapRepoError = (err: ProviderAccountsRepoError): ProviderAccountError => {
+  if (err.code === "forbidden") {
+    return new ProviderAccountError(err.message, 403, "forbidden")
+  }
+  if (err.code === "invalid_input") {
+    return new ProviderAccountError(err.message, 400, "invalid_input")
+  }
+  if (err.code === "not_found") {
+    return new ProviderAccountError(err.message, 404, "not_found")
+  }
+  return new ProviderAccountError(err.message, err.status >= 400 ? err.status : 500, "persistence_error")
 }
 
 // ---- OIDC Discovery & JWKS ID Token Verification ----
@@ -662,7 +681,7 @@ interface RefreshMutationOutcome {
 }
 
 interface ProviderVaultBackend {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly listAccounts: (
     accountId: string,
     teamId?: string
@@ -810,7 +829,7 @@ const normalizeConvexSecretDoc = (doc: Record<string, unknown>): StoredSecretRow
   updatedMs: typeof doc["updatedMs"] === "number" ? doc["updatedMs"] : 0
 })
 
-const makeConvexBackend = (client: ConvexAdminClientApi): ProviderVaultBackend => ({
+const makeConvexBackend = (client: LegacyRpcClientLike): ProviderVaultBackend => ({
   mode: "convex",
 
   listAccounts: (accountId, teamId) =>
@@ -1075,473 +1094,151 @@ const makeConvexBackend = (client: ConvexAdminClientApi): ProviderVaultBackend =
       )
 })
 
-const makeMemoryBackend = (): ProviderVaultBackend => {
-  const accounts = new Map<string, ProviderAccountPublic>()
-  const secrets = new Map<string, StoredSecretRow>()
-  const pendingOAuth = new Map<string, StoredSecretRow>()
+const makeEffuseBackend = (
+  effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined }
+): ProviderVaultBackend => {
+  const repo = makeProviderAccountsRepo(effuseDeps)
 
-  const canAccess = (accountId: string, doc: ProviderAccountPublic): boolean =>
-    doc.accountId === accountId
+  const toPublic = (
+    rec: ProviderAccountPublic & { readonly createdMs?: number | undefined }
+  ): ProviderAccountPublic => {
+    const { createdMs: _createdMs, ...pub } = rec
+    return pub
+  }
 
   return {
-    mode: "memory",
+    mode: effuseDeps.modeOverride ?? "effuse",
 
     listAccounts: (accountId, teamId) =>
-      Effect.sync(() => {
-        const cleanTeam = teamId?.trim() || ""
-        const out: Array<ProviderAccountPublic> = []
-        for (const doc of accounts.values()) {
-          if (cleanTeam.length > 0) {
-            if (doc.teamId === cleanTeam && doc.accountId === accountId) {
-              out.push(doc)
-            }
-          } else if (canAccess(accountId, doc)) {
-            out.push(doc)
-          }
-        }
-        return out.sort((a, b) => b.updatedMs - a.updatedMs)
-      }),
+      repo.listAccounts(accountId, teamId).pipe(
+        Effect.map((rows) => rows.map(toPublic)),
+        Effect.mapError(mapRepoError)
+      ),
 
     getAccount: (accountId, providerAccountId) =>
-      Effect.sync(() => {
-        const doc = accounts.get(providerAccountId)
-        if (!doc || !canAccess(accountId, doc)) return null
-        return doc
-      }),
+      repo.getAccount(accountId, providerAccountId).pipe(
+        Effect.map((row) => (row ? toPublic(row) : null)),
+        Effect.mapError(mapRepoError)
+      ),
 
     upsertAccountWithSecret: (input) =>
-      Effect.sync(() => {
-        const cleanId = input.providerAccountId.trim()
-        if (
-          cleanId.length === 0 ||
-          cleanId.length > 160 ||
-          cleanId.startsWith("oauth_pending:") ||
-          cleanId === MANAGED_PROVIDER_ACCOUNT_ID
-        ) {
-          throw new ProviderAccountError("Invalid providerAccountId.", 400, "invalid_input")
-        }
-        const trimmedTeam = input.teamId?.trim() || undefined
-        const existing = accounts.get(cleanId)
-        if (existing && existing.accountId !== input.accountId) {
-          throw new ProviderAccountError(
-            "You do not have permission to modify this provider account.",
-            403,
-            "forbidden"
-          )
-        }
-        if (
-          existing &&
-          ((trimmedTeam !== undefined && existing.teamId !== trimmedTeam) ||
-            (input.teamId !== undefined &&
-              trimmedTeam === undefined &&
-              existing.teamId !== undefined))
-        ) {
-          throw new ProviderAccountError(
-            "You do not have permission to change team ownership of an existing provider account.",
-            403,
-            "forbidden"
-          )
-        }
-        const ownerAccountId = existing ? existing.accountId : input.accountId
-        const effectiveTeamId = existing ? existing.teamId : trimmedTeam
-        const enforcedScope =
-          input.authKind === "local_cli_discovered" ? "local_only" : input.executionScope
-        const cleanLabel = sanitizeProviderShortText(input.label, 96) || input.provider
-        const cleanIdentity = sanitizeProviderShortText(input.identitySummary, 160)
-        const cleanDetail =
-          input.statusDetail !== undefined
-            ? sanitizeProviderShortText(input.statusDetail, 240)
-            : undefined
-        const cleanModels = sanitizeProviderModels(input.availableModels)
-        const doc: ProviderAccountPublic = {
-          providerAccountId: cleanId,
-          accountId: ownerAccountId,
-          ...(effectiveTeamId !== undefined ? { teamId: effectiveTeamId } : {}),
-          provider: input.provider,
-          label: cleanLabel,
-          authKind: input.authKind,
-          ...(input.backend !== undefined ? { backend: input.backend } : {}),
-          executionScope: enforcedScope,
-          ...(input.desktopHostId !== undefined ? { desktopHostId: input.desktopHostId } : {}),
-          identitySummary: cleanIdentity,
-          availableModels: cleanModels,
-          status: input.status,
-          ...(cleanDetail !== undefined ? { statusDetail: cleanDetail } : {}),
-          ...(input.resetAtMs !== undefined ? { resetAtMs: input.resetAtMs } : {}),
-          updatedMs: input.nowMs
-        }
-        accounts.set(cleanId, doc)
-        secrets.set(cleanId, {
-          providerAccountId: cleanId,
-          accountId: ownerAccountId,
-          secretEnc: input.secretEnc,
-          keyVersion: input.keyVersion,
-          ...(input.expiresAtMs !== undefined ? { expiresAtMs: input.expiresAtMs } : {}),
-          updatedMs: input.nowMs
-        })
-        return doc
-      }).pipe(
-        Effect.catchDefect((err) =>
-          err instanceof ProviderAccountError
-            ? Effect.fail(err)
-            : Effect.fail(new ProviderAccountError(String(err), 500, "persistence_error"))
-        )
+      repo.upsertAccountWithSecret(input).pipe(
+        Effect.map(toPublic),
+        Effect.mapError(mapRepoError)
       ),
 
     upsertLocalDiscovered: (input) =>
-      Effect.sync(() => {
-        const cleanHost = input.desktopHostId.trim()
-        const hostTag = input.hostLabel ? sanitizeProviderShortText(input.hostLabel, 48) : undefined
-        const incomingIds = new Set<string>()
-        const saved: Array<ProviderAccountPublic> = []
-
-        for (const item of input.accounts) {
-          const id = item.providerAccountId.trim()
-          if (
-            id.startsWith("oauth_pending:") ||
-            id === MANAGED_PROVIDER_ACCOUNT_ID ||
-            id.length > 160
-          ) {
-            throw new ProviderAccountError(
-              "Invalid providerAccountId for local CLI discovery.",
-              400,
-              "invalid_input"
-            )
-          }
-          if (id.length < 3 || incomingIds.has(id)) continue
-          const existing = accounts.get(id)
-          if (
-            existing &&
-            (existing.accountId !== input.accountId ||
-              existing.authKind !== "local_cli_discovered" ||
-              existing.desktopHostId !== cleanHost)
-          ) {
-            continue
-          }
-          incomingIds.add(id)
-          const cleanLabel =
-            sanitizeProviderShortText(item.label, 96) ||
-            `${item.provider} (Local CLI${hostTag ? ` · ${hostTag}` : ""})`
-          const cleanIdentity =
-            sanitizeProviderShortText(item.identitySummary, 160) || "Local workstation CLI"
-          const cleanDetail = item.statusDetail
-            ? sanitizeProviderShortText(item.statusDetail, 240)
-            : undefined
-          const cleanModels = item.availableModels
-            ? sanitizeProviderModels(item.availableModels)
-            : [...defaultModelsForProvider(item.provider)]
-          const doc: ProviderAccountPublic = {
-            providerAccountId: id,
-            accountId: input.accountId,
-            provider: item.provider,
-            label: cleanLabel,
-            authKind: "local_cli_discovered",
-            executionScope: "local_only",
-            desktopHostId: cleanHost,
-            ...(hostTag ? { desktopHostLabel: hostTag } : {}),
-            identitySummary: cleanIdentity,
-            availableModels: cleanModels,
-            status: item.status ?? "connected",
-            ...(cleanDetail !== undefined ? { statusDetail: cleanDetail } : {}),
-            updatedMs: input.nowMs
-          }
-          accounts.set(id, doc)
-          saved.push(doc)
-        }
-
-        for (const [id, doc] of accounts.entries()) {
-          if (
-            doc.accountId === input.accountId &&
-            doc.desktopHostId === cleanHost &&
-            doc.authKind === "local_cli_discovered" &&
-            !incomingIds.has(id)
-          ) {
-            accounts.delete(id)
-          }
-        }
-
-        return saved.sort((a, b) => b.updatedMs - a.updatedMs)
-      }).pipe(
-        Effect.catchDefect((err) =>
-          err instanceof ProviderAccountError
-            ? Effect.fail(err)
-            : Effect.fail(new ProviderAccountError(String(err), 500, "persistence_error"))
-        )
+      repo.upsertLocalDiscovered(input).pipe(
+        Effect.map((rows) => rows.map(toPublic)),
+        Effect.mapError(mapRepoError)
       ),
 
     getSecret: (accountId, providerAccountId) =>
-      Effect.sync(() => {
-        if (providerAccountId.startsWith("oauth_pending:")) return null
-        const doc = accounts.get(providerAccountId)
-        if (!doc || !canAccess(accountId, doc)) return null
-        const secret = secrets.get(providerAccountId)
-        if (!secret || secret.accountId !== doc.accountId) return null
-        return { account: doc, secret }
-      }),
+      repo.getSecret(accountId, providerAccountId).pipe(
+        Effect.map((res) =>
+          res
+            ? {
+                account: toPublic(res.account),
+                secret: {
+                  providerAccountId,
+                  accountId: res.secret.accountId,
+                  secretEnc: res.secret.secretEnc,
+                  keyVersion: res.secret.keyVersion,
+                  ...(res.secret.expiresAtMs !== undefined
+                    ? { expiresAtMs: res.secret.expiresAtMs }
+                    : {}),
+                  ...(res.secret.refreshLockUntilMs !== undefined
+                    ? { refreshLockUntilMs: res.secret.refreshLockUntilMs }
+                    : {}),
+                  updatedMs: res.secret.updatedMs
+                }
+              }
+            : null
+        ),
+        Effect.mapError(mapRepoError)
+      ),
 
     acquireRefreshLock: (input) =>
-      Effect.sync((): AcquireLockOutcome => {
-        const doc = accounts.get(input.providerAccountId)
-        if (!doc || !canAccess(input.accountId, doc)) {
+      repo.acquireRefreshLock(input).pipe(
+        Effect.map((res): AcquireLockOutcome => {
+          if (res.status === "acquired") {
+            return {
+              status: "acquired",
+              lockUntilMs: res.lockUntilMs,
+              account: toPublic(res.account),
+              secret: {
+                providerAccountId: input.providerAccountId,
+                accountId: res.secret.accountId,
+                secretEnc: res.secret.secretEnc,
+                keyVersion: res.secret.keyVersion,
+                ...(res.secret.expiresAtMs !== undefined
+                  ? { expiresAtMs: res.secret.expiresAtMs }
+                  : {}),
+                ...(res.secret.refreshLockUntilMs !== undefined
+                  ? { refreshLockUntilMs: res.secret.refreshLockUntilMs }
+                  : {}),
+                updatedMs: res.secret.updatedMs
+              }
+            }
+          }
+          if (res.status === "locked") {
+            return { status: "locked", lockUntilMs: res.lockUntilMs }
+          }
           return { status: "not_found" }
-        }
-        const secret = secrets.get(input.providerAccountId)
-        if (!secret) return { status: "not_found" }
-        if (
-          secret.refreshLockUntilMs !== undefined &&
-          secret.refreshLockUntilMs > input.nowMs
-        ) {
-          return { status: "locked", lockUntilMs: secret.refreshLockUntilMs }
-        }
-        const lockUntilMs = Math.max(
-          input.nowMs + input.lockTtlMs,
-          (secret.refreshLockUntilMs ?? 0) + 1
-        )
-        const updated: StoredSecretRow = {
-          ...secret,
-          refreshLockUntilMs: lockUntilMs
-        }
-        secrets.set(input.providerAccountId, updated)
-        return {
-          status: "acquired",
-          lockUntilMs,
-          secret: updated,
-          account: doc
-        }
-      }),
+        }),
+        Effect.mapError(mapRepoError)
+      ),
 
     completeRefresh: (input) =>
-      Effect.sync((): RefreshMutationOutcome => {
-        const doc = accounts.get(input.providerAccountId)
-        if (!doc || !canAccess(input.accountId, doc)) return { applied: false, account: null }
-        const existingSecret = secrets.get(input.providerAccountId)
-        if (
-          input.expectedLockUntilMs !== undefined &&
-          (!existingSecret || existingSecret.refreshLockUntilMs !== input.expectedLockUntilMs)
-        ) {
-          return { applied: false, account: doc }
-        }
-        secrets.set(input.providerAccountId, {
-          providerAccountId: input.providerAccountId,
-          accountId: doc.accountId,
-          secretEnc: input.secretEnc,
-          keyVersion: input.keyVersion,
-          ...(input.expiresAtMs !== undefined ? { expiresAtMs: input.expiresAtMs } : {}),
-          updatedMs: input.nowMs
-        })
-        const nextDetail =
-          input.clearStatusDetail === true
-            ? undefined
-            : input.statusDetail !== undefined
-              ? sanitizeProviderShortText(input.statusDetail, 240)
-              : doc.statusDetail
-        const nextResetAt =
-          input.clearResetAt === true
-            ? undefined
-            : input.resetAtMs !== undefined
-              ? input.resetAtMs
-              : doc.resetAtMs
-        const updated: ProviderAccountPublic = {
-          ...doc,
-          status: input.status,
-          ...(nextDetail !== undefined ? { statusDetail: nextDetail } : {}),
-          ...(nextResetAt !== undefined ? { resetAtMs: nextResetAt } : {}),
-          ...(input.availableModels !== undefined
-            ? { availableModels: sanitizeProviderModels(input.availableModels) }
-            : {}),
-          ...(input.identitySummary !== undefined
-            ? { identitySummary: sanitizeProviderShortText(input.identitySummary, 160) }
-            : {}),
-          updatedMs: input.nowMs
-        }
-        if (nextDetail === undefined) {
-          delete (updated as { statusDetail?: string }).statusDetail
-        }
-        if (nextResetAt === undefined) {
-          delete (updated as { resetAtMs?: number }).resetAtMs
-        }
-        accounts.set(input.providerAccountId, updated)
-        return { applied: true, account: updated }
-      }),
+      repo.completeRefresh(input).pipe(
+        Effect.map((res): RefreshMutationOutcome => ({
+          applied: res.applied,
+          account: res.account ? toPublic(res.account) : null
+        })),
+        Effect.mapError(mapRepoError)
+      ),
 
     releaseRefreshLock: (input) =>
-      Effect.sync((): RefreshMutationOutcome => {
-        const doc = accounts.get(input.providerAccountId)
-        if (!doc || !canAccess(input.accountId, doc)) return { applied: false, account: null }
-        const secret = secrets.get(input.providerAccountId)
-        if (
-          input.expectedLockUntilMs !== undefined &&
-          (!secret || secret.refreshLockUntilMs !== input.expectedLockUntilMs)
-        ) {
-          return { applied: false, account: doc }
-        }
-        if (secret) {
-          const nextSecret: StoredSecretRow = {
-            providerAccountId: secret.providerAccountId,
-            accountId: secret.accountId,
-            secretEnc: secret.secretEnc,
-            keyVersion: secret.keyVersion,
-            ...(secret.expiresAtMs !== undefined ? { expiresAtMs: secret.expiresAtMs } : {}),
-            updatedMs: secret.updatedMs
-          }
-          secrets.set(input.providerAccountId, nextSecret)
-        }
-        if (
-          input.status !== undefined ||
-          input.statusDetail !== undefined ||
-          input.clearStatusDetail === true ||
-          input.resetAtMs !== undefined ||
-          input.clearResetAt === true
-        ) {
-          const nextDetail =
-            input.clearStatusDetail === true
-              ? undefined
-              : input.statusDetail !== undefined
-                ? sanitizeProviderShortText(input.statusDetail, 240)
-                : doc.statusDetail
-          const nextResetAt =
-            input.clearResetAt === true
-              ? undefined
-              : input.resetAtMs !== undefined
-                ? input.resetAtMs
-                : doc.resetAtMs
-          const updated: ProviderAccountPublic = {
-            ...doc,
-            ...(input.status !== undefined ? { status: input.status } : {}),
-            ...(nextDetail !== undefined ? { statusDetail: nextDetail } : {}),
-            ...(nextResetAt !== undefined ? { resetAtMs: nextResetAt } : {}),
-            updatedMs: input.nowMs
-          }
-          if (nextDetail === undefined) {
-            delete (updated as { statusDetail?: string }).statusDetail
-          }
-          if (nextResetAt === undefined) {
-            delete (updated as { resetAtMs?: number }).resetAtMs
-          }
-          accounts.set(input.providerAccountId, updated)
-          return { applied: true, account: updated }
-        }
-        return { applied: true, account: doc }
-      }),
+      repo.releaseRefreshLock(input).pipe(
+        Effect.map((res): RefreshMutationOutcome => ({
+          applied: res.applied,
+          account: res.account ? toPublic(res.account) : null
+        })),
+        Effect.mapError(mapRepoError)
+      ),
 
     updateAccountMetadata: (input) =>
-      Effect.sync(() => {
-        const doc = accounts.get(input.providerAccountId)
-        if (!doc || !canAccess(input.accountId, doc)) return null
-        const nextDetail =
-          input.clearStatusDetail === true
-            ? undefined
-            : input.statusDetail !== undefined
-              ? sanitizeProviderShortText(input.statusDetail, 240)
-              : doc.statusDetail
-        const nextResetAt =
-          input.clearResetAt === true
-            ? undefined
-            : input.resetAtMs !== undefined
-              ? input.resetAtMs
-              : doc.resetAtMs
-        const updated: ProviderAccountPublic = {
-          ...doc,
-          ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(nextDetail !== undefined ? { statusDetail: nextDetail } : {}),
-          ...(nextResetAt !== undefined ? { resetAtMs: nextResetAt } : {}),
-          ...(input.availableModels !== undefined
-            ? { availableModels: sanitizeProviderModels(input.availableModels) }
-            : {}),
-          ...(input.label !== undefined
-            ? { label: sanitizeProviderShortText(input.label, 96) || doc.label }
-            : {}),
-          ...(input.identitySummary !== undefined
-            ? { identitySummary: sanitizeProviderShortText(input.identitySummary, 160) }
-            : {}),
-          updatedMs: input.nowMs
-        }
-        if (nextDetail === undefined) {
-          delete (updated as { statusDetail?: string }).statusDetail
-        }
-        if (nextResetAt === undefined) {
-          delete (updated as { resetAtMs?: number }).resetAtMs
-        }
-        accounts.set(input.providerAccountId, updated)
-        return updated
-      }),
+      repo.updateAccountMetadata(input).pipe(
+        Effect.map((row) => (row ? toPublic(row) : null)),
+        Effect.mapError(mapRepoError)
+      ),
 
     deleteAccount: (accountId, providerAccountId) =>
-      Effect.sync((): DeleteAccountOutcome => {
-        const doc = accounts.get(providerAccountId)
-        if (!doc) return { deleted: false }
-        if (!canAccess(accountId, doc)) {
-          throw new ProviderAccountError(
-            "You do not have permission to disconnect this provider account.",
-            403,
-            "forbidden"
-          )
-        }
-        const secret = secrets.get(providerAccountId)
-        accounts.delete(providerAccountId)
-        secrets.delete(providerAccountId)
-        return {
-          deleted: true,
-          ...(secret
+      repo.deleteAccount(accountId, providerAccountId).pipe(
+        Effect.map((res): DeleteAccountOutcome => ({
+          deleted: res.deleted,
+          ...(res.secret
             ? {
                 deletedSecret: {
-                  accountId: secret.accountId,
-                  providerAccountId: secret.providerAccountId,
-                  secretEnc: secret.secretEnc,
-                  keyVersion: secret.keyVersion
+                  accountId: res.secret.accountId,
+                  providerAccountId,
+                  secretEnc: res.secret.secretEnc,
+                  keyVersion: res.secret.keyVersion
                 }
               }
             : {})
-        }
-      }).pipe(
-        Effect.catchDefect((err) =>
-          err instanceof ProviderAccountError
-            ? Effect.fail(err)
-            : Effect.fail(new ProviderAccountError(String(err), 500, "persistence_error"))
-        )
+        })),
+        Effect.mapError(mapRepoError)
       ),
 
     savePendingOAuth: (input) =>
-      Effect.sync(() => {
-        const key = `oauth_pending:${input.flowId.trim()}`
-        pendingOAuth.set(key, {
-          providerAccountId: key,
-          accountId: input.accountId,
-          secretEnc: input.secretEnc,
-          keyVersion: input.keyVersion,
-          expiresAtMs: input.expiresAtMs,
-          updatedMs: input.nowMs
-        })
-      }),
+      repo.savePendingOAuth(input).pipe(Effect.mapError(mapRepoError)),
 
     getPendingOAuth: (input) =>
-      Effect.sync(() => {
-        const key = `oauth_pending:${input.flowId.trim()}`
-        const row = pendingOAuth.get(key)
-        if (!row) return null
-        if (input.accountId !== undefined && row.accountId !== input.accountId) {
-          return null
-        }
-        if (row.expiresAtMs !== undefined && row.expiresAtMs <= input.nowMs) {
-          return null
-        }
-        return row
-      }),
+      repo.getPendingOAuth(input).pipe(Effect.mapError(mapRepoError)),
 
     consumePendingOAuth: (input) =>
-      Effect.sync(() => {
-        const key = `oauth_pending:${input.flowId.trim()}`
-        const row = pendingOAuth.get(key)
-        if (!row) return null
-        if (input.accountId !== undefined && row.accountId !== input.accountId) {
-          return null
-        }
-        pendingOAuth.delete(key)
-        if (row.expiresAtMs !== undefined && row.expiresAtMs <= input.nowMs) {
-          return null
-        }
-        return row
-      })
+      repo.consumePendingOAuth(input).pipe(Effect.mapError(mapRepoError))
   }
 }
 
@@ -3521,12 +3218,36 @@ export class ProviderAccountService extends Context.Service<
   ProviderAccountService,
   ProviderAccountServiceApi
 >()("openagents/ProviderAccountService") {
+  static readonly makeEffuseDb = (
+    effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined },
+    config: ProviderAccountServiceConfig = {}
+  ): ProviderAccountServiceApi => buildService(makeEffuseBackend(effuseDeps), config)
+
+  static readonly layerEffuseDb = (
+    config: ProviderAccountServiceConfig = {}
+  ): Layer.Layer<ProviderAccountService, never, Db> =>
+    Layer.effect(
+      ProviderAccountService,
+      Effect.gen(function* () {
+        const db = yield* Db
+        const liveQueryInvalidator = Option.getOrUndefined(
+          yield* Effect.serviceOption(LiveQueryInvalidator)
+        )
+        return ProviderAccountService.makeEffuseDb({ db, liveQueryInvalidator }, config)
+      })
+    )
+
   static readonly makeMemory = (
     config: ProviderAccountServiceConfig = {}
-  ): ProviderAccountServiceApi => buildService(makeMemoryBackend(), config)
+  ): ProviderAccountServiceApi =>
+    ProviderAccountService.makeEffuseDb(
+      { ...createLazyMemoryEffuseDeps(), modeOverride: "memory" },
+      config
+    )
 
+  /** @deprecated Transitional RPC shim — use `ProviderAccountService.makeEffuseDb` */
   static readonly makeConvex = (
-    client: ConvexAdminClientApi,
+    client: LegacyRpcClientLike,
     config: ProviderAccountServiceConfig = {}
   ): ProviderAccountServiceApi => buildService(makeConvexBackend(client), config)
 
@@ -3535,22 +3256,27 @@ export class ProviderAccountService extends Context.Service<
   ): Layer.Layer<ProviderAccountService> =>
     Layer.sync(ProviderAccountService, () => ProviderAccountService.makeMemory(config))
 
+  /** @deprecated Transitional RPC shim — use `ProviderAccountService.layerEffuseDb` */
   static readonly layerConvex = (
-    convexConfig: ConvexAdminClientConfig,
+    convexConfig: LegacyRpcConfigLike,
     serviceConfig: ProviderAccountServiceConfig = {}
   ): Layer.Layer<ProviderAccountService> =>
     Layer.sync(ProviderAccountService, () =>
-      ProviderAccountService.makeConvex(ConvexAdminClient.make(convexConfig), serviceConfig)
+      ProviderAccountService.makeConvex(makeStructuralHttpRpcClient(convexConfig), serviceConfig)
     )
 
-  static readonly layerFromEnv: Layer.Layer<ProviderAccountService> = Layer.sync(
+  static readonly layerFromEnv: Layer.Layer<ProviderAccountService> = Layer.effect(
     ProviderAccountService,
-    () => {
-      const env = resolveConvexAdminEnv()
-      if (env !== null) {
-        return ProviderAccountService.makeConvex(ConvexAdminClient.make(env))
-      }
-      return ProviderAccountService.makeMemory()
-    }
+    Effect.gen(function* () {
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
+      const liveQueryInvalidator = Option.getOrUndefined(
+        yield* Effect.serviceOption(LiveQueryInvalidator)
+      )
+      return ProviderAccountService.makeEffuseDb({
+        db: resolved.db,
+        liveQueryInvalidator,
+        modeOverride: resolved.mode
+      })
+    })
   )
 }

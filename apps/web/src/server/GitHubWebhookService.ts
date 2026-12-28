@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
+import { Db } from "@openagentsinc/effuse/server"
 import { Data, Context, Effect, Layer } from "effect"
 import {
   DEFAULT_MAX_FIX_ITERATIONS_PER_PR,
@@ -11,12 +12,14 @@ import type {
   ThreadTriageState
 } from "@openagentsinc/shared/teams-projects.ts"
 import {
-  ConvexAdminClient,
-  resolveConvexAdminEnv,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError
-} from "./ConvexAdminClient.ts"
+  createLazyMemoryEffuseDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeStructuralHttpRpcClient,
+  makeWebhookStateRepo,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/index.ts"
 import { parseGitHubRepoSlug } from "./GitHubPrService.ts"
 
 export const DEFAULT_DELIVERY_DEDUPE_CAPACITY = 512
@@ -509,39 +512,26 @@ const normalizeOptionalMaxIterations = (maxIterations: number | undefined): numb
 const makeFixIterationKey = (repoSlug: string, prNumber: number): string =>
   `${repoSlug.trim().toLowerCase()}#${normalizePrNumber(prNumber)}`
 
-/**
- * Bounded LRU tracker recording consecutive automated CI-fix / review-fix
- * dispatches per `(repoSlug, prNumber)` so autonomous loops can never spin
- * past `maxFixIterationsPerPr` without escalating to `waiting_on_user`.
- */
+/** Bounded LRU tracker recording consecutive automated fix dispatches per PR. */
 export class PrFixIterationTracker {
   private readonly maxEntries: number
   private readonly counts = new Map<string, number>()
-
   constructor(maxEntries = DEFAULT_FIX_ITERATION_TRACKER_CAPACITY) {
     this.maxEntries = Math.max(1, Math.floor(maxEntries))
   }
-
-  get size(): number {
-    return this.counts.size
-  }
-
+  get size(): number { return this.counts.size }
   getCount(repoSlug: string, prNumber: number): number {
     const key = makeFixIterationKey(repoSlug, prNumber)
     const count = this.counts.get(key)
     if (count === undefined) return 0
-    this.counts.delete(key)
-    this.counts.set(key, count)
+    this.counts.delete(key); this.counts.set(key, count)
     return count
   }
-
   setCount(repoSlug: string, prNumber: number, nextCount: number): number {
     const key = makeFixIterationKey(repoSlug, prNumber)
     const normalized = Math.max(0, Math.floor(nextCount))
     this.counts.delete(key)
-    if (normalized === 0) {
-      return 0
-    }
+    if (normalized === 0) return 0
     this.counts.set(key, normalized)
     while (this.counts.size > this.maxEntries) {
       const oldest = this.counts.keys().next().value
@@ -550,15 +540,10 @@ export class PrFixIterationTracker {
     }
     return normalized
   }
-
   reset(repoSlug: string, prNumber: number): void {
-    const key = makeFixIterationKey(repoSlug, prNumber)
-    this.counts.delete(key)
+    this.counts.delete(makeFixIterationKey(repoSlug, prNumber))
   }
-
-  clear(): void {
-    this.counts.clear()
-  }
+  clear(): void { this.counts.clear() }
 }
 
 const defaultPrFixIterationTracker = new PrFixIterationTracker(
@@ -607,7 +592,7 @@ export interface TryIncrementPrFixIterationResult {
 }
 
 export interface GitHubWebhookStateStoreApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly claimDelivery: (
     deliveryId: string,
     options?: ClaimWebhookDeliveryOptions | undefined
@@ -634,43 +619,53 @@ export interface GitHubWebhookStateMemoryConfig {
   readonly deliveryTtlMs?: number | undefined
 }
 
+export interface GitHubWebhookStateEffuseConfig extends GitHubWebhookStateMemoryConfig {
+  readonly db: Db["Service"]
+  readonly modeOverride?: "effuse" | "memory" | undefined
+}
+
 export interface GitHubWebhookStateConvexConfig {
-  readonly client: ConvexAdminClientApi
+  readonly client: LegacyRpcClientLike
   readonly deliveryTtlMs?: number | undefined
 }
 
 const mapConvexWebhookStateError =
   (op: string) =>
-  (err: ConvexAdminError): GitHubWebhookStateError =>
-    new GitHubWebhookStateError(`Convex webhook state ${op} failed (${err.status})`, 503)
+  (err: LegacyRpcErrorLike): GitHubWebhookStateError =>
+    new GitHubWebhookStateError(`Convex webhook state ${op} failed (${err.status ?? 503})`, 503)
+
+const mapDbWebhookStateError =
+  (op: string) =>
+  (err: { readonly message: string }): GitHubWebhookStateError =>
+    new GitHubWebhookStateError(`Effuse webhook state ${op} failed: ${err.message}`, 503)
 
 /**
  * Durable control-plane store for GitHub webhook delivery deduplication and
- * per-PR CI auto-fix circuit-breaker counters. Automatically selects Convex
- * when `CONVEX_URL` + `CONVEX_DEPLOY_KEY` are configured, falling back cleanly
- * to bounded in-memory LRU state for local dev and unit tests.
+ * per-PR CI auto-fix circuit-breaker counters backed by Effuse `Db`
+ * (`webhook_deliveries` and `pr_fix_iterations`).
  */
 export class GitHubWebhookStateStore extends Context.Service<
   GitHubWebhookStateStore,
   GitHubWebhookStateStoreApi
 >()("openagents/GitHubWebhookStateStore") {
-  static readonly makeMemory = (
-    config?: GitHubWebhookStateMemoryConfig | undefined
+  static readonly makeEffuseDb = (
+    config: GitHubWebhookStateEffuseConfig
   ): GitHubWebhookStateStoreApi => {
-    const maxDeliveries = Math.max(
-      1,
-      Math.floor(config?.maxDeliveryEntries ?? DEFAULT_DELIVERY_DEDUPE_CAPACITY)
-    )
-    const defaultTtlMs = clampDeliveryTtlMs(config?.deliveryTtlMs, DEFAULT_WEBHOOK_DELIVERY_TTL_MS)
-    const deliveries = new Map<string, { readonly receivedMs: number; readonly expiresAtMs: number }>()
-    const tracker = new PrFixIterationTracker(
-      config?.maxFixIterationEntries ?? DEFAULT_FIX_ITERATION_TRACKER_CAPACITY
-    )
+    const repo = makeWebhookStateRepo({ db: config.db })
+    const defaultTtlMs = clampDeliveryTtlMs(config.deliveryTtlMs, DEFAULT_WEBHOOK_DELIVERY_TTL_MS)
+    const maxDeliveries =
+      config.maxDeliveryEntries !== undefined
+        ? Math.max(1, Math.floor(config.maxDeliveryEntries))
+        : undefined
+    const maxFixEntries =
+      config.maxFixIterationEntries !== undefined
+        ? Math.max(1, Math.floor(config.maxFixIterationEntries))
+        : undefined
 
     return GitHubWebhookStateStore.of({
-      mode: "memory",
+      mode: config.modeOverride ?? "effuse",
       claimDelivery: (deliveryId, options) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           const now = Date.now()
           const key = deliveryId.trim()
           if (key.length === 0) {
@@ -683,98 +678,102 @@ export class GitHubWebhookStateStore extends Context.Service<
             }
           }
           const ttlMs = clampDeliveryTtlMs(options?.ttlMs, defaultTtlMs)
-          const existing = deliveries.get(key)
-          if (existing !== undefined) {
-            if (existing.expiresAtMs > now) {
-              deliveries.delete(key)
-              deliveries.set(key, existing)
-              return {
-                claimed: false,
-                duplicate: true,
-                deliveryId: key,
-                receivedMs: existing.receivedMs,
-                expiresAtMs: existing.expiresAtMs
-              }
-            }
-            deliveries.delete(key)
-          }
-          const entry = { receivedMs: now, expiresAtMs: now + ttlMs }
-          deliveries.set(key, entry)
-          while (deliveries.size > maxDeliveries) {
-            const oldest = deliveries.keys().next().value
-            if (oldest === undefined) break
-            deliveries.delete(oldest)
-          }
-          return {
-            claimed: true,
-            duplicate: false,
+          return yield* repo.claimDelivery({
             deliveryId: key,
-            receivedMs: entry.receivedMs,
-            expiresAtMs: entry.expiresAtMs
-          }
-        }),
-      hasDelivery: (deliveryId) =>
-        Effect.sync(() => {
-          const key = deliveryId.trim()
-          if (key.length === 0) return false
-          const existing = deliveries.get(key)
-          if (existing === undefined) return false
-          if (existing.expiresAtMs <= Date.now()) {
-            deliveries.delete(key)
-            return false
-          }
-          return true
-        }),
-      tryIncrementPrFixIteration: (params) =>
-        Effect.sync(() => {
-          const normPrNumber = normalizePrNumber(params.prNumber)
-          const currentIterations = tracker.getCount(params.repoSlug, normPrNumber)
-          const budget = evaluateFixIterationBudget({
-            currentIterations,
-            maxFixIterationsPerPr: params.maxIterations
+            ...(options?.eventName !== undefined ? { eventName: options.eventName } : {}),
+            receivedMs: now,
+            expiresAtMs: now + ttlMs,
+            ...(maxDeliveries !== undefined ? { maxEntries: maxDeliveries } : {})
           })
-          if (!budget.allowed) {
-            return {
-              allowed: false,
-              currentIterations,
-              nextIteration: currentIterations,
-              limit: budget.limit
-            }
-          }
-          tracker.setCount(params.repoSlug, normPrNumber, budget.nextIteration)
-          return {
-            allowed: true,
-            currentIterations,
-            nextIteration: budget.nextIteration,
-            limit: budget.limit
-          }
-        }),
-      getPrFixIteration: (repoSlug, prNumber) =>
-        Effect.sync(() => tracker.getCount(repoSlug, normalizePrNumber(prNumber))),
-      resetPrFixIteration: (repoSlug, prNumber) =>
-        Effect.sync(() => {
-          tracker.reset(repoSlug, normalizePrNumber(prNumber))
+        }).pipe(Effect.mapError(mapDbWebhookStateError("claimDelivery"))),
+      hasDelivery: (deliveryId) => {
+        const key = deliveryId.trim()
+        if (key.length === 0) return Effect.succeed(false)
+        return repo
+          .hasDelivery(key, Date.now())
+          .pipe(Effect.mapError(mapDbWebhookStateError("hasDelivery")))
+      },
+      tryIncrementPrFixIteration: (params) => {
+        const normSlug = params.repoSlug.trim().toLowerCase()
+        const normPrNumber = normalizePrNumber(params.prNumber)
+        const budgetProbe = evaluateFixIterationBudget({
+          currentIterations: 0,
+          maxFixIterationsPerPr: params.maxIterations
         })
+        if (budgetProbe.limit === 0) {
+          return repo
+            .getPrFixIteration(normSlug, normPrNumber)
+            .pipe(
+              Effect.map((currentIterations) => ({
+                allowed: false,
+                currentIterations,
+                nextIteration: currentIterations,
+                limit: 0
+              })),
+              Effect.mapError(mapDbWebhookStateError("tryIncrementPrFixIteration"))
+            )
+        }
+        return repo
+          .tryIncrementPrFixIteration({
+            normalizedSlug: normSlug,
+            prNumber: normPrNumber,
+            limit: budgetProbe.limit,
+            ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
+            ...(params.reason !== undefined ? { reason: params.reason } : {}),
+            nowMs: Date.now(),
+            ...(maxFixEntries !== undefined ? { maxEntries: maxFixEntries } : {})
+          })
+          .pipe(Effect.mapError(mapDbWebhookStateError("tryIncrementPrFixIteration")))
+      },
+      getPrFixIteration: (repoSlug, prNumber) =>
+        repo
+          .getPrFixIteration(repoSlug.trim().toLowerCase(), normalizePrNumber(prNumber))
+          .pipe(Effect.mapError(mapDbWebhookStateError("getPrFixIteration"))),
+      resetPrFixIteration: (repoSlug, prNumber) =>
+        repo
+          .resetPrFixIteration(repoSlug.trim().toLowerCase(), normalizePrNumber(prNumber))
+          .pipe(
+            Effect.asVoid,
+            Effect.mapError(mapDbWebhookStateError("resetPrFixIteration"))
+          )
     })
   }
 
-  static readonly makeConvex = (
-    config: GitHubWebhookStateConvexConfig
-  ): GitHubWebhookStateStoreApi => {
-    const { client } = config
-    const defaultTtlMs = normalizeOptionalDeliveryTtlMs(config.deliveryTtlMs)
+  static readonly layerEffuseDb = (
+    config?: GitHubWebhookStateMemoryConfig | undefined
+  ): Layer.Layer<GitHubWebhookStateStore, never, Db> =>
+    Layer.effect(
+      GitHubWebhookStateStore,
+      Effect.map(Db, (db) => GitHubWebhookStateStore.makeEffuseDb({ db, ...config }))
+    )
 
+  static readonly makeMemory = (
+    config?: GitHubWebhookStateMemoryConfig | undefined
+  ): GitHubWebhookStateStoreApi =>
+    GitHubWebhookStateStore.makeEffuseDb({
+      db: createLazyMemoryEffuseDeps().db,
+      modeOverride: "memory",
+      maxDeliveryEntries: config?.maxDeliveryEntries ?? DEFAULT_DELIVERY_DEDUPE_CAPACITY,
+      maxFixIterationEntries:
+        config?.maxFixIterationEntries ?? DEFAULT_FIX_ITERATION_TRACKER_CAPACITY,
+      ...(config?.deliveryTtlMs !== undefined ? { deliveryTtlMs: config.deliveryTtlMs } : {})
+    })
+
+  /** @deprecated Transitional RPC shim — use `GitHubWebhookStateStore.makeEffuseDb` */
+  static readonly makeConvex = ({
+    client,
+    deliveryTtlMs
+  }: GitHubWebhookStateConvexConfig): GitHubWebhookStateStoreApi => {
+    const defaultTtlMs = normalizeOptionalDeliveryTtlMs(deliveryTtlMs)
     return GitHubWebhookStateStore.of({
       mode: "convex",
       claimDelivery: (deliveryId, options) => {
-        // Sanitize optional float64 on client side before HTTP JSON.stringify (NaN/Infinity -> null would fail Convex validator)
-        const effectiveTtlMs =
-          normalizeOptionalDeliveryTtlMs(options?.ttlMs) ?? defaultTtlMs
+        const ttlMs = normalizeOptionalDeliveryTtlMs(options?.ttlMs) ?? defaultTtlMs
         return client
           .mutation<ClaimWebhookDeliveryResult>("webhookState:claimDeliveryInternal", {
             deliveryId,
             ...(options?.eventName !== undefined ? { eventName: options.eventName } : {}),
-            ...(effectiveTtlMs !== undefined ? { ttlMs: effectiveTtlMs } : {})
+            ...(ttlMs !== undefined ? { ttlMs } : {})
           })
           .pipe(Effect.mapError(mapConvexWebhookStateError("claimDelivery")))
       },
@@ -783,17 +782,14 @@ export class GitHubWebhookStateStore extends Context.Service<
           .query<boolean>("webhookState:hasDeliveryInternal", { deliveryId })
           .pipe(Effect.mapError(mapConvexWebhookStateError("hasDelivery"))),
       tryIncrementPrFixIteration: (params) => {
-        const cleanPrNumber = normalizePrNumber(params.prNumber)
-        const cleanMaxIterations = normalizeOptionalMaxIterations(params.maxIterations)
+        const maxIterations = normalizeOptionalMaxIterations(params.maxIterations)
         return client
           .mutation<TryIncrementPrFixIterationResult>(
             "webhookState:tryIncrementPrFixIterationInternal",
             {
               repoSlug: params.repoSlug,
-              prNumber: cleanPrNumber,
-              ...(cleanMaxIterations !== undefined
-                ? { maxIterations: cleanMaxIterations }
-                : {}),
+              prNumber: normalizePrNumber(params.prNumber),
+              ...(maxIterations !== undefined ? { maxIterations } : {}),
               ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
               ...(params.reason !== undefined ? { reason: params.reason } : {})
             }
@@ -802,24 +798,21 @@ export class GitHubWebhookStateStore extends Context.Service<
       },
       getPrFixIteration: (repoSlug, prNumber) =>
         client
-          .query<{ readonly iterations: number; readonly updatedMs: number | null }>(
-            "webhookState:getPrFixIterationInternal",
-            { repoSlug, prNumber: normalizePrNumber(prNumber) }
-          )
-          .pipe(
-            Effect.map((res) => res.iterations),
-            Effect.mapError(mapConvexWebhookStateError("getPrFixIteration"))
-          ),
-      resetPrFixIteration: (repoSlug, prNumber) =>
-        client
-          .mutation<{ readonly reset: boolean }>("webhookState:resetPrFixIterationInternal", {
+          .query<{ readonly iterations: number }>("webhookState:getPrFixIterationInternal", {
             repoSlug,
             prNumber: normalizePrNumber(prNumber)
           })
           .pipe(
-            Effect.asVoid,
-            Effect.mapError(mapConvexWebhookStateError("resetPrFixIteration"))
-          )
+            Effect.map((r) => r.iterations),
+            Effect.mapError(mapConvexWebhookStateError("getPrFixIteration"))
+          ),
+      resetPrFixIteration: (repoSlug, prNumber) =>
+        client
+          .mutation("webhookState:resetPrFixIterationInternal", {
+            repoSlug,
+            prNumber: normalizePrNumber(prNumber)
+          })
+          .pipe(Effect.asVoid, Effect.mapError(mapConvexWebhookStateError("resetPrFixIteration")))
     })
   }
 
@@ -828,23 +821,25 @@ export class GitHubWebhookStateStore extends Context.Service<
     () => GitHubWebhookStateStore.makeMemory()
   )
 
+  /** @deprecated Transitional RPC shim — use `GitHubWebhookStateStore.layerEffuseDb` */
   static readonly layerConvex = (
-    config: ConvexAdminClientConfig & { readonly deliveryTtlMs?: number | undefined }
+    config: LegacyRpcConfigLike & { readonly deliveryTtlMs?: number | undefined }
   ): Layer.Layer<GitHubWebhookStateStore> =>
     Layer.sync(GitHubWebhookStateStore, () =>
       GitHubWebhookStateStore.makeConvex({
-        client: ConvexAdminClient.make(config),
+        client: makeStructuralHttpRpcClient(config),
         deliveryTtlMs: config.deliveryTtlMs
       })
     )
 
-  static readonly layerFromEnv: Layer.Layer<GitHubWebhookStateStore> = Layer.unwrap(
-    Effect.sync(() => {
-      const convex = resolveConvexAdminEnv()
-      if (convex !== null) {
-        return GitHubWebhookStateStore.layerConvex(convex)
-      }
-      return GitHubWebhookStateStore.layerMemory
+  static readonly layerFromEnv: Layer.Layer<GitHubWebhookStateStore> = Layer.effect(
+    GitHubWebhookStateStore,
+    Effect.gen(function* () {
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
+      return GitHubWebhookStateStore.makeEffuseDb({
+        db: resolved.db,
+        modeOverride: resolved.mode
+      })
     })
   )
 }

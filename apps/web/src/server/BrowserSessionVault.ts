@@ -21,13 +21,20 @@ import {
 import type { BrowserApprovalCardMetadata } from "@openagentsinc/shared/browser-policy-schema.ts"
 import { UNMANAGED_POLICY_SUMMARY } from "@openagentsinc/shared/managed-policy.ts"
 import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
+import { Db, type DbError } from "@openagentsinc/effuse/server"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+  type BrowserSessionRowDoc,
+  makeBrowserSessionsRepo
+} from "./domains/d7-d8-agents-vaults-ops/d7VaultsAndWebhooksRepo.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  type EffuseDomainDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeStructuralHttpRpcClient,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import { ManagedPolicy, type ManagedPolicyApi } from "./ManagedPolicy.ts"
 import { workspaceBrowserCdpEnvConfig } from "./ServerEnvConfig.ts"
 import {
@@ -323,7 +330,7 @@ interface StoredBrowserSessionRow {
 }
 
 interface BrowserSessionBackend {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly listByAccount: (
     accountId: string
   ) => Effect.Effect<ReadonlyArray<BrowserSessionRecord>, BrowserSessionVaultError>
@@ -365,7 +372,7 @@ const toPublicRecord = (row: StoredBrowserSessionRow): BrowserSessionRecord => (
   ...(row.previewSessionId !== undefined ? { previewSessionId: row.previewSessionId } : {})
 })
 
-const mapConvexError = (err: ConvexAdminError): BrowserSessionVaultError => {
+const mapConvexError = (err: LegacyRpcErrorLike): BrowserSessionVaultError => {
   const msg = err.message || "Browser session vault persistence error."
   const lower = msg.toLowerCase()
   if (err.status === 403 || lower.includes("forbidden") || lower.includes("permission")) {
@@ -411,137 +418,125 @@ const normalizeConvexRawDoc = (doc: Record<string, unknown>): StoredBrowserSessi
   updatedAtMs: Number(doc["updatedAtMs"] ?? doc["lastUsedAtMs"] ?? 0)
 })
 
-const makeMemoryBackend = (): BrowserSessionBackend => {
-  const rows = new Map<string, StoredBrowserSessionRow>()
+const mapDbBrowserErr = (err: DbError): BrowserSessionVaultError =>
+  new BrowserSessionVaultError(err.message, 503, "persistence_error")
+
+const sqlDocToStoredRow = (doc: BrowserSessionRowDoc): StoredBrowserSessionRow => ({
+  sessionId: doc.sessionId,
+  accountId: doc.accountId,
+  origin: doc.origin,
+  label: doc.label,
+  status: doc.status,
+  storageMode: doc.storageMode,
+  hostKind: doc.hostKind,
+  grantedOrigins: [...doc.grantedOrigins],
+  ...(doc.previewSessionId !== undefined ? { previewSessionId: doc.previewSessionId } : {}),
+  cookieCount: doc.cookieCount,
+  ...(doc.ciphertextEnc !== undefined ? { ciphertextEnc: doc.ciphertextEnc } : {}),
+  ...(doc.keyVersion !== undefined ? { keyVersion: doc.keyVersion } : {}),
+  lastUsedAtMs: doc.lastUsedAtMs,
+  createdAtMs: doc.createdAtMs,
+  expiresAtMs: doc.expiresAtMs ?? null,
+  updatedAtMs: doc.updatedAtMs
+})
+
+const makeEffuseBackend = (
+  effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined }
+): BrowserSessionBackend => {
+  const repo = makeBrowserSessionsRepo(effuseDeps)
+  const q = effuseDeps.db.quoteIdent
+
+  const ensureNotOwnedByAnotherAccount = (
+    accountId: string,
+    sessionId: string,
+    forbiddenMessage: string
+  ): Effect.Effect<void, BrowserSessionVaultError> =>
+    effuseDeps.db
+      .query<Record<string, unknown>>(
+        `SELECT ${q("account_id")} FROM ${q("browser_sessions")} WHERE ${q("session_id")} = ? LIMIT 1`,
+        [sessionId]
+      )
+      .pipe(
+        Effect.mapError(mapDbBrowserErr),
+        Effect.flatMap((rows) => {
+          const owner = rows[0]?.["account_id"]
+          if (typeof owner === "string" && owner !== accountId) {
+            return Effect.fail(new BrowserSessionVaultError(forbiddenMessage, 403, "forbidden"))
+          }
+          return Effect.void
+        })
+      )
 
   return {
-    mode: "memory",
+    mode: effuseDeps.modeOverride ?? "effuse",
     listByAccount: (accountId) =>
-      Effect.sync(() => {
-        const out: Array<BrowserSessionRecord> = []
-        for (const row of rows.values()) {
-          if (row.accountId === accountId) {
-            out.push(toPublicRecord(row))
-          }
-        }
-        return out.sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs)
-      }),
+      repo.listByAccount(accountId).pipe(
+        Effect.map((rows) => rows.map((r) => toPublicRecord(sqlDocToStoredRow(r)))),
+        Effect.mapError(mapDbBrowserErr)
+      ),
     getByIdRaw: (accountId, sessionId) =>
-      Effect.sync(() => {
-        const found = rows.get(sessionId)
-        if (!found || found.accountId !== accountId) return null
-        return found
-      }),
+      repo.getByAccountAndSessionId(accountId, sessionId).pipe(
+        Effect.map((doc) => (doc ? sqlDocToStoredRow(doc) : null)),
+        Effect.mapError(mapDbBrowserErr)
+      ),
     upsertEncrypted: (row) =>
-      Effect.gen(function*() {
-        const existing = rows.get(row.sessionId)
-        if (existing && existing.accountId !== row.accountId) {
-          return yield* Effect.fail(
-            new BrowserSessionVaultError(
-              "You do not have permission to modify this browser session.",
-              403,
-              "forbidden"
-            )
-          )
-        }
-        const saved: StoredBrowserSessionRow =
-          row.status === "revoked"
-            ? {
-                sessionId: row.sessionId,
-                accountId: row.accountId,
-                origin: row.origin,
-                label: row.label,
-                status: "revoked",
-                storageMode: row.storageMode,
-                hostKind: row.hostKind,
-                grantedOrigins: [...row.grantedOrigins],
-                ...(row.previewSessionId !== undefined
-                  ? { previewSessionId: row.previewSessionId }
-                  : {}),
-                cookieCount: 0,
-                lastUsedAtMs: row.lastUsedAtMs,
-                createdAtMs: existing?.createdAtMs ?? row.createdAtMs,
-                expiresAtMs: row.expiresAtMs,
-                updatedAtMs: row.updatedAtMs
-              }
-            : {
-                ...row,
-                createdAtMs: existing?.createdAtMs ?? row.createdAtMs
-              }
-        rows.set(row.sessionId, saved)
-        return toPublicRecord(saved)
+      Effect.gen(function* () {
+        yield* ensureNotOwnedByAnotherAccount(
+          row.accountId,
+          row.sessionId,
+          "You do not have permission to modify this browser session."
+        )
+        const saved = yield* repo
+          .upsertEncrypted({
+            sessionId: row.sessionId,
+            accountId: row.accountId,
+            origin: row.origin,
+            label: row.label,
+            status: row.status,
+            storageMode: row.storageMode,
+            hostKind: row.hostKind,
+            grantedOrigins: row.grantedOrigins,
+            previewSessionId: row.previewSessionId,
+            cookieCount: row.status === "revoked" ? 0 : row.cookieCount,
+            ciphertextEnc: row.status === "revoked" ? undefined : row.ciphertextEnc,
+            keyVersion: row.status === "revoked" ? undefined : row.keyVersion,
+            expiresAtMs: row.expiresAtMs ?? undefined,
+            nowMs: row.updatedAtMs
+          })
+          .pipe(Effect.mapError(mapDbBrowserErr))
+        return toPublicRecord(sqlDocToStoredRow(saved))
       }),
     touchLastUsed: (accountId, sessionId, nowMs) =>
-      Effect.gen(function*() {
-        const existing = rows.get(sessionId)
-        if (!existing) return null
-        if (existing.accountId !== accountId) {
-          return yield* Effect.fail(
-            new BrowserSessionVaultError(
-              "You do not have permission to access this browser session.",
-              403,
-              "forbidden"
-            )
-          )
-        }
-        const updated: StoredBrowserSessionRow = {
-          ...existing,
-          lastUsedAtMs: nowMs,
-          updatedAtMs: nowMs
-        }
-        rows.set(sessionId, updated)
-        return toPublicRecord(updated)
+      Effect.gen(function* () {
+        yield* ensureNotOwnedByAnotherAccount(
+          accountId,
+          sessionId,
+          "You do not have permission to access this browser session."
+        )
+        yield* repo.touchLastUsed(accountId, sessionId, nowMs).pipe(Effect.mapError(mapDbBrowserErr))
+        const reloaded = yield* repo
+          .getByAccountAndSessionId(accountId, sessionId)
+          .pipe(Effect.mapError(mapDbBrowserErr))
+        return reloaded ? toPublicRecord(sqlDocToStoredRow(reloaded)) : null
       }),
     revoke: (accountId, sessionId, nowMs) =>
-      Effect.gen(function*() {
-        const existing = rows.get(sessionId)
-        if (!existing) return { revoked: false }
-        if (existing.accountId !== accountId) {
-          return yield* Effect.fail(
-            new BrowserSessionVaultError(
-              "You do not have permission to revoke this browser session.",
-              403,
-              "forbidden"
-            )
-          )
-        }
-        // Permanently erase ciphertextEnc and keyVersion!
-        const wiped: StoredBrowserSessionRow = {
-          sessionId: existing.sessionId,
-          accountId: existing.accountId,
-          origin: existing.origin,
-          label: existing.label,
-          status: "revoked",
-          storageMode: existing.storageMode,
-          hostKind: existing.hostKind,
-          grantedOrigins: [...existing.grantedOrigins],
-          ...(existing.previewSessionId !== undefined
-            ? { previewSessionId: existing.previewSessionId }
-            : {}),
-          cookieCount: 0,
-          lastUsedAtMs: existing.lastUsedAtMs,
-          createdAtMs: existing.createdAtMs,
-          expiresAtMs: existing.expiresAtMs,
-          updatedAtMs: nowMs
-        }
-        rows.set(sessionId, wiped)
-        return { revoked: true }
+      Effect.gen(function* () {
+        yield* ensureNotOwnedByAnotherAccount(
+          accountId,
+          sessionId,
+          "You do not have permission to revoke this browser session."
+        )
+        return yield* repo.revoke(accountId, sessionId, nowMs).pipe(Effect.mapError(mapDbBrowserErr))
       }),
     wipeAll: (accountId) =>
-      Effect.sync(() => {
-        let wipedCount = 0
-        for (const [id, row] of rows.entries()) {
-          if (row.accountId === accountId) {
-            rows.delete(id)
-            wipedCount += 1
-          }
-        }
-        return { wipedCount }
-      })
+      repo.wipeAllForAccount(accountId).pipe(
+        Effect.map((r) => ({ wipedCount: r.deletedCount })),
+        Effect.mapError(mapDbBrowserErr)
+      )
   }
 }
 
-const makeConvexBackend = (client: ConvexAdminClientApi): BrowserSessionBackend => ({
+const makeConvexBackend = (client: LegacyRpcClientLike): BrowserSessionBackend => ({
   mode: "convex",
   listByAccount: (accountId) =>
     client
@@ -690,7 +685,7 @@ export interface IssuedBrowserActionApproval {
 }
 
 export interface BrowserSessionVaultApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly allowLoopbackHttpsForTest?: boolean | undefined
   readonly policySummary: () => {
     readonly managed: boolean
@@ -1408,11 +1403,44 @@ export class BrowserSessionVault extends Context.Service<
   BrowserSessionVault,
   BrowserSessionVaultApi
 >()("openagents/BrowserSessionVault") {
-  static readonly makeMemory = (deps?: BrowserSessionVaultDeps): BrowserSessionVaultApi =>
-    buildVault(makeMemoryBackend(), deps)
+  static readonly makeEffuseDb = (
+    effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined },
+    deps?: BrowserSessionVaultDeps
+  ): BrowserSessionVaultApi => buildVault(makeEffuseBackend(effuseDeps), deps)
 
+  static readonly layerEffuseDb = (
+    deps?: BrowserSessionVaultDeps
+  ): Layer.Layer<BrowserSessionVault, never, Db> =>
+    Layer.effect(
+      BrowserSessionVault,
+      Effect.gen(function*() {
+        const db = yield* Db
+        const policyOpt = yield* Effect.serviceOption(ManagedPolicy)
+        return BrowserSessionVault.makeEffuseDb(
+          { db },
+          {
+            ...deps,
+            policy: deps?.policy ?? Option.getOrUndefined(policyOpt)
+          }
+        )
+      })
+    )
+
+  static readonly makeMemory = (deps?: BrowserSessionVaultDeps): BrowserSessionVaultApi => {
+    const lazy = createLazyMemoryEffuseDeps()
+    return BrowserSessionVault.makeEffuseDb(
+      {
+        db: lazy.db,
+        blobRegistry: lazy.blobRegistry,
+        modeOverride: "memory"
+      },
+      deps
+    )
+  }
+
+  /** @deprecated Legacy RPC shim; production uses `makeEffuseDb`. */
   static readonly makeConvex = (
-    client: ConvexAdminClientApi,
+    client: LegacyRpcClientLike,
     deps?: BrowserSessionVaultDeps
   ): BrowserSessionVaultApi => buildVault(makeConvexBackend(client), deps)
 
@@ -1428,17 +1456,19 @@ export class BrowserSessionVault extends Context.Service<
   ): Layer.Layer<BrowserSessionVault> =>
     Layer.sync(BrowserSessionVault, () => BrowserSessionVault.makeMemory(deps))
 
+  /** @deprecated Legacy RPC layer shim; production uses `layerEffuseDb` / `layerFromEnv`. */
   static readonly layerFromConvexConfig = (
-    config: ConvexAdminClientConfig,
+    config: LegacyRpcConfigLike,
     deps?: BrowserSessionVaultDeps
   ): Layer.Layer<BrowserSessionVault> =>
     Layer.sync(BrowserSessionVault, () =>
-      BrowserSessionVault.makeConvex(ConvexAdminClient.make(config), deps)
+      BrowserSessionVault.makeConvex(makeStructuralHttpRpcClient(config), deps)
     )
 
   static readonly layerFromEnv: Layer.Layer<BrowserSessionVault> = Layer.effect(
     BrowserSessionVault,
     Effect.gen(function*() {
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
       const policyOpt = yield* Effect.serviceOption(ManagedPolicy)
       const cdpCfg = yield* workspaceBrowserCdpEnvConfig.pipe(Effect.orDie)
       const deps: BrowserSessionVaultDeps = {
@@ -1446,11 +1476,15 @@ export class BrowserSessionVault extends Context.Service<
         ...(cdpCfg.allowLoopbackHttpsForTest ? { allowLoopbackHttpsForTest: true } : {}),
         ...(Option.isSome(policyOpt) ? { policy: policyOpt.value } : {})
       }
-      const convexEnv = resolveConvexAdminEnv()
-      if (convexEnv !== null) {
-        return BrowserSessionVault.makeConvex(ConvexAdminClient.make(convexEnv), deps)
-      }
-      return BrowserSessionVault.makeMemory(deps)
+      return BrowserSessionVault.makeEffuseDb(
+        {
+          db: resolved.db,
+          blobRegistry: resolved.blobRegistry,
+          liveQueryInvalidator: resolved.liveQueryInvalidator,
+          modeOverride: resolved.mode
+        },
+        deps
+      )
     })
   )
 }

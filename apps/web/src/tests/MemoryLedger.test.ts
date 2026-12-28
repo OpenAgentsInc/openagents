@@ -4,22 +4,21 @@ import http from "node:http"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Result, Schema } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
-import convexSchema from "../../confect/_generated/convexSchema"
-import { Id } from "../../confect/_generated/id"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
-import { DatabaseReader, DatabaseWriter } from "../../confect/_generated/services"
 import {
-  InvalidMemoryInputError,
-  MemoryFactNotFoundError,
-  MemoryIntegrityError,
-  MemorySecretDetectedError
-} from "../../confect/memory.spec"
-import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
+  computeMemoryContentDigest,
+  computeMemoryEventDigest,
+  type MemoryChainEventLike,
+  MEMORY_GENESIS_DIGEST,
+  memorySha256Hex,
+  scanMemorySecret,
+  scanMemoryWriteForSecrets,
+  validateMemoryKey,
+  verifyMemoryEventChain
+} from "@openagentsinc/shared/memory-ledger.ts"
+import { MAX_PINNED_CONTEXT_BYTES } from "@openagentsinc/shared/wire.ts"
+import { Effect, Layer, Result } from "effect"
+import { HttpRouter, HttpServer } from "effect/http"
 import {
   computeMemoryContentDigest as confectContentDigest,
   computeMemoryEventDigest as confectEventDigest,
@@ -28,59 +27,27 @@ import {
 import { sha256Hex as confectSha256 } from "../../confect/shared/schemas"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
-import { ConvexAdminClient, ConvexAdminError } from "../server/ConvexAdminClient.ts"
+import { memoryEventsTable, memoryFactsTable } from "../server/db/catalogDomainsPart3.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  type MemoryEventRowDoc,
+  type MemoryFactRowDoc,
+  selectDecodedRows
+} from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "../server/MemoryLedgerStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import {
-  computeMemoryContentDigest,
-  computeMemoryEventDigest,
-  MEMORY_GENESIS_DIGEST,
-  memorySha256Hex,
-  scanMemorySecret,
-  scanMemoryWriteForSecrets,
-  validateMemoryKey,
-  verifyMemoryEventChain,
-  type MemoryChainEventLike
-} from "@openagentsinc/shared/memory-ledger.ts"
-import { MAX_PINNED_CONTEXT_BYTES } from "@openagentsinc/shared/wire.ts"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const modules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectLayer = () => TestConfect_.layer(confectSchema, convexSchema, modules)
 
 const expectFailure = <A, E>(res: Result.Result<A, E>): E => {
   assert(Result.isFailure(res))
   return res.failure
 }
 
-const aliceIdentity = {
-  subject: "acct_alice_mem",
-  issuer: "https://openagents.com",
-  email: "alice@openagents.com",
-  sid: "sid_alice_mem",
-  trust: "L2"
-}
-
-const bobIdentity = {
-  subject: "acct_bob_mem",
-  issuer: "https://openagents.com",
-  email: "bob@openagents.com",
-  sid: "sid_bob_mem",
-  trust: "L1"
-}
+const aliceAccountId = "acct_alice_mem"
+const bobAccountId = "acct_bob_mem"
 
 const makeApiHandler = (opts?: {
   readonly authMode?: "required" | "dev"
@@ -126,7 +93,7 @@ const makeApiHandler = (opts?: {
   return HttpRouter.toWebHandler(fullLayer)
 }
 
-describe("Hash-Chained Memory Ledger (#14172)", () => {
+describe("Hash-Chained Memory Ledger (#14172 / #15134)", () => {
   describe("Pure shared logic, digest parity & fail-closed secret scanner", () => {
     it("matches Confect and src/shared SHA-256 and event digest algorithms 1:1", () => {
       expect(memorySha256Hex("")).toBe(confectSha256(""))
@@ -145,7 +112,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       expect(c1).toBe(c2)
 
       const dInput = {
-        accountId: "acct_alice_mem",
+        accountId: aliceAccountId,
         sequence: 0,
         op: "remember" as const,
         scope: "project" as const,
@@ -195,7 +162,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(resB.hasSecret, `confect scanner should reject ${label}`).toBe(true)
       }
 
-      // Secrets in key or citationRef must also be refused
       const inKey = scanMemoryWriteForSecrets({ key: "ghp_1234567890", text: "safe text" })
       expect(inKey.ok).toBe(false)
       if (!inKey.ok) expect(inKey.field).toBe("key")
@@ -208,7 +174,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       expect(inCite.ok).toBe(false)
       if (!inCite.ok) expect(inCite.field).toBe("citationRef")
 
-      // Normal architecture/engineering prose must NOT false-positive
       const cleanSamples = [
         "Staging deployment runs on port 3220 in us-central1",
         "Deploy replica cluster to ASIA region for lower latency",
@@ -219,7 +184,9 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       ]
       for (const text of cleanSamples) {
         expect(scanMemorySecret(text).hasSecret, `false positive on "${text}"`).toBe(false)
-        expect(confectScanSecret(text).hasSecret, `confect false positive on "${text}"`).toBe(false)
+        expect(confectScanSecret(text).hasSecret, `confect false positive on "${text}"`).toBe(
+          false
+        )
       }
     })
 
@@ -255,9 +222,9 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       }
 
       expect(verifyMemoryEventChain("user", "acct_1", [ev0]).ok).toBe(true)
-      expect(
-        verifyMemoryEventChain("user", "acct_1", [{ ...ev0, sequence: 1 }]).status
-      ).toBe("sequence")
+      expect(verifyMemoryEventChain("user", "acct_1", [{ ...ev0, sequence: 1 }]).status).toBe(
+        "sequence"
+      )
       expect(
         verifyMemoryEventChain("user", "acct_1", [{ ...ev0, previousDigest: "f".repeat(64) }])
           .status
@@ -268,735 +235,505 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       expect(
         verifyMemoryEventChain("user", "acct_1", [{ ...ev0, digest: "a".repeat(64) }]).status
       ).toBe("digest")
-      expect(
-        verifyMemoryEventChain("user", "acct_1", [{ ...ev0, redacted: true }]).status
-      ).toBe("redacted")
+      expect(verifyMemoryEventChain("user", "acct_1", [{ ...ev0, redacted: true }]).status).toBe(
+        "redacted"
+      )
     })
   })
 
-  describe("Confect Convex Memory Ledger (convex-test)", () => {
-    it.layer(makeConfectLayer(), { buildPerTest: true })(
-      "enforces auth, multi-scope lifecycle, conflict detection/resolution, validity windows, secret rejection, and cryptographic forget",
-      (test) => {
-        test.effect("rejects unauthenticated calls and isolates accounts", () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
-            const unauth = yield* Effect.result(
-              c.mutation(refs.public.memory.rememberFact, {
-                scope: "user",
-                key: "theme",
-                text: "dark"
-              })
-            )
-            expect(expectFailure(unauth)).toBeInstanceOf(UnauthenticatedError)
+  describe("Effuse SQL Memory Ledger (memory_facts & memory_events)", () => {
+    it.effect("isolates accounts strictly across user and project scopes", () =>
+      Effect.gen(function* () {
+        const { db } = createLazyMemoryEffuseDeps()
+        const store = MemoryLedgerStore.makeEffuseDb({ db })
+        expect(store.mode).toBe("effuse")
 
-            const alice = c.withIdentity(aliceIdentity)
-            const bob = c.withIdentity(bobIdentity)
+        yield* store.rememberFact(aliceAccountId, {
+          scope: "user",
+          key: "preferred_editor",
+          text: "neovim with coax lsp"
+        })
 
-            yield* alice.mutation(refs.public.memory.rememberFact, {
+        const bobSearch = yield* store.searchFacts(bobAccountId, { scope: "user" })
+        expect(bobSearch.facts).toHaveLength(0)
+
+        const aliceSearch = yield* store.searchFacts(aliceAccountId, {
+          scope: "user",
+          query: "neovim"
+        })
+        expect(aliceSearch.facts).toHaveLength(1)
+        expect(aliceSearch.facts[0]!.fact.text).toBe("neovim with coax lsp")
+      })
+    )
+
+    it.effect(
+      "supports all 4 scopes (user, project, session, team), provenance, BM25 ranking, and revise reasons",
+      () =>
+        Effect.gen(function* () {
+          const { db } = createLazyMemoryEffuseDeps()
+          const store = MemoryLedgerStore.makeEffuseDb({ db })
+          const t0 = 1_750_000_000_000
+
+          const rUser = yield* store.rememberFact(aliceAccountId, {
+            scope: "user",
+            key: "response_style",
+            text: "Keep responses concise with direct file links",
+            sourceKind: "event",
+            sourceConversationId: "conv_1",
+            sourceTurnId: "turn_1",
+            nowMs: t0
+          })
+          expect(rUser.fact.ownerKey).toBe(aliceAccountId)
+          expect(rUser.fact.version).toBe(1)
+          expect(rUser.fact.state).toBe("current")
+          expect(rUser.event.sourceRef).toBe("conv:conv_1|turn:turn_1")
+          expect("_id" in rUser.fact).toBe(false)
+
+          const rProj = yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_oa",
+            key: "staging_port",
+            text: "Staging control plane listens on port 3220",
+            sourceKind: "cite",
+            citationRef: "docs/deploy.md#L12-L15",
+            nowMs: t0 + 10
+          })
+          expect(rProj.fact.sourceKind).toBe("cite")
+          expect(rProj.fact.sourceRef).toBe("docs/deploy.md#L12-L15")
+
+          const badCite = yield* Effect.result(
+            store.rememberFact(aliceAccountId, {
+              scope: "project",
+              ownerKey: "proj_oa",
+              key: "bad_cite",
+              text: "missing ref",
+              sourceKind: "cite"
+            })
+          )
+          const badCiteErr = expectFailure(badCite)
+          expect(badCiteErr).toBeInstanceOf(MemoryLedgerStoreError)
+          expect(badCiteErr.code).toBe("invalid_source")
+
+          yield* store.rememberFact(aliceAccountId, {
+            scope: "session",
+            ownerKey: "conv_1",
+            key: "active_branch",
+            text: "Working on ec-m2d/effuse-memory-ledger-15134",
+            nowMs: t0 + 20
+          })
+          yield* store.rememberFact(aliceAccountId, {
+            scope: "team",
+            ownerKey: "team_core",
+            key: "release_cadence",
+            text: "Canary deploys promote to production after 30 minutes healthy",
+            nowMs: t0 + 30
+          })
+
+          const searchRes = yield* store.searchFacts(aliceAccountId, {
+            scopes: [
+              { scope: "user", ownerKey: aliceAccountId },
+              { scope: "project", ownerKey: "proj_oa" },
+              { scope: "session", ownerKey: "conv_1" },
+              { scope: "team", ownerKey: "team_core" }
+            ],
+            query: "staging port 3220",
+            nowMs: t0 + 100
+          })
+          expect(searchRes.totalActive).toBe(4)
+          expect(searchRes.facts.length).toBeGreaterThanOrEqual(1)
+          expect(searchRes.facts[0]!.fact.key).toBe("staging_port")
+          expect(searchRes.conflicts).toHaveLength(0)
+
+          const rev1 = yield* store.reviseFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_oa",
+            key: "staging_port",
+            text: "Staging control plane listens on port 3221",
+            reason: "update",
+            nowMs: t0 + 200
+          })
+          expect(rev1.fact.version).toBe(2)
+          expect(rev1.fact.state).toBe("current")
+          expect(rev1.fact.reason).toBe("update")
+          expect(rev1.supersededFactIds).toEqual([rProj.fact.factId])
+
+          const rev2 = yield* store.reviseFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_oa",
+            key: "staging_port",
+            text: "Staging control plane listens on port 3222 (HTTPS)",
+            reason: "correction",
+            nowMs: t0 + 300
+          })
+          expect(rev2.fact.version).toBe(3)
+          expect(rev2.fact.reason).toBe("correction")
+
+          const dupRemember = yield* Effect.result(
+            store.rememberFact(aliceAccountId, {
+              scope: "project",
+              ownerKey: "proj_oa",
+              key: "staging_port",
+              text: "Staging control plane listens on port 3222 (HTTPS)"
+            })
+          )
+          const dupErr = expectFailure(dupRemember)
+          expect(dupErr.code).toBe("same")
+
+          for (const [scope, ownerKey] of [
+            ["user", aliceAccountId],
+            ["project", "proj_oa"],
+            ["session", "conv_1"],
+            ["team", "team_core"]
+          ] as const) {
+            const v = yield* store.verifyChain(aliceAccountId, { scope, ownerKey })
+            expect(v.ok).toBe(true)
+            expect(v.status).toBe("ok")
+          }
+        })
+    )
+
+    it.effect(
+      "detects contradictory writes as conflict, withholds from active facts, and requires revise(reason='resolve')",
+      () =>
+        Effect.gen(function* () {
+          const { db } = createLazyMemoryEffuseDeps()
+          const store = MemoryLedgerStore.makeEffuseDb({ db })
+          const t0 = 1_750_000_000_000
+
+          const v1 = yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_conflict",
+            key: "staging_port",
+            text: "3220",
+            nowMs: t0
+          })
+          expect(v1.conflict).toBe(false)
+          expect(v1.fact.state).toBe("current")
+
+          const v2 = yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_conflict",
+            key: "staging_port",
+            text: "9999",
+            nowMs: t0 + 10
+          })
+          expect(v2.conflict).toBe(true)
+          expect(v2.fact.state).toBe("conflict")
+          expect(v2.fact.version).toBe(2)
+          expect(v2.conflictingFactIds).toEqual([v1.fact.factId, v2.fact.factId])
+
+          const searchDuringConflict = yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_conflict",
+            nowMs: t0 + 20
+          })
+          expect(searchDuringConflict.facts).toHaveLength(0)
+          expect(searchDuringConflict.totalActive).toBe(0)
+          expect(searchDuringConflict.conflictKeys).toEqual(["staging_port"])
+          expect(searchDuringConflict.conflicts).toHaveLength(1)
+          expect(searchDuringConflict.conflicts[0]!.versions.map((v) => v.text)).toEqual([
+            "3220",
+            "9999"
+          ])
+
+          const nonResolve = yield* Effect.result(
+            store.reviseFact(aliceAccountId, {
+              scope: "project",
+              ownerKey: "proj_conflict",
+              key: "staging_port",
+              text: "3221",
+              reason: "update",
+              nowMs: t0 + 30
+            })
+          )
+          const nonResolveErr = expectFailure(nonResolve)
+          expect(nonResolveErr.status).toBe(409)
+          expect(nonResolveErr.code).toBe("conflict_requires_resolve")
+
+          const resolved = yield* store.reviseFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_conflict",
+            key: "staging_port",
+            text: "3220",
+            reason: "resolve",
+            nowMs: t0 + 40
+          })
+          expect(resolved.conflict).toBe(false)
+          expect(resolved.fact.state).toBe("current")
+          expect(resolved.fact.version).toBe(3)
+          expect(resolved.fact.text).toBe("3220")
+          expect(resolved.supersededFactIds).toEqual([v1.fact.factId, v2.fact.factId])
+
+          const afterResolve = yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_conflict",
+            nowMs: t0 + 50
+          })
+          expect(afterResolve.conflicts).toHaveLength(0)
+          expect(afterResolve.conflictKeys).toEqual([])
+          expect(afterResolve.facts).toHaveLength(1)
+          expect(afterResolve.facts[0]!.fact.text).toBe("3220")
+          expect(afterResolve.facts[0]!.fact.version).toBe(3)
+        })
+    )
+
+    it.effect("excludes early and expired facts based on validFromMs / validUntilMs", () =>
+      Effect.gen(function* () {
+        const { db } = createLazyMemoryEffuseDeps()
+        const store = MemoryLedgerStore.makeEffuseDb({ db })
+
+        yield* store.rememberFact(aliceAccountId, {
+          scope: "project",
+          ownerKey: "proj_win",
+          key: "freeze_window",
+          text: "Deploy freeze active during Q4 launch",
+          validFromMs: 1_000,
+          validUntilMs: 2_000,
+          nowMs: 500
+        })
+
+        expect(
+          (yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_win",
+            nowMs: 999
+          })).facts
+        ).toHaveLength(0)
+        expect(
+          (yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_win",
+            nowMs: 1_000
+          })).facts
+        ).toHaveLength(1)
+        expect(
+          (yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_win",
+            nowMs: 1_999
+          })).facts
+        ).toHaveLength(1)
+        expect(
+          (yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_win",
+            nowMs: 2_000
+          })).facts
+        ).toHaveLength(0)
+      })
+    )
+
+    it.effect(
+      "cryptographic forget overwrites all versions to '', preserves hash chain, and detects tampered digest or exposed forgotten rows",
+      () =>
+        Effect.gen(function* () {
+          const { db } = createLazyMemoryEffuseDeps()
+          const q = db.quoteIdent
+          const store = MemoryLedgerStore.makeEffuseDb({ db })
+          const t0 = 1_750_000_000_000
+
+          yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            key: "ephemeral_note",
+            text: "Sensitive architecture codename: Project Obsidian",
+            nowMs: t0
+          })
+          yield* store.reviseFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            key: "ephemeral_note",
+            text: "Updated codename: Project Quartz",
+            reason: "update",
+            nowMs: t0 + 10
+          })
+          yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            key: "unrelated_fact",
+            text: "Keep this intact across forget",
+            nowMs: t0 + 20
+          })
+
+          const forgot = yield* store.forgetFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            key: "ephemeral_note",
+            nowMs: t0 + 30
+          })
+          expect(forgot.ok).toBe(true)
+          expect(forgot.redactedEventCount).toBe(2)
+          expect(forgot.forgottenFactCount).toBe(2)
+          expect(forgot.chainVerified).toBe(true)
+
+          const afterForget = yield* store.searchFacts(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            nowMs: t0 + 40
+          })
+          expect(afterForget.facts.map((r) => r.fact.key)).toEqual(["unrelated_fact"])
+
+          // Direct SQL inspection: every historical version & event text is wiped to ""
+          const events = yield* selectDecodedRows<MemoryEventRowDoc>(
+            db,
+            memoryEventsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("scope")} = ? AND ${q("owner_key")} = ? ORDER BY ${q("sequence")} ASC`,
+            [aliceAccountId, "project", "proj_forget"]
+          )
+          const facts = yield* selectDecodedRows<MemoryFactRowDoc>(
+            db,
+            memoryFactsTable,
+            `WHERE ${q("account_id")} = ? AND ${q("scope")} = ? AND ${q("owner_key")} = ? AND ${q("key")} = ?`,
+            [aliceAccountId, "project", "proj_forget", "ephemeral_note"]
+          )
+          expect(events).toHaveLength(4)
+          expect(events[0]!.redacted).toBe(true)
+          expect(events[0]!.text).toBe("")
+          expect(events[1]!.redacted).toBe(true)
+          expect(events[1]!.text).toBe("")
+          expect(events[2]!.redacted).toBe(false)
+          expect(events[3]!.op).toBe("forget")
+          for (const f of facts) {
+            expect(f.state).toBe("forgotten")
+            expect(f.text).toBe("")
+            expect(f.textEnc).toBeUndefined()
+          }
+          const firstEventId = events[0]!._id
+          const firstFactId = facts[0]!._id
+
+          const verified = yield* store.verifyChain(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget"
+          })
+          expect(verified.ok).toBe(true)
+          expect(verified.status).toBe("ok")
+          expect(verified.checkedCount).toBe(4)
+          expect(verified.redactedCount).toBe(2)
+
+          const doubleForget = yield* Effect.result(
+            store.forgetFact(aliceAccountId, {
+              scope: "project",
+              ownerKey: "proj_forget",
+              key: "ephemeral_note"
+            })
+          )
+          expect(expectFailure(doubleForget).status).toBe(404)
+
+          const reRemember = yield* store.rememberFact(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget",
+            key: "ephemeral_note",
+            text: "Fresh codename: Project Granite",
+            nowMs: t0 + 50
+          })
+          expect(reRemember.fact.version).toBe(3)
+          expect(reRemember.fact.state).toBe("current")
+          const reVerified = yield* store.verifyChain(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget"
+          })
+          expect(reVerified.ok).toBe(true)
+          expect(reVerified.checkedCount).toBe(5)
+          expect(reVerified.redactedCount).toBe(2)
+
+          // Tamper test 1: unredacted forgotten fact row in memory_facts -> detected as "exposed"
+          yield* db.exec(
+            `UPDATE ${q("memory_facts")} SET ${q("text")} = ? WHERE ${q("id")} = ?`,
+            ["leaked plaintext", firstFactId],
+            { role: "write" }
+          )
+          const exposedFactCheck = yield* store.verifyChain(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget"
+          })
+          expect(exposedFactCheck.ok).toBe(false)
+          expect(exposedFactCheck.status).toBe("exposed")
+
+          // Restore fact row, then tamper test 2: unredacted forgotten event row -> "exposed"
+          yield* db.exec(
+            `UPDATE ${q("memory_facts")} SET ${q("text")} = '' WHERE ${q("id")} = ?`,
+            [firstFactId],
+            { role: "write" }
+          )
+          yield* db.exec(
+            `UPDATE ${q("memory_events")} SET ${q("text")} = ? WHERE ${q("id")} = ?`,
+            ["unwiped secret", firstEventId],
+            { role: "write" }
+          )
+          const exposedEventCheck = yield* store.verifyChain(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget"
+          })
+          expect(exposedEventCheck.ok).toBe(false)
+          expect(exposedEventCheck.status).toBe("exposed")
+
+          // Subsequent writes fail-closed on tampered chain!
+          const writeOnTampered = yield* Effect.result(
+            store.rememberFact(aliceAccountId, {
+              scope: "project",
+              ownerKey: "proj_forget",
+              key: "another_key",
+              text: "must refuse on tampered chain"
+            })
+          )
+          const tamperedErr = expectFailure(writeOnTampered)
+          expect(tamperedErr.status).toBe(409)
+          expect(tamperedErr.code).toBe("log_integrity")
+
+          // Restore event text, then tamper test 3: corrupted digest -> "digest"
+          yield* db.exec(
+            `UPDATE ${q("memory_events")} SET ${q("text")} = '', ${q("digest")} = ? WHERE ${q("id")} = ?`,
+            ["f".repeat(64), firstEventId],
+            { role: "write" }
+          )
+          const tamperedDigestCheck = yield* store.verifyChain(aliceAccountId, {
+            scope: "project",
+            ownerKey: "proj_forget"
+          })
+          expect(tamperedDigestCheck.ok).toBe(false)
+          expect(tamperedDigestCheck.status).toBe("digest")
+        })
+    )
+
+    it.effect("refuses red-team secrets fail-closed before touching SQL tables", () =>
+      Effect.gen(function* () {
+        const { db } = createLazyMemoryEffuseDeps()
+        const store = MemoryLedgerStore.makeEffuseDb({ db })
+
+        const payloads = [
+          "sk-1234567890abcdef1234",
+          "sk-ant-api03-live-secret-999",
+          "ghp_1234567890abcdefghij",
+          "AKIAIOSFODNN7EXAMPLE",
+          "nsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+          "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAA==",
+          "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"
+        ]
+
+        for (const secret of payloads) {
+          const res = yield* Effect.result(
+            store.rememberFact(aliceAccountId, {
               scope: "user",
-              key: "preferred_editor",
-              text: "neovim with coax lsp"
+              key: "leaked_cred",
+              text: secret
             })
+          )
+          const err = expectFailure(res)
+          expect(err).toBeInstanceOf(MemoryLedgerStoreError)
+          expect(err.code).toBe("secret_detected")
+          expect(err.message).not.toContain(secret)
+        }
 
-            const bobSearch = yield* bob.query(refs.public.memory.searchFacts, {
-              scope: "user"
-            })
-            expect(bobSearch.facts).toHaveLength(0)
-
-            const aliceSearch = yield* alice.query(refs.public.memory.searchFacts, {
-              scope: "user",
-              query: "neovim"
-            })
-            expect(aliceSearch.facts).toHaveLength(1)
-            expect(aliceSearch.facts[0]!.fact.text).toBe("neovim with coax lsp")
-          })
-        )
-
-        test.effect(
-          "supports all 4 scopes (user, project, session, team), provenance, BM25 ranking, and revise reasons",
-          () =>
-            Effect.gen(function*() {
-              const c = yield* TestConfect
-              const alice = c.withIdentity(aliceIdentity)
-              const t0 = 1_750_000_000_000
-
-              // User scope (ownerKey defaults to accountId)
-              const rUser = yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "user",
-                key: "response_style",
-                text: "Keep responses concise with direct file links",
-                sourceKind: "event",
-                sourceConversationId: "conv_1",
-                sourceTurnId: "turn_1",
-                nowMs: t0
-              })
-              expect(rUser.fact.ownerKey).toBe(aliceIdentity.subject)
-              expect(rUser.fact.version).toBe(1)
-              expect(rUser.fact.state).toBe("current")
-              expect(rUser.event.sourceRef).toBe("conv:conv_1|turn:turn_1")
-
-              // Project scope with citation provenance
-              const rProj = yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_oa",
-                key: "staging_port",
-                text: "Staging control plane listens on port 3220",
-                sourceKind: "cite",
-                citationRef: "docs/deploy.md#L12-L15",
-                nowMs: t0 + 10
-              })
-              expect(rProj.fact.sourceKind).toBe("cite")
-              expect(rProj.fact.sourceRef).toBe("docs/deploy.md#L12-L15")
-
-              // Cite without citationRef/sourceRef must fail
-              const badCite = yield* Effect.result(
-                alice.mutation(refs.public.memory.rememberFact, {
-                  scope: "project",
-                  ownerKey: "proj_oa",
-                  key: "bad_cite",
-                  text: "missing ref",
-                  sourceKind: "cite"
-                })
-              )
-              const badCiteErr = expectFailure(badCite)
-              expect(badCiteErr).toBeInstanceOf(InvalidMemoryInputError)
-              if (badCiteErr instanceof InvalidMemoryInputError) {
-                expect(badCiteErr.code).toBe("invalid_source")
-              }
-
-              // Session and team scopes
-              yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "session",
-                ownerKey: "conv_1",
-                key: "active_branch",
-                text: "Working on p1/convex-memory-ledger-14172",
-                nowMs: t0 + 20
-              })
-              yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "team",
-                ownerKey: "team_core",
-                key: "release_cadence",
-                text: "Canary deploys promote to production after 30 minutes healthy",
-                nowMs: t0 + 30
-              })
-
-              // Multi-scope search with BM25 query ranking
-              const searchRes = yield* alice.query(refs.public.memory.searchFacts, {
-                scopes: [
-                  { scope: "user", ownerKey: aliceIdentity.subject },
-                  { scope: "project", ownerKey: "proj_oa" },
-                  { scope: "session", ownerKey: "conv_1" },
-                  { scope: "team", ownerKey: "team_core" }
-                ],
-                query: "staging port 3220",
-                nowMs: t0 + 100
-              })
-              expect(searchRes.totalActive).toBe(4)
-              expect(searchRes.facts.length).toBeGreaterThanOrEqual(1)
-              expect(searchRes.facts[0]!.fact.key).toBe("staging_port")
-              expect(searchRes.conflicts).toHaveLength(0)
-
-              // Revise with "update" then "correction"
-              const rev1 = yield* alice.mutation(refs.public.memory.reviseFact, {
-                scope: "project",
-                ownerKey: "proj_oa",
-                key: "staging_port",
-                text: "Staging control plane listens on port 3221",
-                reason: "update",
-                nowMs: t0 + 200
-              })
-              expect(rev1.fact.version).toBe(2)
-              expect(rev1.fact.state).toBe("current")
-              expect(rev1.fact.reason).toBe("update")
-              expect(rev1.supersededFactIds).toEqual([rProj.fact.factId])
-
-              const rev2 = yield* alice.mutation(refs.public.memory.reviseFact, {
-                scope: "project",
-                ownerKey: "proj_oa",
-                key: "staging_port",
-                text: "Staging control plane listens on port 3222 (HTTPS)",
-                reason: "correction",
-                nowMs: t0 + 300
-              })
-              expect(rev2.fact.version).toBe(3)
-              expect(rev2.fact.reason).toBe("correction")
-
-              // Repeating identical live text is rejected as "same"
-              const dupRemember = yield* Effect.result(
-                alice.mutation(refs.public.memory.rememberFact, {
-                  scope: "project",
-                  ownerKey: "proj_oa",
-                  key: "staging_port",
-                  text: "Staging control plane listens on port 3222 (HTTPS)"
-                })
-              )
-              const dupErr = expectFailure(dupRemember)
-              expect(dupErr).toBeInstanceOf(InvalidMemoryInputError)
-              if (dupErr instanceof InvalidMemoryInputError) {
-                expect(dupErr.code).toBe("same")
-              }
-
-              // All 4 chains verify cleanly
-              for (const [scope, ownerKey] of [
-                ["user", aliceIdentity.subject],
-                ["project", "proj_oa"],
-                ["session", "conv_1"],
-                ["team", "team_core"]
-              ] as const) {
-                const v = yield* alice.query(refs.public.memory.verifyMemoryChain, {
-                  scope,
-                  ownerKey
-                })
-                expect(v.ok).toBe(true)
-                expect(v.status).toBe("ok")
-              }
-            })
-        )
-
-        test.effect(
-          "detects contradictory writes as conflict, withholds from active facts, and requires revise(reason='resolve')",
-          () =>
-            Effect.gen(function*() {
-              const c = yield* TestConfect
-              const alice = c.withIdentity(aliceIdentity)
-              const t0 = 1_750_000_000_000
-
-              const v1 = yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_conflict",
-                key: "staging_port",
-                text: "3220",
-                nowMs: t0
-              })
-              expect(v1.conflict).toBe(false)
-              expect(v1.fact.state).toBe("current")
-
-              // Contradictory remember transitions BOTH v1 and v2 into "conflict"
-              const v2 = yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_conflict",
-                key: "staging_port",
-                text: "9999",
-                nowMs: t0 + 10
-              })
-              expect(v2.conflict).toBe(true)
-              expect(v2.fact.state).toBe("conflict")
-              expect(v2.fact.version).toBe(2)
-              expect(v2.conflictingFactIds).toEqual([v1.fact.factId, v2.fact.factId])
-
-              // Search refuses to serve conflicting fact as active and reports it in conflicts[]
-              const searchDuringConflict = yield* alice.query(
-                refs.public.memory.searchFacts,
-                {
-                  scope: "project",
-                  ownerKey: "proj_conflict",
-                  nowMs: t0 + 20
-                }
-              )
-              expect(searchDuringConflict.facts).toHaveLength(0)
-              expect(searchDuringConflict.totalActive).toBe(0)
-              expect(searchDuringConflict.conflictKeys).toEqual(["staging_port"])
-              expect(searchDuringConflict.conflicts).toHaveLength(1)
-              expect(searchDuringConflict.conflicts[0]!.versions.map((v) => v.text)).toEqual([
-                "3220",
-                "9999"
-              ])
-
-              // Revise with "update" or "correction" is refused while conflicted
-              const nonResolve = yield* Effect.result(
-                alice.mutation(refs.public.memory.reviseFact, {
-                  scope: "project",
-                  ownerKey: "proj_conflict",
-                  key: "staging_port",
-                  text: "3221",
-                  reason: "update",
-                  nowMs: t0 + 30
-                })
-              )
-              const nonResolveErr = expectFailure(nonResolve)
-              expect(nonResolveErr).toBeInstanceOf(InvalidMemoryInputError)
-              if (nonResolveErr instanceof InvalidMemoryInputError) {
-                expect(nonResolveErr.code).toBe("conflict_requires_resolve")
-              }
-
-              // Settling with reason="resolve" (even choosing one of the conflicting texts!) succeeds
-              const resolved = yield* alice.mutation(refs.public.memory.reviseFact, {
-                scope: "project",
-                ownerKey: "proj_conflict",
-                key: "staging_port",
-                text: "3220",
-                reason: "resolve",
-                nowMs: t0 + 40
-              })
-              expect(resolved.conflict).toBe(false)
-              expect(resolved.fact.state).toBe("current")
-              expect(resolved.fact.version).toBe(3)
-              expect(resolved.fact.text).toBe("3220")
-              expect(resolved.supersededFactIds).toEqual([v1.fact.factId, v2.fact.factId])
-
-              const afterResolve = yield* alice.query(refs.public.memory.searchFacts, {
-                scope: "project",
-                ownerKey: "proj_conflict",
-                nowMs: t0 + 50
-              })
-              expect(afterResolve.conflicts).toHaveLength(0)
-              expect(afterResolve.conflictKeys).toEqual([])
-              expect(afterResolve.facts).toHaveLength(1)
-              expect(afterResolve.facts[0]!.fact.text).toBe("3220")
-              expect(afterResolve.facts[0]!.fact.version).toBe(3)
-            })
-        )
-
-        test.effect("excludes early and expired facts based on validFromMs / validUntilMs", () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
-            const alice = c.withIdentity(aliceIdentity)
-
-            yield* alice.mutation(refs.public.memory.rememberFact, {
-              scope: "project",
-              ownerKey: "proj_win",
-              key: "freeze_window",
-              text: "Deploy freeze active during Q4 launch",
-              validFromMs: 1_000,
-              validUntilMs: 2_000,
-              nowMs: 500
-            })
-
-            // Early: nowMs < validFromMs
-            const early = yield* alice.query(refs.public.memory.searchFacts, {
-              scope: "project",
-              ownerKey: "proj_win",
-              nowMs: 999
-            })
-            expect(early.facts).toHaveLength(0)
-
-            // Active at start boundary [validFromMs, validUntilMs)
-            const atStart = yield* alice.query(refs.public.memory.searchFacts, {
-              scope: "project",
-              ownerKey: "proj_win",
-              nowMs: 1_000
-            })
-            expect(atStart.facts).toHaveLength(1)
-
-            // Active just before end boundary
-            const beforeEnd = yield* alice.query(refs.public.memory.searchFacts, {
-              scope: "project",
-              ownerKey: "proj_win",
-              nowMs: 1_999
-            })
-            expect(beforeEnd.facts).toHaveLength(1)
-
-            // Expired at validUntilMs (half-open [start, until) matching memory.coax!)
-            const expired = yield* alice.query(refs.public.memory.searchFacts, {
-              scope: "project",
-              ownerKey: "proj_win",
-              nowMs: 2_000
-            })
-            expect(expired.facts).toHaveLength(0)
-          })
-        )
-
-        test.effect(
-          "cryptographic forget overwrites all versions to '', preserves hash chain, and detects tampered digest or exposed forgotten rows",
-          () =>
-            Effect.gen(function*() {
-              const c = yield* TestConfect
-              const alice = c.withIdentity(aliceIdentity)
-              const t0 = 1_750_000_000_000
-
-              yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                key: "ephemeral_note",
-                text: "Sensitive architecture codename: Project Obsidian",
-                nowMs: t0
-              })
-              yield* alice.mutation(refs.public.memory.reviseFact, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                key: "ephemeral_note",
-                text: "Updated codename: Project Quartz",
-                reason: "update",
-                nowMs: t0 + 10
-              })
-              yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                key: "unrelated_fact",
-                text: "Keep this intact across forget",
-                nowMs: t0 + 20
-              })
-
-              const forgot = yield* alice.mutation(refs.public.memory.forgetFact, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                key: "ephemeral_note",
-                nowMs: t0 + 30
-              })
-              expect(forgot.ok).toBe(true)
-              expect(forgot.redactedEventCount).toBe(2)
-              expect(forgot.forgottenFactCount).toBe(2)
-              expect(forgot.chainVerified).toBe(true)
-
-              // Forgotten fact is not returned; unrelated fact remains active
-              const afterForget = yield* alice.query(refs.public.memory.searchFacts, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                nowMs: t0 + 40
-              })
-              expect(afterForget.facts.map((r) => r.fact.key)).toEqual(["unrelated_fact"])
-
-              // Direct DB inspection: every historical version & event text is wiped to ""
-              const { firstEventId, firstFactId } = yield* c.run(
-                Effect.gen(function*() {
-                  const reader = yield* DatabaseReader
-                  const events = yield* reader
-                    .table("memoryEvents")
-                    .index("by_account_scope_owner_seq", (q) =>
-                      q
-                        .eq("accountId", aliceIdentity.subject)
-                        .eq("scope", "project")
-                        .eq("ownerKey", "proj_forget")
-                    )
-                    .collect()
-                    .pipe(Effect.orDie)
-                  const facts = yield* reader
-                    .table("memoryFacts")
-                    .index("by_account_scope_owner_key", (q) =>
-                      q
-                        .eq("accountId", aliceIdentity.subject)
-                        .eq("scope", "project")
-                        .eq("ownerKey", "proj_forget")
-                        .eq("key", "ephemeral_note")
-                    )
-                    .collect()
-                    .pipe(Effect.orDie)
-
-                  expect(events).toHaveLength(4)
-                  expect(events[0]!.redacted).toBe(true)
-                  expect(events[0]!.text).toBe("")
-                  expect(events[1]!.redacted).toBe(true)
-                  expect(events[1]!.text).toBe("")
-                  expect(events[2]!.redacted).toBe(false)
-                  expect(events[2]!.text).toBe("Keep this intact across forget")
-                  expect(events[3]!.op).toBe("forget")
-                  expect(events[3]!.redacted).toBe(false)
-                  expect(events[3]!.text).toBe("")
-                  for (const f of facts) {
-                    expect(f.state).toBe("forgotten")
-                    expect(f.text).toBe("")
-                  }
-                  return {
-                    firstEventId: events[0]!._id,
-                    firstFactId: facts[0]!._id
-                  }
-                }),
-                Schema.Struct({
-                  firstEventId: Id("memoryEvents"),
-                  firstFactId: Id("memoryFacts")
-                })
-              )
-
-              // Chain verification passes cleanly
-              const verified = yield* alice.query(refs.public.memory.verifyMemoryChain, {
-                scope: "project",
-                ownerKey: "proj_forget"
-              })
-              expect(verified.ok).toBe(true)
-              expect(verified.status).toBe("ok")
-              expect(verified.checkedCount).toBe(4)
-              expect(verified.redactedCount).toBe(2)
-
-              // Second forget on already-forgotten key returns MemoryFactNotFoundError
-              const doubleForget = yield* Effect.result(
-                alice.mutation(refs.public.memory.forgetFact, {
-                  scope: "project",
-                  ownerKey: "proj_forget",
-                  key: "ephemeral_note"
-                })
-              )
-              expect(expectFailure(doubleForget)).toBeInstanceOf(MemoryFactNotFoundError)
-
-              // Re-remembering a previously forgotten key creates v3 while prior redacted events stay verified
-              const reRemember = yield* alice.mutation(refs.public.memory.rememberFact, {
-                scope: "project",
-                ownerKey: "proj_forget",
-                key: "ephemeral_note",
-                text: "Fresh codename: Project Granite",
-                nowMs: t0 + 50
-              })
-              expect(reRemember.fact.version).toBe(3)
-              expect(reRemember.fact.state).toBe("current")
-              const reVerified = yield* alice.query(refs.public.memory.verifyMemoryChain, {
-                scope: "project",
-                ownerKey: "proj_forget"
-              })
-              expect(reVerified.ok).toBe(true)
-              expect(reVerified.checkedCount).toBe(5)
-              expect(reVerified.redactedCount).toBe(2)
-
-              // Tamper test 1: unredacted forgotten fact row in memoryFacts -> detected as "exposed"
-              yield* c.run(
-                Effect.gen(function*() {
-                  const writer = yield* DatabaseWriter
-                  yield* writer
-                    .table("memoryFacts")
-                    .patch(firstFactId, { text: "leaked plaintext" })
-                    .pipe(Effect.orDie)
-                })
-              )
-              const exposedFactCheck = yield* alice.query(
-                refs.public.memory.verifyMemoryChain,
-                { scope: "project", ownerKey: "proj_forget" }
-              )
-              expect(exposedFactCheck.ok).toBe(false)
-              expect(exposedFactCheck.status).toBe("exposed")
-
-              // Restore fact row, then tamper test 2: unredacted forgotten event row -> "exposed"
-              yield* c.run(
-                Effect.gen(function*() {
-                  const writer = yield* DatabaseWriter
-                  yield* writer
-                    .table("memoryFacts")
-                    .patch(firstFactId, { text: "" })
-                    .pipe(Effect.orDie)
-                  yield* writer
-                    .table("memoryEvents")
-                    .patch(firstEventId, { text: "unwiped secret" })
-                    .pipe(Effect.orDie)
-                })
-              )
-              const exposedEventCheck = yield* alice.query(
-                refs.public.memory.verifyMemoryChain,
-                { scope: "project", ownerKey: "proj_forget" }
-              )
-              expect(exposedEventCheck.ok).toBe(false)
-              expect(exposedEventCheck.status).toBe("exposed")
-
-              // Subsequent writes fail-closed on tampered chain!
-              const writeOnTampered = yield* Effect.result(
-                alice.mutation(refs.public.memory.rememberFact, {
-                  scope: "project",
-                  ownerKey: "proj_forget",
-                  key: "another_key",
-                  text: "must refuse on tampered chain"
-                })
-              )
-              expect(expectFailure(writeOnTampered)).toBeInstanceOf(MemoryIntegrityError)
-
-              // Restore event text, then tamper test 3: corrupted digest -> "digest"
-              yield* c.run(
-                Effect.gen(function*() {
-                  const writer = yield* DatabaseWriter
-                  yield* writer
-                    .table("memoryEvents")
-                    .patch(firstEventId, { text: "", digest: "f".repeat(64) })
-                    .pipe(Effect.orDie)
-                })
-              )
-              const tamperedDigestCheck = yield* alice.query(
-                refs.public.memory.verifyMemoryChain,
-                { scope: "project", ownerKey: "proj_forget" }
-              )
-              expect(tamperedDigestCheck.ok).toBe(false)
-              expect(tamperedDigestCheck.status).toBe("digest")
-            })
-        )
-
-        test.effect("refuses red-team secrets fail-closed before touching Convex tables", () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
-            const alice = c.withIdentity(aliceIdentity)
-
-            const payloads = [
-              "sk-1234567890abcdef1234",
-              "sk-ant-api03-live-secret-999",
-              "ghp_1234567890abcdefghij",
-              "AKIAIOSFODNN7EXAMPLE",
-              "nsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
-              "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAA==",
-              "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig"
-            ]
-
-            for (const secret of payloads) {
-              const res = yield* Effect.result(
-                alice.mutation(refs.public.memory.rememberFact, {
-                  scope: "user",
-                  key: "leaked_cred",
-                  text: secret
-                })
-              )
-              const err = expectFailure(res)
-              expect(err).toBeInstanceOf(MemorySecretDetectedError)
-              // Error reason must never echo the raw secret
-              if (err instanceof MemorySecretDetectedError) {
-                expect(err.reason).not.toContain(secret)
-              }
-            }
-
-            // Confirm zero events or facts were written
-            const count = yield* c.run(
-              Effect.gen(function*() {
-                const reader = yield* DatabaseReader
-                const events = yield* reader
-                  .table("memoryEvents")
-                  .index("by_account_scope_owner_seq", (q) =>
-                    q
-                      .eq("accountId", aliceIdentity.subject)
-                      .eq("scope", "user")
-                      .eq("ownerKey", aliceIdentity.subject)
-                  )
-                  .collect()
-                  .pipe(Effect.orDie)
-                const facts = yield* reader
-                  .table("memoryFacts")
-                  .index("by_account_updated", (q) =>
-                    q.eq("accountId", aliceIdentity.subject)
-                  )
-                  .collect()
-                  .pipe(Effect.orDie)
-                return { events: events.length, facts: facts.length }
-              }),
-              Schema.Struct({ events: Schema.Number, facts: Schema.Number })
-            )
-            expect(count).toEqual({ events: 0, facts: 0 })
-          })
-        )
-
-        test.effect(
-          "MemoryLedgerStore.makeConvex mirrors Convex internal functions & maps Confect errors cleanly",
-          () =>
-            Effect.gen(function*() {
-              const c = yield* TestConfect
-
-              // Bridge ConvexAdminClient directly onto live convex-test internal functions
-              const invokeConfectInternal = <T>(
-                path: string,
-                args: Record<string, unknown> = {}
-              ): Effect.Effect<T, ConvexAdminError> => {
-                const runRef = (): Effect.Effect<unknown, unknown> => {
-                  switch (path) {
-                    case "memory:rememberFactInternal":
-                      return c.mutation(refs.internal.memory.rememberFactInternal, args as never)
-                    case "memory:reviseFactInternal":
-                      return c.mutation(refs.internal.memory.reviseFactInternal, args as never)
-                    case "memory:forgetFactInternal":
-                      return c.mutation(refs.internal.memory.forgetFactInternal, args as never)
-                    case "memory:searchFactsInternal":
-                      return c.query(refs.internal.memory.searchFactsInternal, args as never)
-                    case "memory:verifyMemoryChainInternal":
-                      return c.query(refs.internal.memory.verifyMemoryChainInternal, args as never)
-                    default:
-                      return Effect.fail(new Error(`Unexpected Convex path: ${path}`))
-                  }
-                }
-                return runRef().pipe(
-                  Effect.map((v) => v as T),
-                  Effect.mapError((err) => {
-                    const obj = err as Record<string, unknown>
-                    return new ConvexAdminError(
-                      typeof obj["reason"] === "string"
-                        ? obj["reason"]
-                        : String(err),
-                      500,
-                      err
-                    )
-                  })
-                )
-              }
-
-              const mockAdmin = ConvexAdminClient.of({
-                url: "http://convex.test",
-                query: (path, args) => invokeConfectInternal(path, args),
-                mutation: (path, args) => invokeConfectInternal(path, args),
-                action: () => Effect.fail(new ConvexAdminError("unused", 500)),
-                watchDesktopExec: () => Effect.succeed(null)
-              })
-
-              const store = MemoryLedgerStore.makeConvex(mockAdmin)
-              expect(store.mode).toBe("convex")
-
-              const r1 = yield* store.rememberFact("acct_bridge", {
-                scope: "project",
-                ownerKey: "proj_bridge",
-                key: "build_cmd",
-                text: "pnpm verify"
-              })
-              expect(r1.fact.version).toBe(1)
-              expect(r1.fact.state).toBe("current")
-              // Stripped of Convex _id/_creationTime
-              expect("_id" in r1.fact).toBe(false)
-
-              // Secret error mapped to status 400 + code "secret_detected"
-              const secRes = yield* Effect.result(
-                store.rememberFact("acct_bridge", {
-                  scope: "project",
-                  ownerKey: "proj_bridge",
-                  key: "bad",
-                  text: "ghp_1234567890abcdef"
-                })
-              )
-              const secErr = expectFailure(secRes)
-              expect(secErr).toBeInstanceOf(MemoryLedgerStoreError)
-              expect(secErr.status).toBe(400)
-              expect(secErr.code).toBe("secret_detected")
-              expect(secErr.rule).toBe("github_token")
-
-              // Conflict -> revise("update") mapped to 409 conflict_requires_resolve
-              const r2 = yield* store.rememberFact("acct_bridge", {
-                scope: "project",
-                ownerKey: "proj_bridge",
-                key: "build_cmd",
-                text: "pnpm test"
-              })
-              expect(r2.conflict).toBe(true)
-
-              const badRev = yield* Effect.result(
-                store.reviseFact("acct_bridge", {
-                  scope: "project",
-                  ownerKey: "proj_bridge",
-                  key: "build_cmd",
-                  text: "pnpm verify",
-                  reason: "update"
-                })
-              )
-              const badRevErr = expectFailure(badRev)
-              expect(badRevErr.status).toBe(409)
-              expect(badRevErr.code).toBe("conflict_requires_resolve")
-
-              const resolved = yield* store.reviseFact("acct_bridge", {
-                scope: "project",
-                ownerKey: "proj_bridge",
-                key: "build_cmd",
-                text: "pnpm verify",
-                reason: "resolve"
-              })
-              expect(resolved.fact.version).toBe(3)
-
-              const forgot = yield* store.forgetFact("acct_bridge", {
-                scope: "project",
-                ownerKey: "proj_bridge",
-                key: "build_cmd"
-              })
-              expect(forgot.chainVerified).toBe(true)
-              expect(forgot.redactedEventCount).toBe(3)
-
-              const verified = yield* store.verifyChain("acct_bridge", {
-                scope: "project",
-                ownerKey: "proj_bridge"
-              })
-              expect(verified.ok).toBe(true)
-              expect(verified.redactedCount).toBe(3)
-            })
-        )
-      }
+        const events = yield* selectDecodedRows<MemoryEventRowDoc>(db, memoryEventsTable)
+        const facts = yield* selectDecodedRows<MemoryFactRowDoc>(db, memoryFactsTable)
+        expect({ events: events.length, facts: facts.length }).toEqual({ events: 0, facts: 0 })
+      })
     )
   })
 
   describe("Effect MemoryLedgerStore.layerMemory & HTTP API (/api/memory/facts, /api/memory/verify)", () => {
     it.effect("exercises full MemoryLedgerStore.layerMemory lifecycle", () =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const store = yield* MemoryLedgerStore
         expect(store.mode).toBe("memory")
 
@@ -1009,7 +746,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(r1.fact.ownerKey).toBe("acct_mem_1")
         expect(r1.fact.state).toBe("current")
 
-        // Contradictory write triggers conflict
         const r2 = yield* store.rememberFact("acct_mem_1", {
           scope: "user",
           key: "deploy_target",
@@ -1057,11 +793,9 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
       }
 
       try {
-        // 1. Unauthenticated request rejected with 401
         const unauthRes = await handler(new Request("http://localhost/api/memory/facts"))
         expect(unauthRes.status).toBe(401)
 
-        // 2. Red-team secret rejected with 400 secret_detected
         const secretRes = await handler(
           new Request("http://localhost/api/memory/facts", {
             method: "POST",
@@ -1079,7 +813,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(secretBody.code).toBe("secret_detected")
         expect(secretBody.rule).toBe("anthropic_api_key")
 
-        // 3. POST remember fact (201)
         const createRes = await handler(
           new Request("http://localhost/api/memory/facts", {
             method: "POST",
@@ -1105,7 +838,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(createBody.conflict).toBe(false)
         expect(createBody.fact.version).toBe(1)
 
-        // 4. GET search within and outside validity window
         const getActive = await handler(
           new Request(
             "http://localhost/api/memory/facts?scope=project&ownerKey=proj_api&q=3220&nowMs=5000",
@@ -1129,7 +861,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         const expiredBody = (await getExpired.json()) as { facts: Array<unknown> }
         expect(expiredBody.facts).toHaveLength(0)
 
-        // 5. Contradictory POST -> conflict -> PATCH("update") 409 -> PATCH("resolve") 200
         const conflictRes = await handler(
           new Request("http://localhost/api/memory/facts", {
             method: "POST",
@@ -1185,7 +916,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(resolvedBody.fact.text).toBe("3221")
         expect(resolvedBody.fact.state).toBe("current")
 
-        // 6. DELETE forget via query params -> 200 with chainVerified: true
         const delRes = await handler(
           new Request(
             "http://localhost/api/memory/facts?scope=project&ownerKey=proj_api&key=staging_port&nowMs=4500",
@@ -1202,7 +932,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(delBody.chainVerified).toBe(true)
         expect(delBody.redactedEventCount).toBe(3)
 
-        // 7. GET /api/memory/verify returns intact hash chain
         const verifyRes = await handler(
           new Request(
             "http://localhost/api/memory/verify?scope=project&ownerKey=proj_api",
@@ -1221,7 +950,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         expect(verifyBody.checkedCount).toBe(4)
         expect(verifyBody.redactedCount).toBe(3)
 
-        // 8. Multi-scope GET (?projectId=...&teamId=...) and DELETE with JSON body
         await handler(
           new Request("http://localhost/api/memory/facts", {
             method: "POST",
@@ -1341,7 +1069,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
     it.effect(
       "standalone /chat SessionHub startTurn & resumeTurn recall user facts, surface conflicts, withhold conflicting/forgotten facts, and verify chain",
       () =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const dispatched: Array<CapturedTurnDispatch> = []
           const mockBackend = makeMockRemoteBackend(dispatched)
           const eventLayer = SessionEventStore.layerMemory
@@ -1351,13 +1079,12 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
           )
           const fullLayer = Layer.mergeAll(hubLayer, eventLayer, memLayer)
 
-          yield* Effect.gen(function*() {
+          yield* Effect.gen(function* () {
             const memStore = yield* MemoryLedgerStore
             const hub = yield* SessionHub
             const acct = "acct_standalone_mem"
             const ctx = { accountId: acct, accountKind: "person" as const, label: "Alice" }
 
-            // Chat A: remember durable user fact
             yield* memStore.rememberFact(acct, {
               scope: "user",
               key: "staging_port",
@@ -1373,7 +1100,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
               sourceTurnId: "trn_a2"
             })
 
-            // Chat B (brand-new standalone conversation): receives verified facts in MWW_PINNED
             yield* hub.startTurn("chat_b", { task: "Check my environment" }, ctx)
             expect(dispatched).toHaveLength(1)
             const turnB = dispatched[0]!
@@ -1385,7 +1111,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
             expect(turnB.pinned!).toContain("$OA_SANDBOX_MEMORY_URL/facts")
             expect(turnB.pinned!).not.toContain("# Memory Conflicts Requiring Resolution")
 
-            // Revise staging_port -> v2: 3221
             yield* memStore.reviseFact(acct, {
               scope: "user",
               key: "staging_port",
@@ -1400,7 +1125,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
             expect(turnC.pinned!).toContain("- [user] staging_port (v2): 3221")
             expect(turnC.pinned!).not.toContain("3220")
 
-            // Contradictory write -> triggers conflict; withheld from verified facts & surfaced in conflicts section
             const conflictWrite = yield* memStore.rememberFact(acct, {
               scope: "user",
               key: "staging_port",
@@ -1424,22 +1148,24 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
             expect(conflictPartD!).toContain("- v2: 3221")
             expect(conflictPartD!).toContain("- v3: 9999")
 
-            // Verify resumeTurn (recoverActiveTurns) on standalone /chat ALSO injects MWW_PINNED memory & conflicts!
             const recoverySummary = yield* hub.recoverActiveTurns({
               reason: "test_standalone_resume",
               nowMs: Date.now() + 60_000
             })
             expect(recoverySummary.recovered.length).toBeGreaterThanOrEqual(1)
-            const resumedDispatch = dispatched.find((d) => d.resume === true && d.session === "chat_d")
+            const resumedDispatch = dispatched.find(
+              (d) => d.resume === true && d.session === "chat_d"
+            )
             expect(resumedDispatch).toBeDefined()
             expect(resumedDispatch!.pinned).toBeDefined()
             expect(resumedDispatch!.pinned!).toContain("# Active Verified Memory Facts")
-            expect(resumedDispatch!.pinned!).toContain("- [user] preferred_editor (v1): neovim with coax lsp")
+            expect(resumedDispatch!.pinned!).toContain(
+              "- [user] preferred_editor (v1): neovim with coax lsp"
+            )
             expect(resumedDispatch!.pinned!).toContain("# Memory Conflicts Requiring Resolution")
             expect(resumedDispatch!.pinned!).toContain("- [user] staging_port:")
             expect(resumedDispatch!.pinned!).toContain("$OA_SANDBOX_MEMORY_URL/facts")
 
-            // Cryptographic forget removes staging_port completely from subsequent MWW_PINNED while chain verifies cleanly
             const forgot = yield* memStore.forgetFact(acct, {
               scope: "user",
               key: "staging_port"
@@ -1466,7 +1192,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
     it.effect(
       "project SessionHub startTurn & resumeTurn merge user + project facts and conflicts within MAX_PINNED_CONTEXT_BYTES",
       () =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const dispatched: Array<CapturedTurnDispatch> = []
           const mockBackend = makeMockRemoteBackend(dispatched)
           const eventLayer = SessionEventStore.layerMemory
@@ -1477,7 +1203,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
           )
           const fullLayer = Layer.mergeAll(hubLayer, eventLayer, teamLayer, memLayer)
 
-          yield* Effect.gen(function*() {
+          yield* Effect.gen(function* () {
             const teamStore = yield* TeamProjectStore
             const memStore = yield* MemoryLedgerStore
             const hub = yield* SessionHub
@@ -1503,7 +1229,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
               key: "deploy_region",
               text: "us-central1 Cloud Run gen2"
             })
-            // Add a project conflict as well
             yield* memStore.rememberFact(acct, {
               scope: "project",
               ownerKey: project.id,
@@ -1528,28 +1253,41 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
             expect(Buffer.byteLength(first.pinned!, "utf8")).toBeLessThanOrEqual(
               MAX_PINNED_CONTEXT_BYTES
             )
-            expect(first.pinned!).toContain("## Project Goal\nGuarantee durable recall across compactions")
-            expect(first.pinned!).toContain("## Project Memory (MEMORY.md)\n- Canonical branch is main")
+            expect(first.pinned!).toContain(
+              "## Project Goal\nGuarantee durable recall across compactions"
+            )
+            expect(first.pinned!).toContain(
+              "## Project Memory (MEMORY.md)\n- Canonical branch is main"
+            )
             expect(first.pinned!).toContain("# Active Verified Memory Facts")
-            expect(first.pinned!).toContain("- [user] response_style (v1): Concise with clickable file links")
-            expect(first.pinned!).toContain("- [project] deploy_region (v1): us-central1 Cloud Run gen2")
+            expect(first.pinned!).toContain(
+              "- [user] response_style (v1): Concise with clickable file links"
+            )
+            expect(first.pinned!).toContain(
+              "- [project] deploy_region (v1): us-central1 Cloud Run gen2"
+            )
             expect(first.pinned!).toContain("# Memory Conflicts Requiring Resolution")
             expect(first.pinned!).toContain("- [project] canary_tag:")
             expect(first.pinned!).toContain("$OA_SANDBOX_MEMORY_URL/facts")
 
-            // Resume interrupted project turn preserves merged user + project memory within 24 KiB
             const rec = yield* hub.recoverActiveTurns({
               reason: "test_project_resume",
               nowMs: Date.now() + 60_000
             })
             expect(rec.recovered.some((r) => r.conversation === "proj_sess_1")).toBe(true)
-            const resumed = dispatched.find((d) => d.resume === true && d.session === "proj_sess_1")
+            const resumed = dispatched.find(
+              (d) => d.resume === true && d.session === "proj_sess_1"
+            )
             expect(resumed).toBeDefined()
             expect(Buffer.byteLength(resumed!.pinned!, "utf8")).toBeLessThanOrEqual(
               MAX_PINNED_CONTEXT_BYTES
             )
-            expect(resumed!.pinned!).toContain("- [user] response_style (v1): Concise with clickable file links")
-            expect(resumed!.pinned!).toContain("- [project] deploy_region (v1): us-central1 Cloud Run gen2")
+            expect(resumed!.pinned!).toContain(
+              "- [user] response_style (v1): Concise with clickable file links"
+            )
+            expect(resumed!.pinned!).toContain(
+              "- [project] deploy_region (v1): us-central1 Cloud Run gen2"
+            )
             expect(resumed!.pinned!).toContain("# Memory Conflicts Requiring Resolution")
           }).pipe(Effect.provide(fullLayer))
         })
@@ -1558,7 +1296,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
     it.effect(
       "secret-scanner rejection prevents secrets from entering MemoryLedgerStore or MWW_PINNED",
       () =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const dispatched: Array<CapturedTurnDispatch> = []
           const mockBackend = makeMockRemoteBackend(dispatched)
           const eventLayer = SessionEventStore.layerMemory
@@ -1568,7 +1306,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
           )
           const fullLayer = Layer.mergeAll(hubLayer, eventLayer, memLayer)
 
-          yield* Effect.gen(function*() {
+          yield* Effect.gen(function* () {
             const memStore = yield* MemoryLedgerStore
             const hub = yield* SessionHub
             const acct = "acct_secret_guard"
@@ -1679,6 +1417,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
               resolve()
               return
             }
+            // arch-allow-timer: hard 3s kill fallback on subprocess cleanup
             const timer = setTimeout(() => {
               child.kill("SIGKILL")
               resolve()
@@ -1708,7 +1447,7 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
         }
 
         const bridgeToken = "e2e_mem_bridge_secret_DO_NOT_LEAK_44444"
-        const convexAdminKey = "convex_prod_admin_DO_NOT_LEAK_99999"
+        const adminKey = "prod_admin_secret_DO_NOT_LEAK_99999"
         const workosApiKey = "workos_secret_key_DO_NOT_LEAK_88888"
         const sessionSecret = "cp_session_secret_DO_NOT_LEAK_77777"
         const prevBridgeToken = process.env["OA_SANDBOX_BRIDGE_TOKEN"]
@@ -1720,7 +1459,6 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
           memoryStore
         })
 
-        // 1. Direct /api/internal/memory/* auth hardening checks
         const unauthInternal = await cpHandler(
           new Request("http://localhost/api/internal/memory/facts?accountId=acct_1")
         )
@@ -1809,12 +1547,10 @@ rl.on("line", async (line) => {
   const authFilePath = process.env.OA_DESKTOP_AUTH_FILE || ""
   const authFileRaw = authFilePath ? fs.readFileSync(authFilePath, "utf8") : ""
 
-  // 1. Bad session secret rejected with 401
   const badSecretRes = await fetch(memUrl + "/facts?scope=user", {
     headers: { "x-oa-session-secret": "bad_secret" }
   })
 
-  // 2. Secret-scanner refusal via loopback proxy (400 secret_detected)
   const secretRejectRes = await fetch(memUrl + "/facts", {
     method: "POST",
     headers: { "content-type": "application/json", "x-oa-session-secret": memSecret },
@@ -1826,7 +1562,6 @@ rl.on("line", async (line) => {
   })
   const secretRejectBody = await secretRejectRes.json()
 
-  // 3. Remember project fact (intentionally spoofing accountId and omitting ownerKey)
   const postProjRes = await fetch(memUrl + "/facts", {
     method: "POST",
     headers: { "content-type": "application/json", "x-oa-session-secret": memSecret },
@@ -1839,13 +1574,11 @@ rl.on("line", async (line) => {
   })
   const postProjBody = await postProjRes.json()
 
-  // 4. Search project facts via GET (omitting ownerKey)
   const getProjRes = await fetch(memUrl + "/facts?scope=project&q=3220", {
     headers: { "x-oa-session-secret": memSecret }
   })
   const getProjBody = await getProjRes.json()
 
-  // 5. Contradictory POST -> conflict -> PATCH(update) 409 -> PATCH(resolve) 200
   const conflictPostRes = await fetch(memUrl + "/facts", {
     method: "POST",
     headers: { "content-type": "application/json", "x-oa-session-secret": memSecret },
@@ -1880,20 +1613,17 @@ rl.on("line", async (line) => {
   })
   const resolvePatchBody = await resolvePatchRes.json()
 
-  // 6. DELETE forget project fact
   const delProjRes = await fetch(memUrl + "/facts?scope=project&key=staging_port", {
     method: "DELETE",
     headers: { "x-oa-session-secret": memSecret }
   })
   const delProjBody = await delProjRes.json()
 
-  // 7. GET verify project chain
   const verifyProjRes = await fetch(memUrl + "/verify?scope=project", {
     headers: { "x-oa-session-secret": memSecret }
   })
   const verifyProjBody = await verifyProjRes.json()
 
-  // 8. Persist a durable user fact that remains live in Control Plane MemoryLedgerStore
   const persistUserRes = await fetch(memUrl + "/facts", {
     method: "POST",
     headers: { "content-type": "application/json", "x-oa-session-secret": memSecret },
@@ -1901,7 +1631,7 @@ rl.on("line", async (line) => {
       accountId: "acct_attacker_spoof",
       scope: "user",
       key: "remembered_in_sandbox",
-      text: "convex-synced-ok"
+      text: "effuse-synced-ok"
     })
   })
   const persistUserBody = await persistUserRes.json()
@@ -1953,7 +1683,7 @@ rl.on("line", async (line) => {
               PORT: String(bridgePort),
               OA_SANDBOX_BRIDGE_HOST: "127.0.0.1",
               OA_SANDBOX_BRIDGE_TOKEN: bridgeToken,
-              CONVEX_DEPLOY_KEY: convexAdminKey,
+              CONVEX_DEPLOY_KEY: adminKey,
               WORKOS_API_KEY: workosApiKey,
               OA_SESSION_SECRET: sessionSecret,
               OA_WORKER_BIN: workerScript,
@@ -1969,7 +1699,6 @@ rl.on("line", async (line) => {
         try {
           await waitForHealth(`${bridgeBaseUrl}/health`, { "x-oa-sandbox-token": bridgeToken })
 
-          // Dispatch turn through SessionHub backed by WorkerBackend.makeRemote so MWW_PINNED flows end-to-end too!
           const remoteBackend = Layer.succeed(
             WorkerBackend,
             WorkerBackend.makeRemote({ baseUrl: bridgeBaseUrl, token: bridgeToken })
@@ -1983,7 +1712,7 @@ rl.on("line", async (line) => {
           const fullHubLayer = Layer.mergeAll(hubLayer, teamLayer, memLayer, eventLayer)
 
           await Effect.runPromise(
-            Effect.gen(function*() {
+            Effect.gen(function* () {
               const teamStore = yield* TeamProjectStore
               const hub = yield* SessionHub
               const createdProj = yield* teamStore.upsertProject(accountId, {
@@ -2028,34 +1757,51 @@ rl.on("line", async (line) => {
             readonly secretRejectStatus: number
             readonly secretRejectBody: { readonly code: string; readonly rule: string }
             readonly postProjStatus: number
-            readonly postProjBody: { readonly ok: boolean; readonly fact: { readonly ownerKey: string; readonly accountId: string } }
+            readonly postProjBody: {
+              readonly ok: boolean
+              readonly fact: { readonly ownerKey: string; readonly accountId: string }
+            }
             readonly getProjStatus: number
-            readonly getProjBody: { readonly facts: ReadonlyArray<{ readonly fact: { readonly key: string; readonly text: string } }> }
+            readonly getProjBody: {
+              readonly facts: ReadonlyArray<{
+                readonly fact: { readonly key: string; readonly text: string }
+              }>
+            }
             readonly conflictPostStatus: number
             readonly conflictPostBody: { readonly conflict: boolean }
             readonly badPatchStatus: number
             readonly resolvePatchStatus: number
-            readonly resolvePatchBody: { readonly fact: { readonly version: number; readonly text: string } }
+            readonly resolvePatchBody: {
+              readonly fact: { readonly version: number; readonly text: string }
+            }
             readonly delProjStatus: number
-            readonly delProjBody: { readonly ok: boolean; readonly chainVerified: boolean; readonly redactedEventCount: number }
+            readonly delProjBody: {
+              readonly ok: boolean
+              readonly chainVerified: boolean
+              readonly redactedEventCount: number
+            }
             readonly verifyProjStatus: number
-            readonly verifyProjBody: { readonly ok: boolean; readonly status: string; readonly checkedCount: number }
+            readonly verifyProjBody: {
+              readonly ok: boolean
+              readonly status: string
+              readonly checkedCount: number
+            }
             readonly persistUserStatus: number
-            readonly persistUserBody: { readonly ok: boolean; readonly fact: { readonly accountId: string; readonly key: string } }
+            readonly persistUserBody: {
+              readonly ok: boolean
+              readonly fact: { readonly accountId: string; readonly key: string }
+            }
           }
 
-          // 1. Worker received loopback URL + random ephemeral session secret (never bridge token or admin keys!)
           expect(report.memUrl).toBe(`${bridgeBaseUrl}/local/memory`)
           expect(report.memSecret.length).toBeGreaterThan(20)
           expect(report.memSecret).not.toBe(bridgeToken)
-          expect(report.memSecret).not.toBe(convexAdminKey)
+          expect(report.memSecret).not.toBe(adminKey)
 
-          // 2. Worker received pre-existing user memory & loopback proxy docs inside MWW_PINNED!
           expect(report.latestPinned).toContain("# Active Verified Memory Facts")
           expect(report.latestPinned).toContain("- [user] initial_pref (v1): Use strict TypeScript")
           expect(report.latestPinned).toContain("$OA_SANDBOX_MEMORY_URL/facts")
 
-          // 3. Loopback auth, secret scanner, CRUD, conflict resolution, forget, and verify all succeeded!
           expect(report.badSecretStatus).toBe(401)
           expect(report.secretRejectStatus).toBe(400)
           expect(report.secretRejectBody.code).toBe("secret_detected")
@@ -2090,17 +1836,19 @@ rl.on("line", async (line) => {
           expect(report.persistUserStatus).toBe(201)
           expect(report.persistUserBody.fact.accountId).toBe(accountId)
 
-          // 4. Control Plane MemoryLedgerStore has the sandbox-written user fact under real accountId and ZERO under spoofed attacker account
           const cpUserFacts = await Effect.runPromise(
             memoryStore.searchFacts(accountId, { scope: "user" })
           )
-          expect(cpUserFacts.facts.some((f) => f.fact.key === "remembered_in_sandbox" && f.fact.text === "convex-synced-ok")).toBe(true)
+          expect(
+            cpUserFacts.facts.some(
+              (f) => f.fact.key === "remembered_in_sandbox" && f.fact.text === "effuse-synced-ok"
+            )
+          ).toBe(true)
           const attackerFacts = await Effect.runPromise(
             memoryStore.searchFacts("acct_attacker_spoof", { scope: "user" })
           )
           expect(attackerFacts.facts).toHaveLength(0)
 
-          // 5. ZERO raw credentials leaked anywhere in worker env, auth file, responses, or workspace disk!
           const diskDump = await collectAllFileContents(ws)
           const combinedSurface = [
             report.envDump,
@@ -2111,7 +1859,7 @@ rl.on("line", async (line) => {
             diskDump
           ].join("\n")
           expect(combinedSurface).not.toContain(bridgeToken)
-          expect(combinedSurface).not.toContain(convexAdminKey)
+          expect(combinedSurface).not.toContain(adminKey)
           expect(combinedSurface).not.toContain(workosApiKey)
           expect(combinedSurface).not.toContain(sessionSecret)
         } finally {

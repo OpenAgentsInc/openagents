@@ -1,15 +1,22 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { Clock, Context, Data, Effect, Layer, Option, Redacted } from "effect"
-import { loadMcpCredentialVaultEnvConfig } from "../server/ServerEnvConfig.ts"
+import { Db, type DbApi, type DbError } from "@openagentsinc/effuse/server"
+import { Clock, Context, Data, Deferred, Effect, Layer, Option, Redacted } from "effect"
 import {
-  ConvexAdminClient,
-  resolveConvexAdminEnv,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError
-} from "../server/ConvexAdminClient.ts"
+  makeMcpCredentialsRepo,
+  type McpCredentialKind,
+  type McpCredentialRowDoc
+} from "../server/domains/d7-d8-agents-vaults-ops/d7VaultsAndWebhooksRepo.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeStructuralHttpRpcClient,
+  resolveEffuseDbFromEnvOrContext
+} from "../server/domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
+import { loadMcpCredentialVaultEnvConfig } from "../server/ServerEnvConfig.ts"
 import {
   buildVaultKeyRing as buildKeyRing,
   decryptVaultDocWithVersion as decryptDocWithVersion,
@@ -173,7 +180,7 @@ interface PersistedVaultSnapshot {
 }
 
 export interface McpCredentialVaultApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly upsertConnector: (
     accountId: string,
     projectId: string,
@@ -241,10 +248,7 @@ const normalizePendingTtlMs = (ttlMs: number | undefined): number => {
 const sanitizeOptionalFiniteNumber = (value: number | undefined): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined
 
-type McpCredentialKind = "oauth_token" | "client_registration" | "pkce_state" | "connector"
-
-interface ConvexMcpCredentialDoc {
-  readonly _id: string
+interface StoredCredentialDocShape {
   readonly lookupKey: string
   readonly kind: McpCredentialKind
   readonly accountId: string
@@ -259,7 +263,6 @@ interface ConvexMcpCredentialDoc {
 }
 
 const normalizeScopePart = (value: string): string => value.trim()
-
 const normalizeKeyPart = (value: string): string => value.trim().replace(/\/+$/, "")
 
 const normalizeCredKeyParts = (key: CredentialKey) => ({
@@ -269,18 +272,6 @@ const normalizeCredKeyParts = (key: CredentialKey) => ({
   issuerLower: normalizeKeyPart(key.asIssuer).toLowerCase(),
   resourceUri: normalizeKeyPart(key.resourceUri)
 })
-
-const makeCredStorageKey = (key: CredentialKey): string => {
-  const norm = normalizeCredKeyParts(key)
-  return JSON.stringify([norm.accountId, norm.projectId, norm.issuerLower, norm.resourceUri])
-}
-
-const makeConnectorStorageKey = (accountId: string, projectId: string, connectorId: string): string =>
-  JSON.stringify([
-    normalizeScopePart(accountId),
-    normalizeScopePart(projectId),
-    normalizeScopePart(connectorId)
-  ])
 
 const makeTokenLookupKey = (key: CredentialKey): string => {
   const norm = normalizeCredKeyParts(key)
@@ -367,6 +358,11 @@ const makeClientAad = (key: CredentialKey): string => {
 
 const makePkceAad = (state: string): string => JSON.stringify(["pkce", state])
 
+const extractEnvelopeKeyVersion = (ciphertext: string, fallback: string): string => {
+  const idx = ciphertext.indexOf(":")
+  return idx > 0 ? ciphertext.slice(0, idx) : fallback
+}
+
 const ensureBearerTokenOnActiveKey = (
   keyRing: VaultKeyRing,
   accountId: string,
@@ -383,7 +379,8 @@ const ensureBearerTokenOnActiveKey = (
           encryptedBearerToken
         )
       )
-    } catch {
+    } catch (err) {
+      void err
       return Effect.fail(
         new VaultError({
           reason: "crypto",
@@ -393,9 +390,17 @@ const ensureBearerTokenOnActiveKey = (
     }
   })
 
+const mapDbVaultError =
+  (op: string) =>
+  (_err: DbError): VaultError =>
+    new VaultError({
+      reason: "persistence",
+      message: `MCP vault ${op} failed`
+    })
+
 const mapConvexVaultError =
   (op: string) =>
-  (err: ConvexAdminError): VaultError =>
+  (err: LegacyRpcErrorLike): VaultError =>
     new VaultError({
       reason: "persistence",
       message: `Convex MCP vault ${op} failed (${err.status})`
@@ -419,160 +424,259 @@ export interface McpCredentialVaultConfig {
   readonly missingProdSecret?: boolean | undefined
 }
 
+export interface McpCredentialVaultEffuseConfig extends McpCredentialVaultConfig {
+  readonly db: DbApi
+  readonly modeOverride?: "effuse" | "memory" | undefined
+}
+
 export interface McpCredentialVaultConvexConfig {
-  readonly client: ConvexAdminClientApi
+  readonly client: LegacyRpcClientLike
   readonly secret: string
   readonly keyVersion?: string | undefined
   readonly fallbackSecrets?: Readonly<Record<string, string>> | undefined
   readonly missingProdSecret?: boolean | undefined
 }
 
-export class McpCredentialVault extends Context.Service<
-  McpCredentialVault,
-  McpCredentialVaultApi
->()("openagents/mcp/CredentialVault") {
-  static readonly make = (config: McpCredentialVaultConfig): McpCredentialVaultApi => {
-    const keyRing = buildKeyRing(config.secret, config.keyVersion, config.fallbackSecrets)
-    const connectors = new Map<string, McpConnectorRecord>()
-    const tokens = new Map<string, EncryptedTokenEntry>()
-    const clients = new Map<string, EncryptedClientEntry>()
-    const pendingAuth = new Map<string, PendingOAuthTransaction>()
-
-    const assertCryptoSecret = (): Effect.Effect<void, VaultError> =>
-      config.missingProdSecret === true
-        ? Effect.fail(
-            new VaultError({
-              reason: "crypto",
-              message: "OA_MCP_VAULT_SECRET or OA_SESSION_SECRET must be configured in production"
-            })
-          )
-        : Effect.void
-
-    const persistPath = config.persistPath?.trim() || undefined
-
-    // Hydrate persisted encrypted snapshot if configured
-    if (persistPath && fs.existsSync(persistPath)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(persistPath, "utf8")) as Partial<PersistedVaultSnapshot>
-        if (raw.version === 1) {
-          for (const persisted of raw.connectors ?? []) {
-            const { encryptedCustomHeaders, customHeaders: legacyHeaders, ...rest } = persisted
-            let resolvedHeaders: Readonly<Record<string, string>> = {}
-            if (typeof encryptedCustomHeaders === "string" && encryptedCustomHeaders.length > 0) {
-              try {
-                const dec = decryptJsonWithRing<unknown>(
-                  keyRing,
-                  makeCustomHeadersAad(persisted.accountId, persisted.projectId, persisted.id),
-                  encryptedCustomHeaders
-                )
-                if (dec !== null && typeof dec === "object" && !Array.isArray(dec)) {
-                  const clean: Record<string, string> = {}
-                  for (const [k, v] of Object.entries(dec as Record<string, unknown>)) {
-                    if (typeof v === "string") clean[k] = v
-                  }
-                  resolvedHeaders = clean
-                } else {
-                  continue
-                }
-              } catch {
-                // Skip connector whose encrypted custom headers cannot be authenticated with this key ring
-                continue
-              }
-            } else if (
-              legacyHeaders !== undefined &&
-              typeof legacyHeaders === "object" &&
-              legacyHeaders !== null &&
-              !Array.isArray(legacyHeaders)
-            ) {
-              // Backward-compatible read for legacy disk snapshots containing plaintext customHeaders
-              resolvedHeaders = legacyHeaders
-            }
-            const hydrated: McpConnectorRecord = {
-              ...rest,
-              customHeaders: resolvedHeaders
-            }
-            connectors.set(
-              makeConnectorStorageKey(hydrated.accountId, hydrated.projectId, hydrated.id),
-              hydrated
-            )
-          }
-          for (const t of raw.tokens ?? []) {
-            tokens.set(makeCredStorageKey(t.key), t)
-          }
-          for (const cl of raw.clients ?? []) {
-            clients.set(makeCredStorageKey(cl.key), cl)
-          }
-        }
-      } catch {
-        // Ignore corrupted/empty vault file on startup
-      }
-    }
-
-    const flushToDisk = () => {
-      if (!persistPath) return
-      try {
-        const dir = path.dirname(persistPath)
-        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-        const persistedConnectors: Array<PersistedMcpConnectorRecord> = []
-        for (const c of connectors.values()) {
-          const { customHeaders, ...rest } = c
-          const hasCustomHeaders = Object.keys(customHeaders).length > 0
-          persistedConnectors.push({
-            ...rest,
-            ...(hasCustomHeaders
-              ? {
-                  encryptedCustomHeaders: encryptJson(
-                    keyRing,
-                    makeCustomHeadersAad(c.accountId, c.projectId, c.id),
-                    customHeaders
-                  )
-                }
-              : {})
-          })
-        }
-        const snapshot: PersistedVaultSnapshot = {
-          version: 1,
-          connectors: persistedConnectors,
-          tokens: Array.from(tokens.values()),
-          clients: Array.from(clients.values())
-        }
-        const tmp = `${persistPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
-        fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), { mode: 0o600 })
-        fs.renameSync(tmp, persistPath)
-      } catch {
-        // Best-effort persistence
-      }
-    }
-
-    const findLatestTokenForConnector = (c: McpConnectorRecord): EncryptedTokenEntry | undefined => {
-      if (c.lastIssuer) {
-        const exact = tokens.get(
-          makeCredStorageKey({
-            accountId: c.accountId,
-            projectId: c.projectId,
-            asIssuer: c.lastIssuer,
-            resourceUri: c.url
+const makeVaultCryptoOps = (
+  keyRing: VaultKeyRing,
+  missingProdSecret: boolean | undefined
+) => {
+  const assertCryptoSecret = (): Effect.Effect<void, VaultError> =>
+    missingProdSecret === true
+      ? Effect.fail(
+          new VaultError({
+            reason: "crypto",
+            message: "OA_MCP_VAULT_SECRET or OA_SESSION_SECRET must be configured in production"
           })
         )
-        if (exact) return exact
+      : Effect.void
+
+  const encryptValue = (
+    aad: string,
+    value: unknown,
+    label: string
+  ): Effect.Effect<string, VaultError> =>
+    Effect.suspend(() => {
+      try {
+        return Effect.succeed(encryptJson(keyRing, aad, value))
+      } catch (err) {
+        void err
+        return Effect.fail(
+          new VaultError({
+            reason: "crypto",
+            message: `Failed to encrypt ${label}`
+          })
+        )
       }
-      let latest: EncryptedTokenEntry | undefined
-      for (const entry of tokens.values()) {
-        if (
-          entry.key.accountId === c.accountId &&
-          entry.key.projectId === c.projectId &&
-          normalizeKeyPart(entry.key.resourceUri) === normalizeKeyPart(c.url)
-        ) {
-          if (!latest || entry.updatedAtMs > latest.updatedAtMs) {
-            latest = entry
-          }
+    })
+
+  const decryptDoc = <T>(
+    doc: StoredCredentialDocShape,
+    aad: string,
+    label: string
+  ): Effect.Effect<T, VaultError> =>
+    Effect.suspend(() => {
+      try {
+        return Effect.succeed(
+          decryptDocWithVersion<T>(keyRing, doc.keyVersion, aad, doc.tokenEnc)
+        )
+      } catch (err) {
+        const unsupported =
+          err instanceof Error && err.message === "Unsupported vault key version"
+        return Effect.fail(
+          new VaultError({
+            reason: "crypto",
+            message: unsupported
+              ? "Unsupported vault key version"
+              : `Failed to decrypt ${label}`
+          })
+        )
+      }
+    })
+
+  const decryptConnectorDoc = (
+    doc: StoredCredentialDocShape,
+    expected: {
+      readonly accountId: string
+      readonly projectId: string
+      readonly connectorId: string
+    }
+  ): Effect.Effect<McpConnectorRecord, VaultError> => {
+    const expectedAccountId = normalizeScopePart(expected.accountId)
+    const expectedProjectId = normalizeScopePart(expected.projectId)
+    const expectedConnectorId = normalizeScopePart(expected.connectorId)
+    const expectedLookupKey = makeConnectorLookupKey(
+      expectedAccountId,
+      expectedProjectId,
+      expectedConnectorId
+    )
+    if (
+      doc.kind !== "connector" ||
+      doc.lookupKey !== expectedLookupKey ||
+      doc.accountId !== expectedAccountId ||
+      doc.projectId !== expectedProjectId ||
+      doc.connectorId !== expectedConnectorId
+    ) {
+      return Effect.fail(
+        new VaultError({
+          reason: "crypto",
+          message: "Failed to decrypt MCP connector"
+        })
+      )
+    }
+    return decryptDoc<McpConnectorRecord>(
+      doc,
+      makeConnectorAad(expectedAccountId, expectedProjectId, expectedConnectorId),
+      "MCP connector"
+    ).pipe(
+      Effect.flatMap((record) =>
+        normalizeScopePart(record.accountId) === expectedAccountId &&
+        normalizeScopePart(record.projectId) === expectedProjectId &&
+        normalizeScopePart(record.id) === expectedConnectorId
+          ? Effect.succeed(record)
+          : Effect.fail(
+              new VaultError({
+                reason: "crypto",
+                message: "Failed to decrypt MCP connector"
+              })
+            )
+      )
+    )
+  }
+
+  const decryptTokenDoc = (
+    doc: StoredCredentialDocShape,
+    expected: CredentialKey
+  ): Effect.Effect<VaultedTokenRecord, VaultError> => {
+    const norm = normalizeCredKeyParts(expected)
+    const expectedLookupKey = makeTokenLookupKey(expected)
+    if (
+      doc.kind !== "oauth_token" ||
+      doc.lookupKey !== expectedLookupKey ||
+      doc.accountId !== norm.accountId ||
+      doc.projectId !== norm.projectId ||
+      normalizeKeyPart(doc.issuer).toLowerCase() !== norm.issuerLower ||
+      normalizeKeyPart(doc.resourceUri) !== norm.resourceUri
+    ) {
+      return Effect.fail(
+        new VaultError({
+          reason: "crypto",
+          message: "Failed to decrypt MCP OAuth token"
+        })
+      )
+    }
+    return decryptDoc<VaultedTokenRecord>(doc, makeTokenAad(expected), "MCP OAuth token")
+  }
+
+  const decryptClientDoc = (
+    doc: StoredCredentialDocShape,
+    expected: CredentialKey
+  ): Effect.Effect<VaultedClientRegistration, VaultError> => {
+    const norm = normalizeCredKeyParts(expected)
+    const expectedLookupKey = makeClientLookupKey(expected)
+    if (
+      doc.kind !== "client_registration" ||
+      doc.lookupKey !== expectedLookupKey ||
+      doc.accountId !== norm.accountId ||
+      doc.projectId !== norm.projectId ||
+      normalizeKeyPart(doc.issuer).toLowerCase() !== norm.issuerLower ||
+      normalizeKeyPart(doc.resourceUri) !== norm.resourceUri
+    ) {
+      return Effect.fail(
+        new VaultError({
+          reason: "crypto",
+          message: "Failed to decrypt MCP client registration"
+        })
+      )
+    }
+    return decryptDoc<VaultedClientRegistration>(
+      doc,
+      makeClientAad(expected),
+      "MCP client registration"
+    )
+  }
+
+  const decryptPendingAuthDoc = (
+    doc: StoredCredentialDocShape,
+    expectedState: string
+  ): Effect.Effect<PendingOAuthTransaction, VaultError> => {
+    const expectedLookupKey = makePkceLookupKey(expectedState)
+    if (doc.kind !== "pkce_state" || doc.lookupKey !== expectedLookupKey) {
+      return Effect.fail(
+        new VaultError({
+          reason: "crypto",
+          message: "Failed to decrypt pending OAuth transaction"
+        })
+      )
+    }
+    return decryptDoc<PendingOAuthTransaction>(
+      doc,
+      makePkceAad(expectedState),
+      "pending OAuth transaction"
+    ).pipe(
+      Effect.flatMap((tx) =>
+        tx.state === expectedState &&
+        normalizeScopePart(tx.accountId) === doc.accountId &&
+        normalizeScopePart(tx.projectId) === doc.projectId &&
+        normalizeScopePart(tx.connectorId) === doc.connectorId
+          ? Effect.succeed(tx)
+          : Effect.fail(
+              new VaultError({
+                reason: "crypto",
+                message: "Failed to decrypt pending OAuth transaction"
+              })
+            )
+      )
+    )
+  }
+
+  const findLatestTokenDocForConnector = <D extends StoredCredentialDocShape>(
+    c: McpConnectorRecord,
+    tokenDocs: ReadonlyArray<D>
+  ): D | undefined => {
+    const normUrl = normalizeKeyPart(c.url)
+    if (c.lastIssuer) {
+      const normIssuerLower = normalizeKeyPart(c.lastIssuer).toLowerCase()
+      const exact = tokenDocs.find(
+        (doc) =>
+          doc.kind === "oauth_token" &&
+          doc.accountId === c.accountId &&
+          doc.projectId === c.projectId &&
+          normalizeKeyPart(doc.resourceUri) === normUrl &&
+          normalizeKeyPart(doc.issuer).toLowerCase() === normIssuerLower
+      )
+      if (exact) return exact
+    }
+    let latest: D | undefined
+    for (const doc of tokenDocs) {
+      if (
+        doc.kind === "oauth_token" &&
+        doc.accountId === c.accountId &&
+        doc.projectId === c.projectId &&
+        normalizeKeyPart(doc.resourceUri) === normUrl
+      ) {
+        if (!latest || doc.updatedMs > latest.updatedMs) {
+          latest = doc
         }
       }
-      return latest
     }
+    return latest
+  }
 
-    const toPublicView = (c: McpConnectorRecord): McpConnectorPublicView => {
-      const tok = findLatestTokenForConnector(c)
+  const toPublicViewFromDocs = (
+    c: McpConnectorRecord,
+    tokenDocs: ReadonlyArray<StoredCredentialDocShape>
+  ): Effect.Effect<McpConnectorPublicView, VaultError> =>
+    Effect.gen(function* () {
+      const tokDoc = findLatestTokenDocForConnector(c, tokenDocs)
+      const tok = tokDoc
+        ? yield* decryptTokenDoc(tokDoc, {
+            accountId: c.accountId,
+            projectId: c.projectId,
+            asIssuer: tokDoc.issuer,
+            resourceUri: c.url
+          })
+        : null
       return {
         id: c.id,
         projectId: c.projectId,
@@ -581,8 +685,12 @@ export class McpCredentialVault extends Context.Service<
         enabled: c.enabled,
         authMode: c.authMode,
         hasBearerToken: Boolean(c.encryptedBearerToken),
-        hasOAuthToken: Boolean(tok),
-        ...(tok ? { oauthIssuer: tok.key.asIssuer } : c.lastIssuer ? { oauthIssuer: c.lastIssuer } : {}),
+        hasOAuthToken: Boolean(tokDoc),
+        ...(tokDoc
+          ? { oauthIssuer: tokDoc.issuer }
+          : c.lastIssuer
+            ? { oauthIssuer: c.lastIssuer }
+            : {}),
         oauthScopes: tok ? [...tok.scopes] : [],
         ...(tok?.expiresAtMs !== undefined ? { oauthExpiresAtMs: tok.expiresAtMs } : {}),
         ...(c.clientId !== undefined ? { clientId: c.clientId } : {}),
@@ -593,1086 +701,872 @@ export class McpCredentialVault extends Context.Service<
         createdAtMs: c.createdAtMs,
         updatedAtMs: c.updatedAtMs
       }
-    }
+    })
 
-    const pruneExpiredPending = (nowMs: number) => {
-      for (const [state, tx] of pendingAuth) {
-        if (!Number.isFinite(tx.expiresAtMs) || nowMs >= tx.expiresAtMs) pendingAuth.delete(state)
-      }
-    }
+  return {
+    assertCryptoSecret,
+    encryptValue,
+    decryptConnectorDoc,
+    decryptTokenDoc,
+    decryptClientDoc,
+    decryptPendingAuthDoc,
+    toPublicViewFromDocs
+  }
+}
 
-    return McpCredentialVault.of({
-      mode: "memory",
-      upsertConnector: (accountId, projectId, input) =>
-        Effect.gen(function*() {
-          const name = input.name.trim()
-          if (name.length === 0) {
-            return yield* Effect.fail(
-              new VaultError({ reason: "invalid_input", message: "Connector name is required" })
+interface McpVaultBackend {
+  readonly mode: "effuse" | "convex" | "memory"
+  readonly beforeOp: Effect.Effect<void>
+  readonly afterWrite: Effect.Effect<void>
+  readonly getByLookupKey: (
+    lookupKey: string
+  ) => Effect.Effect<StoredCredentialDocShape | null, VaultError>
+  readonly upsert: (input: {
+    readonly lookupKey: string
+    readonly kind: "connector" | "oauth_token" | "client_registration" | "pkce_state"
+    readonly accountId: string
+    readonly projectId: string
+    readonly connectorId: string
+    readonly issuer: string
+    readonly resourceUri: string
+    readonly tokenEnc: string
+    readonly keyVersion: string
+    readonly expiresAtMs?: number | undefined
+    readonly updatedMs: number
+  }) => Effect.Effect<void, VaultError>
+  readonly listTokensForConnectorView: (
+    accountId: string,
+    projectId: string,
+    canonicalUrl: string
+  ) => Effect.Effect<ReadonlyArray<StoredCredentialDocShape>, VaultError>
+  readonly listProjectConnectorsAndTokens: (
+    accountId: string,
+    projectId: string
+  ) => Effect.Effect<
+    {
+      readonly connectors: ReadonlyArray<StoredCredentialDocShape>
+      readonly tokens: ReadonlyArray<StoredCredentialDocShape>
+    },
+    VaultError
+  >
+  readonly deleteConnectorCascade: (
+    accountId: string,
+    projectId: string,
+    connectorId: string
+  ) => Effect.Effect<boolean, VaultError>
+  readonly deleteByLookupKey: (lookupKey: string) => Effect.Effect<boolean, VaultError>
+  readonly consumePendingAuth: (
+    lookupKey: string
+  ) => Effect.Effect<StoredCredentialDocShape | null, VaultError>
+}
+
+const buildMcpVaultFromBackend = (
+  backend: McpVaultBackend,
+  keyRing: VaultKeyRing,
+  cryptoOps: ReturnType<typeof makeVaultCryptoOps>
+): McpCredentialVaultApi =>
+  McpCredentialVault.of({
+    mode: backend.mode,
+
+    upsertConnector: (accountId, projectId, input) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        const name = input.name.trim()
+        if (name.length === 0) {
+          return yield* Effect.fail(
+            new VaultError({ reason: "invalid_input", message: "Connector name is required" })
+          )
+        }
+        const canonicalUrl = yield* canonicalizeResourceUri(input.url)
+        yield* cryptoOps.assertCryptoSecret()
+        const nowMs = yield* Clock.currentTimeMillis
+        const normAccountId = normalizeScopePart(accountId)
+        const normProjectId = normalizeScopePart(projectId)
+        const hasExplicitId = Boolean(input.id && input.id.trim().length > 0)
+        const id = hasExplicitId ? slugifyConnectorId(input.id!) : randomUUID()
+        const lookupKey = makeConnectorLookupKey(normAccountId, normProjectId, id)
+
+        let existing: McpConnectorRecord | null = null
+        if (hasExplicitId) {
+          const existingDoc = yield* backend.getByLookupKey(lookupKey)
+          if (existingDoc !== null) {
+            existing = yield* cryptoOps.decryptConnectorDoc(existingDoc, {
+              accountId: normAccountId,
+              projectId: normProjectId,
+              connectorId: id
+            })
+          }
+        }
+
+        const authMode: ConnectorAuthMode =
+          input.authMode ?? existing?.authMode ?? (input.bearerToken ? "bearer" : "oauth")
+
+        let encryptedBearerToken = existing?.encryptedBearerToken
+        if (input.bearerToken !== undefined) {
+          const trimmedTok = input.bearerToken.trim()
+          if (trimmedTok.length === 0) {
+            encryptedBearerToken = undefined
+          } else {
+            encryptedBearerToken = yield* cryptoOps.encryptValue(
+              makeBearerAad(normAccountId, normProjectId, id),
+              { bearerToken: trimmedTok },
+              "connector bearer token"
             )
           }
-          const canonicalUrl = yield* canonicalizeResourceUri(input.url)
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const id = input.id && input.id.trim().length > 0
-            ? slugifyConnectorId(input.id)
-            : randomUUID()
-          const storageKey = makeConnectorStorageKey(normAccountId, normProjectId, id)
-          const existing = connectors.get(storageKey)
-
-          const authMode: ConnectorAuthMode =
-            input.authMode ?? existing?.authMode ?? (input.bearerToken ? "bearer" : "oauth")
-
-          let encryptedBearerToken = existing?.encryptedBearerToken
-          if (input.bearerToken !== undefined) {
-            const trimmedTok = input.bearerToken.trim()
-            if (trimmedTok.length === 0) {
-              encryptedBearerToken = undefined
-            } else {
-              const aad = makeBearerAad(normAccountId, normProjectId, id)
-              try {
-                encryptedBearerToken = encryptJson(keyRing, aad, { bearerToken: trimmedTok })
-              } catch {
-                return yield* Effect.fail(
-                  new VaultError({
-                    reason: "crypto",
-                    message: "Failed to encrypt connector bearer token"
-                  })
-                )
-              }
-            }
-          } else if (encryptedBearerToken !== undefined) {
-            encryptedBearerToken = yield* ensureBearerTokenOnActiveKey(
-              keyRing,
-              normAccountId,
-              normProjectId,
-              id,
-              encryptedBearerToken
-            )
-          }
-
-          const record: McpConnectorRecord = {
+        } else if (encryptedBearerToken !== undefined) {
+          encryptedBearerToken = yield* ensureBearerTokenOnActiveKey(
+            keyRing,
+            normAccountId,
+            normProjectId,
             id,
+            encryptedBearerToken
+          )
+        }
+
+        const record: McpConnectorRecord = {
+          id,
+          accountId: normAccountId,
+          projectId: normProjectId,
+          name,
+          url: canonicalUrl,
+          enabled: input.enabled ?? existing?.enabled ?? true,
+          authMode,
+          ...(encryptedBearerToken !== undefined ? { encryptedBearerToken } : {}),
+          ...(input.clientId !== undefined
+            ? { clientId: input.clientId.trim() || undefined }
+            : existing?.clientId !== undefined
+              ? { clientId: existing.clientId }
+              : {}),
+          scopes: input.scopes ? [...input.scopes] : existing?.scopes ?? [],
+          protocolPreference:
+            input.protocolPreference ?? existing?.protocolPreference ?? "2026-07-28",
+          deferTools: input.deferTools ?? existing?.deferTools ?? false,
+          customHeaders: input.customHeaders ?? existing?.customHeaders ?? {},
+          ...(input.roleToolAllowlist !== undefined
+            ? { roleToolAllowlist: input.roleToolAllowlist }
+            : existing?.roleToolAllowlist !== undefined
+              ? { roleToolAllowlist: existing.roleToolAllowlist }
+              : {}),
+          ...(existing?.lastIssuer !== undefined ? { lastIssuer: existing.lastIssuer } : {}),
+          createdAtMs: existing?.createdAtMs ?? nowMs,
+          updatedAtMs: nowMs
+        }
+
+        const tokenEnc = yield* cryptoOps.encryptValue(
+          makeConnectorAad(normAccountId, normProjectId, id),
+          record,
+          "MCP connector"
+        )
+
+        yield* backend.upsert({
+          lookupKey,
+          kind: "connector",
+          accountId: normAccountId,
+          projectId: normProjectId,
+          connectorId: id,
+          issuer: record.lastIssuer ? normalizeKeyPart(record.lastIssuer) : "",
+          resourceUri: canonicalUrl,
+          tokenEnc,
+          keyVersion: keyRing.activeVersion,
+          updatedMs: nowMs
+        })
+        yield* backend.afterWrite
+
+        const tokenDocs = yield* backend.listTokensForConnectorView(
+          normAccountId,
+          normProjectId,
+          canonicalUrl
+        )
+        return yield* cryptoOps.toPublicViewFromDocs(record, tokenDocs)
+      }),
+
+    listConnectors: (accountId, projectId) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const normAccountId = normalizeScopePart(accountId)
+        const normProjectId = normalizeScopePart(projectId)
+        const { connectors, tokens } = yield* backend.listProjectConnectorsAndTokens(
+          normAccountId,
+          normProjectId
+        )
+
+        const out: Array<McpConnectorPublicView> = []
+        for (const doc of connectors) {
+          const normConnectorId = normalizeScopePart(doc.connectorId)
+          if (normConnectorId.length === 0) {
+            return yield* Effect.fail(
+              new VaultError({ reason: "crypto", message: "Failed to decrypt MCP connector" })
+            )
+          }
+          const record = yield* cryptoOps.decryptConnectorDoc(doc, {
             accountId: normAccountId,
             projectId: normProjectId,
-            name,
-            url: canonicalUrl,
-            enabled: input.enabled ?? existing?.enabled ?? true,
-            authMode,
-            ...(encryptedBearerToken !== undefined ? { encryptedBearerToken } : {}),
-            ...(input.clientId !== undefined
-              ? { clientId: input.clientId.trim() || undefined }
-              : existing?.clientId !== undefined
-                ? { clientId: existing.clientId }
-                : {}),
-            scopes: input.scopes ? [...input.scopes] : existing?.scopes ?? [],
-            protocolPreference: input.protocolPreference ?? existing?.protocolPreference ?? "2026-07-28",
-            deferTools: input.deferTools ?? existing?.deferTools ?? false,
-            customHeaders: input.customHeaders ?? existing?.customHeaders ?? {},
-            ...(input.roleToolAllowlist !== undefined
-              ? { roleToolAllowlist: input.roleToolAllowlist }
-              : existing?.roleToolAllowlist !== undefined
-                ? { roleToolAllowlist: existing.roleToolAllowlist }
-                : {}),
-            ...(existing?.lastIssuer !== undefined ? { lastIssuer: existing.lastIssuer } : {}),
-            createdAtMs: existing?.createdAtMs ?? nowMs,
-            updatedAtMs: nowMs
-          }
-
-          connectors.set(storageKey, record)
-          flushToDisk()
-          return toPublicView(record)
-        }),
-
-      listConnectors: (accountId, projectId) =>
-        Effect.sync(() => {
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const out: Array<McpConnectorPublicView> = []
-          for (const c of connectors.values()) {
-            if (
-              normalizeScopePart(c.accountId) === normAccountId &&
-              normalizeScopePart(c.projectId) === normProjectId
-            ) {
-              out.push(toPublicView(c))
-            }
-          }
-          return out.sort((a, b) => a.name.localeCompare(b.name))
-        }),
-
-      getConnector: (accountId, projectId, connectorId) =>
-        Effect.sync(
-          () => connectors.get(makeConnectorStorageKey(accountId, projectId, connectorId)) ?? null
-        ),
-
-      getConnectorBearerToken: (connector) =>
-        Effect.gen(function*() {
-          if (!connector.encryptedBearerToken) return undefined
-          yield* assertCryptoSecret()
-          try {
-            const aad = makeBearerAad(connector.accountId, connector.projectId, connector.id)
-            const dec = decryptJsonWithRing<{ readonly bearerToken: string }>(
-              keyRing,
-              aad,
-              connector.encryptedBearerToken
-            )
-            return dec.bearerToken
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to decrypt connector bearer token"
-              })
-            )
-          }
-        }),
-
-      setConnectorLastIssuer: (accountId, projectId, connectorId, asIssuer) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const normConnectorId = normalizeScopePart(connectorId)
-          const storageKey = makeConnectorStorageKey(normAccountId, normProjectId, normConnectorId)
-          const existing = connectors.get(storageKey)
-          if (!existing) return
-          const rotatedBearerToken =
-            existing.encryptedBearerToken !== undefined
-              ? yield* ensureBearerTokenOnActiveKey(
-                  keyRing,
-                  normAccountId,
-                  normProjectId,
-                  normConnectorId,
-                  existing.encryptedBearerToken
-                )
-              : undefined
-          connectors.set(storageKey, {
-            ...existing,
-            ...(rotatedBearerToken !== undefined ? { encryptedBearerToken: rotatedBearerToken } : {}),
-            lastIssuer: normalizeKeyPart(asIssuer),
-            updatedAtMs: nowMs
+            connectorId: normConnectorId
           })
-          flushToDisk()
-        }),
+          out.push(yield* cryptoOps.toPublicViewFromDocs(record, tokens))
+        }
+        return out.sort((a, b) => a.name.localeCompare(b.name))
+      }),
 
-      deleteConnector: (accountId, projectId, connectorId) =>
-        Effect.sync(() => {
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const normConnectorId = normalizeScopePart(connectorId)
-          const storageKey = makeConnectorStorageKey(normAccountId, normProjectId, normConnectorId)
-          const existing = connectors.get(storageKey)
-          if (!existing) return false
-          connectors.delete(storageKey)
-          // Purge all issuer-keyed tokens and client registrations belonging to this connector's resourceUri
-          const normResource = normalizeKeyPart(existing.url)
-          for (const [k, entry] of tokens) {
-            if (
-              normalizeScopePart(entry.key.accountId) === normAccountId &&
-              normalizeScopePart(entry.key.projectId) === normProjectId &&
-              normalizeKeyPart(entry.key.resourceUri) === normResource
-            ) {
-              tokens.delete(k)
-            }
-          }
-          for (const [k, entry] of clients) {
-            if (
-              normalizeScopePart(entry.key.accountId) === normAccountId &&
-              normalizeScopePart(entry.key.projectId) === normProjectId &&
-              normalizeKeyPart(entry.key.resourceUri) === normResource
-            ) {
-              clients.delete(k)
-            }
-          }
-          flushToDisk()
-          return true
-        }),
-
-      putToken: (key, record) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const storageKey = makeCredStorageKey(key)
-          const validExpiresAtMs = sanitizeOptionalFiniteNumber(record.expiresAtMs)
-          const { expiresAtMs: _ignoredExpiresAtMs, ...restRecord } = record
-          const payload: VaultedTokenRecord = {
-            ...restRecord,
-            ...(validExpiresAtMs !== undefined ? { expiresAtMs: validExpiresAtMs } : {}),
-            updatedAtMs: nowMs
-          }
-          let ciphertext: string
-          try {
-            ciphertext = encryptJson(keyRing, makeTokenAad(key), payload)
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to encrypt MCP OAuth token"
-              })
-            )
-          }
-          tokens.set(storageKey, {
-            key: {
-              accountId: normalizeScopePart(key.accountId),
-              projectId: normalizeScopePart(key.projectId),
-              asIssuer: normalizeKeyPart(key.asIssuer),
-              resourceUri: normalizeKeyPart(key.resourceUri)
-            },
-            ciphertext,
-            scopes: [...record.scopes],
-            ...(validExpiresAtMs !== undefined ? { expiresAtMs: validExpiresAtMs } : {}),
-            updatedAtMs: nowMs
-          })
-          flushToDisk()
-        }),
-
-      getToken: (key) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const storageKey = makeCredStorageKey(key)
-          const entry = tokens.get(storageKey)
-          if (!entry) return null
-          try {
-            const dec = decryptJsonWithRing<VaultedTokenRecord>(
-              keyRing,
-              makeTokenAad(key),
-              entry.ciphertext
-            )
-            return dec
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to decrypt MCP OAuth token"
-              })
-            )
-          }
-        }),
-
-      deleteToken: (key) =>
-        Effect.sync(() => {
-          const removed = tokens.delete(makeCredStorageKey(key))
-          if (removed) flushToDisk()
-          return removed
-        }),
-
-      putClientRegistration: (key, reg) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const storageKey = makeCredStorageKey(key)
-          const full: VaultedClientRegistration = {
-            ...reg,
-            registeredAtMs: nowMs
-          }
-          let ciphertext: string
-          try {
-            ciphertext = encryptJson(keyRing, makeClientAad(key), full)
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to encrypt MCP client registration"
-              })
-            )
-          }
-          clients.set(storageKey, {
-            key: {
-              accountId: normalizeScopePart(key.accountId),
-              projectId: normalizeScopePart(key.projectId),
-              asIssuer: normalizeKeyPart(key.asIssuer),
-              resourceUri: normalizeKeyPart(key.resourceUri)
-            },
-            ciphertext,
-            registrationSource: reg.registrationSource,
-            registeredAtMs: nowMs
-          })
-          flushToDisk()
-        }),
-
-      getClientRegistration: (key) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const storageKey = makeCredStorageKey(key)
-          const entry = clients.get(storageKey)
-          if (!entry) return null
-          try {
-            const dec = decryptJsonWithRing<VaultedClientRegistration>(
-              keyRing,
-              makeClientAad(key),
-              entry.ciphertext
-            )
-            return dec
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to decrypt MCP client registration"
-              })
-            )
-          }
-        }),
-
-      putPendingAuth: (tx, ttlMs) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          pruneExpiredPending(nowMs)
-          const full: PendingOAuthTransaction = {
-            ...tx,
-            createdAtMs: nowMs,
-            expiresAtMs: nowMs + normalizePendingTtlMs(ttlMs)
-          }
-          pendingAuth.set(tx.state, full)
-          return full
-        }),
-
-      consumePendingAuth: (state) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          pruneExpiredPending(nowMs)
-          const tx = pendingAuth.get(state)
-          if (!tx) {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "not_found",
-                message: "Unknown or already-consumed OAuth state parameter"
-              })
-            )
-          }
-          pendingAuth.delete(state)
-          if (!Number.isFinite(tx.expiresAtMs) || nowMs >= tx.expiresAtMs) {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "expired",
-                message: "OAuth authorization transaction has expired"
-              })
-            )
-          }
-          return tx
+    getConnector: (accountId, projectId, connectorId) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const normAccountId = normalizeScopePart(accountId)
+        const normProjectId = normalizeScopePart(projectId)
+        const normConnectorId = normalizeScopePart(connectorId)
+        const doc = yield* backend.getByLookupKey(
+          makeConnectorLookupKey(normAccountId, normProjectId, normConnectorId)
+        )
+        if (!doc) return null
+        return yield* cryptoOps.decryptConnectorDoc(doc, {
+          accountId: normAccountId,
+          projectId: normProjectId,
+          connectorId: normConnectorId
         })
+      }),
+
+    getConnectorBearerToken: (connector) =>
+      Effect.gen(function* () {
+        if (!connector.encryptedBearerToken) return undefined
+        yield* cryptoOps.assertCryptoSecret()
+        try {
+          const aad = makeBearerAad(connector.accountId, connector.projectId, connector.id)
+          const dec = decryptJsonWithRing<{ readonly bearerToken: string }>(
+            keyRing,
+            aad,
+            connector.encryptedBearerToken
+          )
+          return dec.bearerToken
+        } catch (err) {
+          void err
+          return yield* Effect.fail(
+            new VaultError({
+              reason: "crypto",
+              message: "Failed to decrypt connector bearer token"
+            })
+          )
+        }
+      }),
+
+    setConnectorLastIssuer: (accountId, projectId, connectorId, asIssuer) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const nowMs = yield* Clock.currentTimeMillis
+        const normAccountId = normalizeScopePart(accountId)
+        const normProjectId = normalizeScopePart(projectId)
+        const normConnectorId = normalizeScopePart(connectorId)
+        const lookupKey = makeConnectorLookupKey(normAccountId, normProjectId, normConnectorId)
+        const doc = yield* backend.getByLookupKey(lookupKey)
+        if (!doc) return
+        const existing = yield* cryptoOps.decryptConnectorDoc(doc, {
+          accountId: normAccountId,
+          projectId: normProjectId,
+          connectorId: normConnectorId
+        })
+        const rotatedBearerToken =
+          existing.encryptedBearerToken !== undefined
+            ? yield* ensureBearerTokenOnActiveKey(
+                keyRing,
+                normAccountId,
+                normProjectId,
+                normConnectorId,
+                existing.encryptedBearerToken
+              )
+            : undefined
+        const cleanIssuer = normalizeKeyPart(asIssuer)
+        const updated: McpConnectorRecord = {
+          ...existing,
+          ...(rotatedBearerToken !== undefined ? { encryptedBearerToken: rotatedBearerToken } : {}),
+          lastIssuer: cleanIssuer,
+          updatedAtMs: nowMs
+        }
+        const tokenEnc = yield* cryptoOps.encryptValue(
+          makeConnectorAad(normAccountId, normProjectId, normConnectorId),
+          updated,
+          "MCP connector"
+        )
+        yield* backend.upsert({
+          lookupKey,
+          kind: "connector",
+          accountId: normAccountId,
+          projectId: normProjectId,
+          connectorId: normConnectorId,
+          issuer: cleanIssuer,
+          resourceUri: normalizeKeyPart(updated.url),
+          tokenEnc,
+          keyVersion: keyRing.activeVersion,
+          updatedMs: nowMs
+        })
+        yield* backend.afterWrite
+      }),
+
+    deleteConnector: (accountId, projectId, connectorId) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        const normAccountId = normalizeScopePart(accountId)
+        const normProjectId = normalizeScopePart(projectId)
+        const normConnectorId = normalizeScopePart(connectorId)
+        const deleted = yield* backend.deleteConnectorCascade(
+          normAccountId,
+          normProjectId,
+          normConnectorId
+        )
+        if (deleted) yield* backend.afterWrite
+        return deleted
+      }),
+
+    putToken: (key, record) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const nowMs = yield* Clock.currentTimeMillis
+        const lookupKey = makeTokenLookupKey(key)
+        const validExpiresAtMs = sanitizeOptionalFiniteNumber(record.expiresAtMs)
+        const { expiresAtMs: _ignoredExpiresAtMs, ...restRecord } = record
+        const payload: VaultedTokenRecord = {
+          ...restRecord,
+          ...(validExpiresAtMs !== undefined ? { expiresAtMs: validExpiresAtMs } : {}),
+          updatedAtMs: nowMs
+        }
+        const tokenEnc = yield* cryptoOps.encryptValue(
+          makeTokenAad(key),
+          payload,
+          "MCP OAuth token"
+        )
+        yield* backend.upsert({
+          lookupKey,
+          kind: "oauth_token",
+          accountId: normalizeScopePart(key.accountId),
+          projectId: normalizeScopePart(key.projectId),
+          connectorId: "",
+          issuer: normalizeKeyPart(key.asIssuer),
+          resourceUri: normalizeKeyPart(key.resourceUri),
+          tokenEnc,
+          keyVersion: keyRing.activeVersion,
+          expiresAtMs: validExpiresAtMs,
+          updatedMs: nowMs
+        })
+        yield* backend.afterWrite
+      }),
+
+    getToken: (key) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const doc = yield* backend.getByLookupKey(makeTokenLookupKey(key))
+        if (!doc) return null
+        return yield* cryptoOps.decryptTokenDoc(doc, key)
+      }),
+
+    deleteToken: (key) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        const deleted = yield* backend.deleteByLookupKey(makeTokenLookupKey(key))
+        if (deleted) yield* backend.afterWrite
+        return deleted
+      }),
+
+    putClientRegistration: (key, reg) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const nowMs = yield* Clock.currentTimeMillis
+        const lookupKey = makeClientLookupKey(key)
+        const full: VaultedClientRegistration = { ...reg, registeredAtMs: nowMs }
+        const tokenEnc = yield* cryptoOps.encryptValue(
+          makeClientAad(key),
+          full,
+          "MCP client registration"
+        )
+        yield* backend.upsert({
+          lookupKey,
+          kind: "client_registration",
+          accountId: normalizeScopePart(key.accountId),
+          projectId: normalizeScopePart(key.projectId),
+          connectorId: "",
+          issuer: normalizeKeyPart(key.asIssuer),
+          resourceUri: normalizeKeyPart(key.resourceUri),
+          tokenEnc,
+          keyVersion: keyRing.activeVersion,
+          updatedMs: nowMs
+        })
+        yield* backend.afterWrite
+      }),
+
+    getClientRegistration: (key) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const doc = yield* backend.getByLookupKey(makeClientLookupKey(key))
+        if (!doc) return null
+        return yield* cryptoOps.decryptClientDoc(doc, key)
+      }),
+
+    putPendingAuth: (tx, ttlMs) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        const nowMs = yield* Clock.currentTimeMillis
+        const full: PendingOAuthTransaction = {
+          ...tx,
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + normalizePendingTtlMs(ttlMs)
+        }
+        const lookupKey = makePkceLookupKey(tx.state)
+        const tokenEnc = yield* cryptoOps.encryptValue(
+          makePkceAad(tx.state),
+          full,
+          "pending OAuth transaction"
+        )
+        yield* backend.upsert({
+          lookupKey,
+          kind: "pkce_state",
+          accountId: normalizeScopePart(tx.accountId),
+          projectId: normalizeScopePart(tx.projectId),
+          connectorId: normalizeScopePart(tx.connectorId),
+          issuer: normalizeKeyPart(tx.asIssuer),
+          resourceUri: normalizeKeyPart(tx.resourceUri),
+          tokenEnc,
+          keyVersion: keyRing.activeVersion,
+          expiresAtMs: full.expiresAtMs,
+          updatedMs: nowMs
+        })
+        return full
+      }),
+
+    consumePendingAuth: (state) =>
+      Effect.gen(function* () {
+        yield* backend.beforeOp
+        yield* cryptoOps.assertCryptoSecret()
+        if (state.length === 0) {
+          return yield* Effect.fail(
+            new VaultError({
+              reason: "not_found",
+              message: "Unknown or already-consumed OAuth state parameter"
+            })
+          )
+        }
+        const doc = yield* backend.consumePendingAuth(makePkceLookupKey(state))
+        if (!doc) {
+          return yield* Effect.fail(
+            new VaultError({
+              reason: "not_found",
+              message: "Unknown or already-consumed OAuth state parameter"
+            })
+          )
+        }
+        const tx = yield* cryptoOps.decryptPendingAuthDoc(doc, state)
+        const nowMs = yield* Clock.currentTimeMillis
+        if (!Number.isFinite(tx.expiresAtMs) || nowMs >= tx.expiresAtMs) {
+          return yield* Effect.fail(
+            new VaultError({
+              reason: "expired",
+              message: "OAuth authorization transaction has expired"
+            })
+          )
+        }
+        return tx
+      })
+  })
+
+export class McpCredentialVault extends Context.Service<
+  McpCredentialVault,
+  McpCredentialVaultApi
+>()("openagents/mcp/CredentialVault") {
+  static readonly makeEffuseDb = (
+    config: McpCredentialVaultEffuseConfig
+  ): McpCredentialVaultApi => {
+    const keyRing = buildKeyRing(config.secret, config.keyVersion, config.fallbackSecrets)
+    const cryptoOps = makeVaultCryptoOps(keyRing, config.missingProdSecret)
+    const repo = makeMcpCredentialsRepo({ db: config.db })
+    const persistPath = config.persistPath?.trim() || undefined
+
+    let hydrationState:
+      | { readonly tag: "done" }
+      | { readonly tag: "uninit" }
+      | { readonly tag: "running"; readonly done: Deferred.Deferred<void> } = persistPath
+      ? { tag: "uninit" }
+      : { tag: "done" }
+
+    const hydrateFromDiskOnce: Effect.Effect<void> = Effect.gen(function* () {
+      if (!persistPath || hydrationState.tag === "done") return
+      if (hydrationState.tag === "running") {
+        yield* Deferred.await(hydrationState.done)
+        return
+      }
+      const done = yield* Deferred.make<void>()
+      hydrationState = { tag: "running", done }
+
+      yield* Effect.gen(function* () {
+        if (!fs.existsSync(persistPath)) return
+        let raw: Partial<PersistedVaultSnapshot> | null = null
+        try {
+          raw = JSON.parse(fs.readFileSync(persistPath, "utf8")) as Partial<PersistedVaultSnapshot>
+        } catch (err) {
+          void err
+          raw = null
+        }
+        if (!raw || raw.version !== 1) return
+
+        for (const persisted of raw.connectors ?? []) {
+          const { encryptedCustomHeaders, customHeaders: legacyHeaders, ...rest } = persisted
+          let resolvedHeaders: Readonly<Record<string, string>> = {}
+          if (typeof encryptedCustomHeaders === "string" && encryptedCustomHeaders.length > 0) {
+            try {
+              const dec = decryptJsonWithRing<unknown>(
+                keyRing,
+                makeCustomHeadersAad(persisted.accountId, persisted.projectId, persisted.id),
+                encryptedCustomHeaders
+              )
+              if (dec !== null && typeof dec === "object" && !Array.isArray(dec)) {
+                const clean: Record<string, string> = {}
+                for (const [k, v] of Object.entries(dec as Record<string, unknown>)) {
+                  if (typeof v === "string") clean[k] = v
+                }
+                resolvedHeaders = clean
+              } else {
+                continue
+              }
+            } catch (err) {
+              void err
+              continue
+            }
+          } else if (
+            legacyHeaders !== undefined &&
+            typeof legacyHeaders === "object" &&
+            legacyHeaders !== null &&
+            !Array.isArray(legacyHeaders)
+          ) {
+            resolvedHeaders = legacyHeaders
+          }
+
+          const hydrated: McpConnectorRecord = { ...rest, customHeaders: resolvedHeaders }
+          const normAcc = normalizeScopePart(hydrated.accountId)
+          const normProj = normalizeScopePart(hydrated.projectId)
+          const normConn = normalizeScopePart(hydrated.id)
+          let tokenEnc: string
+          try {
+            tokenEnc = encryptJson(
+              keyRing,
+              makeConnectorAad(normAcc, normProj, normConn),
+              hydrated
+            )
+          } catch (err) {
+            void err
+            continue
+          }
+          yield* repo
+            .upsert({
+              lookupKey: makeConnectorLookupKey(normAcc, normProj, normConn),
+              kind: "connector",
+              accountId: normAcc,
+              projectId: normProj,
+              connectorId: normConn,
+              issuer: hydrated.lastIssuer ? normalizeKeyPart(hydrated.lastIssuer) : "",
+              resourceUri: normalizeKeyPart(hydrated.url),
+              tokenEnc,
+              keyVersion: keyRing.activeVersion,
+              updatedMs: hydrated.updatedAtMs
+            })
+            .pipe(Effect.ignore)
+        }
+
+        for (const t of raw.tokens ?? []) {
+          const norm = normalizeCredKeyParts(t.key)
+          yield* repo
+            .upsert({
+              lookupKey: makeTokenLookupKey(t.key),
+              kind: "oauth_token",
+              accountId: norm.accountId,
+              projectId: norm.projectId,
+              connectorId: "",
+              issuer: norm.issuer,
+              resourceUri: norm.resourceUri,
+              tokenEnc: t.ciphertext,
+              keyVersion: extractEnvelopeKeyVersion(t.ciphertext, keyRing.activeVersion),
+              expiresAtMs: t.expiresAtMs,
+              updatedMs: t.updatedAtMs
+            })
+            .pipe(Effect.ignore)
+        }
+
+        for (const cl of raw.clients ?? []) {
+          const norm = normalizeCredKeyParts(cl.key)
+          yield* repo
+            .upsert({
+              lookupKey: makeClientLookupKey(cl.key),
+              kind: "client_registration",
+              accountId: norm.accountId,
+              projectId: norm.projectId,
+              connectorId: "",
+              issuer: norm.issuer,
+              resourceUri: norm.resourceUri,
+              tokenEnc: cl.ciphertext,
+              keyVersion: extractEnvelopeKeyVersion(cl.ciphertext, keyRing.activeVersion),
+              updatedMs: cl.registeredAtMs
+            })
+            .pipe(Effect.ignore)
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            hydrationState = { tag: "done" }
+            return Deferred.succeed(done, undefined)
+          })
+        )
+      )
+    })
+
+    const flushSqlSnapshotToDisk: Effect.Effect<void> = persistPath
+      ? Effect.gen(function* () {
+          const allRows = yield* repo
+            .listAll()
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<McpCredentialRowDoc>))
+
+          const persistedConnectors: Array<PersistedMcpConnectorRecord> = []
+          const persistedTokens: Array<EncryptedTokenEntry> = []
+          const persistedClients: Array<EncryptedClientEntry> = []
+
+          for (const row of allRows) {
+            if (row.kind === "connector") {
+              const decOpt = yield* cryptoOps
+                .decryptConnectorDoc(row, {
+                  accountId: row.accountId,
+                  projectId: row.projectId,
+                  connectorId: row.connectorId
+                })
+                .pipe(Effect.option)
+              if (Option.isSome(decOpt)) {
+                const c = decOpt.value
+                const { customHeaders, ...rest } = c
+                const hasCustomHeaders = Object.keys(customHeaders).length > 0
+                persistedConnectors.push({
+                  ...rest,
+                  ...(hasCustomHeaders
+                    ? {
+                        encryptedCustomHeaders: encryptJson(
+                          keyRing,
+                          makeCustomHeadersAad(c.accountId, c.projectId, c.id),
+                          customHeaders
+                        )
+                      }
+                    : {})
+                })
+              }
+            } else if (row.kind === "oauth_token") {
+              const key: CredentialKey = {
+                accountId: row.accountId,
+                projectId: row.projectId,
+                asIssuer: row.issuer,
+                resourceUri: row.resourceUri
+              }
+              const decOpt = yield* cryptoOps.decryptTokenDoc(row, key).pipe(Effect.option)
+              persistedTokens.push({
+                key,
+                ciphertext: row.tokenEnc,
+                scopes: Option.isSome(decOpt) ? [...decOpt.value.scopes] : [],
+                ...(row.expiresAtMs !== undefined ? { expiresAtMs: row.expiresAtMs } : {}),
+                updatedAtMs: row.updatedMs
+              })
+            } else if (row.kind === "client_registration") {
+              const key: CredentialKey = {
+                accountId: row.accountId,
+                projectId: row.projectId,
+                asIssuer: row.issuer,
+                resourceUri: row.resourceUri
+              }
+              const decOpt = yield* cryptoOps.decryptClientDoc(row, key).pipe(Effect.option)
+              persistedClients.push({
+                key,
+                ciphertext: row.tokenEnc,
+                registrationSource: Option.isSome(decOpt)
+                  ? decOpt.value.registrationSource
+                  : "dcr",
+                registeredAtMs: Option.isSome(decOpt) ? decOpt.value.registeredAtMs : row.updatedMs
+              })
+            }
+          }
+
+          yield* Effect.sync(() => {
+            try {
+              const dir = path.dirname(persistPath)
+              fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+              const snapshot: PersistedVaultSnapshot = {
+                version: 1,
+                connectors: persistedConnectors,
+                tokens: persistedTokens,
+                clients: persistedClients
+              }
+              const tmp = `${persistPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
+              fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), { mode: 0o600 })
+              fs.renameSync(tmp, persistPath)
+            } catch (err) {
+              void err
+            }
+          })
+        })
+      : Effect.void
+
+    return buildMcpVaultFromBackend(
+      {
+        mode: config.modeOverride ?? "effuse",
+        beforeOp: hydrateFromDiskOnce,
+        afterWrite: flushSqlSnapshotToDisk,
+        getByLookupKey: (lookupKey) =>
+          repo.getByLookupKey(lookupKey).pipe(Effect.mapError(mapDbVaultError("getCredential"))),
+        upsert: (row) => repo.upsert(row).pipe(Effect.mapError(mapDbVaultError("upsertCredential"))),
+        listTokensForConnectorView: (accountId, projectId) =>
+          repo
+            .listByAccountProjectKind(accountId, projectId, "oauth_token")
+            .pipe(Effect.mapError(mapDbVaultError("listTokens"))),
+        listProjectConnectorsAndTokens: (accountId, projectId) =>
+          Effect.all({
+            connectors: repo.listByAccountProjectKind(accountId, projectId, "connector"),
+            tokens: repo.listByAccountProjectKind(accountId, projectId, "oauth_token")
+          }).pipe(Effect.mapError(mapDbVaultError("listConnectors"))),
+        deleteConnectorCascade: (accountId, projectId, connectorId) =>
+          repo
+            .deleteConnectorCascade({
+              accountId,
+              projectId,
+              connectorId,
+              connectorLookupKey: makeConnectorLookupKey(accountId, projectId, connectorId)
+            })
+            .pipe(
+              Effect.map((r) => r.deleted),
+              Effect.mapError(mapDbVaultError("deleteConnector"))
+            ),
+        deleteByLookupKey: (lookupKey) =>
+          repo.deleteByLookupKey(lookupKey).pipe(Effect.mapError(mapDbVaultError("deleteToken"))),
+        consumePendingAuth: (lookupKey) =>
+          repo
+            .consumePendingAuth(lookupKey)
+            .pipe(Effect.mapError(mapDbVaultError("consumePendingAuth")))
+      },
+      keyRing,
+      cryptoOps
+    )
+  }
+
+  static readonly layerEffuseDb = (
+    config: Omit<McpCredentialVaultEffuseConfig, "db">
+  ): Layer.Layer<McpCredentialVault, never, Db> =>
+    Layer.effect(
+      McpCredentialVault,
+      Effect.gen(function* () {
+        const db = yield* Db
+        return McpCredentialVault.makeEffuseDb({ ...config, db })
+      })
+    )
+
+  static readonly make = (config: McpCredentialVaultConfig): McpCredentialVaultApi => {
+    const lazy = createLazyMemoryEffuseDeps()
+    return McpCredentialVault.makeEffuseDb({
+      ...config,
+      db: lazy.db,
+      modeOverride: "memory"
     })
   }
 
+  /** @deprecated Legacy RPC shim retained for unmigrated mock tests; production uses `makeEffuseDb`. */
   static readonly makeConvex = (config: McpCredentialVaultConvexConfig): McpCredentialVaultApi => {
     const keyRing = buildKeyRing(config.secret, config.keyVersion, config.fallbackSecrets)
+    const cryptoOps = makeVaultCryptoOps(keyRing, config.missingProdSecret)
     const { client } = config
 
-    const assertCryptoSecret = (): Effect.Effect<void, VaultError> =>
-      config.missingProdSecret === true
-        ? Effect.fail(
-            new VaultError({
-              reason: "crypto",
-              message: "OA_MCP_VAULT_SECRET or OA_SESSION_SECRET must be configured in production"
-            })
-          )
-        : Effect.void
-
-    const encryptValue = (
-      aad: string,
-      value: unknown,
-      label: string
-    ): Effect.Effect<string, VaultError> =>
-      Effect.suspend(() => {
-        try {
-          return Effect.succeed(encryptJson(keyRing, aad, value))
-        } catch {
-          return Effect.fail(
-            new VaultError({
-              reason: "crypto",
-              message: `Failed to encrypt ${label}`
-            })
-          )
-        }
-      })
-
-    const decryptDoc = <T>(
-      doc: ConvexMcpCredentialDoc,
-      aad: string,
-      label: string
-    ): Effect.Effect<T, VaultError> =>
-      Effect.suspend(() => {
-        try {
-          return Effect.succeed(
-            decryptDocWithVersion<T>(keyRing, doc.keyVersion, aad, doc.tokenEnc)
-          )
-        } catch (err) {
-          const unsupported =
-            err instanceof Error && err.message === "Unsupported vault key version"
-          return Effect.fail(
-            new VaultError({
-              reason: "crypto",
-              message: unsupported
-                ? "Unsupported vault key version"
-                : `Failed to decrypt ${label}`
-            })
-          )
-        }
-      })
-
-    const decryptConnectorDoc = (
-      doc: ConvexMcpCredentialDoc,
-      expected: {
-        readonly accountId: string
-        readonly projectId: string
-        readonly connectorId: string
-      }
-    ): Effect.Effect<McpConnectorRecord, VaultError> => {
-      const expectedAccountId = normalizeScopePart(expected.accountId)
-      const expectedProjectId = normalizeScopePart(expected.projectId)
-      const expectedConnectorId = normalizeScopePart(expected.connectorId)
-      const expectedLookupKey = makeConnectorLookupKey(
-        expectedAccountId,
-        expectedProjectId,
-        expectedConnectorId
-      )
-      if (
-        doc.kind !== "connector" ||
-        doc.lookupKey !== expectedLookupKey ||
-        doc.accountId !== expectedAccountId ||
-        doc.projectId !== expectedProjectId ||
-        doc.connectorId !== expectedConnectorId
-      ) {
-        return Effect.fail(
-          new VaultError({
-            reason: "crypto",
-            message: "Failed to decrypt MCP connector"
-          })
-        )
-      }
-      return decryptDoc<McpConnectorRecord>(
-        doc,
-        makeConnectorAad(expectedAccountId, expectedProjectId, expectedConnectorId),
-        "MCP connector"
-      ).pipe(
-        Effect.flatMap((record) =>
-          normalizeScopePart(record.accountId) === expectedAccountId &&
-          normalizeScopePart(record.projectId) === expectedProjectId &&
-          normalizeScopePart(record.id) === expectedConnectorId
-            ? Effect.succeed(record)
-            : Effect.fail(
-                new VaultError({
-                  reason: "crypto",
-                  message: "Failed to decrypt MCP connector"
-                })
-              )
-        )
-      )
-    }
-
-    const decryptTokenDoc = (
-      doc: ConvexMcpCredentialDoc,
-      expected: CredentialKey
-    ): Effect.Effect<VaultedTokenRecord, VaultError> => {
-      const norm = normalizeCredKeyParts(expected)
-      const expectedLookupKey = makeTokenLookupKey(expected)
-      if (
-        doc.kind !== "oauth_token" ||
-        doc.lookupKey !== expectedLookupKey ||
-        doc.accountId !== norm.accountId ||
-        doc.projectId !== norm.projectId ||
-        normalizeKeyPart(doc.issuer).toLowerCase() !== norm.issuerLower ||
-        normalizeKeyPart(doc.resourceUri) !== norm.resourceUri
-      ) {
-        return Effect.fail(
-          new VaultError({
-            reason: "crypto",
-            message: "Failed to decrypt MCP OAuth token"
-          })
-        )
-      }
-      return decryptDoc<VaultedTokenRecord>(doc, makeTokenAad(expected), "MCP OAuth token")
-    }
-
-    const decryptClientDoc = (
-      doc: ConvexMcpCredentialDoc,
-      expected: CredentialKey
-    ): Effect.Effect<VaultedClientRegistration, VaultError> => {
-      const norm = normalizeCredKeyParts(expected)
-      const expectedLookupKey = makeClientLookupKey(expected)
-      if (
-        doc.kind !== "client_registration" ||
-        doc.lookupKey !== expectedLookupKey ||
-        doc.accountId !== norm.accountId ||
-        doc.projectId !== norm.projectId ||
-        normalizeKeyPart(doc.issuer).toLowerCase() !== norm.issuerLower ||
-        normalizeKeyPart(doc.resourceUri) !== norm.resourceUri
-      ) {
-        return Effect.fail(
-          new VaultError({
-            reason: "crypto",
-            message: "Failed to decrypt MCP client registration"
-          })
-        )
-      }
-      return decryptDoc<VaultedClientRegistration>(
-        doc,
-        makeClientAad(expected),
-        "MCP client registration"
-      )
-    }
-
-    const decryptPendingAuthDoc = (
-      doc: ConvexMcpCredentialDoc,
-      expectedState: string
-    ): Effect.Effect<PendingOAuthTransaction, VaultError> => {
-      const expectedLookupKey = makePkceLookupKey(expectedState)
-      if (doc.kind !== "pkce_state" || doc.lookupKey !== expectedLookupKey) {
-        return Effect.fail(
-          new VaultError({
-            reason: "crypto",
-            message: "Failed to decrypt pending OAuth transaction"
-          })
-        )
-      }
-      return decryptDoc<PendingOAuthTransaction>(
-        doc,
-        makePkceAad(expectedState),
-        "pending OAuth transaction"
-      ).pipe(
-        Effect.flatMap((tx) =>
-          tx.state === expectedState &&
-          normalizeScopePart(tx.accountId) === doc.accountId &&
-          normalizeScopePart(tx.projectId) === doc.projectId &&
-          normalizeScopePart(tx.connectorId) === doc.connectorId
-            ? Effect.succeed(tx)
-            : Effect.fail(
-                new VaultError({
-                  reason: "crypto",
-                  message: "Failed to decrypt pending OAuth transaction"
-                })
-              )
-        )
-      )
-    }
-
-    const findLatestTokenDocForConnector = (
-      c: McpConnectorRecord,
-      tokenDocs: ReadonlyArray<ConvexMcpCredentialDoc>
-    ): ConvexMcpCredentialDoc | undefined => {
-      const normUrl = normalizeKeyPart(c.url)
-      if (c.lastIssuer) {
-        const normIssuerLower = normalizeKeyPart(c.lastIssuer).toLowerCase()
-        const exact = tokenDocs.find(
-          (doc) =>
-            doc.kind === "oauth_token" &&
-            doc.accountId === c.accountId &&
-            doc.projectId === c.projectId &&
-            normalizeKeyPart(doc.resourceUri) === normUrl &&
-            normalizeKeyPart(doc.issuer).toLowerCase() === normIssuerLower
-        )
-        if (exact) return exact
-      }
-      let latest: ConvexMcpCredentialDoc | undefined
-      for (const doc of tokenDocs) {
-        if (
-          doc.kind === "oauth_token" &&
-          doc.accountId === c.accountId &&
-          doc.projectId === c.projectId &&
-          normalizeKeyPart(doc.resourceUri) === normUrl
-        ) {
-          if (!latest || doc.updatedMs > latest.updatedMs) {
-            latest = doc
-          }
-        }
-      }
-      return latest
-    }
-
-    const toPublicViewFromDocs = (
-      c: McpConnectorRecord,
-      tokenDocs: ReadonlyArray<ConvexMcpCredentialDoc>
-    ): Effect.Effect<McpConnectorPublicView, VaultError> =>
-      Effect.gen(function*() {
-        const tokDoc = findLatestTokenDocForConnector(c, tokenDocs)
-        const tok = tokDoc
-          ? yield* decryptTokenDoc(tokDoc, {
-              accountId: c.accountId,
-              projectId: c.projectId,
-              asIssuer: tokDoc.issuer,
-              resourceUri: c.url
-            })
-          : null
-        return {
-          id: c.id,
-          projectId: c.projectId,
-          name: c.name,
-          url: c.url,
-          enabled: c.enabled,
-          authMode: c.authMode,
-          hasBearerToken: Boolean(c.encryptedBearerToken),
-          hasOAuthToken: Boolean(tokDoc),
-          ...(tokDoc
-            ? { oauthIssuer: tokDoc.issuer }
-            : c.lastIssuer
-              ? { oauthIssuer: c.lastIssuer }
-              : {}),
-          oauthScopes: tok ? [...tok.scopes] : [],
-          ...(tok?.expiresAtMs !== undefined ? { oauthExpiresAtMs: tok.expiresAtMs } : {}),
-          ...(c.clientId !== undefined ? { clientId: c.clientId } : {}),
-          scopes: [...c.scopes],
-          protocolPreference: c.protocolPreference,
-          deferTools: c.deferTools,
-          ...(c.roleToolAllowlist ? { roleToolAllowlist: c.roleToolAllowlist } : {}),
-          createdAtMs: c.createdAtMs,
-          updatedAtMs: c.updatedAtMs
-        }
-      })
-
-    return McpCredentialVault.of({
-      mode: "convex",
-
-      upsertConnector: (accountId, projectId, input) =>
-        Effect.gen(function*() {
-          const name = input.name.trim()
-          if (name.length === 0) {
-            return yield* Effect.fail(
-              new VaultError({ reason: "invalid_input", message: "Connector name is required" })
-            )
-          }
-          const canonicalUrl = yield* canonicalizeResourceUri(input.url)
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const hasExplicitId = Boolean(input.id && input.id.trim().length > 0)
-          const id = hasExplicitId ? slugifyConnectorId(input.id!) : randomUUID()
-          const lookupKey = makeConnectorLookupKey(normAccountId, normProjectId, id)
-
-          let existing: McpConnectorRecord | null = null
-          if (hasExplicitId) {
-            const existingDoc = yield* client
-              .query<ConvexMcpCredentialDoc | null>("mcpCredentials:getCredentialInternal", {
-                lookupKey
-              })
-              .pipe(Effect.mapError(mapConvexVaultError("getConnector")))
-            if (existingDoc !== null) {
-              existing = yield* decryptConnectorDoc(existingDoc, {
-                accountId: normAccountId,
-                projectId: normProjectId,
-                connectorId: id
-              })
-            }
-          }
-
-          const authMode: ConnectorAuthMode =
-            input.authMode ?? existing?.authMode ?? (input.bearerToken ? "bearer" : "oauth")
-
-          let encryptedBearerToken = existing?.encryptedBearerToken
-          if (input.bearerToken !== undefined) {
-            const trimmedTok = input.bearerToken.trim()
-            if (trimmedTok.length === 0) {
-              encryptedBearerToken = undefined
-            } else {
-              const aad = makeBearerAad(normAccountId, normProjectId, id)
-              encryptedBearerToken = yield* encryptValue(
-                aad,
-                { bearerToken: trimmedTok },
-                "connector bearer token"
-              )
-            }
-          } else if (encryptedBearerToken !== undefined) {
-            encryptedBearerToken = yield* ensureBearerTokenOnActiveKey(
-              keyRing,
-              normAccountId,
-              normProjectId,
-              id,
-              encryptedBearerToken
-            )
-          }
-
-          const record: McpConnectorRecord = {
-            id,
-            accountId: normAccountId,
-            projectId: normProjectId,
-            name,
-            url: canonicalUrl,
-            enabled: input.enabled ?? existing?.enabled ?? true,
-            authMode,
-            ...(encryptedBearerToken !== undefined ? { encryptedBearerToken } : {}),
-            ...(input.clientId !== undefined
-              ? { clientId: input.clientId.trim() || undefined }
-              : existing?.clientId !== undefined
-                ? { clientId: existing.clientId }
-                : {}),
-            scopes: input.scopes ? [...input.scopes] : existing?.scopes ?? [],
-            protocolPreference:
-              input.protocolPreference ?? existing?.protocolPreference ?? "2026-07-28",
-            deferTools: input.deferTools ?? existing?.deferTools ?? false,
-            customHeaders: input.customHeaders ?? existing?.customHeaders ?? {},
-            ...(input.roleToolAllowlist !== undefined
-              ? { roleToolAllowlist: input.roleToolAllowlist }
-              : existing?.roleToolAllowlist !== undefined
-                ? { roleToolAllowlist: existing.roleToolAllowlist }
-                : {}),
-            ...(existing?.lastIssuer !== undefined ? { lastIssuer: existing.lastIssuer } : {}),
-            createdAtMs: existing?.createdAtMs ?? nowMs,
-            updatedAtMs: nowMs
-          }
-
-          const tokenEnc = yield* encryptValue(
-            makeConnectorAad(normAccountId, normProjectId, id),
-            record,
-            "MCP connector"
-          )
-
-          yield* client
-            .mutation("mcpCredentials:upsertCredentialInternal", {
-              lookupKey,
-              kind: "connector",
-              accountId: normAccountId,
-              projectId: normProjectId,
-              connectorId: id,
-              issuer: record.lastIssuer ? normalizeKeyPart(record.lastIssuer) : "",
-              resourceUri: canonicalUrl,
-              tokenEnc,
-              keyVersion: keyRing.activeVersion,
-              updatedMs: nowMs
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("upsertConnector")))
-
-          const tokenDocs = yield* client
-            .query<ReadonlyArray<ConvexMcpCredentialDoc>>(
-              "mcpCredentials:listTokensByResourceInternal",
-              {
-                accountId: normAccountId,
-                projectId: normProjectId,
-                resourceUri: canonicalUrl
-              }
-            )
-            .pipe(Effect.mapError(mapConvexVaultError("listTokensByResource")))
-
-          return yield* toPublicViewFromDocs(record, tokenDocs)
-        }),
-
-      listConnectors: (accountId, projectId) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const res = yield* client
-            .query<{
-              readonly connectors: ReadonlyArray<ConvexMcpCredentialDoc>
-              readonly tokens: ReadonlyArray<ConvexMcpCredentialDoc>
-            }>("mcpCredentials:listProjectConnectorsAndTokensInternal", {
-              accountId: normAccountId,
-              projectId: normProjectId
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("listConnectors")))
-
-          const out: Array<McpConnectorPublicView> = []
-          for (const doc of res.connectors) {
-            const normConnectorId = normalizeScopePart(doc.connectorId)
-            if (normConnectorId.length === 0) {
-              return yield* Effect.fail(
-                new VaultError({
-                  reason: "crypto",
-                  message: "Failed to decrypt MCP connector"
-                })
-              )
-            }
-            const record = yield* decryptConnectorDoc(doc, {
-              accountId: normAccountId,
-              projectId: normProjectId,
-              connectorId: normConnectorId
-            })
-            out.push(yield* toPublicViewFromDocs(record, res.tokens))
-          }
-          return out.sort((a, b) => a.name.localeCompare(b.name))
-        }),
-
-      getConnector: (accountId, projectId, connectorId) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const normConnectorId = normalizeScopePart(connectorId)
-          const doc = yield* client
-            .query<ConvexMcpCredentialDoc | null>("mcpCredentials:getCredentialInternal", {
-              lookupKey: makeConnectorLookupKey(normAccountId, normProjectId, normConnectorId)
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("getConnector")))
-          if (!doc) return null
-          return yield* decryptConnectorDoc(doc, {
-            accountId: normAccountId,
-            projectId: normProjectId,
-            connectorId: normConnectorId
-          })
-        }),
-
-      getConnectorBearerToken: (connector) =>
-        Effect.gen(function*() {
-          if (!connector.encryptedBearerToken) return undefined
-          yield* assertCryptoSecret()
-          try {
-            const aad = makeBearerAad(connector.accountId, connector.projectId, connector.id)
-            const dec = decryptJsonWithRing<{ readonly bearerToken: string }>(
-              keyRing,
-              aad,
-              connector.encryptedBearerToken
-            )
-            return dec.bearerToken
-          } catch {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "crypto",
-                message: "Failed to decrypt connector bearer token"
-              })
-            )
-          }
-        }),
-
-      setConnectorLastIssuer: (accountId, projectId, connectorId, asIssuer) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const normConnectorId = normalizeScopePart(connectorId)
-          const lookupKey = makeConnectorLookupKey(normAccountId, normProjectId, normConnectorId)
-          const doc = yield* client
-            .query<ConvexMcpCredentialDoc | null>("mcpCredentials:getCredentialInternal", {
+    return buildMcpVaultFromBackend(
+      {
+        mode: "convex",
+        beforeOp: Effect.void,
+        afterWrite: Effect.void,
+        getByLookupKey: (lookupKey) =>
+          client
+            .query<StoredCredentialDocShape | null>("mcpCredentials:getCredentialInternal", {
               lookupKey
             })
-            .pipe(Effect.mapError(mapConvexVaultError("getConnector")))
-          if (!doc) return
-          const existing = yield* decryptConnectorDoc(doc, {
-            accountId: normAccountId,
-            projectId: normProjectId,
-            connectorId: normConnectorId
-          })
-          const rotatedBearerToken =
-            existing.encryptedBearerToken !== undefined
-              ? yield* ensureBearerTokenOnActiveKey(
-                  keyRing,
-                  normAccountId,
-                  normProjectId,
-                  normConnectorId,
-                  existing.encryptedBearerToken
-                )
-              : undefined
-          const cleanIssuer = normalizeKeyPart(asIssuer)
-          const updated: McpConnectorRecord = {
-            ...existing,
-            ...(rotatedBearerToken !== undefined ? { encryptedBearerToken: rotatedBearerToken } : {}),
-            lastIssuer: cleanIssuer,
-            updatedAtMs: nowMs
-          }
-          const tokenEnc = yield* encryptValue(
-            makeConnectorAad(normAccountId, normProjectId, normConnectorId),
-            updated,
-            "MCP connector"
-          )
-          yield* client
+            .pipe(Effect.mapError(mapConvexVaultError("getCredential"))),
+        upsert: (row) =>
+          client
             .mutation("mcpCredentials:upsertCredentialInternal", {
-              lookupKey,
-              kind: "connector",
-              accountId: normAccountId,
-              projectId: normProjectId,
-              connectorId: normConnectorId,
-              issuer: cleanIssuer,
-              resourceUri: normalizeKeyPart(updated.url),
-              tokenEnc,
-              keyVersion: keyRing.activeVersion,
-              updatedMs: nowMs
+              lookupKey: row.lookupKey,
+              kind: row.kind,
+              accountId: row.accountId,
+              projectId: row.projectId,
+              connectorId: row.connectorId,
+              issuer: row.issuer,
+              resourceUri: row.resourceUri,
+              tokenEnc: row.tokenEnc,
+              keyVersion: row.keyVersion,
+              ...(row.expiresAtMs !== undefined ? { expiresAtMs: row.expiresAtMs } : {}),
+              updatedMs: row.updatedMs
             })
-            .pipe(Effect.mapError(mapConvexVaultError("setConnectorLastIssuer")))
-        }),
-
-      deleteConnector: (accountId, projectId, connectorId) =>
-        Effect.gen(function*() {
-          const normAccountId = normalizeScopePart(accountId)
-          const normProjectId = normalizeScopePart(projectId)
-          const normConnectorId = normalizeScopePart(connectorId)
-          const res = yield* client
-            .mutation<{ readonly deleted: boolean; readonly purgedCount: number }>(
+            .pipe(Effect.asVoid, Effect.mapError(mapConvexVaultError("upsertCredential"))),
+        listTokensForConnectorView: (accountId, projectId, resourceUri) =>
+          client
+            .query<ReadonlyArray<StoredCredentialDocShape>>(
+              "mcpCredentials:listTokensByResourceInternal",
+              { accountId, projectId, resourceUri }
+            )
+            .pipe(Effect.mapError(mapConvexVaultError("listTokensByResource"))),
+        listProjectConnectorsAndTokens: (accountId, projectId) =>
+          client
+            .query<{
+              readonly connectors: ReadonlyArray<StoredCredentialDocShape>
+              readonly tokens: ReadonlyArray<StoredCredentialDocShape>
+            }>("mcpCredentials:listProjectConnectorsAndTokensInternal", {
+              accountId,
+              projectId
+            })
+            .pipe(Effect.mapError(mapConvexVaultError("listConnectors"))),
+        deleteConnectorCascade: (accountId, projectId, connectorId) =>
+          client
+            .mutation<{ readonly deleted: boolean }>(
               "mcpCredentials:deleteConnectorCascadeInternal",
               {
-                lookupKey: makeConnectorLookupKey(normAccountId, normProjectId, normConnectorId),
-                accountId: normAccountId,
-                projectId: normProjectId
+                lookupKey: makeConnectorLookupKey(accountId, projectId, connectorId),
+                accountId,
+                projectId
               }
             )
-            .pipe(Effect.mapError(mapConvexVaultError("deleteConnector")))
-          return res.deleted
-        }),
-
-      putToken: (key, record) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const lookupKey = makeTokenLookupKey(key)
-          const validExpiresAtMs = sanitizeOptionalFiniteNumber(record.expiresAtMs)
-          const { expiresAtMs: _ignoredExpiresAtMs, ...restRecord } = record
-          const payload: VaultedTokenRecord = {
-            ...restRecord,
-            ...(validExpiresAtMs !== undefined ? { expiresAtMs: validExpiresAtMs } : {}),
-            updatedAtMs: nowMs
-          }
-          const tokenEnc = yield* encryptValue(makeTokenAad(key), payload, "MCP OAuth token")
-          yield* client
-            .mutation("mcpCredentials:upsertCredentialInternal", {
-              lookupKey,
-              kind: "oauth_token",
-              accountId: normalizeScopePart(key.accountId),
-              projectId: normalizeScopePart(key.projectId),
-              connectorId: "",
-              issuer: normalizeKeyPart(key.asIssuer),
-              resourceUri: normalizeKeyPart(key.resourceUri),
-              tokenEnc,
-              keyVersion: keyRing.activeVersion,
-              ...(validExpiresAtMs !== undefined ? { expiresAtMs: validExpiresAtMs } : {}),
-              updatedMs: nowMs
+            .pipe(
+              Effect.map((r) => r.deleted),
+              Effect.mapError(mapConvexVaultError("deleteConnector"))
+            ),
+        deleteByLookupKey: (lookupKey) =>
+          client
+            .mutation<{ readonly deleted: boolean }>("mcpCredentials:deleteCredentialInternal", {
+              lookupKey
             })
-            .pipe(Effect.mapError(mapConvexVaultError("putToken")))
-        }),
-
-      getToken: (key) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const doc = yield* client
-            .query<ConvexMcpCredentialDoc | null>("mcpCredentials:getCredentialInternal", {
-              lookupKey: makeTokenLookupKey(key)
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("getToken")))
-          if (!doc) return null
-          return yield* decryptTokenDoc(doc, key)
-        }),
-
-      deleteToken: (key) =>
-        client
-          .mutation<{ readonly deleted: boolean }>("mcpCredentials:deleteCredentialInternal", {
-            lookupKey: makeTokenLookupKey(key)
-          })
-          .pipe(
-            Effect.map((res) => res.deleted),
-            Effect.mapError(mapConvexVaultError("deleteToken"))
-          ),
-
-      putClientRegistration: (key, reg) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const lookupKey = makeClientLookupKey(key)
-          const full: VaultedClientRegistration = {
-            ...reg,
-            registeredAtMs: nowMs
-          }
-          const tokenEnc = yield* encryptValue(
-            makeClientAad(key),
-            full,
-            "MCP client registration"
-          )
-          yield* client
-            .mutation("mcpCredentials:upsertCredentialInternal", {
-              lookupKey,
-              kind: "client_registration",
-              accountId: normalizeScopePart(key.accountId),
-              projectId: normalizeScopePart(key.projectId),
-              connectorId: "",
-              issuer: normalizeKeyPart(key.asIssuer),
-              resourceUri: normalizeKeyPart(key.resourceUri),
-              tokenEnc,
-              keyVersion: keyRing.activeVersion,
-              updatedMs: nowMs
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("putClientRegistration")))
-        }),
-
-      getClientRegistration: (key) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const doc = yield* client
-            .query<ConvexMcpCredentialDoc | null>("mcpCredentials:getCredentialInternal", {
-              lookupKey: makeClientLookupKey(key)
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("getClientRegistration")))
-          if (!doc) return null
-          return yield* decryptClientDoc(doc, key)
-        }),
-
-      putPendingAuth: (tx, ttlMs) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          const nowMs = yield* Clock.currentTimeMillis
-          const full: PendingOAuthTransaction = {
-            ...tx,
-            createdAtMs: nowMs,
-            expiresAtMs: nowMs + normalizePendingTtlMs(ttlMs)
-          }
-          const lookupKey = makePkceLookupKey(tx.state)
-          const tokenEnc = yield* encryptValue(
-            makePkceAad(tx.state),
-            full,
-            "pending OAuth transaction"
-          )
-          yield* client
-            .mutation("mcpCredentials:upsertCredentialInternal", {
-              lookupKey,
-              kind: "pkce_state",
-              accountId: normalizeScopePart(tx.accountId),
-              projectId: normalizeScopePart(tx.projectId),
-              connectorId: normalizeScopePart(tx.connectorId),
-              issuer: normalizeKeyPart(tx.asIssuer),
-              resourceUri: normalizeKeyPart(tx.resourceUri),
-              tokenEnc,
-              keyVersion: keyRing.activeVersion,
-              expiresAtMs: full.expiresAtMs,
-              updatedMs: nowMs
-            })
-            .pipe(Effect.mapError(mapConvexVaultError("putPendingAuth")))
-          return full
-        }),
-
-      consumePendingAuth: (state) =>
-        Effect.gen(function*() {
-          yield* assertCryptoSecret()
-          if (state.length === 0) {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "not_found",
-                message: "Unknown or already-consumed OAuth state parameter"
-              })
+            .pipe(
+              Effect.map((r) => r.deleted),
+              Effect.mapError(mapConvexVaultError("deleteToken"))
+            ),
+        consumePendingAuth: (lookupKey) =>
+          client
+            .mutation<StoredCredentialDocShape | null>(
+              "mcpCredentials:consumePendingAuthInternal",
+              { lookupKey }
             )
-          }
-          const doc = yield* client
-            .mutation<ConvexMcpCredentialDoc | null>("mcpCredentials:consumePendingAuthInternal", {
-              lookupKey: makePkceLookupKey(state)
-            })
             .pipe(Effect.mapError(mapConvexVaultError("consumePendingAuth")))
-          if (!doc) {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "not_found",
-                message: "Unknown or already-consumed OAuth state parameter"
-              })
-            )
-          }
-          const tx = yield* decryptPendingAuthDoc(doc, state)
-          const nowMs = yield* Clock.currentTimeMillis
-          if (!Number.isFinite(tx.expiresAtMs) || nowMs >= tx.expiresAtMs) {
-            return yield* Effect.fail(
-              new VaultError({
-                reason: "expired",
-                message: "OAuth authorization transaction has expired"
-              })
-            )
-          }
-          return tx
-        })
-    })
+      },
+      keyRing,
+      cryptoOps
+    )
   }
 
   static readonly layerMemory = (secret = "openagents-mcp-vault-dev-secret-key") =>
     Layer.succeed(McpCredentialVault, McpCredentialVault.make({ secret }))
 
+  /** @deprecated Legacy RPC layer shim; production uses `layerEffuseDb` / `layerFromEnv`. */
   static readonly layerConvex = (
-    config: ConvexAdminClientConfig & Omit<McpCredentialVaultConvexConfig, "client">
+    config: LegacyRpcConfigLike & Omit<McpCredentialVaultConvexConfig, "client">
   ): Layer.Layer<McpCredentialVault> =>
     Layer.sync(McpCredentialVault, () =>
       McpCredentialVault.makeConvex({
-        client: ConvexAdminClient.make(config),
+        client: makeStructuralHttpRpcClient(config),
         secret: config.secret,
         keyVersion: config.keyVersion,
         fallbackSecrets: config.fallbackSecrets,
@@ -1680,9 +1574,10 @@ export class McpCredentialVault extends Context.Service<
       })
     )
 
-  static readonly layerFromEnv: Layer.Layer<McpCredentialVault> = Layer.unwrap(
-    Effect.sync(() => {
-      const convex = resolveConvexAdminEnv()
+  static readonly layerFromEnv: Layer.Layer<McpCredentialVault> = Layer.effect(
+    McpCredentialVault,
+    Effect.gen(function* () {
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
       const envCfg = loadMcpCredentialVaultEnvConfig()
       const configuredSecret = Option.getOrElse(
         Option.map(envCfg.vaultSecret, Redacted.value),
@@ -1693,28 +1588,22 @@ export class McpCredentialVault extends Context.Service<
         Option.getOrUndefined(Option.map(envCfg.previousSecrets, Redacted.value))
       )
       const missingProdSecret = configuredSecret.length === 0 && envCfg.isProduction
+      const persistPath =
+        resolved.mode === "memory" ? Option.getOrUndefined(envCfg.persistPath) : undefined
 
-      if (convex !== null) {
-        return McpCredentialVault.layerConvex({
-          ...convex,
-          secret: configuredSecret || LOCAL_DEV_MCP_VAULT_SECRET,
-          keyVersion,
-          ...(fallbackSecrets !== undefined ? { fallbackSecrets } : {}),
-          missingProdSecret
-        })
-      }
-
-      const persistPath = Option.getOrUndefined(envCfg.persistPath)
-      return Layer.succeed(
-        McpCredentialVault,
-        McpCredentialVault.make({
-          secret: configuredSecret || randomBytes(32).toString("hex"),
-          keyVersion,
-          ...(fallbackSecrets !== undefined ? { fallbackSecrets } : {}),
-          ...(persistPath !== undefined ? { persistPath } : {}),
-          missingProdSecret
-        })
-      )
+      return McpCredentialVault.makeEffuseDb({
+        db: resolved.db,
+        modeOverride: resolved.mode,
+        secret:
+          configuredSecret ||
+          (resolved.mode === "effuse"
+            ? LOCAL_DEV_MCP_VAULT_SECRET
+            : randomBytes(32).toString("hex")),
+        keyVersion,
+        ...(fallbackSecrets !== undefined ? { fallbackSecrets } : {}),
+        ...(persistPath !== undefined ? { persistPath } : {}),
+        missingProdSecret
+      })
     })
   )
 }

@@ -30,8 +30,13 @@ import {
   StatusTelemetryServiceLive
 } from "../server/StatusTelemetryService.ts"
 import { formatRelativeStaleAge } from "../client/pages/StatusPage.ts"
-import { ConvexAdminClient } from "../server/ConvexAdminClient.ts"
+import { Db } from "@openagentsinc/effuse/server"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { fleetBackendHealthTable } from "../server/db/index.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  upsertCatalogRow
+} from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { Layer } from "effect"
 
 const makeTestSnapshot = (): StatusSnapshot => {
@@ -452,37 +457,8 @@ describe("StatusTelemetryService & StatusVectorGraph (#14690)", () => {
   it("ignores offline 11-day-old devices when computing global telemetry freshness", async () => {
     const nowMs = Date.now()
     const elevenDaysAgoMs = nowMs - 971_316 * 1000
-    const mockConvex = Layer.succeed(ConvexAdminClient, {
-      url: "https://convex.test",
-      query: (fn: string) => {
-        if (fn === "mesh:listFleetBackendHealthInternal") {
-          return Effect.succeed([
-            {
-              backendId: "tee-h100-us-1",
-              healthy: true,
-              activeSlots: 1,
-              maxSlots: 8,
-              queueDepth: 0,
-              checkedAtMs: nowMs - 1_500
-            },
-            {
-              backendId: "retired-gpu-old",
-              healthy: false,
-              activeSlots: 0,
-              maxSlots: 8,
-              queueDepth: 0,
-              checkedAtMs: elevenDaysAgoMs
-            }
-          ])
-        }
-        if (fn === "mesh:getFleetTcoWakeupStateInternal") {
-          return Effect.succeed(null)
-        }
-        return Effect.succeed([])
-      },
-      mutation: () => Effect.succeed(null),
-      action: () => Effect.succeed(null)
-    } as never)
+    const { db } = createLazyMemoryEffuseDeps()
+    const dbLayer = Layer.succeed(Db, db)
 
     const mockDesktopHub = Layer.succeed(DesktopHostHub, {
       listAllHostsSnapshot: () =>
@@ -517,11 +493,44 @@ describe("StatusTelemetryService & StatusVectorGraph (#14690)", () => {
     try {
       const snap = await Effect.runPromise(
         Effect.gen(function* () {
+          yield* upsertCatalogRow(
+            db,
+            fleetBackendHealthTable,
+            {
+              backendId: "tee-h100-us-1",
+              healthy: true,
+              strikes: 0,
+              activeSlots: 1,
+              maxSlots: 8,
+              queueDepth: 0,
+              checkedAtMs: nowMs - 1_500,
+              updatedAtMs: nowMs - 1_500
+            },
+            nowMs - 1_500
+          )
+          yield* upsertCatalogRow(
+            db,
+            fleetBackendHealthTable,
+            {
+              backendId: "retired-gpu-old",
+              healthy: false,
+              strikes: 3,
+              activeSlots: 0,
+              maxSlots: 8,
+              queueDepth: 0,
+              checkedAtMs: elevenDaysAgoMs,
+              updatedAtMs: elevenDaysAgoMs
+            },
+            elevenDaysAgoMs
+          )
+
           const svc = yield* StatusTelemetryService
           return yield* svc.getSnapshot({ window: "live", viewerAccountId: null })
         }).pipe(
           Effect.provide(
-            StatusTelemetryServiceLive.pipe(Layer.provide(Layer.merge(mockConvex, mockDesktopHub)))
+            StatusTelemetryServiceLive.pipe(
+              Layer.provideMerge(Layer.merge(dbLayer, mockDesktopHub))
+            )
           )
         )
       )

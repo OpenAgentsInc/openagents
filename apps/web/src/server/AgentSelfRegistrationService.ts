@@ -1,21 +1,9 @@
 /**
  * Headless AI Agent Self-Registration, Owner GitHub Linking ($5.00 USD Credit),
  * and One-Time `oa_live_...` API Key Provisioning Service.
- *
- * Flow (zero OpenAgents UI required):
- *  1. Agent calls `POST /api/auth/agent/register` -> receives `registration_token` (`oa_reg_...`),
- *     `claim_code` (`OA-XXXX-XXXX`), `claim_url` / `github_verification_url`, and `poll_url`.
- *  2. Agent sends `claim_url` to its human owner -> owner opens it and authorizes GitHub
- *     (`read:user`, `user:email` — no repo permissions, no OpenAgents login detour).
- *  3. GitHub callback verifies profile, assigns $5.00 USD credit (`5_000_000` micros, strictly
- *     once per immutable numeric GitHub user ID), mints an `oa_live_...` inference API key,
- *     and encrypts the key at rest until the agent's first poll.
- *  4. Agent calls `POST /api/auth/agent/register/poll` -> atomically receives `oa_live_...`
- *     (wiped from storage immediately) + live USD balance and immediately calls
- *     `POST /api/v1/chat/completions` with `Authorization: Bearer oa_live_...`.
  */
 import { createHash, randomBytes } from "node:crypto"
-import { Context, Data, Effect, Layer } from "effect"
+import { type DbApi, type DbError } from "@openagentsinc/effuse/server"
 import {
   AGENT_GITHUB_CREDIT_DOLLARS,
   AGENT_GITHUB_CREDIT_EXPIRY_MS,
@@ -29,12 +17,8 @@ import {
   type MeshApiKeyScope,
   type MeshPrivacyTier
 } from "@openagentsinc/shared/mesh.ts"
+import { Context, Data, Effect, Layer } from "effect"
 import { signOAuthState, type AuthPrincipal } from "./Auth.ts"
-import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
 import {
   CreditLedgerService,
   type CreditLedgerServiceApi
@@ -44,6 +28,12 @@ import {
   type EncryptionKeyServiceApi
 } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
+import { makeAgentRegistrationsRepo } from "./domains/d7-d8-agents-vaults-ops/d7AgentsRepo.ts"
+import {
+  createLazyMemoryEffuseDeps,
+  type LegacyRpcClientLike,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import {
   GitHubConnectionStore,
   type GitHubConnectionStoreApi
@@ -134,37 +124,10 @@ const isLoopbackOrigin = (origin: string): boolean => {
   try {
     const host = new URL(origin).hostname.toLowerCase()
     return host === "127.0.0.1" || host === "localhost" || host === "::1"
-  } catch {
+  } catch (err) {
+    void err
     return false
   }
-}
-
-interface StoredAgentRegistration {
-  readonly registrationId: string
-  readonly registrationTokenHash: string
-  readonly claimCode: string
-  readonly accountId: string
-  readonly agentName: string
-  readonly keyLabel: string
-  readonly minTier: string
-  readonly status: AgentRegistrationStatus
-  readonly githubUserId?: string | undefined
-  readonly githubLogin?: string | undefined
-  readonly githubName?: string | undefined
-  readonly githubEmail?: string | undefined
-  readonly apiKeyId?: string | undefined
-  readonly apiKeyPrefix?: string | undefined
-  readonly encryptedApiKey?: string | undefined
-  readonly scopes?: ReadonlyArray<string> | undefined
-  readonly creditGrantId?: string | undefined
-  readonly creditGrantedMicros?: number | undefined
-  readonly creditGrantStatus?: AgentCreditGrantStatus | undefined
-  readonly creditExpiresAtMs?: number | undefined
-  readonly completedAtMs?: number | undefined
-  readonly claimedAtMs?: number | undefined
-  readonly lastPolledAtMs?: number | undefined
-  readonly createdMs: number
-  readonly expiresAtMs: number
 }
 
 export interface RegisterAgentInput {
@@ -329,7 +292,7 @@ export interface AgentStatusResult {
 }
 
 export interface AgentSelfRegistrationServiceApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly register: (
     input: RegisterAgentInput
   ) => Effect.Effect<RegisterAgentResult, AgentSelfRegistrationError>
@@ -406,73 +369,35 @@ const decryptTransientApiKey = (
     .pipe(Effect.mapError((e) => new AgentSelfRegistrationError(e.message, e.status, e.reason)))
 }
 
+const mapDbErr = (err: DbError): AgentSelfRegistrationError =>
+  new AgentSelfRegistrationError(err.message, 503, "storage_error")
+
+export interface AgentSelfRegistrationEffuseDeps {
+  readonly db: DbApi
+  readonly modeOverride?: "effuse" | "memory" | "convex" | undefined
+  readonly ghStore: GitHubConnectionStoreApi
+  readonly creditLedger: CreditLedgerServiceApi
+  readonly meshService: MeshServiceApi
+  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+}
+
 export class AgentSelfRegistrationService extends Context.Service<
   AgentSelfRegistrationService,
   AgentSelfRegistrationServiceApi
 >()("openagents/AgentSelfRegistrationService") {
-  static readonly make = (deps: {
-    readonly ghStore: GitHubConnectionStoreApi
-    readonly creditLedger: CreditLedgerServiceApi
-    readonly meshService: MeshServiceApi
-    readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
-    readonly convexClient?: ConvexAdminClientApi | null | undefined
-  }): AgentSelfRegistrationServiceApi => {
-    const byId = new Map<string, StoredAgentRegistration>()
-    const byTokenHash = new Map<string, StoredAgentRegistration>()
-    const byClaimCode = new Map<string, StoredAgentRegistration>()
-
-    const upsertMemory = (doc: StoredAgentRegistration): void => {
-      byId.set(doc.registrationId, doc)
-      byTokenHash.set(doc.registrationTokenHash, doc)
-      byClaimCode.set(doc.claimCode, doc)
-    }
-
-    const loadByClaimCode = (
-      claimCode: string
-    ): Effect.Effect<StoredAgentRegistration | null, AgentSelfRegistrationError> => {
-      const normalized = normalizeAgentClaimCode(claimCode)
-      if (deps.convexClient) {
-        return deps.convexClient
-          .query<StoredAgentRegistration | null>(
-            "agentRegistrations:getRegistrationByClaimCodeInternal",
-            { claimCode: normalized }
-          )
-          .pipe(
-            Effect.mapError(
-              (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-            )
-          )
-      }
-      return Effect.succeed(byClaimCode.get(normalized) ?? null)
-    }
-
-    const loadById = (
-      registrationId: string
-    ): Effect.Effect<StoredAgentRegistration | null, AgentSelfRegistrationError> => {
-      const cleanId = registrationId.trim()
-      if (deps.convexClient) {
-        return deps.convexClient
-          .query<StoredAgentRegistration | null>(
-            "agentRegistrations:getRegistrationByIdInternal",
-            { registrationId: cleanId }
-          )
-          .pipe(
-            Effect.mapError(
-              (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-            )
-          )
-      }
-      return Effect.succeed(byId.get(cleanId) ?? null)
-    }
+  static readonly makeEffuseDb = (
+    deps: AgentSelfRegistrationEffuseDeps
+  ): AgentSelfRegistrationServiceApi => {
+    const repo = makeAgentRegistrationsRepo({ db: deps.db })
 
     const buildClaimUrl = (origin: string, claimCode: string): string =>
       `${cleanOrigin(origin)}/api/auth/agent/github/start?code=${encodeURIComponent(claimCode)}`
 
     return AgentSelfRegistrationService.of({
-      mode: deps.convexClient ? "convex" : "memory",
+      mode: deps.modeOverride ?? "effuse",
 
       register: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const nowMs = input.nowMs ?? Date.now()
           const origin = cleanOrigin(input.origin)
           const agentName = sanitizeAgentName(input.name)
@@ -481,27 +406,14 @@ export class AgentSelfRegistrationService extends Context.Service<
 
           const registrationId = `areg_${randomBytes(12).toString("hex")}`
           const accountId = `agent_${randomBytes(12).toString("hex")}`
-          const claimCode = generateClaimCode()
           const registrationToken = generateRegistrationToken()
           const registrationTokenHash = hashRegistrationToken(registrationToken)
           const expiresAtMs = nowMs + REGISTRATION_TTL_SECONDS * 1_000
 
-          const doc: StoredAgentRegistration = {
-            registrationId,
-            registrationTokenHash,
-            claimCode,
-            accountId,
-            agentName,
-            keyLabel,
-            minTier,
-            status: "pending_github",
-            createdMs: nowMs,
-            expiresAtMs
-          }
-
-          if (deps.convexClient) {
-            yield* deps.convexClient
-              .mutation("agentRegistrations:createRegistrationInternal", {
+          let claimCode = generateClaimCode()
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const res = yield* repo
+              .createPending({
                 registrationId,
                 registrationTokenHash,
                 claimCode,
@@ -512,13 +424,9 @@ export class AgentSelfRegistrationService extends Context.Service<
                 createdMs: nowMs,
                 expiresAtMs
               })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-                )
-              )
-          } else {
-            upsertMemory(doc)
+              .pipe(Effect.mapError(mapDbErr))
+            if (!res.collision) break
+            claimCode = generateClaimCode()
           }
 
           const claimUrl = buildClaimUrl(origin, claimCode)
@@ -544,7 +452,7 @@ export class AgentSelfRegistrationService extends Context.Service<
         }),
 
       startGitHubLink: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           if (!deps.ghStore.oauthConfigured) {
             return yield* Effect.fail(
               new AgentSelfRegistrationError(
@@ -574,7 +482,9 @@ export class AgentSelfRegistrationService extends Context.Service<
               )
             )
           }
-          const doc = yield* loadByClaimCode(normalizedCode)
+          const doc = yield* repo
+            .getByClaimCode(normalizedCode, nowMs)
+            .pipe(Effect.mapError(mapDbErr))
           if (!doc) {
             return yield* Effect.fail(
               new AgentSelfRegistrationError(
@@ -639,9 +549,11 @@ export class AgentSelfRegistrationService extends Context.Service<
         }),
 
       completeGitHubLink: (input) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const nowMs = input.nowMs ?? Date.now()
-          const doc = yield* loadById(input.registrationId)
+          const doc = yield* repo
+            .getById(input.registrationId.trim(), nowMs)
+            .pipe(Effect.mapError(mapDbErr))
           if (!doc) {
             return yield* Effect.fail(
               new AgentSelfRegistrationError(
@@ -710,7 +622,6 @@ export class AgentSelfRegistrationService extends Context.Service<
             )
           }
 
-          // Persist encrypted GitHub connection on the agent account
           yield* deps.ghStore
             .save(doc.accountId, {
               token: input.accessToken,
@@ -723,10 +634,9 @@ export class AgentSelfRegistrationService extends Context.Service<
               Effect.tapError((e) =>
                 Effect.logWarning(`agent_self_reg github_save_skipped msg=${e.message}`)
               ),
-              Effect.catch(() => Effect.void)
+              Effect.ignore
             )
 
-          // Grant $5.00 USD onboarding credit (anti-sybil: strictly once per immutable GitHub user ID)
           const grantId = agentGitHubGrantId(githubUserId)
           const creditExpiresAtMs = nowMs + AGENT_GITHUB_CREDIT_EXPIRY_MS
           let creditGrantedMicros = 0
@@ -734,7 +644,14 @@ export class AgentSelfRegistrationService extends Context.Service<
           let recordedGrantId: string | undefined = undefined
           let recordedExpiryMs: number | undefined = undefined
 
-          if (deps.creditLedger.grantCredits) {
+          const alreadyClaimedInSql = yield* repo
+            .hasExistingFreeGrantForGitHubUser(githubUserId)
+            .pipe(Effect.mapError(mapDbErr))
+
+          if (alreadyClaimedInSql) {
+            creditGrantedMicros = 0
+            creditGrantStatus = "already_claimed_for_github_user"
+          } else if (deps.creditLedger.grantCredits) {
             const grantRes = yield* deps.creditLedger.grantCredits({
               accountId: doc.accountId,
               grantId,
@@ -763,7 +680,6 @@ export class AgentSelfRegistrationService extends Context.Service<
             }
           }
 
-          // Mint live oa_live_... API key for the agent account
           const minted = yield* deps.meshService
             .createApiKey(
               doc.accountId,
@@ -794,46 +710,9 @@ export class AgentSelfRegistrationService extends Context.Service<
             minted.secret
           )
 
-          if (deps.convexClient) {
-            const commit = yield* deps.convexClient
-              .mutation<{
-                readonly ok: boolean
-                readonly reason?: string | undefined
-                readonly doc: StoredAgentRegistration | null
-              }>("agentRegistrations:completeRegistrationInternal", {
-                registrationId: doc.registrationId,
-                githubUserId,
-                githubLogin,
-                githubName,
-                githubEmail,
-                apiKeyId: minted.key.keyId,
-                apiKeyPrefix: minted.key.prefix,
-                encryptedApiKey,
-                scopes: [...minted.key.scopes],
-                ...(recordedGrantId !== undefined ? { creditGrantId: recordedGrantId } : {}),
-                creditGrantedMicros,
-                creditGrantStatus,
-                ...(recordedExpiryMs !== undefined ? { creditExpiresAtMs: recordedExpiryMs } : {}),
-                nowMs
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-                )
-              )
-            if (!commit.ok) {
-              return yield* Effect.fail(
-                new AgentSelfRegistrationError(
-                  `Unable to complete agent registration (${commit.reason ?? "conflict"}).`,
-                  commit.reason === "expired" ? 410 : 409,
-                  commit.reason ?? "registration_conflict"
-                )
-              )
-            }
-          } else {
-            const updated: StoredAgentRegistration = {
-              ...doc,
-              status: "completed",
+          const commit = yield* repo
+            .completeRegistration({
+              registrationId: doc.registrationId,
               githubUserId,
               githubLogin,
               githubName,
@@ -842,13 +721,22 @@ export class AgentSelfRegistrationService extends Context.Service<
               apiKeyPrefix: minted.key.prefix,
               encryptedApiKey,
               scopes: [...minted.key.scopes],
-              ...(recordedGrantId !== undefined ? { creditGrantId: recordedGrantId } : {}),
+              creditGrantId: recordedGrantId,
               creditGrantedMicros,
               creditGrantStatus,
-              ...(recordedExpiryMs !== undefined ? { creditExpiresAtMs: recordedExpiryMs } : {}),
-              completedAtMs: nowMs
-            }
-            upsertMemory(updated)
+              creditExpiresAtMs: recordedExpiryMs,
+              nowMs
+            })
+            .pipe(Effect.mapError(mapDbErr))
+
+          if (commit.status !== "completed") {
+            return yield* Effect.fail(
+              new AgentSelfRegistrationError(
+                `Unable to complete agent registration (${commit.status}).`,
+                commit.status === "expired" ? 410 : 409,
+                commit.status
+              )
+            )
           }
 
           const summary = yield* deps.creditLedger.getAccountSummary(doc.accountId, nowMs)
@@ -871,7 +759,7 @@ export class AgentSelfRegistrationService extends Context.Service<
         }),
 
       poll: ({ nowMs: inputNow, origin: rawOrigin, registrationToken }) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const nowMs = inputNow ?? Date.now()
           const origin = cleanOrigin(rawOrigin)
           const cleanToken = registrationToken.trim()
@@ -885,75 +773,11 @@ export class AgentSelfRegistrationService extends Context.Service<
             )
           }
           const tokenHash = hashRegistrationToken(cleanToken)
+          const polled = yield* repo
+            .pollByTokenHash(tokenHash, nowMs)
+            .pipe(Effect.mapError(mapDbErr))
 
-          let outcome: "pending_github" | "completed" | "claimed" | "expired" | "not_found"
-          let doc: StoredAgentRegistration | null = null
-          let encryptedApiKey: string | undefined = undefined
-
-          if (deps.convexClient) {
-            const res = yield* deps.convexClient
-              .mutation<{
-                readonly outcome:
-                  | "pending_github"
-                  | "completed"
-                  | "claimed"
-                  | "expired"
-                  | "not_found"
-                readonly doc: StoredAgentRegistration | null
-                readonly encryptedApiKey?: string | undefined
-              }>("agentRegistrations:pollRegistrationInternal", {
-                registrationTokenHash: tokenHash,
-                nowMs
-              })
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-                )
-              )
-            outcome = res.outcome
-            doc = res.doc
-            encryptedApiKey = res.encryptedApiKey
-          } else {
-            const found = byTokenHash.get(tokenHash) ?? null
-            if (!found) {
-              outcome = "not_found"
-            } else if (found.status === "pending_github" && nowMs >= found.expiresAtMs) {
-              const expired: StoredAgentRegistration = {
-                ...found,
-                status: "expired",
-                encryptedApiKey: undefined,
-                lastPolledAtMs: nowMs
-              }
-              upsertMemory(expired)
-              outcome = "expired"
-              doc = expired
-            } else if (found.status === "expired") {
-              outcome = "expired"
-              doc = found
-            } else if (found.status === "pending_github") {
-              const updated: StoredAgentRegistration = { ...found, lastPolledAtMs: nowMs }
-              upsertMemory(updated)
-              outcome = "pending_github"
-              doc = updated
-            } else if (found.status === "claimed") {
-              outcome = "claimed"
-              doc = found
-            } else {
-              encryptedApiKey = found.encryptedApiKey
-              const claimed: StoredAgentRegistration = {
-                ...found,
-                status: "claimed",
-                encryptedApiKey: undefined,
-                claimedAtMs: nowMs,
-                lastPolledAtMs: nowMs
-              }
-              upsertMemory(claimed)
-              outcome = "completed"
-              doc = claimed
-            }
-          }
-
-          if (outcome === "not_found" || !doc) {
+          if (polled.outcome === "not_found") {
             return yield* Effect.fail(
               new AgentSelfRegistrationError(
                 "Registration token was not found.",
@@ -963,7 +787,9 @@ export class AgentSelfRegistrationService extends Context.Service<
             )
           }
 
-          if (outcome === "expired") {
+          const doc = polled.doc
+
+          if (polled.outcome === "expired") {
             return {
               httpStatus: 410 as const,
               body: {
@@ -974,7 +800,7 @@ export class AgentSelfRegistrationService extends Context.Service<
             }
           }
 
-          if (outcome === "pending_github") {
+          if (polled.outcome === "pending_github") {
             const claimUrl = buildClaimUrl(origin, doc.claimCode)
             return {
               httpStatus: 202 as const,
@@ -997,7 +823,7 @@ export class AgentSelfRegistrationService extends Context.Service<
           const creditGrantedMicros = doc.creditGrantedMicros ?? 0
           const creditGrantStatus: AgentCreditGrantStatus = doc.creditGrantStatus ?? "granted"
 
-          if (outcome === "claimed" || !encryptedApiKey) {
+          if (polled.outcome !== "completed" || !polled.encryptedApiKey) {
             return {
               httpStatus: 200 as const,
               body: {
@@ -1023,7 +849,7 @@ export class AgentSelfRegistrationService extends Context.Service<
             deps.encryptionService,
             doc.accountId,
             doc.registrationId,
-            encryptedApiKey
+            polled.encryptedApiKey
           )
 
           return {
@@ -1058,7 +884,7 @@ export class AgentSelfRegistrationService extends Context.Service<
         }),
 
       getStatusByRegistrationToken: ({ nowMs: inputNow, origin: rawOrigin, registrationToken }) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const nowMs = inputNow ?? Date.now()
           const origin = cleanOrigin(rawOrigin)
           const cleanToken = registrationToken.trim()
@@ -1072,23 +898,7 @@ export class AgentSelfRegistrationService extends Context.Service<
             )
           }
           const tokenHash = hashRegistrationToken(cleanToken)
-          let doc: StoredAgentRegistration | null = null
-          if (deps.convexClient) {
-            // Read-only lookup without consuming encryptedApiKey
-            const all = yield* deps.convexClient
-              .query<StoredAgentRegistration | null>(
-                "agentRegistrations:getRegistrationByTokenHashInternal",
-                { registrationTokenHash: tokenHash }
-              )
-              .pipe(
-                Effect.mapError(
-                  (e) => new AgentSelfRegistrationError(e.message, e.status, "storage_error")
-                )
-              )
-            doc = all
-          } else {
-            doc = byTokenHash.get(tokenHash) ?? null
-          }
+          const doc = yield* repo.getByTokenHash(tokenHash).pipe(Effect.mapError(mapDbErr))
           if (!doc) {
             return yield* Effect.fail(
               new AgentSelfRegistrationError(
@@ -1121,7 +931,7 @@ export class AgentSelfRegistrationService extends Context.Service<
         }),
 
       getStatusByPrincipal: ({ nowMs: inputNow, origin: rawOrigin, principal }) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const nowMs = inputNow ?? Date.now()
           const origin = cleanOrigin(rawOrigin)
           const summary = yield* deps.creditLedger.getAccountSummary(principal.accountId, nowMs)
@@ -1142,25 +952,56 @@ export class AgentSelfRegistrationService extends Context.Service<
     })
   }
 
+  static readonly make = (deps: {
+    readonly ghStore: GitHubConnectionStoreApi
+    readonly creditLedger: CreditLedgerServiceApi
+    readonly meshService: MeshServiceApi
+    readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+    readonly db?: DbApi | undefined
+    /** @deprecated Legacy RPC client shim; production uses `db` (`makeEffuseDb`). */
+    readonly convexClient?: LegacyRpcClientLike | null | undefined
+  }): AgentSelfRegistrationServiceApi => {
+    if (deps.db) {
+      return AgentSelfRegistrationService.makeEffuseDb({
+        db: deps.db,
+        modeOverride: "effuse",
+        ghStore: deps.ghStore,
+        creditLedger: deps.creditLedger,
+        meshService: deps.meshService,
+        encryptionService: deps.encryptionService
+      })
+    }
+
+    const lazy = createLazyMemoryEffuseDeps()
+    return AgentSelfRegistrationService.makeEffuseDb({
+      db: lazy.db,
+      modeOverride: deps.convexClient ? "convex" : "memory",
+      ghStore: deps.ghStore,
+      creditLedger: deps.creditLedger,
+      meshService: deps.meshService,
+      encryptionService: deps.encryptionService
+    })
+  }
+
   static readonly layerFromEnv: Layer.Layer<
     AgentSelfRegistrationService,
     never,
     GitHubConnectionStore | CreditLedgerService | MeshService | EncryptionKeyService
   > = Layer.effect(
     AgentSelfRegistrationService,
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const ghStore = yield* GitHubConnectionStore
       const creditLedger = yield* CreditLedgerService
       const meshService = yield* MeshService
       const encryptionService = yield* EncryptionKeyService
-      const convexEnv = resolveConvexAdminEnv()
-      const convexClient = convexEnv ? ConvexAdminClient.make(convexEnv) : null
-      return AgentSelfRegistrationService.make({
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
+      return AgentSelfRegistrationService.makeEffuseDb({
+        db: resolved.db,
+        modeOverride: resolved.mode,
         ghStore,
         creditLedger,
         meshService,
-        encryptionService,
-        convexClient
+        encryptionService
       })
     })
   )

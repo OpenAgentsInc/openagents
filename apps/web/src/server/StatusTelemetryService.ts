@@ -15,7 +15,14 @@
  *
  * Strict Effect v4 (`0` `console.*`, `0` `Date.now()` in Effect bodies).
  */
-import { Clock, Context, Effect, Layer, Ref, Schema } from "effect"
+import {
+  Db,
+  type DbApi,
+  DbError,
+  makeDbService,
+  Migrations
+} from "@openagentsinc/effuse/server"
+import { Clock, Context, Effect, Layer, Option, Ref, Schema, Scope } from "effect"
 import { parseDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
 import { type MeshComputePlane, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import {
@@ -42,8 +49,13 @@ import {
   type SurfaceThroughput,
   type ThroughputPoint
 } from "@openagentsinc/shared/status.ts"
-import { ConvexAdminClient, type ConvexAdminClientApi } from "./ConvexAdminClient.ts"
+import { WEB_MIGRATIONS } from "./db/migrations/index.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
+import { makeStatusTelemetrySqlQueries } from "./domains/d7-d8-agents-vaults-ops/analyticsAndTelemetry.ts"
+import {
+  isMemoryDatabaseUrl,
+  isPersistentDbRequiredByEnv
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import { isProductionEnvironment } from "./Auth.ts"
 import { MeshService } from "./MeshService.ts"
 import {
@@ -254,11 +266,13 @@ const isLocalDevFixtureAllowed = (
   const flag = (env["OA_DEV_SEED_FIXTURE"] ?? "").trim().toLowerCase()
   if (flag !== "1" && flag !== "true") return false
   if (isProductionEnvironment(env) || (env["VERCEL"] ?? "").trim() === "1") return false
+  const dbUrl = (env["DATABASE_URL"] ?? env["OA_DATABASE_URL"] ?? "").trim()
+  const hasPersistentDb = !isMemoryDatabaseUrl(dbUrl)
   const hasConvex =
     (env["CONVEX_URL"] ?? "").trim().length > 0 ||
     (env["OA_CONVEX_URL"] ?? "").trim().length > 0 ||
     (env["VITE_CONVEX_URL"] ?? "").trim().length > 0
-  return !hasConvex
+  return !hasPersistentDb && !hasConvex
 }
 
 interface ConvexFleetBackendHealthRow {
@@ -292,14 +306,6 @@ interface ConvexSwarmPylonRow {
   readonly queueDepth?: number | undefined
   readonly updatedAtMs: number
   readonly expiresAtMs: number
-}
-
-interface ConvexWakeupStateRow {
-  readonly armed: boolean
-  readonly lastAction: "disarmed" | "armed_emit" | "armed_hold"
-  readonly currentTpuOverflowPct: number
-  readonly flexStartTriggerCount: number
-  readonly updatedAtMs: number
 }
 
 export interface StatusTelemetryServiceApi {
@@ -539,9 +545,38 @@ const aggregateBucketsIntoTelemetry = (
 export const StatusTelemetryServiceLive = Layer.effect(
   StatusTelemetryService,
   Effect.gen(function*() {
-    const convexOpt = yield* Effect.serviceOption(ConvexAdminClient)
+    const dbOpt = yield* Effect.serviceOption(Db)
     const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
     const meshOpt = yield* Effect.serviceOption(MeshService)
+
+    let activeDb: DbApi | null = Option.isSome(dbOpt) ? dbOpt.value : null
+    if (activeDb === null) {
+      const rawUrl = (process.env["DATABASE_URL"] ?? process.env["OA_DATABASE_URL"] ?? "").trim()
+      if (isPersistentDbRequiredByEnv(process.env) && isMemoryDatabaseUrl(rawUrl)) {
+        return yield* Effect.die(
+          new DbError({
+            code: "invalid_config",
+            dialect: "sqlite",
+            message:
+              "Persistent DATABASE_URL (or OA_DATABASE_URL) is required when APP_ENV is production or staging; refusing to boot StatusTelemetryService without a persistent database."
+          })
+        )
+      }
+      if (!isMemoryDatabaseUrl(rawUrl)) {
+        const scopeOpt = yield* Effect.serviceOption(Scope.Scope)
+        const built = yield* makeDbService({ writeUrl: rawUrl }).pipe(Effect.orDie)
+        if (Option.isSome(scopeOpt)) {
+          yield* Scope.addFinalizer(scopeOpt.value, built.closeAll)
+        }
+        yield* Migrations.run(WEB_MIGRATIONS).pipe(
+          Effect.provideService(Db, built.api),
+          Effect.orDie
+        )
+        activeDb = built.api
+      }
+    }
+
+    const sqlQueries = activeDb !== null ? makeStatusTelemetrySqlQueries(activeDb) : null
 
     const cacheRef = yield* Ref.make<{
       readonly key: string
@@ -586,12 +621,9 @@ export const StatusTelemetryServiceLive = Layer.effect(
         let oldestLocalHeartbeatMs = nowMs
         let hasOnlineLocalSource = false
 
-        const convex: ConvexAdminClientApi | null =
-          convexOpt._tag === "Some" && convexOpt.value.url.trim().length > 0 ? convexOpt.value : null
-
-        // In local dev without Convex configured, pull live production telemetry directly from
-        // `https://openagents.com/api/status/snapshot` so zero local `.env` keys are required.
-        if (convex === null && typeof fetch === "function") {
+        // In local dev without an Effuse Db configured, pull live production telemetry directly
+        // from `https://openagents.com/api/status/snapshot` so zero local `.env` keys are required.
+        if (sqlQueries === null && typeof fetch === "function") {
           const upstreamOrigin = resolveUpstreamStatusOrigin(process.env)
           if (upstreamOrigin !== null) {
             const remoteSnap = yield* fetchUpstreamStatusSnapshotEffect(
@@ -606,12 +638,9 @@ export const StatusTelemetryServiceLive = Layer.effect(
         }
 
         const [fleetHealthRows, swarmPylonRows, wakeupDoc, allHosts] = yield* Effect.all([
-          convex !== null
-            ? convex
-                .query<ReadonlyArray<ConvexFleetBackendHealthRow>>(
-                  "mesh:listFleetBackendHealthInternal",
-                  { sinceMs: Math.max(0, nowMs - 120_000) }
-                )
+          sqlQueries !== null
+            ? sqlQueries
+                .listFleetBackendHealth()
                 .pipe(
                   Effect.catch(() => {
                     degradedSources.push("fleet_health")
@@ -619,12 +648,9 @@ export const StatusTelemetryServiceLive = Layer.effect(
                   })
                 )
             : Effect.succeed([] as ReadonlyArray<ConvexFleetBackendHealthRow>),
-          convex !== null
-            ? convex
-                .query<ReadonlyArray<ConvexSwarmPylonRow>>(
-                  "mesh:listActiveSwarmPylonsInternal",
-                  { nowMs }
-                )
+          sqlQueries !== null
+            ? sqlQueries
+                .listActiveSwarmPylons(nowMs)
                 .pipe(
                   Effect.catch(() => {
                     degradedSources.push("swarm_pylons")
@@ -632,11 +658,9 @@ export const StatusTelemetryServiceLive = Layer.effect(
                   })
                 )
             : Effect.succeed([] as ReadonlyArray<ConvexSwarmPylonRow>),
-          convex !== null
-            ? convex
-                .query<ConvexWakeupStateRow | null>("mesh:getFleetTcoWakeupStateInternal", {
-                  stateKey: "default"
-                })
+          sqlQueries !== null
+            ? sqlQueries
+                .getFleetTcoWakeupState("default")
                 .pipe(
                   Effect.catch(() => {
                     degradedSources.push("wakeup_state")
@@ -750,7 +774,7 @@ export const StatusTelemetryServiceLive = Layer.effect(
             opts: {
               maxStaleMs: 15_000,
               timeoutMs: 1_500,
-              convexAdmin: convex
+              convexAdmin: sqlQueries ? sqlQueries.asFleetHealthSWRAdapter() : null
             }
           }).pipe(Effect.catch(() => Effect.succeed(0)))
 

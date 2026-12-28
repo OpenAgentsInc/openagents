@@ -34,18 +34,22 @@ import {
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { sanitizeProviderShortText, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
 import { isValidOnePasswordReference, ONE_PASSWORD_PLACEHOLDER } from "@openagentsinc/shared/secrets.ts"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
 import {
   AcpRegistryError,
   AcpRegistryService,
   type AcpRegistryServiceApi
 } from "./AcpRegistryService.ts"
+import { makeAgentRuntimesRepo } from "./domains/d7-d8-agents-vaults-ops/d7RuntimesAndEnvsRepo.ts"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  type ConvexAdminError,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+  createLazyMemoryEffuseDeps,
+  type EffuseDomainDeps,
+  type LegacyRpcClientLike,
+  type LegacyRpcConfigLike,
+  type LegacyRpcErrorLike,
+  makeStructuralHttpRpcClient,
+  resolveEffuseDbFromEnvOrContext
+} from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 import { ManagedPolicy, type ManagedPolicyApi } from "./ManagedPolicy.ts"
 import {
   ProviderAccountService,
@@ -112,7 +116,7 @@ export interface ResolveRuntimeLaunchOptions {
 }
 
 export interface AgentRuntimeStoreApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly listRuntimes: (
     accountId: string,
     opts?: ListRuntimesOptions
@@ -159,7 +163,7 @@ export interface AgentRuntimeStoreApi {
 }
 
 interface AgentRuntimeBackend {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse" | "convex" | "memory"
   readonly listByAccount: (
     accountId: string,
     teamId?: string
@@ -184,6 +188,11 @@ interface AgentRuntimeBackend {
     accountId: string,
     runtimeId: string
   ) => Effect.Effect<{ readonly removed: boolean }, AgentRuntimeError>
+  readonly saveEndpointSecret?: (
+    accountId: string,
+    runtimeId: string,
+    encrypted: EncryptedProviderSecret
+  ) => Effect.Effect<void, AgentRuntimeError>
 }
 
 const RUNTIME_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,159}$/
@@ -390,7 +399,7 @@ const validateTransportForKind = (
   return null
 }
 
-const mapConvexError = (err: ConvexAdminError): AgentRuntimeError => {
+const mapConvexError = (err: LegacyRpcErrorLike): AgentRuntimeError => {
   const msg = err.message || "Agent runtime persistence error."
   const lower = msg.toLowerCase()
   if (
@@ -439,112 +448,78 @@ const normalizeConvexRuntimeDoc = (doc: Record<string, unknown>): AgentRuntimeRe
   updatedAtMs: Number(doc["updatedAtMs"] ?? 0)
 })
 
-const makeMemoryBackend = (): AgentRuntimeBackend => {
-  const rows = new Map<string, AgentRuntimeRecord>()
+const mapDbRuntimeError = (err: DbError): AgentRuntimeError =>
+  new AgentRuntimeError(err.message, 503, "persistence_error")
 
+const makeEffuseBackend = (
+  effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined }
+): AgentRuntimeBackend => {
+  const repo = makeAgentRuntimesRepo(effuseDeps)
   return {
-    mode: "memory",
+    mode: effuseDeps.modeOverride ?? "effuse",
     listByAccount: (accountId, teamId) =>
-      Effect.sync(() => {
-        const trimmedTeam = teamId?.trim() || undefined
-        const matched: Array<AgentRuntimeRecord> = []
-        for (const row of rows.values()) {
-          if (trimmedTeam !== undefined) {
-            if (row.teamId === trimmedTeam && row.accountId === accountId) {
-              matched.push(row)
-            }
-          } else if (row.accountId === accountId) {
-            matched.push(row)
-          }
-        }
-        return matched.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-      }),
+      repo.list(accountId, { teamId }).pipe(Effect.mapError(mapDbRuntimeError)),
     getById: (accountId, runtimeId) =>
-      Effect.sync(() => {
-        const found = rows.get(runtimeId)
-        if (!found) return null
-        return found.accountId === accountId ? found : null
-      }),
+      repo.get(accountId, runtimeId).pipe(Effect.mapError(mapDbRuntimeError)),
     upsert: (record) =>
-      Effect.sync(() => {
-        const existing = rows.get(record.runtimeId)
-        if (existing && existing.accountId !== record.accountId) {
-          return existing
-        }
-        rows.set(record.runtimeId, record)
-        return record
-      }).pipe(
-        Effect.flatMap((saved) =>
-          saved.accountId !== record.accountId
-            ? Effect.fail(
-                new AgentRuntimeError(
-                  "You do not have permission to modify this agent runtime.",
-                  403,
-                  "forbidden"
-                )
-              )
-            : Effect.succeed(saved)
+      repo.upsert(record.accountId, record).pipe(
+        Effect.mapError(mapDbRuntimeError),
+        Effect.flatMap((res) =>
+          res.ok
+            ? Effect.succeed(res.record)
+            : Effect.fail(new AgentRuntimeError(res.reason, res.status, "forbidden"))
         )
       ),
-    patchStatus: (input) =>
-      Effect.gen(function*() {
-        const existing = rows.get(input.runtimeId)
-        if (!existing) return null
-        if (existing.accountId !== input.accountId) {
-          return yield* Effect.fail(
-            new AgentRuntimeError(
-              "You do not have permission to update this agent runtime.",
-              403,
-              "forbidden"
-            )
-          )
-        }
-        const nextError =
-          input.clearLastError === true
-            ? undefined
-            : input.lastError !== undefined
-              ? sanitizeProviderShortText(input.lastError, 400) || undefined
-              : existing.lastError
-        const { lastError: _oldErr, ...rest } = existing
-        const updated: AgentRuntimeRecord = {
-          ...rest,
+    patchStatus: (input) => {
+      const nextError =
+        input.clearLastError === true
+          ? undefined
+          : input.lastError !== undefined
+            ? sanitizeProviderShortText(input.lastError, 400) || undefined
+            : undefined
+      return repo
+        .updateStatus(input.accountId, {
+          runtimeId: input.runtimeId,
           status: input.status,
           lastCheckedAtMs: input.lastCheckedAtMs ?? input.nowMs,
-          updatedAtMs: input.nowMs,
-          ...(nextError !== undefined ? { lastError: nextError } : {})
-        }
-        rows.set(input.runtimeId, updated)
-        return updated
-      }),
+          ...(nextError !== undefined ? { lastError: nextError } : {}),
+          ...(input.clearLastError === true ? { clearLastError: true } : {}),
+          nowMs: input.nowMs
+        })
+        .pipe(
+          Effect.mapError(mapDbRuntimeError),
+          Effect.flatMap((res) => {
+            if (res.status === "not_found") return Effect.succeed(null)
+            if (res.status === "forbidden") {
+              return Effect.fail(new AgentRuntimeError(res.reason, 403, "forbidden"))
+            }
+            return Effect.succeed(res.record)
+          })
+        )
+    },
     remove: (accountId, runtimeId) =>
-      Effect.gen(function*() {
-        const existing = rows.get(runtimeId)
-        if (!existing) return { removed: false }
-        if (existing.accountId !== accountId) {
-          return yield* Effect.fail(
-            new AgentRuntimeError(
-              "You do not have permission to remove this agent runtime.",
-              403,
-              "forbidden"
-            )
-          )
-        }
-        if (existing.managedPolicyLocked) {
-          return yield* Effect.fail(
-            new AgentRuntimeError(
-              "This agent runtime is locked by enterprise policy and cannot be removed.",
-              403,
-              "policy_blocked"
-            )
-          )
-        }
-        rows.delete(runtimeId)
-        return { removed: true }
-      })
+      repo.remove(accountId, runtimeId).pipe(
+        Effect.mapError(mapDbRuntimeError),
+        Effect.flatMap((res) =>
+          res.ok
+            ? Effect.succeed({ removed: res.deleted })
+            : Effect.fail(new AgentRuntimeError(res.reason, res.status, res.code))
+        )
+      ),
+    saveEndpointSecret: (accountId, runtimeId, encrypted) =>
+      repo
+        .saveEndpointSecret({
+          accountId,
+          runtimeId,
+          secretEnc: encrypted.secretEnc,
+          keyVersion: encrypted.keyVersion,
+          nowMs: Date.now()
+        })
+        .pipe(Effect.mapError(mapDbRuntimeError))
   }
 }
 
-const makeConvexBackend = (client: ConvexAdminClientApi): AgentRuntimeBackend => ({
+const makeConvexBackend = (client: LegacyRpcClientLike): AgentRuntimeBackend => ({
   mode: "convex",
   listByAccount: (accountId, teamId) =>
     client
@@ -1085,9 +1060,6 @@ const buildStore = (
       }
     })
 
-  // Encrypted-at-rest secret envelopes for Day-0 model endpoints (never exposed in DTOs or logs)
-  const encryptedEndpointSecrets = new Map<string, EncryptedProviderSecret>()
-
   const attachModelEndpoint: AgentRuntimeStoreApi["attachModelEndpoint"] = (
     accountId,
     input,
@@ -1226,7 +1198,9 @@ const buildStore = (
           { accountId, providerAccountId: created.runtimeId },
           { apiKey: rawApiKey, secretEnvVar: requestedEnvVar }
         )
-        encryptedEndpointSecrets.set(`${accountId}:${created.runtimeId}`, encrypted)
+        if (backend.saveEndpointSecret) {
+          yield* backend.saveEndpointSecret(accountId, created.runtimeId, encrypted)
+        }
       }
 
       const effectiveSecretRegistry = opts?.secretRegistry ?? deps.secretRegistry
@@ -1299,11 +1273,54 @@ export class AgentRuntimeStore extends Context.Service<
   AgentRuntimeStore,
   AgentRuntimeStoreApi
 >()("openagents/AgentRuntimeStore") {
-  static readonly makeMemory = (deps: AgentRuntimeStoreDeps = {}): AgentRuntimeStoreApi =>
-    buildStore(makeMemoryBackend(), deps)
+  static readonly makeEffuseDb = (
+    effuseDeps: EffuseDomainDeps & { readonly modeOverride?: "effuse" | "memory" | undefined },
+    deps: AgentRuntimeStoreDeps = {}
+  ): AgentRuntimeStoreApi => buildStore(makeEffuseBackend(effuseDeps), deps)
 
+  static readonly layerEffuseDb = (
+    deps: AgentRuntimeStoreDeps = {}
+  ): Layer.Layer<AgentRuntimeStore, never, Db> =>
+    Layer.effect(
+      AgentRuntimeStore,
+      Effect.gen(function*() {
+        const db = yield* Db
+        const invOpt = yield* Effect.serviceOption(LiveQueryInvalidator)
+        const paOpt = yield* Effect.serviceOption(ProviderAccountService)
+        const polOpt = yield* Effect.serviceOption(ManagedPolicy)
+        const regOpt = yield* Effect.serviceOption(AcpRegistryService)
+        const secOpt = yield* Effect.serviceOption(SecretProviderRegistry)
+        return AgentRuntimeStore.makeEffuseDb(
+          {
+            db,
+            liveQueryInvalidator: Option.getOrUndefined(invOpt)
+          },
+          {
+            providerAccounts: deps.providerAccounts ?? Option.getOrUndefined(paOpt),
+            policy: deps.policy ?? Option.getOrUndefined(polOpt),
+            registry: deps.registry ?? Option.getOrUndefined(regOpt),
+            secretRegistry: deps.secretRegistry ?? Option.getOrUndefined(secOpt),
+            ...(deps.vaultKeyRing !== undefined ? { vaultKeyRing: deps.vaultKeyRing } : {})
+          }
+        )
+      })
+    )
+
+  static readonly makeMemory = (deps: AgentRuntimeStoreDeps = {}): AgentRuntimeStoreApi => {
+    const lazy = createLazyMemoryEffuseDeps()
+    return AgentRuntimeStore.makeEffuseDb(
+      {
+        db: lazy.db,
+        blobRegistry: lazy.blobRegistry,
+        modeOverride: "memory"
+      },
+      deps
+    )
+  }
+
+  /** @deprecated Legacy RPC shim; production uses `makeEffuseDb`. */
   static readonly makeConvex = (
-    client: ConvexAdminClientApi,
+    client: LegacyRpcClientLike,
     deps: AgentRuntimeStoreDeps = {}
   ): AgentRuntimeStoreApi => buildStore(makeConvexBackend(client), deps)
 
@@ -1327,8 +1344,9 @@ export class AgentRuntimeStore extends Context.Service<
       })
     )
 
+  /** @deprecated Legacy RPC layer shim; production uses `layerEffuseDb` / `layerFromEnv`. */
   static readonly layerConvex = (
-    convexConfig: ConvexAdminClientConfig,
+    convexConfig: LegacyRpcConfigLike,
     deps: AgentRuntimeStoreDeps = {}
   ): Layer.Layer<AgentRuntimeStore> =>
     Layer.effect(
@@ -1338,7 +1356,7 @@ export class AgentRuntimeStore extends Context.Service<
         const polOpt = yield* Effect.serviceOption(ManagedPolicy)
         const regOpt = yield* Effect.serviceOption(AcpRegistryService)
         const secOpt = yield* Effect.serviceOption(SecretProviderRegistry)
-        return AgentRuntimeStore.makeConvex(ConvexAdminClient.make(convexConfig), {
+        return AgentRuntimeStore.makeConvex(makeStructuralHttpRpcClient(convexConfig), {
           providerAccounts: deps.providerAccounts ?? Option.getOrUndefined(paOpt),
           policy: deps.policy ?? Option.getOrUndefined(polOpt),
           registry: deps.registry ?? Option.getOrUndefined(regOpt),
@@ -1351,6 +1369,7 @@ export class AgentRuntimeStore extends Context.Service<
   static readonly layerFromEnv: Layer.Layer<AgentRuntimeStore> = Layer.effect(
     AgentRuntimeStore,
     Effect.gen(function*() {
+      const resolved = yield* resolveEffuseDbFromEnvOrContext()
       const paOpt = yield* Effect.serviceOption(ProviderAccountService)
       const polOpt = yield* Effect.serviceOption(ManagedPolicy)
       const regOpt = yield* Effect.serviceOption(AcpRegistryService)
@@ -1361,11 +1380,15 @@ export class AgentRuntimeStore extends Context.Service<
         registry: Option.getOrUndefined(regOpt),
         secretRegistry: Option.getOrUndefined(secOpt)
       }
-      const env = resolveConvexAdminEnv()
-      if (env !== null) {
-        return AgentRuntimeStore.makeConvex(ConvexAdminClient.make(env), deps)
-      }
-      return AgentRuntimeStore.makeMemory(deps)
+      return AgentRuntimeStore.makeEffuseDb(
+        {
+          db: resolved.db,
+          blobRegistry: resolved.blobRegistry,
+          liveQueryInvalidator: resolved.liveQueryInvalidator,
+          modeOverride: resolved.mode
+        },
+        deps
+      )
     })
   )
 }
