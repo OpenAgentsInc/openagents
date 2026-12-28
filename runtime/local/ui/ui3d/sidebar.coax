@@ -1,0 +1,1159 @@
+// Wave C10 (#15116): Single-source Coax Desktop Left Sidebar State, Animation,
+// Triage Filtering, Responsive Geometry, Canvas Centering & Zero-Alloc Draw-List Emitter.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+
+// ---- Canonical Sidebar Constants (Zeron ZGX `sidebar.luau` + `motion.luau`) ----
+UI3D_SIDEBAR_DEFAULT_W_PT    :: 256.0;
+UI3D_SIDEBAR_MIN_W_PT        :: 216.0;
+UI3D_SIDEBAR_MAX_W_PT        :: 360.0;
+UI3D_SIDEBAR_OUTER_INSET_PT  :: 8.0;
+UI3D_SIDEBAR_AUTO_HIDE_VW_PT :: 560.0;
+UI3D_SIDEBAR_FOOTER_H_PT     :: 54.0;
+UI3D_SIDEBAR_NAV_ROW_H_PT    :: 28.0;
+UI3D_SIDEBAR_REPO_HDR_H_PT   :: 24.0;
+UI3D_SIDEBAR_SESS_ROW_H_PT   :: 38.0;
+UI3D_SIDEBAR_REPO_FOLD_RATE  :: 20.0;
+
+UI3D_SIDEBAR_TRIAGE_ALL    :: 0;
+UI3D_SIDEBAR_TRIAGE_ACTIVE :: 1;
+UI3D_SIDEBAR_TRIAGE_REVIEW :: 2;
+
+// Text Style IDs (1:1 parity with macOS `Cui3dGlyphAtlas.Style` & Linux `FontStyle`)
+UI3D_STYLE_SANS_HERO   :: 0;
+UI3D_STYLE_SANS_TITLE  :: 1;
+UI3D_STYLE_SANS_BODY   :: 2;
+UI3D_STYLE_SANS_BOLD   :: 3;
+UI3D_STYLE_SANS_SMALL  :: 4;
+UI3D_STYLE_SANS_BUTTON :: 5;
+UI3D_STYLE_MONO_CODE   :: 6;
+UI3D_STYLE_MONO_BOLD   :: 7;
+UI3D_STYLE_MONO_STAT   :: 8;
+
+// Kind 15 Vector Icon IDs (1:1 parity with `hud_slab.coax`)
+UI3D_ICON_PLUS       :: 0.0;
+UI3D_ICON_CHEVRON    :: 4.0;
+UI3D_ICON_TERMINAL   :: 5.0;
+UI3D_ICON_GIT_BRANCH :: 11.0;
+UI3D_ICON_PANEL_LEFT :: 19.0;
+UI3D_ICON_FOLDER     :: 20.0;
+
+UI3D_HALF_PI :: 1.57079633;
+
+// 48 B exact (12 x f32, zero bool fields)
+Ui3dSidebarMetrics :: struct {
+  panel_x: f32;
+  panel_y: f32;
+  panel_w: f32;
+  panel_h: f32;
+  inner_x: f32;
+  inner_w: f32;
+  vis_alpha: f32;
+  outer_reserved_w: f32;
+  list_top: f32;
+  list_bottom: f32;
+  footer_y: f32;
+  footer_h: f32;
+}
+
+// 16 B exact (4 x f32, zero bool fields)
+Ui3dCanvasColumn :: struct {
+  canvas_left: f32;
+  canvas_w: f32;
+  col_x: f32;
+  col_w: f32;
+}
+
+// ---- Triage Filtering, Responsive Clamping & Motion ----
+
+// Triage urgency filter: 0=All, 1=Active (working only), 2=Review (review or ready).
+cui3d_sidebar_matches_triage :: (triage_filter: u32, urgency: u32) -> u32 #pure {
+  if triage_filter == UI3D_SIDEBAR_TRIAGE_ACTIVE {
+    return ifx urgency == UI3D_URGENCY_WORKING then 1 else 0;
+  }
+  if triage_filter == UI3D_SIDEBAR_TRIAGE_REVIEW {
+    return ifx urgency == UI3D_URGENCY_REVIEW || urgency == UI3D_URGENCY_READY then 1 else 0;
+  }
+  return 1;
+}
+
+// Responsive width clamping (`216..360 pt`, drag cap `vw * 0.44`, layout cap `vw * 0.36`).
+cui3d_sidebar_clamp_width :: (raw_w_pt: f32, viewport_w_pt: f32, is_drag: u32) -> f32 #pure {
+  vw := max_f32(gpu_sanitize_f32(viewport_w_pt, 1280.0), 1.0);
+  raw_w := gpu_sanitize_f32(raw_w_pt, UI3D_SIDEBAR_DEFAULT_W_PT);
+  ratio: f32 = ifx is_drag != 0 then 0.44 else 0.36;
+  max_allowed := min_f32(UI3D_SIDEBAR_MAX_W_PT, max_f32(UI3D_SIDEBAR_MIN_W_PT, vw * ratio));
+  return clamp_f32(raw_w, UI3D_SIDEBAR_MIN_W_PT, max_allowed);
+}
+
+// Converts resize-sash pointer X into a clamped sidebar width in logical points.
+cui3d_sidebar_resize_from_pointer :: (pointer_x_pt: f32, viewport_w_pt: f32) -> f32 #pure {
+  px := gpu_sanitize_f32(pointer_x_pt, UI3D_SIDEBAR_DEFAULT_W_PT + UI3D_SIDEBAR_OUTER_INSET_PT);
+  return cui3d_sidebar_clamp_width(px - UI3D_SIDEBAR_OUTER_INSET_PT, viewport_w_pt, 1); // mutant: equivalent // is_drag only tests != 0, so 1 and 2 select the identical 0.44 branch
+}
+
+// Mobile / narrow-window overlay drawer width (`vw < 560 pt` -> `clamp(vw * 0.82, 216, 320)`).
+cui3d_sidebar_drawer_width :: (viewport_w_pt: f32) -> f32 #pure {
+  vw := max_f32(gpu_sanitize_f32(viewport_w_pt, 390.0), 1.0);
+  if vw < UI3D_SIDEBAR_AUTO_HIDE_VW_PT {
+    return clamp_f32(vw * 0.82, UI3D_SIDEBAR_MIN_W_PT, 320.0);
+  }
+  return UI3D_SIDEBAR_DEFAULT_W_PT;
+}
+
+// Exponential open/close drawer animation step using distance-scaled sidebar rate.
+cui3d_sidebar_open_step :: (
+  open_anim: f32,
+  is_open: u32,
+  width_pt: f32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #pure {
+  target: f32 = ifx is_open != 0 then 1.0 else 0.0;
+  rate := motion_sidebar_rate(width_pt);
+  return clamp_f32(motion_exp_step(open_anim, target, rate, dt, reduced_motion), 0.0, 1.0);
+}
+
+// Exponential repo-group fold/unfold spring step (`rate = 20.0`).
+cui3d_sidebar_repo_fold_step :: (
+  expand_anim: f32,
+  is_collapsed: u32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #pure {
+  target: f32 = ifx is_collapsed != 0 then 0.0 else 1.0;
+  return clamp_f32(motion_exp_step(expand_anim, target, UI3D_SIDEBAR_REPO_FOLD_RATE, dt, reduced_motion), 0.0, 1.0);
+}
+
+// Animated horizontal reservation so the chat canvas stays optically centered.
+cui3d_sidebar_outer_width :: (width_pt: f32, open_anim: f32, viewport_w_pt: f32) -> f32 #pure {
+  vw := gpu_sanitize_f32(viewport_w_pt, 0.0);
+  anim := clamp_f32(gpu_sanitize_f32(open_anim, 0.0), 0.0, 1.0);
+  if vw < UI3D_SIDEBAR_AUTO_HIDE_VW_PT || anim <= 0.0 { // mutant: equivalent // anim is clamped >= 0.0, and anim == 0.0 multiplies to 0.0 either way
+    return 0.0;
+  }
+  clamped_w := cui3d_sidebar_clamp_width(width_pt, vw, 0);
+  return floor((clamped_w + UI3D_SIDEBAR_OUTER_INSET_PT) * anim);
+}
+
+// Computes optically centered main chat column next to the animated left sidebar.
+cui3d_sidebar_canvas_col :: (
+  width_pt: f32,
+  open_anim: f32,
+  viewport_w_pt: f32,
+  max_col_w_pt: f32
+) -> Ui3dCanvasColumn #pure {
+  vw := max_f32(gpu_sanitize_f32(viewport_w_pt, 1280.0), 360.0);
+  outer := cui3d_sidebar_outer_width(width_pt, open_anim, vw);
+  canvas_w := max_f32(360.0, vw - outer);
+  cap_w := gpu_sanitize_f32(max_col_w_pt, 740.0);
+  max_c := ifx cap_w > 340.0 then cap_w else 740.0;
+  col_w := min_f32(max_c, max_f32(canvas_w - 64.0, 340.0));
+  col_x := outer + floor((canvas_w - col_w) * 0.5);
+  return Ui3dCanvasColumn.{
+    canvas_left = outer,
+    canvas_w = canvas_w,
+    col_x = col_x,
+    col_w = col_w
+  };
+}
+
+// Computes all floating sidebar panel metrics for the current frame.
+cui3d_sidebar_layout :: (
+  width_pt: f32,
+  open_anim: f32,
+  vw: f32,
+  vh: f32,
+  top_h: f32,
+  fade_a: f32
+) -> Ui3dSidebarMetrics #pure {
+  safe_vw := gpu_sanitize_f32(vw, 0.0);
+  safe_vh := max_f32(gpu_sanitize_f32(vh, 0.0), 1.0);
+  safe_top := max_f32(gpu_sanitize_f32(top_h, 0.0), 0.0);
+  safe_fade := clamp_f32(gpu_sanitize_f32(fade_a, 1.0), 0.0, 1.0);
+  anim := clamp_f32(gpu_sanitize_f32(open_anim, 0.0), 0.0, 1.0);
+
+  if safe_vw < UI3D_SIDEBAR_AUTO_HIDE_VW_PT || anim <= 0.01 {
+    return Ui3dSidebarMetrics.{
+      panel_x = 0.0,
+      panel_y = 0.0,
+      panel_w = 0.0,
+      panel_h = 0.0,
+      inner_x = 0.0,
+      inner_w = 0.0,
+      vis_alpha = 0.0,
+      outer_reserved_w = 0.0,
+      list_top = 0.0,
+      list_bottom = 0.0,
+      footer_y = 0.0,
+      footer_h = UI3D_SIDEBAR_FOOTER_H_PT
+    };
+  }
+
+  inset: f32 = UI3D_SIDEBAR_OUTER_INSET_PT;
+  panel_w := cui3d_sidebar_clamp_width(width_pt, safe_vw, 0);
+  slide_offset := (1.0 - anim) * (panel_w + inset + 12.0);
+  panel_x := inset - slide_offset;
+  panel_y := safe_top + inset;
+  panel_h := max_f32(200.0, safe_vh - panel_y - inset);
+  vis_alpha := safe_fade * min_f32(1.0, anim * 1.15);
+  outer_reserved := floor((panel_w + inset) * anim);
+
+  pad_x: f32 = 10.0;
+  inner_x := panel_x + pad_x;
+  inner_w := panel_w - pad_x * 2.0;
+
+  // 3 nav rows (3 * 30 = 90) + 6 + 8 + 24 triage + 10 = 138 below (panel_y + 10)
+  list_top := panel_y + 148.0;
+  footer_h: f32 = UI3D_SIDEBAR_FOOTER_H_PT;
+  footer_y := panel_y + panel_h - footer_h - 8.0;
+  list_bottom := max_f32(list_top + 40.0, footer_y - 8.0);
+
+  return Ui3dSidebarMetrics.{
+    panel_x = panel_x,
+    panel_y = panel_y,
+    panel_w = panel_w,
+    panel_h = panel_h,
+    inner_x = inner_x,
+    inner_w = inner_w,
+    vis_alpha = vis_alpha,
+    outer_reserved_w = outer_reserved,
+    list_top = list_top,
+    list_bottom = list_bottom,
+    footer_y = footer_y,
+    footer_h = footer_h
+  };
+}
+
+// ---- Zero-Allocation Draw-List Emitters (Slabs + TextRuns + HitRects + A11y) ----
+
+sb_panel_clip :: (m: Ui3dSidebarMetrics, vw: f32) -> V4 #pure {
+  return v4(
+    max_f32(0.0, m.panel_x),
+    m.panel_y,
+    min_f32(vw, m.panel_x + m.panel_w),
+    m.panel_y + m.panel_h
+  );
+}
+
+sb_list_clip :: (m: Ui3dSidebarMetrics, vw: f32) -> V4 #pure {
+  return v4(
+    max_f32(0.0, m.panel_x + 2.0),
+    m.list_top,
+    min_f32(vw, m.panel_x + m.panel_w - 2.0),
+    m.list_bottom
+  );
+}
+
+// Emits the outer floating Psionic x UNN Electrochromic Switchglass Card (`Kind 12, Mode 1`).
+// Returns initial `cur_y = m.panel_y + 10.0`.
+cui3d_sidebar_emit_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  full_clip: V4
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return 0.0;
+  }
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.panel_x, m.panel_y, m.panel_w, m.panel_h),
+    clip_rect = full_clip,
+    fill_color = ui3d_with_alpha(pal.card_bg, 0.96 * m.vis_alpha),
+    accent_color = ui3d_with_alpha(pal.border, m.vis_alpha),
+    params = v4(10.0, 18.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.88, 0.0)
+  });
+  return m.panel_y + 10.0;
+}
+
+// Emits one top primary navigation row (`New session`, `Workbench`, `Fenix repo`) + optional badge.
+cui3d_sidebar_emit_nav_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  nav_index: s32,
+  icon_id: f32,
+  active: u32,
+  hovered: u32,
+  is_dirty_badge: u32,
+  badge_w_pt: f32,
+  label: [] const u8,
+  badge: [] const u8
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  row_h: f32 = UI3D_SIDEBAR_NAV_ROW_H_PT;
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return cur_y;
+  }
+  pclip := sb_panel_clip(m, vw);
+  row_rad := control_nest(10.0, 4.0, 0.0);
+
+  if active != 0 || hovered != 0 {
+    fill := ifx active != 0 then pal.selected_wash else pal.hover_wash;
+    edge := ifx active != 0 then pal.border_strong else pal.border;
+    press: f32 = ifx hovered != 0 then 0.18 else 0.0;
+    edge_bar: f32 = ifx active != 0 then 1.0 else 0.0;
+    b_str: f32 = ifx active != 0 then 0.85 else 0.45;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.inner_x, cur_y, m.inner_w, row_h),
+      clip_rect = pclip,
+      fill_color = ui3d_with_alpha(fill, m.vis_alpha),
+      accent_color = ui3d_with_alpha(edge, m.vis_alpha),
+      params = v4(row_rad, 0.0, press, 12.0),
+      extra = v4(2.0, edge_bar, b_str, 0.0)
+    });
+  }
+
+  icon_col := ifx active != 0 then pal.accent_bright else (ifx hovered != 0 then pal.text_primary else pal.text_secondary);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x + 8.0, cur_y + 7.0, 14.0, 14.0),
+    clip_rect = pclip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0),
+    accent_color = ui3d_with_alpha(icon_col, m.vis_alpha),
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(icon_id, 0.0, 0.0, 0.0)
+  });
+
+  text_col := ifx active != 0 || hovered != 0 then pal.text_primary else pal.text_secondary;
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    m.inner_x + 29.0, cur_y + 18.0, pclip,
+    ui3d_with_alpha(text_col, m.vis_alpha),
+    UI3D_STYLE_SANS_SMALL, 0, label
+  );
+
+  if badge.count > 0 && badge_w_pt > 0.0 {
+    bw := badge_w_pt + 10.0;
+    bx := m.inner_x + m.inner_w - 6.0 - bw;
+    b_fill := ifx is_dirty_badge != 0 then pal.warning_wash else pal.surface_base;
+    b_edge := ifx is_dirty_badge != 0 then pal.warning else pal.border_subtle;
+    b_ink  := ifx is_dirty_badge != 0 then pal.warning else pal.text_tertiary;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(bx, cur_y + 5.5, bw, 17.0),
+      clip_rect = pclip,
+      fill_color = ui3d_with_alpha(b_fill, m.vis_alpha),
+      accent_color = ui3d_with_alpha(b_edge, m.vis_alpha),
+      params = v4(4.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.70, 0.0)
+    });
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      bx + 5.0, cur_y + 17.0, pclip,
+      ui3d_with_alpha(b_ink, m.vis_alpha),
+      UI3D_STYLE_MONO_STAT, 0, badge
+    );
+  }
+
+  id_h := cui3d_fnv1a_64(label);
+  _ := cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    v4(m.inner_x, cur_y, m.inner_w, row_h),
+    UI3D_HIT_SIDEBAR_NAV, nav_index, id_h,
+    UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, label
+  );
+  return cur_y + row_h + 2.0;
+}
+
+// Emits the hairline divider + 3-way triage urgency pill bar (`All` | `Active` | `Review`).
+cui3d_sidebar_emit_triage_bar :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  selected_filter: u32,
+  hovered_filter: s32,
+  lbl0: [] const u8,
+  w0_pt: f32,
+  lbl1: [] const u8,
+  w1_pt: f32,
+  lbl2: [] const u8,
+  w2_pt: f32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return cur_y;
+  }
+  pclip := sb_panel_clip(m, vw);
+  y := cur_y + 6.0;
+
+  // Fine HUD hairline divider (`Kind 6`)
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, y, m.inner_w, 1.0),
+    clip_rect = pclip,
+    fill_color = ui3d_with_alpha(pal.border_subtle, m.vis_alpha),
+    accent_color = v4(0.0, 0.0, 0.0, 0.0),
+    params = v4(0.0, 0.0, 0.0, 6.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  y = y + 8.0;
+
+  seg_h: f32 = 24.0;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, y, m.inner_w, seg_h),
+    clip_rect = pclip,
+    fill_color = ui3d_with_alpha(pal.well_sunken, m.vis_alpha),
+    accent_color = ui3d_with_alpha(pal.border_subtle, m.vis_alpha),
+    params = v4(6.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.72, 0.0)
+  });
+
+  seg_w := (m.inner_w - 4.0) / 3.0;
+  tab_rad := control_nest(6.0, 1.5, 0.0);
+  fy := y + 2.0;
+  fh := seg_h - 4.0;
+
+  for fi: 0..<3 {
+    fx := m.inner_x + 2.0 + cast(f32)fi * seg_w;
+    is_sel := selected_filter == cast(u32)fi;
+    is_hov := hovered_filter == cast(s32)fi;
+    if is_sel || is_hov {
+      fill := ifx is_sel then pal.selected_wash else pal.hover_wash;
+      edge := ifx is_sel then pal.accent else pal.border_subtle;
+      b_str: f32 = ifx is_sel then 0.85 else 0.40;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(fx, fy, seg_w, fh),
+        clip_rect = pclip,
+        fill_color = ui3d_with_alpha(fill, m.vis_alpha),
+        accent_color = ui3d_with_alpha(edge, m.vis_alpha),
+        params = v4(tab_rad, 0.0, 0.0, 12.0),
+        extra = v4(0.0, 0.0, b_str, 0.0)
+      });
+    }
+
+    lw := ifx fi == 0 then w0_pt else (ifx fi == 1 then w1_pt else w2_pt);
+    lx := fx + max_f32(4.0, (seg_w - lw) * 0.5);
+    tcol := ifx is_sel then pal.accent_bright else (ifx is_hov then pal.text_primary else pal.text_tertiary);
+    tab_clip := v4(fx + 2.0, fy, fx + seg_w - 2.0, fy + fh);
+
+    if fi == 0 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, lx, fy + 13.5, tab_clip, ui3d_with_alpha(tcol, m.vis_alpha), UI3D_STYLE_MONO_STAT, 0, lbl0);
+      _ := cui3d_emit_hit(cur, hits, a11y, hdr, utf8_buf, v4(fx, fy, seg_w, fh), UI3D_HIT_SIDEBAR_TRIAGE, 0, cui3d_fnv1a_64(lbl0), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl0);
+    } else if fi == 1 {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, lx, fy + 13.5, tab_clip, ui3d_with_alpha(tcol, m.vis_alpha), UI3D_STYLE_MONO_STAT, 0, lbl1);
+      _ := cui3d_emit_hit(cur, hits, a11y, hdr, utf8_buf, v4(fx, fy, seg_w, fh), UI3D_HIT_SIDEBAR_TRIAGE, 1, cui3d_fnv1a_64(lbl1), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl1);
+    } else {
+      _ := cui3d_emit_text_run(cur, runs, utf8_buf, lx, fy + 13.5, tab_clip, ui3d_with_alpha(tcol, m.vis_alpha), UI3D_STYLE_MONO_STAT, 0, lbl2);
+      _ := cui3d_emit_hit(cur, hits, a11y, hdr, utf8_buf, v4(fx, fy, seg_w, fh), UI3D_HIT_SIDEBAR_TRIAGE, 2, cui3d_fnv1a_64(lbl2), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, lbl2);
+    }
+  }
+  return y + seg_h + 10.0;
+}
+
+// Emits one collapsible repository group header row (rotating chevron, folder icon, repo title, branch).
+cui3d_sidebar_emit_repo_header :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  content_y: f32,
+  repo_index: s32,
+  repo_id_hash: u64,
+  expand_anim: f32,
+  hovered: u32,
+  branch_w_pt: f32,
+  repo_title: [] const u8,
+  branch: [] const u8
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  hdr_h: f32 = UI3D_SIDEBAR_REPO_HDR_H_PT;
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return content_y;
+  }
+  lclip := sb_list_clip(m, vw);
+  if content_y + hdr_h >= m.list_top - 4.0 && content_y <= m.list_bottom + 4.0 {
+    if hovered != 0 {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(m.inner_x, content_y, m.inner_w, hdr_h),
+        clip_rect = lclip,
+        fill_color = ui3d_with_alpha(pal.hover_wash, m.vis_alpha),
+        accent_color = v4(0.0, 0.0, 0.0, 0.0),
+        params = v4(5.0, 0.0, 0.0, 12.0),
+        extra = v4(0.0, 0.0, 0.0, 0.0)
+      });
+    }
+
+    chev_angle := clamp_f32(gpu_sanitize_f32(expand_anim, 1.0), 0.0, 1.0) * UI3D_HALF_PI;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.inner_x + 4.0, content_y + 6.5, 11.0, 11.0),
+      clip_rect = lclip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(UI3D_ICON_CHEVRON, chev_angle, 0.0, 0.0)
+    });
+
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.inner_x + 18.0, content_y + 6.0, 12.0, 12.0),
+      clip_rect = lclip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0),
+      accent_color = ui3d_with_alpha(pal.accent, 0.82 * m.vis_alpha),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(UI3D_ICON_FOLDER, 0.0, 0.0, 0.0)
+    });
+
+    name_col := ifx hovered != 0 then pal.text_primary else pal.text_secondary;
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      m.inner_x + 35.0, content_y + 15.5, lclip,
+      ui3d_with_alpha(name_col, m.vis_alpha),
+      UI3D_STYLE_SANS_SMALL, 0, repo_title
+    );
+
+    if branch.count > 0 {
+      _ := cui3d_emit_text_run(
+        cur, runs, utf8_buf,
+        m.inner_x + m.inner_w - 6.0 - max_f32(branch_w_pt, 0.0), content_y + 15.5, lclip,
+        ui3d_with_alpha(pal.text_disabled, m.vis_alpha),
+        UI3D_STYLE_MONO_STAT, 0, branch
+      );
+    }
+
+    if content_y >= m.list_top - 2.0 && content_y + hdr_h <= m.list_bottom + 2.0 {
+      _ := cui3d_emit_hit(
+        cur, hits, a11y, hdr, utf8_buf,
+        v4(m.inner_x, content_y, m.inner_w, hdr_h),
+        UI3D_HIT_SIDEBAR_REPO_TOGGLE, repo_index, repo_id_hash,
+        UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, repo_title
+      );
+    }
+  }
+  return content_y + hdr_h + 2.0;
+}
+
+// Emits one session row inside an expanded repo group (active edge bar, spinner/RingGlyph, title, subtitle, badge).
+cui3d_sidebar_emit_session_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  group_clip: V4,
+  group_bottom: f32,
+  ry: f32,
+  session_index: s32,
+  session_id_hash: u64,
+  urgency: u32,
+  selected: u32,
+  hovered: u32,
+  expand_anim: f32,
+  badge_w_pt: f32,
+  title: [] const u8,
+  subtitle: [] const u8,
+  badge: [] const u8
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  row_h: f32 = UI3D_SIDEBAR_SESS_ROW_H_PT;
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return ry;
+  }
+  if ry + row_h >= group_clip.y - 2.0 && ry <= group_clip.w + 2.0 {
+    rx := m.inner_x + 6.0;
+    rw := m.inner_w - 6.0;
+
+    if selected != 0 || hovered != 0 {
+      fill := ifx selected != 0 then pal.selected_wash else pal.hover_wash;
+      edge := ifx selected != 0 then pal.accent else pal.border_subtle;
+      press: f32 = ifx hovered != 0 then 0.16 else 0.0;
+      mode: f32 = ifx selected != 0 then 2.0 else 0.0;
+      edge_bar: f32 = ifx selected != 0 then 1.0 else 0.0;
+      b_str: f32 = ifx selected != 0 then 0.80 else 0.40;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(rx, ry, rw, row_h),
+        clip_rect = group_clip,
+        fill_color = ui3d_with_alpha(fill, m.vis_alpha),
+        accent_color = ui3d_with_alpha(edge, m.vis_alpha),
+        params = v4(6.0, 0.0, press, 12.0),
+        extra = v4(mode, edge_bar, b_str, 0.0)
+      });
+    }
+
+    // Status indicator: Kind 13 elastic spinner for working, Kind 3 RingGlyph otherwise
+    if urgency == UI3D_URGENCY_WORKING {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(rx + 8.0, ry + 12.0, 13.0, 13.0),
+        clip_rect = group_clip,
+        fill_color = v4(0.0, 0.0, 0.0, 0.0),
+        accent_color = ui3d_with_alpha(pal.accent_bright, m.vis_alpha),
+        params = v4(0.0, 0.0, 0.0, 13.0),
+        extra = v4(0.0, 0.0, 0.0, 0.0)
+      });
+    } else {
+      ring_col := ui3d_urgency_color(urgency, m.vis_alpha);
+      ring_prog: f32 = ifx urgency == UI3D_URGENCY_IDLE then 0.75 else 1.0;
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(rx + 9.0, ry + 13.0, 11.0, 11.0),
+        clip_rect = group_clip,
+        fill_color = pal.well_sunken,
+        accent_color = ring_col,
+        params = v4(0.0, 0.0, 0.0, 3.0),
+        extra = v4(0.0, 0.0, 0.0, ring_prog)
+      });
+    }
+
+    title_col := ifx selected != 0 || hovered != 0 then pal.text_primary else pal.text_secondary;
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      rx + 27.0, ry + 16.5, group_clip,
+      ui3d_with_alpha(title_col, m.vis_alpha),
+      UI3D_STYLE_SANS_SMALL, 0, title
+    );
+
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      rx + 27.0, ry + 31.0, group_clip,
+      ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
+      UI3D_STYLE_MONO_STAT, 0, subtitle
+    );
+
+    if badge.count > 0 && badge_w_pt > 0.0 {
+      bw := badge_w_pt + 8.0;
+      bx := rx + rw - 6.0 - bw;
+      b_col := ifx urgency == UI3D_URGENCY_IDLE then ui3d_with_alpha(pal.text_tertiary, 0.90 * m.vis_alpha) else ui3d_urgency_color(urgency, 0.90 * m.vis_alpha);
+      _ := cui3d_emit_text_run(
+        cur, runs, utf8_buf,
+        bx + 4.0, ry + 16.5, group_clip,
+        b_col,
+        UI3D_STYLE_MONO_STAT, 0, badge
+      );
+    }
+
+    if ry >= m.list_top - 2.0 && ry + row_h <= min_f32(m.list_bottom, group_bottom) + 2.0 && expand_anim > 0.75 {
+      _ := cui3d_emit_hit(
+        cur, hits, a11y, hdr, utf8_buf,
+        v4(rx, ry, rw, row_h),
+        UI3D_HIT_SIDEBAR_SESSION_ROW, session_index, session_id_hash,
+        UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, title
+      );
+    }
+  }
+  return ry + row_h + 2.0;
+}
+
+// Emits scroll scrims, cyan pill scrollbar, pinned bottom stack/theme footer well, and 8pt resize sash.
+cui3d_sidebar_emit_footer_and_sash :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  full_clip: V4,
+  scroll_y: f32,
+  max_scroll_y: f32,
+  total_content_h: f32,
+  stack_state: u32,
+  theme_hovered: u32,
+  sash_active: u32,
+  theme_w_pt: f32,
+  stack_title: [] const u8,
+  perm_sub: [] const u8,
+  theme_label: [] const u8
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
+    return;
+  }
+  pclip := sb_panel_clip(m, vw);
+  lclip := sb_list_clip(m, vw);
+  list_h := max_f32(0.0, m.list_bottom - m.list_top);
+
+  // Scroll fade scrims + 2.5pt cyan pill scrollbar
+  if scroll_y > 2.0 {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.panel_x + 2.0, m.list_top, m.panel_w - 4.0, 14.0),
+      clip_rect = lclip,
+      fill_color = ui3d_with_alpha(pal.card_bg, 0.92 * m.vis_alpha),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 1.0)
+    });
+  }
+  if max_scroll_y - scroll_y > 2.0 {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.panel_x + 2.0, m.list_bottom - 16.0, m.panel_w - 4.0, 16.0),
+      clip_rect = lclip,
+      fill_color = ui3d_with_alpha(pal.card_bg, 0.92 * m.vis_alpha),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 2.0)
+    });
+  }
+  if max_scroll_y > 4.0 && list_h > 32.0 { // mutant: equivalent // list_bottom = max(list_top + 40, ...) so list_h >= 40.0 > 32.0 on every valid layout, and list_h == 32.0 is tested separately below
+    thumb_h := max_f32(24.0, list_h * (list_h / max_f32(total_content_h, list_h + 1.0)));
+    thumb_frac := clamp_f32(scroll_y / max_f32(max_scroll_y, 1.0), 0.0, 1.0);
+    thumb_y := m.list_top + thumb_frac * (list_h - thumb_h);
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.panel_x + m.panel_w - 5.0, thumb_y, 2.5, thumb_h),
+      clip_rect = lclip,
+      fill_color = ui3d_with_alpha(pal.accent, 0.42 * m.vis_alpha),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(1.25, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+  }
+
+  // Pinned bottom stack & theme footer well
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, m.footer_y - 5.0, m.inner_w, 1.0),
+    clip_rect = pclip,
+    fill_color = ui3d_with_alpha(pal.border_subtle, m.vis_alpha),
+    accent_color = v4(0.0, 0.0, 0.0, 0.0),
+    params = v4(0.0, 0.0, 0.0, 6.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
+  });
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x, m.footer_y, m.inner_w, m.footer_h),
+    clip_rect = pclip,
+    fill_color = ui3d_with_alpha(pal.well_sunken, 0.95 * m.vis_alpha),
+    accent_color = ui3d_with_alpha(pal.border_subtle, m.vis_alpha),
+    params = v4(8.0, 0.0, 0.0, 12.0),
+    extra = v4(0.0, 0.0, 0.78, 0.0)
+  });
+
+  // stack_state: 0 = default accent, 1 = local warm success, 2 = cloud accent_bright
+  stack_col := ifx stack_state == 1 then pal.success else (ifx stack_state == 2 then pal.accent_bright else pal.accent);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(m.inner_x + 10.0, m.footer_y + 11.0, 10.0, 10.0),
+    clip_rect = pclip,
+    fill_color = pal.well_sunken,
+    accent_color = ui3d_with_alpha(stack_col, m.vis_alpha),
+    params = v4(0.0, 0.0, 0.0, 3.0),
+    extra = v4(0.0, 0.0, 0.0, 1.0)
+  });
+
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    m.inner_x + 26.0, m.footer_y + 19.5, pclip,
+    ui3d_with_alpha(pal.text_primary, m.vis_alpha),
+    UI3D_STYLE_SANS_SMALL, 0, stack_title
+  );
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    m.inner_x + 26.0, m.footer_y + 37.5, pclip,
+    ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
+    UI3D_STYLE_MONO_STAT, 0, perm_sub
+  );
+
+  // 1-click theme cycle pill
+  tw := max_f32(theme_w_pt, 24.0) + 14.0;
+  tx := m.inner_x + m.inner_w - 8.0 - tw;
+  ty := m.footer_y + 15.0;
+  thov: f32 = ifx theme_hovered != 0 then 0.35 else 0.0;
+  t_fill := ifx theme_hovered != 0 then pal.hover_wash else pal.surface_base;
+  t_edge := ifx theme_hovered != 0 then pal.accent_bright else pal.border;
+  t_ink  := ifx theme_hovered != 0 then pal.text_primary else pal.accent;
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(tx, ty, tw, 22.0),
+    clip_rect = pclip,
+    fill_color = ui3d_with_alpha(t_fill, m.vis_alpha),
+    accent_color = ui3d_with_alpha(t_edge, m.vis_alpha),
+    params = v4(5.0, 0.0, thov, 12.0),
+    extra = v4(0.0, 0.0, 0.80, 0.0)
+  });
+  _ := cui3d_emit_text_run(
+    cur, runs, utf8_buf,
+    tx + 7.0, ty + 14.5, pclip,
+    ui3d_with_alpha(t_ink, m.vis_alpha),
+    UI3D_STYLE_MONO_STAT, 0, theme_label
+  );
+  _ := cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    v4(tx, ty, tw, 22.0),
+    UI3D_HIT_SIDEBAR_THEME_CYCLE, 0, cui3d_fnv1a_64(theme_label),
+    UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, theme_label
+  );
+
+  // Invisible 8pt right-edge resize sash (reveals 2pt cyan hairline on hover/drag)
+  if sash_active != 0 {
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.panel_x + m.panel_w + 1.0, m.panel_y + 10.0, 2.0, m.panel_h - 20.0),
+      clip_rect = full_clip,
+      fill_color = ui3d_with_alpha(pal.accent_bright, 0.78 * m.vis_alpha),
+      accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(1.0, 0.0, 0.0, 6.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+  }
+  sash_lbl := [14]u8.['R', 'e', 's', 'i', 'z', 'e', ' ', 's', 'i', 'd', 'e', 'b', 'a', 'r'];
+  _ := cui3d_emit_hit(
+    cur, hits, a11y, hdr, utf8_buf,
+    v4(m.panel_x + m.panel_w - 3.0, m.panel_y, 8.0, m.panel_h),
+    UI3D_HIT_SIDEBAR_RESIZE_SASH, 0, cui3d_fnv1a_64(sash_lbl[..]),
+    UI3D_CURSOR_RESIZE_EW, GPU_A11Y_ROLE_ADJUSTABLE, sash_lbl[..]
+  );
+}
+
+#test "sidebar ABI sizes, triage filters, responsive clamping, drawer width, springs & centering" {
+  #assert size_of(Ui3dSidebarMetrics) == 48;
+  #assert size_of(Ui3dCanvasColumn) == 16;
+
+  // Triage filter matrix
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ALL, UI3D_URGENCY_WORKING) == 1;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ALL, UI3D_URGENCY_IDLE) == 1;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ACTIVE, UI3D_URGENCY_WORKING) == 1;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ACTIVE, UI3D_URGENCY_REVIEW) == 0;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ACTIVE, UI3D_URGENCY_READY) == 0;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_REVIEW, UI3D_URGENCY_WORKING) == 0;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_REVIEW, UI3D_URGENCY_REVIEW) == 1;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_REVIEW, UI3D_URGENCY_READY) == 1;
+  #assert cui3d_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_REVIEW, UI3D_URGENCY_IDLE) == 0;
+  #assert cui3d_sidebar_matches_triage(99, UI3D_URGENCY_IDLE) == 1;
+
+  // Width clamping (layout 0.36 vs drag 0.44) + pointer resize + mobile drawer width
+  nan_f := f32_from_bits(0x7FC00000);
+  #assert cui3d_sidebar_clamp_width(120.0, 1280.0, 0) == 216.0;
+  #assert cui3d_sidebar_clamp_width(500.0, 1280.0, 0) == 360.0;
+  #assert abs(cui3d_sidebar_clamp_width(350.0, 700.0, 0) - 252.0) < 0.01;
+  #assert abs(cui3d_sidebar_clamp_width(350.0, 700.0, 1) - 308.0) < 0.01;
+  #assert cui3d_sidebar_clamp_width(nan_f, 1280.0, 0) == 256.0;
+  #assert cui3d_sidebar_resize_from_pointer(308.0, 1280.0) == 300.0;
+  #assert cui3d_sidebar_resize_from_pointer(nan_f, 1280.0) == 256.0;
+  #assert abs(cui3d_sidebar_drawer_width(390.0) - 319.8) < 0.05;
+  #assert cui3d_sidebar_drawer_width(240.0) == 216.0;
+  #assert cui3d_sidebar_drawer_width(500.0) == 320.0;
+  #assert cui3d_sidebar_drawer_width(560.0) == 256.0;
+
+  // Open & repo fold springs
+  #assert cui3d_sidebar_open_step(0.0, 1, 256.0, 0.016, 1) == 1.0;
+  #assert cui3d_sidebar_open_step(1.0, 0, 256.0, 0.016, 1) == 0.0;
+  op := cui3d_sidebar_open_step(0.0, 1, 256.0, 0.016, 0);
+  #assert op > 0.20 && op < 0.30;
+  #assert cui3d_sidebar_repo_fold_step(1.0, 1, 0.016, 1) == 0.0;
+  #assert cui3d_sidebar_repo_fold_step(0.0, 0, 0.016, 1) == 1.0;
+  rf := cui3d_sidebar_repo_fold_step(1.0, 1, 0.016, 0);
+  #assert rf < 0.80 && rf > 0.65;
+
+  // Auto-hide < 560pt (exact 560.0 boundary) & outer width / canvas centering
+  #assert cui3d_sidebar_outer_width(256.0, 1.0, 559.0) == 0.0;
+  #assert cui3d_sidebar_outer_width(256.0, 1.0, 560.0) == 224.0;
+  #assert cui3d_sidebar_outer_width(350.0, 1.0, 700.0) == 260.0;
+  #assert cui3d_sidebar_outer_width(256.0, 0.0, 1280.0) == 0.0;
+  #assert cui3d_sidebar_outer_width(256.0, 1.0, 1280.0) == 264.0;
+  col := cui3d_sidebar_canvas_col(256.0, 1.0, 1280.0, 740.0);
+  #assert col.canvas_left == 264.0 && col.canvas_w == 1016.0 && col.col_w == 740.0 && col.col_x == 402.0;
+  col_fb := cui3d_sidebar_canvas_col(256.0, 1.0, 1280.0, 340.0);
+  #assert col_fb.col_w == 740.0;
+
+  // Hidden layout vs partial-anim vs full visible layout (exact 560.0, 0.01, and partial slide)
+  m_hid := cui3d_sidebar_layout(256.0, 1.0, 500.0, 800.0, 38.0, 1.0);
+  #assert m_hid.panel_w == 0.0 && m_hid.vis_alpha == 0.0;
+  m_560 := cui3d_sidebar_layout(350.0, 1.0, 700.0, 800.0, 38.0, 1.0);
+  #assert abs(m_560.panel_w - 252.0) < 0.01;
+  m_560_b := cui3d_sidebar_layout(256.0, 1.0, 560.0, 800.0, 38.0, 1.0);
+  #assert m_560_b.panel_w == 216.0;
+  m_anim := cui3d_sidebar_layout(256.0, 0.01, 1280.0, 800.0, 38.0, 1.0);
+  #assert m_anim.panel_w == 0.0;
+  m_half := cui3d_sidebar_layout(256.0, 0.5, 1280.0, 840.0, 38.0, 0.8);
+  // slide_offset = 0.5 * (256 + 8 + 12) = 138; panel_x = 8 - 138 = -130; vis_alpha = 0.8 * 0.575 = 0.46
+  #assert abs(m_half.panel_x - (-130.0)) < 0.01 && abs(m_half.vis_alpha - 0.46) < 0.005;
+  m_short := cui3d_sidebar_layout(256.0, 1.0, 1280.0, 220.0, 38.0, 1.0);
+  #assert m_short.panel_h == 200.0 && m_short.list_bottom == m_short.list_top + 40.0;
+  m := cui3d_sidebar_layout(256.0, 1.0, 1280.0, 840.0, 38.0, 1.0);
+  #assert m.panel_x == 8.0 && m.panel_y == 46.0 && m.panel_w == 256.0 && m.panel_h == 786.0;
+  #assert m.inner_x == 18.0 && m.inner_w == 236.0 && m.vis_alpha == 1.0 && m.outer_reserved_w == 264.0;
+  #assert m.footer_h == 54.0 && m.footer_y == 770.0 && m.list_top == 194.0 && m.list_bottom == 762.0;
+  pc := sb_panel_clip(m, 1280.0);
+  #assert pc.x == 8.0 && pc.y == 46.0 && pc.z == 264.0 && pc.w == 832.0;
+  lc := sb_list_clip(m, 1280.0);
+  #assert lc.x == 10.0 && lc.y == 194.0 && lc.z == 262.0 && lc.w == 762.0;
+}
+
+#test "sidebar zero-alloc emitters emit exact slabs, text runs, hit rects, and a11y nodes end-to-end" #budget(heap_allocs = 0) {
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [64]Ui3dInstance;
+  runs: [32]Ui3dTextRun;
+  hits: [24]Ui3dHitRect;
+  a11y: [24]A11yNodeRect;
+  utf8: [1024]u8;
+
+  cui3d_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  pal := ui3d_palette_for_theme(UI3D_THEME_PSIONIC_UNN);
+  full_clip := v4(0.0, 0.0, 1280.0, 840.0);
+
+  // Hidden guards (both panel_w == 0 with vis_alpha > 0 and panel_w > 0 with vis_alpha == 0)
+  m_hid := cui3d_sidebar_layout(256.0, 0.0, 1280.0, 840.0, 38.0, 1.0);
+  m_zero_a := cui3d_sidebar_layout(256.0, 1.0, 1280.0, 840.0, 38.0, 0.0);
+  m_zero_w := Ui3dSidebarMetrics.{ panel_x = 0.0, panel_y = 0.0, panel_w = 0.0, panel_h = 100.0, inner_x = 0.0, inner_w = 0.0, vis_alpha = 1.0, outer_reserved_w = 0.0, list_top = 0.0, list_bottom = 100.0, footer_y = 50.0, footer_h = 54.0 };
+  #assert cui3d_sidebar_emit_chrome(cur[..], hdr[..], slabs[..], m_hid, pal, full_clip) == 0.0;
+  #assert cui3d_sidebar_emit_chrome(cur[..], hdr[..], slabs[..], m_zero_a, pal, full_clip) == 0.0;
+  #assert cui3d_sidebar_emit_chrome(cur[..], hdr[..], slabs[..], m_zero_w, pal, full_clip) == 0.0;
+  #assert cur[0].slab_count == 0;
+
+  m := cui3d_sidebar_layout(256.0, 1.0, 1280.0, 840.0, 38.0, 0.5);
+  y := cui3d_sidebar_emit_chrome(cur[..], hdr[..], slabs[..], m, pal, full_clip);
+  #assert y == 56.0 && cur[0].slab_count == 1;
+  #assert slabs[0].rect.x == 8.0 && slabs[0].rect.w == 786.0 && abs(slabs[0].fill_color.w - (pal.card_bg.w * 0.48)) < 0.002;
+
+  // Nav row 0: hovered=1, active=0, normal 1-byte badge (kills badge.count > 0 -> > 1)
+  lbl_new := [11]u8.['N', 'e', 'w', ' ', 's', 'e', 's', 's', 'i', 'o', 'n'];
+  bdg_one := [1]u8.['9'];
+  lbl_wb  := [9]u8.['W', 'o', 'r', 'k', 'b', 'e', 'n', 'c', 'h'];
+  bdg_dir := [5]u8.['d', 'i', 'r', 't', 'y'];
+  y = cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 0, UI3D_ICON_PLUS, 0, 1, 0, 36.0, lbl_new[..], bdg_one[..]);
+  // Slabs emitted: [1]=hover bg, [2]=icon, [3]=badge bg; runs: [0]=label, [1]=badge; hits: [0]
+  #assert y == 86.0 && cur[0].slab_count == 4 && cur[0].text_run_count == 2 && cur[0].hit_count == 1;
+  #assert slabs[1].fill_color.x == pal.hover_wash.x && abs(slabs[1].fill_color.w - pal.hover_wash.w * 0.5) < 0.002;
+  #assert slabs[1].accent_color.x == pal.border.x && slabs[1].params.z == 0.18 && slabs[1].extra.y == 0.0 && slabs[1].extra.z == 0.45;
+  #assert slabs[2].rect.x == 26.0 && slabs[2].rect.y == 63.0 && slabs[2].accent_color.x == pal.text_primary.x;
+  #assert runs[0].x_pt == 47.0 && runs[0].baseline_y_pt == 74.0 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && runs[0].flags == 0 && runs[0].color.x == pal.text_primary.x;
+  // Badge: bw = 46, bx = 18 + 236 - 6 - 46 = 202
+  #assert slabs[3].rect.x == 202.0 && slabs[3].rect.y == 61.5 && slabs[3].rect.z == 46.0 && slabs[3].fill_color.x == pal.surface_base.x && slabs[3].accent_color.x == pal.border_subtle.x;
+  #assert runs[1].x_pt == 207.0 && runs[1].baseline_y_pt == 73.0 && runs[1].style_id == UI3D_STYLE_MONO_STAT && runs[1].flags == 0 && runs[1].color.x == pal.text_tertiary.x;
+  #assert hits[0].target_kind == UI3D_HIT_SIDEBAR_NAV && hits[0].cursor_kind == UI3D_CURSOR_POINTER && hits[0].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Nav row 1: active=1, hovered=0, dirty badge
+  y = cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 1, UI3D_ICON_TERMINAL, 1, 0, 1, 30.0, lbl_wb[..], bdg_dir[..]);
+  // Slabs: [4]=active bg, [5]=icon, [6]=dirty badge bg; runs: [2]=label, [3]=dirty badge
+  #assert y == 116.0 && cur[0].slab_count == 7 && cur[0].hit_count == 2;
+  #assert slabs[4].fill_color.x == pal.selected_wash.x && slabs[4].accent_color.x == pal.border_strong.x && slabs[4].params.z == 0.0 && slabs[4].extra.y == 1.0 && slabs[4].extra.z == 0.85;
+  #assert slabs[5].accent_color.x == pal.accent_bright.x && runs[2].color.x == pal.text_primary.x;
+  #assert slabs[6].fill_color.x == pal.warning_wash.x && slabs[6].accent_color.x == pal.warning.x && runs[3].color.x == pal.warning.x;
+
+  // Nav row 2: active=0, hovered=0, badge non-empty with badge_w_pt=0.0 AND empty badge with badge_w_pt>0
+  y = cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 2, UI3D_ICON_GIT_BRANCH, 0, 0, 0, 0.0, lbl_wb[..], bdg_dir[..]);
+  // Only icon slab [7], label run [4]
+  #assert y == 146.0 && cur[0].slab_count == 8 && cur[0].text_run_count == 5 && cur[0].hit_count == 3;
+  #assert slabs[7].accent_color.x == pal.text_secondary.x && runs[4].color.x == pal.text_secondary.x;
+  // Empty badge with positive badge_w_pt also skips badge
+  y_chk := cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, 200.0, 3, UI3D_ICON_PLUS, 0, 0, 0, 20.0, lbl_wb[..], bdg_dir[0..<0]);
+  #assert y_chk == 230.0 && cur[0].slab_count == 9 && cur[0].text_run_count == 6;
+
+  // Triage bar: selected=0, hovered=1 (tests selected, hovered, and idle branches!)
+  t0 := [5]u8.['A', 'l', 'l', ' ', '7'];
+  t1 := [8]u8.['A', 'c', 't', 'i', 'v', 'e', ' ', '1'];
+  t2 := [8]u8.['R', 'e', 'v', 'i', 'e', 'w', ' ', '3'];
+  s_before_tri := cur[0].slab_count;
+  r_before_tri := cur[0].text_run_count;
+  h_before_tri := cur[0].hit_count;
+  y = cui3d_sidebar_emit_triage_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 0, 1, t0[..], 28.0, t1[..], 44.0, t2[..], 46.0);
+  #assert y == m.list_top;
+  // Divider + well + 2 tab highlights (fi=0 sel, fi=1 hov) = 4 slabs; 3 text runs; 3 hits
+  #assert cur[0].slab_count == s_before_tri + 4 && cur[0].text_run_count == r_before_tri + 3 && cur[0].hit_count == h_before_tri + 3;
+  // Divider at y=152, well at y=160
+  #assert slabs[s_before_tri].rect.y == 152.0 && slabs[s_before_tri + 1].rect.y == 160.0;
+  // Tab 0 (sel): fx=20, fy=162, seg_w = (236-4)/3 = 77.333, fh=20
+  #assert slabs[s_before_tri + 2].rect.x == 20.0 && slabs[s_before_tri + 2].rect.y == 162.0 && abs(slabs[s_before_tri + 2].rect.z - 77.3333) < 0.01 && slabs[s_before_tri + 2].rect.w == 20.0;
+  #assert slabs[s_before_tri + 2].fill_color.x == pal.selected_wash.x && slabs[s_before_tri + 2].accent_color.x == pal.accent.x && slabs[s_before_tri + 2].extra.z == 0.85;
+  // Tab 1 (hov)
+  #assert abs(slabs[s_before_tri + 3].rect.x - 97.3333) < 0.01 && slabs[s_before_tri + 3].fill_color.x == pal.hover_wash.x && slabs[s_before_tri + 3].accent_color.x == pal.border_subtle.x && slabs[s_before_tri + 3].extra.z == 0.40;
+  // Text run positions, clips, styles, colors for all 3 tabs (different widths w0!=w1!=w2)
+  #assert abs(runs[r_before_tri].x_pt - (20.0 + (77.3333 - 28.0) * 0.5)) < 0.05 && runs[r_before_tri].baseline_y_pt == 175.5 && runs[r_before_tri].color.x == pal.accent_bright.x && runs[r_before_tri].style_id == UI3D_STYLE_MONO_STAT && runs[r_before_tri].flags == 0;
+  #assert runs[r_before_tri].clip_rect.x == 22.0 && abs(runs[r_before_tri].clip_rect.z - (20.0 + 77.3333 - 2.0)) < 0.05 && runs[r_before_tri].clip_rect.w == 182.0;
+  #assert abs(runs[r_before_tri + 1].x_pt - (97.3333 + (77.3333 - 44.0) * 0.5)) < 0.05 && runs[r_before_tri + 1].baseline_y_pt == 175.5 && runs[r_before_tri + 1].color.x == pal.text_primary.x && runs[r_before_tri + 1].style_id == UI3D_STYLE_MONO_STAT && runs[r_before_tri + 1].flags == 0;
+  #assert abs(runs[r_before_tri + 2].x_pt - (174.6667 + (77.3333 - 46.0) * 0.5)) < 0.05 && runs[r_before_tri + 2].baseline_y_pt == 175.5 && runs[r_before_tri + 2].color.x == pal.text_tertiary.x && runs[r_before_tri + 2].style_id == UI3D_STYLE_MONO_STAT && runs[r_before_tri + 2].flags == 0;
+  #assert hits[h_before_tri].target_index == 0 && hits[h_before_tri + 1].target_index == 1 && hits[h_before_tri + 2].target_index == 2;
+  #assert hits[h_before_tri].target_kind == UI3D_HIT_SIDEBAR_TRIAGE && hits[h_before_tri + 1].target_kind == UI3D_HIT_SIDEBAR_TRIAGE && hits[h_before_tri + 2].target_kind == UI3D_HIT_SIDEBAR_TRIAGE;
+  #assert hits[h_before_tri].cursor_kind == UI3D_CURSOR_POINTER && hits[h_before_tri + 1].cursor_kind == UI3D_CURSOR_POINTER && hits[h_before_tri + 2].cursor_kind == UI3D_CURSOR_POINTER;
+  #assert hits[h_before_tri].a11y_role == GPU_A11Y_ROLE_BUTTON && hits[h_before_tri + 1].a11y_role == GPU_A11Y_ROLE_BUTTON && hits[h_before_tri + 2].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Repo header (hovered=1, inside bounds, 1-byte branch kills branch.count > 0 -> > 1) + exact clip & hit edges
+  rp := [10]u8.['o', 'p', 'e', 'n', 'a', 'g', 'e', 'n', 't', 's'];
+  br := [1]u8.['m'];
+  s_rp := cur[0].slab_count;
+  r_rp := cur[0].text_run_count;
+  h_rp := cur[0].hit_count;
+  rh_y := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 0, cui3d_fnv1a_64(rp[..]), 1.0, 1, 28.0, rp[..], br[..]);
+  #assert rh_y == y + 26.0 && cur[0].slab_count == s_rp + 3 && cur[0].text_run_count == r_rp + 2 && cur[0].hit_count == h_rp + 1;
+  #assert slabs[s_rp].rect.x == 18.0 && slabs[s_rp + 1].rect.x == 22.0 && slabs[s_rp + 1].rect.y == y + 6.5 && abs(slabs[s_rp + 1].extra.y - UI3D_HALF_PI) < 0.001;
+  #assert slabs[s_rp + 2].rect.x == 36.0 && slabs[s_rp + 2].rect.y == y + 6.0 && abs(slabs[s_rp + 2].accent_color.w - 0.41) < 0.002;
+  #assert runs[r_rp].x_pt == 53.0 && runs[r_rp].baseline_y_pt == y + 15.5 && runs[r_rp].color.x == pal.text_primary.x && runs[r_rp].style_id == UI3D_STYLE_SANS_SMALL && runs[r_rp].flags == 0;
+  #assert runs[r_rp + 1].x_pt == 220.0 && runs[r_rp + 1].baseline_y_pt == y + 15.5 && runs[r_rp + 1].style_id == UI3D_STYLE_MONO_STAT && runs[r_rp + 1].flags == 0;
+  #assert hits[h_rp].target_kind == UI3D_HIT_SIDEBAR_REPO_TOGGLE && hits[h_rp].cursor_kind == UI3D_CURSOR_POINTER && hits[h_rp].a11y_role == GPU_A11Y_ROLE_BUTTON;
+  // Exact top/bottom visual & hit boundary tests for repo header:
+  // 1) content_y == list_top - 28.0 -> content_y + 24 == list_top - 4.0 (emits visuals, no hit)
+  s_rp_t0 := cur[0].slab_count;
+  r_rp_t0 := cur[0].text_run_count;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_top - 28.0, 1, 2, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].slab_count == s_rp_t0 + 2 && cur[0].text_run_count == r_rp_t0 + 1 && runs[r_rp_t0].color.x == pal.text_secondary.x && cur[0].hit_count == h_rp + 1;
+  // 2) content_y == list_top - 29.0 -> outside top clip (emits nothing)
+  s_rp_t1 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_top - 29.0, 1, 2, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].slab_count == s_rp_t1;
+  // 3) content_y == list_bottom + 4.0 -> exact bottom visual edge (emits visuals, no hit)
+  s_rp_b0 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_bottom + 4.0, 1, 2, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].slab_count == s_rp_b0 + 2 && cur[0].hit_count == h_rp + 1;
+  // 4) content_y == list_bottom + 5.0 -> outside bottom visual edge (emits nothing)
+  s_rp_b1 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_bottom + 5.0, 1, 2, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].slab_count == s_rp_b1;
+  // 5) Exact hit edges: content_y == list_top - 2.0 registers hit; content_y == list_bottom - 22.0 (content_y+24 == list_bottom+2) registers hit; list_bottom - 21.0 does NOT
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_top - 2.0, 2, 3, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].hit_count == h_rp + 2;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_bottom - 22.0, 2, 3, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].hit_count == h_rp + 3;
+  _ := cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_bottom - 21.0, 2, 3, 0.0, 0, 0.0, rp[..], br[0..<0]);
+  #assert cur[0].hit_count == h_rp + 3;
+
+  // Session rows: use fresh cursors so we have plenty of buffer capacity
+  cui3d_frame_begin(cur[..], hdr[..], 2, GPU_DIRTY_NEEDS_REDRAW);
+  gclip := sb_list_clip(m, 1280.0);
+  s_title := [7]u8.['S', 'e', 's', 's', 'i', 'o', 'n'];
+  s_sub   := [4]u8.['P', 'Q', '4', 'A'];
+  s_bdg   := [1]u8.['+'];
+  s_sr := cur[0].slab_count;
+  r_sr := cur[0].text_run_count;
+  h_sr := cur[0].hit_count;
+  sy := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, rh_y, -1, 100, UI3D_URGENCY_WORKING, 1, 1, 1.0, 28.0, s_title[..], s_sub[..], s_bdg[..]);
+  #assert sy == rh_y + 40.0 && cur[0].slab_count == s_sr + 2 && cur[0].text_run_count == r_sr + 3 && cur[0].hit_count == h_sr + 1;
+  #assert slabs[s_sr].rect.x == 24.0 && slabs[s_sr].rect.z == 230.0 && abs(slabs[s_sr].fill_color.w - pal.selected_wash.w * 0.5) < 0.002 && abs(slabs[s_sr].accent_color.w - pal.accent.w * 0.5) < 0.002;
+  #assert slabs[s_sr].params.z == 0.16 && slabs[s_sr].extra.x == 2.0 && slabs[s_sr].extra.y == 1.0 && slabs[s_sr].extra.z == 0.80;
+  #assert slabs[s_sr + 1].rect.x == 32.0 && slabs[s_sr + 1].rect.y == rh_y + 12.0 && slabs[s_sr + 1].params.w == 13.0;
+  #assert runs[r_sr].x_pt == 51.0 && runs[r_sr].baseline_y_pt == rh_y + 16.5 && runs[r_sr].color.x == pal.text_primary.x && runs[r_sr].style_id == UI3D_STYLE_SANS_SMALL && runs[r_sr].flags == 0;
+  #assert runs[r_sr + 1].x_pt == 51.0 && runs[r_sr + 1].baseline_y_pt == rh_y + 31.0 && runs[r_sr + 1].style_id == UI3D_STYLE_MONO_STAT && runs[r_sr + 1].flags == 0;
+  #assert runs[r_sr + 2].x_pt == 216.0 && runs[r_sr + 2].baseline_y_pt == rh_y + 16.5 && runs[r_sr + 2].style_id == UI3D_STYLE_MONO_STAT && runs[r_sr + 2].flags == 0 && abs(runs[r_sr + 2].color.w - 0.45) < 0.002;
+  #assert hits[h_sr].target_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && hits[h_sr].cursor_kind == UI3D_CURSOR_POINTER && hits[h_sr].a11y_role == GPU_A11Y_ROLE_BUTTON;
+
+  // Hovered=1, selected=0, review row
+  s_sr2 := cur[0].slab_count;
+  r_sr2 := cur[0].text_run_count;
+  sy = cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 0, 101, UI3D_URGENCY_REVIEW, 0, 1, 1.0, 20.0, s_title[..], s_sub[..], s_bdg[..]);
+  #assert abs(slabs[s_sr2].fill_color.w - pal.hover_wash.w * 0.5) < 0.002 && abs(slabs[s_sr2].accent_color.w - pal.border_subtle.w * 0.5) < 0.002 && slabs[s_sr2].extra.x == 0.0 && slabs[s_sr2].extra.y == 0.0 && slabs[s_sr2].extra.z == 0.40;
+  #assert slabs[s_sr2 + 1].rect.x == 33.0 && slabs[s_sr2 + 1].rect.y == rh_y + 40.0 + 13.0 && slabs[s_sr2 + 1].extra.w == 1.0;
+  #assert runs[r_sr2].color.x == pal.text_primary.x;
+
+  // Selected=0, hovered=0, idle row with badge (verify exact alpha 0.90 * 0.5 * pal.text_tertiary.w)
+  s_sr3 := cur[0].slab_count;
+  r_sr3 := cur[0].text_run_count;
+  sy = cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 1, 102, UI3D_URGENCY_IDLE, 0, 0, 1.0, 18.0, s_title[..], s_sub[..], s_bdg[..]);
+  #assert slabs[s_sr3].extra.w == 0.75 && runs[r_sr3].color.x == pal.text_secondary.x && runs[r_sr3 + 2].color.x == pal.text_tertiary.x && abs(runs[r_sr3 + 2].color.w - (pal.text_tertiary.w * 0.45)) < 0.002;
+  // Selected=1, hovered=0 row (press == 0.0) & expand_anim == 0.75 does not register hit & badge_w_pt==0 skips badge
+  h_before_75 := cur[0].hit_count;
+  s_sr4 := cur[0].slab_count;
+  r_sr4 := cur[0].text_run_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 103, UI3D_URGENCY_READY, 1, 0, 0.75, 0.0, s_title[..], s_sub[..], s_bdg[..]);
+  #assert slabs[s_sr4].params.z == 0.0 && cur[0].text_run_count == r_sr4 + 2 && cur[0].hit_count == h_before_75;
+  // Empty badge with positive badge_w_pt also skips badge
+  r_sr4b := cur[0].text_run_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 103, UI3D_URGENCY_READY, 0, 0, 0.5, 16.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].text_run_count == r_sr4b + 2;
+  // Exact session visual & hit clip boundaries:
+  // 1) ry == gclip.y - 40.0 -> ry+38 == gclip.y - 2.0 (emits visuals, no hit); ry == gclip.y - 41.0 emits nothing
+  s_sb_t0 := cur[0].slab_count;
+  h_sb_t0 := cur[0].hit_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.y - 40.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].slab_count == s_sb_t0 + 1 && cur[0].hit_count == h_sb_t0;
+  s_sb_t1 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.y - 41.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].slab_count == s_sb_t1;
+  // 2) ry == gclip.w + 2.0 emits visuals (no hit); ry == gclip.w + 3.0 emits nothing
+  s_sb_b0 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.w + 2.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].slab_count == s_sb_b0 + 1 && cur[0].hit_count == h_sb_t0;
+  s_sb_b1 := cur[0].slab_count;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.w + 3.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].slab_count == s_sb_b1;
+  // 3) Exact hit edges: ry == list_top - 2.0 registers hit; ry == list_bottom - 36.0 (ry+38 == list_bottom+2) registers hit; ry == list_bottom - 35.0 does NOT
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, m.list_top - 2.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].hit_count == h_sb_t0 + 1;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, m.list_bottom - 36.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].hit_count == h_sb_t0 + 2;
+  _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, m.list_bottom - 35.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
+  #assert cur[0].hit_count == h_sb_t0 + 2;
+
+  // Footer, scroll scrims, scrollbar & resize sash (fresh cursors)
+  cui3d_frame_begin(cur[..], hdr[..], 3, GPU_DIRTY_NEEDS_REDRAW);
+  st_t := [10]u8.['L', 'o', 'c', 'a', 'l', ' ', 'P', 'Q', '4', 'A'];
+  pm_s := [9]u8.['A', 'l', 'l', 'o', 'w', ' ', 'a', 'l', 'l'];
+  th_l := [7]u8.['P', 's', 'i', 'o', 'n', 'i', 'c'];
+  s_ft := cur[0].slab_count;
+  r_ft := cur[0].text_run_count;
+  h_ft := cur[0].hit_count;
+  // list_h = 762 - 194 = 568; total_content_h = 1000 -> thumb_h = 568 * (568/1000) = 322.624; thumb_frac = 20/100 = 0.2; thumb_y = 194 + 0.2*(568 - 322.624) = 243.075
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 20.0, 100.0, 1000.0, 1, 1, 1, 44.0, st_t[..], pm_s[..], th_l[..]);
+  #assert cur[0].slab_count == s_ft + 8 && cur[0].text_run_count == r_ft + 3 && cur[0].hit_count == h_ft + 2;
+  #assert slabs[s_ft].rect.x == 10.0 && slabs[s_ft].rect.z == 252.0 && abs(slabs[s_ft].fill_color.w - pal.card_bg.w * 0.46) < 0.002;
+  #assert slabs[s_ft + 1].rect.x == 10.0 && slabs[s_ft + 1].rect.y == m.list_bottom - 16.0 && slabs[s_ft + 1].rect.z == 252.0 && abs(slabs[s_ft + 1].fill_color.w - pal.card_bg.w * 0.46) < 0.002;
+  #assert slabs[s_ft + 2].rect.x == 259.0 && abs(slabs[s_ft + 2].rect.w - 322.624) < 0.1 && abs(slabs[s_ft + 2].rect.y - 243.075) < 0.1 && abs(slabs[s_ft + 2].fill_color.w - 0.21) < 0.002;
+  #assert slabs[s_ft + 3].rect.y == m.footer_y - 5.0 && abs(slabs[s_ft + 4].fill_color.w - pal.well_sunken.w * 0.475) < 0.002;
+  #assert slabs[s_ft + 5].rect.x == 28.0 && slabs[s_ft + 5].rect.y == m.footer_y + 11.0 && slabs[s_ft + 5].accent_color.x == pal.success.x;
+  #assert runs[r_ft].x_pt == 44.0 && runs[r_ft].baseline_y_pt == m.footer_y + 19.5 && runs[r_ft].style_id == UI3D_STYLE_SANS_SMALL && runs[r_ft].flags == 0;
+  #assert runs[r_ft + 1].x_pt == 44.0 && runs[r_ft + 1].baseline_y_pt == m.footer_y + 37.5 && runs[r_ft + 1].style_id == UI3D_STYLE_MONO_STAT && runs[r_ft + 1].flags == 0;
+  #assert slabs[s_ft + 6].rect.x == 188.0 && slabs[s_ft + 6].rect.y == m.footer_y + 15.0 && slabs[s_ft + 6].params.z == 0.35;
+  #assert abs(slabs[s_ft + 6].fill_color.w - pal.hover_wash.w * 0.5) < 0.002 && slabs[s_ft + 6].accent_color.x == pal.accent_bright.x;
+  #assert runs[r_ft + 2].x_pt == 195.0 && runs[r_ft + 2].baseline_y_pt == m.footer_y + 29.5 && runs[r_ft + 2].color.x == pal.text_primary.x && runs[r_ft + 2].style_id == UI3D_STYLE_MONO_STAT && runs[r_ft + 2].flags == 0;
+  #assert slabs[s_ft + 7].rect.x == 265.0 && slabs[s_ft + 7].rect.y == 56.0 && slabs[s_ft + 7].rect.w == 766.0 && abs(slabs[s_ft + 7].fill_color.w - 0.39) < 0.002;
+  #assert hits[h_ft].target_kind == UI3D_HIT_SIDEBAR_THEME_CYCLE && hits[h_ft].target_index == 0 && hits[h_ft].cursor_kind == UI3D_CURSOR_POINTER && hits[h_ft].a11y_role == GPU_A11Y_ROLE_BUTTON;
+  #assert hits[h_ft + 1].rect.x == 261.0 && hits[h_ft + 1].target_kind == UI3D_HIT_SIDEBAR_RESIZE_SASH && hits[h_ft + 1].target_index == 0 && hits[h_ft + 1].cursor_kind == UI3D_CURSOR_RESIZE_EW && hits[h_ft + 1].a11y_role == GPU_A11Y_ROLE_ADJUSTABLE;
+  sash_off := cast(int)hits[h_ft + 1].label_offset;
+  #assert cast(string)utf8[sash_off..<sash_off + cast(int)hits[h_ft + 1].label_len] == "Resize sidebar";
+
+  // Check thumb_h clamping when total_content_h < list_h + 1.0 (kills list_h + 1.0 -> - 1.0)
+  s_ft_s := cur[0].slab_count;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 0.0, 10.0, 100.0, 0, 0, 0, 44.0, st_t[..], pm_s[..], th_l[..]);
+  // bot scrim (+0), thumb (+1) -> thumb_h = 568 * (568/569) < 568.0
+  #assert slabs[s_ft_s + 1].rect.w < 568.0;
+
+  // Footer with stack_state=2 (cloud) and exact 2.0 / 4.0 boundaries, theme_hovered=0, sash_active=0
+  s_ft2 := cur[0].slab_count;
+  r_ft2 := cur[0].text_run_count;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 2.0, 4.0, 200.0, 2, 0, 0, 44.0, st_t[..], pm_s[..], th_l[..]);
+  #assert cur[0].slab_count == s_ft2 + 4 && slabs[s_ft2 + 2].accent_color.x == pal.accent_bright.x;
+  #assert slabs[s_ft2 + 3].params.z == 0.0 && abs(slabs[s_ft2 + 3].fill_color.w - pal.surface_base.w * 0.5) < 0.002 && slabs[s_ft2 + 3].accent_color.x == pal.border.x && runs[r_ft2 + 2].color.x == pal.accent.x;
+  // Also test list_h == 32.0 boundary does NOT draw scrollbar thumb
+  m_tiny_list := Ui3dSidebarMetrics.{ panel_x = 8.0, panel_y = 46.0, panel_w = 256.0, panel_h = 300.0, inner_x = 18.0, inner_w = 236.0, vis_alpha = 1.0, outer_reserved_w = 264.0, list_top = 100.0, list_bottom = 132.0, footer_y = 200.0, footer_h = 54.0 };
+  s_ft_tl := cur[0].slab_count;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_tiny_list, pal, 1280.0, full_clip, 0.0, 20.0, 200.0, 0, 0, 0, 44.0, st_t[..], pm_s[..], th_l[..]);
+  // bot scrim (+0), divider (+1), well (+2), ring (+3), theme (+4) = 5 slabs (no thumb)
+  #assert cur[0].slab_count == s_ft_tl + 5 && slabs[s_ft_tl + 3].accent_color.x == pal.accent.x;
+
+  // Exercise hidden guard paths (both panel_w == 0 and vis_alpha == 0) on all emitters
+  h_end := cur[0].hit_count;
+  #assert cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, 1280.0, 10.0, 0, 0.0, 0, 0, 0, 0.0, lbl_new[..], bdg_one[..]) == 10.0;
+  #assert cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, 1280.0, 10.0, 0, 0.0, 0, 0, 0, 0.0, lbl_new[..], bdg_one[..]) == 10.0;
+  #assert cui3d_sidebar_emit_triage_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, 1280.0, 10.0, 0, -1, t0[..], 10.0, t1[..], 10.0, t2[..], 10.0) == 10.0;
+  #assert cui3d_sidebar_emit_triage_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, 1280.0, 10.0, 0, -1, t0[..], 10.0, t1[..], 10.0, t2[..], 10.0) == 10.0;
+  #assert cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, 1280.0, 10.0, 0, 1, 1.0, 0, 0.0, rp[..], br[..]) == 10.0;
+  #assert cui3d_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, 1280.0, 10.0, 0, 1, 1.0, 0, 0.0, rp[..], br[..]) == 10.0;
+  #assert cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, gclip, 200.0, 10.0, 0, 1, 0, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[..]) == 10.0;
+  #assert cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, gclip, 200.0, 10.0, 0, 1, 0, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[..]) == 10.0;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_a, pal, 1280.0, full_clip, 0.0, 0.0, 0.0, 2, 0, 0, 40.0, st_t[..], pm_s[..], th_l[..]);
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m_zero_w, pal, 1280.0, full_clip, 0.0, 0.0, 0.0, 2, 0, 0, 40.0, st_t[..], pm_s[..], th_l[..]);
+  #assert cur[0].hit_count == h_end;
+}
+
+#forall "sidebar outer width is zero below 560pt and centered canvas column fits cleanly inside viewport" vw_i: 0..<8, anim_i: 0..<5 {
+  vw := cast(f32)(440 + vw_i * 120);
+  anim := cast(f32)anim_i * 0.25;
+  outer := cui3d_sidebar_outer_width(256.0, anim, vw);
+  if vw < 560.0 || anim <= 0.0 {
+    #assert outer == 0.0;
+  } else {
+    #assert outer >= 0.0 && outer <= 368.0;
+  }
+  col := cui3d_sidebar_canvas_col(256.0, anim, vw, 740.0);
+  #assert col.canvas_left == outer && col.col_w >= 340.0 && col.col_x >= outer;
+}

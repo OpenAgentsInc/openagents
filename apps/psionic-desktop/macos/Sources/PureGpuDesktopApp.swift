@@ -1480,7 +1480,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 4)
 
             // 2. Verify collapsible labeled Thought header (`Thought · N lines`) + fixed-height scrollable Reasoning inner viewport:
-            //    - Expands cleanly on click
+            //    - Settled thought starts collapsed to header, clicking expands the 15-line scrollable viewport
             //    - Starts auto-following tail (scrollY == maxScrollY > 0)
             //    - Scrolling UP inside reasoning breaks inner autoscroll (isFollowingTail == false, scrollY decreases)
             //    - Scrolling back DOWN to bottom re-engages autoscroll (isFollowingTail == true)
@@ -1536,6 +1536,9 @@ private func runSelfTest(args: [String]) -> Int32 {
                 }
             }
 
+            let liveCopyOk = !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
+                liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
+
             liveMc.minimalChat.isFollowingTail = true
             let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 18)
             if !outLiveMinimalPng.isEmpty, let liveRender {
@@ -1558,8 +1561,7 @@ private func runSelfTest(args: [String]) -> Int32 {
                 toolCompactExpandOk &&
                 infoExpandedOk &&
                 liveTableParsedOk &&
-                !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
-                liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
+                liveCopyOk
 
             // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip!
             liveMc.syncComposerState(text: "/tbench", selection: NSRange(location: 7, length: 0), focused: true)

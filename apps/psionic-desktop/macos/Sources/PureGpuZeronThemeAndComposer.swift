@@ -5,60 +5,65 @@ import Foundation
 // Grounded in `packages/ui/src/Theme.ts` (`PSIONIC_TOKENS`) + `~/work/re/huds/` (UNN / Halo Wars 2 / Oblivion / Star Citizen / Andor S2)
 
 enum ZeronDark {
-    static let window       = SIMD4<Float>(0.012, 0.022, 0.042, 1.0)   // Deep obsidian-navy void #03060B
-    static let composerBg   = SIMD4<Float>(0.027, 0.055, 0.102, 0.93)  // UNN electrochromic switchglass #070E1A
-    static let composerEdge = SIMD4<Float>(0.420, 0.765, 0.847, 0.36)  // PSIONIC_TOKENS.tint #6BC3D8
-    static let menuSolid    = SIMD4<Float>(0.031, 0.059, 0.110, 0.96)  // Elevated switchglass overlay #080F1C
-    static let overlay      = SIMD4<Float>(0.027, 0.052, 0.098, 0.94)  // Tactical glass panel
-    static let cardBg       = SIMD4<Float>(0.025, 0.049, 0.092, 0.90)  // Recessed HUD card #060D17
-    static let wellSunken   = SIMD4<Float>(0.014, 0.028, 0.054, 0.95)  // Deep telemetry well #04070E
-    static let bubbleBg     = SIMD4<Float>(0.051, 0.114, 0.196, 0.76)  // UNN blue-glass user prompt slate
-    static let surfaceBase  = SIMD4<Float>(0.220, 0.741, 0.973, 0.060) // Subtle cyan glass wash
-    static let hoverWash    = SIMD4<Float>(0.220, 0.741, 0.973, 0.125) // Cyan Z-elevation hover tint
-    static let selectedWash = SIMD4<Float>(0.220, 0.741, 0.973, 0.210) // Active cyan selection fill
+    private static let pal: cui3d_palette_t = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN)
+    private static func v(_ c: cui3d_core_v4_t) -> SIMD4<Float> { SIMD4<Float>(c.x, c.y, c.z, c.w) }
 
-    static let border       = SIMD4<Float>(0.420, 0.765, 0.847, 0.28)  // PSIONIC_TOKENS.border
-    static let borderSubtle = SIMD4<Float>(0.420, 0.765, 0.847, 0.14)  // Fine HUD structural hairline
-    static let borderStrong = SIMD4<Float>(0.498, 0.847, 1.000, 0.78)  // Electric ice-cyan active rim #7FD8FF
-    static let treeLine     = SIMD4<Float>(0.420, 0.765, 0.847, 0.34)  // UNN circuit-node activity branch
+    static let window        = v(pal.window)
+    static let composerBg    = v(pal.composer_bg)
+    static let composerEdge  = v(pal.composer_edge)
+    static let menuSolid     = v(pal.menu_solid)
+    static let overlay       = v(pal.overlay)
+    static let cardBg        = v(pal.card_bg)
+    static let wellSunken    = v(pal.well_sunken)
+    static let bubbleBg      = v(pal.bubble_bg)
+    static let surfaceBase   = v(pal.surface_base)
+    static let hoverWash     = v(pal.hover_wash)
+    static let selectedWash  = v(pal.selected_wash)
 
-    static let textPrimary   = SIMD4<Float>(0.945, 0.965, 0.985, 1.0)  // Crisp cool glacier-white #F1F6FB
-    static let textSecondary = SIMD4<Float>(0.686, 0.816, 0.910, 0.80) // UNN ice-slate secondary
-    static let textTertiary  = SIMD4<Float>(0.478, 0.651, 0.780, 0.62) // Technical telemetry cyan-grey
-    static let textDisabled  = SIMD4<Float>(0.360, 0.502, 0.620, 0.42) // Dim coordinate readout
+    static let border        = v(pal.border)
+    static let borderSubtle  = v(pal.border_subtle)
+    static let borderStrong  = v(pal.border_strong)
+    static let treeLine      = v(pal.tree_line)
 
-    static let primaryBg    = SIMD4<Float>(0.055, 0.145, 0.208, 0.98)  // PSIONIC_TOKENS.sendBg #0E2535
-    static let primaryHover = SIMD4<Float>(0.086, 0.220, 0.314, 1.00)  // Illuminated cyan-glass button
-    static let primaryInk   = SIMD4<Float>(0.624, 0.859, 0.929, 1.00)  // PSIONIC_TOKENS.sendFg #9FDBED
+    static let textPrimary   = v(pal.text_primary)
+    static let textSecondary = v(pal.text_secondary)
+    static let textTertiary  = v(pal.text_tertiary)
+    static let textDisabled  = v(pal.text_disabled)
 
-    static let accent       = SIMD4<Float>(0.420, 0.765, 0.847, 1.0)   // PSIONIC_TOKENS.tint #6BC3D8
-    static let accentBright = SIMD4<Float>(0.498, 0.847, 1.000, 1.0)   // Electric ice-cyan #7FD8FF
-    static let accentWash   = SIMD4<Float>(0.420, 0.765, 0.847, 0.18)
-    static let violet       = SIMD4<Float>(0.769, 0.655, 0.906, 1.0)   // PSIONIC_TOKENS.synKeyword #C4A7E7
-    static let success      = SIMD4<Float>(0.290, 0.871, 0.502, 1.0)   // PSIONIC_TOKENS.semOk #4ADE80
-    static let successWash  = SIMD4<Float>(0.290, 0.871, 0.502, 0.15)
-    static let warning      = SIMD4<Float>(0.898, 0.663, 0.298, 1.0)   // PSIONIC_TOKENS.accentWarm #E5A94C (Halo Wars 2 amber)
-    static let warningWash  = SIMD4<Float>(0.898, 0.663, 0.298, 0.16)
-    static let danger       = SIMD4<Float>(0.941, 0.392, 0.345, 1.0)   // PSIONIC_TOKENS.semAlert #F06458 (Andor S2 alert red)
-    static let dangerWash   = SIMD4<Float>(0.941, 0.392, 0.345, 0.17)
-    static let info         = SIMD4<Float>(0.447, 0.812, 0.894, 1.0)   // PSIONIC_TOKENS.synType #72CFE4
+    static let primaryBg     = v(pal.primary_bg)
+    static let primaryHover  = v(pal.primary_hover)
+    static let primaryInk    = v(pal.primary_ink)
 
-    // Canonical PSIONIC_TOKENS syntax palette (`packages/ui/src/Theme.ts`)
+    static let accent        = v(pal.accent)
+    static let accentBright  = v(pal.accent_bright)
+    static let accentWash    = v(pal.accent_wash)
+    static let violet        = v(pal.violet)
+    static let success       = v(pal.success)
+    static let successWash   = v(pal.success_wash)
+    static let warning       = v(pal.warning)
+    static let warningWash   = v(pal.warning_wash)
+    static let danger        = v(pal.danger)
+    static let dangerWash    = v(pal.danger_wash)
+    static let info          = v(pal.info)
+
+    // Canonical PSIONIC_TOKENS syntax palette via Coax C11 `tokens.coax`
     static func syntax(_ c: MinimalCodeColor, alpha: Float) -> SIMD4<Float> {
+        let code: UInt32
         switch c {
-        case .keyword:      return SIMD4<Float>(0.769, 0.655, 0.906, alpha) // synKeyword  #c4a7e7
-        case .functionName: return SIMD4<Float>(0.659, 0.835, 0.898, alpha) // synFn       #a8d5e5
-        case .typeName:     return SIMD4<Float>(0.447, 0.812, 0.894, alpha) // synType     #72cfe4
-        case .stringLit:    return SIMD4<Float>(0.525, 0.831, 0.643, alpha) // synString   #86d4a4
-        case .numberLit:    return SIMD4<Float>(0.910, 0.690, 0.329, alpha) // synNumber   #e8b054
-        case .comment:      return SIMD4<Float>(0.478, 0.608, 0.710, 0.68 * alpha)
-        case .punct:        return SIMD4<Float>(0.560, 0.720, 0.830, 0.62 * alpha)
-        case .plain:        return SIMD4<Float>(0.918, 0.945, 0.972, 0.92 * alpha)
+        case .keyword:      code = CUI3D_CORE_SYN_KEYWORD
+        case .functionName: code = CUI3D_CORE_SYN_FUNCTION
+        case .typeName:     code = CUI3D_CORE_SYN_TYPE
+        case .stringLit:    code = CUI3D_CORE_SYN_STRING
+        case .numberLit:    code = CUI3D_CORE_SYN_NUMBER
+        case .comment:      code = CUI3D_CORE_SYN_COMMENT
+        case .punct:        code = CUI3D_CORE_SYN_PUNCT
+        case .plain:        code = CUI3D_CORE_SYN_PLAIN
         }
+        return v(cui3d_desktop_bridge_syntax_color(code, alpha))
     }
 
     static func withAlpha(_ c: SIMD4<Float>, _ a: Float) -> SIMD4<Float> {
-        SIMD4<Float>(c.x, c.y, c.z, c.w * a)
+        v(cui3d_desktop_bridge_with_alpha(cui3d_core_v4_t(x: c.x, y: c.y, z: c.z, w: c.w), a))
     }
 }
 
@@ -298,39 +303,35 @@ extension PureGpuDesktopEngine {
         }
     }
 
-    /// Returns the top Y coordinate of any open floating popover above the composer so
-    /// Pass-3 transcript glyphs clip cleanly above it (zero bleed-through in our 3-pass Metal pipeline).
+    /// Returns the top Y coordinate of any open floating popover above the composer via Coax C11 `composer_chrome.coax`
+    /// so Pass-3 transcript glyphs clip cleanly above it (zero bleed-through in our 3-pass Metal pipeline).
     func computeZeronActivePopoverTopY(vh: Float, colW: Float) -> Float? {
-        let footerH: Float = 26
-        let bottomMargin: Float = 12
-        let pillH = max(49, minimalChat.zeronComposerH)
-        let footerY = vh - bottomMargin - footerH
-        let pillY = footerY - 8 - pillH
-        let maxTopY = Self.windowDragBarHeightPt + 12
-
+        let kind: UInt32
+        var taskCount: UInt32 = 0
         if tbenchWorkbench.isOpen {
             ensureTBenchCatalogPopulated()
-            let visibleCount = min(max(tbenchWorkbench.filteredTasks.count, 1), 7)
-            let desiredH: Float = 42 + 32 + Float(visibleCount) * 46 + 26 + 12
-            let anchorBottomY = pillY - 10
-            let availH = max(200, anchorBottomY - maxTopY)
-            let popH = min(desiredH, availH)
-            return anchorBottomY - popH
+            kind = CUI3D_DESKTOP_POPOVER_TBENCH
+            taskCount = UInt32(max(tbenchWorkbench.filteredTasks.count, 1))
+        } else if minimalChat.zeronAddMenuOpen {
+            kind = CUI3D_DESKTOP_POPOVER_ADD
+        } else if minimalChat.zeronModelMenuOpen {
+            kind = CUI3D_DESKTOP_POPOVER_MODEL
+        } else if minimalChat.zeronContextHoverOpen {
+            kind = CUI3D_DESKTOP_POPOVER_CONTEXT
+        } else if minimalChat.zeronRepoMenuOpen {
+            kind = CUI3D_DESKTOP_POPOVER_REPO
+        } else {
+            return nil
         }
-        if minimalChat.zeronAddMenuOpen {
-            return pillY - (3 * 32 + 12) - 8
-        }
-        if minimalChat.zeronModelMenuOpen {
-            return pillY - (2 * 34 + 12) - 8
-        }
-        if minimalChat.zeronContextHoverOpen {
-            return pillY - 66 - 8
-        }
-        if minimalChat.zeronRepoMenuOpen {
-            let repoPopH: Float = fenixSandbox.hasDirtyOverlay ? 114 : 84
-            return pillY - repoPopH - 8
-        }
-        return nil
+        let topY = cui3d_desktop_bridge_compute_active_popover_top_y(
+            vh,
+            Self.windowDragBarHeightPt,
+            minimalChat.zeronComposerH,
+            kind,
+            taskCount,
+            fenixSandbox.hasDirtyOverlay ? 1 : 0
+        )
+        return topY >= 0.0 ? topY : nil
     }
 
     // MARK: - Zeron ZGX Unified Floating Composer, Footer, Popovers & Chat-Centric TBench Picker
@@ -365,21 +366,22 @@ extension PureGpuDesktopEngine {
         let dockedApproval: (index: Int, approval: ZeratulLiveApproval)? =
             (minimalChat.mode == .live && !liveApprovals.isEmpty) ? (0, liveApprovals[0]) : nil
 
-        // Zeron composer_layout.luau exact dimensions: ONE_LINE=47 + 2px border = 49pt compact
+        // Zeron composer_layout.luau exact dimensions via Coax C11 `composer_chrome.coax` (`49pt` compact <-> `86 + approvalHeadH`)
         let footerH: Float = 26
         let bottomMargin: Float = 12
         let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let approvalHeadH: Float = dockedApproval != nil ? 68 : 0
         let draftW = composerText.isEmpty ? 0 : atlas.measureWidth(composerText, style: .sansBody)
-        let compactRoom = colW - 2 - 47 - 80
-        let wantsExpanded = (dockedApproval != nil) || composerText.contains("\n") || (draftW > compactRoom)
-        let targetH: Float = wantsExpanded ? (86 + approvalHeadH) : 49
-        if minimalChat.zeronComposerH <= 1 {
-            minimalChat.zeronComposerH = targetH
-        } else {
-            minimalChat.zeronComposerH += (targetH - minimalChat.zeronComposerH) * (reducedMotion ? 1.0 : 0.32)
-            if abs(targetH - minimalChat.zeronComposerH) < 0.5 { minimalChat.zeronComposerH = targetH }
-        }
+        let compStep = cui3d_desktop_bridge_composer_height_step(
+            minimalChat.zeronComposerH,
+            colW,
+            draftW,
+            composerText.contains("\n") ? 1 : 0,
+            dockedApproval != nil ? 1 : 0,
+            reducedMotion ? 1 : 0
+        )
+        let wantsExpanded = (compStep.wants_expanded != 0)
+        minimalChat.zeronComposerH = compStep.composer_h_pt
 
         let pillH = minimalChat.zeronComposerH
         let footerY = vh - bottomMargin - footerH + riseOffset
@@ -528,11 +530,21 @@ extension PureGpuDesktopEngine {
         registerHit(.composerInput, leadX + ctrlSz + 2, pillY, inputHitW, pillH, .textField, "Ask Zeratul or type /tbench")
         hitComposerInputRect = CGRect(x: CGFloat(leadX + ctrlSz + 2), y: CGFloat(pillY), width: CGFloat(inputHitW), height: CGFloat(pillH))
         let editorHeight: Float = max(ceil(bodyMetrics.ascent + bodyMetrics.descent + 4.0), 20.0)
+        let airlockRect = cui3d_desktop_bridge_composer_airlock_rect(
+            colX,
+            colW,
+            pillY,
+            pillH,
+            approvalHeadH,
+            wantsExpanded ? 1 : 0,
+            isComposerFocused ? 1 : 0,
+            editorHeight
+        )
         hitComposerTextInnerRect = CGRect(
-            x: CGFloat(textOriginX),
-            y: CGFloat(textBandTop + (textBandH - editorHeight) * 0.5),
-            width: CGFloat(usableTextW),
-            height: CGFloat(editorHeight)
+            x: CGFloat(airlockRect.x_pt),
+            y: CGFloat(airlockRect.y_pt),
+            width: CGFloat(airlockRect.w_pt),
+            height: CGFloat(airlockRect.h_pt)
         )
 
         // ---- Zeron Composer Footer Toolbar (below pill) ----

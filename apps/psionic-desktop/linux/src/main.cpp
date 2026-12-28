@@ -268,12 +268,69 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
     renderOffscreenFrames(engine, vpW, vpH, dpr, 8, onbDoneCap);
     if (!outOnbDonePng.empty()) GlRenderer::writeRgbaToPng(onbDoneCap, outOnbDonePng);
 
-    // Verify Minimal Chat showcase screen
+    // Verify Minimal Chat showcase screen & Coax C11 Collapsible Left Sidebar
     engine.enterMinimalChat(DesktopRunMode::Demo, true);
     OffscreenCapture minCap;
-    renderOffscreenFrames(engine, vpW, vpH, dpr, 6, minCap);
+    renderOffscreenFrames(engine, vpW, vpH, dpr, 15, minCap);
     bool minChatOk = (minCap.widthPx == 2560 && minCap.heightPx == 1680);
     if (!outMinChatPng.empty()) GlRenderer::writeRgbaToPng(minCap, outMinChatPng);
+
+    bool minimalSidebarOk = false;
+    {
+        const auto &sb = engine.sidebarState();
+        bool sbOuterOk = sb.isOpen && sb.openAnim > 0.95f && sb.sidebarOuterRect.w >= 216.0f;
+
+        bool triageOk = false;
+        RectF reviewRect = engine.rectForHit(HitKind::MinimalSidebarTriage, 2);
+        if (reviewRect.w > 0.0f) {
+            engine.handleClick(reviewRect.x + reviewRect.w * 0.5f, reviewRect.y + reviewRect.h * 0.5f);
+            OffscreenCapture tmp;
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 3, tmp);
+            bool switchedToReview = (engine.sidebarState().triageFilter == CUI3D_DESKTOP_TRIAGE_REVIEW);
+            RectF allRect = engine.rectForHit(HitKind::MinimalSidebarTriage, 0);
+            if (allRect.w > 0.0f) {
+                engine.handleClick(allRect.x + allRect.w * 0.5f, allRect.y + allRect.h * 0.5f);
+                renderOffscreenFrames(engine, vpW, vpH, dpr, 3, tmp);
+            }
+            triageOk = switchedToReview && (engine.sidebarState().triageFilter == CUI3D_DESKTOP_TRIAGE_ALL);
+        }
+
+        bool repoToggleOk = false;
+        uint64_t psiHash = cui3d_bridge_fnv1a_64("psionic", 7);
+        RectF repoRect = engine.rectForHit(HitKind::MinimalSidebarRepoToggle, -1, psiHash);
+        if (repoRect.w > 0.0f) {
+            engine.handleClick(repoRect.x + repoRect.w * 0.5f, repoRect.y + repoRect.h * 0.5f);
+            OffscreenCapture tmp;
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 30, tmp);
+            auto aIt = engine.sidebarState().repoExpandAnim.find("psionic");
+            bool collapsed = (engine.sidebarState().collapsedRepoIds.count("psionic") > 0) &&
+                             (aIt != engine.sidebarState().repoExpandAnim.end() && aIt->second < 0.05f);
+            engine.handleClick(repoRect.x + repoRect.w * 0.5f, repoRect.y + repoRect.h * 0.5f);
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 30, tmp);
+            repoToggleOk = collapsed && (engine.sidebarState().collapsedRepoIds.count("psionic") == 0);
+        }
+
+        bool rowSelectOk = false;
+        uint64_t rowHash = cui3d_bridge_fnv1a_64("mock-oa-tbench", 14);
+        RectF rowRect = engine.rectForHit(HitKind::MinimalSidebarMockRow, -1, rowHash);
+        if (rowRect.w > 0.0f) {
+            engine.handleClick(rowRect.x + rowRect.w * 0.5f, rowRect.y + rowRect.h * 0.5f);
+            rowSelectOk = (engine.sidebarState().selectedMockSessionId == "mock-oa-tbench");
+        }
+
+        bool toggleSlideOk = false;
+        RectF togRect = engine.rectForHit(HitKind::MinimalSidebarToggle, 0);
+        if (togRect.w > 0.0f) {
+            engine.handleClick(togRect.x + togRect.w * 0.5f, togRect.y + togRect.h * 0.5f);
+            OffscreenCapture tmp;
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 35, tmp);
+            bool slidClosed = !engine.sidebarState().isOpen && engine.sidebarState().openAnim < 0.05f;
+            engine.handleClick(togRect.x + togRect.w * 0.5f, togRect.y + togRect.h * 0.5f);
+            renderOffscreenFrames(engine, vpW, vpH, dpr, 35, tmp);
+            toggleSlideOk = slidClosed && engine.sidebarState().isOpen && engine.sidebarState().openAnim > 0.95f;
+        }
+        minimalSidebarOk = sbOuterOk && triageOk && repoToggleOk && rowSelectOk && toggleSlideOk;
+    }
 
     bool allPassed =
         initialTheme == "psionic" &&
@@ -296,7 +353,8 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         cursorTrackingOk &&
         burstOk &&
         onbOk &&
-        minChatOk;
+        minChatOk &&
+        minimalSidebarOk;
 
     char jsonBuf[4096];
     std::snprintf(
@@ -322,6 +380,7 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         "  \"zeratulReducerAndBurstCoalesceVerified\": %s,\n"
         "  \"onboardingChecklistVerified\": %s,\n"
         "  \"minimalChatShowcaseVerified\": %s,\n"
+        "  \"minimalSidebarVerified\": %s,\n"
         "  \"telemetry\": {\n"
         "    \"appName\": \"%s\",\n"
         "    \"bundleIdentifier\": \"%s\",\n"
@@ -359,6 +418,7 @@ static int runSelfTest(int argc, char **argv, const std::string &resourcesDir) {
         burstOk ? "true" : "false",
         onbOk ? "true" : "false",
         minChatOk ? "true" : "false",
+        minimalSidebarOk ? "true" : "false",
         snap.appName.c_str(),
         snap.bundleIdentifier.c_str(),
         jsonEscape(snap.coaxSchemaId).c_str(),
@@ -577,7 +637,9 @@ int main(int argc, char **argv) {
                     running = false;
                     break;
                 case SDL_EVENT_MOUSE_MOTION: {
-                    engine.handleHover(ev.motion.x, ev.motion.y);
+                    int winW = 1280, winH = 840;
+                    SDL_GetWindowSize(window, &winW, &winH);
+                    engine.handleHover(ev.motion.x, ev.motion.y, static_cast<float>(winW));
                     HitEntry h = engine.hitTest(ev.motion.x, ev.motion.y);
                     if (h.kind == HitKind::ComposerInput && curBeam) SDL_SetCursor(curBeam);
                     else if (h.kind != HitKind::None && curHand) SDL_SetCursor(curHand);
@@ -589,6 +651,11 @@ int main(int argc, char **argv) {
                         engine.handleClick(ev.button.x, ev.button.y, [](const std::string &txt) {
                             SDL_SetClipboardText(txt.c_str());
                         });
+                    }
+                    break;
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    if (ev.button.button == SDL_BUTTON_LEFT) {
+                        engine.handleMouseUp();
                     }
                     break;
                 case SDL_EVENT_MOUSE_WHEEL: {

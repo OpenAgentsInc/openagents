@@ -34,6 +34,9 @@ final class Cui3dGlyphAtlas {
     let atlasSize: Int = 1024
     let dpr: CGFloat
     let texture: MTLTexture
+    /// Packed `1024x1024` `u32` glyph coverage buffer consumed by single-source Coax `hud_glyph.metallib` at `buffer(2)`.
+    let u32Buffer: MTLBuffer
+    private let u32Ptr: UnsafeMutablePointer<UInt32>
     private(set) var loadedPsionicSans: Bool = false
     private(set) var loadedPsionicMono: Bool = false
 
@@ -62,9 +65,15 @@ final class Cui3dGlyphAtlas {
             mipmapped: false
         )
         desc.usage = .shaderRead
-        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        guard let tex = device.makeTexture(descriptor: desc),
+              let buf = device.makeBuffer(length: atlasSize * atlasSize * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+        else { return nil }
         tex.label = "Cui3dDesktopGlyphAtlas"
+        buf.label = "Cui3dDesktopGlyphAtlasU32"
         self.texture = tex
+        self.u32Buffer = buf
+        self.u32Ptr = buf.contents().bindMemory(to: UInt32.self, capacity: atlasSize * atlasSize)
+        memset(buf.contents(), 0, atlasSize * atlasSize * MemoryLayout<UInt32>.stride)
         self.scratch = [UInt8](repeating: 0, count: 160 * 160)
 
         Self.emptyAtlasZeroes.withUnsafeBytes { raw in
@@ -228,6 +237,16 @@ final class Cui3dGlyphAtlas {
                 withBytes: ptr,
                 bytesPerRow: gw
             )
+
+            // Sync into Coax `hud_glyph.metallib` packed `1024x1024` R8-in-RGBA8 `u32` storage buffer (zero bilinear halo)
+            let srcBytes = ptr.assumingMemoryBound(to: UInt8.self)
+            for row in 0..<gh {
+                let dstRow = (oy + row) * atlasSize + ox
+                let srcRow = row * gw
+                for col in 0..<gw {
+                    u32Ptr[dstRow + col] = UInt32(srcBytes[srcRow + col])
+                }
+            }
         }
 
         let inv = 1.0 / Float(atlasSize)

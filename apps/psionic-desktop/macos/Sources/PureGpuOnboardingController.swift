@@ -178,15 +178,9 @@ final class PureGpuOnboardingState {
 
     var progressFraction: Float {
         guard !phases.isEmpty else { return 0 }
-        var total: Float = 0
-        for p in phases {
-            switch p.status {
-            case .done, .fallback: total += 1.0
-            case .loading: total += 0.42
-            case .pending: break
-            }
-        }
-        return min(1.0, total / Float(phases.count))
+        let doneCount = UInt32(phases.filter { $0.status == .done || $0.status == .fallback }.count)
+        let loadingCount = UInt32(phases.filter { $0.status == .loading }.count)
+        return cui3d_desktop_bridge_onboarding_progress_fraction(doneCount, loadingCount, UInt32(phases.count))
     }
 
     static func makeDefaultPhases() -> [OnboardingPhaseItem] {
@@ -417,28 +411,19 @@ extension PureGpuDesktopEngine {
     func tickOnboarding(dt: Float) {
         guard activeScreen == .onboarding else { return }
 
-        // Animate checkmark pop springs and active row highlight glow
+        // Animate checkmark pop springs and active row highlight glow via Coax C11 `composer_chrome.coax`
         for i in onboarding.phases.indices {
-            let isDone = (onboarding.phases[i].status == .done || onboarding.phases[i].status == .fallback)
-            let popTarget: Float = isDone ? 1.0 : 0.0
-            if reducedMotion {
-                onboarding.phases[i].checkPopAnim = popTarget
-                onboarding.phases[i].checkPopVel = 0
-            } else {
-                let r = cui3d_bridge_spring_step(
-                    onboarding.phases[i].checkPopAnim,
-                    onboarding.phases[i].checkPopVel,
-                    popTarget,
-                    320,
-                    24,
-                    dt
-                )
-                onboarding.phases[i].checkPopAnim = min(1.15, max(0.0, r.pos))
-                onboarding.phases[i].checkPopVel = r.vel
-            }
-
-            let hlTarget: Float = (onboarding.phases[i].status == .loading) ? 1.0 : 0.0
-            onboarding.phases[i].highlightAnim += (hlTarget - onboarding.phases[i].highlightAnim) * min(dt * 12.0, 1.0)
+            let popRes = cui3d_desktop_bridge_onboarding_pop_step(
+                onboarding.phases[i].checkPopAnim,
+                onboarding.phases[i].checkPopVel,
+                onboarding.phases[i].highlightAnim,
+                UInt32(onboarding.phases[i].status.rawValue),
+                dt,
+                reducedMotion ? 1 : 0
+            )
+            onboarding.phases[i].checkPopAnim = popRes.check_pop_anim
+            onboarding.phases[i].checkPopVel = popRes.check_pop_vel
+            onboarding.phases[i].highlightAnim = popRes.highlight_anim
 
             // Live elapsed millisecond counter while loading
             if onboarding.phases[i].status == .loading {

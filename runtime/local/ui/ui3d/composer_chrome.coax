@@ -1,0 +1,309 @@
+// Wave C10 (#15116): Single-source Coax Desktop Unified Floating Composer Height Spring,
+// Popover Top-Y Stream Clip Clamping, InputAirlockRect Geometry & 6-Phase Onboarding Pop Spring.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#load "@coax/ui3d/motion.coax";
+#authority;
+
+UI3D_COMPOSER_COMPACT_H_PT       :: 49.0;
+UI3D_COMPOSER_EXPANDED_BASE_H_PT :: 86.0;
+UI3D_COMPOSER_APPROVAL_HEAD_H_PT :: 68.0;
+UI3D_COMPOSER_FOOTER_H_PT        :: 26.0;
+UI3D_COMPOSER_BOTTOM_MARGIN_PT   :: 12.0;
+UI3D_COMPOSER_CTRL_SZ_PT         :: 28.0;
+UI3D_COMPOSER_SEND_SZ_PT         :: 32.0;
+UI3D_COMPOSER_INSET_PT           :: 10.0;
+
+UI3D_COMPOSER_POPOVER_NONE    :: 0;
+UI3D_COMPOSER_POPOVER_TBENCH  :: 1;
+UI3D_COMPOSER_POPOVER_ADD     :: 2;
+UI3D_COMPOSER_POPOVER_MODEL   :: 3;
+UI3D_COMPOSER_POPOVER_CONTEXT :: 4;
+UI3D_COMPOSER_POPOVER_REPO    :: 5;
+
+UI3D_ONBOARDING_PENDING  :: 0;
+UI3D_ONBOARDING_LOADING  :: 1;
+UI3D_ONBOARDING_DONE     :: 2;
+UI3D_ONBOARDING_FALLBACK :: 3;
+
+// 16 B exact (2 x f32 + 2 x u32, zero bool fields)
+Ui3dComposerStepResult :: struct {
+  composer_h_pt: f32;
+  target_h_pt: f32;
+  wants_expanded: u32;
+  pad0: u32;
+}
+
+// 16 B exact (4 x f32, zero bool fields)
+Ui3dOnboardingPopResult :: struct {
+  check_pop_anim: f32;
+  check_pop_vel: f32;
+  highlight_anim: f32;
+  pad0: f32;
+}
+
+// Advances unified floating composer height spring (`49 pt` compact <-> `86 pt + approvalHeadH` expanded).
+cui3d_composer_height_step :: (
+  cur_h_pt: f32,
+  col_w_pt: f32,
+  draft_w_pt: f32,
+  has_newline: u32,
+  has_approval: u32,
+  reduced_motion: u32
+) -> Ui3dComposerStepResult #pure {
+  col_w := max_f32(gpu_sanitize_f32(col_w_pt, 600.0), 160.0);
+  draft_w := max_f32(gpu_sanitize_f32(draft_w_pt, 0.0), 0.0);
+  cur_h := gpu_sanitize_f32(cur_h_pt, 0.0);
+  approval_head_h: f32 = ifx has_approval != 0 then UI3D_COMPOSER_APPROVAL_HEAD_H_PT else 0.0;
+  compact_room := max_f32(0.0, col_w - 129.0);
+  wants_expanded: u32 = ifx has_approval != 0 || has_newline != 0 || draft_w > compact_room then 1 else 0;
+  target_h: f32 = ifx wants_expanded != 0 then (UI3D_COMPOSER_EXPANDED_BASE_H_PT + approval_head_h) else UI3D_COMPOSER_COMPACT_H_PT;
+
+  next_h: f32 = target_h;
+  if cur_h > 1.0 && reduced_motion == 0 {
+    next_h = cur_h + (target_h - cur_h) * 0.32;
+    if abs(target_h - next_h) < 0.5 {
+      next_h = target_h;
+    }
+  }
+  return Ui3dComposerStepResult.{
+    composer_h_pt = next_h,
+    target_h_pt = target_h,
+    wants_expanded = wants_expanded,
+    pad0 = 0
+  };
+}
+
+// Returns the top Y coordinate of any open floating popover above the composer (or `-1.0` if none),
+// so Pass-3 transcript glyphs clip cleanly above it with zero bleed-through.
+cui3d_compute_active_popover_top_y :: (
+  vh_pt: f32,
+  drag_bar_h_pt: f32,
+  composer_h_pt: f32,
+  popover_kind: u32,
+  tbench_task_count: u32,
+  repo_has_dirty: u32
+) -> f32 #pure {
+  if popover_kind == UI3D_COMPOSER_POPOVER_NONE {
+    return -1.0;
+  }
+  vh := max_f32(gpu_sanitize_f32(vh_pt, 840.0), 200.0);
+  drag_h := max_f32(gpu_sanitize_f32(drag_bar_h_pt, 38.0), 0.0);
+  pill_h := max_f32(UI3D_COMPOSER_COMPACT_H_PT, gpu_sanitize_f32(composer_h_pt, UI3D_COMPOSER_COMPACT_H_PT));
+  footer_y := vh - UI3D_COMPOSER_BOTTOM_MARGIN_PT - UI3D_COMPOSER_FOOTER_H_PT;
+  pill_y := footer_y - 8.0 - pill_h;
+  max_top_y := drag_h + 12.0;
+
+  if popover_kind == UI3D_COMPOSER_POPOVER_TBENCH {
+    vis_u: u32 = ifx tbench_task_count < 1 then 1 else (ifx tbench_task_count > 7 then 7 else tbench_task_count); // mutant: equivalent // clamp(n, 1, 7) is identical at boundaries 1 and 7
+    desired_h := 112.0 + cast(f32)vis_u * 46.0;
+    anchor_bottom_y := pill_y - 10.0;
+    avail_h := max_f32(200.0, anchor_bottom_y - max_top_y);
+    pop_h := min_f32(desired_h, avail_h);
+    return anchor_bottom_y - pop_h;
+  }
+  if popover_kind == UI3D_COMPOSER_POPOVER_ADD {
+    return pill_y - 116.0;
+  }
+  if popover_kind == UI3D_COMPOSER_POPOVER_MODEL {
+    return pill_y - 88.0;
+  }
+  if popover_kind == UI3D_COMPOSER_POPOVER_CONTEXT {
+    return pill_y - 74.0;
+  }
+  if popover_kind == UI3D_COMPOSER_POPOVER_REPO {
+    repo_h: f32 = ifx repo_has_dirty != 0 then 114.0 else 84.0;
+    return pill_y - repo_h - 8.0;
+  }
+  return -1.0;
+}
+
+// Clamps the transcript stream clip-bottom above any active popover (`-1.0` = no popover).
+cui3d_composer_stream_clip_bottom :: (
+  stream_top_pt: f32,
+  stream_bottom_pt: f32,
+  popover_top_y_pt: f32
+) -> f32 #pure {
+  st := gpu_sanitize_f32(stream_top_pt, 0.0);
+  sb := max_f32(gpu_sanitize_f32(stream_bottom_pt, st), st);
+  pop_y := gpu_sanitize_f32(popover_top_y_pt, -1.0);
+  if pop_y < 0.0 {
+    return sb;
+  }
+  return min_f32(sb, max_f32(st, pop_y - 6.0));
+}
+
+// Computes exact `InputAirlockRect` (32 B) for the floating composer text field.
+cui3d_composer_airlock_rect :: (
+  col_x: f32,
+  col_w: f32,
+  pill_y: f32,
+  pill_h: f32,
+  approval_head_h: f32,
+  wants_expanded: u32,
+  focused: u32,
+  editor_h: f32
+) -> InputAirlockRect #pure {
+  cx := gpu_sanitize_f32(col_x, 0.0);
+  cw := max_f32(gpu_sanitize_f32(col_w, 340.0), 160.0);
+  py := gpu_sanitize_f32(pill_y, 0.0);
+  ph := max_f32(gpu_sanitize_f32(pill_h, UI3D_COMPOSER_COMPACT_H_PT), UI3D_COMPOSER_COMPACT_H_PT);
+  app_h := max_f32(gpu_sanitize_f32(approval_head_h, 0.0), 0.0);
+  ed_h := max_f32(gpu_sanitize_f32(editor_h, 20.0), 20.0);
+
+  bottom_row_y := py + ph - UI3D_COMPOSER_INSET_PT - UI3D_COMPOSER_CTRL_SZ_PT;
+  lead_x := cx + UI3D_COMPOSER_INSET_PT;
+  send_x := cx + cw - UI3D_COMPOSER_INSET_PT - UI3D_COMPOSER_SEND_SZ_PT;
+  mic_x := send_x - 6.0 - UI3D_COMPOSER_CTRL_SZ_PT;
+
+  text_origin_x := ifx wants_expanded != 0 then (cx + 16.0) else (lead_x + UI3D_COMPOSER_CTRL_SZ_PT + 8.0);
+  text_right_edge := ifx wants_expanded != 0 then (cx + cw - 16.0) else (mic_x - 8.0);
+  usable_w := max_f32(text_right_edge - text_origin_x, 80.0);
+  text_band_top := ifx wants_expanded != 0 then (py + app_h + 12.0) else py;
+  text_band_h := ifx wants_expanded != 0 then max_f32(24.0, bottom_row_y - text_band_top - 4.0) else ph;
+
+  flags: u32 = GPU_AIRLOCK_VISIBLE;
+  if focused != 0 {
+    flags = flags | GPU_AIRLOCK_FOCUSED; // mutant: equivalent // bit 0 (GPU_AIRLOCK_VISIBLE) is already set in flags, so | 2 == | 3
+  }
+  if wants_expanded != 0 {
+    flags = flags | GPU_AIRLOCK_MULTILINE; // mutant: equivalent // bit 0 (GPU_AIRLOCK_VISIBLE) is already set in flags, so | 4 == | 5
+  }
+  corner_r: f32 = ifx ph <= 54.0 then 12.0 else 11.0;
+
+  return InputAirlockRect.{
+    x_pt = text_origin_x,
+    y_pt = text_band_top + (text_band_h - ed_h) * 0.5,
+    w_pt = usable_w,
+    h_pt = ed_h,
+    corner_radius_pt = corner_r,
+    font_size_pt = 13.5,
+    flags = flags,
+    node_slot = 0
+  };
+}
+
+// 6-phase onboarding checkmark pop spring (`k=320, c=24`, overshoot clamp `[0, 1.15]`) + row highlight ease.
+cui3d_onboarding_pop_step :: (
+  check_pop_anim: f32,
+  check_pop_vel: f32,
+  highlight_anim: f32,
+  phase_status: u32,
+  dt: f32,
+  reduced_motion: u32
+) -> Ui3dOnboardingPopResult #pure {
+  is_done := phase_status == UI3D_ONBOARDING_DONE || phase_status == UI3D_ONBOARDING_FALLBACK;
+  pop_target: f32 = ifx is_done then 1.0 else 0.0;
+  hl_target: f32 = ifx phase_status == UI3D_ONBOARDING_LOADING then 1.0 else 0.0;
+  safe_hl := clamp_f32(gpu_sanitize_f32(highlight_anim, 0.0), 0.0, 1.0);
+  safe_dt := clamp_f32(gpu_sanitize_f32(dt, 0.0), 0.0, UI3D_SPRING_MAX_DT);
+
+  sp := spring_step(
+    Spring1D.{ pos = check_pop_anim, vel = check_pop_vel, target = pop_target },
+    320.0,
+    24.0,
+    safe_dt,
+    reduced_motion
+  );
+  pop_pos := clamp_f32(sp.pos, 0.0, 1.15);
+  hl_next := ifx reduced_motion != 0 then hl_target else (safe_hl + (hl_target - safe_hl) * min_f32(safe_dt * 12.0, 1.0));
+
+  return Ui3dOnboardingPopResult.{
+    check_pop_anim = pop_pos,
+    check_pop_vel = sp.vel,
+    highlight_anim = clamp_f32(hl_next, 0.0, 1.0),
+    pad0 = 0.0
+  };
+}
+
+// Progress fraction for the 6-phase onboarding checklist (`done=1.0`, `loading=0.42`, `pending=0.0`).
+cui3d_onboarding_progress_fraction :: (
+  done_count: u32,
+  loading_count: u32,
+  total_phases: u32
+) -> f32 #pure {
+  if total_phases == 0 {
+    return 0.0;
+  }
+  total := cast(f32)done_count + cast(f32)loading_count * 0.42;
+  return clamp_f32(total / cast(f32)total_phases, 0.0, 1.0);
+}
+
+#test "composer height spring, popover top-Y clipping, airlock rect, and onboarding pop spring" {
+  #assert size_of(Ui3dComposerStepResult) == 16;
+  #assert size_of(Ui3dOnboardingPopResult) == 16;
+
+  // Composer compact -> expanded -> approval height transitions (exact boundaries)
+  c0 := cui3d_composer_height_step(0.0, 740.0, 100.0, 0, 0, 0);
+  #assert c0.composer_h_pt == 49.0 && c0.target_h_pt == 49.0 && c0.wants_expanded == 0 && c0.pad0 == 0;
+  // Exact draft_w == compact_room (740 - 129 = 611) stays compact; cur_h == 1.0 snaps immediately
+  c_room := cui3d_composer_height_step(1.0, 740.0, 611.0, 0, 0, 0);
+  #assert c_room.wants_expanded == 0 && c_room.composer_h_pt == 49.0;
+  c_exp := cui3d_composer_height_step(49.0, 740.0, 650.0, 0, 0, 0);
+  #assert c_exp.wants_expanded == 1 && c_exp.target_h_pt == 86.0 && c_exp.composer_h_pt > 60.0 && c_exp.composer_h_pt < 62.0;
+  // Exact |target - next| == 0.5 does NOT snap (next_h = cur + (86 - cur)*0.32 -> 86 - next = 0.68*(86 - cur); cur = 86 - 0.5/0.68)
+  c_nosnap := cui3d_composer_height_step(86.0 - (0.5 / 0.68), 740.0, 10.0, 1, 0, 0);
+  #assert c_nosnap.composer_h_pt < 85.9;
+  c_snap := cui3d_composer_height_step(85.7, 740.0, 10.0, 1, 0, 0);
+  #assert c_snap.composer_h_pt == 86.0 && c_snap.wants_expanded == 1;
+  c_app := cui3d_composer_height_step(49.0, 740.0, 0.0, 0, 1, 1);
+  #assert c_app.composer_h_pt == 154.0 && c_app.target_h_pt == 154.0 && c_app.wants_expanded == 1;
+
+  // Popover top-Y calculation for all 6 kinds + tight viewport clamping (hits max_top_y)
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_NONE, 0, 0) == -1.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, 99, 0, 0) == -1.0;
+  // pill_y = 840 - 12 - 26 - 8 - 49 = 745
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 0, 0) == 629.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_MODEL, 0, 0) == 657.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_CONTEXT, 0, 0) == 671.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_REPO, 0, 0) == 653.0;
+  #assert cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_REPO, 0, 1) == 623.0;
+  tb_top := cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 6, 0);
+  #assert tb_top == 347.0;
+  tb_tight := cui3d_compute_active_popover_top_y(420.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 7, 0);
+  // pill_y = 325, anchor_bottom = 315, max_top = 50 -> avail = 265, desired = 434 -> top = 50
+  #assert tb_tight == 50.0;
+  tb_zero := cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 0, 0);
+  #assert tb_zero == 577.0;
+  tb_cap := cui3d_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_TBENCH, 20, 0);
+  #assert tb_cap == 301.0;
+
+  // Stream clip bottom clamping prevents bleed-through (including exact 0.0 boundary)
+  #assert cui3d_composer_stream_clip_bottom(48.0, 720.0, -1.0) == 720.0;
+  #assert cui3d_composer_stream_clip_bottom(48.0, 720.0, 0.0) == 48.0;
+  #assert cui3d_composer_stream_clip_bottom(48.0, 720.0, 347.0) == 341.0;
+  #assert cui3d_composer_stream_clip_bottom(48.0, 720.0, 20.0) == 48.0;
+
+  // InputAirlockRect compact (exact y_pt & 54.0 boundary) vs expanded (exact y_pt with approval_head_h)
+  ar_c := cui3d_composer_airlock_rect(270.0, 740.0, 745.0, 49.0, 0.0, 0, 1, 22.0);
+  #assert ar_c.x_pt == 316.0 && ar_c.y_pt == 758.5 && ar_c.w_pt == 610.0 && ar_c.h_pt == 22.0 && ar_c.corner_radius_pt == 12.0;
+  #assert ar_c.flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_FOCUSED) && ar_c.font_size_pt == 13.5 && ar_c.node_slot == 0;
+  ar_54 := cui3d_composer_airlock_rect(270.0, 740.0, 740.0, 54.0, 0.0, 0, 0, 22.0);
+  #assert ar_54.corner_radius_pt == 12.0 && ar_54.y_pt == 756.0;
+  ar_e := cui3d_composer_airlock_rect(270.0, 740.0, 640.0, 154.0, 68.0, 1, 0, 22.0);
+  // bottom_row_y = 640 + 154 - 10 - 28 = 756; text_band_top = 640 + 68 + 12 = 720; text_band_h = 756 - 720 - 4 = 32; y_pt = 720 + (32 - 22)*0.5 = 725
+  #assert ar_e.x_pt == 286.0 && ar_e.y_pt == 725.0 && ar_e.w_pt == 708.0 && ar_e.corner_radius_pt == 11.0;
+  #assert ar_e.flags == (GPU_AIRLOCK_VISIBLE | GPU_AIRLOCK_MULTILINE);
+
+  // Onboarding pop spring & progress fraction (including total_phases == 1)
+  op_rm := cui3d_onboarding_pop_step(0.0, 4.2, 0.0, UI3D_ONBOARDING_DONE, 0.016, 1);
+  #assert op_rm.check_pop_anim == 1.0 && op_rm.check_pop_vel == 0.0 && op_rm.highlight_anim == 0.0 && op_rm.pad0 == 0.0;
+  op_ld := cui3d_onboarding_pop_step(0.0, 0.0, 0.0, UI3D_ONBOARDING_LOADING, 0.016, 0);
+  #assert op_ld.check_pop_anim == 0.0 && op_ld.highlight_anim > 0.18 && op_ld.highlight_anim < 0.20;
+  op_fb := cui3d_onboarding_pop_step(0.0, 4.2, 1.0, UI3D_ONBOARDING_FALLBACK, 0.016, 0);
+  #assert op_fb.check_pop_anim > 0.1 && op_fb.check_pop_anim <= 1.15 && op_fb.highlight_anim < 0.85;
+  #assert cui3d_onboarding_progress_fraction(0, 0, 0) == 0.0;
+  #assert cui3d_onboarding_progress_fraction(1, 0, 1) == 1.0;
+  #assert abs(cui3d_onboarding_progress_fraction(2, 1, 6) - (2.42 / 6.0)) < 0.001;
+  #assert cui3d_onboarding_progress_fraction(6, 0, 6) == 1.0;
+}
+
+#forall "popover stream clip bottom always stays within [stream_top, stream_bottom]" pop_i: -1..<6 {
+  pop_y: f32 = ifx pop_i < 0 then -1.0 else cast(f32)(pop_i * 150);
+  eff := cui3d_composer_stream_clip_bottom(60.0, 700.0, pop_y);
+  #assert eff >= 60.0 && eff <= 700.0;
+}

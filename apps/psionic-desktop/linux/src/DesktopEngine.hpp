@@ -4,12 +4,16 @@
 #include "GlyphAtlas.hpp"
 #include "ZeratulClient.hpp"
 #include "coalesce-ui3d-bridge.h"
+#include "coalesce-ui3d-desktop-bridge.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace psionic {
@@ -89,13 +93,63 @@ enum class HitKind {
     ZeratulToggle,
     ZeratulCopy,
     StarterPrompt,
+    MinimalSidebarToggle,
+    MinimalSidebarResizeSash,
+    MinimalSidebarNav,
+    MinimalSidebarTriage,
+    MinimalSidebarRepoToggle,
+    MinimalSidebarMockRow,
+    MinimalSidebarThemeCycle,
 };
 
 struct HitEntry {
     HitKind kind = HitKind::None;
     int index = 0;
+    uint64_t idHash = 0;
     RectF rect{};
     std::string a11yLabel;
+};
+
+struct SidebarMockSession {
+    std::string id;
+    std::string repoId;
+    std::string title;
+    std::string subtitle;
+    std::string badge;
+    uint32_t urgency = CUI3D_CORE_URGENCY_IDLE;
+    int liveSessionIndex = -1;
+};
+
+struct SidebarMockRepoGroup {
+    std::string id;
+    std::string name;
+    std::string branch;
+    std::vector<SidebarMockSession> items;
+};
+
+struct SidebarState {
+    bool isOpen = true;
+    float openAnim = 1.0f;
+    float widthPt = CUI3D_DESKTOP_SIDEBAR_DEFAULT_W_PT;
+    bool isResizing = false;
+    float scrollY = 0.0f;
+    float maxScrollY = 0.0f;
+    RectF scrollAreaRect{};
+    RectF sidebarOuterRect{};
+    uint32_t triageFilter = CUI3D_DESKTOP_TRIAGE_ALL;
+    std::set<std::string> collapsedRepoIds;
+    std::unordered_map<std::string, float> repoExpandAnim;
+    std::string selectedMockSessionId = "mock-oa-sidebar";
+    std::vector<SidebarMockRepoGroup> mockGroups;
+    std::unordered_map<uint64_t, std::string> repoHashToId;
+    std::unordered_map<uint64_t, std::string> sessionHashToId;
+
+    uint32_t coaxFrameSeq = 0;
+    std::array<cui3d_core_instance_t, 256> coaxSlabs{};
+    std::array<cui3d_text_run_t, 256> coaxTextRuns{};
+    std::array<cui3d_hit_rect_t, 128> coaxHits{};
+    std::array<cui3d_core_a11y_node_t, 128> coaxA11y{};
+    std::array<uint8_t, 8192> coaxUtf8{};
 };
 
 enum class OnboardingStatus : int {
@@ -259,9 +313,12 @@ public:
 
     // Input & interaction
     HitEntry hitTest(float x, float y) const;
-    void handleHover(float x, float y);
+    void handleHover(float x, float y, float viewportW = 1280.0f);
     HitEntry handleClick(float x, float y, std::function<void(const std::string &)> setClipboard = nullptr);
+    void handleMouseUp();
     void handleScroll(float deltaY, float x, float y, float viewportW);
+    RectF rectForHit(HitKind kind, int index = 0, uint64_t idHash = 0) const;
+    const SidebarState &sidebarState() const { return sidebar_; }
 
     // Composer editing (UTF-8 byte cursor + selection)
     void composerInsertText(const std::string &utf8);
@@ -375,7 +432,14 @@ private:
         std::vector<GlyphInstance> &glyphs,
         float liftPt = 0.0f
     );
-    void registerHit(HitKind kind, int index, float x, float y, float w, float h, const std::string &label);
+    void initDefaultSidebarGroups();
+    void tickMinimalChatSidebar(float dt);
+    void renderMinimalChatSidebar(
+        float vw, float vh, float topH, float fadeA,
+        std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+    );
+    std::string truncateSidebarLabel(const std::string &text, float maxWidth, FontStyle style);
+    void registerHit(HitKind kind, int index, float x, float y, float w, float h, const std::string &label, uint64_t idHash = 0);
 
     GlyphAtlas atlas_;
     GlRenderer renderer_;
@@ -404,7 +468,8 @@ private:
     std::thread onboardingThread_;
     std::atomic<bool> cancelOnboardingThread_{false};
 
-    // Minimal chat state
+    // Minimal chat & Coax C11 sidebar state
+    SidebarState sidebar_{};
     std::vector<MinimalMessage> minimalMessages_;
     float minimalScrollY_ = 0.0f;
     float minimalMaxScrollY_ = 0.0f;

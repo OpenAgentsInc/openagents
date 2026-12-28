@@ -832,14 +832,13 @@ extension PureGpuDesktopEngine {
                     let isLive = (zeratulTurnStatus == "running" && isTrailing) || anyRunning
                     let gKey = zeratulItems[startIdx].id
                     let isOpen = minimalChat.zeronActivityGroupOpen[gKey] ?? isLive
-                    let target: Float = isOpen ? 1.0 : 0.0
-                    let cur = minimalChat.zeronActivityGroupAnim[gKey] ?? target
-                    if reducedMotion || abs(target - cur) < 0.004 {
-                        minimalChat.zeronActivityGroupAnim[gKey] = target
-                    } else {
-                        let alpha = min(1.0, 1.0 - exp(-dt * 18.0))
-                        minimalChat.zeronActivityGroupAnim[gKey] = cur + (target - cur) * alpha
-                    }
+                    let cur = minimalChat.zeronActivityGroupAnim[gKey] ?? (isOpen ? 1.0 : 0.0)
+                    minimalChat.zeronActivityGroupAnim[gKey] = cui3d_desktop_bridge_activity_fold_step(
+                        cur,
+                        isOpen ? 1 : 0,
+                        dt,
+                        reducedMotion ? 1 : 0
+                    )
                 } else {
                     idx += 1
                 }
@@ -1063,12 +1062,15 @@ extension PureGpuDesktopEngine {
             registerHit(.minimalChatReplay, repX, 7, repW, 24, .button, "Replay onboarding and chat demo")
         }
 
-        // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry ----
-        let sidebarOuterW: Float = minimalChatSidebarOuterWidth(vw: vw)
-        let canvasLeft: Float = sidebarOuterW
-        let canvasW: Float = max(360, vw - canvasLeft)
-        let colW: Float = min(740, max(canvasW - 64, 340))
-        let colX: Float = canvasLeft + floor((canvasW - colW) * 0.5)
+        // ---- Left Floating Switchglass Sidebar + Centered Chat Canvas Geometry via Coax C11 `sidebar.coax` ----
+        let canvasCol = cui3d_desktop_bridge_sidebar_canvas_col(
+            minimalChatSidebar.widthPt,
+            minimalChatSidebar.openAnim,
+            vw,
+            740.0
+        )
+        let colW: Float = canvasCol.col_w
+        let colX: Float = canvasCol.col_x
         let activeTelemetry = tbenchWorkbench.sessionTelemetry
         let hasActiveTelemetryBar = (minimalChat.mode == .live && activeTelemetry?.activeTaskSlug != nil && activeTelemetry?.containerState != "idle")
         let resolvedBriefText: String = {
@@ -1097,7 +1099,11 @@ extension PureGpuDesktopEngine {
         let streamBottom: Float = vh - composerAreaH
         let streamH: Float = max(streamBottom - streamTop, 120)
         let activePopoverTopY = computeZeronActivePopoverTopY(vh: vh, colW: colW)
-        let effectiveStreamClipBottom = activePopoverTopY.map { min(streamBottom, max(streamTop, $0 - 6)) } ?? streamBottom
+        let effectiveStreamClipBottom = cui3d_desktop_bridge_composer_stream_clip_bottom(
+            streamTop,
+            streamBottom,
+            activePopoverTopY ?? -1.0
+        )
         let streamClip = SIMD4<Float>(colX - 14, streamTop, colX + colW + 14, effectiveStreamClipBottom)
 
         // Slim 32pt Active Terminal-Bench Tactical Telemetry Strip (Chamfered UNN Deck + Andor S2 Segmented Tick-Bar)

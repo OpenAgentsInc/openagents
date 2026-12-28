@@ -65,7 +65,35 @@ echo "==> [1/4] Compiling #authority Coax 3D UI kernel (coalesce-ui3d-demo.coax 
   -c "$macos_dir/coalesce-ui3d-bridge.c" \
   -o "$obj_dir/coalesce-ui3d-bridge.o"
 
-echo "==> [2/4] Staging Pure-GPU GLSL shaders, Psionic fonts, Zeratul backdrop & icon..."
+echo "==> [1.5/4] Compiling #authority Coax UI3D Desktop & Core kernel (coalesce-ui3d-desktop.coax -> C11)..."
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_desktop.h" \
+  > "$gen_dir/coalesce_ui3d_desktop.c"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_desktop.c" \
+  -o "$obj_dir/coalesce_ui3d_desktop.o"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+  -DCUI3D_CORE_GENERATED_HEADER=\"coalesce_ui3d_desktop.h\" \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-core-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-core-bridge.o"
+
+"$CC_BIN" -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-desktop-bridge.o"
+
+echo "==> [2/4] Compiling single-source Coax HUD shaders (SPIR-V / WGSL) + staging GLSL, fonts & assets..."
+COAX="$coax_bin" bash "$repo_dir/runtime/local/ui/ui3d/shaders/compile-shaders.sh" "$gen_dir/shaders"
+mkdir -p "$resources_dir/shaders"
+for shader_name in hud_backdrop hud_slab hud_glyph; do
+  cp "$gen_dir/shaders/${shader_name}.spv" "$resources_dir/shaders/${shader_name}.spv"
+  cp "$gen_dir/shaders/${shader_name}.wgsl" "$resources_dir/shaders/${shader_name}.wgsl"
+done
 cp "$linux_dir/Shaders/PureGpuDesktopShaders.glsl" "$resources_dir/PureGpuDesktopShaders.glsl"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$resources_dir/PsionicSans-Variable.ttf"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$resources_dir/PsionicMono-Variable.ttf"
@@ -82,7 +110,7 @@ PKG_LIBS="$(pkg-config --libs sdl3 freetype2 libcurl libpng libjpeg gl egl)"
 
 # shellcheck disable=SC2086
 "$CXX_BIN" -std=c++20 -O2 -Wall -Wextra -Wno-unused-parameter \
-  -I"$linux_dir/src" -I"$macos_dir" -I"$gen_dir" \
+  -I"$linux_dir/src" -I"$macos_dir" -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
   $PKG_CFLAGS \
   "$linux_dir/src/GlyphAtlas.cpp" \
   "$linux_dir/src/GlRenderer.cpp" \
@@ -91,6 +119,9 @@ PKG_LIBS="$(pkg-config --libs sdl3 freetype2 libcurl libpng libjpeg gl egl)"
   "$linux_dir/src/main.cpp" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \
+  "$obj_dir/coalesce_ui3d_desktop.o" \
+  "$obj_dir/coalesce-ui3d-core-bridge.o" \
+  "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
   $PKG_LIBS -lpthread -lm \
   -o "$out_bin"
 

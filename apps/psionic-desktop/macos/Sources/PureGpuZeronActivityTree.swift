@@ -462,42 +462,31 @@ extension PureGpuDesktopEngine {
         )
     }
 
-    /// Fixed-height viewport calculation for a thought row (explicit collapsible Thought header + optional body).
-    /// Keeps assistant `<think>` strictly separated from bash command stdout rows.
+    /// Fixed-height viewport calculation for a thought row via Coax C11 `activity_tree.coax`.
     func measureZeronThoughtViewportHeight(_ row: ZeronActivityRowData) -> (viewportH: Float, contentH: Float, hasControls: Bool) {
-        let total = row.thoughtAllLines.count
-        guard total > 0 else { return (0, 0, false) }
-        let contentH = Float(total) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
-        let compactMaxH = Float(ZeronTreeMetrics.thoughtCompactLines) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
-        let expandedMaxH = Float(ZeronTreeMetrics.thoughtExpandedLines) * ZeronTreeMetrics.thoughtLineH + ZeronTreeMetrics.thoughtPadY * 2.0
-        // Collapsed settled thought rows render strictly as a clean 22pt "Thought · N lines" header
-        // so reasoning NEVER masquerades as tool stdout under the preceding `Ran ...` row!
-        let showBody = row.isRunning || row.expandAnim > 0.01
-        let compactH = row.isRunning ? min(contentH, compactMaxH) : 0.0
-        let expandedH = min(contentH, expandedMaxH)
-        let viewportH = showBody ? (compactH + (expandedH - compactH) * row.expandAnim) : 0.0
-        return (viewportH, contentH, true)
+        let tv = cui3d_desktop_bridge_activity_thought_viewport(
+            UInt32(max(0, row.thoughtAllLines.count)),
+            row.isRunning ? 1 : 0,
+            row.expandAnim
+        )
+        return (tv.x, tv.y, tv.w > 0.5)
     }
 
-    /// Exact height measurement for a single row inside a Zeron Activity Group.
+    /// Exact height measurement for a single row inside a Zeron Activity Group via Coax C11 `activity_tree.coax`.
     func measureZeronActivityRow(_ row: ZeronActivityRowData) -> Float {
         if row.nodeKind == .thinking {
-            let m = measureZeronThoughtViewportHeight(row)
-            guard row.thoughtAllLines.count > 0 else { return 0 }
-            let headerH: Float = ZeronTreeMetrics.thoughtFoldBtnH + 4.0
-            return headerH + (m.viewportH > 0.5 ? (m.viewportH + 4.0) : 0.0)
+            let tv = cui3d_desktop_bridge_activity_thought_viewport(
+                UInt32(max(0, row.thoughtAllLines.count)),
+                row.isRunning ? 1 : 0,
+                row.expandAnim
+            )
+            return tv.z
         }
-
-        // Standard tool / diff row: strictly 28pt collapsed!
-        let baseH = ZeronTreeMetrics.row
-        if row.expandAnim <= 0.005 || row.detailLines.isEmpty {
-            return baseH
-        }
-        let visibleLineCap = min(row.detailLines.count, ZeronTreeMetrics.toolViewportLines)
-        let viewportH = Float(visibleLineCap) * ZeronTreeMetrics.toolOutLineH + ZeronTreeMetrics.toolBodyPadY * 2.0
-        let footerH: Float = row.detailFooterText.isEmpty ? 0.0 : ZeronTreeMetrics.toolFooterH
-        let expandedExtra = viewportH + footerH + 1.0 + ZeronTreeMetrics.expandedBottomPad
-        return baseH + expandedExtra * row.expandAnim
+        return cui3d_desktop_bridge_activity_tool_row_height(
+            UInt32(max(0, row.detailLines.count)),
+            row.detailFooterText.isEmpty ? 0 : 1,
+            row.expandAnim
+        )
     }
 
     /// Total measured height for a Zeron Activity Group (`26pt` header + animated tree body).
@@ -528,15 +517,12 @@ extension PureGpuDesktopEngine {
         )
         st.maxScrollY = maxScroll
         st.rect = maxScroll > 0.5 ? hitRect : .zero
-        if st.isFollowingTail {
-            if reducedMotion || abs(maxScroll - st.scrollY) < 1.0 {
-                st.scrollY = maxScroll
-            } else {
-                st.scrollY += (maxScroll - st.scrollY) * 0.34
-            }
-        } else {
-            st.scrollY = max(0.0, min(maxScroll, st.scrollY))
-        }
+        st.scrollY = cui3d_desktop_bridge_activity_inner_tail_sync(
+            st.scrollY,
+            maxScroll,
+            st.isFollowingTail ? 1 : 0,
+            reducedMotion ? 1 : 0
+        )
         minimalChat.zeronInnerScrolls[itemId] = st
         return st
     }
@@ -614,7 +600,11 @@ extension PureGpuDesktopEngine {
         for (ri, row) in group.rows.enumerated() {
             let rowH = measureZeronActivityRow(row)
             guard rowH > 0.5 else { continue }
-            let hasBranchBelow = ri < group.lastBranchRowIdx
+            let connMode = cui3d_desktop_bridge_activity_connector_mode(
+                row.nodeKind == .thinking ? 1 : 0,
+                Int32(ri),
+                Int32(group.lastBranchRowIdx)
+            )
 
             if rowY > treeClip.w + 8 { break }
             if rowY + rowH < treeClip.y - 8 {
@@ -624,8 +614,8 @@ extension PureGpuDesktopEngine {
 
             if row.nodeKind == .thinking {
                 // ---- Thought Row: Strictly labeled collapsible Thought block (never looks like command stdout!) ----
-                if hasBranchBelow {
-                    pushSlab(colX, rowY, ZeronTreeMetrics.tip, rowH, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, treeA), 0, 0, 0, 14, 2.0, 14.0, 0, 0)
+                if connMode == CUI3D_DESKTOP_TREE_CONN_TRUNK {
+                    pushSlab(colX, rowY, ZeronTreeMetrics.tip, rowH, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, treeA), 0, 0, 0, 14, Float(connMode), 14.0, 0, 0)
                 }
 
                 let m = measureZeronThoughtViewportHeight(row)
@@ -701,7 +691,7 @@ extension PureGpuDesktopEngine {
             }
 
             // ---- Tool / Diff Row (activity.luau:510-890 + scrollable tool_detail.luau) ----
-            let branchMode: Float = hasBranchBelow ? 1.0 : 0.0
+            let branchMode = Float(connMode)
             pushSlab(colX, rowY, ZeronTreeMetrics.tip, rowH, treeClip, .zero, ZeronDark.withAlpha(ZeronDark.treeLine, treeA), 0, 0, 0, 14, branchMode, ZeronTreeMetrics.row * 0.5, 0, 0)
 
             let cardX = colX + ZeronTreeMetrics.tip

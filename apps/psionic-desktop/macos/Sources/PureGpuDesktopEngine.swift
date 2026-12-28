@@ -486,9 +486,9 @@ final class PureGpuDesktopEngine {
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice(), dpr: CGFloat = 2.0) {
         let tEngine0 = psionicMonotonicRawNs()
-        precondition(MemoryLayout<Uniforms>.stride == 112, "Uniforms stride must match Metal Cui3dUniforms (112 B)")
-        precondition(MemoryLayout<SlabInstance>.stride == 96, "SlabInstance stride must match Metal (96 B)")
-        precondition(MemoryLayout<GlyphInstance>.stride == 64, "GlyphInstance stride must match Metal (64 B)")
+        precondition(MemoryLayout<cui3d_theme_globals_t>.stride == 192, "ThemeGpuGlobals stride must match Coax Metal (192 B)")
+        precondition(MemoryLayout<SlabInstance>.stride == 96, "SlabInstance stride must match Coax Metal (96 B)")
+        precondition(MemoryLayout<GlyphInstance>.stride == 64, "GlyphInstance stride must match Coax Metal (64 B)")
 
         let tFenix0 = psionicMonotonicRawNs()
         // Instant-boot (#15119): construct Fenix sandbox with zero synchronous disk/Zstd/JSON I/O;
@@ -503,23 +503,29 @@ final class PureGpuDesktopEngine {
         let tMetal1 = psionicMonotonicRawNs()
 
         let tShader0 = psionicMonotonicRawNs()
-        let (loadedLib, precompiledMetallib) = Self.loadShaderLibraryWithProvenance(device: dev)
-        guard let lib = loadedLib else { return nil }
+        let (loadedBgLib, bgPre) = Self.loadCoaxShaderLibraryWithProvenance(device: dev, name: "hud_backdrop")
+        let (loadedSlabLib, slabPre) = Self.loadCoaxShaderLibraryWithProvenance(device: dev, name: "hud_slab")
+        let (loadedGlyphLib, glyphPre) = Self.loadCoaxShaderLibraryWithProvenance(device: dev, name: "hud_glyph")
+        guard let bgLib = loadedBgLib,
+              let slabLib = loadedSlabLib,
+              let glyphLib = loadedGlyphLib
+        else { return nil }
+        let precompiledMetallib = bgPre && slabPre && glyphPre
+        let lib = bgLib
 
         let fmt: MTLPixelFormat = .bgra8Unorm
-        guard let bv = lib.makeFunction(name: "cui3dBgVertex"),
-              let bf = lib.makeFunction(name: "cui3dBgFragment"),
-              let sv = lib.makeFunction(name: "cui3dSlabVertex"),
-              let sf = lib.makeFunction(name: "cui3dSlabFragment"),
-              let gv = lib.makeFunction(name: "cui3dGlyphVertex"),
-              let gf = lib.makeFunction(name: "cui3dGlyphFragment")
+        guard let bv = bgLib.makeFunction(name: "hud_backdrop_vs"),
+              let bf = bgLib.makeFunction(name: "hud_backdrop_fs"),
+              let sv = slabLib.makeFunction(name: "hud_slab_vs"),
+              let sf = slabLib.makeFunction(name: "hud_slab_fs"),
+              let gv = glyphLib.makeFunction(name: "hud_glyph_vs"),
+              let gf = glyphLib.makeFunction(name: "hud_glyph_fs")
         else { return nil }
 
         let bgDesc = MTLRenderPipelineDescriptor()
         bgDesc.vertexFunction = bv
         bgDesc.fragmentFunction = bf
         bgDesc.colorAttachments[0].pixelFormat = fmt
-
         let slabDesc = MTLRenderPipelineDescriptor()
         slabDesc.vertexFunction = sv
         slabDesc.fragmentFunction = sf
@@ -580,11 +586,12 @@ final class PureGpuDesktopEngine {
         guard !onboardingResourcesLoaded else { return }
         onboardingResourcesLoaded = true
         if onboardingBgPipeline == nil,
-           let bv = shaderLibrary.makeFunction(name: "cui3dBgVertex"),
-           let obf = shaderLibrary.makeFunction(name: "cui3dOnboardingBgFragment")
+           let (obLib, _) = Self.loadShaderLibraryWithProvenance(device: device),
+           let obv = obLib?.makeFunction(name: "cui3dOnboardingBgVertex"),
+           let obf = obLib?.makeFunction(name: "cui3dOnboardingBgFragment")
         {
             let obDesc = MTLRenderPipelineDescriptor()
-            obDesc.vertexFunction = bv
+            obDesc.vertexFunction = obv
             obDesc.fragmentFunction = obf
             obDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
             onboardingBgPipeline = try? device.makeRenderPipelineState(descriptor: obDesc)
@@ -640,10 +647,94 @@ final class PureGpuDesktopEngine {
         att.isBlendingEnabled = true
         att.rgbBlendOperation = .add
         att.alphaBlendOperation = .add
-        att.sourceRGBBlendFactor = .sourceAlpha
+        // Coax `hud_slab_fs` (`hs_premul`) and `hud_glyph_fs` emit premultiplied RGBA (`rgb * alpha, alpha`)
+        att.sourceRGBBlendFactor = .one
         att.destinationRGBBlendFactor = .oneMinusSourceAlpha
         att.sourceAlphaBlendFactor = .one
         att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    }
+
+    private static func loadCoaxShaderLibraryWithProvenance(device: MTLDevice, name: String) -> (MTLLibrary?, Bool) {
+        let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let resourcesDir = execURL.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+
+        if let metallibURL = Bundle.main.url(forResource: name, withExtension: "metallib")
+            ?? (FileManager.default.fileExists(atPath: resourcesDir.appendingPathComponent("\(name).metallib").path)
+                ? resourcesDir.appendingPathComponent("\(name).metallib")
+                : nil),
+           let compiled = try? device.makeLibrary(URL: metallibURL)
+        {
+            return (compiled, true)
+        }
+
+        if let srcURL = Bundle.main.url(forResource: name, withExtension: "metal")
+            ?? (FileManager.default.fileExists(atPath: resourcesDir.appendingPathComponent("\(name).metal").path)
+                ? resourcesDir.appendingPathComponent("\(name).metal")
+                : nil),
+           let src = try? String(contentsOf: srcURL, encoding: .utf8)
+        {
+            let opts = MTLCompileOptions()
+            if #available(macOS 15.0, *) {
+                opts.mathMode = .safe
+            } else {
+                opts.fastMathEnabled = false
+            }
+            if let lib = try? device.makeLibrary(source: src, options: opts) {
+                return (lib, false)
+            }
+        }
+        return (nil, false)
+    }
+
+    private func encodeCoax3PassFrame(
+        enc: MTLRenderCommandEncoder,
+        globals: inout cui3d_theme_globals_t,
+        useOnboardingBackdrop: Bool,
+        slabCount: Int,
+        glyphCount: Int
+    ) {
+        var bgLengths = SIMD4<UInt32>(1, 0, 0, 0)
+        var slabLengths = SIMD4<UInt32>(1, UInt32(max(slabCount, 1)), 0, 0)
+        var glyphLengths = SIMD4<UInt32>(1, UInt32(max(glyphCount, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
+        let globalsLen = MemoryLayout<cui3d_theme_globals_t>.stride
+        let lengthsLen = MemoryLayout<SIMD4<UInt32>>.stride
+
+        if useOnboardingBackdrop, let obPSO = onboardingBgPipeline, let obTex = onboardingBgTexture {
+            enc.setRenderPipelineState(obPSO)
+            enc.setFragmentBytes(&globals, length: globalsLen, index: 0)
+            enc.setFragmentTexture(obTex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        } else {
+            enc.setRenderPipelineState(bgPipeline)
+            enc.setVertexBytes(&globals, length: globalsLen, index: 0)
+            enc.setVertexBytes(&bgLengths, length: lengthsLen, index: 29)
+            enc.setFragmentBytes(&globals, length: globalsLen, index: 0)
+            enc.setFragmentBytes(&bgLengths, length: lengthsLen, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+
+        if slabCount > 0 {
+            enc.setRenderPipelineState(slabPipeline)
+            enc.setVertexBytes(&globals, length: globalsLen, index: 0)
+            enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
+            enc.setVertexBytes(&slabLengths, length: lengthsLen, index: 29)
+            enc.setFragmentBytes(&globals, length: globalsLen, index: 0)
+            enc.setFragmentBuffer(slabBuffer, offset: 0, index: 1)
+            enc.setFragmentBytes(&slabLengths, length: lengthsLen, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: slabCount)
+        }
+
+        if glyphCount > 0 {
+            enc.setRenderPipelineState(glyphPipeline)
+            enc.setVertexBytes(&globals, length: globalsLen, index: 0)
+            enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
+            enc.setVertexBytes(&glyphLengths, length: lengthsLen, index: 29)
+            enc.setFragmentBytes(&globals, length: globalsLen, index: 0)
+            enc.setFragmentBuffer(glyphBuffer, offset: 0, index: 1)
+            enc.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+            enc.setFragmentBytes(&glyphLengths, length: lengthsLen, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: glyphCount)
+        }
     }
 
     private static func loadShaderLibraryWithProvenance(device: MTLDevice) -> (MTLLibrary?, Bool) {
@@ -1221,35 +1312,41 @@ final class PureGpuDesktopEngine {
                 }
                 return
             }
-            // Route wheel/trackpad scroll to hovered fixed-height Reasoning or Tool Output inner viewport first.
-            // Scrolling up inside it breaks inner autoscroll (isFollowingTail = false), matching the main transcript;
-            // hitting top/bottom edge bubbles smoothly back to the main transcript.
+            // Route wheel/trackpad scroll through Coax C11 inner-viewport scroll bubbling (`activity_tree.coax`)
             for (itemId, var inner) in minimalChat.zeronInnerScrolls {
                 if inner.maxScrollY > 0.5 && inner.rect.contains(pt) {
-                    let canMoveUp = deltaYPt > 0.0 && inner.scrollY > 0.5
-                    let canMoveDown = deltaYPt < 0.0 && inner.scrollY < inner.maxScrollY - 0.5
-                    if canMoveUp || canMoveDown {
-                        let nextInner = inner.scrollY - deltaYPt
-                        inner.scrollY = max(0, min(inner.maxScrollY, nextInner))
-                        if deltaYPt > 1.5 {
-                            inner.isFollowingTail = false
-                        } else if inner.maxScrollY - inner.scrollY < 10.0 {
-                            inner.isFollowingTail = true
-                        }
-                        minimalChat.zeronInnerScrolls[itemId] = inner
+                    let step = cui3d_desktop_bridge_activity_inner_scroll_step(
+                        inner.scrollY,
+                        inner.maxScrollY,
+                        inner.isFollowingTail ? 1 : 0,
+                        minimalChat.scrollY,
+                        minimalChat.maxScrollY,
+                        minimalChat.isFollowingTail ? 1 : 0,
+                        deltaYPt
+                    )
+                    inner.scrollY = step.inner_scroll
+                    inner.isFollowingTail = (step.inner_following_tail != 0)
+                    minimalChat.zeronInnerScrolls[itemId] = inner
+                    if step.consumed_by_inner != 0 {
                         return
                     }
-                    break
+                    minimalChat.scrollY = step.outer_scroll
+                    minimalChat.isFollowingTail = (step.outer_following_tail != 0)
+                    return
                 }
             }
 
-            let next = minimalChat.scrollY - deltaYPt
-            minimalChat.scrollY = max(0, min(minimalChat.maxScrollY, next))
-            if deltaYPt > 2.0 {
-                minimalChat.isFollowingTail = false
-            } else if minimalChat.maxScrollY - minimalChat.scrollY < 16.0 {
-                minimalChat.isFollowingTail = true
-            }
+            let outerStep = cui3d_desktop_bridge_activity_inner_scroll_step(
+                0.0,
+                0.0,
+                0,
+                minimalChat.scrollY,
+                minimalChat.maxScrollY,
+                minimalChat.isFollowingTail ? 1 : 0,
+                deltaYPt
+            )
+            minimalChat.scrollY = outerStep.outer_scroll
+            minimalChat.isFollowingTail = (outerStep.outer_following_tail != 0)
             return
         }
         let twoCol = viewportWidthPt >= 940 && (!liveZeratulEnabled || showRightSidebar)
@@ -1594,58 +1691,28 @@ final class PureGpuDesktopEngine {
             lastSlabCount = sCount
             lastGlyphCount = gCount
 
-            var uniforms = Uniforms(
-                viewportPt: SIMD2<Float>(vw, vh),
-                time: Float(simClock),
-                reducedMotion: reducedMotion ? 1.0 : 0.0,
-                accentR: cAccent.x,
-                accentG: cAccent.y,
-                accentB: cAccent.z,
-                voiceEnergy: 0.18,
-                groundR: cGround.x,
-                groundG: cGround.y,
-                groundB: cGround.z,
-                themeCode: Float(theme.rawValue),
-                voiceBars0: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars1: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars2: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars3: SIMD4<Float>(-1, -1, -1, -1)
+            var obGlobals = cui3d_bridge_theme_globals(
+                theme.rawValue,
+                vw * dpr,
+                vh * dpr,
+                dpr,
+                Float(simClock),
+                rawDt,
+                reducedMotion ? 1 : 0,
+                0.18
             )
 
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
             enc.label = "PsionicDesktopOnboarding3PassEncoder"
-
-            // Pass 1: Full-screen Zeratul background artwork (lazily loaded only when onboarding is rendered)
+            // Lazily load onboarding backdrop PSO + JPEG texture only when `.onboarding` is rendered (#15119)
             ensureOnboardingResourcesLoaded()
-            if let obPSO = onboardingBgPipeline, let obTex = onboardingBgTexture {
-                enc.setRenderPipelineState(obPSO)
-                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.setFragmentTexture(obTex, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            } else {
-                enc.setRenderPipelineState(bgPipeline)
-                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            }
-
-            // Pass 2: Floating obsidian glass checklist table + SDF empty boxes, spinners, green checks & icons
-            if sCount > 0 {
-                enc.setRenderPipelineState(slabPipeline)
-                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
-                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
-            }
-
-            // Pass 3: Crisp Psionic Sans & Psionic Mono text quads
-            if gCount > 0 {
-                enc.setRenderPipelineState(glyphPipeline)
-                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
-                enc.setFragmentTexture(atlas.texture, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
-            }
-
+            encodeCoax3PassFrame(
+                enc: enc,
+                globals: &obGlobals,
+                useOnboardingBackdrop: true,
+                slabCount: sCount,
+                glyphCount: gCount
+            )
             enc.endEncoding()
             return
         }
@@ -1681,47 +1748,30 @@ final class PureGpuDesktopEngine {
             lastSlabCount = sCount
             lastGlyphCount = gCount
 
-            var uniforms = Uniforms(
-                viewportPt: SIMD2<Float>(vw, vh),
-                time: Float(simClock),
-                reducedMotion: reducedMotion ? 1.0 : 0.0,
-                accentR: cAccent.x,
-                accentG: cAccent.y,
-                accentB: cAccent.z,
-                voiceEnergy: 0.06,
-                groundR: cGround.x,
-                groundG: cGround.y,
-                groundB: cGround.z,
-                themeCode: 3.0, // Zeron Dark quiet obsidian ground (#0e0e10) for minimal chat
-                voiceBars0: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars1: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars2: SIMD4<Float>(-1, -1, -1, -1),
-                voiceBars3: SIMD4<Float>(-1, -1, -1, -1)
+            var mcGlobals = cui3d_bridge_theme_globals(
+                theme.rawValue,
+                vw * dpr,
+                vh * dpr,
+                dpr,
+                Float(simClock),
+                rawDt,
+                reducedMotion ? 1 : 0,
+                0.06
             )
+            if theme == .psionic {
+                let unnPal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN)
+                mcGlobals.canvas_ground = cui3d_v4_t(x: unnPal.window.x, y: unnPal.window.y, z: unnPal.window.z, w: unnPal.window.w)
+            }
 
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
             enc.label = "PsionicDesktopMinimalChat3PassEncoder"
-
-            enc.setRenderPipelineState(bgPipeline)
-            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-
-            if sCount > 0 {
-                enc.setRenderPipelineState(slabPipeline)
-                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
-                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
-            }
-
-            if gCount > 0 {
-                enc.setRenderPipelineState(glyphPipeline)
-                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-                enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
-                enc.setFragmentTexture(atlas.texture, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
-            }
-
+            encodeCoax3PassFrame(
+                enc: enc,
+                globals: &mcGlobals,
+                useOnboardingBackdrop: false,
+                slabCount: sCount,
+                glyphCount: gCount
+            )
             enc.endEncoding()
             return
         }
@@ -3039,50 +3089,26 @@ final class PureGpuDesktopEngine {
         lastSlabCount = sCount
         lastGlyphCount = gCount
 
-        var uniforms = Uniforms(
-            viewportPt: SIMD2<Float>(vw, vh),
-            time: Float(simClock),
-            reducedMotion: reducedMotion ? 1.0 : 0.0,
-            accentR: cAccent.x,
-            accentG: cAccent.y,
-            accentB: cAccent.z,
-            voiceEnergy: voiceSpectrumLive ? 0.65 : (anyStreaming ? 0.24 : 0.06),
-            groundR: cGround.x,
-            groundG: cGround.y,
-            groundB: cGround.z,
-            themeCode: Float(theme.rawValue),
-            voiceBars0: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[0], voiceBarsSmooth[1], voiceBarsSmooth[2], voiceBarsSmooth[3]) : SIMD4<Float>(-1, -1, -1, -1),
-            voiceBars1: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[4], voiceBarsSmooth[5], voiceBarsSmooth[6], voiceBarsSmooth[7]) : SIMD4<Float>(-1, -1, -1, -1),
-            voiceBars2: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[8], voiceBarsSmooth[9], voiceBarsSmooth[10], voiceBarsSmooth[11]) : SIMD4<Float>(-1, -1, -1, -1),
-            voiceBars3: voiceSpectrumLive ? SIMD4<Float>(voiceBarsSmooth[12], voiceBarsSmooth[13], voiceBarsSmooth[14], voiceBarsSmooth[15]) : SIMD4<Float>(-1, -1, -1, -1)
+        var wbGlobals = cui3d_bridge_theme_globals(
+            theme.rawValue,
+            vw * dpr,
+            vh * dpr,
+            dpr,
+            Float(simClock),
+            rawDt,
+            reducedMotion ? 1 : 0,
+            voiceSpectrumLive ? 0.65 : (anyStreaming ? 0.24 : 0.06)
         )
 
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
         enc.label = "PsionicDesktop3PassEncoder"
-
-        // Pass 1: Theme-responsive 3D perspective horizon grid
-        enc.setRenderPipelineState(bgPipeline)
-        enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-
-        // Pass 2: All 3D beveled slabs, SDF RingGlyphs, icons & 16-bar ribbon in ONE instanced draw call
-        if sCount > 0 {
-            enc.setRenderPipelineState(slabPipeline)
-            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
-            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
-        }
-
-        // Pass 3: All Psionic Sans / Psionic Mono text quads in ONE instanced draw call
-        if gCount > 0 {
-            enc.setRenderPipelineState(glyphPipeline)
-            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-            enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
-            enc.setFragmentTexture(atlas.texture, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
-        }
-
+        encodeCoax3PassFrame(
+            enc: enc,
+            globals: &wbGlobals,
+            useOnboardingBackdrop: false,
+            slabCount: sCount,
+            glyphCount: gCount
+        )
         enc.endEncoding()
     }
 

@@ -1,0 +1,283 @@
+// Wave C10 (#15116): Single-source Coax Desktop Zeron Activity Tree Folding,
+// Circuit-Node Connector Modes (Kind 14), Viewport Measurement & Inner-Scroll Bubbling.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "tokens.coax";
+#load "control.coax";
+#load "frame_emit.coax";
+#authority;
+
+// ---- Zeron Tree Metrics (`tree_line.luau` + `activity.luau` + `tool_detail.luau`) ----
+UI3D_TREE_LOADER_PT             :: 16.0;
+UI3D_TREE_TRUNK_PT              :: 8.5;
+UI3D_TREE_BEND_PT               :: 6.0;
+UI3D_TREE_TIP_PT                :: 20.0;
+UI3D_TREE_GLYPH_LEFT_PT         :: 24.0;
+UI3D_TREE_GLYPH_PT              :: 16.0;
+UI3D_TREE_GUTTER_PT             :: 48.0;
+UI3D_TREE_ROW_PT                :: 28.0;
+UI3D_TREE_ROW_BTN_PT            :: 26.0;
+UI3D_TREE_HEADER_PT             :: 26.0;
+UI3D_TREE_EXPANDED_BOTTOM_PAD   :: 6.0;
+
+UI3D_TREE_THOUGHT_COMPACT_LINES  :: 5;
+UI3D_TREE_THOUGHT_EXPANDED_LINES :: 15;
+UI3D_TREE_THOUGHT_LINE_H_PT      :: 17.5;
+UI3D_TREE_THOUGHT_PAD_Y_PT       :: 5.0;
+UI3D_TREE_THOUGHT_FOLD_BTN_H_PT  :: 22.0;
+
+UI3D_TREE_TOOL_VIEWPORT_LINES    :: 10;
+UI3D_TREE_TOOL_OUT_LINE_H_PT     :: 18.5;
+UI3D_TREE_TOOL_FOOTER_H_PT       :: 24.0;
+UI3D_TREE_TOOL_BODY_PAD_Y_PT     :: 8.0;
+
+// 200ms exponential fold rate (`activity.luau:78` FOLD = 200ms)
+UI3D_TREE_FOLD_RATE :: 18.0;
+
+// Kind 14 circuit-node connector modes
+UI3D_TREE_CONN_L_BEND   :: 0;
+UI3D_TREE_CONN_T_BRANCH :: 1;
+UI3D_TREE_CONN_TRUNK    :: 2;
+UI3D_TREE_CONN_NONE     :: 3;
+
+// 24 B exact (2 x f32 + 4 x u32, zero bool fields)
+Ui3dInnerScrollResult :: struct {
+  inner_scroll: f32;
+  outer_scroll: f32;
+  inner_following_tail: u32;
+  outer_following_tail: u32;
+  consumed_by_inner: u32;
+  pad0: u32;
+}
+
+// 200ms exponential fold/unfold step for activity groups (`reduced_motion`-aware).
+cui3d_activity_fold_step :: (
+  cur_anim: f32,
+  is_open: u32,
+  dt: f32,
+  reduced_motion: u32
+) -> f32 #pure {
+  target: f32 = ifx is_open != 0 then 1.0 else 0.0;
+  return clamp_f32(motion_exp_step(cur_anim, target, UI3D_TREE_FOLD_RATE, dt, reduced_motion), 0.0, 1.0);
+}
+
+// Computes Kind-14 circuit-node connector mode for a row inside an activity group:
+//   - Thinking row with branch below -> TRUNK (2), else NONE (3)
+//   - Tool/diff row with branch below -> T-BRANCH (1), else L-BEND (0)
+cui3d_activity_connector_mode :: (
+  is_thinking: u32,
+  row_index: s32,
+  last_branch_row_idx: s32
+) -> u32 #pure {
+  has_branch_below := row_index < last_branch_row_idx;
+  if is_thinking != 0 {
+    return ifx has_branch_below then UI3D_TREE_CONN_TRUNK else UI3D_TREE_CONN_NONE;
+  }
+  return ifx has_branch_below then UI3D_TREE_CONN_T_BRANCH else UI3D_TREE_CONN_L_BEND;
+}
+
+// Measures a collapsible Thought row viewport:
+// returns `(viewport_h, content_h, row_total_h, has_controls_0_or_1)`.
+cui3d_activity_thought_viewport :: (
+  line_count: u32,
+  is_running: u32,
+  expand_anim: f32
+) -> V4 #pure {
+  if line_count == 0 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  anim := clamp_f32(gpu_sanitize_f32(expand_anim, 0.0), 0.0, 1.0);
+  content_h := cast(f32)line_count * UI3D_TREE_THOUGHT_LINE_H_PT + UI3D_TREE_THOUGHT_PAD_Y_PT * 2.0;
+  compact_max_h := cast(f32)UI3D_TREE_THOUGHT_COMPACT_LINES * UI3D_TREE_THOUGHT_LINE_H_PT + UI3D_TREE_THOUGHT_PAD_Y_PT * 2.0;
+  expanded_max_h := cast(f32)UI3D_TREE_THOUGHT_EXPANDED_LINES * UI3D_TREE_THOUGHT_LINE_H_PT + UI3D_TREE_THOUGHT_PAD_Y_PT * 2.0;
+  show_body := is_running != 0 || anim > 0.01;
+  compact_h := ifx is_running != 0 then min_f32(content_h, compact_max_h) else 0.0;
+  expanded_h := min_f32(content_h, expanded_max_h);
+  viewport_h := ifx show_body then (compact_h + (expanded_h - compact_h) * anim) else 0.0;
+  header_h: f32 = UI3D_TREE_THOUGHT_FOLD_BTN_H_PT + 4.0;
+  row_total_h := header_h + (ifx viewport_h > 0.5 then (viewport_h + 4.0) else 0.0);
+  return v4(viewport_h, content_h, row_total_h, 1.0);
+}
+
+// Measures a tool or diff row height (`28 pt` collapsed, expands smoothly with detail viewport + footer).
+cui3d_activity_tool_row_height :: (
+  detail_line_count: u32,
+  has_footer: u32,
+  expand_anim: f32
+) -> f32 #pure {
+  anim := clamp_f32(gpu_sanitize_f32(expand_anim, 0.0), 0.0, 1.0);
+  if anim <= 0.005 || detail_line_count == 0 {
+    return UI3D_TREE_ROW_PT;
+  }
+  vis_lines: u32 = ifx detail_line_count > UI3D_TREE_TOOL_VIEWPORT_LINES then UI3D_TREE_TOOL_VIEWPORT_LINES else detail_line_count; // mutant: equivalent // min(detail_line_count, 10) is identical at == 10
+  viewport_h := cast(f32)vis_lines * UI3D_TREE_TOOL_OUT_LINE_H_PT + UI3D_TREE_TOOL_BODY_PAD_Y_PT * 2.0;
+  footer_h: f32 = ifx has_footer != 0 then UI3D_TREE_TOOL_FOOTER_H_PT else 0.0;
+  expanded_extra := viewport_h + footer_h + 1.0 + UI3D_TREE_EXPANDED_BOTTOM_PAD;
+  return UI3D_TREE_ROW_PT + expanded_extra * anim;
+}
+
+// Smoothly syncs an inner viewport's tail-follow scroll position (`0.34` blend or instant snap).
+cui3d_activity_inner_tail_sync :: (
+  cur_scroll: f32,
+  max_scroll: f32,
+  is_following_tail: u32,
+  reduced_motion: u32
+) -> f32 #pure {
+  safe_max := max_f32(gpu_sanitize_f32(max_scroll, 0.0), 0.0);
+  safe_cur := clamp_f32(gpu_sanitize_f32(cur_scroll, 0.0), 0.0, safe_max);
+  if is_following_tail == 0 {
+    return safe_cur;
+  }
+  if reduced_motion != 0 || abs(safe_max - safe_cur) < 1.0 {
+    return safe_max;
+  }
+  return safe_cur + (safe_max - safe_cur) * 0.34;
+}
+
+// Fixed-height inner viewport wheel/trackpad scroll-bubbling step (`delta_y_pt > 0` scrolls UP).
+// When the inner viewport can move in the wheel direction, it consumes the delta and updates
+// `inner_following_tail`; at top/bottom edge it bubbles cleanly to the outer transcript scroll.
+cui3d_activity_inner_scroll_step :: (
+  inner_scroll: f32,
+  inner_max: f32,
+  inner_was_following: u32,
+  outer_scroll: f32,
+  outer_max: f32,
+  outer_was_following: u32,
+  delta_y_pt: f32
+) -> Ui3dInnerScrollResult #pure {
+  i_max := max_f32(gpu_sanitize_f32(inner_max, 0.0), 0.0);
+  o_max := max_f32(gpu_sanitize_f32(outer_max, 0.0), 0.0);
+  i_cur := clamp_f32(gpu_sanitize_f32(inner_scroll, 0.0), 0.0, i_max);
+  o_cur := clamp_f32(gpu_sanitize_f32(outer_scroll, 0.0), 0.0, o_max);
+  dy := gpu_sanitize_f32(delta_y_pt, 0.0);
+
+  can_up := dy > 0.0 && i_cur > 0.5;
+  can_dn := dy < 0.0 && i_cur < i_max - 0.5;
+
+  if i_max > 0.5 && (can_up || can_dn) { // mutant: equivalent // at i_max == 0.5, i_cur in [0, 0.5] makes both can_up (i_cur > 0.5) and can_dn (i_cur < 0.0) false
+    next_i := clamp_f32(i_cur - dy, 0.0, i_max);
+    i_follow: u32 = ifx inner_was_following != 0 then 1 else 0;
+    if dy > 1.5 {
+      i_follow = 0;
+    } else if i_max - next_i < 10.0 {
+      i_follow = 1;
+    }
+    return Ui3dInnerScrollResult.{
+      inner_scroll = next_i,
+      outer_scroll = o_cur,
+      inner_following_tail = i_follow,
+      outer_following_tail = ifx outer_was_following != 0 then 1 else 0,
+      consumed_by_inner = 1,
+      pad0 = 0
+    };
+  }
+
+  // Bubble to outer transcript scroll via Wave C8 scroll bubble step
+  sb := cui3d_scroll_bubble_step(0.0, 0.0, o_cur, o_max, 0.0 - dy);
+  next_o := sb.y;
+  o_follow: u32 = ifx outer_was_following != 0 then 1 else 0;
+  if dy > 2.0 {
+    o_follow = 0;
+  } else if o_max - next_o < 16.0 {
+    o_follow = 1;
+  }
+  return Ui3dInnerScrollResult.{
+    inner_scroll = i_cur,
+    outer_scroll = next_o,
+    inner_following_tail = ifx inner_was_following != 0 then 1 else 0,
+    outer_following_tail = o_follow,
+    consumed_by_inner = 0,
+    pad0 = 0
+  };
+}
+
+#test "activity_tree ABI size, 200ms fold step, Kind-14 connectors, row sizing, and inner scroll bubbling" {
+  #assert size_of(Ui3dInnerScrollResult) == 24;
+
+  // 200ms exponential fold step
+  #assert cui3d_activity_fold_step(0.0, 1, 0.016, 1) == 1.0;
+  #assert cui3d_activity_fold_step(1.0, 0, 0.016, 1) == 0.0;
+  f1 := cui3d_activity_fold_step(0.0, 1, 0.016, 0);
+  #assert f1 > 0.20 && f1 < 0.30;
+
+  // Kind-14 connector modes
+  #assert cui3d_activity_connector_mode(1, 0, 2) == UI3D_TREE_CONN_TRUNK;
+  #assert cui3d_activity_connector_mode(1, 2, 2) == UI3D_TREE_CONN_NONE;
+  #assert cui3d_activity_connector_mode(1, 0, -1) == UI3D_TREE_CONN_NONE;
+  #assert cui3d_activity_connector_mode(0, 1, 2) == UI3D_TREE_CONN_T_BRANCH;
+  #assert cui3d_activity_connector_mode(0, 2, 2) == UI3D_TREE_CONN_L_BEND;
+
+  // Thought viewport measurement (exact boundaries)
+  tv0 := cui3d_activity_thought_viewport(0, 0, 1.0);
+  #assert tv0.x == 0.0 && tv0.y == 0.0 && tv0.z == 0.0 && tv0.w == 0.0;
+  tv_col := cui3d_activity_thought_viewport(8, 0, 0.0);
+  #assert tv_col.x == 0.0 && tv_col.y == 150.0 && tv_col.z == 26.0 && tv_col.w == 1.0;
+  tv_b01 := cui3d_activity_thought_viewport(8, 0, 0.01);
+  #assert tv_b01.x == 0.0 && tv_b01.z == 26.0;
+  tv_run := cui3d_activity_thought_viewport(8, 1, 0.0);
+  #assert tv_run.x == 97.5 && tv_run.z == 127.5;
+  tv_run_mid := cui3d_activity_thought_viewport(8, 1, 0.5);
+  #assert abs(tv_run_mid.x - 123.75) < 0.01;
+  // Exact viewport_h == 0.5 boundary (line_count=2 -> content_h=45.0, anim = 1/90 in f32 -> 45.0 * anim == 0.5 exact)
+  anim_half := f32_from_bits(0x3C360B61);
+  tv_half := cui3d_activity_thought_viewport(2, 0, anim_half);
+  #assert tv_half.x == 0.5 && tv_half.z == 26.0;
+  tv_exp := cui3d_activity_thought_viewport(20, 0, 1.0);
+  #assert tv_exp.x == 272.5 && tv_exp.z == 302.5;
+
+  // Tool row height (exact 0.005 boundary)
+  #assert cui3d_activity_tool_row_height(0, 0, 1.0) == 28.0;
+  #assert cui3d_activity_tool_row_height(5, 0, 0.0) == 28.0;
+  #assert cui3d_activity_tool_row_height(5, 0, 0.005) == 28.0;
+  #assert cui3d_activity_tool_row_height(5, 0, 1.0) == 143.5;
+  #assert cui3d_activity_tool_row_height(25, 1, 1.0) == 260.0;
+
+  // Inner tail sync (exact 1.0 boundary + non-zero cur_scroll)
+  #assert cui3d_activity_inner_tail_sync(40.0, 100.0, 0, 0) == 40.0;
+  #assert cui3d_activity_inner_tail_sync(40.0, 100.0, 1, 1) == 100.0;
+  #assert cui3d_activity_inner_tail_sync(99.5, 100.0, 1, 0) == 100.0;
+  #assert abs(cui3d_activity_inner_tail_sync(99.0, 100.0, 1, 0) - 99.34) < 0.01;
+  #assert abs(cui3d_activity_inner_tail_sync(20.0, 100.0, 1, 0) - 47.2) < 0.01;
+
+  // Inner scroll bubbling (exact boundary coverage)
+  // 0. Zero delta does not consume inner
+  r_zero := cui3d_activity_inner_scroll_step(50.0, 100.0, 1, 200.0, 400.0, 1, 0.0);
+  #assert r_zero.consumed_by_inner == 0 && r_zero.inner_scroll == 50.0 && r_zero.outer_scroll == 200.0 && r_zero.pad0 == 0;
+  // Exact 0.5 boundaries for i_max, i_cur, i_max - 0.5
+  #assert cui3d_activity_inner_scroll_step(0.5, 100.0, 0, 200.0, 400.0, 0, 1.0).consumed_by_inner == 0;
+  #assert cui3d_activity_inner_scroll_step(99.5, 100.0, 0, 200.0, 400.0, 0, -1.0).consumed_by_inner == 0;
+  #assert cui3d_activity_inner_scroll_step(0.0, 0.5, 0, 200.0, 400.0, 0, -1.0).consumed_by_inner == 0;
+  // 1. Scroll up inside inner viewport breaks follow and preserves outer_was_following == 0
+  r_up := cui3d_activity_inner_scroll_step(80.0, 100.0, 1, 200.0, 400.0, 0, 40.0);
+  #assert r_up.consumed_by_inner == 1 && r_up.inner_scroll == 40.0 && r_up.outer_scroll == 200.0;
+  #assert r_up.inner_following_tail == 0 && r_up.outer_following_tail == 0 && r_up.pad0 == 0;
+  // 2. Exact dy == 1.5 preserves inner_was_following (both 1 and 0) and exact i_max - next_i == 10.0 does not re-engage follow
+  r_tiny1 := cui3d_activity_inner_scroll_step(80.0, 100.0, 1, 200.0, 400.0, 1, 1.5);
+  #assert r_tiny1.consumed_by_inner == 1 && r_tiny1.inner_scroll == 78.5 && r_tiny1.inner_following_tail == 1;
+  r_tiny0 := cui3d_activity_inner_scroll_step(80.0, 100.0, 0, 200.0, 400.0, 0, -10.0);
+  #assert r_tiny0.consumed_by_inner == 1 && r_tiny0.inner_scroll == 90.0 && r_tiny0.inner_following_tail == 0;
+  // 3. Scroll down near bottom re-engages inner tail follow
+  r_dn := cui3d_activity_inner_scroll_step(40.0, 100.0, 0, 200.0, 400.0, 1, -80.0);
+  #assert r_dn.consumed_by_inner == 1 && r_dn.inner_scroll == 100.0 && r_dn.inner_following_tail == 1;
+  // 4. Scroll up at top edge bubbles to outer; exact dy == 2.0 preserves outer follow, > 2.0 breaks it; preserves inner_was_following (0 & 1)
+  r_top := cui3d_activity_inner_scroll_step(0.0, 100.0, 0, 200.0, 400.0, 1, 30.0);
+  #assert r_top.consumed_by_inner == 0 && r_top.inner_scroll == 0.0 && r_top.outer_scroll == 170.0 && r_top.inner_following_tail == 0 && r_top.outer_following_tail == 0 && r_top.pad0 == 0;
+  r_top_b := cui3d_activity_inner_scroll_step(0.0, 100.0, 1, 200.0, 400.0, 1, 2.0);
+  #assert r_top_b.consumed_by_inner == 0 && r_top_b.inner_following_tail == 1 && r_top_b.outer_following_tail == 1;
+  // 5. Scroll down at bottom edge bubbles to outer: exact o_max - next_o == 16.0 does NOT re-engage follow, < 16.0 does
+  r_bot16 := cui3d_activity_inner_scroll_step(100.0, 100.0, 1, 380.0, 400.0, 0, -4.0);
+  #assert r_bot16.consumed_by_inner == 0 && r_bot16.outer_scroll == 384.0 && r_bot16.outer_following_tail == 0;
+  r_bot := cui3d_activity_inner_scroll_step(100.0, 100.0, 1, 390.0, 400.0, 0, -25.0);
+  #assert r_bot.consumed_by_inner == 0 && r_bot.outer_scroll == 400.0 && r_bot.outer_following_tail == 1;
+}
+
+#forall "activity inner scroll keeps both offsets bounded in [0, max]" i_i: 0..<5, dy_i: -3..<4 {
+  i_cur := cast(f32)(i_i * 25);
+  dy := cast(f32)(dy_i * 20);
+  res := cui3d_activity_inner_scroll_step(i_cur, 100.0, 1, 150.0, 300.0, 1, dy);
+  #assert res.inner_scroll >= 0.0 && res.inner_scroll <= 100.0;
+  #assert res.outer_scroll >= 0.0 && res.outer_scroll <= 300.0;
+  #assert res.inner_following_tail <= 1 && res.outer_following_tail <= 1 && res.consumed_by_inner <= 1;
+}

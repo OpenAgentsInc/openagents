@@ -351,8 +351,68 @@ static size_t countBlockUnits(const std::vector<MinimalBlock> &blocks) {
 
 DesktopEngine::DesktopEngine() {
     approvalBroker_ = cui3d_bridge_zeratul_approval_init(1001, 4200);
+    initDefaultSidebarGroups();
     resetOnboardingPhases();
     replayStream();
+}
+
+void DesktopEngine::initDefaultSidebarGroups() {
+    sidebar_.mockGroups = {
+        {
+            "openagents", "openagents", "main",
+            {
+                {"mock-oa-sidebar", "openagents", "Pure-GPU ZGX sidebar rail", "PQ4A · now", "+148", CUI3D_CORE_URGENCY_WORKING, -1},
+                {"mock-oa-fenix",   "openagents", "Fenix OARP1 GitHub delta sync", "Zeratul · 14m", "2f", CUI3D_CORE_URGENCY_READY, -1},
+                {"mock-oa-tbench",  "openagents", "TBench vllm-deepseek loop", "TB 4.1 · 1h", "6/7", CUI3D_CORE_URGENCY_REVIEW, -1},
+                {"mock-oa-metal",   "openagents", "CUDA PQ4A decode tuning", "Local · 3h", "", CUI3D_CORE_URGENCY_IDLE, -1},
+            }
+        },
+        {
+            "psionic", "psionic", "main",
+            {
+                {"mock-psi-zealot", "psionic", "Zealot-Gate 96m FeQ8 parity", "CUDA · 5h", "PASS", CUI3D_CORE_URGENCY_READY, -1},
+                {"mock-psi-coax",   "psionic", "Coax C11 Fenwick virtual list", "Coax · 1d", "", CUI3D_CORE_URGENCY_IDLE, -1},
+            }
+        },
+        {
+            "psionic-mobile", "psionic-mobile", "build-33",
+            {
+                {"mock-mob-cow", "psionic-mobile", "iOS RepoPackWorkspace CoW", "iOS · 2d", "", CUI3D_CORE_URGENCY_IDLE, -1},
+            }
+        },
+    };
+}
+
+void DesktopEngine::tickMinimalChatSidebar(float dt) {
+    sidebar_.openAnim = cui3d_desktop_bridge_sidebar_open_step(
+        sidebar_.openAnim,
+        sidebar_.isOpen ? 1u : 0u,
+        sidebar_.widthPt,
+        dt,
+        reducedMotion_ ? 1u : 0u
+    );
+    for (const auto &grp : sidebar_.mockGroups) {
+        bool collapsed = (sidebar_.collapsedRepoIds.count(grp.id) > 0);
+        auto it = sidebar_.repoExpandAnim.find(grp.id);
+        float cur = (it != sidebar_.repoExpandAnim.end()) ? it->second : (collapsed ? 0.0f : 1.0f);
+        sidebar_.repoExpandAnim[grp.id] = cui3d_desktop_bridge_sidebar_repo_fold_step(
+            cur, collapsed ? 1u : 0u, dt, reducedMotion_ ? 1u : 0u
+        );
+    }
+}
+
+std::string DesktopEngine::truncateSidebarLabel(const std::string &text, float maxWidth, FontStyle style) {
+    auto measureCb = [](void *ctx, const char *utf8, size_t len, uint32_t styleId) -> float {
+        if (!ctx || !utf8 || len == 0) return 0.0f;
+        auto *a = static_cast<GlyphAtlas *>(ctx);
+        return a->measureWidth(std::string(utf8, len), static_cast<FontStyle>(styleId));
+    };
+    char buf[256];
+    size_t n = cui3d_bridge_truncate_utf8(
+        text.data(), text.size(), maxWidth, static_cast<uint32_t>(style),
+        measureCb, &atlas_, buf, sizeof(buf)
+    );
+    return std::string(buf, n);
 }
 
 DesktopEngine::~DesktopEngine() {
@@ -1276,8 +1336,17 @@ void DesktopEngine::submitCurrentComposer() {
 // Hit Testing & Interaction
 // ---------------------------------------------------------------------------
 
-void DesktopEngine::registerHit(HitKind kind, int index, float x, float y, float w, float h, const std::string &label) {
-    hitList_.push_back({kind, index, {x, y, w, h}, label});
+void DesktopEngine::registerHit(HitKind kind, int index, float x, float y, float w, float h, const std::string &label, uint64_t idHash) {
+    hitList_.push_back({kind, index, idHash, {x, y, w, h}, label});
+}
+
+RectF DesktopEngine::rectForHit(HitKind kind, int index, uint64_t idHash) const {
+    for (auto it = hitList_.rbegin(); it != hitList_.rend(); ++it) {
+        if (it->kind == kind && (index < 0 || it->index == index) && (idHash == 0 || it->idHash == idHash)) {
+            return it->rect;
+        }
+    }
+    return {};
 }
 
 HitEntry DesktopEngine::hitTest(float x, float y) const {
@@ -1287,8 +1356,16 @@ HitEntry DesktopEngine::hitTest(float x, float y) const {
     return {};
 }
 
-void DesktopEngine::handleHover(float x, float y) {
+void DesktopEngine::handleHover(float x, float y, float viewportW) {
+    if (sidebar_.isResizing) {
+        sidebar_.widthPt = cui3d_desktop_bridge_sidebar_resize_from_pointer(x, viewportW);
+        return;
+    }
     hoveredHit_ = hitTest(x, y);
+}
+
+void DesktopEngine::handleMouseUp() {
+    sidebar_.isResizing = false;
 }
 
 HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const std::string &)> setClipboard) {
@@ -1379,16 +1456,69 @@ HitEntry DesktopEngine::handleClick(float x, float y, std::function<void(const s
             if (hit.index >= 0 && hit.index < 3) submitPrompt(kStarters[hit.index]);
             break;
         }
+        case HitKind::MinimalSidebarToggle:
+            sidebar_.isOpen = !sidebar_.isOpen;
+            break;
+        case HitKind::MinimalSidebarResizeSash:
+            sidebar_.isResizing = true;
+            break;
+        case HitKind::MinimalSidebarNav:
+            if (hit.index == 0) {
+                if (runMode_ == DesktopRunMode::Live) startFreshLiveSession();
+                else startOnboarding(runMode_, true);
+            } else if (hit.index == 1) {
+                enterWorkbench(runMode_ == DesktopRunMode::Live);
+            }
+            break;
+        case HitKind::MinimalSidebarTriage:
+            if (hit.index >= 0 && hit.index <= 2) {
+                sidebar_.triageFilter = static_cast<uint32_t>(hit.index);
+                sidebar_.scrollY = 0.0f;
+            }
+            break;
+        case HitKind::MinimalSidebarRepoToggle: {
+            auto it = sidebar_.repoHashToId.find(hit.idHash);
+            if (it != sidebar_.repoHashToId.end()) {
+                if (sidebar_.collapsedRepoIds.count(it->second) > 0) {
+                    sidebar_.collapsedRepoIds.erase(it->second);
+                } else {
+                    sidebar_.collapsedRepoIds.insert(it->second);
+                }
+            }
+            break;
+        }
+        case HitKind::MinimalSidebarMockRow: {
+            auto it = sidebar_.sessionHashToId.find(hit.idHash);
+            if (it != sidebar_.sessionHashToId.end()) {
+                sidebar_.selectedMockSessionId = it->second;
+            }
+            break;
+        }
+        case HitKind::MinimalSidebarThemeCycle:
+            if (theme_ == DesktopTheme::Psionic) theme_ = DesktopTheme::Darklit;
+            else if (theme_ == DesktopTheme::Darklit) theme_ = DesktopTheme::Arcade;
+            else theme_ = DesktopTheme::Psionic;
+            break;
         default: break;
     }
     return hit;
 }
 
-void DesktopEngine::handleScroll(float deltaY, float, float, float) {
+void DesktopEngine::handleScroll(float deltaY, float x, float y, float) {
     if (activeScreen_ == DesktopScreen::MinimalChat) {
-        minimalScrollY_ = std::clamp(minimalScrollY_ - deltaY * 32.0f, 0.0f, minimalMaxScrollY_);
-        if (deltaY > 0.1f) minimalFollowTail_ = false;
-        else if (minimalMaxScrollY_ - minimalScrollY_ < 16.0f) minimalFollowTail_ = true;
+        if (sidebar_.openAnim > 0.5f && sidebar_.scrollAreaRect.contains(x, y)) {
+            if (sidebar_.maxScrollY > 0.5f) {
+                sidebar_.scrollY = std::clamp(sidebar_.scrollY - deltaY * 32.0f, 0.0f, sidebar_.maxScrollY);
+            }
+            return;
+        }
+        auto step = cui3d_desktop_bridge_activity_inner_scroll_step(
+            0.0f, 0.0f, 0u,
+            minimalScrollY_, minimalMaxScrollY_, minimalFollowTail_ ? 1u : 0u,
+            deltaY * 32.0f
+        );
+        minimalScrollY_ = step.outer_scroll;
+        minimalFollowTail_ = (step.outer_following_tail != 0u);
     } else if (activeScreen_ == DesktopScreen::Workbench) {
         scrollY_ = std::clamp(scrollY_ - deltaY * 32.0f, 0.0f, maxScrollY_);
         bool scrolledUp = deltaY > 0.1f;
@@ -1525,14 +1655,15 @@ void DesktopEngine::prepareFrame(
         it.expandVel = sp.vel;
     }
 
-    // Tick onboarding springs & auto-stepper
+    // Tick onboarding springs & auto-stepper via Coax C11 `composer_chrome.coax`
     if (activeScreen_ == DesktopScreen::Onboarding) {
         for (auto &ph : onboardingPhases_) {
-            bool done = (ph.status == OnboardingStatus::Done || ph.status == OnboardingStatus::Fallback);
-            float tgt = done ? 1.0f : 0.0f;
-            auto sp = cui3d_bridge_spring_step(ph.checkPopAnim, ph.checkPopVel, tgt, 320.0f, 24.0f, dt);
-            ph.checkPopAnim = std::clamp(sp.pos, 0.0f, 1.15f);
-            ph.checkPopVel = sp.vel;
+            auto pop = cui3d_desktop_bridge_onboarding_pop_step(
+                ph.checkPopAnim, ph.checkPopVel, 0.0f,
+                static_cast<uint32_t>(ph.status), dt, reducedMotion_ ? 1u : 0u
+            );
+            ph.checkPopAnim = pop.check_pop_anim;
+            ph.checkPopVel = pop.check_pop_vel;
             if (ph.status == OnboardingStatus::Loading && runMode_ == DesktopRunMode::Demo) {
                 int ms = std::max(1, static_cast<int>((simClock_ - ph.startedAt) * 1000.0));
                 ph.telemetry = std::to_string(ms) + "ms";
@@ -1599,6 +1730,7 @@ void DesktopEngine::prepareFrame(
             renderOnboarding(vw, vh, cAccent, cIce, cInk, cMuted, cOk, cWarn, cBtn, cBtnPrim, outSlabs, outGlyphs);
             break;
         case DesktopScreen::MinimalChat:
+            tickMinimalChatSidebar(dt);
             renderMinimalChat(vw, vh, cAccent, cIce, cInk, cMuted, cOk, cWarn, cAlert, cCard, cCardUser, cWell, cBtn, cBtnPrim, outSlabs, outGlyphs);
             break;
         case DesktopScreen::Workbench:
@@ -1856,9 +1988,15 @@ void DesktopEngine::renderMinimalChat(
     pushSlab(slabs, 0, 0, vw, topH, fullClip, {0.038f, 0.043f, 0.054f, 0.94f}, cAccent, 0, 0, 0, 6);
     pushSlab(slabs, 0, topH - 1, vw, 1, fullClip, {1, 1, 1, 0.10f}, cAccent, 0, 0, 0, 6);
 
-    // Brand emblem + title + Linux CUDA indicator
-    pushSlab(slabs, 14, 9, 24, 24, fullClip, {0.01f, 0.03f, 0.08f, 1.0f}, cAccent, 6, 0.5f, 0, 9, 0, 0, 0.4f);
-    pushText("Psionic Code", 46, 26, FontStyle::SansBold, cIce, fullClip, glyphs);
+    // Sidebar toggle button + Brand emblem + title
+    float togX = 12.0f;
+    bool togHov = (hoveredHit_.kind == HitKind::MinimalSidebarToggle);
+    pushSlab(slabs, togX, 9, 26, 24, fullClip, togHov ? cBtn : Vec4{0.22f, 0.74f, 0.97f, 0.08f}, cAccent, 6, 0.0f, togHov ? 0.25f : 0.0f, 12, 0, 0, sidebar_.isOpen ? 0.70f : 0.35f);
+    pushSlab(slabs, togX + 6, 14, 14, 14, fullClip, {0, 0, 0, 0}, sidebar_.isOpen ? cIce : cMuted, 0, 0, 0, 15, 19.0f);
+    registerHit(HitKind::MinimalSidebarToggle, 0, togX, 9, 26, 24, "Toggle sidebar");
+
+    pushSlab(slabs, 46, 9, 24, 24, fullClip, {0.01f, 0.03f, 0.08f, 1.0f}, cAccent, 6, 0.5f, 0, 9, 0, 0, 0.4f);
+    pushText("Psionic Code", 78, 26, FontStyle::SansBold, cIce, fullClip, glyphs);
 
     // Right controls: Permission chip, Workbench, + New / Replay
     float rx = vw - 14.0f;
@@ -1883,9 +2021,12 @@ void DesktopEngine::renderMinimalChat(
     pushText(permLbl, rx + 9, 25, FontStyle::SansSmall, permAcc, fullClip, glyphs);
     registerHit(HitKind::PermissionChip, 0, rx, 9, permW, 24, "Permission mode");
 
-    // Single-column stream geometry
-    float colW = std::min(760.0f, std::max(vw - 80.0f, 360.0f));
-    float colX = std::floor((vw - colW) * 0.5f);
+    // Centered canvas column via shared Coax C11 `sidebar.coax`
+    cui3d_canvas_col_t canvasCol = cui3d_desktop_bridge_sidebar_canvas_col(
+        sidebar_.widthPt, sidebar_.openAnim, vw, 740.0f
+    );
+    float colW = canvasCol.col_w;
+    float colX = canvasCol.col_x;
     float composerH = 48.0f;
     float composerY = vh - composerH - 18.0f;
     float streamTop = topH + 14.0f;
@@ -2105,6 +2246,230 @@ void DesktopEngine::renderMinimalChat(
         zeratulTurnStatus_ == "running",
         slabs, glyphs
     );
+
+    renderMinimalChatSidebar(vw, vh, topH, 1.0f, slabs, glyphs);
+}
+
+void DesktopEngine::renderMinimalChatSidebar(
+    float vw, float vh, float topH, float fadeA,
+    std::vector<SlabInstance> &slabs, std::vector<GlyphInstance> &glyphs
+) {
+    sidebar_.scrollAreaRect = {};
+    sidebar_.sidebarOuterRect = {};
+
+    cui3d_sidebar_metrics_t m = cui3d_desktop_bridge_sidebar_layout(
+        sidebar_.widthPt, sidebar_.openAnim, vw, vh, topH, fadeA
+    );
+    if (m.panel_w <= 0.0f || m.vis_alpha <= 0.0f) return;
+
+    sidebar_.sidebarOuterRect = {m.panel_x, m.panel_y, m.panel_w, m.panel_h};
+    float listH = std::max(0.0f, m.list_bottom - m.list_top);
+    sidebar_.scrollAreaRect = {m.panel_x, m.list_top, m.panel_w, listH};
+    sidebar_.repoHashToId.clear();
+    sidebar_.sessionHashToId.clear();
+
+    cui3d_palette_t pal = cui3d_desktop_bridge_palette(CUI3D_CORE_THEME_PSIONIC_UNN);
+    cui3d_core_v4_t fullClipV4{0.0f, 0.0f, vw, vh};
+    cui3d_frame_cursors_t cur{};
+    cui3d_core_slab_header_t hdr{};
+    sidebar_.coaxFrameSeq++;
+    cui3d_bridge_frame_begin(&cur, &hdr, sidebar_.coaxFrameSeq, 1u);
+
+    float curY = cui3d_desktop_bridge_sidebar_emit_chrome(
+        &cur, &hdr, sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(), m, pal, fullClipV4
+    );
+
+    struct NavDef { float icon; const char *label; const char *badge; };
+    const NavDef navs[3] = {
+        {0.0f,  "New session", "Ctrl+N"},
+        {5.0f,  "Workbench",   "15"},
+        {11.0f, "Fenix repo",  "demo"},
+    };
+    for (int ni = 0; ni < 3; ++ni) {
+        bool hov = (hoveredHit_.kind == HitKind::MinimalSidebarNav && hoveredHit_.index == ni);
+        std::string lbl(navs[ni].label);
+        std::string bdg(navs[ni].badge);
+        float bw = atlas_.measureWidth(bdg, FontStyle::MonoStat);
+        curY = cui3d_desktop_bridge_sidebar_emit_nav_row(
+            &cur, &hdr,
+            sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            m, pal, vw, curY, ni, navs[ni].icon, 0u, hov ? 1u : 0u, 0u, bw,
+            lbl.data(), lbl.size(), bdg.data(), bdg.size()
+        );
+    }
+
+    int totalCnt = 0, activeCnt = 0, reviewCnt = 0;
+    for (const auto &g : sidebar_.mockGroups) {
+        for (const auto &it : g.items) {
+            totalCnt++;
+            if (it.urgency == CUI3D_CORE_URGENCY_WORKING) activeCnt++;
+            if (it.urgency == CUI3D_CORE_URGENCY_REVIEW || it.urgency == CUI3D_CORE_URGENCY_READY) reviewCnt++;
+        }
+    }
+    std::string l0 = "All " + std::to_string(totalCnt);
+    std::string l1 = activeCnt > 0 ? ("Active " + std::to_string(activeCnt)) : "Active";
+    std::string l2 = reviewCnt > 0 ? ("Review " + std::to_string(reviewCnt)) : "Review";
+    int32_t hovTriage = (hoveredHit_.kind == HitKind::MinimalSidebarTriage) ? hoveredHit_.index : -1;
+    cui3d_desktop_bridge_sidebar_emit_triage_bar(
+        &cur, &hdr,
+        sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+        sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+        sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+        sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+        sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+        m, pal, vw, curY, sidebar_.triageFilter, hovTriage,
+        l0.data(), l0.size(), atlas_.measureWidth(l0, FontStyle::MonoStat),
+        l1.data(), l1.size(), atlas_.measureWidth(l1, FontStyle::MonoStat),
+        l2.data(), l2.size(), atlas_.measureWidth(l2, FontStyle::MonoStat)
+    );
+
+    float contentY = m.list_top - sidebar_.scrollY;
+    float startContentY = contentY;
+    float rowW = m.inner_w - 6.0f;
+    for (size_t gi = 0; gi < sidebar_.mockGroups.size(); ++gi) {
+        const auto &grp = sidebar_.mockGroups[gi];
+        std::vector<const SidebarMockSession *> filtered;
+        for (const auto &it : grp.items) {
+            if (cui3d_desktop_bridge_sidebar_matches_triage(sidebar_.triageFilter, it.urgency) != 0u) {
+                filtered.push_back(&it);
+            }
+        }
+        if (filtered.empty() && sidebar_.triageFilter != CUI3D_DESKTOP_TRIAGE_ALL) continue;
+
+        uint64_t rHash = cui3d_bridge_fnv1a_64(grp.id.data(), grp.id.size());
+        sidebar_.repoHashToId[rHash] = grp.id;
+        auto animIt = sidebar_.repoExpandAnim.find(grp.id);
+        float expAnim = (animIt != sidebar_.repoExpandAnim.end())
+            ? animIt->second
+            : (sidebar_.collapsedRepoIds.count(grp.id) > 0 ? 0.0f : 1.0f);
+        std::string rTitle = truncateSidebarLabel(grp.name, std::max(40.0f, m.inner_w - 96.0f), FontStyle::SansSmall);
+        float brW = atlas_.measureWidth(grp.branch, FontStyle::MonoStat);
+        bool rHov = (hoveredHit_.kind == HitKind::MinimalSidebarRepoToggle && hoveredHit_.idHash == rHash);
+
+        contentY = cui3d_desktop_bridge_sidebar_emit_repo_header(
+            &cur, &hdr,
+            sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+            sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+            sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+            sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+            sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+            m, pal, vw, contentY, static_cast<int32_t>(gi), rHash, expAnim, rHov ? 1u : 0u, brW,
+            rTitle.data(), rTitle.size(), grp.branch.data(), grp.branch.size()
+        );
+
+        if (expAnim > 0.02f) {
+            float fullGroupH = static_cast<float>(filtered.size()) * 40.0f;
+            float visibleGroupH = fullGroupH * expAnim;
+            float groupBottom = contentY + visibleGroupH;
+            cui3d_core_v4_t groupClip{
+                std::max(0.0f, m.panel_x + 2.0f),
+                m.list_top,
+                std::min(vw, m.panel_x + m.panel_w - 2.0f),
+                std::min(m.list_bottom, groupBottom)
+            };
+            for (const SidebarMockSession *it : filtered) {
+                uint64_t sHash = cui3d_bridge_fnv1a_64(it->id.data(), it->id.size());
+                sidebar_.sessionHashToId[sHash] = it->id;
+                float bW = it->badge.empty() ? 0.0f : atlas_.measureWidth(it->badge, FontStyle::MonoStat);
+                float badgeReserve = (bW > 0.0f) ? (bW + 22.0f) : 10.0f;
+                std::string tStr = truncateSidebarLabel(it->title, std::max(60.0f, rowW - 27.0f - badgeReserve), FontStyle::SansSmall);
+                std::string sStr = truncateSidebarLabel(it->subtitle, std::max(60.0f, rowW - 34.0f), FontStyle::MonoStat);
+                bool isSel = (sidebar_.selectedMockSessionId == it->id);
+                bool isHov = (hoveredHit_.kind == HitKind::MinimalSidebarMockRow && hoveredHit_.idHash == sHash);
+                contentY = cui3d_desktop_bridge_sidebar_emit_session_row(
+                    &cur, &hdr,
+                    sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+                    sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+                    sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+                    sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+                    sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+                    m, pal, groupClip, groupBottom, contentY, it->liveSessionIndex, sHash,
+                    it->urgency, isSel ? 1u : 0u, isHov ? 1u : 0u, expAnim, bW,
+                    tStr.data(), tStr.size(), sStr.data(), sStr.size(), it->badge.data(), it->badge.size()
+                );
+            }
+            contentY = startContentY + (contentY - startContentY) - (fullGroupH - visibleGroupH);
+        }
+        contentY += 8.0f;
+    }
+
+    float totalContentH = std::max(0.0f, contentY - startContentY);
+    sidebar_.maxScrollY = std::max(0.0f, totalContentH - listH);
+    sidebar_.scrollY = std::clamp(sidebar_.scrollY, 0.0f, sidebar_.maxScrollY);
+
+    std::string stackTitle = "Linux CUDA PQ4A";
+    std::string permSub = permissionModeLabel() + " · " + (runMode_ == DesktopRunMode::Live ? "Live" : "Demo");
+    std::string themeLbl = themeName();
+    if (!themeLbl.empty()) themeLbl[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(themeLbl[0])));
+    cui3d_desktop_bridge_sidebar_emit_footer_and_sash(
+        &cur, &hdr,
+        sidebar_.coaxSlabs.data(), sidebar_.coaxSlabs.size(),
+        sidebar_.coaxTextRuns.data(), sidebar_.coaxTextRuns.size(),
+        sidebar_.coaxHits.data(), sidebar_.coaxHits.size(),
+        sidebar_.coaxA11y.data(), sidebar_.coaxA11y.size(),
+        sidebar_.coaxUtf8.data(), sidebar_.coaxUtf8.size(),
+        m, pal, vw, fullClipV4,
+        sidebar_.scrollY, sidebar_.maxScrollY, totalContentH,
+        1u,
+        (hoveredHit_.kind == HitKind::MinimalSidebarThemeCycle) ? 1u : 0u,
+        (sidebar_.isResizing || hoveredHit_.kind == HitKind::MinimalSidebarResizeSash) ? 1u : 0u,
+        atlas_.measureWidth(themeLbl, FontStyle::MonoStat),
+        stackTitle.data(), stackTitle.size(),
+        permSub.data(), permSub.size(),
+        themeLbl.data(), themeLbl.size()
+    );
+
+    // Drain Coax-emitted Slabs -> OpenGL Pass 2
+    for (uint32_t i = 0; i < cur.slab_count; ++i) {
+        const auto &s = sidebar_.coaxSlabs[i];
+        pushSlab(
+            slabs,
+            s.rect.x, s.rect.y, s.rect.z, s.rect.w,
+            {s.clip_rect.x, s.clip_rect.y, s.clip_rect.z, s.clip_rect.w},
+            {s.fill_color.x, s.fill_color.y, s.fill_color.z, s.fill_color.w},
+            {s.accent_color.x, s.accent_color.y, s.accent_color.z, s.accent_color.w},
+            s.params.x, s.params.y, s.params.z, s.params.w,
+            s.extra.x, s.extra.y, s.extra.z, s.extra.w
+        );
+    }
+
+    // Drain Coax-emitted TextRuns -> OpenGL Pass 3
+    for (uint32_t i = 0; i < cur.text_run_count; ++i) {
+        const auto &r = sidebar_.coaxTextRuns[i];
+        if (r.utf8_len == 0 || r.utf8_offset + r.utf8_len > sidebar_.coaxUtf8.size()) continue;
+        std::string txt(reinterpret_cast<const char *>(sidebar_.coaxUtf8.data() + r.utf8_offset), r.utf8_len);
+        pushText(
+            txt, r.x_pt, r.baseline_y_pt, static_cast<FontStyle>(r.style_id),
+            {r.color.x, r.color.y, r.color.z, r.color.w},
+            {r.clip_rect.x, r.clip_rect.y, r.clip_rect.z, r.clip_rect.w},
+            glyphs
+        );
+    }
+
+    // Drain Coax-emitted HitRects -> Engine Hit Table
+    for (uint32_t i = 0; i < cur.hit_count; ++i) {
+        const auto &h = sidebar_.coaxHits[i];
+        std::string lbl = (h.label_len > 0 && h.label_offset + h.label_len <= sidebar_.coaxUtf8.size())
+            ? std::string(reinterpret_cast<const char *>(sidebar_.coaxUtf8.data() + h.label_offset), h.label_len)
+            : "Sidebar control";
+        HitKind hk = HitKind::None;
+        switch (h.target_kind) {
+            case CUI3D_CORE_HIT_SIDEBAR_NAV:          hk = HitKind::MinimalSidebarNav; break;
+            case CUI3D_CORE_HIT_SIDEBAR_TRIAGE:       hk = HitKind::MinimalSidebarTriage; break;
+            case CUI3D_CORE_HIT_SIDEBAR_REPO_TOGGLE:  hk = HitKind::MinimalSidebarRepoToggle; break;
+            case CUI3D_CORE_HIT_SIDEBAR_SESSION_ROW:  hk = HitKind::MinimalSidebarMockRow; break;
+            case CUI3D_CORE_HIT_SIDEBAR_THEME_CYCLE:  hk = HitKind::MinimalSidebarThemeCycle; break;
+            case CUI3D_CORE_HIT_SIDEBAR_RESIZE_SASH:  hk = HitKind::MinimalSidebarResizeSash; break;
+            default: break;
+        }
+        if (hk != HitKind::None) {
+            registerHit(hk, h.target_index, h.rect.x, h.rect.y, h.rect.z, h.rect.w, lbl, h.target_id_hash);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

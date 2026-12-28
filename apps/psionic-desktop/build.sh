@@ -59,6 +59,28 @@ clang -std=c11 -O2 -Wall -Wextra \
   -c "$repo_dir/apps/psionic-mobile/ios/zeratul-jarvis-bridge.c" \
   -o "$obj_dir/zeratul-jarvis-bridge.o"
 
+echo "==> [1.6/4] Compiling #authority Coax UI3D Desktop & Core kernel (coalesce-ui3d-desktop.coax -> C11)..."
+"$coax_bin" c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop.coax" \
+  --release --library \
+  --header "$gen_dir/coalesce_ui3d_desktop.h" \
+  > "$gen_dir/coalesce_ui3d_desktop.c"
+
+clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -ffp-contract=off -fno-fast-math \
+  -I"$gen_dir" \
+  -c "$gen_dir/coalesce_ui3d_desktop.c" \
+  -o "$obj_dir/coalesce_ui3d_desktop.o"
+
+clang -std=c11 -O2 -Wall -Wextra \
+  -DCUI3D_CORE_GENERATED_HEADER=\"coalesce_ui3d_desktop.h\" \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-core-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-core-bridge.o"
+
+clang -std=c11 -O2 -Wall -Wextra \
+  -I"$repo_dir/runtime/local/ui/ui3d" -I"$gen_dir" \
+  -c "$repo_dir/runtime/local/ui/ui3d/coalesce-ui3d-desktop-bridge.c" \
+  -o "$obj_dir/coalesce-ui3d-desktop-bridge.o"
+
 echo "==> [1.75/4] Compiling shared C11 RFC 8878 single-frame Zstd decompressor (pmc_zstd.c)..."
 clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -I"$repo_dir/apps/psionic-mobile/native-zstd" \
@@ -86,7 +108,16 @@ clang -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -c "$repo_dir/runtime/local/fenix/fenix-tassadar-bridge.c" \
   -o "$obj_dir/fenix-tassadar-bridge.o"
 
-echo "==> [2/4] Compiling PureGpuDesktopShaders.metal..."
+echo "==> [2/4] Compiling single-source Coax HUD shaders (Metal / SPIR-V / WGSL) + onboarding JPEG blit..."
+COAX="$coax_bin" bash "$repo_dir/runtime/local/ui/ui3d/shaders/compile-shaders.sh" "$gen_dir/shaders"
+for shader_name in hud_backdrop hud_slab hud_glyph; do
+  if [[ -f "$gen_dir/shaders/${shader_name}.metallib" ]]; then
+    cp "$gen_dir/shaders/${shader_name}.metallib" "$resources_dir/${shader_name}.metallib"
+  fi
+  if [[ -f "$gen_dir/shaders/${shader_name}.metal" ]]; then
+    cp "$gen_dir/shaders/${shader_name}.metal" "$resources_dir/${shader_name}.metal"
+  fi
+done
 cp "$macos_dir/Shaders/PureGpuDesktopShaders.metal" "$resources_dir/PureGpuDesktopShaders.metal"
 if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
   xcrun -sdk macosx metal -O2 -c "$macos_dir/Shaders/PureGpuDesktopShaders.metal" -o "$obj_dir/PureGpuDesktopShaders.air"
@@ -206,6 +237,7 @@ swiftc -O \
   -parse-as-library \
   -import-objc-header "$macos_dir/Bridge.h" \
   -I "$macos_dir" \
+  -I "$repo_dir/runtime/local/ui/ui3d" \
   -I "$repo_dir/apps/psionic-mobile/ios" \
   -I "$repo_dir/apps/psionic-mobile/native-zstd" \
   -I "$repo_dir/runtime/local/fenix" \
@@ -231,6 +263,9 @@ swiftc -O \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \
+  "$obj_dir/coalesce_ui3d_desktop.o" \
+  "$obj_dir/coalesce-ui3d-core-bridge.o" \
+  "$obj_dir/coalesce-ui3d-desktop-bridge.o" \
   "$obj_dir/zeratul_workbench_3d.o" \
   "$obj_dir/zeratul-jarvis-bridge.o" \
   "$obj_dir/pmc_zstd.o" \

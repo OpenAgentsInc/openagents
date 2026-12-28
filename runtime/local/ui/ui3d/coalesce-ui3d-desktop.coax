@@ -1,0 +1,386 @@
+// Wave C10 (#15116): Single-source Coax UI3D Desktop Library.
+// Loads Wave C8 Core (`coalesce-ui3d-core.coax`) + Wave C10 Desktop UI modules
+// (`sidebar.coax`, `activity_tree.coax`, `composer_chrome.coax`) and exports all
+// `#export_c` symbols into one C11 static library shared by macOS Swift & Linux C++.
+
+#load "coalesce-ui3d-core.coax";
+#load "sidebar.coax";
+#load "activity_tree.coax";
+#load "composer_chrome.coax";
+#authority;
+#run_steps 100000000;
+
+cui3d_desktop_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.ui3d-desktop.v1";
+}
+
+// ---- Token, Corner & Motion Entrypoints ----
+
+cui3d_desktop_palette :: (theme_code: u32) -> Ui3dPalette #export_c #pure {
+  return ui3d_palette_for_theme(theme_code);
+}
+
+cui3d_desktop_with_alpha :: (c: V4, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_with_alpha(c, alpha);
+}
+
+cui3d_desktop_syntax_color :: (kind: u32, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_syntax_color(kind, alpha);
+}
+
+cui3d_desktop_urgency_color :: (urgency: u32, alpha: f32) -> V4 #export_c #pure {
+  return ui3d_urgency_color(urgency, alpha);
+}
+
+cui3d_desktop_control_nest :: (outer_radius_pt: f32, inset_pt: f32, border_pt: f32) -> f32 #export_c #pure {
+  return control_nest(outer_radius_pt, inset_pt, border_pt);
+}
+
+cui3d_desktop_motion_exp_step :: (cur: f32, target: f32, rate: f32, dt: f32, reduced_motion: u32) -> f32 #export_c #pure {
+  return motion_exp_step(cur, target, rate, dt, reduced_motion);
+}
+
+// ---- Sidebar State, Geometry & Zero-Alloc Emitters ----
+
+cui3d_desktop_sidebar_matches_triage :: (triage_filter: u32, urgency: u32) -> u32 #export_c #pure {
+  return cui3d_sidebar_matches_triage(triage_filter, urgency);
+}
+
+cui3d_desktop_sidebar_clamp_width :: (raw_w_pt: f32, viewport_w_pt: f32, is_drag: u32) -> f32 #export_c #pure {
+  return cui3d_sidebar_clamp_width(raw_w_pt, viewport_w_pt, is_drag);
+}
+
+cui3d_desktop_sidebar_resize_from_pointer :: (pointer_x_pt: f32, viewport_w_pt: f32) -> f32 #export_c #pure {
+  return cui3d_sidebar_resize_from_pointer(pointer_x_pt, viewport_w_pt);
+}
+
+cui3d_desktop_sidebar_drawer_width :: (viewport_w_pt: f32) -> f32 #export_c #pure {
+  return cui3d_sidebar_drawer_width(viewport_w_pt);
+}
+
+cui3d_desktop_sidebar_open_step :: (open_anim: f32, is_open: u32, width_pt: f32, dt: f32, reduced_motion: u32) -> f32 #export_c #pure {
+  return cui3d_sidebar_open_step(open_anim, is_open, width_pt, dt, reduced_motion);
+}
+
+cui3d_desktop_sidebar_repo_fold_step :: (expand_anim: f32, is_collapsed: u32, dt: f32, reduced_motion: u32) -> f32 #export_c #pure {
+  return cui3d_sidebar_repo_fold_step(expand_anim, is_collapsed, dt, reduced_motion);
+}
+
+cui3d_desktop_sidebar_outer_width :: (width_pt: f32, open_anim: f32, viewport_w_pt: f32) -> f32 #export_c #pure {
+  return cui3d_sidebar_outer_width(width_pt, open_anim, viewport_w_pt);
+}
+
+cui3d_desktop_sidebar_canvas_col :: (width_pt: f32, open_anim: f32, viewport_w_pt: f32, max_col_w_pt: f32) -> Ui3dCanvasColumn #export_c #pure {
+  return cui3d_sidebar_canvas_col(width_pt, open_anim, viewport_w_pt, max_col_w_pt);
+}
+
+cui3d_desktop_sidebar_layout :: (width_pt: f32, open_anim: f32, vw: f32, vh: f32, top_h: f32, fade_a: f32) -> Ui3dSidebarMetrics #export_c #pure {
+  return cui3d_sidebar_layout(width_pt, open_anim, vw, vh, top_h, fade_a);
+}
+
+cui3d_desktop_sidebar_emit_chrome :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  full_clip: V4
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sidebar_emit_chrome(cur, hdr, slabs, m, pal, full_clip);
+}
+
+cui3d_desktop_sidebar_emit_nav_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  nav_index: s32,
+  icon_id: f32,
+  active: u32,
+  hovered: u32,
+  is_dirty_badge: u32,
+  badge_w_pt: f32,
+  label: [] const u8,
+  badge: [] const u8
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sidebar_emit_nav_row(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, vw, cur_y, nav_index, icon_id, active, hovered, is_dirty_badge, badge_w_pt, label, badge
+  );
+}
+
+cui3d_desktop_sidebar_emit_triage_bar :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  cur_y: f32,
+  selected_filter: u32,
+  hovered_filter: s32,
+  lbl0: [] const u8,
+  w0_pt: f32,
+  lbl1: [] const u8,
+  w1_pt: f32,
+  lbl2: [] const u8,
+  w2_pt: f32
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sidebar_emit_triage_bar(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, vw, cur_y, selected_filter, hovered_filter, lbl0, w0_pt, lbl1, w1_pt, lbl2, w2_pt
+  );
+}
+
+cui3d_desktop_sidebar_emit_repo_header :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  content_y: f32,
+  repo_index: s32,
+  repo_id_hash: u64,
+  expand_anim: f32,
+  hovered: u32,
+  branch_w_pt: f32,
+  repo_title: [] const u8,
+  branch: [] const u8
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sidebar_emit_repo_header(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, vw, content_y, repo_index, repo_id_hash, expand_anim, hovered, branch_w_pt, repo_title, branch
+  );
+}
+
+cui3d_desktop_sidebar_emit_session_row :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  group_clip: V4,
+  group_bottom: f32,
+  ry: f32,
+  session_index: s32,
+  session_id_hash: u64,
+  urgency: u32,
+  selected: u32,
+  hovered: u32,
+  expand_anim: f32,
+  badge_w_pt: f32,
+  title: [] const u8,
+  subtitle: [] const u8,
+  badge: [] const u8
+) -> f32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return cui3d_sidebar_emit_session_row(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, group_clip, group_bottom, ry, session_index, session_id_hash,
+    urgency, selected, hovered, expand_anim, badge_w_pt, title, subtitle, badge
+  );
+}
+
+cui3d_desktop_sidebar_emit_footer_and_sash :: (
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  m: Ui3dSidebarMetrics,
+  pal: Ui3dPalette,
+  vw: f32,
+  full_clip: V4,
+  scroll_y: f32,
+  max_scroll_y: f32,
+  total_content_h: f32,
+  stack_state: u32,
+  theme_hovered: u32,
+  sash_active: u32,
+  theme_w_pt: f32,
+  stack_title: [] const u8,
+  perm_sub: [] const u8,
+  theme_label: [] const u8
+) #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  cui3d_sidebar_emit_footer_and_sash(
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf,
+    m, pal, vw, full_clip, scroll_y, max_scroll_y, total_content_h,
+    stack_state, theme_hovered, sash_active, theme_w_pt, stack_title, perm_sub, theme_label
+  );
+}
+
+// ---- Activity Tree Entrypoints ----
+
+cui3d_desktop_activity_fold_step :: (cur_anim: f32, is_open: u32, dt: f32, reduced_motion: u32) -> f32 #export_c #pure {
+  return cui3d_activity_fold_step(cur_anim, is_open, dt, reduced_motion);
+}
+
+cui3d_desktop_activity_connector_mode :: (is_thinking: u32, row_index: s32, last_branch_row_idx: s32) -> u32 #export_c #pure {
+  return cui3d_activity_connector_mode(is_thinking, row_index, last_branch_row_idx);
+}
+
+cui3d_desktop_activity_thought_viewport :: (line_count: u32, is_running: u32, expand_anim: f32) -> V4 #export_c #pure {
+  return cui3d_activity_thought_viewport(line_count, is_running, expand_anim);
+}
+
+cui3d_desktop_activity_tool_row_height :: (detail_line_count: u32, has_footer: u32, expand_anim: f32) -> f32 #export_c #pure {
+  return cui3d_activity_tool_row_height(detail_line_count, has_footer, expand_anim);
+}
+
+cui3d_desktop_activity_inner_tail_sync :: (cur_scroll: f32, max_scroll: f32, is_following_tail: u32, reduced_motion: u32) -> f32 #export_c #pure {
+  return cui3d_activity_inner_tail_sync(cur_scroll, max_scroll, is_following_tail, reduced_motion);
+}
+
+cui3d_desktop_activity_inner_scroll_step :: (
+  inner_scroll: f32,
+  inner_max: f32,
+  inner_was_following: u32,
+  outer_scroll: f32,
+  outer_max: f32,
+  outer_was_following: u32,
+  delta_y_pt: f32
+) -> Ui3dInnerScrollResult #export_c #pure {
+  return cui3d_activity_inner_scroll_step(
+    inner_scroll, inner_max, inner_was_following, outer_scroll, outer_max, outer_was_following, delta_y_pt
+  );
+}
+
+// ---- Composer & Onboarding Entrypoints ----
+
+cui3d_desktop_composer_height_step :: (
+  cur_h_pt: f32,
+  col_w_pt: f32,
+  draft_w_pt: f32,
+  has_newline: u32,
+  has_approval: u32,
+  reduced_motion: u32
+) -> Ui3dComposerStepResult #export_c #pure {
+  return cui3d_composer_height_step(cur_h_pt, col_w_pt, draft_w_pt, has_newline, has_approval, reduced_motion);
+}
+
+cui3d_desktop_compute_active_popover_top_y :: (
+  vh_pt: f32,
+  drag_bar_h_pt: f32,
+  composer_h_pt: f32,
+  popover_kind: u32,
+  tbench_task_count: u32,
+  repo_has_dirty: u32
+) -> f32 #export_c #pure {
+  return cui3d_compute_active_popover_top_y(vh_pt, drag_bar_h_pt, composer_h_pt, popover_kind, tbench_task_count, repo_has_dirty);
+}
+
+cui3d_desktop_composer_stream_clip_bottom :: (
+  stream_top_pt: f32,
+  stream_bottom_pt: f32,
+  popover_top_y_pt: f32
+) -> f32 #export_c #pure {
+  return cui3d_composer_stream_clip_bottom(stream_top_pt, stream_bottom_pt, popover_top_y_pt);
+}
+
+cui3d_desktop_composer_airlock_rect :: (
+  col_x: f32,
+  col_w: f32,
+  pill_y: f32,
+  pill_h: f32,
+  approval_head_h: f32,
+  wants_expanded: u32,
+  focused: u32,
+  editor_h: f32
+) -> InputAirlockRect #export_c #pure {
+  return cui3d_composer_airlock_rect(col_x, col_w, pill_y, pill_h, approval_head_h, wants_expanded, focused, editor_h);
+}
+
+cui3d_desktop_onboarding_pop_step :: (
+  check_pop_anim: f32,
+  check_pop_vel: f32,
+  highlight_anim: f32,
+  phase_status: u32,
+  dt: f32,
+  reduced_motion: u32
+) -> Ui3dOnboardingPopResult #export_c #pure {
+  return cui3d_onboarding_pop_step(check_pop_anim, check_pop_vel, highlight_anim, phase_status, dt, reduced_motion);
+}
+
+cui3d_desktop_onboarding_progress_fraction :: (done_count: u32, loading_count: u32, total_phases: u32) -> f32 #export_c #pure {
+  return cui3d_onboarding_progress_fraction(done_count, loading_count, total_phases);
+}
+
+#test "coalesce-ui3d-desktop C11 entrypoints execute end-to-end with zero heap allocations" #budget(heap_allocs = 0) {
+  #assert cui3d_desktop_schema_id() == "oa.coalesce.ui3d-desktop.v1";
+
+  pal := cui3d_desktop_palette(UI3D_THEME_PSIONIC_UNN);
+  #assert cui3d_desktop_with_alpha(pal.accent, 0.5).w == 0.5;
+  #assert cui3d_desktop_syntax_color(UI3D_SYN_STRING, 1.0).x == 0.525;
+  #assert cui3d_desktop_urgency_color(UI3D_URGENCY_REVIEW, 1.0).x == 0.898;
+  #assert cui3d_desktop_control_nest(12.0, 2.0, 1.0) == 9.0;
+  #assert cui3d_desktop_motion_exp_step(0.0, 1.0, 18.0, 0.016, 1) == 1.0;
+
+  #assert cui3d_desktop_sidebar_matches_triage(UI3D_SIDEBAR_TRIAGE_ACTIVE, UI3D_URGENCY_WORKING) == 1;
+  #assert cui3d_desktop_sidebar_clamp_width(256.0, 1280.0, 0) == 256.0;
+  #assert cui3d_desktop_sidebar_resize_from_pointer(288.0, 1280.0) == 280.0;
+  #assert cui3d_desktop_sidebar_drawer_width(390.0) > 300.0;
+  #assert cui3d_desktop_sidebar_open_step(0.0, 1, 256.0, 0.016, 1) == 1.0;
+  #assert cui3d_desktop_sidebar_repo_fold_step(1.0, 1, 0.016, 1) == 0.0;
+  #assert cui3d_desktop_sidebar_outer_width(256.0, 1.0, 1280.0) == 264.0;
+  col := cui3d_desktop_sidebar_canvas_col(256.0, 1.0, 1280.0, 740.0);
+  #assert col.col_w == 740.0 && col.col_x == 402.0;
+
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [32]Ui3dInstance;
+  runs: [16]Ui3dTextRun;
+  hits: [12]Ui3dHitRect;
+  a11y: [12]A11yNodeRect;
+  utf8: [256]u8;
+  cui3d_core_frame_begin(cur[..], hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  m := cui3d_desktop_sidebar_layout(256.0, 1.0, 1280.0, 840.0, 38.0, 1.0);
+  full_clip := v4(0.0, 0.0, 1280.0, 840.0);
+  y := cui3d_desktop_sidebar_emit_chrome(cur[..], hdr[..], slabs[..], m, pal, full_clip);
+  lbl := [3]u8.['N', 'e', 'w'];
+  y = cui3d_desktop_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 0, UI3D_ICON_PLUS, 0, 0, 0, 0.0, lbl[..], lbl[0..<0]);
+  y = cui3d_desktop_sidebar_emit_triage_bar(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 0, -1, lbl[..], 20.0, lbl[..], 20.0, lbl[..], 20.0);
+  y = cui3d_desktop_sidebar_emit_repo_header(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, m.list_top, 0, 1, 1.0, 0, 20.0, lbl[..], lbl[..]);
+  _ := cui3d_desktop_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, full_clip, m.list_bottom, y, -1, 2, UI3D_URGENCY_WORKING, 1, 0, 1.0, 20.0, lbl[..], lbl[..], lbl[..]);
+  cui3d_desktop_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 0.0, 0.0, 100.0, 0, 0, 0, 30.0, lbl[..], lbl[..], lbl[..]);
+  #assert cur[0].slab_count > 5 && cur[0].hit_count >= 7;
+
+  #assert cui3d_desktop_activity_fold_step(0.0, 1, 0.016, 1) == 1.0;
+  #assert cui3d_desktop_activity_connector_mode(0, 0, 1) == UI3D_TREE_CONN_T_BRANCH;
+  #assert cui3d_desktop_activity_thought_viewport(6, 1, 0.0).x == 97.5;
+  #assert cui3d_desktop_activity_tool_row_height(4, 0, 0.0) == 28.0;
+  #assert cui3d_desktop_activity_inner_tail_sync(0.0, 100.0, 1, 1) == 100.0;
+  isc := cui3d_desktop_activity_inner_scroll_step(50.0, 100.0, 1, 0.0, 200.0, 1, 20.0);
+  #assert isc.consumed_by_inner == 1 && isc.inner_scroll == 30.0;
+
+  cs := cui3d_desktop_composer_height_step(0.0, 740.0, 20.0, 0, 0, 0);
+  #assert cs.composer_h_pt == 49.0;
+  py := cui3d_desktop_compute_active_popover_top_y(840.0, 38.0, 49.0, UI3D_COMPOSER_POPOVER_ADD, 0, 0);
+  #assert py == 629.0;
+  #assert cui3d_desktop_composer_stream_clip_bottom(48.0, 720.0, py) == 623.0;
+  ar := cui3d_desktop_composer_airlock_rect(270.0, 740.0, 745.0, 49.0, 0.0, 0, 1, 22.0);
+  #assert ar.x_pt == 316.0;
+  op := cui3d_desktop_onboarding_pop_step(0.0, 4.2, 0.0, UI3D_ONBOARDING_DONE, 0.016, 1);
+  #assert op.check_pop_anim == 1.0;
+  #assert cui3d_desktop_onboarding_progress_fraction(6, 0, 6) == 1.0;
+}
