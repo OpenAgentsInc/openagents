@@ -24,7 +24,6 @@ import type {
   UpdateTeamRequest,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import type { ConvexAdminError } from "../ConvexAdminClient.ts"
 
 export const normalizeGlobs = (globs: ReadonlyArray<string>): Array<string> =>
   globs.map((g) => g.trim()).filter((g) => g.length > 0)
@@ -93,7 +92,7 @@ export interface PublicProjectProjection {
 }
 
 export interface TeamProjectStoreApi {
-  readonly mode: "convex" | "memory"
+  readonly mode: "effuse_db" | "convex" | "memory"
   readonly listTeams: (
     accountId: string,
     email?: string | undefined
@@ -350,7 +349,10 @@ export const mapConvexProjectDoc = (doc: ConvexProjectDoc): ProjectRecord => {
   }
 }
 
-export const mapConvexError = (err: ConvexAdminError): TeamProjectStoreError => {
+export const mapStoreBackendError = (err: {
+  readonly status?: number | undefined
+  readonly message: string
+}): TeamProjectStoreError => {
   const msg = err.message
   if (
     msg.includes("AccessDenied") ||
@@ -366,5 +368,5 @@ export const mapConvexError = (err: ConvexAdminError): TeamProjectStoreError => 
   if (msg.includes("InvalidTeamError") || msg.includes("InvalidProjectError")) {
     return new TeamProjectStoreError(msg, 400)
   }
-  return new TeamProjectStoreError(msg, err.status)
+  return new TeamProjectStoreError(msg, err.status ?? 500)
 }

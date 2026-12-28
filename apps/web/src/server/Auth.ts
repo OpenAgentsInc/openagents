@@ -1,4 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import {
+  Db,
+  type DbApi,
+  type PreUpgradeMiddleware,
+  type PreUpgradeRequest
+} from "@openagentsinc/effuse/server"
 import { Cache, Clock, Context, Data, Duration, Effect, Layer } from "effect"
 import {
   pubkeyHexToNpub,
@@ -17,6 +23,88 @@ import {
   resolveMcpSigningSecret,
   verifyMcpAccessToken
 } from "./crypto/McpTokenCodec.ts"
+import {
+  makeD1AuthRepository,
+  makeLazySqliteMemoryDb,
+  resolveD1DbRuntimeFromEnv
+} from "./domains/d1-accounts-billing/index.ts"
+
+export interface SessionRevocationStoreApi {
+  readonly mode: "effuse_db" | "memory"
+  readonly isSessionRevoked: (
+    sessionId: string,
+    nowMs?: number | undefined
+  ) => Effect.Effect<boolean, AuthError>
+  readonly revokeSession: (input: {
+    readonly sid: string
+    readonly accountId: string
+    readonly revokedAtMs?: number | undefined
+    readonly reason?: string | undefined
+    readonly expiresAtMs?: number | undefined
+  }) => Effect.Effect<{ readonly ok: true; readonly alreadyRevoked: boolean }, AuthError>
+}
+
+export class SessionRevocationStore extends Context.Service<
+  SessionRevocationStore,
+  SessionRevocationStoreApi
+>()("openagents/SessionRevocationStore") {
+  static readonly makeEffuseDb = (options: {
+    readonly db: DbApi
+    readonly mode?: "effuse_db" | "memory" | undefined
+    readonly now?: (() => number) | undefined
+  }): SessionRevocationStoreApi => {
+    const repo = makeD1AuthRepository({ db: options.db, now: options.now })
+    return SessionRevocationStore.of({
+      mode: options.mode ?? "effuse_db",
+      isSessionRevoked: (sid, nowMs) =>
+        repo
+          .isSessionRevoked(sid, nowMs)
+          .pipe(
+            Effect.mapError((err) => new AuthError(`Session revocation lookup failed: ${err.message}`, 500))
+          ),
+      revokeSession: (input) =>
+        repo
+          .revokeSession(input)
+          .pipe(
+            Effect.mapError((err) => new AuthError(`Session revocation write failed: ${err.message}`, 500))
+          )
+    })
+  }
+
+  static readonly makeMemory = (options?: {
+    readonly now?: (() => number) | undefined
+  }): SessionRevocationStoreApi =>
+    SessionRevocationStore.makeEffuseDb({
+      db: makeLazySqliteMemoryDb(),
+      mode: "memory",
+      now: options?.now
+    })
+
+  static readonly layerMemory = Layer.sync(SessionRevocationStore, () =>
+    SessionRevocationStore.makeMemory()
+  )
+
+  static readonly layerEffuseDb = Layer.effect(
+    SessionRevocationStore,
+    Effect.map(Db, (db) =>
+      SessionRevocationStore.makeEffuseDb({
+        db,
+        mode: db.dialect === "sqlite" ? "memory" : "effuse_db"
+      })
+    )
+  )
+
+  static readonly layerFromEnv: Layer.Layer<SessionRevocationStore> = Layer.effect(
+    SessionRevocationStore,
+    Effect.gen(function* () {
+      const resolved = yield* resolveD1DbRuntimeFromEnv.pipe(Effect.orDie)
+      return SessionRevocationStore.makeEffuseDb({
+        db: resolved.db,
+        mode: resolved.mode
+      })
+    })
+  )
+}
 
 export interface MeshApiKeyAuthRecord {
   readonly keyId: string
@@ -739,6 +827,8 @@ export interface AuthConfig {
   readonly apiTokens: ReadonlyMap<string, AuthPrincipal>
   readonly defaultDevAccount: string
   readonly meshApiKeyVerifier?: MeshApiKeyVerifier | undefined
+  readonly revocationStore?: SessionRevocationStoreApi | undefined
+  readonly now?: (() => number) | undefined
 }
 
 const extractPathname = (requestUrl?: string): string => {
@@ -847,7 +937,7 @@ const parseApiTokens = (raw: string | undefined): Map<string, AuthPrincipal> => 
   return map
 }
 
-export class Auth extends Context.Service<Auth, {
+export interface AuthServiceApi {
   readonly mode: "dev" | "required"
   readonly sessionSecret: string
   readonly resolveHeaders: (
@@ -859,19 +949,55 @@ export class Auth extends Context.Service<Auth, {
     headers: Readonly<Record<string, string | undefined>>,
     name: string
   ) => string | null
-}>()("openagents/Auth") {
-  static readonly make = (config: AuthConfig) => {
+  readonly isSessionRevoked?:
+    | ((sessionId: string, nowMs?: number | undefined) => Effect.Effect<boolean, AuthError>)
+    | undefined
+  readonly revokeSession?:
+    | ((
+        accountId: string,
+        sessionId: string,
+        opts?: {
+          readonly reason?: string | undefined
+          readonly revokedAtMs?: number | undefined
+          readonly expiresAtMs?: number | undefined
+        }
+      ) => Effect.Effect<{ readonly ok: true; readonly alreadyRevoked: boolean }, AuthError>)
+    | undefined
+  readonly preUpgradeMiddleware?: PreUpgradeMiddleware | undefined
+}
+
+export interface ResolvedAuthServiceApi extends AuthServiceApi {
+  readonly isSessionRevoked: (
+    sessionId: string,
+    nowMs?: number | undefined
+  ) => Effect.Effect<boolean, AuthError>
+  readonly revokeSession: (
+    accountId: string,
+    sessionId: string,
+    opts?: {
+      readonly reason?: string | undefined
+      readonly revokedAtMs?: number | undefined
+      readonly expiresAtMs?: number | undefined
+    }
+  ) => Effect.Effect<{ readonly ok: true; readonly alreadyRevoked: boolean }, AuthError>
+  readonly preUpgradeMiddleware: PreUpgradeMiddleware
+}
+
+export class Auth extends Context.Service<Auth, AuthServiceApi>()("openagents/Auth") {
+  static readonly make = (config: AuthConfig): AuthServiceApi => {
     const nip98ReplayCache = new Nip98ReplayCache()
-    return Auth.of({
-      mode: config.mode,
-      sessionSecret: config.sessionSecret,
-      readCookie: (headers, name) => extractCookie(headers["cookie"], name),
-      resolveHeaders: (headers, method, requestUrl) =>
-        Effect.gen(function*() {
+    const revocationStore = config.revocationStore
+
+    const resolveHeaders = (
+      headers: Readonly<Record<string, string | undefined>>,
+      method: string,
+      requestUrl?: string | undefined
+    ): Effect.Effect<AuthPrincipal, AuthError> =>
+      Effect.gen(function* () {
           // 1. Signed HttpOnly session cookie
           const cookieToken = extractCookie(headers["cookie"], SESSION_COOKIE_NAME)
           if (cookieToken && config.sessionSecret.length > 0) {
-            const verified = verifySessionToken(cookieToken, config.sessionSecret)
+            const verified = verifySessionToken(cookieToken, config.sessionSecret, config.now?.())
             if (verified !== null) return verified
           }
 
@@ -988,7 +1114,7 @@ export class Auth extends Context.Service<Auth, {
               }
             }
             if (config.sessionSecret.length > 0) {
-              const verified = verifySessionToken(rawToken, config.sessionSecret)
+              const verified = verifySessionToken(rawToken, config.sessionSecret, config.now?.())
               if (verified !== null) {
                 return { ...verified, authMethod: "bearer" as const }
               }
@@ -1058,14 +1184,82 @@ export class Auth extends Context.Service<Auth, {
 
           return null
         }).pipe(
-          Effect.flatMap((principal) =>
-            principal !== null
-              ? Effect.succeed(principal)
-              : Effect.fail(new AuthError("Authentication required", 401))
-          )
+          Effect.flatMap((principal) => {
+            if (principal === null) {
+              return Effect.fail(new AuthError("Authentication required", 401))
+            }
+            if (principal.authMethod === "dev_local" || !revocationStore) {
+              return Effect.succeed(principal)
+            }
+            const sid = resolvePrincipalSessionId(principal)
+            return revocationStore.isSessionRevoked(sid, config.now?.()).pipe(
+              Effect.flatMap((revoked) =>
+                revoked
+                  ? Effect.fail(new AuthError("Session has been revoked.", 401))
+                  : Effect.succeed(principal)
+              )
+            )
+          })
         )
-    })
+
+    const preUpgradeMiddleware: PreUpgradeMiddleware = (req: PreUpgradeRequest) =>
+      resolveHeaders(req.headers, "GET", req.path).pipe(
+        Effect.map((principal) => ({
+          allow: true as const,
+          actor: {
+            id: principal.accountId,
+            roles: [principal.kind]
+          },
+          ...(req.clientIp !== undefined ? { clientIp: req.clientIp } : {}),
+          metadata: {
+            principal,
+            sessionId: resolvePrincipalSessionId(principal)
+          }
+        })),
+        Effect.catch((err) =>
+          Effect.succeed({
+            allow: false as const,
+            status: (err.status === 403 ? 403 : 401) as 401 | 403,
+            reason: err.message
+          })
+        )
+      )
+
+    return {
+      mode: config.mode,
+      sessionSecret: config.sessionSecret,
+      readCookie: (headers, name) => extractCookie(headers["cookie"], name),
+      resolveHeaders,
+      isSessionRevoked: (sessionId, nowMs) =>
+        revocationStore ? revocationStore.isSessionRevoked(sessionId, nowMs) : Effect.succeed(false),
+      revokeSession: (accountId, sessionId, opts) =>
+        revocationStore
+          ? revocationStore.revokeSession({
+              sid: sessionId,
+              accountId,
+              reason: opts?.reason,
+              revokedAtMs: opts?.revokedAtMs,
+              expiresAtMs: opts?.expiresAtMs
+            })
+          : Effect.succeed({ ok: true as const, alreadyRevoked: false }),
+      preUpgradeMiddleware
+    }
   }
+
+  static readonly makeEffuseDb = (
+    config: Omit<AuthConfig, "revocationStore"> & {
+      readonly db: DbApi
+      readonly now?: (() => number) | undefined
+    }
+  ): ResolvedAuthServiceApi =>
+    Auth.make({
+      ...config,
+      revocationStore: SessionRevocationStore.makeEffuseDb({
+        db: config.db,
+        mode: config.db.dialect === "sqlite" ? "memory" : "effuse_db",
+        now: config.now
+      })
+    }) as ResolvedAuthServiceApi
 
   static readonly resolveConfigFromEnv = (
     env: Readonly<Record<string, string | undefined>> = process.env
@@ -1098,8 +1292,40 @@ export class Auth extends Context.Service<Auth, {
     return { mode, sessionSecret, apiTokens, defaultDevAccount }
   }
 
-  static readonly layerFromEnv = Layer.sync(Auth, () =>
-    Auth.make(Auth.resolveConfigFromEnv(process.env))
+  static readonly layerEffuseDb = (
+    config: Omit<AuthConfig, "revocationStore">
+  ): Layer.Layer<Auth, never, Db> =>
+    Layer.effect(
+      Auth,
+      Effect.map(Db, (db) => Auth.makeEffuseDb({ ...config, db }))
+    )
+
+  static readonly layerFromEnv: Layer.Layer<Auth> = Layer.effect(
+    Auth,
+    Effect.gen(function* () {
+      const revStoreOpt = yield* Effect.serviceOption(SessionRevocationStore)
+      if (revStoreOpt._tag === "Some") {
+        return Auth.make({
+          ...Auth.resolveConfigFromEnv(),
+          revocationStore: revStoreOpt.value
+        })
+      }
+      const dbOpt = yield* Effect.serviceOption(Db)
+      if (dbOpt._tag === "Some") {
+        return Auth.makeEffuseDb({
+          ...Auth.resolveConfigFromEnv(),
+          db: dbOpt.value
+        })
+      }
+      const resolved = yield* resolveD1DbRuntimeFromEnv.pipe(Effect.orDie)
+      return Auth.make({
+        ...Auth.resolveConfigFromEnv(),
+        revocationStore: SessionRevocationStore.makeEffuseDb({
+          db: resolved.db,
+          mode: resolved.mode
+        })
+      })
+    })
   )
 
   static readonly layerDev = (accountId = "acct_local_dev") =>

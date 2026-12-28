@@ -1,33 +1,33 @@
-import { Context, Effect, Layer } from "effect"
 import {
-  AGENT_GITHUB_GRANT_TYPE,
-  type AccountUsageSummarySnapshot,
-  computeActiveBalanceFromRecords,
-  computeInferenceCostMicros,
-  type CreditLedgerEntrySnapshot,
-  type CreditLedgerPage,
-  evaluateGitHubAccountAge,
-  type NetworkUsageSummarySnapshot,
-  isStarterGrantType,
   parseTeamCreditAccountId,
-  resolveBillingAccountId,
-  type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
-  STARTER_CREDIT_EXPIRY_MS,
+  resolveBillingAccountId,
   STARTER_CREDIT_MICROS,
   STARTER_GRANT_TYPE,
-  STARTER_MAX_CLAIMS,
   starterGitHubGrantId,
   teamCreditAccountId,
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
-  ConvexAdminClient,
-  type ConvexAdminClientApi,
-  type ConvexAdminClientConfig,
-  resolveConvexAdminEnv
-} from "./ConvexAdminClient.ts"
+  Db,
+  type DbApi,
+  LiveQueryInvalidator,
+  type LiveQueryInvalidatorApi
+} from "@openagentsinc/effuse/server"
+import { Context, Effect, Layer } from "effect"
+import {
+  makeD1AccountsRepository,
+  makeD1CreditsRepository,
+  makeLazySqliteMemoryDb,
+  resolveD1DbRuntimeFromEnv,
+  readD1EnvConfigEffect,
+  type D1AccountsRepository,
+  type D1CreditsRepository,
+  type RefundCreditsResult,
+  type ReserveCreditsResult,
+  type SettleReservationResult
+} from "./domains/d1-accounts-billing/index.ts"
 import {
   recordCreditDebitInExplorer,
   recordCreditGrantInExplorer
@@ -36,11 +36,9 @@ import {
   ExplorerLedgerService,
   type ExplorerLedgerServiceApi
 } from "./explorer/ExplorerLedgerService.ts"
-import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 import {
   buildPublicCreditStatus,
   emptyAccountCreditSummary as emptySummary,
-  initUsageSeriesWindow,
   isHeliumFreePromoEnabled,
   resolveHeliumDailyNetworkCapMicros,
   resolveStarterMaxClaims,
@@ -77,1260 +75,298 @@ export {
   type GitHubClaimCheck,
   type GrantCreditsResult,
   type GrantTeamCreditsResult,
+  type ModelDailyNetworkSpendSnapshot,
+  type RefundCreditsResult,
+  type ReserveCreditsResult,
+  type SettleReservationResult,
   type UpdateAccountBillingProfileInput
 }
+
+export interface EffuseCreditLedgerServiceApi extends CreditLedgerServiceApi {
+  readonly reserveCredits: D1CreditsRepository["reserveCredits"]
+  readonly settleReservation: D1CreditsRepository["settleReservation"]
+  readonly refundCredits: D1CreditsRepository["refundCredits"]
+  readonly accounts: D1AccountsRepository
+}
+
+export interface CreditLedgerEffuseDbOptions {
+  readonly db: DbApi
+  readonly liveQueryInvalidator?: LiveQueryInvalidatorApi | undefined
+  readonly mode?: CreditLedgerServiceApi["mode"] | undefined
+  readonly enforceBalance?: boolean | undefined
+  readonly maxStarterClaims?: number | undefined
+  readonly requireExistingTeam?: boolean | undefined
+  readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+}
+
+const logAndRecoverDbError = <A>(
+  scope: string,
+  fallback: () => A
+) =>
+  (err: unknown): Effect.Effect<A> =>
+    Effect.sync(() => {
+      recordNonFatalError(scope, err)
+      return fallback()
+    })
 
 export class CreditLedgerService extends Context.Service<
   CreditLedgerService,
   CreditLedgerServiceApi
 >()("openagents/CreditLedgerService") {
-  static readonly makeMemory = (opts?: {
-    readonly enforceBalance?: boolean | undefined
-    readonly maxStarterClaims?: number | undefined
-    readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
-    readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
-  }): CreditLedgerServiceApi => {
-    const grantsByAccount = new Map<string, Array<RawCreditGrantRecord>>()
-    const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
-    const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
-    const ledgerByAccount = new Map<string, Array<CreditLedgerEntrySnapshot>>()
-    const profileByAccount = new Map<string, AccountBillingProfileRecord>()
-    const deductedByIdempotencyKey = new Map<string, number>()
-    const enforceBalance = opts?.enforceBalance === true
-    let ledgerSeq = 0
-    const appendLedgerEntry = (entry: Omit<CreditLedgerEntrySnapshot, "entryId"> & { readonly entryId?: string | undefined }) => {
-      const hasEntryTokens =
-        entry.inputTokens > 0 || entry.outputTokens > 0 || entry.reasoningTokens > 0
-      if (entry.amountMicros <= 0 && !hasEntryTokens) return
-      ledgerSeq += 1
-      const list = ledgerByAccount.get(entry.accountId) ?? []
-      list.push({
-        ...entry,
-        entryId:
-          entry.entryId && entry.entryId.trim().length > 0
-            ? entry.entryId.trim()
-            : `${entry.kind}:${entry.accountId}:${entry.turnId || entry.grantId || entry.reason}:${entry.createdAtMs}:${ledgerSeq}`
-      })
-      ledgerByAccount.set(entry.accountId, list)
-    }
-    const maxStarterClaims =
-      typeof opts?.maxStarterClaims === "number" &&
-      Number.isFinite(opts.maxStarterClaims) &&
-      opts.maxStarterClaims > 0
-        ? Math.trunc(opts.maxStarterClaims)
-        : STARTER_MAX_CLAIMS
+  static readonly makeEffuseDb = (
+    opts: CreditLedgerEffuseDbOptions
+  ): EffuseCreditLedgerServiceApi => {
+    const mode: CreditLedgerServiceApi["mode"] = opts.mode ?? "convex"
+    const accountsRepo = makeD1AccountsRepository({
+      db: opts.db,
+      liveQueryInvalidator: opts.liveQueryInvalidator
+    })
+    const creditsRepo = makeD1CreditsRepository({
+      db: opts.db,
+      liveQueryInvalidator: opts.liveQueryInvalidator,
+      enforceBalance: opts.enforceBalance,
+      maxStarterClaims: opts.maxStarterClaims,
+      requireExistingTeam: opts.requireExistingTeam ?? mode !== "memory"
+    })
 
-    for (const seed of opts?.initialGrants ?? []) {
-      const existing = grantsByAccount.get(seed.accountId) ?? []
-      grantsByAccount.set(seed.accountId, [...existing, seed])
-      if (seed.githubUserId.trim().length > 0) {
-        grantByGithubUserId.set(seed.githubUserId.trim(), seed)
-      }
-      const initMicros = Math.max(0, Math.trunc(seed.initialMicros))
-      if (initMicros > 0) {
-        appendLedgerEntry({
-          entryId: `grant:${seed.grantId}`,
-          accountId: seed.accountId,
-          kind: "grant",
-          deltaMicros: initMicros,
-          amountMicros: initMicros,
-          balanceAfterMicros: Math.max(0, Math.trunc(seed.remainingMicros)),
-          reason: seed.grantType,
-          model: null,
-          conversationId: null,
-          turnId: null,
-          grantId: seed.grantId,
-          stopReason: null,
-          inputTokens: 0,
-          outputTokens: 0,
-          cachedTokens: 0,
-          reasoningTokens: 0,
-          createdAtMs: seed.grantedAtMs
-        })
-      }
-    }
-
-    const countStarterClaims = (): number => {
-      let count = 0
-      for (const list of grantsByAccount.values()) {
-        for (const grant of list) {
-          if (isStarterGrantType(grant.grantType)) {
-            count += 1
-          }
-        }
-      }
-      return count
-    }
-
-    const computeSummary = (accountId: string, nowMs: number): AccountCreditSummary => {
-      const grants = grantsByAccount.get(accountId) ?? []
-      const balance = balanceByAccount.get(accountId) ?? null
-      const computed = computeActiveBalanceFromRecords({ balance, grants, nowMs })
-      const starterClaimsUsed = countStarterClaims()
-      return {
-        accountId,
-        balanceUsdMicros: computed.balanceUsdMicros,
-        starterClaimed: computed.starterGrant !== null,
-        starterGrant: computed.starterGrant,
-        starterClaimsUsed,
-        starterClaimsCap: maxStarterClaims,
-        starterCapReached: starterClaimsUsed >= maxStarterClaims,
-        nearestExpiryMs: computed.nearestExpiryMs,
-        updatedMs: computed.updatedMs
-      }
-    }
-
-    const balanceListeners = new Set<CreditBalanceChangeListener>()
-
-    const syncBalance = (accountId: string, nowMs: number) => {
-      const prev = balanceByAccount.get(accountId)?.promoMicros ?? 0
-      const summary = computeSummary(accountId, nowMs)
-      balanceByAccount.set(accountId, {
-        promoMicros: summary.balanceUsdMicros,
-        promoNearestExpiryMs: summary.nearestExpiryMs,
-        updatedMs: nowMs
-      })
-      if (prev !== summary.balanceUsdMicros) {
-        for (const listener of balanceListeners) {
-          try {
-            listener({
-              accountId,
-              prevBalanceMicros: prev,
-              nextBalanceMicros: summary.balanceUsdMicros,
-              nowMs
-            })
-          } catch (err) {
-            recordNonFatalError("CreditLedgerService", err, "balance-listener")
-          }
-        }
-      }
-      return summary
-    }
+    const loadProfileOrUndefined = (accountId: string) =>
+      accountsRepo
+        .getAccountProfile(accountId)
+        .pipe(Effect.map((p) => p ?? undefined), Effect.orElseSucceed(() => undefined))
 
     return {
-      mode: "memory",
-      subscribeBalanceChanges: (listener) => {
-        balanceListeners.add(listener)
-        return () => {
-          balanceListeners.delete(listener)
-        }
-      },
-      enforceBalance,
-      maxStarterClaims,
+      mode,
+      enforceBalance: creditsRepo.enforceBalance,
+      maxStarterClaims: creditsRepo.maxStarterClaims,
+      subscribeBalanceChanges: creditsRepo.subscribeBalanceChanges,
+      accounts: accountsRepo,
 
       getAccountSummary: (accountId, nowMs) =>
-        Effect.sync(() => computeSummary(accountId, nowMs ?? Date.now())),
+        creditsRepo
+          .getAccountSummary(accountId, nowMs)
+          .pipe(
+            Effect.catch(
+              logAndRecoverDbError("CreditLedgerService.getAccountSummary", () =>
+                emptySummary(accountId, creditsRepo.maxStarterClaims)
+              )
+            )
+          ),
 
       checkGitHubClaimed: (githubUserId) =>
-        Effect.sync(() => {
-          const clean = githubUserId.trim()
-          if (!clean) {
-            return { claimed: false, claimedByAccountId: null, githubLogin: null }
-          }
-          for (const list of grantsByAccount.values()) {
-            const match = list.find(
-              (g) => isStarterGrantType(g.grantType) && g.githubUserId === clean
+        creditsRepo
+          .checkGitHubClaimed(githubUserId)
+          .pipe(
+            Effect.catch(
+              logAndRecoverDbError("CreditLedgerService.checkGitHubClaimed", () => ({
+                claimed: false,
+                claimedByAccountId: null,
+                githubLogin: null
+              }))
             )
-            if (match) {
-              return {
-                claimed: true,
-                claimedByAccountId: match.accountId,
-                githubLogin: match.githubLogin
-              }
-            }
-          }
-          return { claimed: false, claimedByAccountId: null, githubLogin: null }
-        }),
+          ),
 
-      claimGitHubStarter: ({
-        accountId,
-        githubCreatedAtMs,
-        githubLogin,
-        githubUserId,
-        nowMs
-      }) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const cleanAccount = accountId.trim()
-          const cleanGhId = githubUserId.trim()
-          const cleanGhLogin = githubLogin.trim()
-          if (!cleanAccount || !cleanGhId) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "invalid_request",
-              message: "Authenticated account and verified GitHub identity are required.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          const acctGrants = grantsByAccount.get(cleanAccount) ?? []
-          if (acctGrants.some((g) => isStarterGrantType(g.grantType))) {
-            return {
-              ok: true,
-              alreadyClaimedBySelf: true,
-              code: "already_claimed",
-              message: "Credits have already been claimed on this account.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          for (const list of grantsByAccount.values()) {
-            if (list.some((g) => isStarterGrantType(g.grantType) && g.githubUserId === cleanGhId)) {
+      claimGitHubStarter: (input) =>
+        creditsRepo.claimGitHubStarter(input).pipe(
+          Effect.tap((res) =>
+            res.ok && !res.alreadyClaimedBySelf
+              ? loadProfileOrUndefined(input.accountId.trim()).pipe(
+                  Effect.flatMap((profile) =>
+                    recordCreditGrantInExplorer(opts.explorerLedger, {
+                      entryId: `cr_${starterGitHubGrantId(input.githubUserId.trim())}`,
+                      accountId: input.accountId.trim(),
+                      amountMicros: STARTER_CREDIT_MICROS,
+                      grantType: STARTER_GRANT_TYPE,
+                      reason: STARTER_GRANT_TYPE,
+                      nowMs: input.nowMs ?? res.status.updatedMs,
+                      profile
+                    })
+                  )
+                )
+              : Effect.void
+          ),
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              recordNonFatalError("CreditLedgerService.claimGitHubStarter", err)
               return {
                 ok: false,
                 alreadyClaimedBySelf: false,
-                code: "github_already_claimed",
-                message: "This GitHub account has already claimed its credits.",
-                status: computeSummary(cleanAccount, now)
-              }
-            }
-          }
-          const ageEval = evaluateGitHubAccountAge(githubCreatedAtMs, now)
-          if (!ageEval.eligible) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "github_account_too_new",
-              message: "GitHub account must be at least 30 days old to claim credits.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          if (countStarterClaims() >= maxStarterClaims) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "starter_credits_cap_reached",
-              message: "All starter credit spots have been claimed.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          const grantId = starterGitHubGrantId(cleanGhId)
-          const insertedGrant: RawCreditGrantRecord = {
-            grantId,
-            accountId: cleanAccount,
-            grantType: STARTER_GRANT_TYPE,
-            initialMicros: STARTER_CREDIT_MICROS,
-            remainingMicros: STARTER_CREDIT_MICROS,
-            grantedAtMs: now,
-            expiresAtMs: now + STARTER_CREDIT_EXPIRY_MS,
-            githubUserId: cleanGhId,
-            githubLogin: cleanGhLogin,
-            updatedMs: now
-          }
-          grantsByAccount.set(cleanAccount, [...acctGrants, insertedGrant])
-          grantByGithubUserId.set(cleanGhId, insertedGrant)
-          const status = syncBalance(cleanAccount, now)
-          appendLedgerEntry({
-            entryId: `cr_${grantId}`,
-            accountId: cleanAccount,
-            teamId: null,
-            actorAccountId: null,
-            kind: "grant",
-            deltaMicros: STARTER_CREDIT_MICROS,
-            amountMicros: STARTER_CREDIT_MICROS,
-            balanceAfterMicros: status.balanceUsdMicros,
-            reason: `GitHub starter credits ($10.00) for @${cleanGhLogin || cleanGhId}`,
-            model: null,
-            conversationId: null,
-            turnId: null,
-            grantId,
-            stopReason: null,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            createdAtMs: now
-          })
-          return {
-            ok: true,
-            alreadyClaimedBySelf: false,
-            status
-          }
-        }).pipe(
-          Effect.tap((res) =>
-            res.ok && !res.alreadyClaimedBySelf
-              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
-                  entryId: `cr_${starterGitHubGrantId(githubUserId.trim())}`,
-                  accountId: accountId.trim(),
-                  amountMicros: STARTER_CREDIT_MICROS,
-                  grantType: STARTER_GRANT_TYPE,
-                  reason: STARTER_GRANT_TYPE,
-                  nowMs: nowMs ?? res.status.updatedMs,
-                  profile: profileByAccount.get(accountId.trim())
-                })
-              : Effect.void
+                code: "ledger_unavailable",
+                message: err instanceof Error ? err.message : String(err),
+                status: emptySummary(input.accountId, creditsRepo.maxStarterClaims)
+              } satisfies ClaimGitHubStarterResult
+            })
           )
         ),
 
       bumpStarterCreditsTo100: (input) =>
-        Effect.succeed({
-          dryRun: input?.dryRun === true,
-          totalStarterGrants: 0,
-          upgradedCount: 0,
-          alreadyAtTargetCount: 0,
-          totalDeltaMicros: 0,
-          upgradedAccounts: []
-        }),
+        creditsRepo.bumpStarterCreditsTo100(input).pipe(
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.bumpStarterCreditsTo100", () => ({
+              dryRun: input?.dryRun === true,
+              totalStarterGrants: 0,
+              upgradedCount: 0,
+              alreadyAtTargetCount: 0,
+              totalDeltaMicros: 0,
+              upgradedAccounts: []
+            }))
+          )
+        ),
 
-      grantCredits: ({
-        accountId,
-        actorAccountId,
-        amountMicros,
-        expiresAtMs,
-        githubLogin,
-        githubUserId,
-        grantId,
-        grantType,
-        nowMs,
-        reason,
-        teamId
-      }) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const resolvedTeamId = (teamId ?? "").trim() || (parseTeamCreditAccountId(accountId) ?? "")
-          const cleanAccount =
-            resolvedTeamId.length > 0 ? teamCreditAccountId(resolvedTeamId) : accountId.trim()
-          const cleanGrantId = grantId.trim()
-          const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0
-          const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
-          const cleanType = (grantType ?? "").trim() || "manual_grant"
-          const cleanReason = (reason ?? "").trim() || cleanType
-          const cleanGithubUserId = (githubUserId ?? "").trim()
-          const cleanGithubLogin = (githubLogin ?? "").trim()
-          if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
-            return {
-              ok: false,
-              alreadyGranted: false,
-              grantId: cleanGrantId,
-              amountMicros: Math.max(0, micros),
-              expiresAtMs: Math.max(0, expiry),
-              code: "invalid_grant",
-              message: "accountId, grantId, positive amountMicros, and future expiresAtMs are required.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          if (isStarterGrantType(cleanType)) {
-            return {
-              ok: false,
-              alreadyGranted: false,
-              grantId: cleanGrantId,
-              amountMicros: micros,
-              expiresAtMs: expiry,
-              code: "reserved_grant_type",
-              message: "Starter credit grant types are disabled.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          for (const [acct, acctGrants] of grantsByAccount.entries()) {
-            const matchedGrant = acctGrants.find((g) => g.grantId === cleanGrantId)
-            if (matchedGrant) {
-              if (acct !== cleanAccount) {
-                return {
-                  ok: false,
-                  alreadyGranted: false,
-                  grantId: cleanGrantId,
-                  amountMicros: matchedGrant.initialMicros,
-                  expiresAtMs: matchedGrant.expiresAtMs,
-                  code: "grant_id_conflict",
-                  message: `grantId ${cleanGrantId} is already assigned to another account.`,
-                  status: computeSummary(cleanAccount, now)
-                }
-              }
-              return {
-                ok: true,
-                alreadyGranted: true,
-                grantId: cleanGrantId,
-                amountMicros: matchedGrant.initialMicros,
-                expiresAtMs: matchedGrant.expiresAtMs,
-                status: computeSummary(cleanAccount, now)
-              }
-            }
-            if (cleanType === AGENT_GITHUB_GRANT_TYPE && cleanGithubUserId.length > 0) {
-              const matchedGh = acctGrants.find(
-                (g) => g.grantType === AGENT_GITHUB_GRANT_TYPE && g.githubUserId === cleanGithubUserId
+      grantCredits: (input) =>
+        creditsRepo.grantCredits(input).pipe(
+          Effect.tap((res) => {
+            if (!res.ok || res.alreadyGranted || res.amountMicros <= 0) return Effect.void
+            const billingId = resolveBillingAccountId(input.accountId, input.teamId)
+            return loadProfileOrUndefined(billingId).pipe(
+              Effect.flatMap((profile) =>
+                recordCreditGrantInExplorer(opts.explorerLedger, {
+                  entryId: `cr_${res.grantId}`,
+                  accountId: billingId,
+                  amountMicros: res.amountMicros,
+                  grantType: input.grantType?.trim() || "manual_grant",
+                  reason: input.reason?.trim() || input.grantType?.trim() || "manual_grant",
+                  nowMs: input.nowMs ?? res.status.updatedMs,
+                  profile
+                })
               )
-              if (matchedGh) {
-                if (acct === cleanAccount) {
-                  return {
-                    ok: true,
-                    alreadyGranted: true,
-                    grantId: matchedGh.grantId,
-                    amountMicros: matchedGh.initialMicros,
-                    expiresAtMs: matchedGh.expiresAtMs,
-                    status: computeSummary(cleanAccount, now)
-                  }
-                }
-                return {
-                  ok: false,
-                  alreadyGranted: false,
-                  grantId: matchedGh.grantId,
-                  amountMicros: 0,
-                  expiresAtMs: matchedGh.expiresAtMs,
-                  code: "github_already_claimed",
-                  message:
-                    "This GitHub account has already claimed its $5.00 agent onboarding credit.",
-                  status: computeSummary(cleanAccount, now)
-                }
-              }
-            }
-          }
-          const existing = grantsByAccount.get(cleanAccount) ?? []
-          const insertedGrant: RawCreditGrantRecord = {
-            grantId: cleanGrantId,
-            accountId: cleanAccount,
-            ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-            grantType: cleanType,
-            initialMicros: micros,
-            remainingMicros: micros,
-            grantedAtMs: now,
-            expiresAtMs: expiry,
-            githubUserId: cleanGithubUserId,
-            githubLogin: cleanGithubLogin,
-            updatedMs: now
-          }
-          grantsByAccount.set(cleanAccount, [...existing, insertedGrant])
-          if (cleanGithubUserId.length > 0 && !grantByGithubUserId.has(cleanGithubUserId)) {
-            grantByGithubUserId.set(cleanGithubUserId, insertedGrant)
-          }
-          const status = syncBalance(cleanAccount, now)
-          const ledger = ledgerByAccount.get(cleanAccount) ?? []
-          ledger.push({
-            entryId: `cr_${cleanGrantId}`,
-            accountId: cleanAccount,
-            teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
-            actorAccountId: actorAccountId?.trim() || null,
-            kind: "grant",
-            deltaMicros: micros,
-            amountMicros: micros,
-            balanceAfterMicros: status.balanceUsdMicros,
-            reason: cleanReason,
-            model: null,
-            conversationId: null,
-            turnId: null,
-            grantId: cleanGrantId,
-            stopReason: null,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            createdAtMs: now
-          })
-          ledgerByAccount.set(cleanAccount, ledger)
-          return {
-            ok: true,
-            alreadyGranted: false,
-            grantId: cleanGrantId,
-            amountMicros: micros,
-            expiresAtMs: expiry,
-            status
-          }
-        }).pipe(
-          Effect.tap((res) =>
-            res.ok && !res.alreadyGranted && res.amountMicros > 0
-              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
-                  entryId: `cr_${res.grantId}`,
-                  accountId: resolveBillingAccountId(accountId, teamId),
-                  amountMicros: res.amountMicros,
-                  grantType: grantType?.trim() || "manual_grant",
-                  reason: reason?.trim() || grantType?.trim() || "manual_grant",
-                  nowMs: nowMs ?? res.status.updatedMs,
-                  profile: profileByAccount.get(resolveBillingAccountId(accountId, teamId))
-                })
-              : Effect.void
-          )
-        ),
-
-      grantTeamCredits: ({
-        actorAccountId,
-        amountMicros,
-        expiresAtMs,
-        grantId,
-        grantType,
-        nowMs,
-        reason,
-        teamId
-      }) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const cleanTeamId = teamId.trim()
-          const cleanAccount = cleanTeamId.length > 0 ? teamCreditAccountId(cleanTeamId) : ""
-          const cleanGrantId = grantId.trim()
-          const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0
-          const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
-          const cleanType = (grantType ?? "").trim() || "team_grant"
-          const cleanReason = (reason ?? "").trim() || cleanType
-          if (!cleanTeamId || !cleanGrantId || micros <= 0 || expiry <= now) {
-            return {
-              ok: false,
-              alreadyGranted: false,
-              teamId: cleanTeamId,
-              teamName: null,
-              grantId: cleanGrantId,
-              amountMicros: Math.max(0, micros),
-              expiresAtMs: Math.max(0, expiry),
-              code: "invalid_grant",
-              message: "teamId, grantId, positive amountMicros, and future expiresAtMs are required.",
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          const existing = grantsByAccount.get(cleanAccount) ?? []
-          if (existing.some((g) => g.grantId === cleanGrantId)) {
-            return {
-              ok: true,
-              alreadyGranted: true,
-              teamId: cleanTeamId,
-              teamName: null,
-              grantId: cleanGrantId,
-              amountMicros: micros,
-              expiresAtMs: expiry,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-          grantsByAccount.set(cleanAccount, [
-            ...existing,
-            {
-              grantId: cleanGrantId,
-              accountId: cleanAccount,
-              teamId: cleanTeamId,
-              grantType: cleanType,
-              initialMicros: micros,
-              remainingMicros: micros,
-              grantedAtMs: now,
-              expiresAtMs: expiry,
-              githubUserId: "",
-              githubLogin: "",
-              updatedMs: now
-            }
-          ])
-          const status = syncBalance(cleanAccount, now)
-          const ledger = ledgerByAccount.get(cleanAccount) ?? []
-          ledger.push({
-            entryId: `cr_${cleanGrantId}`,
-            accountId: cleanAccount,
-            teamId: cleanTeamId,
-            actorAccountId: actorAccountId?.trim() || null,
-            kind: "grant",
-            deltaMicros: micros,
-            amountMicros: micros,
-            balanceAfterMicros: status.balanceUsdMicros,
-            reason: cleanReason,
-            model: null,
-            conversationId: null,
-            turnId: null,
-            grantId: cleanGrantId,
-            stopReason: null,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            createdAtMs: now
-          })
-          ledgerByAccount.set(cleanAccount, ledger)
-          return {
-            ok: true,
-            alreadyGranted: false,
-            teamId: cleanTeamId,
-            teamName: null,
-            grantId: cleanGrantId,
-            amountMicros: micros,
-            expiresAtMs: expiry,
-            status
-          }
-        }).pipe(
-          Effect.tap((res) =>
-            res.ok && !res.alreadyGranted && res.amountMicros > 0
-              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
-                  entryId: `cr_${res.grantId}`,
-                  accountId: teamCreditAccountId(res.teamId),
-                  amountMicros: res.amountMicros,
-                  grantType: grantType?.trim() || "team_grant",
-                  reason: reason?.trim() || grantType?.trim() || "team_grant",
-                  nowMs: nowMs ?? res.status.updatedMs,
-                  profile: profileByAccount.get(teamCreditAccountId(res.teamId))
-                })
-              : Effect.void
-          )
-        ),
-
-      deduct: ({
-        accountId,
-        actorAccountId,
-        amountMicros,
-        cachedTokens,
-        conversationId,
-        idempotencyKey,
-        inputTokens,
-        model,
-        nowMs,
-        outputTokens,
-        reason,
-        reasoningTokens,
-        stopReason,
-        teamId,
-        turnId
-      }) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const resolvedTeamId = (teamId ?? "").trim() || (parseTeamCreditAccountId(accountId) ?? "")
-          const billingAccountId = resolveBillingAccountId(accountId, resolvedTeamId || undefined)
-          const cleanIdem = (idempotencyKey ?? "").trim()
-          const idemMapKey = cleanIdem.length > 0 ? `${billingAccountId}:${cleanIdem}` : ""
-          if (idemMapKey.length > 0 && deductedByIdempotencyKey.has(idemMapKey)) {
-            const status = computeSummary(billingAccountId, now)
-            return {
-              ok: true,
-              deductedMicros: 0,
-              alreadyDeducted: true,
-              balanceUsdMicros: status.balanceUsdMicros,
-              nearestExpiryMs: status.nearestExpiryMs
-            }
-          }
-          const cleanActorId =
-            actorAccountId?.trim() ||
-            (resolvedTeamId.length > 0 && parseTeamCreditAccountId(accountId) === null
-              ? accountId.trim()
-              : null)
-          const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0))
-          const list = grantsByAccount.get(billingAccountId) ?? []
-          const active = list
-            .filter((g) => now < g.expiresAtMs && g.remainingMicros > 0)
-            .sort((a, b) => a.expiresAtMs - b.expiresAtMs)
-
-          let remainingToTake = requested
-          let deducted = 0
-          const updatedMap = new Map<string, RawCreditGrantRecord>()
-
-          for (const grant of active) {
-            if (remainingToTake <= 0) break
-            const take = Math.min(grant.remainingMicros, remainingToTake)
-            if (take > 0) {
-              updatedMap.set(grant.grantId, {
-                ...grant,
-                remainingMicros: grant.remainingMicros - take,
-                updatedMs: now
-              })
-              remainingToTake -= take
-              deducted += take
-            }
-          }
-
-          if (updatedMap.size > 0) {
-            grantsByAccount.set(
-              billingAccountId,
-              list.map((g) => updatedMap.get(g.grantId) ?? g)
             )
-          }
-
-          const status = syncBalance(billingAccountId, now)
-          const safeInt = (v: number | undefined): number =>
-            typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
-          const hasTokens =
-            safeInt(inputTokens) > 0 ||
-            safeInt(outputTokens) > 0 ||
-            safeInt(reasoningTokens) > 0
-          const debitEntryId =
-            cleanIdem.length > 0
-              ? `debit:${billingAccountId}:${cleanIdem}`
-              : `debit:${billingAccountId}:${turnId || reason}:${now}:${ledgerSeq + 1}`
-          if (deducted > 0 || hasTokens) {
-            if (deducted > 0 && idemMapKey.length > 0) {
-              deductedByIdempotencyKey.set(idemMapKey, deducted)
-            }
-            appendLedgerEntry({
-              entryId: debitEntryId,
-              accountId: billingAccountId,
-              teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
-              actorAccountId: cleanActorId,
-              kind: "debit",
-              deltaMicros: -deducted,
-              amountMicros: deducted,
-              balanceAfterMicros: status.balanceUsdMicros,
-              reason,
-              model: model && model.trim().length > 0 ? model.trim() : null,
-              conversationId:
-                conversationId && conversationId.trim().length > 0 ? conversationId.trim() : null,
-              turnId:
-                turnId && turnId.trim().length > 0
-                  ? turnId.trim()
-                  : cleanIdem.length > 0
-                    ? cleanIdem
-                    : null,
-              grantId: null,
-              stopReason: stopReason && stopReason.trim().length > 0 ? stopReason.trim() : null,
-              inputTokens: safeInt(inputTokens),
-              outputTokens: safeInt(outputTokens),
-              cachedTokens: safeInt(cachedTokens),
-              reasoningTokens: safeInt(reasoningTokens),
-              createdAtMs: now
+          }),
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              recordNonFatalError("CreditLedgerService.grantCredits", err)
+              return {
+                ok: false,
+                alreadyGranted: false,
+                grantId: input.grantId,
+                amountMicros: input.amountMicros,
+                expiresAtMs: input.expiresAtMs,
+                code: "ledger_unavailable",
+                message: err instanceof Error ? err.message : String(err),
+                status: emptySummary(input.accountId, creditsRepo.maxStarterClaims)
+              } satisfies GrantCreditsResult
             })
-          }
-          return {
-            ok: true,
-            deductedMicros: deducted,
-            alreadyDeducted: false,
-            balanceUsdMicros: status.balanceUsdMicros,
-            nearestExpiryMs: status.nearestExpiryMs
-          }
-        }).pipe(
+          )
+        ),
+
+      grantTeamCredits: (input) =>
+        creditsRepo.grantTeamCredits(input).pipe(
+          Effect.tap((res) => {
+            if (!res.ok || res.alreadyGranted || res.amountMicros <= 0) return Effect.void
+            const billingId = teamCreditAccountId(res.teamId)
+            return loadProfileOrUndefined(billingId).pipe(
+              Effect.flatMap((profile) =>
+                recordCreditGrantInExplorer(opts.explorerLedger, {
+                  entryId: `cr_${res.grantId}`,
+                  accountId: billingId,
+                  amountMicros: res.amountMicros,
+                  grantType: input.grantType?.trim() || "team_grant",
+                  reason: input.reason?.trim() || input.grantType?.trim() || "team_grant",
+                  nowMs: input.nowMs ?? res.status.updatedMs,
+                  profile
+                })
+              )
+            )
+          }),
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              recordNonFatalError("CreditLedgerService.grantTeamCredits", err)
+              return {
+                ok: false,
+                alreadyGranted: false,
+                teamId: input.teamId,
+                teamName: null,
+                grantId: input.grantId,
+                amountMicros: input.amountMicros,
+                expiresAtMs: input.expiresAtMs,
+                code: "ledger_unavailable",
+                message: err instanceof Error ? err.message : String(err),
+                status: emptySummary(
+                  teamCreditAccountId(input.teamId.trim()),
+                  creditsRepo.maxStarterClaims
+                )
+              } satisfies GrantTeamCreditsResult
+            })
+          )
+        ),
+
+      deduct: (input) =>
+        creditsRepo.deduct(input).pipe(
           Effect.tap((res) => {
             if (!res.ok || res.alreadyDeducted || res.deductedMicros <= 0) return Effect.void
-            const billingId = resolveBillingAccountId(accountId, teamId)
-            const cleanKey = idempotencyKey?.trim() ?? ""
+            const resolvedTeamId =
+              (input.teamId ?? "").trim() || (parseTeamCreditAccountId(input.accountId) ?? "")
+            const billingId = resolveBillingAccountId(
+              input.accountId,
+              resolvedTeamId || undefined
+            )
+            const cleanKey = input.idempotencyKey?.trim() ?? ""
             const entryId =
               cleanKey.length > 0
                 ? `debit:${billingId}:${cleanKey}`
-                : `debit:${billingId}:${turnId || reason}:${nowMs ?? Date.now()}`
+                : `debit:${billingId}:${input.turnId || input.reason}:${input.nowMs ?? 0}`
             const safeInt = (v: number | undefined): number =>
               typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
-            return recordCreditDebitInExplorer(opts?.explorerLedger, {
-              entryId,
-              accountId: billingId,
-              amountMicros: res.deductedMicros,
-              model: model && model.trim().length > 0 ? model.trim() : null,
-              reason,
-              inputTokens: safeInt(inputTokens),
-              outputTokens: safeInt(outputTokens) + safeInt(reasoningTokens),
-              cachedTokens: safeInt(cachedTokens),
-              nowMs: nowMs ?? Date.now(),
-              profile: profileByAccount.get(billingId)
-            })
-          })
-        ),
-
-      listLedgerEntries: (accountId, listOpts) =>
-        Effect.sync(() => {
-          const cleanAccount = accountId.trim()
-          const pageSize =
-            typeof listOpts?.limit === "number" && Number.isFinite(listOpts.limit) && listOpts.limit > 0
-              ? Math.min(200, Math.max(1, Math.trunc(listOpts.limit)))
-              : 50
-          const beforeMs = listOpts?.beforeMs
-          const all = [...(ledgerByAccount.get(cleanAccount) ?? [])]
-            .filter((e) => beforeMs === undefined || e.createdAtMs < beforeMs)
-            .sort((a, b) => b.createdAtMs - a.createdAtMs)
-          const hasMore = all.length > pageSize
-          const entries = hasMore ? all.slice(0, pageSize) : all
-          const nextBeforeMs =
-            hasMore && entries.length > 0 ? entries[entries.length - 1]!.createdAtMs : null
-          return {
-            accountId: cleanAccount,
-            entries,
-            hasMore,
-            nextBeforeMs
-          }
-        }),
-
-      getUsageSummary: (accountId, nowMs, rawTimeZone) =>
-        Effect.sync(() => {
-          const cleanAccount = accountId.trim()
-          const now = nowMs ?? Date.now()
-          const {
-            keyOf,
-            todayKey,
-            monthPrefix,
-            HOUR_MS,
-            HOURLY_BUCKETS,
-            hourlyWindowStartMs,
-            hourlySeries,
-            dailyIndexByKey,
-            dailySeries
-          } = initUsageSeriesWindow(now, rawTimeZone)
-          let todayInputTokens = 0
-          let todayOutputTokens = 0
-          let todayCachedTokens = 0
-          let todayReasoningTokens = 0
-          let todayUsdMicros = 0
-          let monthUsdMicros = 0
-          let lifetimeInputTokens = 0
-          let lifetimeOutputTokens = 0
-          let lifetimeCachedTokens = 0
-          let lifetimeReasoningTokens = 0
-          let lifetimeRequests = 0
-          let lifetimeUsdMicros = 0
-          for (const entry of ledgerByAccount.get(cleanAccount) ?? []) {
-            if (entry.kind !== "debit") continue
-            const outAndReason = entry.outputTokens + entry.reasoningTokens
-            const total = entry.inputTokens + outAndReason
-            lifetimeInputTokens += entry.inputTokens
-            lifetimeOutputTokens += outAndReason
-            lifetimeCachedTokens += entry.cachedTokens
-            lifetimeReasoningTokens += entry.reasoningTokens
-            lifetimeRequests += 1
-            lifetimeUsdMicros += entry.amountMicros
-            const hourIdx = Math.floor((entry.createdAtMs - hourlyWindowStartMs) / HOUR_MS)
-            if (hourIdx >= 0 && hourIdx < HOURLY_BUCKETS) {
-              const b = hourlySeries[hourIdx]!
-              b.inputTokens += entry.inputTokens
-              b.outputTokens += outAndReason
-              b.cachedTokens += entry.cachedTokens
-              b.reasoningTokens += entry.reasoningTokens
-              b.totalTokens += total
-              b.requests += 1
-              b.usdMicros += entry.amountMicros
-            }
-            const rowDayKey = keyOf(entry.createdAtMs)
-            const dayIdx = dailyIndexByKey.get(rowDayKey)
-            if (dayIdx !== undefined) {
-              const b = dailySeries[dayIdx]!
-              b.inputTokens += entry.inputTokens
-              b.outputTokens += outAndReason
-              b.cachedTokens += entry.cachedTokens
-              b.reasoningTokens += entry.reasoningTokens
-              b.totalTokens += total
-              b.requests += 1
-              b.usdMicros += entry.amountMicros
-            }
-            if (rowDayKey.startsWith(monthPrefix)) {
-              monthUsdMicros += entry.amountMicros
-            }
-            if (rowDayKey === todayKey) {
-              todayUsdMicros += entry.amountMicros
-              todayInputTokens += entry.inputTokens
-              todayOutputTokens += outAndReason
-              todayCachedTokens += entry.cachedTokens
-              todayReasoningTokens += entry.reasoningTokens
-            }
-          }
-          return {
-            todayTokens: todayInputTokens + todayOutputTokens,
-            todayInputTokens,
-            todayOutputTokens,
-            todayCachedTokens,
-            todayReasoningTokens,
-            todayUsdMicros,
-            monthUsdMicros,
-            lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
-            lifetimeInputTokens,
-            lifetimeOutputTokens,
-            lifetimeCachedTokens,
-            lifetimeReasoningTokens,
-            lifetimeRequests,
-            lifetimeUsdMicros,
-            hourlySeries,
-            dailySeries
-          }
-        }),
-
-      getNetworkUsageSummary: (nowMs, rawTimeZone) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const {
-            keyOf,
-            todayKey,
-            monthPrefix,
-            HOUR_MS,
-            HOURLY_BUCKETS,
-            hourlyWindowStartMs,
-            hourlySeries,
-            dailyIndexByKey,
-            dailySeries
-          } = initUsageSeriesWindow(now, rawTimeZone)
-          const activeAccounts = new Set<string>()
-          let todayInputTokens = 0
-          let todayOutputTokens = 0
-          let todayCachedTokens = 0
-          let todayReasoningTokens = 0
-          let todayUsdMicros = 0
-          let monthUsdMicros = 0
-          let lifetimeInputTokens = 0
-          let lifetimeOutputTokens = 0
-          let lifetimeCachedTokens = 0
-          let lifetimeReasoningTokens = 0
-          let lifetimeRequests = 0
-          let lifetimeUsdMicros = 0
-          for (const [acct, entries] of ledgerByAccount.entries()) {
-            for (const entry of entries) {
-              if (entry.kind !== "debit") continue
-              if (acct.trim().length > 0) activeAccounts.add(acct.trim())
-              const outAndReason = entry.outputTokens + entry.reasoningTokens
-              const total = entry.inputTokens + outAndReason
-              lifetimeInputTokens += entry.inputTokens
-              lifetimeOutputTokens += outAndReason
-              lifetimeCachedTokens += entry.cachedTokens
-              lifetimeReasoningTokens += entry.reasoningTokens
-              lifetimeRequests += 1
-              lifetimeUsdMicros += entry.amountMicros
-              const hourIdx = Math.floor((entry.createdAtMs - hourlyWindowStartMs) / HOUR_MS)
-              if (hourIdx >= 0 && hourIdx < HOURLY_BUCKETS) {
-                const b = hourlySeries[hourIdx]!
-                b.inputTokens += entry.inputTokens
-                b.outputTokens += outAndReason
-                b.cachedTokens += entry.cachedTokens
-                b.reasoningTokens += entry.reasoningTokens
-                b.totalTokens += total
-                b.requests += 1
-                b.usdMicros += entry.amountMicros
-              }
-              const rowDayKey = keyOf(entry.createdAtMs)
-              const dayIdx = dailyIndexByKey.get(rowDayKey)
-              if (dayIdx !== undefined) {
-                const b = dailySeries[dayIdx]!
-                b.inputTokens += entry.inputTokens
-                b.outputTokens += outAndReason
-                b.cachedTokens += entry.cachedTokens
-                b.reasoningTokens += entry.reasoningTokens
-                b.totalTokens += total
-                b.requests += 1
-                b.usdMicros += entry.amountMicros
-              }
-              if (rowDayKey.startsWith(monthPrefix)) {
-                monthUsdMicros += entry.amountMicros
-              }
-              if (rowDayKey === todayKey) {
-                todayUsdMicros += entry.amountMicros
-                todayInputTokens += entry.inputTokens
-                todayOutputTokens += outAndReason
-                todayCachedTokens += entry.cachedTokens
-                todayReasoningTokens += entry.reasoningTokens
-              }
-            }
-          }
-          return {
-            activeAccounts: activeAccounts.size,
-            todayTokens: todayInputTokens + todayOutputTokens,
-            todayInputTokens,
-            todayOutputTokens,
-            todayCachedTokens,
-            todayReasoningTokens,
-            todayUsdMicros,
-            monthUsdMicros,
-            lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
-            lifetimeInputTokens,
-            lifetimeOutputTokens,
-            lifetimeCachedTokens,
-            lifetimeReasoningTokens,
-            lifetimeRequests,
-            lifetimeUsdMicros,
-            hourlySeries,
-            dailySeries
-          }
-        }),
-
-      getModelDailyNetworkSpend: (model, nowMs) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const dayStartMs = utcDayStartMs(now)
-          const cleanModel = model.trim().toLowerCase()
-          if (cleanModel.length === 0) {
-            return { model: cleanModel, dayStartMs, spendUsdMicros: 0, requests: 0 }
-          }
-          let spendUsdMicros = 0
-          let requests = 0
-          for (const entries of ledgerByAccount.values()) {
-            for (const entry of entries) {
-              if (entry.kind !== "debit") continue
-              if (entry.createdAtMs < dayStartMs || entry.createdAtMs >= dayStartMs + 86_400_000) {
-                continue
-              }
-              const rowModel = (entry.model ?? "").trim().toLowerCase()
-              if (rowModel !== cleanModel) continue
-              requests += 1
-              const computed = computeInferenceCostMicros({
-                model: rowModel,
-                inputTokens: entry.inputTokens,
-                outputTokens: entry.outputTokens + entry.reasoningTokens,
-                cachedInputTokens: entry.cachedTokens
-              })
-              spendUsdMicros += Math.max(computed, Math.max(0, Math.trunc(entry.amountMicros)))
-            }
-          }
-          return { model: cleanModel, dayStartMs, spendUsdMicros, requests }
-        }),
-
-      listGrants: (accountId) =>
-        Effect.sync(() =>
-          [...(grantsByAccount.get(accountId.trim()) ?? [])].sort(
-            (a, b) => b.grantedAtMs - a.grantedAtMs
-          )
-        ),
-
-      getAccountProfile: (accountId) =>
-        Effect.sync(() => profileByAccount.get(accountId.trim()) ?? null),
-
-      updateAccountProfile: (input) =>
-        Effect.sync(() => {
-          const clean = input.accountId.trim()
-          const now = input.updatedMs ?? Date.now()
-          const prev = profileByAccount.get(clean)
-          const next: AccountBillingProfileRecord = {
-            ...(prev ?? { accountId: clean, updatedMs: now }),
-            accountId: clean,
-            ...(input.email !== undefined ? { email: input.email } : {}),
-            ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
-            ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail } : {}),
-            ...(input.billingAddress !== undefined
-              ? { billingAddress: input.billingAddress }
-              : {}),
-            ...(input.stripeCustomerId !== undefined
-              ? { stripeCustomerId: input.stripeCustomerId }
-              : {}),
-            ...(input.monthlyBudgetUsdMicros !== undefined
-              ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros }
-              : {}),
-            ...(input.zdrPreferred !== undefined ? { zdrPreferred: input.zdrPreferred } : {}),
-            ...(input.encryptionTier !== undefined
-              ? { encryptionTier: input.encryptionTier }
-              : {}),
-            ...(input.offlineSyncPreference !== undefined
-              ? { offlineSyncPreference: input.offlineSyncPreference }
-              : {}),
-            ...(input.promptCacheMode !== undefined
-              ? { promptCacheMode: input.promptCacheMode }
-              : {}),
-            updatedMs: now
-          }
-          profileByAccount.set(clean, next)
-          return next
-        })
-    }
-  }
-
-  static readonly makeConvex = (
-    convex: ConvexAdminClientApi,
-    opts?: {
-      readonly enforceBalance?: boolean | undefined
-      readonly maxStarterClaims?: number | undefined
-      readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
-    }
-  ): CreditLedgerServiceApi => {
-    const maxStarterClaims =
-      typeof opts?.maxStarterClaims === "number" &&
-      Number.isFinite(opts.maxStarterClaims) &&
-      opts.maxStarterClaims > 0
-        ? Math.trunc(opts.maxStarterClaims)
-        : resolveStarterMaxClaims()
-    return {
-      mode: "convex",
-      enforceBalance: opts?.enforceBalance ?? true,
-      maxStarterClaims,
-
-      getAccountSummary: (accountId, nowMs) =>
-        convex
-          .query<AccountCreditSummary>("accounts:getCreditStatusInternal", {
-            accountId,
-            maxClaims: maxStarterClaims,
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(Effect.orElseSucceed(() => emptySummary(accountId, maxStarterClaims))),
-
-      checkGitHubClaimed: (githubUserId) =>
-        convex
-          .query<GitHubClaimCheck>("accounts:checkGitHubClaimedInternal", {
-            githubUserId
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              claimed: false,
-              claimedByAccountId: null,
-              githubLogin: null
-            }))
-          ),
-
-      claimGitHubStarter: ({
-        accountId,
-        githubCreatedAtMs,
-        githubLogin,
-        githubUserId,
-        nowMs
-      }) =>
-        convex
-          .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubStarterCreditsInternal", {
-            accountId,
-            githubUserId,
-            githubLogin,
-            githubCreatedAtMs,
-            maxClaims: maxStarterClaims,
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(
-              (): ClaimGitHubStarterResult => ({
-                ok: false,
-                alreadyClaimedBySelf: false,
-                code: "convex_error",
-                message: "Failed to persist starter credits claim.",
-                status: emptySummary(accountId, maxStarterClaims)
-              })
+            return loadProfileOrUndefined(billingId).pipe(
+              Effect.flatMap((profile) =>
+                recordCreditDebitInExplorer(opts.explorerLedger, {
+                  entryId,
+                  accountId: billingId,
+                  amountMicros: res.deductedMicros,
+                  model: input.model?.trim() || null,
+                  reason: input.reason,
+                  inputTokens: safeInt(input.inputTokens),
+                  outputTokens: safeInt(input.outputTokens) + safeInt(input.reasoningTokens),
+                  cachedTokens: safeInt(input.cachedTokens),
+                  nowMs: input.nowMs ?? 0,
+                  profile
+                })
+              )
             )
-          ),
-
-      bumpStarterCreditsTo100: (input) =>
-        Effect.succeed({
-          dryRun: input?.dryRun === true,
-          totalStarterGrants: 0,
-          upgradedCount: 0,
-          alreadyAtTargetCount: 0,
-          totalDeltaMicros: 0,
-          upgradedAccounts: []
-        }),
-
-      grantCredits: ({
-        accountId,
-        actorAccountId,
-        amountMicros,
-        expiresAtMs,
-        githubLogin,
-        githubUserId,
-        grantId,
-        grantType,
-        nowMs,
-        reason,
-        teamId
-      }) =>
-        convex
-          .mutation<GrantCreditsResult>("accounts:grantCreditsInternal", {
-            accountId,
-            grantId,
-            amountMicros: Math.max(0, Math.trunc(amountMicros)),
-            expiresAtMs: Math.trunc(expiresAtMs),
-            ...(teamId !== undefined ? { teamId } : {}),
-            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
-            ...(grantType !== undefined ? { grantType } : {}),
-            ...(reason !== undefined ? { reason } : {}),
-            ...(githubUserId !== undefined ? { githubUserId } : {}),
-            ...(githubLogin !== undefined ? { githubLogin } : {}),
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              ok: false,
-              alreadyGranted: false,
-              grantId,
-              amountMicros: Math.max(0, Math.trunc(amountMicros)),
-              expiresAtMs: Math.trunc(expiresAtMs),
-              code: "convex_error",
-              message: "Failed to persist credit grant.",
-              status: {
-                accountId,
-                balanceUsdMicros: 0,
-                starterClaimed: false,
-                starterGrant: null,
-                starterClaimsUsed: 0,
-                starterClaimsCap: maxStarterClaims,
-                starterCapReached: false,
-                nearestExpiryMs: null,
-                updatedMs: nowMs ?? Date.now()
-              }
-            }))
-          ),
-
-      grantTeamCredits: ({
-        actorAccountId,
-        amountMicros,
-        expiresAtMs,
-        grantId,
-        grantType,
-        nowMs,
-        reason,
-        teamId
-      }) =>
-        convex
-          .mutation<GrantTeamCreditsResult>("accounts:grantTeamCreditsInternal", {
-            teamId,
-            grantId,
-            amountMicros: Math.max(0, Math.trunc(amountMicros)),
-            expiresAtMs: Math.trunc(expiresAtMs),
-            ...(grantType !== undefined ? { grantType } : {}),
-            ...(reason !== undefined ? { reason } : {}),
-            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              ok: false,
-              alreadyGranted: false,
-              teamId,
-              teamName: null,
-              grantId,
-              amountMicros: Math.max(0, Math.trunc(amountMicros)),
-              expiresAtMs: Math.trunc(expiresAtMs),
-              code: "convex_error",
-              message: "Failed to persist team credit grant.",
-              status: {
-                accountId: teamCreditAccountId(teamId),
-                balanceUsdMicros: 0,
-                starterClaimed: false,
-                starterGrant: null,
-                starterClaimsUsed: 0,
-                starterClaimsCap: maxStarterClaims,
-                starterCapReached: true,
-                nearestExpiryMs: null,
-                updatedMs: nowMs ?? Date.now()
-              }
-            }))
-          ),
-
-      deduct: ({
-        accountId,
-        actorAccountId,
-        amountMicros,
-        cachedTokens,
-        conversationId,
-        idempotencyKey,
-        inputTokens,
-        model,
-        nowMs,
-        outputTokens,
-        reason,
-        reasoningTokens,
-        stopReason,
-        teamId,
-        turnId
-      }) => {
-        const effectiveTurnId = turnId ?? idempotencyKey
-        return convex
-          .mutation<DeductCreditsResult>("accounts:deductCreditsInternal", {
-            accountId,
-            amountMicros: Math.max(0, Math.trunc(amountMicros)),
-            reason,
-            ...(teamId !== undefined ? { teamId } : {}),
-            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
-            ...(nowMs !== undefined ? { nowMs } : {}),
-            ...(model !== undefined ? { model } : {}),
-            ...(conversationId !== undefined ? { conversationId } : {}),
-            ...(effectiveTurnId !== undefined ? { turnId: effectiveTurnId } : {}),
-            ...(stopReason !== undefined ? { stopReason } : {}),
-            ...(inputTokens !== undefined ? { inputTokens: Math.max(0, Math.trunc(inputTokens)) } : {}),
-            ...(outputTokens !== undefined ? { outputTokens: Math.max(0, Math.trunc(outputTokens)) } : {}),
-            ...(cachedTokens !== undefined ? { cachedTokens: Math.max(0, Math.trunc(cachedTokens)) } : {}),
-            ...(reasoningTokens !== undefined
-              ? { reasoningTokens: Math.max(0, Math.trunc(reasoningTokens)) }
-              : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
+          }),
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.deduct", () => ({
               ok: false,
               deductedMicros: 0,
               balanceUsdMicros: 0,
               nearestExpiryMs: null
             }))
           )
-      },
+        ),
+
+      reserveCredits: creditsRepo.reserveCredits,
+      settleReservation: creditsRepo.settleReservation,
+      refundCredits: creditsRepo.refundCredits,
+
+      listGrants: (accountId) =>
+        creditsRepo
+          .listGrants(accountId)
+          .pipe(
+            Effect.catch(
+              logAndRecoverDbError(
+                "CreditLedgerService.listGrants",
+                (): ReadonlyArray<RawCreditGrantRecord> => []
+              )
+            )
+          ),
 
       listLedgerEntries: (accountId, listOpts) =>
-        convex
-          .query<CreditLedgerPage>("accounts:listCreditLedgerInternal", {
-            accountId,
-            ...(listOpts?.limit !== undefined ? { limit: listOpts.limit } : {}),
-            ...(listOpts?.beforeMs !== undefined ? { beforeMs: listOpts.beforeMs } : {})
-          })
+        creditsRepo
+          .listLedgerEntries(accountId, listOpts)
           .pipe(
-            Effect.orElseSucceed(() => ({
-              accountId,
-              entries: [],
-              hasMore: false,
-              nextBeforeMs: null
-            }))
+            Effect.catch(
+              logAndRecoverDbError("CreditLedgerService.listLedgerEntries", () => ({
+                accountId: accountId.trim(),
+                entries: [],
+                hasMore: false,
+                nextBeforeMs: null
+              }))
+            )
           ),
 
       getUsageSummary: (accountId, nowMs, timeZone) =>
-        convex
-          .query<AccountUsageSummarySnapshot>("accounts:getUsageSummaryInternal", {
-            accountId,
-            ...(nowMs !== undefined ? { nowMs } : {}),
-            ...(timeZone !== undefined && timeZone.trim().length > 0 ? { timeZone } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
+        creditsRepo.getUsageSummary(accountId, nowMs, timeZone).pipe(
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.getUsageSummary", () => ({
               todayTokens: 0,
               todayInputTokens: 0,
               todayOutputTokens: 0,
@@ -1348,17 +384,13 @@ export class CreditLedgerService extends Context.Service<
               hourlySeries: [],
               dailySeries: []
             }))
-          ),
+          )
+        ),
 
       getNetworkUsageSummary: (nowMs, timeZone) =>
-        convex
-          .query<NetworkUsageSummarySnapshot>("accounts:getNetworkUsageSummaryInternal", {
-            ...(nowMs !== undefined ? { nowMs } : {}),
-            ...(timeZone !== undefined && timeZone.trim().length > 0 ? { timeZone } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              activeAccounts: 0,
+        creditsRepo.getNetworkUsageSummary(nowMs, timeZone).pipe(
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.getNetworkUsageSummary", () => ({
               todayTokens: 0,
               todayInputTokens: 0,
               todayOutputTokens: 0,
@@ -1373,81 +405,74 @@ export class CreditLedgerService extends Context.Service<
               lifetimeReasoningTokens: 0,
               lifetimeRequests: 0,
               lifetimeUsdMicros: 0,
+              activeAccounts: 0,
               hourlySeries: [],
               dailySeries: []
             }))
-          ),
+          )
+        ),
 
-      getModelDailyNetworkSpend: (model, nowMs) => {
-        const cleanModel = model.trim().toLowerCase()
-        const dayStartMs = utcDayStartMs(nowMs ?? Date.now())
-        return convex
-          .query<ModelDailyNetworkSpendSnapshot>("accounts:getModelDailyNetworkSpendInternal", {
-            model: cleanModel,
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              model: cleanModel,
-              dayStartMs,
+      getModelDailyNetworkSpend: (model, nowMs) =>
+        creditsRepo.getModelDailyNetworkSpend(model, nowMs).pipe(
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.getModelDailyNetworkSpend", () => ({
+              model: model.trim().toLowerCase(),
+              dayStartMs: utcDayStartMs(nowMs ?? Date.now()),
               spendUsdMicros: 0,
               requests: 0
             }))
           )
-      },
-
-      listGrants: (accountId) =>
-        convex
-          .query<ReadonlyArray<RawCreditGrantRecord>>("accounts:listCreditGrantsInternal", {
-            accountId
-          })
-          .pipe(Effect.orElseSucceed(() => [])),
+        ),
 
       getAccountProfile: (accountId) =>
-        convex
-          .query<AccountBillingProfileRecord | null>("accounts:getAccountProfileInternal", {
-            accountId
-          })
-          .pipe(Effect.orElseSucceed(() => null)),
+        accountsRepo
+          .getAccountProfile(accountId)
+          .pipe(
+            Effect.catch(
+              logAndRecoverDbError("CreditLedgerService.getAccountProfile", () => null)
+            )
+          ),
 
       updateAccountProfile: (input) =>
-        convex
-          .mutation<AccountBillingProfileRecord>(
-            "accounts:updateAccountBillingAndPrivacyInternal",
-            {
+        accountsRepo.updateAccountProfile(input).pipe(
+          Effect.catch(
+            logAndRecoverDbError("CreditLedgerService.updateAccountProfile", () => ({
               accountId: input.accountId,
-              ...(input.email !== undefined ? { email: input.email } : {}),
-              ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
-              ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail } : {}),
-              ...(input.billingAddress !== undefined
-                ? { billingAddress: input.billingAddress }
-                : {}),
-              ...(input.stripeCustomerId !== undefined
-                ? { stripeCustomerId: input.stripeCustomerId }
-                : {}),
-              ...(input.monthlyBudgetUsdMicros !== undefined
-                ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros }
-                : {}),
-              ...(input.zdrPreferred !== undefined ? { zdrPreferred: input.zdrPreferred } : {}),
-              ...(input.encryptionTier !== undefined
-                ? { encryptionTier: input.encryptionTier }
-                : {}),
-              ...(input.offlineSyncPreference !== undefined
-                ? { offlineSyncPreference: input.offlineSyncPreference }
-                : {}),
-              ...(input.promptCacheMode !== undefined
-                ? { promptCacheMode: input.promptCacheMode }
-                : {}),
-              ...(input.updatedMs !== undefined ? { updatedMs: input.updatedMs } : {})
-            }
-          )
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              accountId: input.accountId,
-              updatedMs: input.updatedMs ?? Date.now()
+              updatedMs: input.updatedMs ?? 0
             }))
           )
+        )
     }
+  }
+
+  static readonly makeMemory = (opts?: {
+    readonly enforceBalance?: boolean | undefined
+    readonly maxStarterClaims?: number | undefined
+    readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
+    readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+    readonly liveQueryInvalidator?: LiveQueryInvalidatorApi | undefined
+  }): EffuseCreditLedgerServiceApi => {
+    const initialGrants = opts?.initialGrants
+    const db = makeLazySqliteMemoryDb(
+      initialGrants && initialGrants.length > 0
+        ? (readyDb) =>
+            makeD1CreditsRepository({
+              db: readyDb,
+              enforceBalance: opts?.enforceBalance,
+              maxStarterClaims: opts?.maxStarterClaims,
+              requireExistingTeam: false
+            }).seedInitialGrants(initialGrants)
+        : undefined
+    )
+    return CreditLedgerService.makeEffuseDb({
+      db,
+      mode: "memory",
+      requireExistingTeam: false,
+      enforceBalance: opts?.enforceBalance,
+      maxStarterClaims: opts?.maxStarterClaims,
+      explorerLedger: opts?.explorerLedger,
+      liveQueryInvalidator: opts?.liveQueryInvalidator
+    })
   }
 
   static readonly layerMemory = (opts?: {
@@ -1458,43 +483,66 @@ export class CreditLedgerService extends Context.Service<
   }): Layer.Layer<CreditLedgerService> =>
     Layer.sync(CreditLedgerService, () => CreditLedgerService.makeMemory(opts))
 
-  static readonly layerFromConvexConfig = (
-    config: ConvexAdminClientConfig,
-    opts?: {
-      readonly enforceBalance?: boolean | undefined
-      readonly maxStarterClaims?: number | undefined
-    }
-  ): Layer.Layer<CreditLedgerService> =>
-    Layer.sync(CreditLedgerService, () =>
-      CreditLedgerService.makeConvex(ConvexAdminClient.make(config), opts)
+  static readonly layerEffuseDb = (opts?: {
+    readonly enforceBalance?: boolean | undefined
+    readonly maxStarterClaims?: number | undefined
+    readonly requireExistingTeam?: boolean | undefined
+  }): Layer.Layer<CreditLedgerService, never, Db> =>
+    Layer.effect(
+      CreditLedgerService,
+      Effect.gen(function* () {
+        const db = yield* Db
+        const invalidatorOpt = yield* Effect.serviceOption(LiveQueryInvalidator)
+        const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+        return CreditLedgerService.makeEffuseDb({
+          db,
+          mode: db.dialect === "sqlite" ? "memory" : "convex",
+          liveQueryInvalidator:
+            invalidatorOpt._tag === "Some" ? invalidatorOpt.value : undefined,
+          explorerLedger: explorerOpt._tag === "Some" ? explorerOpt.value : undefined,
+          enforceBalance: opts?.enforceBalance,
+          maxStarterClaims: opts?.maxStarterClaims,
+          requireExistingTeam: opts?.requireExistingTeam
+        })
+      })
     )
 
   static readonly layerFromEnv: Layer.Layer<CreditLedgerService> = Layer.effect(
     CreditLedgerService,
     Effect.gen(function* () {
       const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+      const invalidatorOpt = yield* Effect.serviceOption(LiveQueryInvalidator)
       const explorerLedger = explorerOpt._tag === "Some" ? explorerOpt.value : undefined
-      const procEnv = buildChildProcessEnv()
-      const env = resolveConvexAdminEnv()
-      const maxStarterClaims = resolveStarterMaxClaims(procEnv)
-      const explicitEnforce = (procEnv["OA_ENFORCE_CREDITS"] ?? "").trim().toLowerCase()
+      const liveQueryInvalidator =
+        invalidatorOpt._tag === "Some" ? invalidatorOpt.value : undefined
+
+      const envCfg = yield* readD1EnvConfigEffect.pipe(
+        Effect.orElseSucceed(() => ({
+          databaseUrl: "",
+          effectiveEnv: "development",
+          oaEnforceCredits: "",
+          oaStarterMaxClaims: ""
+        }))
+      )
+      const resolved = yield* resolveD1DbRuntimeFromEnv.pipe(Effect.orDie)
+      const maxStarterClaims = resolveStarterMaxClaims({
+        OA_STARTER_MAX_CLAIMS: envCfg.oaStarterMaxClaims
+      })
       const enforce =
-        explicitEnforce === "0" || explicitEnforce === "false"
+        envCfg.oaEnforceCredits === "0" || envCfg.oaEnforceCredits === "false"
           ? false
-          : explicitEnforce === "1" || explicitEnforce === "true"
+          : envCfg.oaEnforceCredits === "1" || envCfg.oaEnforceCredits === "true"
             ? true
-            : env !== null
-      if (env !== null) {
-        return CreditLedgerService.makeConvex(ConvexAdminClient.make(env), {
-          enforceBalance: enforce,
-          maxStarterClaims,
-          explorerLedger
-        })
-      }
-      return CreditLedgerService.makeMemory({
+            : resolved.isPersistent
+
+      return CreditLedgerService.makeEffuseDb({
+        db: resolved.db,
+        mode: resolved.mode === "memory" ? "memory" : "convex",
+        requireExistingTeam: resolved.isPersistent,
         enforceBalance: enforce,
         maxStarterClaims,
-        explorerLedger
+        explorerLedger,
+        liveQueryInvalidator
       })
     })
   )
