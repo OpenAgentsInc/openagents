@@ -17,6 +17,11 @@ import type {
   ZeratulTurnController
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import {
+  hasRawXmlToolCallSpill,
+  recoverRawXmlToolCallSpill,
+  stripRawXmlToolCallSpills
+} from "@openagentsinc/agent/psionic-engine/index.ts"
+import {
   evaluateDuplicateRoundGuard,
   userPromptRequestsDirectAction
 } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
@@ -255,7 +260,6 @@ export function completeDrivenModelRound(ctx: {
     effectiveMaxRounds,
     currentRoundSystemPrompt,
     hasRoundStreamTtsr,
-    done,
     wireTools,
     deferredCandidatePool,
     toolMap,
@@ -272,6 +276,7 @@ export function completeDrivenModelRound(ctx: {
   } = ctx
 
   return Effect.gen(function* () {
+    let done = ctx.done
     let roundWireVersion: 1 | 2 = ctx.initialRoundWireVersion
     if (!done) {
       return makeDoneStep({
@@ -413,11 +418,43 @@ export function completeDrivenModelRound(ctx: {
         .pipe(Effect.timeoutOption("1500 millis"))
       yield* ctx.roundToolRunner.stopAllTools(false)
     }
-    const admittedRoundToolCalls = filterLengthTruncatedToolCalls(
+    let admittedRoundToolCalls = filterLengthTruncatedToolCalls(
       done.toolCalls,
       done.finishReason ?? done.metrics?.stopDetail,
       done.truncated
     )
+
+    // Task-neutral post-model recovery guard for raw `<tool_call>` XML text spills emitted
+    // as plain assistant text when native tools are active (`synthesisMode === "normal"`).
+    if (
+      admittedRoundToolCalls.length === 0 &&
+      synthesisMode === "normal" &&
+      !postModelLengthTruncated &&
+      done.text.length > 0 &&
+      hasRawXmlToolCallSpill(done.text)
+    ) {
+      const allowedToolNames = new Set(wireTools.map((t) => t.name))
+      const recoveredXml = recoverRawXmlToolCallSpill({
+        text: done.text,
+        allowedToolNames
+      })
+      if (recoveredXml.recovered && recoveredXml.toolCalls.length > 0) {
+        done = {
+          ...done,
+          text: recoveredXml.cleanedText,
+          toolCalls: recoveredXml.toolCalls
+        }
+        admittedRoundToolCalls = recoveredXml.toolCalls
+        emitChat(
+          ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "zeratul:xml_guard",
+            summary: `Recovered ${recoveredXml.toolCalls.length} raw <tool_call> XML spill(s) into structured tool call(s)`,
+            latencyMs: 0,
+            fallback: false
+          })
+        )
+      }
+    }
 
     if (admittedRoundToolCalls.length === 0 || synthesisMode === "hard-none") {
       if (
@@ -461,10 +498,14 @@ export function completeDrivenModelRound(ctx: {
       }
 
       const rawFinalText = done.text.trim().length > 0 ? done.text : state.lastNonEmptyText
+      const sanitizedSpillFallback =
+        hasRawXmlToolCallSpill(rawFinalText) && stripRawXmlToolCallSpills(rawFinalText).length > 0
+          ? stripRawXmlToolCallSpills(rawFinalText)
+          : rawFinalText
       const finalText =
         roundWireVersion === 2
-          ? rawFinalText
-          : stripTrailingRepetitionLoop(sanitizeAssistantOutputText(rawFinalText))
+          ? sanitizedSpillFallback
+          : stripTrailingRepetitionLoop(sanitizeAssistantOutputText(sanitizedSpillFallback))
       const strippedReasoning =
         roundWireVersion === 2 ? done.reasoning : stripTrailingRepetitionLoop(done.reasoning)
       const cleanFinalReasoning =
@@ -627,7 +668,12 @@ export function completeDrivenModelRound(ctx: {
         emitChatEvent: emitChat
       })
       if (zeroToolRecovery) {
-        ctx.zeratulController?.memory.setPendingVerifyDirective("Invoke the required tool (`edit`, `write`, `bash`, or `read`) directly in this response instead of narrating your next step.")
+        const effectiveRecoverySynthesisMode = zeratulForcedSynthesis ? "hard-none" : synthesisMode
+        ctx.zeratulController?.memory.setPendingVerifyDirective(
+          effectiveRecoverySynthesisMode === "hard-none"
+            ? "Tools are disabled for this final synthesis round. Do NOT emit <tool_call>, <function=...>, or XML tags — write your complete, concise plain-prose final answer now using only verified observations already gathered."
+            : "Invoke the required tool (`edit`, `write`, `bash`, or `read`) directly via structured tool calling in this response instead of narrating or printing raw <tool_call> XML text."
+        )
         return zeroToolRecovery
       }
 

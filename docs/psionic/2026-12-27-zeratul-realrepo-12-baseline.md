@@ -149,3 +149,34 @@
 ### C. Remaining Gap Analysis (`29/38 = 76.3%` Sub-Checks in `m123-v2-mira.json`)
 - **Two 1-check wording misses (`audit-convex-confect` `6/7` in `69.1s`, `audit-mobile-pure-gpu` `4/5` in `90.5s`):** Both completed cleanly with `0` timeouts (`audit-mobile-pure-gpu` jumped from `0/4` timeout / `11` bash calls to `4/5` checks / `0` bash calls / `0` dupes) and missed only the exact literal `0 useQuery` / `0 WKWebView` phrasing regex.
 - **Two raw `<tool_call>` XML text spills (`audit-fenix-tassadar` `103.9s`, `fix-coax-budget-admit` `69.7s`):** Under `octasoup-v46` IQ2_XS, `fix-coax-budget-admit` identified the exact boundary fix (`if init_ms <= 0` → `if init_ms < 0` — and passed `coax test` cleanly in intermediate run `34ca25e`) but emitted an unparsed `<tool_call><function=edit>` text block instead of a structured tool call; `audit-fenix-tassadar` emitted `<tool_call><function=grep>` during the `tools: []` `hard-none` synthesis round. **Next target:** Reject raw `<tool_call>` spills even inside `hard-none` synthesis rounds (1 retry) and test `ChampSoup` (`71.2%` `orig80`) LoRA once archived on Ironwood.
+
+---
+
+## 7. Phase 1 XML Spill Guard + Mira Ironwood Champion Upgrade (`grand_octa_v58champ_60_40` + `Dragoon 2048ctx`) — NEW ALL-TIME `9/12` (`75.0%`) Record (`2026-12-27-zeratul-grand-octa-v3-mira.json`)
+
+### A. Strictly Task-Neutral Phase 1 Fixes & Mira Champion Stack
+1. **Raw `<tool_call>` XML Text Spill Recovery & `hard-none` Structural Retry (`controllerGates.ts`, `zeroToolContinuationRecovery.ts`, `sessionRoundPostModel.ts`, `toolInputRepair.ts`):** Recovers valid allowed-tool `<tool_call><function=...>...</function></tool_call>` (including trailing-truncated `</` closings and `oldText`/`newText` aliases) into native structured tool calls when `tools` are active, and triggers a bounded structural plain-prose retry (even on Wire v2 `hard-none` synthesis rounds) whenever raw `<tool_call>` XML leaks into assistant text.
+2. **Dragoon Compact Timeout (`dragoonClient.ts`):** Raised `DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS` from `350 ms` → `1,200 ms` (`maxTokens: 96`, env-configurable via `OA_DRAGOON_COMPACT_TIMEOUT_MS`).
+3. **Thelio Mira Upgraded Champions (Direct GCS → Mira, `0 B` Mac disk, `:8093` PID `1310810` unchanged before & after via `OA_PSIONIC_QWEN4_LORA`):**
+   - **PQ4A `:8093`:** `grand_octa_v58champ_60_40` (`sha256: d5d247e064d23698...`) + `DFlash2 K=7` (`gamma = 1.84 ms/tok`), with `octa_v59s08_55_45` (`403924858a2c2b57...`) also staged.
+   - **Dragoon `:8095` (`psionic-dragoon-serve` rebuilt from `OpenAgentsInc/psionic@a4f6ba34` with `DG_MAX_SEQ=2048`):** `Compact-300M v6-2048ctx` (`0fef5fe1...`, `8/10 = 80.0%` live smoke acceptance, `0` timeouts), `Apply-300M v4-2048ctx` (`b8644597...`), and `Tassadar-300M v5.1-Perfect` (`443a8ad9...`, `377 ms`, `162 tok/s`). `Zealot-PRM v4.5-True2048-LUPI` (`c43b02ca...`) staged.
+
+### B. Full `12/12` Live Before / After Delta (`$0.00` Published Vendor GA List Cost)
+
+| Metric (`RealRepo-12`, Thelio Mira RTX 4080) | v1 (`6b9cc9fdb9`) | v2 (`92de1fb8b8`, `octasoup-v46`) | **v3 (`HEAD`, `grand_octa_v58champ_60_40` + XML guard + `Dragoon 2048ctx`)** | Delta vs. v2 |
+|:---------------------------------------------|------------------:|----------------------------------:|----------------------------------------------------------------------------:|-------------:|
+| **Strict Binary Pass Rate (`12` tasks)** | `8/12` (`66.7%`) | `8/12` (`66.7%`) | **`9/12` (`75.0%`)** | **`+8.3 pp` (NEW RECORD)** |
+| **Deep Architecture Audits (`4` tasks)** | `1/4` (`25.0%`) | `1/4` (`25.0%`) | **`4/4` (`100.0%`)** | **`+75.0 pp` (ALL 4 PASS)** |
+| **Sub-Checks Passed (`38` total)** | — | `29/38` (`76.3%`) | **`35/38` (`92.1%`)** | **`+15.8 pp` (`+6` checks)** |
+| **Timeouts (`180s` cap hit)** | `2/12` | `0/12` | **`0/12`** | **`0` timeouts** |
+| **Raw `<tool_call>` XML Text Spills** | — | `2/12` | **`0/12`** | **`-100%` (`0` spills)** |
+| **Native Tool Ratio** | `0.820` | `0.904` | **`0.908`** | **`+0.4 pp` (NEW HIGH)** |
+| **Duplicate Probes Blocked** | `5` | `6` | **`6`** | `0` |
+| **Verified Tassadar Receipts (`loss_mask=0`)** | `4` | `6` | **`5`** (`3/4` pass; `credit-conservation` `4` `exec_vm` calls) | `-1` |
+| **Hallucination Contradictions** | `0` | `0` | **`0`** | `0` |
+| **Worktree Compliance** | `100%` | `100%` | **`100%`** | `100%` |
+| **Total Wall-Clock (`12` tasks)** | `921.61s` | `690.98s` | `832.98s` | `+142.0s` (full audit synthesis) |
+| **Published Vendor GA API Cost** | `$0.00` | `$0.00` | **`$0.00`** | `$0.00` |
+
+- **New Flips (`v2 -> v3`):** `audit-convex-confect` (`6/7 -> 7/7 PASS`, `82.25s`), `audit-fenix-tassadar` (`XML spill -> 8/8 PASS`, `83.73s`), and `audit-mobile-pure-gpu` (`4/5 -> 5/5 PASS`, `87.95s`).
+- **Remaining 3 Misses (`0` timeouts, `0` XML spills):** `fix-cowfs-rename-rollback` (`115.78s`, `1` edit did not clear test), `fix-coax-budget-admit` (`108.54s`, `8` reads, `0` edits), and `tassadar-credit-conservation` (`103.30s`, `4` `exec_vm` calls missing final `650` assertion). Note also an important operational catch: pinning `OA_PSIONIC_QWEN4_LORA` is required when evaluating non-default LoRAs so `ensureLocalPsionicServer` does not restart `:8093` back to `octasoup-v46`.

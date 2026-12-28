@@ -434,6 +434,60 @@ describe("Issue #14825 — Typed /server_info, /health_generate watchdog, tiered
       expect(legacyFallback.ok).toBe(true)
       expect(legacyFallback.state).toBe("healthy")
       expect(legacyFallback.supported).toBe(false)
+
+      // 6. Single-slot (:8093 --max-slots 1) occupied contention: /health_generate 504 -> /health busy => "busy" (NOT false "wedged")
+      const singleSlotOccupied = await probePsionicHealthGenerate("http://127.0.0.1:8093/v1", {
+        timeoutMs: 500,
+        fetchImpl: async (input) => {
+          if (String(input).includes("/health_generate")) {
+            return new Response(
+              JSON.stringify({ ok: false, status: "wedged", error: "gpu_queue_timeout", elapsed_ms: 500 }),
+              { status: 504, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response(
+            JSON.stringify({
+              status: "ok",
+              max_slots: 1,
+              active_slots: 1,
+              queued_requests: 1,
+              in_flight_requests: 2,
+              engine_busy: true
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+      })
+      expect(singleSlotOccupied.ok).toBe(true)
+      expect(singleSlotOccupied.state).toBe("busy")
+      expect(singleSlotOccupied.timedOut).toBe(false)
+      expect(singleSlotOccupied.queueState).toBe("single_slot_occupied")
+
+      // 7. Single-slot idle /health yet /health_generate 504 -> still genuinely "wedged"
+      const singleSlotIdleWedged = await probePsionicHealthGenerate("http://127.0.0.1:8093/v1", {
+        timeoutMs: 500,
+        fetchImpl: async (input) => {
+          if (String(input).includes("/health_generate")) {
+            return new Response(
+              JSON.stringify({ ok: false, status: "wedged", error: "gpu_queue_timeout", elapsed_ms: 500 }),
+              { status: 504, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response(
+            JSON.stringify({
+              status: "ok",
+              max_slots: 1,
+              active_slots: 0,
+              queued_requests: 0,
+              in_flight_requests: 0,
+              engine_busy: false
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+      })
+      expect(singleSlotIdleWedged.ok).toBe(false)
+      expect(singleSlotIdleWedged.state).toBe("wedged")
     })
 
     it("surfaces actionable /health_generate recovery error when a streaming turn stalls on a wedged GPU queue", async () => {

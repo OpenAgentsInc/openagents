@@ -1338,7 +1338,7 @@ async function main() {
             {
               id: `${configuredProvider.id}-0`,
               baseUrl: configuredProvider.baseUrl,
-              maxConcurrentSlots: 8
+              maxConcurrentSlots: isLoopbackEndpointString(configuredProvider.baseUrl) ? 1 : 8
             }
           ]
         : wantsOpenAgentsCloud
@@ -1403,6 +1403,19 @@ async function main() {
           }
         })()
         const liveProbed = await probePsionicServerInfo(parsedPort).catch(() => undefined)
+        const liveMaxSlots = liveProbed?.props?.maxSlots ?? liveProbed?.info?.max_slots
+        if (typeof liveMaxSlots === "number" && Number.isFinite(liveMaxSlots) && liveMaxSlots >= 1) {
+          for (const replica of inferenceReplicas) {
+            if (isLoopbackEndpointString(replica.baseUrl)) {
+              replica.maxConcurrentSlots = Math.floor(liveMaxSlots)
+            }
+          }
+          if (liveMaxSlots === 1 && opts.concurrency === 0 && opts.verbose && !opts.blind) {
+            console.error(
+              `[preflight] local :${parsedPort} reports max_slots=1 -> defaulting sweep to --concurrency 1`
+            )
+          }
+        }
         const activeLoraPath = liveProbed?.props?.activeLoraPath || pq4aSpec.loraPath
         await ensureLocalPsionicServer(
           {

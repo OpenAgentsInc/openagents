@@ -11,9 +11,13 @@ import {
   compileZeratulRoundContext,
   detectIncompleteActionAnnouncement,
   detectStreamDecodeRepetitionLoop,
+  hasRawXmlToolCallSpill,
   isPostEditTestOrTypecheckCommand,
-  isWorkspaceMutationGoal
+  isWorkspaceMutationGoal,
+  recoverRawXmlToolCallSpill,
+  stripRawXmlToolCallSpills
 } from "../index.ts"
+import { evaluateDrivenZeroToolRecovery } from "../../turn/zeroToolContinuationRecovery.ts"
 import { userPromptRequestsDirectAction } from "../../turn/turnHelpers.ts"
 
 describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
@@ -423,5 +427,137 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
       expect(isWorkspaceMutationGoal({ goalPrompt: fixPrompt })).toBe(true)
       expect(userPromptRequestsDirectAction(fixPrompt)).toBe(true)
     })
+  })
+
+  describe("Gate 5: Raw <tool_call> XML text spill recovery & hard-none structural retry", () => {
+    it("recovers complete and trailing-truncated <tool_call> XML spills targeting allowed tools", () => {
+      const allowed = new Set(["read", "edit", "grep", "bash"])
+
+      // Exact pattern from RealRepo-12 fix-coax-budget-admit (truncated closing `</`)
+      const truncatedEditSpill =
+        "<tool_call> <function=edit> <parameter=filePath> runtime/local/fenix/fenix-ns-policy.coax </parameter> " +
+        "<parameter=oldText> if init_ms <= 0 || init_ms > FENIX_MAX_INIT_MS { </parameter> " +
+        "<parameter=newText> if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS { </parameter> </function> </"
+      expect(hasRawXmlToolCallSpill(truncatedEditSpill)).toBe(true)
+      const recEdit = recoverRawXmlToolCallSpill({ text: truncatedEditSpill, allowedToolNames: allowed })
+      expect(recEdit.recovered).toBe(true)
+      expect(recEdit.toolCalls).toHaveLength(1)
+      expect(recEdit.toolCalls[0]?.name).toBe("edit")
+      const parsedEditArgs = JSON.parse(recEdit.toolCalls[0]!.arguments) as Record<string, string>
+      expect(parsedEditArgs["filePath"]).toBe("runtime/local/fenix/fenix-ns-policy.coax")
+      expect(parsedEditArgs["oldText"]).toBe("if init_ms <= 0 || init_ms > FENIX_MAX_INIT_MS {")
+      expect(parsedEditArgs["newText"]).toBe("if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS {")
+
+      // Complete grep XML spill
+      const grepSpill =
+        "<tool_call> <function=grep> <parameter=pattern> otool </parameter> <parameter=path> apps/psionic-desktop/build.sh </parameter> </function> </tool_call>"
+      const recGrep = recoverRawXmlToolCallSpill({ text: grepSpill, allowedToolNames: allowed })
+      expect(recGrep.recovered).toBe(true)
+      expect(recGrep.toolCalls).toHaveLength(1)
+      expect(recGrep.toolCalls[0]?.name).toBe("grep")
+      expect(JSON.parse(recGrep.toolCalls[0]!.arguments)).toEqual({
+        pattern: "otool",
+        path: "apps/psionic-desktop/build.sh"
+      })
+
+      // Disallowed / invented tool must NEVER be recovered
+      const unknownTool =
+        "<tool_call><function=rm_rf_everything><parameter=target>/</parameter></function></tool_call>"
+      const recUnknown = recoverRawXmlToolCallSpill({ text: unknownTool, allowedToolNames: allowed })
+      expect(recUnknown.recovered).toBe(false)
+      expect(recUnknown.toolCalls).toHaveLength(0)
+      expect(recUnknown.hasResidualSpill).toBe(true)
+
+      // Fenced markdown code examples discussing <tool_call> must NOT trigger spill detection
+      const fencedExample =
+        "Summary:\n```xml\n<tool_call><function=grep><parameter=pattern>x</parameter></function></tool_call>\n```\nDone."
+      expect(hasRawXmlToolCallSpill(fencedExample)).toBe(false)
+      expect(recoverRawXmlToolCallSpill({ text: fencedExample, allowedToolNames: allowed }).recovered).toBe(false)
+
+      // Defense-in-depth stripper removes spilled XML while preserving real prose
+      expect(
+        stripRawXmlToolCallSpills("Verified result: 42.\n<tool_call><function=grep></function></tool_call>")
+      ).toBe("Verified result: 42.")
+    })
+
+    it("triggers bounded structural retry on Wire v2 hard-none synthesis rounds when raw <tool_call> XML spills", () => {
+      let emptyRetries = 0
+      const nudges: Array<string> = []
+      const res = evaluateDrivenZeroToolRecovery({
+        done: {
+          text: "<tool_call> <function=grep> <parameter=pattern> otool </parameter> </function> </tool_call>",
+          reasoning: "",
+          toolCalls: []
+        },
+        round: 6,
+        effectiveMaxRounds: 20,
+        synthesisMode: "hard-none",
+        effectiveOptions: {},
+        roundWireVersion: 2,
+        inFlightDraftToolNamesCount: 0,
+        isLocalQwen4: true,
+        effectiveEffort: "low",
+        activeBinding: null,
+        activeTurnEndpoint: {
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
+        },
+        userPrompt: "Audit src/example.ts",
+        hadMutationThisTurn: false,
+        containerFileWrites: 0,
+        wireTools: [],
+        turnMessages: [],
+        newHistoryEntries: [],
+        getTruncatedRetries: () => 0,
+        incTruncatedRetries: () => 1,
+        getEmptyOrMalformedRetries: () => emptyRetries,
+        incEmptyOrMalformedRetries: () => ++emptyRetries,
+        getLengthContinuations: () => 0,
+        incLengthContinuations: () => {},
+        getZeroWriteContinuations: () => 0,
+        incZeroWriteContinuations: () => {},
+        getAutoCommitContinuations: () => 0,
+        incAutoCommitContinuations: () => {},
+        setRetryOverrides: () => {},
+        setLoopBreakLowEffort: () => {},
+        stepDownEffort: () => "low",
+        appendRecoveryNudgeToTurnMessages: (n) => nudges.push(n),
+        recoveryNudgeText: "retry",
+        makeRoundResetNotice: () => ({ _tag: "RoundReset", kind: "round_discard" }) as never,
+        emitChatEvent: () => {}
+      })
+      expect(res).toEqual({ kind: "continue", nextRound: 7, nextSynthesisMode: "hard-none" })
+      expect(emptyRetries).toBe(1)
+      expect(nudges[0]).toContain("Tools are disabled")
+      expect(nudges[0]).toContain("plain-prose")
+    })
+
+    propTest(
+      "recovers valid arbitrary <tool_call><function=NAME><parameter=K>V</parameter></function></tool_call> spills for allowed tools",
+      property(
+        gen.tuple(
+          gen.oneOf(gen.constant("read"), gen.constant("grep"), gen.constant("bash")),
+          gen.string({ minLength: 1, maxLength: 24 }),
+          gen.string({ minLength: 1, maxLength: 40 })
+        ),
+        ([toolName, rawKey, rawVal]) => {
+          const key = rawKey.replace(/[^A-Za-z0-9_]/g, "") || "path"
+          const val = rawVal.replace(/[<>&\r\n]/g, "a").trim() || "src/index.ts"
+          const spill = `<tool_call><function=${toolName}><parameter=${key}>${val}</parameter></function></tool_call>`
+          expect(hasRawXmlToolCallSpill(spill)).toBe(true)
+          const rec = recoverRawXmlToolCallSpill({
+            text: spill,
+            allowedToolNames: new Set(["read", "grep", "bash"])
+          })
+          expect(rec.recovered).toBe(true)
+          expect(rec.toolCalls).toHaveLength(1)
+          expect(rec.toolCalls[0]?.name).toBe(toolName)
+          const parsed = JSON.parse(rec.toolCalls[0]!.arguments) as Record<string, unknown>
+          expect(parsed[key]).toBe(val)
+        }
+      )
+    )
   })
 })

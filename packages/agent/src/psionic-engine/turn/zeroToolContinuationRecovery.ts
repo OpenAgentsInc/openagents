@@ -27,6 +27,7 @@ import {
   userPromptRequestsDirectAction,
   workspaceInstructionsRequireAutoCommitPush
 } from "./turnHelpers.ts"
+import { hasRawXmlToolCallSpill } from "../zeratul/controllerGates.ts"
 import { hasMutatingWorkspaceTools } from "./zeroCoreWireHelpers.ts"
 
 export function evaluateDrivenZeroToolRecovery(ctx: {
@@ -112,7 +113,10 @@ export function evaluateDrivenZeroToolRecovery(ctx: {
 
   const leakedInReasoning =
     ctx.roundWireVersion === 2 ? false : hasMalformedToolCallLeak(done.reasoning)
-  const leakedInText = ctx.roundWireVersion === 2 ? false : hasMalformedToolCallLeak(done.text)
+  const rawXmlSpillInText = hasRawXmlToolCallSpill(done.text)
+  const leakedInText =
+    rawXmlSpillInText ||
+    (ctx.roundWireVersion === 2 ? false : hasMalformedToolCallLeak(done.text))
   const emptyResponseRound = done.text.trim().length === 0
   const shouldRecoverEmptyOrMalformed =
     emptyResponseRound || leakedInText || (synthesisMode === "normal" && leakedInReasoning)
@@ -128,13 +132,15 @@ export function evaluateDrivenZeroToolRecovery(ctx: {
       ctx.isLocalQwen4 && emptyResponseRound && ctx.effectiveEffort === "low" ? "medium" : undefined
     ctx.setRetryOverrides(nextEff, attempt === 1 ? "escape-attractor" : "fresh-prefill")
     const recoveryNudge =
-      leakedInReasoning || leakedInText
-        ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
-        : synthesisMode === "hard-none"
-          ? "Your previous final response was empty. Provide a clear, concise final answer now using only the evidence gathered above."
-          : round === 0
-            ? "Your previous response returned no visible answer or tool call. Respond directly to the user's request now with a concise answer, or invoke the next needed tool immediately."
-            : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
+      synthesisMode === "hard-none" && rawXmlSpillInText
+        ? "Tools are disabled for this final synthesis round, and your previous response emitted raw <tool_call> XML tags instead of a final answer. Do NOT emit <tool_call>, <function=...>, or XML tags — write your complete, concise plain-prose final answer now using only the verified facts already gathered."
+        : leakedInReasoning || leakedInText
+          ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
+          : synthesisMode === "hard-none"
+            ? "Your previous final response was empty. Provide a clear, concise final answer now using only the evidence gathered above."
+            : round === 0
+              ? "Your previous response returned no visible answer or tool call. Respond directly to the user's request now with a concise answer, or invoke the next needed tool immediately."
+              : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
     ctx.appendRecoveryNudgeToTurnMessages(recoveryNudge)
     ctx.emitChatEvent(ctx.makeRoundResetNotice("round_discard"))
     return { kind: "continue", nextRound: round + 1, nextSynthesisMode: synthesisMode }

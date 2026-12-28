@@ -604,6 +604,86 @@ function clampHealthGenerateTimeoutMs(timeoutMs: number | undefined): number {
   return Math.max(100, Math.min(30_000, Math.floor(timeoutMs)))
 }
 
+export function isSingleSlotOccupiedHealthBody(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return false
+  }
+  const rec = body as Record<string, unknown>
+  if (rec["draining"] === true) {
+    return false
+  }
+  const statusOk = rec["status"] === "ok" || rec["ok"] === true
+  if (!statusOk) {
+    return false
+  }
+  const maxSlots =
+    typeof rec["max_slots"] === "number" &&
+    Number.isFinite(rec["max_slots"]) &&
+    rec["max_slots"] > 0
+      ? Math.floor(rec["max_slots"])
+      : 0
+  if (maxSlots !== 1) {
+    return false
+  }
+  const activeSlots =
+    typeof rec["active_slots"] === "number" && Number.isFinite(rec["active_slots"])
+      ? Math.max(0, Math.floor(rec["active_slots"]))
+      : 0
+  const queuedRequests =
+    typeof rec["queued_requests"] === "number" && Number.isFinite(rec["queued_requests"])
+      ? Math.max(0, Math.floor(rec["queued_requests"]))
+      : 0
+  const inFlightRequests =
+    typeof rec["in_flight_requests"] === "number" && Number.isFinite(rec["in_flight_requests"])
+      ? Math.max(0, Math.floor(rec["in_flight_requests"]))
+      : 0
+  const prefillQueueToks =
+    typeof rec["prefill_queue_toks"] === "number" && Number.isFinite(rec["prefill_queue_toks"])
+      ? Math.max(0, Math.floor(rec["prefill_queue_toks"]))
+      : 0
+  const engineBusy = rec["engine_busy"] === true || rec["busy"] === true
+  const svMuHeld = rec["sv_mu_held"] === true
+
+  return (
+    queuedRequests > 0 ||
+    inFlightRequests > maxSlots ||
+    prefillQueueToks > 0 ||
+    (activeSlots >= maxSlots && (engineBusy || svMuHeld))
+  )
+}
+
+async function probeSingleSlotOccupiedFallback(input: {
+  readonly root: string
+  readonly headers: Headers
+  readonly fetchImpl: typeof fetch
+  readonly enforceLocalOnly: boolean
+}): Promise<boolean> {
+  const healthUrl = `${input.root}/health`
+  if (
+    guardPsionicProbeUrl(healthUrl, "Psionic single-slot health contention probe", input.enforceLocalOnly) ===
+    "unsupported"
+  ) {
+    return false
+  }
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 350)
+  timer.unref?.()
+  try {
+    const res = await input.fetchImpl(healthUrl, {
+      method: "GET",
+      headers: input.headers,
+      signal: ac.signal
+    })
+    if (!res.ok) return false
+    const body = await res.json().catch(() => null)
+    return isSingleSlotOccupiedHealthBody(body)
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function buildHealthGenerateGuidance(
   state: PsionicHealthGenerateState,
   root: string,
@@ -843,7 +923,7 @@ export async function probePsionicHealthGenerate(
       return fallbackResult
     }
 
-    const result = classifyHealthGenerateOutcome({
+    let result = classifyHealthGenerateOutcome({
       root,
       httpStatus: res.status,
       bodyText,
@@ -851,6 +931,20 @@ export async function probePsionicHealthGenerate(
       timeoutMs,
       timedOut: false
     })
+    if (
+      result.state === "wedged" &&
+      (await probeSingleSlotOccupiedFallback({ root, headers, fetchImpl, enforceLocalOnly }))
+    ) {
+      result = {
+        ...result,
+        ok: true,
+        state: "busy",
+        httpStatus: 200,
+        timedOut: false,
+        queueState: "single_slot_occupied",
+        guidance: buildHealthGenerateGuidance("busy", root, timeoutMs)
+      }
+    }
     setBoundedMapEntry(
       healthGenerateCache,
       normalizePsionicProbeCacheKey(root),
@@ -865,7 +959,7 @@ export async function probePsionicHealthGenerate(
       controller.signal.aborted ||
       (err instanceof Error &&
         (err.name === "AbortError" || /aborted|timed?\s*out/i.test(err.message)))
-    const result = classifyHealthGenerateOutcome({
+    let result = classifyHealthGenerateOutcome({
       root,
       httpStatus: isAbort ? 504 : undefined,
       bodyText: "",
@@ -874,6 +968,20 @@ export async function probePsionicHealthGenerate(
       timedOut: isAbort,
       networkError: err instanceof Error ? err.message : String(err)
     })
+    if (
+      result.state === "wedged" &&
+      (await probeSingleSlotOccupiedFallback({ root, headers, fetchImpl, enforceLocalOnly }))
+    ) {
+      result = {
+        ...result,
+        ok: true,
+        state: "busy",
+        httpStatus: 200,
+        timedOut: false,
+        queueState: "single_slot_occupied",
+        guidance: buildHealthGenerateGuidance("busy", root, timeoutMs)
+      }
+    }
     setBoundedMapEntry(
       healthGenerateCache,
       normalizePsionicProbeCacheKey(root),

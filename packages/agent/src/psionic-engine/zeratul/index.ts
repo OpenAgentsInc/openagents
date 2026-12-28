@@ -181,11 +181,15 @@ export {
   NO_TOOL_INTENT_NUDGE_DIRECTIVE,
   detectIncompleteActionAnnouncement,
   detectStreamDecodeRepetitionLoop,
+  hasRawXmlToolCallSpill,
+  stripRawXmlToolCallSpills,
+  recoverRawXmlToolCallSpill,
   canonicalizeZeratulProbeSignature,
   formatDuplicateProbeBlockedMessage,
   isPostEditTestOrTypecheckCommand,
   formatVerifiedGreenBanner,
-  type CanonicalZeratulProbe
+  type CanonicalZeratulProbe,
+  type RawXmlToolCallRecoveryResult
 } from "./controllerGates.ts"
 
 export {

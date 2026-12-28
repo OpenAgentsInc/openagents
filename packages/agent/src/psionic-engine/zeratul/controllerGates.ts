@@ -8,6 +8,11 @@
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import type { ChatToolCall } from "../providers/index.ts"
+import {
+  parsePsionicQwen4XmlToolCalls,
+  type Qwen4ToolParamSchemaMap
+} from "../../providers/qwen4XmlToolCalls.ts"
 
 const MASKED_VERIFY_RE =
   /(?:\|\|\s*(?:true|:)\b|;\s*(?:true|:|exit\s+0)\s*$|2>\s*\/dev\/null\s*\|\|\s*true)/i
@@ -320,4 +325,148 @@ export function detectStreamDecodeRepetitionLoop(partialText: string): boolean {
   }
 
   return false
+}
+
+const RAW_XML_TOOL_CALL_SPILL_RE =
+  /(?:<\/?tool_call\b|<function=[A-Za-z0-9_.-]+>|<\/function>|<parameter=[A-Za-z0-9_.-]+>)/i
+
+function stripFencedCodeBlocksForSpillCheck(text: string): string {
+  // Replace triple-backtick fenced blocks so markdown examples discussing `<tool_call>`
+  // do not false-positive as live raw XML tool spills.
+  return text.replace(/```[\s\S]*?```/g, "")
+}
+
+/**
+ * Detects raw `<tool_call>` / `<function=...>` XML tags leaked into plain assistant text
+ * outside fenced code blocks. Strictly task-neutral.
+ */
+export function hasRawXmlToolCallSpill(text: string): boolean {
+  if (text.trim().length === 0) return false
+  const outsideFences = stripFencedCodeBlocksForSpillCheck(text)
+  return RAW_XML_TOOL_CALL_SPILL_RE.test(outsideFences)
+}
+
+/**
+ * Strips raw `<tool_call>...</tool_call>` and dangling `<function=...>` / `<parameter=...>`
+ * XML spill fragments from assistant prose as a defense-in-depth sanitizer when tools are disabled.
+ */
+export function stripRawXmlToolCallSpills(text: string): string {
+  return text
+    .replace(/<tool_call\b[\s\S]*?(?:<\/tool_call>|<\/\s*$|$)/gi, "")
+    .replace(/<function=[A-Za-z0-9_.-]+>[\s\S]*?(?:<\/function>|$)/gi, "")
+    .replace(/<\/?(?:tool_call|function|parameter)\b[^>]*>/gi, "")
+    .trim()
+}
+
+function normalizeTruncatedXmlToolCallTail(text: string): string {
+  // Local quantized models occasionally truncate only the closing `</tool_call>` token
+  // (e.g. `... </function> </` or `... </function>` at EOF) after emitting a complete
+  // `<function=...><parameter=...>...</parameter></function>` block.
+  const openIdx = text.indexOf("<tool_call>")
+  if (openIdx === -1) return text
+  const lastOpenIdx = text.lastIndexOf("<tool_call>")
+  const lastCloseIdx = text.lastIndexOf("</tool_call>")
+  if (lastCloseIdx > lastOpenIdx) return text
+  const afterLastOpen = text.slice(lastOpenIdx)
+  if (!/<\/function\s*>/i.test(afterLastOpen)) return text
+  const trimmedTail = text.replace(/<\/?\s*(?:tool_cal?l?)?\s*$/i, "")
+  return `${trimmedTail}</tool_call>`
+}
+
+export interface RawXmlToolCallRecoveryResult {
+  readonly recovered: boolean
+  readonly toolCalls: ReadonlyArray<ChatToolCall>
+  readonly cleanedText: string
+  readonly hasResidualSpill: boolean
+}
+
+/**
+ * Task-neutral post-model recovery guard for raw `<tool_call>` XML text spills emitted as plain
+ * assistant text (including Wire v2 local quantized checkpoints that emit literal ASCII
+ * `<tool_call>` tokens instead of special token IDs).
+ *
+ * Strictly validates that every recovered tool call targets an allowed tool in `allowedToolNames`
+ * and carries a valid JSON object payload. Never executes unknown or syntactically broken calls.
+ */
+const TRIM_XML_SCALAR_KEYS = new Set([
+  "path",
+  "filePath",
+  "file_path",
+  "pattern",
+  "query",
+  "glob",
+  "command",
+  "cmd",
+  "workdir",
+  "cwd",
+  "include",
+  "domain",
+  "task"
+])
+
+function normalizeRecoveredXmlArgs(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string") {
+      if (TRIM_XML_SCALAR_KEYS.has(k)) {
+        out[k] = v.trim()
+      } else if (!v.includes("\n") && v.startsWith(" ") && v.endsWith(" ") && v.trim().length > 0) {
+        // Local quantized models emit `<parameter=oldText> code </parameter>` with symmetric padding spaces
+        out[k] = v.slice(1, -1)
+      } else {
+        out[k] = v
+      }
+    } else {
+      out[k] = v
+    }
+  }
+  return out
+}
+
+export function recoverRawXmlToolCallSpill(input: {
+  readonly text: string
+  readonly allowedToolNames: ReadonlySet<string>
+  readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+}): RawXmlToolCallRecoveryResult {
+  if (!hasRawXmlToolCallSpill(input.text)) {
+    return {
+      recovered: false,
+      toolCalls: [],
+      cleanedText: input.text,
+      hasResidualSpill: false
+    }
+  }
+
+  const candidate = normalizeTruncatedXmlToolCallTail(input.text)
+  const parsed = parsePsionicQwen4XmlToolCalls(candidate, input.toolParamTypes, 0)
+  const validCalls: Array<ChatToolCall> = []
+
+  for (const call of parsed.toolCalls) {
+    const name = call.name.trim()
+    if (!input.allowedToolNames.has(name)) continue
+    let normalizedArgsJson: string | undefined
+    try {
+      const obj = JSON.parse(call.argumentsJson) as unknown
+      if (typeof obj === "object" && obj !== null && !Array.isArray(obj)) {
+        normalizedArgsJson = JSON.stringify(normalizeRecoveredXmlArgs(obj as Record<string, unknown>))
+      }
+    } catch {
+      normalizedArgsJson = undefined
+    }
+    if (normalizedArgsJson === undefined) continue
+    validCalls.push({
+      id: call.id,
+      name,
+      arguments: normalizedArgsJson
+    })
+  }
+
+  const cleanedText = parsed.cleanedContent.trim()
+  const hasResidualSpill = validCalls.length === 0 || hasRawXmlToolCallSpill(cleanedText)
+  return {
+    recovered: validCalls.length > 0,
+    toolCalls: validCalls,
+    cleanedText,
+    hasResidualSpill
+  }
 }

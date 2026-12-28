@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import {
+  DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS,
   applyEditSketchWithDragoon,
   buildUnifiedSketchFromReplacement,
   checkBalancedDelimiters,
@@ -34,6 +35,17 @@ describe("Dragoon-300M client & deterministic safety verifiers", () => {
     expect(compactOnly.compactEnabled).toBe(true)
     expect(compactOnly.applyEnabled).toBe(false)
     expect(compactOnly.ffnWidth).toBe(1408)
+    expect(DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS).toBe(1_200)
+    expect(compactOnly.compactTimeoutMs).toBe(1_200)
+
+    const prevEnv = process.env["OA_DRAGOON_COMPACT_TIMEOUT_MS"]
+    try {
+      process.env["OA_DRAGOON_COMPACT_TIMEOUT_MS"] = "1850"
+      expect(resolveDragoonConfig({ baseUrl: "http://127.0.0.1:8095" }).compactTimeoutMs).toBe(1_850)
+    } finally {
+      if (prevEnv === undefined) delete process.env["OA_DRAGOON_COMPACT_TIMEOUT_MS"]
+      else process.env["OA_DRAGOON_COMPACT_TIMEOUT_MS"] = prevEnv
+    }
   })
 
   it("rejects compacted output that drops critical tail errors, exit code, or hallucinates unseen errors", () => {

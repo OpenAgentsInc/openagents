@@ -3,7 +3,7 @@
  * and per-call telemetry for Psionic Agent `Zeratul` (`Compact-300M v3` & `Apply-300M v2`).
  *
  * Non-negotiable safety contract:
- *  - Every call is gated on cached `/health` discovery + hard timeout (`350ms` compact / `1500ms` apply).
+ *  - Every call is gated on cached `/health` discovery + hard timeout (`1200ms` compact / `1500ms` apply).
  *  - `Compact` deterministically verifies 100% verbatim retention of final non-zero exit code &
  *    all critical error lines in the raw tail, AND rejects any hallucinated error line not
  *    grounded in raw `toolOutput` — falling back to head+tail preview on any violation.
@@ -16,7 +16,7 @@ import * as path from "node:path"
 import { execFileSync } from "node:child_process"
 
 export const DEFAULT_DRAGOON_BASE_URL = "http://127.0.0.1:8095"
-export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 350
+export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 1_200
 export const DEFAULT_DRAGOON_APPLY_TIMEOUT_MS = 1_500
 export const DEFAULT_DRAGOON_UI_CMD_TIMEOUT_MS = 350
 export const DEFAULT_DRAGOON_HEALTH_TIMEOUT_MS = 150
@@ -408,7 +408,7 @@ export async function compactToolOutputWithDragoon(input: {
       body: JSON.stringify({
         goal: input.goal,
         toolOutput: input.toolOutput,
-        maxTokens: 48,
+        maxTokens: 96,
         ffnWidth: cfg.ffnWidth
       }),
       signal: ac.signal
