@@ -70,14 +70,42 @@ enum FenixTassadarBridge {
     }
 
     private static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        var hex = [CChar](repeating: 0, count: 65)
+        data.withUnsafeBytes { raw in
+            fenix_tassadar_sha256_hex(raw.bindMemory(to: UInt8.self).baseAddress, data.count, &hex)
+        }
+        return String(cString: hex)
     }
 
-    static func encodeProjection(
+    private static func runBindCall(
         targetCore: TargetCore,
         bindKind: BindKind,
-        cells: [Int32]
-    ) -> BindProjection {
+        label: String,
+        body: (UnsafeMutablePointer<Int32>, Int, UnsafeMutablePointer<Int>, UnsafeMutablePointer<UInt8>, Int, UnsafeMutablePointer<Int>, UnsafeMutablePointer<CChar>) -> Int32
+    ) throws -> BindProjection {
+        var cells = [Int32](repeating: 0, count: 512)
+        var cellCount = 0
+        var canonical = [UInt8](repeating: 0, count: 2064)
+        var canonicalLen = 0
+        var shaHex = [CChar](repeating: 0, count: 65)
+        let st = cells.withUnsafeMutableBufferPointer { cBuf in
+            canonical.withUnsafeMutableBufferPointer { bBuf in
+                body(cBuf.baseAddress!, cBuf.count, &cellCount, bBuf.baseAddress!, bBuf.count, &canonicalLen, &shaHex)
+            }
+        }
+        guard st == 0 else {
+            throw NSError(domain: "FenixTassadar", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "\(label) rejected by #authority policy (status=\(st))"])
+        }
+        return BindProjection(
+            targetCore: targetCore,
+            bindKind: bindKind,
+            cells: Array(cells.prefix(cellCount)),
+            canonicalBytes: Data(canonical.prefix(canonicalLen)),
+            bindSpecSha256: String(cString: shaHex)
+        )
+    }
+
+    static func encodeProjection(targetCore: TargetCore, bindKind: BindKind, cells: [Int32]) -> BindProjection {
         var buf = Data(capacity: 8 + cells.count * 4)
         var tc = UInt32(bitPattern: targetCore.rawValue).littleEndian
         var bk = UInt32(bitPattern: bindKind.rawValue).littleEndian
@@ -87,304 +115,95 @@ enum FenixTassadarBridge {
             var le = c.littleEndian
             withUnsafeBytes(of: &le) { buf.append(contentsOf: $0) }
         }
-        return BindProjection(
-            targetCore: targetCore,
-            bindKind: bindKind,
-            cells: cells,
-            canonicalBytes: buf,
-            bindSpecSha256: sha256Hex(buf)
-        )
+        return BindProjection(targetCore: targetCore, bindKind: bindKind, cells: cells, canonicalBytes: buf, bindSpecSha256: sha256Hex(buf))
     }
 
-    // MARK: - Typed `/bind` Projections (Gated by `#authority fenix-ns-policy.coax`)
+    // MARK: - Typed `/bind` Projections (C11 `fenix_tassadar_bind_*` + `#authority fenix-ns-policy.coax`)
 
-    static func bindBytes(
-        _ data: Data,
-        off: Int,
-        len: Int,
-        packed3: Bool = false,
-        targetCore: TargetCore = .execVmV1
-    ) throws -> BindProjection {
+    static func bindBytes(_ data: Data, off: Int, len: Int, packed3: Bool = false, targetCore: TargetCore = .execVmV1) throws -> BindProjection {
         let kind: BindKind = packed3 ? .bytesPacked3 : .bytes
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            kind.rawValue,
-            Int64(off),
-            Int64(len),
-            Int64(data.count)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_bytes rejected by #authority policy (status=\(st))"]
-            )
-        }
-        var cells: [Int32] = [Int32(len)]
-        let raw = [UInt8](data)
-        if !packed3 {
-            cells.reserveCapacity(1 + len)
-            for i in 0..<len {
-                cells.append(Int32(raw[off + i]))
-            }
-        } else {
-            cells.reserveCapacity(1 + (len + 2) / 3)
-            var i = 0
-            while i < len {
-                let b0 = Int32(raw[off + i])
-                let b1 = (i + 1 < len) ? Int32(raw[off + i + 1]) : 0
-                let b2 = (i + 2 < len) ? Int32(raw[off + i + 2]) : 0
-                cells.append(b0 | (b1 << 8) | (b2 << 16))
-                i += 3
+        return try runBindCall(targetCore: targetCore, bindKind: kind, label: "bind_bytes") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            data.withUnsafeBytes { raw in
+                fenix_tassadar_bind_bytes(
+                    targetCore.rawValue, packed3,
+                    raw.bindMemory(to: UInt8.self).baseAddress, data.count,
+                    Int64(off), Int64(len),
+                    cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
+                )
             }
         }
-        return encodeProjection(targetCore: targetCore, bindKind: kind, cells: cells)
     }
 
-    static func extractDiffHunks(before: String, after: String) -> [(Int32, Int32, Int32, Int32)] {
-        if before == after { return [] }
-        let oldLines = before.isEmpty ? [String]() : before.components(separatedBy: "\n")
-        let newLines = after.isEmpty ? [String]() : after.components(separatedBy: "\n")
-        var hunks: [(Int32, Int32, Int32, Int32)] = []
-        var i = 0
-        var j = 0
-        while i < oldLines.count || j < newLines.count {
-            if i < oldLines.count && j < newLines.count && oldLines[i] == newLines[j] {
-                i += 1
-                j += 1
-                continue
-            }
-            let oldStart = Int32(i + 1)
-            let newStart = Int32(j + 1)
-            var oldCount: Int32 = 0
-            var newCount: Int32 = 0
-            while i < oldLines.count || j < newLines.count {
-                if i < oldLines.count && j < newLines.count && oldLines[i] == newLines[j] {
-                    break
-                }
-                if i < oldLines.count && j < newLines.count {
-                    var syncFound = false
-                    for look in 1...4 {
-                        if i + look < oldLines.count && oldLines[i + look] == newLines[j] {
-                            oldCount += Int32(look)
-                            i += look
-                            syncFound = true
-                            break
-                        }
-                        if j + look < newLines.count && oldLines[i] == newLines[j + look] {
-                            newCount += Int32(look)
-                            j += look
-                            syncFound = true
-                            break
-                        }
-                    }
-                    if !syncFound {
-                        oldCount += 1
-                        newCount += 1
-                        i += 1
-                        j += 1
-                    }
-                } else if i < oldLines.count {
-                    oldCount += 1
-                    i += 1
-                } else {
-                    newCount += 1
-                    j += 1
+    static func bindDiffHunks(before: String, after: String, targetCore: TargetCore = .execVmV1) throws -> BindProjection {
+        let bData = Data(before.utf8), aData = Data(after.utf8)
+        return try runBindCall(targetCore: targetCore, bindKind: .diffHunks, label: "bind_diff_hunks") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            bData.withUnsafeBytes { bRaw in
+                aData.withUnsafeBytes { aRaw in
+                    fenix_tassadar_bind_diff_hunks_text(
+                        targetCore.rawValue,
+                        bRaw.bindMemory(to: CChar.self).baseAddress, bData.count,
+                        aRaw.bindMemory(to: CChar.self).baseAddress, aData.count,
+                        cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
+                    )
                 }
             }
-            hunks.append((oldStart, oldCount, newStart, newCount))
         }
-        return hunks
-    }
-
-    static func bindDiffHunks(
-        before: String,
-        after: String,
-        targetCore: TargetCore = .execVmV1
-    ) throws -> BindProjection {
-        let hunks = extractDiffHunks(before: before, after: after)
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            BindKind.diffHunks.rawValue,
-            0,
-            Int64(hunks.count),
-            Int64(hunks.count)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_diff_hunks rejected (status=\(st))"]
-            )
-        }
-        var cells: [Int32] = [Int32(hunks.count)]
-        cells.reserveCapacity(1 + hunks.count * 4)
-        for h in hunks {
-            cells.append(h.0)
-            cells.append(h.1)
-            cells.append(h.2)
-            cells.append(h.3)
-        }
-        return encodeProjection(targetCore: targetCore, bindKind: .diffHunks, cells: cells)
     }
 
     static func validateDiffHunkStep(
-        oldStart: Int32,
-        oldCount: Int32,
-        newStart: Int32,
-        newCount: Int32,
-        minNextOldStart: Int32,
-        runningDelta: Int32
+        oldStart: Int32, oldCount: Int32, newStart: Int32, newCount: Int32, minNextOldStart: Int32, runningDelta: Int32
     ) -> Int32 {
         fenix_tassadar_validate_diff_hunk_step(
-            Int64(oldStart),
-            Int64(oldCount),
-            Int64(newStart),
-            Int64(newCount),
-            Int64(minNextOldStart),
-            Int64(runningDelta)
+            Int64(oldStart), Int64(oldCount), Int64(newStart), Int64(newCount), Int64(minNextOldStart), Int64(runningDelta)
         )
     }
 
-    static func bindDiffHunkQuads(
-        _ quads: [Int32],
-        targetCore: TargetCore = .wasmExecV1
-    ) throws -> BindProjection {
-        guard quads.count % 4 == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "bindDiffHunkQuads requires multiple of 4 cells"]
-            )
-        }
-        let hunkCount = quads.count / 4
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            BindKind.diffHunks.rawValue,
-            0,
-            Int64(hunkCount),
-            Int64(hunkCount)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_diff_hunks quads rejected (status=\(st))"]
-            )
-        }
-        return encodeProjection(targetCore: targetCore, bindKind: .diffHunks, cells: [Int32(hunkCount)] + quads)
-    }
-
-    static func bindInts(
-        _ values: [Int32],
-        targetCore: TargetCore = .execVmV1
-    ) throws -> BindProjection {
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            BindKind.ints.rawValue,
-            0,
-            Int64(values.count),
-            Int64(values.count)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_ints rejected (status=\(st))"]
-            )
-        }
-        var cells: [Int32] = [Int32(values.count)]
-        cells.reserveCapacity(1 + values.count)
-        for v in values {
-            let iv = fenix_tassadar_validate_bind_int(targetCore.rawValue, Int64(v))
-            guard iv == 0 else {
-                throw NSError(
-                    domain: "FenixTassadar",
-                    code: Int(iv),
-                    userInfo: [NSLocalizedDescriptionKey: "bind_ints value out of range: \(v)"]
+    static func bindDiffHunkQuads(_ quads: [Int32], targetCore: TargetCore = .wasmExecV1) throws -> BindProjection {
+        try runBindCall(targetCore: targetCore, bindKind: .diffHunks, label: "bind_diff_hunks") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            quads.withUnsafeBufferPointer { qBuf in
+                fenix_tassadar_bind_diff_hunk_quads(
+                    targetCore.rawValue, qBuf.baseAddress, quads.count,
+                    cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
                 )
             }
-            cells.append(v)
         }
-        return encodeProjection(targetCore: targetCore, bindKind: .ints, cells: cells)
     }
 
-    static func lexAstDelimTokens(_ source: String) -> [Int32] {
-        var toks: [Int32] = []
-        for ch in source {
-            switch ch {
-            case "(": toks.append(1)
-            case ")": toks.append(-1)
-            case "[": toks.append(2)
-            case "]": toks.append(-2)
-            case "{": toks.append(3)
-            case "}": toks.append(-3)
-            case "\"": toks.append(4)
-            case "'": toks.append(5)
-            default: break
-            }
-        }
-        return toks
-    }
-
-    static func bindAstTokens(
-        _ source: String,
-        targetCore: TargetCore = .execVmV1
-    ) throws -> BindProjection {
-        let toks = lexAstDelimTokens(source)
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            BindKind.astTokens.rawValue,
-            0,
-            Int64(toks.count),
-            Int64(toks.count)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_ast_tokens rejected (status=\(st))"]
-            )
-        }
-        var cells: [Int32] = [Int32(toks.count)]
-        cells.append(contentsOf: toks)
-        return encodeProjection(targetCore: targetCore, bindKind: .astTokens, cells: cells)
-    }
-
-    static func bindStructLayout(
-        _ fields: [(size: Int32, align: Int32)],
-        targetCore: TargetCore = .execVmV1
-    ) throws -> BindProjection {
-        let st = fenix_tassadar_validate_bind_slice(
-            targetCore.rawValue,
-            BindKind.structLayout.rawValue,
-            0,
-            Int64(fields.count),
-            Int64(fields.count)
-        )
-        guard st == 0 else {
-            throw NSError(
-                domain: "FenixTassadar",
-                code: Int(st),
-                userInfo: [NSLocalizedDescriptionKey: "bind_struct_layout rejected (status=\(st))"]
-            )
-        }
-        var cells: [Int32] = [Int32(fields.count)]
-        for f in fields {
-            guard f.size > 0, f.align > 0,
-                  fenix_tassadar_validate_bind_int(targetCore.rawValue, Int64(f.size)) == 0,
-                  fenix_tassadar_validate_bind_int(targetCore.rawValue, Int64(f.align)) == 0
-            else {
-                throw NSError(
-                    domain: "FenixTassadar",
-                    code: 400,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid struct field (\(f.size), \(f.align))"]
+    static func bindInts(_ values: [Int32], targetCore: TargetCore = .execVmV1) throws -> BindProjection {
+        try runBindCall(targetCore: targetCore, bindKind: .ints, label: "bind_ints") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            values.withUnsafeBufferPointer { vBuf in
+                fenix_tassadar_bind_ints(
+                    targetCore.rawValue, vBuf.baseAddress, values.count,
+                    cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
                 )
             }
-            cells.append(f.size)
-            cells.append(f.align)
         }
-        return encodeProjection(targetCore: targetCore, bindKind: .structLayout, cells: cells)
+    }
+
+    static func bindAstTokens(_ source: String, targetCore: TargetCore = .execVmV1) throws -> BindProjection {
+        let sData = Data(source.utf8)
+        return try runBindCall(targetCore: targetCore, bindKind: .astTokens, label: "bind_ast_tokens") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            sData.withUnsafeBytes { sRaw in
+                fenix_tassadar_bind_ast_tokens(
+                    targetCore.rawValue, sRaw.bindMemory(to: CChar.self).baseAddress, sData.count,
+                    cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
+                )
+            }
+        }
+    }
+
+    static func bindStructLayout(_ fields: [(size: Int32, align: Int32)], targetCore: TargetCore = .execVmV1) throws -> BindProjection {
+        let sizes = fields.map(\.size), aligns = fields.map(\.align)
+        return try runBindCall(targetCore: targetCore, bindKind: .structLayout, label: "bind_struct_layout") { cPtr, cMax, cCnt, bPtr, bMax, bLen, sha in
+            sizes.withUnsafeBufferPointer { szBuf in
+                aligns.withUnsafeBufferPointer { alBuf in
+                    fenix_tassadar_bind_struct_layout(
+                        targetCore.rawValue, szBuf.baseAddress, alBuf.baseAddress, fields.count,
+                        cPtr, cMax, cCnt, bPtr, bMax, bLen, sha
+                    )
+                }
+            }
+        }
     }
 
     // MARK: - C11 Evaluators
@@ -394,15 +213,6 @@ enum FenixTassadarBridge {
         var n = 0
         while n < maxLen && ptr[n] != 0 { n += 1 }
         return String(decoding: UnsafeBufferPointer(start: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: n), as: UTF8.self)
-    }
-
-    private static func jsonQuote(_ s: String) -> String {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.withoutEscapingSlashes]
-        if let d = try? enc.encode(s), let q = String(data: d, encoding: .utf8) {
-            return q
-        }
-        return "\"\""
     }
 
     private static func makeOutcome(
@@ -423,28 +233,13 @@ enum FenixTassadarBridge {
         let commitSha = withUnsafePointer(to: &raw.vm_commit_sha256) { cString(from: $0, maxLen: 64) }
 
         var overlayOutSha = overlayInSha
-        if raw.ok,
-           let ws = workspace,
-           let callId = commitArtifactCallId,
-           !callId.isEmpty,
-           callId.count <= 64,
+        if raw.ok, let ws = workspace, let callId = commitArtifactCallId,
+           !callId.isEmpty, callId.count <= 64,
            callId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" })
         {
-            let outputs: [Int64] = stdout.isEmpty
-                ? []
-                : stdout
-                    .split(whereSeparator: { $0 == "," || $0 == "\n" })
-                    .compactMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
-            let schemaStr = String(cString: fenix_tassadar_artifact_schema_id())
-            let outputsJson = "[" + outputs.map(String.init).joined(separator: ",") + "]"
-            // Canonical key order matching `tassadarBind.ts` (`schema`, `tier`, `outputs`, `stdout`, `vm_commit_sha256`)
-            let jsonStr =
-                "{\"schema\":\(jsonQuote(schemaStr))," +
-                "\"tier\":\(jsonQuote(tier))," +
-                "\"outputs\":\(outputsJson)," +
-                "\"stdout\":\(jsonQuote(stdout))," +
-                "\"vm_commit_sha256\":\(jsonQuote(commitSha))}"
-            _ = try? ws.writeFile(".fenix/artifacts/\(callId).json", content: jsonStr, branchId: branchId)
+            var artJson = [CChar](repeating: 0, count: 8192)
+            _ = tier.withCString { tPtr in fenix_tassadar_format_artifact_json(&raw, tPtr, &artJson, artJson.count) }
+            _ = try? ws.writeFile(".fenix/artifacts/\(callId).json", content: String(cString: artJson), branchId: branchId)
             overlayOutSha = ws.overlaySha256(branchId: branchId)
         }
 
@@ -456,31 +251,16 @@ enum FenixTassadarBridge {
                 let buf = UnsafeRawPointer(ptr).assumingMemoryBound(to: Int64.self)
                 for k in 0..<cnt { stackTop.append(buf[k]) }
             }
-            trapSnap = TrapSnapshot(
-                enabled: true,
-                pc: raw.trap_pc,
-                last_op: raw.trap_last_op,
-                stack_top: stackTop,
-                bind_spec_sha256: bindSha
-            )
+            trapSnap = TrapSnapshot(enabled: true, pc: raw.trap_pc, last_op: raw.trap_last_op, stack_top: stackTop, bind_spec_sha256: bindSha)
         }
 
         let receipt = ExecReceiptV1(
             schema: String(cString: fenix_tassadar_receipt_schema_id()),
-            tier: tier,
-            pack_sha256: packSha,
-            overlay_in_sha256: overlayInSha,
-            bind_spec_sha256: bindSha,
-            core_module_sha256: coreSha,
-            call_payload_sha256: callSha,
-            exit_code: raw.exit_code,
-            trap_kind: trapKind,
-            fuel_used: raw.fuel_used,
-            exec_ms: raw.exec_ms,
-            overlay_out_sha256: overlayOutSha,
-            vm_commit_sha256: commitSha,
-            trap_snapshot: trapSnap,
-            loss_mask: raw.loss_mask
+            tier: tier, pack_sha256: packSha, overlay_in_sha256: overlayInSha,
+            bind_spec_sha256: bindSha, core_module_sha256: coreSha, call_payload_sha256: callSha,
+            exit_code: raw.exit_code, trap_kind: trapKind, fuel_used: raw.fuel_used,
+            exec_ms: raw.exec_ms, overlay_out_sha256: overlayOutSha, vm_commit_sha256: commitSha,
+            trap_snapshot: trapSnap, loss_mask: raw.loss_mask
         )
         return EvalOutcome(ok: raw.ok, stdout: stdout, resultXml: resultXml, receipt: receipt)
     }

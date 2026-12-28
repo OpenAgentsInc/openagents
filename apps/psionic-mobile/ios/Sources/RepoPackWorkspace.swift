@@ -433,26 +433,12 @@ final class RepoPackWorkspace: @unchecked Sendable {
     }
 
     static func normalizeRelativePath(_ raw: String, allowRoot: Bool = false) -> String? {
-        if raw.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F || $0 == 0x5C }) {
-            return nil
+        let data = Data(raw.utf8)
+        var out = [CChar](repeating: 0, count: 520)
+        let n = data.withUnsafeBytes { buf in
+            fenix_normalize_relative_path(buf.bindMemory(to: CChar.self).baseAddress, data.count, allowRoot, &out, out.count)
         }
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.utf8.count > 512 { return nil }
-        while s.hasPrefix("/") { s.removeFirst() }
-        while s.hasPrefix("./") { s = String(s.dropFirst(2)) }
-        while s.hasSuffix("/") { s.removeLast() }
-        if s.isEmpty || s == "." {
-            return allowRoot ? "" : nil
-        }
-        let parts = s.split(separator: "/", omittingEmptySubsequences: true)
-        var out: [String] = []
-        for part in parts {
-            if part == "." { continue }
-            if part == ".." { return nil }
-            out.append(String(part))
-        }
-        if out.isEmpty { return allowRoot ? "" : nil }
-        return out.joined(separator: "/")
+        return n >= 0 ? String(cString: out) : nil
     }
 
     private func resolveOverlayURL(forNormalizedPath rel: String) -> URL? {
@@ -1532,201 +1518,21 @@ final class RepoPackWorkspace: @unchecked Sendable {
         return pos..<(data.count - 8)
     }
 
-    /// Streams RFC 1952 gzip decompression directly into a POSIX ustar/PAX/GNU-LongName tar extractor.
-    /// Ignored binaries, media, lockfiles, and build artifacts are discarded on the fly (`O(1)` RAM),
-    /// allowing large monorepo tarballs (`> 500 MB` uncompressed) to sync cleanly without hitting memory caps.
-    static func extractSourceFilesFromGzipTar(
-        _ gzData: Data,
-        maxStreamBytes: Int = maxGzipStreamBytes,
-        maxExtractedBytes: Int = maxTarTotalBytes
-    ) throws -> [(path: String, data: Data)] {
+    private static func inflateGzipChunks(_ gzData: Data, maxStreamBytes: Int, onChunk: (UnsafePointer<UInt8>, Int) -> Bool) throws {
         let payloadRange = try parseGzipPayloadRange(gzData)
-
         var stream = compression_stream(
-            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
-            dst_size: 0,
-            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
-            src_size: 0,
-            state: nil
+            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!, dst_size: 0,
+            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!, src_size: 0, state: nil
         )
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw NSError(domain: "RepoPackWorkspace", code: 13, userInfo: [NSLocalizedDescriptionKey: "Failed to init zlib decoder"])
         }
         defer { compression_stream_destroy(&stream) }
 
-        enum TarState {
-            case header
-            case filePayload(path: String, remaining: Int, pad: Int, capture: Bool)
-            case paxPayload(remaining: Int, pad: Int)
-            case longNamePayload(remaining: Int, pad: Int)
-            case skipPadding(remaining: Int)
-            case done
-        }
-
-        var state: TarState = .header
-        var headerBuf = [UInt8]()
-        headerBuf.reserveCapacity(512)
-        var entryBuf = Data()
-        var nextPaxPath: String?
-        var nextLongPath: String?
-        var results: [(path: String, data: Data)] = []
-        var totalExtractedBytes = 0
-        var totalStreamBytes = 0
-
-        func finishHeader(_ hdrBytes: [UInt8]) {
-            if hdrBytes.allSatisfy({ $0 == 0 }) {
-                state = .done
-                return
-            }
-            let header = Data(hdrBytes)
-            let nameStr = tarCString(header, start: 0, maxLen: 100)
-            let prefixStr = tarCString(header, start: 345, maxLen: 155)
-            let sizeStr = tarCString(header, start: 124, maxLen: 12).trimmingCharacters(in: .whitespaces)
-            let size = Int(sizeStr, radix: 8) ?? 0
-            let typeFlag = header[156]
-            let pad = (512 - (size % 512)) % 512
-
-            if typeFlag == UInt8(ascii: "x") {
-                entryBuf.removeAll(keepingCapacity: true)
-                if size == 0 {
-                    state = pad > 0 ? .skipPadding(remaining: pad) : .header
-                } else {
-                    state = .paxPayload(remaining: size, pad: pad)
-                }
-                return
-            }
-            if typeFlag == UInt8(ascii: "L") {
-                entryBuf.removeAll(keepingCapacity: true)
-                if size == 0 {
-                    state = pad > 0 ? .skipPadding(remaining: pad) : .header
-                } else {
-                    state = .longNamePayload(remaining: size, pad: pad)
-                }
-                return
-            }
-
-            let rawFullPath: String
-            if let pax = nextPaxPath {
-                rawFullPath = pax
-                nextPaxPath = nil
-            } else if let lng = nextLongPath {
-                rawFullPath = lng
-                nextLongPath = nil
-            } else if !prefixStr.isEmpty {
-                rawFullPath = "\(prefixStr)/\(nameStr)"
-            } else {
-                rawFullPath = nameStr
-            }
-
-            var capture = false
-            var cleanPath = ""
-            if (typeFlag == 0 || typeFlag == UInt8(ascii: "0")) && size > 0 && size <= maxTarFileBytes {
-                let stripped: String
-                if let slash = rawFullPath.firstIndex(of: "/") {
-                    stripped = String(rawFullPath[rawFullPath.index(after: slash)...])
-                } else {
-                    stripped = rawFullPath
-                }
-                if let clean = normalizeRelativePath(stripped),
-                   isCuratedSourcePath(clean),
-                   totalExtractedBytes + size <= maxExtractedBytes
-                {
-                    capture = true
-                    cleanPath = clean
-                }
-            }
-
-            entryBuf.removeAll(keepingCapacity: true)
-            if capture {
-                entryBuf.reserveCapacity(size)
-            }
-            if size == 0 {
-                state = pad > 0 ? .skipPadding(remaining: pad) : .header
-            } else {
-                state = .filePayload(path: cleanPath, remaining: size, pad: pad, capture: capture)
-            }
-        }
-
-        func feed(_ ptr: UnsafePointer<UInt8>, count: Int) {
-            var pos = 0
-            while pos < count {
-                switch state {
-                case .done:
-                    return
-                case .header:
-                    let need = 512 - headerBuf.count
-                    let take = min(need, count - pos)
-                    headerBuf.append(contentsOf: UnsafeBufferPointer(start: ptr.advanced(by: pos), count: take))
-                    pos += take
-                    if headerBuf.count == 512 {
-                        let completed = headerBuf
-                        headerBuf.removeAll(keepingCapacity: true)
-                        finishHeader(completed)
-                    }
-                case .paxPayload(let remaining, let pad):
-                    let take = min(remaining, count - pos)
-                    if entryBuf.count < 65_536 {
-                        entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count))
-                    }
-                    pos += take
-                    let left = remaining - take
-                    if left == 0 {
-                        if let paxText = String(data: entryBuf, encoding: .utf8) {
-                            for line in paxText.components(separatedBy: "\n") {
-                                if let eq = line.range(of: " path=") {
-                                    nextPaxPath = String(line[eq.upperBound...])
-                                }
-                            }
-                        }
-                        entryBuf.removeAll(keepingCapacity: true)
-                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
-                    } else {
-                        state = .paxPayload(remaining: left, pad: pad)
-                    }
-                case .longNamePayload(let remaining, let pad):
-                    let take = min(remaining, count - pos)
-                    if entryBuf.count < 65_536 {
-                        entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count))
-                    }
-                    pos += take
-                    let left = remaining - take
-                    if left == 0 {
-                        nextLongPath = String(data: entryBuf, encoding: .utf8)?
-                            .trimmingCharacters(in: CharacterSet(charactersIn: "\0\n"))
-                        entryBuf.removeAll(keepingCapacity: true)
-                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
-                    } else {
-                        state = .longNamePayload(remaining: left, pad: pad)
-                    }
-                case .filePayload(let path, let remaining, let pad, let capture):
-                    let take = min(remaining, count - pos)
-                    if capture {
-                        entryBuf.append(ptr.advanced(by: pos), count: take)
-                    }
-                    pos += take
-                    let left = remaining - take
-                    if left == 0 {
-                        if capture && !entryBuf.prefix(4096).contains(0) && totalExtractedBytes + entryBuf.count <= maxExtractedBytes {
-                            results.append((path, entryBuf))
-                            totalExtractedBytes += entryBuf.count
-                        }
-                        entryBuf = Data()
-                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
-                    } else {
-                        state = .filePayload(path: path, remaining: left, pad: pad, capture: capture)
-                    }
-                case .skipPadding(let remaining):
-                    let take = min(remaining, count - pos)
-                    pos += take
-                    let left = remaining - take
-                    state = left == 0 ? .header : .skipPadding(remaining: left)
-                }
-            }
-        }
-
         let chunkSize = 65_536
         let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
         defer { dstBuf.deallocate() }
+        var totalStreamBytes = 0
 
         try gzData.withUnsafeBytes { rawSrc in
             guard let rawBase = rawSrc.bindMemory(to: UInt8.self).baseAddress else { return }
@@ -1740,10 +1546,9 @@ final class RepoPackWorkspace: @unchecked Sendable {
                 if produced > 0 {
                     totalStreamBytes += produced
                     if totalStreamBytes > maxStreamBytes {
-                        throw NSError(domain: "RepoPackWorkspace", code: 14, userInfo: [NSLocalizedDescriptionKey: "Gzip stream exceeds \(maxStreamBytes / (1024 * 1024)) MB limit"])
+                        throw NSError(domain: "RepoPackWorkspace", code: 14, userInfo: [NSLocalizedDescriptionKey: "Gzip output exceeds limit"])
                     }
-                    feed(dstBuf, count: produced)
-                    if case .done = state { break }
+                    if !onChunk(dstBuf, produced) { break }
                 }
                 if st == COMPRESSION_STATUS_END { break }
                 if st == COMPRESSION_STATUS_ERROR {
@@ -1751,147 +1556,149 @@ final class RepoPackWorkspace: @unchecked Sendable {
                 }
             }
         }
+    }
 
+    private static func extractTarStream(maxExtractedBytes: Int, drive: ((UnsafePointer<UInt8>, Int) -> Bool) throws -> Void) rethrows -> [(path: String, data: Data)] {
+        enum TarState {
+            case header
+            case filePayload(path: String, remaining: Int, pad: Int, capture: Bool)
+            case paxPayload(remaining: Int, pad: Int)
+            case longNamePayload(remaining: Int, pad: Int)
+            case skipPadding(remaining: Int)
+            case done
+        }
+        var state: TarState = .header
+        var headerBuf = [UInt8]()
+        headerBuf.reserveCapacity(512)
+        var entryBuf = Data()
+        var nextPaxPath: String?
+        var nextLongPath: String?
+        var results: [(path: String, data: Data)] = []
+        var totalExtractedBytes = 0
+
+        func finishHeader(_ hdrBytes: [UInt8]) {
+            if hdrBytes.allSatisfy({ $0 == 0 }) { state = .done; return }
+            let header = Data(hdrBytes)
+            let nameStr = tarCString(header, start: 0, maxLen: 100)
+            let prefixStr = tarCString(header, start: 345, maxLen: 155)
+            let size = Int(tarCString(header, start: 124, maxLen: 12).trimmingCharacters(in: .whitespaces), radix: 8) ?? 0
+            let typeFlag = header[156]
+            let pad = (512 - (size % 512)) % 512
+
+            if typeFlag == UInt8(ascii: "x") {
+                entryBuf.removeAll(keepingCapacity: true)
+                state = size == 0 ? (pad > 0 ? .skipPadding(remaining: pad) : .header) : .paxPayload(remaining: size, pad: pad)
+                return
+            }
+            if typeFlag == UInt8(ascii: "L") {
+                entryBuf.removeAll(keepingCapacity: true)
+                state = size == 0 ? (pad > 0 ? .skipPadding(remaining: pad) : .header) : .longNamePayload(remaining: size, pad: pad)
+                return
+            }
+            let rawFullPath: String
+            if let pax = nextPaxPath { rawFullPath = pax; nextPaxPath = nil }
+            else if let lng = nextLongPath { rawFullPath = lng; nextLongPath = nil }
+            else { rawFullPath = prefixStr.isEmpty ? nameStr : "\(prefixStr)/\(nameStr)" }
+
+            var capture = false, cleanPath = ""
+            if (typeFlag == 0 || typeFlag == UInt8(ascii: "0")) && size > 0 && size <= maxTarFileBytes {
+                let stripped = rawFullPath.firstIndex(of: "/").map { String(rawFullPath[rawFullPath.index(after: $0)...]) } ?? rawFullPath
+                if let clean = normalizeRelativePath(stripped), isCuratedSourcePath(clean), totalExtractedBytes + size <= maxExtractedBytes {
+                    capture = true; cleanPath = clean
+                }
+            }
+            entryBuf.removeAll(keepingCapacity: true)
+            if capture { entryBuf.reserveCapacity(size) }
+            state = size == 0 ? (pad > 0 ? .skipPadding(remaining: pad) : .header) : .filePayload(path: cleanPath, remaining: size, pad: pad, capture: capture)
+        }
+
+        try drive { ptr, count in
+            var pos = 0
+            while pos < count {
+                switch state {
+                case .done: return false
+                case .header:
+                    let take = min(512 - headerBuf.count, count - pos)
+                    headerBuf.append(contentsOf: UnsafeBufferPointer(start: ptr.advanced(by: pos), count: take))
+                    pos += take
+                    if headerBuf.count == 512 {
+                        let completed = headerBuf
+                        headerBuf.removeAll(keepingCapacity: true)
+                        finishHeader(completed)
+                    }
+                case .paxPayload(let remaining, let pad):
+                    let take = min(remaining, count - pos)
+                    if entryBuf.count < 65_536 { entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count)) }
+                    pos += take
+                    if remaining - take == 0 {
+                        if let paxText = String(data: entryBuf, encoding: .utf8) {
+                            for line in paxText.components(separatedBy: "\n") {
+                                if let eq = line.range(of: " path=") { nextPaxPath = String(line[eq.upperBound...]) }
+                            }
+                        }
+                        entryBuf.removeAll(keepingCapacity: true)
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else { state = .paxPayload(remaining: remaining - take, pad: pad) }
+                case .longNamePayload(let remaining, let pad):
+                    let take = min(remaining, count - pos)
+                    if entryBuf.count < 65_536 { entryBuf.append(ptr.advanced(by: pos), count: min(take, 65_536 - entryBuf.count)) }
+                    pos += take
+                    if remaining - take == 0 {
+                        nextLongPath = String(data: entryBuf, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0\n"))
+                        entryBuf.removeAll(keepingCapacity: true)
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else { state = .longNamePayload(remaining: remaining - take, pad: pad) }
+                case .filePayload(let path, let remaining, let pad, let capture):
+                    let take = min(remaining, count - pos)
+                    if capture { entryBuf.append(ptr.advanced(by: pos), count: take) }
+                    pos += take
+                    if remaining - take == 0 {
+                        if capture && !entryBuf.prefix(4096).contains(0) && totalExtractedBytes + entryBuf.count <= maxExtractedBytes {
+                            results.append((path, entryBuf))
+                            totalExtractedBytes += entryBuf.count
+                        }
+                        entryBuf = Data()
+                        state = pad > 0 ? .skipPadding(remaining: pad) : .header
+                    } else { state = .filePayload(path: path, remaining: remaining - take, pad: pad, capture: capture) }
+                case .skipPadding(let remaining):
+                    let take = min(remaining, count - pos)
+                    pos += take
+                    state = (remaining - take == 0) ? .header : .skipPadding(remaining: remaining - take)
+                }
+            }
+            if case .done = state { return false }
+            return true
+        }
         return results
     }
 
-    static func gunzip(_ data: Data, maxOutputBytes: Int = 80 * 1024 * 1024) throws -> Data {
-        let payloadRange = try parseGzipPayloadRange(data)
-        let deflatePayload = data.subdata(in: payloadRange)
-        var stream = compression_stream(
-            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
-            dst_size: 0,
-            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
-            src_size: 0,
-            state: nil
-        )
-        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
-            throw NSError(domain: "RepoPackWorkspace", code: 13, userInfo: [NSLocalizedDescriptionKey: "Failed to init zlib decoder"])
+    static func extractSourceFilesFromGzipTar(
+        _ gzData: Data,
+        maxStreamBytes: Int = maxGzipStreamBytes,
+        maxExtractedBytes: Int = maxTarTotalBytes
+    ) throws -> [(path: String, data: Data)] {
+        try extractTarStream(maxExtractedBytes: maxExtractedBytes) { feed in
+            try inflateGzipChunks(gzData, maxStreamBytes: maxStreamBytes, onChunk: feed)
         }
-        defer { compression_stream_destroy(&stream) }
+    }
 
+    static func gunzip(_ data: Data, maxOutputBytes: Int = 80 * 1024 * 1024) throws -> Data {
         var output = Data()
-        let chunkSize = 65_536
-        let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
-        defer { dstBuf.deallocate() }
-
-        try deflatePayload.withUnsafeBytes { rawSrc in
-            guard let srcBase = rawSrc.bindMemory(to: UInt8.self).baseAddress else { return }
-            stream.src_ptr = srcBase
-            stream.src_size = deflatePayload.count
-            while true {
-                stream.dst_ptr = dstBuf
-                stream.dst_size = chunkSize
-                let st = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
-                let produced = chunkSize - stream.dst_size
-                if produced > 0 {
-                    if output.count + produced > maxOutputBytes {
-                        throw NSError(domain: "RepoPackWorkspace", code: 14, userInfo: [NSLocalizedDescriptionKey: "Gzip output exceeds limit"])
-                    }
-                    output.append(dstBuf, count: produced)
-                }
-                if st == COMPRESSION_STATUS_END { break }
-                if st == COMPRESSION_STATUS_ERROR {
-                    throw NSError(domain: "RepoPackWorkspace", code: 15, userInfo: [NSLocalizedDescriptionKey: "Gzip inflate error"])
-                }
-            }
+        try inflateGzipChunks(data, maxStreamBytes: maxOutputBytes) { ptr, count in
+            output.append(ptr, count: count)
+            return true
         }
         return output
     }
 
     static func extractSourceFilesFromTar(_ tarData: Data) -> [(path: String, data: Data)] {
-        let allowedExts: Set<String> = [
-            "ts", "tsx", "js", "mjs", "cjs", "swift", "c", "h", "m", "mm", "metal",
-            "coax", "md", "json", "yaml", "yml", "toml", "sh", "py", "sql", "css",
-            "html", "txt", "kt", "gradle", "kts", "rs", "go", "java", "rb", "php"
-        ]
-        let skipNames: Set<String> = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock"]
-
-        var results: [(path: String, data: Data)] = []
-        var totalBytes = 0
-        var offset = 0
-        var nextPaxPath: String?
-        var nextLongPath: String?
-
-        while offset + 512 <= tarData.count {
-            let header = tarData.subdata(in: offset..<(offset + 512))
-            if header.allSatisfy({ $0 == 0 }) { break }
-
-            let nameStr = tarCString(header, start: 0, maxLen: 100)
-            let prefixStr = tarCString(header, start: 345, maxLen: 155)
-            let sizeStr = tarCString(header, start: 124, maxLen: 12).trimmingCharacters(in: .whitespaces)
-            let size = Int(sizeStr, radix: 8) ?? 0
-            let typeFlag = header[156]
-
-            let dataStart = offset + 512
-            let paddedSize = ((size + 511) / 512) * 512
-            let nextOffset = dataStart + paddedSize
-            guard dataStart + size <= tarData.count else { break }
-
-            if typeFlag == UInt8(ascii: "x") { // PAX extended header
-                let paxData = tarData.subdata(in: dataStart..<(dataStart + size))
-                if let paxText = String(data: paxData, encoding: .utf8) {
-                    for line in paxText.components(separatedBy: "\n") {
-                        if let eq = line.range(of: " path=") {
-                            nextPaxPath = String(line[eq.upperBound...])
-                        }
-                    }
-                }
-                offset = nextOffset
-                continue
-            }
-            if typeFlag == UInt8(ascii: "L") { // GNU LongName
-                let longData = tarData.subdata(in: dataStart..<(dataStart + size))
-                nextLongPath = String(data: longData, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0\n"))
-                offset = nextOffset
-                continue
-            }
-
-            let rawFullPath: String
-            if let pax = nextPaxPath {
-                rawFullPath = pax
-                nextPaxPath = nil
-            } else if let lng = nextLongPath {
-                rawFullPath = lng
-                nextLongPath = nil
-            } else if !prefixStr.isEmpty {
-                rawFullPath = "\(prefixStr)/\(nameStr)"
-            } else {
-                rawFullPath = nameStr
-            }
-
-            // Regular file ('0' or '\0')
-            if (typeFlag == 0 || typeFlag == UInt8(ascii: "0")) && size > 0 && size <= maxTarFileBytes {
-                // Strip GitHub's single top-level `<repo>-<sha>/` directory wrapper
-                let stripped: String
-                if let slash = rawFullPath.firstIndex(of: "/") {
-                    stripped = String(rawFullPath[rawFullPath.index(after: slash)...])
-                } else {
-                    stripped = rawFullPath
-                }
-                if let clean = normalizeRelativePath(stripped),
-                   !clean.hasPrefix(".git/"),
-                   !clean.contains("/node_modules/"),
-                   !clean.hasPrefix("node_modules/"),
-                   !clean.contains("/dist/"),
-                   !clean.contains("/build/")
-                {
-                    let baseName = (clean as NSString).lastPathComponent
-                    let ext = (clean as NSString).pathExtension.lowercased()
-                    if !skipNames.contains(baseName),
-                       (allowedExts.contains(ext) || baseName == "Makefile" || baseName == "Dockerfile" || baseName == "README" || baseName == "LICENSE")
-                    {
-                        let fileData = tarData.subdata(in: dataStart..<(dataStart + size))
-                        if !fileData.prefix(4096).contains(0), totalBytes + fileData.count <= maxTarTotalBytes {
-                            results.append((clean, fileData))
-                            totalBytes += fileData.count
-                        }
-                    }
+        extractTarStream(maxExtractedBytes: maxTarTotalBytes) { feed in
+            tarData.withUnsafeBytes { raw in
+                if let base = raw.bindMemory(to: UInt8.self).baseAddress, !tarData.isEmpty {
+                    _ = feed(base, tarData.count)
                 }
             }
-            offset = nextOffset
         }
-        return results
     }
 
     private static func tarCString(_ data: Data, start: Int, maxLen: Int) -> String {

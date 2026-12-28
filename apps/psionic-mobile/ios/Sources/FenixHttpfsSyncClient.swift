@@ -24,20 +24,7 @@ enum FenixHttpfsSyncClient {
         let dim1: UInt32
     }
 
-    static func fnv1a32Step(seed: UInt32, bytes: Data) -> UInt32 {
-        var h = seed
-        for b in bytes {
-            h ^= UInt32(b)
-            h = h &* 0x0100_0193
-        }
-        return h
-    }
-
-    static func fnv1a32(_ bytes: Data) -> UInt32 {
-        fnv1a32Step(seed: 0x811C_9DC5, bytes: bytes)
-    }
-
-    /// Encodes a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame (`oa.coalesce.shm.v1`).
+    /// Encodes a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame (`oa.coalesce.shm.v1`) via C11.
     static func encodeCshmFrame(
         payload: Data,
         generation: UInt64 = 1,
@@ -46,86 +33,39 @@ enum FenixHttpfsSyncClient {
         dim0: UInt32 = 0,
         dim1: UInt32 = 0
     ) throws -> Data {
-        guard generation >= 1 else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM generation must be >= 1"])
+        var hdr = [UInt8](repeating: 0, count: cshmHeaderBytes)
+        let st = payload.withUnsafeBytes { rawBuf in
+            fenix_cshm_pack_header(
+                generation, dtype, flags,
+                rawBuf.bindMemory(to: UInt8.self).baseAddress, payload.count,
+                dim0, dim1, &hdr
+            )
         }
-        guard payload.count <= cshmMaxSlotBytes else {
-            throw NSError(domain: "FenixHttpfs", code: 413, userInfo: [NSLocalizedDescriptionKey: "CSHM payload exceeds 64 MiB"])
+        guard st == 0 else {
+            throw NSError(domain: "FenixHttpfs", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "CSHM frame pack rejected (\(st))"])
         }
-        var header = Data(capacity: cshmHeaderBytes + payload.count)
-        header.append(contentsOf: cshmMagic)
-        var verLE = cshmVersion.littleEndian
-        withUnsafeBytes(of: &verLE) { header.append(contentsOf: $0) }
-        header.append(dtype)
-        header.append(flags & 0x07)
-        var genLE = generation.littleEndian
-        withUnsafeBytes(of: &genLE) { header.append(contentsOf: $0) }
-        var lenLE = UInt32(payload.count).littleEndian
-        withUnsafeBytes(of: &lenLE) { header.append(contentsOf: $0) }
-
-        var crc = fnv1a32(header) // header is currently 20 bytes [0..<20]
-        if (flags & cshmFlagPayloadCrc) != 0 {
-            crc = fnv1a32Step(seed: crc, bytes: payload)
-        }
-        var crcLE = crc.littleEndian
-        withUnsafeBytes(of: &crcLE) { header.append(contentsOf: $0) }
-        var d0LE = dim0.littleEndian
-        withUnsafeBytes(of: &d0LE) { header.append(contentsOf: $0) }
-        var d1LE = dim1.littleEndian
-        withUnsafeBytes(of: &d1LE) { header.append(contentsOf: $0) }
-        header.append(payload)
-        return header
+        var out = Data(capacity: cshmHeaderBytes + payload.count)
+        out.append(contentsOf: hdr)
+        out.append(payload)
+        return out
     }
 
-    /// Decodes and verifies a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame.
+    /// Decodes and verifies a canonical 32-byte `CoalesceBinaryPort` `CSHM` v1 binary slot frame via C11.
     static func decodeCshmFrame(_ frame: Data) throws -> (header: CshmHeader, payload: Data) {
-        guard frame.count >= cshmHeaderBytes else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Truncated CSHM frame"])
-        }
-        let raw = [UInt8](frame.prefix(cshmHeaderBytes))
-        guard Array(raw[0..<4]) == cshmMagic else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid CSHM magic"])
-        }
-        let version = UInt16(raw[4]) | (UInt16(raw[5]) << 8)
-        guard version == cshmVersion else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unsupported CSHM version \(version)"])
-        }
-        let dtype = raw[6]
-        let flags = raw[7]
-        guard dtype <= 5, flags <= 7 else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid CSHM dtype/flags"])
-        }
+        var ver: UInt16 = 0, dtype: UInt8 = 0, flags: UInt8 = 0
         var gen: UInt64 = 0
-        for b in (0..<8).reversed() { gen = (gen << 8) | UInt64(raw[8 + b]) }
-        guard gen >= 1 else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM generation must be >= 1"])
+        var byteLen: UInt32 = 0, crc: UInt32 = 0, d0: UInt32 = 0, d1: UInt32 = 0
+        let st = frame.withUnsafeBytes { rawBuf in
+            fenix_cshm_unpack_header(
+                rawBuf.bindMemory(to: UInt8.self).baseAddress, frame.count,
+                &ver, &dtype, &flags, &gen, &byteLen, &crc, &d0, &d1
+            )
         }
-        let byteLen = UInt32(raw[16]) | (UInt32(raw[17]) << 8) | (UInt32(raw[18]) << 16) | (UInt32(raw[19]) << 24)
-        guard Int(byteLen) <= cshmMaxSlotBytes, frame.count == cshmHeaderBytes + Int(byteLen) else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM byteLength mismatch"])
+        guard st == 0 else {
+            throw NSError(domain: "FenixHttpfs", code: Int(st), userInfo: [NSLocalizedDescriptionKey: "Invalid CSHM frame (\(st))"])
         }
-        let wantCrc = UInt32(raw[20]) | (UInt32(raw[21]) << 8) | (UInt32(raw[22]) << 16) | (UInt32(raw[23]) << 24)
-        let dim0 = UInt32(raw[24]) | (UInt32(raw[25]) << 8) | (UInt32(raw[26]) << 16) | (UInt32(raw[27]) << 24)
-        let dim1 = UInt32(raw[28]) | (UInt32(raw[29]) << 8) | (UInt32(raw[30]) << 16) | (UInt32(raw[31]) << 24)
-
         let payload = frame.subdata(in: cshmHeaderBytes..<(cshmHeaderBytes + Int(byteLen)))
-        var gotCrc = fnv1a32(frame.subdata(in: 0..<20))
-        if (flags & cshmFlagPayloadCrc) != 0 {
-            gotCrc = fnv1a32Step(seed: gotCrc, bytes: payload)
-        }
-        guard gotCrc == wantCrc else {
-            throw NSError(domain: "FenixHttpfs", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSHM FNV-1a checksum mismatch"])
-        }
-        let hdr = CshmHeader(
-            version: version,
-            dtype: dtype,
-            flags: flags,
-            generation: gen,
-            byteLength: byteLen,
-            fnv1a32: wantCrc,
-            dim0: dim0,
-            dim1: dim1
-        )
+        let hdr = CshmHeader(version: ver, dtype: dtype, flags: flags, generation: gen, byteLength: byteLen, fnv1a32: crc, dim0: d0, dim1: d1)
         return (hdr, payload)
     }
 
@@ -150,60 +90,26 @@ enum FenixHttpfsSyncClient {
         let fileCount: Int
     }
 
-    // MARK: - POSIX ustar + PAX `delete=1` Tar Patch Encoder
+    // MARK: - POSIX ustar + PAX `delete=1` Tar Patch Encoder (C11 `fenix_tar_*`)
 
-    private static func writeOctal(_ value: Int, width: Int, into buf: inout [UInt8], offset: Int) {
-        let oct = String(value, radix: 8)
-        let padCount = max(0, (width - 1) - oct.count)
-        let padded = String(repeating: "0", count: padCount) + String(oct.suffix(width - 1))
-        let bytes = Array(padded.utf8)
-        for i in 0..<min(bytes.count, width - 1) {
-            buf[offset + i] = bytes[i]
-        }
-        buf[offset + width - 1] = 0
-    }
-
-    private static func makeTarHeader(name: String, size: Int, typeflag: UInt8) -> Data {
+    private static func appendTarBlock(_ out: inout Data, name: String, payload: Data, typeflag: UInt8) {
         var hdr = [UInt8](repeating: 0, count: 512)
-        let nameBytes = Array(name.utf8)
-        for i in 0..<min(nameBytes.count, 100) { hdr[i] = nameBytes[i] }
-        writeOctal(0o644, width: 8, into: &hdr, offset: 100)
-        writeOctal(0, width: 8, into: &hdr, offset: 108)
-        writeOctal(0, width: 8, into: &hdr, offset: 116)
-        writeOctal(size, width: 12, into: &hdr, offset: 124)
-        writeOctal(0, width: 12, into: &hdr, offset: 136)
-        for i in 148..<156 { hdr[i] = 0x20 }
-        hdr[156] = typeflag
-        let ustar = Array("ustar\0".utf8)
-        for i in 0..<ustar.count { hdr[257 + i] = ustar[i] }
-        hdr[263] = 0x30
-        hdr[264] = 0x30
-        var sum = 0
-        for b in hdr { sum += Int(b) }
-        let chk = String(sum, radix: 8)
-        let chkPad = String(repeating: "0", count: max(0, 6 - chk.count)) + String(chk.suffix(6))
-        let chkBytes = Array(chkPad.utf8)
-        for i in 0..<min(6, chkBytes.count) { hdr[148 + i] = chkBytes[i] }
-        hdr[154] = 0
-        hdr[155] = 0x20
-        return Data(hdr)
+        name.withCString { cName in fenix_tar_write_header(cName, payload.count, typeflag, &hdr) }
+        out.append(contentsOf: hdr)
+        if !payload.isEmpty {
+            out.append(payload)
+            let rem = payload.count % 512
+            if rem != 0 { out.append(Data(repeating: 0, count: 512 - rem)) }
+        }
     }
 
-    private static func pad512(_ data: Data) -> Data {
-        let rem = data.count % 512
-        if rem == 0 { return data }
-        var out = data
-        out.append(Data(repeating: 0, count: 512 - rem))
-        return out
-    }
-
-    private static func encodePaxRecord(key: String, value: String) -> Data {
-        let body = " \(key)=\(value)\n"
-        var total = body.utf8.count + 1
-        while true {
-            let cand = "\(total)\(body)"
-            if cand.utf8.count == total { return Data(cand.utf8) }
-            total = cand.utf8.count
+    private static func appendPaxField(_ pax: inout Data, key: String, value: String) {
+        var buf = [CChar](repeating: 0, count: max(128, key.utf8.count + value.utf8.count + 32))
+        let n = key.withCString { kPtr in
+            value.withCString { vPtr in fenix_tar_encode_pax_record(kPtr, vPtr, &buf, buf.count) }
+        }
+        if n > 0 {
+            buf.withUnsafeBytes { raw in pax.append(raw.bindMemory(to: UInt8.self).baseAddress!, count: n) }
         }
     }
 
@@ -218,32 +124,26 @@ enum FenixHttpfsSyncClient {
                 throw NSError(domain: "FenixHttpfs", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe write path: \(path)"])
             }
             var pax = Data()
-            if path.utf8.count > 99 { pax.append(encodePaxRecord(key: "path", value: path)) }
+            if path.utf8.count > 99 { appendPaxField(&pax, key: "path", value: path) }
             if let renFrom = renames[path] {
                 guard RepoPackWorkspace.normalizeRelativePath(renFrom) == renFrom else {
                     throw NSError(domain: "FenixHttpfs", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe rename_from path: \(renFrom)"])
                 }
-                pax.append(encodePaxRecord(key: "FENIX.rename_from", value: renFrom))
+                appendPaxField(&pax, key: "FENIX.rename_from", value: renFrom)
             }
-            if !pax.isEmpty {
-                out.append(makeTarHeader(name: "PaxHeader/\(path.prefix(80))", size: pax.count, typeflag: 0x78)) // 'x'
-                out.append(pad512(pax))
-            }
-            let payload = writes[path] ?? Data()
-            out.append(makeTarHeader(name: String(path.prefix(100)), size: payload.count, typeflag: 0x30)) // '0'
-            if !payload.isEmpty { out.append(pad512(payload)) }
+            if !pax.isEmpty { appendTarBlock(&out, name: "PaxHeader/\(path.prefix(80))", payload: pax, typeflag: 0x78) }
+            appendTarBlock(&out, name: String(path.prefix(100)), payload: writes[path] ?? Data(), typeflag: 0x30)
         }
         for path in deletes.sorted() where writes[path] == nil {
             guard RepoPackWorkspace.normalizeRelativePath(path) == path else {
                 throw NSError(domain: "FenixHttpfs", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe delete path: \(path)"])
             }
             var pax = Data()
-            if path.utf8.count > 99 { pax.append(encodePaxRecord(key: "path", value: path)) }
-            pax.append(encodePaxRecord(key: "delete", value: "1"))
-            pax.append(encodePaxRecord(key: "FENIX.delete", value: "1"))
-            out.append(makeTarHeader(name: "PaxHeader/\(path.prefix(80))", size: pax.count, typeflag: 0x78))
-            out.append(pad512(pax))
-            out.append(makeTarHeader(name: String(path.prefix(100)), size: 0, typeflag: 0x30))
+            if path.utf8.count > 99 { appendPaxField(&pax, key: "path", value: path) }
+            appendPaxField(&pax, key: "delete", value: "1")
+            appendPaxField(&pax, key: "FENIX.delete", value: "1")
+            appendTarBlock(&out, name: "PaxHeader/\(path.prefix(80))", payload: pax, typeflag: 0x78)
+            appendTarBlock(&out, name: String(path.prefix(100)), payload: Data(), typeflag: 0x30)
         }
         out.append(Data(repeating: 0, count: 1024))
         return out

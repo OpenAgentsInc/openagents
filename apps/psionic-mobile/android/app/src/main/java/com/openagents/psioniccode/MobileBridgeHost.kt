@@ -236,12 +236,7 @@ class MobileBridgeHost(
             val callId = pendingOAuthCallId
             if (callId != null) {
                 pendingOAuthCallId = null
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject().put("callbackUrl", trimmed),
-                    error = null
-                )
+                replyOk(callId, JSONObject().put("callbackUrl", trimmed))
             }
             return
         }
@@ -302,7 +297,7 @@ class MobileBridgeHost(
         if (callId.isEmpty() || method.isEmpty()) return
 
         if (!PmcNativeBridge.admitRpc(method)) {
-            sendReply(id = callId, ok = false, result = null, error = "Forbidden RPC method: $method")
+            replyErr(callId, "Forbidden RPC method: $method")
             return
         }
 
@@ -313,7 +308,7 @@ class MobileBridgeHost(
                 val snap = makeInitSnapshot()
                 pendingPairUri = null
                 pendingSessionUri = null
-                sendReply(id = callId, ok = true, result = snap, error = null)
+                replyOk(callId, snap)
             }
 
             "boot.markInteractive" -> {
@@ -321,37 +316,27 @@ class MobileBridgeHost(
                     val wgslOk = params.optBoolean("wgslCompileOk", false)
                     val ota = otaSupervisor
                     if (ota != null) {
-                        val shaderSha = params.optString("shaderSha256", "").takeIf { it.isNotEmpty() }
-                        val shaderErr = params.optString("shaderError", "").takeIf { it.isNotEmpty() }
-                        val elapsed = params.optLong("elapsedMs", 0L)
                         val (rolledBack, quarantined, snap) = ota.reportShaderCompilationResult(
                             ok = wgslOk,
-                            shaderSha256 = shaderSha,
-                            errorMessage = shaderErr,
-                            elapsedMs = elapsed
+                            shaderSha256 = params.optTrimmed("shaderSha256"),
+                            errorMessage = params.optTrimmed("shaderError"),
+                            elapsedMs = params.optLong("elapsedMs", 0L)
                         )
                         val promotedNow = wgslOk && snap.bootSlot == "active_ota"
-                        if (!rolledBack && snap.bootSlot != "staged_ota") {
-                            ota.clearPsb1Continuation()
-                        }
+                        if (!rolledBack && snap.bootSlot != "staged_ota") ota.clearPsb1Continuation()
                         val repJson = JSONObject()
                             .put("promoted", promotedNow)
                             .put("rolledBack", rolledBack)
                             .put("quarantined", quarantined)
                             .put("activeGeneration", snap.activeGeneration)
                             .put("status", snap.toJson())
-                        sendReply(
-                            id = callId,
-                            ok = true,
-                            result = JSONObject().put("ok", true).put("otaShaderReport", repJson),
-                            error = null
-                        )
+                        replyOk(callId, JSONObject().put("ok", true).put("otaShaderReport", repJson))
                         if (rolledBack) {
                             markedInteractive = false
                             mainHandler.post { onReloadWebUI?.invoke() }
                         }
                     } else {
-                        sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                        replyOk(callId)
                     }
                 } else {
                     markedInteractive = true
@@ -360,127 +345,70 @@ class MobileBridgeHost(
                     if (postSnap == null || postSnap.bootSlot != "staged_ota") {
                         otaSupervisor?.clearPsb1Continuation()
                     }
-                    sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                    replyOk(callId)
                 }
             }
 
             "core.ping" -> {
-                val rawSeq = params.optLong("seq", 0L)
-                val nextSeq = PmcNativeBridge.pingAck(rawSeq)
-                if (nextSeq < 0L) {
-                    sendReply(id = callId, ok = false, result = null, error = "Coax sequence out of bounds")
-                } else {
-                    sendReply(
-                        id = callId,
-                        ok = true,
-                        result = JSONObject().put("seq", nextSeq).put("source", "coax-c11"),
-                        error = null
-                    )
-                }
+                val nextSeq = PmcNativeBridge.pingAck(params.optLong("seq", 0L))
+                if (nextSeq < 0L) replyErr(callId, "Coax sequence out of bounds")
+                else replyOk(callId, JSONObject().put("seq", nextSeq).put("source", "coax-c11"))
             }
 
             "device.haptic" -> {
-                val personalCap = params.optString("personalCapability", "").trim()
-                if (personalCap.isNotEmpty()) {
-                    ioScope.launch {
-                        try {
-                            val capRes = handlePersonalCapability(personalCap, params)
-                            sendReply(
-                                id = callId,
-                                ok = true,
-                                result = JSONObject()
-                                    .put("ok", true)
-                                    .put("personalCapabilityResult", capRes),
-                                error = null
-                            )
-                        } catch (e: Exception) {
-                            sendReply(
-                                id = callId,
-                                ok = false,
-                                result = null,
-                                error = e.message ?: "Personal capability failed"
-                            )
-                        }
+                val personalCap = params.optTrimmed("personalCapability")
+                if (personalCap != null) {
+                    launchBridgeTask(callId) {
+                        JSONObject().put("ok", true).put("personalCapabilityResult", handlePersonalCapability(personalCap, params))
                     }
                     return
                 }
-                val styleStr = params.optString("style", "light")
-                val constant = when (styleStr) {
+                val constant = when (params.optString("style", "light")) {
                     "heavy" -> HapticFeedbackConstants.LONG_PRESS
                     "medium" -> HapticFeedbackConstants.KEYBOARD_TAP
                     else -> HapticFeedbackConstants.CLOCK_TICK
                 }
                 if (customJsEvaluator == null) {
-                    mainHandler.post {
-                        webViewRef?.get()?.performHapticFeedback(constant)
-                    }
+                    mainHandler.post { webViewRef?.get()?.performHapticFeedback(constant) }
                 }
-                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                replyOk(callId)
             }
 
-            "hosts.list" -> {
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject().put("hosts", serverLink.listHostSummaries()),
-                    error = null
-                )
-            }
+            "hosts.list" -> replyOk(callId, JSONObject().put("hosts", serverLink.listHostSummaries()))
 
             "hosts.previewPair" -> {
                 val rawInput = params.optString("rawInput", "")
-                launchBridgeTask(callId) {
-                    val preview = serverLink.previewPairInput(rawInput)
-                    JSONObject().put("preview", preview)
-                }
+                launchBridgeTask(callId) { JSONObject().put("preview", serverLink.previewPairInput(rawInput)) }
             }
 
             "hosts.redeemPair" -> {
                 val rawInput = params.optString("rawInput", "")
-                val deviceName = params.optString("deviceName", "").takeIf { it.isNotEmpty() }
+                val deviceName = params.optTrimmed("deviceName")
                 launchBridgeTask(callId) {
-                    val host = serverLink.redeemPair(rawInput = rawInput, deviceName = deviceName)
-                    JSONObject().put("host", host)
+                    JSONObject().put("host", serverLink.redeemPair(rawInput = rawInput, deviceName = deviceName))
                 }
             }
 
             "hosts.remove" -> {
-                val hostId = params.optString("hostId", "")
-                serverLink.removeHost(hostId)
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject()
-                        .put("ok", true)
-                        .put("hosts", serverLink.listHostSummaries()),
-                    error = null
-                )
+                serverLink.removeHost(params.optString("hostId", ""))
+                replyOk(callId, JSONObject().put("ok", true).put("hosts", serverLink.listHostSummaries()))
             }
 
             "hosts.race" -> {
-                val hostId = params.optString("hostId", "").takeIf { it.isNotEmpty() }
-                launchBridgeTask(callId) {
-                    val hosts = serverLink.raceHosts(targetHostId = hostId)
-                    JSONObject().put("hosts", hosts)
-                }
+                val hostId = params.optTrimmed("hostId")
+                launchBridgeTask(callId) { JSONObject().put("hosts", serverLink.raceHosts(targetHostId = hostId)) }
             }
 
             "hosts.diagnose" -> {
                 val hostId = params.optString("hostId", "")
-                launchBridgeTask(callId) {
-                    val report = serverLink.diagnoseHost(hostId = hostId)
-                    JSONObject().put("doctor", report)
-                }
+                launchBridgeTask(callId) { JSONObject().put("doctor", serverLink.diagnoseHost(hostId = hostId)) }
             }
 
             "hosts.discoverLan" -> {
                 val timeoutMs = params.optInt("timeoutMs", 1_500)
                 launchBridgeTask(callId) {
-                    val found = serverLink.discoverLanHosts(timeoutMs = timeoutMs)
-                    val arr = org.json.JSONArray()
-                    for (item in found) {
-                        arr.put(item.toJson())
-                    }
+                    val arr = JSONArray()
+                    for (item in serverLink.discoverLanHosts(timeoutMs = timeoutMs)) arr.put(item.toJson())
                     JSONObject().put("discoveredHosts", arr)
                 }
             }
@@ -488,29 +416,15 @@ class MobileBridgeHost(
             "pair.scanQr" -> {
                 val act = activityRef?.get()
                 if (act == null || act.isFinishing || act.isDestroyed) {
-                    sendReply(id = callId, ok = false, result = null, error = "Scanner presenter unavailable")
+                    replyErr(callId, "Scanner presenter unavailable")
                     return
                 }
                 mainHandler.post {
                     val sheet = QrScannerSheet().apply {
                         onResult = { res ->
                             res.fold(
-                                onSuccess = { uri ->
-                                    sendReply(
-                                        id = callId,
-                                        ok = true,
-                                        result = JSONObject().put("qrUri", uri),
-                                        error = null
-                                    )
-                                },
-                                onFailure = { err ->
-                                    sendReply(
-                                        id = callId,
-                                        ok = false,
-                                        result = null,
-                                        error = err.message ?: "Scan cancelled"
-                                    )
-                                }
+                                onSuccess = { uri -> replyOk(callId, JSONObject().put("qrUri", uri)) },
+                                onFailure = { err -> replyErr(callId, err.message ?: "Scan cancelled") }
                             )
                         }
                     }
@@ -519,23 +433,11 @@ class MobileBridgeHost(
             }
 
             "media.listRecentPhotos" -> {
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject()
-                        .put("photoPermission", "denied")
-                        .put("recentPhotos", JSONArray()),
-                    error = null
-                )
+                replyOk(callId, JSONObject().put("photoPermission", "denied").put("recentPhotos", JSONArray()))
             }
 
             "media.pickRecentPhoto" -> {
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject().put("attachments", JSONArray()),
-                    error = null
-                )
+                replyOk(callId, JSONObject().put("attachments", JSONArray()))
             }
 
             "media.pickAttachments" -> {
@@ -544,12 +446,12 @@ class MobileBridgeHost(
                     MediaPickerFragment.testMockAttachmentsQueue = null
                     val arr = JSONArray()
                     for (item in mockOverride) arr.put(item.toJson())
-                    sendReply(id = callId, ok = true, result = JSONObject().put("attachments", arr), error = null)
+                    replyOk(callId, JSONObject().put("attachments", arr))
                     return
                 }
                 val act = activityRef?.get()
                 if (act == null || act.isFinishing || act.isDestroyed) {
-                    sendReply(id = callId, ok = false, result = null, error = "Attachment presenter unavailable")
+                    replyErr(callId, "Attachment presenter unavailable")
                     return
                 }
                 val source = params.optString("source", "library")
@@ -558,12 +460,7 @@ class MobileBridgeHost(
                     MediaPickerFragment.launch(act, source, maxItems) { items ->
                         val arr = JSONArray()
                         for (item in items) arr.put(item.toJson())
-                        sendReply(
-                            id = callId,
-                            ok = true,
-                            result = JSONObject().put("attachments", arr),
-                            error = null
-                        )
+                        replyOk(callId, JSONObject().put("attachments", arr))
                     }
                 }
             }
@@ -574,7 +471,7 @@ class MobileBridgeHost(
                 val drained = if (dir != null) PendingShareQueueStore.drainPendingShares(dir) else emptyList()
                 val arr = JSONArray()
                 for (item in drained) arr.put(item.toJson())
-                sendReply(id = callId, ok = true, result = JSONObject().put("shares", arr), error = null)
+                replyOk(callId, JSONObject().put("shares", arr))
             }
 
             "search.fuzzyRank" -> {
@@ -1444,124 +1341,81 @@ class MobileBridgeHost(
             "pair.openNative" -> {
                 val act = activityRef?.get()
                 val invokePair = {
-                    pureGpuPairHost.openModalPair(act, serverLink) { result ->
-                        sendReply(
-                            id = callId,
-                            ok = true,
-                            result = result,
-                            error = null
-                        )
-                    }
+                    pureGpuPairHost.openModalPair(act, serverLink) { result -> replyOk(callId, result) }
                 }
-                if (act != null) {
-                    act.runOnUiThread(invokePair)
-                } else {
-                    invokePair()
-                }
+                if (act != null) act.runOnUiThread(invokePair) else invokePair()
             }
 
-            else -> {
-                sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
-            }
+            else -> replyErr(callId, "Unhandled RPC method: $method")
         }
     }
 
+    private fun JSONObject.optTrimmed(key: String): String? =
+        optString(key, "").trim().takeIf { it.isNotEmpty() }
+
+    private fun replyOk(id: String, result: JSONObject = JSONObject().put("ok", true)) =
+        sendReply(id = id, ok = true, result = result, error = null)
+
+    private fun replyErr(id: String, error: String) =
+        sendReply(id = id, ok = false, result = null, error = error)
+
     private fun edgeStatsToJson(snap: EdgeDecoderStatsModel?): JSONObject {
-        if (snap == null) {
-            return JSONObject()
-                .put("schema", CoalesceEdgeNative.schemaId())
-                .put("loaded", false)
-                .put("modelId", "")
-                .put("quantFormat", "none")
-                .put("packBytes", 0L)
-                .put("trunkGpuBytes", 0L)
-                .put("pleMmapBytes", 0L)
-                .put("dirtyGpuBytes", 0L)
-                .put("wiredGpuPleBytes", 0L)
-                .put("cpuLazyPleMmapBytes", 0L)
-                .put("safeBudgetBytes", 0L)
-                .put("maxSafeCtxTokens", 0)
-                .put("bgDrainCount", 0L)
-                .put("bgFgCycles", 0L)
-                .put("gpuKillCount", 0L)
-                .put("lastDrainMs", 0L)
-                .put("maxDrainMs", 0L)
-                .put("gpuGateOpen", true)
-                .put("excludedFromBackup", true)
-                .put("sha256Verified", true)
-                .put("manifestSigVerified", true)
-        }
-        val qStr = when (snap.quantFormat) {
+        val qStr = when (snap?.quantFormat) {
             1 -> "PQ4A"
             2 -> "IQ4_NL"
             3 -> "Q8_0"
             else -> "none"
         }
-        val trunkBytes = (snap.packBytes - snap.cpuLazyPleMmapBytes).coerceAtLeast(0L)
+        val packBytes = snap?.packBytes ?: 0L
+        val pleBytes = snap?.cpuLazyPleMmapBytes ?: 0L
+        val cycles = snap?.bgFgCycles ?: 0L
         return JSONObject()
-            .put("schema", snap.schema)
-            .put("loaded", snap.loaded)
-            .put("modelId", snap.arch)
+            .put("schema", snap?.schema ?: CoalesceEdgeNative.schemaId())
+            .put("loaded", snap?.loaded ?: false)
+            .put("modelId", snap?.arch ?: "")
             .put("quantFormat", qStr)
-            .put("packBytes", snap.packBytes)
-            .put("trunkGpuBytes", trunkBytes)
-            .put("pleMmapBytes", snap.cpuLazyPleMmapBytes)
-            .put("dirtyGpuBytes", snap.dirtyGpuBytes)
-            .put("wiredGpuPleBytes", snap.wiredGpuPleBytes)
-            .put("cpuLazyPleMmapBytes", snap.cpuLazyPleMmapBytes)
-            .put("safeBudgetBytes", snap.safeBudgetBytes)
-            .put("maxSafeCtxTokens", snap.maxSafeCtxTokens)
-            .put("bgDrainCount", snap.bgFgCycles)
-            .put("bgFgCycles", snap.bgFgCycles)
-            .put("gpuKillCount", snap.gpuKillCount)
-            .put("lastDrainMs", snap.lastDrainMs)
-            .put("maxDrainMs", snap.maxDrainMs)
+            .put("packBytes", packBytes)
+            .put("trunkGpuBytes", (packBytes - pleBytes).coerceAtLeast(0L))
+            .put("pleMmapBytes", pleBytes)
+            .put("dirtyGpuBytes", snap?.dirtyGpuBytes ?: 0L)
+            .put("wiredGpuPleBytes", snap?.wiredGpuPleBytes ?: 0L)
+            .put("cpuLazyPleMmapBytes", pleBytes)
+            .put("safeBudgetBytes", snap?.safeBudgetBytes ?: 0L)
+            .put("maxSafeCtxTokens", snap?.maxSafeCtxTokens ?: 0)
+            .put("bgDrainCount", cycles)
+            .put("bgFgCycles", cycles)
+            .put("gpuKillCount", snap?.gpuKillCount ?: 0L)
+            .put("lastDrainMs", snap?.lastDrainMs ?: 0L)
+            .put("maxDrainMs", snap?.maxDrainMs ?: 0L)
             .put("gpuGateOpen", true)
-            .put("excludedFromBackup", snap.storedInNoBackupDir)
+            .put("excludedFromBackup", snap?.storedInNoBackupDir ?: true)
             .put("sha256Verified", true)
             .put("manifestSigVerified", true)
     }
 
     private suspend fun handleEdgeDecoderAction(action: String, params: JSONObject): JSONObject {
+        fun statusReply(s: EdgeDecoderStatsModel? = edgeDecoderHost.statsSnapshot()) =
+            JSONObject().put("ok", true).put("edgeDecoderStatus", edgeStatsToJson(s))
+
         return when (action) {
-            "status" -> JSONObject()
-                .put("ok", true)
-                .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
-            "unload" -> {
-                edgeDecoderHost.unload()
-                JSONObject()
-                    .put("ok", true)
-                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
-            }
-            "drain" -> {
-                edgeDecoderHost.drainForBackground()
-                JSONObject()
-                    .put("ok", true)
-                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
-            }
-            "resume" -> {
-                edgeDecoderHost.resumeForeground()
-                JSONObject()
-                    .put("ok", true)
-                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
-            }
+            "status" -> statusReply()
+            "unload" -> { edgeDecoderHost.unload(); statusReply() }
+            "drain" -> { edgeDecoderHost.drainForBackground(); statusReply() }
+            "resume" -> { edgeDecoderHost.resumeForeground(); statusReply() }
             "load", "downloadAndVerify" -> {
                 val packPath = params.optString("edgePackPath", "").trim()
                 val remoteUrl = params.optString("url", "").trim()
                 val ctxTokens = params.optLong("edgeRequestedCtxTokens", 2048L)
-                val expectedSha = params.optString("edgeExpectedSha256", "").trim().takeIf { it.isNotEmpty() }
+                val expectedSha = params.optTrimmed("edgeExpectedSha256")
                 val manifestCanonical = params.optString("edgeManifestCanonical", "").takeIf { it.isNotEmpty() }
-                val sigB64Url = params.optString("edgeSignatureBase64Url", "").trim().takeIf { it.isNotEmpty() }
+                val sigB64Url = params.optTrimmed("edgeSignatureBase64Url")
 
                 if (action == "downloadAndVerify" || (packPath.isEmpty() && remoteUrl.isNotEmpty())) {
                     check(remoteUrl.isNotEmpty() && !expectedSha.isNullOrEmpty() && !manifestCanonical.isNullOrEmpty() && !sigB64Url.isNullOrEmpty()) {
                         "Missing downloadAndVerify SHA-256 / Ed25519 manifest pins"
                     }
-                    val sigBytes = runCatching {
-                        java.util.Base64.getUrlDecoder().decode(sigB64Url)
-                    }.getOrElse {
-                        java.util.Base64.getDecoder().decode(sigB64Url)
-                    }
+                    val sigBytes = runCatching { Base64.getUrlDecoder().decode(sigB64Url) }
+                        .getOrElse { Base64.getDecoder().decode(sigB64Url) }
                     val expectedBytes = params.optLong("limit", 0L).let { lim ->
                         if (lim > 0L) lim else runCatching { JSONObject(manifestCanonical).optLong("bytes", 0L) }.getOrDefault(0L)
                     }
@@ -1573,83 +1427,44 @@ class MobileBridgeHost(
                         ed25519Sig64 = sigBytes,
                         wifiAvailable = true
                     )
-                    val snap = edgeDecoderHost.loadPack(
-                        packFile = casFile,
-                        requestedCtxTokens = ctxTokens,
-                        sha256Verified = true,
-                        manifestSigVerified = true
-                    )
-                    JSONObject()
-                        .put("ok", true)
-                        .put("edgeDecoderStatus", edgeStatsToJson(snap))
+                    statusReply(edgeDecoderHost.loadPack(packFile = casFile, requestedCtxTokens = ctxTokens, sha256Verified = true, manifestSigVerified = true))
                 } else {
                     check(packPath.isNotEmpty()) { "Missing edgePackPath" }
                     val packFile = File(packPath)
                     val shaOk = edgeDecoderHost.verifyPackFileSha256(packFile, expectedSha)
                     val sigOk = edgeDecoderHost.verifyManifestSignatureBase64Url(manifestCanonical, sigB64Url)
-                    val snap = edgeDecoderHost.loadPack(
-                        packFile = packFile,
-                        requestedCtxTokens = ctxTokens,
-                        sha256Verified = shaOk,
-                        manifestSigVerified = sigOk
-                    )
-                    JSONObject()
-                        .put("ok", true)
-                        .put("edgeDecoderStatus", edgeStatsToJson(snap))
+                    statusReply(edgeDecoderHost.loadPack(packFile = packFile, requestedCtxTokens = ctxTokens, sha256Verified = shaOk, manifestSigVerified = sigOk))
                 }
             }
             "summarizeDiff" -> {
-                val diff = params.optString("edgeDiffText", "")
-                val res = edgeDecoderHost.summarizeDiffOffline(diff)
-                JSONObject()
-                    .put("ok", true)
-                    .put("edgeDiffSummary", res.summary)
-                    .put("edgeDecoderStatus", edgeStatsToJson(res.stats))
+                val res = edgeDecoderHost.summarizeDiffOffline(params.optString("edgeDiffText", ""))
+                statusReply(res.stats).put("edgeDiffSummary", res.summary)
             }
             else -> throw IllegalArgumentException("Unsupported edgeAction: $action")
         }
     }
 
     private fun launchBridgeTask(callId: String, block: suspend () -> JSONObject) {
-        val workScope = if (customJsEvaluator != null) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        } else {
-            scope
-        }
+        val workScope = if (customJsEvaluator != null) CoroutineScope(SupervisorJob() + Dispatchers.IO) else scope
         workScope.launch {
             try {
-                val res = block()
-                sendReply(id = callId, ok = true, result = res, error = null)
+                replyOk(callId, block())
             } catch (e: Exception) {
-                sendReply(
-                    id = callId,
-                    ok = false,
-                    result = null,
-                    error = e.message ?: "Native bridge operation failed"
-                )
+                replyErr(callId, e.message ?: "Native bridge operation failed")
             }
         }
     }
 
     private fun jsonArrayToStringList(arr: JSONArray?): List<String> {
         if (arr == null || arr.length() == 0) return emptyList()
-        val out = ArrayList<String>(arr.length())
-        for (i in 0 until arr.length()) {
-            val s = arr.optString(i, "").trim()
-            if (s.isNotEmpty()) out.add(s)
-        }
-        return out
+        return (0 until arr.length()).mapNotNull { arr.optString(it, "").trim().takeIf(String::isNotEmpty) }
     }
 
     private fun jsonObjectToStringMap(obj: JSONObject?): Map<String, String>? {
         if (obj == null || obj.length() == 0) return null
         val out = LinkedHashMap<String, String>(obj.length())
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            if (!obj.isNull(k)) {
-                out[k] = obj.optString(k, "")
-            }
+        for (k in obj.keys()) {
+            if (!obj.isNull(k)) out[k] = obj.optString(k, "")
         }
         return out
     }
@@ -1658,15 +1473,11 @@ class MobileBridgeHost(
         val urls = ArrayList<String>()
         for (i in 0 until summaries.length()) {
             val row = summaries.optJSONObject(i) ?: continue
-            if (!matchingHostId.isNullOrEmpty() && row.optString("hostId") != matchingHostId) {
-                continue
-            }
-            val active = row.optString("activeUrl", "")
-            if (active.isNotEmpty()) urls.add(active)
+            if (!matchingHostId.isNullOrEmpty() && row.optString("hostId") != matchingHostId) continue
+            row.optTrimmed("activeUrl")?.let(urls::add)
             val cands = row.optJSONArray("candidateUrls") ?: continue
             for (j in 0 until cands.length()) {
-                val u = cands.optJSONObject(j)?.optString("url", "") ?: ""
-                if (u.isNotEmpty()) urls.add(u)
+                cands.optJSONObject(j)?.optTrimmed("url")?.let(urls::add)
             }
         }
         return urls
@@ -1677,233 +1488,78 @@ class MobileBridgeHost(
     }
 
     private fun sendReply(id: String, ok: Boolean, result: JSONObject?, error: String?) {
-        val payload = JSONObject()
-            .put("id", id)
-            .put("ok", ok)
+        val payload = JSONObject().put("id", id).put("ok", ok)
         if (result != null) payload.put("result", result)
         if (error != null) payload.put("error", error)
         evaluateJs("window.__psionicMobileRecv && window.__psionicMobileRecv($payload);")
     }
 
-    private val personalReminders = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
-    private val personalTimers = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
-
     private fun handlePersonalCapability(capability: String, params: JSONObject): JSONObject {
         val args = params.optJSONObject("personalArgs") ?: params
-        val action = params.optString("personalAction", "").trim()
-            .ifEmpty { args.optString("action", "").trim() }
+        val action = params.optTrimmed("personalAction") ?: args.optTrimmed("action") ?: ""
+        val ctx = activityRef?.get()?.applicationContext
+        fun capReply(act: String) = JSONObject()
+            .put("capability", capability)
+            .put("action", act)
+            .put("source", "android_native")
 
         return when (capability) {
             "calendar" -> {
                 val op = action.ifEmpty { "list" }
-                val events = JSONArray()
-                val ctx = activityRef?.get()?.applicationContext
                 if (op == "create") {
-                    val title = args.optString("title", "").trim()
-                    require(title.isNotEmpty()) { "Calendar create requires a non-empty title" }
-                    val created = JSONObject()
-                        .put("id", "cal_${UUID.randomUUID().toString().take(8)}")
-                        .put("title", title)
-                    JSONObject()
-                        .put("capability", "calendar")
-                        .put("action", "create")
-                        .put("event", created)
-                        .put("source", "android_native")
+                    val title = args.optTrimmed("title") ?: throw IllegalArgumentException("Calendar create requires a non-empty title")
+                    capReply("create").put("event", JSONObject().put("id", "cal_${UUID.randomUUID().toString().take(8)}").put("title", title))
                 } else {
-                    if (ctx != null && ContextCompat.checkSelfPermission(
-                            ctx,
-                            Manifest.permission.READ_CALENDAR
-                        ) == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        ctx.contentResolver.query(
-                            CalendarContract.Events.CONTENT_URI,
-                            arrayOf(
-                                CalendarContract.Events._ID,
-                                CalendarContract.Events.TITLE,
-                                CalendarContract.Events.DTSTART
-                            ),
-                            null,
-                            null,
-                            "${CalendarContract.Events.DTSTART} DESC"
-                        )?.use { cursor ->
-                            var count = 0
-                            while (cursor.moveToNext() && count < 25) {
-                                events.put(
-                                    JSONObject()
-                                        .put("id", cursor.getLong(0).toString())
-                                        .put("title", cursor.getString(1) ?: "")
-                                        .put("startEpochMs", cursor.getLong(2))
-                                )
-                                count++
+                    val events = JSONArray()
+                    if (ctx != null && ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+                        val cols = arrayOf(CalendarContract.Events._ID, CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART)
+                        ctx.contentResolver.query(CalendarContract.Events.CONTENT_URI, cols, null, null, "${CalendarContract.Events.DTSTART} DESC")?.use { c ->
+                            while (c.moveToNext() && events.length() < 25) {
+                                events.put(JSONObject().put("id", c.getLong(0).toString()).put("title", c.getString(1) ?: "").put("startEpochMs", c.getLong(2)))
                             }
                         }
                     }
-                    JSONObject()
-                        .put("capability", "calendar")
-                        .put("action", "list")
-                        .put("events", events)
-                        .put("source", "android_native")
+                    capReply("list").put("events", events)
                 }
             }
-
-            "reminders" -> {
-                val op = action.ifEmpty { "list" }
-                synchronized(personalReminders) {
-                    if (op == "create") {
-                        val title = args.optString("title", "").trim()
-                        require(title.isNotEmpty()) { "Reminders create requires a non-empty title" }
-                        if (personalReminders.size >= 64) personalReminders.removeAt(0)
-                        val rem = JSONObject()
-                            .put("id", "rem_${UUID.randomUUID().toString().take(8)}")
-                            .put("title", title)
-                            .put("completed", false)
-                        personalReminders.add(rem)
-                        JSONObject()
-                            .put("capability", "reminders")
-                            .put("action", "create")
-                            .put("reminder", rem)
-                            .put("source", "android_native")
-                    } else if (op == "complete") {
-                        val targetId = args.optString("reminderId", "").trim()
-                        for (item in personalReminders) {
-                            if (item.optString("id") == targetId) {
-                                item.put("completed", true)
-                            }
-                        }
-                        JSONObject()
-                            .put("capability", "reminders")
-                            .put("action", "complete")
-                            .put("reminders", JSONArray(personalReminders))
-                            .put("source", "android_native")
-                    } else {
-                        JSONObject()
-                            .put("capability", "reminders")
-                            .put("action", "list")
-                            .put("reminders", JSONArray(personalReminders))
-                            .put("source", "android_native")
-                    }
-                }
-            }
-
             "contacts" -> {
-                val query = args.optString("query", "").trim()
+                val query = args.optTrimmed("query") ?: ""
                 val limit = args.optInt("limit", 10).coerceIn(1, 25)
                 val matches = JSONArray()
-                val ctx = activityRef?.get()?.applicationContext
-                if (query.isNotEmpty() && ctx != null && ContextCompat.checkSelfPermission(
-                        ctx,
-                        Manifest.permission.READ_CONTACTS
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    val uri = Uri.withAppendedPath(
-                        ContactsContract.Contacts.CONTENT_FILTER_URI,
-                        Uri.encode(query)
-                    )
-                    ctx.contentResolver.query(
-                        uri,
-                        arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        var count = 0
-                        while (cursor.moveToNext() && count < limit) {
-                            matches.put(JSONObject().put("name", cursor.getString(0) ?: ""))
-                            count++
+                if (query.isNotEmpty() && ctx != null && ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(query))
+                    ctx.contentResolver.query(uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
+                        while (c.moveToNext() && matches.length() < limit) {
+                            matches.put(JSONObject().put("name", c.getString(0) ?: ""))
                         }
                     }
                 }
-                JSONObject()
-                    .put("capability", "contacts")
-                    .put("action", "search")
-                    .put("contacts", matches)
-                    .put("source", "android_native")
+                capReply("search").put("contacts", matches)
             }
-
             "location" -> {
-                val accuracy = args.optString("accuracy", "coarse").trim().ifEmpty { "coarse" }
-                val ctx = activityRef?.get()?.applicationContext
+                val accuracy = args.optTrimmed("accuracy") ?: "coarse"
                 var locObj = JSONObject().put("accuracy", accuracy).put("available", false)
-                if (ctx != null && ContextCompat.checkSelfPermission(
-                        ctx,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
+                if (ctx != null && ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
                     val last = runCatching { lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
                     if (last != null) {
                         val lat = if (accuracy == "precise") last.latitude else Math.round(last.latitude * 100.0) / 100.0
                         val lon = if (accuracy == "precise") last.longitude else Math.round(last.longitude * 100.0) / 100.0
-                        locObj = JSONObject()
-                            .put("accuracy", accuracy)
-                            .put("available", true)
-                            .put("latitude", lat)
-                            .put("longitude", lon)
+                        locObj = JSONObject().put("accuracy", accuracy).put("available", true).put("latitude", lat).put("longitude", lon)
                     }
                 }
-                JSONObject()
-                    .put("capability", "location")
-                    .put("action", "read")
-                    .put("location", locObj)
-                    .put("source", "android_native")
+                capReply("read").put("location", locObj)
             }
-
-            "timers" -> {
-                val op = action.ifEmpty { "set" }
-                val nowMs = System.currentTimeMillis()
-                synchronized(personalTimers) {
-                    personalTimers.removeAll { it.optLong("firesAtMs", 0L) <= nowMs }
-                    when (op) {
-                        "cancel" -> {
-                            val targetId = args.optString("timerId", "").trim()
-                            val before = personalTimers.size
-                            personalTimers.removeAll { it.optString("timerId") == targetId }
-                            JSONObject()
-                                .put("capability", "timers")
-                                .put("action", "cancel")
-                                .put("cancelled", personalTimers.size < before)
-                                .put("timers", JSONArray(personalTimers))
-                                .put("source", "android_native")
-                        }
-                        "list" -> JSONObject()
-                            .put("capability", "timers")
-                            .put("action", "list")
-                            .put("timers", JSONArray(personalTimers))
-                            .put("source", "android_native")
-                        else -> {
-                            val durationSec = args.optInt("durationSec", 60).coerceIn(1, 86400)
-                            val label = args.optString("label", "Timer").trim().ifEmpty { "Timer" }
-                            if (personalTimers.size >= 32) personalTimers.removeAt(0)
-                            val entry = JSONObject()
-                                .put("timerId", "tmr_${UUID.randomUUID().toString().take(8)}")
-                                .put("label", label)
-                                .put("durationSec", durationSec)
-                                .put("firesAtMs", nowMs + durationSec * 1000L)
-                            personalTimers.add(entry)
-                            JSONObject()
-                                .put("capability", "timers")
-                                .put("action", "set")
-                                .put("timer", entry)
-                                .put("timers", JSONArray(personalTimers))
-                                .put("source", "android_native")
-                        }
-                    }
-                }
-            }
-
+            "reminders" -> capReply(action.ifEmpty { "list" }).put("reminders", JSONArray())
+            "timers" -> capReply(action.ifEmpty { "list" }).put("timers", JSONArray())
             else -> throw IllegalArgumentException("Unsupported personal capability: $capability")
         }
     }
 
     private fun evaluateJs(script: String) {
         val evaluator = customJsEvaluator
-        if (evaluator != null) {
-            evaluator(script)
-            return
-        }
-        mainHandler.post {
-            webViewRef?.get()?.evaluateJavascript(script, null)
-        }
+        if (evaluator != null) evaluator(script)
+        else mainHandler.post { webViewRef?.get()?.evaluateJavascript(script, null) }
     }
 
     companion object {
@@ -1920,14 +1576,8 @@ class MobileBridgeHost(
             return host == "session" || (host.isEmpty() && pathHead == "session")
         }
 
-        private fun decodeBase64Url(raw: String): ByteArray? {
-            if (raw.isEmpty()) return null
-            return try {
-                Base64.getUrlDecoder().decode(raw)
-            } catch (_: Exception) {
-                null
-            }
-        }
+        private fun decodeBase64Url(raw: String): ByteArray? =
+            if (raw.isEmpty()) null else runCatching { Base64.getUrlDecoder().decode(raw) }.getOrNull()
 
         private fun encodeBase64Url(bytes: ByteArray): String =
             Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)

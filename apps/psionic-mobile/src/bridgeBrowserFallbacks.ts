@@ -9,11 +9,12 @@ import {
   decodeMirrorBase64Url,
   encodeMirrorBase64Url
 } from "@openagentsinc/shared/cloud-mirror.ts"
-import type {
-  MobileBridgeRpcParams,
-  MobileCloudVaultRecord,
-  MobilePersonalCapability,
-  MobilePersonalCapabilityResult
+import {
+  PSIONIC_MOBILE_PERSONAL_CAPABILITIES,
+  type MobileBridgeRpcParams,
+  type MobileCloudVaultRecord,
+  type MobilePersonalCapability,
+  type MobilePersonalCapabilityResult
 } from "@openagentsinc/shared/mobile-bridge.ts"
 
 const DEV_CLOUD_VAULT_KEY = "oa_mobile_dev_cloud_vault"
@@ -25,9 +26,51 @@ const browserReminders: Array<Record<string, unknown>> = []
 const browserTimers: Array<Record<string, unknown>> = []
 let browserPersonalSeq = 0
 
+export function normalizePersonalCapabilityParams(
+  capability: string,
+  params: MobileBridgeRpcParams
+): { readonly capability: MobilePersonalCapability; readonly normalizedParams: MobileBridgeRpcParams } {
+  if (!(PSIONIC_MOBILE_PERSONAL_CAPABILITIES as ReadonlyArray<string>).includes(capability)) {
+    throw new Error(`Unsupported personal capability: ${capability}`)
+  }
+  const cap = capability as MobilePersonalCapability
+  const args = params.personalArgs ?? {}
+  const actionRaw =
+    typeof params.personalAction === "string" && params.personalAction.trim().length > 0
+      ? params.personalAction.trim()
+      : typeof args["action"] === "string"
+        ? args["action"].trim()
+        : ""
+
+  if ((cap === "calendar" || cap === "reminders") && actionRaw === "create") {
+    const title = typeof args["title"] === "string" ? args["title"].trim() : ""
+    if (!title) {
+      throw new Error(
+        `${cap === "calendar" ? "Calendar" : "Reminders"} create requires a non-empty title`
+      )
+    }
+  }
+  if (cap === "contacts") {
+    const query = typeof args["query"] === "string" ? args["query"].trim() : ""
+    if (!query) throw new Error("Contacts search requires a non-empty query")
+  }
+  const defaultAction =
+    cap === "contacts" ? "search" : cap === "location" ? "read" : cap === "timers" ? "set" : "list"
+  return {
+    capability: cap,
+    normalizedParams: {
+      ...params,
+      personalCapability: cap,
+      personalAction: actionRaw || defaultAction,
+      personalArgs: args
+    }
+  }
+}
+
 export function handleBrowserPersonalCapability(
   capability: MobilePersonalCapability,
-  params: MobileBridgeRpcParams
+  params: MobileBridgeRpcParams,
+  sourceOverride: MobilePersonalCapabilityResult["source"] = "browser_fallback"
 ): MobilePersonalCapabilityResult {
   const args = params.personalArgs ?? {}
   const actionRaw =
@@ -49,13 +92,13 @@ export function handleBrowserPersonalCapability(
         startEpochMs: Date.now()
       }
       browserCalendarEvents.push(event)
-      return { capability: "calendar", action: "create", event, source: "browser_fallback" }
+      return { capability: "calendar", action: "create", event, source: sourceOverride }
     }
     return {
       capability: "calendar",
       action: "list",
       events: [...browserCalendarEvents],
-      source: "browser_fallback"
+      source: sourceOverride
     }
   }
 
@@ -71,7 +114,7 @@ export function handleBrowserPersonalCapability(
         completed: false
       }
       browserReminders.push(reminder)
-      return { capability: "reminders", action: "create", reminder, source: "browser_fallback" }
+      return { capability: "reminders", action: "create", reminder, source: sourceOverride }
     }
     if (op === "complete") {
       const targetId = typeof args["reminderId"] === "string" ? args["reminderId"].trim() : ""
@@ -82,14 +125,14 @@ export function handleBrowserPersonalCapability(
         capability: "reminders",
         action: "complete",
         reminders: [...browserReminders],
-        source: "browser_fallback"
+        source: sourceOverride
       }
     }
     return {
       capability: "reminders",
       action: "list",
       reminders: [...browserReminders],
-      source: "browser_fallback"
+      source: sourceOverride
     }
   }
 
@@ -100,7 +143,7 @@ export function handleBrowserPersonalCapability(
       capability: "contacts",
       action: "search",
       contacts: [],
-      source: "browser_fallback"
+      source: sourceOverride
     }
   }
 
@@ -110,7 +153,7 @@ export function handleBrowserPersonalCapability(
       capability: "location",
       action: "read",
       location: { accuracy, available: false },
-      source: "browser_fallback"
+      source: sourceOverride
     }
   }
 
@@ -131,7 +174,7 @@ export function handleBrowserPersonalCapability(
         action: "cancel",
         cancelled: idx >= 0,
         timers: [...browserTimers],
-        source: "browser_fallback"
+        source: sourceOverride
       }
     }
     if (op === "list") {
@@ -139,7 +182,7 @@ export function handleBrowserPersonalCapability(
         capability: "timers",
         action: "list",
         timers: [...browserTimers],
-        source: "browser_fallback"
+        source: sourceOverride
       }
     }
     const durationSecRaw = typeof args["durationSec"] === "number" ? Math.trunc(args["durationSec"]) : 60
@@ -161,7 +204,7 @@ export function handleBrowserPersonalCapability(
       action: "set",
       timer,
       timers: [...browserTimers],
-      source: "browser_fallback"
+      source: sourceOverride
     }
   }
 

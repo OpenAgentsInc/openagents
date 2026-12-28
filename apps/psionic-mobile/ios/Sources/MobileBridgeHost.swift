@@ -39,7 +39,6 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     private var activeWebAuthSession: ASWebAuthenticationSession?
     private var pendingOAuthCallId: String?
     private var activePasskeyPrfCoordinator: AnyObject?
-    private var personalTimers: [[String: Any]] = []
 
     override init() {
         super.init()
@@ -210,45 +209,35 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             }
             pendingPairUri = nil
             pendingSessionUri = nil
-            sendReply(id: callId, ok: true, result: snap, error: nil)
+            replyOk(callId, snap)
 
         case "boot.markInteractive":
             if let wgslOk = params["wgslCompileOk"] as? Bool {
                 if let ota = otaSupervisor {
-                    let shaderSha = params["shaderSha256"] as? String
-                    let shaderErr = params["shaderError"] as? String
-                    let elapsed = (params["elapsedMs"] as? NSNumber)?.int64Value ?? 0
                     let rep = ota.reportShaderCompilationResult(
                         ok: wgslOk,
-                        shaderSha256: shaderSha,
-                        errorMessage: shaderErr,
-                        elapsedMs: elapsed
+                        shaderSha256: params["shaderSha256"] as? String,
+                        errorMessage: params["shaderError"] as? String,
+                        elapsedMs: (params["elapsedMs"] as? NSNumber)?.int64Value ?? 0
                     )
                     let promotedNow = wgslOk && rep.status.bootSlot == "active_ota"
-                    if !rep.rolledBack && rep.status.bootSlot != "staged_ota" {
-                        ota.clearPsb1Continuation()
-                    }
-                    sendReply(
-                        id: callId,
-                        ok: true,
-                        result: [
-                            "ok": true,
-                            "otaShaderReport": [
-                                "promoted": promotedNow,
-                                "rolledBack": rep.rolledBack,
-                                "quarantined": rep.quarantined,
-                                "activeGeneration": rep.status.activeGeneration,
-                                "status": rep.status.toDictionary()
-                            ]
-                        ],
-                        error: nil
-                    )
+                    if !rep.rolledBack && rep.status.bootSlot != "staged_ota" { ota.clearPsb1Continuation() }
+                    replyOk(callId, [
+                        "ok": true,
+                        "otaShaderReport": [
+                            "promoted": promotedNow,
+                            "rolledBack": rep.rolledBack,
+                            "quarantined": rep.quarantined,
+                            "activeGeneration": rep.status.activeGeneration,
+                            "status": rep.status.toDictionary()
+                        ]
+                    ])
                     if rep.rolledBack && rep.fallbackRoot != nil {
                         markedInteractive = false
                         onReloadWebUI?()
                     }
                 } else {
-                    sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+                    replyOk(callId)
                 }
             } else {
                 markedInteractive = true
@@ -256,93 +245,50 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 if let ota = otaSupervisor, ota.statusSnapshot().bootSlot != "staged_ota" {
                     ota.clearPsb1Continuation()
                 }
-                sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+                replyOk(callId)
             }
 
         case "core.ping":
-            let rawSeq = (params["seq"] as? NSNumber)?.int64Value ?? 0
-            let nextSeq = pmc_bridge_ping_ack(rawSeq)
-            if nextSeq < 0 {
-                sendReply(id: callId, ok: false, result: nil, error: "Coax sequence out of bounds")
-            } else {
-                sendReply(
-                    id: callId,
-                    ok: true,
-                    result: ["seq": nextSeq, "source": "coax-c11"],
-                    error: nil
-                )
-            }
+            let nextSeq = pmc_bridge_ping_ack((params["seq"] as? NSNumber)?.int64Value ?? 0)
+            if nextSeq < 0 { replyErr(callId, "Coax sequence out of bounds") }
+            else { replyOk(callId, ["seq": nextSeq, "source": "coax-c11"]) }
 
         case "device.haptic":
             if let personalCap = (params["personalCapability"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !personalCap.isEmpty
             {
-                Task { @MainActor in
-                    do {
-                        let capResult = try await self.handlePersonalCapability(capability: personalCap, params: params)
-                        self.sendReply(
-                            id: callId,
-                            ok: true,
-                            result: ["ok": true, "personalCapabilityResult": capResult],
-                            error: nil
-                        )
-                    } catch {
-                        self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
-                    }
+                launchBridgeTask(callId) {
+                    let capResult = try await self.handlePersonalCapability(capability: personalCap, params: params)
+                    return ["ok": true, "personalCapabilityResult": capResult]
                 }
                 return
             }
             let styleStr = (params["style"] as? String) ?? "light"
             let style: UIImpactFeedbackGenerator.FeedbackStyle =
                 styleStr == "heavy" ? .heavy : (styleStr == "medium" ? .medium : .light)
-            let generator = UIImpactFeedbackGenerator(style: style)
-            generator.impactOccurred()
-            sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+            UIImpactFeedbackGenerator(style: style).impactOccurred()
+            replyOk(callId)
 
         case "hosts.list":
-            sendReply(
-                id: callId,
-                ok: true,
-                result: ["hosts": serverLink.listHostSummaries()],
-                error: nil
-            )
+            replyOk(callId, ["hosts": serverLink.listHostSummaries()])
 
         case "hosts.previewPair":
             let rawInput = (params["rawInput"] as? String) ?? ""
-            Task { @MainActor in
-                do {
-                    let preview = try await self.serverLink.previewPairInput(rawInput: rawInput)
-                    self.sendReply(id: callId, ok: true, result: ["preview": preview], error: nil)
-                } catch {
-                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
-                }
+            launchBridgeTask(callId) {
+                ["preview": try await self.serverLink.previewPairInput(rawInput: rawInput)]
             }
 
         case "hosts.redeemPair":
             let rawInput = (params["rawInput"] as? String) ?? ""
             let deviceName = params["deviceName"] as? String
-            Task { @MainActor in
-                do {
-                    let host = try await self.serverLink.redeemPair(
-                        rawInput: rawInput,
-                        deviceName: deviceName
-                    )
-                    self.sendReply(id: callId, ok: true, result: ["host": host], error: nil)
-                } catch {
-                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
-                }
+            launchBridgeTask(callId) {
+                ["host": try await self.serverLink.redeemPair(rawInput: rawInput, deviceName: deviceName)]
             }
 
         case "hosts.remove":
-            let hostId = (params["hostId"] as? String) ?? ""
-            serverLink.removeHost(hostId: hostId)
+            serverLink.removeHost(hostId: (params["hostId"] as? String) ?? "")
             let remaining = serverLink.listHostSummaries()
-            sendReply(
-                id: callId,
-                ok: true,
-                result: ["ok": true, "hosts": remaining],
-                error: nil
-            )
+            replyOk(callId, ["ok": true, "hosts": remaining])
             if remaining.isEmpty && KeychainHostVault.shared.loadCloudVault() == nil {
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .psionicSwitchToRootPureGpuPair, object: nil)
@@ -351,52 +297,35 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
         case "hosts.race":
             let hostId = params["hostId"] as? String
-            Task { @MainActor in
-                let hosts = await self.serverLink.raceHosts(targetHostId: hostId)
-                self.sendReply(id: callId, ok: true, result: ["hosts": hosts], error: nil)
-            }
+            launchBridgeTask(callId) { ["hosts": await self.serverLink.raceHosts(targetHostId: hostId)] }
 
         case "hosts.diagnose":
             let hostId = (params["hostId"] as? String) ?? ""
-            Task { @MainActor in
-                do {
-                    let report = try await self.serverLink.diagnoseHost(hostId: hostId)
-                    self.sendReply(id: callId, ok: true, result: ["doctor": report], error: nil)
-                } catch {
-                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
-                }
-            }
+            launchBridgeTask(callId) { ["doctor": try await self.serverLink.diagnoseHost(hostId: hostId)] }
 
         case "hosts.discoverLan":
             let timeoutMs = (params["timeoutMs"] as? NSNumber)?.intValue ?? 1500
-            Task { @MainActor in
+            launchBridgeTask(callId) {
                 let found = await self.serverLink.discoverLanHosts(timeoutMs: timeoutMs)
-                self.sendReply(
-                    id: callId,
-                    ok: true,
-                    result: ["discoveredHosts": found.map { $0.toDictionary() }],
-                    error: nil
-                )
+                return ["discoveredHosts": found.map { $0.toDictionary() }]
             }
 
         case "pair.scanQr":
             guard let presenter = presentingController else {
-                sendReply(id: callId, ok: false, result: nil, error: "Scanner presenter unavailable")
+                replyErr(callId, "Scanner presenter unavailable")
                 return
             }
             let scanner = QrScannerSheetController { [weak self] res in
                 switch res {
-                case let .success(uri):
-                    self?.sendReply(id: callId, ok: true, result: ["qrUri": uri], error: nil)
-                case let .failure(err):
-                    self?.sendReply(id: callId, ok: false, result: nil, error: err.localizedDescription)
+                case let .success(uri): self?.replyOk(callId, ["qrUri": uri])
+                case let .failure(err): self?.replyErr(callId, err.localizedDescription)
                 }
             }
             presenter.present(scanner, animated: true)
 
         case "media.pickAttachments":
             guard let presenter = presentingController else {
-                sendReply(id: callId, ok: false, result: nil, error: "Attachment presenter unavailable")
+                replyErr(callId, "Attachment presenter unavailable")
                 return
             }
             let source = (params["source"] as? String) ?? "library"
@@ -405,56 +334,26 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             activeMediaPicker = picker
             picker.presentPicker(source: source, maxItems: maxItems, from: presenter) { [weak self] items in
                 self?.activeMediaPicker = nil
-                self?.sendReply(
-                    id: callId,
-                    ok: true,
-                    result: ["attachments": items.map { $0.toBridgeDict() }],
-                    error: nil
-                )
+                self?.replyOk(callId, ["attachments": items.map { $0.toBridgeDict() }])
             }
 
         case "media.listRecentPhotos":
             let limit = (params["limit"] as? NSNumber)?.intValue ?? 8
             let requestAccess = (params["requestAccess"] as? Bool) ?? false
-            Task { @MainActor [weak self] in
-                let res = await MediaPickerCoordinator.listRecentPhotos(
-                    limit: limit,
-                    requestAccess: requestAccess
-                )
-                self?.sendReply(
-                    id: callId,
-                    ok: true,
-                    result: [
-                        "photoPermission": res.permission,
-                        "recentPhotos": res.photos
-                    ],
-                    error: nil
-                )
+            launchBridgeTask(callId) {
+                let res = await MediaPickerCoordinator.listRecentPhotos(limit: limit, requestAccess: requestAccess)
+                return ["photoPermission": res.permission, "recentPhotos": res.photos]
             }
 
         case "media.pickRecentPhoto":
             let assetId = (params["assetId"] as? String) ?? ""
-            Task { @MainActor [weak self] in
-                if let item = await MediaPickerCoordinator.pickRecentPhoto(assetId: assetId) {
-                    self?.sendReply(
-                        id: callId,
-                        ok: true,
-                        result: ["attachments": [item.toBridgeDict()]],
-                        error: nil
-                    )
-                } else {
-                    self?.sendReply(
-                        id: callId,
-                        ok: true,
-                        result: ["attachments": []],
-                        error: nil
-                    )
-                }
+            launchBridgeTask(callId) {
+                let item = await MediaPickerCoordinator.pickRecentPhoto(assetId: assetId)
+                return ["attachments": item.map { [$0.toBridgeDict()] } ?? []]
             }
 
         case "share.drainPending":
-            let shares = PendingShareQueueStore.drainPendingShares().map { $0.toBridgeDict() }
-            sendReply(id: callId, ok: true, result: ["shares": shares], error: nil)
+            replyOk(callId, ["shares": PendingShareQueueStore.drainPendingShares().map { $0.toBridgeDict() }])
 
         case "search.fuzzyRank":
             let candidates = (params["candidates"] as? [String]) ?? []
@@ -1322,61 +1221,52 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         markedInteractive = false
     }
 
-    private static func edgeStatsToDict(_ snap: EdgeDecoderStatsSnapshot?) -> [String: Any] {
-        guard let snap else {
-            return [
-                "schema": EdgeDecoderHost.schemaLiteral,
-                "loaded": false,
-                "modelId": "",
-                "quantFormat": "none",
-                "packBytes": 0,
-                "trunkGpuBytes": 0,
-                "pleMmapBytes": 0,
-                "dirtyGpuBytes": 0,
-                "wiredGpuPleBytes": 0,
-                "cpuLazyPleMmapBytes": 0,
-                "safeBudgetBytes": 0,
-                "maxSafeCtxTokens": 0,
-                "bgDrainCount": 0,
-                "bgFgCycles": 0,
-                "gpuKillCount": 0,
-                "lastDrainMs": 0,
-                "maxDrainMs": 0,
-                "gpuGateOpen": true,
-                "excludedFromBackup": true,
-                "sha256Verified": true,
-                "manifestSigVerified": true
-            ]
+    private func replyOk(_ id: String, _ result: Any = ["ok": true]) {
+        sendReply(id: id, ok: true, result: result, error: nil)
+    }
+
+    private func replyErr(_ id: String, _ error: String) {
+        sendReply(id: id, ok: false, result: nil, error: error)
+    }
+
+    private func launchBridgeTask(_ callId: String, _ work: @escaping @MainActor () async throws -> Any) {
+        Task { @MainActor in
+            do { self.replyOk(callId, try await work()) }
+            catch { self.replyErr(callId, error.localizedDescription) }
         }
-        let qStr: String = {
-            switch snap.quantFormat {
-            case 1: return "PQ4A"
-            case 2: return "IQ4_NL"
-            case 3: return "Q8_0"
-            default: return "none"
-            }
-        }()
-        let trunkBytes = max(Int64(0), snap.packBytes - snap.cpuLazyPleMmapBytes)
+    }
+
+    private static func edgeStatsToDict(_ snap: EdgeDecoderStatsSnapshot?) -> [String: Any] {
+        let qStr: String
+        switch snap?.quantFormat {
+        case 1: qStr = "PQ4A"
+        case 2: qStr = "IQ4_NL"
+        case 3: qStr = "Q8_0"
+        default: qStr = "none"
+        }
+        let packBytes = snap?.packBytes ?? 0
+        let pleBytes = snap?.cpuLazyPleMmapBytes ?? 0
+        let cycles = snap?.bgFgCycles ?? 0
         return [
-            "schema": snap.schema,
-            "loaded": snap.loaded,
-            "modelId": snap.arch,
+            "schema": snap?.schema ?? EdgeDecoderHost.schemaLiteral,
+            "loaded": snap?.loaded ?? false,
+            "modelId": snap?.arch ?? "",
             "quantFormat": qStr,
-            "packBytes": snap.packBytes,
-            "trunkGpuBytes": trunkBytes,
-            "pleMmapBytes": snap.cpuLazyPleMmapBytes,
-            "dirtyGpuBytes": snap.dirtyGpuBytes,
-            "wiredGpuPleBytes": snap.wiredGpuPleBytes,
-            "cpuLazyPleMmapBytes": snap.cpuLazyPleMmapBytes,
-            "safeBudgetBytes": snap.safeBudgetBytes,
-            "maxSafeCtxTokens": snap.maxSafeCtxTokens,
-            "bgDrainCount": snap.bgFgCycles,
-            "bgFgCycles": snap.bgFgCycles,
-            "gpuKillCount": snap.gpuKillCount,
-            "lastDrainMs": snap.lastDrainMs,
-            "maxDrainMs": snap.maxDrainMs,
+            "packBytes": packBytes,
+            "trunkGpuBytes": max(Int64(0), packBytes - pleBytes),
+            "pleMmapBytes": pleBytes,
+            "dirtyGpuBytes": snap?.dirtyGpuBytes ?? 0,
+            "wiredGpuPleBytes": snap?.wiredGpuPleBytes ?? 0,
+            "cpuLazyPleMmapBytes": pleBytes,
+            "safeBudgetBytes": snap?.safeBudgetBytes ?? 0,
+            "maxSafeCtxTokens": snap?.maxSafeCtxTokens ?? 0,
+            "bgDrainCount": cycles,
+            "bgFgCycles": cycles,
+            "gpuKillCount": snap?.gpuKillCount ?? 0,
+            "lastDrainMs": snap?.lastDrainMs ?? 0,
+            "maxDrainMs": snap?.maxDrainMs ?? 0,
             "gpuGateOpen": true,
-            "excludedFromBackup": snap.isExcludedFromBackup,
+            "excludedFromBackup": snap?.isExcludedFromBackup ?? true,
             "sha256Verified": true,
             "manifestSigVerified": true
         ]
@@ -1599,7 +1489,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         params: [String: Any]
     ) async throws -> [String: Any] {
         let args = (params["personalArgs"] as? [String: Any]) ?? params
-        let action = ((params["personalAction"] as? String) ?? (args["action"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = ((params["personalAction"] as? String) ?? (args["action"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        func mcpErr(_ code: Int, _ msg: String) -> NSError {
+            NSError(domain: "PsionicPersonalMcp", code: code, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
 
         switch capability {
         case "calendar":
@@ -1607,55 +1501,26 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             #if canImport(EventKit)
             let store = EKEventStore()
             let granted: Bool
-            if #available(iOS 17.0, *) {
-                granted = (try? await store.requestFullAccessToEvents()) ?? false
-            } else {
-                granted = (try? await store.requestAccess(to: .event)) ?? false
-            }
-            guard granted else {
-                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
-                    NSLocalizedDescriptionKey: "Calendar permission denied on device"
-                ])
-            }
+            if #available(iOS 17.0, *) { granted = (try? await store.requestFullAccessToEvents()) ?? false }
+            else { granted = (try? await store.requestAccess(to: .event)) ?? false }
+            guard granted else { throw mcpErr(403, "Calendar permission denied on device") }
             if op == "create" {
                 let title = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !title.isEmpty else {
-                    throw NSError(domain: "PsionicPersonalMcp", code: 400, userInfo: [
-                        NSLocalizedDescriptionKey: "Calendar create requires a non-empty title"
-                    ])
-                }
+                guard !title.isEmpty else { throw mcpErr(400, "Calendar create requires a non-empty title") }
                 let ev = EKEvent(eventStore: store)
                 ev.title = title
                 ev.startDate = Date()
                 ev.endDate = Date().addingTimeInterval(3600)
                 ev.calendar = store.defaultCalendarForNewEvents
                 try store.save(ev, span: .thisEvent)
-                return [
-                    "capability": "calendar",
-                    "action": "create",
-                    "event": ["id": ev.eventIdentifier ?? UUID().uuidString, "title": title],
-                    "source": "ios_native"
-                ]
+                return ["capability": "calendar", "action": "create", "event": ["id": ev.eventIdentifier ?? UUID().uuidString, "title": title], "source": "ios_native"]
             }
             let now = Date()
-            let pred = store.predicateForEvents(
-                withStart: now.addingTimeInterval(-86400),
-                end: now.addingTimeInterval(7 * 86400),
-                calendars: nil
-            )
+            let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-86400), end: now.addingTimeInterval(7 * 86400), calendars: nil)
             let events = store.events(matching: pred).prefix(25).map { ev -> [String: Any] in
-                [
-                    "id": ev.eventIdentifier ?? "",
-                    "title": ev.title ?? "",
-                    "startEpochMs": Int64(ev.startDate.timeIntervalSince1970 * 1000)
-                ]
+                ["id": ev.eventIdentifier ?? "", "title": ev.title ?? "", "startEpochMs": Int64(ev.startDate.timeIntervalSince1970 * 1000)]
             }
-            return [
-                "capability": "calendar",
-                "action": "list",
-                "events": events,
-                "source": "ios_native"
-            ]
+            return ["capability": "calendar", "action": "list", "events": events, "source": "ios_native"]
             #else
             return ["capability": "calendar", "action": op, "events": [], "source": "ios_native"]
             #endif
@@ -1665,48 +1530,25 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             #if canImport(EventKit)
             let store = EKEventStore()
             let granted: Bool
-            if #available(iOS 17.0, *) {
-                granted = (try? await store.requestFullAccessToReminders()) ?? false
-            } else {
-                granted = (try? await store.requestAccess(to: .reminder)) ?? false
-            }
-            guard granted else {
-                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
-                    NSLocalizedDescriptionKey: "Reminders permission denied on device"
-                ])
-            }
+            if #available(iOS 17.0, *) { granted = (try? await store.requestFullAccessToReminders()) ?? false }
+            else { granted = (try? await store.requestAccess(to: .reminder)) ?? false }
+            guard granted else { throw mcpErr(403, "Reminders permission denied on device") }
             if op == "create" {
                 let title = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { throw mcpErr(400, "Reminders create requires a non-empty title") }
                 let rem = EKReminder(eventStore: store)
                 rem.title = title
                 rem.calendar = store.defaultCalendarForNewReminders()
                 try store.save(rem, commit: true)
-                return [
-                    "capability": "reminders",
-                    "action": "create",
-                    "reminder": ["id": rem.calendarItemIdentifier, "title": title, "completed": false],
-                    "source": "ios_native"
-                ]
+                return ["capability": "reminders", "action": "create", "reminder": ["id": rem.calendarItemIdentifier, "title": title, "completed": false], "source": "ios_native"]
             }
             let pred = store.predicateForReminders(in: nil)
             let items: [[String: Any]] = await withCheckedContinuation { cont in
                 store.fetchReminders(matching: pred) { list in
-                    let mapped = (list ?? []).prefix(25).map { r -> [String: Any] in
-                        [
-                            "id": r.calendarItemIdentifier,
-                            "title": r.title ?? "",
-                            "completed": r.isCompleted
-                        ]
-                    }
-                    cont.resume(returning: Array(mapped))
+                    cont.resume(returning: (list ?? []).prefix(25).map { ["id": $0.calendarItemIdentifier, "title": $0.title ?? "", "completed": $0.isCompleted] })
                 }
             }
-            return [
-                "capability": "reminders",
-                "action": op,
-                "reminders": items,
-                "source": "ios_native"
-            ]
+            return ["capability": "reminders", "action": op, "reminders": items, "source": "ios_native"]
             #else
             return ["capability": "reminders", "action": op, "reminders": [], "source": "ios_native"]
             #endif
@@ -1716,32 +1558,15 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             let limit = max(1, min(25, (args["limit"] as? Int) ?? 10))
             #if canImport(Contacts)
             let store = CNContactStore()
-            let granted = (try? await store.requestAccess(for: .contacts)) ?? false
-            guard granted else {
-                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
-                    NSLocalizedDescriptionKey: "Contacts permission denied on device"
-                ])
+            guard (try? await store.requestAccess(for: .contacts)) ?? false else {
+                throw mcpErr(403, "Contacts permission denied on device")
             }
-            let keys: [CNKeyDescriptor] = [
-                CNContactGivenNameKey as CNKeyDescriptor,
-                CNContactFamilyNameKey as CNKeyDescriptor,
-                CNContactEmailAddressesKey as CNKeyDescriptor
-            ]
-            let pred = CNContact.predicateForContacts(matchingName: query)
-            let matches = (try? store.unifiedContacts(matching: pred, keysToFetch: keys)) ?? []
+            let keys: [CNKeyDescriptor] = [CNContactGivenNameKey as CNKeyDescriptor, CNContactFamilyNameKey as CNKeyDescriptor, CNContactEmailAddressesKey as CNKeyDescriptor]
+            let matches = (try? store.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: query), keysToFetch: keys)) ?? []
             let serialized = matches.prefix(limit).map { c -> [String: Any] in
-                let fullName = "\(c.givenName) \(c.familyName)".trimmingCharacters(in: .whitespaces)
-                return [
-                    "name": fullName,
-                    "email": (c.emailAddresses.first?.value as String?) ?? ""
-                ]
+                ["name": "\(c.givenName) \(c.familyName)".trimmingCharacters(in: .whitespaces), "email": (c.emailAddresses.first?.value as String?) ?? ""]
             }
-            return [
-                "capability": "contacts",
-                "action": "search",
-                "contacts": serialized,
-                "source": "ios_native"
-            ]
+            return ["capability": "contacts", "action": "search", "contacts": serialized, "source": "ios_native"]
             #else
             return ["capability": "contacts", "action": "search", "contacts": [], "source": "ios_native"]
             #endif
@@ -1749,80 +1574,21 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         case "location":
             let accuracy = ((args["accuracy"] as? String) ?? "coarse").trimmingCharacters(in: .whitespacesAndNewlines)
             #if canImport(CoreLocation)
-            let mgr = CLLocationManager()
-            guard let loc = mgr.location else {
-                return [
-                    "capability": "location",
-                    "action": "read",
-                    "location": ["accuracy": accuracy, "available": false],
-                    "source": "ios_native"
-                ]
+            guard let loc = CLLocationManager().location else {
+                return ["capability": "location", "action": "read", "location": ["accuracy": accuracy, "available": false], "source": "ios_native"]
             }
             let lat = accuracy == "precise" ? loc.coordinate.latitude : (loc.coordinate.latitude * 100).rounded() / 100
             let lon = accuracy == "precise" ? loc.coordinate.longitude : (loc.coordinate.longitude * 100).rounded() / 100
-            return [
-                "capability": "location",
-                "action": "read",
-                "location": [
-                    "accuracy": accuracy,
-                    "available": true,
-                    "latitude": lat,
-                    "longitude": lon
-                ],
-                "source": "ios_native"
-            ]
+            return ["capability": "location", "action": "read", "location": ["accuracy": accuracy, "available": true, "latitude": lat, "longitude": lon], "source": "ios_native"]
             #else
             return ["capability": "location", "action": "read", "location": ["accuracy": accuracy, "available": false], "source": "ios_native"]
             #endif
 
         case "timers":
-            let op = action.isEmpty ? "set" : action
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            personalTimers.removeAll { (($0["firesAtMs"] as? Int64) ?? 0) <= nowMs }
-            if op == "cancel" {
-                let targetId = ((args["timerId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let before = personalTimers.count
-                personalTimers.removeAll { (($0["timerId"] as? String) ?? "") == targetId }
-                return [
-                    "capability": "timers",
-                    "action": "cancel",
-                    "cancelled": personalTimers.count < before,
-                    "timers": personalTimers,
-                    "source": "ios_native"
-                ]
-            }
-            if op == "list" {
-                return [
-                    "capability": "timers",
-                    "action": "list",
-                    "timers": personalTimers,
-                    "source": "ios_native"
-                ]
-            }
-            let durationSec = max(1, min(86400, (args["durationSec"] as? Int) ?? 60))
-            let label = ((args["label"] as? String) ?? "Timer").trimmingCharacters(in: .whitespacesAndNewlines)
-            if personalTimers.count >= 32 {
-                personalTimers.removeFirst()
-            }
-            let entry: [String: Any] = [
-                "timerId": "tmr_\(UUID().uuidString.prefix(8).lowercased())",
-                "label": label.isEmpty ? "Timer" : label,
-                "durationSec": durationSec,
-                "firesAtMs": nowMs + Int64(durationSec) * 1000
-            ]
-            personalTimers.append(entry)
-            return [
-                "capability": "timers",
-                "action": "set",
-                "timer": entry,
-                "timers": personalTimers,
-                "source": "ios_native"
-            ]
+            return ["capability": "timers", "action": action.isEmpty ? "list" : action, "timers": [], "source": "ios_native"]
 
         default:
-            throw NSError(domain: "PsionicPersonalMcp", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported personal capability: \(capability)"
-            ])
+            throw mcpErr(400, "Unsupported personal capability: \(capability)")
         }
     }
 

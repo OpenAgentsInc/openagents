@@ -824,3 +824,912 @@ void fenix_tassadar_eval_xml(const char *xml_payload, size_t xml_len,
     ps_exec_hex32(r.core_module_sha32, out->core_module_sha256);
     ps_exec_hex32(r.vm_commit_sha256, out->vm_commit_sha256);
 }
+
+/* ---- Shared C11 /bind Projections, Artifact Formatting, CSHM & Tar Helpers (#15149) ---- */
+
+void fenix_tassadar_sha256_hex(const uint8_t *data, size_t len, char out_hex[65]) {
+    if (!out_hex) return;
+    uint8_t d[32];
+    ft_sha_bytes_hex(data, len, d, out_hex);
+}
+
+static int32_t ft_finish_projection(int32_t target_core, int32_t bind_kind,
+                                    const int32_t *cells, size_t cell_count,
+                                    uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                    char out_sha256[65]) {
+    size_t need = 8u + cell_count * 4u;
+    if (!out_canonical || need > max_canonical) return 400;
+    uint32_t tc = (uint32_t)target_core;
+    uint32_t bk = (uint32_t)bind_kind;
+    out_canonical[0] = (uint8_t)(tc & 0xffu); out_canonical[1] = (uint8_t)((tc >> 8) & 0xffu);
+    out_canonical[2] = (uint8_t)((tc >> 16) & 0xffu); out_canonical[3] = (uint8_t)((tc >> 24) & 0xffu);
+    out_canonical[4] = (uint8_t)(bk & 0xffu); out_canonical[5] = (uint8_t)((bk >> 8) & 0xffu);
+    out_canonical[6] = (uint8_t)((bk >> 16) & 0xffu); out_canonical[7] = (uint8_t)((bk >> 24) & 0xffu);
+    for (size_t i = 0; i < cell_count; i++) {
+        uint32_t u = (uint32_t)cells[i];
+        out_canonical[8u + i * 4u + 0] = (uint8_t)(u & 0xffu);
+        out_canonical[8u + i * 4u + 1] = (uint8_t)((u >> 8) & 0xffu);
+        out_canonical[8u + i * 4u + 2] = (uint8_t)((u >> 16) & 0xffu);
+        out_canonical[8u + i * 4u + 3] = (uint8_t)((u >> 24) & 0xffu);
+    }
+    if (out_canonical_len) *out_canonical_len = need;
+    if (out_sha256) {
+        uint8_t d[32];
+        ft_sha_bytes_hex(out_canonical, need, d, out_sha256);
+    }
+    return 0;
+}
+
+int32_t fenix_tassadar_bind_bytes(int32_t target_core, bool packed3,
+                                  const uint8_t *data, size_t data_len,
+                                  int64_t off, int64_t slice_len,
+                                  int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                  uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                  char out_sha256[65]) {
+    int32_t kind = packed3 ? 1 : 0;
+    int32_t st = fenix_tassadar_validate_bind_slice(target_core, kind, off, slice_len, (int64_t)data_len);
+    if (st != 0) return st;
+    size_t body_cells = packed3 ? (size_t)((slice_len + 2) / 3) : (size_t)slice_len;
+    if (!out_cells || 1u + body_cells > max_cells) return 400;
+    size_t n = 0;
+    out_cells[n++] = (int32_t)slice_len;
+    if (!packed3) {
+        for (int64_t i = 0; i < slice_len; i++) out_cells[n++] = (int32_t)data[off + i];
+    } else {
+        for (int64_t i = 0; i < slice_len; i += 3) {
+            int32_t b0 = data[off + i];
+            int32_t b1 = (i + 1 < slice_len) ? data[off + i + 1] : 0;
+            int32_t b2 = (i + 2 < slice_len) ? data[off + i + 2] : 0;
+            out_cells[n++] = b0 | (b1 << 8) | (b2 << 16);
+        }
+    }
+    if (out_cell_count) *out_cell_count = n;
+    return ft_finish_projection(target_core, kind, out_cells, n,
+                                out_canonical, max_canonical, out_canonical_len, out_sha256);
+}
+
+static size_t ft_count_lines(const char *s, size_t len) {
+    if (!s || len == 0) return 0;
+    size_t n = 1;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] == '\n') n++;
+    }
+    return n;
+}
+
+static size_t ft_split_lines(const char *s, size_t len, const char **ptrs, size_t *lens) {
+    if (!s || len == 0) return 0;
+    size_t n = 0, start = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] == '\n') {
+            ptrs[n] = s + start;
+            lens[n] = i - start;
+            n++;
+            start = i + 1u;
+        }
+    }
+    ptrs[n] = s + start;
+    lens[n] = len - start;
+    return n + 1u;
+}
+
+static bool ft_line_eq(const char *a, size_t la, const char *b, size_t lb) {
+    return la == lb && (la == 0 || memcmp(a, b, la) == 0);
+}
+
+int32_t fenix_tassadar_bind_diff_hunks_text(int32_t target_core,
+                                            const char *before, size_t before_len,
+                                            const char *after, size_t after_len,
+                                            int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                            uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                            char out_sha256[65]) {
+    if (before_len == after_len && (before_len == 0 || memcmp(before, after, before_len) == 0)) {
+        return fenix_tassadar_bind_diff_hunk_quads(target_core, NULL, 0,
+                                                   out_cells, max_cells, out_cell_count,
+                                                   out_canonical, max_canonical, out_canonical_len, out_sha256);
+    }
+    size_t no_cap = ft_count_lines(before, before_len);
+    size_t nn_cap = ft_count_lines(after, after_len);
+    size_t max_hunks = no_cap + nn_cap + 1u;
+    const char **old_p = no_cap ? (const char **)calloc(no_cap, sizeof(char *)) : NULL;
+    size_t *old_l = no_cap ? (size_t *)calloc(no_cap, sizeof(size_t)) : NULL;
+    const char **new_p = nn_cap ? (const char **)calloc(nn_cap, sizeof(char *)) : NULL;
+    size_t *new_l = nn_cap ? (size_t *)calloc(nn_cap, sizeof(size_t)) : NULL;
+    int32_t *quads = (int32_t *)calloc(max_hunks * 4u, sizeof(int32_t));
+    if ((no_cap && (!old_p || !old_l)) || (nn_cap && (!new_p || !new_l)) || !quads) {
+        free(old_p); free(old_l); free(new_p); free(new_l); free(quads);
+        return 500;
+    }
+    size_t no = ft_split_lines(before, before_len, old_p, old_l);
+    size_t nn = ft_split_lines(after, after_len, new_p, new_l);
+    size_t i = 0, j = 0, nh = 0;
+    while ((i < no || j < nn) && nh < max_hunks) {
+        if (i < no && j < nn && ft_line_eq(old_p[i], old_l[i], new_p[j], new_l[j])) {
+            i++; j++; continue;
+        }
+        int32_t old_start = (int32_t)(i + 1u), new_start = (int32_t)(j + 1u), old_cnt = 0, new_cnt = 0;
+        while (i < no || j < nn) {
+            if (i < no && j < nn && ft_line_eq(old_p[i], old_l[i], new_p[j], new_l[j])) break;
+            if (i < no && j < nn) {
+                bool synced = false;
+                for (size_t look = 1; look <= 4; look++) {
+                    if (i + look < no && ft_line_eq(old_p[i + look], old_l[i + look], new_p[j], new_l[j])) {
+                        old_cnt += (int32_t)look; i += look; synced = true; break;
+                    }
+                    if (j + look < nn && ft_line_eq(old_p[i], old_l[i], new_p[j + look], new_l[j + look])) {
+                        new_cnt += (int32_t)look; j += look; synced = true; break;
+                    }
+                }
+                if (!synced) { old_cnt++; new_cnt++; i++; j++; }
+            } else if (i < no) { old_cnt++; i++; }
+            else { new_cnt++; j++; }
+        }
+        quads[nh * 4u + 0] = old_start;
+        quads[nh * 4u + 1] = old_cnt;
+        quads[nh * 4u + 2] = new_start;
+        quads[nh * 4u + 3] = new_cnt;
+        nh++;
+    }
+    int32_t st = fenix_tassadar_bind_diff_hunk_quads(target_core, quads, nh * 4u,
+                                                     out_cells, max_cells, out_cell_count,
+                                                     out_canonical, max_canonical, out_canonical_len, out_sha256);
+    free(old_p); free(old_l); free(new_p); free(new_l); free(quads);
+    return st;
+}
+
+int32_t fenix_tassadar_bind_diff_hunk_quads(int32_t target_core,
+                                            const int32_t *quads, size_t quad_count,
+                                            int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                            uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                            char out_sha256[65]) {
+    if ((quad_count % 4u) != 0u) return 400;
+    size_t nh = quad_count / 4u;
+    int32_t st = fenix_tassadar_validate_bind_slice(target_core, 2, 0, (int64_t)nh, (int64_t)nh);
+    if (st != 0) return st;
+    if (!out_cells || 1u + quad_count > max_cells) return 400;
+    out_cells[0] = (int32_t)nh;
+    for (size_t i = 0; i < quad_count; i++) out_cells[1u + i] = quads[i];
+    if (out_cell_count) *out_cell_count = 1u + quad_count;
+    return ft_finish_projection(target_core, 2, out_cells, 1u + quad_count,
+                                out_canonical, max_canonical, out_canonical_len, out_sha256);
+}
+
+int32_t fenix_tassadar_bind_ints(int32_t target_core,
+                                 const int32_t *vals, size_t val_count,
+                                 int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                 uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                 char out_sha256[65]) {
+    int32_t st = fenix_tassadar_validate_bind_slice(target_core, 3, 0, (int64_t)val_count, (int64_t)val_count);
+    if (st != 0) return st;
+    if (!out_cells || 1u + val_count > max_cells) return 400;
+    out_cells[0] = (int32_t)val_count;
+    for (size_t i = 0; i < val_count; i++) {
+        int32_t iv = fenix_tassadar_validate_bind_int(target_core, (int64_t)vals[i]);
+        if (iv != 0) return iv;
+        out_cells[1u + i] = vals[i];
+    }
+    if (out_cell_count) *out_cell_count = 1u + val_count;
+    return ft_finish_projection(target_core, 3, out_cells, 1u + val_count,
+                                out_canonical, max_canonical, out_canonical_len, out_sha256);
+}
+
+int32_t fenix_tassadar_bind_ast_tokens(int32_t target_core,
+                                       const char *src, size_t src_len,
+                                       int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                       uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                       char out_sha256[65]) {
+    int32_t *toks = src_len > 0 ? (int32_t *)malloc(src_len * sizeof(int32_t)) : NULL;
+    if (src_len > 0 && !toks) return 500;
+    size_t nt = 0;
+    for (size_t i = 0; i < src_len; i++) {
+        switch (src[i]) {
+            case '(': toks[nt++] = 1; break;
+            case ')': toks[nt++] = -1; break;
+            case '[': toks[nt++] = 2; break;
+            case ']': toks[nt++] = -2; break;
+            case '{': toks[nt++] = 3; break;
+            case '}': toks[nt++] = -3; break;
+            case '"': toks[nt++] = 4; break;
+            case '\'': toks[nt++] = 5; break;
+            default: break;
+        }
+    }
+    int32_t st = fenix_tassadar_validate_bind_slice(target_core, 4, 0, (int64_t)nt, (int64_t)nt);
+    if (st != 0) { free(toks); return st; }
+    if (!out_cells || 1u + nt > max_cells) { free(toks); return 400; }
+    out_cells[0] = (int32_t)nt;
+    for (size_t i = 0; i < nt; i++) out_cells[1u + i] = toks[i];
+    free(toks);
+    if (out_cell_count) *out_cell_count = 1u + nt;
+    return ft_finish_projection(target_core, 4, out_cells, 1u + nt,
+                                out_canonical, max_canonical, out_canonical_len, out_sha256);
+}
+
+int32_t fenix_tassadar_bind_struct_layout(int32_t target_core,
+                                          const int32_t *sizes, const int32_t *aligns, size_t field_count,
+                                          int32_t *out_cells, size_t max_cells, size_t *out_cell_count,
+                                          uint8_t *out_canonical, size_t max_canonical, size_t *out_canonical_len,
+                                          char out_sha256[65]) {
+    int32_t st = fenix_tassadar_validate_bind_slice(target_core, 5, 0, (int64_t)field_count, (int64_t)field_count);
+    if (st != 0) return st;
+    if (!out_cells || 1u + field_count * 2u > max_cells) return 400;
+    out_cells[0] = (int32_t)field_count;
+    for (size_t i = 0; i < field_count; i++) {
+        int32_t sz = sizes ? sizes[i] : 0;
+        int32_t al = aligns ? aligns[i] : 0;
+        if (sz <= 0 || al <= 0 ||
+            fenix_tassadar_validate_bind_int(target_core, (int64_t)sz) != 0 ||
+            fenix_tassadar_validate_bind_int(target_core, (int64_t)al) != 0) {
+            return 400;
+        }
+        out_cells[1u + i * 2u + 0] = sz;
+        out_cells[1u + i * 2u + 1] = al;
+    }
+    size_t n = 1u + field_count * 2u;
+    if (out_cell_count) *out_cell_count = n;
+    return ft_finish_projection(target_core, 5, out_cells, n,
+                                out_canonical, max_canonical, out_canonical_len, out_sha256);
+}
+
+static size_t ft_json_append_raw(char *dst, size_t pos, size_t cap, const char *src, size_t len) {
+    if (!dst || pos + 1u >= cap) return pos;
+    size_t avail = cap - 1u - pos;
+    if (len > avail) len = avail;
+    if (len > 0) memcpy(dst + pos, src, len);
+    dst[pos + len] = '\0';
+    return pos + len;
+}
+
+static size_t ft_json_append_quoted(char *dst, size_t pos, size_t cap, const char *s, size_t len) {
+    pos = ft_json_append_raw(dst, pos, cap, "\"", 1u);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') pos = ft_json_append_raw(dst, pos, cap, "\\\"", 2u);
+        else if (c == '\\') pos = ft_json_append_raw(dst, pos, cap, "\\\\", 2u);
+        else if (c == '\n') pos = ft_json_append_raw(dst, pos, cap, "\\n", 2u);
+        else if (c == '\r') pos = ft_json_append_raw(dst, pos, cap, "\\r", 2u);
+        else if (c == '\t') pos = ft_json_append_raw(dst, pos, cap, "\\t", 2u);
+        else if (c < 0x20u) {
+            char esc[7];
+            snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)c);
+            pos = ft_json_append_raw(dst, pos, cap, esc, 6u);
+        } else {
+            char ch = (char)c;
+            pos = ft_json_append_raw(dst, pos, cap, &ch, 1u);
+        }
+    }
+    return ft_json_append_raw(dst, pos, cap, "\"", 1u);
+}
+
+size_t fenix_tassadar_format_artifact_json(const FenixTassadarResult *res, const char *tier,
+                                           char *out_json, size_t cap) {
+    if (!res || !out_json || cap == 0) return 0;
+    out_json[0] = '\0';
+    const char *schema = fenix_tassadar_artifact_schema_id();
+    const char *tier_s = tier ? tier : "tier0a_exec_vm_v1";
+    size_t pos = 0;
+    pos = ft_json_append_raw(out_json, pos, cap, "{\"schema\":", 10u);
+    pos = ft_json_append_quoted(out_json, pos, cap, schema, strlen(schema));
+    pos = ft_json_append_raw(out_json, pos, cap, ",\"tier\":", 8u);
+    pos = ft_json_append_quoted(out_json, pos, cap, tier_s, strlen(tier_s));
+    pos = ft_json_append_raw(out_json, pos, cap, ",\"outputs\":[", 12u);
+
+    const char *p = res->stdout_buf;
+    const char *end = p + res->stdout_len;
+    bool first_out = true;
+    while (p < end) {
+        while (p < end && (*p == ',' || *p == '\n' || isspace((unsigned char)*p))) p++;
+        if (p >= end) break;
+        const char *tok0 = p;
+        while (p < end && *p != ',' && *p != '\n') p++;
+        const char *tok1 = p;
+        while (tok1 > tok0 && isspace((unsigned char)tok1[-1])) tok1--;
+        size_t tlen = (size_t)(tok1 - tok0);
+        if (tlen > 0 && tlen < 32u) {
+            char nbuf[32];
+            memcpy(nbuf, tok0, tlen);
+            nbuf[tlen] = '\0';
+            char *ep = NULL;
+            errno = 0;
+            long long v = strtoll(nbuf, &ep, 10);
+            if (ep && *ep == '\0' && errno == 0) {
+                char vbuf[32];
+                int vn = snprintf(vbuf, sizeof(vbuf), "%s%" PRId64, first_out ? "" : ",", (int64_t)v);
+                if (vn > 0) pos = ft_json_append_raw(out_json, pos, cap, vbuf, (size_t)vn);
+                first_out = false;
+            }
+        }
+    }
+    pos = ft_json_append_raw(out_json, pos, cap, "],\"stdout\":", 11u);
+    pos = ft_json_append_quoted(out_json, pos, cap, res->stdout_buf, res->stdout_len);
+    pos = ft_json_append_raw(out_json, pos, cap, ",\"vm_commit_sha256\":", 20u);
+    pos = ft_json_append_quoted(out_json, pos, cap, res->vm_commit_sha256, strlen(res->vm_commit_sha256));
+    pos = ft_json_append_raw(out_json, pos, cap, "}", 1u);
+    return pos;
+}
+
+static const char *ft_find_ci(const char *hay, size_t hay_len, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (nlen == 0 || hay_len < nlen) return NULL;
+    for (size_t i = 0; i + nlen <= hay_len; i++) {
+        if (strncasecmp(hay + i, needle, nlen) == 0) return hay + i;
+    }
+    return NULL;
+}
+
+size_t fenix_tassadar_extract_exec_call_body(const char *raw, size_t len, char *out_buf, size_t cap) {
+    if (!out_buf || cap == 0) return 0;
+    out_buf[0] = '\0';
+    if (!raw || len == 0) return 0;
+    const char *p = raw;
+    const char *end = raw + len;
+    while (p < end && isspace((unsigned char)*p)) p++;
+    while (end > p && isspace((unsigned char)end[-1])) end--;
+    const char *open_tag = ft_find_ci(p, (size_t)(end - p), "<exec_call");
+    if (open_tag) {
+        const char *gt = (const char *)memchr(open_tag, '>', (size_t)(end - open_tag));
+        if (gt && gt + 1 <= end) {
+            const char *close_tag = ft_find_ci(gt + 1, (size_t)(end - (gt + 1)), "</exec_call>");
+            if (close_tag) {
+                p = gt + 1;
+                end = close_tag;
+                while (p < end && isspace((unsigned char)*p)) p++;
+                while (end > p && isspace((unsigned char)end[-1])) end--;
+            }
+        }
+    }
+    size_t n = (size_t)(end - p);
+    if (n >= cap) n = cap - 1u;
+    if (n > 0) memcpy(out_buf, p, n);
+    out_buf[n] = '\0';
+    return n;
+}
+
+bool fenix_tassadar_is_valid_ch226_program(const char *asm_src, size_t len) {
+    if (!asm_src || len == 0) return false;
+    const char *p = asm_src;
+    const char *end = asm_src + len;
+    while (p < end && isspace((unsigned char)*p)) p++;
+    while (end > p && isspace((unsigned char)end[-1])) end--;
+    if (p >= end) return false;
+    if ((size_t)(end - p) >= 4u && strncasecmp(p, "hex:", 4) == 0) return true;
+    bool seen_any = false;
+    while (p < end) {
+        while (p < end && (*p == ';' || *p == '\n' || *p == ',' || isspace((unsigned char)*p))) p++;
+        if (p >= end) break;
+        const char *inst_end = p;
+        while (inst_end < end && *inst_end != ';' && *inst_end != '\n' && *inst_end != ',') inst_end++;
+        const char *tok = p;
+        while (tok < inst_end && (*tok == ' ' || *tok == '\t')) tok++;
+        const char *tok_end = tok;
+        while (tok_end < inst_end && *tok_end != ' ' && *tok_end != '\t') tok_end++;
+        if (tok_end > tok) {
+            if (ft_parse_opcode(tok, (size_t)(tok_end - tok)) < 0) return false;
+            seen_any = true;
+        }
+        p = inst_end;
+    }
+    return seen_any;
+}
+
+const char *fenix_tassadar_fallback_program_for_task(const char *task, size_t len) {
+    if (task && len > 0 && (ft_find_ci(task, len, "count") || ft_find_ci(task, len, "length"))) {
+        return "push 0; load; out; ret";
+    }
+    return "push 0; load; set 0; push 0; set 1; push 1; set 2; get 0; brif 12; get 1; out; ret; get 1; get 2; load; add; set 1; get 2; push 1; add; set 2; get 0; push 1; sub; set 0; get 0; brif 12; get 1; out; ret";
+}
+
+size_t fenix_tassadar_parse_ints_from_text(const char *text, size_t len, bool digits_per_char,
+                                           int32_t *out_vals, size_t max_vals) {
+    if (!text || len == 0 || !out_vals || max_vals == 0) return 0;
+    const char *p = text;
+    const char *end = text + len;
+    if (digits_per_char) {
+        while (p < end && isspace((unsigned char)*p)) p++;
+        while (end > p && isspace((unsigned char)end[-1])) end--;
+        bool has_sep = false;
+        for (const char *q = p; q < end; q++) {
+            if (*q == ',' || *q == ' ' || *q == '\n') { has_sep = true; break; }
+        }
+        if (has_sep) {
+            size_t n = 0;
+            bool all_digits = true;
+            const char *q = p;
+            while (q < end && n < max_vals) {
+                while (q < end && (*q == ',' || isspace((unsigned char)*q))) q++;
+                if (q >= end) break;
+                const char *t0 = q;
+                while (q < end && *q != ',' && !isspace((unsigned char)*q)) q++;
+                size_t tl = (size_t)(q - t0);
+                if (tl == 0 || tl >= 16u) { all_digits = false; break; }
+                char buf[16];
+                memcpy(buf, t0, tl); buf[tl] = '\0';
+                char *ep = NULL;
+                long v = strtol(buf, &ep, 10);
+                if (!ep || *ep != '\0' || v < 0 || v > 9) { all_digits = false; break; }
+                out_vals[n++] = (int32_t)v;
+            }
+            if (all_digits && n > 0) return n;
+        }
+        size_t n = 0;
+        for (const char *q = p; q < end && n < max_vals; q++) {
+            if (*q >= '0' && *q <= '9') out_vals[n++] = (int32_t)(*q - '0');
+        }
+        return n;
+    }
+    size_t n = 0;
+    char buf[32];
+    size_t bl = 0;
+    for (const char *q = p; q <= end && n < max_vals; q++) {
+        char c = (q < end) ? *q : ' ';
+        if ((c >= '0' && c <= '9') || (c == '-' && bl == 0)) {
+            if (bl + 1u < sizeof(buf)) buf[bl++] = c;
+        } else if (bl > 0) {
+            buf[bl] = '\0';
+            char *ep = NULL;
+            errno = 0;
+            long long v = strtoll(buf, &ep, 10);
+            if (ep && *ep == '\0' && errno == 0 && v >= INT32_MIN && v <= INT32_MAX) {
+                out_vals[n++] = (int32_t)v;
+            }
+            bl = 0;
+        }
+    }
+    return n;
+}
+
+int32_t fenix_normalize_relative_path(const char *raw, size_t len, bool allow_root,
+                                      char *out_buf, size_t cap) {
+    if (!raw || !out_buf || cap == 0) return -1;
+    out_buf[0] = '\0';
+    for (size_t i = 0; i < len; i++) {
+        uint8_t b = (uint8_t)raw[i];
+        if (b < 0x20u || b == 0x7Fu || b == 0x5Cu) return -1;
+    }
+    size_t s = 0, e = len;
+    while (s < e && raw[s] == ' ') s++;
+    while (e > s && raw[e - 1u] == ' ') e--;
+    if (e - s > 512u) return -1;
+    while (s < e && raw[s] == '/') s++;
+    while (e - s >= 2u && raw[s] == '.' && raw[s + 1u] == '/') s += 2u;
+    while (e > s && raw[e - 1u] == '/') e--;
+    if (s == e || (e - s == 1u && raw[s] == '.')) {
+        return allow_root ? 0 : -1;
+    }
+    size_t out_len = 0;
+    size_t cur = s;
+    while (cur < e) {
+        while (cur < e && raw[cur] == '/') cur++;
+        if (cur >= e) break;
+        size_t seg_end = cur;
+        while (seg_end < e && raw[seg_end] != '/') seg_end++;
+        size_t seg_len = seg_end - cur;
+        if (seg_len == 1u && raw[cur] == '.') {
+            cur = seg_end;
+            continue;
+        }
+        if (seg_len == 2u && raw[cur] == '.' && raw[cur + 1u] == '.') return -1;
+        size_t need = out_len + (out_len > 0 ? 1u : 0u) + seg_len;
+        if (need + 1u > cap) return -1;
+        if (out_len > 0) out_buf[out_len++] = '/';
+        memcpy(out_buf + out_len, raw + cur, seg_len);
+        out_len += seg_len;
+        cur = seg_end;
+    }
+    out_buf[out_len] = '\0';
+    if (out_len == 0) return allow_root ? 0 : -1;
+    return (int32_t)out_len;
+}
+
+static uint32_t ft_fnv1a32_step(uint32_t seed, const uint8_t *bytes, size_t len) {
+    uint32_t h = seed;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint32_t)bytes[i];
+        h *= 0x01000193u;
+    }
+    return h;
+}
+
+static void ft_put_u32_le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xffu); p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu); p[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+static uint32_t ft_get_u32_le(const uint8_t *p) {
+    return ((uint32_t)p[0]) | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+int32_t fenix_cshm_pack_header(uint64_t generation, uint8_t dtype, uint8_t flags,
+                               const uint8_t *payload, size_t payload_len,
+                               uint32_t dim0, uint32_t dim1, uint8_t out_hdr32[32]) {
+    if (!out_hdr32) return 400;
+    if (generation < 1u) return 400;
+    if (payload_len > 67108864u) return 413;
+    out_hdr32[0] = 0x43u; out_hdr32[1] = 0x53u; out_hdr32[2] = 0x48u; out_hdr32[3] = 0x4Du;
+    out_hdr32[4] = 1u; out_hdr32[5] = 0u;
+    out_hdr32[6] = dtype;
+    out_hdr32[7] = (uint8_t)(flags & 0x07u);
+    for (int i = 0; i < 8; i++) out_hdr32[8 + i] = (uint8_t)((generation >> (i * 8)) & 0xffu);
+    ft_put_u32_le(out_hdr32 + 16, (uint32_t)payload_len);
+    uint32_t crc = ft_fnv1a32_step(0x811c9dc5u, out_hdr32, 20u);
+    if ((flags & 4u) != 0u && payload && payload_len > 0) {
+        crc = ft_fnv1a32_step(crc, payload, payload_len);
+    }
+    ft_put_u32_le(out_hdr32 + 20, crc);
+    ft_put_u32_le(out_hdr32 + 24, dim0);
+    ft_put_u32_le(out_hdr32 + 28, dim1);
+    return 0;
+}
+
+int32_t fenix_cshm_unpack_header(const uint8_t *frame, size_t frame_len,
+                                 uint16_t *out_ver, uint8_t *out_dtype, uint8_t *out_flags,
+                                 uint64_t *out_gen, uint32_t *out_byte_len, uint32_t *out_crc,
+                                 uint32_t *out_dim0, uint32_t *out_dim1) {
+    if (!frame || frame_len < 32u) return 400;
+    if (frame[0] != 0x43u || frame[1] != 0x53u || frame[2] != 0x48u || frame[3] != 0x4Du) return 400;
+    uint16_t ver = (uint16_t)frame[4] | ((uint16_t)frame[5] << 8);
+    if (ver != 1u) return 400;
+    uint8_t dtype = frame[6], flags = frame[7];
+    if (dtype > 5u || flags > 7u) return 400;
+    uint64_t gen = 0;
+    for (int i = 7; i >= 0; i--) gen = (gen << 8) | (uint64_t)frame[8 + i];
+    if (gen < 1u) return 400;
+    uint32_t byte_len = ft_get_u32_le(frame + 16);
+    if (byte_len > 67108864u || frame_len != 32u + (size_t)byte_len) return 400;
+    uint32_t want_crc = ft_get_u32_le(frame + 20);
+    uint32_t got_crc = ft_fnv1a32_step(0x811c9dc5u, frame, 20u);
+    if ((flags & 4u) != 0u && byte_len > 0) {
+        got_crc = ft_fnv1a32_step(got_crc, frame + 32u, (size_t)byte_len);
+    }
+    if (got_crc != want_crc) return 400;
+    if (out_ver) *out_ver = ver;
+    if (out_dtype) *out_dtype = dtype;
+    if (out_flags) *out_flags = flags;
+    if (out_gen) *out_gen = gen;
+    if (out_byte_len) *out_byte_len = byte_len;
+    if (out_crc) *out_crc = want_crc;
+    if (out_dim0) *out_dim0 = ft_get_u32_le(frame + 24);
+    if (out_dim1) *out_dim1 = ft_get_u32_le(frame + 28);
+    return 0;
+}
+
+static void ft_tar_octal(size_t val, size_t width, uint8_t *buf, size_t offset) {
+    char tmp[32];
+    int n = snprintf(tmp, sizeof(tmp), "%zo", val);
+    if (n < 0) n = 0;
+    size_t digits = width > 0 ? width - 1u : 0u;
+    size_t pad = ((size_t)n < digits) ? (digits - (size_t)n) : 0u;
+    for (size_t i = 0; i < pad; i++) buf[offset + i] = '0';
+    size_t src_off = ((size_t)n > digits) ? ((size_t)n - digits) : 0u;
+    for (size_t i = pad; i < digits; i++) buf[offset + i] = (uint8_t)tmp[src_off + (i - pad)];
+    if (width > 0) buf[offset + width - 1u] = 0u;
+}
+
+void fenix_tar_write_header(const char *name, size_t size, uint8_t typeflag, uint8_t out_hdr512[512]) {
+    if (!out_hdr512) return;
+    memset(out_hdr512, 0, 512u);
+    if (name) {
+        size_t nl = strlen(name);
+        if (nl > 100u) nl = 100u;
+        memcpy(out_hdr512, name, nl);
+    }
+    ft_tar_octal(0644u, 8u, out_hdr512, 100u);
+    ft_tar_octal(0u, 8u, out_hdr512, 108u);
+    ft_tar_octal(0u, 8u, out_hdr512, 116u);
+    ft_tar_octal(size, 12u, out_hdr512, 124u);
+    ft_tar_octal(0u, 12u, out_hdr512, 136u);
+    memset(out_hdr512 + 148, 0x20, 8u);
+    out_hdr512[156] = typeflag;
+    memcpy(out_hdr512 + 257, "ustar\0", 6u);
+    out_hdr512[263] = '0';
+    out_hdr512[264] = '0';
+    size_t sum = 0;
+    for (size_t i = 0; i < 512u; i++) sum += out_hdr512[i];
+    ft_tar_octal(sum, 7u, out_hdr512, 148u);
+    out_hdr512[154] = 0u;
+    out_hdr512[155] = 0x20u;
+}
+
+size_t fenix_tar_encode_pax_record(const char *key, const char *value, char *out_buf, size_t cap) {
+    if (!key || !value || !out_buf || cap == 0) return 0;
+    size_t body_len = 1u + strlen(key) + 1u + strlen(value) + 1u;
+    size_t total = body_len + 1u;
+    for (int iter = 0; iter < 8; iter++) {
+        char pfx[32];
+        int pn = snprintf(pfx, sizeof(pfx), "%zu", total);
+        size_t cand_len = (size_t)(pn > 0 ? pn : 0) + body_len;
+        if (cand_len == total) {
+            if (cand_len + 1u > cap) return 0;
+            int wn = snprintf(out_buf, cap, "%zu %s=%s\n", total, key, value);
+            return (wn > 0) ? (size_t)wn : 0u;
+        }
+        total = cand_len;
+    }
+    return 0;
+}
+
+const char *fenix_tassadar_zeratul_tool_schemas_json(void) {
+    return "["
+        "{\"type\":\"function\",\"function\":{\"name\":\"repo_map\",\"description\":\"Return a compact directory and pre-indexed symbol map of the mounted repository (or subdirectory / symbol query). Call this first to orient quickly.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Optional relative subdirectory prefix (e.g. 'apps/psionic-mobile')\"},\"query\":{\"type\":\"string\",\"description\":\"Optional case-insensitive path or symbol filter\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"repo_log\",\"description\":\"Inspect recent git commits bundled in the mounted repository pack (SHA, date, author, subject, touched files).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"description\":\"Maximum commits to return (default 15, max 60)\"},\"path\":{\"type\":\"string\",\"description\":\"Optional path or subject substring filter\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"list_dir\",\"description\":\"List files and subdirectories inside the mounted repository (merged base pack + CoW overlay).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative directory path (default '.')\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"glob\",\"description\":\"Find files across the entire mounted repository by glob pattern (`**/*.swift`) or fuzzy path query.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\",\"description\":\"Glob pattern or fuzzy path substring\"}},\"required\":[\"pattern\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Read a UTF-8 file from the mounted repository with optional 1-based line range.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative file path\"},\"start_line\":{\"type\":\"integer\",\"description\":\"Optional 1-based start line\"},\"end_line\":{\"type\":\"integer\",\"description\":\"Optional 1-based end line\"}},\"required\":[\"path\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"grep\",\"description\":\"Search literal text or regex across ALL files in the mounted repository (base + CoW overlay).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\",\"description\":\"Case-insensitive literal or regex pattern\"},\"path\":{\"type\":\"string\",\"description\":\"Optional relative subdirectory or file filter\"}},\"required\":[\"pattern\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"write\",\"description\":\"Create or overwrite a file in the CoW overlay workspace and return a unified diff.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative file path\"},\"content\":{\"type\":\"string\",\"description\":\"Full file contents\"}},\"required\":[\"path\",\"content\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"edit\",\"description\":\"Replace exact text inside an existing file (copy-on-write into overlay) and return a unified diff.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative file path\"},\"old_text\":{\"type\":\"string\",\"description\":\"Exact target text to replace\"},\"new_text\":{\"type\":\"string\",\"description\":\"Replacement text\"}},\"required\":[\"path\",\"old_text\",\"new_text\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"delete\",\"description\":\"Delete a file in the CoW overlay (records a whiteout without mutating the immutable base pack).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative file path to delete\"}},\"required\":[\"path\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"repo_diff\",\"description\":\"Show all local Copy-on-Write edits (modified, added, deleted files) as unified git diffs against base HEAD.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Optional relative file or directory filter\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"repo_reset\",\"description\":\"Reset a single file (or the entire CoW overlay if path is omitted) back to clean base HEAD.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Optional relative file path; omit to reset entire overlay\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"github_sync\",\"description\":\"Sync any public GitHub repository into an on-device OARP1 pack in 1 HTTP request (or incremental compare delta if already mounted).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\",\"description\":\"GitHub repository in 'owner/repo' format (e.g. 'OpenAgentsInc/openagents')\"},\"ref\":{\"type\":\"string\",\"description\":\"Optional branch, tag, or commit SHA (default 'HEAD')\"}},\"required\":[\"repo\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"exec_vm\",\"description\":\"Execute deterministic Tier-0A /dev/tassadar Ch. 226 exec-vm-v1 assembly or Class-E F64 safetensors verifier (`oa.wasm.ast-delim-balance.v1`, `oa.wasm.secret-entropy-luhn.v1`, `oa.wasm.conservation-check.v1`, `oa.wasm.diff-hunk-offsets.v1`) with typed `/bind` workspace projections and Ch. 234 `fenix_exec_receipt.v1` (`loss_mask: 0`).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\",\"description\":\"Ch. 226 exec-vm-v1 program or `<exec_call>` XML\"},\"task\":{\"type\":\"string\",\"description\":\"Optional natural-language check delegated to S1.5 Dragoon-Tassadar-300M (`DQ8V0001`) when `program` is omitted\"},\"core_id\":{\"type\":\"string\",\"description\":\"Optional Class-E core ID\"},\"bind_path\":{\"type\":\"string\",\"description\":\"Optional workspace file path to `/bind`\"},\"bind_kind\":{\"type\":\"string\",\"description\":\"Optional `/bind` kind (`bytes`, `packed3`, `diff_hunks`, `ints`, `ast_tokens`, `struct_layout`)\"},\"branch\":{\"type\":\"string\",\"description\":\"Optional cowfs branch ID (default 'main')\"},\"dump_on_trap\":{\"type\":\"boolean\",\"description\":\"Emit secret-scrubbed TrapSnapshot on trap\"}}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"js_eval\",\"description\":\"Evaluate sandboxed Code-Mode JavaScript in iOS JavaScriptCore. Exposes read-only `repo` API (`repo.info()`, `repo.list(path)`, `repo.glob(pat)`, `repo.read(path)`, `repo.grep(pat, path)`, `repo.commits(n)`, `repo.diff()`) for multi-file analysis in a single tool call.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\",\"description\":\"JavaScript expression or program\"}},\"required\":[\"code\"]}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"device_status\",\"description\":\"Inspect live iPhone/iPad Jetsam memory headroom, thermal state, S1 Zealot, active mounted repo, and paired Mac status.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+        "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch a read-only public HTTPS URL and return plain text (max 6 KB).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"HTTPS URL to fetch\"}},\"required\":[\"url\"]}}}"
+        "]";
+}
+
+static const char FT_WASI_SANDBOX_RUNNER_HTML[] =
+    "<!doctype html>\n"
+    "<html>\n"
+    "<head>\n"
+    "  <meta charset=\"utf-8\">\n"
+    "  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox: blob:; worker-src blob:; child-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none';\">\n"
+    "</head>\n"
+    "<body>\n"
+    "<script>\n"
+    "(function () {\n"
+    "  const dec = new TextDecoder(\"utf-8\");\n"
+    "  const pendingSlots = new Map();\n"
+    "  const moduleCache = new Map();\n"
+    "  const MAX_MODULE_CACHE = 16;\n"
+    "  const activeWorkers = new Map();\n"
+    "  window.__fenixModuleCache = moduleCache;\n"
+    "  window.__fenixActiveWorkers = activeWorkers;\n"
+    "\n"
+    "  function fnv1a32Step(seed, u8) {\n"
+    "    let h = seed >>> 0;\n"
+    "    for (let i = 0; i < u8.byteLength; i++) {\n"
+    "      h = Math.imul((h ^ u8[i]) >>> 0, 0x01000193) >>> 0;\n"
+    "    }\n"
+    "    return h >>> 0;\n"
+    "  }\n"
+    "\n"
+    "  window.__fenixReceiveCshm = function(slotId, b64) {\n"
+    "    const bin = atob(b64);\n"
+    "    const frame = new Uint8Array(bin.length);\n"
+    "    for (let i = 0; i < bin.length; i++) frame[i] = bin.charCodeAt(i);\n"
+    "    if (frame.length < 32 || frame[0] !== 0x43 || frame[1] !== 0x53 || frame[2] !== 0x48 || frame[3] !== 0x4d) {\n"
+    "      throw new Error(\"invalid_cshm_magic\");\n"
+    "    }\n"
+    "    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);\n"
+    "    const ver = dv.getUint16(4, true);\n"
+    "    if (ver !== 1) throw new Error(\"invalid_cshm_version\");\n"
+    "    const flags = dv.getUint8(7);\n"
+    "    const payloadLen = dv.getUint32(16, true);\n"
+    "    if (frame.byteLength !== 32 + payloadLen) throw new Error(\"invalid_cshm_length\");\n"
+    "    const wantCrc = dv.getUint32(20, true);\n"
+    "    const payload = frame.subarray(32, 32 + payloadLen);\n"
+    "    let gotCrc = fnv1a32Step(0x811c9dc5, frame.subarray(0, 20));\n"
+    "    if ((flags & 4) !== 0) gotCrc = fnv1a32Step(gotCrc, payload);\n"
+    "    if ((gotCrc >>> 0) !== (wantCrc >>> 0)) throw new Error(\"invalid_cshm_crc\");\n"
+    "    const waiter = pendingSlots.get(slotId);\n"
+    "    if (waiter) {\n"
+    "      pendingSlots.delete(slotId);\n"
+    "      waiter.resolve(payload);\n"
+    "    }\n"
+    "  };\n"
+    "\n"
+    "  function loadCshmSlot(slotId, url) {\n"
+    "    return new Promise((resolve, reject) => {\n"
+    "      pendingSlots.set(slotId, { resolve, reject });\n"
+    "      const s = document.createElement(\"script\");\n"
+    "      s.src = url;\n"
+    "      s.onerror = () => {\n"
+    "        pendingSlots.delete(slotId);\n"
+    "        reject(new Error(\"cshm_load_failed:\" + slotId));\n"
+    "      };\n"
+    "      document.head.appendChild(s);\n"
+    "      s.onload = () => { s.remove(); };\n"
+    "    });\n"
+    "  }\n"
+    "\n"
+    "  const workerSource = [\n"
+    "    \"const dec = new TextDecoder('utf-8');\",\n"
+    "    \"const enc = new TextEncoder();\",\n"
+    "    \"self.onmessage = async function(ev) {\",\n"
+    "    \"  const msg = ev.data || {};\",\n"
+    "    \"  try {\",\n"
+    "    \"    const snap = msg.snap || {};\",\n"
+    "    \"    const initialFiles = snap.files || {};\",\n"
+    "    \"    const files = new Map();\",\n"
+    "    \"    for (const [k, v] of Object.entries(initialFiles)) { files.set(k, enc.encode(String(v))); }\",\n"
+    "    \"    const writtenSet = new Set();\",\n"
+    "    \"    const deletedSet = new Set();\",\n"
+    "    \"    const args = Array.isArray(snap.args) ? snap.args.map(String) : ['cartridge.wasm'];\",\n"
+    "    \"    let stdoutChunks = [];\",\n"
+    "    \"    let stderrChunks = [];\",\n"
+    "    \"    let nextFd = 4;\",\n"
+    "    \"    const openFds = new Map();\",\n"
+    "    \"    let memory = null;\",\n"
+    "    \"    let exitCode = 0;\",\n"
+    "    \"    function memView() { return new DataView(memory.buffer); }\",\n"
+    "    \"    function memBytes() { return new Uint8Array(memory.buffer); }\",\n"
+    "    \"    const wasi = {\",\n"
+    "    \"      args_sizes_get(argcPtr, argvBufSizePtr) {\",\n"
+    "    \"        const dv = memView();\",\n"
+    "    \"        let total = 0;\",\n"
+    "    \"        for (const a of args) total += enc.encode(a).length + 1;\",\n"
+    "    \"        dv.setUint32(argcPtr, args.length, true);\",\n"
+    "    \"        dv.setUint32(argvBufSizePtr, total, true);\",\n"
+    "    \"        return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      args_get(argvPtr, argvBufPtr) {\",\n"
+    "    \"        const dv = memView(); const u8 = memBytes(); let bufOff = argvBufPtr;\",\n"
+    "    \"        for (let i = 0; i < args.length; i++) {\",\n"
+    "    \"          dv.setUint32(argvPtr + i * 4, bufOff, true);\",\n"
+    "    \"          const ab = enc.encode(args[i]); u8.set(ab, bufOff); u8[bufOff + ab.length] = 0; bufOff += ab.length + 1;\",\n"
+    "    \"        }\",\n"
+    "    \"        return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      environ_sizes_get(cntPtr, bufPtr) { const dv = memView(); dv.setUint32(cntPtr, 0, true); dv.setUint32(bufPtr, 0, true); return 0; },\",\n"
+    "    \"      environ_get() { return 0; },\",\n"
+    "    \"      fd_prestat_get(fd, bufPtr) { if (fd !== 3) return 8; const dv = memView(); dv.setUint8(bufPtr, 0); dv.setUint32(bufPtr + 4, 1, true); return 0; },\",\n"
+    "    \"      fd_prestat_dir_name(fd, pathPtr, pathLen) { if (fd !== 3) return 8; if (pathLen >= 1) memBytes()[pathPtr] = 0x2e; return 0; },\",\n"
+    "    \"      fd_fdstat_get(fd, statPtr) { const dv = memView(); dv.setUint8(statPtr, fd === 3 ? 3 : 4); dv.setUint16(statPtr + 2, 0, true); dv.setBigUint64(statPtr + 8, 0x1fffffffn, true); dv.setBigUint64(statPtr + 16, 0x1fffffffn, true); return 0; },\",\n"
+    "    \"      path_open(dirfd, dirflags, pathPtr, pathLen, oflags, rightsBase, rightsInh, fdflags, openedFdPtr) {\",\n"
+    "    \"        if (dirfd !== 3) return 8;\",\n"
+    "    \"        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');\",\n"
+    "    \"        if (!rel || rel.includes('..')) return 28;\",\n"
+    "    \"        const creat = (oflags & 1) !== 0; const trunc = (oflags & 8) !== 0;\",\n"
+    "    \"        if (!files.has(rel)) { if (!creat) return 44; files.set(rel, new Uint8Array(0)); writtenSet.add(rel); deletedSet.delete(rel); }\",\n"
+    "    \"        else if (trunc) { files.set(rel, new Uint8Array(0)); writtenSet.add(rel); }\",\n"
+    "    \"        const fd = nextFd++; openFds.set(fd, { path: rel, offset: 0 }); memView().setUint32(openedFdPtr, fd, true); return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      fd_read(fd, iovsPtr, iovsLen, nreadPtr) {\",\n"
+    "    \"        const h = openFds.get(fd); if (!h) return 8; const src = files.get(h.path) || new Uint8Array(0);\",\n"
+    "    \"        const dv = memView(); const u8 = memBytes(); let total = 0;\",\n"
+    "    \"        for (let i = 0; i < iovsLen; i++) {\",\n"
+    "    \"          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);\",\n"
+    "    \"          const take = Math.min(len, Math.max(0, src.length - h.offset));\",\n"
+    "    \"          if (take > 0) { u8.set(src.subarray(h.offset, h.offset + take), ptr); h.offset += take; total += take; }\",\n"
+    "    \"        }\",\n"
+    "    \"        dv.setUint32(nreadPtr, total, true); return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {\",\n"
+    "    \"        const dv = memView(); const u8 = memBytes(); let total = 0; const parts = [];\",\n"
+    "    \"        for (let i = 0; i < iovsLen; i++) {\",\n"
+    "    \"          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);\",\n"
+    "    \"          parts.push(u8.slice(ptr, ptr + len)); total += len;\",\n"
+    "    \"        }\",\n"
+    "    \"        const merged = new Uint8Array(total); let pos = 0;\",\n"
+    "    \"        for (const p of parts) { merged.set(p, pos); pos += p.length; }\",\n"
+    "    \"        if (fd === 1) stdoutChunks.push(merged);\",\n"
+    "    \"        else if (fd === 2) stderrChunks.push(merged);\",\n"
+    "    \"        else {\",\n"
+    "    \"          const h = openFds.get(fd); if (!h) return 8;\",\n"
+    "    \"          const cur = files.get(h.path) || new Uint8Array(0); const end = h.offset + merged.length;\",\n"
+    "    \"          const next = new Uint8Array(Math.max(cur.length, end)); next.set(cur, 0); next.set(merged, h.offset);\",\n"
+    "    \"          h.offset = end; files.set(h.path, next); writtenSet.add(h.path); deletedSet.delete(h.path);\",\n"
+    "    \"        }\",\n"
+    "    \"        dv.setUint32(nwrittenPtr, total, true); return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      fd_close(fd) { openFds.delete(fd); return 0; },\",\n"
+    "    \"      path_unlink_file(dirfd, pathPtr, pathLen) {\",\n"
+    "    \"        if (dirfd !== 3) return 8;\",\n"
+    "    \"        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');\",\n"
+    "    \"        if (!files.has(rel)) return 44; files.delete(rel); writtenSet.delete(rel); deletedSet.add(rel); return 0;\",\n"
+    "    \"      },\",\n"
+    "    \"      clock_time_get(id, prec, outPtr) { memView().setBigUint64(outPtr, BigInt(Date.now()) * 1000000n, true); return 0; },\",\n"
+    "    \"      random_get(bufPtr, bufLen) { crypto.getRandomValues(memBytes().subarray(bufPtr, bufPtr + bufLen)); return 0; },\",\n"
+    "    \"      proc_exit(code) { exitCode = code >>> 0; throw { __wasiExit: true, code: exitCode }; }\",\n"
+    "    \"    };\",\n"
+    "    \"    const mod = msg.mod ? msg.mod : await WebAssembly.compile(msg.wasmBytes);\",\n"
+    "    \"    const inst = await WebAssembly.instantiate(mod, { wasi_snapshot_preview1: wasi });\",\n"
+    "    \"    memory = inst.exports.memory;\",\n"
+    "    \"    self.postMessage({ phase: 'init_done' });\",\n"
+    "    \"    try { inst.exports._start(); } catch (e) { if (!e || !e.__wasiExit) throw e; }\",\n"
+    "    \"    const joinChunks = (arr) => {\",\n"
+    "    \"      const len = arr.reduce((a, b) => a + b.length, 0); const out = new Uint8Array(len); let p = 0;\",\n"
+    "    \"      for (const c of arr) { out.set(c, p); p += c.length; } return dec.decode(out);\",\n"
+    "    \"    };\",\n"
+    "    \"    const writes = {};\",\n"
+    "    \"    for (const p of writtenSet) { writes[p] = dec.decode(files.get(p) || new Uint8Array(0)); }\",\n"
+    "    \"    self.postMessage({ phase: 'done', result: { ok: exitCode === 0, exitCode, stdout: joinChunks(stdoutChunks), stderr: joinChunks(stderrChunks), writes, deletes: Array.from(deletedSet) } });\",\n"
+    "    \"  } catch (err) {\",\n"
+    "    \"    self.postMessage({ phase: 'done', result: { ok: false, exitCode: 1, stdout: '', stderr: String(err && err.message ? err.message : err), trapKind: 'wasm_trap', writes: {}, deletes: [] } });\",\n"
+    "    \"  }\",\n"
+    "    \"};\"\n"
+    "  ].join(\"\\n\");\n"
+    "  const workerBlobUrl = URL.createObjectURL(new Blob([workerSource], { type: \"application/javascript\" }));\n"
+    "\n"
+    "  window.__fenixCancelWorker = function(runId) {\n"
+    "    const entry = activeWorkers.get(runId);\n"
+    "    if (!entry) return false;\n"
+    "    entry.finish({ ok: false, exitCode: 130, stdout: \"\", stderr: \"branch_cancelled\", trapKind: \"branch_cancelled\", writes: {}, deletes: [] });\n"
+    "    return true;\n"
+    "  };\n"
+    "\n"
+    "  async function getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initBudgetMs) {\n"
+    "    const hit = moduleCache.get(cacheKey);\n"
+    "    if (hit) {\n"
+    "      moduleCache.delete(cacheKey);\n"
+    "      moduleCache.set(cacheKey, hit);\n"
+    "      return { mod: hit.mod, wasmBytes: hit.wasmBytes, cacheHit: true };\n"
+    "    }\n"
+    "    const wasmBytes = await loadCshmSlot(wasmSlot, wasmUrl);\n"
+    "    let timer = null;\n"
+    "    const mod = await Promise.race([\n"
+    "      WebAssembly.compile(wasmBytes),\n"
+    "      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(\"init_budget_exceeded\")), Math.max(1, initBudgetMs)); })\n"
+    "    ]).finally(() => { if (timer) clearTimeout(timer); });\n"
+    "    const copy = new Uint8Array(wasmBytes);\n"
+    "    if (moduleCache.size >= MAX_MODULE_CACHE) {\n"
+    "      const oldest = moduleCache.keys().next().value;\n"
+    "      if (oldest !== undefined) moduleCache.delete(oldest);\n"
+    "    }\n"
+    "    moduleCache.set(cacheKey, { mod, wasmBytes: copy });\n"
+    "    return { mod, wasmBytes: copy, cacheHit: false };\n"
+    "  }\n"
+    "\n"
+    "  window.__fenixRunWasiFromCshm = async function(runId, releaseDigest, engineAbi, wasmSlot, wasmUrl, cowfsSlot, cowfsUrl, initSliceMs, callSliceMs) {\n"
+    "    const initMs = Math.max(1, Number(initSliceMs) || 2000);\n"
+    "    const callMs = Math.max(1, Number(callSliceMs) || 5000);\n"
+    "    const initDeadline = performance.now() + initMs;\n"
+    "    try {\n"
+    "      const cacheKey = String(releaseDigest || wasmSlot) + \":\" + String(engineAbi || \"fenix-wasi-webkit-v1\");\n"
+    "      const [{ mod, wasmBytes, cacheHit }, cowfsBytes] = await Promise.all([\n"
+    "        getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initMs),\n"
+    "        loadCshmSlot(cowfsSlot, cowfsUrl)\n"
+    "      ]);\n"
+    "      const snap = JSON.parse(dec.decode(cowfsBytes));\n"
+    "      const remInitMs = Math.max(1, Math.ceil(initDeadline - performance.now()));\n"
+    "      return await new Promise((resolve) => {\n"
+    "        let settled = false;\n"
+    "        let initTimer = null;\n"
+    "        let callTimer = null;\n"
+    "        const worker = new Worker(workerBlobUrl);\n"
+    "        function finish(res) {\n"
+    "          if (settled) return;\n"
+    "          settled = true;\n"
+    "          if (initTimer) clearTimeout(initTimer);\n"
+    "          if (callTimer) clearTimeout(callTimer);\n"
+    "          activeWorkers.delete(runId);\n"
+    "          try { worker.terminate(); } catch (_) {}\n"
+    "          resolve(Object.assign({}, res, { cacheHit }));\n"
+    "        }\n"
+    "        activeWorkers.set(runId, { worker, finish });\n"
+    "        initTimer = setTimeout(() => {\n"
+    "          finish({ ok: false, exitCode: 124, stdout: \"\", stderr: \"init_budget_exceeded\", trapKind: \"init_budget_exceeded\", writes: {}, deletes: [] });\n"
+    "        }, remInitMs);\n"
+    "        worker.onmessage = function(ev) {\n"
+    "          const data = ev.data || {};\n"
+    "          if (data.phase === \"init_done\") {\n"
+    "            if (initTimer) { clearTimeout(initTimer); initTimer = null; }\n"
+    "            callTimer = setTimeout(() => {\n"
+    "              finish({ ok: false, exitCode: 124, stdout: \"\", stderr: \"call_budget_exceeded\", trapKind: \"call_budget_exceeded\", writes: {}, deletes: [] });\n"
+    "            }, callMs);\n"
+    "            return;\n"
+    "          }\n"
+    "          if (data.phase === \"done\" && data.result) finish(data.result);\n"
+    "        };\n"
+    "        worker.onerror = function(err) {\n"
+    "          finish({ ok: false, exitCode: 1, stdout: \"\", stderr: String(err && err.message ? err.message : \"worker_error\"), trapKind: \"wasm_trap\", writes: {}, deletes: [] });\n"
+    "        };\n"
+    "        try { worker.postMessage({ mod, snap }); } catch (_) { worker.postMessage({ wasmBytes, snap }); }\n"
+    "      });\n"
+    "    } catch (err) {\n"
+    "      const msg = String(err && err.message ? err.message : err);\n"
+    "      const isInitTimeout = msg.includes(\"init_budget_exceeded\");\n"
+    "      return { ok: false, exitCode: isInitTimeout ? 124 : 1, stdout: \"\", stderr: msg, trapKind: isInitTimeout ? \"init_budget_exceeded\" : \"wasm_trap\", writes: {}, deletes: [] };\n"
+    "    }\n"
+    "  };\n"
+    "})();\n"
+    "</script>\n"
+    "</body>\n"
+    "</html>\n";
+
+const char *fenix_wasi_sandbox_runner_html(size_t *out_len) {
+    if (out_len) *out_len = sizeof(FT_WASI_SANDBOX_RUNNER_HTML) - 1u;
+    return FT_WASI_SANDBOX_RUNNER_HTML;
+}

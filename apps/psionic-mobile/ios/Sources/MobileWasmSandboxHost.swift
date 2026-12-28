@@ -340,20 +340,25 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
             throw CancellationError()
         }
 
-        guard let dict = rawResp as? [String: Any] else {
-            if ownsBranch { _ = workspace.discardBranch(branchId) }
+        func failRun(exit: Int, out: String = "", err: String, trap: String, discard: Bool = true) -> ExecutionResult {
+            if discard { _ = workspace.discardBranch(branchId) }
+            let emptyDiff = RepoPackWorkspace.BranchDiffReport(branchId: "main", changedFiles: 0, entries: [], summary: "", patch: "")
             return ExecutionResult(
                 ok: false,
-                exitCode: 1,
-                stdout: "",
-                stderr: "Invalid sandbox response",
+                exitCode: exit,
+                stdout: out,
+                stderr: err,
                 branchId: branchId,
                 writtenPaths: [],
                 deletedPaths: [],
-                diffCard: (try? workspace.diffBranch("main")) ?? RepoPackWorkspace.BranchDiffReport(branchId: "main", changedFiles: 0, entries: [], summary: "", patch: ""),
+                diffCard: (try? workspace.diffBranch("main")) ?? emptyDiff,
                 execMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0,
-                trapKind: "invalid_sandbox_response"
+                trapKind: trap
             )
+        }
+
+        guard let dict = rawResp as? [String: Any] else {
+            return failRun(exit: 1, err: "Invalid sandbox response", trap: "invalid_sandbox_response", discard: ownsBranch)
         }
 
         let ok = (dict["ok"] as? Bool) ?? false
@@ -364,19 +369,7 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         let trapKind = dict["trapKind"] as? String
 
         if !ok {
-            if ownsBranch { _ = workspace.discardBranch(branchId) }
-            return ExecutionResult(
-                ok: false,
-                exitCode: exitCode,
-                stdout: stdout,
-                stderr: Self.scrubSecrets(stderr),
-                branchId: branchId,
-                writtenPaths: [],
-                deletedPaths: [],
-                diffCard: (try? workspace.diffBranch("main")) ?? RepoPackWorkspace.BranchDiffReport(branchId: "main", changedFiles: 0, entries: [], summary: "", patch: ""),
-                execMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0,
-                trapKind: trapKind ?? "wasi_trap"
-            )
+            return failRun(exit: exitCode, out: stdout, err: Self.scrubSecrets(stderr), trap: trapKind ?? "wasi_trap", discard: ownsBranch)
         }
 
         // 6. Apply `{ writes, deletes }` back into the forked cowfs branch with strict rw: prefix confinement
@@ -387,26 +380,12 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
 
         func isWritableAllowed(_ rel: String) -> Bool {
             guard RepoPackWorkspace.normalizeRelativePath(rel) != nil else { return false }
-            return writablePrefixes.contains { prefix in
-                rel == prefix || rel.hasPrefix(prefix)
-            }
+            return writablePrefixes.contains { prefix in rel == prefix || rel.hasPrefix(prefix) }
         }
 
         for (rel, text) in writesDict.sorted(by: { $0.key < $1.key }) {
             guard isWritableAllowed(rel) else {
-                _ = workspace.discardBranch(branchId)
-                return ExecutionResult(
-                    ok: false,
-                    exitCode: 13,
-                    stdout: stdout,
-                    stderr: "readonly_mount_violation: \(rel)",
-                    branchId: branchId,
-                    writtenPaths: [],
-                    deletedPaths: [],
-                    diffCard: (try? workspace.diffBranch("main")) ?? RepoPackWorkspace.BranchDiffReport(branchId: "main", changedFiles: 0, entries: [], summary: "", patch: ""),
-                    execMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0,
-                    trapKind: "readonly_mount_violation"
-                )
+                return failRun(exit: 13, out: stdout, err: "readonly_mount_violation: \(rel)", trap: "readonly_mount_violation")
             }
             _ = try workspace.writeFile(rel, content: text, branchId: branchId)
             writtenPaths.append(rel)
@@ -414,19 +393,7 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
 
         for rel in deletesList.sorted() {
             guard isWritableAllowed(rel) else {
-                _ = workspace.discardBranch(branchId)
-                return ExecutionResult(
-                    ok: false,
-                    exitCode: 13,
-                    stdout: stdout,
-                    stderr: "readonly_mount_violation: delete \(rel)",
-                    branchId: branchId,
-                    writtenPaths: [],
-                    deletedPaths: [],
-                    diffCard: (try? workspace.diffBranch("main")) ?? RepoPackWorkspace.BranchDiffReport(branchId: "main", changedFiles: 0, entries: [], summary: "", patch: ""),
-                    execMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0,
-                    trapKind: "readonly_mount_violation"
-                )
+                return failRun(exit: 13, out: stdout, err: "readonly_mount_violation: delete \(rel)", trap: "readonly_mount_violation")
             }
             _ = try workspace.deleteFile(rel, branchId: branchId)
             deletedPaths.append(rel)
@@ -538,7 +505,9 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         let host = (url.host ?? "").lowercased()
         if host == "app" {
-            let html = Data(Self.runnerHTML.utf8)
+            var htmlLen = 0
+            let htmlPtr = fenix_wasi_sandbox_runner_html(&htmlLen)
+            let html = htmlPtr.map { Data(bytes: $0, count: htmlLen) } ?? Data()
             respond(task: urlSchemeTask, url: url, status: 200, mime: "text/html; charset=utf-8", data: html)
             return
         }
@@ -612,325 +581,5 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didReceive(data)
         task.didFinish()
     }
-
-    /// Minimal self-contained `wasi_snapshot_preview1` OMG-JIT runtime with:
-    /// - `(releaseDigest, engineAbi)` LRU `WebAssembly.Module` cache (`max = 16`)
-    /// - Per-branch isolated Blob `Worker` execution (`worker.terminate()` kills ONLY the target branch)
-    /// - Enforced dual `initSliceMs` & `callSliceMs` watchdog timers (`0` `SharedArrayBuffer`, `connect-src 'none'`).
-    private static let runnerHTML = """
-    <!doctype html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox: blob:; worker-src blob:; child-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none';">
-    </head>
-    <body>
-    <script>
-    (function () {
-      const dec = new TextDecoder("utf-8");
-      const pendingSlots = new Map();
-      const moduleCache = new Map();
-      const MAX_MODULE_CACHE = 16;
-      const activeWorkers = new Map();
-      window.__fenixModuleCache = moduleCache;
-      window.__fenixActiveWorkers = activeWorkers;
-
-      function fnv1a32Step(seed, u8) {
-        let h = seed >>> 0;
-        for (let i = 0; i < u8.byteLength; i++) {
-          h = Math.imul((h ^ u8[i]) >>> 0, 0x01000193) >>> 0;
-        }
-        return h >>> 0;
-      }
-
-      window.__fenixReceiveCshm = function(slotId, b64) {
-        const bin = atob(b64);
-        const frame = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) frame[i] = bin.charCodeAt(i);
-        if (frame.length < 32 || frame[0] !== 0x43 || frame[1] !== 0x53 || frame[2] !== 0x48 || frame[3] !== 0x4d) {
-          throw new Error("invalid_cshm_magic");
-        }
-        const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-        const ver = dv.getUint16(4, true);
-        if (ver !== 1) throw new Error("invalid_cshm_version");
-        const flags = dv.getUint8(7);
-        const payloadLen = dv.getUint32(16, true);
-        if (frame.byteLength !== 32 + payloadLen) throw new Error("invalid_cshm_length");
-        const wantCrc = dv.getUint32(20, true);
-        const payload = frame.subarray(32, 32 + payloadLen);
-        let gotCrc = fnv1a32Step(0x811c9dc5, frame.subarray(0, 20));
-        if ((flags & 4) !== 0) gotCrc = fnv1a32Step(gotCrc, payload);
-        if ((gotCrc >>> 0) !== (wantCrc >>> 0)) throw new Error("invalid_cshm_crc");
-        const waiter = pendingSlots.get(slotId);
-        if (waiter) {
-          pendingSlots.delete(slotId);
-          waiter.resolve(payload);
-        }
-      };
-
-      function loadCshmSlot(slotId, url) {
-        return new Promise((resolve, reject) => {
-          pendingSlots.set(slotId, { resolve, reject });
-          const s = document.createElement("script");
-          s.src = url;
-          s.onerror = () => {
-            pendingSlots.delete(slotId);
-            reject(new Error("cshm_load_failed:" + slotId));
-          };
-          document.head.appendChild(s);
-          s.onload = () => { s.remove(); };
-        });
-      }
-
-      const workerSource = [
-        "const dec = new TextDecoder('utf-8');",
-        "const enc = new TextEncoder();",
-        "self.onmessage = async function(ev) {",
-        "  const msg = ev.data || {};",
-        "  try {",
-        "    const snap = msg.snap || {};",
-        "    const initialFiles = snap.files || {};",
-        "    const files = new Map();",
-        "    for (const [k, v] of Object.entries(initialFiles)) { files.set(k, enc.encode(String(v))); }",
-        "    const writtenSet = new Set();",
-        "    const deletedSet = new Set();",
-        "    const args = Array.isArray(snap.args) ? snap.args.map(String) : ['cartridge.wasm'];",
-        "    let stdoutChunks = [];",
-        "    let stderrChunks = [];",
-        "    let nextFd = 4;",
-        "    const openFds = new Map();",
-        "    let memory = null;",
-        "    let exitCode = 0;",
-        "    function memView() { return new DataView(memory.buffer); }",
-        "    function memBytes() { return new Uint8Array(memory.buffer); }",
-        "    const wasi = {",
-        "      args_sizes_get(argcPtr, argvBufSizePtr) {",
-        "        const dv = memView();",
-        "        let total = 0;",
-        "        for (const a of args) total += enc.encode(a).length + 1;",
-        "        dv.setUint32(argcPtr, args.length, true);",
-        "        dv.setUint32(argvBufSizePtr, total, true);",
-        "        return 0;",
-        "      },",
-        "      args_get(argvPtr, argvBufPtr) {",
-        "        const dv = memView(); const u8 = memBytes(); let bufOff = argvBufPtr;",
-        "        for (let i = 0; i < args.length; i++) {",
-        "          dv.setUint32(argvPtr + i * 4, bufOff, true);",
-        "          const ab = enc.encode(args[i]); u8.set(ab, bufOff); u8[bufOff + ab.length] = 0; bufOff += ab.length + 1;",
-        "        }",
-        "        return 0;",
-        "      },",
-        "      environ_sizes_get(cntPtr, bufPtr) { const dv = memView(); dv.setUint32(cntPtr, 0, true); dv.setUint32(bufPtr, 0, true); return 0; },",
-        "      environ_get() { return 0; },",
-        "      fd_prestat_get(fd, bufPtr) { if (fd !== 3) return 8; const dv = memView(); dv.setUint8(bufPtr, 0); dv.setUint32(bufPtr + 4, 1, true); return 0; },",
-        "      fd_prestat_dir_name(fd, pathPtr, pathLen) { if (fd !== 3) return 8; if (pathLen >= 1) memBytes()[pathPtr] = 0x2e; return 0; },",
-        "      fd_fdstat_get(fd, statPtr) { const dv = memView(); dv.setUint8(statPtr, fd === 3 ? 3 : 4); dv.setUint16(statPtr + 2, 0, true); dv.setBigUint64(statPtr + 8, 0x1fffffffn, true); dv.setBigUint64(statPtr + 16, 0x1fffffffn, true); return 0; },",
-        "      path_open(dirfd, dirflags, pathPtr, pathLen, oflags, rightsBase, rightsInh, fdflags, openedFdPtr) {",
-        "        if (dirfd !== 3) return 8;",
-        "        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');",
-        "        if (!rel || rel.includes('..')) return 28;",
-        "        const creat = (oflags & 1) !== 0; const trunc = (oflags & 8) !== 0;",
-        "        if (!files.has(rel)) { if (!creat) return 44; files.set(rel, new Uint8Array(0)); writtenSet.add(rel); deletedSet.delete(rel); }",
-        "        else if (trunc) { files.set(rel, new Uint8Array(0)); writtenSet.add(rel); }",
-        "        const fd = nextFd++; openFds.set(fd, { path: rel, offset: 0 }); memView().setUint32(openedFdPtr, fd, true); return 0;",
-        "      },",
-        "      fd_read(fd, iovsPtr, iovsLen, nreadPtr) {",
-        "        const h = openFds.get(fd); if (!h) return 8; const src = files.get(h.path) || new Uint8Array(0);",
-        "        const dv = memView(); const u8 = memBytes(); let total = 0;",
-        "        for (let i = 0; i < iovsLen; i++) {",
-        "          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);",
-        "          const take = Math.min(len, Math.max(0, src.length - h.offset));",
-        "          if (take > 0) { u8.set(src.subarray(h.offset, h.offset + take), ptr); h.offset += take; total += take; }",
-        "        }",
-        "        dv.setUint32(nreadPtr, total, true); return 0;",
-        "      },",
-        "      fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {",
-        "        const dv = memView(); const u8 = memBytes(); let total = 0; const parts = [];",
-        "        for (let i = 0; i < iovsLen; i++) {",
-        "          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);",
-        "          parts.push(u8.slice(ptr, ptr + len)); total += len;",
-        "        }",
-        "        const merged = new Uint8Array(total); let pos = 0;",
-        "        for (const p of parts) { merged.set(p, pos); pos += p.length; }",
-        "        if (fd === 1) stdoutChunks.push(merged);",
-        "        else if (fd === 2) stderrChunks.push(merged);",
-        "        else {",
-        "          const h = openFds.get(fd); if (!h) return 8;",
-        "          const cur = files.get(h.path) || new Uint8Array(0); const end = h.offset + merged.length;",
-        "          const next = new Uint8Array(Math.max(cur.length, end)); next.set(cur, 0); next.set(merged, h.offset);",
-        "          h.offset = end; files.set(h.path, next); writtenSet.add(h.path); deletedSet.delete(h.path);",
-        "        }",
-        "        dv.setUint32(nwrittenPtr, total, true); return 0;",
-        "      },",
-        "      fd_close(fd) { openFds.delete(fd); return 0; },",
-        "      path_unlink_file(dirfd, pathPtr, pathLen) {",
-        "        if (dirfd !== 3) return 8;",
-        "        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');",
-        "        if (!files.has(rel)) return 44; files.delete(rel); writtenSet.delete(rel); deletedSet.add(rel); return 0;",
-        "      },",
-        "      clock_time_get(id, prec, outPtr) { memView().setBigUint64(outPtr, BigInt(Date.now()) * 1000000n, true); return 0; },",
-        "      random_get(bufPtr, bufLen) { crypto.getRandomValues(memBytes().subarray(bufPtr, bufPtr + bufLen)); return 0; },",
-        "      proc_exit(code) { exitCode = code >>> 0; throw { __wasiExit: true, code: exitCode }; }",
-        "    };",
-        "    const mod = msg.mod ? msg.mod : await WebAssembly.compile(msg.wasmBytes);",
-        "    const inst = await WebAssembly.instantiate(mod, { wasi_snapshot_preview1: wasi });",
-        "    memory = inst.exports.memory;",
-        "    self.postMessage({ phase: 'init_done' });",
-        "    try { inst.exports._start(); } catch (e) { if (!e || !e.__wasiExit) throw e; }",
-        "    const joinChunks = (arr) => {",
-        "      const len = arr.reduce((a, b) => a + b.length, 0); const out = new Uint8Array(len); let p = 0;",
-        "      for (const c of arr) { out.set(c, p); p += c.length; } return dec.decode(out);",
-        "    };",
-        "    const writes = {};",
-        "    for (const p of writtenSet) { writes[p] = dec.decode(files.get(p) || new Uint8Array(0)); }",
-        "    self.postMessage({ phase: 'done', result: { ok: exitCode === 0, exitCode, stdout: joinChunks(stdoutChunks), stderr: joinChunks(stderrChunks), writes, deletes: Array.from(deletedSet) } });",
-        "  } catch (err) {",
-        "    self.postMessage({ phase: 'done', result: { ok: false, exitCode: 1, stdout: '', stderr: String(err && err.message ? err.message : err), trapKind: 'wasm_trap', writes: {}, deletes: [] } });",
-        "  }",
-        "};"
-      ].join("\\n");
-      const workerBlobUrl = URL.createObjectURL(new Blob([workerSource], { type: "application/javascript" }));
-
-      window.__fenixCancelWorker = function(runId) {
-        const entry = activeWorkers.get(runId);
-        if (!entry) return false;
-        entry.finish({
-          ok: false,
-          exitCode: 130,
-          stdout: "",
-          stderr: "branch_cancelled",
-          trapKind: "branch_cancelled",
-          writes: {},
-          deletes: []
-        });
-        return true;
-      };
-
-      async function getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initBudgetMs) {
-        const hit = moduleCache.get(cacheKey);
-        if (hit) {
-          moduleCache.delete(cacheKey);
-          moduleCache.set(cacheKey, hit);
-          return { mod: hit.mod, wasmBytes: hit.wasmBytes, cacheHit: true };
-        }
-        const wasmBytes = await loadCshmSlot(wasmSlot, wasmUrl);
-        let timer = null;
-        const mod = await Promise.race([
-          WebAssembly.compile(wasmBytes),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error("init_budget_exceeded")), Math.max(1, initBudgetMs));
-          })
-        ]).finally(() => { if (timer) clearTimeout(timer); });
-        const copy = new Uint8Array(wasmBytes);
-        if (moduleCache.size >= MAX_MODULE_CACHE) {
-          const oldest = moduleCache.keys().next().value;
-          if (oldest !== undefined) moduleCache.delete(oldest);
-        }
-        moduleCache.set(cacheKey, { mod, wasmBytes: copy });
-        return { mod, wasmBytes: copy, cacheHit: false };
-      }
-
-      window.__fenixRunWasiFromCshm = async function(runId, releaseDigest, engineAbi, wasmSlot, wasmUrl, cowfsSlot, cowfsUrl, initSliceMs, callSliceMs) {
-        const initMs = Math.max(1, Number(initSliceMs) || 2000);
-        const callMs = Math.max(1, Number(callSliceMs) || 5000);
-        const initDeadline = performance.now() + initMs;
-        try {
-          const cacheKey = String(releaseDigest || wasmSlot) + ":" + String(engineAbi || "fenix-wasi-webkit-v1");
-          const [{ mod, wasmBytes, cacheHit }, cowfsBytes] = await Promise.all([
-            getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initMs),
-            loadCshmSlot(cowfsSlot, cowfsUrl)
-          ]);
-          const snap = JSON.parse(dec.decode(cowfsBytes));
-          const remInitMs = Math.max(1, Math.ceil(initDeadline - performance.now()));
-
-          return await new Promise((resolve) => {
-            let settled = false;
-            let initTimer = null;
-            let callTimer = null;
-            const worker = new Worker(workerBlobUrl);
-
-            function finish(res) {
-              if (settled) return;
-              settled = true;
-              if (initTimer) clearTimeout(initTimer);
-              if (callTimer) clearTimeout(callTimer);
-              activeWorkers.delete(runId);
-              try { worker.terminate(); } catch (_) {}
-              resolve(Object.assign({}, res, { cacheHit }));
-            }
-
-            activeWorkers.set(runId, { worker, finish });
-
-            initTimer = setTimeout(() => {
-              finish({
-                ok: false,
-                exitCode: 124,
-                stdout: "",
-                stderr: "init_budget_exceeded",
-                trapKind: "init_budget_exceeded",
-                writes: {},
-                deletes: []
-              });
-            }, remInitMs);
-
-            worker.onmessage = function(ev) {
-              const data = ev.data || {};
-              if (data.phase === "init_done") {
-                if (initTimer) { clearTimeout(initTimer); initTimer = null; }
-                callTimer = setTimeout(() => {
-                  finish({
-                    ok: false,
-                    exitCode: 124,
-                    stdout: "",
-                    stderr: "call_budget_exceeded",
-                    trapKind: "call_budget_exceeded",
-                    writes: {},
-                    deletes: []
-                  });
-                }, callMs);
-                return;
-              }
-              if (data.phase === "done" && data.result) {
-                finish(data.result);
-              }
-            };
-
-            worker.onerror = function(err) {
-              finish({
-                ok: false,
-                exitCode: 1,
-                stdout: "",
-                stderr: String(err && err.message ? err.message : "worker_error"),
-                trapKind: "wasm_trap",
-                writes: {},
-                deletes: []
-              });
-            };
-
-            try {
-              worker.postMessage({ mod, snap });
-            } catch (_) {
-              worker.postMessage({ wasmBytes, snap });
-            }
-          });
-        } catch (err) {
-          const msg = String(err && err.message ? err.message : err);
-          const isInitTimeout = msg.includes("init_budget_exceeded");
-          return {
-            ok: false,
-            exitCode: isInitTimeout ? 124 : 1,
-            stdout: "",
-            stderr: msg,
-            trapKind: isInitTimeout ? "init_budget_exceeded" : "wasm_trap",
-            writes: {},
-            deletes: []
-          };
-        }
-      };
-    })();
-    </script>
-    </body>
-    </html>
-    """
 }
 #endif

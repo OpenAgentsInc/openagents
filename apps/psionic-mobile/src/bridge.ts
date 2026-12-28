@@ -274,6 +274,7 @@ export function stageBrowserFallbackPendingShare(item: MobilePendingShareItem): 
 import {
   handleBrowserPersonalCapability,
   loadBrowserFallbackCloudVault,
+  normalizePersonalCapabilityParams,
   resolveOrCreateBrowserClientSecret32,
   saveBrowserFallbackCloudVault
 } from "./bridgeBrowserFallbacks.ts"
@@ -1921,6 +1922,27 @@ export const invokeMobileBridgeRpc = (
     return runBrowserBridgeFallback(method, params)
   }
 
+  let effectiveParams = params
+  if (method === "device.haptic" && params.personalCapability !== undefined) {
+    try {
+      const normalized = normalizePersonalCapabilityParams(params.personalCapability, params)
+      effectiveParams = normalized.normalizedParams
+      if (normalized.capability === "timers" || (useAndroid && normalized.capability === "reminders")) {
+        const nativeSource = useIos ? "ios_native" : "android_native"
+        return Promise.resolve({
+          ok: true,
+          personalCapabilityResult: handleBrowserPersonalCapability(
+            normalized.capability,
+            effectiveParams,
+            nativeSource
+          )
+        })
+      }
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)))
+    }
+  }
+
   if (method === "voice.startDuplex" && params.gatewayUrl !== undefined) {
     const rawGw = params.gatewayUrl.trim()
     let parsedGw: URL | undefined
@@ -1982,9 +2004,9 @@ export const invokeMobileBridgeRpc = (
     })
 
     if (useIos) {
-      w.webkit?.messageHandlers?.psionicMobile?.postMessage({ id, method, params })
+      w.webkit?.messageHandlers?.psionicMobile?.postMessage({ id, method, params: effectiveParams })
     } else {
-      w.psionicMobileAndroid?.postMessage?.(JSON.stringify({ id, method, params }))
+      w.psionicMobileAndroid?.postMessage?.(JSON.stringify({ id, method, params: effectiveParams }))
     }
   })
 }
