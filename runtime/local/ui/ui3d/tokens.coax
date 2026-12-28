@@ -304,6 +304,102 @@ ui3d_contrast_ratio :: (fg: V4, bg: V4) -> f32 #pure {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+UI3D_WCAG_AA_CONTRAST    :: 4.5;
+UI3D_BTN_DARK_LUMA_CUTOFF :: 0.25;
+UI3D_BTN_HOVER_TINT      :: 0.07;
+UI3D_BTN_PRESSED_TINT    :: 0.14;
+
+// 64 B exact (3 x V4 + u32 + f32 + 2 x u32, zero bool fields)
+Ui3dButtonStates :: struct {
+  normal: V4;
+  hover: V4;
+  pressed: V4;
+  flipped_pole: u32;
+  min_contrast: f32;
+  pad0: u32;
+  pad1: u32;
+}
+
+ui3d_tint_toward_pole :: (c: V4, pole: f32, t: f32) -> V4 #pure {
+  return v4(
+    lerp_f32(c.x, pole, t),
+    lerp_f32(c.y, pole, t),
+    lerp_f32(c.z, pole, t),
+    c.w
+  );
+}
+
+// WCAG AA 4.5:1 auto-flipping button fill state solver (modeled on Blood `pkg/ui/kit/button.blood:161-187`).
+// Lightens dark fills (`luma < 0.25`) or darkens light fills (`luma >= 0.25`) by 7% hover / 14% pressed.
+// Whenever default hover/pressed contrast against `fg` drops below 4.5:1 and the opposite pole improves
+// minimum hover/pressed contrast, flips to the opposite pole. Transparent fills (`bg.w <= 0`) stay transparent.
+ui3d_button_fill_states :: (bg: V4, fg: V4) -> Ui3dButtonStates #pure {
+  safe_bg := v4(
+    gpu_clamp_finite_f32(bg.x, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(bg.y, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(bg.z, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(bg.w, 0.0, 1.0, 0.0)
+  );
+  if safe_bg.w <= 0.0 {
+    return Ui3dButtonStates.{
+      normal = safe_bg,
+      hover = safe_bg,
+      pressed = safe_bg,
+      flipped_pole = 0,
+      min_contrast = 0.0,
+      pad0 = 0,
+      pad1 = 0
+    };
+  }
+  safe_fg := v4(
+    gpu_clamp_finite_f32(fg.x, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(fg.y, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(fg.z, 0.0, 1.0, 0.0),
+    gpu_clamp_finite_f32(fg.w, 0.0, 1.0, 1.0)
+  );
+
+  luma := ui3d_rel_luminance(safe_bg);
+  def_pole: f32 = ifx luma < UI3D_BTN_DARK_LUMA_CUTOFF then 1.0 else 0.0;
+  opp_pole: f32 = 1.0 - def_pole;
+
+  def_hover := ui3d_tint_toward_pole(safe_bg, def_pole, UI3D_BTN_HOVER_TINT);
+  def_pressed := ui3d_tint_toward_pole(safe_bg, def_pole, UI3D_BTN_PRESSED_TINT);
+  def_min := min_f32(
+    ui3d_contrast_ratio(safe_fg, def_hover),
+    ui3d_contrast_ratio(safe_fg, def_pressed)
+  );
+
+  if def_min < UI3D_WCAG_AA_CONTRAST {
+    opp_hover := ui3d_tint_toward_pole(safe_bg, opp_pole, UI3D_BTN_HOVER_TINT);
+    opp_pressed := ui3d_tint_toward_pole(safe_bg, opp_pole, UI3D_BTN_PRESSED_TINT);
+    opp_min := min_f32(
+      ui3d_contrast_ratio(safe_fg, opp_hover),
+      ui3d_contrast_ratio(safe_fg, opp_pressed)
+    );
+    if opp_min > def_min {
+      return Ui3dButtonStates.{
+        normal = safe_bg,
+        hover = opp_hover,
+        pressed = opp_pressed,
+        flipped_pole = 1,
+        min_contrast = opp_min,
+        pad0 = 0,
+        pad1 = 0
+      };
+    }
+  }
+
+  return Ui3dButtonStates.{
+    normal = safe_bg,
+    hover = def_hover,
+    pressed = def_pressed,
+    flipped_pole = 0,
+    min_contrast = def_min,
+    pad0 = 0,
+    pad1 = 0
+  };
+}
+
 #test "Ui3dPalette exact C size, 4 theme lookup, syntax/urgency tables, and WCAG 2.1 luminance anchors" {
   #assert size_of(Ui3dPalette) == 528;
 
@@ -379,4 +475,103 @@ ui3d_contrast_ratio :: (fg: V4, bg: V4) -> f32 #pure {
   #assert ui3d_contrast_ratio(c, p.card_bg) >= 4.5;
   #assert ui3d_contrast_ratio(c, p.well_sunken) >= 4.5;
   #assert ui3d_contrast_ratio(c, p.window) >= 4.5;
+}
+
+#test "ui3d_button_fill_states WCAG AA 4.5:1 solver covers dark, light, mid-tone flips, non-improving low-contrast, and transparent inputs" {
+  #assert size_of(Ui3dButtonStates) == 64;
+
+  white := v4(1.0, 1.0, 1.0, 1.0);
+  black := v4(0.0, 0.0, 0.0, 1.0);
+
+  // 1. Dark fill (luma < 0.25) with white ink -> lightens 7% hover / 14% pressed, no flip.
+  dark_bg := v4(0.10, 0.20, 0.30, 0.90);
+  st_dark := ui3d_button_fill_states(dark_bg, white);
+  #assert st_dark.flipped_pole == 0 && st_dark.pad0 == 0 && st_dark.pad1 == 0;
+  #assert abs(st_dark.normal.x - 0.10) < 0.0001 && abs(st_dark.normal.w - 0.90) < 0.0001;
+  #assert abs(st_dark.hover.x - (0.10 + 0.90 * 0.07)) < 0.0001;
+  #assert abs(st_dark.hover.y - (0.20 + 0.80 * 0.07)) < 0.0001;
+  #assert abs(st_dark.hover.z - (0.30 + 0.70 * 0.07)) < 0.0001;
+  #assert abs(st_dark.hover.w - 0.90) < 0.0001;
+  #assert abs(st_dark.pressed.x - (0.10 + 0.90 * 0.14)) < 0.0001;
+  #assert abs(st_dark.pressed.y - (0.20 + 0.80 * 0.14)) < 0.0001;
+  #assert abs(st_dark.pressed.z - (0.30 + 0.70 * 0.14)) < 0.0001;
+  #assert abs(st_dark.pressed.w - 0.90) < 0.0001;
+  #assert st_dark.min_contrast >= 4.5;
+
+  // 2. Light fill (luma >= 0.25) with black ink -> darkens 7% hover / 14% pressed, no flip.
+  light_bg := v4(0.90, 0.80, 0.70, 0.85);
+  st_light := ui3d_button_fill_states(light_bg, black);
+  #assert st_light.flipped_pole == 0;
+  #assert abs(st_light.hover.x - (0.90 * 0.93)) < 0.0001;
+  #assert abs(st_light.hover.y - (0.80 * 0.93)) < 0.0001;
+  #assert abs(st_light.hover.z - (0.70 * 0.93)) < 0.0001;
+  #assert abs(st_light.hover.w - 0.85) < 0.0001;
+  #assert abs(st_light.pressed.x - (0.90 * 0.86)) < 0.0001;
+  #assert abs(st_light.pressed.y - (0.80 * 0.86)) < 0.0001;
+  #assert abs(st_light.pressed.z - (0.70 * 0.86)) < 0.0001;
+  #assert st_light.min_contrast >= 4.5;
+
+  // 3. Mid-tone dark fill (luma < 0.25) with white ink -> default lighten drops < 4.5:1 -> flips to darken!
+  mid_dark := v4(0.46, 0.46, 0.46, 1.0);
+  #assert ui3d_rel_luminance(mid_dark) < 0.25;
+  st_flip_d := ui3d_button_fill_states(mid_dark, white);
+  #assert st_flip_d.flipped_pole == 1 && st_flip_d.pad0 == 0 && st_flip_d.pad1 == 0;
+  #assert abs(st_flip_d.hover.x - (0.46 * 0.93)) < 0.0001;
+  #assert abs(st_flip_d.pressed.x - (0.46 * 0.86)) < 0.0001;
+  #assert ui3d_contrast_ratio(white, st_flip_d.hover) >= 4.5;
+  #assert ui3d_contrast_ratio(white, st_flip_d.pressed) >= 4.5;
+  #assert st_flip_d.min_contrast >= 4.5;
+
+  // 4. Mid-tone light fill (luma >= 0.25) with dark ink -> default darken drops < 4.5:1 -> flips to lighten!
+  mid_light := v4(0.58, 0.58, 0.58, 1.0);
+  dark_ink := v4(0.12, 0.12, 0.12, 1.0);
+  #assert ui3d_rel_luminance(mid_light) >= 0.25;
+  st_flip_l := ui3d_button_fill_states(mid_light, dark_ink);
+  #assert st_flip_l.flipped_pole == 1;
+  #assert abs(st_flip_l.hover.x - (0.58 + 0.42 * 0.07)) < 0.0001;
+  #assert abs(st_flip_l.pressed.x - (0.58 + 0.42 * 0.14)) < 0.0001;
+  #assert ui3d_contrast_ratio(dark_ink, st_flip_l.hover) >= 4.5;
+  #assert ui3d_contrast_ratio(dark_ink, st_flip_l.pressed) >= 4.5;
+  #assert st_flip_l.min_contrast >= 4.5;
+
+  // 5. Low-contrast dark fill over even darker ink: default lighten improves contrast more than opposite darken -> stays unflipped.
+  st_noflip := ui3d_button_fill_states(v4(0.12, 0.12, 0.12, 1.0), v4(0.02, 0.02, 0.02, 1.0));
+  #assert st_noflip.flipped_pole == 0;
+  #assert st_noflip.hover.x > st_noflip.normal.x;
+  #assert st_noflip.min_contrast > 1.0 && st_noflip.min_contrast < 4.5;
+
+  // 6. Transparent inputs (alpha == 0, negative alpha, NaN alpha) stay transparent without flipping.
+  nan_f := f32_from_bits(0x7FC00000);
+  st_tr0 := ui3d_button_fill_states(v4(0.4, 0.5, 0.6, 0.0), white);
+  #assert st_tr0.flipped_pole == 0 && st_tr0.min_contrast == 0.0 && st_tr0.pad0 == 0 && st_tr0.pad1 == 0;
+  #assert st_tr0.normal.w == 0.0 && st_tr0.hover.w == 0.0 && st_tr0.pressed.w == 0.0;
+  #assert st_tr0.hover.x == st_tr0.normal.x && st_tr0.pressed.y == st_tr0.normal.y;
+
+  st_tr_neg := ui3d_button_fill_states(v4(0.4, 0.5, 0.6, -0.5), white);
+  #assert st_tr_neg.normal.w == 0.0 && st_tr_neg.flipped_pole == 0;
+
+  st_tr_nan := ui3d_button_fill_states(v4(nan_f, 2.0, -1.0, nan_f), v4(nan_f, 2.0, -1.0, nan_f));
+  #assert st_tr_nan.normal.x == 0.0 && st_tr_nan.normal.y == 1.0 && st_tr_nan.normal.z == 0.0 && st_tr_nan.normal.w == 0.0;
+
+  // 7. Out-of-range / NaN channels on opaque fg/bg clamp cleanly to [0, 1].
+  st_clamp := ui3d_button_fill_states(v4(-0.5, nan_f, 0.0, 2.0), v4(2.0, 2.0, 2.0, nan_f));
+  #assert st_clamp.normal.x == 0.0 && st_clamp.normal.y == 0.0 && st_clamp.normal.w == 1.0;
+  #assert st_clamp.flipped_pole == 0 && st_clamp.min_contrast >= 4.5;
+
+  // 8. Exact boundary witnesses:
+  //    (a) luma == 0.25 uses darken pole (luma < 0.25 is strict)
+  bg_luma_25 := v4(0.53709876537323, 0.5370985865592957, 0.537100076675415, 1.0);
+  #assert ui3d_rel_luminance(bg_luma_25) == 0.25;
+  st_l25 := ui3d_button_fill_states(bg_luma_25, black);
+  #assert st_l25.flipped_pole == 0 && st_l25.hover.x < st_l25.normal.x;
+
+  //    (b) def_min == 4.5 satisfies WCAG AA without flipping (def_min < 4.5 is strict)
+  bg_eq_45 := v4(f32_from_bits(0x3EC1ADA2), f32_from_bits(0x3EC1ADA3), f32_from_bits(0x3EC1ADAF), 1.0);
+  st_45 := ui3d_button_fill_states(bg_eq_45, white);
+  #assert st_45.min_contrast == 4.5 && st_45.flipped_pole == 0;
+
+  //    (c) opp_min == def_min (< 4.5) does not flip (opp_min > def_min is strict)
+  fg_eq_opp := v4(f32_from_bits(0x3DB84D64), f32_from_bits(0x3DB84D64), f32_from_bits(0x3C929B1F), 1.0);
+  st_eq_opp := ui3d_button_fill_states(v4(0.05, 0.05, 0.05, 1.0), fg_eq_opp);
+  #assert st_eq_opp.flipped_pole == 0 && st_eq_opp.min_contrast < 4.5;
 }

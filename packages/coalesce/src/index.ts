@@ -35,6 +35,7 @@ export * from "./CoalesceBinaryPort.js"
 export * from "./CoalesceHostPort.js"
 export * from "./CoalesceSurfacePort.js"
 export * from "./ZeratulWorkbenchModel.js"
+export * from "./gpu/index.js"
 export * from "./testing/CoalesceTearTestLayer.js"
 
 export const COALESCE_PAGE_SCRIPT_ID = "__COALESCE_PAGE__" as const

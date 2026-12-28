@@ -1,0 +1,689 @@
+// Workstream 10 (#15157): Pure-Coax `#authority` Post-Encode Frame Auditor &
+// Deterministic Headless `FakeShell` / `Ui3dTape` Replay Harness.
+// Modeled on Blood `pkg/ui/inspect/{audit,layout_lint,tape}.blood`.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/slab.coax";
+#load "frame_emit.coax";
+#authority;
+
+// ---- Audit Issue Bitmask Flags ----
+AUDIT_TEXT_OVERFLOW   :: 1;
+AUDIT_HIT_CLIPPED_OUT :: 2;
+AUDIT_HIT_OVERLAP     :: 4;
+AUDIT_CANVAS_OVERFLOW :: 8;
+
+AUDIT_HIT_OVERLAP_RATIO :: 0.25;
+
+// ---- Deterministic Tape Wire Constants ----
+UI3D_TAPE_MAGIC   :: 0x45504154; // Little-endian "TAPE"
+UI3D_TAPE_VERSION :: 1;
+
+// 48 B exact (12 x u32, zero bool fields)
+Ui3dAuditReport :: struct {
+  flags: u32;
+  total_issues: u32;
+  text_overflow_count: u32;
+  hit_clipped_out_count: u32;
+  hit_overlap_count: u32;
+  canvas_overflow_count: u32;
+  slab_count: u32;
+  visible_slab_count: u32;
+  run_count: u32;
+  hit_count: u32;
+  first_bad_index: s32;
+  pad0: u32;
+}
+
+// 80 B exact (24 B Ui3dAction + 32 B Ui3dInputEvent + 6 x u32, zero padding holes, zero bool fields)
+Ui3dTapeStep :: struct {
+  action: Ui3dAction;
+  event: Ui3dInputEvent;
+  frame_seq: u32;
+  audit_flags: u32;
+  audit_issues: u32;
+  slab_count: u32;
+  run_count: u32;
+  hit_count: u32;
+}
+
+// 32 B exact (6 x u32 + 1 x u64, zero padding holes, zero bool fields)
+Ui3dTapeHeader :: struct {
+  magic: u32;
+  version: u32;
+  step_count: u32;
+  dropped_steps: u32;
+  total_audit_issues: u32;
+  audit_flags_or: u32;
+  digest_fnv1a: u64;
+}
+
+// Zero-allocation post-encode frame auditor verifying text fit, hit clip visibility,
+// substantial interactive hit overlap, and canvas stroke/triangle capacity overflow.
+cui3d_audit_frame :: (
+  slabs: [] const Ui3dInstance,
+  runs: [] const Ui3dTextRun,
+  run_advances_pt: [] const f32,
+  hits: [] const Ui3dHitRect,
+  viewport_w: f32,
+  viewport_h: f32,
+  dropped_strokes: u32,
+  dropped_tris: u32
+) -> Ui3dAuditReport #effects(reads, traps) #budget(heap_allocs = 0) {
+  vp_w := max_f32(gpu_sanitize_f32(viewport_w, 0.0), 0.0);
+  vp_h := max_f32(gpu_sanitize_f32(viewport_h, 0.0), 0.0);
+
+  flags: u32 = 0;
+  text_ovf: u32 = 0;
+  hit_clip: u32 = 0;
+  hit_ovlp: u32 = 0;
+  canvas_ovf: u32 = 0;
+  vis_slabs: u32 = 0;
+  first_bad: s32 = -1;
+
+  // Count visible slabs intersecting the viewport.
+  for si: 0..<slabs.count {
+    sr := slabs[si].rect;
+    sx := gpu_sanitize_f32(sr.x, -1.0);
+    sy := gpu_sanitize_f32(sr.y, -1.0);
+    sw := gpu_sanitize_f32(sr.z, 0.0);
+    sh := gpu_sanitize_f32(sr.w, 0.0);
+    vw := min_f32(sx + sw, vp_w) - max_f32(sx, 0.0);
+    vh := min_f32(sy + sh, vp_h) - max_f32(sy, 0.0);
+    if vw > 0.0 && vh > 0.0 {
+      vis_slabs = vis_slabs + 1;
+    }
+  }
+
+  // Rule 1: AUDIT_TEXT_OVERFLOW (run advance exceeds available clipped width).
+  for ri: 0..<runs.count {
+    adv := ifx ri < run_advances_pt.count then max_f32(gpu_sanitize_f32(run_advances_pt[ri], 0.0), 0.0) else 0.0;
+    if adv <= 0.0 {
+      continue;
+    }
+    run := runs[ri];
+    rx := gpu_sanitize_f32(run.x_pt, 0.0);
+    cx := gpu_sanitize_f32(run.clip_rect.x, 0.0);
+    cw := max_f32(gpu_sanitize_f32(run.clip_rect.z, 0.0), 0.0);
+    ch := max_f32(gpu_sanitize_f32(run.clip_rect.w, 0.0), 0.0);
+    clip_left := max_f32(cx, 0.0);
+    clip_right := min_f32(cx + cw, vp_w);
+    avail_w := max_f32(clip_right - max_f32(rx, clip_left), 0.0);
+    if ch <= 0.0 || rx < clip_left || adv > avail_w {
+      flags = flags | AUDIT_TEXT_OVERFLOW;
+      text_ovf = text_ovf + 1;
+      if first_bad < 0 {
+        first_bad = cast(s32)ri;
+      }
+    }
+  }
+
+  // Rule 2: AUDIT_HIT_CLIPPED_OUT (interactive hit rect has 0 area or lies outside viewport).
+  for hi: 0..<hits.count {
+    if hits[hi].target_kind == UI3D_HIT_NONE {
+      continue;
+    }
+    hr := hits[hi].rect;
+    hx := gpu_sanitize_f32(hr.x, -1.0);
+    hy := gpu_sanitize_f32(hr.y, -1.0);
+    hw := gpu_sanitize_f32(hr.z, 0.0);
+    hh := gpu_sanitize_f32(hr.w, 0.0);
+    vw := min_f32(hx + hw, vp_w) - max_f32(hx, 0.0);
+    vh := min_f32(hy + hh, vp_h) - max_f32(hy, 0.0);
+    if vw <= 0.0 || vh <= 0.0 {
+      flags = flags | AUDIT_HIT_CLIPPED_OUT;
+      hit_clip = hit_clip + 1;
+      if first_bad < 0 {
+        first_bad = cast(s32)hi;
+      }
+    }
+  }
+
+  // Rule 3: AUDIT_HIT_OVERLAP (two distinct interactive hits overlap substantially >= 25% of smaller area).
+  for ai: 0..<hits.count {
+    ha := hits[ai];
+    if ha.target_kind == UI3D_HIT_NONE {
+      continue;
+    }
+    ax := gpu_sanitize_f32(ha.rect.x, 0.0);
+    ay := gpu_sanitize_f32(ha.rect.y, 0.0);
+    aw := gpu_sanitize_f32(ha.rect.z, 0.0);
+    ah := gpu_sanitize_f32(ha.rect.w, 0.0);
+    area_a := aw * ah;
+    for bi: (ai + 1)..<hits.count {
+      hb := hits[bi];
+      if hb.target_kind == UI3D_HIT_NONE {
+        continue;
+      }
+      if ha.target_id_hash != 0 && ha.target_id_hash == hb.target_id_hash {
+        continue;
+      }
+      bx := gpu_sanitize_f32(hb.rect.x, 0.0);
+      by := gpu_sanitize_f32(hb.rect.y, 0.0);
+      bw := gpu_sanitize_f32(hb.rect.z, 0.0);
+      bh := gpu_sanitize_f32(hb.rect.w, 0.0);
+      ow := min_f32(ax + aw, bx + bw) - max_f32(ax, bx);
+      oh := min_f32(ay + ah, by + bh) - max_f32(ay, by);
+      if ow > 0.0 && oh > 0.0 {
+        min_area := min_f32(area_a, bw * bh);
+        if ow * oh >= min_area * AUDIT_HIT_OVERLAP_RATIO {
+          flags = flags | AUDIT_HIT_OVERLAP;
+          hit_ovlp = hit_ovlp + 1;
+          if first_bad < 0 {
+            first_bad = cast(s32)bi;
+          }
+        }
+      }
+    }
+  }
+
+  // Rule 4: AUDIT_CANVAS_OVERFLOW (dropped vector strokes or triangles).
+  if dropped_strokes > 0 || dropped_tris > 0 {
+    flags = flags | AUDIT_CANVAS_OVERFLOW;
+    canvas_ovf = dropped_strokes + dropped_tris;
+  }
+
+  return Ui3dAuditReport.{
+    flags = flags,
+    total_issues = text_ovf + hit_clip + hit_ovlp + canvas_ovf,
+    text_overflow_count = text_ovf,
+    hit_clipped_out_count = hit_clip,
+    hit_overlap_count = hit_ovlp,
+    canvas_overflow_count = canvas_ovf,
+    slab_count = cast(u32)slabs.count,
+    visible_slab_count = vis_slabs,
+    run_count = cast(u32)runs.count,
+    hit_count = cast(u32)hits.count,
+    first_bad_index = first_bad,
+    pad0 = 0
+  };
+}
+
+// ---- Deterministic FNV-1a 64-bit Tape Hashing Helpers ----
+
+cui3d_fnv1a_mix_u32 :: (h_in: u64, v: u32) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h := mul_wrap(h_in ^ cast(u64)(v & 0xFF), UI3D_FNV1A_64_PRIME);
+  h = mul_wrap(h ^ cast(u64)((v >> 8) & 0xFF), UI3D_FNV1A_64_PRIME);
+  h = mul_wrap(h ^ cast(u64)((v >> 16) & 0xFF), UI3D_FNV1A_64_PRIME);
+  h = mul_wrap(h ^ cast(u64)((v >> 24) & 0xFF), UI3D_FNV1A_64_PRIME);
+  return h;
+}
+
+cui3d_fnv1a_mix_u64 :: (h_in: u64, v: u64) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  lo := cast(u32)(v & cast(u64)0xFFFFFFFF);
+  hi := cast(u32)(v >> 32);
+  return cui3d_fnv1a_mix_u32(cui3d_fnv1a_mix_u32(h_in, lo), hi);
+}
+
+cui3d_tape_step_mix :: (h_in: u64, st: Ui3dTapeStep) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h := cui3d_fnv1a_mix_u32(h_in, st.frame_seq);
+  h = cui3d_fnv1a_mix_u32(h, st.event.event_kind);
+  h = cui3d_fnv1a_mix_u32(h, slab_f32_to_bits_pure(st.event.x_pt));
+  h = cui3d_fnv1a_mix_u32(h, slab_f32_to_bits_pure(st.event.y_pt));
+  h = cui3d_fnv1a_mix_u32(h, slab_f32_to_bits_pure(st.event.delta_y_pt));
+  h = cui3d_fnv1a_mix_u32(h, st.event.key_code);
+  h = cui3d_fnv1a_mix_u32(h, st.event.modifiers);
+  h = cui3d_fnv1a_mix_u32(h, st.action.action_kind);
+  idx_u32: u32 = ifx st.action.index_arg < 0 then cast(u32)0x80000000 | cast(u32)(-(st.action.index_arg + 1)) else cast(u32)st.action.index_arg;
+  h = cui3d_fnv1a_mix_u32(h, idx_u32);
+  h = cui3d_fnv1a_mix_u32(h, st.action.cursor_kind);
+  h = cui3d_fnv1a_mix_u32(h, st.action.flags);
+  h = cui3d_fnv1a_mix_u64(h, st.action.id_hash);
+  h = cui3d_fnv1a_mix_u32(h, st.audit_flags);
+  h = cui3d_fnv1a_mix_u32(h, st.audit_issues);
+  h = cui3d_fnv1a_mix_u32(h, st.slab_count);
+  h = cui3d_fnv1a_mix_u32(h, st.run_count);
+  h = cui3d_fnv1a_mix_u32(h, st.hit_count);
+  return h;
+}
+
+// Initializes a caller-owned `Ui3dTapeHeader` without heap allocation.
+cui3d_tape_begin :: (hdr: [] Ui3dTapeHeader) #effects(writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return;
+  }
+  hdr[0] = Ui3dTapeHeader.{
+    magic = UI3D_TAPE_MAGIC,
+    version = UI3D_TAPE_VERSION,
+    step_count = 0,
+    dropped_steps = 0,
+    total_audit_issues = 0,
+    audit_flags_or = 0,
+    digest_fnv1a = UI3D_FNV1A_64_OFFSET
+  };
+}
+
+// Records one deterministic headless frame/input/action/audit step into a caller-owned `Ui3dTapeStep` buffer.
+cui3d_tape_record :: (
+  hdr: [] Ui3dTapeHeader,
+  steps: [] Ui3dTapeStep,
+  frame_seq: u32,
+  event: Ui3dInputEvent,
+  action: Ui3dAction,
+  report: Ui3dAuditReport
+) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return false;
+  }
+  idx := cast(int)hdr[0].step_count;
+  if idx >= steps.count {
+    hdr[0].dropped_steps = hdr[0].dropped_steps + 1;
+    return false;
+  }
+  st := Ui3dTapeStep.{
+    action = action,
+    event = event,
+    frame_seq = frame_seq,
+    audit_flags = report.flags,
+    audit_issues = report.total_issues,
+    slab_count = report.slab_count,
+    run_count = report.run_count,
+    hit_count = report.hit_count
+  };
+  steps[idx] = st;
+  hdr[0].step_count = hdr[0].step_count + 1;
+  hdr[0].total_audit_issues = hdr[0].total_audit_issues + report.total_issues;
+  hdr[0].audit_flags_or = hdr[0].audit_flags_or | report.flags;
+  hdr[0].digest_fnv1a = cui3d_tape_step_mix(hdr[0].digest_fnv1a, st);
+  return true;
+}
+
+// Computes the canonical FNV-1a 64-bit digest over `steps[0..<min(step_count, steps.count)]`.
+cui3d_tape_digest_fnv1a :: (
+  steps: [] const Ui3dTapeStep,
+  step_count: u32
+) -> u64 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := cast(int)step_count;
+  if n > steps.count { // mutant: equivalent // min(step_count, steps.count) is identical at step_count == steps.count
+    n = steps.count;
+  }
+  h := UI3D_FNV1A_64_OFFSET;
+  for i: 0..<n {
+    h = cui3d_tape_step_mix(h, steps[i]);
+  }
+  return h;
+}
+
+// Executes one headless `FakeShell` frame step without an OS window:
+// reverse-order hit-tests `event`, dispatches canonical `Ui3dAction`, audits the frame,
+// and appends the reproducible step into `Ui3dTape`.
+cui3d_fake_shell_step :: (
+  hdr: [] Ui3dTapeHeader,
+  steps: [] Ui3dTapeStep,
+  frame_seq: u32,
+  event: Ui3dInputEvent,
+  slabs: [] const Ui3dInstance,
+  runs: [] const Ui3dTextRun,
+  run_advances_pt: [] const f32,
+  hits: [] const Ui3dHitRect,
+  dropped_strokes: u32,
+  dropped_tris: u32
+) -> Ui3dAction #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  hit_idx := cui3d_hit_test_point(hits, cast(u32)hits.count, event.x_pt, event.y_pt, 0.0);
+  action := Ui3dAction.{
+    action_kind = UI3D_ACT_NONE,
+    index_arg = -1,
+    cursor_kind = UI3D_CURSOR_ARROW,
+    flags = 0,
+    id_hash = 0
+  };
+  if hit_idx >= 0 {
+    action = cui3d_dispatch_hit_action(hits[cast(int)hit_idx], event.event_kind);
+  }
+  rep := cui3d_audit_frame(
+    slabs,
+    runs,
+    run_advances_pt,
+    hits,
+    event.viewport_w_pt,
+    event.viewport_h_pt,
+    dropped_strokes,
+    dropped_tris
+  );
+  _ := cui3d_tape_record(hdr, steps, frame_seq, event, action, rep);
+  return action;
+}
+
+#test "Ui3dAuditReport, Ui3dTapeStep, and Ui3dTapeHeader exact C sizes and clean frame audit" #budget(heap_allocs = 0) {
+  #assert size_of(Ui3dAuditReport) == 48;
+  #assert size_of(Ui3dTapeStep) == 80;
+  #assert size_of(Ui3dTapeHeader) == 32;
+
+  slabs := [5]Ui3dInstance.[
+    Ui3dInstance.{
+      rect = v4(0.0, 0.0, 260.0, 48.0),
+      clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+      fill_color = v4(0.02, 0.05, 0.09, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    },
+    Ui3dInstance.{
+      rect = v4(1280.0, 0.0, 100.0, 48.0), // touching right edge -> vw == 0 (not visible)
+      clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+      fill_color = v4(0.02, 0.05, 0.09, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    },
+    Ui3dInstance.{
+      rect = v4(0.0, 800.0, 100.0, 48.0), // touching bottom edge -> vh == 0 (not visible)
+      clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+      fill_color = v4(0.02, 0.05, 0.09, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    },
+    Ui3dInstance.{
+      rect = v4(10.0, 900.0, 100.0, 48.0), // completely below viewport -> vw > 0, vh < 0
+      clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+      fill_color = v4(0.02, 0.05, 0.09, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    },
+    Ui3dInstance.{
+      rect = v4(10.0, 10.0, 100.0, 48.0), // second visible slab so visible_slab_count == 2 != 5 - 2
+      clip_rect = v4(0.0, 0.0, 1280.0, 800.0),
+      fill_color = v4(0.02, 0.05, 0.09, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    }
+  ];
+  runs := [2]Ui3dTextRun.[
+    Ui3dTextRun.{
+      x_pt = 16.0, // exact rx == clip_left (16.0) must NOT overflow
+      baseline_y_pt = 28.0,
+      utf8_offset = 0,
+      utf8_len = 7,
+      clip_rect = v4(16.0, 0.0, 184.0, 48.0),
+      color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0,
+      flags = 0,
+      pad0 = 0,
+      pad1 = 0
+    },
+    Ui3dTextRun.{
+      x_pt = 16.0,
+      baseline_y_pt = 60.0,
+      utf8_offset = 7,
+      utf8_len = 0,
+      clip_rect = v4(0.0, 0.0, 0.0, 0.0),
+      color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0,
+      flags = 0,
+      pad0 = 0,
+      pad1 = 0
+    }
+  ];
+  advs := [2]f32.[184.0, 0.0];
+  hits := [4]Ui3dHitRect.[
+    cui3d_make_hit_rect(v4(10.0, 10.0, 100.0, 32.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 101),
+    // Touching X edge (ow == 0, oh == 32) -> must NOT overlap
+    cui3d_make_hit_rect(v4(110.0, 10.0, 100.0, 32.0), UI3D_HIT_SEND_BUTTON, 1, UI3D_CURSOR_POINTER, 202),
+    // Touching Y edge (ow == 100, oh == 0) -> must NOT overlap
+    cui3d_make_hit_rect(v4(10.0, 42.0, 100.0, 32.0), UI3D_HIT_SIDEBAR_NAV, 2, UI3D_CURSOR_POINTER, 203),
+    cui3d_make_hit_rect(v4(10.0, 10.0, 100.0, 32.0), UI3D_HIT_NONE, 3, UI3D_CURSOR_ARROW, 303)
+  ];
+
+  rep := cui3d_audit_frame(slabs[..], runs[..], advs[..], hits[..], 1280.0, 800.0, 0, 0);
+  #assert rep.flags == 0;
+  #assert rep.total_issues == 0;
+  #assert rep.text_overflow_count == 0;
+  #assert rep.hit_clipped_out_count == 0;
+  #assert rep.hit_overlap_count == 0;
+  #assert rep.canvas_overflow_count == 0;
+  #assert rep.slab_count == 5 && rep.visible_slab_count == 2;
+  #assert rep.run_count == 2 && rep.hit_count == 4;
+  #assert rep.first_bad_index == -1 && rep.pad0 == 0;
+}
+
+#test "cui3d_audit_frame detects all 4 issue classes and boundary conditions" #budget(heap_allocs = 0) {
+  slab_dummy: [1]Ui3dInstance;
+  run_dummy: [1]Ui3dTextRun;
+  adv_dummy: [1]f32;
+  hit_dummy: [1]Ui3dHitRect;
+  empty_slabs := slab_dummy[0..<0];
+  empty_runs := run_dummy[0..<0];
+  empty_advs := adv_dummy[0..<0];
+  empty_hits := hit_dummy[0..<0];
+
+  // 1. AUDIT_TEXT_OVERFLOW: right-edge overflow, left-edge clip overflow, 0-height clip, and missing advance slice.
+  runs := [4]Ui3dTextRun.[
+    Ui3dTextRun.{
+      x_pt = 20.0, baseline_y_pt = 24.0, utf8_offset = 0, utf8_len = 10,
+      clip_rect = v4(10.0, 0.0, 100.0, 30.0), color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    },
+    Ui3dTextRun.{
+      x_pt = 4.0, baseline_y_pt = 50.0, utf8_offset = 0, utf8_len = 5,
+      clip_rect = v4(10.0, 0.0, 100.0, 30.0), color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    },
+    Ui3dTextRun.{
+      x_pt = 10.0, baseline_y_pt = 80.0, utf8_offset = 0, utf8_len = 5,
+      clip_rect = v4(10.0, 0.0, 100.0, 0.0), color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    },
+    Ui3dTextRun.{
+      x_pt = 10.0, baseline_y_pt = 100.0, utf8_offset = 0, utf8_len = 5,
+      clip_rect = v4(10.0, 0.0, 100.0, 30.0), color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    }
+  ];
+  advs := [3]f32.[91.0, 10.0, 10.0];
+  rep_txt := cui3d_audit_frame(empty_slabs, runs[..], advs[..], empty_hits, 800.0, 600.0, 0, 0);
+  #assert rep_txt.flags == AUDIT_TEXT_OVERFLOW;
+  #assert rep_txt.text_overflow_count == 3;
+  #assert rep_txt.total_issues == 3;
+  #assert rep_txt.first_bad_index == 0;
+
+  // Viewport clamping also restricts clip_right when clip extends beyond viewport_w.
+  vp_runs := [1]Ui3dTextRun.[
+    Ui3dTextRun.{
+      x_pt = 10.0, baseline_y_pt = 20.0, utf8_offset = 0, utf8_len = 4,
+      clip_rect = v4(0.0, 0.0, 500.0, 40.0), color = v4(1.0, 1.0, 1.0, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    }
+  ];
+  vp_advs := [1]f32.[95.0];
+  rep_vp := cui3d_audit_frame(empty_slabs, vp_runs[..], vp_advs[..], empty_hits, 100.0, 100.0, 0, 0);
+  #assert (rep_vp.flags & AUDIT_TEXT_OVERFLOW) != 0 && rep_vp.text_overflow_count == 1;
+
+  // 2. AUDIT_HIT_CLIPPED_OUT: clipped-out hit at index 0 with UI3D_HIT_SIDEBAR_TOGGLE (1) kills hi=0->1,
+  //    target_kind==0->1, and first_bad<0 (must stay 0, not overwritten by index 1..3).
+  clip_hits := [5]Ui3dHitRect.[
+    cui3d_make_hit_rect(v4(20.0, 20.0, 0.0, 20.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 1),
+    cui3d_make_hit_rect(v4(20.0, 20.0, 20.0, 0.0), UI3D_HIT_SEND_BUTTON, 1, UI3D_CURSOR_POINTER, 2),
+    cui3d_make_hit_rect(v4(800.0, 20.0, 40.0, 20.0), UI3D_HIT_SEND_BUTTON, 2, UI3D_CURSOR_POINTER, 3),
+    cui3d_make_hit_rect(v4(20.0, -30.0, 40.0, 20.0), UI3D_HIT_SEND_BUTTON, 3, UI3D_CURSOR_POINTER, 4),
+    cui3d_make_hit_rect(v4(20.0, 20.0, 40.0, 20.0), UI3D_HIT_SIDEBAR_TOGGLE, 4, UI3D_CURSOR_POINTER, 5)
+  ];
+  rep_clip := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, clip_hits[..], 800.0, 600.0, 0, 0);
+  #assert rep_clip.flags == AUDIT_HIT_CLIPPED_OUT;
+  #assert rep_clip.hit_clipped_out_count == 4;
+  #assert rep_clip.first_bad_index == 0;
+
+  // 3. AUDIT_HIT_OVERLAP:
+  //    - 25% exact overlap triggers
+  //    - 20% slight overlap does NOT trigger
+  //    - same non-zero target_id_hash does NOT trigger
+  //    - separated in Y only (ow > 0, oh < 0) does NOT trigger
+  ovlp_hits := [6]Ui3dHitRect.[
+    cui3d_make_hit_rect(v4(0.0, 0.0, 100.0, 40.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 10),
+    cui3d_make_hit_rect(v4(75.0, 0.0, 100.0, 40.0), UI3D_HIT_SEND_BUTTON, 1, UI3D_CURSOR_POINTER, 20),
+    cui3d_make_hit_rect(v4(0.0, 0.0, 100.0, 40.0), UI3D_HIT_SIDEBAR_TOGGLE, 2, UI3D_CURSOR_POINTER, 10),
+    cui3d_make_hit_rect(v4(300.0, 0.0, 100.0, 40.0), UI3D_HIT_SIDEBAR_NAV, 3, UI3D_CURSOR_POINTER, 30),
+    cui3d_make_hit_rect(v4(380.0, 0.0, 100.0, 40.0), UI3D_HIT_SIDEBAR_NAV, 4, UI3D_CURSOR_POINTER, 40),
+    cui3d_make_hit_rect(v4(0.0, 200.0, 100.0, 40.0), UI3D_HIT_SIDEBAR_NAV, 5, UI3D_CURSOR_POINTER, 50)
+  ];
+  rep_ovlp := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, ovlp_hits[..], 800.0, 600.0, 0, 0);
+  #assert rep_ovlp.flags == AUDIT_HIT_OVERLAP;
+  #assert rep_ovlp.hit_overlap_count == 2;
+  #assert rep_ovlp.first_bad_index == 1;
+
+  // Combined text overflow at ri=0 + hit overlap at bi=1 keeps first_bad_index == 0.
+  rep_combo := cui3d_audit_frame(empty_slabs, vp_runs[..], vp_advs[..], ovlp_hits[..], 100.0, 300.0, 0, 0);
+  #assert (rep_combo.flags & (AUDIT_TEXT_OVERFLOW | AUDIT_HIT_OVERLAP)) == (AUDIT_TEXT_OVERFLOW | AUDIT_HIT_OVERLAP);
+  #assert rep_combo.first_bad_index == 0;
+
+  // Unhashed (hash == 0) distinct overlapping hits still trigger overlap.
+  zero_hash_hits := [2]Ui3dHitRect.[
+    cui3d_make_hit_rect(v4(10.0, 10.0, 50.0, 20.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 0),
+    cui3d_make_hit_rect(v4(10.0, 10.0, 50.0, 20.0), UI3D_HIT_SEND_BUTTON, 1, UI3D_CURSOR_POINTER, 0)
+  ];
+  rep_zh := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, zero_hash_hits[..], 800.0, 600.0, 0, 0);
+  #assert rep_zh.flags == AUDIT_HIT_OVERLAP && rep_zh.hit_overlap_count == 1;
+
+  // 4. AUDIT_CANVAS_OVERFLOW: dropped_strokes == 1 or dropped_tris == 1.
+  rep_cs := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, empty_hits, 800.0, 600.0, 1, 0);
+  #assert rep_cs.flags == AUDIT_CANVAS_OVERFLOW && rep_cs.canvas_overflow_count == 1 && rep_cs.total_issues == 1;
+  rep_ct := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, empty_hits, 800.0, 600.0, 0, 1);
+  #assert rep_ct.flags == AUDIT_CANVAS_OVERFLOW && rep_ct.canvas_overflow_count == 1 && rep_ct.total_issues == 1;
+  rep_cb := cui3d_audit_frame(empty_slabs, empty_runs, empty_advs, empty_hits, 800.0, 600.0, 2, 4);
+  #assert rep_cb.flags == AUDIT_CANVAS_OVERFLOW && rep_cb.canvas_overflow_count == 6;
+}
+
+#test "FakeShell and Ui3dTape record and replay reproducible zero-alloc sequences with FNV-1a digest" #budget(heap_allocs = 0) {
+  // Exact byte-level FNV-1a equivalence between mix_u32/mix_u64 and canonical cui3d_fnv1a_64.
+  b4 := [4]u8.[0x01, 0x23, 0x45, 0x67];
+  #assert cui3d_fnv1a_mix_u32(UI3D_FNV1A_64_OFFSET, 0x67452301) == cui3d_fnv1a_64(b4[..]);
+  b8 := [8]u8.[0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01];
+  #assert cui3d_fnv1a_mix_u64(UI3D_FNV1A_64_OFFSET, 0x0123456789ABCDEF) == cui3d_fnv1a_64(b8[..]);
+
+  slabs := [1]Ui3dInstance.[
+    Ui3dInstance.{
+      rect = v4(10.0, 10.0, 120.0, 36.0),
+      clip_rect = v4(0.0, 0.0, 800.0, 600.0),
+      fill_color = v4(0.05, 0.14, 0.21, 1.0),
+      accent_color = v4(0.42, 0.76, 0.85, 1.0),
+      params = v4(8.0, 0.0, 0.0, 0.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    }
+  ];
+  runs := [1]Ui3dTextRun.[
+    Ui3dTextRun.{
+      x_pt = 20.0, baseline_y_pt = 32.0, utf8_offset = 0, utf8_len = 6,
+      clip_rect = v4(10.0, 10.0, 120.0, 36.0), color = v4(0.95, 0.96, 0.98, 1.0),
+      style_id = 0, flags = 0, pad0 = 0, pad1 = 0
+    }
+  ];
+  advs := [1]f32.[60.0];
+  hits := [1]Ui3dHitRect.[
+    cui3d_make_hit_rect(v4(10.0, 10.0, 120.0, 36.0), UI3D_HIT_SIDEBAR_TOGGLE, 0, UI3D_CURSOR_POINTER, 0x123456789ABCDEF0)
+  ];
+
+  ev_move := Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_MOVE, x_pt = 40.0, y_pt = 25.0, delta_y_pt = 0.0,
+    viewport_w_pt = 800.0, viewport_h_pt = 600.0, key_code = 0, modifiers = 0
+  };
+  ev_click := Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 40.0, y_pt = 25.0, delta_y_pt = 0.0,
+    viewport_w_pt = 800.0, viewport_h_pt = 600.0, key_code = 13, modifiers = 2
+  };
+  ev_miss := Ui3dInputEvent.{
+    event_kind = UI3D_EVT_MOUSE_UP, x_pt = 500.0, y_pt = 500.0, delta_y_pt = 12.0,
+    viewport_w_pt = 800.0, viewport_h_pt = 600.0, key_code = 0, modifiers = 0
+  };
+
+  // Run A
+  hdr_a: [1]Ui3dTapeHeader;
+  steps_a: [4]Ui3dTapeStep;
+  cui3d_tape_begin(hdr_a[..]);
+  #assert hdr_a[0].magic == UI3D_TAPE_MAGIC && hdr_a[0].version == UI3D_TAPE_VERSION;
+  #assert hdr_a[0].digest_fnv1a == UI3D_FNV1A_64_OFFSET;
+
+  a0 := cui3d_fake_shell_step(hdr_a[..], steps_a[..], 1, ev_move, slabs[..], runs[..], advs[..], hits[..], 0, 0);
+  a1 := cui3d_fake_shell_step(hdr_a[..], steps_a[..], 2, ev_click, slabs[..], runs[..], advs[..], hits[..], 0, 0);
+  a2 := cui3d_fake_shell_step(hdr_a[..], steps_a[..], 3, ev_miss, slabs[..], runs[..], advs[..], hits[..], 1, 0);
+  #assert a0.action_kind == UI3D_ACT_NONE && a0.cursor_kind == UI3D_CURSOR_POINTER;
+  #assert a1.action_kind == UI3D_ACT_TOGGLE_SIDEBAR && a1.id_hash == 0x123456789ABCDEF0;
+  #assert a2.action_kind == UI3D_ACT_NONE && a2.index_arg == -1 && a2.cursor_kind == UI3D_CURSOR_ARROW && a2.flags == 0 && a2.id_hash == 0;
+  #assert hdr_a[0].step_count == 3 && hdr_a[0].dropped_steps == 0;
+  #assert hdr_a[0].total_audit_issues == 1 && hdr_a[0].audit_flags_or == AUDIT_CANVAS_OVERFLOW;
+
+  // Direct cui3d_tape_record return-true verification + capacity overflow drop.
+  rep_extra := cui3d_audit_frame(slabs[..], runs[..], advs[..], hits[..], 800.0, 600.0, 0, 0);
+  #assert cui3d_tape_record(hdr_a[..], steps_a[..], 4, ev_miss, a2, rep_extra);
+  #assert hdr_a[0].step_count == 4 && hdr_a[0].dropped_steps == 0;
+  #assert !cui3d_tape_record(hdr_a[..], steps_a[..], 5, ev_miss, a2, rep_extra);
+  #assert hdr_a[0].dropped_steps == 1 && hdr_a[0].step_count == 4;
+
+  // Run B (independent replay must match digest bit-for-bit)
+  hdr_b: [1]Ui3dTapeHeader;
+  steps_b: [4]Ui3dTapeStep;
+  cui3d_tape_begin(hdr_b[..]);
+  _ := cui3d_fake_shell_step(hdr_b[..], steps_b[..], 1, ev_move, slabs[..], runs[..], advs[..], hits[..], 0, 0);
+  _ := cui3d_fake_shell_step(hdr_b[..], steps_b[..], 2, ev_click, slabs[..], runs[..], advs[..], hits[..], 0, 0);
+  _ := cui3d_fake_shell_step(hdr_b[..], steps_b[..], 3, ev_miss, slabs[..], runs[..], advs[..], hits[..], 1, 0);
+  #assert cui3d_tape_record(hdr_b[..], steps_b[..], 4, ev_miss, a2, rep_extra);
+
+  d_a := cui3d_tape_digest_fnv1a(steps_a[..], hdr_a[0].step_count);
+  d_b := cui3d_tape_digest_fnv1a(steps_b[..], hdr_b[0].step_count);
+  #assert d_a == hdr_a[0].digest_fnv1a && d_a == d_b && d_a != UI3D_FNV1A_64_OFFSET;
+  #assert cui3d_tape_digest_fnv1a(steps_a[..], 99) == d_a;
+
+  // Verify every single field in Ui3dTapeStep contributes to the FNV-1a digest.
+  base_step := [1]Ui3dTapeStep.[steps_b[1]];
+  base_d := cui3d_tape_digest_fnv1a(base_step[..], 1);
+
+  s_mut := [1]Ui3dTapeStep.[base_step[0]];
+  s_mut[0].frame_seq = 99; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.event_kind = UI3D_EVT_KEY_DOWN; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.x_pt = 99.0; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.y_pt = 99.0; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.delta_y_pt = 9.0; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.key_code = 99; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].event.modifiers = 9; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].action.action_kind = UI3D_ACT_NEW_SESSION; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].action.index_arg = 5; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].action.cursor_kind = UI3D_CURSOR_IBEAM; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].action.flags = 7; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].action.id_hash = 42; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].audit_flags = AUDIT_TEXT_OVERFLOW; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].audit_issues = 7; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].slab_count = 9; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].run_count = 9; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+  s_mut[0] = base_step[0]; s_mut[0].hit_count = 9; #assert cui3d_tape_digest_fnv1a(s_mut[..], 1) != base_d;
+
+  // Negative index_arg bijective encoding: -1 maps to 0x80000000, distinct from 0, 1, and -2.
+  s_neg1 := [1]Ui3dTapeStep.[base_step[0]];
+  s_neg2 := [1]Ui3dTapeStep.[base_step[0]];
+  s_pos1 := [1]Ui3dTapeStep.[base_step[0]];
+  s_neg1[0].action.index_arg = -1;
+  s_neg2[0].action.index_arg = -2;
+  s_pos1[0].action.index_arg = 1;
+  d_neg1 := cui3d_tape_digest_fnv1a(s_neg1[..], 1);
+  d_neg2 := cui3d_tape_digest_fnv1a(s_neg2[..], 1);
+  d_pos1 := cui3d_tape_digest_fnv1a(s_pos1[..], 1);
+  #assert d_neg1 != base_d && d_neg1 != d_neg2 && d_neg1 != d_pos1 && d_neg2 != d_pos1;
+  // Verify exact bit encoding of -1 -> 0x80000000 inside cui3d_tape_step_mix.
+  h_ref := cui3d_fnv1a_mix_u32(UI3D_FNV1A_64_OFFSET, s_neg1[0].frame_seq);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].event.event_kind);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, slab_f32_to_bits_pure(s_neg1[0].event.x_pt));
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, slab_f32_to_bits_pure(s_neg1[0].event.y_pt));
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, slab_f32_to_bits_pure(s_neg1[0].event.delta_y_pt));
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].event.key_code);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].event.modifiers);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].action.action_kind);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, cast(u32)0x80000000);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].action.cursor_kind);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].action.flags);
+  h_ref = cui3d_fnv1a_mix_u64(h_ref, s_neg1[0].action.id_hash);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].audit_flags);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].audit_issues);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].slab_count);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].run_count);
+  h_ref = cui3d_fnv1a_mix_u32(h_ref, s_neg1[0].hit_count);
+  #assert d_neg1 == h_ref;
+
+  // Empty header guard safety.
+  hdr_dummy: [1]Ui3dTapeHeader;
+  empty_hdr := hdr_dummy[0..<0];
+  cui3d_tape_begin(empty_hdr);
+  #assert !cui3d_tape_record(empty_hdr, steps_a[..], 1, ev_move, a0, rep_extra);
+}
