@@ -11,8 +11,8 @@ All active streams operate on **strictly disjoint file trees, git worktrees, and
 ```mermaid
 flowchart LR
     subgraph S1["Stream A — Intelligence & Ironwood (Convo 850d758c)"]
-        A1["Dual Ironwood TPU7x (336h, 100% Util)<br/>Chip #1: PRM v4.10 · Think v6.0 · Apply v4.4 · route-agy v3<br/>Chip #2: Round 19 (52k+ execs) -> PQ4A v68"]
-        A2["Zeratul Hybrid Neon/Carbon Fix<br/>DayToDay-24 Canary-6 -> Full 24 Gate (>=22/24, -40% GA Cost)"]
+        A1["Dual Ironwood TPU7x (336h, 100% Util)<br/>Chip #1: PRM v4.10 DONE (+20.02pp) · v4.11-R19 + Apply v4.5 LIVE · Think v6.1 + route-agy v2/v3 DONE<br/>Chip #2: Round 19 DONE (755 passes, 52,060 execs) -> PQ4A v68 LIVE"]
+        A2["Zeratul Hybrid Neon/Carbon SHIPPED (b71f015b28)<br/>Canary-6 6/6 ($1.11 vs $5.08, 4.57x cheaper) -> Full DayToDay-24 + $0 ReAnchor Gate"]
         A3["#15070 / #15071 / #15072 Final Mira ABBA & Dragoon Gates"]
         A1 --> A2 --> A3
     end
@@ -83,8 +83,8 @@ Zero silent stubs and zero fake closures. Exactly four external owner actions un
 ### Now — Sprint Closeout (`2026-12-28` → `2026-12-31`)
 1. **Land Epic `#15128` (`#15120`–`#15127`) onto `origin/main`:** Unify all 4 Coalesce surfaces, `$0/$20/$100/$200` USD tiers + `25%` `L0` treasury, `/api/v1/tools` `70/20/10` gateway, native `Fenix × Tassadar` (`FTE-v1.1`), 5 `[LIVE]` Bitcoin Earn lanes + `/explorer`, and `DesktopHostHub` / 3-path Mobile continuum.
 2. **Execute Epic `#15140` Waves 2–3 (`EC-M2a..d`, `EC-M3a..c`) onto `origin/main`:** Port all `63` tables / `348` functions to zero-hop Effuse SQL services and unify Browser, Sandbox, CLI, Desktop, and `PsionicEngine` onto `EffuseLiveClient`.
-3. **Maximize Final 48–72 Hours of Dual Ironwood TPU7x (`336h`):** Finish `PRM v4.10-CalBest`, `Dragoon-Think v6.0-DayToDay`, `Dragoon-Apply v4.4`, `oa.zealot.route-agy.v3.zct1` (prior-turn header), and `Round 19 → PQ4A v68` (`52,000+` verified executions), archiving every checkpoint to GCS before `Dec 30/31` slot expiry.
-4. **Ship Zeratul Hybrid Default Escalation & Pass `DayToDay-24` Gate:** Verify `>= 22/24` accuracy at `>= 40%` lower published GA vendor cost than bare `Neon`/`Carbon`, and close `#15070` / `#15071` / `#15072` on Thelio Mira.
+3. **Maximize Final 48–72 Hours of Dual Ironwood TPU7x (`336h`):** Finish live **`PRM v4.11-R19`** (`52,060` execs, following `v4.10`'s `+20.02 pp` milestone), **`Dragoon-Apply v4.5`** (`11 MB` `R15..R19` verified 2-turn repair diffs), **`oa.zealot.route-agy.v4.zct1`** (compact 6-token numeric suffix + `$0` `ReAnchor` 5-fold `chatId` group-CV), and **`PQ4A v68-2048ctx-R19`** (`2,759` pairs + SVD soups), archiving every checkpoint to GCS before `Dec 30/31` slot expiry.
+4. **Promote `Zeratul Day-to-Day v1` on Full `DayToDay-24` & Close Ironwood Mira Gates:** Building on the shipped `b71f015b28` hybrid Neon/Carbon fix (**Canary-6 `6/6`, `$1.11` vs. bare Neon `$5.08` = `4.57×` cheaper**), run the full 24-task `DayToDay-24` promotion gate (`>= 22/24`, `>= 40%` GA savings) and close `#15070` / `#15071` / `#15072` on Thelio Mira.
 
 ### Horizon 1 — Daily-Driver Cutover, Declaude `DC-1..DC-2` & OpenAgents Cloud GA (`January 2027`)
 1. **Complete `EC-M4` & `EC-M5` (`#15138`, `#15139`):** Cut `openagents.com` over to stateful Cloud Run (`OpenAgentsWebBackend`) on `khala-sync-pg` (`< 5 min` write fence, zero data loss), delete `apps/web/{confect,convex}` and all `7` Convex/Confect packages, and decommission `oa-convex-1`.
