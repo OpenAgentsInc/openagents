@@ -1,8 +1,9 @@
 import type { DbApi } from "@openagentsinc/effuse/server"
-import type {
-  CloudMirrorKeyRingWire,
-  CloudMirroredSessionWire,
-  UpsertCloudMirroredSessionRequest
+import {
+  makeCanonicalOriginKey,
+  type CloudMirrorKeyRingWire,
+  type CloudMirroredSessionWire,
+  type UpsertCloudMirroredSessionRequest
 } from "@openagentsinc/shared/cloud-mirror.ts"
 import { Context, Effect, Layer, Schema } from "effect"
 import type { BlobRegistryApi } from "./db/index.ts"
@@ -33,6 +34,13 @@ export interface UpsertKeyRingInput {
 
 export interface UpsertMirroredSessionStoreInput extends UpsertCloudMirroredSessionRequest {
   readonly ownerAccountId: string
+}
+
+export interface HandoffTriggerPauseState {
+  readonly paused: boolean
+  readonly handoffId: string
+  readonly activeSurface: "local" | "cloud"
+  readonly updatedAtMs: number
 }
 
 export interface CloudMirrorStoreApi {
@@ -68,6 +76,20 @@ export interface CloudMirrorStoreApi {
     readonly originHostId: string
     readonly originSessionId: string
   }) => Effect.Effect<boolean, CloudMirrorStoreError>
+  readonly setHandoffTriggerPauseState: (input: {
+    readonly ownerAccountId: string
+    readonly originHostId: string
+    readonly originSessionId: string
+    readonly paused: boolean
+    readonly handoffId: string
+    readonly activeSurface: "local" | "cloud"
+    readonly updatedAtMs?: number | undefined
+  }) => Effect.Effect<HandoffTriggerPauseState>
+  readonly getHandoffTriggerPauseState: (input: {
+    readonly ownerAccountId: string
+    readonly originHostId: string
+    readonly originSessionId: string
+  }) => Effect.Effect<HandoffTriggerPauseState | null>
 }
 
 export const makeEffuseCloudMirrorStore = (deps: {
@@ -80,15 +102,36 @@ export const makeEffuseCloudMirrorStore = (deps: {
     blobRegistry: deps.blobRegistry,
     makeError: (shape) => new CloudMirrorStoreError(shape)
   })
+  const triggerPauseByKey = new Map<string, HandoffTriggerPauseState>()
   return {
     mode: deps.mode ?? "memory",
-    ...methods
+    ...methods,
+    setHandoffTriggerPauseState: (input) =>
+      Effect.sync(() => {
+        const key = `${input.ownerAccountId.trim()}:${makeCanonicalOriginKey(input.originHostId, input.originSessionId)}`
+        const state: HandoffTriggerPauseState = {
+          paused: input.paused,
+          handoffId: input.handoffId.trim(),
+          activeSurface: input.activeSurface,
+          updatedAtMs: input.updatedAtMs ?? Date.now()
+        }
+        triggerPauseByKey.set(key, state)
+        return state
+      }),
+    getHandoffTriggerPauseState: ({ ownerAccountId, originHostId, originSessionId }) =>
+      Effect.sync(
+        () =>
+          triggerPauseByKey.get(
+            `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
+          ) ?? null
+      )
   }
 }
 
 export const makeMemoryCloudMirrorStore = (): CloudMirrorStoreApi => {
   const lazy = createLazyIsolatedEffuseDeps()
   let cached: CloudMirrorStoreApi | null = null
+  const triggerPauseByKey = new Map<string, HandoffTriggerPauseState>()
 
   const getStore = (): Effect.Effect<CloudMirrorStoreApi, CloudMirrorStoreError> => {
     if (cached !== null) return Effect.succeed(cached)
@@ -126,7 +169,26 @@ export const makeMemoryCloudMirrorStore = (): CloudMirrorStoreApi => {
     markContinuedConversation: (input) =>
       Effect.flatMap(getStore(), (s) => s.markContinuedConversation(input)),
     deleteMirroredSession: (input) =>
-      Effect.flatMap(getStore(), (s) => s.deleteMirroredSession(input))
+      Effect.flatMap(getStore(), (s) => s.deleteMirroredSession(input)),
+    setHandoffTriggerPauseState: (input) =>
+      Effect.sync(() => {
+        const key = `${input.ownerAccountId.trim()}:${makeCanonicalOriginKey(input.originHostId, input.originSessionId)}`
+        const state: HandoffTriggerPauseState = {
+          paused: input.paused,
+          handoffId: input.handoffId.trim(),
+          activeSurface: input.activeSurface,
+          updatedAtMs: input.updatedAtMs ?? Date.now()
+        }
+        triggerPauseByKey.set(key, state)
+        return state
+      }),
+    getHandoffTriggerPauseState: ({ ownerAccountId, originHostId, originSessionId }) =>
+      Effect.sync(
+        () =>
+          triggerPauseByKey.get(
+            `${ownerAccountId.trim()}:${makeCanonicalOriginKey(originHostId, originSessionId)}`
+          ) ?? null
+      )
   }
 }
 

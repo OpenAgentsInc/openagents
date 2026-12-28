@@ -24,13 +24,36 @@ import {
   unlockPayToDecryptBundle
 } from "@openagentsinc/agent/clearing/nipMktCodec.ts"
 import {
+  DEFAULT_PLUGIN_DEP_SHARE_BPS,
+  DEFAULT_PLUGIN_PLATFORM_SHARE_BPS,
+  PluginGymAdmissionError,
+  PluginRoyaltyDagError,
+  admitPsionicGymVerifiedPluginEffect,
+  buildCapExplorerTransactionPayload,
+  buildCapRefundExplorerPayload,
+  emitAndPlanPluginCapabilitySettlementEffect,
+  verifyCapX402Preimage,
+  type CommunityPluginArtifactKind,
+  type PluginRoyaltyDagLeg,
+  type PluginRoyaltyDagNode,
+  type PsionicGymAdmissionCertificate,
+  type Zct1MountedCartridgeSpec,
+  type Ztr1TrunkPoolSpec
+} from "@openagentsinc/agent/clearing/pluginRoyaltyDag.ts"
+import {
   X402ClearingBroker,
   X402ClearingBrokerError,
+  normalizeRequestDigestHex,
   type PluginClearingRegistration,
   type SettledX402CallRecord,
   type X402PaymentRailDriver
 } from "@openagentsinc/agent/clearing/x402Broker.ts"
 import { assertMcpWireJsonSafeEffect } from "@openagentsinc/agent/mcp/mcpWireGuard.ts"
+import {
+  SecretVault,
+  scrubSecretsWithIntervals
+} from "@openagentsinc/agent/sandbox/secretScrubber.ts"
+import { CoalesceApp, CoalescePage } from "@openagentsinc/coalesce/server"
 import {
   CapabilityPayoutNetworkSchema,
   ConservationViolationError,
@@ -41,19 +64,25 @@ import {
   formatUsdMicrosExact,
   isNonZeroLowerHex64,
   isValidPluginId,
+  sha256HexJcs,
   validateNipMktEnvelopeV1,
   type CapabilityPayoutNetwork,
+  type CapabilityReceiptOutcome,
+  type NipAtifLineageV1,
+  type NipEvalReceiptV2,
   type NipMktEnvelopeV1,
   type PluginDependencyRef,
   type PluginPricingSpec
 } from "@openagentsinc/shared/plugin-vnext.ts"
-import {
-  computeSettlementAnchorKey,
-  type RawExplorerTransactionLegInput
-} from "@openagentsinc/shared/explorer.ts"
-import { pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import { Context, Effect, Layer, Schema } from "effect"
-import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import {
+  DEFAULT_PLUGIN_CONSOLE_PROPS,
+  PluginConsolePropsSchema,
+  renderPluginConsoleCoalesceView,
+  type PluginConsoleEntry
+} from "../../client/pages/PluginConsolePage.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import { pseudonymizeExplorerAccountKey } from "../explorer/explorerChannel1Hooks.ts"
@@ -61,13 +90,72 @@ import {
   ExplorerLedgerService,
   type ExplorerLedgerServiceApi
 } from "../explorer/ExplorerLedgerService.ts"
+import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
+import { TeamProjectStore, type TeamProjectStoreApi } from "../TeamProjectStore.ts"
 import {
   PLUGIN_CLEARING_ROUTE_AUTH_SPECS,
   PLUGIN_CLEARING_ROUTE_SPECS,
-  declareRoute
+  declareRoute,
+  type DeclaredRouteSpec
 } from "./routeAuth.ts"
 
 export { PLUGIN_CLEARING_ROUTE_SPECS }
+
+export const PluginConsoleCoalescePage = CoalescePage.define({
+  component: "PluginConsolePage",
+  theme: "psionic",
+  title: "OpenAgents Plugin Console",
+  propsSchema: PluginConsolePropsSchema,
+  render: renderPluginConsoleCoalesceView
+})
+
+const ROUTE_REGISTER_VERIFIED_PLUGIN: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/plugins/clearing/register",
+  authScope: "authenticated",
+  summary: "Register a Psionic-Gym-verified community plugin on the 70/20/10 clearing gateway"
+}
+
+const ROUTE_LIST_VERIFIED_PLUGINS: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/tools/cap",
+  authScope: "public",
+  summary: "List Psionic-Gym-verified community plugins registered on the Tool Gateway"
+}
+
+const ROUTE_INVOKE_PLUGIN_CAP_SINGLE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/tools/cap/:pluginId",
+  authScope: "authenticated",
+  summary: "Invoke a verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement"
+}
+
+const ROUTE_INVOKE_PLUGIN_CAP_NAMESPACED: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/tools/cap/:namespace/:name",
+  authScope: "authenticated",
+  summary: "Invoke a namespaced verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement"
+}
+
+const ROUTE_PLUGIN_CONSOLE_COALESCE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/v1/plugins/console",
+  authScope: "public",
+  summary: "Render the React-free CoalescePage Plugin Console SSR and X-Coalesce JSON visit envelope"
+}
+
+export const PLUGIN_CLEARING_CAP_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  ROUTE_REGISTER_VERIFIED_PLUGIN,
+  ROUTE_LIST_VERIFIED_PLUGINS,
+  ROUTE_INVOKE_PLUGIN_CAP_SINGLE,
+  ROUTE_INVOKE_PLUGIN_CAP_NAMESPACED,
+  ROUTE_PLUGIN_CONSOLE_COALESCE
+]
+
+export const PLUGIN_CLEARING_ALL_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  ...PLUGIN_CLEARING_ROUTE_SPECS,
+  ...PLUGIN_CLEARING_CAP_ROUTE_SPECS
+]
 
 export class PluginClearingRouteError extends Schema.TaggedError<PluginClearingRouteError>()(
   "PluginClearingRouteError",
@@ -162,6 +250,78 @@ export interface PluginClearingRefundResponse {
   readonly receipt: SettledX402CallRecord["receiptEnvelope"]["receipt"]
 }
 
+export interface VerifiedGatewayPluginExecutionResult {
+  readonly outcome?: CapabilityReceiptOutcome | undefined
+  readonly output?: unknown | undefined
+  readonly error?: string | undefined
+}
+
+export type VerifiedGatewayPluginHandler = (ctx: {
+  readonly pluginId: string
+  readonly accountId: string
+  readonly requestDigest: string
+  readonly payload: unknown
+}) => Effect.Effect<VerifiedGatewayPluginExecutionResult, unknown>
+
+export interface RegisterVerifiedGatewayPluginInput {
+  readonly pluginId: string
+  readonly displayName?: string | undefined
+  readonly summary?: string | undefined
+  readonly releaseDigest: string
+  readonly authorPubkey: string
+  readonly artifactKind?: CommunityPluginArtifactKind | undefined
+  readonly pricing: PluginPricingSpec
+  readonly evalReceipts: ReadonlyArray<NipEvalReceiptV2>
+  readonly dependencies?: ReadonlyArray<PluginDependencyRef> | undefined
+  readonly zct1Cartridges?: ReadonlyArray<Zct1MountedCartridgeSpec> | undefined
+  readonly ztr1TrunkPools?: ReadonlyArray<Ztr1TrunkPoolSpec> | undefined
+  readonly atifLineages?:
+    | ReadonlyArray<NipAtifLineageV1 | { readonly lineage: NipAtifLineageV1; readonly weightBps: number }>
+    | undefined
+  readonly upstreamGraph?:
+    | ReadonlyMap<string, ReadonlyArray<PluginRoyaltyDagNode | PluginDependencyRef>>
+    | Readonly<Record<string, ReadonlyArray<PluginRoyaltyDagNode | PluginDependencyRef>>>
+    | undefined
+  readonly quarantined?: boolean | undefined
+  readonly handler?: VerifiedGatewayPluginHandler | undefined
+}
+
+export interface InvokeVerifiedPluginCapabilityInput {
+  readonly pluginId: string
+  readonly payload?: unknown | undefined
+  readonly requestDigest?: string | undefined
+  readonly paymentHeader?: string | undefined
+  readonly paymentPreimageHex?: string | undefined
+  readonly simulateOutcome?: CapabilityReceiptOutcome | undefined
+  readonly secretValuesToScrub?: ReadonlyArray<string> | undefined
+  readonly autoSweep?: boolean | undefined
+  readonly requestedTeamId?: string | null | undefined
+  readonly email?: string | undefined
+  readonly organizationId?: string | undefined
+}
+
+export interface InvokeVerifiedPluginCapabilityResponse {
+  readonly ok: boolean
+  readonly pluginId: string
+  readonly outcome: CapabilityReceiptOutcome
+  readonly output: unknown
+  readonly redactedSecretCount: number
+  readonly debitedUsdMicros: number
+  readonly refundedUsdMicros: number
+  readonly formattedDebitedUsd: string
+  readonly balanceAfterUsdMicros: number
+  readonly receiptId: string
+  readonly receiptDigest: string
+  readonly receiptJcs: string
+  readonly receipt: SettledX402CallRecord["receiptEnvelope"]["receipt"]
+  readonly dagLegs: ReadonlyArray<PluginRoyaltyDagLeg>
+  readonly maxHopObserved: number
+  readonly sweep: {
+    readonly entries: SweepSettledRoyaltiesResult["entries"]
+    readonly heldSubSatoshiMsatByAuthor: Readonly<Record<string, number>>
+  }
+}
+
 export interface PluginClearingServiceOptions {
   readonly defaultAccountBalanceUsdMicros?: number | undefined
   readonly monthlyCapUsdMicros?: number | undefined
@@ -171,9 +331,18 @@ export interface PluginClearingServiceOptions {
   readonly nowSeconds?: (() => number) | undefined
   readonly creditLedger?: CreditLedgerServiceApi | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
+  readonly teamProjectStore?: TeamProjectStoreApi | undefined
 }
 
 export interface PluginClearingServiceApi {
+  readonly registerVerifiedGatewayPlugin: (
+    input: RegisterVerifiedGatewayPluginInput
+  ) => Effect.Effect<PsionicGymAdmissionCertificate, PluginClearingRouteError>
+  readonly listVerifiedGatewayPlugins: () => Effect.Effect<ReadonlyArray<PluginConsoleEntry>>
+  readonly invokeVerifiedPluginCapability: (
+    accountId: string,
+    input: InvokeVerifiedPluginCapabilityInput
+  ) => Effect.Effect<InvokeVerifiedPluginCapabilityResponse, PluginClearingRouteError>
   readonly registerPluginForAccount: (
     accountId: string,
     registration: PluginClearingRegistration
@@ -246,9 +415,18 @@ export class PluginClearingService extends Context.Service<
   static readonly makeMemory = (
     options: PluginClearingServiceOptions = {}
   ): PluginClearingServiceApi => {
-    const sharedSweeper = new AuthorRoyaltySweeper()
+    const sharedSweeper = new AuthorRoyaltySweeper({
+      ...(options.settlementDriver ? { settlementDriver: options.settlementDriver } : {})
+    })
     const mktLedger = new NipMktSessionLedger()
     const brokersByAccount = new Map<string, X402ClearingBroker>()
+    const verifiedGatewayPlugins = new Map<
+      string,
+      RegisterVerifiedGatewayPluginInput & {
+        readonly certificate: PsionicGymAdmissionCertificate
+        readonly normalizedGraph: ReadonlyMap<string, ReadonlyArray<PluginRoyaltyDagNode | PluginDependencyRef>>
+      }
+    >()
     const defaultBalance = options.defaultAccountBalanceUsdMicros ?? 10_000_000
 
     const getOrCreateBrokerEffect = (accountId: string): Effect.Effect<X402ClearingBroker> =>
@@ -279,6 +457,348 @@ export class PluginClearingService extends Context.Service<
       })
 
     return {
+      registerVerifiedGatewayPlugin: (input) =>
+        Effect.gen(function* () {
+          const certificate = yield* admitPsionicGymVerifiedPluginEffect({
+            pluginId: input.pluginId,
+            releaseDigest: input.releaseDigest,
+            authorPubkey: input.authorPubkey,
+            artifactKind: input.artifactKind,
+            evalReceipts: input.evalReceipts,
+            quarantined: input.quarantined
+          }).pipe(Effect.mapError(mapDomainToRouteError))
+
+          const normalizedGraph = new Map<string, ReadonlyArray<PluginRoyaltyDagNode | PluginDependencyRef>>()
+          if (input.upstreamGraph instanceof Map) {
+            for (const [k, v] of input.upstreamGraph.entries()) {
+              normalizedGraph.set(k.trim().toLowerCase(), v)
+            }
+          } else if (input.upstreamGraph) {
+            for (const [k, v] of Object.entries(input.upstreamGraph)) {
+              normalizedGraph.set(k.trim().toLowerCase(), v)
+            }
+          }
+
+          if (!input.pricing || typeof input.pricing !== "object") {
+            return yield* new PluginClearingRouteError({
+              status: 400,
+              code: "missing_pricing",
+              message: "Verified plugin registration requires a valid pricing specification."
+            })
+          }
+          verifiedGatewayPlugins.set(certificate.pluginId, {
+            ...input,
+            pluginId: certificate.pluginId,
+            releaseDigest: certificate.releaseDigest,
+            authorPubkey: certificate.authorPubkey,
+            certificate,
+            normalizedGraph
+          })
+          return certificate
+        }),
+
+      listVerifiedGatewayPlugins: () =>
+        Effect.sync(() => {
+          const out: Array<PluginConsoleEntry> = [...DEFAULT_PLUGIN_CONSOLE_PROPS.plugins]
+          const seen = new Set(out.map((e) => e.pluginId))
+          for (const reg of verifiedGatewayPlugins.values()) {
+            const entry: PluginConsoleEntry = {
+              pluginId: reg.pluginId,
+              displayName: reg.displayName?.trim() || reg.pluginId,
+              formattedPriceUsd: formatUsdMicrosExact(reg.pricing.priceUsdMicros),
+              installed: true,
+              verifiedLiftLabel: "Gym passed",
+              summary: reg.summary?.trim() || "Verified community tool on OpenAgents Gateway.",
+              endpointPath: `/api/v1/tools/cap/${reg.pluginId}`
+            }
+            if (seen.has(reg.pluginId)) {
+              const idx = out.findIndex((x) => x.pluginId === reg.pluginId)
+              if (idx >= 0) out[idx] = entry
+            } else {
+              out.push(entry)
+              seen.add(reg.pluginId)
+            }
+          }
+          return out
+        }),
+
+      invokeVerifiedPluginCapability: (accountId, input) =>
+        Effect.gen(function* () {
+          const cleanId = input.pluginId.trim().toLowerCase()
+          const reg = verifiedGatewayPlugins.get(cleanId)
+          if (!reg) {
+            return yield* new PluginClearingRouteError({
+              status: 404,
+              code: "plugin_not_registered",
+              message: `Verified plugin "${cleanId}" is not registered on /api/v1/tools/cap.`
+            })
+          }
+
+          const nowSec = options.nowSeconds ? options.nowSeconds() : Math.max(1, Math.floor(Date.now() / 1_000))
+          const nowMs = nowSec * 1_000
+          const reqDigest = normalizeRequestDigestHex(
+            input.requestDigest ?? sha256HexJcs({ pluginId: cleanId, payload: input.payload ?? null })
+          )
+          const priceMsat = reg.pricing.mode === "free" ? 0 : reg.pricing.priceMsat
+          const priceUsdMicros = reg.pricing.mode === "free" ? 0 : reg.pricing.priceUsdMicros
+
+          const targetRes = yield* resolveEffectiveBillingTarget({
+            accountId,
+            email: input.email,
+            organizationId: input.organizationId,
+            requestedTeamId: input.requestedTeamId,
+            teamProjectStore: options.teamProjectStore ?? null,
+            creditLedger: options.creditLedger ?? null
+          })
+          if (!targetRes.ok) {
+            return yield* new PluginClearingRouteError({
+              status: targetRes.status,
+              code: "team_access_denied",
+              message: targetRes.error
+            })
+          }
+          const billingAccountId = targetRes.billingAccountId
+
+          let paymentHash = sha256HexJcs({
+            domain: "openagents.cap.payment-hash.v1",
+            pluginId: cleanId,
+            releaseDigest: reg.releaseDigest,
+            requestDigest: reqDigest,
+            accountId: billingAccountId
+          })
+          let settledViaX402Preimage = false
+          let heldUsdMicros = 0
+          let balanceAfterHold = targetRes.summary?.balanceUsdMicros ?? defaultBalance
+
+          if (input.paymentPreimageHex || input.paymentHeader) {
+            const verifiedPre = verifyCapX402Preimage({
+              pluginId: cleanId,
+              releaseDigest: reg.releaseDigest,
+              requestDigest: reqDigest,
+              paymentHeader: input.paymentHeader,
+              paymentPreimageHex: input.paymentPreimageHex
+            })
+            if (!verifiedPre.ok) {
+              return yield* new PluginClearingRouteError({
+                status: 402,
+                code: "invalid_payment_preimage",
+                message: verifiedPre.message
+              })
+            }
+            paymentHash = verifiedPre.paymentHash
+            settledViaX402Preimage = true
+          } else if (priceUsdMicros > 0 && options.creditLedger) {
+            const holdRes = yield* options.creditLedger.deduct({
+              accountId: billingAccountId,
+              amountMicros: priceUsdMicros,
+              reason: `plugin_cap_hold:${cleanId}`,
+              idempotencyKey: `cap_hold:${cleanId}:${reqDigest}:${billingAccountId}`,
+              nowMs
+            })
+            if (!holdRes.ok) {
+              return yield* new PluginClearingRouteError({
+                status: holdRes.status ?? 402,
+                code: holdRes.code ?? "insufficient_usd_credits",
+                message: holdRes.message ?? "Insufficient USD credits for paid plugin call."
+              })
+            }
+            heldUsdMicros = priceUsdMicros
+            balanceAfterHold = holdRes.balanceUsdMicros
+          } else if (priceUsdMicros > 0) {
+            heldUsdMicros = priceUsdMicros
+            balanceAfterHold = Math.max(0, defaultBalance - priceUsdMicros)
+          }
+
+          let outcome: CapabilityReceiptOutcome = input.simulateOutcome ?? "served"
+          let rawOutput: unknown = { ok: true, pluginId: cleanId, echoedPayload: input.payload ?? null }
+          if (outcome === "served" && reg.handler) {
+            const execExit = yield* reg
+              .handler({
+                pluginId: cleanId,
+                accountId: billingAccountId,
+                requestDigest: reqDigest,
+                payload: input.payload ?? {}
+              })
+              .pipe(Effect.result)
+            if (execExit._tag === "Failure") {
+              outcome = "failed_before_answer"
+              rawOutput = { error: "Upstream plugin execution failed before answer." }
+            } else {
+              outcome = execExit.success.outcome ?? "served"
+              rawOutput = execExit.success.output ?? { ok: outcome === "served" }
+            }
+          }
+
+          const vault = new SecretVault()
+          for (let i = 0; i < (input.secretValuesToScrub ?? []).length; i += 1) {
+            const secret = input.secretValuesToScrub![i]?.trim()
+            if (secret && secret.length >= 6) {
+              vault.register(`CONN_SECRET_${i}`, secret)
+            }
+          }
+          const serializedOut = JSON.stringify(rawOutput ?? null)
+          const vaultScrubbed = scrubSecretsWithIntervals(serializedOut, { vault })
+          const scrubbedJson = redactProviderSecrets(vaultScrubbed.text)
+          const safeOutput: unknown = JSON.parse(scrubbedJson)
+
+          const planned = yield* emitAndPlanPluginCapabilitySettlementEffect({
+            pluginId: cleanId,
+            releaseDigest: reg.releaseDigest,
+            authorPubkey: reg.authorPubkey,
+            paymentHash,
+            priceMsat: Math.max(1, priceMsat),
+            pricing: {
+              depShareBps: reg.pricing.depShareBps ?? DEFAULT_PLUGIN_DEP_SHARE_BPS,
+              platformShareBps: reg.pricing.platformShareBps ?? DEFAULT_PLUGIN_PLATFORM_SHARE_BPS
+            },
+            dependencies: reg.dependencies,
+            zct1Cartridges: reg.zct1Cartridges,
+            ztr1TrunkPools: reg.ztr1TrunkPools,
+            atifLineages: reg.atifLineages,
+            upstreamGraph: reg.normalizedGraph,
+            outcome,
+            settledAt: nowSec,
+            requestDigest: reqDigest
+          }).pipe(Effect.mapError(mapDomainToRouteError))
+
+          const rcpt = planned.receiptEnvelope.receipt
+          let finalBalanceUsdMicros = balanceAfterHold
+          let debitedUsdMicros = 0
+          let refundedUsdMicros = 0
+
+          if (outcome !== "served") {
+            if (heldUsdMicros > 0 && options.creditLedger?.grantCredits) {
+              const grantRes = yield* options.creditLedger.grantCredits({
+                accountId: billingAccountId,
+                grantId: `cap_refund:${rcpt.receipt_id}`,
+                amountMicros: heldUsdMicros,
+                expiresAtMs: nowMs + 365 * 86_400_000,
+                grantType: "plugin_cap_refund",
+                reason: `plugin_cap_${outcome}:${cleanId}`,
+                nowMs
+              })
+              finalBalanceUsdMicros = grantRes.status.balanceUsdMicros
+              refundedUsdMicros = heldUsdMicros
+            } else if (heldUsdMicros > 0) {
+              finalBalanceUsdMicros = balanceAfterHold + heldUsdMicros
+              refundedUsdMicros = heldUsdMicros
+            }
+            return {
+              ok: false,
+              pluginId: cleanId,
+              outcome,
+              output: safeOutput,
+              redactedSecretCount: vaultScrubbed.redactedCount,
+              debitedUsdMicros: 0,
+              refundedUsdMicros,
+              formattedDebitedUsd: formatUsdMicrosExact(0),
+              balanceAfterUsdMicros: finalBalanceUsdMicros,
+              receiptId: rcpt.receipt_id,
+              receiptDigest: planned.receiptEnvelope.receiptDigest,
+              receiptJcs: planned.receiptEnvelope.jcs,
+              receipt: rcpt,
+              dagLegs: [],
+              maxHopObserved: 0,
+              sweep: { entries: [], heldSubSatoshiMsatByAuthor: {} }
+            }
+          }
+
+          debitedUsdMicros = settledViaX402Preimage ? 0 : heldUsdMicros
+          sharedSweeper.accruePlannedReceiptAllocations({
+            receipt: rcpt,
+            msatByAuthorPubkey: planned.dagPlan.msatByAuthorPubkey
+          })
+
+          if (options.explorerLedger) {
+            const buyerActor = pseudonymizeExplorerAccountKey(billingAccountId)
+            for (const [pub, allocMsat] of planned.dagPlan.msatByAuthorPubkey.entries()) {
+              if (allocMsat > 0) {
+                yield* options.explorerLedger.accrueRoyaltyMsat({
+                  authorPubkey: pub,
+                  deltaMsat: allocMsat,
+                  receiptId: rcpt.receipt_id,
+                  nowMs
+                })
+              }
+            }
+            yield* options.explorerLedger
+              .recordTransaction(
+                buildCapExplorerTransactionPayload({
+                  pluginId: cleanId,
+                  buyerActor,
+                  receipt: rcpt,
+                  msatByAuthorPubkey: planned.dagPlan.msatByAuthorPubkey,
+                  debitedUsdMicros,
+                  nowMs
+                }),
+                {
+                  ingestionSource: "channel1_plugin_clearing",
+                  ownerAccountId: billingAccountId,
+                  isGatewayAcid: true,
+                  nowMs
+                }
+              )
+              .pipe(Effect.orElseSucceed(() => null))
+          }
+
+          let sweepEntries: SweepSettledRoyaltiesResult["entries"] = []
+          const heldRecord: Record<string, number> = {}
+          if (input.autoSweep !== false) {
+            const swept = yield* sharedSweeper
+              .sweepSettledRoyaltiesEffect({
+                network: "bitcoin",
+                settlementDriver: options.settlementDriver
+              })
+              .pipe(Effect.mapError(mapDomainToRouteError))
+            sweepEntries = swept.entries
+            for (const [pub, held] of swept.heldSubSatoshiMsatByAuthor.entries()) {
+              heldRecord[pub] = held
+            }
+            if (options.explorerLedger) {
+              for (const entry of swept.entries) {
+                yield* options.explorerLedger
+                  .recordRoyaltySweep({
+                    authorPubkey: entry.authorPubkey,
+                    sweptSats: entry.amountSat,
+                    heldAfterMsat: entry.heldAfterMsat,
+                    receiptsDigest: entry.receiptsDigest,
+                    ...(entry.capabilityPayout.settlement_commitment
+                      ? { sparkTransferId: entry.capabilityPayout.settlement_commitment }
+                      : {}),
+                    nowMs
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+              }
+            }
+          } else {
+            for (const [pub, held] of sharedSweeper.getAllHeldMsatByAuthor().entries()) {
+              heldRecord[pub] = held
+            }
+          }
+
+          return {
+            ok: true,
+            pluginId: cleanId,
+            outcome: "served",
+            output: safeOutput,
+            redactedSecretCount: vaultScrubbed.redactedCount,
+            debitedUsdMicros,
+            refundedUsdMicros: 0,
+            formattedDebitedUsd: formatUsdMicrosExact(debitedUsdMicros),
+            balanceAfterUsdMicros: finalBalanceUsdMicros,
+            receiptId: rcpt.receipt_id,
+            receiptDigest: planned.receiptEnvelope.receiptDigest,
+            receiptJcs: planned.receiptEnvelope.jcs,
+            receipt: rcpt,
+            dagLegs: planned.dagPlan.legs,
+            maxHopObserved: planned.dagPlan.maxHopObserved,
+            sweep: {
+              entries: sweepEntries,
+              heldSubSatoshiMsatByAuthor: heldRecord
+            }
+          }
+        }),
+
       registerPluginForAccount: (accountId, registration) =>
         Effect.gen(function* () {
           const broker = yield* getOrCreateBrokerEffect(accountId)
@@ -401,51 +921,9 @@ export class PluginClearingService extends Context.Service<
             const pluginId = record.pluginId
             const nowMs = rcpt.settled_at * 1000
             const buyerActor = pseudonymizeExplorerAccountKey(accountId)
-            const toAuthorActor = (pk: string): string => {
-              if (/^[0-9a-f]{64}$/i.test(pk)) {
-                try {
-                  return `npub:${pubkeyHexToNpub(pk.toLowerCase())}`
-                } catch {
-                  return `author:${pk.toLowerCase()}`
-                }
-              }
-              return `author:${pk.toLowerCase()}`
-            }
-            const authorActor = toAuthorActor(rcpt.author_pubkey)
-            const legs: Array<RawExplorerTransactionLegInput> = [
-              {
-                direction: "debit",
-                actorKey: buyerActor,
-                counterpartyActorKey: "pool:openagents_clearing",
-                legDisclosureLevel: "L1_public_pseudonymous",
-                role: "payer",
-                shareBps: 10000,
-                amountMsat: rcpt.price_msat,
-                amountSats: Math.floor(rcpt.price_msat / 1000),
-                amountUsdMicros: settled.debitedUsdMicros,
-                status: "settled",
-                workKind: "capability_x402",
-                artifactKey: `plugin:${pluginId}`
-              }
-            ]
+            const msatByAuthor = new Map<string, number>()
             if (rcpt.author_msat > 0) {
-              legs.push({
-                direction: "credit",
-                actorKey: authorActor,
-                counterpartyActorKey: buyerActor,
-                legDisclosureLevel: "L0_public_full",
-                role: "plugin_author",
-                shareBps:
-                  rcpt.price_msat > 0
-                    ? Math.round((rcpt.author_msat * 10000) / rcpt.price_msat)
-                    : 0,
-                amountMsat: rcpt.author_msat,
-                amountSats: Math.floor(rcpt.author_msat / 1000),
-                amountUsdMicros: 0,
-                status: "settled",
-                workKind: "capability_x402",
-                artifactKey: `plugin:${pluginId}`
-              })
+              msatByAuthor.set(rcpt.author_pubkey, rcpt.author_msat)
               yield* options.explorerLedger.accrueRoyaltyMsat({
                 authorPubkey: rcpt.author_pubkey,
                 deltaMsat: rcpt.author_msat,
@@ -453,99 +931,28 @@ export class PluginClearingService extends Context.Service<
                 nowMs
               })
             }
-            if (rcpt.dep_msat > 0) {
-              const depActor = rcpt.dep_author_pubkey
-                ? toAuthorActor(rcpt.dep_author_pubkey)
-                : "pool:openagents_clearing"
-              legs.push({
-                direction: "credit",
-                actorKey: depActor,
-                counterpartyActorKey: buyerActor,
-                legDisclosureLevel: "L0_public_full",
-                role: "cartridge_author",
-                shareBps:
-                  rcpt.price_msat > 0
-                    ? Math.round((rcpt.dep_msat * 10000) / rcpt.price_msat)
-                    : 0,
-                amountMsat: rcpt.dep_msat,
-                amountSats: Math.floor(rcpt.dep_msat / 1000),
-                amountUsdMicros: 0,
-                status: "settled",
-                workKind: "capability_x402",
-                artifactKey: `plugin:${pluginId}`
-              })
-              if (rcpt.dep_author_pubkey) {
-                yield* options.explorerLedger.accrueRoyaltyMsat({
-                  authorPubkey: rcpt.dep_author_pubkey,
-                  deltaMsat: rcpt.dep_msat,
-                  receiptId: rcpt.receipt_id,
-                  nowMs
-                })
-              }
-            }
-            if (rcpt.platform_msat > 0) {
-              legs.push({
-                direction: "credit",
-                actorKey: "pool:openagents_clearing",
-                counterpartyActorKey: buyerActor,
-                legDisclosureLevel: "L0_public_full",
-                role: "platform",
-                shareBps:
-                  rcpt.price_msat > 0
-                    ? Math.round((rcpt.platform_msat * 10000) / rcpt.price_msat)
-                    : 0,
-                amountMsat: rcpt.platform_msat,
-                amountSats: Math.floor(rcpt.platform_msat / 1000),
-                amountUsdMicros: settled.debitedUsdMicros,
-                status: "settled",
-                workKind: "capability_x402",
-                artifactKey: `plugin:${pluginId}`
+            if (rcpt.dep_msat > 0 && rcpt.dep_author_pubkey) {
+              msatByAuthor.set(
+                rcpt.dep_author_pubkey,
+                (msatByAuthor.get(rcpt.dep_author_pubkey) ?? 0) + rcpt.dep_msat
+              )
+              yield* options.explorerLedger.accrueRoyaltyMsat({
+                authorPubkey: rcpt.dep_author_pubkey,
+                deltaMsat: rcpt.dep_msat,
+                receiptId: rcpt.receipt_id,
+                nowMs
               })
             }
             yield* options.explorerLedger
               .recordTransaction(
-                {
-                  settlementAnchorKey: computeSettlementAnchorKey({
-                    kind: "x402",
-                    receiptId: rcpt.receipt_id
-                  }),
-                  parentTxId: null,
-                  txKind: "capability_x402_split",
-                  status: "settled",
-                  rail: "x402_dual_rail",
-                  primaryUnit: "msat",
-                  realBitcoinMoved: false,
-                  verificationTier: "tier_2_bilateral_or_gateway_verified",
-                  disclosureLevel: "L0_public_full",
-                  createdAtMs: nowMs,
-                  settledAtMs: nowMs,
-                  summary: `Capability x402 split for ${pluginId}`,
-                  conservation: {
-                    grossInMsat: rcpt.price_msat,
-                    settledPayeesMsat: rcpt.author_msat + rcpt.dep_msat + rcpt.platform_msat,
-                    feeMsat: 0,
-                    buyerRefundMsat: 0,
-                    carriedForwardMsat: 0,
-                    grossInUsdMicros: settled.debitedUsdMicros,
-                    settledPayeesUsdMicros: settled.debitedUsdMicros,
-                    feeUsdMicros: 0,
-                    buyerRefundUsdMicros: 0,
-                    conserved: true
-                  },
-                  work: {
-                    workKind: "capability_x402",
-                    primaryArtifactKey: `plugin:${pluginId}`,
-                    artifactLabel: pluginId
-                  },
-                  legs,
-                  proofs: [
-                    {
-                      kind: "x402_capability_receipt",
-                      ref: rcpt.receipt_id,
-                      verifiedAtMs: nowMs
-                    }
-                  ]
-                },
+                buildCapExplorerTransactionPayload({
+                  pluginId,
+                  buyerActor,
+                  receipt: rcpt,
+                  msatByAuthorPubkey: msatByAuthor,
+                  debitedUsdMicros: settled.debitedUsdMicros,
+                  nowMs
+                }),
                 {
                   ingestionSource: "channel1_plugin_clearing",
                   ownerAccountId: accountId,
@@ -600,83 +1007,18 @@ export class PluginClearingService extends Context.Service<
 
           const buyerRefundMsat = refunded.receiptEnvelope.buyerRefundMsat
           if (options.explorerLedger && buyerRefundMsat > 0) {
-            const rcpt = refunded.receiptEnvelope.receipt
-            const pluginId = refunded.pluginId
             const nowMs = Date.now()
-            const buyerActor = pseudonymizeExplorerAccountKey(accountId)
             yield* options.explorerLedger
               .recordTransaction(
-                {
-                  settlementAnchorKey: computeSettlementAnchorKey({
-                    kind: "x402",
-                    receiptId: `${rcpt.receipt_id}:refund`
-                  }),
-                  parentTxId: null,
-                  txKind: "capability_x402_split",
-                  status: "refunded",
-                  rail: "x402_dual_rail",
-                  primaryUnit: "msat",
-                  realBitcoinMoved: false,
-                  verificationTier: "tier_2_bilateral_or_gateway_verified",
-                  disclosureLevel: "L0_public_full",
-                  createdAtMs: nowMs,
-                  settledAtMs: nowMs,
-                  summary: `Refunded x402 capability call ${pluginId} (${outcome})`,
-                  conservation: {
-                    grossInMsat: buyerRefundMsat,
-                    settledPayeesMsat: 0,
-                    feeMsat: 0,
-                    buyerRefundMsat,
-                    carriedForwardMsat: 0,
-                    grossInUsdMicros: refunded.refundedUsdMicros,
-                    settledPayeesUsdMicros: 0,
-                    feeUsdMicros: 0,
-                    buyerRefundUsdMicros: refunded.refundedUsdMicros,
-                    conserved: true
-                  },
-                  work: {
-                    workKind: "capability_x402_refund",
-                    primaryArtifactKey: `plugin:${pluginId}`,
-                    artifactLabel: pluginId
-                  },
-                  legs: [
-                    {
-                      direction: "debit",
-                      actorKey: "pool:openagents_clearing",
-                      counterpartyActorKey: buyerActor,
-                      legDisclosureLevel: "L0_public_full",
-                      role: "platform",
-                      shareBps: 10000,
-                      amountMsat: buyerRefundMsat,
-                      amountSats: Math.floor(buyerRefundMsat / 1000),
-                      amountUsdMicros: refunded.refundedUsdMicros,
-                      status: "refunded",
-                      workKind: "capability_x402_refund",
-                      artifactKey: `plugin:${pluginId}`
-                    },
-                    {
-                      direction: "refund",
-                      actorKey: buyerActor,
-                      counterpartyActorKey: "pool:openagents_clearing",
-                      legDisclosureLevel: "L1_public_pseudonymous",
-                      role: "buyer_refund",
-                      shareBps: 10000,
-                      amountMsat: buyerRefundMsat,
-                      amountSats: Math.floor(buyerRefundMsat / 1000),
-                      amountUsdMicros: refunded.refundedUsdMicros,
-                      status: "refunded",
-                      workKind: "capability_x402_refund",
-                      artifactKey: `plugin:${pluginId}`
-                    }
-                  ],
-                  proofs: [
-                    {
-                      kind: "x402_capability_receipt",
-                      ref: rcpt.receipt_id,
-                      verifiedAtMs: nowMs
-                    }
-                  ]
-                },
+                buildCapRefundExplorerPayload({
+                  pluginId: refunded.pluginId,
+                  buyerActor: pseudonymizeExplorerAccountKey(accountId),
+                  receiptId: refunded.receiptEnvelope.receipt.receipt_id,
+                  outcome,
+                  buyerRefundMsat,
+                  refundedUsdMicros: refunded.refundedUsdMicros,
+                  nowMs
+                }),
                 {
                   ingestionSource: "channel1_plugin_clearing_refund",
                   ownerAccountId: accountId,
@@ -811,9 +1153,11 @@ export class PluginClearingService extends Context.Service<
     Effect.gen(function* () {
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
       const explorerLedgerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+      const teamStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
       return PluginClearingService.makeMemory({
         ...(creditLedgerOpt._tag === "Some" ? { creditLedger: creditLedgerOpt.value } : {}),
-        ...(explorerLedgerOpt._tag === "Some" ? { explorerLedger: explorerLedgerOpt.value } : {})
+        ...(explorerLedgerOpt._tag === "Some" ? { explorerLedger: explorerLedgerOpt.value } : {}),
+        ...(teamStoreOpt._tag === "Some" ? { teamProjectStore: teamStoreOpt.value } : {})
       })
     })
   )
@@ -824,53 +1168,29 @@ export class PluginClearingService extends Context.Service<
 
 function mapDomainToRouteError(err: unknown): PluginClearingRouteError {
   if (err instanceof PluginClearingRouteError) return err
-  if (err instanceof PluginWireValidationError) {
-    return new PluginClearingRouteError({
-      status: 400,
-      code: err.reason,
-      message: err.message
-    })
+  if (err instanceof PluginGymAdmissionError) {
+    return new PluginClearingRouteError({ status: 422, code: err.code, message: err.message })
+  }
+  if (err instanceof PluginRoyaltyDagError) {
+    return new PluginClearingRouteError({ status: 400, code: err.code, message: err.message })
+  }
+  if (err instanceof PluginWireValidationError || err instanceof NonConvertibleXpError) {
+    return new PluginClearingRouteError({ status: 400, code: err.reason, message: err.message })
   }
   if (err instanceof ConservationViolationError) {
-    return new PluginClearingRouteError({
-      status: 422,
-      code: err.reason,
-      message: err.message
-    })
-  }
-  if (err instanceof NonConvertibleXpError) {
-    return new PluginClearingRouteError({
-      status: 400,
-      code: err.reason,
-      message: err.message
-    })
+    return new PluginClearingRouteError({ status: 422, code: err.reason, message: err.message })
   }
   if (err instanceof NipMktClearingError) {
-    return new PluginClearingRouteError({
-      status: err.code === "session_sequence_violation" ? 409 : 400,
-      code: err.code,
-      message: err.message
-    })
+    const status = err.code === "session_sequence_violation" ? 409 : 400
+    return new PluginClearingRouteError({ status, code: err.code, message: err.message })
   }
   if (err instanceof AuthorRoyaltySweeperError) {
-    return new PluginClearingRouteError({
-      status: err.code === "receipt_already_swept" ? 409 : 400,
-      code: err.code,
-      message: err.message
-    })
+    const status = err.code === "receipt_already_swept" ? 409 : 400
+    return new PluginClearingRouteError({ status, code: err.code, message: err.message })
   }
   if (err instanceof X402ClearingBrokerError) {
-    const status =
-      err.code === "unknown_receipt_id"
-        ? 404
-        : err.code === "already_refunded"
-          ? 409
-          : 400
-    return new PluginClearingRouteError({
-      status,
-      code: err.code,
-      message: err.message
-    })
+    const status = err.code === "unknown_receipt_id" ? 404 : err.code === "already_refunded" ? 409 : 400
+    return new PluginClearingRouteError({ status, code: err.code, message: err.message })
   }
   return new PluginClearingRouteError({
     status: 400,
@@ -914,52 +1234,59 @@ const decodeGuardedBodyWith = <A, I>(
       })
     }
     const safeText = yield* assertMcpWireJsonSafeEffect(rawText).pipe(
-      Effect.mapError(
-        (wireErr) =>
-          new PluginClearingRouteError({
-            status: 400,
-            code: wireErr.reason,
-            message: wireErr.message
-          })
-      )
+      Effect.mapError((wireErr) => new PluginClearingRouteError({ status: 400, code: wireErr.reason, message: wireErr.message }))
     )
     const parsed = yield* Effect.try({
       try: () => JSON.parse(safeText) as unknown,
-      catch: () =>
-        new PluginClearingRouteError({
-          status: 400,
-          code: "invalid_json",
-          message: "Request body must be valid JSON."
-        })
+      catch: () => new PluginClearingRouteError({ status: 400, code: "invalid_json", message: "Request body must be valid JSON." })
     })
     return yield* Schema.decodeUnknownEffect(schema)(parsed).pipe(
-      Effect.mapError(
-        (decodeErr) =>
-          new PluginClearingRouteError({
-            status: 400,
-            code: "schema_validation_failed",
-            message: decodeErr.message
-          })
-      )
+      Effect.mapError((decodeErr) => new PluginClearingRouteError({ status: 400, code: "schema_validation_failed", message: decodeErr.message }))
     )
   })
 
-const mapClearingHttpError = (
-  err: unknown
-): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+const mapClearingHttpError = (err: unknown): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
   if (err instanceof AuthError) {
     return jsonNoStore({ error: "unauthenticated", message: err.message }, err.status)
   }
   const mapped = mapDomainToRouteError(err)
-  return jsonNoStore(
-    {
-      error: mapped.code,
-      code: mapped.code,
-      message: mapped.message
-    },
-    mapped.status
-  )
+  return jsonNoStore({ error: mapped.code, code: mapped.code, message: mapped.message }, mapped.status)
 }
+
+const invokeCapHttpHandler = (
+  authenticate: (req: HttpServerRequest.HttpServerRequest) => Effect.Effect<{
+    readonly accountId: string
+    readonly email?: string | undefined
+    readonly organizationId?: string | undefined
+  }, AuthError>,
+  clearing: PluginClearingServiceApi,
+  req: HttpServerRequest.HttpServerRequest,
+  rawPluginId: string
+) =>
+  Effect.gen(function* () {
+    const principal = yield* authenticate(req)
+    const raw = yield* decodeGuardedBodyWith(Schema.Unknown, req)
+    const obj = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    const hdrPayment = typeof req.headers["x-payment"] === "string" ? req.headers["x-payment"] : undefined
+    const hdrTeamId = typeof req.headers["x-openagents-team-id"] === "string" ? req.headers["x-openagents-team-id"] : undefined
+    const sim = obj["simulateOutcome"]
+    const res = yield* clearing.invokeVerifiedPluginCapability(principal.accountId, {
+      pluginId: rawPluginId.trim(),
+      payload: obj["payload"] ?? obj,
+      ...(typeof obj["requestDigest"] === "string" ? { requestDigest: obj["requestDigest"] } : {}),
+      ...(hdrPayment ? { paymentHeader: hdrPayment } : {}),
+      ...(typeof obj["paymentPreimageHex"] === "string" ? { paymentPreimageHex: obj["paymentPreimageHex"] } : {}),
+      ...(sim === "served" || sim === "failed_before_answer" || sim === "refunded" ? { simulateOutcome: sim } : {}),
+      ...(Array.isArray(obj["secretValuesToScrub"])
+        ? { secretValuesToScrub: obj["secretValuesToScrub"].filter((x): x is string => typeof x === "string") }
+        : {}),
+      ...(typeof obj["autoSweep"] === "boolean" ? { autoSweep: obj["autoSweep"] } : {}),
+      requestedTeamId: hdrTeamId,
+      email: principal.email,
+      organizationId: principal.organizationId
+    })
+    return yield* jsonNoStore(res, res.ok ? 200 : 502)
+  })
 
 export const PluginClearingRoutes = HttpRouter.addAll(
   Effect.gen(function* () {
@@ -1040,6 +1367,70 @@ export const PluginClearingRoutes = HttpRouter.addAll(
           const body = yield* decodeGuardedBodyWith(NipMktEnvelopeRequestSchema, req)
           const out = yield* clearing.handleNipMktEnvelope(body)
           return yield* jsonNoStore(out, 200)
+        }).pipe(Effect.catch(mapClearingHttpError))
+      ),
+
+      declareRoute(ROUTE_REGISTER_VERIFIED_PLUGIN, (req) =>
+        Effect.gen(function* () {
+          yield* authenticate(req)
+          const raw = yield* decodeGuardedBodyWith(Schema.Unknown, req)
+          const body = raw as RegisterVerifiedGatewayPluginInput
+          const cert = yield* clearing.registerVerifiedGatewayPlugin(body)
+          return yield* jsonNoStore(cert, 201)
+        }).pipe(Effect.catch(mapClearingHttpError))
+      ),
+
+      declareRoute(ROUTE_LIST_VERIFIED_PLUGINS, () =>
+        Effect.gen(function* () {
+          const plugins = yield* clearing.listVerifiedGatewayPlugins()
+          return yield* jsonNoStore({ plugins }, 200)
+        }).pipe(Effect.catch(mapClearingHttpError))
+      ),
+
+      declareRoute(ROUTE_INVOKE_PLUGIN_CAP_SINGLE, (req) =>
+        Effect.gen(function* () {
+          const params = yield* HttpRouter.params
+          return yield* invokeCapHttpHandler(authenticate, clearing, req, decodeURIComponent(params["pluginId"] ?? ""))
+        }).pipe(Effect.catch(mapClearingHttpError))
+      ),
+
+      declareRoute(ROUTE_INVOKE_PLUGIN_CAP_NAMESPACED, (req) =>
+        Effect.gen(function* () {
+          const params = yield* HttpRouter.params
+          const pluginId = `${decodeURIComponent(params["namespace"] ?? "")}/${decodeURIComponent(params["name"] ?? "")}`
+          return yield* invokeCapHttpHandler(authenticate, clearing, req, pluginId)
+        }).pipe(Effect.catch(mapClearingHttpError))
+      ),
+
+      declareRoute(ROUTE_PLUGIN_CONSOLE_COALESCE, (req) =>
+        Effect.gen(function* () {
+          const plugins = yield* clearing.listVerifiedGatewayPlugins()
+          const coalesceApp = CoalesceApp.define({
+            name: "openagents-plugin-console",
+            config: { assetVersion: "v1" },
+            routes: (router) => {
+              router.get("/api/v1/plugins/console", (ctx) =>
+                PluginConsoleCoalescePage.render(ctx, {
+                  ...DEFAULT_PLUGIN_CONSOLE_PROPS,
+                  plugins: [...plugins]
+                })
+              )
+            }
+          })
+          const webHeaders = new Headers()
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") webHeaders.set(k, v)
+          }
+          const url = req.url.startsWith("http") ? req.url : `http://localhost${req.url}`
+          const webRes = yield* Effect.promise(() =>
+            coalesceApp.handle(new Request(url, { method: "GET", headers: webHeaders }))
+          )
+          const textBody = yield* Effect.promise(() => webRes.text())
+          const outHeaders: Record<string, string> = {}
+          webRes.headers.forEach((val, key) => {
+            outHeaders[key] = val
+          })
+          return HttpServerResponse.text(textBody, { status: webRes.status, headers: outHeaders })
         }).pipe(Effect.catch(mapClearingHttpError))
       )
     ]

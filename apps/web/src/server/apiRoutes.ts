@@ -13,14 +13,20 @@ import {
   readSessionId
 } from "./http/apiRouteHelpers.ts"
 import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
+import { CloudAgentRoutes } from "./routes/cloudAgentRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
+import {
+  ManagedToolGatewayRoutes,
+  ManagedToolGatewayService
+} from "./routes/managedToolGatewayRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
+import { CloudAgentService } from "./sandboxCloudAgents.ts"
 export { STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS } from "./routes/stripeSubscriptionWebhooks.ts"
 
 
@@ -305,6 +311,28 @@ const CoreApiRoutes = HttpRouter.addAll(
   })
 ).pipe(Layer.provide(ApiRouteSharedContextLive))
 
+const ManagedToolGatewayFallbackLayer: Layer.Layer<ManagedToolGatewayService> = Layer.effect(
+  ManagedToolGatewayService,
+  Effect.gen(function* () {
+    const existing = yield* Effect.serviceOption(ManagedToolGatewayService)
+    if (existing._tag === "Some") return existing.value
+    return yield* Effect.gen(function* () {
+      return yield* ManagedToolGatewayService
+    }).pipe(Effect.provide(ManagedToolGatewayService.layerFromEnv))
+  })
+)
+
+const CloudAgentFallbackLayer: Layer.Layer<CloudAgentService> = Layer.effect(
+  CloudAgentService,
+  Effect.gen(function* () {
+    const existing = yield* Effect.serviceOption(CloudAgentService)
+    if (existing._tag === "Some") return existing.value
+    return yield* Effect.gen(function* () {
+      return yield* CloudAgentService
+    }).pipe(Effect.provide(CloudAgentService.layerFromEnv))
+  })
+)
+
 export const ApiRoutes = Layer.mergeAll(
   CoreApiRoutes,
   PreviewRoutes,
@@ -315,5 +343,7 @@ export const ApiRoutes = Layer.mergeAll(
   TeamsRoutes,
   DesktopHostRoutes,
   MemoryChatInternalRoutes,
-  TraceRoutes
+  TraceRoutes,
+  ManagedToolGatewayRoutes.pipe(Layer.provide(ManagedToolGatewayFallbackLayer)),
+  CloudAgentRoutes.pipe(Layer.provide(CloudAgentFallbackLayer))
 )

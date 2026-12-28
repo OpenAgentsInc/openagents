@@ -112,7 +112,9 @@ import { ImageGenerationRoutes } from "./routes/imageGenerationRoutes.ts"
 import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
+import { ManagedToolGatewayService } from "./routes/managedToolGatewayRoutes.ts"
 import { PluginClearingRoutes, PluginClearingService } from "./routes/pluginClearingRoutes.ts"
+import { CloudAgentService } from "./sandboxCloudAgents.ts"
 import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
@@ -400,6 +402,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     MeshServiceLive,
     PluginClearingService.layerFromEnv.pipe(Layer.provide(BaseStores)),
+    ManagedToolGatewayService.layerFromEnv.pipe(
+      Layer.provide(Layer.mergeAll(BaseStores, WorkspaceBrowserCdpRunnerLive))
+    ),
+    CloudAgentService.layerFromEnv.pipe(Layer.provide(BaseStores)),
     StatusTelemetryServiceLive.pipe(
       Layer.provideMerge(Layer.mergeAll(BaseStores, MeshServiceLive))
     ),

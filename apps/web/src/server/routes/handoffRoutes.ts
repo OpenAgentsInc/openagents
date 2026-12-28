@@ -24,6 +24,7 @@ import { isProviderHarness, type ProviderHarness } from "@openagentsinc/shared/p
 import { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { ProviderAccountService } from "../ProviderAccountService.ts"
+import { CloudAgentService } from "../sandboxCloudAgents.ts"
 
 const slugifyBranch = (input: string, fallback: string): string =>
   input
@@ -177,6 +178,7 @@ export const makeHandoffRoutes = (opts?: {
       const providerAccountsOpt = yield* Effect.serviceOption(ProviderAccountService)
       const runtimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
       const remoteRuntimeAdapterOpt = yield* Effect.serviceOption(RemoteRuntimeAdapter)
+      const cloudAgentServiceOpt = yield* Effect.serviceOption(CloudAgentService)
 
       const authenticate = (
         req: HttpServerRequest.HttpServerRequest
@@ -251,6 +253,13 @@ export const makeHandoffRoutes = (opts?: {
               body,
               resolveSessionContext(principal, req)
             )
+            if (cloudAgentServiceOpt._tag === "Some") {
+              yield* cloudAgentServiceOpt.value.pauseTriggersForSessionHandoff({
+                accountId: principal.accountId,
+                sessionId,
+                targetSurface: body.target
+              })
+            }
             return jsonResponse(result, 200)
           }).pipe(Effect.catch(mapError))
         ),

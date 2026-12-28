@@ -95,6 +95,7 @@ export const AppRoute = Route.union({
     params: { artifactKey: Schema.String }
   }),
   ExplorerArtifactWildcard: Route.make("/explorer/artifact/*"),
+  Plugins: Route.make("/plugins"),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type

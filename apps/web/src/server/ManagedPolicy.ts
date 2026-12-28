@@ -2,9 +2,11 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import { Data, Context, Effect, Layer, Schema } from "effect"
+import { type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   isBrowserOriginAllowedByManagedPolicy
 } from "@openagentsinc/shared/browser-policy.ts"
+import { type AuthError, type AuthPrincipal } from "./Auth.ts"
 import {
   clampRuntimeModeToPolicy,
   evaluateRuntimePolicy,
@@ -31,16 +33,52 @@ export class ManagedPolicyError extends Data.TaggedError("ManagedPolicyError")<{
   readonly reason: string
   readonly status: 403
   readonly message: string
+  readonly failClosedValue?: unknown
 }> {
-  constructor(source: string, reason: string) {
-    super({ source, reason, status: 403, message: `Managed policy error (${source}): ${reason}` })
+  constructor(source: string, reason: string, failClosedValue?: unknown) {
+    super({
+      source,
+      reason,
+      status: 403,
+      message: `Managed policy error (${source}): ${reason}`,
+      ...(failClosedValue !== undefined ? { failClosedValue } : {})
+    })
   }
+}
+
+export interface ManagedPolicyProfileConfig {
+  readonly profile: string
+  readonly document?: ManagedPolicyDocument | undefined
+  /**
+   * Enterprise fail-closed poison pill (`failClosedValue`).
+   * When set to any non-null, non-false value (or when an unrecognized directive/poison pill
+   * is pushed to fleet instances), policy evaluation refuses to fall open and fails closed (403).
+   */
+  readonly failClosedValue?: unknown
+  readonly instanceAllowlist?: ReadonlyArray<string> | undefined
+}
+
+export interface ManagedPolicySelfPayload {
+  readonly profile: string
+  readonly instanceId: string
+  readonly etag: string
+  readonly failClosed: boolean
+  readonly failClosedValue: null
+  readonly summary: ManagedPolicySummary
+  readonly document: ManagedPolicyDocument | null
 }
 
 export interface ManagedPolicyApi {
   readonly source: string
   readonly document: ManagedPolicyDocument | undefined
   readonly summary: ManagedPolicySummary
+  readonly registerProfile: (
+    config: ManagedPolicyProfileConfig
+  ) => Effect.Effect<void, ManagedPolicyError>
+  readonly resolveSelfProfile: (input: {
+    readonly profile: string
+    readonly instanceId: string
+  }) => Effect.Effect<ManagedPolicySelfPayload, ManagedPolicyError>
   readonly clampRuntimeMode: (requested: ManagedRuntimeMode) => ManagedRuntimeMode
   readonly isRuntimeModeAllowed: (requested: ManagedRuntimeMode) => boolean
   readonly isBypassAllowed: () => boolean
@@ -216,10 +254,113 @@ export const buildManagedPolicyApi = (
   const isRuntimeAllowed = (runtimeSpec: ManagedRuntimePolicySpec): boolean =>
     isRuntimeAllowedByPolicy(summary, runtimeSpec)
 
+  const profiles = new Map<string, {
+    readonly profile: string
+    readonly api: ManagedPolicyApi | null
+    readonly failClosedValue: unknown
+    readonly instanceAllowlist: ReadonlySet<string> | null
+  }>()
+
+  const computeProfileEtag = (profile: string, summaryVal: ManagedPolicySummary): string => {
+    const hash = createHash("sha256")
+      .update(JSON.stringify({ profile, summary: summaryVal }))
+      .digest("hex")
+      .slice(0, 24)
+    return `"sha256-${hash}"`
+  }
+
   return {
     source,
     document,
     summary,
+    registerProfile: (cfg) =>
+      Effect.gen(function*() {
+        const cleanProfile = cfg.profile.trim().toLowerCase()
+        if (!/^[a-z0-9._-]{1,64}$/.test(cleanProfile)) {
+          return yield* Effect.fail(
+            new ManagedPolicyError(`profile:${cfg.profile}`, "Invalid policy profile name.")
+          )
+        }
+        const validatedDoc =
+          cfg.document !== undefined
+            ? yield* validateManagedPolicyDocument(`profile:${cleanProfile}`, cfg.document)
+            : undefined
+        const subApi =
+          validatedDoc !== undefined
+            ? buildManagedPolicyApi(`profile:${cleanProfile}`, validatedDoc)
+            : null
+        const allowSet =
+          cfg.instanceAllowlist && cfg.instanceAllowlist.length > 0
+            ? new Set(cfg.instanceAllowlist.map((id) => id.trim()).filter(Boolean))
+            : null
+        profiles.set(cleanProfile, {
+          profile: cleanProfile,
+          api: subApi,
+          failClosedValue: cfg.failClosedValue,
+          instanceAllowlist: allowSet
+        })
+      }),
+    resolveSelfProfile: ({ profile, instanceId }) =>
+      Effect.gen(function*() {
+        const cleanProfile = (profile.trim() || "default").toLowerCase()
+        if (!/^[a-z0-9._-]{1,64}$/.test(cleanProfile)) {
+          return yield* Effect.fail(
+            new ManagedPolicyError(source, `Invalid policy profile "${profile}".`)
+          )
+        }
+        const registered = profiles.get(cleanProfile)
+        if (registered) {
+          if (registered.instanceAllowlist && !registered.instanceAllowlist.has(instanceId)) {
+            return yield* Effect.fail(
+              new ManagedPolicyError(
+                `profile:${cleanProfile}`,
+                `Instance '${instanceId}' is not authorized for policy profile '${cleanProfile}'.`
+              )
+            )
+          }
+          if (
+            registered.failClosedValue !== undefined &&
+            registered.failClosedValue !== null &&
+            registered.failClosedValue !== false
+          ) {
+            return yield* Effect.fail(
+              new ManagedPolicyError(
+                `profile:${cleanProfile}`,
+                `Policy poison pill triggered (failClosedValue=${JSON.stringify(registered.failClosedValue)}).`,
+                registered.failClosedValue
+              )
+            )
+          }
+          const targetSummary = registered.api?.summary ?? summary
+          const targetDoc = registered.api?.document ?? document ?? null
+          return {
+            profile: cleanProfile,
+            instanceId,
+            etag: computeProfileEtag(cleanProfile, targetSummary),
+            failClosed: true,
+            failClosedValue: null,
+            summary: targetSummary,
+            document: targetDoc
+          }
+        }
+        if (cleanProfile !== "default") {
+          return yield* Effect.fail(
+            new ManagedPolicyError(
+              source,
+              `Unknown enterprise policy profile '${cleanProfile}'; failing closed.`
+            )
+          )
+        }
+        return {
+          profile: "default",
+          instanceId,
+          etag: computeProfileEtag("default", summary),
+          failClosed: true,
+          failClosedValue: null,
+          summary,
+          document: document ?? null
+        }
+      }),
     clampRuntimeMode: (requested) => clampRuntimeModeToPolicy(requested, summary.maxRuntimeMode),
     isRuntimeModeAllowed: (requested) =>
       isRuntimeModeAllowedByPolicy(requested, summary.maxRuntimeMode),
@@ -497,3 +638,144 @@ export class ManagedPolicy extends Context.Service<ManagedPolicy, ManagedPolicyA
     loadManagedPolicyFromEnv(process.env)
   )
 }
+
+const INSTANCE_ID_RE = /^[a-zA-Z0-9._:-]{3,128}$/
+
+const POLICY_AUTH_ERROR_HEADERS = {
+  "cache-control": "private, no-store",
+  "x-content-type-options": "nosniff"
+} as const
+
+export const ifNoneMatchMatchesEtag = (
+  ifNoneMatchHeader: string | undefined,
+  etag: string
+): boolean => {
+  if (!ifNoneMatchHeader) return false
+  const trimmed = ifNoneMatchHeader.trim()
+  if (trimmed === "*") return true
+  const normalize = (tag: string): string => tag.trim().replace(/^W\//i, "")
+  const expected = normalize(etag)
+  return trimmed
+    .split(",")
+    .map(normalize)
+    .some((candidate) => candidate === expected)
+}
+
+/**
+ * Serves `GET /api/v1/policy/self?profile=<name>`:
+ *   - Strict no-redirect Bearer credential verification (rejects cookie-only/redirect flows with 401 JSON).
+ *   - Requires `X-Psionic-Instance-Id` header.
+ *   - Enforces `failClosedValue` poison pills (`403 policy_poison_pill`).
+ *   - Supports `ETag` + `If-None-Match` -> `304 Not Modified`.
+ */
+export const serveManagedPolicySelfHttp = (input: {
+  readonly req: HttpServerRequest.HttpServerRequest
+  readonly resolveHeaders: (
+    headers: Readonly<Record<string, string | undefined>>,
+    method: string,
+    url?: string
+  ) => Effect.Effect<AuthPrincipal, AuthError>
+  readonly policy: ManagedPolicyApi
+}): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function*() {
+    const rawAuthHeader = input.req.headers["authorization"]
+    const authStr = Array.isArray(rawAuthHeader) ? rawAuthHeader[0] : rawAuthHeader
+    if (!authStr || !/^bearer\s+\S+/i.test(authStr.trim())) {
+      return yield* HttpServerResponse.json(
+        {
+          error: "missing_bearer_token",
+          code: "missing_bearer_token",
+          failClosed: true,
+          message: "GET /api/v1/policy/self requires an explicit Authorization: Bearer instance credential (redirects disabled)."
+        },
+        { status: 401, headers: POLICY_AUTH_ERROR_HEADERS }
+      ).pipe(Effect.orDie)
+    }
+
+    const rawInstanceId = input.req.headers["x-psionic-instance-id"]
+    const instanceId = (Array.isArray(rawInstanceId) ? rawInstanceId[0] : rawInstanceId)?.trim() ?? ""
+    if (!INSTANCE_ID_RE.test(instanceId)) {
+      return yield* HttpServerResponse.json(
+        {
+          error: "invalid_instance_id",
+          code: "invalid_instance_id",
+          failClosed: true,
+          message: "Valid X-Psionic-Instance-Id header (3..128 chars) is required."
+        },
+        { status: 400, headers: POLICY_AUTH_ERROR_HEADERS }
+      ).pipe(Effect.orDie)
+    }
+
+    const bearerOnlyHeaders: Record<string, string | undefined> = {}
+    for (const [k, v] of Object.entries(input.req.headers)) {
+      const lower = k.toLowerCase()
+      if (lower === "cookie") continue
+      bearerOnlyHeaders[lower] = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : undefined
+    }
+    const authRes = yield* input
+      .resolveHeaders(bearerOnlyHeaders, input.req.method, input.req.url)
+      .pipe(Effect.result)
+    if (authRes._tag === "Failure" || authRes.success.authMethod !== "bearer") {
+      return yield* HttpServerResponse.json(
+        {
+          error: "invalid_bearer_token",
+          code: "invalid_bearer_token",
+          failClosed: true,
+          message: "Instance Bearer credential rejected."
+        },
+        { status: 401, headers: POLICY_AUTH_ERROR_HEADERS }
+      ).pipe(Effect.orDie)
+    }
+
+    const parsedUrl = new URL(input.req.url, "http://localhost")
+    const requestedProfile = parsedUrl.searchParams.get("profile") ?? "default"
+    const poisonParam = parsedUrl.searchParams.get("failClosedValue")
+    if (poisonParam !== null && poisonParam.trim().length > 0 && poisonParam !== "false") {
+      return yield* HttpServerResponse.json(
+        {
+          error: "policy_poison_pill",
+          code: "policy_poison_pill",
+          failClosed: true,
+          failClosedValue: poisonParam,
+          message: "Policy poison pill failClosedValue triggered; refusing to fall open."
+        },
+        { status: 403, headers: POLICY_AUTH_ERROR_HEADERS }
+      ).pipe(Effect.orDie)
+    }
+
+    const evalRes = yield* input.policy
+      .resolveSelfProfile({ profile: requestedProfile, instanceId })
+      .pipe(Effect.result)
+    if (evalRes._tag === "Failure") {
+      const err = evalRes.failure
+      const isPoison = err.reason.includes("poison pill") || err.failClosedValue !== undefined
+      return yield* HttpServerResponse.json(
+        {
+          error: isPoison ? "policy_poison_pill" : "policy_locked",
+          code: isPoison ? "policy_poison_pill" : "policy_locked",
+          failClosed: true,
+          ...(err.failClosedValue !== undefined ? { failClosedValue: err.failClosedValue } : {}),
+          message: err.message
+        },
+        { status: 403, headers: POLICY_AUTH_ERROR_HEADERS }
+      ).pipe(Effect.orDie)
+    }
+
+    const payload = evalRes.success
+    const cacheHeaders = {
+      etag: payload.etag,
+      "cache-control": "private, max-age=0, must-revalidate",
+      vary: "Authorization, X-Psionic-Instance-Id",
+      "x-content-type-options": "nosniff"
+    }
+    const rawIfNoneMatch = input.req.headers["if-none-match"]
+    const ifNoneMatch = Array.isArray(rawIfNoneMatch) ? rawIfNoneMatch.join(", ") : rawIfNoneMatch
+    if (ifNoneMatchMatchesEtag(ifNoneMatch, payload.etag)) {
+      return HttpServerResponse.empty({ status: 304, headers: cacheHeaders })
+    }
+
+    return yield* HttpServerResponse.json(payload, {
+      status: 200,
+      headers: cacheHeaders
+    }).pipe(Effect.orDie)
+  })

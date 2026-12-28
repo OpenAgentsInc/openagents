@@ -30,6 +30,8 @@ import {
   resolveEffuseDbFromEnvOrContext
 } from "./domains/d7-d8-agents-vaults-ops/dbRuntime.ts"
 
+export const PSIONIC_CLOUD_AGENT_DAEMON_IMAGE = "psionic/daemon-server:latest" as const
+
 export class EnvironmentStoreError extends Data.TaggedError("EnvironmentStoreError")<{
   readonly status: number
   readonly message: string

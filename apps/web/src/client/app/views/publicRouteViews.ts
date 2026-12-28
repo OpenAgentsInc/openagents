@@ -15,6 +15,7 @@ import { PsionicCodeMinimalPage, PsionicCodePage } from "../../pages/PsionicCode
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
 import { PlaygroundPage } from "../../pages/PlaygroundPage.ts"
+import { PluginConsolePage } from "../../pages/PluginConsolePage.ts"
 import {
   PublicProjectDetailPage,
   PublicProjectsDirectoryPage,
@@ -271,6 +272,12 @@ export const renderPublicRouteIfMatched = <Msg>(
         })
       )
     }
+
+    case "Plugins":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(PluginConsolePage(h, { key: "plugin-console", props: {} }))
 
     default:
       return null

@@ -1,19 +1,7 @@
 /**
  * Stage 6 (`PLG-06`, `#14933`) — Cycle-Safe Transitive `dependencies[]` Royalty Fan-Out,
- * Sub-Satoshi Carry-Over Ledger & Coax-Exact Idempotent Payout Sweeper.
- *
- * Enforces (`SPEC.md` §2.7, `author-royalty-wire.coax`, `capability-payout-v1.json`):
- *   1. Topological cycle-safe BFS/DAG fan-out of `dep_msat` across direct & upstream transitive
- *      `dependencies[]` (including ATIF trace contributors) using `BigInt` Hamilton largest-remainder
- *      integer rounding so `sum(dependencyLegsMsat) === dep_msat` (`0` msat dust loss).
- *   2. Zero royalty accrual on `"refunded"` or `"failed_before_answer"` receipts.
- *   3. Sub-satoshi carry-over per `author_pubkey`: settles `amount_sat = Math.floor(accrued_msat / 1000)`
- *      only when `amount_sat >= 1` and carries `held_after_msat = accrued_msat % 1000` forward.
- *   4. Exact 11-key RFC 8785 JCS parity with `vendor/psionic/psionic/lib/peer/author-royalty-wire.coax`
- *      (`leg: "author"`) + 10-key `openagents.capability.payout.v1` idempotent by `(receipts_digest, author_pubkey)`
- *      (`0` double-payouts on retries).
- *   5. `real_bitcoin_moved === true` permitted ONLY when `settled_at > 0` AND `settlement_commitment`
- *      is a verified non-zero 64-hex preimage/txid (`settled_at === 0 && settlement_commitment === ""` otherwise).
+ * Sub-Satoshi Carry-Over Ledger & Coax-Exact Idempotent Payout Sweeper (`author-royalty-wire.coax`).
+ * Companion 3-hop + `ATIF` `kind:3198` Hamilton DAG & Psionic Gym gate live in `pluginRoyaltyDag.ts`.
  */
 import { type ModularModuleClass } from "@openagentsinc/shared/modular-span-bridge.ts"
 import {
@@ -790,6 +778,51 @@ export class AuthorRoyaltySweeper {
       authorDeltasMsat: deltas,
       transitiveFanOut: fanOut
     }
+  }
+
+  /**
+   * Accrues a pre-planned multi-hop DAG split (`pluginRoyaltyDag.ts`) against a verified
+   * `CapabilityReceiptV1` while enforcing `sum(msatByAuthorPubkey) + platform_msat === price_msat`.
+   */
+  accruePlannedReceiptAllocations(input: {
+    readonly receipt: CapabilityReceiptV1
+    readonly msatByAuthorPubkey: ReadonlyMap<string, number>
+  }): { readonly receiptDigest: string; readonly duplicate: boolean } {
+    const validated = validateCapabilityReceiptV1(input.receipt)
+    const receiptDigest = sha256HexJcs(validated)
+    if (validated.outcome !== "served") return { receiptDigest, duplicate: false }
+    if (this.ingestedReceiptDigests.has(receiptDigest) || this.accruedReceiptsByKey.has(validated.receipt_id)) {
+      return { receiptDigest, duplicate: true }
+    }
+    let totalPayees = 0
+    for (const val of input.msatByAuthorPubkey.values()) totalPayees += val
+    if (totalPayees + validated.platform_msat !== validated.price_msat) {
+      throw new ConservationViolationError({
+        reason: "sweeper_conservation_violation",
+        priceMsat: validated.price_msat,
+        computedMsat: totalPayees + validated.platform_msat,
+        message: "Planned DAG split failed conservation inside AuthorRoyaltySweeper."
+      })
+    }
+    this.ingestedReceiptDigests.add(receiptDigest)
+    const deltas = new Map<string, number>()
+    for (const [pubkey, deltaMsat] of input.msatByAuthorPubkey.entries()) {
+      if (deltaMsat <= 0) continue
+      const cleanPub = pubkey.trim().toLowerCase()
+      deltas.set(cleanPub, (deltas.get(cleanPub) ?? 0) + deltaMsat)
+      let bucket = this.authorBuckets.get(cleanPub)
+      if (!bucket) {
+        bucket = { accruedMsat: 0, pendingReceiptDigests: new Set(), latestSettledAt: validated.settled_at }
+        this.authorBuckets.set(cleanPub, bucket)
+      }
+      bucket.accruedMsat += deltaMsat
+      bucket.pendingReceiptDigests.add(receiptDigest)
+      if (validated.settled_at > bucket.latestSettledAt) bucket.latestSettledAt = validated.settled_at
+    }
+    const record: AccruedReceiptRecord = { receiptId: validated.receipt_id, receiptDigest, authorDeltasMsat: new Map(deltas), reversed: false }
+    this.accruedReceiptsByKey.set(validated.receipt_id, record)
+    this.accruedReceiptsByKey.set(receiptDigest, record)
+    return { receiptDigest, duplicate: false }
   }
 
   /**

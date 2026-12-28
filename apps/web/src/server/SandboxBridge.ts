@@ -95,6 +95,14 @@ import { WorkspaceError } from "./WorkspaceService.ts"
 
 export type WorkerBackendMode = "remote_sandbox" | "local_worker" | "unattached"
 
+export const isPsionicBackgroundNoWakeHeader = (
+  headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
+): boolean => {
+  const raw = headers["x-psionic-background"] ?? headers["X-Psionic-Background"]
+  const val = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase()
+  return val === "1" || val === "true"
+}
+
 export class SandboxBridgeError extends Data.TaggedError("SandboxBridgeError")<{
   readonly status: number
   readonly message: string

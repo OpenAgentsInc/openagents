@@ -884,12 +884,45 @@ export const PLUGIN_CLEARING_ROUTE_AUTH_SPECS = {
     path: "/api/v1/plugins/clearing/mkt/envelope",
     authScope: "authenticated",
     summary: "Validate, append, or unlock an encrypted NIP-MKT kind 3188 commercial capability envelope"
+  },
+  registerVerifiedPlugin: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/register",
+    authScope: "authenticated",
+    summary: "Register a Psionic-Gym-verified community plugin on the 70/20/10 clearing gateway"
+  },
+  listVerifiedPlugins: {
+    method: "GET",
+    path: "/api/v1/tools/cap",
+    authScope: "public",
+    summary: "List Psionic-Gym-verified community plugins registered on the Tool Gateway"
+  },
+  invokePluginCapSingle: {
+    method: "POST",
+    path: "/api/v1/tools/cap/:pluginId",
+    authScope: "authenticated",
+    summary: "Invoke a verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement"
+  },
+  invokePluginCapNamespaced: {
+    method: "POST",
+    path: "/api/v1/tools/cap/:namespace/:name",
+    authScope: "authenticated",
+    summary: "Invoke a namespaced verified community plugin with USD hold or NIP-X402 preimage and 70/20/10 DAG settlement"
+  },
+  pluginConsoleCoalesce: {
+    method: "GET",
+    path: "/api/v1/plugins/console",
+    authScope: "public",
+    summary: "Render the React-free CoalescePage Plugin Console SSR and X-Coalesce JSON visit envelope"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
 export const PLUGIN_CLEARING_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   PLUGIN_CLEARING_ROUTE_AUTH_SPECS
 )
+
+export const PLUGIN_CLEARING_ALL_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> =
+  PLUGIN_CLEARING_ROUTE_SPECS
 
 /**
  * Registered static authorization policy for slim `/api/projects*` CRUD & telemetry updates
@@ -1273,6 +1306,57 @@ export const STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_SPECS: ReadonlyArray<DeclaredRout
   Object.values(STRIPE_SUBSCRIPTION_WEBHOOK_ROUTE_AUTH_SPECS)
 
 /**
+ * Registered static authorization policy for Managed Tool Gateway (`/api/v1/tools/*`),
+ * Zero-Plaintext OAuth Connectors (`/api/v1/connectors*`) & Enterprise Policy (`GET /api/v1/policy/self`, `#15124`).
+ */
+export const MANAGED_TOOL_GATEWAY_ROUTE_AUTH_SPECS = {
+  searchFast: { method: "POST", path: "/api/v1/tools/search/fast", authScope: "authenticated", summary: "Free fast web search for all signed-in tiers with fair per-account rate limiting" },
+  scrape: { method: "POST", path: "/api/v1/tools/scrape", authScope: "authenticated", summary: "Metered SSRF-safe web extraction returning structured markdown" },
+  mediaImage: { method: "POST", path: "/api/v1/tools/media/image", authScope: "authenticated", summary: "Metered managed image generation via OpenAgents Cloud" },
+  mediaVideo: { method: "POST", path: "/api/v1/tools/media/video", authScope: "authenticated", summary: "Metered managed video generation via OpenAgents Cloud" },
+  audioStt: { method: "POST", path: "/api/v1/tools/audio/stt", authScope: "authenticated", summary: "Metered managed speech-to-text transcription" },
+  audioTts: { method: "POST", path: "/api/v1/tools/audio/tts", authScope: "authenticated", summary: "Metered managed text-to-speech synthesis" },
+  audioLive: { method: "POST", path: "/api/v1/tools/audio/live", authScope: "authenticated", summary: "Metered co-located live voice gateway session bootstrap" },
+  browserCreate: { method: "POST", path: "/api/v1/tools/browser/sessions", authScope: "authenticated", summary: "Open an isolated managed headless browser session" },
+  browserAction: { method: "POST", path: "/api/v1/tools/browser/sessions/:id/action", authScope: "authenticated", summary: "Execute a DOM/navigation action inside an isolated headless browser session" },
+  browserClose: { method: "POST", path: "/api/v1/tools/browser/sessions/:id/close", authScope: "authenticated", summary: "Close an isolated headless browser session and discard ephemeral context" },
+  sandboxExec: { method: "POST", path: "/api/v1/tools/sandboxes/exec", authScope: "authenticated", summary: "Execute a stateless sandboxed command with x-idempotency-key and zero host credential mounts" },
+  sandboxCreate: { method: "POST", path: "/api/v1/tools/sandboxes/sessions", authScope: "authenticated", summary: "Create a persistent-CWD sandbox session with zero host credential mounts" },
+  sandboxSessionExec: { method: "POST", path: "/api/v1/tools/sandboxes/sessions/:id/exec", authScope: "authenticated", summary: "Execute a command inside a sandbox session preserving server-tracked CWD and idempotency" },
+  sandboxTerminate: { method: "POST", path: "/api/v1/tools/sandboxes/sessions/:id/terminate", authScope: "authenticated", summary: "Capture workspace snapshot-before-terminate and tear down a sandbox session" },
+  connectorsList: { method: "GET", path: "/api/v1/connectors", authScope: "authenticated", summary: "List managed OAuth/API connector metadata with ETag/304 and zero raw secrets" },
+  connectorsCreate: { method: "POST", path: "/api/v1/connectors", authScope: "authenticated", summary: "Create a ProviderVaultCrypto-encrypted connector bound to LastHopCredentialProxy" },
+  connectorsGet: { method: "GET", path: "/api/v1/connectors/:id", authScope: "authenticated", summary: "Fetch single connector metadata with ETag/304 and zero raw secrets" },
+  connectorsPatch: { method: "PATCH", path: "/api/v1/connectors/:id", authScope: "authenticated", summary: "Update or rotate a managed connector credential without exposing raw tokens" },
+  connectorsDelete: { method: "DELETE", path: "/api/v1/connectors/:id", authScope: "authenticated", summary: "Revoke and delete a managed connector and evict its LastHopCredentialProxy handle" },
+  policySelf: { method: "GET", path: "/api/v1/policy/self", authScope: "authenticated", summary: "Fetch Enterprise Managed Policy with X-Psionic-Instance-Id, ETag/304, no-redirect auth, and failClosedValue poison pills" }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const MANAGED_TOOL_GATEWAY_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> =
+  Object.values(MANAGED_TOOL_GATEWAY_ROUTE_AUTH_SPECS)
+
+/**
+ * Registered static authorization policy for Persistent Scale-to-Zero Cloud Agents (`/api/v1/cloud-agents*`)
+ * & RFC 8693 Host-Scoped Audience Token Exchange (`POST /api/v1/auth/token-exchange`, `#15124`).
+ */
+export const CLOUD_AGENT_ROUTE_AUTH_SPECS = {
+  listAgents: { method: "GET", path: "/api/v1/cloud-agents", authScope: "authenticated", summary: "List persistent scale-to-zero Cloud Agents without waking sleeping containers on x-psionic-background: 1" },
+  eligibility: { method: "GET", path: "/api/v1/cloud-agents/eligibility", authScope: "authenticated", summary: "Check persistent Cloud Agent plan eligibility (Plus=1 4G/25G, Super=2 4G/100G, Ultra=4 8G/100G)" },
+  createAgent: { method: "POST", path: "/api/v1/cloud-agents", authScope: "authenticated", summary: "Provision an idempotent persistent scale-to-zero Cloud Agent volume and PsionicDaemonServer image" },
+  getAgent: { method: "GET", path: "/api/v1/cloud-agents/:id", authScope: "authenticated", summary: "Inspect a single persistent Cloud Agent enforcing RFC 8693 host:<agentId> audience scoping" },
+  startAgent: { method: "POST", path: "/api/v1/cloud-agents/:id/start", authScope: "authenticated", summary: "Wake a sleeping Cloud Agent (202 waking -> 200 running; x-psionic-background: 1 never wakes)" },
+  sleepAgent: { method: "POST", path: "/api/v1/cloud-agents/:id/sleep", authScope: "authenticated", summary: "Scale an active Cloud Agent back to zero ($0 idle compute) while retaining its persistent volume" },
+  registerTrigger: { method: "POST", path: "/api/v1/cloud-agents/:id/triggers", authScope: "authenticated", summary: "Register a scheduled cron routine with zero-token gateCommand pre-check on a Cloud Agent" },
+  dispatchTrigger: { method: "POST", path: "/api/v1/cloud-agents/:id/triggers/dispatch", authScope: "authenticated", summary: "Dispatch an idempotent scheduled cron tick enforcing zero-token gateCommand before waking LLM" },
+  handoffAgent: { method: "POST", path: "/api/v1/cloud-agents/:id/handoff", authScope: "authenticated", summary: "Execute OA3E v3 CloudMirror + git-patch bidirectional handoff while pausing source cron/bot triggers" },
+  tokenExchange: { method: "POST", path: "/api/v1/auth/token-exchange", authScope: "authenticated", summary: "RFC 8693 OAuth 2.0 Token Exchange minting short-lived host:<agentId> audience passes (~60s refresh skew)" }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const CLOUD_AGENT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  CLOUD_AGENT_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1280,6 +1364,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "agentSelfRegistrationRoutes",
   "authWorkosRoutes",
   "browserSessionRoutes",
+  "cloudAgentRoutes",
   "cloudMirrorRoutes",
   "composerRoutes",
   "conversationSyncRoutes",
@@ -1299,6 +1384,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "handoffRoutes",
   "imageGenerationRoutes",
   "inferenceRoutes",
+  "managedToolGatewayRoutes",
   "memoryChatInternalRoutes",
   "meshRoutes",
   "nostrIdentityRoutes",

@@ -24,7 +24,7 @@ import {
   parseDesktopHostTelemetry,
   type DesktopHostPresence
 } from "@openagentsinc/shared/desktop-host.ts"
-import { GEMINI_DECISIONS_MODEL, GEMINI_DECISIONS_URL } from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import { GEMINI_DECISIONS_MODEL } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import {
   classifyEpisode289CapabilityRoute,
   EPISODE_289_ROUTE_DESCRIPTORS,
@@ -721,15 +721,21 @@ const makeHttpDoorAdapter = (
         const timer = setTimeout(() => controller.abort(), timeoutMs)
         try {
           if (door === "gemini-decision-1") {
-            const key = (env["OA_GEMINI_DECISIONS_KEY"] ?? env["GEMINI_API_KEY"] ?? "").trim()
+            const key = (env["OPENAGENTS_API_KEY"] ?? env["OA_GEMINI_DECISIONS_KEY"] ?? "").trim()
             if (!key) {
-              throw { reason: "no_gemini_key", final: false } satisfies SystemOneDoorFailure
+              throw { reason: "no_openagents_decisions_key", final: false } satisfies SystemOneDoorFailure
             }
-            const res = await fetchImpl(GEMINI_DECISIONS_URL, {
+            const apiBase = (
+              env["OPENAGENTS_API_ORIGIN"] ?? "https://openagents.com/api/v1"
+            ).replace(/\/+$/, "")
+            const decisionsUrl = apiBase.endsWith("/api/v1")
+              ? `${apiBase}/decisions`
+              : `${apiBase}/api/v1/decisions`
+            const res = await fetchImpl(decisionsUrl, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                "x-goog-api-key": key
+                authorization: `Bearer ${key}`
               },
               body: JSON.stringify({
                 model: GEMINI_DECISIONS_MODEL,
@@ -1299,8 +1305,9 @@ export class OpenAgentsCloudRouter extends Context.Service<
     Effect.gen(function*() {
       const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const routerConfig = yield* Config.all({
+        OPENAGENTS_API_ORIGIN: Config.option(Config.String("OPENAGENTS_API_ORIGIN")),
+        OPENAGENTS_API_KEY: Config.option(Config.String("OPENAGENTS_API_KEY")),
         OA_GEMINI_DECISIONS_KEY: Config.option(Config.String("OA_GEMINI_DECISIONS_KEY")),
-        GEMINI_API_KEY: Config.option(Config.String("GEMINI_API_KEY")),
         PSIONIC_SYSTEMONE_URL: Config.option(Config.String("PSIONIC_SYSTEMONE_URL")),
         OA_ELEPHANT_URL: Config.option(Config.String("OA_ELEPHANT_URL")),
         CODER_ROUTE_REMOTE: Config.option(Config.String("CODER_ROUTE_REMOTE")),
@@ -1309,8 +1316,9 @@ export class OpenAgentsCloudRouter extends Context.Service<
         OA_MAMMOTH_URL: Config.option(Config.String("OA_MAMMOTH_URL"))
       }).pipe(
         Effect.orElseSucceed(() => ({
+          OPENAGENTS_API_ORIGIN: Option.none<string>(),
+          OPENAGENTS_API_KEY: Option.none<string>(),
           OA_GEMINI_DECISIONS_KEY: Option.none<string>(),
-          GEMINI_API_KEY: Option.none<string>(),
           PSIONIC_SYSTEMONE_URL: Option.none<string>(),
           OA_ELEPHANT_URL: Option.none<string>(),
           CODER_ROUTE_REMOTE: Option.none<string>(),
@@ -1320,8 +1328,9 @@ export class OpenAgentsCloudRouter extends Context.Service<
         }))
       )
       const env: Record<string, string | undefined> = {
+        OPENAGENTS_API_ORIGIN: Option.getOrUndefined(routerConfig.OPENAGENTS_API_ORIGIN),
+        OPENAGENTS_API_KEY: Option.getOrUndefined(routerConfig.OPENAGENTS_API_KEY),
         OA_GEMINI_DECISIONS_KEY: Option.getOrUndefined(routerConfig.OA_GEMINI_DECISIONS_KEY),
-        GEMINI_API_KEY: Option.getOrUndefined(routerConfig.GEMINI_API_KEY),
         PSIONIC_SYSTEMONE_URL: Option.getOrUndefined(routerConfig.PSIONIC_SYSTEMONE_URL),
         OA_ELEPHANT_URL: Option.getOrUndefined(routerConfig.OA_ELEPHANT_URL),
         CODER_ROUTE_REMOTE: Option.getOrUndefined(routerConfig.CODER_ROUTE_REMOTE),
