@@ -826,6 +826,57 @@ fo_emit_minimal_chat :: (
           }
           g_end = g_end + 1;
         }
+        // Pure single-thought group (0 tools): render ONE clean header (never duplicate "Thinking" twice!)
+        if g_tools == 0 && g_thoughts == 1 {
+          rm := st[0].msgs[g_start];
+          is_run := (rm.flags & 1) != 0;
+          is_exp := (rm.flags & 2) != 0;
+          hdr_h: f32 = UI3D_TREE_HEADER_PT;
+          hdr_hov := st[0].hovered_kind == UI3D_HIT_APP_MSG_TOGGLE && st[0].hovered_index == cast(s32)g_start;
+          text_x := col.col_x + 24.0;
+          vp_w := max_f32(120.0, col.col_w - 24.0);
+          t_lines := fo_count_wrapped_lines(st, UI3D_STYLE_SANS_SMALL, vp_w - 8.0, rm.text_off, rm.text_len, 24);
+          tv := cui3d_activity_thought_viewport(t_lines, ifx is_run then 1 else 0, ifx is_exp then 1.0 else 0.0);
+          show_vp := tv.x > 0.5;
+          total_single_h := hdr_h + (ifx show_vp then (tv.x + 6.0) else 0.0);
+
+          if cur_y + total_single_h >= stream_top - 24.0 && cur_y <= stream_bot + 24.0 {
+            if is_run {
+              _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+                rect = v4(col.col_x, cur_y + 5.0, UI3D_TREE_LOADER_PT, UI3D_TREE_LOADER_PT),
+                clip_rect = stream_clip, fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
+                params = v4(0.0, 0.0, 0.0, 13.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+              });
+            } else {
+              chev_ang: f32 = ifx is_exp then (UI3D_PI * 0.5) else 0.0;
+              _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+                rect = v4(col.col_x + 2.0, cur_y + 7.0, 12.0, 12.0),
+                clip_rect = stream_clip, fill_color = v4(0.0, 0.0, 0.0, 0.0),
+                accent_color = ifx hdr_hov then pal.accent_bright else pal.accent,
+                params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CHEVRON, chev_ang, 0.0, 0.0)
+              });
+            }
+            th_lbl := ifx is_run then "Thinking" else "Thought";
+            fo_emit_str(cur, runs, utf8_buf, text_x, cur_y + 17.0, stream_clip, ifx hdr_hov then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, th_lbl);
+            fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x, cur_y, col.col_w, hdr_h), UI3D_HIT_APP_MSG_TOGGLE, cast(s32)g_start, cast(u64)(1300 + g_start), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, th_lbl);
+
+            if show_vp {
+              vp_top := cur_y + hdr_h + 2.0;
+              _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+                rect = v4(text_x - 6.0, vp_top + 1.0, vp_w + 6.0, max_f32(1.0, tv.x - 2.0)), clip_rect = stream_clip,
+                fill_color = ui3d_with_alpha(pal.well_sunken, 0.72), accent_color = ui3d_with_alpha(pal.border, 0.75),
+                params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+              });
+              th_clip := v4(max_f32(stream_clip.x, text_x - 2.0), max_f32(stream_clip.y, vp_top + 1.0), min_f32(stream_clip.z, col.col_x + col.col_w - 8.0), min_f32(stream_clip.w, vp_top + tv.x - 1.0));
+              _ := fo_emit_wrapped_text(st, cur, runs, utf8_buf, text_x, vp_top + UI3D_TREE_THOUGHT_PAD_Y_PT, vp_w - 8.0, UI3D_TREE_THOUGHT_LINE_H_PT, th_clip, ui3d_with_alpha(pal.text_secondary, 0.90), UI3D_STYLE_SANS_SMALL, rm.text_off, rm.text_len, 15);
+            }
+          }
+          cur_y = cur_y + total_single_h + 10.0;
+          total_h = total_h + total_single_h + 10.0;
+          mi = g_end;
+          continue;
+        }
+
         // Group is open unless user collapsed it (flags & 8)
         g_open := (st[0].msgs[g_start].flags & 8) == 0;
         hdr_h: f32 = UI3D_TREE_HEADER_PT;
