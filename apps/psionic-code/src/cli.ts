@@ -1386,8 +1386,26 @@ function buildCliEffect(
       state.code = 2
       return
     }
-    const normalizedRaw = state.profiler.measureSync("parse-args", () => normalizeCliArgv(argv))
-    const normalized = normalizedRaw[0] === "models" && normalizedRaw[1] === "quickstart" ? ["models", "install", "quickstart", ...normalizedRaw.slice(2)] : normalizedRaw
+    const hasNoDaemonFlag = argv.includes("--no-daemon")
+    if (hasNoDaemonFlag) {
+      process.env["PSIONIC_NO_DAEMON"] = "1"
+    }
+    const daemonAdjustedArgv = hasNoDaemonFlag
+      ? argv.filter((tok) => tok !== "--no-daemon")
+      : argv
+    const normalizedRaw = state.profiler.measureSync("parse-args", () =>
+      normalizeCliArgv(daemonAdjustedArgv)
+    )
+    const withStandalone =
+      hasNoDaemonFlag &&
+      (normalizedRaw.length === 0 || normalizedRaw[0]?.startsWith("-")) &&
+      !normalizedRaw.includes("--standalone")
+        ? [...normalizedRaw, "--standalone"]
+        : normalizedRaw
+    const normalized =
+      withStandalone[0] === "models" && withStandalone[1] === "quickstart"
+        ? ["models", "install", "quickstart", ...withStandalone.slice(2)]
+        : withStandalone
     yield* Runtime.runWith(Commands, Handlers, {
       version: PSIONIC_CODE_VERSION,
       renderErrors: true

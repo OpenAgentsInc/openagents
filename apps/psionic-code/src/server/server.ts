@@ -40,6 +40,13 @@ import {
   type SessionLogEntry,
   type SessionSummaryInfo
 } from "@openagentsinc/agent/protocol/index.ts"
+import {
+  inspectLiveS2RuntimeOnLoopback,
+  isLocalRuntimeStoppedByUserFence,
+  releaseHeavyMetalLockHolderInfo
+} from "@openagentsinc/agent/sidecars/localModelQuickstartHelpers.ts"
+import { stopManagedDragoonServer } from "@openagentsinc/agent/sidecars/dragoonStack.ts"
+import { stopManagedZealotGateServer } from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
@@ -50,6 +57,7 @@ import {
   getSharedHostMemoryGuard,
   makeHostMemoryGuardScoped
 } from "../runtime/hostMemoryGuard.ts"
+import { stopLocalPsionicServerOnPort } from "../runtime/localPsionicProcessControl.ts"
 import { acquireLocalPsionicParentBinding } from "../runtime/parentBinding.ts"
 import { getCuratedBundledSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
@@ -450,6 +458,22 @@ export class PsionicDaemonServer {
                   )
                 : undefined
 
+        let startedAuthService: StartedServerProcess["handle"]["authService"] | undefined
+        let startedSetupService: StartedServerProcess["handle"]["setupService"] | undefined
+        const setupAuthAdapter = cloudCapabilities.createSetupAuthControlAdapter({
+          ...(self.options.homeDir !== undefined ? { homeDir: self.options.homeDir } : {}),
+          ...(self.options.fetchImpl !== undefined ? { fetchImpl: self.options.fetchImpl } : {}),
+          onAttemptUpdated: (attempt) =>
+            startedAuthService ? startedAuthService.notifyAttemptTransition(attempt) : Effect.void,
+          onAuthMutated: () =>
+            startedSetupService
+              ? startedSetupService.emitSetupUpdated().pipe(Effect.asVoid, Effect.ignore)
+              : Effect.void
+        })
+        if (setupAuthAdapter) {
+          yield* Scope.addFinalizer(scope, setupAuthAdapter.disposeAttemptsEffect().pipe(Effect.ignore))
+        }
+
         const proc = yield* ServerProcess.start({
           hostname: "127.0.0.1",
           port: self.options.port ?? 0,
@@ -462,6 +486,34 @@ export class PsionicDaemonServer {
           maxEventBufferSize: self.options.maxEventBufferSize,
           serviceFile: writeServiceFile ? self.serviceFile : false,
           homeDir: self.options.homeDir,
+          ...(setupAuthAdapter ? { setupAuthAdapter } : {}),
+          localModelsOptions: {
+            ...(self.options.homeDir !== undefined ? { homeDir: self.options.homeDir } : {}),
+            inspectS2RuntimeFn: async () =>
+              inspectLiveS2RuntimeOnLoopback({
+                port: 8093,
+                probeHttp: self.options.fetchImpl === undefined
+              }),
+            ejectS2Fn: async () => {
+              await stopLocalPsionicServerOnPort(8093, self.options.homeDir)
+            },
+            stopStackFn: async () => {
+              await stopLocalPsionicServerOnPort(8093, self.options.homeDir)
+              await stopManagedZealotGateServer()
+              await stopManagedDragoonServer()
+            },
+            bootStackFn: async () => {
+              if (isLocalRuntimeStoppedByUserFence(self.options.homeDir)) return
+              await ensureDaemonZeratulStack({
+                homeDir: self.options.homeDir,
+                mode: self.options.mode,
+                action: "check"
+              })
+            },
+            resolveContentionFn: async (holderPid) => {
+              await releaseHeavyMetalLockHolderInfo(holderPid)
+            }
+          },
           ...(!writeServiceFile && !isolateImplicitHome && self.options.homeDir === undefined
             ? { externalCatalogHomeDir: os.homedir() }
             : {}),
@@ -537,6 +589,23 @@ export class PsionicDaemonServer {
               } catch {
                 // empty body defaults to non-destructive "check"
               }
+              if (action === "check" && isLocalRuntimeStoppedByUserFence(self.options.homeDir)) {
+                return new Response(
+                  JSON.stringify({
+                    ok: false,
+                    stoppedByUser: true,
+                    s2Mode: "stopped",
+                    reason: "Local runtime stopped by user (.stop fence active)"
+                  }),
+                  {
+                    status: 200,
+                    headers: {
+                      "content-type": "application/json; charset=utf-8",
+                      "cache-control": "no-store"
+                    }
+                  }
+                )
+              }
               const res = await ensureDaemonZeratulStack({
                 homeDir: self.options.homeDir,
                 mode: self.options.mode,
@@ -591,6 +660,8 @@ export class PsionicDaemonServer {
             }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ignore)
           )
         )
+        startedAuthService = proc.handle.authService
+        startedSetupService = proc.handle.setupService
         if (self.options.enableMemoryGuard !== false && !getSharedHostMemoryGuard()) {
           yield* makeHostMemoryGuardScoped({
             homeDir:

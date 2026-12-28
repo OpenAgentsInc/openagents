@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import {
   COALESCE_HEADER,
   COALESCE_PAGE_SCRIPT_ID,
@@ -39,7 +42,8 @@ import { BrowserSessionVault } from "../BrowserSessionVault.ts"
 import { CloudMirrorStore } from "../CloudMirrorStore.ts"
 import {
   decodeDesktopLocalModelsProxyCommand,
-  DesktopHostHub
+  DesktopHostHub,
+  encodeDesktopLocalModelsProxyCommand
 } from "../DesktopHostHub.ts"
 import { GoalVerifier } from "../GoalVerifier.ts"
 import { ApiRouteSharedContextLive } from "../http/apiRouteHelpers.ts"
@@ -133,6 +137,10 @@ describe("Issue #15127 Part A — Coalesce HostedOnboardingSheet, DesktopHostHub
         const html = await ssrRes.text()
         expect(html).toContain(`data-color-theme="${theme}"`)
         expect(html).toContain(COALESCE_PAGE_SCRIPT_ID)
+        expect(html).toContain('data-oa-coalesce-ui="true"')
+        expect(html).toContain("PsionicSans-Variable.woff2")
+        expect(html).toContain(" · ")
+        expect(html).not.toContain("Starter$5.00")
         expect(html).toContain("$5.00 free credits")
         expect(html).toContain("Log in")
         expect(html).not.toContain("Sign in")
@@ -494,6 +502,83 @@ describe("Issue #15127 Part A — Coalesce HostedOnboardingSheet, DesktopHostHub
         HtmlServer.renderToHtml(OpenAgentsApp, {}).pipe(Effect.provide(openAgentsAppCmdLayer))
       )
       expect(html).toBeTruthy()
+
+      // 5. Real /bin/sh -c execution of encodeDesktopLocalModelsProxyCommand + direct paired HTTP tunnel dispatch
+      const loopbackServer = http.createServer((req, res) => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            local: {
+              hardwareTier: "pq4a-ready",
+              recommendedPackName: "PQ4A Loopback Live",
+              pathEcho: req.url
+            }
+          })
+        )
+      })
+      await new Promise<void>((resolve) => loopbackServer.listen(0, "127.0.0.1", () => resolve()))
+      try {
+        const port = (loopbackServer.address() as AddressInfo).port
+        const shellCmd = encodeDesktopLocalModelsProxyCommand({
+          method: "GET",
+          path: "/api/setup/status"
+        })
+        const shOut = await new Promise<string>((resolve, reject) => {
+          execFile(
+            "/bin/sh",
+            ["-c", shellCmd],
+            {
+              env: { ...process.env, PSIONIC_DAEMON_PORT: String(port) },
+              timeout: 8_000
+            },
+            (err, stdout) => (err ? reject(err) : resolve(stdout))
+          )
+        })
+        const parsedSh = JSON.parse(shOut.trim()) as {
+          status: number
+          body: { local: { recommendedPackName: string } }
+        }
+        expect(parsedSh.status).toBe(200)
+        expect(parsedSh.body.local.recommendedPackName).toBe("PQ4A Loopback Live")
+
+        // Direct paired HTTP/tunnel dispatch
+        const reg2 = await app.handler(
+          new Request("http://localhost/api/desktop/hosts/register", {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({
+              hostId: "host_tunnel_bob_1",
+              hostname: "Bob-Linux-GPU",
+              label: "Bob Linux GPU",
+              platform: "linux",
+              arch: "x64",
+              workspaceRoots: ["/home/bob/work"],
+              capabilities: ["exec"]
+            })
+          })
+        )
+        expect(reg2.status).toBe(200)
+        await app.handler(
+          new Request("http://localhost/api/desktop/hosts/host_tunnel_bob_1/grants", {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({ rights: ["observe", "operate"], ttlSeconds: 3600 })
+          })
+        )
+        app.desktopHub.registerPairedDaemonTunnel?.("acct_bob", "host_tunnel_bob_1", {
+          baseUrl: `http://127.0.0.1:${port}`
+        })
+        const tunnelRes = await app.handler(
+          new Request("http://localhost/api/desktop/hosts/host_tunnel_bob_1/setup/status", {
+            headers: authHeaders
+          })
+        )
+        expect(tunnelRes.status).toBe(200)
+        const tunnelJson = (await tunnelRes.json()) as { local: { recommendedPackName: string } }
+        expect(tunnelJson.local.recommendedPackName).toBe("PQ4A Loopback Live")
+      } finally {
+        await new Promise<void>((resolve) => loopbackServer.close(() => resolve()))
+      }
     } finally {
       await app.dispose()
     }

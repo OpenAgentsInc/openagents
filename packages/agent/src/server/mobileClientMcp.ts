@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import type { EventFeedShape } from "./eventFeed.ts"
+import type { WorkspaceToolParameters } from "../tools/workspaceTools.ts"
 
 export const MOBILE_CLIENT_MCP_TOOL_NAMES = [
   "mobile.capture_photo",
@@ -59,6 +60,284 @@ export const MOBILE_TOOL_REQUIRED_CAPABILITY: Readonly<
   "mobile.location": "location",
   "mobile.timers": "timers"
 }
+
+export const DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS: ReadonlyArray<MobileCapabilityGrant> = [
+  {
+    via: ["session/mcp"],
+    capabilities: ["calendar", "reminders", "contacts", "location", "timers"]
+  }
+]
+
+/**
+ * Parses `OA_MOBILE_CLIENT_MCP_GRANTS` (`<via0>/<via1>:capA,capB;...` or JSON array)
+ * when explicitly configured; defaults to `DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS`
+ * so root `SessionHost` sessions authorize `["session/mcp"]` opt-in capabilities
+ * (which still require explicit on-device user consent on every invocation).
+ */
+export function resolveSessionHostMobileCapabilityGrants(
+  rawEnvValue?: string | undefined
+): ReadonlyArray<MobileCapabilityGrant> {
+  if (rawEnvValue === undefined) {
+    return DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS
+  }
+  const trimmed = rawEnvValue.trim()
+  if (!trimmed || trimmed === "none" || trimmed === "0") {
+    return []
+  }
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter(
+            (g): g is { readonly via: ReadonlyArray<unknown>; readonly capabilities: ReadonlyArray<unknown> } =>
+              typeof g === "object" &&
+              g !== null &&
+              Array.isArray((g as Record<string, unknown>)["via"]) &&
+              Array.isArray((g as Record<string, unknown>)["capabilities"])
+          )
+          .map((g) => ({
+            via: g.via.filter((v): v is string => typeof v === "string" && v.trim().length > 0),
+            capabilities: g.capabilities.filter(
+              (c): c is string => typeof c === "string" && c.trim().length > 0
+            )
+          }))
+          .filter((g) => g.via.length > 0 && g.capabilities.length > 0)
+      }
+    } catch {
+      return []
+    }
+  }
+  const grants: Array<MobileCapabilityGrant> = []
+  for (const entry of trimmed.split(";")) {
+    const clean = entry.trim()
+    if (!clean) continue
+    const colonIdx = clean.indexOf(":")
+    if (colonIdx <= 0) continue
+    const via = clean
+      .slice(0, colonIdx)
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const capabilities = clean
+      .slice(colonIdx + 1)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (via.length > 0 && capabilities.length > 0) {
+      grants.push({ via, capabilities })
+    }
+  }
+  return grants
+}
+
+export type MobileClientMcpLlmToolName =
+  | "mobile_capture_photo"
+  | "mobile_open_url"
+  | "mobile_share_file"
+  | "mobile_calendar"
+  | "mobile_reminders"
+  | "mobile_contacts"
+  | "mobile_location"
+  | "mobile_timers"
+
+export interface MobileClientMcpLlmToolSpec {
+  readonly llmToolName: MobileClientMcpLlmToolName
+  readonly canonicalToolName: MobileClientMcpToolName
+  readonly optInCapability?: string | undefined
+  readonly description: string
+  readonly parameters: WorkspaceToolParameters
+  readonly defaultSummary: string
+}
+
+export const MOBILE_CLIENT_MCP_LLM_TOOL_SPECS: ReadonlyArray<MobileClientMcpLlmToolSpec> = [
+  {
+    llmToolName: "mobile_capture_photo",
+    canonicalToolName: "mobile.capture_photo",
+    description:
+      "Request explicit on-device user consent on a paired Psionic Code Mobile device to capture or attach a photo.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: {
+          type: "string",
+          description: "Optional capture guidance displayed on the consent sheet."
+        },
+        preferCamera: {
+          type: "boolean",
+          description: "Prefer camera over photo library (default: true)."
+        }
+      }
+    },
+    defaultSummary: "Capture photo on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_open_url",
+    canonicalToolName: "mobile.open_url",
+    description:
+      "Request explicit on-device user consent on a paired Psionic Code Mobile device to open an http(s) URL.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          description: "HTTPS or HTTP URL to open on the paired mobile device."
+        }
+      },
+      required: ["url"]
+    },
+    defaultSummary: "Open URL on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_share_file",
+    canonicalToolName: "mobile.share_file",
+    description:
+      "Request explicit on-device user consent on a paired Psionic Code Mobile device to open the native share sheet.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Optional share title." },
+        text: { type: "string", description: "Optional text payload (<= 64 KiB)." },
+        url: { type: "string", description: "Optional URL to share." },
+        filePath: { type: "string", description: "Optional workspace file path reference." }
+      }
+    },
+    defaultSummary: "Share content on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_calendar",
+    canonicalToolName: "mobile.calendar",
+    optInCapability: "calendar",
+    description:
+      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to list or create calendar events.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "create"],
+          description: "Calendar action ('list' or 'create')."
+        },
+        title: {
+          type: "string",
+          description: "Event title when action is 'create' (<= 240 chars)."
+        },
+        startIso: {
+          type: "string",
+          description: "Optional ISO-8601 event start timestamp."
+        },
+        endIso: {
+          type: "string",
+          description: "Optional ISO-8601 event end timestamp."
+        }
+      }
+    },
+    defaultSummary: "Access calendar on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_reminders",
+    canonicalToolName: "mobile.reminders",
+    optInCapability: "reminders",
+    description:
+      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to list, create, or complete reminders.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "create", "complete"],
+          description: "Reminders action ('list', 'create', or 'complete')."
+        },
+        title: {
+          type: "string",
+          description: "Reminder title when action is 'create' (<= 240 chars)."
+        },
+        reminderId: {
+          type: "string",
+          description: "Reminder ID when action is 'complete'."
+        }
+      }
+    },
+    defaultSummary: "Access reminders on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_contacts",
+    canonicalToolName: "mobile.contacts",
+    optInCapability: "contacts",
+    description:
+      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to search contacts.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Non-empty contact search query (<= 160 chars)."
+        },
+        limit: {
+          type: "number",
+          description: "Maximum contacts to return (1..25, default: 10)."
+        }
+      },
+      required: ["query"]
+    },
+    defaultSummary: "Search contacts on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_location",
+    canonicalToolName: "mobile.location",
+    optInCapability: "location",
+    description:
+      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to read coarse or precise location.",
+    parameters: {
+      type: "object",
+      properties: {
+        accuracy: {
+          type: "string",
+          enum: ["coarse", "precise"],
+          description: "Requested location accuracy ('coarse' or 'precise')."
+        },
+        reason: {
+          type: "string",
+          description: "Optional concise reason displayed on the consent prompt."
+        }
+      }
+    },
+    defaultSummary: "Read location on paired mobile device"
+  },
+  {
+    llmToolName: "mobile_timers",
+    canonicalToolName: "mobile.timers",
+    optInCapability: "timers",
+    description:
+      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to set, list, or cancel timers.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["set", "list", "cancel"],
+          description: "Timers action ('set', 'list', or 'cancel')."
+        },
+        durationSec: {
+          type: "number",
+          description: "Timer duration in seconds (1..86400) when action is 'set'."
+        },
+        label: {
+          type: "string",
+          description: "Optional timer label (<= 120 chars)."
+        },
+        timerId: {
+          type: "string",
+          description: "Timer ID when action is 'cancel'."
+        }
+      }
+    },
+    defaultSummary: "Manage timers on paired mobile device"
+  }
+]
+
+export const MOBILE_OPT_IN_LLM_TOOL_SPECS: ReadonlyArray<MobileClientMcpLlmToolSpec> =
+  MOBILE_CLIENT_MCP_LLM_TOOL_SPECS.filter((spec) => spec.optInCapability !== undefined)
 
 export function verifyMobileCapabilityGrantChain(
   grants: ReadonlyArray<MobileCapabilityGrant>,
@@ -149,7 +428,7 @@ export function validateMobileClientMcpInvocation(
   if (!isMobileClientMcpToolName(rawToolName)) {
     return {
       ok: false,
-      message: `Unsupported client MCP tool '${String(rawToolName)}'; expected mobile.capture_photo, mobile.open_url, or mobile.share_file`
+      message: `Unsupported client MCP tool '${String(rawToolName)}'; expected ${ALL_MOBILE_CLIENT_MCP_TOOL_NAMES.join(", ")}`
     }
   }
   if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {

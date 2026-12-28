@@ -494,8 +494,8 @@ cui3d_setup_should_open_on_boot :: (
   explicit_open: u32
 ) -> bool #export_c #pure {
   if explicit_open != 0 { return true; }
-  if runtime_check_failed != 0 { return true; }
-  return configured == 0 && first_run_skipped == 0;
+  if configured == 0 { return first_run_skipped == 0; }
+  return runtime_check_failed != 0;
 }
 
 // Shared zero-WebKit mobile cold-boot HUD route selector (#15127):
@@ -1044,8 +1044,16 @@ cui3d_setup_step_slab :: (
 #test "M1c ProviderSetupSheet zero-flash boot gate, 540px layout, QuickstartRail, and slab emission" {
   // 1. Zero-Flash #15119 boot gate
   #assert cui3d_setup_should_open_on_boot(0, 0, 0, 0);
-  #assert !cui3d_setup_should_open_on_boot(1, 0, 0, 0);
   #assert !cui3d_setup_should_open_on_boot(0, 1, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(0, 2, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(0, 1, 1, 0);
+  #assert cui3d_setup_should_open_on_boot(0, 1, 0, 1);
+  #assert cui3d_setup_should_open_on_boot(0, 1, 0, 2);
+  #assert !cui3d_setup_should_open_on_boot(1, 0, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(2, 0, 0, 0);
+  #assert !cui3d_setup_should_open_on_boot(1, 1, 0, 0);
+  #assert cui3d_setup_should_open_on_boot(1, 0, 1, 0);
+  #assert cui3d_setup_should_open_on_boot(1, 0, 2, 0);
   #assert cui3d_setup_should_open_on_boot(1, 1, 1, 0);
   #assert cui3d_setup_should_open_on_boot(1, 1, 0, 1);
 

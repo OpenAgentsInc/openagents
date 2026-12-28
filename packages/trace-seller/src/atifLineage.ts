@@ -100,6 +100,19 @@ export function buildKind3198AtifLineageTags(
   ]
 }
 
+const formatKind3198DependencyPluginId = (
+  trajectoryId: string,
+  releaseDigest: string
+): string => {
+  const cleaned = trajectoryId
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+  const base = (cleaned.length > 0 ? cleaned.slice(0, 32) : "trace").replace(/-+$/g, "") || "trace"
+  return `atif-kind3198/${base}-${releaseDigest.slice(0, 8)}`
+}
+
 /**
  * Converts verified `public` (`CC-BY-4.0`) `kind:3198` ATIF trace lineage records into
  * exact `10_000 bps` Hamilton-normalized `PluginDependencyRef[]` for distilled `PLG-06` plugins.
@@ -146,7 +159,7 @@ export function buildPlg06UpstreamTraceLineageDeps(
             stepsDigest: rec.stepsDigest.toLowerCase()
           })
     return {
-      pluginId: `atif:kind3198:${rec.trajectoryId}`,
+      pluginId: formatKind3198DependencyPluginId(rec.trajectoryId, releaseDigest),
       releaseDigest,
       authorPubkey: rec.sellerPubkeyHex.toLowerCase(),
       weightBps: floors[idx]!

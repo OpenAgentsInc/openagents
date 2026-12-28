@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import {
   ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID, OPENAGENTS_PQ4A_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
+import { isLocalRuntimeStoppedByUserFence } from "@openagentsinc/agent/sidecars/localModelQuickstartHelpers.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { isExperimentalMistral5NanoEnabled, isExperimentalMuseGlimmerEnabled } from "../features.ts"
@@ -902,8 +903,9 @@ export const resolveChatSelection = (
         const fallbackStrategy: "zeratul-crafted" | "kv-append" = isZeratulTarget ? "zeratul-crafted" : "kv-append"
         const localSpec = matched.localPsionic ?? (options.fetchImpl === undefined && (isZeratulTarget || matched.provider === "psionic-local" || matched.provider === "psionic-pq4a" || matched.provider === "psionic-nemochonk" || matched.provider === "psionic-glimmer") ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id) : undefined)
         let needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
-        if (isZeratulTarget) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
-        const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined
+        const stoppedByFence = options.fetchImpl === undefined && isLocalRuntimeStoppedByUserFence(homeDir)
+        if (isZeratulTarget && !stoppedByFence) options.onProgress?.("Loading Zeratul (PQ4A + Zealot + Dragoon)…")
+        const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined && !stoppedByFence
           ? ensureZeratulStackReady({ homeDir, env: env as NodeJS.ProcessEnv, autoDownload: true, onProgress: options.onProgress }).catch(() => undefined)
           : undefined
 
@@ -931,6 +933,13 @@ export const resolveChatSelection = (
         }
 
         if (localSpec && needsVerify) {
+          if (stoppedByFence) {
+            if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
+              const cloudHit = await tryResolveCloudPq4aFallback("Local runtime stopped by user", fallbackStrategy)
+              if (cloudHit) return cloudHit
+            }
+            throw new ChatProviderError({ message: "Local runtime stopped by user. Run 'psionic-code models start' or choose a Cloud model." })
+          }
           let baseUrl: string
           try {
             const [bootedUrl] = await Promise.all([

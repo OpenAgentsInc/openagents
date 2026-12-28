@@ -39,7 +39,12 @@ import {
   type CreateWorkspaceToolsOptions,
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
-import type { MobileClientMcpBroker, MobileClientMcpToolName } from "./mobileClientMcp.ts"
+import {
+  MOBILE_OPT_IN_LLM_TOOL_SPECS,
+  type MobileClientMcpBroker,
+  type MobileClientMcpLlmToolName,
+  type MobileClientMcpToolName
+} from "./mobileClientMcp.ts"
 import type {
   CreateSessionDriverContext,
   PsionicSessionDriver,
@@ -505,7 +510,7 @@ export function makePsionicEngineSessionDriver(
           (options.hasPairedMobileDevices ? options.hasPairedMobileDevices() : true)
 
         const makeMobileClientMcpTool = (
-          llmToolName: "mobile_capture_photo" | "mobile_open_url" | "mobile_share_file",
+          llmToolName: MobileClientMcpLlmToolName,
           canonicalToolName: MobileClientMcpToolName,
           description: string,
           parameters: WorkspaceTool["parameters"],
@@ -654,6 +659,15 @@ export function makePsionicEngineSessionDriver(
                     }
                   },
                   () => "Share content on paired mobile device"
+                ),
+                ...MOBILE_OPT_IN_LLM_TOOL_SPECS.map((spec) =>
+                  makeMobileClientMcpTool(
+                    spec.llmToolName,
+                    spec.canonicalToolName,
+                    spec.description,
+                    spec.parameters,
+                    () => spec.defaultSummary
+                  )
                 )
               ]
             : []

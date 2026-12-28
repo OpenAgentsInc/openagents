@@ -6,6 +6,7 @@ import {
   computeGrossMarginTreasuryAllocation,
   deriveTreasuryAllocationUuidV5,
   recordGrossMarginTreasuryAllocationInExplorer,
+  recordSwarmSettlementInExplorer,
   TREASURY_POOL_BUG_BOUNTIES,
   TREASURY_POOL_DAVE_TRACES,
   TREASURY_POOL_OPTIMIZATION,
@@ -14,17 +15,22 @@ import {
 import { ExplorerLedgerService } from "./explorer/ExplorerLedgerService.ts"
 import { ConsoleBillingPanel } from "@openagentsinc/ui"
 import { Effect, Layer, Schema } from "effect"
-import { HttpRouter } from "effect/http"
+import { HttpRouter, HttpServer } from "effect/http"
 import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
+import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { Auth } from "./Auth.ts"
+import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
+import { ImageGenerationService } from "./ImageGenerationService.ts"
+import { evaluateCloudPreFlightCreditGate } from "./lib/creditSubscriptionConvexAdapter.ts"
 import {
   buildPricingMarkdown,
   PRICING_TIERS,
   PricingPage,
   renderPricingMainHtml
 } from "./pricingPage.ts"
+import { ImageGenerationRoutes } from "./routes/imageGenerationRoutes.ts"
 import {
   buildStripeCheckoutFormBody,
   buildStripeSubscriptionCheckoutFormBody,
@@ -1057,5 +1063,486 @@ describe("Two-Track Mode, Subscription Tiers, Overflow & 25% L0 Treasury (#14459
     expect(billingSsr.html).toContain("Super $100")
     expect(billingSsr.html).toContain("Ultra $200")
     expect(billingSsr.html).not.toMatch(FORBIDDEN_BUYER_CRYPTO_RE)
+  })
+
+  it("carries unused credits across real billing-period boundaries (nowMs >= periodEndMs) and dunning retries (Rev3 #1, Chal1 BUG-2)", async () => {
+    const t0Sec = 1_770_000_000
+    const periodDaysSec = 30 * 86_400
+    const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
+
+    // Cycle 1: Plus ($22.00) active [t0, t0 + 30d)
+    const c1 = await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_real_boundary_1",
+        invoiceId: "in_real_boundary_1",
+        accountId: "acct_boundary",
+        planId: "plus",
+        currentPeriodStartMs: t0Sec * 1_000,
+        currentPeriodEndMs: (t0Sec + periodDaysSec) * 1_000,
+        nowMs: t0Sec * 1_000
+      })
+    )
+    expect(c1.status.balanceUsdMicros).toBe(22_000_000)
+
+    // Spend $5.00 mid-cycle -> $17.00 left
+    await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_boundary",
+        amountMicros: 5_000_000,
+        reason: "mid_cycle_turn",
+        nowMs: (t0Sec + 86_400) * 1_000
+      })
+    )
+
+    // Cycle 2 arrives AFTER cycle 1 periodEndMs (`nowMs = periodEndMs + 12_000`): MUST roll over $10.00 cap!
+    const c2StartSec = t0Sec + periodDaysSec
+    const c2EndSec = c2StartSec + periodDaysSec
+    const c2 = await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_real_boundary_2",
+        invoiceId: "in_real_boundary_2",
+        accountId: "acct_boundary",
+        planId: "plus",
+        currentPeriodStartMs: c2StartSec * 1_000,
+        currentPeriodEndMs: c2EndSec * 1_000,
+        nowMs: c2StartSec * 1_000 + 12_000
+      })
+    )
+    expect(c2.rolledOverMicros).toBe(10_000_000)
+    expect(c2.grantedMonthlyMicros).toBe(22_000_000)
+    expect(c2.newSubscriptionBucketMicros).toBe(32_000_000)
+
+    // Spend $26.00 -> $6.00 left; simulate dunning failure at c2EndSec + 1h, then retry paid 3 days later
+    await Effect.runPromise(
+      ledger.deduct({
+        accountId: "acct_boundary",
+        amountMicros: 26_000_000,
+        reason: "cycle2_turn",
+        nowMs: (c2StartSec + 86_400) * 1_000
+      })
+    )
+    await Effect.runPromise(
+      ledger.applySubscriptionStatusWebhook!({
+        eventId: "evt_dunning_fail",
+        eventType: "invoice.payment_failed",
+        accountId: "acct_boundary",
+        nowMs: (c2EndSec + 3_600) * 1_000
+      })
+    )
+    const c3Retry = await Effect.runPromise(
+      ledger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_real_boundary_3_retry",
+        invoiceId: "in_real_boundary_3",
+        accountId: "acct_boundary",
+        planId: "plus",
+        currentPeriodStartMs: c2EndSec * 1_000,
+        currentPeriodEndMs: (c2EndSec + periodDaysSec) * 1_000,
+        nowMs: (c2EndSec + 3 * 86_400) * 1_000
+      })
+    )
+    expect(c3Retry.rolledOverMicros).toBe(6_000_000)
+    expect(c3Retry.newSubscriptionBucketMicros).toBe(28_000_000)
+  })
+
+  it("fails closed on $0 and partial-balance debits and blocks unpaid plan self-upgrades via PATCH routes (Chal1 BUG-1, BUG-3)", async () => {
+    const { handler, dispose, ledger } = makeWebHandler()
+    try {
+      // 1. $0 account deduct MUST return ok: false, 402 insufficient_credits, deductedMicros: 0
+      const zeroDebit = await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_zero_funds",
+          amountMicros: 20_000,
+          reason: "plugin_cap_hold:test"
+        })
+      )
+      expect(zeroDebit.ok).toBe(false)
+      expect(zeroDebit.status).toBe(402)
+      expect(zeroDebit.code).toBe("insufficient_credits")
+      expect(zeroDebit.errorCode).toBe("insufficient_credits")
+      expect(zeroDebit.deductedMicros).toBe(0)
+
+      // 2. Partial balance ($0.01) attempting $0.05 debit MUST fail closed atomically without draining $0.01
+      await Effect.runPromise(
+        ledger.grantCredits!({
+          accountId: "acct_partial_funds",
+          grantId: "g_partial_1",
+          amountMicros: 10_000,
+          expiresAtMs: 0,
+          bucket: "payg"
+        })
+      )
+      const partialDebit = await Effect.runPromise(
+        ledger.deduct({
+          accountId: "acct_partial_funds",
+          amountMicros: 50_000,
+          reason: "strict_hold"
+        })
+      )
+      expect(partialDebit.ok).toBe(false)
+      expect(partialDebit.status).toBe(402)
+      expect(partialDebit.deductedMicros).toBe(0)
+      const remainingAfterReject = await Effect.runPromise(
+        ledger.getAccountSummary("acct_partial_funds")
+      )
+      expect(remainingAfterReject.balanceUsdMicros).toBe(10_000)
+
+      // 3. Unpaid self-upgrades via PATCH /api/billing/subscription and PATCH /api/billing/profile are rejected (402)
+      for (const paidPlan of ["plus", "super", "ultra", "enterprise"]) {
+        const subPatch = await handler(
+          new Request("http://localhost/api/billing/subscription", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ planId: paidPlan })
+          })
+        )
+        expect(subPatch.status).toBe(402)
+        const subBody = (await subPatch.json()) as Record<string, unknown>
+        expect(subBody["code"]).toBe("paid_plan_requires_checkout")
+      }
+
+      const profUpgrade = await handler(
+        new Request("http://localhost/api/billing/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ subscriptionPlanId: "ultra" })
+        })
+      )
+      expect(profUpgrade.status).toBe(402)
+
+      // Safe user preference updates still succeed (200)
+      const safePatch = await handler(
+        new Request("http://localhost/api/billing/subscription", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ keepGoingOnCredits: true, memberSpendCapUsd: 120, autoTopUpEnabled: true })
+        })
+      )
+      expect(safePatch.status).toBe(200)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("enforces CreditLedgerService.makeConvex parity, pre-flight spendableUsdMicros/memberSpendCapUsd gates, treasury bucket honesty, and live /pricing mount (Rev3 #2, #4, #6, #7, A8)", async () => {
+    const now = 1_771_000_000_000
+    const explorer = ExplorerLedgerService.makeMemory({ seedGenesis: false })
+
+    // 1. Minimal stateful ConvexAdminClient mock proving makeConvex parity
+    const convexGrants = new Map<string, Array<{ readonly grantId: string; amountMicros: number; remainingMicros: number; readonly expiresAtMs: number; readonly grantType: string }>>()
+    const mockConvex: ConvexAdminClientApi = {
+      url: "https://mock.convex.cloud",
+      watchDesktopExec: () => Effect.succeed(null),
+      query: <T = unknown>(fn: string, args: Record<string, unknown> = {}) =>
+        Effect.sync(() => {
+          const acct = String(args["accountId"] ?? "")
+          const list = convexGrants.get(acct) ?? []
+          const active = list.filter((g) => g.remainingMicros > 0 && (g.expiresAtMs === 0 || g.expiresAtMs > now))
+          const bal = active.reduce((s, g) => s + g.remainingMicros, 0)
+          if (fn === "accounts:getAccountSummaryInternal") {
+            return {
+              accountId: acct,
+              plan: "pro",
+              balanceUsdMicros: bal,
+              lifetimeGrantedMicros: bal,
+              lifetimeUsedMicros: 0,
+              nearestExpiryMs: null,
+              activeGrantCount: active.length
+            } as unknown as T
+          }
+          if (fn === "accounts:listAccountGrantsInternal" || fn === "accounts:listCreditGrantsInternal") {
+            return list.map((g) => ({
+              accountId: acct,
+              grantId: g.grantId,
+              grantType: g.grantType,
+              initialMicros: g.amountMicros,
+              amountMicros: g.amountMicros,
+              remainingMicros: g.remainingMicros,
+              issuedAtMs: now,
+              expiresAtMs: g.expiresAtMs
+            })) as unknown as T
+          }
+          return null as unknown as T
+        }),
+      mutation: <T = unknown>(fn: string, args: Record<string, unknown> = {}) =>
+        Effect.sync(() => {
+          const acct = String(args["accountId"] ?? "")
+          const list = convexGrants.get(acct) ?? []
+          if (fn === "accounts:grantCreditsInternal") {
+            const amt = Number(args["amountMicros"] ?? 0)
+            list.push({
+              grantId: String(args["grantId"]),
+              amountMicros: amt,
+              remainingMicros: amt,
+              expiresAtMs: Number(args["expiresAtMs"] ?? 0),
+              grantType: String(args["grantType"] ?? "stripe_topup")
+            })
+            convexGrants.set(acct, list)
+            const bal = list.reduce((s, g) => s + g.remainingMicros, 0)
+            return { granted: true, alreadyGranted: false, amountMicros: amt, balanceUsdMicros: bal, expiresAtMs: Number(args["expiresAtMs"] ?? 0) } as unknown as T
+          }
+          if (fn === "accounts:deductCreditsInternal") {
+            let need = Number(args["amountMicros"] ?? 0)
+            let deducted = 0
+            for (const g of list) {
+              if (need <= 0) break
+              const take = Math.min(g.remainingMicros, need)
+              g.remainingMicros -= take
+              deducted += take
+              need -= take
+            }
+            const bal = list.reduce((s, g) => s + g.remainingMicros, 0)
+            return { ok: deducted >= Number(args["amountMicros"] ?? 0), deductedMicros: deducted, balanceUsdMicros: bal, nearestExpiryMs: null, alreadyDeducted: false } as unknown as T
+          }
+          return { ok: true } as unknown as T
+        }),
+      action: <T>() => Effect.succeed({} as T)
+    }
+
+    const convexLedger = CreditLedgerService.makeConvex(mockConvex, {
+      enforceBalance: true,
+      explorerLedger: explorer
+    })
+    const cvxSub = await Effect.runPromise(
+      convexLedger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_cvx_1",
+        invoiceId: "in_cvx_1",
+        accountId: "acct_cvx",
+        planId: "super",
+        keepGoingOnCredits: false,
+        nowMs: now
+      })
+    )
+    expect(cvxSub.status.subscription?.planId).toBe("super")
+    await Effect.runPromise(
+      convexLedger.applySubscriptionStatusWebhook!({
+        eventId: "evt_cvx_fail",
+        eventType: "invoice.payment_failed",
+        accountId: "acct_cvx",
+        nowMs: now + 1_000
+      })
+    )
+    const cvxState = await Effect.runPromise(convexLedger.getSubscriptionState!("acct_cvx", now + 1_000))
+    expect(cvxState.pausedReason).toBe("payment_required")
+    expect(cvxState.spendableUsdMicros).toBe(0)
+
+    // 2. Pre-flight gate & live ImageGenerationRoutes block paused subscription even when raw PAYG balance > 0
+    await Effect.runPromise(
+      convexLedger.grantCredits!({
+        accountId: "acct_cvx",
+        grantId: "g_cvx_payg",
+        amountMicros: 25_000_000,
+        expiresAtMs: 0,
+        grantType: "stripe_topup",
+        nowMs: now + 1_500
+      })
+    )
+    const preflightPaused = await Effect.runPromise(
+      evaluateCloudPreFlightCreditGate({
+        creditLedger: convexLedger,
+        billingAccountId: "acct_cvx",
+        actorAccountId: "acct_cvx",
+        billingTeamId: null,
+        requiredMicros: 40_000,
+        nowMs: now + 2_000
+      })
+    )
+    expect(preflightPaused.blocked).toBe(true)
+    if (preflightPaused.blocked) {
+      expect(preflightPaused.status).toBe(402)
+    }
+
+    let upstreamImageCalled = false
+    const bearerAuthLayer = Layer.succeed(Auth, {
+      mode: "required" as const,
+      sessionSecret: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      readCookie: () => null,
+      resolveHeaders: () =>
+        Effect.succeed({
+          accountId: "acct_cvx",
+          kind: "person" as const,
+          authMethod: "bearer" as const,
+          label: "acct_cvx",
+          email: "cvx@openagents.com"
+        })
+    })
+    const imgLayer = ImageGenerationRoutes.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          HttpServer.layerServices,
+          bearerAuthLayer,
+          Layer.succeed(CreditLedgerService, convexLedger),
+          ImageGenerationService.layer({
+            upstreamExecutor: () => {
+              upstreamImageCalled = true
+              return Effect.die("should not execute upstream when spendableUsdMicros === 0")
+            }
+          })
+        )
+      )
+    )
+    const imgApp = HttpRouter.toWebHandler(imgLayer)
+    try {
+      const imgBlocked = await imgApp.handler(
+        new Request("http://localhost/api/v1/images/generations", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prompt: "Blocked preflight image" })
+        })
+      )
+      expect(imgBlocked.status).toBe(402)
+      expect(upstreamImageCalled).toBe(false)
+    } finally {
+      await imgApp.dispose()
+    }
+
+    // 3. Treasury double-count & realBitcoinMoved honesty (Rev3 #7, Chal1 BUG-4/BUG-6, Rev6 #3c)
+    const memExplorer = ExplorerLedgerService.makeMemory({ seedGenesis: false })
+    const memLedger = CreditLedgerService.makeMemory({ enforceBalance: true, explorerLedger: memExplorer })
+    await Effect.runPromise(
+      memLedger.grantCredits!({
+        accountId: "acct_treasury_honest",
+        grantId: "g_promo_free",
+        amountMicros: 5_000_000,
+        expiresAtMs: now + 86_400_000,
+        grantType: "launch_v1_starter_5",
+        bucket: "promo",
+        nowMs: now
+      })
+    )
+    await Effect.runPromise(
+      memLedger.applySubscriptionRenewalWebhook!({
+        eventId: "evt_tr_sub_1",
+        invoiceId: "in_tr_sub_1",
+        accountId: "acct_treasury_honest",
+        planId: "plus",
+        nowMs: now
+      })
+    )
+    // Drain $5 promo + $10 subscription: MUST NOT create a second treasury earmark!
+    await Effect.runPromise(
+      memLedger.deduct({
+        accountId: "acct_treasury_honest",
+        amountMicros: 15_000_000,
+        upstreamCogsMicros: 3_000_000,
+        revenueKind: "cloud_inference",
+        reason: "sub_and_promo_turn",
+        nowMs: now + 500
+      })
+    )
+    const txAfterSubSpend = await Effect.runPromise(memExplorer.listTransactions({ limit: 50 }))
+    const earmarksAfterSub = txAfterSubSpend.items.filter((t) =>
+      t.summary.includes("Gross-margin treasury earmarked")
+    )
+    // Only the 1 invoice.paid earmark exists (0 debit-time double-counts on promo/subscription!)
+    expect(earmarksAfterSub).toHaveLength(1)
+
+    // Unverified placeholder sparkTransferIds ("pending", "none", "x") MUST set realBitcoinMoved: false
+    for (const fakeSpark of ["pending", "none", "unsettled", "x"]) {
+      const unverified = await Effect.runPromise(
+        recordGrossMarginTreasuryAllocationInExplorer(memExplorer, {
+          anchorSeed: `fake_spark_${fakeSpark}`,
+          realizedCloudRevenueMicros: 50_000_000,
+          upstreamCogsMicros: 10_000_000,
+          sparkTransferId: fakeSpark,
+          settledSats: 500,
+          nowMs: now + 1_000
+        })
+      )
+      const tx = await Effect.runPromise(memExplorer.getPublicTransaction(unverified.txId!))
+      expect(tx!.realBitcoinMoved).toBe(false)
+      expect(tx!.rail).toBe("oa_usd_credits")
+    }
+
+    // Verified Spark swarm settlement sets realBitcoinMoved: true & conserved msat legs (Rev6 #3c)
+    await Effect.runPromise(
+      recordSwarmSettlementInExplorer(
+        memExplorer,
+        {
+          receiptId: "rcpt_swm_verified_spark_1",
+          buyerAccountId: "acct_buyer_swm",
+          stages: [{ stageIdx: 0, operatorAccountId: "node_alpha", weightBytes: 1_024 }],
+          loraRoyaltyBps: 0,
+          promptTokens: 1_000,
+          cachedTokens: 0,
+          completionTokens: 500,
+          verdict: "pass",
+          sparkTransferId: "spark_verified_99887766"
+        },
+        {
+          ok: true,
+          idempotentReplay: false,
+          receiptId: "rcpt_swm_verified_spark_1",
+          verdict: "pass",
+          buyerAccountId: "acct_buyer_swm",
+          buyerDebitedMicros: 100_000,
+          buyerBalanceAfterMicros: 900_000,
+          buyerBalanceFormatted: "$0.90",
+          plan: {
+            schema: "openagents.pay.usd-credit.v1",
+            totalBuyerDebitMicros: 100_000,
+            effectiveBuyerDebitMicros: 100_000,
+            buyerRefundMicros: 0,
+            remainderDustMicros: 0,
+            stageWorkerMicros: [90_000],
+            coordinatorMicros: 0,
+            validatorMicros: 0,
+            loraAuthorMicros: 0,
+            platformFeeMicros: 10_000,
+            conserved: true
+          },
+          legs: [
+            {
+              legKey: "rcpt_swm_verified_spark_1:worker:0",
+              role: "worker",
+              stageIdx: 0,
+              recipientAccountId: "node_alpha",
+              allocatedMicros: 90_000,
+              paidMicros: 90_000,
+              withheldMicros: 0,
+              status: "credited"
+            },
+            {
+              legKey: "rcpt_swm_verified_spark_1:platform:0",
+              role: "platform",
+              stageIdx: 0,
+              recipientAccountId: null,
+              allocatedMicros: 10_000,
+              paidMicros: 10_000,
+              withheldMicros: 0,
+              status: "retained_platform"
+            }
+          ],
+          totalCreditedMicros: 100_000,
+          totalWithheldMicros: 0,
+          settledAtMs: now + 2_000
+        }
+      )
+    )
+    const swmList = await Effect.runPromise(memExplorer.listTransactions({ limit: 50 }))
+    const swmTx = swmList.items.find((t) => t.txKind === "pylon_swarm_nleg_settlement")
+    expect(swmTx?.realBitcoinMoved).toBe(true)
+    expect(swmTx?.rail).toBe("x402_dual_rail")
+
+    // 4. Live AgentReadyRoutes GET /pricing serves <main> + CoalescePage SSR + X-Coalesce JSON
+    const readyApp = HttpRouter.toWebHandler(AgentReadyRoutes.pipe(Layer.provide(HttpServer.layerServices)))
+    try {
+      const htmlRes = await readyApp.handler(new Request("http://localhost/pricing?theme=darklit"))
+      expect(htmlRes.status).toBe(200)
+      const html = await htmlRes.text()
+      expect(html).toContain("<main>")
+      expect(html).toContain('id="__COALESCE_PAGE__"')
+      expect(html).toContain('data-active-theme="darklit"')
+
+      const coalesceJsonRes = await readyApp.handler(
+        new Request("http://localhost/pricing?theme=arcade", {
+          headers: { "X-Coalesce": "true", "X-Coalesce-Version": "v1" }
+        })
+      )
+      expect(coalesceJsonRes.status).toBe(200)
+      const coalesceJson = (await coalesceJsonRes.json()) as Record<string, unknown>
+      expect(coalesceJson["component"]).toBe("PricingPage")
+    } finally {
+      await readyApp.dispose()
+    }
   })
 })

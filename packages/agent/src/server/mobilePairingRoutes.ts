@@ -24,6 +24,7 @@ import {
 import { resolveCatalogNativeDriverSpec } from "./drivers/index.ts"
 import {
   discoverHostCandidateUrls,
+  getMobileCorsHeaders,
   issueSessionFileTicket,
   resolveDefaultServicePort,
   sanitizePairingHostName,
@@ -48,12 +49,6 @@ import {
   verifySameOwnerTailnetPeer,
   type TailscaleJsonRunner
 } from "./tailnetAdmission.ts"
-
-const MOBILE_ALLOWED_ORIGINS = new Set([
-  "psionic://app",
-  "http://127.0.0.1:5184",
-  "http://localhost:5184"
-])
 
 const nativeResumeLocksByCatalog = new WeakMap<
   ExternalHarnessCatalog,
@@ -93,21 +88,7 @@ function computeNativeResumeSessionId(
   return `ses_ext_${digest}`
 }
 
-export function getMobileCorsHeaders(originHeader: string | undefined): Record<string, string> {
-  const origin = originHeader?.trim()
-  if (!origin || !MOBILE_ALLOWED_ORIGINS.has(origin)) {
-    return {}
-  }
-  return {
-    "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, HEAD, POST, PATCH, DELETE, OPTIONS",
-    "access-control-allow-headers":
-      "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, x-psionic-challenge, range",
-    "access-control-expose-headers": "x-psionic-host-key, x-psionic-host-proof, x-psionic-server-id",
-    "access-control-max-age": "86400",
-    vary: "Origin"
-  }
-}
+export { getMobileCorsHeaders }
 
 function resolveMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase()

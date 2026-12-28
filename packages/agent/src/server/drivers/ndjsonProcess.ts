@@ -8,6 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import * as Cause from "effect/Cause"
+import * as Data from "effect/Data"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
@@ -15,6 +16,11 @@ import * as Stream from "effect/Stream"
 
 const MAX_STDERR_CHARS = 16_384
 const MAX_LINE_BYTES = 16 * 1024 * 1024
+
+export class NdjsonProcessError extends Data.TaggedError("NdjsonProcessError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
 
 export function isDriverBinaryResolvable(
   command: string,
@@ -57,8 +63,8 @@ export interface SpawnNdjsonProcessOptions {
 
 export interface NdjsonProcessHandle {
   readonly pid: number | undefined
-  readonly frames: Stream.Stream<Record<string, unknown>, Error>
-  readonly writeJson: (payload: Record<string, unknown>) => Effect.Effect<void, Error>
+  readonly frames: Stream.Stream<Record<string, unknown>, NdjsonProcessError>
+  readonly writeJson: (payload: Record<string, unknown>) => Effect.Effect<void, NdjsonProcessError>
   readonly getStderr: () => string
   readonly isExited: () => boolean
   readonly terminate: Effect.Effect<void>
@@ -66,9 +72,9 @@ export interface NdjsonProcessHandle {
 
 export const spawnNdjsonProcessEffect = (
   options: SpawnNdjsonProcessOptions
-): Effect.Effect<NdjsonProcessHandle, Error> =>
+): Effect.Effect<NdjsonProcessHandle, NdjsonProcessError> =>
   Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<Record<string, unknown>, Error | Cause.Done>()
+    const queue = yield* Queue.unbounded<Record<string, unknown>, NdjsonProcessError | Cause.Done>()
     let stderrBuf = ""
     let ended = false
     let exited = false
@@ -81,9 +87,10 @@ export const spawnNdjsonProcessEffect = (
           stdio: ["pipe", "pipe", "pipe"]
         }) as ChildProcessWithoutNullStreams,
       catch: (err) =>
-        new Error(
-          `Failed to spawn '${options.command}': ${err instanceof Error ? err.message : String(err)}`
-        )
+        new NdjsonProcessError({
+          message: `Failed to spawn '${options.command}': ${err instanceof Error ? err.message : String(err)}`,
+          cause: err
+        })
     })
 
     const finishOk = (): void => {
@@ -92,7 +99,7 @@ export const spawnNdjsonProcessEffect = (
       Queue.endUnsafe(queue)
     }
 
-    const finishErr = (err: Error): void => {
+    const finishErr = (err: NdjsonProcessError): void => {
       if (ended) return
       ended = true
       Queue.failCauseUnsafe(queue, Cause.fail(err))
@@ -121,7 +128,7 @@ export const spawnNdjsonProcessEffect = (
       if (ended) return
       const combined = partial.byteLength > 0 ? Buffer.concat([partial, chunk]) : chunk
       if (combined.byteLength > MAX_LINE_BYTES) {
-        finishErr(new Error(`NDJSON stdout frame exceeded ${MAX_LINE_BYTES} bytes`))
+        finishErr(new NdjsonProcessError({ message: `NDJSON stdout frame exceeded ${MAX_LINE_BYTES} bytes` }))
         try {
           child.kill("SIGTERM")
         } catch {
@@ -141,7 +148,14 @@ export const spawnNdjsonProcessEffect = (
 
     child.on("error", (err) => {
       exited = true
-      finishErr(err instanceof Error ? err : new Error(String(err)))
+      finishErr(
+        err instanceof NdjsonProcessError
+          ? err
+          : new NdjsonProcessError({
+              message: err instanceof Error ? err.message : String(err),
+              cause: err
+            })
+      )
     })
 
     child.on("close", (code, signal) => {
@@ -153,9 +167,9 @@ export const spawnNdjsonProcessEffect = (
       if (code !== 0 && code !== null) {
         const detail = stderrBuf.trim()
         finishErr(
-          new Error(
-            `External CLI '${options.command}' exited with code ${code}${detail ? `: ${detail}` : ""}`
-          )
+          new NdjsonProcessError({
+            message: `External CLI '${options.command}' exited with code ${code}${detail ? `: ${detail}` : ""}`
+          })
         )
       } else if (signal && !ended) {
         finishOk()
@@ -164,16 +178,29 @@ export const spawnNdjsonProcessEffect = (
       }
     })
 
-    const writeJson = (payload: Record<string, unknown>): Effect.Effect<void, Error> =>
-      Effect.callback<void, Error>((resume) => {
+    const writeJson = (payload: Record<string, unknown>): Effect.Effect<void, NdjsonProcessError> =>
+      Effect.callback<void, NdjsonProcessError>((resume) => {
         if (exited || child.stdin.destroyed) {
-          resume(Effect.fail(new Error(`Cannot write to closed '${options.command}' stdin`)))
+          resume(
+            Effect.fail(
+              new NdjsonProcessError({
+                message: `Cannot write to closed '${options.command}' stdin`
+              })
+            )
+          )
           return
         }
         const encoded = `${JSON.stringify(payload)}\n`
         child.stdin.write(encoded, "utf8", (err) => {
           if (err) {
-            resume(Effect.fail(err))
+            resume(
+              Effect.fail(
+                new NdjsonProcessError({
+                  message: err.message,
+                  cause: err
+                })
+              )
+            )
           } else {
             resume(Effect.void)
           }

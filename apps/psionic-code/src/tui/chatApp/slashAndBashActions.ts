@@ -272,39 +272,80 @@ export function createChatAppActionHandlers(
             const daemonEp = await resolveActiveDaemonEndpoint({
               noDaemon: Boolean(bridge?.inProcess)
             })
-            if (sshOrHeadless && daemonEp) {
-              const attempt = await startDaemonCloudAuth(daemonEp, {
-                method: "device_code",
-                provider: action.provider,
-                openBrowser: false
-              })
-              if (attempt && attempt.status === "pending") {
-                const verifyUrl = attempt.verificationUri ?? attempt.authorizeUrl ?? ""
-                const codeNote = attempt.userCode ? `\nCode: ${attempt.userCode}` : ""
-                transcript.appendNotice(
-                  `SSH / headless session detected — RFC 8628 Device Flow:\nURL:  ${verifyUrl}${codeNote}\nWaiting for approval (or use /login email <you@domain.com>)…`,
-                  ctx.getTheme().feedback.info
-                )
-                chrome.updateSpinnerVerb("Waiting for device approval…")
-                const pollMs = Math.max(1_500, (attempt.pollIntervalSeconds ?? 3) * 1_000)
-                const deadline = Date.now() + (attempt.expiresInSeconds ?? 300) * 1_000
-                while (Date.now() < deadline && !ctx.isClosing()) {
-                  await new Promise((r) => setTimeout(r, pollMs))
-                  const next = await pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId)
-                  if (!next) break
-                  if (next.status === "completed") {
-                    loggedIn = true
-                    transcript.appendNotice(
-                      `Logged in as ${next.email || "OpenAgents user"}. Refreshing cloud models…`,
-                      ctx.getTheme().feedback.success
+            if (sshOrHeadless) {
+              if (daemonEp) {
+                const attempt = await startDaemonCloudAuth(daemonEp, {
+                  method: "device_code"
+                })
+                if (attempt && (attempt.status === "polling_device" || attempt.status === "starting")) {
+                  const verifyUrl = attempt.verificationUri ?? attempt.authUrl ?? ""
+                  const codeNote = attempt.userCode ? `\nCode: ${attempt.userCode}` : ""
+                  transcript.appendNotice(
+                    `SSH / headless session detected — RFC 8628 Device Flow:\nURL:  ${verifyUrl}${codeNote}\nWaiting for approval (or use /login email <you@domain.com>)…`,
+                    ctx.getTheme().feedback.info
+                  )
+                  chrome.updateSpinnerVerb("Waiting for device approval…")
+                  const deadline =
+                    attempt.expiresAtMs > Date.now() ? attempt.expiresAtMs : Date.now() + 300_000
+                  while (Date.now() < deadline && !ctx.isClosing()) {
+                    await new Promise((r) => setTimeout(r, 2_000))
+                    const next = await pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId)
+                    if (!next) break
+                    if (next.status === "success") {
+                      loggedIn = true
+                      transcript.appendNotice(
+                        `Logged in as ${next.email || "OpenAgents user"}. Refreshing cloud models…`,
+                        ctx.getTheme().feedback.success
+                      )
+                      const curMode = ctx.getActiveMode()
+                      await hooks.refreshSelection(curMode === "local" ? "auto" : curMode)
+                      return
+                    }
+                    if (next.status === "error" || next.status === "cancelled") {
+                      throw new Error(next.error ?? `Device login ${next.status}`)
+                    }
+                  }
+                }
+              } else {
+                const { createLiveSetupAuthControlAdapter } = await import("../../auth/openagentsAuth.ts")
+                const adapter = createLiveSetupAuthControlAdapter({ openBrowser: false })
+                try {
+                  const attempt = await uiEffectRunner.run(
+                    "auth.deviceStart",
+                    adapter.startCloudAuth({ method: "device_code" })
+                  )
+                  const verifyUrl = attempt.verificationUri ?? attempt.authUrl ?? ""
+                  const codeNote = attempt.userCode ? `\nCode: ${attempt.userCode}` : ""
+                  transcript.appendNotice(
+                    `SSH / headless session detected — RFC 8628 Device Flow:\nURL:  ${verifyUrl}${codeNote}\nWaiting for approval (or use /login email <you@domain.com>)…`,
+                    ctx.getTheme().feedback.info
+                  )
+                  chrome.updateSpinnerVerb("Waiting for device approval…")
+                  const deadline =
+                    attempt.expiresAtMs > Date.now() ? attempt.expiresAtMs : Date.now() + 300_000
+                  while (Date.now() < deadline && !ctx.isClosing()) {
+                    await new Promise((r) => setTimeout(r, 2_000))
+                    const next = await uiEffectRunner.run(
+                      "auth.devicePoll",
+                      adapter.getCloudAuthAttempt(attempt.attemptId)
                     )
-                    const curMode = ctx.getActiveMode()
-                    await hooks.refreshSelection(curMode === "local" ? "auto" : curMode)
-                    return
+                    if (!next) break
+                    if (next.status === "success") {
+                      loggedIn = true
+                      transcript.appendNotice(
+                        `Logged in as ${next.email || "OpenAgents user"}. Refreshing cloud models…`,
+                        ctx.getTheme().feedback.success
+                      )
+                      const curMode = ctx.getActiveMode()
+                      await hooks.refreshSelection(curMode === "local" ? "auto" : curMode)
+                      return
+                    }
+                    if (next.status === "error" || next.status === "cancelled") {
+                      throw new Error(next.errorMessage ?? `Device login ${next.status}`)
+                    }
                   }
-                  if (next.status === "failed" || next.status === "expired") {
-                    throw new Error(next.error ?? `Device login ${next.status}`)
-                  }
+                } finally {
+                  await uiEffectRunner.run("auth.deviceDispose", adapter.disposeAttemptsEffect())
                 }
               }
             }

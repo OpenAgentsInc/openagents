@@ -8,7 +8,7 @@
  *   - Real-time SSE (`GET /api/v1/explorer/stream`) emits ONLY `L0`–`L2` `explorer.tx.settled`
  *     and closed-epoch `k >= 5` `explorer.rollup.closed` frames (`0` real-time `L3` frames).
  */
-import { CoalescePage } from "@openagentsinc/coalesce/server"
+import { CoalesceApp, CoalescePage } from "@openagentsinc/coalesce/server"
 import {
   EXPLORER_DISCLOSURE_LEVELS,
   EXPLORER_RAILS,
@@ -25,7 +25,7 @@ import {
   type ExplorerTxKind
 } from "@openagentsinc/shared/explorer.ts"
 import { verifyNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
-import { Clock, Duration, Effect, Queue, Schedule, Schema, Stream } from "effect"
+import { Clock, Duration, Effect, Option, Queue, Schedule, Schema, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError } from "../Auth.ts"
 import {
@@ -42,6 +42,7 @@ import {
 import { readClientIp, sseHeaders, ssePing } from "../http/apiRouteHelpers.ts"
 import {
   declareRoute,
+  type DeclaredRouteSpec,
   EXPLORER_ROUTE_AUTH_SPECS,
   EXPLORER_ROUTE_SPECS
 } from "./routeAuth.ts"
@@ -55,6 +56,13 @@ import {
 } from "../../client/pages/ExplorerPage.ts"
 
 export { EXPLORER_ROUTE_SPECS }
+
+const ROUTE_EXPLORER_COALESCE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/explorer/coalesce",
+  authScope: "public",
+  summary: "Render the React-free CoalescePage ExplorerPage SSR and X-Coalesce JSON visit envelope"
+}
 
 export const ExplorerCoalescePage = CoalescePage.define({
   component: "ExplorerPage",
@@ -154,7 +162,7 @@ export const buildExplorerCoalescePropsFromLedger = (
       searchQuery: options?.query ?? "",
       lane: options?.lane ?? "all",
       selectedTxId: rows[0]?.txId ?? null,
-      rows: rows.length > 0 ? rows : [...DEFAULT_EXPLORER_COALESCE_PROPS.rows]
+      rows
     }
   })
 
@@ -823,6 +831,56 @@ export const ExplorerRoutes = HttpRouter.addAll(
             )
           }
           return yield* serveArtifactMarkdown(req, suffix)
+        }).pipe(Effect.catch(mapExplorerRouteError))
+      ),
+
+      declareRoute(ROUTE_EXPLORER_COALESCE, (req) =>
+        Effect.gen(function* () {
+          const params = parseSearchParams(req)
+          const rawLane = params.get("lane")?.trim()
+          const lane: ExplorerCoalesceLane =
+            rawLane === "earn_lanes" ||
+            rawLane === "modular_royalties" ||
+            rawLane === "sovereign_commerce"
+              ? rawLane
+              : "all"
+          const rawTheme = params.get("theme")?.trim()
+          const activeTheme =
+            rawTheme === "darklit" || rawTheme === "arcade" ? rawTheme : "psionic"
+          const principalOpt = yield* auth
+            .resolveHeaders(req.headers, req.method, req.url)
+            .pipe(Effect.option)
+          const props = yield* buildExplorerCoalescePropsFromLedger(ledger, {
+            signedIn: Option.isSome(principalOpt),
+            query: params.get("q")?.trim() || "",
+            lane
+          })
+          const coalesceApp = CoalesceApp.define({
+            name: "openagents-explorer",
+            config: { assetVersion: "v1" },
+            routes: (router) => {
+              router.get("/explorer/coalesce", (ctx) =>
+                ExplorerCoalescePage.render(ctx, { ...props, activeTheme })
+              )
+            }
+          })
+          const webHeaders = new Headers()
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") webHeaders.set(k, v)
+          }
+          const fullUrl = req.url.startsWith("http") ? req.url : `http://localhost${req.url}`
+          const webRes = yield* Effect.promise(() =>
+            coalesceApp.handle(new Request(fullUrl, { method: "GET", headers: webHeaders }))
+          )
+          const textBody = yield* Effect.promise(() => webRes.text())
+          const outHeaders: Record<string, string> = {}
+          webRes.headers.forEach((val, key) => {
+            outHeaders[key] = val
+          })
+          return HttpServerResponse.text(textBody, {
+            status: webRes.status,
+            headers: outHeaders
+          })
         }).pipe(Effect.catch(mapExplorerRouteError))
       )
     ]

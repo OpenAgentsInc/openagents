@@ -4,6 +4,7 @@
 import readline from "node:readline/promises"
 import * as Effect from "effect/Effect"
 import {
+  createLiveSetupAuthControlAdapter,
   fetchOpenAgentsWhoami,
   formatOpenAgentsOriginForDisplay,
   formatOpenAgentsWhoamiLines,
@@ -43,7 +44,19 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
 
   if (options.apiKey) {
     if (daemonEp) {
-      yield* Effect.promise(() => saveDaemonCloudApiKey(daemonEp, options.apiKey!))
+      const saved = yield* Effect.promise(() => saveDaemonCloudApiKey(daemonEp, options.apiKey!))
+      if (!saved.ok) {
+        process.stderr.write(`Login failed: ${saved.error ?? "Invalid API key"}\n`)
+        return 1
+      }
+      const whoami = yield* Effect.promise(() => fetchOpenAgentsWhoami())
+      const discovered = yield* Effect.promise(() =>
+        discoverAvailableModelsDetailed({ mode: "cloud" })
+      )
+      process.stdout.write(
+        `Logged in to ${formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)} as ${whoami.email || whoami.label || "OpenAgents user"} (${discovered.models.length} cloud models available).\n`
+      )
+      return 0
     }
     const res = yield* loginWithApiKey(options.apiKey).pipe(
       Effect.match({
@@ -107,39 +120,86 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
   }
 
   const sshOrHeadless = isHeadlessOrSshEnv(process.env)
-  if ((sshOrHeadless || options.noBrowser === true) && daemonEp) {
-    const attempt = yield* Effect.promise(() =>
-      startDaemonCloudAuth(daemonEp, {
-        method: "device_code",
-        provider: options.provider,
-        openBrowser: false
-      })
-    )
-    if (attempt && attempt.status === "pending") {
-      const verifyUrl = attempt.verificationUri ?? attempt.authorizeUrl ?? ""
-      const codeLine = attempt.userCode ? `\n  Code: ${attempt.userCode}\n` : ""
-      process.stdout.write(
-        `\nSSH / headless session detected — using RFC 8628 Device Flow (zero browser hang):\n\n  URL:  ${verifyUrl}${codeLine}\nWaiting for approval (Ctrl+C to cancel)…\n`
+  if (sshOrHeadless || options.noBrowser === true) {
+    if (daemonEp) {
+      const attempt = yield* Effect.promise(() =>
+        startDaemonCloudAuth(daemonEp, { method: "device_code" })
       )
-      const pollMs = Math.max(1_500, (attempt.pollIntervalSeconds ?? 3) * 1_000)
-      const deadline = Date.now() + (attempt.expiresInSeconds ?? 300) * 1_000
-      while (Date.now() < deadline) {
-        yield* Effect.promise(() => new Promise((r) => setTimeout(r, pollMs)))
-        const next = yield* Effect.promise(() => pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId))
-        if (!next) break
-        if (next.status === "completed") {
-          const whoami = yield* Effect.promise(() => fetchOpenAgentsWhoami())
-          const creditsNote =
-            whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
-          process.stdout.write(
-            `\nLogged in as ${next.email || whoami.email || "OpenAgents user"}${creditsNote}.\n`
+      if (attempt && (attempt.status === "polling_device" || attempt.status === "starting")) {
+        const verifyUrl = attempt.verificationUri ?? attempt.authUrl ?? ""
+        const codeLine = attempt.userCode ? `\n  Code: ${attempt.userCode}\n` : ""
+        process.stdout.write(
+          `\nSSH / headless session detected — using RFC 8628 Device Flow (zero browser hang):\n\n  URL:  ${verifyUrl}${codeLine}\nWaiting for approval (Ctrl+C to cancel)…\n`
+        )
+        const deadline =
+          attempt.expiresAtMs > Date.now() ? attempt.expiresAtMs : Date.now() + 300_000
+        while (Date.now() < deadline) {
+          yield* Effect.sleep("2 seconds")
+          const next = yield* Effect.promise(() =>
+            pollDaemonCloudAuthAttempt(daemonEp, attempt.attemptId)
           )
-          return 0
+          if (!next) break
+          if (next.status === "success") {
+            const whoami = yield* Effect.promise(() => fetchOpenAgentsWhoami())
+            const creditsNote =
+              whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
+            process.stdout.write(
+              `\nLogged in as ${next.email || whoami.email || "OpenAgents user"}${creditsNote}.\n`
+            )
+            return 0
+          }
+          if (next.status === "error" || next.status === "cancelled") {
+            process.stderr.write(`Device login ${next.status}: ${next.error ?? "cancelled"}\n`)
+            return 1
+          }
         }
-        if (next.status === "failed" || next.status === "expired") {
-          process.stderr.write(`Device login ${next.status}: ${next.error ?? "cancelled"}\n`)
-          return 1
+      }
+    } else {
+      const adapter = createLiveSetupAuthControlAdapter({ openBrowser: false })
+      const started = yield* adapter.startCloudAuth({ method: "device_code" }).pipe(
+        Effect.match({
+          onSuccess: (val) => ({ ok: true as const, val }),
+          onFailure: (err) => ({ ok: false as const, err })
+        })
+      )
+      if (started.ok) {
+        const attempt = started.val
+        const verifyUrl = attempt.verificationUri ?? attempt.authUrl ?? ""
+        const codeLine = attempt.userCode ? `\n  Code: ${attempt.userCode}\n` : ""
+        process.stdout.write(
+          `\nSSH / headless session detected — using RFC 8628 Device Flow (standalone):\n\n  URL:  ${verifyUrl}${codeLine}\nWaiting for approval (Ctrl+C to cancel)…\n`
+        )
+        const deadline =
+          attempt.expiresAtMs > Date.now() ? attempt.expiresAtMs : Date.now() + 300_000
+        try {
+          while (Date.now() < deadline) {
+            yield* Effect.sleep("2 seconds")
+            const nextRes = yield* adapter.getCloudAuthAttempt(attempt.attemptId).pipe(
+              Effect.match({
+                onSuccess: (val) => val,
+                onFailure: () => null
+              })
+            )
+            if (!nextRes) break
+            if (nextRes.status === "success") {
+              const whoami = yield* Effect.promise(() => fetchOpenAgentsWhoami())
+              const creditsNote =
+                whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
+              process.stdout.write(
+                `\nLogged in as ${nextRes.email || whoami.email || "OpenAgents user"}${creditsNote}.\n`
+              )
+              return 0
+            }
+            if (nextRes.status === "error" || nextRes.status === "cancelled") {
+              process.stderr.write(`Device login ${nextRes.status}: ${nextRes.errorMessage ?? "cancelled"}\n`)
+              return 1
+            }
+          }
+        } finally {
+          yield* adapter.disposeAttemptsEffect().pipe(Effect.ignore)
         }
+      } else {
+        yield* adapter.disposeAttemptsEffect().pipe(Effect.ignore)
       }
     }
   }

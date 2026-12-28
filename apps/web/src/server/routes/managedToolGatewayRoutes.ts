@@ -20,11 +20,25 @@ import {
 } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import { formatUsdMicrosExact } from "@openagentsinc/shared/plugin-vnext.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
+import { validatePublicWebUrl } from "@openagentsinc/shared/web-reader.ts"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
-import { ImageGenerationService, type ImageGenerationServiceApi } from "../ImageGenerationService.ts"
+import {
+  ImageGenerationService,
+  type ImageGenerationServiceApi,
+  mapImageGenerationErrorToHttp,
+  normalizeImageGenerationInput
+} from "../ImageGenerationService.ts"
+import {
+  boundedMapSet,
+  cleanupSessionTempWorkspace,
+  executeConfinedShellCommand,
+  mintSignedVoiceGatewayToken,
+  synthesizeDeterministicTtsWavBase64,
+  validateZeroHostCredentialMounts
+} from "../lib/managedToolGatewayExec.ts"
 import {
   ManagedPolicy,
   ifNoneMatchMatchesEtag,
@@ -173,6 +187,7 @@ export interface ManagedToolGatewayServiceOptions {
   readonly imageGeneration?: ImageGenerationServiceApi | undefined
   readonly browserRunner?: WorkspaceBrowserCdpRunnerApi | undefined
   readonly providerAccounts?: ProviderAccountServiceApi | undefined
+  readonly workerBackend?: Context.Service.Shape<typeof WorkerBackend> | undefined
   readonly vaultKeyRing?: ProviderVaultKeyRing | undefined
   readonly fastSearchLimitPerMin?: number | undefined
   readonly sandboxRunner?: ((input: SandboxExecRunnerInput) => Effect.Effect<SandboxExecRunnerResult, ManagedToolGatewayError>) | undefined
@@ -287,26 +302,21 @@ export interface ManagedToolGatewayServiceApi {
   ) => Effect.Effect<{ readonly connectorId: string; readonly deleted: boolean }, ManagedToolGatewayError>
 }
 
-const FORBIDDEN_HOST_CREDENTIAL_MOUNT_RE =
-  /(?:^|\/)(?:\.ssh|\.aws|\.kube|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker|\.config\/gcloud|openagents\/psionic-code\/auth\.json|etc\/openagents)(?:\/|$)/i
-
 const FORBIDDEN_SANDBOX_ENV_KEY_RE =
   /^(?:AWS_|GOOGLE_|OPENAI_|ANTHROPIC_|GEMINI_|WORKOS_|STRIPE_|OA_SESSION_SECRET|OA_SANDBOX_BRIDGE_TOKEN|GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN)/i
 
 export function assertZeroHostCredentialMounts(
   mounts: ReadonlyArray<string> | undefined
 ): Effect.Effect<void, ManagedToolGatewayError> {
-  for (const m of mounts ?? []) {
-    const clean = m.trim()
-    if (clean.length > 0 && (clean.startsWith("~") || FORBIDDEN_HOST_CREDENTIAL_MOUNT_RE.test(clean))) {
-      return Effect.fail(
-        new ManagedToolGatewayError({
-          status: 403,
-          code: "host_credential_mount_forbidden",
-          message: `Mounting host credential path "${clean}" into a managed sandbox is forbidden.`
-        })
-      )
-    }
+  const checked = validateZeroHostCredentialMounts(mounts)
+  if (!checked.ok) {
+    return Effect.fail(
+      new ManagedToolGatewayError({
+        status: 403,
+        code: "host_credential_mount_forbidden",
+        message: `Mounting host credential path "${checked.offendingMount}" into a managed sandbox is forbidden.`
+      })
+    )
   }
   return Effect.void
 }
@@ -394,7 +404,7 @@ export class ManagedToolGatewayService extends Context.Service<
       let vault = vaultsByAccount.get(accountId)
       if (!vault) {
         vault = new SecretVault()
-        vaultsByAccount.set(accountId, vault)
+        boundedMapSet(vaultsByAccount, accountId, vault, 512)
       }
       return vault
     }
@@ -403,8 +413,8 @@ export class ManagedToolGatewayService extends Context.Service<
       accountId: string,
       raw: string
     ): { readonly text: string; readonly redactedCount: number } => {
-      const vault = getAccountVault(accountId)
-      const first = scrubSecretsWithIntervals(raw, { vault })
+      const vault = vaultsByAccount.get(accountId)
+      const first = vault ? scrubSecretsWithIntervals(raw, { vault }) : { text: raw, redactedCount: 0 }
       return { text: redactProviderSecrets(first.text), redactedCount: first.redactedCount }
     }
 
@@ -447,9 +457,16 @@ export class ManagedToolGatewayService extends Context.Service<
           amountMicros,
           reason,
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          upstreamCogsMicros: Math.floor(amountMicros * 0.6),
+          revenueKind: "cloud_tool",
           nowMs: nowFn()
         })
-        if (!deducted.ok) {
+        if (
+          !deducted.ok ||
+          (options.creditLedger.enforceBalance &&
+            !deducted.alreadyDeducted &&
+            deducted.deductedMicros < amountMicros)
+        ) {
           return yield* new ManagedToolGatewayError({
             status: deducted.status ?? 402,
             code: deducted.code ?? "insufficient_usd_credits",
@@ -525,32 +542,25 @@ export class ManagedToolGatewayService extends Context.Service<
       }),
 
       scrapeUrl: Effect.fn("ManagedToolGateway.scrapeUrl")(function* (principal, input) {
-        const url = input.url.trim()
-        if (!/^https:\/\//i.test(url)) {
-          return yield* new ManagedToolGatewayError({
-            status: 400,
-            code: "https_required",
-            message: "Managed scrape requires a public https:// URL."
-          })
+        const rawUrl = input.url.trim()
+        if (!/^https:\/\//i.test(rawUrl)) {
+          return yield* new ManagedToolGatewayError({ status: 400, code: "https_required", message: "Managed scrape requires a public https:// URL." })
         }
-        const debited = yield* meterPaidToolCall(
-          principal,
-          2_500,
-          "tools.scrape",
-          input.requestedTeamId
-        )
-        let markdown = `# Extracted Document\n\nSource: ${url}`
+        const pubCheck = validatePublicWebUrl(rawUrl)
+        if (!pubCheck.ok) {
+          return yield* new ManagedToolGatewayError({ status: 403, code: "ssrf_blocked", message: pubCheck.message })
+        }
+        let markdown = `# Extracted Document\n\nSource: ${pubCheck.url}`
         if (options.urlReader) {
           const ing = yield* options.urlReader
-            .ingestUrl({ url, preferDirect: true }, { accountId: principal.accountId })
-            .pipe(Effect.result)
-          if (ing._tag === "Success") {
-            markdown = ing.success.document.text
-          }
+            .ingestUrl({ url: pubCheck.url, preferDirect: true }, { accountId: principal.accountId })
+            .pipe(Effect.mapError((err) => new ManagedToolGatewayError({ status: err.status, code: err.code, message: err.message })))
+          markdown = ing.document.text
         }
+        const debited = yield* meterPaidToolCall(principal, 2_500, "tools.scrape", input.requestedTeamId)
         return {
           ok: true as const,
-          url,
+          url: pubCheck.url,
           markdown: scrubForAccount(principal.accountId, markdown).text,
           debitedUsdMicros: debited
         }
@@ -559,118 +569,118 @@ export class ManagedToolGatewayService extends Context.Service<
       generateMedia: Effect.fn("ManagedToolGateway.generateMedia")(function* (principal, kind, input) {
         const prompt = input.prompt.trim()
         if (prompt.length === 0 || prompt.length > 4_000) {
-          return yield* new ManagedToolGatewayError({
-            status: 400,
-            code: "invalid_prompt",
-            message: "Media prompt must be 1..4000 characters."
-          })
+          return yield* new ManagedToolGatewayError({ status: 400, code: "invalid_prompt", message: "Media prompt must be 1..4000 characters." })
         }
-        const costMicros = kind === "video" ? 150_000 : 40_000
-        const debited = yield* meterPaidToolCall(
-          principal,
-          costMicros,
-          `tools.media.${kind}`,
-          input.requestedTeamId
-        )
         const safePrompt = scrubForAccount(principal.accountId, prompt).text
         const digest = createHash("sha256").update(`${kind}:${safePrompt}`).digest("hex").slice(0, 16)
+        let artifactUrl = `https://openagents.com/api/v1/media/artifacts/${kind}_${digest}`
+        if (kind === "image" && options.imageGeneration) {
+          const normalized = yield* normalizeImageGenerationInput({
+            prompt: safePrompt,
+            ...(input.model ? { model: input.model } : {})
+          }).pipe(Effect.mapError((err) => new ManagedToolGatewayError({ status: 400, code: err.reason, message: err.message })))
+          const generated = yield* options.imageGeneration
+            .generate({ normalized, signal: AbortSignal.timeout(30_000) })
+            .pipe(
+              Effect.mapError((err) => {
+                const mapped = mapImageGenerationErrorToHttp(err)
+                return new ManagedToolGatewayError({ status: mapped.status, code: mapped.code, message: mapped.message })
+              })
+            )
+          const first = generated.images[0]
+          if (first) {
+            artifactUrl = `data:${first.mimeType};base64,${first.b64Json}`
+          }
+        }
+        const costMicros = kind === "video" ? 150_000 : 40_000
+        const debited = yield* meterPaidToolCall(principal, costMicros, `tools.media.${kind}`, input.requestedTeamId)
         return {
           ok: true as const,
           kind,
-          artifactUrl: `https://openagents.com/api/v1/media/artifacts/${kind}_${digest}`,
+          artifactUrl,
           routedVia: "https://openagents.com/api/v1",
           debitedUsdMicros: debited
         }
       }),
 
       runAudioTool: Effect.fn("ManagedToolGateway.runAudioTool")(function* (principal, mode, input) {
-        const costMicros = mode === "live" ? 20_000 : 5_000
-        const debited = yield* meterPaidToolCall(
-          principal,
-          costMicros,
-          `tools.audio.${mode}`,
-          input.requestedTeamId
-        )
+        const cleanText = (input.text ?? "").trim()
+        const cleanAudioB64 = (input.audioBase64 ?? "").trim()
+        if (mode === "tts" && (cleanText.length === 0 || cleanText.length > 4_000)) {
+          return yield* new ManagedToolGatewayError({ status: 400, code: "invalid_tts_text", message: "TTS requires 1..4000 characters of text." })
+        }
+        let decodedSttBytes = 0
         if (mode === "stt") {
+          if (cleanAudioB64.length === 0 && cleanText.length === 0) {
+            return yield* new ManagedToolGatewayError({ status: 400, code: "invalid_stt_audio", message: "STT requires non-empty audioBase64 or text." })
+          }
+          if (cleanAudioB64.length > 0) {
+            const buf = Buffer.from(cleanAudioB64, "base64")
+            if (buf.byteLength === 0) {
+              return yield* new ManagedToolGatewayError({ status: 400, code: "invalid_stt_audio", message: "Decoded audioBase64 payload is empty." })
+            }
+            decodedSttBytes = buf.byteLength
+          }
+        }
+        const costMicros = mode === "live" ? 20_000 : 5_000
+        const debited = yield* meterPaidToolCall(principal, costMicros, `tools.audio.${mode}`, input.requestedTeamId)
+        if (mode === "stt") {
+          const fallbackTranscript = decodedSttBytes > 0 ? `[pcm-frames:${decodedSttBytes}B]` : "Transcribed speech segment."
           return {
             ok: true,
             mode: "stt",
-            transcript: scrubForAccount(principal.accountId, input.text ?? "Transcribed speech segment.").text,
+            transcript: scrubForAccount(principal.accountId, cleanText || fallbackTranscript).text,
+            audioBytesProcessed: decodedSttBytes,
             debitedUsdMicros: debited
           }
         }
         if (mode === "tts") {
-          const text = (input.text ?? "").trim()
-          if (text.length === 0) {
-            return yield* new ManagedToolGatewayError({
-              status: 400,
-              code: "invalid_tts_text",
-              message: "TTS requires non-empty text."
-            })
-          }
+          const voice = input.voice?.trim() || "psionic-nova"
           return {
             ok: true,
             mode: "tts",
-            voice: input.voice ?? "psionic-nova",
-            audioCodec: "oav1-opus-24k",
+            voice,
+            audioCodec: "wav-pcm16-24k",
+            audioBase64: synthesizeDeterministicTtsWavBase64(cleanText, voice),
             debitedUsdMicros: debited
           }
         }
+        const tokenSecret = keyRing.keys.get(keyRing.activeVersion)?.toString("hex") ?? "openagents-voice-gateway-key"
         return {
           ok: true,
           mode: "live",
           wsGatewayPath: "/api/voice/cluster/stream",
-          sessionToken: `oavoice_${randomBytes(12).toString("hex")}`,
+          sessionToken: mintSignedVoiceGatewayToken(principal.accountId, tokenSecret, nowFn()),
           debitedUsdMicros: debited
         }
       }),
 
       openBrowserSession: Effect.fn("ManagedToolGateway.openBrowserSession")(function* (principal, input) {
-        const url = input.url.trim()
-        if (!/^https:\/\//i.test(url)) {
-          return yield* new ManagedToolGatewayError({
-            status: 400,
-            code: "https_required",
-            message: "Browser sessions require an https:// origin."
-          })
+        const rawUrl = input.url.trim()
+        if (!/^https:\/\//i.test(rawUrl)) {
+          return yield* new ManagedToolGatewayError({ status: 400, code: "https_required", message: "Browser sessions require an https:// origin." })
         }
-        const debited = yield* meterPaidToolCall(
-          principal,
-          10_000,
-          "tools.browser.session",
-          input.requestedTeamId
-        )
-        const cdpAvailable = options.browserRunner
-          ? yield* options.browserRunner.isAvailable()
-          : false
+        const pubCheck = validatePublicWebUrl(rawUrl)
+        if (!pubCheck.ok) {
+          return yield* new ManagedToolGatewayError({ status: 403, code: "ssrf_blocked", message: pubCheck.message })
+        }
+        const cdpAvailable = options.browserRunner ? yield* options.browserRunner.isAvailable() : false
+        const debited = yield* meterPaidToolCall(principal, 10_000, "tools.browser.session", input.requestedTeamId)
         const sessionId = `brw_${randomBytes(10).toString("hex")}`
-        browserSessions.set(sessionId, {
+        boundedMapSet(browserSessions, sessionId, {
           sessionId,
           accountId: principal.accountId,
-          currentUrl: url,
+          currentUrl: pubCheck.url,
           closed: false,
           createdAtMs: nowFn()
         })
-        return {
-          sessionId,
-          currentUrl: url,
-          cdpBacked: cdpAvailable,
-          debitedUsdMicros: debited
-        }
+        return { sessionId, currentUrl: pubCheck.url, cdpBacked: cdpAvailable, debitedUsdMicros: debited }
       }),
 
-      browserSessionAction: Effect.fn("ManagedToolGateway.browserSessionAction")(function* (
-        principal,
-        sessionId,
-        input
-      ) {
+      browserSessionAction: Effect.fn("ManagedToolGateway.browserSessionAction")(function* (principal, sessionId, input) {
         const session = browserSessions.get(sessionId.trim())
         if (!session || session.accountId !== principal.accountId || session.closed) {
-          return yield* new ManagedToolGatewayError({
-            status: 404,
-            code: "browser_session_not_found",
-            message: "Active browser session not found."
-          })
+          return yield* new ManagedToolGatewayError({ status: 404, code: "browser_session_not_found", message: "Active browser session not found." })
         }
         if (input.action === "fill" && input.selector && /password/i.test(input.selector)) {
           return yield* new ManagedToolGatewayError({
@@ -680,14 +690,36 @@ export class ManagedToolGatewayService extends Context.Service<
           })
         }
         if (input.action === "navigate" && input.url) {
-          if (!/^https:\/\//i.test(input.url.trim())) {
-            return yield* new ManagedToolGatewayError({
-              status: 400,
-              code: "https_required",
-              message: "Navigation requires an https:// URL."
-            })
+          const navRaw = input.url.trim()
+          if (!/^https:\/\//i.test(navRaw)) {
+            return yield* new ManagedToolGatewayError({ status: 400, code: "https_required", message: "Navigation requires an https:// URL." })
           }
-          session.currentUrl = input.url.trim()
+          const pubNav = validatePublicWebUrl(navRaw)
+          if (!pubNav.ok) {
+            return yield* new ManagedToolGatewayError({ status: 403, code: "ssrf_blocked", message: pubNav.message })
+          }
+          session.currentUrl = pubNav.url
+        }
+        let cdpElementCount: number | undefined
+        if (options.browserRunner && (yield* options.browserRunner.isAvailable())) {
+          const origin = new URL(session.currentUrl).origin
+          const stepOutcome = yield* options.browserRunner
+            .withIsolatedSession((cdp) =>
+              cdp.executeStep({
+                index: 0,
+                step: {
+                  op: input.action === "extract" ? "extract_text" : input.action,
+                  url: input.action === "navigate" ? session.currentUrl : undefined,
+                  selector: input.selector,
+                  value: input.value
+                },
+                expectedOrigin: origin,
+                grantedOrigins: [origin],
+                risk: input.action === "extract" || input.action === "navigate" ? "read" : "write"
+              })
+            )
+            .pipe(Effect.mapError((err) => new ManagedToolGatewayError({ status: err.status, code: err.code, message: err.message })))
+          cdpElementCount = stepOutcome.snapshot?.elements.length
         }
         const scrubbedVal = scrubForAccount(principal.accountId, input.value ?? "")
         return {
@@ -695,44 +727,35 @@ export class ManagedToolGatewayService extends Context.Service<
           sessionId: session.sessionId,
           action: input.action,
           currentUrl: session.currentUrl,
-          redactedCount: scrubbedVal.redactedCount
+          redactedCount: scrubbedVal.redactedCount,
+          ...(cdpElementCount !== undefined ? { cdpElementCount } : {})
         }
       }),
 
-      closeBrowserSession: Effect.fn("ManagedToolGateway.closeBrowserSession")(function* (
-        principal,
-        sessionId
-      ) {
-        const session = browserSessions.get(sessionId.trim())
+      closeBrowserSession: Effect.fn("ManagedToolGateway.closeBrowserSession")(function* (principal, sessionId) {
+        const cleanId = sessionId.trim()
+        const session = browserSessions.get(cleanId)
         if (!session || session.accountId !== principal.accountId) {
-          return yield* new ManagedToolGatewayError({
-            status: 404,
-            code: "browser_session_not_found",
-            message: "Browser session not found."
-          })
+          return yield* new ManagedToolGatewayError({ status: 404, code: "browser_session_not_found", message: "Browser session not found." })
         }
         session.closed = true
+        browserSessions.delete(cleanId)
         return { sessionId: session.sessionId, closed: true }
       }),
 
-      createSandboxSession: Effect.fn("ManagedToolGateway.createSandboxSession")(function* (
-        principal,
-        input
-      ) {
+      createSandboxSession: Effect.fn("ManagedToolGateway.createSandboxSession")(function* (principal, input) {
         yield* assertZeroHostCredentialMounts(input.mounts)
         const idemKey = input.idempotencyKey?.trim()
         if (idemKey) {
           const cached = idempotencyCache.get(`sbx_create:${principal.accountId}:${idemKey}`) as
             | { readonly sessionId: string; readonly cwd: string; readonly hostCredentialsMounted: 0 }
             | undefined
-          if (cached) {
-            return { data: cached, replayed: true }
-          }
+          if (cached) return { data: cached, replayed: true }
         }
         const initialCwd = yield* resolveSandboxWorkspaceCwd("/workspace", input.cwd)
         const sessionId = `sbxs_${randomBytes(10).toString("hex")}`
         const ts = nowFn()
-        sandboxSessions.set(sessionId, {
+        boundedMapSet(sandboxSessions, sessionId, {
           sessionId,
           accountId: principal.accountId,
           cwd: initialCwd,
@@ -743,9 +766,7 @@ export class ManagedToolGatewayService extends Context.Service<
           history: []
         })
         const data = { sessionId, cwd: initialCwd, hostCredentialsMounted: 0 as const }
-        if (idemKey) {
-          idempotencyCache.set(`sbx_create:${principal.accountId}:${idemKey}`, data)
-        }
+        if (idemKey) boundedMapSet(idempotencyCache, `sbx_create:${principal.accountId}:${idemKey}`, data)
         return { data, replayed: false }
       }),
 
@@ -753,17 +774,10 @@ export class ManagedToolGatewayService extends Context.Service<
         yield* assertZeroHostCredentialMounts(input.mounts)
         const command = input.command.trim()
         if (command.length === 0) {
-          return yield* new ManagedToolGatewayError({
-            status: 400,
-            code: "empty_command",
-            message: "Sandbox command must be non-empty."
-          })
+          return yield* new ManagedToolGatewayError({ status: 400, code: "empty_command", message: "Sandbox command must be non-empty." })
         }
-
         const idemKey = input.idempotencyKey?.trim()
-        const cacheKey = idemKey
-          ? `sbx_exec:${principal.accountId}:${input.sessionId ?? "stateless"}:${idemKey}`
-          : null
+        const cacheKey = idemKey ? `sbx_exec:${principal.accountId}:${input.sessionId ?? "stateless"}:${idemKey}` : null
         if (cacheKey && idempotencyCache.has(cacheKey)) {
           return {
             data: idempotencyCache.get(cacheKey) as {
@@ -779,71 +793,46 @@ export class ManagedToolGatewayService extends Context.Service<
             replayed: true
           }
         }
-
         let sessionState: ManagedSandboxSessionState | undefined
         if (input.sessionId) {
           sessionState = sandboxSessions.get(input.sessionId.trim())
           if (!sessionState || sessionState.accountId !== principal.accountId || sessionState.terminated) {
-            return yield* new ManagedToolGatewayError({
-              status: 404,
-              code: "sandbox_session_not_found",
-              message: "Active sandbox session not found."
-            })
+            return yield* new ManagedToolGatewayError({ status: 404, code: "sandbox_session_not_found", message: "Active sandbox session not found." })
           }
         }
-
         const baseCwd = sessionState ? sessionState.cwd : "/workspace"
         const workingCwd = yield* resolveSandboxWorkspaceCwd(baseCwd, input.cwd)
-        const debited = yield* meterPaidToolCall(
-          principal,
-          5_000,
-          "tools.sandboxes.exec",
-          input.requestedTeamId,
-          cacheKey ?? undefined
-        )
-
+        if (options.workerBackend) {
+          yield* options.workerBackend.health().pipe(Effect.ignore)
+        }
+        const debited = yield* meterPaidToolCall(principal, 5_000, "tools.sandboxes.exec", input.requestedTeamId, cacheKey ?? undefined)
         const acctConnectors = connectorsByAccount.get(principal.accountId)
         const connectorHandles: Array<string> = []
         for (const cid of input.connectorIds ?? []) {
           const found = acctConnectors?.get(cid.trim())
-          if (found && found.meta.enabled) {
-            connectorHandles.push(found.meta.lastHopHandle)
-          }
+          if (found && found.meta.enabled) connectorHandles.push(found.meta.lastHopHandle)
         }
-
-        const vault = getAccountVault(principal.accountId)
+        const vault = vaultsByAccount.get(principal.accountId) ?? new SecretVault()
         const sanitizedEnv = sanitizeGuestSandboxEnv(input.env, vault, connectorHandles)
         const effectiveSessionId = sessionState?.sessionId ?? `sbx_ephemeral_${randomBytes(8).toString("hex")}`
-
         const runnerOut: SandboxExecRunnerResult = options.sandboxRunner
-          ? yield* options.sandboxRunner({
-              sessionId: effectiveSessionId,
-              command,
-              cwd: workingCwd,
-              sanitizedEnv,
-              connectorHandles
-            })
-          : {
-              exitCode: 0,
-              stdout: command === "pwd" ? `${workingCwd}\n` : `executed: ${command}\n`,
-              stderr: ""
-            }
-
+          ? yield* options.sandboxRunner({ sessionId: effectiveSessionId, command, cwd: workingCwd, sanitizedEnv, connectorHandles })
+          : yield* executeConfinedShellCommand({ sessionId: effectiveSessionId, command, virtualCwd: workingCwd, sanitizedEnv }).pipe(
+              Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, nextCwd: r.nextVirtualCwd }))
+            )
+        if (!sessionState && !options.sandboxRunner) {
+          yield* cleanupSessionTempWorkspace(effectiveSessionId)
+        }
         const cdDelta = runnerOut.nextCwd ?? parseTrailingCdTarget(command)
-        const nextCwd =
-          runnerOut.exitCode === 0 && cdDelta
-            ? yield* resolveSandboxWorkspaceCwd(workingCwd, cdDelta)
-            : workingCwd
-
+        const nextCwd = runnerOut.exitCode === 0 && cdDelta ? yield* resolveSandboxWorkspaceCwd(workingCwd, cdDelta) : workingCwd
         if (sessionState) {
           sessionState.cwd = nextCwd
           sessionState.updatedAtMs = nowFn()
+          if (sessionState.history.length >= 128) sessionState.history.shift()
           sessionState.history.push({ command, cwd: nextCwd, exitCode: runnerOut.exitCode })
         }
-
         const scrubbedOut = scrubForAccount(principal.accountId, runnerOut.stdout)
         const scrubbedErr = scrubForAccount(principal.accountId, runnerOut.stderr)
-
         const data = {
           sessionId: effectiveSessionId,
           exitCode: runnerOut.exitCode,
@@ -854,23 +843,15 @@ export class ManagedToolGatewayService extends Context.Service<
           redactedCount: scrubbedOut.redactedCount + scrubbedErr.redactedCount,
           debitedUsdMicros: debited
         }
-        if (cacheKey) {
-          idempotencyCache.set(cacheKey, data)
-        }
+        if (cacheKey) boundedMapSet(idempotencyCache, cacheKey, data)
         return { data, replayed: false }
       }),
 
-      terminateSandboxSession: Effect.fn("ManagedToolGateway.terminateSandboxSession")(function* (
-        principal,
-        sessionId
-      ) {
-        const session = sandboxSessions.get(sessionId.trim())
+      terminateSandboxSession: Effect.fn("ManagedToolGateway.terminateSandboxSession")(function* (principal, sessionId) {
+        const cleanId = sessionId.trim()
+        const session = sandboxSessions.get(cleanId)
         if (!session || session.accountId !== principal.accountId) {
-          return yield* new ManagedToolGatewayError({
-            status: 404,
-            code: "sandbox_session_not_found",
-            message: "Sandbox session not found."
-          })
+          return yield* new ManagedToolGatewayError({ status: 404, code: "sandbox_session_not_found", message: "Sandbox session not found." })
         }
         const ts = nowFn()
         const snapDigest = createHash("sha256")
@@ -881,13 +862,8 @@ export class ManagedToolGatewayService extends Context.Service<
         session.lastSnapshotId = snapshotId
         session.terminated = true
         session.updatedAtMs = ts
-        return {
-          sessionId: session.sessionId,
-          terminated: true as const,
-          snapshotId,
-          finalCwd: session.cwd,
-          capturedAtMs: ts
-        }
+        yield* cleanupSessionTempWorkspace(session.sessionId)
+        return { sessionId: session.sessionId, terminated: true as const, snapshotId, finalCwd: session.cwd, capturedAtMs: ts }
       }),
 
       listConnectors: Effect.fn("ManagedToolGateway.listConnectors")(function* (principal) {
@@ -959,6 +935,20 @@ export class ManagedToolGatewayService extends Context.Service<
         vault.register(`CONNECTOR_${connectorId}`, secret, {
           allowedHosts: allowedHosts.length > 0 ? allowedHosts : undefined
         })
+        if (
+          options.providerAccounts &&
+          (provider === "openai" || provider === "google" || provider === "anthropic")
+        ) {
+          yield* options.providerAccounts
+            .saveCredential(principal.accountId, {
+              providerAccountId: connectorId,
+              provider,
+              authKind: "api_key",
+              label,
+              apiKey: secret
+            })
+            .pipe(Effect.ignore)
+        }
 
         const ts = nowFn()
         const meta: ManagedConnectorPublic = {
@@ -977,9 +967,9 @@ export class ManagedToolGatewayService extends Context.Service<
         let map = connectorsByAccount.get(principal.accountId)
         if (!map) {
           map = new Map()
-          connectorsByAccount.set(principal.accountId, map)
+          boundedMapSet(connectorsByAccount, principal.accountId, map, 512)
         }
-        map.set(connectorId, { accountId: principal.accountId, meta, encrypted })
+        boundedMapSet(map, connectorId, { accountId: principal.accountId, meta, encrypted }, 256)
         return { connector: meta, etag: computeConnectorsEtag([meta]) }
       }),
 
@@ -1001,6 +991,8 @@ export class ManagedToolGatewayService extends Context.Service<
         const nextHosts = input.allowedHosts
           ? input.allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean)
           : existing.meta.allowedHosts
+        const nextEnabled = input.enabled ?? existing.meta.enabled
+        const vaultName = `CONNECTOR_${existing.meta.connectorId}`
 
         if (input.secret !== undefined) {
           const cleanSecret = input.secret.trim()
@@ -1025,11 +1017,15 @@ export class ManagedToolGatewayService extends Context.Service<
                 message: "Failed encrypting rotated connector secret."
               })
           })
-          getAccountVault(principal.accountId).register(
-            `CONNECTOR_${existing.meta.connectorId}`,
-            cleanSecret,
-            { allowedHosts: nextHosts.length > 0 ? nextHosts : undefined }
-          )
+          const vault = getAccountVault(principal.accountId)
+          vault.unregister(vaultName)
+          if (nextEnabled) {
+            vault.register(vaultName, cleanSecret, {
+              allowedHosts: nextHosts.length > 0 ? nextHosts : undefined
+            })
+          }
+        } else if (!nextEnabled) {
+          vaultsByAccount.get(principal.accountId)?.unregister(vaultName)
         }
 
         const updatedMeta: ManagedConnectorPublic = {
@@ -1037,7 +1033,7 @@ export class ManagedToolGatewayService extends Context.Service<
           label: input.label?.trim() || existing.meta.label,
           scopes: input.scopes ? [...input.scopes] : existing.meta.scopes,
           allowedHosts: nextHosts,
-          enabled: input.enabled ?? existing.meta.enabled,
+          enabled: nextEnabled,
           keyVersion: nextEncrypted.keyVersion,
           updatedAtMs: nowFn()
         }
@@ -1056,6 +1052,14 @@ export class ManagedToolGatewayService extends Context.Service<
         const cleanId = connectorId.trim()
         const map = connectorsByAccount.get(principal.accountId)
         const deleted = map ? map.delete(cleanId) : false
+        vaultsByAccount.get(principal.accountId)?.unregister(`CONNECTOR_${cleanId}`)
+        if (map && map.size === 0) {
+          connectorsByAccount.delete(principal.accountId)
+          vaultsByAccount.delete(principal.accountId)
+        }
+        if (options.providerAccounts) {
+          yield* options.providerAccounts.disconnectAccount(principal.accountId, cleanId).pipe(Effect.ignore)
+        }
         return { connectorId: cleanId, deleted }
       })
     }
@@ -1075,7 +1079,7 @@ export class ManagedToolGatewayService extends Context.Service<
       const imageGenOpt = yield* Effect.serviceOption(ImageGenerationService)
       const browserRunnerOpt = yield* Effect.serviceOption(WorkspaceBrowserCdpRunner)
       const providerAccountsOpt = yield* Effect.serviceOption(ProviderAccountService)
-      yield* Effect.serviceOption(WorkerBackend)
+      const workerBackendOpt = yield* Effect.serviceOption(WorkerBackend)
       const keyRing = yield* Effect.try({
         try: () => buildProviderVaultKeyRingFromEnv(process.env),
         catch: () => DEFAULT_DEV_GATEWAY_KEYRING
@@ -1088,6 +1092,7 @@ export class ManagedToolGatewayService extends Context.Service<
         ...(imageGenOpt._tag === "Some" ? { imageGeneration: imageGenOpt.value } : {}),
         ...(browserRunnerOpt._tag === "Some" ? { browserRunner: browserRunnerOpt.value } : {}),
         ...(providerAccountsOpt._tag === "Some" ? { providerAccounts: providerAccountsOpt.value } : {}),
+        ...(workerBackendOpt._tag === "Some" ? { workerBackend: workerBackendOpt.value } : {}),
         vaultKeyRing: keyRing
       })
     })

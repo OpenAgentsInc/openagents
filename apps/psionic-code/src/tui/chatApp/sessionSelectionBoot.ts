@@ -445,10 +445,10 @@ export function createChatAppSelectionBootstrapper(
             })
             if (!daemonEp || ctx.isClosing()) return
             const rc = await daemonMod.postDaemonRuntimeCheck(daemonEp)
-            if (rc && !rc.ok && !ctx.isClosing()) {
+            if (rc && !rc.ok && rc.code !== "not_configured" && !ctx.isClosing()) {
               runtimeGateFailed = true
               transcript.appendNotice(
-                `${rc.failure?.message ?? "Selected model runtime is unavailable."}  [r] Retry · [k] API key · [l] Run locally`,
+                `${rc.message || "Selected model runtime is unavailable."}  [r] Retry · [k] API key · [l] Run locally`,
                 ctx.getTheme().feedback.warning
               )
               renderer.requestRender()

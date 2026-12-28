@@ -31,12 +31,14 @@ import {
   admitPsionicGymVerifiedPluginEffect,
   buildCapExplorerTransactionPayload,
   buildCapRefundExplorerPayload,
+  buildUnifiedUpstreamRoyaltyNodes,
   emitAndPlanPluginCapabilitySettlementEffect,
   verifyCapX402Preimage,
   type CommunityPluginArtifactKind,
   type PluginRoyaltyDagLeg,
   type PluginRoyaltyDagNode,
   type PsionicGymAdmissionCertificate,
+  type VerifiedX402ChallengeRecord,
   type Zct1MountedCartridgeSpec,
   type Ztr1TrunkPoolSpec
 } from "@openagentsinc/agent/clearing/pluginRoyaltyDag.ts"
@@ -54,6 +56,7 @@ import {
   scrubSecretsWithIntervals
 } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import { CoalesceApp, CoalescePage } from "@openagentsinc/coalesce/server"
+import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import {
   CapabilityPayoutNetworkSchema,
   ConservationViolationError,
@@ -66,6 +69,7 @@ import {
   isValidPluginId,
   sha256HexJcs,
   validateNipMktEnvelopeV1,
+  validatePluginPricingSpec,
   type CapabilityPayoutNetwork,
   type CapabilityReceiptOutcome,
   type NipAtifLineageV1,
@@ -332,9 +336,12 @@ export interface PluginClearingServiceOptions {
   readonly creditLedger?: CreditLedgerServiceApi | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   readonly teamProjectStore?: TeamProjectStoreApi | undefined
+  readonly allowTestSimulateOutcome?: boolean | undefined
 }
 
 export interface PluginClearingServiceApi {
+  readonly allowTestSimulateOutcome?: boolean | undefined
+  readonly registerSettledX402Challenge?: (record: VerifiedX402ChallengeRecord) => void
   readonly registerVerifiedGatewayPlugin: (
     input: RegisterVerifiedGatewayPluginInput
   ) => Effect.Effect<PsionicGymAdmissionCertificate, PluginClearingRouteError>
@@ -428,6 +435,15 @@ export class PluginClearingService extends Context.Service<
       }
     >()
     const defaultBalance = options.defaultAccountBalanceUsdMicros ?? 10_000_000
+    const issuedX402Challenges = new Map<string, VerifiedX402ChallengeRecord>()
+    const spentX402PaymentHashes = new Set<string>()
+    const putIssuedChallenge = (rec: VerifiedX402ChallengeRecord): void => {
+      if (issuedX402Challenges.size >= 2_048) {
+        const oldest = issuedX402Challenges.keys().next().value
+        if (oldest !== undefined) issuedX402Challenges.delete(oldest)
+      }
+      issuedX402Challenges.set(rec.paymentHash.trim().toLowerCase(), rec)
+    }
 
     const getOrCreateBrokerEffect = (accountId: string): Effect.Effect<X402ClearingBroker> =>
       Effect.gen(function* () {
@@ -457,6 +473,8 @@ export class PluginClearingService extends Context.Service<
       })
 
     return {
+      allowTestSimulateOutcome: options.allowTestSimulateOutcome === true,
+      registerSettledX402Challenge: putIssuedChallenge,
       registerVerifiedGatewayPlugin: (input) =>
         Effect.gen(function* () {
           const certificate = yield* admitPsionicGymVerifiedPluginEffect({
@@ -486,8 +504,22 @@ export class PluginClearingService extends Context.Service<
               message: "Verified plugin registration requires a valid pricing specification."
             })
           }
+          const validatedPricing = yield* Effect.try({
+            try: () => {
+              const p = validatePluginPricingSpec(input.pricing, "openagents.plugin.register.v1")
+              buildUnifiedUpstreamRoyaltyNodes({
+                dependencies: input.dependencies,
+                zct1Cartridges: input.zct1Cartridges,
+                ztr1TrunkPools: input.ztr1TrunkPools,
+                atifLineages: input.atifLineages
+              })
+              return p
+            },
+            catch: (err) => mapDomainToRouteError(err)
+          })
           verifiedGatewayPlugins.set(certificate.pluginId, {
             ...input,
+            pricing: validatedPricing,
             pluginId: certificate.pluginId,
             releaseDigest: certificate.releaseDigest,
             authorPubkey: certificate.authorPubkey,
@@ -571,17 +603,24 @@ export class PluginClearingService extends Context.Service<
           let balanceAfterHold = targetRes.summary?.balanceUsdMicros ?? defaultBalance
 
           if (input.paymentPreimageHex || input.paymentHeader) {
+            if (spentX402PaymentHashes.size >= 4_096) {
+              const firstSpent = spentX402PaymentHashes.values().next().value
+              if (firstSpent !== undefined) spentX402PaymentHashes.delete(firstSpent)
+            }
             const verifiedPre = verifyCapX402Preimage({
               pluginId: cleanId,
               releaseDigest: reg.releaseDigest,
               requestDigest: reqDigest,
+              requiredMsat: priceMsat,
               paymentHeader: input.paymentHeader,
-              paymentPreimageHex: input.paymentPreimageHex
+              paymentPreimageHex: input.paymentPreimageHex,
+              issuedChallenges: issuedX402Challenges,
+              spentPaymentHashes: spentX402PaymentHashes
             })
             if (!verifiedPre.ok) {
               return yield* new PluginClearingRouteError({
-                status: 402,
-                code: "invalid_payment_preimage",
+                status: verifiedPre.code === "payment_preimage_replayed" ? 409 : 402,
+                code: verifiedPre.code ?? "invalid_payment_preimage",
                 message: verifiedPre.message
               })
             }
@@ -593,16 +632,20 @@ export class PluginClearingService extends Context.Service<
               amountMicros: priceUsdMicros,
               reason: `plugin_cap_hold:${cleanId}`,
               idempotencyKey: `cap_hold:${cleanId}:${reqDigest}:${billingAccountId}`,
+              directPluginSplit: true,
+              revenueKind: "plugin_x402_direct",
               nowMs
             })
-            if (!holdRes.ok) {
+            if (!holdRes.ok || holdRes.alreadyDeducted || holdRes.deductedMicros < priceUsdMicros) {
               return yield* new PluginClearingRouteError({
-                status: holdRes.status ?? 402,
-                code: holdRes.code ?? "insufficient_usd_credits",
+                status: holdRes.alreadyDeducted ? 409 : (holdRes.status ?? 402),
+                code: holdRes.alreadyDeducted
+                  ? "duplicate_plugin_hold"
+                  : (holdRes.code ?? "insufficient_usd_credits"),
                 message: holdRes.message ?? "Insufficient USD credits for paid plugin call."
               })
             }
-            heldUsdMicros = priceUsdMicros
+            heldUsdMicros = holdRes.deductedMicros
             balanceAfterHold = holdRes.balanceUsdMicros
           } else if (priceUsdMicros > 0) {
             heldUsdMicros = priceUsdMicros
@@ -756,15 +799,15 @@ export class PluginClearingService extends Context.Service<
             }
             if (options.explorerLedger) {
               for (const entry of swept.entries) {
+                const commitment = entry.capabilityPayout.settlement_commitment.trim()
+                if (!entry.capabilityPayout.real_bitcoin_moved || commitment.length === 0) continue
                 yield* options.explorerLedger
                   .recordRoyaltySweep({
                     authorPubkey: entry.authorPubkey,
                     sweptSats: entry.amountSat,
                     heldAfterMsat: entry.heldAfterMsat,
                     receiptsDigest: entry.receiptsDigest,
-                    ...(entry.capabilityPayout.settlement_commitment
-                      ? { sparkTransferId: entry.capabilityPayout.settlement_commitment }
-                      : {}),
+                    sparkTransferId: commitment,
                     nowMs
                   })
                   .pipe(Effect.orElseSucceed(() => null))
@@ -910,12 +953,25 @@ export class PluginClearingService extends Context.Service<
                 accountId,
                 amountMicros: settled.debitedUsdMicros,
                 reason: `plugin_x402:${input.pluginId}`,
+                directPluginSplit: true,
+                revenueKind: "plugin_x402_direct",
                 ...(settled.receiptId ? { idempotencyKey: settled.receiptId } : {})
               })
               .pipe(Effect.orElseSucceed(() => null))
           }
 
           const record = settled.receiptId ? broker.getRecordByReceiptId(settled.receiptId) : undefined
+          if (settled.approved && record !== undefined) {
+            const rcpt = record.receiptEnvelope.receipt
+            putIssuedChallenge({
+              paymentHash: rcpt.payment_hash,
+              pluginId: record.pluginId,
+              releaseDigest: rcpt.release_digest,
+              ...(input.requestDigest ? { requestDigest: input.requestDigest } : {}),
+              quotedMsat: rcpt.price_msat,
+              settled: true
+            })
+          }
           if (settled.approved && record !== undefined && options.explorerLedger) {
             const rcpt = record.receiptEnvelope.receipt
             const pluginId = record.pluginId
@@ -1081,6 +1137,8 @@ export class PluginClearingService extends Context.Service<
             .pipe(Effect.mapError((err) => mapDomainToRouteError(err)))
           if (options.explorerLedger) {
             for (const entry of swept.entries) {
+              const commitment = entry.capabilityPayout.settlement_commitment.trim()
+              if (!entry.capabilityPayout.real_bitcoin_moved || commitment.length === 0) continue
               const held = swept.heldSubSatoshiMsatByAuthor.get(entry.authorPubkey) ?? entry.heldAfterMsat
               yield* options.explorerLedger
                 .recordRoyaltySweep({
@@ -1088,9 +1146,7 @@ export class PluginClearingService extends Context.Service<
                   sweptSats: entry.amountSat,
                   heldAfterMsat: held,
                   receiptsDigest: entry.receiptsDigest,
-                  ...(entry.capabilityPayout.settlement_commitment
-                    ? { sparkTransferId: entry.capabilityPayout.settlement_commitment }
-                    : {})
+                  sparkTransferId: commitment
                 })
                 .pipe(Effect.orElseSucceed(() => null))
             }
@@ -1199,16 +1255,10 @@ function mapDomainToRouteError(err: unknown): PluginClearingRouteError {
   })
 }
 
-const jsonNoStore = (
-  body: unknown,
-  status = 200
-): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+const jsonNoStore = (body: unknown, status = 200): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
   HttpServerResponse.json(body, {
     status,
-    headers: {
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff"
-    }
+    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" }
   }).pipe(Effect.orDie)
 
 const decodeGuardedBodyWith = <A, I>(
@@ -1217,21 +1267,10 @@ const decodeGuardedBodyWith = <A, I>(
 ): Effect.Effect<A, PluginClearingRouteError> =>
   Effect.gen(function* () {
     const rawText = yield* req.text.pipe(
-      Effect.mapError(
-        () =>
-          new PluginClearingRouteError({
-            status: 400,
-            code: "invalid_body",
-            message: "Failed reading request body."
-          })
-      )
+      Effect.mapError(() => new PluginClearingRouteError({ status: 400, code: "invalid_body", message: "Failed reading request body." }))
     )
     if (rawText.trim().length === 0) {
-      return yield* new PluginClearingRouteError({
-        status: 400,
-        code: "empty_body",
-        message: "Request body must be non-empty JSON."
-      })
+      return yield* new PluginClearingRouteError({ status: 400, code: "empty_body", message: "Request body must be non-empty JSON." })
     }
     const safeText = yield* assertMcpWireJsonSafeEffect(rawText).pipe(
       Effect.mapError((wireErr) => new PluginClearingRouteError({ status: 400, code: wireErr.reason, message: wireErr.message }))
@@ -1268,14 +1307,16 @@ const invokeCapHttpHandler = (
     const raw = yield* decodeGuardedBodyWith(Schema.Unknown, req)
     const obj = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
     const hdrPayment = typeof req.headers["x-payment"] === "string" ? req.headers["x-payment"] : undefined
+    const hdrPreimage = typeof req.headers["x-payment-preimage"] === "string" ? req.headers["x-payment-preimage"] : undefined
     const hdrTeamId = typeof req.headers["x-openagents-team-id"] === "string" ? req.headers["x-openagents-team-id"] : undefined
-    const sim = obj["simulateOutcome"]
+    const sim = clearing.allowTestSimulateOutcome === true ? obj["simulateOutcome"] : undefined
+    const preimageHex = typeof obj["paymentPreimageHex"] === "string" ? obj["paymentPreimageHex"] : hdrPreimage
     const res = yield* clearing.invokeVerifiedPluginCapability(principal.accountId, {
       pluginId: rawPluginId.trim(),
       payload: obj["payload"] ?? obj,
       ...(typeof obj["requestDigest"] === "string" ? { requestDigest: obj["requestDigest"] } : {}),
       ...(hdrPayment ? { paymentHeader: hdrPayment } : {}),
-      ...(typeof obj["paymentPreimageHex"] === "string" ? { paymentPreimageHex: obj["paymentPreimageHex"] } : {}),
+      ...(preimageHex ? { paymentPreimageHex: preimageHex } : {}),
       ...(sim === "served" || sim === "failed_before_answer" || sim === "refunded" ? { simulateOutcome: sim } : {}),
       ...(Array.isArray(obj["secretValuesToScrub"])
         ? { secretValuesToScrub: obj["secretValuesToScrub"].filter((x): x is string => typeof x === "string") }
@@ -1292,6 +1333,7 @@ export const PluginClearingRoutes = HttpRouter.addAll(
   Effect.gen(function* () {
     const auth = yield* Auth
     const clearing = yield* PluginClearingService
+    const ledgerOpt = yield* Effect.serviceOption(CreditLedgerService)
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(req.headers, req.method, req.url)
@@ -1405,6 +1447,19 @@ export const PluginClearingRoutes = HttpRouter.addAll(
       declareRoute(ROUTE_PLUGIN_CONSOLE_COALESCE, (req) =>
         Effect.gen(function* () {
           const plugins = yield* clearing.listVerifiedGatewayPlugins()
+          const principalOpt = yield* authenticate(req).pipe(Effect.option)
+          let signedIn = false
+          let formattedBalanceUsd = "$0.00"
+          if (principalOpt._tag === "Some" && principalOpt.value.accountId.trim().length > 0 && principalOpt.value.accountId !== "dev_local") {
+            signedIn = true
+            if (ledgerOpt._tag === "Some") {
+              const summary = yield* ledgerOpt.value
+                .getAccountSummary(principalOpt.value.accountId)
+                .pipe(Effect.orElseSucceed(() => null))
+              const spendable = summary ? (summary.spendableUsdMicros ?? summary.balanceUsdMicros) : 0
+              formattedBalanceUsd = formatUsdCredits(spendable)
+            }
+          }
           const coalesceApp = CoalesceApp.define({
             name: "openagents-plugin-console",
             config: { assetVersion: "v1" },
@@ -1412,6 +1467,8 @@ export const PluginClearingRoutes = HttpRouter.addAll(
               router.get("/api/v1/plugins/console", (ctx) =>
                 PluginConsoleCoalescePage.render(ctx, {
                   ...DEFAULT_PLUGIN_CONSOLE_PROPS,
+                  signedIn,
+                  formattedBalanceUsd,
                   plugins: [...plugins]
                 })
               )

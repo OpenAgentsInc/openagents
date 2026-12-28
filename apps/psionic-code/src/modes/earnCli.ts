@@ -49,6 +49,7 @@ import {
 import {
   controlEarnComputeRuntime,
   isValidEarnComputeRole,
+  runGovernedW5DilocoCampaign,
   type EarnComputeRole
 } from "../earn/earnLanesLive.ts"
 
@@ -853,13 +854,31 @@ export async function runEarnCli(
         return 2
       }
 
-      if (
-        !hasCartridgeTarget &&
-        (explicitAction !== undefined ||
-          restTokens.includes("--opt-in") ||
-          restTokens.includes("--opt-out") ||
-          (requestedRole !== undefined && requestedRole !== "train"))
-      ) {
+      if (restTokens.includes("--help") || restTokens.includes("-h")) {
+        out(HELP_TEXT)
+        return 0
+      }
+
+      const strippedRuntimeTokens = restTokens.filter((tok, idx) => {
+        if (
+          tok === "--json" ||
+          tok === "status" ||
+          tok === "start" ||
+          tok === "stop" ||
+          tok === "--opt-in" ||
+          tok === "--opt-out" ||
+          tok === "--role" ||
+          tok.startsWith("--role=")
+        ) {
+          return false
+        }
+        if (idx > 0 && restTokens[idx - 1] === "--role") {
+          return false
+        }
+        return tok.length > 0
+      })
+
+      if (!hasCartridgeTarget && strippedRuntimeTokens.length === 0) {
         if (restTokens.includes("--opt-in") || restTokens.includes("--opt-out")) {
           updateEarnModeStateSync(
             { computeOptInWhenLive: restTokens.includes("--opt-in") },
@@ -868,8 +887,7 @@ export async function runEarnCli(
           notifyEarnStateChanged()
         }
         const action =
-          explicitAction ??
-          (requestedRole !== undefined && requestedRole !== "train" ? "start" : "status")
+          explicitAction ?? (requestedRole !== undefined ? "start" : "status")
         const controlled = controlEarnComputeRuntime({
           action,
           role: requestedRole,
@@ -902,23 +920,55 @@ export async function runEarnCli(
         out(HELP_TEXT)
         return 0
       }
-      const receipt = await runEarnComputeCartridgeDiloco({
-        homeDir: deps.homeDir,
-        targetCartridgeSlug: comp.target,
-        peersCount: comp.peers,
-        byzantineCount: comp.byzantine,
-        rounds: comp.rounds,
-        sparkSettlementDriver: deps.sparkSettlementDriver,
-        governorConfig: {
-          metalLockPath: comp.metalLockPath,
-          onlyOnAc: comp.onlyOnAc,
-          onBattery: comp.onBattery,
-          gpuTempC: comp.gpuTempC,
-          maxGpuTempC: comp.maxGpuTempC
-        }
-      })
+      const [receipt, w5Engine] = await Promise.all([
+        runEarnComputeCartridgeDiloco({
+          homeDir: deps.homeDir,
+          targetCartridgeSlug: comp.target,
+          peersCount: comp.peers,
+          byzantineCount: comp.byzantine,
+          rounds: comp.rounds,
+          sparkSettlementDriver: deps.sparkSettlementDriver,
+          governorConfig: {
+            metalLockPath: comp.metalLockPath,
+            onlyOnAc: comp.onlyOnAc,
+            onBattery: comp.onBattery,
+            gpuTempC: comp.gpuTempC,
+            maxGpuTempC: comp.maxGpuTempC
+          }
+        }),
+        runGovernedW5DilocoCampaign({
+          targetSlug: comp.target,
+          peersCount: comp.peers,
+          byzantineCount: comp.byzantine,
+          rounds: comp.rounds,
+          governorOverrides: {
+            metalLockPath: comp.metalLockPath,
+            onlyOnAc: comp.onlyOnAc,
+            onBattery: comp.onBattery,
+            gpuTempC: comp.gpuTempC,
+            maxGpuTempC: comp.maxGpuTempC,
+            apfsFreeGib: 120,
+            wiredCompressorPercent: 40
+          }
+        })
+      ])
+      const combinedReceipt = {
+        ...receipt,
+        w5DilocoEngine: w5Engine.campaign
+          ? {
+              governedAdmitted: w5Engine.governedAdmitted,
+              consecutiveSurvivedRounds: w5Engine.campaign.consecutiveSurvivedRounds,
+              escrowUnlockedAtK3: w5Engine.campaign.escrowUnlockedAtK3,
+              totalValidatorSats: w5Engine.campaign.totalValidatorSats,
+              totalWithheldByzantineSats: w5Engine.campaign.totalWithheldByzantineSats,
+              fp64NullSpaceResidual: w5Engine.latestRound?.fp64NullSpaceResidual ?? 0,
+              bep52PropagatedWithin3s: w5Engine.latestRound?.bep52PropagatedWithin3s ?? false,
+              checkpointSha256: w5Engine.latestRound?.checkpointSha256 ?? null
+            }
+          : null
+      }
       if (comp.json || parsed.json) {
-        out(`${JSON.stringify(receipt, null, 2)}\n`)
+        out(`${JSON.stringify(combinedReceipt, null, 2)}\n`)
       } else {
         out(
           [
@@ -927,6 +977,7 @@ export async function runEarnCli(
             `  Governor:   ${receipt.admission.status} (priority=${receipt.admission.priority}, lock=${receipt.admission.metalLockPath})`,
             `  Bandwidth:  ~${(receipt.meanWorkerDeltaBytes / (1024 * 1024)).toFixed(2)} MiB ZCT1 delta vs ${(receipt.trunkBytes / (1024 * 1024)).toFixed(1)} MiB trunk (${receipt.bandwidthReductionRatio}x smaller)`,
             `  Survival:   ${receipt.consecutiveSurvivedSteps}/${receipt.kSurvivalRequired} consecutive outer steps (escrowUnlocked=${String(receipt.escrowUnlocked)})`,
+            `  W5 Engine:  Ch.325+250-step SDC+Multi-Krum+FP64 residual=${(w5Engine.latestRound?.fp64NullSpaceResidual ?? 0).toExponential(2)}`,
             `  Reason:     ${receipt.reason}`
           ].join("\n") + "\n"
         )

@@ -6,8 +6,8 @@
 import type { PsionicExecutionTier } from "@openagentsinc/coalesce"
 import { InlinePair, InspectorCard, RingGlyph, applyColorTheme } from "@openagentsinc/ui"
 import { Button } from "@openagentsinc/ui/primitives"
-import { Data, Effect, Schema } from "effect"
-import { Command } from "effect/ui"
+import { Data, Effect, Schema, Stream } from "effect"
+import { Command, Subscription } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { fetchSchemaJsonEffect } from "../services/fetchSchemaJson.ts"
 import {
@@ -251,6 +251,48 @@ export const SyncMirroredSetupPrefsCmd = Command.make(
     )
 )
 
+const PairApproveResponseSchema = Schema.Struct({
+  ok: Schema.optional(Schema.Boolean),
+  hostId: Schema.optional(Schema.String),
+  hostname: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String)
+})
+
+export const SubmitDesktopPairCodeCmd = Command.make(
+  "openagents/SubmitDesktopPairCode",
+  {
+    args: {
+      code: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ code }) =>
+    fetchSchemaJsonEffect("/api/desktop/pair/approve", PairApproveResponseSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: code.trim() })
+    }).pipe(
+      Effect.map((res) =>
+        AppMsg.RemoteGpuPairApproved({
+          hostId: res.hostId?.trim() || null,
+          hostName: res.label?.trim() || res.hostname?.trim() || res.hostId?.trim() || "Workstation"
+        })
+      ),
+      Effect.catch((err) =>
+        Effect.succeed(AppMsg.RemoteGpuOpFailed({ error: err.message }))
+      )
+    )
+)
+
+export const makeAppRemoteGpuAutoRefreshSubscription = (
+  hostId: string,
+  hostName: string
+) =>
+  Subscription.make(
+    `openagents/RemoteGpuAutoRefresh/${hostId}`,
+    Stream.make(AppMsg.RemoteGpuRequestedRefresh({ hostId, hostName }))
+  )
+
 // ---- Coalesce Darklit v2 UI Renderers (`0` hex literals, `0` raw HTML controls) ----
 
 export const renderSavedUsdOffloadPill = <Msg>(
@@ -391,6 +433,41 @@ export const hostedRemoteGpuHandlers = defineAppUpdateHandlers({
     return $.evolve({
       remoteGpu: { ...cur, onboardingPairCodeDraft: value, error: null }
     })
+  },
+  RemoteGpuSubmittedPairCode: ($) => {
+    const cur = $.model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE
+    const cleanCode = cur.onboardingPairCodeDraft.trim()
+    if (cleanCode.length === 0) {
+      return $.evolve({
+        remoteGpu: { ...cur, error: "Enter your 6-digit workstation pair code." }
+      })
+    }
+    return $.evolve({
+      remoteGpu: { ...cur, busy: true, error: null }
+    }).run(SubmitDesktopPairCodeCmd.make({ code: cleanCode }))
+  },
+  RemoteGpuPairApproved: ($, { hostId, hostName }) => {
+    const cur = $.model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE
+    const next = $.evolve({
+      remoteGpu: {
+        ...cur,
+        hostId: hostId ?? cur.hostId,
+        hostName: hostName ?? cur.hostName,
+        onboardingPairCodeDraft: "",
+        onboardingOpen: false,
+        busy: Boolean(hostId),
+        error: null
+      }
+    })
+    if (hostId) {
+      return next.run(
+        RefreshRemoteHostGpuCmd.make({
+          hostId,
+          hostName: hostName ?? "Workstation"
+        })
+      )
+    }
+    return next
   },
   RemoteGpuToggledAdvanced: ($, { open }) => {
     const cur = $.model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE

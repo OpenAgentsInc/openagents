@@ -14,9 +14,12 @@ import {
   type SessionTaskSummary
 } from "@openagentsinc/agent/protocol/index.ts"
 import {
+  MOBILE_OPT_IN_LLM_TOOL_SPECS,
+  isLocalRuntimeStoppedByUserFence,
   persistedDiffToEngineFileDiff,
   type CreateSessionDriverContext,
   type MobileClientMcpBroker,
+  type MobileClientMcpLlmToolName,
   type MobileClientMcpToolName,
   type PsionicSessionDriver,
   type PsionicSessionInstance,
@@ -418,8 +421,9 @@ export async function ensureDaemonZeratulStack(options: {
 }): Promise<DaemonStackEnsureResult> {
   const homeDir = options.homeDir
   const action = options.action ?? "check"
+  const stoppedByFence = action !== "takeover" && isLocalRuntimeStoppedByUserFence(homeDir)
   const zealotPromise =
-    options.fetchImpl === undefined
+    options.fetchImpl === undefined && !stoppedByFence
       ? ensureZeratulStackReady({ homeDir, autoDownload: true }).catch(() => undefined)
       : Promise.resolve(undefined)
 
@@ -456,6 +460,16 @@ export async function ensureDaemonZeratulStack(options: {
     contested = false
   } else if (probe.contested && action !== "takeover") {
     reason = probe.reason ?? "Local PQ4A is busy with another process"
+    if (
+      (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
+      canCloudFallback
+    ) {
+      s2Mode = "cloud-fallback"
+      s2Model = OPENAGENTS_PQ4A_MODEL_ID
+      s2BaseUrl = "https://openagents.com/api/v1"
+    }
+  } else if (stoppedByFence) {
+    reason = "Local runtime stopped by user"
     if (
       (typeof __PSIONIC_FEATURE_CLOUD__ === "undefined" || __PSIONIC_FEATURE_CLOUD__) &&
       canCloudFallback
@@ -686,7 +700,10 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                         options.mode !== "local" &&
                         isLocalPq4aOrZeratulTarget
                       if (canFallbackToCloudPq4a) {
-                        if (options.fetchImpl === undefined) {
+                        if (
+                          options.fetchImpl === undefined &&
+                          !isLocalRuntimeStoppedByUserFence(effectiveHomeDir)
+                        ) {
                           void ensureZeratulStackReady({
                             homeDir: effectiveHomeDir,
                             autoDownload: true
@@ -925,7 +942,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           if (options.clientMcp !== undefined) {
             const makeMobileSessionTool = (
-              llmToolName: "mobile_capture_photo" | "mobile_open_url" | "mobile_share_file",
+              llmToolName: MobileClientMcpLlmToolName,
               canonicalToolName: MobileClientMcpToolName,
               description: string,
               parameters: WorkspaceTool["parameters"],
@@ -1072,6 +1089,15 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                   }
                 },
                 () => "Share content on paired mobile device"
+              ),
+              ...MOBILE_OPT_IN_LLM_TOOL_SPECS.map((spec) =>
+                makeMobileSessionTool(
+                  spec.llmToolName,
+                  spec.canonicalToolName,
+                  spec.description,
+                  spec.parameters,
+                  () => spec.defaultSummary
+                )
               )
             ]
             for (const mTool of mobileDefs) {
@@ -1658,16 +1684,19 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 // If local psionic-qwen4-serve IS reachable on :8093 (even with an active slot),
                 // keep the user's explicit Local Metal session on :8093 instead of silently hijacking to Cloud!
                 if (!preProbe.reachable) {
-                  yield* turnCtx.emitTurnEvent(
-                    ChatTurnEvent.cases.SystemOneNotice.make({
-                      component: "zeratul:status",
-                      summary: preProbe.contested
-                        ? `${preProbe.reason ?? "Local PQ4A busy"} → switching to Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})…`
-                        : "Starting Local Zeratul stack (PQ4A :8093 + Zealot + Dragoon)…",
-                      latencyMs: 0,
-                      fallback: preProbe.contested
-                    })
-                  )
+                  const stoppedByFence = isLocalRuntimeStoppedByUserFence(effectiveHomeDir)
+                  if (!stoppedByFence) {
+                    yield* turnCtx.emitTurnEvent(
+                      ChatTurnEvent.cases.SystemOneNotice.make({
+                        component: "zeratul:status",
+                        summary: preProbe.contested
+                          ? `${preProbe.reason ?? "Local PQ4A busy"} → switching to Cloud PQ4A (${OPENAGENTS_PQ4A_MODEL_ID})…`
+                          : "Starting Local Zeratul stack (PQ4A :8093 + Zealot + Dragoon)…",
+                        latencyMs: 0,
+                        fallback: preProbe.contested
+                      })
+                    )
+                  }
                   const ensured = yield* Effect.promise(() =>
                     ensureDaemonZeratulStack({
                       homeDir: effectiveHomeDir,

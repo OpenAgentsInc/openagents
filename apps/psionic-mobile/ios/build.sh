@@ -49,6 +49,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/fenix_ns_policy.h" \
   > "$ios_dir/Generated/fenix_ns_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/fenix/fenix-wasm-cartridge.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/fenix_wasm_cartridge.h" \
+  > "$ios_dir/Generated/fenix_wasm_cartridge.c"
 (
   cd "$repo_dir/vendor/psionic"
   "$coax_bin" c psionic/lib/parakeet/rescore.coax \

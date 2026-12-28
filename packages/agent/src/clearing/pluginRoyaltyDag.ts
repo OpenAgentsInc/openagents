@@ -474,6 +474,21 @@ export function splitHamiltonBigIntDagNodes(
   return out
 }
 
+function slugifyUpstreamNodeId(rawId: string, fallback: string): string {
+  const trimmed = rawId.trim()
+  const cleaned = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  if (cleaned.length === 0) {
+    return trimmed.length > 0 ? `${fallback}-${sha256Hex(trimmed).slice(0, 8)}` : fallback
+  }
+  const lossy = cleaned !== trimmed.toLowerCase() || cleaned.length > 39
+  if (!lossy) return cleaned
+  const prefix = cleaned.slice(0, 39).replace(/-+$/g, "") || fallback
+  return `${prefix}-${sha256Hex(trimmed).slice(0, 8)}`
+}
+
 export function buildUnifiedUpstreamRoyaltyNodes(input: {
   readonly dependencies?: ReadonlyArray<PluginDependencyRef> | undefined
   readonly zct1Cartridges?: ReadonlyArray<Zct1MountedCartridgeSpec> | undefined
@@ -494,12 +509,7 @@ export function buildUnifiedUpstreamRoyaltyNodes(input: {
 
   for (const cart of input.zct1Cartridges ?? []) {
     if (cart.quarantined || cart.attributionShareBps <= 0) continue
-    const slug = cart.cartridgeId
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "cartridge"
+    const slug = slugifyUpstreamNodeId(cart.cartridgeId, "cartridge")
     nodes.push(
       normalizeDagNode({
         nodeId: `zct1/${slug}`,
@@ -513,12 +523,7 @@ export function buildUnifiedUpstreamRoyaltyNodes(input: {
 
   for (const trunk of input.ztr1TrunkPools ?? []) {
     if (trunk.weightBps <= 0) continue
-    const slug = trunk.poolId
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "trunk"
+    const slug = slugifyUpstreamNodeId(trunk.poolId, "trunk")
     nodes.push(
       normalizeDagNode({
         nodeId: `ztr1/${slug}`,
@@ -535,12 +540,7 @@ export function buildUnifiedUpstreamRoyaltyNodes(input: {
     const weightBps = "lineage" in rawAtif ? rawAtif.weightBps : 2_500
     if (weightBps <= 0) continue
     const validated = validateNipAtifLineageV1(rawLineage)
-    const slug = validated.trajectoryId
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "trace"
+    const slug = slugifyUpstreamNodeId(validated.trajectoryId, "trace")
     nodes.push(
       normalizeDagNode({
         nodeId: `atif/${slug}`,
@@ -565,7 +565,7 @@ export function buildUnifiedUpstreamRoyaltyNodes(input: {
     const rawNodeId: string = item.node.nodeId
     const cleanPluginId = isValidPluginId(rawNodeId as unknown)
       ? rawNodeId
-      : `dep/${rawNodeId.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "node"}`
+      : `dep/${slugifyUpstreamNodeId(rawNodeId, "node")}`
     if (seenPluginIds.has(cleanPluginId)) continue
     seenPluginIds.add(cleanPluginId)
     synthesizedDependencies.push({
@@ -871,13 +871,27 @@ import { pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import { hexToBytes, sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import { parseX402ChallengeHeader } from "./x402Broker.ts"
 
+export interface VerifiedX402ChallengeRecord {
+  readonly paymentHash: string
+  readonly pluginId: string
+  readonly releaseDigest: string
+  readonly requestDigest?: string | undefined
+  readonly quotedMsat: number
+  readonly settled: boolean
+}
+
 export function verifyCapX402Preimage(input: {
   readonly pluginId: string
   readonly releaseDigest: string
   readonly requestDigest: string
+  readonly requiredMsat?: number | undefined
   readonly paymentHeader?: string | undefined
   readonly paymentPreimageHex?: string | undefined
-}): { readonly ok: true; readonly paymentHash: string } | { readonly ok: false; readonly message: string } {
+  readonly issuedChallenges?: ReadonlyMap<string, VerifiedX402ChallengeRecord> | undefined
+  readonly spentPaymentHashes?: Set<string> | undefined
+}):
+  | { readonly ok: true; readonly paymentHash: string }
+  | { readonly ok: false; readonly code?: string | undefined; readonly message: string } {
   const rawPreimage = (
     input.paymentPreimageHex ??
     (/preimage\s*=\s*"?([0-9a-fA-F]{64})"?/.exec(input.paymentHeader ?? "")?.[1] ?? "")
@@ -885,7 +899,11 @@ export function verifyCapX402Preimage(input: {
     .trim()
     .toLowerCase()
   if (!isNonZeroLowerHex64(rawPreimage)) {
-    return { ok: false, message: "Valid 64-hex NIP-X402 preimage is required when settling via X-Payment." }
+    return {
+      ok: false,
+      code: "invalid_payment_preimage",
+      message: "Valid 64-hex NIP-X402 preimage is required when settling via X-Payment."
+    }
   }
   const computedHash = sha256Hex(hexToBytes(rawPreimage))
   if (input.paymentHeader) {
@@ -895,9 +913,42 @@ export function verifyCapX402Preimage(input: {
       requestDigest: input.requestDigest
     })
     if (parsedHeader.paymentHash !== computedHash) {
-      return { ok: false, message: "X-Payment preimage SHA-256 did not match challenge payment_hash." }
+      return {
+        ok: false,
+        code: "invalid_payment_preimage",
+        message: "X-Payment preimage SHA-256 did not match challenge payment_hash."
+      }
     }
   }
+  if (input.spentPaymentHashes?.has(computedHash)) {
+    return {
+      ok: false,
+      code: "payment_preimage_replayed",
+      message: "NIP-X402 payment preimage has already been consumed."
+    }
+  }
+  const cleanPlugin = input.pluginId.trim().toLowerCase()
+  const cleanRelease = input.releaseDigest.trim().toLowerCase()
+  const cleanRequest = input.requestDigest.trim().toLowerCase()
+  const minMsat = Math.max(0, Math.trunc(input.requiredMsat ?? 0))
+  const issued = input.issuedChallenges?.get(computedHash)
+  if (
+    !issued ||
+    !issued.settled ||
+    issued.pluginId.trim().toLowerCase() !== cleanPlugin ||
+    issued.releaseDigest.trim().toLowerCase() !== cleanRelease ||
+    (issued.requestDigest !== undefined &&
+      issued.requestDigest.trim().length > 0 &&
+      issued.requestDigest.trim().toLowerCase() !== cleanRequest) ||
+    issued.quotedMsat < minMsat
+  ) {
+    return {
+      ok: false,
+      code: "unrecognized_x402_challenge",
+      message: "NIP-X402 preimage does not match a server-issued settled challenge for this plugin call."
+    }
+  }
+  input.spentPaymentHashes?.add(computedHash)
   return { ok: true, paymentHash: computedHash }
 }
 
@@ -953,14 +1004,15 @@ export function buildCapExplorerTransactionPayload(input: {
       artifactKey: `plugin:${pluginId}`
     })
   }
-  if (rcpt.platform_msat > 0) {
+  if (rcpt.platform_msat > 0 || debitedUsdMicros > 0) {
     legs.push({
       direction: "credit",
       actorKey: "pool:openagents_clearing",
       counterpartyActorKey: buyerActor,
       legDisclosureLevel: "L0_public_full",
       role: "platform",
-      shareBps: Math.round((rcpt.platform_msat * 10_000) / rcpt.price_msat),
+      shareBps:
+        rcpt.price_msat > 0 ? Math.round((rcpt.platform_msat * 10_000) / rcpt.price_msat) : 0,
       amountMsat: rcpt.platform_msat,
       amountSats: Math.floor(rcpt.platform_msat / 1_000),
       amountUsdMicros: debitedUsdMicros,

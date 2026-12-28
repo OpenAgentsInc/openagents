@@ -13,7 +13,7 @@
  *
  * Strictly USD credits only in buyer UI (`0` crypto nouns, `0` hex literals, crisp copy budgets).
  */
-import { CoalescePage } from "@openagentsinc/coalesce/server"
+import { CoalesceApp, CoalescePage, serializeSafePageJson } from "@openagentsinc/coalesce/server"
 import {
   SUBSCRIPTION_PLANS,
   SubscriptionPlanIdSchema,
@@ -32,8 +32,8 @@ import {
   type PricingComparisonGroupSpec,
   type UiColorThemeId
 } from "@openagentsinc/ui"
-import { Schema } from "effect"
-import type { Html } from "effect/ui/html"
+import { Effect, Schema } from "effect"
+import { Html, HtmlServer } from "effect/ui/html"
 
 export type PricingTierId = SubscriptionPlanId | "local" | "pro"
 
@@ -447,95 +447,98 @@ export const renderPricingCoalesceView = <Msg extends PricingPageMsg>(
   h: Html.H<Msg>,
   props: PricingPageProps
 ) =>
-  h.main
-    .class("oa-pricing-coalesce-page")
-    .attrs({
-      "data-color-theme": props.activeTheme,
-      "data-testid": "coalesce-pricing-page"
-    })
-    .children(
-      h.header.class("oa-pricing-hero").children(
-        h.div.class("oa-pricing-toolbar").children(
-          h.div.class("oa-pricing-kicker").children(
-            RingGlyph(h, { state: "active", size: 12, decorative: true }),
-            InlinePair(h, {
-              primary: "USD credits",
-              muted: "Zero seat tax",
-              separator: "·"
+  h.main.children(
+    h.div
+      .class("oa-pricing-coalesce-page")
+      .attrs({
+        "data-color-theme": props.activeTheme,
+        "data-active-theme": props.activeTheme,
+        "data-testid": "coalesce-pricing-page"
+      })
+      .children(
+        h.header.class("oa-pricing-hero").children(
+          h.div.class("oa-pricing-toolbar").children(
+            h.div.class("oa-pricing-kicker").children(
+              RingGlyph(h, { state: "active", size: 12, decorative: true }),
+              InlinePair(h, {
+                primary: "USD credits",
+                muted: "Zero seat tax",
+                separator: "·"
+              })
+            ),
+            ThemeSwitcher(h, {
+              value: props.activeTheme,
+              size: "sm",
+              syncDocument: true,
+              persist: true,
+              label: "Theme",
+              testId: "pricing-theme-switcher",
+              onChange: (theme) => ({ _tag: "ThemeSelected", theme }) as Msg
             })
           ),
-          ThemeSwitcher(h, {
-            value: props.activeTheme,
-            size: "sm",
-            syncDocument: true,
-            persist: true,
-            label: "Theme",
-            testId: "pricing-theme-switcher",
-            onChange: (theme) => ({ _tag: "ThemeSelected", theme }) as Msg
-          })
+          h.h1.class("oa-pricing-title").children(PRICING_HERO.headline),
+          h.p.class("oa-pricing-subhead").children(PRICING_HERO.subhead)
         ),
-        h.h1.class("oa-pricing-title").children(PRICING_HERO.headline),
-        h.p.class("oa-pricing-subhead").children(PRICING_HERO.subhead)
-      ),
-      PricingTierGrid(h, {
-        columns: 3,
-        variant: "joined",
-        testId: "pricing-tier-grid",
-        children: PRICING_TIERS.map((tier) =>
-          PricingTierCard(h, {
-            key: tier.id,
-            name: tier.name,
-            ...(tier.badge !== undefined ? { badge: tier.badge } : {}),
+        PricingTierGrid(h, {
+          columns: 3,
+          variant: "joined",
+          testId: "pricing-tier-grid",
+          children: PRICING_TIERS.map((tier) =>
+            PricingTierCard(h, {
+              key: tier.id,
+              name: tier.name,
+              ...(tier.badge !== undefined ? { badge: tier.badge } : {}),
+              ...(tier.featured !== undefined ? { featured: tier.featured } : {}),
+              summary: tier.summary,
+              price: tier.price,
+              cadence: tier.cadence,
+              cta: {
+                label: tier.ctaLabel,
+                href: tier.ctaHref,
+                testId: `pricing-cta-${tier.id}`
+              },
+              ...(tier.secondaryLink !== undefined ? { secondaryLink: tier.secondaryLink } : {}),
+              features: tier.features,
+              testId: `pricing-card-${tier.id}`
+            })
+          )
+        }),
+        PricingComparisonTable(h, {
+          featureHeader: "Features",
+          tiers: PRICING_TIERS.map((t) => t.name),
+          groups: PRICING_COMPARISON_SPECS,
+          footerCtas: PRICING_TIERS.map((tier) => ({
+            label: tier.ctaLabel,
+            href: tier.ctaHref,
             ...(tier.featured !== undefined ? { featured: tier.featured } : {}),
-            summary: tier.summary,
-            price: tier.price,
-            cadence: tier.cadence,
-            cta: {
-              label: tier.ctaLabel,
-              href: tier.ctaHref,
-              testId: `pricing-cta-${tier.id}`
-            },
             ...(tier.secondaryLink !== undefined ? { secondaryLink: tier.secondaryLink } : {}),
-            features: tier.features,
-            testId: `pricing-card-${tier.id}`
-          })
-        )
-      }),
-      PricingComparisonTable(h, {
-        featureHeader: "Features",
-        tiers: PRICING_TIERS.map((t) => t.name),
-        groups: PRICING_COMPARISON_SPECS,
-        footerCtas: PRICING_TIERS.map((tier) => ({
-          label: tier.ctaLabel,
-          href: tier.ctaHref,
-          ...(tier.featured !== undefined ? { featured: tier.featured } : {}),
-          ...(tier.secondaryLink !== undefined ? { secondaryLink: tier.secondaryLink } : {}),
-          testId: `pricing-foot-cta-${tier.id}`
-        })),
-        testId: "pricing-comparison-table"
-      }),
-      PricingFaq(h, {
-        title: "Frequently asked questions",
-        subtitle: "Questions on plans or self-hosted fleets?",
-        items: PRICING_FAQS,
-        testId: "pricing-faq"
-      }),
-      PricingClosingCta(h, {
-        headline: PRICING_CLOSING_CTA.headline,
-        secondLine: PRICING_CLOSING_CTA.secondLine,
-        primaryCta: {
-          label: PRICING_CLOSING_CTA.primaryLabel,
-          href: PRICING_CLOSING_CTA.primaryHref,
-          testId: "pricing-closing-primary"
-        },
-        secondaryCta: {
-          label: PRICING_CLOSING_CTA.secondaryLabel,
-          href: PRICING_CLOSING_CTA.secondaryHref,
-          testId: "pricing-closing-secondary"
-        },
-        testId: "pricing-closing"
-      })
-    )
+            testId: `pricing-foot-cta-${tier.id}`
+          })),
+          testId: "pricing-comparison-table"
+        }),
+        PricingFaq(h, {
+          title: "Frequently asked questions",
+          subtitle: "Questions on plans or self-hosted fleets?",
+          items: PRICING_FAQS,
+          testId: "pricing-faq"
+        }),
+        PricingClosingCta(h, {
+          headline: PRICING_CLOSING_CTA.headline,
+          secondLine: PRICING_CLOSING_CTA.secondLine,
+          primaryCta: {
+            label: PRICING_CLOSING_CTA.primaryLabel,
+            href: PRICING_CLOSING_CTA.primaryHref,
+            testId: "pricing-closing-primary"
+          },
+          secondaryCta: {
+            label: PRICING_CLOSING_CTA.secondaryLabel,
+            href: PRICING_CLOSING_CTA.secondaryHref,
+            testId: "pricing-closing-secondary"
+          },
+          testId: "pricing-closing"
+        })
+      )
+  )
 
 export const PricingPage = CoalescePage.define({
   component: "PricingPage",
@@ -545,132 +548,95 @@ export const PricingPage = CoalescePage.define({
   render: renderPricingCoalesceView
 })
 
-const escapeHtml = (input: string): string =>
-  input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
+export const resolvePricingColorTheme = (raw: string | null | undefined): UiColorThemeId =>
+  raw === "darklit" || raw === "arcade" ? raw : "psionic"
 
-const CHECK_CIRCLE_SVG =
-  `<svg class="oa-pricing-check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12.2l2 2 4-4.2"/></svg>`
-
-const CROSS_SVG =
-  `<svg class="oa-pricing-cross" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7L7 17"/><path d="M7 7l10 10"/></svg>`
-
-const INFO_SVG =
-  `<svg class="oa-pricing-info" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`
-
-const ARROW_RIGHT_SVG =
-  `<svg class="oa-pricing-group-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>`
-
-const renderCell = (value: PricingCellValue, tierName: string): string => {
-  if (value === true) {
-    return `<span class="oa-pricing-cell">${CHECK_CIRCLE_SVG}<span class="sr-only">Included in ${escapeHtml(tierName)}</span></span>`
+export const PRICING_COALESCE_APP = CoalesceApp.define({
+  name: "openagents-pricing",
+  config: { assetVersion: "v1" },
+  routes: (router) => {
+    router.get("/pricing", (ctx) => {
+      const url = new URL(ctx.request.url, "http://localhost")
+      const activeTheme = resolvePricingColorTheme(url.searchParams.get("theme"))
+      return PricingPage.render(ctx, { activeTheme })
+    })
   }
-  if (value === false) {
-    return `<span class="oa-pricing-cell">${CROSS_SVG}<span class="sr-only">Not included in ${escapeHtml(tierName)}</span></span>`
-  }
-  if (typeof value === "string") {
-    return `<span class="oa-pricing-cell"><span class="oa-pricing-cell-text">${escapeHtml(value)}</span></span>`
-  }
-  const textClass = value.underlined
-    ? "oa-pricing-cell-text oa-pricing-cell-underlined"
-    : "oa-pricing-cell-text"
-  return (
-    `<span class="oa-pricing-cell">` +
-    (value.check ? CHECK_CIRCLE_SVG : "") +
-    `<span class="${textClass}">${escapeHtml(value.label)}</span>` +
-    `</span>`
-  )
-}
+})
 
 export const PRICING_PAGE_CSS = `
       body[data-layout="pricing"] main { max-width: 1180px; padding: 64px 40px 104px; }
+      .oa-pricing-coalesce-page { width: 100%; }
       .oa-pricing-hero { max-width: 680px; margin: 0 auto 56px; text-align: center; }
       .oa-pricing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; margin-bottom: 20px; }
       .oa-pricing-kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; }
-      .oa-pricing-theme-row { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-0); }
-      .oa-pricing-theme-btn { height: 28px; padding: 0 10px; border: 0; border-radius: var(--oa-radius-full); background: transparent; color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; cursor: pointer; }
-      .oa-pricing-theme-btn[aria-selected="true"] { background: var(--oa-surface-2); color: var(--oa-ink-primary); }
+      .oa-inline-pair { display: inline-flex; align-items: baseline; gap: 6px; }
+      .oa-inline-pair-primary { color: var(--oa-ink-primary); font-weight: 450; }
+      .oa-inline-pair-sep, .oa-inline-pair-muted { color: var(--oa-ink-muted); }
+      .oa-ring { display: inline-flex; align-items: center; justify-content: center; color: var(--oa-ink-primary); }
+      .oa-word-switcher, .oa-theme-switcher { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-0); }
+      .oa-word-switcher button, .oa-theme-switcher button { height: 28px; padding: 0 10px; border: 0; border-radius: var(--oa-radius-full); background: transparent; color: var(--oa-ink-muted); font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer; }
+      .oa-word-switcher button[aria-selected="true"], .oa-word-switcher button[aria-checked="true"], .oa-word-switcher button[data-active="true"], .oa-theme-switcher button[aria-selected="true"], .oa-theme-switcher button[aria-checked="true"], .oa-theme-switcher button[data-active="true"] { background: var(--oa-surface-2); color: var(--oa-ink-primary); }
       body[data-layout="pricing"] h1.oa-pricing-title { margin: 0 0 16px; color: var(--oa-ink-primary); font-size: 52px; line-height: 56px; letter-spacing: -0.036em; font-weight: 500; text-wrap: balance; }
       .oa-pricing-subhead { margin: 0; color: var(--oa-ink-muted); font-size: 16px; line-height: 24px; text-wrap: pretty; }
 
-      .oa-pricing-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-composer); overflow: hidden; background: var(--oa-surface-0); }
+      .oa-pricing-grid-section { width: 100%; }
+      .oa-pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-composer); overflow: hidden; background: var(--oa-surface-0); }
       .oa-pricing-card { display: flex; flex-direction: column; padding: 28px 24px 24px; background: var(--oa-surface-0); border-top: 1px solid var(--oa-hairline-subtle); }
       .oa-pricing-card:nth-child(-n+3) { border-top: 0; }
       .oa-pricing-card:not(:nth-child(3n+1)) { border-left: 1px solid var(--oa-hairline-subtle); }
       .oa-pricing-card[data-featured="true"] { background: var(--oa-surface-1); }
       .oa-pricing-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-      .oa-pricing-tier-name { margin: 0; color: var(--oa-ink-primary); font-size: 18px; line-height: 24px; font-weight: 500; letter-spacing: -0.018em; }
-      .oa-pricing-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border: 1px solid var(--oa-hairline-strong); border-radius: var(--oa-radius-full); color: var(--oa-ink-primary); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
-      .oa-pricing-price-row { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 0; font-variant-numeric: tabular-nums; }
-      .oa-pricing-price { color: var(--oa-ink-primary); font-size: 32px; line-height: 38px; font-weight: 500; letter-spacing: -0.03em; }
-      .oa-pricing-cadence { color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; }
-      .oa-pricing-tier-summary { margin: 12px 0 0; color: var(--oa-ink-muted); font-size: 13px; line-height: 20px; min-height: 44px; }
-      .oa-pricing-list { display: flex; flex-direction: column; gap: 10px; margin: 20px 0 0; padding: 20px 0 0; border-top: 1px solid var(--oa-hairline-subtle); list-style: none; }
-      .oa-pricing-list li { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: var(--oa-ink-body); font-size: 13px; line-height: 20px; }
-      .oa-pricing-card-foot { display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 76px; margin-top: auto; padding-top: 24px; }
-      .oa-pricing-cta { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 38px; padding: 0 18px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-cta:hover, .oa-pricing-cta:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
-      .oa-pricing-cta[data-variant="primary"], .oa-pricing-card[data-featured="true"] .oa-pricing-cta { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
-      .oa-pricing-cta[data-variant="primary"]:hover, .oa-pricing-card[data-featured="true"] .oa-pricing-cta:hover { opacity: 0.9; background: var(--oa-ink-primary); }
-      .oa-pricing-cta-sub { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-cta-sub:hover, .oa-pricing-cta-sub:focus-visible { color: var(--oa-ink-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--oa-hairline-strong); }
-      .oa-pricing-check { flex: none; margin-top: 2px; color: var(--oa-ink-primary); }
-      .oa-pricing-cross { flex: none; color: var(--oa-ink-faint); }
-      .oa-pricing-info { flex: none; color: var(--oa-ink-faint); transition: color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-card-name { margin: 0; color: var(--oa-ink-primary); font-size: 18px; line-height: 24px; font-weight: 500; letter-spacing: -0.018em; }
+      .oa-pricing-card-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border: 1px solid var(--oa-hairline-strong); border-radius: var(--oa-radius-full); color: var(--oa-ink-primary); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
+      .oa-pricing-card-price-row { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 0; font-variant-numeric: tabular-nums; }
+      .oa-pricing-card-price { color: var(--oa-ink-primary); font-size: 32px; line-height: 38px; font-weight: 500; letter-spacing: -0.03em; }
+      .oa-pricing-card-cadence { color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; }
+      .oa-pricing-card-summary { margin: 12px 0 0; color: var(--oa-ink-muted); font-size: 13px; line-height: 20px; min-height: 44px; }
+      .oa-pricing-card-list { display: flex; flex-direction: column; gap: 10px; margin: 20px 0 0; padding: 20px 0 0; border-top: 1px solid var(--oa-hairline-subtle); list-style: none; }
+      .oa-pricing-card-item { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: var(--oa-ink-body); font-size: 13px; line-height: 20px; }
+      .oa-pricing-card-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 76px; margin-top: auto; padding-top: 24px; }
+      .oa-pricing-card-cta, .oa-pricing-compare-cta, .oa-pricing-closing-cta { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 38px; padding: 0 18px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-closing-cta { width: auto; height: 40px; padding: 0 22px; }
+      .oa-pricing-card-cta:hover, .oa-pricing-card-cta:focus-visible, .oa-pricing-compare-cta:hover, .oa-pricing-closing-cta:hover { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
+      .oa-pricing-card-cta[data-variant="primary"], .oa-pricing-card[data-featured="true"] .oa-pricing-card-cta, .oa-pricing-compare-cta[data-variant="primary"], .oa-pricing-closing-cta[data-variant="primary"] { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
+      .oa-pricing-card-sublink { margin: 0; font-size: 12px; line-height: 16px; }
+      .oa-pricing-card-sublink a { color: var(--oa-ink-muted); text-decoration: none; }
+      .oa-pricing-card-sublink a:hover { color: var(--oa-ink-primary); text-decoration: underline; }
+      .oa-pricing-card-check, .oa-pricing-compare-check { flex: none; margin-top: 2px; color: var(--oa-ink-primary); }
+      .oa-pricing-compare-cross { flex: none; color: var(--oa-ink-faint); }
 
-      .oa-pricing-compare-section { margin-top: 88px; }
+      .oa-pricing-compare { margin-top: 88px; }
       .oa-pricing-compare-wrap { width: 100%; overflow-x: auto; }
-      table.oa-pricing-compare { display: table; width: 100%; min-width: 860px; margin: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; overflow: visible; font-size: 13px; line-height: 18px; }
-      .oa-pricing-compare thead th { position: sticky; top: 0; z-index: 2; padding: 18px 12px; border-bottom: 1px solid var(--oa-hairline); background: var(--oa-void); color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; letter-spacing: -0.015em; font-weight: 500; text-align: left; vertical-align: middle; }
-      .oa-pricing-compare thead th:first-child { width: 26%; padding-left: 12px; }
-      .oa-pricing-compare tbody tr.oa-pricing-group-row th { padding: 44px 12px 14px; border-bottom: 0; background: transparent; color: var(--oa-ink-primary); font-size: 18px; line-height: 24px; letter-spacing: -0.02em; font-weight: 500; vertical-align: middle; }
-      .oa-pricing-group-head { display: inline-flex; align-items: baseline; gap: 16px; }
-      .oa-pricing-group-link { display: inline-flex; align-items: center; gap: 5px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 400; text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-group-link:hover, .oa-pricing-group-link:focus-visible { color: var(--oa-ink-primary); text-decoration: none; }
-      .oa-pricing-group-arrow { display: block; flex: none; transition: transform var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-group-link:hover .oa-pricing-group-arrow { transform: translateX(2px); }
+      table.oa-pricing-compare-table { display: table; width: 100%; min-width: 860px; margin: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; overflow: visible; font-size: 13px; line-height: 18px; }
+      .oa-pricing-compare-table thead th { position: sticky; top: 0; z-index: 2; padding: 18px 12px; border-bottom: 1px solid var(--oa-hairline); background: var(--oa-void); color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; letter-spacing: -0.015em; font-weight: 500; text-align: left; vertical-align: middle; }
+      .oa-pricing-compare-table thead th:first-child { width: 26%; padding-left: 12px; }
+      .oa-pricing-compare-table tbody tr.oa-pricing-compare-group th { padding: 44px 12px 14px; border-bottom: 0; background: transparent; color: var(--oa-ink-primary); font-size: 18px; line-height: 24px; letter-spacing: -0.02em; font-weight: 500; vertical-align: middle; }
+      .oa-pricing-compare-group-link { display: inline-flex; align-items: center; gap: 5px; margin-left: 16px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 400; text-decoration: none; }
+      .oa-pricing-compare-table tbody tr.oa-pricing-compare-row td { padding: 12px; border-bottom: 0; color: var(--oa-ink-body); vertical-align: middle; }
+      .oa-pricing-compare-table tbody tr.oa-pricing-compare-row td:first-child { padding-left: 12px; color: var(--oa-ink-muted); border-radius: var(--oa-radius-control) 0 0 var(--oa-radius-control); }
+      .oa-pricing-compare-table tbody tr.oa-pricing-compare-row td + td { border-left: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-compare-table tbody tr.oa-pricing-compare-row:hover td { background: var(--oa-surface-1); }
+      .oa-pricing-compare-val { display: inline-flex; align-items: center; gap: 6px; }
+      .oa-pricing-compare-text { color: var(--oa-ink-body); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+      .oa-pricing-compare-table tfoot td { padding: 28px 12px 0; border-bottom: 0; vertical-align: top; }
+      .oa-pricing-compare-foot-cell { text-align: center; }
 
-      .oa-pricing-compare tbody tr.oa-pricing-row td { padding: 12px; border-bottom: 0; color: var(--oa-ink-body); vertical-align: middle; transition: background-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-compare tbody tr.oa-pricing-row td:first-child { padding-left: 12px; color: var(--oa-ink-muted); border-radius: var(--oa-radius-control) 0 0 var(--oa-radius-control); }
-      .oa-pricing-compare tbody tr.oa-pricing-row td + td { border-left: 1px solid var(--oa-hairline-subtle); }
-      .oa-pricing-compare tbody tr.oa-pricing-row td:last-child { border-radius: 0 var(--oa-radius-control) var(--oa-radius-control) 0; }
-      .oa-pricing-compare tbody tr.oa-pricing-row:hover td { background: var(--oa-surface-1); }
-      .oa-pricing-compare tbody tr.oa-pricing-row:hover td:first-child { color: var(--oa-ink-primary); }
-      .oa-pricing-compare tbody tr.oa-pricing-row:hover .oa-pricing-info { color: var(--oa-ink-muted); }
-      .oa-pricing-compare tbody tr.oa-pricing-row:first-child td { padding-top: 20px; }
-      .oa-pricing-feature-cell { display: inline-flex; align-items: center; gap: 6px; }
-      .oa-pricing-hint { display: inline-flex; align-items: center; cursor: help; }
-      .oa-pricing-cell { display: inline-flex; align-items: center; gap: 6px; }
-      .oa-pricing-cell .oa-pricing-check { margin-top: 0; }
-      .oa-pricing-cell-text { color: var(--oa-ink-body); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
-      .oa-pricing-cell-underlined { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--oa-hairline-strong); }
-
-      .oa-pricing-compare tfoot td { padding: 28px 12px 0; border-bottom: 0; vertical-align: top; }
-      .oa-pricing-foot-action { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-
-      .oa-pricing-faq-section { margin-top: 96px; padding-top: 56px; border-top: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-faq { margin-top: 96px; padding-top: 56px; border-top: 1px solid var(--oa-hairline-subtle); }
       .oa-pricing-section-head { margin-bottom: 32px; }
       .oa-pricing-section-title { margin: 0 0 8px; color: var(--oa-ink-primary); font-size: 24px; line-height: 30px; letter-spacing: -0.024em; font-weight: 500; }
       .oa-pricing-section-sub { margin: 0; color: var(--oa-ink-muted); font-size: 14px; line-height: 22px; }
       .oa-pricing-faq-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 56px; margin: 0; }
-      .oa-pricing-faq-item dt { margin: 0 0 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
-      .oa-pricing-faq-item dd { margin: 0; color: var(--oa-ink-muted); font-size: 14px; line-height: 22px; }
+      .oa-pricing-faq-q { margin: 0 0 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
+      .oa-pricing-faq-a { margin: 0; color: var(--oa-ink-muted); font-size: 14px; line-height: 22px; }
 
       .oa-pricing-closing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; margin-top: 104px; padding: 72px 24px 40px; border-top: 1px solid var(--oa-hairline-subtle); text-align: center; }
-      .oa-pricing-closing-title { margin: 0; color: var(--oa-ink-primary); font-size: 48px; line-height: 52px; letter-spacing: -0.036em; font-weight: 500; text-wrap: balance; }
+      .oa-pricing-closing-heading { display: flex; flex-direction: column; margin: 0; color: var(--oa-ink-primary); font-size: 48px; line-height: 52px; letter-spacing: -0.036em; font-weight: 500; text-wrap: balance; }
       .oa-pricing-closing-actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
-      .oa-pricing-closing-btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 22px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-closing-btn:hover, .oa-pricing-closing-btn:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
-      .oa-pricing-closing-btn[data-variant="primary"] { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
-      .oa-pricing-closing-btn[data-variant="primary"]:hover { opacity: 0.9; background: var(--oa-ink-primary); }
 
       .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
       @media (max-width: 960px) {
-        .oa-pricing-tiers { grid-template-columns: 1fr; max-width: 520px; margin: 0 auto; }
+        .oa-pricing-grid { grid-template-columns: 1fr; max-width: 520px; margin: 0 auto; }
         .oa-pricing-card, .oa-pricing-card:not(:nth-child(3n+1)) { border-left: 0; border-top: 1px solid var(--oa-hairline-subtle); }
         .oa-pricing-card:first-child { border-top: 0; }
         .oa-pricing-faq-grid { grid-template-columns: 1fr; gap: 28px; }
@@ -679,140 +645,83 @@ export const PRICING_PAGE_CSS = `
         body[data-layout="pricing"] main { padding: 40px 24px 72px; }
         body[data-layout="pricing"] h1.oa-pricing-title { font-size: 36px; line-height: 40px; }
         .oa-pricing-closing { margin-top: 72px; padding: 56px 12px 24px; }
-        .oa-pricing-closing-title { font-size: 32px; line-height: 36px; }
+        .oa-pricing-closing-heading { font-size: 32px; line-height: 36px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .oa-pricing-cta, .oa-pricing-cta-sub, .oa-pricing-group-link, .oa-pricing-group-arrow, .oa-pricing-compare tbody tr.oa-pricing-row td, .oa-pricing-closing-btn { transition: none; }
+        .oa-pricing-card-cta, .oa-pricing-compare-cta, .oa-pricing-closing-cta { transition: none; }
       }
 `
 
-export const renderPricingMainHtml = (
-  defaultTheme: UiColorThemeId = "psionic"
+export const PRICING_PAGE_SCRIPT =
+  `<script>(function(){var sw=document.querySelector('[data-testid="pricing-theme-switcher"]');if(!sw)return;sw.addEventListener('click',function(ev){var btn=ev.target&&ev.target.closest?ev.target.closest('button'):null;if(!btn)return;var tid=btn.getAttribute('data-testid')||'';var next=tid.endsWith('-darklit')?'darklit':tid.endsWith('-arcade')?'arcade':tid.endsWith('-psionic')?'psionic':null;if(!next)return;document.documentElement.setAttribute('data-color-theme',next);var root=document.querySelector('[data-testid="coalesce-pricing-page"]');if(root){root.setAttribute('data-color-theme',next);root.setAttribute('data-active-theme',next)}sw.setAttribute('data-active-theme',next);sw.querySelectorAll('button').forEach(function(b){var bt=b.getAttribute('data-testid')||'';var match=bt.endsWith('-'+next);b.setAttribute('aria-checked',match?'true':'false');b.setAttribute('aria-selected',match?'true':'false');if(match)b.setAttribute('data-active','true');else b.removeAttribute('data-active')});try{localStorage.setItem('oa-color-theme',next)}catch(_e){}});})();</script>`
+
+const PricingPageMsgSchema = Schema.Union([
+  Schema.TaggedStruct("ThemeSelected", { theme: PricingColorThemeSchema }),
+  Schema.TaggedStruct("PlanSelected", { planId: SubscriptionPlanIdSchema })
+])
+
+const makePricingSsrComponent = (theme: UiColorThemeId) =>
+  Html.component({
+    name: "PricingPageSsr",
+    model: Schema.Struct({}),
+    message: PricingPageMsgSchema
+  }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) => renderPricingCoalesceView(h, { activeTheme: theme })
+  })
+
+const prewarmedViewByTheme = new Map<UiColorThemeId, string>()
+for (const theme of ["psionic", "darklit", "arcade"] as const) {
+  void Effect.runPromise(HtmlServer.renderToHtml(makePricingSsrComponent(theme), {}, { budget: 0 })).then(
+    ({ html }) => {
+      prewarmedViewByTheme.set(theme, html)
+    }
+  )
+}
+
+const formatCoalescePricingPayload = (
+  viewHtml: string,
+  defaultTheme: UiColorThemeId,
+  requestUrl: string
 ): string => {
-  const themeButtonsHtml = (["psionic", "darklit", "arcade"] as const)
-    .map((id) => {
-      const label = id === "psionic" ? "Psionic" : id === "darklit" ? "Darklit" : "Arcade"
-      const active = id === defaultTheme
-      return (
-        `<button type="button" role="tab" class="oa-pricing-theme-btn"` +
-        ` data-pricing-theme="${id}" aria-selected="${active ? "true" : "false"}"` +
-        ` onclick="document.documentElement.setAttribute('data-color-theme','${id}');this.parentElement.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-selected',b.dataset.pricingTheme==='${id}'?'true':'false')})"` +
-        `>${label}</button>`
-      )
+  const safeJson = serializeSafePageJson({
+    component: "PricingPage",
+    props: { activeTheme: defaultTheme },
+    url: requestUrl,
+    version: "v1"
+  })
+  return `${viewHtml}<script id="__COALESCE_PAGE__" type="application/json">${safeJson}</script>`
+}
+
+export const renderPricingMainHtmlEffect = (
+  defaultTheme: UiColorThemeId = "psionic",
+  requestUrl = "/pricing"
+): Effect.Effect<string> => {
+  const cached = prewarmedViewByTheme.get(defaultTheme)
+  if (cached !== undefined) {
+    return Effect.succeed(formatCoalescePricingPayload(cached, defaultTheme, requestUrl))
+  }
+  return HtmlServer.renderToHtml(makePricingSsrComponent(defaultTheme), {}, { budget: 0 }).pipe(
+    Effect.map(({ html }) => {
+      prewarmedViewByTheme.set(defaultTheme, html)
+      return formatCoalescePricingPayload(html, defaultTheme, requestUrl)
     })
-    .join("")
+  )
+}
 
-  const cardsHtml = PRICING_TIERS.map((tier) => {
-    const badgeHtml =
-      tier.badge !== undefined ? `<span class="oa-pricing-badge">${escapeHtml(tier.badge)}</span>` : ""
-    const featuresHtml = tier.features
-      .map((item) => `<li>${CHECK_CIRCLE_SVG}<span>${escapeHtml(item)}</span></li>`)
-      .join("")
-    const secondaryHtml =
-      tier.secondaryLink !== undefined
-        ? `<a class="oa-pricing-cta-sub" href="${escapeHtml(tier.secondaryLink.href)}">${escapeHtml(tier.secondaryLink.label)}</a>`
-        : ""
-    return (
-      `<article class="oa-pricing-card" data-tier="${tier.id}"${tier.featured ? ' data-featured="true"' : ""}>` +
-      `<div class="oa-pricing-card-head"><h2 class="oa-pricing-tier-name">${escapeHtml(tier.name)}</h2>${badgeHtml}</div>` +
-      `<p class="oa-pricing-price-row"><span class="oa-pricing-price">${escapeHtml(tier.price)}</span><span class="oa-pricing-cadence">${escapeHtml(tier.cadence)}</span></p>` +
-      `<p class="oa-pricing-tier-summary">${escapeHtml(tier.summary)}</p>` +
-      `<ul class="oa-pricing-list">${featuresHtml}</ul>` +
-      `<div class="oa-pricing-card-foot">` +
-      `<a class="oa-pricing-cta" href="${escapeHtml(tier.ctaHref)}"${tier.featured ? ' data-variant="primary"' : ""}>${escapeHtml(tier.ctaLabel)}</a>` +
-      secondaryHtml +
-      `</div>` +
-      `</article>`
-    )
-  }).join("")
-
-  const tableGroupsHtml = PRICING_COMPARISON.map((group) => {
-    const linkHtml =
-      group.link !== undefined
-        ? `<a class="oa-pricing-group-link" href="${escapeHtml(group.link.href)}"><span>${escapeHtml(group.link.label)}</span>${ARROW_RIGHT_SVG}</a>`
-        : ""
-    const headerRow =
-      group.title !== undefined
-        ? `<tr class="oa-pricing-group-row"><th colspan="7" scope="colgroup"><span class="oa-pricing-group-head"><span>${escapeHtml(group.title)}</span>${linkHtml}</span></th></tr>`
-        : ""
-    const rowsHtml = group.rows
-      .map((row) => {
-        const hintHtml =
-          row.hint !== undefined
-            ? `<span class="oa-pricing-hint" title="${escapeHtml(row.hint)}" aria-label="${escapeHtml(row.hint)}">${INFO_SVG}</span>`
-            : ""
-        return (
-          `<tr class="oa-pricing-row">` +
-          `<td><span class="oa-pricing-feature-cell"><span>${escapeHtml(row.feature)}</span>${hintHtml}</span></td>` +
-          `<td>${renderCell(row.free, "Free / Local")}</td>` +
-          `<td>${renderCell(row.plus, "Plus")}</td>` +
-          `<td>${renderCell(row.super, "Super")}</td>` +
-          `<td>${renderCell(row.ultra, "Ultra")}</td>` +
-          `<td>${renderCell(row.payg, "PAYG Credits")}</td>` +
-          `<td>${renderCell(row.enterprise, "Enterprise")}</td>` +
-          `</tr>`
-        )
-      })
-      .join("")
-    return headerRow + rowsHtml
-  }).join("")
-
-  const footerCtasHtml = PRICING_TIERS.map((tier) => {
-    const secondaryHtml =
-      tier.secondaryLink !== undefined
-        ? `<a class="oa-pricing-cta-sub" href="${escapeHtml(tier.secondaryLink.href)}">${escapeHtml(tier.secondaryLink.label)}</a>`
-        : ""
-    return (
-      `<td><div class="oa-pricing-foot-action">` +
-      `<a class="oa-pricing-cta" href="${escapeHtml(tier.ctaHref)}"${tier.featured ? ' data-variant="primary"' : ""}>${escapeHtml(tier.ctaLabel)}</a>` +
-      secondaryHtml +
-      `</div></td>`
-    )
-  }).join("")
-
-  const faqHtml = PRICING_FAQS.map(
-    (item) =>
-      `<div class="oa-pricing-faq-item"><dt>${escapeHtml(item.question)}</dt><dd>${escapeHtml(item.answer)}</dd></div>`
-  ).join("")
-
-  const headColsHtml = PRICING_TIERS.map(
-    (t) => `<th scope="col">${escapeHtml(t.name)}</th>`
-  ).join("")
-
-  return (
-    `<main data-color-theme="${escapeHtml(defaultTheme)}">` +
-    `<header class="oa-pricing-hero">` +
-    `<div class="oa-pricing-toolbar">` +
-    `<div class="oa-pricing-theme-row" role="tablist" aria-label="Color theme">${themeButtonsHtml}</div>` +
-    `</div>` +
-    `<h1 class="oa-pricing-title">${escapeHtml(PRICING_HERO.headline)}</h1>` +
-    `<p class="oa-pricing-subhead">${escapeHtml(PRICING_HERO.subhead)}</p>` +
-    `</header>` +
-    `<section class="oa-pricing-tiers" aria-label="Plans">${cardsHtml}</section>` +
-    `<section class="oa-pricing-compare-section" aria-label="Feature comparison">` +
-    `<div class="oa-pricing-compare-wrap">` +
-    `<table class="oa-pricing-compare">` +
-    `<thead><tr><th scope="col">Features</th>${headColsHtml}</tr></thead>` +
-    `<tbody>${tableGroupsHtml}</tbody>` +
-    `<tfoot><tr><td></td>${footerCtasHtml}</tr></tfoot>` +
-    `</table>` +
-    `</div>` +
-    `</section>` +
-    `<section class="oa-pricing-faq-section" aria-label="Frequently asked questions">` +
-    `<div class="oa-pricing-section-head">` +
-    `<h2 class="oa-pricing-section-title">Frequently asked questions</h2>` +
-    `<p class="oa-pricing-section-sub">Questions on plans, team caps, or self-hosted deployments? <a href="/contact">Contact us</a>.</p>` +
-    `</div>` +
-    `<dl class="oa-pricing-faq-grid">${faqHtml}</dl>` +
-    `</section>` +
-    `<section class="oa-pricing-closing" aria-label="Get started">` +
-    `<h2 class="oa-pricing-closing-title">${escapeHtml(PRICING_CLOSING_CTA.headline)}<br />${escapeHtml(PRICING_CLOSING_CTA.secondLine)}</h2>` +
-    `<div class="oa-pricing-closing-actions">` +
-    `<a class="oa-pricing-closing-btn" data-variant="primary" href="${escapeHtml(PRICING_CLOSING_CTA.primaryHref)}">${escapeHtml(PRICING_CLOSING_CTA.primaryLabel)}</a>` +
-    `<a class="oa-pricing-closing-btn" href="${escapeHtml(PRICING_CLOSING_CTA.secondaryHref)}">${escapeHtml(PRICING_CLOSING_CTA.secondaryLabel)}</a>` +
-    `</div>` +
-    `</section>` +
-    `</main>`
+export const renderPricingMainHtml = (
+  defaultTheme: UiColorThemeId = "psionic",
+  requestUrl = "/pricing"
+): string => {
+  const cached = prewarmedViewByTheme.get(defaultTheme)
+  if (cached !== undefined) {
+    return formatCoalescePricingPayload(cached, defaultTheme, requestUrl)
+  }
+  return formatCoalescePricingPayload(
+    `<main><div class="oa-pricing-coalesce-page" data-color-theme="${defaultTheme}" data-active-theme="${defaultTheme}" data-testid="coalesce-pricing-page"><h1 class="oa-pricing-title">${PRICING_HERO.headline}</h1></div></main>`,
+    defaultTheme,
+    requestUrl
   )
 }
 

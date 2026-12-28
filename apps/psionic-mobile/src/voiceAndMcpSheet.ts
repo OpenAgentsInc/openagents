@@ -13,6 +13,7 @@ import {
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
+  type MobilePersonalCapability,
   type MobileSseFrameEvent,
   requestHostJson
 } from "./bridge.ts"
@@ -33,6 +34,46 @@ export type MobileClientMcpTool =
   | "mobile.contacts"
   | "mobile.location"
   | "mobile.timers"
+
+export const ALL_MOBILE_CLIENT_MCP_TOOLS: ReadonlyArray<MobileClientMcpTool> = [
+  "mobile.capture_photo",
+  "mobile.open_url",
+  "mobile.share_file",
+  "mobile.calendar",
+  "mobile.reminders",
+  "mobile.contacts",
+  "mobile.location",
+  "mobile.timers"
+]
+
+export function isSupportedMobileClientMcpTool(value: unknown): value is MobileClientMcpTool {
+  return (
+    value === "mobile.capture_photo" ||
+    value === "mobile.open_url" ||
+    value === "mobile.share_file" ||
+    value === "mobile.calendar" ||
+    value === "mobile.reminders" ||
+    value === "mobile.contacts" ||
+    value === "mobile.location" ||
+    value === "mobile.timers"
+  )
+}
+
+const PERSONAL_CAPABILITY_BY_TOOL: Readonly<
+  Record<
+    Exclude<
+      MobileClientMcpTool,
+      "mobile.capture_photo" | "mobile.open_url" | "mobile.share_file"
+    >,
+    MobilePersonalCapability
+  >
+> = {
+  "mobile.calendar": "calendar",
+  "mobile.reminders": "reminders",
+  "mobile.contacts": "contacts",
+  "mobile.location": "location",
+  "mobile.timers": "timers"
+}
 
 export interface PendingClientMcpConsentItem {
   readonly callId: string
@@ -460,13 +501,7 @@ export function parseClientMcpSseFrame(
   const callId = typeof data["callId"] === "string" ? data["callId"].trim() : ""
   const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"].trim() : ""
   const toolName = data["toolName"]
-  if (
-    !callId ||
-    !sessionID ||
-    (toolName !== "mobile.capture_photo" &&
-      toolName !== "mobile.open_url" &&
-      toolName !== "mobile.share_file")
-  ) {
+  if (!callId || !sessionID || !isSupportedMobileClientMcpTool(toolName)) {
     return null
   }
   const args =
@@ -517,6 +552,12 @@ export interface ClientMcpCoordinatorOptions {
   readonly capturePhoto?:
     | ((args: Readonly<Record<string, unknown>>) => Promise<unknown>)
     | undefined
+  readonly invokePersonalCapability?:
+    | ((
+        capability: MobilePersonalCapability,
+        args: Readonly<Record<string, unknown>>
+      ) => Promise<unknown>)
+    | undefined
 }
 
 /**
@@ -533,10 +574,12 @@ export class MobileClientMcpConsentCoordinator {
   ) => Promise<MobileBridgeRpcResult>
   private readonly postReply: NonNullable<ClientMcpCoordinatorOptions["postReply"]>
   private readonly capturePhoto?: ClientMcpCoordinatorOptions["capturePhoto"]
+  private readonly invokePersonalCapability?: ClientMcpCoordinatorOptions["invokePersonalCapability"]
 
   constructor(options?: ClientMcpCoordinatorOptions) {
     this.invokeRpc = options?.invokeRpc ?? invokeMobileBridgeRpc
     this.capturePhoto = options?.capturePhoto
+    this.invokePersonalCapability = options?.invokePersonalCapability
     this.postReply =
       options?.postReply ??
       (async ({ hostId, sessionID, callId, approved, result, error }) => {
@@ -644,11 +687,39 @@ export class MobileClientMcpConsentCoordinator {
             : {})
         })
         toolResult = { shared: rpcRes.shared !== false }
-      } else {
+      } else if (item.toolName === "mobile.capture_photo") {
         if (!this.capturePhoto) {
           throw new Error("Camera attachment capture handler is not configured")
         }
         toolResult = await this.capturePhoto(item.args)
+      } else if (
+        item.toolName === "mobile.calendar" ||
+        item.toolName === "mobile.reminders" ||
+        item.toolName === "mobile.contacts" ||
+        item.toolName === "mobile.location" ||
+        item.toolName === "mobile.timers"
+      ) {
+        const capability = PERSONAL_CAPABILITY_BY_TOOL[item.toolName]
+        if (this.invokePersonalCapability) {
+          toolResult = await this.invokePersonalCapability(capability, item.args)
+        } else {
+          const action =
+            typeof item.args["action"] === "string" && item.args["action"].trim().length > 0
+              ? item.args["action"].trim()
+              : undefined
+          const rpcRes = await this.invokeRpc("device.haptic", {
+            personalCapability: capability,
+            ...(action ? { personalAction: action } : {}),
+            personalArgs: item.args
+          })
+          toolResult = rpcRes.personalCapabilityResult ?? {
+            capability,
+            action: action ?? "invoke",
+            ok: rpcRes.ok !== false
+          }
+        }
+      } else {
+        throw new Error(`Unsupported client MCP tool: ${String(item.toolName)}`)
       }
 
       const reply = await this.postReply({

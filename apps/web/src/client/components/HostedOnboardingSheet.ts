@@ -123,6 +123,7 @@ export interface HostedOnboardingActionBindings<Msg> {
   readonly onToggleCloudMirror?: ((enabled: boolean) => Msg) | undefined
   readonly onToggleAdvanced: (open: boolean) => Msg
   readonly onSkip?: Msg | undefined
+  readonly authGateTestIds?: boolean | undefined
 }
 
 export const renderHostedOnboardingSheet = <Msg>(
@@ -137,30 +138,36 @@ export const renderHostedOnboardingSheet = <Msg>(
     props.submittingPair
 
   return h.section
-    .class("oa-page mx-auto flex w-full max-w-[540px] flex-col gap-5 px-6 py-8")
+    .class(
+      "oa-page oa-hosted-onboarding-sheet mx-auto flex w-full max-w-[540px] flex-col gap-5 px-6 py-8"
+    )
     .attrs({
       "data-color-theme": props.activeTheme,
       "data-testid": "coalesce-hosted-onboarding"
     })
     .children(
-      h.header.class("flex items-center justify-between gap-4").children(
-        h.div.class("flex items-center gap-3").children(
+      h.header.class("oa-hosted-onboarding-header flex items-center justify-between gap-4").children(
+        h.div.class("oa-hosted-onboarding-brand flex items-center gap-3").children(
           RingGlyph(h, { state: "mark", size: 14, label: "OpenAgents" }),
           h.h1
-            .class("text-[20px] leading-[26px] font-medium text-[var(--oa-ink-primary)]")
+            .class(
+              "oa-hosted-onboarding-title text-[20px] leading-[26px] font-medium text-[var(--oa-ink-primary)]"
+            )
             .attrs({ "data-testid": "hosted-onboarding-title" })
             .children("Get started")
         ),
-        h.div.class("flex items-center gap-3").children(
+        h.div.class("oa-hosted-onboarding-meta flex items-center gap-3").children(
           props.savedUsdLabel
             ? InlinePair(h, {
                 primary: props.savedUsdLabel,
                 muted: "Local GPU",
+                separator: " · ",
                 testId: "hosted-onboarding-saved-pill"
               })
             : InlinePair(h, {
                 primary: "Starter",
-                muted: "$5.00"
+                muted: "$5.00",
+                separator: " · "
               }),
           ThemeSwitcher(h, {
             key: "hosted-onboarding-theme",
@@ -187,7 +194,9 @@ export const renderHostedOnboardingSheet = <Msg>(
       }),
       props.errorMessage
         ? h.div
-            .class("flex items-center gap-2 text-[13px] text-[var(--oa-ink-primary)]")
+            .class(
+              "oa-hosted-onboarding-alert flex items-center gap-2 text-[13px] text-[var(--oa-ink-primary)]"
+            )
             .attrs({ role: "alert", "data-testid": "hosted-onboarding-error" })
             .children(
               RingGlyph(h, { state: "semantic", tone: "alert", size: 12, decorative: true }),
@@ -197,7 +206,7 @@ export const renderHostedOnboardingSheet = <Msg>(
       props.selectedPath === "cloud"
         ? h.div
             .key("hosted-onboarding-pane-cloud")
-            .class("flex flex-col gap-4")
+            .class("oa-hosted-onboarding-pane flex flex-col gap-4")
             .attrs({ "data-testid": "hosted-onboarding-cloud-pane" })
             .children(
               InspectorCard(h, {
@@ -216,7 +225,7 @@ export const renderHostedOnboardingSheet = <Msg>(
                 },
                 testId: "hosted-onboarding-cloud-card"
               }),
-              h.div.class("grid grid-cols-2 gap-2").children(
+              h.div.class("oa-hosted-onboarding-oauth-grid grid grid-cols-2 gap-2").children(
                 Button(h, {
                   variant: "outline",
                   color: "secondary",
@@ -225,7 +234,11 @@ export const renderHostedOnboardingSheet = <Msg>(
                   disabled: anyBusy,
                   loading: props.submittingGoogle,
                   onClick: actions.onClickGoogle,
-                  attrs: { "data-testid": "hosted-onboarding-google-btn" },
+                  attrs: {
+                    "data-testid": actions.authGateTestIds
+                      ? "login-oauth-google"
+                      : "hosted-onboarding-google-btn"
+                  },
                   children: [GoogleMark(h), h.span("Google")]
                 }),
                 Button(h, {
@@ -236,12 +249,16 @@ export const renderHostedOnboardingSheet = <Msg>(
                   disabled: anyBusy,
                   loading: props.submittingApple,
                   onClick: actions.onClickApple,
-                  attrs: { "data-testid": "hosted-onboarding-apple-btn" },
+                  attrs: {
+                    "data-testid": actions.authGateTestIds
+                      ? "login-oauth-apple"
+                      : "hosted-onboarding-apple-btn"
+                  },
                   children: [AppleMark(h), h.span("Apple")]
                 })
               ),
               h.form
-                .class("flex items-center gap-2")
+                .class("oa-hosted-onboarding-form flex items-center gap-2")
                 .attrs({
                   method: "post",
                   action: "/api/auth/magic/start",
@@ -256,25 +273,32 @@ export const renderHostedOnboardingSheet = <Msg>(
                     placeholder: "Email address",
                     ariaLabel: "Email address",
                     disabled: anyBusy,
-                    testId: "hosted-onboarding-email-input",
+                    testId: actions.authGateTestIds
+                      ? "login-email-input"
+                      : "hosted-onboarding-email-input",
                     size: "md",
                     onInput: actions.onEmailInput
                   }),
                   Button(h, {
-                    type: "submit",
+                    type: actions.authGateTestIds ? "button" : "submit",
                     variant: "solid",
                     color: "primary",
                     size: "md",
                     disabled: anyBusy,
                     loading: props.submittingEmail,
-                    attrs: { "data-testid": "hosted-onboarding-email-submit" },
-                    children: "Log in"
+                    onClick: actions.onSubmitEmail,
+                    attrs: {
+                      "data-testid": actions.authGateTestIds
+                        ? "login-submit-email"
+                        : "hosted-onboarding-email-submit"
+                    },
+                    children: actions.authGateTestIds ? "Continue" : "Log in"
                   })
                 )
             )
         : h.div
             .key("hosted-onboarding-pane-machine")
-            .class("flex flex-col gap-4")
+            .class("oa-hosted-onboarding-pane flex flex-col gap-4")
             .attrs({ "data-testid": "hosted-onboarding-machine-pane" })
             .children(
               InspectorCard(h, {
@@ -299,7 +323,7 @@ export const renderHostedOnboardingSheet = <Msg>(
                 testId: "hosted-onboarding-pair-cmd"
               }),
               h.form
-                .class("flex items-center gap-2")
+                .class("oa-hosted-onboarding-form flex items-center gap-2")
                 .attrs({
                   method: "post",
                   action: "/api/desktop/pair/approve",
@@ -319,12 +343,13 @@ export const renderHostedOnboardingSheet = <Msg>(
                     onInput: actions.onPairCodeInput
                   }),
                   Button(h, {
-                    type: "submit",
+                    type: actions.authGateTestIds ? "button" : "submit",
                     variant: "solid",
                     color: "primary",
                     size: "md",
                     disabled: anyBusy,
                     loading: props.submittingPair,
+                    onClick: actions.onSubmitPairCode,
                     attrs: { "data-testid": "hosted-onboarding-pair-submit" },
                     children: "Pair machine"
                   })
@@ -346,7 +371,8 @@ export const renderHostedOnboardingSheet = <Msg>(
                 : { state: "idle" },
               pair: {
                 primary: "Cloud mirror",
-                muted: props.cloudMirrorEnabled ? "Enabled" : "Off"
+                muted: props.cloudMirrorEnabled ? "Enabled" : "Off",
+                separator: " · "
               },
               ...(actions.onToggleCloudMirror
                 ? { onSelect: actions.onToggleCloudMirror(!props.cloudMirrorEnabled) }
@@ -361,7 +387,8 @@ export const renderHostedOnboardingSheet = <Msg>(
                 : { state: "idle" },
               pair: {
                 primary: "Browser vault",
-                muted: props.byokVaultConfigured ? "Client encrypted" : "Ready"
+                muted: props.byokVaultConfigured ? "Client encrypted" : "Ready",
+                separator: " · "
               },
               testId: "hosted-onboarding-vault-row"
             })
@@ -369,7 +396,7 @@ export const renderHostedOnboardingSheet = <Msg>(
         })
       }),
       actions.onSkip
-        ? h.div.class("flex justify-end").children(
+        ? h.div.class("oa-hosted-onboarding-footer flex justify-end").children(
             Button(h, {
               variant: "ghost",
               color: "secondary",

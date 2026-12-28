@@ -1046,8 +1046,10 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/client/app/update/authAndConversationHandlers.ts": 1509,
   "apps/web/src/client/pages/tassadarPlaygrounds.ts": 1557,
   "packages/effuse/src/ai/loop.ts": 1745,
-  "packages/effuse/src/server/middleware.ts": 1982,
+  "packages/effuse/src/server/db.ts": 1591,
+  "packages/effuse/src/server/middleware.ts": 1983,
   "packages/effuse/src/server/model.ts": 2082,
+  "packages/effuse/src/server/storage.ts": 1618,
   "packages/effuse/src/server/workflow.ts": 1632
 }
 

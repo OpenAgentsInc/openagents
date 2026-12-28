@@ -122,7 +122,6 @@ import {
   buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
   isLocalPsionicMetalEndpoint,
-  isSupportedLocalPq4aModel,
   isSupportedLocalZeratulModel,
   matchCatalogModel,
   optionToEndpoint,
@@ -647,7 +646,7 @@ export function computeSessionRetryOptions(deps: {
   // Insert FIRST so pre-flight contention guard routes immediately to fast Cloud PQ4A (~1s TTFT).
   const isPrimaryLocalPq4a =
     (deps.endpoint.provider === "psionic-local" || deps.endpoint.provider === "psionic-pq4a") &&
-    (isSupportedLocalZeratulModel(deps.endpoint.model) || isSupportedLocalPq4aModel(deps.endpoint.model))
+    isSupportedLocalZeratulModel(deps.endpoint.model)
   if (isPrimaryLocalPq4a && cloudCapabilities.cloudEnabled && deps.mode !== "local") {
     const auth = deps.cloudAuth ?? cloudCapabilities.readStoredCloudAuth(deps.homeDir)
     if (auth) {

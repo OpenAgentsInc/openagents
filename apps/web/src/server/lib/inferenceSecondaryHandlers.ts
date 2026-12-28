@@ -3,10 +3,7 @@ import { performance } from "node:perf_hooks"
 import { Effect, Queue, Stream } from "effect"
 import * as Schema from "effect/Schema"
 import { type HttpServerRequest, HttpServerResponse } from "effect/http"
-import {
-  computeInferenceCostMicros,
-  STARTER_CREDIT_DOLLARS
-} from "@openagentsinc/shared/credits.ts"
+import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { estimateAnthropicInputTokens } from "@openagentsinc/shared/gateway.ts"
 import { meshPrivacyTierSatisfies } from "@openagentsinc/shared/mesh.ts"
@@ -17,6 +14,10 @@ import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { DesktopHostHubApi } from "../DesktopHostHub.ts"
 import type { MeshServiceApi } from "../MeshService.ts"
 import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
+import {
+  estimateCloudInferenceUpstreamCogsMicros,
+  evaluateCloudPreFlightCreditGate
+} from "./creditSubscriptionConvexAdapter.ts"
 import type { TeamProjectStoreApi } from "../TeamProjectStore.ts"
 import {
   buildTranslatedChatRequest,
@@ -233,24 +234,15 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
       const targetPrivateHostId = headerPrivateHostId ?? normalized.value.targetPrivateHostId
 
       if (!effectiveIsPrivate && meterCredits && creditLedger.enforceBalance) {
-        const summary =
-          resolvedBilling.summary ?? (yield* creditLedger.getAccountSummary(billingAccountId))
-        if (summary.balanceUsdMicros <= 0) {
-          const expired = Boolean(summary.starterGrant?.expired)
-          return yield* jsonResponse(
-            {
-              error: billingTeamId
-                ? "This team's OpenAgents credit balance is $0.00."
-                : summary.starterClaimed && expired
-                  ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                  : "Your OpenAgents credit balance is $0.00.",
-              code: "credits_exhausted_or_expired",
-              scope: billingTeamId ? "team" : "personal",
-              ...(billingTeamId ? { teamId: billingTeamId } : {}),
-              balanceUsdMicros: 0
-            },
-            402
-          )
+        const preflight = yield* evaluateCloudPreFlightCreditGate({
+          creditLedger,
+          billingAccountId,
+          billingTeamId,
+          actorAccountId: principal.accountId,
+          preloadedSummary: resolvedBilling.summary
+        })
+        if (preflight.blocked) {
+          return yield* jsonResponse(preflight.body, preflight.status)
         }
       }
 
@@ -459,6 +451,12 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
               inputTokens: usage.inputTokens,
               outputTokens: visibleOutputTokens,
               cachedTokens: usage.cachedInputTokens,
+              allowPartialDrain: true,
+              upstreamCogsMicros: estimateCloudInferenceUpstreamCogsMicros(
+                normalized.value.model,
+                Math.max(0, costMicros)
+              ),
+              revenueKind: "cloud_inference",
               reasoningTokens
             })
             .pipe(Effect.ignore)

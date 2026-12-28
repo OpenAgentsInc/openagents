@@ -14,7 +14,7 @@ import {
 import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
 import type { DocsNavGroup } from "./docsPages.ts"
 import { CONTACT_PAGE_CSS, CONTACT_PAGE_SCRIPT, renderContactMainHtml } from "./contactPage.ts"
-import { PRICING_PAGE_CSS, renderPricingMainHtml } from "./pricingPage.ts"
+import { PRICING_PAGE_CSS, PRICING_PAGE_SCRIPT, renderPricingMainHtml } from "./pricingPage.ts"
 
 /**
  * The server page template for docs, pricing and legal pages
@@ -37,6 +37,9 @@ export interface PublicPageHtmlInput {
   readonly origin: string
   readonly dateModified: string
   readonly sourceFile?: string | undefined
+  readonly colorTheme?: "psionic" | "darklit" | "arcade" | undefined
+  readonly requestUrl?: string | undefined
+  readonly mainHtmlOverride?: string | undefined
 }
 
 export const escapeHtml = (input: string): string =>
@@ -611,9 +614,12 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
       ? `\n<div class="actions"><a class="primary" href="/">Open API Console</a><a href="/docs">Docs</a></div>`
       : ""
   const tocHeadings = layout === "docs" ? extractDocsTocHeadings(page.bodyMarkdown) : []
+  const activeColorTheme =
+    page.colorTheme ?? (layout === "pricing" ? "psionic" : "darklit")
   const mainHtml =
-    layout === "pricing"
-      ? renderPricingMainHtml()
+    page.mainHtmlOverride ??
+    (layout === "pricing"
+      ? renderPricingMainHtml(activeColorTheme, page.requestUrl ?? page.path)
       : layout === "contact"
         ? renderContactMainHtml()
         : layout === "docs" && page.docsNav && page.docsNav.length > 0
@@ -626,7 +632,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
               page.dateModified,
               page.sourceFile
             )
-          : `<main>${bodyHtml}${actions}</main>`
+          : `<main>${bodyHtml}${actions}</main>`)
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@type": page.schemaType === "Offer" ? "WebPage" : page.schemaType,
@@ -648,9 +654,10 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const hasCopyScript = layout === "docs" || bodyHtml.includes('class="oa-codeblock-copy"')
   const copyScriptHtml = hasCopyScript ? `\n    ${PUBLIC_COPY_SCRIPT}` : ""
   const contactScriptHtml = layout === "contact" ? `\n    ${CONTACT_PAGE_SCRIPT}` : ""
+  const pricingScriptHtml = layout === "pricing" ? `\n    ${PRICING_PAGE_SCRIPT}` : ""
 
   return `<!doctype html>
-<html lang="en" data-theme="dark" data-color-theme="darklit">
+<html lang="en" data-theme="dark" data-color-theme="${escapeHtml(activeColorTheme)}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -681,7 +688,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   <body data-layout="${layout}">
     ${siteHeaderHtml(page.path, headerMark)}
     ${mainHtml}
-    ${siteFooterHtml(page.path, headerMark)}${copyScriptHtml}${contactScriptHtml}
+    ${siteFooterHtml(page.path, headerMark)}${copyScriptHtml}${contactScriptHtml}${pricingScriptHtml}
   </body>
 </html>
 `

@@ -52,7 +52,13 @@ import {
   type LocalModelQuickstartEngineShape,
   type MakeLocalModelQuickstartEngineOptions
 } from "../sidecars/localModelQuickstartEngine.ts"
-import { defaultPlanPackArtifacts } from "../sidecars/localModelQuickstartHelpers.ts"
+import {
+  defaultPlanPackArtifacts,
+  isLocalRuntimeStoppedByUserFence,
+  resolveLocalRuntimeStopFencePath
+} from "../sidecars/localModelQuickstartHelpers.ts"
+
+export { isLocalRuntimeStoppedByUserFence, resolveLocalRuntimeStopFencePath }
 import { probeHardware } from "../sidecars/hardware.ts"
 import {
   estimateReusableBlobSavings,
@@ -302,12 +308,17 @@ export const makeLocalModelsControlLayer = (
     Effect.gen(function* () {
       const feed = yield* EventFeed
       const onJobEvent = (event: LocalModelJobProgressEvent): Effect.Effect<void> => {
-        const encoded = Schema.encodeSync(LocalModelJobProgressEvent)(event) as Readonly<
+        const sanitized: LocalModelJobProgressEvent = {
+          ...event,
+          error: event.error ? scrubSetupWireMessage(event.error) : null,
+          ...(event.message !== undefined ? { message: scrubSetupWireMessage(event.message) } : {})
+        }
+        const encoded = Schema.encodeSync(LocalModelJobProgressEvent)(sanitized) as Readonly<
           Record<string, unknown>
         >
         return Effect.gen(function* () {
           if (options.onJobEvent) {
-            yield* options.onJobEvent(event)
+            yield* options.onJobEvent(sanitized)
           }
           yield* feed.publish({
             type: "local_models.job",
@@ -388,8 +399,8 @@ const snapshotToProgressEvent = (snap: LocalModelJobSnapshot): LocalModelJobProg
   bytesPerSec: snap.bytesPerSec,
   etaSec: snap.etaSec,
   packId: snap.packId,
-  error: snap.error,
-  ...(snap.message !== undefined ? { message: snap.message } : {}),
+  error: snap.error ? scrubSetupWireMessage(snap.error) : null,
+  ...(snap.message !== undefined ? { message: scrubSetupWireMessage(snap.message) } : {}),
   updatedAtMs: snap.updatedAtMs
 })
 

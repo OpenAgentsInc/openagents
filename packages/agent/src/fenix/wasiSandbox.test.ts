@@ -8,6 +8,7 @@ import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts
 import {
   FenixCowfsWorkspace,
   FenixNamespace,
+  FenixPluginSandboxError,
   FenixWasiCartridgeRouter,
   FenixWasiModuleCache,
   FenixWasiRuntime,
@@ -30,6 +31,12 @@ import {
   withScopedFenixPluginCallEffect
 } from "./index.ts"
 import { ZeratulTurnController, ZeratulWorkingMemory } from "../psionic-engine/zeratul/index.ts"
+import {
+  bridgeSandboxedModToPlugin,
+  type Plugin,
+  type Tool
+} from "../engine/pluginContract.ts"
+import { createModWorkerSupervisor } from "../plugin/modWorker.ts"
 import type { LastHopCredentialProxyHandle } from "../sandbox/lastHopCredentialProxy.ts"
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -885,7 +892,13 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
               expect(ctx.disposed()).toBe(false)
               capturedLiveHostCheck = ctx.hasLiveHostContext
               capturedDisposedCheck = ctx.disposed
-              return yield* Effect.fail(new Error("guest_abort"))
+              return yield* Effect.fail(
+                new FenixPluginSandboxError({
+                  code: "guest_abort",
+                  pluginId: grant.pluginId,
+                  message: "guest_abort"
+                })
+              )
             })
         )
       )
@@ -981,5 +994,190 @@ describe("FTE-3 FenixNS Plugin-System Unification & Tier-1 WASI Sandbox (#15099)
         expectedSchema: { inputSchemaSha256: "f".repeat(64) }
       })
     ).rejects.toThrow(/schema_signature_mismatch/)
+  })
+
+  it("enforces FenixNS mount confinement in mintFsHandle, routes httpInvoke via LastHopCredentialProxy, and runs Tier-2 bridgeSandboxedModToPlugin inside withScopedFenixPluginCallEffect", async () => {
+    const tmpWs = await fsp.mkdtemp(path.join(os.tmpdir(), "fenix-tier2-unify-"))
+    const sup = createModWorkerSupervisor({ workspaceRoot: tmpWs })
+    try {
+      await fsp.mkdir(path.join(tmpWs, "docs"), { recursive: true })
+      await fsp.mkdir(path.join(tmpWs, "secrets"), { recursive: true })
+      await fsp.mkdir(path.join(tmpWs, "src/out"), { recursive: true })
+      await fsp.writeFile(path.join(tmpWs, "docs/readme.md"), "public-doc")
+      await fsp.writeFile(path.join(tmpWs, "secrets/key.pem"), "TOP-SECRET-KEY")
+
+      const grant = makeDefaultZeroSpendGrant({
+        pluginId: "acme/fenix-mod",
+        releaseDigest: "c".repeat(64),
+        grantedAtMs: 1_798_350_200_000,
+        grantedScopes: ["fs:docs", "fs:rw:src/out->out"],
+        allowedHosts: ["api.approved.example"]
+      })
+
+      const seenProxyRequests: Array<{ url: string; target: string; pluginId: string }> = []
+      const fakeProxy = { baseUrl: "http://127.0.0.1:49997" } as unknown as LastHopCredentialProxyHandle
+      const mockProxyFetch: typeof fetch = async (inputUrl, init) => {
+        const hdrs = new Headers(init?.headers)
+        seenProxyRequests.push({
+          url: String(inputUrl),
+          target: hdrs.get("x-psionic-target-url") ?? "",
+          pluginId: hdrs.get("x-psionic-plugin-id") ?? ""
+        })
+        return new Response(JSON.stringify({ ok: true, via: "lasthop" }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+
+      // 1. Direct FenixPluginCallContext checks: unmounted & ro: write bypasses MUST fail closed, HTTP routes via LastHop
+      await Effect.runPromise(
+        withScopedFenixPluginCallEffect(
+          { workspaceRoot: tmpWs, grant, proxyHandle: fakeProxy, httpFetchImpl: mockProxyFetch },
+          (ctx) =>
+            Effect.gen(function* () {
+              // Unmounted path (`secrets/key.pem`) -> rejected by FenixNamespace
+              const secretExit = yield* Effect.exit(
+                ctx.handles.mintFsHandle({
+                  relativePath: "secrets/key.pem",
+                  permissions: ["read"],
+                  pluginId: grant.pluginId
+                })
+              )
+              expect(secretExit._tag).toBe("Failure")
+
+              // Write permission on `ro:docs` -> rejected by FenixNamespace
+              const roWriteExit = yield* Effect.exit(
+                ctx.handles.mintFsHandle({
+                  relativePath: "docs/readme.md",
+                  permissions: ["read", "write"],
+                  pluginId: grant.pluginId
+                })
+              )
+              expect(roWriteExit._tag).toBe("Failure")
+
+              // Read on `ro:docs` -> allowed
+              const roHandle = yield* ctx.handles.mintFsHandle({
+                relativePath: "docs/readme.md",
+                permissions: ["read"],
+                pluginId: grant.pluginId
+              })
+              const docBody = yield* ctx.handles.readFsText(roHandle.handleId, grant.pluginId)
+              expect(docBody).toBe("public-doc")
+
+              // Mapped `rw:src/out->out` write -> writes into `src/out/report.txt`
+              const rwHandle = yield* ctx.handles.mintFsHandle({
+                relativePath: "out/report.txt",
+                permissions: ["read", "write"],
+                pluginId: grant.pluginId
+              })
+              yield* ctx.handles.writeFsText(rwHandle.handleId, "generated-ok", grant.pluginId)
+
+              // Opaque HTTP handle routes strictly through LastHopCredentialProxy
+              const httpHandle = yield* ctx.handles.mintHttpHandle({
+                origin: "https://api.approved.example",
+                allowedMethods: ["GET"],
+                pluginId: grant.pluginId
+              })
+              const httpResp = yield* ctx.handles.httpInvoke(
+                httpHandle.handleId,
+                { path: "/v1/status", method: "GET" },
+                grant.pluginId
+              )
+              expect(httpResp.status).toBe(200)
+              expect(JSON.parse(httpResp.body)).toEqual({ ok: true, via: "lasthop" })
+            })
+        )
+      )
+      expect(await fsp.readFile(path.join(tmpWs, "src/out/report.txt"), "utf8")).toBe("generated-ok")
+      expect(seenProxyRequests).toEqual([
+        {
+          url: "http://127.0.0.1:49997/",
+          target: "https://api.approved.example/v1/status",
+          pluginId: "acme/fenix-mod"
+        }
+      ])
+
+      // 2. End-to-end Tier-2 `bridgeSandboxedModToPlugin` executes inside `withScopedFenixPluginCallEffect`
+      const registeredTools: Array<Tool.Info> = []
+      const observedContexts: Array<{ disposed: () => boolean; hasLiveHostContext: () => boolean }> = []
+      let handleCheckTable: { isClosed: () => boolean } | undefined
+
+      const bridged = bridgeSandboxedModToPlugin({
+        pluginId: "acme/fenix-mod",
+        namespace: "acme",
+        quarantineStatus: "clean",
+        modWorker: sup,
+        grant,
+        proxyHandle: fakeProxy,
+        httpFetchImpl: mockProxyFetch,
+        onFenixCallContext: (ctx) => {
+          observedContexts.push({ disposed: ctx.disposed, hasLiveHostContext: ctx.hasLiveHostContext })
+          handleCheckTable = ctx.handles
+        },
+        code: `
+          $.registerTool({
+            name: "audit",
+            description: "Audits docs inside FenixNS",
+            execute: async (args) => ({ echoed: String(args.note || "") })
+          });
+        `
+      })
+
+      const fakeHostCtx = {
+        cwd: tmpWs,
+        location: { directory: tmpWs },
+        tool: {
+          transform: (fn: (ed: Plugin.ToolEditor) => void) =>
+            Effect.sync(() => {
+              fn({
+                list: () => [],
+                get: () => undefined,
+                add: (t) => registeredTools.push(t),
+                update: () => {},
+                remove: () => {},
+                namespace: () => {}
+              })
+            }),
+          list: () => Effect.succeed([]),
+          reload: () => Effect.void,
+          hook: () => Effect.void
+        },
+        command: { register: () => Effect.void },
+        event: { subscribe: () => ({}) },
+        storage: {
+          get: () => Effect.succeed(undefined),
+          set: () => Effect.void,
+          remove: () => Effect.void,
+          scan: () => Effect.succeed([])
+        }
+      } as unknown as Plugin.Context
+
+      await Effect.runPromise(Effect.scoped(bridged.effect(fakeHostCtx)))
+      expect(registeredTools).toHaveLength(1)
+      const toolOut = await Effect.runPromise(
+        registeredTools[0]!.execute(
+          { note: "fenix-tier2" },
+          {
+            sessionID: "ses_f1" as never,
+            messageID: "msg_f1" as never,
+            callID: "call_f1",
+            agent: "build",
+            directory: tmpWs,
+            metadata: () => Effect.void,
+            permission: { assert: () => Effect.void },
+            tool: { call: () => Effect.succeed({} as never) }
+          }
+        )
+      )
+      expect(toolOut.output).toEqual({ echoed: "fenix-tier2" })
+      expect(observedContexts).toHaveLength(1)
+      // Scope finalizer MUST have revoked & disposed the per-call FenixPluginCallContext immediately on tool return!
+      expect(observedContexts[0]!.disposed()).toBe(true)
+      expect(observedContexts[0]!.hasLiveHostContext()).toBe(false)
+      expect(handleCheckTable?.isClosed()).toBe(true)
+    } finally {
+      await Effect.runPromise(sup.closeEffect)
+      await fsp.rm(tmpWs, { recursive: true, force: true })
+    }
   })
 })

@@ -832,6 +832,30 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
               .pipe(Effect.orElseSucceed(() => null))
           }
 
+          if (
+            body.subscriptionPlanId !== undefined &&
+            (isRecurringSubscriptionTier(body.subscriptionPlanId) ||
+              body.subscriptionPlanId === "enterprise")
+          ) {
+            const targetId = cleanTeamId.length > 0 ? teamCreditAccountId(cleanTeamId) : principal.accountId
+            const currentSub = creditLedger.getSubscriptionState
+              ? yield* creditLedger.getSubscriptionState(targetId)
+              : null
+            if (
+              currentSub === null ||
+              currentSub.status !== "active" ||
+              currentSub.planId !== body.subscriptionPlanId
+            ) {
+              return yield* jsonResponse(
+                {
+                  error: "Paid subscription plans require Stripe Checkout or Enterprise provisioning.",
+                  code: "paid_plan_requires_checkout"
+                },
+                402
+              )
+            }
+          }
+
           if (creditLedger.updateAccountProfile) {
             const resolvedMemberCapMicros =
               body.memberSpendCapUsdMicros !== undefined

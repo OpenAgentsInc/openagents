@@ -1,6 +1,6 @@
 {
   "schema": "fenix_tassadar_parity_v1",
-  "count": 66,
+  "count": 69,
   "vectors": [
     {
       "vector": {
@@ -1619,6 +1619,147 @@
         "stdout": "0",
         "bindSpecSha256": "cf71f89479717624e9a7faed7461ba8961b2b20267f0201aa411aff53b3af43a",
         "vmCommitSha256": "c0ea76748aa5454b481ecf435b69fa8f3e1b1f9c5cb5d34c33d359dd5331aade",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-07-i32-wrap-int32-max",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "hunkQuads": [
+          1,
+          1,
+          1,
+          11
+        ],
+        "params": [
+          2147483647
+        ]
+      },
+      "expected": {
+        "id": "wc3-07-i32-wrap-int32-max",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 9,
+        "stdout": "-2147483639",
+        "bindSpecSha256": "72c2dd882c2e67aa936ec6d6bc94e83baa77996295a9cb78b8c02d3a6b9d463a",
+        "vmCommitSha256": "e51537485fa6cd8151cd0e0f486f70b5ff6e5e2d969f88deb6fb480bab7123da",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc3-08-i32-wrap-uint32-max",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.diff-hunk-offsets.v1",
+        "bindKind": "bind_diff_hunks",
+        "targetCore": 1,
+        "hunkQuads": [
+          1,
+          1,
+          1,
+          11
+        ],
+        "params": [
+          4294967295
+        ]
+      },
+      "expected": {
+        "id": "wc3-08-i32-wrap-uint32-max",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 8,
+        "stdout": "0",
+        "bindSpecSha256": "72c2dd882c2e67aa936ec6d6bc94e83baa77996295a9cb78b8c02d3a6b9d463a",
+        "vmCommitSha256": "6d6255f2066e503ef6422c500c0d1948f711c861a5eb5f4d2ae5e859ba880b77",
+        "lossMask": 0
+      }
+    },
+    {
+      "vector": {
+        "id": "wc0-05-callbuf-60-params",
+        "kind": "wasm_core",
+        "coreId": "oa.wasm.ast-delim-balance.v1",
+        "bindKind": "bind_ast_tokens",
+        "targetCore": 1,
+        "sourceText": "({[]})",
+        "params": [
+          0,
+          7,
+          14,
+          21,
+          28,
+          35,
+          42,
+          49,
+          56,
+          63,
+          70,
+          77,
+          84,
+          91,
+          98,
+          105,
+          112,
+          119,
+          126,
+          133,
+          140,
+          147,
+          154,
+          161,
+          168,
+          175,
+          182,
+          189,
+          196,
+          203,
+          210,
+          217,
+          224,
+          231,
+          238,
+          245,
+          252,
+          259,
+          266,
+          273,
+          280,
+          287,
+          294,
+          301,
+          308,
+          315,
+          322,
+          329,
+          336,
+          343,
+          350,
+          357,
+          364,
+          371,
+          378,
+          385,
+          392,
+          399,
+          406,
+          413
+        ]
+      },
+      "expected": {
+        "id": "wc0-05-callbuf-60-params",
+        "ok": true,
+        "exitCode": 0,
+        "trapKind": "ok",
+        "fuelUsed": 37,
+        "stdout": "1",
+        "bindSpecSha256": "d4364f1f1e8f7224eb0a1332f8945c9c67a6e8b19c7803796f4e36dc3f97227c",
+        "vmCommitSha256": "5426290bb6b734548ee4fbd26cfa510649900547dd0f3e50a9801c63c73ce650",
         "lossMask": 0
       }
     }

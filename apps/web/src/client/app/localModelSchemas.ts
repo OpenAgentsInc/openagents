@@ -346,7 +346,7 @@ export const INITIAL_APP_REMOTE_HOST_GPU_STATE: AppRemoteHostGpuState = {
   savedUsdMicros: 0,
   cloudMirrorSyncMode: "local_only",
   firstRunSkipped: false,
-  onboardingOpen: false,
+  onboardingOpen: true,
   onboardingPath: "cloud",
   onboardingPairCodeDraft: "",
   onboardingAdvancedOpen: false,

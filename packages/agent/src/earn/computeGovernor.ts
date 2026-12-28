@@ -499,6 +499,12 @@ export class SharedOwnerFirstGovernor {
   ): Promise<GovernedExecutionResult<A>> {
     const priority: EarnWorkloadPriority =
       overrides.workloadPriority ?? this.baseConfig.workloadPriority ?? "MESH"
+    if (priority === "LOCAL" || priority === "TRUSTED") {
+      this.notifyForegroundActivity(
+        priority === "LOCAL" ? "prompt" : "trusted_rpc",
+        priority
+      )
+    }
     const admission = evaluateSpareComputeAdmission({
       ...this.baseConfig,
       ...overrides,
@@ -523,6 +529,7 @@ export class SharedOwnerFirstGovernor {
     const preemptPromise = new Promise<"__preempted__">((resolve) => {
       resolvePreempt = () => resolve("__preempted__")
     })
+    this.activeCounts[priority] += 1
     this.jobs.set(id, { id, priority, controller, onPreempt: resolvePreempt })
     try {
       const raced = await Promise.race([
@@ -552,6 +559,17 @@ export class SharedOwnerFirstGovernor {
       throw err
     } finally {
       this.jobs.delete(id)
+      this.activeCounts[priority] = Math.max(0, this.activeCounts[priority] - 1)
+      if (this.activeCounts.LOCAL === 0 && !this.baseConfig.foregroundOwnerActive) {
+        const reserve = Math.max(
+          0,
+          Math.min(
+            90,
+            Math.trunc(this.baseConfig.localKvReservePercent ?? DEFAULT_LOCAL_KV_RESERVE_PERCENT)
+          )
+        )
+        this.meshPrefillChunks = Math.max(1, Math.floor((100 - reserve) / 10))
+      }
     }
   }
 

@@ -18,6 +18,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -496,6 +497,72 @@ void fenix_tassadar_eval_exec_vm(const char *program, size_t program_len,
     out->exec_ms = ft_now_ms() - t0;
 }
 
+static void ft_sha_update_wasm_call(FtSha256 *s, const char *cid, size_t cid_len,
+                                    const int32_t *params, size_t param_count) {
+    if (cid && cid_len > 0) ft_sha_update(s, cid, cid_len);
+    ft_sha_update(s, ":", 1u);
+    for (size_t i = 0; i < param_count; i++) {
+        uint32_t u = (uint32_t)(params ? params[i] : 0);
+        uint8_t le[4] = {
+            (uint8_t)(u & 0xffu),
+            (uint8_t)((u >> 8) & 0xffu),
+            (uint8_t)((u >> 16) & 0xffu),
+            (uint8_t)((u >> 24) & 0xffu)
+        };
+        ft_sha_update(s, le, 4u);
+    }
+}
+
+#ifdef FENIX_WITH_WASM_CARTRIDGE_COAX
+static pthread_once_t ft_wc_diff_once = PTHREAD_ONCE_INIT;
+static int ft_wc_diff_admitted = 0;
+
+static void *ft_wc_verify_diff_worker(void *unused) {
+    (void)unused;
+    ft_wc_diff_admitted = (fenix_wc_verify_diff_hunk_core() == COAX_WcStatus_ok) ? 1 : 0;
+    return NULL;
+}
+
+static void ft_wc_verify_diff_init(void) {
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) == 0) {
+        (void)pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u);
+        pthread_t th;
+        if (pthread_create(&th, &attr, ft_wc_verify_diff_worker, NULL) == 0) {
+            (void)pthread_join(th, NULL);
+            (void)pthread_attr_destroy(&attr);
+            return;
+        }
+        (void)pthread_attr_destroy(&attr);
+    }
+    ft_wc_diff_admitted = (fenix_wc_verify_diff_hunk_core() == COAX_WcStatus_ok) ? 1 : 0;
+}
+
+static int ft_resolve_wasm_core_idx(const char *cid, size_t cid_len) {
+    int64_t count = fenix_wc_core_count();
+    for (int64_t idx = 0; idx < count; idx++) {
+        coax_string s = fenix_wc_core_id(idx);
+        if (s.count >= 0 && (size_t)s.count == cid_len && s.data && memcmp(s.data, cid, cid_len) == 0) {
+            if (idx == 3) {
+                (void)pthread_once(&ft_wc_diff_once, ft_wc_verify_diff_init);
+                if (!ft_wc_diff_admitted) return -1;
+            }
+            return (int)idx;
+        }
+    }
+    return -1;
+}
+#else
+static int ft_resolve_wasm_core_idx(const char *cid, size_t cid_len) {
+    (void)cid_len;
+    if (strcmp(cid, "oa.wasm.ast-delim-balance.v1") == 0) return 0;
+    if (strcmp(cid, "oa.wasm.secret-entropy-luhn.v1") == 0) return 1;
+    if (strcmp(cid, "oa.wasm.conservation-check.v1") == 0) return 2;
+    if (strcmp(cid, "oa.wasm.diff-hunk-offsets.v1") == 0) return 3;
+    return -1;
+}
+#endif
+
 void fenix_tassadar_eval_wasm_core(const char *core_id,
                                    const int32_t *bind_cells, size_t bind_count,
                                    const uint8_t *bind_canonical, size_t bind_canonical_len,
@@ -511,28 +578,37 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
     ft_sha_bytes_hex(cid, cid_len, core_sha32, out->core_module_sha256);
     ft_sha_bytes_hex(bind_canonical, bind_canonical_len, bind_sha32, out->bind_spec_sha256);
 
-    uint8_t call_buf[256];
+    uint8_t call_buf[1152];
     size_t call_len = 0;
-    if (cid_len + 1u + param_count * 4u <= sizeof(call_buf)) {
+    bool used_call_buf = false;
+    if (param_count <= 256u && cid_len <= 64u && cid_len + 1u + param_count * 4u <= sizeof(call_buf)) {
         memcpy(call_buf, cid, cid_len);
         call_buf[cid_len] = ':';
         call_len = cid_len + 1u;
         for (size_t i = 0; i < param_count; i++) {
-            uint32_t u = (uint32_t)params[i];
+            uint32_t u = (uint32_t)(params ? params[i] : 0);
             call_buf[call_len + 0] = (uint8_t)(u & 0xffu);
             call_buf[call_len + 1] = (uint8_t)((u >> 8) & 0xffu);
             call_buf[call_len + 2] = (uint8_t)((u >> 16) & 0xffu);
             call_buf[call_len + 3] = (uint8_t)((u >> 24) & 0xffu);
             call_len += 4u;
         }
+        used_call_buf = true;
+        ft_sha_bytes_hex(call_buf, call_len, call_sha32, out->call_payload_sha256);
+    } else {
+        FtSha256 cs;
+        ft_sha_init(&cs);
+        ft_sha_update_wasm_call(&cs, cid, cid_len, params, param_count);
+        ft_sha_final(&cs, call_sha32);
+        ps_exec_hex32(call_sha32, out->call_payload_sha256);
     }
-    ft_sha_bytes_hex(call_buf, call_len, call_sha32, out->call_payload_sha256);
 
     PsExecTrapKind trap = PS_EXEC_TRAP_OK;
     int32_t result_val = 0;
     int32_t fuel_used = 1;
+    int core_idx = ft_resolve_wasm_core_idx(cid, cid_len);
 
-    if (strcmp(cid, "oa.wasm.ast-delim-balance.v1") == 0) {
+    if (core_idx == 0) {
         int32_t len = (bind_cells && bind_count > 0) ? bind_cells[0] : 0;
         int32_t flags = (params && param_count > 0) ? params[0] : 0;
         if (len < 0 || len > 48 || flags < 0 || (flags & 1) != 0 || bind_count < (size_t)(len + 1)) {
@@ -561,7 +637,7 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
             }
             result_val = (bad == 0 && sp == 0 && quote == 0) ? 1 : 0;
         }
-    } else if (strcmp(cid, "oa.wasm.secret-entropy-luhn.v1") == 0) {
+    } else if (core_idx == 1) {
         int32_t len = (bind_cells && bind_count > 0) ? bind_cells[0] : 0;
         int32_t min_trans = (params && param_count > 0) ? params[0] : 1;
         if (len < 8 || len > 32 || min_trans < 1 || bind_count < (size_t)(len + 1)) {
@@ -586,7 +662,7 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
             }
             result_val = (bad == 0 && (sum % 10) == 0 && transitions >= min_trans) ? 1 : 0;
         }
-    } else if (strcmp(cid, "oa.wasm.conservation-check.v1") == 0) {
+    } else if (core_idx == 2) {
         int32_t v[5] = {0, 0, 0, 0, 0};
         bool have5 = false;
         if (bind_cells && bind_count >= 6) {
@@ -616,7 +692,7 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
                 }
             }
         }
-    } else if (strcmp(cid, "oa.wasm.diff-hunk-offsets.v1") == 0) {
+    } else if (core_idx == 3) {
         int32_t n_hunks = (bind_cells && bind_count > 0) ? bind_cells[0] : -1;
         int32_t query_line = (params && param_count > 0) ? params[0] : 0;
         if (n_hunks < 0 || n_hunks > 63 || query_line < 0 || bind_count < (size_t)(1 + n_hunks * 4)) {
@@ -649,7 +725,11 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
                     min_next_old_start = os + (oc > 0 ? oc : 1);
                 }
             }
-            result_val = (bad != 0) ? 0 : (query_line == 0 ? 1 : (int32_t)(query_line + query_delta));
+            result_val = (bad != 0)
+                ? 0
+                : (query_line == 0
+                    ? 1
+                    : (int32_t)((uint32_t)(int32_t)query_line + (uint32_t)(int32_t)query_delta));
         }
     } else {
         trap = PS_EXEC_TRAP_UNKNOWN_MODULE;
@@ -672,12 +752,33 @@ void fenix_tassadar_eval_wasm_core(const char *core_id,
                          (int)out->stdout_len, out->stdout_buf);
     out->result_xml_len = (xml_w > 0 && (size_t)xml_w < sizeof(out->result_xml)) ? (size_t)xml_w : 0u;
 
-    ft_compute_vm_commit_hex((const uint8_t *)cid, cid_len,
-                             call_buf, call_len,
-                             bind_canonical, bind_canonical_len,
-                             (const uint8_t *)out->stdout_buf, out->stdout_len,
-                             out->exit_code, out->fuel_used,
-                             out->vm_commit_sha256);
+    if (used_call_buf) {
+        ft_compute_vm_commit_hex((const uint8_t *)cid, cid_len,
+                                 call_buf, call_len,
+                                 bind_canonical, bind_canonical_len,
+                                 (const uint8_t *)out->stdout_buf, out->stdout_len,
+                                 out->exit_code, out->fuel_used,
+                                 out->vm_commit_sha256);
+    } else {
+        FtSha256 vs;
+        ft_sha_init(&vs);
+        if (cid_len > 0) ft_sha_update(&vs, cid, cid_len);
+        ft_sha_update_wasm_call(&vs, cid, cid_len, params, param_count);
+        if (bind_canonical && bind_canonical_len > 0) ft_sha_update(&vs, bind_canonical, bind_canonical_len);
+        if (out->stdout_len > 0) ft_sha_update(&vs, out->stdout_buf, out->stdout_len);
+        uint8_t tail[12];
+        uint32_t ec = (uint32_t)out->exit_code;
+        uint64_t fu = (uint64_t)(out->fuel_used < 0 ? 0 : out->fuel_used);
+        tail[0] = (uint8_t)(ec & 0xffu);
+        tail[1] = (uint8_t)((ec >> 8) & 0xffu);
+        tail[2] = (uint8_t)((ec >> 16) & 0xffu);
+        tail[3] = (uint8_t)((ec >> 24) & 0xffu);
+        for (int i = 0; i < 8; i++) tail[4 + i] = (uint8_t)((fu >> (i * 8)) & 0xffu);
+        ft_sha_update(&vs, tail, 12u);
+        uint8_t vd[32];
+        ft_sha_final(&vs, vd);
+        ps_exec_hex32(vd, out->vm_commit_sha256);
+    }
     out->exec_ms = ft_now_ms() - t0;
 }
 

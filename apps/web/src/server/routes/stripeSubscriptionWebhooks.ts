@@ -465,8 +465,20 @@ export const processVerifiedStripeWebhookEvent = (input: {
           }
         }
       }
-      const periodStartSec = Number(dataObj["period_start"] ?? 0)
-      const periodEndSec = Number(dataObj["period_end"] ?? 0)
+      const linesObj =
+        typeof dataObj["lines"] === "object" && dataObj["lines"] !== null
+          ? (dataObj["lines"] as Record<string, unknown>)
+          : null
+      const firstLine =
+        linesObj && Array.isArray(linesObj["data"]) && typeof linesObj["data"][0] === "object" && linesObj["data"][0] !== null
+          ? (linesObj["data"][0] as Record<string, unknown>)
+          : null
+      const linePeriod =
+        firstLine && typeof firstLine["period"] === "object" && firstLine["period"] !== null
+          ? (firstLine["period"] as Record<string, unknown>)
+          : null
+      const periodStartSec = Number(linePeriod?.["start"] ?? dataObj["period_start"] ?? 0)
+      const periodEndSec = Number(linePeriod?.["end"] ?? dataObj["period_end"] ?? 0)
       const upstreamCogsRaw = Number(meta["upstreamCogsMicros"] ?? 0)
       const renewal = yield* input.creditLedger.applySubscriptionRenewalWebhook({
         eventId: eventId || `evt_inv_${invoiceId}`,
@@ -816,6 +828,23 @@ export const buildSubscriptionRouteHandlers = (deps: {
           { error: "Subscription settings unavailable.", code: "ledger_unavailable" },
           503
         )
+      }
+      if (body.planId !== undefined && (isRecurringSubscriptionTier(body.planId) || body.planId === "enterprise")) {
+        const billingId = cleanTeam ? teamCreditAccountId(cleanTeam) : principal.accountId
+        const existingSub = deps.creditLedger.getSubscriptionState
+          ? yield* deps.creditLedger.getSubscriptionState(billingId)
+          : null
+        const alreadyActiveSamePlan =
+          existingSub !== null && existingSub.status === "active" && existingSub.planId === body.planId
+        if (!alreadyActiveSamePlan) {
+          return yield* jsonResponse(
+            {
+              error: "Paid subscription plans require Stripe Checkout or Enterprise provisioning.",
+              code: "paid_plan_requires_checkout"
+            },
+            402
+          )
+        }
       }
       const updated = yield* deps.creditLedger.updateSubscriptionSettings({
         accountId: principal.accountId,

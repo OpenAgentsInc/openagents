@@ -705,9 +705,10 @@ export function evalClassEWasmCore(
   const coreBytes = Buffer.from(coreId, "utf8")
   const coreSha = sha256Hex(coreBytes)
 
-  const paramBuf = Buffer.alloc(params.length * 4)
-  for (let i = 0; i < params.length; i++) {
-    paramBuf.writeInt32LE(params[i]! | 0, i * 4)
+  const i32Params = params.map((p) => p | 0)
+  const paramBuf = Buffer.alloc(i32Params.length * 4)
+  for (let i = 0; i < i32Params.length; i++) {
+    paramBuf.writeInt32LE(i32Params[i]!, i * 4)
   }
   const callPayload = Buffer.concat([coreBytes, Buffer.from(":", "utf8"), paramBuf])
   const callSha = sha256Hex(callPayload)
@@ -718,8 +719,8 @@ export function evalClassEWasmCore(
 
   if (coreId === "oa.wasm.ast-delim-balance.v1") {
     // Matches WC_DELIM_RAW_OPS in wasm-cartridge.coax
-    const len = projection.cells[0] ?? 0
-    const flags = params[0] ?? 0
+    const len = (projection.cells[0] ?? 0) | 0
+    const flags = i32Params[0] ?? 0
     if (len < 0 || len > 48 || flags < 0 || (flags & 1) !== 0 || projection.cells.length < len + 1) {
       resultVal = 0
       fuelUsed = 8
@@ -728,7 +729,7 @@ export function evalClassEWasmCore(
       let quote = 0
       let bad = 0
       for (let i = 0; i < len; i++) {
-        const tok = projection.cells[1 + i]!
+        const tok = projection.cells[1 + i]! | 0
         fuelUsed += 6
         if (quote !== 0) {
           if (tok === quote) quote = 0
@@ -741,7 +742,7 @@ export function evalClassEWasmCore(
             bad = 1
           } else {
             const top = stack.pop()!
-            if (top + tok !== 0) bad = 1
+            if (((top + tok) | 0) !== 0) bad = 1
           }
         }
       }
@@ -749,8 +750,8 @@ export function evalClassEWasmCore(
     }
   } else if (coreId === "oa.wasm.secret-entropy-luhn.v1") {
     // Matches WC_LUHN_RAW_OPS in wasm-cartridge.coax
-    const len = projection.cells[0] ?? 0
-    const minTransitions = params[0] ?? 1
+    const len = (projection.cells[0] ?? 0) | 0
+    const minTransitions = i32Params[0] ?? 1
     if (len < 8 || len > 32 || minTransitions < 1 || projection.cells.length < len + 1) {
       resultVal = 0
       fuelUsed = 8
@@ -760,25 +761,27 @@ export function evalClassEWasmCore(
       let bad = 0
       let prev = 0
       for (let i = 0; i < len; i++) {
-        let d = projection.cells[1 + i]!
+        let d = projection.cells[1 + i]! | 0
         fuelUsed += 8
         if (d < 0 || d > 9) {
           bad = 1
         } else {
-          if (i > 0 && d !== prev) transitions++
+          if (i > 0 && d !== prev) transitions = (transitions + 1) | 0
           prev = d
           if (((len - 1 - i) & 1) !== 0) {
-            d = d * 2
-            if (d > 9) d -= 9
+            d = Math.imul(d, 2)
+            if (d > 9) d = (d - 9) | 0
           }
-          sum += d
+          sum = (sum + d) | 0
         }
       }
       resultVal = bad === 0 && sum % 10 === 0 && transitions >= minTransitions ? 1 : 0
     }
   } else if (coreId === "oa.wasm.conservation-check.v1") {
     // Matches WC_CONSERVATION_RAW_OPS in wasm-cartridge.coax: (a0=in, a1=out, a2=change, a3=fee, a4=max_fee_bps)
-    const vals = projection.cells.length >= 6 ? projection.cells.slice(1, 6) : params.slice(0, 5)
+    const vals = (
+      projection.cells.length >= 6 ? projection.cells.slice(1, 6) : i32Params.slice(0, 5)
+    ).map((x) => x | 0)
     if (vals.length < 5) {
       trap = "arity_mismatch"
       fuelUsed = 4
@@ -790,19 +793,22 @@ export function evalClassEWasmCore(
       } else if (a1 > a0) {
         resultVal = 0
       } else {
-        const rem = a0 - a1
-        if (rem < a2 || rem - a2 !== a3) {
+        const rem = (a0 - a1) | 0
+        if (rem < a2 || ((rem - a2) | 0) !== a3) {
           resultVal = 0
         } else {
-          const maxFee = Math.trunc(a0 / 10000) * a4 + Math.trunc(((a0 % 10000) * a4) / 10000)
+          const maxFee =
+            (Math.imul(Math.trunc(a0 / 10000) | 0, a4) +
+              (Math.trunc(Math.imul(a0 % 10000, a4) / 10000) | 0)) |
+            0
           resultVal = a3 <= maxFee ? 1 : 0
         }
       }
     }
   } else if (coreId === "oa.wasm.diff-hunk-offsets.v1") {
     // Matches FENIX_WC_DIFF_HUNK_RAW_OPS in runtime/local/fenix/fenix-wasm-cartridge.coax
-    const nHunks = projection.cells[0] ?? -1
-    const queryLine = params[0] ?? 0
+    const nHunks = (projection.cells[0] ?? -1) | 0
+    const queryLine = i32Params[0] ?? 0
     if (
       nHunks < 0 ||
       nHunks > 63 ||
@@ -818,10 +824,10 @@ export function evalClassEWasmCore(
       let queryDelta = 0
       let bad = 0
       for (let h = 0; h < nHunks; h++) {
-        const os = projection.cells[1 + h * 4]!
-        const oc = projection.cells[2 + h * 4]!
-        const ns = projection.cells[3 + h * 4]!
-        const nc = projection.cells[4 + h * 4]!
+        const os = projection.cells[1 + h * 4]! | 0
+        const oc = projection.cells[2 + h * 4]! | 0
+        const ns = projection.cells[3 + h * 4]! | 0
+        const nc = projection.cells[4 + h * 4]! | 0
         if (fenixNsValidateDiffHunkStep(os, oc, ns, nc, minNextOldStart, runningDelta) !== "ok") {
           bad = 1
         } else {
@@ -838,7 +844,7 @@ export function evalClassEWasmCore(
           minNextOldStart = os + (oc > 0 ? oc : 1)
         }
       }
-      resultVal = bad !== 0 ? 0 : queryLine === 0 ? 1 : queryLine + queryDelta
+      resultVal = bad !== 0 ? 0 : queryLine === 0 ? 1 : (queryLine + queryDelta) | 0
     }
   } else {
     trap = "unknown_module"
@@ -846,6 +852,7 @@ export function evalClassEWasmCore(
 
   const exitCode = TRAP_KIND_CODE[trap]
   const stdout = trap === "ok" ? String(resultVal) : ""
+  const outputs = trap === "ok" ? [resultVal] : []
   const stdinBytes = Buffer.concat([callPayload, Buffer.from(projection.canonicalBytes)])
   const vmCommitSha = computeVmCommitSha256(
     coreBytes,
@@ -856,6 +863,27 @@ export function evalClassEWasmCore(
   )
   const resultXml = `<exec_result status="${trap}" fuel="${fuelUsed}" exit_code="${exitCode}">${stdout}</exec_result>`
   const execMs = Math.max(0, performance.now() - t0)
+
+  let overlayOutSha = overlaySha
+  if (
+    trap === "ok" &&
+    opts.workspace &&
+    opts.commitArtifactCallId &&
+    /^[a-zA-Z0-9._-]{1,64}$/.test(opts.commitArtifactCallId)
+  ) {
+    opts.workspace.writeFile(
+      `.fenix/artifacts/${opts.commitArtifactCallId}.json`,
+      JSON.stringify({
+        schema: "fenix_exec_artifact.v1",
+        tier: "tier0a_wasm_exec_v1",
+        outputs,
+        stdout,
+        vm_commit_sha256: vmCommitSha
+      }),
+      opts.branchId
+    )
+    overlayOutSha = opts.workspace.overlaySha256(opts.branchId)
+  }
 
   const receipt: FenixExecReceiptV1 = {
     schema: "fenix_exec_receipt.v1",
@@ -869,7 +897,7 @@ export function evalClassEWasmCore(
     trap_kind: trap,
     fuel_used: fuelUsed,
     exec_ms: execMs,
-    overlay_out_sha256: overlaySha,
+    overlay_out_sha256: overlayOutSha,
     vm_commit_sha256: vmCommitSha,
     ...(opts.dumpOnTrap && trap !== "ok"
       ? {
@@ -888,7 +916,7 @@ export function evalClassEWasmCore(
   return {
     ok: trap === "ok",
     stdout,
-    outputs: trap === "ok" ? [resultVal] : [],
+    outputs,
     resultXml,
     receipt
   }

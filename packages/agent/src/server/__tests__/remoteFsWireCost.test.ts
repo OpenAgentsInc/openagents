@@ -1,17 +1,26 @@
 import http from "node:http"
 import net, { type AddressInfo } from "node:net"
+import { Effect } from "effect"
+import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { FenixCowfsWorkspace, FenixNamespace } from "../../fenix/index.ts"
+import { getMobileCorsHeaders } from "../mobilePairingRoutes.ts"
 import {
   FENIX_HTTPFS_BOUNDARY,
   FENIX_HTTPFS_CSHM_MIME,
+  FENIX_HTTPFS_MAX_TAR_BYTES,
+  createDefaultFenixServerMount,
   createFenixHttpfsHandler,
   decodeHttpfsCshmFrame,
   encodeFenixTarPatch,
   encodeHttpfsCshmFrame,
+  handleAuthenticatedFenixHttpfsRoutesEffect,
+  hasUnsafeRawUrlTraversal,
   parseHttpfsMultipartTree,
+  verifyFenixHttpfsAuth,
   type FenixTarPatchResponse
 } from "../mobileWorkspaceFsRoutes.ts"
+import { startPairedNetworkGateway } from "../pairedGateway.ts"
 import { issuePairedSessionToken } from "../pairingAuth.ts"
 
 /**
@@ -261,8 +270,15 @@ describe("Fenix HTTPFS multipart tree & atomic tar PATCH wire-cost and security 
     const tree = parseHttpfsMultipartTree(decoded!.payload, FENIX_HTTPFS_BOUNDARY)
     expect(tree.manifest.fileCount).toBeGreaterThanOrEqual(2048)
 
-    // 2. GET /api/fenix/fs/shm/tree?gen=1 -> 200, stale ?gen=99 -> 409
-    const slotOk = await fetch(`${baseUrl}/api/fenix/fs/shm/tree?gen=1`, {
+    // 2. Monotonic CSHM generation: prior PATCH in this suite bumped activeGen from 1 -> 2,
+    // so ?gen=1 is stale (409) while ?gen=2 succeeds (200)
+    const slotStale1 = await fetch(`${baseUrl}/api/fenix/fs/shm/tree?gen=1`, {
+      headers: { Authorization: `Bearer ${validToken}` }
+    })
+    expect(slotStale1.status).toBe(409)
+    expect(slotStale1.headers.get("x-coalesce-shm-active-gen")).toBe("2")
+
+    const slotOk = await fetch(`${baseUrl}/api/fenix/fs/shm/tree?gen=2`, {
       headers: { Authorization: `Bearer ${validToken}` }
     })
     expect(slotOk.status).toBe(200)
@@ -270,7 +286,7 @@ describe("Fenix HTTPFS multipart tree & atomic tar PATCH wire-cost and security 
       headers: { Authorization: `Bearer ${validToken}` }
     })
     expect(slotStale.status).toBe(409)
-    expect(slotStale.headers.get("x-coalesce-shm-active-gen")).toBe("1")
+    expect(slotStale.headers.get("x-coalesce-shm-active-gen")).toBe("2")
 
     // 3. PATCH /api/fenix/fs/tar with CSHM-framed tar succeeds in 1 round-trip; 1-byte FNV-1a tamper -> 400
     const validTar = encodeFenixTarPatch([
@@ -301,7 +317,216 @@ describe("Fenix HTTPFS multipart tree & atomic tar PATCH wire-cost and security 
       body: Buffer.from(framedTar)
     })
     expect(goodPatch.status).toBe(200)
+    expect(goodPatch.headers.get("x-coalesce-shm-active-gen")).toBe("3")
     expect(countingConn.httpRequests).toBe(1)
     expect(workspace.readFile("docs/cshm-synced.md")).toBe("# CSHM Binary Slot\n")
+
+    // Verify generation advanced monotonically to 3 after goodPatch committed
+    const slotGen2NowStale = await fetch(`${baseUrl}/api/fenix/fs/shm/tree?gen=2`, {
+      headers: { Authorization: `Bearer ${validToken}` }
+    })
+    expect(slotGen2NowStale.status).toBe(409)
+    expect(slotGen2NowStale.headers.get("x-coalesce-shm-active-gen")).toBe("3")
+    const slotGen3Ok = await fetch(`${baseUrl}/api/fenix/fs/shm/tree?gen=3`, {
+      headers: { Authorization: `Bearer ${validToken}` }
+    })
+    expect(slotGen3Ok.status).toBe(200)
   })
+
+  it("enforces raw .. / %2e%2e / %252e%252e traversal 403, CRLF multipart smuggling 403, psionic://app CORS, and 32 MiB tar cap end-to-end through PairedNetworkGateway + ServerFetch", async () => {
+    expect(hasUnsafeRawUrlTraversal("/api/fenix/fs/dir/src/../readonly")).toBe(true)
+    expect(hasUnsafeRawUrlTraversal("/api/fenix/fs/dir/src/%2e%2e/readonly")).toBe(true)
+    expect(hasUnsafeRawUrlTraversal("/api/fenix/fs/dir/src/%252e%252e/readonly")).toBe(true)
+    expect(hasUnsafeRawUrlTraversal("/api/fenix/fs/dir/src/mod_00")).toBe(false)
+
+    const gwSecret = "fenix-httpfs-paired-gateway-master-secret"
+    const pssToken = issuePairedSessionToken({
+      deviceId: "ios-coalesce-mobile",
+      masterSecret: gwSecret
+    }).token
+
+    const { workspace: gwWorkspace, namespace: gwNamespace } = createDefaultFenixServerMount()
+    gwWorkspace.writeFile("readonly/pinned.txt", "IMMUTABLE_PIN\n")
+    gwWorkspace.writeFile("workspace/hello.txt", "hello-gateway\n")
+
+    const serverFetchHandler = HttpEffect.toWebHandler(
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const origin =
+          typeof req.headers["origin"] === "string" ? req.headers["origin"] : undefined
+        const cors = getMobileCorsHeaders(origin)
+        if (req.method === "OPTIONS") {
+          return HttpServerResponse.empty({ status: 204, headers: cors })
+        }
+        if (req.url.includes("/api/health") && !req.url.includes("/api/fenix/fs")) {
+          return HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200, headers: cors })
+        }
+        const auth = verifyFenixHttpfsAuth({
+          authHeader:
+            typeof req.headers["authorization"] === "string"
+              ? req.headers["authorization"]
+              : undefined,
+          masterSecret: gwSecret
+        })
+        if (!auth.ok) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: `Unauthorized (${auth.reason})` },
+            { status: 401, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const fenixRes = yield* handleAuthenticatedFenixHttpfsRoutesEffect({
+          corsHeaders: cors,
+          workspace: gwWorkspace,
+          namespace: gwNamespace
+        })
+        if (fenixRes !== null) return fenixRes
+        return HttpServerResponse.jsonUnsafe({ ok: false, error: "Not found" }, { status: 404, headers: cors })
+      })
+    )
+
+    let gateway: Awaited<ReturnType<typeof startPairedNetworkGateway>> | undefined
+    try {
+      const serverFetch = {
+        handler: serverFetchHandler,
+        fenixWorkspace: gwWorkspace
+      }
+
+      gateway = await startPairedNetworkGateway({
+        handler: serverFetch.handler,
+        masterSecret: gwSecret,
+        bindHost: "127.0.0.1",
+        port: 0,
+        mdns: false
+      })
+      const gwUrl = `http://127.0.0.1:${gateway.port}`
+
+      const sendRawHttpGet = (rawPath: string): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const sock = net.createConnection({ host: "127.0.0.1", port: gateway!.port }, () => {
+            sock.write(
+              `GET ${rawPath} HTTP/1.1\r\n` +
+                `Host: 127.0.0.1:${gateway!.port}\r\n` +
+                `Authorization: Bearer ${pssToken}\r\n` +
+                `Connection: close\r\n\r\n`
+            )
+          })
+          const chunks: Buffer[] = []
+          sock.on("data", (c) => chunks.push(Buffer.from(c)))
+          sock.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+          sock.on("error", reject)
+        })
+
+      // 1. Raw `..`, `%2e%2e`, `%252e%252e`, and `../../../../api/health` escape MUST all return 403 on PairedNetworkGateway
+      for (const badPath of [
+        "/api/fenix/fs/dir/workspace/../readonly",
+        "/api/fenix/fs/dir/workspace/%2e%2e/readonly",
+        "/api/fenix/fs/dir/workspace/%252e%252e/readonly",
+        "/api/fenix/fs/dir/../../../../api/health"
+      ]) {
+        const rawHttp = await sendRawHttpGet(badPath)
+        expect(rawHttp.startsWith("HTTP/1.1 403"), `Expected 403 for ${badPath}, got: ${rawHttp.slice(0, 80)}`).toBe(true)
+      }
+
+      // Direct ServerFetch handler also rejects `%252e%252e` (which WHATWG Request decodes once to `%2e%2e`) & `%5c` with 403
+      const directDoubleDot = await serverFetch.handler(
+        new Request("http://127.0.0.1/api/fenix/fs/dir/workspace/%252e%252e/readonly", {
+          headers: { Authorization: `Bearer ${pssToken}` }
+        })
+      )
+      expect(directDoubleDot.status).toBe(403)
+      const directBackslash = await serverFetch.handler(
+        new Request("http://127.0.0.1/api/fenix/fs/dir/workspace%5creadonly", {
+          headers: { Authorization: `Bearer ${pssToken}` }
+        })
+      )
+      expect(directBackslash.status).toBe(403)
+
+      // 2. Origin: psionic://app succeeds with CORS & exposed CSHM/overlay headers; evil origin -> 403
+      const psionicRes = await fetch(`${gwUrl}/api/fenix/fs/shm/tree?gen=1`, {
+        headers: {
+          Authorization: `Bearer ${pssToken}`,
+          Origin: "psionic://app"
+        }
+      })
+      expect(psionicRes.status).toBe(200)
+      expect(psionicRes.headers.get("access-control-allow-origin")).toBe("psionic://app")
+      const exposed = (psionicRes.headers.get("access-control-expose-headers") ?? "").toLowerCase()
+      expect(exposed).toContain("x-fenix-overlay-sha256")
+      expect(exposed).toContain("x-coalesce-shm-gen")
+
+      const evilRes = await fetch(`${gwUrl}/api/fenix/fs/dir/workspace`, {
+        headers: {
+          Authorization: `Bearer ${pssToken}`,
+          Origin: "https://evil.example"
+        }
+      })
+      expect(evilRes.status).toBe(403)
+
+      // 3. CRLF multipart smuggling payload (< 99 B ustar name) rejected with 403 & zero smuggled parts
+      const crlfPath =
+        "workspace/a\r\nContent-Length: 4\r\n\r\nFAKE\r\n--fenix-httpfs-v1\r\nX-Fenix-Path: readonly/pinned.txt"
+      const crlfTar = encodeFenixTarPatch([
+        { kind: "write", path: crlfPath, data: Buffer.from("SMUGGLED_BODY", "utf8") }
+      ])
+      const crlfRes = await fetch(`${gwUrl}/api/fenix/fs/tar`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${pssToken}`,
+          Origin: "psionic://app",
+          "Content-Type": "application/x-tar"
+        },
+        body: Buffer.from(crlfTar)
+      })
+      expect(crlfRes.status).toBe(403)
+
+      const cleanDirRes = await fetch(`${gwUrl}/api/fenix/fs/dir/workspace`, {
+        headers: { Authorization: `Bearer ${pssToken}` }
+      })
+      expect(cleanDirRes.status).toBe(200)
+      const cleanParsed = parseHttpfsMultipartTree(
+        new Uint8Array(await cleanDirRes.arrayBuffer()),
+        FENIX_HTTPFS_BOUNDARY
+      )
+      expect(cleanParsed.files.map((f) => f.path)).toEqual(["workspace/hello.txt"])
+
+      // 4. >16 MiB (18 MiB <= 32 MiB) tar PATCH succeeds through PairedNetworkGateway + ServerFetch, bumping CSHM gen 1 -> 2
+      const eighteenMibPayload = new Uint8Array(18 * 1024 * 1024)
+      eighteenMibPayload.fill(0x61)
+      const bigValidTar = encodeFenixTarPatch([
+        { kind: "write", path: "workspace/big-18m.bin", data: eighteenMibPayload }
+      ])
+      expect(bigValidTar.byteLength).toBeGreaterThan(16 * 1024 * 1024)
+      expect(bigValidTar.byteLength).toBeLessThanOrEqual(FENIX_HTTPFS_MAX_TAR_BYTES)
+
+      const bigOkRes = await fetch(`${gwUrl}/api/fenix/fs/tar`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${pssToken}`,
+          "Content-Type": "application/x-tar"
+        },
+        body: Buffer.from(bigValidTar)
+      })
+      expect(bigOkRes.status).toBe(200)
+      expect(bigOkRes.headers.get("x-coalesce-shm-active-gen")).toBe("2")
+      expect(serverFetch.fenixWorkspace.readBytes("workspace/big-18m.bin")?.byteLength).toBe(
+        18 * 1024 * 1024
+      )
+
+      // Exceeding FENIX_HTTPFS_MAX_TAR_BYTES (33 MiB) fails closed with 413 on direct ServerFetch stream
+      const oversizeBody = new Uint8Array(FENIX_HTTPFS_MAX_TAR_BYTES + 1024 * 1024)
+      const oversizeRes = await serverFetch.handler(
+        new Request("http://127.0.0.1/api/fenix/fs/tar", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${pssToken}`,
+            "Content-Type": "application/x-tar"
+          },
+          body: oversizeBody
+        })
+      )
+      expect(oversizeRes.status).toBe(413)
+    } finally {
+      if (gateway) await gateway.close()
+    }
+  }, 60_000)
 })

@@ -217,13 +217,24 @@ describe("Fenix cowfs multi-branch & FenixNS policy PBT", () => {
       ws2.importWhiteouts({ deletesJson: JSON.stringify(["../escape.ts"]) })
     ).toThrow(/Unsafe/i)
 
-    // Cumulative 1000-hop rename chain guard
+    // Cumulative 1000-hop rename chain guard (both base files AND overlay-created files)
     const hopWs = new FenixCowfsWorkspace({ "h0.txt": "seed" })
     for (let h = 0; h < 1000; h++) {
       hopWs.renameFile(`h${h}.txt`, `h${h + 1}.txt`)
     }
     expect(hopWs.readFile("h1000.txt")).toBe("seed")
     expect(() => hopWs.renameFile("h1000.txt", "h1001.txt")).toThrow(/hop limit/i)
+
+    const overlayHopWs = new FenixCowfsWorkspace()
+    overlayHopWs.writeFile("ov0.txt", "overlay-seed")
+    for (let h = 0; h < 1000; h++) {
+      overlayHopWs.renameFile(`ov${h}.txt`, `ov${h + 1}.txt`)
+    }
+    expect(overlayHopWs.readFile("ov1000.txt")).toBe("overlay-seed")
+    expect(() => overlayHopWs.renameFile("ov1000.txt", "ov1001.txt")).toThrow(/hop limit/i)
+    expect(() =>
+      ws2.importWhiteouts({ deletesJson: JSON.stringify(["src/bad\r\nheader.ts"]) })
+    ).toThrow(/Unsafe/i)
 
     // Lazy materialization increments diskWritesCount ONLY when materializeToDirectory is called
     const os = await import("node:os")

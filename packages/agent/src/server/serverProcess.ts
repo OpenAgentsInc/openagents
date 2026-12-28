@@ -26,6 +26,10 @@ import {
   resolveMaxRequestBodyBytes
 } from "./mobileAttachmentUpload.ts"
 import {
+  hasUnsafeRawUrlTraversal,
+  isRawFenixHttpfsTarget
+} from "./mobileWorkspaceFsRoutes.ts"
+import {
   SERVICE_SCHEMA_VERSION,
   ServiceRegistrationSchema,
   readServiceRegistrationSync,
@@ -123,8 +127,14 @@ async function bridgeNodeRequestToFetch(
   baseOrigin: string,
   handler: (request: Request) => Promise<Response>
 ): Promise<void> {
+  const rawTarget = req.url ?? "/"
+  if (isRawFenixHttpfsTarget(rawTarget) && hasUnsafeRawUrlTraversal(rawTarget)) {
+    res.writeHead(403, { "content-type": "application/json; charset=utf-8" })
+    res.end(JSON.stringify({ error: "fenix_ns_denied", detail: "Unsafe raw URL path traversal" }))
+    return
+  }
   const method = req.method ?? "GET"
-  const url = `${baseOrigin}${req.url ?? "/"}`
+  const url = `${baseOrigin}${rawTarget}`
   const headers = new Headers()
   for (const [key, val] of Object.entries(req.headers)) {
     if (typeof val === "string") {

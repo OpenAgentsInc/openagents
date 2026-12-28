@@ -13,6 +13,8 @@ import {
 } from "@openagentsinc/coalesce"
 import {
   Advanced,
+  ArcadeArwesButton,
+  ArcadeCopyButton,
   Button,
   InspectorCard,
   RingGlyph,
@@ -197,7 +199,10 @@ export async function fetchRemoteHostQuickstartView(
     jobPercent: typeof job?.percent === "number" ? Math.round(job.percent) : 0,
     pushArmed: true,
     busy: false,
-    error: setupRes.status >= 400 ? `Host returned ${setupRes.status}` : (job?.error ?? null)
+    error:
+      setupRes.status >= 400 && setupRes.status !== 404
+        ? `Host returned ${setupRes.status}`
+        : (job?.error ?? null)
   }
 }
 
@@ -256,6 +261,43 @@ export async function ejectRemoteHostModel(
   return res.status >= 200 && res.status < 300
     ? { ok: true, error: null }
     : { ok: false, error: res.data?.error ?? `Host returned ${res.status}` }
+}
+
+export async function executeRemoteHostQuickstartOp(input: {
+  readonly hostId: string
+  readonly hostName: string
+  readonly op: "status" | "start" | "pause" | "resume" | "eject"
+  readonly jobId?: string | undefined
+}): Promise<RemoteHostQuickstartView> {
+  if (input.op === "start") {
+    await triggerRemoteHostQuickstart(input.hostId)
+  } else if ((input.op === "pause" || input.op === "resume") && input.jobId) {
+    await controlRemoteHostQuickstartJob(input.hostId, input.jobId, input.op)
+  } else if (input.op === "eject") {
+    await ejectRemoteHostModel(input.hostId)
+  }
+  return await fetchRemoteHostQuickstartView({
+    hostId: input.hostId,
+    displayName: input.hostName
+  })
+}
+
+export function buildRemoteQuickstartRailProps<Msg>(
+  view: RemoteHostQuickstartView | null | undefined,
+  handlers: {
+    readonly onStart: (hostId: string, hostName: string) => Msg
+    readonly onJobAction: (hostId: string, hostName: string, jobId: string, action: "pause" | "resume") => Msg
+    readonly onEject: (hostId: string, hostName: string) => Msg
+  }
+): RemoteHostQuickstartRailProps<Msg> | undefined {
+  if (!view) return undefined
+  return {
+    view,
+    onStartQuickstart: handlers.onStart(view.hostId, view.hostName),
+    onPauseJob: (jobId) => handlers.onJobAction(view.hostId, view.hostName, jobId, "pause"),
+    onResumeJob: (jobId) => handlers.onJobAction(view.hostId, view.hostName, jobId, "resume"),
+    onEjectModel: handlers.onEject(view.hostId, view.hostName)
+  }
 }
 
 // ---- Coalesce Shared UI Renderers (iOS + Android + Screen Atlas) ----
@@ -411,7 +453,7 @@ export function renderCoalesceMobileOnboardingSheet<Msg>(
         .children(
           h.div.class("pm-gate-stack").children(
             h.header
-              .class("flex items-center justify-between gap-3")
+              .class("flex flex-wrap items-center justify-between gap-2")
               .attrs({ "data-testid": "pm-onboarding-header" })
               .children(
                 h.div.class("flex items-center gap-2").children(
@@ -497,11 +539,6 @@ export function renderCoalesceMobileOnboardingSheet<Msg>(
                           "Remote GPU control"
                         ],
                         summary: "Run psi pair on your computer.",
-                        action: {
-                          label: "Scan QR",
-                          onPress: props.onScanQr,
-                          testId: "scan-qr-btn"
-                        },
                         testId: "pm-pair-inspector-card"
                       }),
                       h.div
@@ -511,13 +548,33 @@ export function renderCoalesceMobileOnboardingSheet<Msg>(
                           h.div.class("pm-pair-cmd-left").children(
                             h.span.class("pm-pair-cmd-prompt").attrs({ "aria-hidden": "true" }).children("$"),
                             h.code.class("pm-pair-cmd-code").children("psi pair")
-                          )
+                          ),
+                          ArcadeCopyButton(h, {
+                            text: "psi pair",
+                            ariaLabel: "Copy command",
+                            testId: "copy-pair-cmd-btn"
+                          })
                         ),
-                      props.lanDiscoverySlot ?? null,
+                      ArcadeArwesButton(h, {
+                        block: true,
+                        disabled: props.pairingBusy,
+                        onClick: props.onScanQr,
+                        testId: "scan-qr-btn",
+                        attrs: { "data-preset": "hud", "data-variant": "solid" },
+                        children: "Scan QR"
+                      }),
                       props.directLinkSlot ?? null,
+                      props.lanDiscoverySlot ?? null,
                       props.remoteQuickstartProps
                         ? renderRemoteHostQuickstartRail(h, props.remoteQuickstartProps)
-                        : null
+                        : null,
+                      ArcadeArwesButton(h, {
+                        size: "sm",
+                        onClick: props.onOpenOfflineGym,
+                        testId: "open-zealot-gym-btn",
+                        attrs: { "data-preset": "hud", "data-variant": "ghost" },
+                        children: "Zealot Gym"
+                      })
                     )
                 : h.div
                     .class("flex flex-col gap-3")
@@ -612,12 +669,11 @@ export function renderCoalesceMobileOnboardingSheet<Msg>(
                           ]
                         })
                       }),
-                      Button(h, {
-                        variant: "ghost",
-                        color: "secondary",
+                      ArcadeArwesButton(h, {
                         size: "sm",
                         onClick: props.onOpenOfflineGym,
-                        attrs: { "data-testid": "open-zealot-gym-btn" },
+                        testId: "open-zealot-gym-btn",
+                        attrs: { "data-preset": "hud", "data-variant": "ghost" },
                         children: "Zealot Gym"
                       })
                     ),

@@ -21,6 +21,7 @@ import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 
 export const DEFAULT_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024
+export const FENIX_TAR_MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024 + 64
 export const UPLOAD_MAX_REQUEST_BODY_BYTES = 36 * 1024 * 1024
 export const MAX_ATTACHMENT_DECODED_BYTES = 25 * 1024 * 1024
 const MAX_MANIFEST_ENTRIES = 100
@@ -64,14 +65,24 @@ export function isSessionUploadRoute(method: string, rawUrl: string): boolean {
   return /^\/(?:api\/)?session\/[^/]+\/upload$/.test(pathname)
 }
 
+export function isFenixTarPatchRoute(method: string, rawUrl: string): boolean {
+  if (method.toUpperCase() !== "PATCH") return false
+  const pathname = (rawUrl.split("?")[0] ?? "/").trim()
+  return pathname === "/api/fenix/fs/tar"
+}
+
 export function resolveMaxRequestBodyBytes(
   method: string,
   rawUrl: string,
   defaultLimit: number
 ): number {
-  return isSessionUploadRoute(method, rawUrl)
-    ? Math.max(defaultLimit, UPLOAD_MAX_REQUEST_BODY_BYTES)
-    : defaultLimit
+  if (isSessionUploadRoute(method, rawUrl)) {
+    return Math.max(defaultLimit, UPLOAD_MAX_REQUEST_BODY_BYTES)
+  }
+  if (isFenixTarPatchRoute(method, rawUrl)) {
+    return Math.max(defaultLimit, FENIX_TAR_MAX_REQUEST_BODY_BYTES)
+  }
+  return defaultLimit
 }
 
 export function resolveDefaultUploadsRoot(homeDir: string = os.homedir()): string {

@@ -21,11 +21,13 @@ import {
   isValidCoalesceShmSlotId,
   type DecodedCoalesceShmFrame
 } from "@openagentsinc/coalesce/CoalesceBinaryPort.ts"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import * as Stream from "effect/Stream"
 import { FenixCowfsWorkspace } from "../fenix/fenixCowfs.ts"
 import { FenixNamespace, fenixNsPathSafe } from "../fenix/fenixPolicy.ts"
-import { verifyServerBearerToken } from "./pairingAuth.ts"
+import { getMobileCorsHeaders, verifyServerBearerToken } from "./pairingAuth.ts"
 
 export const FENIX_HTTPFS_BOUNDARY = "fenix-httpfs-v1"
 export const FENIX_HTTPFS_CSHM_MIME = "application/x-coalesce-cshm"
@@ -54,20 +56,74 @@ function buildHttpfsCshmHeaders(payloadByteLength: number, generation: bigint): 
   }
 }
 
-function hasUnsafeRawUrlTraversal(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false
-  const qIdx = rawUrl.indexOf("?")
-  const rawPathPart = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
-  if (rawPathPart.includes("\0") || rawPathPart.includes("\\")) return true
-  let decoded = rawPathPart
-  try {
-    decoded = decodeURIComponent(rawPathPart)
-  } catch {
-    return true
+class FenixTarBodyTooLargeError extends Data.TaggedError("FenixTarBodyTooLargeError")<{}> {}
+
+const workspaceCshmGeneration = new WeakMap<FenixCowfsWorkspace, bigint>()
+
+export function getWorkspaceCshmGeneration(workspace: FenixCowfsWorkspace): bigint {
+  return workspaceCshmGeneration.get(workspace) ?? 1n
+}
+
+export function bumpWorkspaceCshmGeneration(workspace: FenixCowfsWorkspace): bigint {
+  const next = getWorkspaceCshmGeneration(workspace) + 1n
+  workspaceCshmGeneration.set(workspace, next)
+  return next
+}
+
+function extractRawPathWithoutNormalization(rawUrl: string): string {
+  const hashIdx = rawUrl.indexOf("#")
+  const noHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl
+  const qIdx = noHash.indexOf("?")
+  const beforeQuery = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(beforeQuery)) {
+    const schemeEnd = beforeQuery.indexOf("://") + 3
+    const slashIdx = beforeQuery.indexOf("/", schemeEnd)
+    return slashIdx >= 0 ? beforeQuery.slice(slashIdx) : "/"
   }
-  if (decoded.includes("\0") || decoded.includes("\\")) return true
-  for (const seg of decoded.split("/")) {
-    if (seg === "." || seg === "..") return true
+  return beforeQuery
+}
+
+export function isRawFenixHttpfsTarget(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  let stage = extractRawPathWithoutNormalization(rawUrl)
+  for (let round = 0; round < 3; round++) {
+    const normalizedSlashes = stage.replaceAll("\\", "/").replace(/\/+/g, "/").toLowerCase()
+    if (
+      normalizedSlashes === "/api/fenix/fs" ||
+      normalizedSlashes.startsWith("/api/fenix/fs/") ||
+      normalizedSlashes.includes("/api/fenix/fs/")
+    ) {
+      return true
+    }
+    if (!stage.includes("%")) break
+    try {
+      const next = decodeURIComponent(stage)
+      if (next === stage) break
+      stage = next
+    } catch {
+      return normalizedSlashes.includes("fenix/fs")
+    }
+  }
+  return false
+}
+
+export function hasUnsafeRawUrlTraversal(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  let stage = extractRawPathWithoutNormalization(rawUrl)
+  for (let round = 0; round < 4; round++) {
+    if (/[\u0000-\u001f\u007f]/.test(stage) || stage.includes("\\")) return true
+    if (/%2f|%5c|%00/i.test(stage)) return true
+    for (const seg of stage.split("/")) {
+      if (seg === "." || seg === "..") return true
+    }
+    if (!stage.includes("%")) break
+    try {
+      const next = decodeURIComponent(stage)
+      if (next === stage) break
+      stage = next
+    } catch {
+      return true
+    }
   }
   return false
 }
@@ -110,6 +166,7 @@ export interface FenixTarPatchResponse {
 // ---- Strict Origin & `pss1.*` Auth Helpers ----
 
 const DEFAULT_ALLOWED_ORIGIN_PATTERNS: ReadonlyArray<RegExp> = [
+  /^psionic:\/\/app$/i,
   /^https?:\/\/localhost(?::\d+)?$/i,
   /^https?:\/\/127\.0\.0\.1(?::\d+)?$/i,
   /^https?:\/\/\[::1\](?::\d+)?$/i,
@@ -338,12 +395,15 @@ export function parseFenixTarPatch(
       whiteoutDelete = true
     }
 
-    // Strict #authority path confinement check
-    if (fenixNsPathSafe(targetPath) !== "ok") {
-      return { ok: false, status: 403, error: `Unsafe tar path rejected: ${targetPath}` }
+    // Strict #authority path confinement & control-byte check (blocks CRLF header injection)
+    if (
+      /[\u0000-\u001f\u007f]/.test(rawName) ||
+      fenixNsPathSafe(targetPath) !== "ok"
+    ) {
+      return { ok: false, status: 403, error: `Unsafe tar path rejected` }
     }
     if (renameFrom !== undefined && fenixNsPathSafe(renameFrom) !== "ok") {
-      return { ok: false, status: 403, error: `Unsafe tar rename_from path rejected: ${renameFrom}` }
+      return { ok: false, status: 403, error: `Unsafe tar rename_from path rejected` }
     }
 
     if (whiteoutDelete) {
@@ -372,8 +432,12 @@ export function encodeHttpfsMultipartTree(
   boundary = FENIX_HTTPFS_BOUNDARY,
   namespace?: FenixNamespace
 ): Uint8Array {
+  if (!/^[A-Za-z0-9._-]+$/.test(boundary)) {
+    throw new Error("Invalid HTTPFS multipart boundary")
+  }
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "")
   const allPaths = workspace.listPaths(branchId).filter((p) => {
+    if (fenixNsPathSafe(p) !== "ok" || /[\u0000-\u001f\u007f]/.test(p)) return false
     if (namespace && namespace.resolve(p, false).status !== "ok") return false
     if (!cleanPrefix) return true
     return p === cleanPrefix || p.startsWith(`${cleanPrefix}/`)
@@ -517,6 +581,7 @@ export function applyFenixTarPatchAtomic(options: {
     }
 
     options.workspace.commitBranch(branchId)
+    bumpWorkspaceCshmGeneration(options.workspace)
     return {
       ok: true,
       result: {
@@ -554,9 +619,15 @@ export interface FenixHttpfsServerOptions {
 export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): http.RequestListener {
   return (req, res) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined
+    const cors = getMobileCorsHeaders(origin)
     if (!isAllowedFenixHttpfsOrigin(origin, options.allowedOrigins)) {
-      res.writeHead(403, { "content-type": "application/json" })
+      res.writeHead(403, { "content-type": "application/json", ...cors })
       res.end(JSON.stringify({ ok: false, error: "Forbidden origin" }))
+      return
+    }
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, { "cache-control": "no-store", ...cors })
+      res.end()
       return
     }
 
@@ -567,13 +638,13 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
       revokedDeviceIds: options.revokedDeviceIds
     })
     if (!auth.ok) {
-      res.writeHead(401, { "content-type": "application/json" })
+      res.writeHead(401, { "content-type": "application/json", ...cors })
       res.end(JSON.stringify({ ok: false, error: `Unauthorized (${auth.reason})` }))
       return
     }
 
     if (hasUnsafeRawUrlTraversal(req.url)) {
-      res.writeHead(403, { "content-type": "application/json" })
+      res.writeHead(403, { "content-type": "application/json", ...cors })
       res.end(JSON.stringify({ ok: false, error: "Unsafe path traversal in request URL" }))
       return
     }
@@ -585,17 +656,18 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
     if (req.method === "GET" && pathname.startsWith("/api/fenix/fs/shm/")) {
       const slotId = decodeURIComponent(pathname.slice("/api/fenix/fs/shm/".length))
       if (!isValidCoalesceShmSlotId(slotId) || (slotId !== "tree" && slotId !== "dir")) {
-        res.writeHead(404, { "content-type": "application/json" })
+        res.writeHead(404, { "content-type": "application/json", ...cors })
         res.end(JSON.stringify({ ok: false, error: "CSHM slot not found" }))
         return
       }
-      const activeGen = 1n
+      const activeGen = getWorkspaceCshmGeneration(options.workspace)
       const reqGenRaw = url.searchParams.get("gen")
       if (reqGenRaw !== null) {
         if (!/^[0-9]+$/.test(reqGenRaw) || BigInt(reqGenRaw) !== activeGen) {
           res.writeHead(409, {
             "content-type": "application/json",
-            "x-coalesce-shm-active-gen": activeGen.toString(10)
+            "x-coalesce-shm-active-gen": activeGen.toString(10),
+            ...cors
           })
           res.end(JSON.stringify({ ok: false, error: "Stale CSHM generation" }))
           return
@@ -614,7 +686,9 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
         "content-length": String(cshm.byteLength),
         "cache-control": "no-store",
         "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
-        ...buildHttpfsCshmHeaders(treePayload.byteLength, activeGen)
+        "x-coalesce-shm-active-gen": activeGen.toString(10),
+        ...buildHttpfsCshmHeaders(treePayload.byteLength, activeGen),
+        ...cors
       })
       res.end(Buffer.from(cshm))
       return
@@ -629,7 +703,7 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
         rawPrefix.length > 0 &&
         (fenixNsPathSafe(rawPrefix) !== "ok" || !isPrefixReadableInNamespace(options.namespace, rawPrefix))
       ) {
-        res.writeHead(403, { "content-type": "application/json" })
+        res.writeHead(403, { "content-type": "application/json", ...cors })
         res.end(JSON.stringify({ ok: false, error: "Unsafe or unmounted directory prefix" }))
         return
       }
@@ -643,15 +717,18 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
       const acceptHdr = typeof req.headers.accept === "string" ? req.headers.accept.toLowerCase() : ""
       const wantCshm = url.searchParams.get("framed") === "cshm" || acceptHdr.includes(FENIX_HTTPFS_CSHM_MIME)
       if (wantCshm && body.byteLength <= CSHM_MAX_SLOT_BYTES) {
+        const activeGen = getWorkspaceCshmGeneration(options.workspace)
         const genRaw = url.searchParams.get("gen")
-        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : 1n
+        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : activeGen
         const framed = encodeHttpfsCshmFrame(body, gen)
         res.writeHead(200, {
           "content-type": FENIX_HTTPFS_CSHM_MIME,
           "content-length": String(framed.byteLength),
           "cache-control": "no-store",
           "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
-          ...buildHttpfsCshmHeaders(body.byteLength, gen)
+          "x-coalesce-shm-active-gen": activeGen.toString(10),
+          ...buildHttpfsCshmHeaders(body.byteLength, gen),
+          ...cors
         })
         res.end(Buffer.from(framed))
         return
@@ -660,7 +737,8 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
         "content-type": `multipart/mixed; boundary=${FENIX_HTTPFS_BOUNDARY}`,
         "content-length": String(body.byteLength),
         "cache-control": "no-store",
-        "x-fenix-overlay-sha256": options.workspace.overlaySha256("main")
+        "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+        ...cors
       })
       res.end(Buffer.from(body))
       return
@@ -679,7 +757,7 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
         total += chunk.byteLength
         if (total > maxWireBytes) {
           aborted = true
-          res.writeHead(413, { "content-type": "application/json" })
+          res.writeHead(413, { "content-type": "application/json", ...cors })
           res.end(JSON.stringify({ ok: false, error: "Payload too large" }))
           req.destroy()
           return
@@ -693,7 +771,7 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
         if (isCshmBody) {
           const decoded = decodeHttpfsCshmFrame(wireBytes)
           if (!decoded) {
-            res.writeHead(400, { "content-type": "application/json" })
+            res.writeHead(400, { "content-type": "application/json", ...cors })
             res.end(JSON.stringify({ ok: false, error: "Invalid or tampered CoalesceBinaryPort CSHM frame" }))
             return
           }
@@ -705,21 +783,24 @@ export function createFenixHttpfsHandler(options: FenixHttpfsServerOptions): htt
           tarBytes
         })
         if (!applied.ok) {
-          res.writeHead(applied.status, { "content-type": "application/json" })
+          res.writeHead(applied.status, { "content-type": "application/json", ...cors })
           res.end(JSON.stringify({ ok: false, error: applied.error }))
           return
         }
+        const nextGen = getWorkspaceCshmGeneration(options.workspace)
         res.writeHead(200, {
           "content-type": "application/json",
           "cache-control": "no-store",
-          "x-fenix-overlay-sha256": applied.result.overlaySha256
+          "x-fenix-overlay-sha256": applied.result.overlaySha256,
+          "x-coalesce-shm-active-gen": nextGen.toString(10),
+          ...cors
         })
         res.end(JSON.stringify(applied.result))
       })
       return
     }
 
-    res.writeHead(404, { "content-type": "application/json" })
+    res.writeHead(404, { "content-type": "application/json", ...cors })
     res.end(JSON.stringify({ ok: false, error: "Not found" }))
   }
 }
@@ -756,7 +837,7 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
 }): Effect.Effect<HttpServerResponse.HttpServerResponse | null, never, HttpServerRequest.HttpServerRequest> {
   return Effect.gen(function* () {
     const req = yield* HttpServerRequest.HttpServerRequest
-    if (req.url.includes("/api/fenix/fs/") && hasUnsafeRawUrlTraversal(req.url)) {
+    if (isRawFenixHttpfsTarget(req.url) && hasUnsafeRawUrlTraversal(req.url)) {
       return HttpServerResponse.jsonUnsafe(
         { ok: false, error: "Unsafe path traversal in request URL" },
         { status: 403, headers: { "cache-control": "no-store", ...options.corsHeaders } }
@@ -766,6 +847,12 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
     const pathname = url.pathname
     if (!pathname.startsWith("/api/fenix/fs/")) {
       return null
+    }
+    if (hasUnsafeRawUrlTraversal(req.url)) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: "Unsafe path traversal in request URL" },
+        { status: 403, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+      )
     }
 
     const originHeader = req.headers["origin"]
@@ -791,7 +878,7 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
           { status: 404, headers: { "cache-control": "no-store", ...options.corsHeaders } }
         )
       }
-      const activeGen = 1n
+      const activeGen = getWorkspaceCshmGeneration(options.workspace)
       const reqGenRaw = url.searchParams.get("gen")
       if (reqGenRaw !== null && (!/^[0-9]+$/.test(reqGenRaw) || BigInt(reqGenRaw) !== activeGen)) {
         return HttpServerResponse.jsonUnsafe(
@@ -820,6 +907,7 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
         headers: {
           "cache-control": "no-store",
           "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+          "x-coalesce-shm-active-gen": activeGen.toString(10),
           ...buildHttpfsCshmHeaders(treePayload.byteLength, activeGen),
           ...options.corsHeaders
         }
@@ -849,8 +937,9 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
       const acceptHdr = typeof req.headers["accept"] === "string" ? req.headers["accept"].toLowerCase() : ""
       const wantCshm = url.searchParams.get("framed") === "cshm" || acceptHdr.includes(FENIX_HTTPFS_CSHM_MIME)
       if (wantCshm && body.byteLength <= CSHM_MAX_SLOT_BYTES) {
+        const activeGen = getWorkspaceCshmGeneration(options.workspace)
         const genRaw = url.searchParams.get("gen")
-        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : 1n
+        const gen = genRaw && /^[0-9]+$/.test(genRaw) && BigInt(genRaw) >= 1n ? BigInt(genRaw) : activeGen
         const framed = encodeHttpfsCshmFrame(body, gen)
         return HttpServerResponse.uint8Array(framed, {
           status: 200,
@@ -858,6 +947,7 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
           headers: {
             "cache-control": "no-store",
             "x-fenix-overlay-sha256": options.workspace.overlaySha256("main"),
+            "x-coalesce-shm-active-gen": activeGen.toString(10),
             ...buildHttpfsCshmHeaders(body.byteLength, gen),
             ...options.corsHeaders
           }
@@ -875,12 +965,43 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
     }
 
     if (req.method === "PATCH" && pathname === "/api/fenix/fs/tar") {
-      const arrBuf = yield* req.arrayBuffer.pipe(
-        Effect.orElseSucceed(() => new ArrayBuffer(0))
-      )
       const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"].toLowerCase() : ""
-      let tarBytes: Uint8Array = new Uint8Array(arrBuf)
-      if (contentType.includes(FENIX_HTTPFS_CSHM_MIME)) {
+      const isCshmBody = contentType.includes(FENIX_HTTPFS_CSHM_MIME)
+      const maxWireBytes = FENIX_HTTPFS_MAX_TAR_BYTES + (isCshmBody ? 64 : 0)
+      const contentLenHdr = req.headers["content-length"]
+      if (typeof contentLenHdr === "string") {
+        const declared = Number.parseInt(contentLenHdr, 10)
+        if (Number.isFinite(declared) && declared > maxWireBytes) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: "Tar patch exceeds maximum allowed size" },
+            { status: 413, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+          )
+        }
+      }
+      const chunks: Buffer[] = []
+      let totalBytes = 0
+      const streamRes = yield* Stream.runForEach(req.stream, (chunk) => {
+        totalBytes += chunk.byteLength
+        if (totalBytes > maxWireBytes) {
+          return Effect.fail(new FenixTarBodyTooLargeError())
+        }
+        chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+        return Effect.void
+      }).pipe(
+        Effect.map(() => ({ ok: true as const })),
+        Effect.catchTag("FenixTarBodyTooLargeError", () =>
+          Effect.succeed({ ok: false as const, tooLarge: true as const })
+        ),
+        Effect.orElseSucceed(() => ({ ok: false as const, tooLarge: false as const }))
+      )
+      if (!streamRes.ok && streamRes.tooLarge) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "Tar patch exceeds maximum allowed size" },
+          { status: 413, headers: { "cache-control": "no-store", ...options.corsHeaders } }
+        )
+      }
+      let tarBytes: Uint8Array = new Uint8Array(Buffer.concat(chunks))
+      if (isCshmBody) {
         const decoded = decodeHttpfsCshmFrame(tarBytes)
         if (!decoded) {
           return HttpServerResponse.jsonUnsafe(
@@ -901,11 +1022,13 @@ export function handleAuthenticatedFenixHttpfsRoutesEffect(options: {
           { status: applied.status, headers: { "cache-control": "no-store", ...options.corsHeaders } }
         )
       }
+      const nextGen = getWorkspaceCshmGeneration(options.workspace)
       return HttpServerResponse.jsonUnsafe(applied.result, {
         status: 200,
         headers: {
           "cache-control": "no-store",
           "x-fenix-overlay-sha256": applied.result.overlaySha256,
+          "x-coalesce-shm-active-gen": nextGen.toString(10),
           ...options.corsHeaders
         }
       })

@@ -9,6 +9,7 @@ import { saveStoredOpenAgentsAuth, type OpenAgentsStoredAuth } from "../src/auth
 import {
   ChatTurnEvent,
   OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  OPENAGENTS_PQ4A_MODEL_ID,
   PSIONIC_ZERATUL_MODEL_ID,
   isCloudPq4aModelId,
   resolveChatSelection,
@@ -508,7 +509,7 @@ describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & M
 
     try {
       const state = await daemon.start()
-      // 1. Unpinned daemon (no --cloud) + missing local models -> auto-falls back to openagents/pq4a-confidential!
+      // 1. Unpinned daemon (no --cloud) + missing local models -> auto-falls back to fast Cloud PQ4A (openagents/pq4a)!
       const autoRes = await fetch(`${state.url}/api/session`, {
         method: "POST",
         headers: {
@@ -528,7 +529,7 @@ describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & M
         readonly provider: string
         readonly baseUrl: string
       }
-      expect(autoCreated.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(autoCreated.model).toBe(OPENAGENTS_PQ4A_MODEL_ID)
       expect(autoCreated.provider).toBe("openagents")
       expect(autoCreated.baseUrl).toBe("https://openagents.com/api/v1")
 

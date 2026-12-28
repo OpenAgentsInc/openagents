@@ -5,7 +5,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 repo_dir="$(cd "$script_dir/../../.." && pwd -P)"
 coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
-out_bin="${1:-$script_dir/fenix-bind-oracle}"
+out_bin="${1:-${TMPDIR:-/tmp}/fenix-bind-oracle}"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 

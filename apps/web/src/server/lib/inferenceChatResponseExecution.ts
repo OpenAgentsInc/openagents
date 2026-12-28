@@ -17,6 +17,7 @@ import {
 } from "@openagentsinc/shared/vertex-thoughts.ts"
 import type { AuthPrincipal } from "../Auth.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
+import { estimateCloudInferenceUpstreamCogsMicros } from "./creditSubscriptionConvexAdapter.ts"
 import type { GatewayV1ServiceApi } from "../GatewayV1Service.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import type { MeshServiceApi } from "../MeshService.ts"
@@ -408,7 +409,10 @@ export const executeModeS3MoaResponseEffect = (input: {
                 inputTokens: finalUsage.inputTokens,
                 outputTokens: visibleOutputTokens,
                 cachedTokens: finalUsage.cachedInputTokens,
-                reasoningTokens
+                reasoningTokens,
+                allowPartialDrain: true,
+                upstreamCogsMicros: estimateCloudInferenceUpstreamCogsMicros(normalized.model, costMicros),
+                revenueKind: "cloud_inference"
               })
               .pipe(Effect.ignore)
           }
@@ -617,7 +621,10 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
             inputTokens: usage.inputTokens,
             outputTokens: visibleOutputTokens,
             cachedTokens: usage.cachedInputTokens,
-            reasoningTokens
+            reasoningTokens,
+            allowPartialDrain: true,
+            upstreamCogsMicros: estimateCloudInferenceUpstreamCogsMicros(normalized.model, costMicros),
+            revenueKind: "cloud_inference"
           })
           .pipe(Effect.ignore)
       })

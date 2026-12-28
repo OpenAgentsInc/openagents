@@ -1,6 +1,8 @@
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import {
+  SharedOwnerFirstGovernor,
   verifyTier0ValidatorBatchProof,
   verifyTier1W4RolloutSettlement
 } from "./computeGovernor.ts"
@@ -207,6 +209,80 @@ describe("W5 DiLoCo 4-Node Byzantine E2E, O(1) Feistel, FP64 Null-Space & K=3 Su
     expect(
       totalHonestSettled + campaign.totalValidatorSats + campaign.totalWithheldByzantineSats
     ).toBe(3_000)
+
+    // 4. Regression (BUG-5): Round 4 worker NEVER unlocks prematurely at K=1 when Round 5 fails/rolls back!
+    const newWorkerR4 = makePubkey("worker-r4-newcomer")
+    const round4WithNewcomer: W5OuterRoundInput = {
+      ...buildRound(4),
+      submissions: [
+        makeWorkerSub({
+          workerId: "r4-new",
+          pubkey: newWorkerR4,
+          backend: "metal",
+          generation: 14,
+          shardIndex: 7,
+          vector: baseGrad,
+          seed: "w5-round-4"
+        }),
+        ...buildRound(4).submissions.slice(1)
+      ]
+    }
+    const r4RollbackCampaign = runW5DilocoSurvivalCampaign([
+      buildRound(1),
+      buildRound(2),
+      buildRound(3),
+      round4WithNewcomer,
+      buildRound(5, true) // rollback at R5!
+    ])
+    expect(r4RollbackCampaign.settledWorkerSatsByPubkey.get(newWorkerR4)).toBeUndefined()
+
+    // Full second K=3 cohort [R4, R5, R6] unlocks R4 newcomer cleanly at R6
+    const r6FullCampaign = runW5DilocoSurvivalCampaign([
+      buildRound(1),
+      buildRound(2),
+      buildRound(3),
+      round4WithNewcomer,
+      buildRound(5),
+      buildRound(6)
+    ])
+    expect(r6FullCampaign.settledWorkerSatsByPubkey.get(newWorkerR4) ?? 0).toBeGreaterThan(0)
+  })
+
+  it("preempts active MESH jobs immediately (<5ms) when LOCAL or TRUSTED arrives via runGovernedAsync / runGovernedEffect (BUG-6)", async () => {
+    const gov = new SharedOwnerFirstGovernor({
+      onlyOnAc: false,
+      gpuTempC: 48,
+      apfsFreeGib: 120,
+      wiredCompressorPercent: 40,
+      idleForSec: 300,
+      metalLockHeld: false
+    })
+
+    const meshTasks = Array.from({ length: 4 }, () =>
+      gov.runGovernedAsync({ workloadPriority: "MESH" }, (signal) => {
+        return new Promise<string>((resolve) => {
+          const timer = setTimeout(() => resolve("mesh_finished"), 2_000)
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer)
+              resolve("aborted")
+            },
+            { once: true }
+          )
+        })
+      })
+    )
+    expect(gov.getActiveJobCount()).toBe(4)
+
+    const localOutcome = await Effect.runPromise(
+      gov.runGovernedEffect({ workloadPriority: "LOCAL" }, async () => "local_done")
+    )
+    expect(localOutcome.ok).toBe(true)
+    const settledMesh = await Promise.all(meshTasks)
+    expect(settledMesh.every((r) => !r.ok && r.status === "preempted")).toBe(true)
+    expect(gov.getLastPreemptionReceipt()?.abortedTaskCount).toBe(4)
+    expect(gov.getLastPreemptionReceipt()?.withinBudget).toBe(true)
   })
 
   it("enforces Lane 2a W4 85/15 strike withholding (paying honest validator 15%), Tier-0 5-50 sats, and NIP-XP=0", () => {

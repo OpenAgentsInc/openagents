@@ -17,7 +17,10 @@ import {
 import { evaluateOfflineOnDeviceReadiness } from "../src/edgeDecoderUi.ts"
 import { findMobileScreenPreset } from "../src/screenAtlas.ts"
 import {
+  ALL_MOBILE_CLIENT_MCP_TOOLS,
+  MobileClientMcpConsentCoordinator,
   type MobileClientMcpTool,
+  parseClientMcpSseFrame,
   renderClientMcpConsentSheet
 } from "../src/voiceAndMcpSheet.ts"
 
@@ -209,5 +212,108 @@ describe("Coalesce Mobile 3-Path Onboarding, Remote Host Quickstart & Offline Lo
       expect(html).toContain("Device access")
       expect(html).toContain("Allow once")
     }
+  })
+
+  it("lands unpaired first-run PsionicMobileApp on the 3-Path Coalesce Setup Sheet and dispatches all 5 opt-in MCP capabilities without touching capturePhoto", async () => {
+    expect(ALL_MOBILE_CLIENT_MCP_TOOLS).toHaveLength(8)
+
+    // 1. Live unpaired first-run boot (no presetModel) renders the 3-Path Coalesce Setup Sheet
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
+        yield* play
+          .expect(Locator.testId("pairing-gate"))
+          .toHaveAttribute("data-coalesce-onboarding", "pair")
+        yield* play.expect(Locator.testId("pm-onboarding-path-switcher")).toHaveText(/Cloud/)
+        yield* play.expect(Locator.testId("pm-onboarding-path-switcher")).toHaveText(/Computer/)
+        yield* play.expect(Locator.testId("pm-onboarding-path-switcher")).toHaveText(/Offline/)
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    // 2. All 5 opt-in SSE frames parse cleanly and confirmCall dispatches personalCapability (0 capturePhoto calls!)
+    let capturePhotoCalls = 0
+    const invokedCapabilities: Array<string> = []
+    const settledReplies: Array<{ callId: string; approved: boolean; result?: unknown }> = []
+
+    const coordinator = new MobileClientMcpConsentCoordinator({
+      capturePhoto: async () => {
+        capturePhotoCalls += 1
+        return { attachments: [] }
+      },
+      invokeRpc: async (method, params) => {
+        if (method === "device.haptic" && params?.personalCapability) {
+          invokedCapabilities.push(params.personalCapability)
+          return {
+            ok: true,
+            personalCapabilityResult: {
+              capability: params.personalCapability,
+              action: params.personalAction ?? "default",
+              source: "browser_fallback"
+            }
+          }
+        }
+        return { ok: true }
+      },
+      postReply: async (reply) => {
+        settledReplies.push({
+          callId: reply.callId,
+          approved: reply.approved,
+          ...(reply.result !== undefined ? { result: reply.result } : {})
+        })
+        return { status: 200 }
+      }
+    })
+
+    const optInCases: ReadonlyArray<{
+      readonly toolName: MobileClientMcpTool
+      readonly args: Record<string, unknown>
+      readonly expectedCap: string
+    }> = [
+      { toolName: "mobile.calendar", args: { action: "list" }, expectedCap: "calendar" },
+      {
+        toolName: "mobile.reminders",
+        args: { action: "create", title: "Ship Gate 2" },
+        expectedCap: "reminders"
+      },
+      { toolName: "mobile.contacts", args: { query: "Alice" }, expectedCap: "contacts" },
+      { toolName: "mobile.location", args: { accuracy: "coarse" }, expectedCap: "location" },
+      {
+        toolName: "mobile.timers",
+        args: { action: "set", durationSec: 120, label: "Build" },
+        expectedCap: "timers"
+      }
+    ]
+
+    for (let i = 0; i < optInCases.length; i++) {
+      const c = optInCases[i]!
+      const callId = `cmcp_opt_${i + 1}`
+      const sseFrame = {
+        streamId: "sse_opt_1",
+        hostId: "host_studio",
+        kind: "event" as const,
+        eventType: "client_mcp.request",
+        data: JSON.stringify({
+          type: "client_mcp.request",
+          data: {
+            callId,
+            sessionID: "ses_opt_1",
+            toolName: c.toolName,
+            args: c.args,
+            expiresAtMs: Date.now() + 60_000
+          }
+        })
+      }
+      const parsed = parseClientMcpSseFrame(sseFrame)
+      expect(parsed?.kind).toBe("request")
+      const queued = coordinator.ingestSseFrame(sseFrame)
+      expect(queued?.toolName).toBe(c.toolName)
+
+      const confirmed = await coordinator.confirmCall(callId)
+      expect(confirmed.ok).toBe(true)
+    }
+
+    expect(capturePhotoCalls).toBe(0)
+    expect(invokedCapabilities).toEqual(["calendar", "reminders", "contacts", "location", "timers"])
+    expect(settledReplies.every((r) => r.approved)).toBe(true)
   })
 })

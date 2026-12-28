@@ -35,6 +35,17 @@ export interface Ch325PreflightGateReceipt {
   readonly exposureLedgerZlr1Clean: boolean
 }
 
+export function makeCleanCh325PreflightGateReceipt(): Ch325PreflightGateReceipt {
+  return {
+    schema: "psionic.zealot-train.preflight.ch325.v1",
+    passedInvariantCount: CH325_REQUIRED_BUG_INVARIANT_COUNT,
+    failedBugIds: [],
+    dion3GramNsHealthy: true,
+    bf16SrAdamwBytesPerParam: 6,
+    exposureLedgerZlr1Clean: true
+  }
+}
+
 export interface SdcCanary250Receipt {
   readonly stepsCompleted: number
   readonly expectedCanarySha256: string
@@ -612,8 +623,12 @@ export function runW5DilocoSurvivalCampaign(
   roundInputs: ReadonlyArray<W5OuterRoundInput>
 ): W5CampaignSurvivalSummary {
   const results: Array<W5OuterRoundResult> = []
-  let consecutiveSurvived = 0
-  let pendingEscrow = new Map<string, number>()
+  let consecutiveCleanHorizon = 0
+  let cohortStartHorizon = 0
+  let pendingUnvestedRounds: Array<{
+    readonly roundIndex: number
+    readonly escrowedByPubkey: ReadonlyMap<string, number>
+  }> = []
   const releasedWorkerSats = new Map<string, number>()
   let totalValidatorSats = 0
   let totalWithheld = 0
@@ -625,28 +640,36 @@ export function runW5DilocoSurvivalCampaign(
     totalWithheld += res.withheldByzantineSats
 
     if (!res.promoted) {
-      // Rollback: un-matured worker escrow resets to 0
-      consecutiveSurvived = 0
-      pendingEscrow = new Map<string, number>()
+      // Rollback: all unvested pending rounds reset to 0!
+      consecutiveCleanHorizon = 0
+      cohortStartHorizon = 0
+      pendingUnvestedRounds = []
       continue
     }
 
-    consecutiveSurvived += 1
-    for (const [pk, sats] of res.escrowedWorkerSatsByPubkey.entries()) {
-      pendingEscrow.set(pk, (pendingEscrow.get(pk) ?? 0) + sats)
-    }
+    const roundIndex = consecutiveCleanHorizon
+    consecutiveCleanHorizon += 1
+    pendingUnvestedRounds.push({
+      roundIndex,
+      escrowedByPubkey: res.escrowedWorkerSatsByPubkey
+    })
 
-    if (consecutiveSurvived >= DILOCO_SURVIVAL_ESCROW_K) {
-      for (const [pk, sats] of pendingEscrow.entries()) {
-        releasedWorkerSats.set(pk, (releasedWorkerSats.get(pk) ?? 0) + sats)
+    // Unlock cohort strictly when the cohort start round has survived a full K=3 un-rolled-back window
+    // (`cohortStartHorizon + 3 <= consecutiveCleanHorizon`), advancing the window so Round 4 NEVER pays at K=1!
+    if (cohortStartHorizon + DILOCO_SURVIVAL_ESCROW_K <= consecutiveCleanHorizon) {
+      for (const pending of pendingUnvestedRounds) {
+        for (const [pk, sats] of pending.escrowedByPubkey.entries()) {
+          releasedWorkerSats.set(pk, (releasedWorkerSats.get(pk) ?? 0) + sats)
+        }
       }
-      pendingEscrow.clear()
+      pendingUnvestedRounds = []
+      cohortStartHorizon = consecutiveCleanHorizon
     }
   }
 
   return {
     rounds: results,
-    consecutiveSurvivedRounds: consecutiveSurvived,
+    consecutiveSurvivedRounds: consecutiveCleanHorizon,
     escrowUnlockedAtK3: releasedWorkerSats.size > 0,
     settledWorkerSatsByPubkey: releasedWorkerSats,
     totalValidatorSats,

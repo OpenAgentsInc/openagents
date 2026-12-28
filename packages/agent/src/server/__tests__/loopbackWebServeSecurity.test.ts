@@ -54,11 +54,16 @@ describe("Coalesce Loopback `--serve` Web & OT-20 Blind-Tunnel Hardening (#15122
           const nonce = nonceMatch![1]!
 
           const html = await res.text()
+          expect(Buffer.byteLength(html, "utf8")).toBeLessThan(20 * 1024)
           expect(html).toContain(`data-color-theme="${theme}"`)
           expect(html).toContain('data-coalesce-component="PsionicLoopbackServe"')
           expect(html).toContain(`<script nonce="${nonce}" id="__COALESCE_PAGE__" type="application/json">`)
+          expect(html).toContain(`<link rel="stylesheet" nonce="${nonce}" href="/assets/setup.css">`)
+          expect(html).toContain(`<script nonce="${nonce}" src="/assets/setup.js" defer></script>`)
           expect(html).toContain("setup-sheet-panel")
           expect(html).toContain("quickstart-rail")
+          expect(html).toContain("1. Engine  2. Models  3. Ready")
+          expect(html).not.toContain("Engine · Models · Ready")
           expect(html).toContain("Log in")
           expect(html).not.toContain("Sign in")
           expect(html).not.toMatch(/localStorage|sessionStorage/i)
@@ -73,6 +78,33 @@ describe("Coalesce Loopback `--serve` Web & OT-20 Blind-Tunnel Hardening (#15122
             expect(tag).toContain(`nonce="${nonce}"`)
           }
         }
+
+        // External /assets/setup.css and /assets/setup.js endpoints serve cleanly under Host guard
+        const cssRes = await handler(
+          new Request("http://127.0.0.1:4319/assets/setup.css", {
+            method: "GET",
+            headers: { host: "127.0.0.1:4319" }
+          })
+        )
+        expect(cssRes.status).toBe(200)
+        expect(cssRes.headers.get("content-type")).toContain("text/css")
+        const cssBody = await cssRes.text()
+        expect(cssBody).toContain('html[data-color-theme="psionic"]')
+        expect(cssBody).toContain('html[data-color-theme="darklit"]')
+        expect(cssBody).toContain('html[data-color-theme="arcade"]')
+
+        const jsRes = await handler(
+          new Request("http://127.0.0.1:4319/assets/setup.js", {
+            method: "GET",
+            headers: { host: "127.0.0.1:4319" }
+          })
+        )
+        expect(jsRes.status).toBe(200)
+        expect(jsRes.headers.get("content-type")).toContain("text/javascript")
+        const jsBody = await jsRes.text()
+        expect(jsBody).toContain('chk.code === "not_configured"')
+        expect(jsBody).toContain("res.body.jobId ? res.body : res.body.job")
+        expect(jsBody).not.toMatch(/localStorage|sessionStorage/i)
 
         // X-Coalesce: true protocol visit returns typed JSON envelope
         const jsonVisit = await handler(

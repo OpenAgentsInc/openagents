@@ -363,11 +363,30 @@ export function mirrorSecretToMacOsKeychain(
  */
 export function atomicWriteSecretFileSync(filePath: string, serialized: string): void {
   const dir = path.dirname(filePath)
+  const parentDir = path.dirname(dir)
+  for (const checkDir of [parentDir, dir]) {
+    try {
+      const preStat = fs.lstatSync(checkDir)
+      if (preStat.isSymbolicLink() || !preStat.isDirectory()) {
+        throw new OpenAgentsAuthError({
+          message: `Refusing to write credentials inside symlink or non-directory "${checkDir}".`
+        })
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw err
+      }
+    }
+  }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  try {
+  const dirStat = fs.lstatSync(dir)
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new OpenAgentsAuthError({
+      message: `Refusing to write credentials inside symlinked directory "${dir}".`
+    })
+  }
+  if (process.platform !== "win32") {
     fs.chmodSync(dir, 0o700)
-  } catch (chmodErr) {
-    void chmodErr
   }
   const suffix = randomBytes(6).toString("hex")
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${suffix}`
@@ -673,13 +692,15 @@ export function decodeAndValidateAuthTokenPayload(
     effectiveOrigin = check.origin
   }
 
-  if (!isAllowedOpenAgentsOrigin(effectiveOrigin)) {
+  const effectiveCheck = validateOpenAgentsInferenceOrigin(effectiveOrigin, options?.env)
+  if (!effectiveCheck.ok) {
     return {
       ok: false,
       code: "untrusted_inference_host",
-      message: `Rejected untrusted OpenAgents origin "${effectiveOrigin}".`
+      message: effectiveCheck.message
     }
   }
+  effectiveOrigin = effectiveCheck.origin
 
   const nowMs = options?.nowMs ?? Date.now()
   const email = payload.user?.email?.trim() || fallbackEmail
@@ -746,7 +767,7 @@ export async function loadValidOpenAgentsAuth(
 
   const stored = readStoredOpenAgentsAuth(homeDir)
   if (!stored) return undefined
-  if (!isAllowedOpenAgentsOrigin(stored.origin)) {
+  if (!validateOpenAgentsInferenceOrigin(stored.origin, env).ok) {
     return undefined
   }
 
@@ -868,6 +889,14 @@ export async function fetchOpenAgentsWhoami(
     )
 
   let activeOrigin = hasExplicitEnvOrigin ? envOrigin : auth.origin
+  if (!validateOpenAgentsInferenceOrigin(activeOrigin, env).ok) {
+    const resolved = resolveCanonicalOpenAgentsOrigin(envOrigin)
+    return {
+      loggedIn: false,
+      origin: resolved.canonicalOrigin,
+      ...(resolved.originOverride !== undefined ? { originOverride: resolved.originOverride } : {})
+    }
+  }
   let res = await fetchMe(activeOrigin, auth.accessToken)
 
   if (
@@ -1360,7 +1389,7 @@ export async function logoutOpenAgents(
   const stored = readStoredOpenAgentsAuth(homeDir)
   if (!stored) return false
 
-  if (isAllowedOpenAgentsOrigin(stored.origin)) {
+  if (validateOpenAgentsInferenceOrigin(stored.origin, env).ok) {
     await fetchAuthText(
       `${stored.origin}/api/auth/revoke`,
       {

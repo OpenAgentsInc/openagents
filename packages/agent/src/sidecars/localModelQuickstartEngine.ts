@@ -5,7 +5,6 @@
  * Zero interior `Effect.run*` / `ManagedRuntime.make` escapes, zero process-global
  * mutable state, and zero cloud/third-party host literals.
  */
-import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -15,6 +14,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Ref from "effect/Ref"
+import * as Semaphore from "effect/Semaphore"
 import {
   LocalModelsControlError,
   type LocalHardwareSnapshot,
@@ -45,7 +45,10 @@ import {
   buildBrowsedDownloadArtifacts, buildLocalModelCatalogEffect, buildLocalModelsStatusSnapshot,
   buildLoopbackSidecarUrl, computeFileSha256, computeNetBytesForArtifactsEffect,
   defaultPlanPackArtifacts, defaultPlanQuickstartThreeTierArtifacts, downloadArtifactWithRangeEffect,
-  getPartSizeSync, isFileInstalledSync, loadPersistedLocalModelStateSync,
+  getPartSizeSync, inspectLiveS2RuntimeOnLoopback, isFileInstalledSync,
+  isLocalRuntimeStoppedByUserFence, loadPersistedLocalModelStateSync,
+  readHeavyMetalLockHolderInfo, releaseHeavyMetalLockHolderInfo,
+  resolveLocalRuntimeStopFencePath, scrubLocalModelsSecretMessage,
   searchModelsOperation, searchRepoFilesOperation, sideloadModelOperation,
   toMemoryFitInput, unlinkPsionicPathsOnly, writeAtomicJsonSync, writeLocalModelPrefsSync,
   type CustomRegisteredModel, type PlannedDownloadArtifact, type S2RuntimeStateOverride
@@ -57,6 +60,8 @@ import { ensureZeratulStackReady, stopManagedZealotGateServer } from "./zeratulZ
 
 export {
   TrailingSlopeSpeedWindow, buildLoopbackSidecarUrl,
+  isLocalRuntimeStoppedByUserFence, readHeavyMetalLockHolderInfo,
+  resolveLocalRuntimeStopFencePath, scrubLocalModelsSecretMessage,
   type CustomRegisteredModel, type PlannedDownloadArtifact, type S2RuntimeStateOverride
 }
 
@@ -65,10 +70,19 @@ interface InternalJobRecord {
   artifacts: ReadonlyArray<PlannedDownloadArtifact>
   preferHighQuality: boolean
   pinnedPackRequested: boolean
+  engineCompleted: boolean
+  startStopGeneration: number
   fiber: Fiber.Fiber<void, never> | null
   interruptReason: "pause" | "cancel" | null
   speedWindow: TrailingSlopeSpeedWindow
   networkDownloadedAtStart: number
+}
+
+interface ResumableJobMeta {
+  readonly artifacts: ReadonlyArray<PlannedDownloadArtifact>
+  readonly preferHighQuality: boolean
+  readonly pinnedPackRequested: boolean
+  readonly engineCompleted: boolean
 }
 
 export interface MakeLocalModelQuickstartEngineOptions {
@@ -155,6 +169,9 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
       probeHardware({ homeDir, diskProbePath: modelsRootDir, includeUmaHeadroom: true, ...opts }))
 
   const initialPersisted = loadPersistedLocalModelStateSync(stopFencePath, registryPath)
+  const jobLifecycleMutex = yield* Semaphore.make(1)
+  const resumableJobMeta = new Map<string, ResumableJobMeta>()
+  let s2OverriddenForTest = false
   const stateRef = yield* Ref.make({
     lastReport: null as PsionicHardwareReport | null,
     lastHardware: null as LocalHardwareSnapshot | null,
@@ -204,6 +221,8 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
 
   const emitJobProgress = (snap: LocalModelJobSnapshot): Effect.Effect<void> => {
     if (!options.onJobEvent) return Effect.void
+    const safeError = snap.error ? scrubLocalModelsSecretMessage(snap.error) : null
+    const safeMsg = snap.message !== undefined ? scrubLocalModelsSecretMessage(snap.message) : undefined
     const ev: LocalModelJobProgressEvent = {
       jobId: snap.jobId,
       kind: snap.kind,
@@ -215,8 +234,8 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
       bytesPerSec: snap.bytesPerSec,
       etaSec: snap.etaSec,
       packId: snap.packId,
-      error: snap.error,
-      ...(snap.message !== undefined ? { message: snap.message } : {}),
+      error: safeError,
+      ...(safeMsg !== undefined ? { message: safeMsg } : {}),
       updatedAtMs: snap.updatedAtMs
     }
     return options.onJobEvent(ev)
@@ -330,7 +349,9 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
 
   const getStatus = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.getStatus")(
     function* () {
-      const fenceOnDisk = fs.existsSync(stopFencePath)
+      const fenceOnDisk = yield* Effect.promise(() =>
+        fsp.stat(stopFencePath).then(() => true, () => false)
+      )
       if (fenceOnDisk) {
         yield* Ref.update(stateRef, (s) => (s.stoppedByUser ? s : { ...s, stoppedByUser: true }))
       }
@@ -345,6 +366,18 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
           ...(ext.contested !== undefined ? { s2Contested: ext.contested } : {}),
           ...(ext.holderPid !== undefined ? { s2HolderPid: ext.holderPid } : {}),
           ...(ext.holderCmd !== undefined ? { s2HolderCmd: ext.holderCmd } : {})
+        }))
+      } else if (!s2OverriddenForTest && options.fetchImpl === undefined) {
+        const live = yield* Effect.promise(() => inspectLiveS2RuntimeOnLoopback({ probeHttp: true }))
+        yield* Ref.update(stateRef, (s) => ({
+          ...s,
+          ...(live.running !== undefined ? { s2Running: live.running } : {}),
+          ...(live.loadedModelId !== undefined ? { s2LoadedModelId: live.loadedModelId } : {}),
+          ...(live.vramGiB !== undefined ? { s2VramGiB: live.vramGiB } : {}),
+          ...(live.kvSlotsBusy !== undefined ? { s2KvSlotsBusy: live.kvSlotsBusy } : {}),
+          ...(live.contested !== undefined ? { s2Contested: live.contested } : {}),
+          ...(live.holderPid !== undefined ? { s2HolderPid: live.holderPid } : {}),
+          ...(live.holderCmd !== undefined ? { s2HolderCmd: live.holderCmd } : {})
         }))
       }
       const st = yield* Ref.get(stateRef)
@@ -366,15 +399,35 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
     }
   )
 
-  const archiveFinishedJob = (snap: LocalModelJobSnapshot): Effect.Effect<void> =>
-    Ref.update(stateRef, (st) => ({
-      ...st,
-      activeJob: st.activeJob?.snapshot.jobId === snap.jobId ? null : st.activeJob,
-      recentJobs: [snap, ...st.recentJobs.filter((j) => j.jobId !== snap.jobId)].slice(
-        0,
-        MAX_RECENT_JOBS
+  const archiveFinishedJob = (rec: InternalJobRecord, snap: LocalModelJobSnapshot): Effect.Effect<void> =>
+    Effect.sync(() => {
+      if (snap.resumable) {
+        resumableJobMeta.set(snap.jobId, {
+          artifacts: rec.artifacts,
+          preferHighQuality: rec.preferHighQuality,
+          pinnedPackRequested: rec.pinnedPackRequested,
+          engineCompleted: rec.engineCompleted
+        })
+        while (resumableJobMeta.size > MAX_RECENT_JOBS) {
+          const oldest = resumableJobMeta.keys().next().value
+          if (oldest === undefined) break
+          resumableJobMeta.delete(oldest)
+        }
+      } else {
+        resumableJobMeta.delete(snap.jobId)
+      }
+    }).pipe(
+      Effect.andThen(
+        Ref.update(stateRef, (st) => ({
+          ...st,
+          activeJob: st.activeJob?.snapshot.jobId === snap.jobId ? null : st.activeJob,
+          recentJobs: [snap, ...st.recentJobs.filter((j) => j.jobId !== snap.jobId)].slice(
+            0,
+            MAX_RECENT_JOBS
+          )
+        }))
       )
-    }))
+    )
 
   const runJobFiber = (rec: InternalJobRecord, skipEngineStage: boolean): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -438,6 +491,7 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
           return yield* Effect.fail("insufficient_disk_after_binary_probe")
         }
         rec.artifacts = repricedArtifacts
+        rec.engineCompleted = true
         rec.snapshot = {
           ...rec.snapshot,
           packId: targetPackId,
@@ -528,32 +582,48 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
           reusedBytes,
           percent: 99
         })
-        yield* Effect.promise(() => fsp.unlink(stopFencePath).catch(() => undefined))
-        if (options.bootStackFn) {
-          yield* Effect.tryPromise({
-            try: () => options.bootStackFn!({ activeModelId: rec.snapshot.packId }),
-            catch: (e) => (e instanceof Error ? e.message : String(e))
+        const stBeforeReady = yield* Ref.get(stateRef)
+        const fencePresentBeforeReady = stBeforeReady.stoppedByUser
+          ? yield* Effect.promise(() => fsp.stat(stopFencePath).then(() => true, () => false))
+          : false
+        const stoppedDuringJob =
+          stBeforeReady.stopGeneration !== rec.startStopGeneration || fencePresentBeforeReady
+        if (!stoppedDuringJob) {
+          yield* Effect.promise(() => fsp.unlink(stopFencePath).then(() => true, () => false))
+          if (options.bootStackFn) {
+            yield* Effect.tryPromise({
+              try: () => options.bootStackFn!({ activeModelId: rec.snapshot.packId }),
+              catch: (e) => (e instanceof Error ? e.message : String(e))
+            })
+          } else {
+            yield* Effect.promise(async () => {
+              await ensureZeratulStackReady({ homeDir, autoDownload: false, autoSpawnServer: false })
+              await ensureDragoonStackReady({ homeDir, autoSpawnServer: false })
+            })
+          }
+          yield* Ref.update(stateRef, (st) => {
+            persistRegistrySync(rec.snapshot.packId, st.customModels)
+            return {
+              ...st,
+              stoppedByUser: false,
+              activeModelId: rec.snapshot.packId,
+              s1Running: true,
+              s15Running: true,
+              s2Running: true,
+              // Residency v2: S2 server router ready without eagerly burning idle GPU VRAM
+              s2LoadedModelId: null,
+              s2VramGiB: 0
+            }
           })
         } else {
-          yield* Effect.promise(async () => {
-            await ensureZeratulStackReady({ homeDir, autoDownload: false, autoSpawnServer: false })
-            await ensureDragoonStackReady({ homeDir, autoSpawnServer: false })
+          yield* Ref.update(stateRef, (st) => {
+            persistRegistrySync(rec.snapshot.packId, st.customModels)
+            return {
+              ...st,
+              activeModelId: rec.snapshot.packId
+            }
           })
         }
-        yield* Ref.update(stateRef, (st) => {
-          persistRegistrySync(rec.snapshot.packId, st.customModels)
-          return {
-            ...st,
-            stoppedByUser: false,
-            activeModelId: rec.snapshot.packId,
-            s1Running: true,
-            s15Running: true,
-            s2Running: true,
-            // Residency v2: S2 server router ready without eagerly burning idle GPU VRAM
-            s2LoadedModelId: null,
-            s2VramGiB: 0
-          }
-        })
         yield* writeLocalPrefsEffect({
           mode: "local",
           provider: "local-zeratul",
@@ -600,7 +670,7 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
         resumable: false
       }
       rec.snapshot = completedSnap
-      yield* archiveFinishedJob(completedSnap)
+      yield* archiveFinishedJob(rec, completedSnap)
       yield* emitJobProgress(completedSnap)
       yield* emitSetupUpdated()
     }).pipe(
@@ -608,7 +678,8 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
         Effect.gen(function* () {
           const failAt = yield* Clock.currentTimeMillis
           rec.speedWindow.reset()
-          const msg = typeof errMessage === "string" ? errMessage : String(errMessage)
+          const rawMsg = typeof errMessage === "string" ? errMessage : String(errMessage)
+          const msg = scrubLocalModelsSecretMessage(rawMsg)
           const failedSnap: LocalModelJobSnapshot = {
             ...rec.snapshot,
             stage: "failed",
@@ -620,7 +691,7 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
             resumable: true
           }
           rec.snapshot = failedSnap
-          yield* archiveFinishedJob(failedSnap)
+          yield* archiveFinishedJob(rec, failedSnap)
           yield* emitJobProgress(failedSnap)
         })
       )
@@ -676,12 +747,22 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
         artifacts: input.artifacts,
         preferHighQuality: input.preferHighQuality,
         pinnedPackRequested: input.pinnedPackRequested,
+        engineCompleted: input.kind !== "quickstart",
+        startStopGeneration: st.stopGeneration,
         fiber: null,
         interruptReason: null,
         speedWindow: new TrailingSlopeSpeedWindow(),
         networkDownloadedAtStart: 0
       }
-      return [rec, { ...st, jobSeq: seq, activeJob: rec }] as const
+      return [
+        rec,
+        {
+          ...st,
+          jobSeq: seq,
+          activeJob: rec,
+          ...(input.kind === "quickstart" ? { stoppedByUser: false } : {})
+        }
+      ] as const
     })
 
     if (!claimed) {
@@ -698,207 +779,240 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
   })
 
   const startQuickstart = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.startQuickstart")(
-    function* (request: LocalModelQuickstartRequest) {
-      const existing = yield* Ref.get(stateRef)
-      if (existing.activeJob !== null) {
-        return yield* failControl(
-          "quickstart_in_progress",
-          "Quickstart or model download is already in progress.",
-          409
-        )
-      }
-      const { report, snap } = yield* refreshHardwareInternal()
-      if (!request.packId && snap.hardwareTier === "cloud-only") {
-        return yield* failControl("unsupported_hardware", snap.deviceSummary, 400)
-      }
-      const targetPackId =
-        request.packId ??
-        (snap.hardwareTier === "compact-only" ? INKLING_2_MINI_MODEL_PACK.id : PQ4A_MODEL_PACK.id)
-      const artifacts = planArtifacts({
-        kind: "quickstart",
-        packId: targetPackId,
-        report,
-        hardware: snap,
-        preferHighQuality: request.preferHighQuality === true
-      })
-      return yield* launchPlannedJob({
-        kind: "quickstart",
-        packId: targetPackId,
-        artifacts,
-        preferHighQuality: request.preferHighQuality === true,
-        pinnedPackRequested: request.packId !== undefined,
-        freeDiskBytes: snap.freeDiskBytes
-      })
-    }
+    (request: LocalModelQuickstartRequest) =>
+      jobLifecycleMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const existing = yield* Ref.get(stateRef)
+          if (existing.activeJob !== null) {
+            return yield* failControl(
+              "quickstart_in_progress",
+              "Quickstart or model download is already in progress.",
+              409
+            )
+          }
+          yield* Effect.promise(() => fsp.unlink(stopFencePath).catch(() => undefined))
+          const { report, snap } = yield* refreshHardwareInternal()
+          if (!request.packId && snap.hardwareTier === "cloud-only") {
+            return yield* failControl("unsupported_hardware", snap.deviceSummary, 400)
+          }
+          const targetPackId =
+            request.packId ??
+            (snap.hardwareTier === "compact-only" ? INKLING_2_MINI_MODEL_PACK.id : PQ4A_MODEL_PACK.id)
+          const artifacts = planArtifacts({
+            kind: "quickstart",
+            packId: targetPackId,
+            report,
+            hardware: snap,
+            preferHighQuality: request.preferHighQuality === true
+          })
+          return yield* launchPlannedJob({
+            kind: "quickstart",
+            packId: targetPackId,
+            artifacts,
+            preferHighQuality: request.preferHighQuality === true,
+            pinnedPackRequested: request.packId !== undefined,
+            freeDiskBytes: snap.freeDiskBytes
+          })
+        })
+      )
   )
 
   const startPackDownload = Effect.fn(
     "PsionicSidecars.LocalModelQuickstartEngine.startPackDownload"
-  )(function* (request: LocalModelDownloadRequest) {
-    const pack = getLocalModelPack(request.packId)
-    if (!pack) {
-      return yield* failControl("unknown_pack", `Unknown local model pack: ${request.packId}`, 404)
-    }
-    const { report, snap } = yield* refreshHardwareInternal()
-    const artifacts = planArtifacts({
-      kind: "pack",
-      packId: pack.id,
-      report,
-      hardware: snap,
-      preferHighQuality: request.preferHighQuality === true
-    })
-    return yield* launchPlannedJob({
-      kind: "pack",
-      packId: pack.id,
-      artifacts,
-      preferHighQuality: request.preferHighQuality === true,
-      pinnedPackRequested: true,
-      freeDiskBytes: snap.freeDiskBytes
-    })
-  })
+  )((request: LocalModelDownloadRequest) =>
+    jobLifecycleMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const pack = getLocalModelPack(request.packId)
+        if (!pack) {
+          return yield* failControl("unknown_pack", `Unknown local model pack: ${request.packId}`, 404)
+        }
+        const { report, snap } = yield* refreshHardwareInternal()
+        const artifacts = planArtifacts({
+          kind: "pack",
+          packId: pack.id,
+          report,
+          hardware: snap,
+          preferHighQuality: request.preferHighQuality === true
+        })
+        return yield* launchPlannedJob({
+          kind: "pack",
+          packId: pack.id,
+          artifacts,
+          preferHighQuality: request.preferHighQuality === true,
+          pinnedPackRequested: true,
+          freeDiskBytes: snap.freeDiskBytes
+        })
+      })
+    )
+  )
 
   const pauseJob = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.pauseJob")(
-    function* (jobId?: string | undefined) {
-      const st = yield* Ref.get(stateRef)
-      const rec = st.activeJob
-      if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
-        return yield* failControl(
-          "job_not_found",
-          `No active local model job${jobId ? ` (${jobId})` : ""} to pause.`,
-          404
-        )
-      }
-      if (rec.snapshot.stage === "paused") {
-        return rec.snapshot
-      }
-      rec.interruptReason = "pause"
-      if (rec.fiber) {
-        yield* Fiber.interrupt(rec.fiber).pipe(Effect.ignore)
-        rec.fiber = null
-      }
-      rec.speedWindow.reset()
-      const nowMs = yield* Clock.currentTimeMillis
-      let savedBytes = 0
-      for (const art of rec.artifacts) {
-        if (isFileInstalledSync(art.destPath, art.expectedBytes)) {
-          savedBytes += art.expectedBytes
-        } else {
-          savedBytes += Math.min(art.expectedBytes, getPartSizeSync(art.destPath))
-        }
-      }
-      const pausedSnap: LocalModelJobSnapshot = {
-        ...rec.snapshot,
-        stage: "paused",
-        downloadedBytes: Math.max(rec.snapshot.downloadedBytes, savedBytes),
-        bytesPerSec: null,
-        etaSec: null,
-        updatedAtMs: nowMs,
-        resumable: true
-      }
-      rec.snapshot = pausedSnap
-      yield* emitJobProgress(pausedSnap)
-      return pausedSnap
-    }
+    (jobId?: string | undefined) =>
+      jobLifecycleMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const st = yield* Ref.get(stateRef)
+          const rec = st.activeJob
+          if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
+            return yield* failControl(
+              "job_not_found",
+              `No active local model job${jobId ? ` (${jobId})` : ""} to pause.`,
+              404
+            )
+          }
+          if (rec.snapshot.stage === "paused") {
+            return rec.snapshot
+          }
+          rec.interruptReason = "pause"
+          if (rec.fiber) {
+            yield* Fiber.interrupt(rec.fiber).pipe(Effect.ignore)
+            rec.fiber = null
+          }
+          rec.speedWindow.reset()
+          const nowMs = yield* Clock.currentTimeMillis
+          let savedBytes = 0
+          for (const art of rec.artifacts) {
+            if (isFileInstalledSync(art.destPath, art.expectedBytes)) {
+              savedBytes += art.expectedBytes
+            } else {
+              savedBytes += Math.min(art.expectedBytes, getPartSizeSync(art.destPath))
+            }
+          }
+          const pausedSnap: LocalModelJobSnapshot = {
+            ...rec.snapshot,
+            stage: "paused",
+            downloadedBytes: Math.max(rec.snapshot.downloadedBytes, savedBytes),
+            bytesPerSec: null,
+            etaSec: null,
+            updatedAtMs: nowMs,
+            resumable: true
+          }
+          rec.snapshot = pausedSnap
+          yield* emitJobProgress(pausedSnap)
+          return pausedSnap
+        })
+      )
   )
 
   const resumeJob = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.resumeJob")(
-    function* (jobId?: string | undefined) {
-      const st = yield* Ref.get(stateRef)
-      let rec = st.activeJob
-      if (!rec) {
-        const recent = st.recentJobs.find(
-          (j) => j.resumable && (!jobId || j.jobId === jobId)
-        )
-        if (recent) {
-          const { report, snap } = yield* refreshHardwareInternal()
-          const artifacts = planArtifacts({
-            kind: recent.kind,
-            packId: recent.packId,
-            report,
-            hardware: snap,
-            preferHighQuality: false
-          })
-          rec = {
-            snapshot: recent,
-            artifacts,
-            preferHighQuality: false,
-            pinnedPackRequested: true,
-            fiber: null,
-            interruptReason: null,
-            speedWindow: new TrailingSlopeSpeedWindow(),
-            networkDownloadedAtStart: 0
+    (jobId?: string | undefined) =>
+      jobLifecycleMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const st = yield* Ref.get(stateRef)
+          let rec = st.activeJob
+          if (!rec) {
+            const recent = st.recentJobs.find(
+              (j) => j.resumable && (!jobId || j.jobId === jobId)
+            )
+            if (recent) {
+              const savedMeta = resumableJobMeta.get(recent.jobId)
+              let plannedArtifacts: ReadonlyArray<PlannedDownloadArtifact>
+              if (savedMeta) {
+                plannedArtifacts = savedMeta.artifacts
+              } else {
+                const { report, snap } = yield* refreshHardwareInternal()
+                plannedArtifacts = planArtifacts({
+                  kind: recent.kind,
+                  packId: recent.packId,
+                  report,
+                  hardware: snap,
+                  preferHighQuality: false
+                })
+              }
+              rec = {
+                snapshot: recent,
+                artifacts: plannedArtifacts,
+                preferHighQuality: savedMeta?.preferHighQuality ?? false,
+                pinnedPackRequested: savedMeta?.pinnedPackRequested ?? true,
+                engineCompleted: savedMeta?.engineCompleted ?? (recent.kind !== "quickstart"),
+                startStopGeneration: st.stopGeneration,
+                fiber: null,
+                interruptReason: null,
+                speedWindow: new TrailingSlopeSpeedWindow(),
+                networkDownloadedAtStart: 0
+              }
+              resumableJobMeta.delete(recent.jobId)
+              yield* Ref.update(stateRef, (cur) => ({
+                ...cur,
+                activeJob: rec,
+                recentJobs: cur.recentJobs.filter((j) => j.jobId !== recent.jobId)
+              }))
+            }
           }
-          yield* Ref.update(stateRef, (cur) => ({
-            ...cur,
-            activeJob: rec,
-            recentJobs: cur.recentJobs.filter((j) => j.jobId !== recent.jobId)
-          }))
-        }
-      }
-      if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
-        return yield* failControl(
-          "job_not_found",
-          `No resumable local model job${jobId ? ` (${jobId})` : ""} found.`,
-          404
-        )
-      }
-      if (rec.snapshot.stage !== "paused" && rec.snapshot.stage !== "failed") {
-        return rec.snapshot
-      }
-      rec.interruptReason = null
-      rec.speedWindow.reset()
-      const nowMs = yield* Clock.currentTimeMillis
-      rec.snapshot = {
-        ...rec.snapshot,
-        stage: "models",
-        bytesPerSec: null,
-        etaSec: null,
-        error: null,
-        updatedAtMs: nowMs,
-        finishedAtMs: null,
-        resumable: true
-      }
-      const fiber = yield* Effect.forkIn(runJobFiber(rec, true), engineScope)
-      rec.fiber = fiber
-      return rec.snapshot
-    }
+          if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
+            return yield* failControl(
+              "job_not_found",
+              `No resumable local model job${jobId ? ` (${jobId})` : ""} found.`,
+              404
+            )
+          }
+          if (rec.snapshot.stage !== "paused" && rec.snapshot.stage !== "failed") {
+            return rec.snapshot
+          }
+          const skipEngineStage = rec.snapshot.kind !== "quickstart" || rec.engineCompleted
+          const curSt = yield* Ref.get(stateRef)
+          rec.startStopGeneration = curSt.stopGeneration
+          if (rec.snapshot.kind === "quickstart") {
+            yield* Effect.promise(() => fsp.unlink(stopFencePath).catch(() => undefined))
+            yield* Ref.update(stateRef, (s) => ({ ...s, stoppedByUser: false }))
+          }
+          rec.interruptReason = null
+          rec.speedWindow.reset()
+          const nowMs = yield* Clock.currentTimeMillis
+          rec.snapshot = {
+            ...rec.snapshot,
+            stage: skipEngineStage ? "models" : "engine",
+            bytesPerSec: null,
+            etaSec: null,
+            error: null,
+            updatedAtMs: nowMs,
+            finishedAtMs: null,
+            resumable: true
+          }
+          const fiber = yield* Effect.forkIn(runJobFiber(rec, skipEngineStage), engineScope)
+          rec.fiber = fiber
+          return rec.snapshot
+        })
+      )
   )
 
   const cancelJob = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.cancelJob")(
-    function* (jobId?: string | undefined) {
-      const st = yield* Ref.get(stateRef)
-      const rec = st.activeJob
-      if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
-        return yield* failControl(
-          "job_not_found",
-          `No active local model job${jobId ? ` (${jobId})` : ""} to cancel.`,
-          404
-        )
-      }
-      rec.interruptReason = "cancel"
-      if (rec.fiber) {
-        yield* Fiber.interrupt(rec.fiber).pipe(Effect.ignore)
-        rec.fiber = null
-      }
-      rec.speedWindow.reset()
-      for (const art of rec.artifacts) {
-        yield* Effect.promise(() => fsp.unlink(`${art.destPath}.part`).catch(() => undefined))
-      }
-      const nowMs = yield* Clock.currentTimeMillis
-      const cancelledSnap: LocalModelJobSnapshot = {
-        ...rec.snapshot,
-        stage: "cancelled",
-        bytesPerSec: null,
-        etaSec: null,
-        updatedAtMs: nowMs,
-        finishedAtMs: nowMs,
-        resumable: false
-      }
-      rec.snapshot = cancelledSnap
-      yield* archiveFinishedJob(cancelledSnap)
-      yield* emitJobProgress(cancelledSnap)
-      return cancelledSnap
-    }
+    (jobId?: string | undefined) =>
+      jobLifecycleMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const st = yield* Ref.get(stateRef)
+          const rec = st.activeJob
+          if (!rec || (jobId && rec.snapshot.jobId !== jobId)) {
+            return yield* failControl(
+              "job_not_found",
+              `No active local model job${jobId ? ` (${jobId})` : ""} to cancel.`,
+              404
+            )
+          }
+          rec.interruptReason = "cancel"
+          if (rec.fiber) {
+            yield* Fiber.interrupt(rec.fiber).pipe(Effect.ignore)
+            rec.fiber = null
+          }
+          rec.speedWindow.reset()
+          for (const art of rec.artifacts) {
+            yield* Effect.promise(() => fsp.unlink(`${art.destPath}.part`).catch(() => undefined))
+          }
+          const nowMs = yield* Clock.currentTimeMillis
+          const cancelledSnap: LocalModelJobSnapshot = {
+            ...rec.snapshot,
+            stage: "cancelled",
+            bytesPerSec: null,
+            etaSec: null,
+            updatedAtMs: nowMs,
+            finishedAtMs: nowMs,
+            resumable: false
+          }
+          rec.snapshot = cancelledSnap
+          yield* archiveFinishedJob(rec, cancelledSnap)
+          yield* emitJobProgress(cancelledSnap)
+          return cancelledSnap
+        })
+      )
   )
 
   const activateModel = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.activateModel")(
@@ -1035,10 +1149,12 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
           catch: (e) =>
             new LocalModelsControlError({
               code: "resolve_contention_failed",
-              message: e instanceof Error ? e.message : String(e),
+              message: scrubLocalModelsSecretMessage(e instanceof Error ? e.message : String(e)),
               status: 500
             })
         })
+      } else if (!s2OverriddenForTest) {
+        yield* Effect.promise(() => releaseHeavyMetalLockHolderInfo(cur.s2HolderPid))
       }
       yield* Ref.update(stateRef, (st) => ({
         ...st,
@@ -1090,23 +1206,39 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
   )
 
   const downloadBrowsed = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.downloadBrowsed")(
-    function* (request: LocalModelDownloadBrowsedRequest) {
-      const repoFiles = yield* searchRepoFiles(request.repoId)
-      const { browsedId, artifacts } = buildBrowsedDownloadArtifacts({
-        request,
-        repoFiles,
-        modelsRootDir
-      })
-      const { snap } = yield* refreshHardwareInternal()
-      return yield* launchPlannedJob({
-        kind: "browsed",
-        packId: browsedId,
-        artifacts,
-        preferHighQuality: false,
-        pinnedPackRequested: true,
-        freeDiskBytes: snap.freeDiskBytes
-      })
-    }
+    (request: LocalModelDownloadBrowsedRequest) =>
+      jobLifecycleMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const repoFiles = yield* searchRepoFiles(request.repoId)
+          const { browsedId, artifacts } = yield* Effect.try({
+            try: () =>
+              buildBrowsedDownloadArtifacts({
+                request,
+                repoFiles,
+                modelsRootDir
+              }),
+            catch: (e) =>
+              e instanceof LocalModelsControlError
+                ? e
+                : new LocalModelsControlError({
+                    code: "invalid_file_name",
+                    message: scrubLocalModelsSecretMessage(
+                      e instanceof Error ? e.message : String(e)
+                    ),
+                    status: 400
+                  })
+          })
+          const { snap } = yield* refreshHardwareInternal()
+          return yield* launchPlannedJob({
+            kind: "browsed",
+            packId: browsedId,
+            artifacts,
+            preferHighQuality: false,
+            pinnedPackRequested: true,
+            freeDiskBytes: snap.freeDiskBytes
+          })
+        })
+      )
   )
 
   const deleteModel = Effect.fn("PsionicSidecars.LocalModelQuickstartEngine.deleteModel")(
@@ -1191,16 +1323,22 @@ export const makeLocalModelQuickstartEngine = Effect.fn(
     downloadBrowsed,
     deleteModel,
     setS2RuntimeStateForTest: (patch) =>
-      Ref.update(stateRef, (st) => ({
-        ...st,
-        ...(patch.running !== undefined ? { s2Running: patch.running } : {}),
-        ...(patch.loadedModelId !== undefined ? { s2LoadedModelId: patch.loadedModelId } : {}),
-        ...(patch.vramGiB !== undefined ? { s2VramGiB: patch.vramGiB } : {}),
-        ...(patch.kvSlotsBusy !== undefined ? { s2KvSlotsBusy: patch.kvSlotsBusy } : {}),
-        ...(patch.contested !== undefined ? { s2Contested: patch.contested } : {}),
-        ...(patch.holderPid !== undefined ? { s2HolderPid: patch.holderPid } : {}),
-        ...(patch.holderCmd !== undefined ? { s2HolderCmd: patch.holderCmd } : {})
-      }))
+      Effect.sync(() => {
+        s2OverriddenForTest = true
+      }).pipe(
+        Effect.andThen(
+          Ref.update(stateRef, (st) => ({
+            ...st,
+            ...(patch.running !== undefined ? { s2Running: patch.running } : {}),
+            ...(patch.loadedModelId !== undefined ? { s2LoadedModelId: patch.loadedModelId } : {}),
+            ...(patch.vramGiB !== undefined ? { s2VramGiB: patch.vramGiB } : {}),
+            ...(patch.kvSlotsBusy !== undefined ? { s2KvSlotsBusy: patch.kvSlotsBusy } : {}),
+            ...(patch.contested !== undefined ? { s2Contested: patch.contested } : {}),
+            ...(patch.holderPid !== undefined ? { s2HolderPid: patch.holderPid } : {}),
+            ...(patch.holderCmd !== undefined ? { s2HolderCmd: patch.holderCmd } : {})
+          }))
+        )
+      )
   })
 })
 

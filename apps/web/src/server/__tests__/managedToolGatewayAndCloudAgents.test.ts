@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto"
 import { verifyCapabilityReceiptJcs } from "@openagentsinc/agent/clearing/capabilityReceipt.ts"
+import { buildUnifiedUpstreamRoyaltyNodes } from "@openagentsinc/agent/clearing/pluginRoyaltyDag.ts"
 import {
   COALESCE_HEADER,
   COALESCE_PAGE_SCRIPT_ID,
@@ -16,12 +18,22 @@ import {
 import { Effect, Layer, Option } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { describe, expect, it } from "vitest"
+import {
+  DEFAULT_PLUGIN_CONSOLE_PROPS,
+  reducePluginConsoleState
+} from "../../client/pages/PluginConsolePage.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { CloudMirrorStore } from "../CloudMirrorStore.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { EnvironmentStore } from "../EnvironmentStore.ts"
 import { ExplorerLedgerService } from "../explorer/ExplorerLedgerService.ts"
-import { ManagedPolicy } from "../ManagedPolicy.ts"
+import { ProviderRejectedPrompt } from "../ImageGenerationService.ts"
+import {
+  ManagedPolicy,
+  ManagedPolicyError,
+  loadManagedPolicyFromEnv,
+  validateManagedPolicyDocument
+} from "../ManagedPolicy.ts"
 import { CloudAgentRoutes } from "../routes/cloudAgentRoutes.ts"
 import {
   ManagedToolGatewayRoutes,
@@ -31,10 +43,13 @@ import {
   PluginClearingRoutes,
   PluginClearingService
 } from "../routes/pluginClearingRoutes.ts"
+import { WorkerBackend, isPsionicBackgroundNoWakeHeader } from "../SandboxBridge.ts"
 import {
   CloudAgentService,
-  RFC8693_TOKEN_EXCHANGE_GRANT_TYPE
+  RFC8693_TOKEN_EXCHANGE_GRANT_TYPE,
+  verifyHostScopedAudienceToken
 } from "../sandboxCloudAgents.ts"
+import { UrlReaderError, UrlReaderService } from "../UrlReaderService.ts"
 
 const HEX = (byte: string): string => byte.repeat(32)
 
@@ -103,6 +118,9 @@ const makePassingEvalReceipt = (opts: {
 
 const makeTestApp = async (opts?: {
   readonly fastSearchLimitPerMin?: number | undefined
+  readonly allowTestSimulateOutcome?: boolean | undefined
+  readonly realBitcoinMoved?: boolean | undefined
+  readonly useRealSandboxShell?: boolean | undefined
 }) => {
   const explorerLedger = ExplorerLedgerService.makeMemory()
   const creditLedger = CreditLedgerService.makeMemory({
@@ -131,18 +149,20 @@ const makeTestApp = async (opts?: {
   )
 
   let sparkCommitSeq = 0
+  const moveRealBtc = opts?.realBitcoinMoved ?? true
   const clearing = PluginClearingService.makeMemory({
     creditLedger,
     explorerLedger,
+    allowTestSimulateOutcome: opts?.allowTestSimulateOutcome ?? false,
     nowSeconds: () => 1_798_000_100,
     settlementDriver: {
       settleAuthorPayout: () => {
         sparkCommitSeq += 1
         const hexSuffix = sparkCommitSeq.toString(16).padStart(8, "0")
         return {
-          realBitcoinMoved: true,
+          realBitcoinMoved: moveRealBtc,
           settledAt: 1_798_000_105,
-          settlementCommitment: `${"f1".repeat(28)}${hexSuffix}`
+          settlementCommitment: moveRealBtc ? `${"f1".repeat(28)}${hexSuffix}` : ""
         }
       }
     }
@@ -151,17 +171,21 @@ const makeTestApp = async (opts?: {
   const gateway = ManagedToolGatewayService.makeMemory({
     creditLedger,
     fastSearchLimitPerMin: opts?.fastSearchLimitPerMin ?? 3,
-    sandboxRunner: ({ command, cwd, sanitizedEnv, connectorHandles }) =>
-      Effect.succeed({
-        exitCode: 0,
-        stdout:
-          command === "pwd"
-            ? `${cwd}\n`
-            : command.startsWith("echo ")
-              ? `${command.slice(5)}\n`
-              : `handles=${connectorHandles.join(",")};home=${sanitizedEnv["HOME"] ?? ""}\n`,
-        stderr: ""
-      })
+    ...(opts?.useRealSandboxShell
+      ? {}
+      : {
+          sandboxRunner: ({ command, cwd, sanitizedEnv, connectorHandles }) =>
+            Effect.succeed({
+              exitCode: 0,
+              stdout:
+                command === "pwd"
+                  ? `${cwd}\n`
+                  : command.startsWith("echo ")
+                    ? `${command.slice(5)}\n`
+                    : `handles=${connectorHandles.join(",")};home=${sanitizedEnv["HOME"] ?? ""}\n`,
+              stderr: ""
+            })
+        })
   })
 
   const cloudAgents = CloudAgentService.makeMemory({
@@ -236,7 +260,7 @@ const makeTestApp = async (opts?: {
 
 describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, Cloud Agents & Policy", () => {
   it("rejects unverified plugins and clears 3-hop + ZCT1 + ATIF kind:3198 plugin royalties with 0 msat loss, whole-sat sweep, and 100% failed_before_answer hold release", async () => {
-    const app = await makeTestApp()
+    const app = await makeTestApp({ allowTestSimulateOutcome: true })
     try {
       await Effect.runPromise(
         app.creditLedger.grantCredits!({
@@ -875,7 +899,8 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
         })
       )
 
-      // 4. Cron gateCommand pre-check: non-zero gate skips LLM (0 tokens, $0); zero gate runs LLM; handoff pauses triggers
+      // 4. Cron gateCommand pre-check: non-zero shell exit skips LLM (0 tokens, $0); zero shell exit runs LLM & debits credits; handoff pauses triggers
+      const balBeforeCron = (await Effect.runPromise(app.creditLedger.getAccountSummary("ultra_owner"))).balanceUsdMicros
       const skipRoutineRes = await app.handler(
         new Request(`http://localhost/api/v1/cloud-agents/${agentA.id}/triggers`, {
           method: "POST",
@@ -884,7 +909,7 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
             routineId: "rt_skip",
             name: "No-op CI Check",
             cron: "*/15 * * * *",
-            gateCommand: "git diff --quiet && exit 1 --skip",
+            gateCommand: "sh -c 'exit 7'",
             prompt: "Fix failing CI"
           })
         })
@@ -899,8 +924,9 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
         })
       )
       expect(skipTick.status).toBe(200)
-      const skipOutcome = (await skipTick.json()) as { readonly outcome: string; readonly llmWoken: boolean; readonly llmTokensUsed: number; readonly billedUsdMicros: number }
+      const skipOutcome = (await skipTick.json()) as { readonly outcome: string; readonly gateExitCode: number; readonly llmWoken: boolean; readonly llmTokensUsed: number; readonly billedUsdMicros: number }
       expect(skipOutcome.outcome).toBe("gate_skipped")
+      expect(skipOutcome.gateExitCode).toBe(7)
       expect(skipOutcome.llmWoken).toBe(false)
       expect(skipOutcome.llmTokensUsed).toBe(0)
       expect(skipOutcome.billedUsdMicros).toBe(0)
@@ -913,7 +939,7 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
             routineId: "rt_run",
             name: "Active PR Triage",
             cron: "0 * * * *",
-            gateCommand: "echo changes_detected",
+            gateCommand: "printf 'changes_detected --skip'",
             prompt: "Triage new PRs"
           })
         })
@@ -928,9 +954,13 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
         })
       )
       expect(runTick.status).toBe(200)
-      const runOutcome = (await runTick.json()) as { readonly outcome: string; readonly llmWoken: boolean }
+      const runOutcome = (await runTick.json()) as { readonly outcome: string; readonly llmWoken: boolean; readonly billedUsdMicros: number; readonly gateStdout: string }
       expect(runOutcome.outcome).toBe("executed_llm")
       expect(runOutcome.llmWoken).toBe(true)
+      expect(runOutcome.gateStdout).toContain("changes_detected --skip")
+      expect(runOutcome.billedUsdMicros).toBeGreaterThanOrEqual(1_000)
+      const balAfterCron = (await Effect.runPromise(app.creditLedger.getAccountSummary("ultra_owner"))).balanceUsdMicros
+      expect(balAfterCron).toBe(balBeforeCron - runOutcome.billedUsdMicros)
 
       // Handoff cloud_to_local checkpoints OA3E v3 + git diff patch and pauses cloud cron triggers
       const handoffRes = await app.handler(
@@ -1049,6 +1079,494 @@ describe("Issue #15124 (M2) — Managed Tool Gateway, Verified Plugin Clearing, 
       const poisonBody = (await poisonRes.json()) as { readonly code: string; readonly failClosedValue: unknown }
       expect(poisonBody.code).toBe("policy_poison_pill")
       expect(poisonBody.failClosedValue).toBe("lockdown_compromised_fleet")
+    } finally {
+      await app.dispose()
+    }
+  })
+
+  it("blocks $0-balance callers, unbound/replayed X402 preimages, unverified /explorer sweeps, invalid pricing, and >48-char ATIF collisions (Rev4 #1/#2, Chal1 BUG-1/BUG-9a/b)", async () => {
+    const app = await makeTestApp({ allowTestSimulateOutcome: false, realBitcoinMoved: false })
+    try {
+      const pluginId = "openagents/tiny-check"
+      const releaseDigest = HEX("c9")
+      const receipts = [
+        makePassingEvalReceipt({ pluginId, releaseDigest, trainerHexByte: "11", suiteHexByte: "c1", eventHexByte: "e1" }),
+        makePassingEvalReceipt({ pluginId, releaseDigest, trainerHexByte: "22", suiteHexByte: "c2", eventHexByte: "e2" }),
+        makePassingEvalReceipt({ pluginId, releaseDigest, trainerHexByte: "33", suiteHexByte: "c1", eventHexByte: "e3" })
+      ]
+
+      // 1. Invalid / empty pricing object is rejected at registration
+      const badPricingRes = await app.handler(
+        new Request("http://localhost/api/v1/plugins/clearing/register", {
+          method: "POST",
+          headers: { authorization: "Bearer tok_author", "content-type": "application/json" },
+          body: JSON.stringify({
+            pluginId,
+            displayName: "Tiny Check",
+            summary: "Tiny msat check.",
+            authorPubkey: HEX("aa"),
+            releaseDigest,
+            pricing: {},
+            evalReceipts: receipts
+          })
+        })
+      )
+      expect(badPricingRes.status).toBeGreaterThanOrEqual(400)
+
+      // 2. Register tiny 5-msat (platform_msat === 0) plugin with $0.001 USD price (`Chal1 BUG-9b`)
+      const regRes = await app.handler(
+        new Request("http://localhost/api/v1/plugins/clearing/register", {
+          method: "POST",
+          headers: { authorization: "Bearer tok_author", "content-type": "application/json" },
+          body: JSON.stringify({
+            pluginId,
+            displayName: "Tiny Check",
+            summary: "Tiny 5-msat check.",
+            authorPubkey: HEX("aa"),
+            releaseDigest,
+            artifactKind: "class_e_module_stack",
+            pricing: {
+              mode: "per_call",
+              priceUsdMicros: 15_000,
+              priceMsat: 5,
+              authorShareBps: 7_000,
+              depShareBps: 2_000,
+              platformShareBps: 1_000
+            },
+            evalReceipts: receipts
+          })
+        })
+      )
+      expect(regRes.status).toBe(201)
+
+      // 3. $0-balance caller + untrusted HTTP simulateOutcome: "refunded" MUST fail 402 with 0 minted credits!
+      const zeroCallerRes = await app.handler(
+        new Request(`http://localhost/api/v1/tools/cap/${pluginId}`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok_broke_attacker", "content-type": "application/json" },
+          body: JSON.stringify({ payload: { probe: 1 }, simulateOutcome: "refunded" })
+        })
+      )
+      expect(zeroCallerRes.status).toBe(402)
+      const attackerSummary = await Effect.runPromise(
+        app.creditLedger.getAccountSummary("broke_attacker")
+      )
+      expect(attackerSummary.balanceUsdMicros).toBe(0)
+
+      // 4. Arbitrary client-chosen 64-hex NIP-X402 preimage (never issued by server) MUST fail 402!
+      const forgedPreimage = "ab".repeat(32)
+      const forgedX402Res = await app.handler(
+        new Request(`http://localhost/api/v1/tools/cap/${pluginId}`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer tok_x402_caller",
+            "x-payment-preimage": forgedPreimage,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ payload: { probe: 2 } })
+        })
+      )
+      expect(forgedX402Res.status).toBe(402)
+
+      // 5. Server-issued settled X402 challenge succeeds once (200) and rejects single-use replay (409)!
+      const validPreimage = "cd".repeat(32)
+      const validPaymentHash = createHash("sha256").update(Buffer.from(validPreimage, "hex")).digest("hex")
+      app.clearing.registerSettledX402Challenge!({
+        paymentHash: validPaymentHash,
+        pluginId,
+        releaseDigest,
+        quotedMsat: 5,
+        settled: true
+      })
+      const x402Ok = await app.handler(
+        new Request(`http://localhost/api/v1/tools/cap/${pluginId}`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer tok_x402_caller",
+            "x-payment-preimage": validPreimage,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ payload: { probe: 3 } })
+        })
+      )
+      expect(x402Ok.status).toBe(200)
+
+      const x402Replay = await app.handler(
+        new Request(`http://localhost/api/v1/tools/cap/${pluginId}`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer tok_x402_caller",
+            "x-payment-preimage": validPreimage,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ payload: { probe: 3 } })
+        })
+      )
+      expect(x402Replay.status).toBe(409)
+
+      // 6. Funded USD credit call on 5-msat plugin conserves debitedUsdMicros when platform_msat === 0,
+      //    and skips `/explorer` sweep when settlementDriver reports realBitcoinMoved: false!
+      await Effect.runPromise(
+        app.creditLedger.grantCredits!({
+          accountId: "honest_buyer",
+          grantId: "g_honest_1",
+          amountMicros: 100_000,
+          expiresAtMs: 0,
+          bucket: "payg"
+        })
+      )
+      const fundedTiny = await app.handler(
+        new Request(`http://localhost/api/v1/tools/cap/${pluginId}`, {
+          method: "POST",
+          headers: { authorization: "Bearer tok_honest_buyer", "content-type": "application/json" },
+          body: JSON.stringify({ payload: { probe: 4 } })
+        })
+      )
+      expect(fundedTiny.status).toBe(200)
+      const explorerRows = await Effect.runPromise(app.explorerLedger.listTransactions({ limit: 50 }))
+      const splitRow = explorerRows.items.find((t) => t.txKind === "capability_x402_split")
+      expect(splitRow?.conservationVerified).toBe(true)
+      expect(explorerRows.items.some((t) => t.txKind === "author_royalty_sweep")).toBe(false)
+
+      // 7. >48-char ATIF trajectoryIds sharing a 48-char prefix produce distinct nodeIds (`Chal1 BUG-9a`)
+      const sharedPrefix = "trajectory_enterprise_monorepo_refactor_2026_12_28_batch_"
+      const nodes = buildUnifiedUpstreamRoyaltyNodes({
+        atifLineages: [
+          {
+            schema: NIP_ATIF_V1_SCHEMA,
+            kind: NIP_ATIF_LINEAGE_KIND,
+            eventId: HEX("91"),
+            pubkey: HEX("aa"),
+            created_at: 1_798_000_010,
+            trajectoryId: `${sharedPrefix}alpha_seller_one`,
+            atifVersion: "ATIF-v2.0",
+            artifactDigest: HEX("71"),
+            stepsDigest: HEX("72"),
+            contributorPubkey: HEX("c1"),
+            doNotCaptureStripped: true,
+            secretsScrubbed: true,
+            pathsAnonymized: true,
+            distilledPluginId: pluginId,
+            distilledReleaseDigest: releaseDigest,
+            derivation: null
+          },
+          {
+            schema: NIP_ATIF_V1_SCHEMA,
+            kind: NIP_ATIF_LINEAGE_KIND,
+            eventId: HEX("92"),
+            pubkey: HEX("aa"),
+            created_at: 1_798_000_011,
+            trajectoryId: `${sharedPrefix}beta_seller_two`,
+            atifVersion: "ATIF-v2.0",
+            artifactDigest: HEX("73"),
+            stepsDigest: HEX("74"),
+            contributorPubkey: HEX("c2"),
+            doNotCaptureStripped: true,
+            secretsScrubbed: true,
+            pathsAnonymized: true,
+            distilledPluginId: pluginId,
+            distilledReleaseDigest: releaseDigest,
+            derivation: null
+          }
+        ]
+      })
+      expect(nodes.rootNodes).toHaveLength(2)
+      expect(nodes.rootNodes[0]!.nodeId).not.toBe(nodes.rootNodes[1]!.nodeId)
+    } finally {
+      await app.dispose()
+    }
+  })
+
+  it("enforces host-mount bypass defenses, connector vault eviction, pre-billing validation, cancelled-sub Cloud Agent block, RFC 8693 hardening, SandboxBridge no-wake, and strict ManagedPolicy (Chal2 P2-F1..P2-F6, Rev4 #3/#4/#5)", async () => {
+    const app = await makeTestApp({ useRealSandboxShell: true })
+    try {
+      await Effect.runPromise(
+        app.creditLedger.grantCredits!({
+          accountId: "sec_user",
+          grantId: "g_sec_user",
+          amountMicros: 200_000,
+          expiresAtMs: 0,
+          bucket: "payg"
+        })
+      )
+      const secHeaders = { authorization: "Bearer tok_sec_user", "content-type": "application/json" }
+
+      // 1. All 9 host-mount bypass vectors fail 403 and bill $0 (`Chal2 P2-F4`)
+      for (const badMount of [
+        "/root/.ssh:/workspace/keys",
+        "/etc/shadow:/workspace/s:ro",
+        "/Users/admin/.aws:/workspace/aws",
+        "~/.openagents/vault.json",
+        "/workspace/../.ssh",
+        "//root//.ssh",
+        "/./etc/openagents/policy.json",
+        "/var/run/docker.sock:/workspace/d",
+        "/proc/1/environ:/workspace/p"
+      ]) {
+        const res = await app.handler(
+          new Request("http://localhost/api/v1/tools/sandboxes/exec", {
+            method: "POST",
+            headers: secHeaders,
+            body: JSON.stringify({ command: "pwd", mounts: [badMount] })
+          })
+        )
+        expect(res.status).toBe(403)
+      }
+
+      // 2. Invalid TTS, SSRF scrape, and upstream tool errors bill $0 (`Rev4 #3`)
+      const balBeforeInvalid = (await Effect.runPromise(app.creditLedger.getAccountSummary("sec_user"))).balanceUsdMicros
+      const emptyTts = await app.handler(
+        new Request("http://localhost/api/v1/tools/audio/tts", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ text: "   " })
+        })
+      )
+      expect(emptyTts.status).toBe(400)
+
+      const ssrfScrape = await app.handler(
+        new Request("http://localhost/api/v1/tools/scrape", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ url: "https://127.0.0.1/metadata" })
+        })
+      )
+      expect(ssrfScrape.status).toBe(403)
+      expect((await Effect.runPromise(app.creditLedger.getAccountSummary("sec_user"))).balanceUsdMicros).toBe(
+        balBeforeInvalid
+      )
+
+      // Upstream UrlReader & ImageGeneration failures propagate without billing
+      const failingGateway = ManagedToolGatewayService.makeMemory({
+        creditLedger: app.creditLedger,
+        urlReader: {
+          search: () => Effect.die("unused"),
+          ingestUrl: () => Effect.fail(new UrlReaderError("Upstream 502", "upstream_failed", 502))
+        } as unknown as typeof UrlReaderService.Service,
+        imageGeneration: {
+          generate: () => Effect.fail(new ProviderRejectedPrompt({ status: 422, message: "Rejected prompt" }))
+        }
+      })
+      const principal = { accountId: "sec_user", kind: "person" as const, authMethod: "bearer" as const, label: "sec_user" }
+      const scrapeFail = await Effect.runPromise(
+        failingGateway.scrapeUrl(principal, { url: "https://openagents.com/docs" }).pipe(Effect.result)
+      )
+      expect(scrapeFail._tag).toBe("Failure")
+      const imgFail = await Effect.runPromise(
+        failingGateway.generateMedia(principal, "image", { prompt: "unsafe test" }).pipe(Effect.result)
+      )
+      expect(imgFail._tag).toBe("Failure")
+      expect((await Effect.runPromise(app.creditLedger.getAccountSummary("sec_user"))).balanceUsdMicros).toBe(
+        balBeforeInvalid
+      )
+
+      // Real confined shell execution works end-to-end when no mock sandboxRunner is passed
+      const realExec = await app.handler(
+        new Request("http://localhost/api/v1/tools/sandboxes/exec", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ command: "printf 'sum=%d' $((19 + 23))" })
+        })
+      )
+      expect(realExec.status).toBe(200)
+      const realExecBody = (await realExec.json()) as { readonly stdout: string }
+      expect(realExecBody.stdout).toBe("sum=42")
+
+      // 3. Connector DELETE evicts SecretVault registration (`Chal2 P2-F5`)
+      const tempSecret = "custom_vault_secret_token_alpha_99"
+      const cCreate = await app.handler(
+        new Request("http://localhost/api/v1/connectors", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ provider: "custom", label: "Temp", secret: tempSecret })
+        })
+      )
+      const { connector: tempConn } = (await cCreate.json()) as { readonly connector: { readonly connectorId: string } }
+      const whileActive = await app.handler(
+        new Request("http://localhost/api/v1/tools/sandboxes/exec", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ command: `printf '%s' '${tempSecret}'` })
+        })
+      )
+      expect(((await whileActive.json()) as { readonly redactedCount: number }).redactedCount).toBe(1)
+
+      const cDel = await app.handler(
+        new Request(`http://localhost/api/v1/connectors/${tempConn.connectorId}`, {
+          method: "DELETE",
+          headers: secHeaders
+        })
+      )
+      expect(cDel.status).toBe(200)
+      const afterDelete = await app.handler(
+        new Request("http://localhost/api/v1/tools/sandboxes/exec", {
+          method: "POST",
+          headers: secHeaders,
+          body: JSON.stringify({ command: `printf '%s' '${tempSecret}'` })
+        })
+      )
+      expect(((await afterDelete.json()) as { readonly redactedCount: number }).redactedCount).toBe(0)
+
+      // 4. Cancelled subscription blocks Cloud Agent creation (`Chal1 BUG-3`)
+      await Effect.runPromise(
+        app.creditLedger.applySubscriptionRenewalWebhook!({
+          eventId: "evt_ca_sub_1",
+          invoiceId: "in_ca_sub_1",
+          accountId: "cancelled_owner",
+          planId: "ultra"
+        })
+      )
+      await Effect.runPromise(
+        app.creditLedger.applySubscriptionStatusWebhook!({
+          eventId: "evt_ca_sub_cancel",
+          eventType: "customer.subscription.deleted",
+          accountId: "cancelled_owner"
+        })
+      )
+      const cancelledCreate = await app.handler(
+        new Request("http://localhost/api/v1/cloud-agents", {
+          method: "POST",
+          headers: { authorization: "Bearer tok_cancelled_owner", "content-type": "application/json" },
+          body: JSON.stringify({ name: "Blocked Cancelled Agent" })
+        })
+      )
+      expect(cancelledCreate.status).toBe(403)
+      expect(((await cancelledCreate.json()) as { readonly code: string }).code).toBe("subscription_cancelled")
+
+      // 5. RFC 8693 hardening: SHA-256 actor_token hashing, trailing sigB64 rejection, and oahost1 re-exchange block (`Chal2 P2-F1/F2`)
+      await Effect.runPromise(
+        app.creditLedger.applySubscriptionRenewalWebhook!({
+          eventId: "evt_rfc_sub",
+          invoiceId: "in_rfc_sub",
+          accountId: "rfc_owner",
+          planId: "plus"
+        })
+      )
+      const rfcHeaders = { authorization: "Bearer tok_rfc_owner", "content-type": "application/json" }
+      const rfcAgentRes = await app.handler(
+        new Request("http://localhost/api/v1/cloud-agents", {
+          method: "POST",
+          headers: rfcHeaders,
+          body: JSON.stringify({ name: "RFC Agent" })
+        })
+      )
+      const { agent: rfcAgent } = (await rfcAgentRes.json()) as { readonly agent: { readonly id: string } }
+      const rawSensitiveActor = "actor_secret_value_should_never_appear_in_jwt"
+      const txOk = await app.handler(
+        new Request("http://localhost/api/v1/auth/token-exchange", {
+          method: "POST",
+          headers: rfcHeaders,
+          body: JSON.stringify({
+            grant_type: RFC8693_TOKEN_EXCHANGE_GRANT_TYPE,
+            audience: `host:${rfcAgent.id}`,
+            actor_token: rawSensitiveActor
+          })
+        })
+      )
+      expect(txOk.status).toBe(200)
+      const { access_token: hostToken } = (await txOk.json()) as { readonly access_token: string }
+      const decodedPayload = Buffer.from(hostToken.slice("oahost1.".length).split(".")[0]!, "base64url").toString("utf8")
+      expect(decodedPayload).not.toContain("actor_secret_value")
+      expect(decodedPayload).toContain("sha256:")
+
+      // Trailing garbage on sigB64 is rejected (401)
+      const mutatedSig = await Effect.runPromise(
+        verifyHostScopedAudienceToken({
+          token: `${hostToken}===!@#`,
+          expectedAgentId: rfcAgent.id,
+          signingSecret: "test-rfc8693-signing-secret-32bytes!"
+        }).pipe(Effect.result)
+      )
+      expect(mutatedSig._tag).toBe("Failure")
+
+      // Re-exchanging oahost1.* is rejected (401)
+      const reExchange = await app.handler(
+        new Request("http://localhost/api/v1/auth/token-exchange", {
+          method: "POST",
+          headers: { authorization: `Bearer ${hostToken}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            grant_type: RFC8693_TOKEN_EXCHANGE_GRANT_TYPE,
+            audience: `host:${rfcAgent.id}`
+          })
+        })
+      )
+      expect(reExchange.status).toBe(401)
+
+      // 6. SandboxBridge no-wake header parsing & attach guard (`Chal2 P2-F3`)
+      expect(isPsionicBackgroundNoWakeHeader({ "x-psionic-background": "1, 1" })).toBe(true)
+      expect(isPsionicBackgroundNoWakeHeader({ "X-PSIONIC-BACKGROUND": "true" })).toBe(true)
+      expect(isPsionicBackgroundNoWakeHeader({ "x-psionic-background": ["0", "1"] })).toBe(true)
+      const bgAttach = await Effect.runPromise(
+        Effect.scoped(
+          WorkerBackend.makeLocal().attach({
+            accountId: "rfc_owner",
+            accountKind: "person",
+            sessionId: "sess_bg",
+            cwd: "/tmp",
+            headers: { "x-psionic-background": "1, 1" },
+            onEvent: () => {},
+            onExit: () => {}
+          })
+        ).pipe(Effect.result)
+      )
+      expect(bgAttach._tag).toBe("Failure")
+
+      // 7. ManagedPolicy strict unknown-directive & poison-pill fail-closed (`Chal2 P2-F6`)
+      const unknownKeyRes = await Effect.runPromise(
+        validateManagedPolicyDocument("test:unknown", {
+          organization: "Acme",
+          unknownFutureSecurityFlag: true
+        }).pipe(Effect.result)
+      )
+      expect(unknownKeyRes._tag).toBe("Failure")
+
+      const inlinePoisonRes = await Effect.runPromise(
+        loadManagedPolicyFromEnv({
+          OA_MANAGED_POLICY_JSON: JSON.stringify({
+            organization: "Acme",
+            failClosedValue: "emergency_fleet_halt"
+          })
+        }).pipe(Effect.result)
+      )
+      expect(inlinePoisonRes._tag).toBe("Failure")
+      if (inlinePoisonRes._tag === "Failure") {
+        expect(inlinePoisonRes.failure).toBeInstanceOf(ManagedPolicyError)
+        expect(inlinePoisonRes.failure.failClosedValue).toBe("emergency_fleet_halt")
+      }
+
+      // 8. PluginConsolePage signed-out $0.00 balance & reducer actions (`Rev4 #5`)
+      expect(DEFAULT_PLUGIN_CONSOLE_PROPS.formattedBalanceUsd).toBe("$0.00")
+      const signedOutConsole = await app.handler(
+        new Request("http://localhost/api/v1/plugins/console", {
+          headers: { [COALESCE_HEADER]: "true" }
+        })
+      )
+      const signedOutJson = (await signedOutConsole.json()) as {
+        readonly props: { readonly signedIn: boolean; readonly formattedBalanceUsd: string }
+      }
+      expect(signedOutJson.props.signedIn).toBe(false)
+      expect(signedOutJson.props.formattedBalanceUsd).toBe("$0.00")
+
+      const signedInConsole = await app.handler(
+        new Request("http://localhost/api/v1/plugins/console", {
+          headers: { [COALESCE_HEADER]: "true", authorization: "Bearer tok_sec_user" }
+        })
+      )
+      const signedInJson = (await signedInConsole.json()) as {
+        readonly props: { readonly signedIn: boolean; readonly formattedBalanceUsd: string }
+      }
+      expect(signedInJson.props.signedIn).toBe(true)
+      expect(signedInJson.props.formattedBalanceUsd).not.toBe("$0.00")
+
+      const toggled = reducePluginConsoleState(DEFAULT_PLUGIN_CONSOLE_PROPS, {
+        _tag: "PluginInstallToggled",
+        pluginId: "openagents/schema-diff"
+      })
+      expect(toggled.plugins.find((p) => p.pluginId === "openagents/schema-diff")?.installed).toBe(true)
+      const submitting = reducePluginConsoleState(toggled, { _tag: "SubmittedTestCall" })
+      expect(submitting.submitting).toBe(true)
+      const settled = reducePluginConsoleState(submitting, { _tag: "SettledTestCall", statusLabel: "Completed" })
+      expect(settled.submitting).toBe(false)
     } finally {
       await app.dispose()
     }

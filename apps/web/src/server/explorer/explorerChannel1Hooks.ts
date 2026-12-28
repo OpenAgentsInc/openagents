@@ -28,6 +28,7 @@ import {
   computeGrossMarginTreasuryAllocation,
   DEFAULT_TREASURY_MARGIN_BPS,
   deriveTreasuryAllocationUuidV5,
+  hasVerifiedTreasuryBitcoinProof,
   isEligibleForGrossMarginTreasury,
   resolveTreasuryAllocationPolicy,
   TREASURY_POOL_BUG_BOUNTIES,
@@ -49,6 +50,7 @@ export {
   computeGrossMarginTreasuryAllocation,
   DEFAULT_TREASURY_MARGIN_BPS,
   deriveTreasuryAllocationUuidV5,
+  hasVerifiedTreasuryBitcoinProof,
   isEligibleForGrossMarginTreasury,
   resolveTreasuryAllocationPolicy,
   TREASURY_POOL_BUG_BOUNTIES,
@@ -291,6 +293,7 @@ export const recordCreditDebitInExplorer = (
     readonly entryId: string
     readonly accountId: string
     readonly amountMicros: number
+    readonly paygDebitedMicros?: number | undefined
     readonly model: string | null
     readonly reason: string
     readonly inputTokens: number
@@ -394,24 +397,43 @@ export const recordCreditDebitInExplorer = (
       nowMs: input.nowMs
     })
     .pipe(
-      Effect.flatMap((txRes) =>
-        input.upstreamCogsMicros !== undefined
-          ? recordGrossMarginTreasuryAllocationInExplorer(explorer, {
-              anchorSeed: `turn_margin:${input.entryId}`,
-              realizedCloudRevenueMicros: input.amountMicros,
-              upstreamCogsMicros: input.upstreamCogsMicros,
-              revenueKind: input.revenueKind ?? "cloud_inference",
-              directPluginSplit: input.directPluginSplit,
-              pylonSwarmSplit: input.pylonSwarmSplit,
-              policy: input.treasuryPolicy,
-              nowMs: input.nowMs,
-              buyerAccountId: input.accountId,
-              buyerProfile: input.profile,
-              parentTxId: txRes.tx.txId,
-              sourceProofRef: input.entryId
-            }).pipe(Effect.asVoid)
-          : Effect.void
-      ),
+      Effect.flatMap((txRes) => {
+        if (input.upstreamCogsMicros === undefined) return Effect.void
+        if (
+          !isEligibleForGrossMarginTreasury({
+            revenueKind: input.revenueKind,
+            reason: input.reason,
+            directPluginSplit: input.directPluginSplit,
+            pylonSwarmSplit: input.pylonSwarmSplit
+          })
+        ) {
+          return Effect.void
+        }
+        const realizedPaygMicros =
+          input.paygDebitedMicros !== undefined
+            ? Math.max(0, Math.trunc(input.paygDebitedMicros))
+            : input.amountMicros
+        if (realizedPaygMicros <= 0) return Effect.void
+        const proportionalCogsMicros =
+          input.amountMicros > 0
+            ? Math.round((input.upstreamCogsMicros * realizedPaygMicros) / input.amountMicros)
+            : 0
+        return recordGrossMarginTreasuryAllocationInExplorer(explorer, {
+          anchorSeed: `turn_margin:${input.entryId}`,
+          realizedCloudRevenueMicros: realizedPaygMicros,
+          upstreamCogsMicros: proportionalCogsMicros,
+          revenueKind: input.revenueKind ?? "cloud_inference",
+          reason: input.reason,
+          directPluginSplit: input.directPluginSplit,
+          pylonSwarmSplit: input.pylonSwarmSplit,
+          policy: input.treasuryPolicy,
+          nowMs: input.nowMs,
+          buyerAccountId: input.accountId,
+          buyerProfile: input.profile,
+          parentTxId: txRes.tx.txId,
+          sourceProofRef: input.entryId
+        }).pipe(Effect.asVoid)
+      }),
       Effect.orElseSucceed(() => undefined)
     )
 }
@@ -651,6 +673,16 @@ export const recordSwarmSettlementInExplorer = (
   const modelSlug = input.model ?? "openagents/pq4a"
   const totalUsd = result.plan.totalBuyerDebitMicros
 
+  const rawSparkRef = input.sparkTransferId?.trim() || ""
+  const sparkRef = hasVerifiedTreasuryBitcoinProof(rawSparkRef) ? rawSparkRef : ""
+  const preimageRef =
+    input.bolt11PreimageHex &&
+    /^[0-9a-f]{64}$/i.test(input.bolt11PreimageHex.trim()) &&
+    !/^0+$/.test(input.bolt11PreimageHex.trim())
+      ? input.bolt11PreimageHex.trim().toLowerCase()
+      : ""
+  const hasRealBtcProof = sparkRef.length > 0 || preimageRef.length === 64
+
   const legs: Array<RawExplorerTransactionLegInput> = [
     {
       direction: "debit",
@@ -659,8 +691,8 @@ export const recordSwarmSettlementInExplorer = (
       legDisclosureLevel: "L1_public_pseudonymous",
       role: "payer",
       shareBps: 10000,
-      amountMsat: 0,
-      amountSats: 0,
+      amountMsat: hasRealBtcProof ? totalUsd : 0,
+      amountSats: hasRealBtcProof ? Math.floor(totalUsd / 1000) : 0,
       amountUsdMicros: totalUsd,
       status: "settled",
       workKind: "pylon_swarm_inference",
@@ -685,8 +717,8 @@ export const recordSwarmSettlementInExplorer = (
         legDisclosureLevel: isPool ? "L0_public_full" : "L1_public_pseudonymous",
         role: sLeg.role,
         shareBps,
-        amountMsat: 0,
-        amountSats: 0,
+        amountMsat: hasRealBtcProof ? sLeg.withheldMicros : 0,
+        amountSats: hasRealBtcProof ? Math.floor(sLeg.withheldMicros / 1000) : 0,
         amountUsdMicros: sLeg.withheldMicros,
         status: "withheld_strike",
         workKind: "pylon_swarm_inference",
@@ -701,8 +733,8 @@ export const recordSwarmSettlementInExplorer = (
         legDisclosureLevel: isPool ? "L0_public_full" : "L1_public_pseudonymous",
         role: sLeg.role,
         shareBps,
-        amountMsat: 0,
-        amountSats: 0,
+        amountMsat: hasRealBtcProof ? sLeg.paidMicros : 0,
+        amountSats: hasRealBtcProof ? Math.floor(sLeg.paidMicros / 1000) : 0,
         amountUsdMicros: sLeg.paidMicros,
         status: "settled",
         workKind: "pylon_swarm_inference",
@@ -720,8 +752,8 @@ export const recordSwarmSettlementInExplorer = (
       role: "buyer_refund",
       shareBps:
         totalUsd > 0 ? Math.round((result.plan.buyerRefundMicros * 10000) / totalUsd) : 0,
-      amountMsat: 0,
-      amountSats: 0,
+      amountMsat: hasRealBtcProof ? result.plan.buyerRefundMicros : 0,
+      amountSats: hasRealBtcProof ? Math.floor(result.plan.buyerRefundMicros / 1000) : 0,
       amountUsdMicros: result.plan.buyerRefundMicros,
       status: "refunded",
       workKind: "pylon_swarm_inference",
@@ -729,14 +761,10 @@ export const recordSwarmSettlementInExplorer = (
     })
   }
 
-  const sparkRef = input.sparkTransferId?.trim() || ""
-  const preimageRef =
-    input.bolt11PreimageHex &&
-    /^[0-9a-f]{64}$/i.test(input.bolt11PreimageHex.trim()) &&
-    !/^0+$/.test(input.bolt11PreimageHex.trim())
-      ? input.bolt11PreimageHex.trim().toLowerCase()
-      : ""
-  const hasRealBtcProof = sparkRef.length >= 8 || preimageRef.length === 64
+  const realBitcoinMoved = hasRealBtcProof && settledPayeesUsd > 0
+  const grossInMsat = realBitcoinMoved ? settledPayeesUsd + result.plan.buyerRefundMicros : 0
+  const settledPayeesMsat = realBitcoinMoved ? settledPayeesUsd : 0
+  const buyerRefundMsat = realBitcoinMoved ? result.plan.buyerRefundMicros : 0
 
   const raw: RawExplorerTransactionInput = {
     settlementAnchorKey: computeSettlementAnchorKey({
@@ -748,7 +776,7 @@ export const recordSwarmSettlementInExplorer = (
     status: isStrike ? "slashed_strike" : "settled",
     rail: hasRealBtcProof ? "x402_dual_rail" : "oa_usd_credits",
     primaryUnit: "usd_micros",
-    realBitcoinMoved: false,
+    realBitcoinMoved,
     verificationTier: hasRealBtcProof
       ? "tier_3_rail_or_share2_verified"
       : "tier_2_bilateral_or_gateway_verified",
@@ -759,10 +787,10 @@ export const recordSwarmSettlementInExplorer = (
       ? `Pylon swarm turn strike-withheld (${modelSlug}, validator paid)`
       : `Pylon swarm ${result.legs.length}-leg settlement (${modelSlug})`,
     conservation: {
-      grossInMsat: 0,
-      settledPayeesMsat: 0,
+      grossInMsat,
+      settledPayeesMsat,
       feeMsat: 0,
-      buyerRefundMsat: 0,
+      buyerRefundMsat,
       carriedForwardMsat: 0,
       grossInUsdMicros: totalUsd,
       settledPayeesUsdMicros: settledPayeesUsd,
@@ -788,7 +816,7 @@ export const recordSwarmSettlementInExplorer = (
         ref: result.receiptId,
         verifiedAtMs: result.settledAtMs
       },
-      ...(sparkRef.length >= 8
+      ...(sparkRef.length > 0
         ? [{ kind: "spark_transfer" as const, ref: sparkRef, verifiedAtMs: result.settledAtMs }]
         : []),
       ...(preimageRef.length === 64

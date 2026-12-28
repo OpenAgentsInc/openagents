@@ -20,9 +20,14 @@ import {
   ALL_MOBILE_CLIENT_MCP_TOOL_NAMES,
   CLIENT_MCP_SETTLED_RETENTION_TTL_MS,
   DEFAULT_MOBILE_SESSION_PERMISSION_MODE,
+  DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS,
+  MOBILE_CLIENT_MCP_LLM_TOOL_SPECS,
   MOBILE_CLIENT_MCP_TOOL_NAMES,
   MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES,
-  createMobileClientMcpBroker
+  MOBILE_OPT_IN_LLM_TOOL_SPECS,
+  createMobileClientMcpBroker,
+  resolveSessionHostMobileCapabilityGrants,
+  validateMobileClientMcpInvocation
 } from "../mobileClientMcp.ts"
 import { HostPairingCoordinator } from "../pairingAuth.ts"
 import { formatLocalModelJobPushSummary, startSessionPushWatcher } from "../pushWatcher.ts"
@@ -176,13 +181,19 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
       expect(decryptedDeliveries.length).toBe(1)
       expect(wireBodiesSeenByRelay.length).toBe(1)
 
-      // Verify zero plaintext leaked to stateless push relay
+      // Verify zero plaintext leaked to stateless push relay (including hashed collapseId!)
       const rawRelayBody = wireBodiesSeenByRelay[0]!
       expect(rawRelayBody).not.toContain("Studio Mac")
       expect(rawRelayBody).not.toContain("PQ4A")
       expect(rawRelayBody).not.toContain("pq4a-1224")
+      expect(rawRelayBody).not.toContain("local_models")
+      expect(rawRelayBody).not.toContain("job_qs_1")
 
       const readyPush = decryptedDeliveries[0]!
+      expect(readyPush.envelope.collapseId).toBe(
+        crypto.createHash("sha256").update("local_models:job_qs_1", "utf8").digest("hex").slice(0, 32)
+      )
+      expect(readyPush.payload.collapseId).toBe("local_models:job_qs_1")
       expect(readyPush.payload.kind).toBe("ready")
       expect(readyPush.payload.summary).toBe("PQ4A ready on Studio Mac.")
       expect(countWords(readyPush.payload.summary ?? "")).toBeLessThanOrEqual(10)
@@ -244,6 +255,24 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
       "mobile.timers"
     ])
     expect(ALL_MOBILE_CLIENT_MCP_TOOL_NAMES.length).toBe(8)
+    expect(MOBILE_CLIENT_MCP_LLM_TOOL_SPECS.length).toBe(8)
+    expect(MOBILE_OPT_IN_LLM_TOOL_SPECS.map((s) => s.llmToolName)).toEqual([
+      "mobile_calendar",
+      "mobile_reminders",
+      "mobile_contacts",
+      "mobile_location",
+      "mobile_timers"
+    ])
+    expect(resolveSessionHostMobileCapabilityGrants(undefined)).toEqual(
+      DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS
+    )
+    expect(resolveSessionHostMobileCapabilityGrants("none")).toEqual([])
+    const invalidRes = validateMobileClientMcpInvocation("mobile.unknown", {})
+    expect(invalidRes.ok).toBe(false)
+    if (!invalidRes.ok) {
+      expect(invalidRes.message).toContain("mobile.calendar")
+      expect(invalidRes.message).toContain("mobile.timers")
+    }
 
     const scope = Effect.runSync(Scope.make())
     try {

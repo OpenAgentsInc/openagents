@@ -150,6 +150,27 @@ coalesce_admit_capability_grant :: (
   return granted_caps_csv[tok_start..<granted_caps_csv.count] == capability;
 }
 
+// Closed allowlist of the 5 opt-in personal mobile OS capabilities (`#15127`).
+coalesce_admit_personal_capability :: (cap: string) -> bool #export_c #effects(reads, traps) {
+  return cap == "calendar"
+    || cap == "reminders"
+    || cap == "contacts"
+    || cap == "location"
+    || cap == "timers";
+}
+
+// Closed allowlist of all 8 consent-gated reverse mobile MCP tools (`#15047` + `#15127`).
+coalesce_admit_mobile_mcp_tool :: (tool_name: string) -> bool #export_c #effects(reads, traps) {
+  return tool_name == "mobile.capture_photo"
+    || tool_name == "mobile.open_url"
+    || tool_name == "mobile.share_file"
+    || tool_name == "mobile.calendar"
+    || tool_name == "mobile.reminders"
+    || tool_name == "mobile.contacts"
+    || tool_name == "mobile.location"
+    || tool_name == "mobile.timers";
+}
+
 // Admits a native Metal/Vulkan Tier-2 underlay frame against @coax/gpu/{frame,registry}.coax
 // resource word budgets and pass draw-call caps before GPU submission (#15054 / #15056).
 coalesce_admit_gpu_underlay_frame :: (
@@ -288,4 +309,32 @@ coalesce_admit_gpu_underlay_frame :: (
   #assert !coalesce_admit_capability_grant("ui/pair-sheet", "cam", "ui/pair-sheet", "camera");
   #assert coalesce_admit_capability_grant("v", ",cam", "v", "cam");
   #assert !coalesce_admit_capability_grant("v", ",cam", "v", "other");
+}
+
+#test "coalesce_admit_personal_capability and coalesce_admit_mobile_mcp_tool admit all 5 capabilities and 8 MCP tools" {
+  caps := [5]string.["calendar", "reminders", "contacts", "location", "timers"];
+  for cap: caps {
+    #assert coalesce_admit_personal_capability(cap);
+    #assert coalesce_admit_capability_grant(
+      "session/mcp",
+      "calendar,reminders,contacts,location,timers",
+      "session/mcp",
+      cap
+    );
+  }
+  #assert !coalesce_admit_personal_capability("");
+  #assert !coalesce_admit_personal_capability("shell");
+  #assert !coalesce_admit_personal_capability("camera");
+
+  tools := [8]string.[
+    "mobile.capture_photo", "mobile.open_url", "mobile.share_file",
+    "mobile.calendar", "mobile.reminders", "mobile.contacts",
+    "mobile.location", "mobile.timers"
+  ];
+  for tool: tools {
+    #assert coalesce_admit_mobile_mcp_tool(tool);
+  }
+  #assert !coalesce_admit_mobile_mcp_tool("");
+  #assert !coalesce_admit_mobile_mcp_tool("mobile.exec");
+  #assert !coalesce_admit_mobile_mcp_tool("calendar");
 }

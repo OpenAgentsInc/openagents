@@ -76,6 +76,7 @@ export function assertBitcoinOnlyDestinationInput(
   if (
     /^0x[0-9a-fA-F]{40}$/.test(trimmed) ||
     /^(?:ethereum|solana|tron|cashuA|cashuB):/i.test(trimmed) ||
+    /cashu[AB][A-Za-z0-9_=-]{8,}/i.test(trimmed) ||
     BLOCKED_ASSET_HINT_RE.test(trimmed)
   ) {
     return Effect.fail(

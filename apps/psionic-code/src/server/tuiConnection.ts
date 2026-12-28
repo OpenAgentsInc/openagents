@@ -15,14 +15,28 @@ import {
   type SharedEventsHandle
 } from "@openagentsinc/agent/client/index.ts"
 import type { SessionSummaryInfo } from "@openagentsinc/agent/protocol/session.ts"
+import type { ServerFetchHandle } from "@openagentsinc/agent/server/fetch.ts"
 import { waitForStdinClose } from "@openagentsinc/agent/server/standaloneLease.ts"
+import { stopManagedDragoonServer } from "@openagentsinc/agent/sidecars/dragoonStack.ts"
+import {
+  inspectLiveS2RuntimeOnLoopback,
+  isLocalRuntimeStoppedByUserFence,
+  releaseHeavyMetalLockHolderInfo
+} from "@openagentsinc/agent/sidecars/localModelQuickstartHelpers.ts"
+import { stopManagedZealotGateServer } from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   getSharedHostMemoryGuard,
   makeHostMemoryGuardScoped
 } from "../runtime/hostMemoryGuard.ts"
+import { stopLocalPsionicServerOnPort } from "../runtime/localPsionicProcessControl.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import { getDaemonStateFilePath, resolveDefaultDaemonDir } from "./server.ts"
-import { makeChatSessionDriver, type ChatSessionDriverOptions } from "./sessionDriver.ts"
+import {
+  ensureDaemonZeratulStack,
+  makeChatSessionDriver,
+  type ChatSessionDriverOptions
+} from "./sessionDriver.ts"
 
 const runBoundary = Effect.runPromiseWith(Context.empty())
 
@@ -81,6 +95,22 @@ export async function resolveTuiServerConnection(
         }
       })
 
+      let startedAuthService: ServerFetchHandle["authService"] | undefined
+      let startedSetupService: ServerFetchHandle["setupService"] | undefined
+      const setupAuthAdapter = cloudCapabilities.createSetupAuthControlAdapter({
+        ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+        ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+        onAttemptUpdated: (attempt) =>
+          startedAuthService ? startedAuthService.notifyAttemptTransition(attempt) : Effect.void,
+        onAuthMutated: () =>
+          startedSetupService
+            ? startedSetupService.emitSetupUpdated().pipe(Effect.asVoid, Effect.ignore)
+            : Effect.void
+      })
+      if (setupAuthAdapter) {
+        yield* Scope.addFinalizer(scope, setupAuthAdapter.disposeAttemptsEffect().pipe(Effect.ignore))
+      }
+
       const resolved = yield* ServerConnection.resolve({
         server: serverUrl,
         token: options.token,
@@ -93,12 +123,44 @@ export async function resolveTuiServerConnection(
         serviceFile,
         serverOptions: {
           port: options.daemonPort ?? 0,
-          driver
+          driver,
+          ...(setupAuthAdapter ? { setupAuthAdapter } : {}),
+          localModelsOptions: {
+            ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+            inspectS2RuntimeFn: async () =>
+              inspectLiveS2RuntimeOnLoopback({
+                port: 8093,
+                probeHttp: options.fetchImpl === undefined
+              }),
+            ejectS2Fn: async () => {
+              await stopLocalPsionicServerOnPort(8093, options.homeDir)
+            },
+            stopStackFn: async () => {
+              await stopLocalPsionicServerOnPort(8093, options.homeDir)
+              await stopManagedZealotGateServer()
+              await stopManagedDragoonServer()
+            },
+            bootStackFn: async () => {
+              if (isLocalRuntimeStoppedByUserFence(options.homeDir)) return
+              await ensureDaemonZeratulStack({
+                homeDir: options.homeDir,
+                mode: options.mode,
+                action: "check"
+              })
+            },
+            resolveContentionFn: async (holderPid) => {
+              await releaseHeavyMetalLockHolderInfo(holderPid)
+            }
+          }
         }
       }).pipe(
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void).pipe(Effect.ignore))
       )
+      if ("fetchHandle" in resolved && resolved.fetchHandle !== undefined) {
+        startedAuthService = resolved.fetchHandle.authService
+        startedSetupService = resolved.fetchHandle.setupService
+      }
 
       const sharedEvents = yield* makeSharedEvents(resolved.client).pipe(
         Scope.provide(scope),

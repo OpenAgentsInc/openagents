@@ -534,4 +534,168 @@ describe("Shared Daemon Local Models Plane (/api/local-models/*) & ServerFetch (
     expect(((await startRes.json()) as LocalModelsStatusResponse).stoppedByUser).toBe(false)
     expect(fs.existsSync(path.join(stateDir, "local-runtime.stop"))).toBe(false)
   })
+
+  it("serializes concurrent resume calls (BUG-1), retries Stage-1 engine on resume (BUG-2), preserves user .stop fence (BUG-3), validates browsed repo/files (Rev1 #3), and scrubs secrets + BIP-39 in job errors (P1-F5)", async () => {
+    const homeDir = makeTempDir("oa-lm-races-")
+    const stateDir = path.join(homeDir, ".openagents", "psionic-code")
+    const modelsRootDir = path.join(homeDir, ".openagents", "models")
+    const payload = Buffer.alloc(16_384, 0x5a)
+    const sha = crypto.createHash("sha256").update(payload).digest("hex")
+    let engineCalls = 0
+    let failEngineOnce = true
+    let bootStackCalls = 0
+    let dropFirstStream = true
+    let activeStreamCount = 0
+    let maxConcurrentStreams = 0
+
+    const { srv } = await openServer(homeDir, {
+      localModelsOptions: {
+        homeDir,
+        stateDir,
+        modelsRootDir,
+        probeHardwareFn: async () => makeHwReport(),
+        ensureBinariesFn: async () => {
+          engineCalls += 1
+          if (failEngineOnce) {
+            failEngineOnce = false
+            throw new Error(
+              "Engine binary fetch failed: Bearer oa_live_998877665544 key=sk-ant-api03-secret998877665544 mnemonic=abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+            )
+          }
+        },
+        bootStackFn: async () => {
+          bootStackCalls += 1
+        },
+        planArtifactsFn: ({ modelsRootDir: root }) => [
+          {
+            artifactId: "pq4a-main",
+            packId: "pq4a",
+            fileName: "pq4a.bin",
+            destPath: path.join(root, "pq4a", "pq4a.bin"),
+            downloadUrl: "https://models.example/pq4a.bin",
+            expectedBytes: payload.byteLength,
+            sha256: sha
+          }
+        ],
+        fetchImpl: async (input, init) => {
+          const url = String(input)
+          if (url.includes("/api/models/OpenAgents/Test-GGUF")) {
+            return new Response(
+              JSON.stringify({ siblings: [{ rfilename: "Valid.gguf", size: 1024 }] }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          const range = new Headers(init?.headers).get("range")
+          const m = range ? /^bytes=(\d+)-/.exec(range) : null
+          const offset = m ? Number.parseInt(m[1]!, 10) : 0
+          activeStreamCount += 1
+          maxConcurrentStreams = Math.max(maxConcurrentStreams, activeStreamCount)
+          if (dropFirstStream) {
+            dropFirstStream = false
+            const partial = payload.subarray(0, 4096)
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                async start(ctrl) {
+                  ctrl.enqueue(partial)
+                  await new Promise((r) => setTimeout(r, 10))
+                  activeStreamCount -= 1
+                  ctrl.error(new Error("socket dropped"))
+                }
+              }),
+              { status: 200, headers: { "content-length": String(payload.byteLength) } }
+            )
+          }
+          const rest = payload.subarray(offset)
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              async start(ctrl) {
+                await new Promise((r) => setTimeout(r, 40))
+                ctrl.enqueue(rest)
+                activeStreamCount -= 1
+                ctrl.close()
+              }
+            }),
+            {
+              status: offset > 0 ? 206 : 200,
+              headers: { "content-length": String(rest.byteLength) }
+            }
+          )
+        }
+      }
+    })
+
+    // 1. Stage-1 engine fails transiently with secrets + BIP-39 -> scrubbed in /jobs!
+    const qsRes = await srv.handler(jsonReq("http://127.0.0.1/api/local-models/quickstart", "POST", {}))
+    expect(qsRes.status).toBe(200)
+    const startedJob = (await qsRes.json()) as LocalModelJobSnapshot
+    await waitUntil(async () => {
+      const jobs = (await (await srv.handler(new Request("http://127.0.0.1/api/local-models/jobs"))).json()) as LocalModelJobsResponse
+      return jobs.recentJobs[0]?.stage === "failed"
+    }, "stage1 failure")
+    const afterStage1Fail = (await (
+      await srv.handler(new Request("http://127.0.0.1/api/local-models/jobs"))
+    ).json()) as LocalModelJobsResponse
+    const errText = afterStage1Fail.recentJobs[0]?.error ?? ""
+    expect(errText).not.toContain("oa_live_998877665544")
+    expect(errText).not.toContain("sk-ant-api03")
+    expect(errText).not.toContain("abandon abandon abandon")
+    expect(engineCalls).toBe(1)
+
+    // 2. Resume after Stage-1 failure MUST re-run Stage-1 engine (engineCalls === 2), then drop socket mid-models
+    const res1 = await srv.handler(
+      jsonReq(`http://127.0.0.1/api/local-models/jobs/${startedJob.jobId}/resume`, "POST", {})
+    )
+    expect(res1.status).toBe(200)
+    await waitUntil(async () => {
+      const jobs = (await (await srv.handler(new Request("http://127.0.0.1/api/local-models/jobs"))).json()) as LocalModelJobsResponse
+      return jobs.activeJob === null && jobs.recentJobs[0]?.stage === "failed"
+    }, "mid-stream drop")
+    expect(engineCalls).toBe(2)
+
+    // 3. Issue concurrent resume calls (BUG-1) AND issue explicit user stop mid-flight (BUG-3)
+    const [concA, concB] = await Promise.all([
+      srv.handler(jsonReq(`http://127.0.0.1/api/local-models/jobs/${startedJob.jobId}/resume`, "POST", {})),
+      srv.handler(jsonReq(`http://127.0.0.1/api/local-models/jobs/${startedJob.jobId}/resume`, "POST", {}))
+    ])
+    expect(concA.status).toBe(200)
+    expect(concB.status).toBe(200)
+    await new Promise((r) => setTimeout(r, 10))
+    const stopMidFlight = await srv.handler(
+      jsonReq("http://127.0.0.1/api/local-models/server", "POST", { action: "stop" })
+    )
+    expect(stopMidFlight.status).toBe(200)
+
+    await waitUntil(async () => {
+      const jobs = (await (await srv.handler(new Request("http://127.0.0.1/api/local-models/jobs"))).json()) as LocalModelJobsResponse
+      return jobs.activeJob === null && jobs.recentJobs[0]?.stage === "completed"
+    }, "concurrent resume completion")
+    expect(maxConcurrentStreams).toBe(1)
+    expect(engineCalls).toBe(2) // engineCompleted stayed true after Stage-1 succeeded!
+    expect(bootStackCalls).toBe(0) // user .stop fence honored!
+    expect(fs.existsSync(path.join(stateDir, "local-runtime.stop"))).toBe(true)
+    const stAfter = (await (
+      await srv.handler(new Request("http://127.0.0.1/api/local-models/status"))
+    ).json()) as LocalModelsStatusResponse
+    expect(stAfter.stoppedByUser).toBe(true)
+
+    // 4. Browsed repoId & fileName validation (Rev1 #3)
+    const badRepo = await srv.handler(
+      new Request("http://127.0.0.1/api/local-models/search/files?repo=owner/../evil")
+    )
+    expect(badRepo.status).toBe(400)
+    const badFile = await srv.handler(
+      jsonReq("http://127.0.0.1/api/local-models/download-browsed", "POST", {
+        repoId: "OpenAgents/Test-GGUF",
+        fileName: ".."
+      })
+    )
+    expect(badFile.status).toBe(400)
+    const missingFile = await srv.handler(
+      jsonReq("http://127.0.0.1/api/local-models/download-browsed", "POST", {
+        repoId: "OpenAgents/Test-GGUF",
+        fileName: "NonExistent.gguf"
+      })
+    )
+    expect(missingFile.status).toBe(404)
+  })
 })

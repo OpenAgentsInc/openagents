@@ -33,7 +33,11 @@ export const getAppAccountInitials = (who: string): string => {
 
 export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
   const remoteGpu = model.remoteGpu ?? INITIAL_APP_REMOTE_HOST_GPU_STATE
-  if (remoteGpu.onboardingOpen) {
+  if (
+    remoteGpu.onboardingOpen &&
+    model.loginScreen !== "code" &&
+    !isElectronLocalModelHost()
+  ) {
     return h.main
       .class("lw-page")
       .attrs({ "data-testid": "app-login-gate" })
@@ -66,10 +70,11 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
             onClickGoogle: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
             onClickApple: AppMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
             onSubmitEmail: AppMsg.LoginSubmittedEmail(),
-            onSubmitPairCode: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
+            onSubmitPairCode: AppMsg.RemoteGpuSubmittedPairCode(),
             onToggleCloudMirror: (enabled) => AppMsg.RemoteGpuToggledCloudMirror({ enabled }),
             onToggleAdvanced: (open) => AppMsg.RemoteGpuToggledAdvanced({ open }),
-            onSkip: AppMsg.RemoteGpuSkippedOnboarding()
+            onSkip: AppMsg.RemoteGpuSkippedOnboarding(),
+            authGateTestIds: true
           }
         )
       )

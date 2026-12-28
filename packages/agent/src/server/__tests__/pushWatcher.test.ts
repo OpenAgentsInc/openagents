@@ -12,6 +12,7 @@ import {
   type EncryptedPushEnvelopeV2,
   type PushNotificationPayloadV2
 } from "@openagentsinc/shared/notify-relay.ts"
+import { InvalidRequestError } from "../../protocol/errors.ts"
 import { ServerProcess } from "../serverProcess.ts"
 import type { PsionicSessionDriver } from "../sessionTypes.ts"
 
@@ -115,7 +116,7 @@ describe("SessionHost pushWatcher & POST /api/pair/push E2E (#15036)", () => {
                 }
               }
               if (failTurn) {
-                return yield* Effect.fail(new Error("Synthetic turn failure"))
+                return yield* Effect.fail(new InvalidRequestError({ message: "Synthetic turn failure" }))
               }
               return { text: `Done turn ${ctx.turnNumber}` }
             })

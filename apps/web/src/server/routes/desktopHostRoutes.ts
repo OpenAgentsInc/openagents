@@ -1,6 +1,8 @@
 /**
  * Connected Desktop Hosts (NIP-HOST + NIP-REACH + NIP-TERM) & Detached Resumable Exec HTTP routes.
  */
+import * as fsPromises from "node:fs/promises"
+import { createRequire } from "node:module"
 import { CoalesceApp, CoalescePage } from "@openagentsinc/coalesce/server"
 import { Effect, Layer, Option, Schema } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
@@ -307,6 +309,102 @@ export const HostedOnboardingCoalescePage = CoalescePage.define({
   propsSchema: HostedOnboardingPropsSchema,
   render: renderHostedOnboardingCoalesceView
 })
+
+const desktopRouteRequire = createRequire(import.meta.url)
+let cachedHostedOnboardingSsrHeadHtml: string | null = null
+
+const readResolvedCssSafe = async (specifier: string): Promise<string> => {
+  try {
+    const resolvedPath = desktopRouteRequire.resolve(specifier)
+    const raw = await fsPromises.readFile(resolvedPath, "utf8")
+    return raw.replace(/\/\*[\s\S]*?\*\//g, "")
+  } catch {
+    return ""
+  }
+}
+
+const getHostedOnboardingSsrHeadHtml = async (): Promise<string> => {
+  if (cachedHostedOnboardingSsrHeadHtml !== null) {
+    return cachedHostedOnboardingSsrHeadHtml
+  }
+  const [uiSdkLayerCss, uiSdkWebCss, ...oaRawSheets] = await Promise.all([
+    readResolvedCssSafe("@ui-sdk/core/layer.css"),
+    readResolvedCssSafe("@ui-sdk/core/web.css"),
+    ...[
+      "@openagentsinc/ui/styles/layers.css",
+      "@openagentsinc/ui/styles/tokens.css",
+      "@openagentsinc/ui/styles/tokens-standalone.css",
+      "@openagentsinc/ui/styles/color-themes.css",
+      "@openagentsinc/ui/styles/darklit-primitives.css",
+      "@openagentsinc/ui/styles/arcade.css"
+    ].map(readResolvedCssSafe)
+  ])
+  const oaCssSheets = oaRawSheets.filter((s) => s.length > 0)
+
+  let extraUiSheets = ""
+  try {
+    const darklitPath = desktopRouteRequire.resolve("@openagentsinc/ui/styles/darklit-primitives.css")
+    const stylesDir = darklitPath.slice(0, darklitPath.lastIndexOf("/"))
+    const extraParts = await Promise.all(
+      [
+        "variables-primitive.css",
+        "variables-components.css",
+        "base.css",
+        "globals.css",
+        "components.css"
+      ].map((rel) =>
+        fsPromises
+          .readFile(`${stylesDir}/${rel}`, "utf8")
+          .then((raw) => raw.replace(/\/\*[\s\S]*?\*\//g, ""), () => "")
+      )
+    )
+    extraUiSheets = extraParts.filter((s) => s.length > 0).join("\n")
+  } catch {
+    extraUiSheets = ""
+  }
+
+  const fontAndLayoutCss = `
+@font-face { font-family: "Psionic Sans"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/PsionicSans-Variable.woff2) format("woff2"); }
+@font-face { font-family: "Psionic Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/PsionicMono-Variable.woff2) format("woff2"); }
+@font-face { font-family: "Protomolecule"; font-style: normal; font-display: swap; font-weight: 400; src: url(/fonts/Protomolecule.otf) format("opentype"); }
+:root { --font-sans: "Psionic Sans", sans-serif; --font-mono: "Psionic Mono", monospace; }
+html, body { min-height: 100%; margin: 0; background: var(--oa-void, black); color: var(--oa-ink-primary, white); font-family: "Psionic Sans", sans-serif; -webkit-font-smoothing: antialiased; }
+*, *::before, *::after { box-sizing: border-box; }
+.oa-hosted-onboarding-sheet { max-width: 540px; width: 100%; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 20px; }
+.oa-hosted-onboarding-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.oa-hosted-onboarding-brand, .oa-hosted-onboarding-meta { display: flex; align-items: center; gap: 12px; }
+.oa-hosted-onboarding-title { margin: 0; font-size: 20px; line-height: 26px; font-weight: 500; color: var(--oa-ink-primary); }
+.oa-hosted-onboarding-pane { display: flex; flex-direction: column; gap: 16px; }
+.oa-hosted-onboarding-oauth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.oa-hosted-onboarding-form { display: flex; align-items: center; gap: 8px; }
+.oa-hosted-onboarding-form > :first-child { flex: 1 1 auto; min-width: 0; }
+.oa-hosted-onboarding-alert { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--oa-ink-primary); }
+.oa-hosted-onboarding-footer { display: flex; justify-content: flex-end; }
+`
+  const combinedCss = [
+    uiSdkLayerCss,
+    oaCssSheets[0] ?? "",
+    extraUiSheets,
+    ...oaCssSheets.slice(1),
+    uiSdkWebCss ? `@layer components {\n${uiSdkWebCss}\n}` : "",
+    fontAndLayoutCss
+  ]
+    .filter((chunk) => chunk.length > 0)
+    .join("\n")
+
+  cachedHostedOnboardingSsrHeadHtml = [
+    '  <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/PsionicSans-Variable.woff2">',
+    '  <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/PsionicMono-Variable.woff2">',
+    `  <style data-oa-coalesce-ui="true">\n${combinedCss}\n  </style>`
+  ].join("\n")
+  return cachedHostedOnboardingSsrHeadHtml
+}
+
+const injectHostedOnboardingSsrHead = async (html: string): Promise<string> => {
+  if (!html.includes("</head>")) return html
+  const headHtml = await getHostedOnboardingSsrHeadHtml()
+  return html.replace("</head>", `${headHtml}\n</head>`)
+}
 
 const RemoteQuickstartBodySchema = Schema.Struct({
   packId: Schema.optional(Schema.String),
@@ -963,7 +1061,11 @@ export const DesktopHostRoutes = HttpRouter.addAll(
             const webRes = yield* Effect.promise(() =>
               coalesceApp.handle(new Request(fullUrl, { method: "GET", headers: webHeaders }))
             )
-            const textBody = yield* Effect.promise(() => webRes.text())
+            const rawTextBody = yield* Effect.promise(() => webRes.text())
+            const contentType = webRes.headers.get("content-type") ?? ""
+            const textBody = contentType.includes("text/html")
+              ? yield* Effect.promise(() => injectHostedOnboardingSsrHead(rawTextBody))
+              : rawTextBody
             const outHeaders: Record<string, string> = {}
             webRes.headers.forEach((val, key) => {
               outHeaders[key] = val

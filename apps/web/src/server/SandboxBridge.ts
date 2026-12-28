@@ -98,9 +98,18 @@ export type WorkerBackendMode = "remote_sandbox" | "local_worker" | "unattached"
 export const isPsionicBackgroundNoWakeHeader = (
   headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
 ): boolean => {
-  const raw = headers["x-psionic-background"] ?? headers["X-Psionic-Background"]
-  const val = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase()
-  return val === "1" || val === "true"
+  for (const [key, rawVal] of Object.entries(headers)) {
+    if (key.toLowerCase() !== "x-psionic-background" || rawVal === undefined) continue
+    const items = Array.isArray(rawVal) ? rawVal : [rawVal]
+    for (const item of items) {
+      if (typeof item !== "string") continue
+      for (const part of item.split(",")) {
+        const token = part.trim().toLowerCase()
+        if (token === "1" || token === "true") return true
+      }
+    }
+  }
+  return false
 }
 
 export class SandboxBridgeError extends Data.TaggedError("SandboxBridgeError")<{
@@ -338,6 +347,8 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
     readonly cwd: string
     readonly callbackUrl?: string | undefined
     readonly readOnlyViewer?: boolean | undefined
+    readonly backgroundNoWake?: boolean | undefined
+    readonly headers?: Readonly<Record<string, string | ReadonlyArray<string> | undefined>> | undefined
     readonly afterDbEventId?: number | undefined
     readonly repo?: string | undefined
     readonly ref?: string | undefined
@@ -404,6 +415,14 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
         ),
       attach: (opts) =>
         Effect.gen(function*() {
+          if (
+            opts.backgroundNoWake === true ||
+            (opts.headers !== undefined && isPsionicBackgroundNoWakeHeader(opts.headers))
+          ) {
+            return yield* Effect.fail(
+              new SandboxBridgeError("Background poll (x-psionic-background: 1) cannot wake or attach a sandbox.", 409)
+            )
+          }
           if (opts.cwd) {
             localSessionCwds.set(opts.sessionId, opts.cwd)
           }
@@ -1597,6 +1616,14 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       attach: (opts) =>
         Effect.acquireRelease(
           Effect.gen(function*() {
+            if (
+              opts.backgroundNoWake === true ||
+              (opts.headers !== undefined && isPsionicBackgroundNoWakeHeader(opts.headers))
+            ) {
+              return yield* Effect.fail(
+                new SandboxBridgeError("Background poll (x-psionic-background: 1) cannot wake or attach a sandbox.", 409)
+              )
+            }
             if (opts.repo && opts.repo.length > 0 && !isRepoSlugValid(opts.repo)) {
               return yield* Effect.fail(
                 new SandboxBridgeError(`Invalid GitHub repo slug: ${opts.repo}`, 400)
@@ -1824,8 +1851,13 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             label
           }
         }),
-      attach: () =>
-        Effect.succeed<AttachedWorkerSession>({
+      attach: (opts) =>
+        opts.backgroundNoWake === true ||
+        (opts.headers !== undefined && isPsionicBackgroundNoWakeHeader(opts.headers))
+          ? Effect.fail(
+              new SandboxBridgeError("Background poll (x-psionic-background: 1) cannot wake or attach a sandbox.", 409)
+            )
+          : Effect.succeed<AttachedWorkerSession>({
           mode: "unattached",
           pid: null,
           sandboxId: null,

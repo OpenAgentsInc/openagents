@@ -26,6 +26,12 @@ import {
   type PluginDependencyRef,
   type PluginManifestV2
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  buildKind3198AtifLineageTags,
+  buildPlg06UpstreamTraceLineageDeps,
+  evaluateTracePayoutQuote,
+  type Kind3198TraceLineageRecord
+} from "@openagentsinc/trace-seller"
 import * as Effect from "effect/Effect"
 import type {
   AtifBugFixBlueprint,
@@ -70,6 +76,12 @@ import {
 import { scanSkillMarkdown } from "./skillScan.ts"
 
 export { AtifPluginCuratorError, sanitizeAtifTrajectoryForCuration }
+
+export function buildCuratedUpstreamTraceLineageDeps(
+  records: ReadonlyArray<Kind3198TraceLineageRecord>
+): ReadonlyArray<PluginDependencyRef> {
+  return buildPlg06UpstreamTraceLineageDeps(records)
+}
 
 // ---------------------------------------------------------------------------
 // Step 3: Default `Blueprint` / GEPA Candidate Synthesizer
@@ -327,6 +339,22 @@ function writeCandidateDraftToScratchDir(input: {
     authorPubkey: input.contributorPubkey,
     weightBps: input.contributorWeightBps
   }
+  const synthesizedLineageDeps = buildPlg06UpstreamTraceLineageDeps([
+    {
+      trajectoryId: trajId,
+      stepsDigest: input.sanitizedSnapshot.stepsDigest,
+      sellerPubkeyHex: input.contributorPubkey,
+      visibility: "public",
+      sourceHarness: "psionic-code"
+    }
+  ])
+  if (synthesizedLineageDeps.length === 0) {
+    failCurator(
+      "invalid_dependency_weights",
+      "Public CC-BY-4.0 ATIF trace lineage dependency synthesis produced zero eligible contributors.",
+      { trajectoryId: trajId, pluginId }
+    )
+  }
   const allDependencies: ReadonlyArray<PluginDependencyRef> = [
     ...(input.options.upstreamDependencies ?? []),
     contributorDependency
@@ -534,6 +562,28 @@ function finalizeVerifiedStagingAndLineage(input: {
     })
   }
 
+  const quoteGate = evaluateTracePayoutQuote({
+    baseSats: 100,
+    visibility: "public",
+    secretScrubClean: true,
+    exposureLedgerZlr1Clean: sanitizedSnapshot.sanitizationReport.survivingStepCount > 0
+  })
+  if (!quoteGate.ok) {
+    failCurator(
+      "secret_or_pii_tripwire_triggered",
+      `ATIF lineage quote gate rejected curated trace (${quoteGate.code}).`,
+      { trajectoryId: sanitizedSnapshot.trajectoryId, pluginId: stagedAttempt.manifest.pluginId }
+    )
+  }
+  const kind3198Tags = buildKind3198AtifLineageTags({
+    eventIdHex: lineageEventId,
+    trajectoryId: sanitizedSnapshot.trajectoryId,
+    stepsDigest: sanitizedSnapshot.stepsDigest,
+    sellerPubkeyHex: cleanContributorPubkey,
+    visibility: "public",
+    sourceHarness: "psionic-code"
+  })
+
   const atifLineageJcs = encodeNipAtifLineageV1Jcs(lineageRecord)
   const roundTrippedLineage = decodeNipAtifLineageV1Jcs(atifLineageJcs)
   recordCuratedAtifLineage(roundTrippedLineage)
@@ -541,9 +591,11 @@ function finalizeVerifiedStagingAndLineage(input: {
 
   const stagedAtifPath = path.join(stagedBundleRoot, "sanitized.atif.jsonl")
   const stagedLineagePath = path.join(stagedBundleRoot, "nip-atif-3198.jcs.json")
+  const stagedLineageTagsPath = path.join(stagedBundleRoot, "nip-atif-3198-tags.json")
   const stagedEvalReceiptPath = path.join(stagedBundleRoot, "nip-eval-3189.jcs.json")
   writeFile600(stagedAtifPath, sanitizedSnapshot.canonicalAtifJsonl)
   writeFile600(stagedLineagePath, `${atifLineageJcs}\n`)
+  writeFile600(stagedLineageTagsPath, `${JSON.stringify(kind3198Tags, null, 2)}\n`)
   writeFile600(stagedEvalReceiptPath, `${evaluation.receiptJcs}\n`)
 
   const snapshot = normalizePluginManifestToSnapshot({

@@ -389,23 +389,29 @@ export const planSubscriptionRenewal = (input: {
   const periodEndMs =
     typeof input.currentPeriodEndMs === "number" &&
     Number.isFinite(input.currentPeriodEndMs) &&
-    input.currentPeriodEndMs > nowMs
+    input.currentPeriodEndMs > periodStartMs
       ? Math.trunc(input.currentPeriodEndMs)
-      : nowMs + SUBSCRIPTION_CYCLE_MS
+      : Math.max(nowMs, periodStartMs) + SUBSCRIPTION_CYCLE_MS
 
-  // Sum previous unexpired subscription credits on this account before retiring prior period grants.
+  const prevSub = input.existingSubscription ?? null
+  const canRollCycle = prevSub === null || prevSub.status !== "cancelled"
+
+  // Carry unused subscription credits from the ending billing period (even when `nowMs >= grant.expiresAtMs`!).
   let previousSubRemaining = 0
   const retiredGrants: Array<RawCreditGrantRecord> = input.existingGrants.map((grant) => {
     const bucket = classifyCreditGrantBucket(grant.grantType, grant.bucket)
     if (bucket !== "subscription") return grant
-    const active = nowMs < grant.expiresAtMs ? Math.max(0, Math.trunc(grant.remainingMicros)) : 0
-    previousSubRemaining += active
+    const rem = Math.max(0, Math.trunc(grant.remainingMicros))
+    const eligible =
+      rem > 0 &&
+      (nowMs < grant.expiresAtMs ||
+        (canRollCycle &&
+          (grant.expiresAtMs >= periodStartMs ||
+            (prevSub?.lastPaidInvoiceId != null && grant.invoiceId === prevSub.lastPaidInvoiceId) ||
+            (prevSub?.currentPeriodEndMs != null && grant.expiresAtMs >= prevSub.currentPeriodEndMs))))
+    if (eligible) previousSubRemaining += rem
     if (grant.remainingMicros <= 0) return grant
-    return {
-      ...grant,
-      remainingMicros: 0,
-      updatedMs: nowMs
-    }
+    return { ...grant, remainingMicros: 0, updatedMs: nowMs }
   })
 
   const rolledOverMicros = Math.min(previousSubRemaining, spec.rolloverCapMicros)
@@ -545,7 +551,8 @@ export const applySubscriptionStatusTransition = (input: {
 
 export interface ThreeBucketDebitOutcome {
   readonly blockedByOverflowGate: boolean
-  readonly code?: "subscription_credits_exhausted" | undefined
+  readonly insufficientBalance?: boolean | undefined
+  readonly code?: "subscription_credits_exhausted" | "insufficient_credits" | undefined
   readonly status?: 402 | undefined
   readonly message?: string | undefined
   readonly actionableGuidance?: string | undefined
@@ -568,6 +575,7 @@ export const executeThreeBucketDebit = (input: {
   readonly subscription: AccountSubscriptionRecord | null | undefined
   readonly requestedMicros: number
   readonly nowMs: number
+  readonly enforceBalance?: boolean | undefined
 }): ThreeBucketDebitOutcome => {
   const { grants, nowMs, subscription } = input
   const requested = Math.max(0, Math.trunc(Number.isFinite(input.requestedMicros) ? input.requestedMicros : 0))
@@ -595,6 +603,7 @@ export const executeThreeBucketDebit = (input: {
 
   let promoAvail = 0
   let subAvail = 0
+  let paygAvail = 0
 
   for (const g of grants) {
     const expired = isNonExpiringGrant(g) ? false : nowMs >= g.expiresAtMs
@@ -610,6 +619,7 @@ export const executeThreeBucketDebit = (input: {
       }
     } else if (paygAllowed) {
       paygGrants.push(g)
+      paygAvail += Math.trunc(g.remainingMicros)
     }
   }
 
@@ -626,6 +636,21 @@ export const executeThreeBucketDebit = (input: {
       actionableGuidance: isPaymentPaused
         ? "Update your payment method or enable Keep going on credits to use prepaid credits."
         : "Enable Keep going on credits in Billing to spend prepaid PAYG credits or upgrade your plan.",
+      deductedMicros: 0,
+      promoDebitedMicros: 0,
+      subscriptionDebitedMicros: 0,
+      paygDebitedMicros: 0,
+      nextGrants: null
+    }
+  }
+
+  if (input.enforceBalance !== false && requested > promoAvail + subAvail + paygAvail) {
+    return {
+      blockedByOverflowGate: false,
+      insufficientBalance: true,
+      code: "insufficient_credits",
+      status: 402,
+      message: "Insufficient USD credits for requested operation.",
       deductedMicros: 0,
       promoDebitedMicros: 0,
       subscriptionDebitedMicros: 0,
@@ -853,6 +878,7 @@ export interface MemorySubscriptionControllerDeps {
     entry: Omit<CreditLedgerEntrySnapshot, "entryId"> & { readonly entryId?: string | undefined }
   ) => void
   readonly nextLedgerSeq: () => number
+  readonly enforceBalance?: boolean | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   readonly treasuryPolicy?: TreasuryAllocationPolicyConfig | undefined
   readonly onAutoTopUp?: ((event: AutoTopUpTriggerEvent) => void) | undefined
@@ -941,6 +967,7 @@ export const createMemorySubscriptionController = (deps: MemorySubscriptionContr
           ok: false,
           status: 402,
           code: capCheck.code,
+          errorCode: capCheck.code,
           message: capCheck.message,
           memberSpendAlerts: capCheck.newlyEmittedAlerts,
           memberMonthSpendUsdMicros: capCheck.memberMonthSpendBeforeMicros,
@@ -954,28 +981,33 @@ export const createMemorySubscriptionController = (deps: MemorySubscriptionContr
       }
     }
 
+    const effectiveEnforce =
+      input.allowPartialDrain === true ? false : (input.enforceBalance ?? deps.enforceBalance ?? true)
     const list = deps.grantsByAccount.get(billingAccountId) ?? []
     const debitOutcome = executeThreeBucketDebit({
       grants: list,
       subscription,
       requestedMicros: requested,
-      nowMs: now
+      nowMs: now,
+      enforceBalance: effectiveEnforce
     })
 
-    if (debitOutcome.blockedByOverflowGate) {
+    if (debitOutcome.blockedByOverflowGate || debitOutcome.insufficientBalance) {
       const autoTopUpEnabled =
         subscription?.autoTopUpEnabled === true || profile?.autoTopUpEnabled === true
+      const reason = debitOutcome.code ?? "insufficient_credits"
       const trigger = autoTopUpEnabled
-        ? recordAutoTopUp(billingAccountId, subscription, "subscription_credits_exhausted", now)
+        ? recordAutoTopUp(billingAccountId, subscription, reason, now)
         : null
       const status = deps.computeSummary(billingAccountId, now)
       return {
         ok: false,
         status: 402,
-        code: debitOutcome.code,
+        code: reason,
+        errorCode: reason,
         message: debitOutcome.message,
-        actionableGuidance: debitOutcome.actionableGuidance,
-        keepGoingOnCredits: false,
+        ...(debitOutcome.actionableGuidance ? { actionableGuidance: debitOutcome.actionableGuidance } : {}),
+        ...(debitOutcome.blockedByOverflowGate ? { keepGoingOnCredits: false } : {}),
         pausedReason: subscription?.pausedReason ?? null,
         autoTopUpTriggered: trigger !== null,
         ...(trigger !== null ? { autoTopUpAmountMicros: trigger.amountMicros } : {}),
@@ -1099,9 +1131,7 @@ export const createMemorySubscriptionController = (deps: MemorySubscriptionContr
     }
   }
 
-  const updateAccountProfileSync = (
-    input: UpdateAccountBillingProfileInput
-  ): AccountBillingProfileRecord => {
+  const updateAccountProfileSync = (input: UpdateAccountBillingProfileInput): AccountBillingProfileRecord => {
     const clean = input.accountId.trim()
     const now = input.updatedMs ?? Date.now()
     const prev = deps.profileByAccount.get(clean)
@@ -1112,55 +1142,36 @@ export const createMemorySubscriptionController = (deps: MemorySubscriptionContr
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       ...(input.plan !== undefined ? { plan: input.plan } : {}),
       ...(input.subscriptionPlanId !== undefined
-        ? {
-            subscriptionPlanId: input.subscriptionPlanId,
-            plan: subscriptionPlanToAccountPlan(input.subscriptionPlanId)
-          }
+        ? { subscriptionPlanId: input.subscriptionPlanId, plan: subscriptionPlanToAccountPlan(input.subscriptionPlanId) }
         : {}),
-      ...(input.keepGoingOnCredits !== undefined
-        ? { keepGoingOnCredits: input.keepGoingOnCredits }
-        : {}),
-      ...(input.autoTopUpEnabled !== undefined
-        ? { autoTopUpEnabled: input.autoTopUpEnabled }
-        : {}),
+      ...(input.keepGoingOnCredits !== undefined ? { keepGoingOnCredits: input.keepGoingOnCredits } : {}),
+      ...(input.autoTopUpEnabled !== undefined ? { autoTopUpEnabled: input.autoTopUpEnabled } : {}),
       ...(input.pausedReason !== undefined ? { pausedReason: input.pausedReason } : {}),
-      ...(input.memberSpendCapUsdMicros !== undefined
-        ? { memberSpendCapUsdMicros: input.memberSpendCapUsdMicros }
-        : {}),
+      ...(input.memberSpendCapUsdMicros !== undefined ? { memberSpendCapUsdMicros: input.memberSpendCapUsdMicros } : {}),
       ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail } : {}),
       ...(input.billingAddress !== undefined ? { billingAddress: input.billingAddress } : {}),
       ...(input.stripeCustomerId !== undefined ? { stripeCustomerId: input.stripeCustomerId } : {}),
-      ...(input.stripeSubscriptionId !== undefined
-        ? { stripeSubscriptionId: input.stripeSubscriptionId }
-        : {}),
-      ...(input.monthlyBudgetUsdMicros !== undefined
-        ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros }
-        : {}),
+      ...(input.stripeSubscriptionId !== undefined ? { stripeSubscriptionId: input.stripeSubscriptionId } : {}),
+      ...(input.monthlyBudgetUsdMicros !== undefined ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros } : {}),
       ...(input.zdrPreferred !== undefined ? { zdrPreferred: input.zdrPreferred } : {}),
       ...(input.encryptionTier !== undefined ? { encryptionTier: input.encryptionTier } : {}),
-      ...(input.offlineSyncPreference !== undefined
-        ? { offlineSyncPreference: input.offlineSyncPreference }
-        : {}),
+      ...(input.offlineSyncPreference !== undefined ? { offlineSyncPreference: input.offlineSyncPreference } : {}),
       ...(input.promptCacheMode !== undefined ? { promptCacheMode: input.promptCacheMode } : {}),
       updatedMs: now
     }
     deps.profileByAccount.set(clean, next)
-    if (
-      input.keepGoingOnCredits !== undefined ||
-      input.autoTopUpEnabled !== undefined ||
-      input.subscriptionPlanId !== undefined
-    ) {
-      const prevSub =
-        deps.subscriptionByAccount.get(clean) ?? defaultAccountSubscriptionRecord(clean, now)
+    if (input.keepGoingOnCredits !== undefined || input.autoTopUpEnabled !== undefined || input.subscriptionPlanId !== undefined) {
+      const prevSub = deps.subscriptionByAccount.get(clean) ?? defaultAccountSubscriptionRecord(clean, now)
+      const isPaidSub =
+        input.subscriptionPlanId !== undefined &&
+        (isRecurringSubscriptionTier(input.subscriptionPlanId) || input.subscriptionPlanId === "enterprise")
       deps.subscriptionByAccount.set(clean, {
         ...prevSub,
-        ...(input.subscriptionPlanId !== undefined ? { planId: input.subscriptionPlanId } : {}),
-        ...(input.keepGoingOnCredits !== undefined
-          ? { keepGoingOnCredits: input.keepGoingOnCredits }
+        ...(input.subscriptionPlanId !== undefined
+          ? { planId: input.subscriptionPlanId, status: isPaidSub && prevSub.status === "none" ? "active" : prevSub.status }
           : {}),
-        ...(input.autoTopUpEnabled !== undefined
-          ? { autoTopUpEnabled: input.autoTopUpEnabled }
-          : {}),
+        ...(input.keepGoingOnCredits !== undefined ? { keepGoingOnCredits: input.keepGoingOnCredits } : {}),
+        ...(input.autoTopUpEnabled !== undefined ? { autoTopUpEnabled: input.autoTopUpEnabled } : {}),
         updatedMs: now
       })
     }

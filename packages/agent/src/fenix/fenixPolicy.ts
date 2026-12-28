@@ -63,7 +63,7 @@ export function fenixNsPathSafe(path: string): FenixNsStatus {
   let segStart = 0
   for (let i = 0; i < n; i++) {
     const c = bytes[i]!
-    if (c === 0x00 || c === 0x5c) return "bad_path"
+    if (c < 0x20 || c === 0x7f || c === 0x5c) return "bad_path"
     if (c === 0x2f) {
       const segLen = i - segStart
       if (segLen === 0) return "bad_path"

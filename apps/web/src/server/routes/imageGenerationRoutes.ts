@@ -44,6 +44,7 @@ import {
   D4_D6_MIGRATIONS,
   ensureDomainMigrations
 } from "../domains/d4-d6-fleet-gateway-explorer/index.ts"
+import { evaluateCloudPreFlightCreditGate } from "../lib/creditSubscriptionConvexAdapter.ts"
 import { GatewayV1Error, GatewayV1Service, type GatewayV1ServiceApi } from "../GatewayV1Service.ts"
 import {
   ImageGenerationInvalidRequest,
@@ -318,9 +319,21 @@ class InsufficientCreditsPrecheckError {
   readonly _tag = "InsufficientCreditsPrecheckError"
   readonly requiredMicros: number
   readonly availableMicros: number
-  constructor(requiredMicros: number, availableMicros: number) {
+  readonly codeOverride?: string | undefined
+  readonly messageOverride?: string | undefined
+  readonly extraOverride?: Readonly<Record<string, unknown>> | undefined
+  constructor(
+    requiredMicros: number,
+    availableMicros: number,
+    codeOverride?: string,
+    messageOverride?: string,
+    extraOverride?: Readonly<Record<string, unknown>>
+  ) {
     this.requiredMicros = requiredMicros
     this.availableMicros = availableMicros
+    this.codeOverride = codeOverride
+    this.messageOverride = messageOverride
+    this.extraOverride = extraOverride
   }
 }
 
@@ -535,11 +548,53 @@ export const createMeteredImageGenerationController = (deps: {
             return 0
           }
           const summary = yield* creditLedger.getAccountSummary(billingAccountId)
+          if (billingTeamId) {
+            const capCheck = yield* evaluateCloudPreFlightCreditGate({
+              creditLedger,
+              billingAccountId,
+              billingTeamId,
+              actorAccountId: input.actorAccountId,
+              preloadedSummary: summary,
+              requiredMicros: maxCostMicros
+            })
+            if (capCheck.blocked && capCheck.body["code"] === "member_spend_cap_exceeded") {
+              return yield* Effect.fail(
+                new InsufficientCreditsPrecheckError(
+                  maxCostMicros,
+                  0,
+                  "member_spend_cap_exceeded",
+                  String(capCheck.body["error"] ?? "Monthly member spend cap reached."),
+                  capCheck.body
+                )
+              )
+            }
+          }
+          const spendable = summary.spendableUsdMicros ?? summary.balanceUsdMicros
           const reserved = inflightReservedByAccount.get(billingAccountId) ?? 0
-          const unreservedBalance = Math.max(0, summary.balanceUsdMicros - reserved)
+          const unreservedBalance = Math.max(0, spendable - reserved)
           if (unreservedBalance < maxCostMicros) {
+            const isOverflowGate =
+              summary.balanceUsdMicros >= maxCostMicros &&
+              (summary.pausedReason != null || summary.keepGoingOnCredits === false)
             return yield* Effect.fail(
-              new InsufficientCreditsPrecheckError(maxCostMicros, unreservedBalance)
+              new InsufficientCreditsPrecheckError(
+                maxCostMicros,
+                unreservedBalance,
+                isOverflowGate ? "subscription_credits_exhausted" : undefined,
+                isOverflowGate
+                  ? summary.pausedReason === "payment_required"
+                    ? "Subscription renewal payment is required and PAYG overflow is off."
+                    : "Monthly subscription credits are exhausted and PAYG overflow is off."
+                  : undefined,
+                isOverflowGate
+                  ? {
+                      keepGoingOnCredits: false,
+                      pausedReason: summary.pausedReason ?? null,
+                      balance_usd_micros: summary.balanceUsdMicros,
+                      spendable_usd_micros: spendable
+                    }
+                  : undefined
+              )
             )
           }
           inflightReservedByAccount.set(billingAccountId, reserved + maxCostMicros)
@@ -763,7 +818,10 @@ export const createMeteredImageGenerationController = (deps: {
                   model: spec.id,
                   turnId: settlementKey,
                   idempotencyKey: settlementKey,
-                  stopReason: "completed"
+                  stopReason: "completed",
+                  enforceBalance: creditLedger.enforceBalance,
+                  upstreamCogsMicros: Math.floor(costMicros * 0.6),
+                  revenueKind: "cloud_tool"
                 })
                 remainingBalanceMicros = deductRes.balanceUsdMicros
                 alreadyDeductedInLedger = deductRes.alreadyDeducted === true
@@ -901,13 +959,16 @@ export const createMeteredImageGenerationController = (deps: {
                 ok: false,
                 status: 402,
                 type: "billing_error",
-                code: "insufficient_credits",
-                message: `Insufficient OpenAgents cloud credits for image generation. Required $${formatUsdMicrosFixed6(e.requiredMicros)}, available $${formatUsdMicrosFixed6(e.availableMicros)}. Top up credits at https://openagents.com/settings/credits.`,
+                code: e.codeOverride ?? "insufficient_credits",
+                message:
+                  e.messageOverride ??
+                  `Insufficient OpenAgents cloud credits for image generation. Required $${formatUsdMicrosFixed6(e.requiredMicros)}, available $${formatUsdMicrosFixed6(e.availableMicros)}. Top up credits at https://openagents.com/settings/credits.`,
                 extra: {
                   required_micros: e.requiredMicros,
                   required_usd_micros: e.requiredMicros,
                   balance_micros: e.availableMicros,
-                  balance_usd_micros: e.availableMicros
+                  balance_usd_micros: e.availableMicros,
+                  ...(e.extraOverride ?? {})
                 },
                 headers: zdrHeaders
               })

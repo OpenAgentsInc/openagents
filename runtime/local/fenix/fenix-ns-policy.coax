@@ -2,7 +2,7 @@
 //
 // Governs:
 //   - Deny-by-default, `ro:`-by-default mount table access (`EXT-A2`)
-//   - Relative path confinement (zero `..`, NUL, backslash, absolute, or empty segments)
+//   - Relative path confinement (zero `..`, control bytes < 0x20 / 0x7f incl. CRLF/NUL, backslash, absolute, or empty segments)
 //   - Cycle-guarded `cowfs` rename chains (`maxHops = 1000`, `WNX-09`)
 //   - Overflow-safe `/bind` slice validation (`64`-cell `exec-vm-v1` vs `256`-cell `wasm-exec-v1`,
 //     closing `EXT-09` & `EXT-10` wraparound/unchecked-slice defects)
@@ -66,7 +66,7 @@ fenix_ns_path_safe :: (path: string) -> FenixNsStatus #export_c #effects(all) {
     seg_start := 0;
     for i: 0..<n {
         c := path[i];
-        if c == 0 || c == '\\' {
+        if c < 32 || c == 127 || c == '\\' {
             return FenixNsStatus.bad_path;
         }
         if c == '/' {
@@ -305,6 +305,21 @@ fenix_ns_validate_diff_hunk_step :: (
     #assert fenix_ns_path_safe(cast(string) nul_p[..]) == FenixNsStatus.bad_path;
     nul_p0 := [2] u8.[0, 'a'];
     #assert fenix_ns_path_safe(cast(string) nul_p0[..]) == FenixNsStatus.bad_path;
+
+    // Control characters (< 32 and 127, incl. CR/LF multipart smuggling) vs printable space/tilde/UTF-8
+    #assert fenix_ns_path_safe("a b.txt") == FenixNsStatus.ok;
+    #assert fenix_ns_path_safe("a~b.txt") == FenixNsStatus.ok;
+    utf8_ok := [4] u8.['a', 0xc3, 0xa9, 'b'];
+    #assert fenix_ns_path_safe(cast(string) utf8_ok[..]) == FenixNsStatus.ok;
+    ctl_cr := [3] u8.['a', 13, 'b'];
+    #assert fenix_ns_path_safe(cast(string) ctl_cr[..]) == FenixNsStatus.bad_path;
+    ctl_lf := [3] u8.['a', 10, 'b'];
+    #assert fenix_ns_path_safe(cast(string) ctl_lf[..]) == FenixNsStatus.bad_path;
+    ctl_31 := [3] u8.['a', 31, 'b'];
+    #assert fenix_ns_path_safe(cast(string) ctl_31[..]) == FenixNsStatus.bad_path;
+    ctl_del := [3] u8.['a', 127, 'b'];
+    #assert fenix_ns_path_safe(cast(string) ctl_del[..]) == FenixNsStatus.bad_path;
+    #assert fenix_ns_path_safe("workspace/a\r\nX-Fenix-Path: readonly/pinned.txt") == FenixNsStatus.bad_path;
 
     // Dot segments (interior and trailing)
     #assert fenix_ns_path_safe(".") == FenixNsStatus.bad_path;

@@ -9,8 +9,11 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
+import { setTimeout as delayMs } from "node:timers/promises"
 import * as Effect from "effect/Effect"
+import { scrubWireSecretsAndMnemonics } from "../auth/bip39Scrub.ts"
 import {
   LocalModelsControlError,
   type LocalHardwareSnapshot,
@@ -80,6 +83,166 @@ export const HF_ORIGIN = "https://huggingface.co"
 
 export function buildLoopbackSidecarUrl(port: number): string {
   return `http://${LOOPBACK_IPV4}:${port}`
+}
+
+export function scrubLocalModelsSecretMessage(
+  input: string,
+  explicitSecrets: ReadonlyArray<string | undefined> = []
+): string {
+  return scrubWireSecretsAndMnemonics(input, explicitSecrets)
+}
+
+export function resolveLocalRuntimeStopFencePath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "local-runtime.stop")
+}
+
+export function isLocalRuntimeStoppedByUserFence(homeDir: string = os.homedir()): boolean {
+  try {
+    return fs.existsSync(resolveLocalRuntimeStopFencePath(homeDir))
+  } catch {
+    return false
+  }
+}
+
+const DEFAULT_HEAVY_METAL_LOCK_PATH = "/tmp/psionic-metal-heavy.lock"
+
+export function readHeavyMetalLockHolderInfo(
+  lockPath: string = DEFAULT_HEAVY_METAL_LOCK_PATH
+): { readonly pid: number; readonly cmd: string } | undefined {
+  if (process.platform !== "darwin") return undefined
+  try {
+    const raw = fs.readFileSync(lockPath, "utf8")
+    const pidMatch = /\bpid=(\d+)\b/.exec(raw)
+    if (!pidMatch) return undefined
+    const pid = Number.parseInt(pidMatch[1]!, 10)
+    if (!Number.isInteger(pid) || pid <= 1) return undefined
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return undefined
+    }
+    const cmdMatch = /\bcmd=(.+)/.exec(raw)
+    const rawCmd = cmdMatch?.[1]?.trim() ?? "metal-process"
+    const cmdBase = path.basename(rawCmd.split(/\s+/)[0] || rawCmd)
+    return { pid, cmd: cmdBase }
+  } catch {
+    return undefined
+  }
+}
+
+export async function releaseHeavyMetalLockHolderInfo(
+  explicitPid: number | null,
+  lockPath: string = DEFAULT_HEAVY_METAL_LOCK_PATH
+): Promise<void> {
+  if (process.platform !== "darwin") return
+  const holder =
+    readHeavyMetalLockHolderInfo(lockPath) ??
+    (explicitPid && explicitPid > 1 ? { pid: explicitPid, cmd: "metal-process" } : undefined)
+  if (!holder) {
+    await fsp.unlink(lockPath).then(() => true, () => false)
+    return
+  }
+  const lowerCmd = holder.cmd.toLowerCase()
+  if (holder.pid === process.pid || lowerCmd.includes("zealot") || lowerCmd.includes("dragoon")) {
+    return
+  }
+  try {
+    process.kill(holder.pid, "SIGTERM")
+  } catch {
+    return
+  }
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const end = Date.now() + 4_000
+  while (Date.now() < end && isAlive(holder.pid)) {
+    await delayMs(120)
+  }
+  if (isAlive(holder.pid) && (lowerCmd.includes("qwen4-serve") || lowerCmd.includes("-serve"))) {
+    try {
+      process.kill(holder.pid, "SIGKILL")
+    } catch (killErr) {
+      void String(killErr)
+    }
+    const killEnd = Date.now() + 1_500
+    while (Date.now() < killEnd && isAlive(holder.pid)) {
+      await delayMs(100)
+    }
+  }
+  if (!isAlive(holder.pid)) {
+    await fsp.unlink(lockPath).then(() => true, () => false)
+  }
+}
+
+export async function inspectLiveS2RuntimeOnLoopback(options?: {
+  readonly port?: number | undefined
+  readonly lockPath?: string | undefined
+  readonly probeHttp?: boolean | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<S2RuntimeStateOverride> {
+  const port = options?.port ?? SHARED_QWEN4_DEFAULT_PORT
+  const holder = readHeavyMetalLockHolderInfo(options?.lockPath)
+  let running = false
+  let loadedModelId: string | null = null
+  let vramGiB = 0
+  let kvSlotsBusy = 0
+  let httpContested = false
+
+  if (options?.probeHttp !== false) {
+    try {
+      const fetchFn = options?.fetchImpl ?? globalThis.fetch
+      const res = await fetchFn(`${buildLoopbackSidecarUrl(port)}/health`, {
+        method: "GET",
+        signal: AbortSignal.timeout(350)
+      })
+      if (res.ok) {
+        const body = (await res.json().then((v) => v, () => false)) as Record<string, unknown> | false
+        if (body && (body["status"] === "ok" || body["ok"] === true)) {
+          running = true
+          if (typeof body["model"] === "string" && body["model"].trim()) {
+            loadedModelId = body["model"].trim()
+          }
+          if (typeof body["vram_gib"] === "number" && Number.isFinite(body["vram_gib"])) {
+            vramGiB = body["vram_gib"]
+          } else if (loadedModelId) {
+            vramGiB = 19.8
+          }
+          const activeSlots = typeof body["active_slots"] === "number" ? body["active_slots"] : 0
+          const maxSlots = typeof body["max_slots"] === "number" ? Math.max(1, body["max_slots"]) : 1
+          const queued = typeof body["queued_requests"] === "number" ? body["queued_requests"] : 0
+          kvSlotsBusy = activeSlots
+          httpContested =
+            body["draining"] === true ||
+            body["engine_busy"] === true ||
+            body["sv_mu_held"] === true ||
+            queued > 0 ||
+            activeSlots >= maxSlots
+        }
+      }
+    } catch {
+      running = false
+    }
+  }
+
+  const externalLockContested =
+    holder !== undefined &&
+    holder.pid !== process.pid &&
+    !running
+  const contested = httpContested || externalLockContested
+  return {
+    running,
+    loadedModelId,
+    vramGiB,
+    kvSlotsBusy,
+    contested,
+    holderPid: contested && holder ? holder.pid : null,
+    holderCmd: contested && holder ? holder.cmd : null
+  }
 }
 
 /**
@@ -660,7 +823,11 @@ export const searchRepoFilesOperation = Effect.fn(
   readonly fetchFn: typeof fetch
 }): Effect.fn.Return<LocalModelSearchFilesResponse, LocalModelsControlError> {
   const cleanRepo = input.repoId.trim()
-  if (!cleanRepo || !cleanRepo.includes("/")) {
+  if (
+    !cleanRepo ||
+    cleanRepo.includes("..") ||
+    !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(cleanRepo)
+  ) {
     return yield* Effect.fail(
       new LocalModelsControlError({
         code: "invalid_repo",
@@ -726,9 +893,34 @@ export function buildBrowsedDownloadArtifacts(input: {
   readonly repoFiles: LocalModelSearchFilesResponse
   readonly modelsRootDir: string
 }): { readonly browsedId: string; readonly artifacts: Array<PlannedDownloadArtifact> } {
-  const mainFile = input.repoFiles.files.find((f) => f.fileName === input.request.fileName)
-  const sizeBytes = mainFile?.sizeBytes ?? 0
-  const slug = `${input.request.repoId}--${input.request.fileName}`
+  const cleanFileName = input.request.fileName.trim()
+  const baseName = path.basename(cleanFileName)
+  if (
+    !cleanFileName ||
+    baseName !== cleanFileName ||
+    cleanFileName === "." ||
+    cleanFileName === ".." ||
+    cleanFileName.includes("/") ||
+    cleanFileName.includes("\\") ||
+    cleanFileName.includes("..") ||
+    !cleanFileName.toLowerCase().endsWith(".gguf")
+  ) {
+    throw new LocalModelsControlError({
+      code: "invalid_file_name",
+      message: `Invalid GGUF file name '${input.request.fileName}'.`,
+      status: 400
+    })
+  }
+  const mainFile = input.repoFiles.files.find((f) => f.fileName === cleanFileName)
+  if (!mainFile) {
+    throw new LocalModelsControlError({
+      code: "browsed_file_not_found",
+      message: `GGUF file '${cleanFileName}' was not found in repository '${input.repoFiles.repoId}'.`,
+      status: 404
+    })
+  }
+  const sizeBytes = mainFile.sizeBytes
+  const slug = `${input.repoFiles.repoId}--${cleanFileName}`
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
   const browsedId = `browsed-${slug}`
@@ -737,22 +929,26 @@ export function buildBrowsedDownloadArtifacts(input: {
     {
       artifactId: browsedId,
       packId: browsedId,
-      fileName: path.basename(input.request.fileName),
-      destPath: path.join(browsedDir, path.basename(input.request.fileName)),
-      downloadUrl: `${HF_ORIGIN}/${input.request.repoId}/resolve/main/${input.request.fileName}`,
+      fileName: baseName,
+      destPath: path.join(browsedDir, baseName),
+      downloadUrl: `${HF_ORIGIN}/${input.repoFiles.repoId}/resolve/main/${encodeURIComponent(cleanFileName)}`,
       expectedBytes: sizeBytes,
       sha256: ""
     }
   ]
   for (const comp of input.repoFiles.files.filter(
-    (f) => f.isCompanion && f.fileName !== input.request.fileName
+    (f) =>
+      f.isCompanion &&
+      f.fileName !== cleanFileName &&
+      path.basename(f.fileName) === f.fileName &&
+      !f.fileName.includes("..")
   )) {
     artifacts.push({
       artifactId: `${browsedId}:${comp.fileName}`,
       packId: browsedId,
       fileName: path.basename(comp.fileName),
       destPath: path.join(browsedDir, path.basename(comp.fileName)),
-      downloadUrl: `${HF_ORIGIN}/${input.request.repoId}/resolve/main/${comp.fileName}`,
+      downloadUrl: `${HF_ORIGIN}/${input.repoFiles.repoId}/resolve/main/${encodeURIComponent(comp.fileName)}`,
       expectedBytes: comp.sizeBytes,
       sha256: ""
     })
@@ -796,16 +992,18 @@ export function loadPersistedLocalModelStateSync(
   let stoppedByUser = false
   let stopGeneration = 0
   try {
-    if (fs.existsSync(stopFencePath)) {
-      stoppedByUser = true
-      const rawFence: unknown = JSON.parse(fs.readFileSync(stopFencePath, "utf8"))
-      if (rawFence && typeof rawFence === "object" && !Array.isArray(rawFence)) {
-        const gen = (rawFence as Record<string, unknown>)["generation"]
-        if (typeof gen === "number" && Number.isFinite(gen)) stopGeneration = gen
-      }
+    const rawFenceText = fs.readFileSync(stopFencePath, "utf8")
+    stoppedByUser = true
+    const rawFence: unknown = JSON.parse(rawFenceText)
+    if (rawFence && typeof rawFence === "object" && !Array.isArray(rawFence)) {
+      const gen = (rawFence as Record<string, unknown>)["generation"]
+      if (typeof gen === "number" && Number.isFinite(gen)) stopGeneration = gen
     }
-  } catch {
-    stoppedByUser = fs.existsSync(stopFencePath)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code && code !== "ENOENT") {
+      stoppedByUser = true
+    }
   }
   let activeModelId: string | null = null
   const customModels: Array<CustomRegisteredModel> = []
@@ -823,7 +1021,7 @@ export function loadPersistedLocalModelStateSync(
       }
     }
   } catch {
-    // registry not initialized yet
+    activeModelId = null
   }
   return { activeModelId, customModels, stopGeneration, stoppedByUser }
 }
@@ -885,36 +1083,48 @@ export const downloadArtifactWithRangeEffect = (input: {
       input.totalBytes - (input.completedBytesBefore + existingOffset)
     )
 
-    const abortController = new AbortController()
     let totalWritten = 0
     yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: async () => {
-          const headers: Record<string, string> = {}
-          if (existingOffset > 0) {
-            headers["Range"] = `bytes=${existingOffset}-`
-          }
-          const res = await input.fetchFn(input.art.downloadUrl, {
-            headers,
-            signal: abortController.signal
-          })
-          if (!res.ok && res.status !== 206) {
-            throw new Error(`Download failed (${res.status}) for ${input.art.fileName}`)
-          }
-          const appendMode = existingOffset > 0 && res.status === 206
-          const fh = await fsp.open(partPath, appendMode ? "a" : "w", 0o600)
-          return { res, fh, startOffset: appendMode ? existingOffset : 0 }
-        },
-        catch: (err) => (err instanceof Error ? err.message : String(err))
-      }),
-      ({ res, fh, startOffset }) =>
+      Effect.sync(() => ({
+        abortController: new AbortController(),
+        fh: null as fsp.FileHandle | null
+      })),
+      (handle) =>
         Effect.gen(function* () {
+          const { res, fh, startOffset } = yield* Effect.tryPromise({
+            try: async (signal) => {
+              if (signal.aborted) {
+                handle.abortController.abort()
+              } else {
+                signal.addEventListener("abort", () => handle.abortController.abort(), { once: true })
+              }
+              const headers: Record<string, string> = {}
+              if (existingOffset > 0) {
+                headers["Range"] = `bytes=${existingOffset}-`
+              }
+              const res = await input.fetchFn(input.art.downloadUrl, {
+                headers,
+                signal: handle.abortController.signal
+              })
+              if (!res.ok && res.status !== 206) {
+                throw new Error(`Download failed (${res.status}) for ${input.art.fileName}`)
+              }
+              const appendMode = existingOffset > 0 && res.status === 206
+              const fh = await fsp.open(partPath, appendMode ? "a" : "w", 0o600)
+              handle.fh = fh
+              return { res, fh, startOffset: appendMode ? existingOffset : 0 }
+            },
+            catch: (err) => (err instanceof Error ? err.message : String(err))
+          })
           let writtenForArt = startOffset
           const reader = res.body?.getReader()
           if (!reader) {
             const buf = Buffer.from(
               yield* Effect.tryPromise({
-                try: () => res.arrayBuffer(),
+                try: (signal) => {
+                  signal.addEventListener("abort", () => handle.abortController.abort(), { once: true })
+                  return res.arrayBuffer()
+                },
                 catch: (e) => (e instanceof Error ? e.message : String(e))
               })
             )
@@ -927,7 +1137,17 @@ export const downloadArtifactWithRangeEffect = (input: {
             let done = false
             while (!done) {
               const chunkRes = yield* Effect.tryPromise({
-                try: () => reader.read(),
+                try: (signal) => {
+                  signal.addEventListener(
+                    "abort",
+                    () => {
+                      handle.abortController.abort()
+                      void reader.cancel().then(() => true, () => false)
+                    },
+                    { once: true }
+                  )
+                  return reader.read()
+                },
                 catch: (e) => (e instanceof Error ? e.message : String(e))
               })
               if (chunkRes.done) {
@@ -954,19 +1174,19 @@ export const downloadArtifactWithRangeEffect = (input: {
               }
             }
           }
-          yield* Effect.promise(() => fh.sync().catch(() => undefined))
+          yield* Effect.promise(() => fh.sync().then(() => true, () => false))
           totalWritten = writtenForArt
         }),
-      ({ fh }) =>
+      (handle) =>
         Effect.sync(() => {
-          abortController.abort()
-        }).pipe(Effect.andThen(Effect.promise(() => fh.close().catch(() => undefined))))
-    ).pipe(
-      Effect.onInterrupt(() =>
-        Effect.sync(() => {
-          abortController.abort()
-        })
-      )
+          handle.abortController.abort()
+        }).pipe(
+          Effect.andThen(
+            handle.fh
+              ? Effect.promise(() => handle.fh!.close().then(() => true, () => false))
+              : Effect.void
+          )
+        )
     )
 
     if (input.art.sha256) {

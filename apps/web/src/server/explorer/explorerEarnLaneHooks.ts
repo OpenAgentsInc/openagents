@@ -14,6 +14,7 @@ import crypto from "node:crypto"
 import {
   CANONICAL_SOVEREIGN_AGENTS,
   computeSettlementAnchorKey,
+  isSovereignOrProtocolPoolActorKey,
   type ExplorerDisclosureLevel,
   type ExplorerLegRole,
   type ExplorerProofRef,
@@ -180,6 +181,7 @@ export const buildEarnSatsExplorerTx = (
   const poolActor = input.poolActorKey.startsWith("pool:")
     ? input.poolActorKey
     : `pool:${input.poolActorKey}`
+  const poolIsSovereign = isSovereignOrProtocolPoolActorKey(poolActor)
 
   const legs: Array<RawExplorerTransactionLegInput> = [
     {
@@ -201,10 +203,14 @@ export const buildEarnSatsExplorerTx = (
   for (const payee of activePayees) {
     const paidSats = Math.max(0, Math.trunc(payee.amountSats))
     const wSats = Math.max(0, Math.trunc(payee.withheldSats ?? 0))
-    const disc = enforceSovereignTransparencyFloor(
-      payee.actorKey,
-      payee.disclosureLevel ?? "L1_public_pseudonymous"
-    )
+    const requestedPayeeDisc = payee.disclosureLevel ?? "L1_public_pseudonymous"
+    // Sovereign/protocol pool payouts MUST keep the pool leg L0-auditable (`effectiveEnvelopeDisclosure != L3`),
+    // while redacting the human reporter/contributor identity (`"redacted"` under `L2_public_redacted`) when `L3` is requested.
+    const normalizedPayeeDisc: ExplorerDisclosureLevel =
+      poolIsSovereign && requestedPayeeDisc === "L3_aggregate_only"
+        ? "L2_public_redacted"
+        : requestedPayeeDisc
+    const disc = enforceSovereignTransparencyFloor(payee.actorKey, normalizedPayeeDisc)
     if (paidSats > 0) {
       legs.push({
         direction: "credit",

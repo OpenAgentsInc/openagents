@@ -18,6 +18,7 @@ import type {
   SessionDriverTurnOutcome
 } from "../sessionTypes.ts"
 import {
+  NdjsonProcessError,
   awaitAbortSignalEffect,
   isDriverBinaryResolvable,
   spawnNdjsonProcessEffect
@@ -363,7 +364,7 @@ export function makeClaudeStreamJsonDriver(
                   return { text: finalText, usage } satisfies SessionDriverTurnOutcome
                 }
                 if (turnResultError) {
-                  return yield* Effect.fail(new Error(turnResultError))
+                  return yield* Effect.fail(new NdjsonProcessError({ message: turnResultError }))
                 }
                 yield* turnCtx.emitTurnEvent({ _tag: "Done", text: finalText })
                 return { text: finalText, usage } satisfies SessionDriverTurnOutcome

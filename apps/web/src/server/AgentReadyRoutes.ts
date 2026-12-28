@@ -29,6 +29,12 @@ import {
   validateContactSubmission
 } from "./contactPage.ts"
 import {
+  PRICING_COALESCE_APP,
+  renderPricingMainHtmlEffect,
+  resolvePricingColorTheme
+} from "./pricingPage.ts"
+import { renderPublicPageHtml } from "./PublicPageHtml.ts"
+import {
   API_VERSION,
   buildA2aAgentCard,
   buildAgentSkillMd,
@@ -765,11 +771,59 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           const headers = toLowercaseHeaders(req)
           const origin = resolveRequestOrigin(headers)
           const link = buildLinkHeader(origin, page.path)
+          if (page.path === "/pricing" && headers["x-coalesce"]?.toLowerCase() === "true") {
+            const webHeaders = new Headers()
+            for (const [k, v] of Object.entries(headers)) {
+              if (k === "host" || k === "x-forwarded-host") continue
+              if (typeof v === "string") webHeaders.set(k, v)
+            }
+            const parsedReqUrl = new URL(req.url, "http://localhost")
+            const reqUrl = `http://localhost${parsedReqUrl.pathname}${parsedReqUrl.search}`
+            const webRes = yield* Effect.promise(() =>
+              PRICING_COALESCE_APP.handle(new Request(reqUrl, { method: "GET", headers: webHeaders }))
+            )
+            const textBody = yield* Effect.promise(() => webRes.text())
+            const outHeaders: Record<string, string> = {}
+            webRes.headers.forEach((val, key) => {
+              outHeaders[key] = val
+            })
+            return HttpServerResponse.text(textBody, { status: webRes.status, headers: outHeaders })
+          }
           if (prefersMarkdown(headers["accept"])) {
             return HttpServerResponse.text(buildPublicPageMarkdown(page, origin), {
               status: 200,
               headers: {
                 "content-type": "text/markdown; charset=utf-8",
+                vary: "Accept",
+                link,
+                "cache-control": "public, max-age=300"
+              }
+            })
+          }
+          if (page.path === "/pricing") {
+            const parsedUrl = new URL(req.url, origin)
+            const activeTheme = resolvePricingColorTheme(parsedUrl.searchParams.get("theme"))
+            const relativeUrl = `${parsedUrl.pathname}${parsedUrl.search}`
+            const mainHtmlOverride = yield* renderPricingMainHtmlEffect(activeTheme, relativeUrl)
+            const html = renderPublicPageHtml({
+              path: page.path,
+              mdPath: page.mdPath,
+              title: page.title,
+              description: page.description,
+              schemaType: page.schemaType,
+              layout: page.layout,
+              bodyMarkdown: page.bodyMarkdown(origin),
+              origin,
+              dateModified: page.lastUpdated ?? "2026-12-28",
+              sourceFile: page.sourceFile,
+              colorTheme: activeTheme,
+              requestUrl: relativeUrl,
+              mainHtmlOverride
+            })
+            return HttpServerResponse.text(html, {
+              status: 200,
+              headers: {
+                "content-type": "text/html; charset=utf-8",
                 vary: "Accept",
                 link,
                 "cache-control": "public, max-age=300"

@@ -56,6 +56,31 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
 
+export const PSIONIC_MOBILE_PERSONAL_CAPABILITIES = [
+  "calendar",
+  "reminders",
+  "contacts",
+  "location",
+  "timers"
+] as const
+
+export type MobilePersonalCapability = (typeof PSIONIC_MOBILE_PERSONAL_CAPABILITIES)[number]
+
+export interface MobilePersonalCapabilityResult {
+  readonly capability: MobilePersonalCapability
+  readonly action: string
+  readonly events?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
+  readonly event?: Readonly<Record<string, unknown>> | undefined
+  readonly reminders?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
+  readonly reminder?: Readonly<Record<string, unknown>> | undefined
+  readonly contacts?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
+  readonly location?: Readonly<Record<string, unknown>> | undefined
+  readonly timers?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
+  readonly timer?: Readonly<Record<string, unknown>> | undefined
+  readonly cancelled?: boolean | undefined
+  readonly source?: "ios_native" | "android_native" | "browser_fallback" | undefined
+}
+
 export type CandidateRouteKind = "lan" | "tailscale" | "blind_tunnel" | "custom"
 
 export interface CandidateRouteUrl {
@@ -794,6 +819,9 @@ export interface MobileBridgeRpcParams {
   readonly edgeRequestedCtxTokens?: number | undefined
   readonly edgeDiffText?: string | undefined
   readonly edgeMaxTokens?: number | undefined
+  readonly personalCapability?: MobilePersonalCapability | undefined
+  readonly personalAction?: string | undefined
+  readonly personalArgs?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -853,4 +881,5 @@ export interface MobileBridgeRpcResult {
   readonly appleFmRecap?: MobileAppleFmRecapResult | undefined
   readonly edgeDecoderStatus?: MobileEdgeDecoderStatus | undefined
   readonly edgeDiffSummary?: string | undefined
+  readonly personalCapabilityResult?: MobilePersonalCapabilityResult | undefined
 }

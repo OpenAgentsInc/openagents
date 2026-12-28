@@ -18,11 +18,11 @@ import crypto from "node:crypto"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { getThemedHtmlTokens } from "@openagentsinc/ui/tokens"
 import { parseGuardedMcpJsonEffect } from "../mcp/mcpWireGuard.ts"
 import {
-  buildLoopbackCoalesceStyles,
-  buildLoopbackSetupScript,
+  buildLoopbackSetupCssAsset,
+  buildLoopbackSetupJsCore,
+  getLoopbackThemeTokens,
   renderLoopbackServeCoalesceEffect
 } from "./loopbackWebSetupPage.ts"
 import { SessionHost } from "./sessionHost.ts"
@@ -171,8 +171,8 @@ export function isMutatingHttpMethod(method: string): boolean {
   return upper !== "GET" && upper !== "HEAD" && upper !== "OPTIONS"
 }
 
-function buildLoopbackSessionScript(nonce: string): string {
-  const js = `(() => {
+function buildLoopbackSessionJsCore(): string {
+  return `(() => {
   const authGate = document.getElementById("auth-gate");
   const shell = document.getElementById("workspace-shell");
   const loginForm = document.getElementById("login-form");
@@ -532,11 +532,14 @@ function buildLoopbackSessionScript(nonce: string): string {
     else showAuthGate();
   })();
 })();`
-  return `<script nonce="${nonce}">${js}</script>`
+}
+
+export function buildLoopbackSetupJsAsset(): string {
+  return `${buildLoopbackSetupJsCore()}\n${buildLoopbackSessionJsCore()}`
 }
 
 export function buildLoopbackServeHtml(nonce: string): string {
-  const tk = getThemedHtmlTokens("psionic")
+  const tk = getLoopbackThemeTokens("psionic")
   return [
     "<!doctype html>",
     `<html lang="en" data-theme="dark" data-color-theme="${tk.themeId}">`,
@@ -545,7 +548,9 @@ export function buildLoopbackServeHtml(nonce: string): string {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<meta name="theme-color" content="${tk.surface}">`,
     "<title>Psionic</title>",
-    buildLoopbackCoalesceStyles(nonce),
+    `<style nonce="${nonce}">:root{--oa-bg:#000000;--oa-fg:${tk.ink};--font-sans:${tk.fontSans};--font-mono:${tk.fontMono};}</style>`,
+    `<style nonce="${nonce}">html,body{margin:0;background:var(--oa-void,#000000);color:var(--oa-fg);font-family:var(--font-sans);}[hidden]{display:none!important;}</style>`,
+    `<link rel="stylesheet" nonce="${nonce}" href="/assets/setup.css">`,
     "</head>",
     "<body>",
     '<div id="app" data-coalesce-component="PsionicLoopbackServe">',
@@ -553,8 +558,7 @@ export function buildLoopbackServeHtml(nonce: string): string {
     '<div id="workspace-shell" hidden><aside class="sidebar"><button id="new-session-btn" type="button">+ New</button><nav id="session-list"></nav><span data-testid="sse-ring"></span><span id="sse-status">Offline</span><button id="logout-btn" type="button">Log out</button></aside><section class="main-pane"><span id="active-session-ring"></span><h2 id="active-session-title">Ready</h2><span id="active-session-model"></span><div id="thread-scroll"><div id="setup-sheet-panel" hidden></div><div id="chat-thread-panel"><div id="message-list"></div><div id="approvals-container" hidden></div></div></div><form id="composer-form"><textarea id="prompt-input" placeholder="Ask anything"></textarea><button id="prompt-submit" type="submit">Send</button></form></section></div>',
     "</div>",
     `<script nonce="${nonce}" id="__COALESCE_PAGE__" type="application/json">{"component":"PsionicLoopbackServe","props":{"serverId":"loopback","version":"v1","theme":"psionic","authenticated":false},"url":"/","version":"v1"}</script>`,
-    buildLoopbackSetupScript(nonce),
-    buildLoopbackSessionScript(nonce),
+    `<script nonce="${nonce}" src="/assets/setup.js" defer></script>`,
     "</body>",
     "</html>"
   ].join("\n")
@@ -802,7 +806,13 @@ export function createLoopbackWebServeController(
       const host = yield* SessionHost
       const pathname = new URL(req.url, LOOPBACK_HOST_URL).pathname
 
-      if (pathname !== "/" && pathname !== "/favicon.ico" && pathname !== "/auth/session") {
+      if (
+        pathname !== "/" &&
+        pathname !== "/favicon.ico" &&
+        pathname !== "/assets/setup.css" &&
+        pathname !== "/assets/setup.js" &&
+        pathname !== "/auth/session"
+      ) {
         return null
       }
 
@@ -819,6 +829,35 @@ export function createLoopbackWebServeController(
           status: 204,
           headers: { "cache-control": "public, max-age=86400" }
         })
+      }
+
+      if (pathname === "/assets/setup.css" || pathname === "/assets/setup.js") {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Method Not Allowed" },
+            { status: 405, headers: { allow: "GET, HEAD" } }
+          )
+        }
+        const isCss = pathname === "/assets/setup.css"
+        const contentType = isCss
+          ? "text/css; charset=utf-8"
+          : "text/javascript; charset=utf-8"
+        const assetHeaders: Record<string, string> = {
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer"
+        }
+        const body = isCss ? buildLoopbackSetupCssAsset() : buildLoopbackSetupJsAsset()
+        return req.method === "HEAD"
+          ? HttpServerResponse.empty({
+              status: 200,
+              headers: { ...assetHeaders, "content-type": contentType }
+            })
+          : HttpServerResponse.text(body, {
+              status: 200,
+              contentType,
+              headers: assetHeaders
+            })
       }
 
       const nowMs = yield* Clock.currentTimeMillis
@@ -842,12 +881,12 @@ export function createLoopbackWebServeController(
           serverId: host.serverId,
           version: host.version,
           authenticated: authed,
-          extraClientScriptTag: buildLoopbackSessionScript(nonce)
+          externalScriptSrc: "/assets/setup.js"
         })
         const csp = [
           "default-src 'none'",
-          `script-src 'nonce-${nonce}'`,
-          `style-src 'nonce-${nonce}'`,
+          `script-src 'nonce-${nonce}' 'self'`,
+          `style-src 'nonce-${nonce}' 'self'`,
           "connect-src 'self'",
           "img-src 'self' data:",
           "font-src 'self'",

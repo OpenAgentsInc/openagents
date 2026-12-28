@@ -7,6 +7,7 @@ import type * as BreezSdkTypes from "@breeztech/breez-sdk-spark"
 import { Effect, Exit } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  assertBitcoinOnlyDestinationInput,
   BetterSqlite3OnBunSqlite,
   buildBitcoinOnlySparkConfig,
   buildBolt11InvoiceDescription,
@@ -328,5 +329,21 @@ describe("Breez Spark 0.32.0 Hardening, bun:sqlite Adapter, Policy & DPAPI (#151
     expect(scrubbed.count).toBe(1)
     expect(scrubbed.text).toContain("[REDACTED:bip39_mnemonic]")
     expect(scrubbed.text).not.toContain(createdDpapi.mnemonic)
+
+    // NUT-00 Cashu v3/v4 ecash base64url tokens (no colon / no word boundary) fail closed
+    for (const badDest of [
+      "cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8v",
+      "cashuBeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8v",
+      "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+    ]) {
+      const cashuExit = await Effect.runPromise(
+        Effect.exit(assertBitcoinOnlyDestinationInput(badDest))
+      )
+      expect(Exit.isFailure(cashuExit)).toBe(true)
+    }
+    const btcOk = await Effect.runPromise(
+      assertBitcoinOnlyDestinationInput("sp1pgss99887766554433221100aabbccddeeff")
+    )
+    expect(btcOk).toBe("sp1pgss99887766554433221100aabbccddeeff")
   })
 })

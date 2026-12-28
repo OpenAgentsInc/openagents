@@ -1090,3 +1090,26 @@ export class HostPairingCoordinator {
     return true
   }
 }
+
+const MOBILE_ALLOWED_ORIGINS = new Set([
+  "psionic://app",
+  "http://127.0.0.1:5184",
+  "http://localhost:5184"
+])
+
+export function getMobileCorsHeaders(originHeader: string | undefined): Record<string, string> {
+  const origin = originHeader?.trim()
+  if (!origin || !MOBILE_ALLOWED_ORIGINS.has(origin)) {
+    return {}
+  }
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, HEAD, POST, PATCH, DELETE, OPTIONS",
+    "access-control-allow-headers":
+      "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, x-psionic-challenge, range, x-coalesce-shm-version, x-coalesce-shm-gen, x-coalesce-shm-dtype, x-coalesce-shm-flags, x-coalesce-shm-byte-length",
+    "access-control-expose-headers":
+      "x-psionic-host-key, x-psionic-host-proof, x-psionic-server-id, x-fenix-overlay-sha256, x-coalesce-shm-version, x-coalesce-shm-gen, x-coalesce-shm-active-gen, x-coalesce-shm-dtype, x-coalesce-shm-flags, x-coalesce-shm-byte-length",
+    "access-control-max-age": "86400",
+    vary: "Origin"
+  }
+}

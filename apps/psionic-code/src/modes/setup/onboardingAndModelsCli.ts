@@ -35,7 +35,8 @@ import {
 } from "../../tui/psionicLoader.ts"
 import {
   controlDaemonLocalJob,
-  fetchDaemonSetupStatus,
+  fetchDaemonLocalJobs,
+  isTerminalLocalJobStage,
   postDaemonSetupSkip,
   resolveActiveDaemonEndpoint,
   startDaemonLocalQuickstart,
@@ -232,11 +233,11 @@ export async function runFirstRunOnboarding(
       }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
-        writeOut("  [2] OpenAgents Cloud  (Gemini Helium · $5.00 credit after login)\n")
-        writeOut("  [3] Choose later      (open chat immediately; configure anytime)\n\n")
+        writeOut("  [2] OpenAgents Cloud  ($5.00 credit)\n")
+        writeOut("  [3] Choose later\n\n")
         raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
-        if (raw === "3" || raw === "later" || raw === "skip" || raw === "s") {
+        if (raw === "3" || raw === "later") {
           saveStoredPreferences({ firstRunSkipped: true }, homeDir)
           const daemonEp = await resolveActiveDaemonEndpoint({
             homeDir,
@@ -247,7 +248,7 @@ export async function runFirstRunOnboarding(
           if (daemonEp) await postDaemonSetupSkip(daemonEp, true)
           return { action: "cloud-ready", mode: "auto" }
         }
-        if (raw === "cloud" || raw === "2") {
+        if (raw === "cloud" || raw === "2" || raw === "s" || raw === "skip") {
           return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
         }
       } else {
@@ -352,9 +353,9 @@ export async function runModelsCli(options: {
       noDaemon: options.noDaemon
     })
     if (daemonEp) {
-      const existing = await fetchDaemonSetupStatus(daemonEp)
-      let job = existing?.activeJob
-      if (!job || job.status === "completed" || job.status === "failed") {
+      const existingJobs = await fetchDaemonLocalJobs(daemonEp)
+      let job = existingJobs?.activeJob ?? undefined
+      if (!job || isTerminalLocalJobStage(job.stage)) {
         const started = await startDaemonLocalQuickstart(daemonEp)
         if (!started.ok || !started.job) {
           writeErr(`Quickstart failed: ${started.error ?? "unknown error"}\n`)
@@ -390,17 +391,23 @@ export async function runModelsCli(options: {
           daemonEp,
           jobId,
           (next) => {
-            const mbps = (next.speedBytesPerSec / (1024 * 1024)).toFixed(1)
-            const eta = next.etaSeconds !== undefined ? ` · ${next.etaSeconds}s left` : ""
+            const mbps =
+              typeof next.bytesPerSec === "number" && next.bytesPerSec > 0
+                ? `${(next.bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
+                : "preparing"
+            const eta =
+              typeof next.etaSec === "number" && next.etaSec > 0
+                ? ` (${Math.ceil(next.etaSec)}s left)`
+                : ""
             writeOut(
-              `\r  [${next.stage.toUpperCase()}] ${next.percent.toFixed(0)}% · ${mbps} MB/s${eta} (${next.status})    `
+              `\r  [${next.stage.toUpperCase()}] ${next.percent.toFixed(0)}% · ${mbps}${eta}    `
             )
           },
           abortCtrl.signal
         )
         writeOut("\n")
-        if (finalJob?.status === "failed") {
-          writeErr(`Local quickstart failed: ${finalJob.error ?? "unknown"}\n`)
+        if (finalJob?.stage === "failed" || finalJob?.stage === "cancelled") {
+          writeErr(`Local quickstart ${finalJob.stage}: ${finalJob.error ?? "unknown"}\n`)
           return 1
         }
         writeOut("✓ Local runtime & weights ready.\n")

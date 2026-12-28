@@ -22,14 +22,12 @@ import {
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
+  buildRemoteQuickstartRailProps,
   coerceMobileOnboardingState,
-  controlRemoteHostQuickstartJob,
-  ejectRemoteHostModel,
-  fetchRemoteHostQuickstartView,
+  executeRemoteHostQuickstartOp,
   type MobileOnboardingPath,
   renderCoalesceMobileOnboardingSheet,
-  renderRemoteHostQuickstartRail,
-  triggerRemoteHostQuickstart
+  renderRemoteHostQuickstartRail
 } from "./coalesceMobileOnboarding.ts"
 import {
   type DiscoveredLanHost,
@@ -6144,10 +6142,12 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
             const hidden = document.visibilityState === "hidden"
             outboxQueue.setHidden(hidden)
             if (!hidden) {
-              Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
-              Queue.offerUnsafe(queue, MobileMsg.OtaCheckRequested({ silent: true }))
-              Queue.offerUnsafe(queue, MobileMsg.SilentRefreshInboxRequested({ skipRace: false }))
-              Queue.offerUnsafe(queue, MobileMsg.ZealotRefreshStatusRequested())
+              Queue.offerAllUnsafe(queue, [
+                MobileMsg.DrainPendingSharesRequested(),
+                MobileMsg.OtaCheckRequested({ silent: true }),
+                MobileMsg.SilentRefreshInboxRequested({ skipRace: false }),
+                MobileMsg.ZealotRefreshStatusRequested()
+              ])
             }
           }
         }
@@ -8334,22 +8334,13 @@ const RemoteHostQuickstartCommand = Command.make(
     mode: "switch"
   },
   ({ hostId, hostName, op, jobId }) =>
-    Effect.tryPromise(async () => {
-      if (op === "start") {
-        await triggerRemoteHostQuickstart(hostId)
-      } else if ((op === "pause" || op === "resume") && jobId) {
-        await controlRemoteHostQuickstartJob(hostId, jobId, op)
-      } else if (op === "eject") {
-        await ejectRemoteHostModel(hostId)
-      }
-      return await fetchRemoteHostQuickstartView({ hostId, displayName: hostName })
-    }).pipe(
+    Effect.tryPromise(() => executeRemoteHostQuickstartOp({ hostId, hostName, op, jobId })).pipe(
       Effect.match({
         onSuccess: (view) => MobileMsg.RemoteQuickstartSynced({ view }),
         onFailure: (err) =>
-          MobileMsg.OperationFailed({
-            message: unwrapCommandErrorMessage(err, "Remote host setup failed")
-          })
+          op === "status"
+            ? MobileMsg.SilentRefreshInboxSkipped()
+            : MobileMsg.OperationFailed({ message: unwrapCommandErrorMessage(err, "Remote host setup failed") })
       })
     )
 )
@@ -8544,6 +8535,8 @@ export const PsionicMobileApp = Html.component({
       otaApplying: false,
       otaLastCheckedMs: 0,
       otaAutoUpdateDev: readDevAutoOtaEnabled(),
+      coalesceOnboardingOpen: true,
+      coalesceOnboarding: coerceMobileOnboardingState({ selectedPath: "pair" }),
       unpairedGymOpen: gymIntent.openGym,
       zealotGym: createInitialZealotGymState(
         gymIntent.subView ? { subView: gymIntent.subView } : undefined
@@ -8793,6 +8786,9 @@ export const PsionicMobileApp = Html.component({
           deepLinkSessionId: deepLinkTarget?.sessionId
         }),
         OtaCheckAndStageCommand.make({ silent: true }),
+        ...(typedHosts[0]
+          ? [RemoteHostQuickstartCommand.make({ hostId: typedHosts[0].hostId, hostName: typedHosts[0].displayName, op: "status" })]
+          : []),
         ...(recentZeratul
           ? [
               OpenLiveSessionCommand.make({
@@ -9350,10 +9346,12 @@ export const PsionicMobileApp = Html.component({
       }
       if (tab === "hosts") {
         const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
-        const targetHostId =
-          hosts.find((h) => h.hostId === $.model.inspectedHostId)?.hostId ?? hosts[0]?.hostId
-        if (targetHostId) {
-          return next.run(FetchHostHealthCommand.make({ hostId: targetHostId }))
+        const targetHost = hosts.find((h) => h.hostId === $.model.inspectedHostId) ?? hosts[0]
+        if (targetHost) {
+          return next.run(
+            FetchHostHealthCommand.make({ hostId: targetHost.hostId }),
+            RemoteHostQuickstartCommand.make({ hostId: targetHost.hostId, hostName: targetHost.displayName, op: "status" })
+          )
         }
       }
       if (tab === "gym") {
@@ -9373,12 +9371,13 @@ export const PsionicMobileApp = Html.component({
         selectedInboxFilter: filter
       })
     },
-    InspectHost: ($, { hostId }) =>
-      $.set({
-        ...$.model,
-        inspectedHostId: hostId,
-        doctorReport: undefined
-      }).run(FetchHostHealthCommand.make({ hostId })),
+    InspectHost: ($, { hostId }) => {
+      const targetHost = ($.model.hosts as ReadonlyArray<PairedHostSummary>).find((h) => h.hostId === hostId)
+      return $.set({ ...$.model, inspectedHostId: hostId, doctorReport: undefined }).run(
+        FetchHostHealthCommand.make({ hostId }),
+        ...(targetHost ? [RemoteHostQuickstartCommand.make({ hostId: targetHost.hostId, hostName: targetHost.displayName, op: "status" })] : [])
+      )
+    },
     RefreshInboxRequested: ($) =>
       $.set({
         ...$.model,
@@ -9711,7 +9710,13 @@ export const PsionicMobileApp = Html.component({
         activeTab: "inbox",
         statusNotice: `Paired with ${paired.displayName}`,
         errorNotice: undefined
-      })
+      }).run(
+        RemoteHostQuickstartCommand.make({
+          hostId: paired.hostId,
+          hostName: paired.displayName,
+          op: "status"
+        })
+      )
     },
     RaceHostsRequested: ($, { hostId }) =>
       $.set({
@@ -17257,7 +17262,7 @@ export const PsionicMobileApp = Html.component({
             : null,
           bootChecking
             ? null
-            : model.coalesceOnboardingOpen === true
+            : model.coalesceOnboardingOpen === true && pendingPreview === undefined
               ? renderCoalesceMobileOnboardingSheet(h, {
                   state: onboardingState,
                   cloudBusy: model.cloudAuthBusy,
@@ -17276,35 +17281,12 @@ export const PsionicMobileApp = Html.component({
                   onAllowCellularToggle: (allow) => MobileMsg.OnboardingToggledCellular({ allow }),
                   onToggleAdvanced: (open) => MobileMsg.OnboardingToggledAdvanced({ open }),
                   onOpenOfflineGym: MobileMsg.OpenUnpairedGymRequested(),
-                  ...(onboardingState.remoteQuickstart
-                    ? {
-                        remoteQuickstartProps: {
-                          view: onboardingState.remoteQuickstart,
-                          onStartQuickstart: MobileMsg.RemoteQuickstartRequested({
-                            hostId: onboardingState.remoteQuickstart.hostId,
-                            hostName: onboardingState.remoteQuickstart.hostName
-                          }),
-                          onPauseJob: (jobId) =>
-                            MobileMsg.RemoteQuickstartJobActionRequested({
-                              hostId: onboardingState.remoteQuickstart!.hostId,
-                              hostName: onboardingState.remoteQuickstart!.hostName,
-                              jobId,
-                              action: "pause"
-                            }),
-                          onResumeJob: (jobId) =>
-                            MobileMsg.RemoteQuickstartJobActionRequested({
-                              hostId: onboardingState.remoteQuickstart!.hostId,
-                              hostName: onboardingState.remoteQuickstart!.hostName,
-                              jobId,
-                              action: "resume"
-                            }),
-                          onEjectModel: MobileMsg.RemoteQuickstartEjectRequested({
-                            hostId: onboardingState.remoteQuickstart.hostId,
-                            hostName: onboardingState.remoteQuickstart.hostName
-                          })
-                        }
-                      }
-                    : {})
+                  remoteQuickstartProps: buildRemoteQuickstartRailProps<MobileMsg>(onboardingState.remoteQuickstart, {
+                    onStart: (hostId, hostName) => MobileMsg.RemoteQuickstartRequested({ hostId, hostName }),
+                    onJobAction: (hostId, hostName, jobId, action) =>
+                      MobileMsg.RemoteQuickstartJobActionRequested({ hostId, hostName, jobId, action }),
+                    onEject: (hostId, hostName) => MobileMsg.RemoteQuickstartEjectRequested({ hostId, hostName })
+                  })
                 })
               : renderPairingGate()
         )

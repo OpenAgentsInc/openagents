@@ -254,6 +254,7 @@ export interface DeductCreditsResult {
   readonly ok: boolean
   readonly status?: number | undefined
   readonly code?: string | undefined
+  readonly errorCode?: string | undefined
   readonly message?: string | undefined
   readonly actionableGuidance?: string | undefined
   readonly keepGoingOnCredits?: boolean | undefined
@@ -445,6 +446,8 @@ export interface CreditLedgerServiceApi {
     readonly revenueKind?: string | undefined
     readonly directPluginSplit?: boolean | undefined
     readonly pylonSwarmSplit?: boolean | undefined
+    readonly enforceBalance?: boolean | undefined
+    readonly allowPartialDrain?: boolean | undefined
   }) => Effect.Effect<DeductCreditsResult>
   readonly listLedgerEntries: (
     accountId: string,

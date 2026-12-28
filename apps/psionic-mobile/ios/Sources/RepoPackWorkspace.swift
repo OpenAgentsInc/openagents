@@ -433,8 +433,11 @@ final class RepoPackWorkspace: @unchecked Sendable {
     }
 
     static func normalizeRelativePath(_ raw: String, allowRoot: Bool = false) -> String? {
+        if raw.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F || $0 == 0x5C }) {
+            return nil
+        }
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.contains("\0") { return nil }
+        if s.utf8.count > 512 { return nil }
         while s.hasPrefix("/") { s.removeFirst() }
         while s.hasPrefix("./") { s = String(s.dropFirst(2)) }
         while s.hasSuffix("/") { s.removeLast() }
@@ -464,37 +467,119 @@ final class RepoPackWorkspace: @unchecked Sendable {
 
     // MARK: - Whiteouts & In-Memory Overlay Hydration
 
+    private static func encodeCanonicalWhiteoutsJson(deletes: Set<String>, renames: [String: String]) -> (deletes: String, renames: String) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.withoutEscapingSlashes]
+        let sortedDeletes = deletes.sorted()
+        let delData = (try? enc.encode(sortedDeletes)) ?? Data("[]".utf8)
+        let delJson = String(data: delData, encoding: .utf8) ?? "[]"
+
+        var pairs: [String] = []
+        for dst in renames.keys.sorted() {
+            guard let src = renames[dst],
+                  let kData = try? enc.encode(dst),
+                  let vData = try? enc.encode(src),
+                  let kStr = String(data: kData, encoding: .utf8),
+                  let vStr = String(data: vData, encoding: .utf8)
+            else { continue }
+            pairs.append("\(kStr):\(vStr)")
+        }
+        let renJson = "{\(pairs.joined(separator: ","))}"
+        return (delJson, renJson)
+    }
+
+    private static func parseWhiteoutsDeletesPayload(_ raw: String) throws -> Set<String> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [] }
+        var out: Set<String> = []
+        if trimmed.hasPrefix("[") {
+            guard let data = trimmed.data(using: .utf8),
+                  let arr = try? JSONDecoder().decode([String].self, from: data)
+            else {
+                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid .wh/deletes JSON payload"])
+            }
+            for item in arr {
+                guard let safe = Self.normalizeRelativePath(item), safe == item else {
+                    throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe path in .wh/deletes: \(item)"])
+                }
+                out.insert(safe)
+            }
+            return out
+        }
+        for line in raw.split(separator: "\n") {
+            let entry = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if entry.isEmpty { continue }
+            guard let safe = Self.normalizeRelativePath(entry) else {
+                throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe path in .wh/deletes: \(entry)"])
+            }
+            out.insert(safe)
+        }
+        return out
+    }
+
+    private static func parseWhiteoutsRenamesPayload(_ raw: String) throws -> [String: String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [:] }
+        var out: [String: String] = [:]
+        if trimmed.hasPrefix("{") {
+            guard let data = trimmed.data(using: .utf8),
+                  let dict = try? JSONDecoder().decode([String: String].self, from: data)
+            else {
+                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid .wh/renames JSON payload"])
+            }
+            for (dst, src) in dict {
+                guard let safeDst = Self.normalizeRelativePath(dst), safeDst == dst,
+                      let safeSrc = Self.normalizeRelativePath(src), safeSrc == src,
+                      safeDst != safeSrc
+                else {
+                    throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe rename pair in .wh/renames: \(dst) -> \(src)"])
+                }
+                out[safeDst] = safeSrc
+            }
+            return out
+        }
+        for line in raw.split(separator: "\n") {
+            let entry = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if entry.isEmpty { continue }
+            let cols = entry.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard cols.count == 2,
+                  let dst = Self.normalizeRelativePath(String(cols[0])),
+                  let src = Self.normalizeRelativePath(String(cols[1])),
+                  dst != src
+            else {
+                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Malformed .wh/renames entry: \(entry)"])
+            }
+            out[dst] = src
+        }
+        return out
+    }
+
     private func loadWhiteoutsLockedSafe() {
         let url = whiteoutsFileURL
         var loadedDeletes: Set<String> = []
         if let data = try? Data(contentsOf: url),
            let arr = try? JSONDecoder().decode([String].self, from: data)
         {
-            loadedDeletes.formUnion(arr)
-        }
-        let whDeletesUrl = whDirectoryURL.appendingPathComponent("deletes")
-        if let text = try? String(contentsOf: whDeletesUrl, encoding: .utf8) {
-            for line in text.split(separator: "\n") {
-                if let clean = Self.normalizeRelativePath(String(line)) {
+            for item in arr {
+                if let clean = Self.normalizeRelativePath(item) {
                     loadedDeletes.insert(clean)
                 }
             }
         }
+        let whDeletesUrl = whDirectoryURL.appendingPathComponent("deletes")
+        if let text = try? String(contentsOf: whDeletesUrl, encoding: .utf8),
+           let parsed = try? Self.parseWhiteoutsDeletesPayload(text)
+        {
+            loadedDeletes.formUnion(parsed)
+        }
         var loadedRenames: [String: String] = [:]
         var loadedDepths: [String: Int32] = [:]
         let whRenamesUrl = whDirectoryURL.appendingPathComponent("renames")
-        if let text = try? String(contentsOf: whRenamesUrl, encoding: .utf8) {
-            for line in text.split(separator: "\n") {
-                let cols = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-                if cols.count == 2,
-                   let dst = Self.normalizeRelativePath(String(cols[0])),
-                   let src = Self.normalizeRelativePath(String(cols[1])),
-                   dst != src
-                {
-                    loadedRenames[dst] = src
-                    loadedDepths[dst] = 1
-                }
-            }
+        if let text = try? String(contentsOf: whRenamesUrl, encoding: .utf8),
+           let parsed = try? Self.parseWhiteoutsRenamesPayload(text)
+        {
+            loadedRenames = parsed
+            for dst in parsed.keys { loadedDepths[dst] = 1 }
         }
         let diskMap = overlayFilesMap()
         var loadedWrites: [String: Data] = [:]
@@ -517,10 +602,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
     private func saveWhiteoutsLocked() {
         guard !lazyInMemoryOverlayOnly else { return }
         let sortedDeletes = whiteouts.sorted()
-        let sortedRenames = mainRenames.keys.sorted().compactMap { dst -> String? in
-            guard let src = mainRenames[dst] else { return nil }
-            return "\(dst)\t\(src)"
-        }
+        let encoded = Self.encodeCanonicalWhiteoutsJson(deletes: whiteouts, renames: mainRenames)
         let url = whiteoutsFileURL
         let whDir = whDirectoryURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -529,10 +611,8 @@ final class RepoPackWorkspace: @unchecked Sendable {
             try? data.write(to: url, options: .atomic)
             diskWritesCount += 1
         }
-        let delBody = sortedDeletes.isEmpty ? "" : (sortedDeletes.joined(separator: "\n") + "\n")
-        try? delBody.write(to: whDir.appendingPathComponent("deletes"), atomically: true, encoding: .utf8)
-        let renBody = sortedRenames.isEmpty ? "" : (sortedRenames.joined(separator: "\n") + "\n")
-        try? renBody.write(to: whDir.appendingPathComponent("renames"), atomically: true, encoding: .utf8)
+        try? encoded.deletes.write(to: whDir.appendingPathComponent("deletes"), atomically: true, encoding: .utf8)
+        try? encoded.renames.write(to: whDir.appendingPathComponent("renames"), atomically: true, encoding: .utf8)
     }
 
     /// Flushes any lazy in-memory `main` overlay state to `activeOverlayRoot` + `.wh/{deletes,renames}`.
@@ -2220,12 +2300,11 @@ final class RepoPackWorkspace: @unchecked Sendable {
             }
             br.deletes.remove(toRel)
             br.writes[toRel] = existingWrite ?? existing
+            br.renameDepths[toRel] = nextHops
             if rootOrigin != toRel && baseIndexByPath[rootOrigin] != nil {
                 br.renames[toRel] = rootOrigin
-                br.renameDepths[toRel] = nextHops
             } else {
                 br.renames.removeValue(forKey: toRel)
-                br.renameDepths.removeValue(forKey: toRel)
             }
             inMemoryBranches[bid] = br
             lock.unlock()
@@ -2258,12 +2337,12 @@ final class RepoPackWorkspace: @unchecked Sendable {
         _ = try deleteFile(fromRel)
 
         lock.lock()
+        mainRenameDepths.removeValue(forKey: fromRel)
+        mainRenameDepths[toRel] = nextMainHops
         if rootOrigin != toRel && baseIndexByPath[rootOrigin] != nil {
             mainRenames[toRel] = rootOrigin
-            mainRenameDepths[toRel] = nextMainHops
         } else {
             mainRenames.removeValue(forKey: toRel)
-            mainRenameDepths.removeValue(forKey: toRel)
         }
         saveWhiteoutsLocked()
         lock.unlock()
@@ -2368,7 +2447,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
         return report
     }
 
-    /// Exports `.wh/{deletes,renames}` whiteouts in canonical sorted format.
+    /// Exports `.wh/{deletes,renames}` whiteouts in canonical JSON format matching `fenixCowfs.ts` 1:1.
     func exportWhiteouts(branchId: String? = nil) throws -> (deletes: String, renames: String) {
         let state: BranchOverlayState
         if let bid = branchId, bid != "main" {
@@ -2382,47 +2461,34 @@ final class RepoPackWorkspace: @unchecked Sendable {
         } else {
             state = snapshotMainOverlayState()
         }
-        let delList = state.deletes.sorted()
-        let renList = state.renames.keys.sorted().compactMap { dst -> String? in
-            guard let src = state.renames[dst] else { return nil }
-            return "\(dst)\t\(src)"
-        }
-        return (
-            delList.isEmpty ? "" : (delList.joined(separator: "\n") + "\n"),
-            renList.isEmpty ? "" : (renList.joined(separator: "\n") + "\n")
-        )
+        return Self.encodeCanonicalWhiteoutsJson(deletes: state.deletes, renames: state.renames)
     }
 
-    /// Imports `.wh/{deletes,renames}` whiteouts with strict path confinement and cycle/hop validation.
+    /// Imports `.wh/{deletes,renames}` whiteouts (canonical JSON or newline/TSV) with strict path confinement and cycle/hop validation.
     func importWhiteouts(deletes rawDeletes: String, renames rawRenames: String, branchId: String? = nil) throws {
-        var parsedDeletes: Set<String> = []
-        for line in rawDeletes.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            guard let safe = Self.normalizeRelativePath(trimmed) else {
-                throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invalid .wh/deletes path: \(trimmed)"])
-            }
-            parsedDeletes.insert(safe)
-        }
-        var parsedRenames: [String: String] = [:]
+        let parsedDeletes = try Self.parseWhiteoutsDeletesPayload(rawDeletes)
+        let parsedRenames = try Self.parseWhiteoutsRenamesPayload(rawRenames)
         var parsedDepths: [String: Int32] = [:]
-        for line in rawRenames.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            let cols = trimmed.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-            guard cols.count == 2,
-                  let dst = Self.normalizeRelativePath(String(cols[0])),
-                  let src = Self.normalizeRelativePath(String(cols[1])),
-                  dst != src
-            else {
-                throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Malformed .wh/renames entry: \(trimmed)"])
-            }
-            parsedRenames[dst] = src
+        for dst in parsedRenames.keys {
             parsedDepths[dst] = 1
         }
         let probe = BranchOverlayState(writes: [:], deletes: parsedDeletes, renames: parsedRenames, renameDepths: parsedDepths)
         for dst in parsedRenames.keys {
-            _ = try resolveRenameOriginLocked(dst, state: probe)
+            var cur = dst
+            var hops: Int32 = 0
+            var seen: Set<String> = [cur]
+            while let next = probe.renames[cur] {
+                hops += 1
+                if fenix_tassadar_check_rename_hops(hops) != 0 {
+                    throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Fenix cowfs rename hop limit exceeded (1000)"])
+                }
+                if seen.contains(next) {
+                    throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Fenix cowfs rename cycle detected at \(next)"])
+                }
+                seen.insert(next)
+                cur = next
+            }
+            parsedDepths[dst] = max(1, hops)
         }
 
         if let bid = branchId, bid != "main" {

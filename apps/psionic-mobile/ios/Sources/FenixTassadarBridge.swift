@@ -229,20 +229,20 @@ enum FenixTassadarBridge {
     }
 
     static func validateDiffHunkStep(
-        cursorOld: Int32,
-        cursorNew: Int32,
         oldStart: Int32,
         oldCount: Int32,
         newStart: Int32,
-        newCount: Int32
+        newCount: Int32,
+        minNextOldStart: Int32,
+        runningDelta: Int32
     ) -> Int32 {
         fenix_tassadar_validate_diff_hunk_step(
-            Int64(cursorOld),
-            Int64(cursorNew),
             Int64(oldStart),
             Int64(oldCount),
             Int64(newStart),
-            Int64(newCount)
+            Int64(newCount),
+            Int64(minNextOldStart),
+            Int64(runningDelta)
         )
     }
 
@@ -396,6 +396,15 @@ enum FenixTassadarBridge {
         return String(decoding: UnsafeBufferPointer(start: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: n), as: UTF8.self)
     }
 
+    private static func jsonQuote(_ s: String) -> String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.withoutEscapingSlashes]
+        if let d = try? enc.encode(s), let q = String(data: d, encoding: .utf8) {
+            return q
+        }
+        return "\"\""
+    }
+
     private static func makeOutcome(
         raw: inout FenixTassadarResult,
         tier: String,
@@ -421,20 +430,22 @@ enum FenixTassadarBridge {
            callId.count <= 64,
            callId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" })
         {
-            let outputs = stdout.isEmpty ? [Int32]() : stdout.components(separatedBy: "\n").compactMap { Int32($0) }
-            let artifactDict: [String: Any] = [
-                "schema": String(cString: fenix_tassadar_artifact_schema_id()),
-                "tier": tier,
-                "outputs": outputs,
-                "stdout": stdout,
-                "vm_commit_sha256": commitSha
-            ]
-            if let jsonData = try? JSONSerialization.data(withJSONObject: artifactDict, options: [.sortedKeys]),
-               let jsonStr = String(data: jsonData, encoding: .utf8)
-            {
-                _ = try? ws.writeFile(".fenix/artifacts/\(callId).json", content: jsonStr, branchId: branchId)
-                overlayOutSha = ws.overlaySha256(branchId: branchId)
-            }
+            let outputs: [Int64] = stdout.isEmpty
+                ? []
+                : stdout
+                    .split(whereSeparator: { $0 == "," || $0 == "\n" })
+                    .compactMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
+            let schemaStr = String(cString: fenix_tassadar_artifact_schema_id())
+            let outputsJson = "[" + outputs.map(String.init).joined(separator: ",") + "]"
+            // Canonical key order matching `tassadarBind.ts` (`schema`, `tier`, `outputs`, `stdout`, `vm_commit_sha256`)
+            let jsonStr =
+                "{\"schema\":\(jsonQuote(schemaStr))," +
+                "\"tier\":\(jsonQuote(tier))," +
+                "\"outputs\":\(outputsJson)," +
+                "\"stdout\":\(jsonQuote(stdout))," +
+                "\"vm_commit_sha256\":\(jsonQuote(commitSha))}"
+            _ = try? ws.writeFile(".fenix/artifacts/\(callId).json", content: jsonStr, branchId: branchId)
+            overlayOutSha = ws.overlaySha256(branchId: branchId)
         }
 
         var trapSnap: TrapSnapshot? = nil
@@ -580,7 +591,7 @@ enum FenixTassadarBridge {
             let kind: String
             let coreId: String?
             let program: String?
-            let params: [Int32]?
+            let params: [Int64]?
             let bindKind: String
             let targetCore: Int32
             let bytesHex: String?
@@ -681,7 +692,8 @@ enum FenixTassadarBridge {
                     failures.append("\(v.id): missing projection/coreId")
                     continue
                 }
-                out = evalClassEWasmCore(coreId: cid, projection: p, params: v.params ?? [])
+                let i32Params = (v.params ?? []).map { Int32(truncatingIfNeeded: $0) }
+                out = evalClassEWasmCore(coreId: cid, projection: p, params: i32Params)
             }
             latencies.append(out.receipt.exec_ms)
 

@@ -539,18 +539,21 @@ export const ExplorerOverviewPage = Html.component({
           .class("oa-explorer-main")
           .attrs({ "data-testid": "explorer-page" })
           .children(
-            model.viewMode === "topology"
-              ? GpuCanvas(h, {
-                  key: "explorer-overview-topology-gpu",
-                  decorative: true,
-                  mode: "webgpu",
-                  redraw: "on-change",
-                  maxFps: 60,
-                  shader: EXPLORER_TOPOLOGY_WGSL_ARTIFACT,
-                  testId: "explorer-overview-topology-gpu",
-                  fallback: h.span.children("Topology active")
-                })
-              : h.span(),
+            GpuCanvas(h, {
+              key: "explorer-overview-topology-gpu",
+              decorative: true,
+              mode: "webgpu",
+              redraw: "on-change",
+              maxFps: 60,
+              shader: EXPLORER_TOPOLOGY_WGSL_ARTIFACT,
+              className: model.viewMode === "topology" ? undefined : "sr-only",
+              testId:
+                model.viewMode === "topology"
+                  ? "explorer-overview-topology-gpu"
+                  : "explorer-coalesce-gpu-canvas",
+              fallback:
+                model.viewMode === "topology" ? h.span.children("Topology active") : h.span()
+            }),
             model.loading && model.transactions.length === 0
               ? h.div
                   .class("oa-explorer-loading")
@@ -1084,51 +1087,17 @@ export const ExplorerCoalescePropsSchema = Schema.Struct({
 })
 export type ExplorerCoalesceProps = typeof ExplorerCoalescePropsSchema.Type
 
-export const DEFAULT_EXPLORER_COALESCE_ROWS: ReadonlyArray<ExplorerCoalesceRow> = [
-  {
-    txId: "tx_earn_diloco_seed_01",
-    title: "Gradient round",
-    lane: "earn_lanes",
-    railLabel: "Spark",
-    amountLabel: "2,400 sats",
-    actorLabel: "Alice",
-    realBitcoinMoved: true,
-    conserved: true,
-    disclosureLevel: "L0_public_full"
-  },
-  {
-    txId: "tx_earn_bug_seed_02",
-    title: "Bug bounty",
-    lane: "earn_lanes",
-    railLabel: "Spark",
-    amountLabel: "250 sats",
-    actorLabel: "Bob",
-    realBitcoinMoved: true,
-    conserved: true,
-    disclosureLevel: "L0_public_full"
-  },
-  {
-    txId: "tx_royalty_sweep_seed_03",
-    title: "Royalty sweep",
-    lane: "modular_royalties",
-    railLabel: "Spark",
-    amountLabel: "1,250 sats",
-    actorLabel: "Carol",
-    realBitcoinMoved: true,
-    conserved: true,
-    disclosureLevel: "L0_public_full"
-  }
-]
+export const DEFAULT_EXPLORER_COALESCE_ROWS: ReadonlyArray<ExplorerCoalesceRow> = []
 
 export const DEFAULT_EXPLORER_COALESCE_PROPS: ExplorerCoalesceProps = {
   activeTheme: "psionic",
   signedIn: false,
   lane: "all",
   searchQuery: "",
-  selectedTxId: "tx_earn_diloco_seed_01",
+  selectedTxId: null,
   submitting: false,
   advancedOpen: false,
-  rows: [...DEFAULT_EXPLORER_COALESCE_ROWS]
+  rows: []
 }
 
 export type ExplorerCoalesceMsg =
@@ -1264,32 +1233,37 @@ export const renderExplorerCoalesceView = <Msg extends ExplorerCoalesceMsg>(
             })
           )
       ),
-      RowList(h, {
-        label: "Settled transactions",
-        dividers: true,
-        testId: "explorer-coalesce-list",
-        children: visible.map((row) =>
-          Row(h, {
-            key: row.txId,
-            size: "settings",
-            selected: selected?.txId === row.txId,
-            ring: row.conserved
-              ? { state: "semantic", tone: "ok" }
-              : { state: "idle" },
-            pair: {
-              primary: row.title,
-              separator: "·",
-              muted: row.railLabel
-            },
-            onSelect: ({ _tag: "RowSelected", txId: row.txId }) as Msg,
-            control: InlinePair(h, {
-              primary: row.amountLabel,
-              muted: row.actorLabel
-            }),
-            testId: `explorer-coalesce-row-${row.txId}`
+      visible.length > 0
+        ? RowList(h, {
+            label: "Settled transactions",
+            dividers: true,
+            testId: "explorer-coalesce-list",
+            children: visible.map((row) =>
+              Row(h, {
+                key: row.txId,
+                size: "settings",
+                selected: selected?.txId === row.txId,
+                ring: row.conserved
+                  ? { state: "semantic", tone: "ok" }
+                  : { state: "idle" },
+                pair: {
+                  primary: row.title,
+                  separator: "·",
+                  muted: row.railLabel
+                },
+                onSelect: ({ _tag: "RowSelected", txId: row.txId }) as Msg,
+                control: InlinePair(h, {
+                  primary: row.amountLabel,
+                  muted: row.actorLabel
+                }),
+                testId: `explorer-coalesce-row-${row.txId}`
+              })
+            )
           })
-        )
-      }),
+        : EmptyMessage(h, {
+            title: "No settled transactions yet",
+            attrs: { "data-testid": "explorer-coalesce-empty" }
+          }),
       selected
         ? InspectorCard(h, {
             name: selected.title,

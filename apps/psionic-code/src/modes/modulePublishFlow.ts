@@ -13,6 +13,7 @@ import { PluginRevocationSubscriber } from "@openagentsinc/agent/plugin/revocati
 import { WASM_MAGIC_BYTES, computeBep52PiecesRootHex, fetchModularArtifactEffect, generateSwarmEd25519Keypair, packMinimalZct1CartridgeBlob, packZeg1EngramBlob, prepareModularSwarmSeedBundle, verifyFetchedPluginArchiveBytes, verifyZct1CartridgeBlob, verifyZeg1EngramBlob } from "@openagentsinc/agent/plugin/swarmFetcher.ts"
 import { MODULAR_MANIFEST_KIND, MODULAR_MANIFEST_SCHEMA_ID, MODULAR_MANIFEST_TOPIC_TAG, MODULAR_SPAN_BRIDGE_SCHEMA_ID, STACK_QUARANTINE_SCHEMA_ID, decodeModularManifestEvent, encodeModularManifestJcs, isValidModularModuleId, isValidModularVersion, type ModularLicenseSpdx, type ModularManifestV1, type ModularModuleClass } from "@openagentsinc/shared/modular-span-bridge.ts"
 import { generateNostrKeypair, verifyNostrEvent, type SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import { DEFAULT_MODULAR_ZEALOT_STACK_PIN, buildModularZealotPolicyManifest, canonicalizeModuleStackPin, computeManifestDigest, recomputePinImplDigest, type ModuleStackPin, type PolicyManifest } from "../systemone/manifest.ts"
 import { DEFAULT_EXPOSURE_LEDGER_SHA256, DEFAULT_ZEALOT_BPE_SHA256, buildStackQuarantineInputFromPin, checkCh247Blindness, evaluatePolicyManifestStackQuarantine, evaluateStackQuarantineGate, isNonZeroLowerHex64, type CartridgeQuarantineDescriptor, type StackGateEvaluation } from "../systemone/stackQuarantineGate.ts"
@@ -387,14 +388,19 @@ export function publishModularCartridgeFlow(input: ModulePublishFlowInput): Modu
   }
 }
 
+export class ModulePublishError extends Data.TaggedError("ModulePublishError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
 export const publishModularCartridgeFlowEffect = (
   input: ModulePublishFlowInput
-): Effect.Effect<{ readonly receipt: ModulePublishReceipt; readonly updatedManifest: PolicyManifest; readonly sweep?: SweepSettledRoyaltiesResult | undefined }, Error> =>
+): Effect.Effect<{ readonly receipt: ModulePublishReceipt; readonly updatedManifest: PolicyManifest; readonly sweep?: SweepSettledRoyaltiesResult | undefined }, ModulePublishError> =>
   Effect.gen(function* () {
     void fetchModularArtifactEffect
     void computeLocoWeightedDagSplits
     const res = publishModularCartridgeFlow(input)
-    if (!res.ok) return yield* Effect.fail(new Error(res.error))
+    if (!res.ok) return yield* Effect.fail(new ModulePublishError({ message: res.error }))
     if (!input.settlementDriver) return { receipt: res.receipt, updatedManifest: res.updatedManifest }
 
     const activeTrunkSha = res.updatedManifest.components.find((c) => c.moduleStack !== undefined)?.moduleStack?.trunk.sha256 ?? DEFAULT_MODULAR_ZEALOT_STACK_PIN.trunk.sha256
@@ -409,7 +415,16 @@ export const publishModularCartridgeFlowEffect = (
       outcome: "served", priceMsat: res.receipt.royaltyConservation.price_msat,
       priceUsdMicros: res.receipt.royaltyConservation.price_msat, platformShareBps: input.platformShareBps ?? 500,
       cartridges: royaltyCartridges, settlementDriver: input.settlementDriver
-    }).pipe(Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err)))))
+    }).pipe(
+      Effect.mapError((err) =>
+        err instanceof ModulePublishError
+          ? err
+          : new ModulePublishError({
+              message: err instanceof Error ? err.message : String(err),
+              cause: err
+            })
+      )
+    )
 
     const movedEntries = swept.sweep.entries.filter((e) => e.authorRoyalty.real_bitcoin_moved)
     const realMoved = movedEntries.length > 0

@@ -1,3 +1,5 @@
+import { readEmbeddedCoalescePage } from "@openagentsinc/coalesce"
+import { Option } from "effect"
 import type { Html } from "effect/ui/html"
 import type { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ThemeProvider } from "@openagentsinc/ui"
@@ -8,6 +10,7 @@ import {
   ExplorerActorPage,
   ExplorerArtifactPage,
   ExplorerOverviewPage,
+  ExplorerPage,
   ExplorerTxPage
 } from "../../pages/ExplorerPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
@@ -206,23 +209,32 @@ export const renderPublicRouteIfMatched = <Msg>(
         })
       )
 
-    case "Explorer":
+    case "Explorer": {
+      const embedded =
+        typeof document !== "undefined" ? readEmbeddedCoalescePage(document) : Option.none()
+      const isCoalescePage =
+        (Option.isSome(embedded) && embedded.value.component === "ExplorerPage") ||
+        (typeof window !== "undefined" &&
+          window.location.pathname.startsWith("/explorer/coalesce"))
       return ThemeProvider(h, {
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(
-        ExplorerOverviewPage(h, {
-          key: "explorer-overview",
-          props: {
-            ...(route.search.q !== undefined ? { initialQuery: route.search.q } : {}),
-            ...(route.search.family !== undefined ? { initialFamily: route.search.family } : {}),
-            ...(route.search.rail !== undefined ? { initialRail: route.search.rail } : {}),
-            ...(route.search.unconfirmed !== undefined
-              ? { initialUnconfirmed: route.search.unconfirmed }
-              : {})
-          }
-        })
+        isCoalescePage
+          ? ExplorerPage(h, { key: "explorer-coalesce", props: {} })
+          : ExplorerOverviewPage(h, {
+              key: "explorer-overview",
+              props: {
+                ...(route.search.q !== undefined ? { initialQuery: route.search.q } : {}),
+                ...(route.search.family !== undefined ? { initialFamily: route.search.family } : {}),
+                ...(route.search.rail !== undefined ? { initialRail: route.search.rail } : {}),
+                ...(route.search.unconfirmed !== undefined
+                  ? { initialUnconfirmed: route.search.unconfirmed }
+                  : {})
+              }
+            })
       )
+    }
 
     case "ExplorerTx":
       return ThemeProvider(h, {

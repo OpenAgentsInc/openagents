@@ -11,6 +11,7 @@
  *   immediately when an approval is settled from TUI/Desktop (`409` race prevented) or after a
  *   session has been viewed idle for `viewedAfter >= 5,000 ms`.
  */
+import crypto from "node:crypto"
 import os from "node:os"
 import {
   encryptPushPayloadV2,
@@ -529,6 +530,11 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
 
       const isErr = job.stage === "failed"
       const collapseId = `local_models:${job.jobId.trim()}`
+      const wireCollapseId = crypto
+        .createHash("sha256")
+        .update(collapseId, "utf8")
+        .digest("hex")
+        .slice(0, 32)
       const summary = formatLocalModelJobPushSummary({
         stage: job.stage,
         packId: typeof job.packId === "string" ? job.packId : "",
@@ -547,7 +553,7 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
           summary,
           createdAtMs: eventCreatedAtMs
         },
-        collapseId,
+        collapseId: wireCollapseId,
         priority: "normal",
         envelopeKind: isErr ? "error" : "ready"
       })

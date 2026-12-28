@@ -8,6 +8,9 @@ import {
   TASSADAR_PARITY_VECTORS,
   evaluateParityVector
 } from "./tassadarParityVectors.ts"
+import { FenixCowfsWorkspace } from "./fenixCowfs.ts"
+import { FENIX_CORE_WASM_EXEC_V1, fenixNsPathSafe } from "./fenixPolicy.ts"
+import { bindAstTokens, bindInts, evalClassEWasmCore } from "./tassadarBind.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "../../../..")
@@ -78,6 +81,10 @@ describe("Fenix Tier-0A /dev/tassadar + /bind 66-vector cross-platform determini
     expect(byId.get("wc3-04-two-hunks-tail")?.stdout).toBe("5")
     expect(byId.get("wc3-05-deleted-line")?.stdout).toBe("0")
     expect(byId.get("wc3-06-overlap-reject")?.stdout).toBe("0")
+    expect(byId.get("wc3-07-i32-wrap-int32-max")?.stdout).toBe("-2147483639")
+    expect(byId.get("wc3-08-i32-wrap-uint32-max")?.stdout).toBe("0")
+    expect(byId.get("wc3-08-i32-wrap-uint32-max")?.fuelUsed).toBe(8)
+    expect(byId.get("wc0-05-callbuf-60-params")?.stdout).toBe("1")
 
     latencies.sort((a, b) => a - b)
     const p95 = latencies[Math.floor(latencies.length * 0.95)] ?? 0
@@ -140,8 +147,93 @@ describe("Fenix Tier-0A /dev/tassadar + /bind 66-vector cross-platform determini
           expect(cRow.trapDump?.lastOp).toBe(tsExp.trapLastOp)
         }
       }
+
+      // Verify C11 oracle rejects UINT32_MAX (4294967295) in bind_ints identically to TS (no int32 truncation)
+      expect(() => bindInts([4294967295], FENIX_CORE_WASM_EXEC_V1)).toThrow(/value_range/)
+      const u32RejectOut = execFileSync(oracleBin, [], {
+        input:
+          JSON.stringify({
+            id: "u32_max_wasm",
+            kind: "wasm_core",
+            coreId: "oa.wasm.ast-delim-balance.v1",
+            targetCore: 1,
+            bindKind: "bind_ints",
+            ints: [4294967295]
+          }) + "\n",
+        encoding: "utf8",
+        timeout: 10_000
+      })
+      const u32Row = JSON.parse(u32RejectOut.trim()) as {
+        id: string
+        ok: boolean
+        status: string
+        policyStatus: number
+      }
+      expect(u32Row.id).toBe("u32_max_wasm")
+      expect(u32Row.ok).toBe(false)
+      expect(u32Row.status).toBe("bind_rejected")
+      expect(u32Row.policyStatus).toBe(7)
+
+      // Verify >256 param streaming hash parity (param_count = 260) across TS and C11
+      const params260 = Array.from({ length: 260 }, (_, idx) => (idx === 0 ? 0 : idx + 1))
+      const ts260 = evalClassEWasmCore(
+        "oa.wasm.ast-delim-balance.v1",
+        bindAstTokens("()", FENIX_CORE_WASM_EXEC_V1),
+        params260
+      )
+      const c260Out = execFileSync(oracleBin, [], {
+        input:
+          JSON.stringify({
+            id: "callbuf_260_params",
+            kind: "wasm_core",
+            coreId: "oa.wasm.ast-delim-balance.v1",
+            targetCore: 1,
+            bindKind: "bind_ast_tokens",
+            sourceText: "()",
+            params: params260
+          }) + "\n",
+        encoding: "utf8",
+        timeout: 10_000
+      })
+      const c260Row = JSON.parse(c260Out.trim()) as { vmCommitSha256: string; out: string }
+      expect(c260Row.out).toBe(ts260.stdout)
+      expect(c260Row.vmCommitSha256).toBe(ts260.receipt.vm_commit_sha256)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  }, 60_000)
+
+  it("commits fenix_exec_artifact.v1 on evalClassEWasmCore and rejects CRLF/control bytes in fenixNsPathSafe", () => {
+    expect(fenixNsPathSafe("workspace/a\r\nX-Fenix-Path: readonly/pinned.txt")).toBe("bad_path")
+    expect(fenixNsPathSafe("workspace/a\nb.txt")).toBe("bad_path")
+    expect(fenixNsPathSafe("workspace/a\x7fb.txt")).toBe("bad_path")
+    expect(fenixNsPathSafe("workspace/ok file.txt")).toBe("ok")
+
+    const ws = new FenixCowfsWorkspace({ "src/a.ts": "function f() { return (1 + 2); }\n" })
+    const inSha = ws.overlaySha256("main")
+    const out = evalClassEWasmCore(
+      "oa.wasm.ast-delim-balance.v1",
+      bindAstTokens(ws.readFile("src/a.ts")!, FENIX_CORE_WASM_EXEC_V1),
+      [0],
+      { workspace: ws, branchId: "main", commitArtifactCallId: "wasm-call-1" }
+    )
+    expect(out.ok).toBe(true)
+    expect(out.receipt.overlay_in_sha256).toBe(inSha)
+    expect(out.receipt.overlay_out_sha256).not.toBe(inSha)
+    expect(out.receipt.overlay_out_sha256).toBe(ws.overlaySha256("main"))
+    const artifact = JSON.parse(ws.readFile(".fenix/artifacts/wasm-call-1.json")!) as {
+      schema: string
+      tier: string
+      outputs: number[]
+      stdout: string
+      vm_commit_sha256: string
+    }
+    expect(artifact).toEqual({
+      schema: "fenix_exec_artifact.v1",
+      tier: "tier0a_wasm_exec_v1",
+      outputs: [1],
+      stdout: "1",
+      vm_commit_sha256: out.receipt.vm_commit_sha256
+    })
   })
 })

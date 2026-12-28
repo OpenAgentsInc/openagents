@@ -5,9 +5,10 @@
  * Extracted from `SandboxBridge.ts` to keep every module cleanly below `check-architecture.mjs`
  * and `check-thin-core.mjs` line ceilings.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import {
   resolveSubscriptionPlanSpec,
+  teamCreditAccountId,
   type SubscriptionPlanId
 } from "@openagentsinc/shared/credits.ts"
 import type { CloudMirrorHandoffCheckpoint } from "@openagentsinc/shared/cloud-mirror.ts"
@@ -20,8 +21,10 @@ import {
   PSIONIC_CLOUD_AGENT_DAEMON_IMAGE,
   type EnvironmentStoreApi
 } from "./EnvironmentStore.ts"
+import { boundedMapSet, executeConfinedShellCommand } from "./lib/managedToolGatewayExec.ts"
 import { resolveEffectiveBillingTarget } from "./resolveEffectiveBillingTarget.ts"
 import { WorkerBackend, isPsionicBackgroundNoWakeHeader } from "./SandboxBridge.ts"
+import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
 export { isPsionicBackgroundNoWakeHeader }
@@ -53,7 +56,12 @@ export interface CloudAgentPlanLimits {
 
 export interface CloudAgentEligibility {
   readonly canCreate: boolean
-  readonly blockedReason: "upgrade_required" | "payment_required" | "plan_limit_reached" | null
+  readonly blockedReason:
+    | "upgrade_required"
+    | "payment_required"
+    | "subscription_cancelled"
+    | "plan_limit_reached"
+    | null
   readonly planLimits: CloudAgentPlanLimits
 }
 
@@ -154,6 +162,7 @@ export interface CloudAgentServiceOptions {
   readonly teamProjectStore?: TeamProjectStoreApi | undefined
   readonly envStore?: EnvironmentStoreApi | undefined
   readonly cloudMirror?: CloudMirrorStoreApi | undefined
+  readonly workerBackend?: Context.Service.Shape<typeof WorkerBackend> | undefined
   readonly signingSecret?: string | undefined
   readonly defaultPlanOverride?: SubscriptionPlanId | undefined
   readonly gateCheckRunner?: CronGateCheckRunner | undefined
@@ -234,6 +243,18 @@ export function verifyHostScopedAudienceToken(input: {
   }
   const payloadB64 = rest.slice(0, dot)
   const sigB64 = rest.slice(dot + 1)
+  if (
+    payloadB64.length === 0 ||
+    sigB64.length === 0 ||
+    payloadB64.includes(".") ||
+    sigB64.includes(".") ||
+    !/^[A-Za-z0-9_-]+$/.test(payloadB64) ||
+    !/^[A-Za-z0-9_-]+$/.test(sigB64)
+  ) {
+    return Effect.fail(
+      new CloudAgentError({ status: 401, code: "invalid_host_token", message: "Invalid host token base64url encoding." })
+    )
+  }
   const expectedSig = createHmac("sha256", input.signingSecret)
     .update(`oahost.v1:${payloadB64}`, "utf8")
     .digest()
@@ -245,7 +266,11 @@ export function verifyHostScopedAudienceToken(input: {
       new CloudAgentError({ status: 401, code: "invalid_host_token", message: "Invalid host token signature encoding." })
     )
   }
-  if (actualSig.length !== expectedSig.length || !timingSafeEqual(actualSig, expectedSig)) {
+  if (
+    actualSig.length !== expectedSig.length ||
+    actualSig.toString("base64url") !== sigB64 ||
+    !timingSafeEqual(actualSig, expectedSig)
+  ) {
     return Effect.fail(
       new CloudAgentError({ status: 401, code: "invalid_host_token_signature", message: "Host token signature mismatch." })
     )
@@ -394,6 +419,7 @@ export interface CloudAgentServiceApi {
       readonly grantType: string
       readonly audience: string
       readonly actorToken?: string | undefined
+      readonly actorAccountId?: string | undefined
       readonly ttlSeconds?: number | undefined
       readonly refreshSkewSeconds?: number | undefined
     }
@@ -424,33 +450,78 @@ export interface CloudAgentServiceApi {
   }) => Effect.Effect<{ readonly pausedAgentIds: ReadonlyArray<string> }>
 }
 
-const DEFAULT_DEV_HOST_SIGNING_SECRET = "openagents-rfc8693-host-token-dev-secret"
-
 export class CloudAgentService extends Context.Service<CloudAgentService, CloudAgentServiceApi>()(
   "openagents/CloudAgentService"
 ) {
   static readonly makeMemory = (options: CloudAgentServiceOptions = {}): CloudAgentServiceApi => {
     const nowFn = options.nowMs ?? (() => Date.now())
-    const signingSecret = options.signingSecret?.trim() || DEFAULT_DEV_HOST_SIGNING_SECRET
+    const signingSecret =
+      options.signingSecret?.trim() ||
+      buildChildProcessEnv()["OA_SESSION_SECRET"]?.trim() ||
+      randomBytes(32).toString("hex")
     const agentsById = new Map<string, MutableCloudAgentRecord>()
     const createIdempotency = new Map<string, CloudAgentSnapshot>()
     const triggerDedupe = new Map<string, CronTriggerDispatchOutcome>()
 
-    const defaultGateCheck: CronGateCheckRunner = ({ gateCommand }) =>
-      Effect.sync(() => {
-        const trimmed = gateCommand.trim().toLowerCase()
-        if (
-          trimmed === "false" ||
-          trimmed.startsWith("exit 1") ||
-          trimmed.includes("no_work") ||
-          trimmed.includes("--skip")
-        ) {
-          return { exitCode: 1, stdout: "gate: no work pending" }
-        }
-        return { exitCode: 0, stdout: "gate: ready" }
-      })
+    const defaultGateCheck: CronGateCheckRunner = ({ agent, gateCommand }) =>
+      executeConfinedShellCommand({
+        sessionId: `gate_${agent.id}`,
+        command: gateCommand,
+        virtualCwd: "/workspace",
+        sanitizedEnv: {},
+        timeoutMs: 5_000
+      }).pipe(Effect.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout })))
 
     const gateRunner = options.gateCheckRunner ?? defaultGateCheck
+
+    const hydrateFromEnvStore = (
+      accountId: string,
+      teamId?: string | null | undefined
+    ): Effect.Effect<void> =>
+      options.envStore
+        ? options.envStore
+            .list(accountId, { teamId })
+            .pipe(
+              Effect.tap((envs) =>
+                Effect.sync(() => {
+                  for (const env of envs) {
+                    if (!env.id.startsWith("env_ca_")) continue
+                    const agentId = env.id.slice("env_".length)
+                    if (agentsById.has(agentId)) continue
+                    const sizeMatch = /\((\d+)G\/(\d+)G\)/.exec(env.description)
+                    boundedMapSet(
+                      agentsById,
+                      agentId,
+                      {
+                        id: agentId,
+                        accountId,
+                        teamId: env.teamId ?? null,
+                        name: env.name,
+                        repo: env.repos[0]?.slug ?? null,
+                        image: env.image || PSIONIC_CLOUD_AGENT_DAEMON_IMAGE,
+                        persistentVolumeId: `vol_${agentId.slice(3)}`,
+                        ramGb: sizeMatch?.[1] ? Number.parseInt(sizeMatch[1], 10) : 4,
+                        diskGb: sizeMatch?.[2] ? Number.parseInt(sizeMatch[2], 10) : 25,
+                        state: "sleeping",
+                        wakeCount: 0,
+                        llmWakeCount: 0,
+                        triggersPaused: false,
+                        pausedByHandoffId: null,
+                        activeSurface: "cloud",
+                        lastCheckpointBranch: null,
+                        lastCheckpointHeadSha: null,
+                        routines: [],
+                        createdAtMs: env.updatedAtMs,
+                        updatedAtMs: env.updatedAtMs
+                      },
+                      1_024
+                    )
+                  }
+                })
+              ),
+              Effect.ignore
+            )
+        : Effect.void
 
     const canAccessAgent = (principal: AuthPrincipal, rec: MutableCloudAgentRecord): boolean => {
       if (rec.accountId === principal.accountId) return true
@@ -466,6 +537,7 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
       Effect.gen(function* () {
         let resolvedPlanId: SubscriptionPlanId = planOverride ?? options.defaultPlanOverride ?? "free"
         let pausedReason: string | null = null
+        let subscriptionCancelled = false
 
         if (options.creditLedger) {
           const target = yield* resolveEffectiveBillingTarget({
@@ -483,7 +555,11 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
               message: target.error
             })
           }
+          const subStatus = target.summary?.subscription?.status
           if (!planOverride) {
+            if (subStatus === "cancelled") {
+              subscriptionCancelled = true
+            }
             const subPlan =
               target.summary?.subscription?.planId ??
               target.summary?.subscriptionPlanId ??
@@ -497,6 +573,7 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
             null
         }
 
+        yield* hydrateFromEnvStore(principal.accountId, teamId)
         const spec = resolveSubscriptionPlanSpec(resolvedPlanId)
         const scopeTeam = teamId?.trim() || null
         let activeCount = 0
@@ -509,13 +586,16 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
         const planLimits: CloudAgentPlanLimits = {
           planId: spec.id,
           planLabel: spec.label,
-          maxAgents: spec.includedCloudAgents,
+          maxAgents: subscriptionCancelled ? 0 : spec.includedCloudAgents,
           activeAgents: activeCount,
           ramGb: spec.cloudAgentRamGb,
           diskGb: spec.cloudAgentDiskGb
         }
 
-        if (pausedReason === "payment_required") {
+        if (subscriptionCancelled) {
+          return { canCreate: false, blockedReason: "subscription_cancelled", planLimits }
+        }
+        if (pausedReason !== null) {
           return { canCreate: false, blockedReason: "payment_required", planLimits }
         }
         if (spec.includedCloudAgents <= 0) {
@@ -530,34 +610,37 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
     const requireOwnedAgent = (
       principal: AuthPrincipal,
       agentId: string
-    ): Effect.Effect<MutableCloudAgentRecord, CloudAgentError> => {
-      const rec = agentsById.get(agentId.trim())
-      if (!rec) {
-        return Effect.fail(
-          new CloudAgentError({
+    ): Effect.Effect<MutableCloudAgentRecord, CloudAgentError> =>
+      Effect.gen(function* () {
+        const cleanId = agentId.trim()
+        if (!agentsById.has(cleanId)) {
+          yield* hydrateFromEnvStore(principal.accountId, principal.organizationId)
+        }
+        const rec = agentsById.get(cleanId)
+        if (!rec) {
+          return yield* new CloudAgentError({
             status: 404,
             code: "cloud_agent_not_found",
             message: `Cloud Agent "${agentId}" not found.`
           })
-        )
-      }
-      if (!canAccessAgent(principal, rec)) {
-        return Effect.fail(
-          new CloudAgentError({
+        }
+        if (!canAccessAgent(principal, rec)) {
+          return yield* new CloudAgentError({
             status: 403,
             code: "cloud_agent_forbidden",
             message: `Access denied to Cloud Agent "${agentId}".`
           })
-        )
-      }
-      return Effect.succeed(rec)
-    }
+        }
+        return rec
+      })
 
     return {
       listAgents: Effect.fn("CloudAgentService.listAgents")(function* (principal, opts) {
         // Explicit `x-psionic-background: 1` invariant: listing NEVER wakes sleeping containers!
-        void opts?.isBackground
         const teamFilter = opts?.teamId?.trim() || undefined
+        if (opts?.isBackground !== true) {
+          yield* hydrateFromEnvStore(principal.accountId, teamFilter)
+        }
         const out: Array<CloudAgentSnapshot> = []
         for (const rec of agentsById.values()) {
           if (!canAccessAgent(principal, rec)) continue
@@ -652,10 +735,10 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
           createdAtMs: ts,
           updatedAtMs: ts
         }
-        agentsById.set(agentId, created)
+        boundedMapSet(agentsById, agentId, created, 1_024)
         const snap = toAgentSnapshot(created)
         if (idemKey) {
-          createIdempotency.set(`${principal.accountId}:${idemKey}`, snap)
+          boundedMapSet(createIdempotency, `${principal.accountId}:${idemKey}`, snap, 1_024)
         }
         return { agent: snap, replayed: false }
       }),
@@ -670,6 +753,9 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
             wokeContainer: false,
             agent: toAgentSnapshot(rec)
           }
+        }
+        if (options.workerBackend) {
+          yield* options.workerBackend.health().pipe(Effect.ignore)
         }
         if (rec.state === "sleeping") {
           rec.state = "waking"
@@ -770,7 +856,7 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
             llmTokensUsed: 0,
             billedUsdMicros: 0
           }
-          triggerDedupe.set(dedupeKey, skippedPaused)
+          boundedMapSet(triggerDedupe, dedupeKey, skippedPaused, 1_024)
           return skippedPaused
         }
 
@@ -793,11 +879,42 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
             llmTokensUsed: 0,
             billedUsdMicros: 0
           }
-          triggerDedupe.set(dedupeKey, skippedGate)
+          boundedMapSet(triggerDedupe, dedupeKey, skippedGate, 1_024)
           return skippedGate
         }
 
-        // 3. `gateCommand` exited 0 -> wake container & dispatch LLM turn
+        // 3. `gateCommand` exited 0 -> meter real USD credits, wake container & dispatch LLM turn
+        const llmTokensUsed = Math.max(32, Math.ceil((routine.prompt.length + gateRes.stdout.length) / 4))
+        const costMicros = Math.max(1_000, llmTokensUsed * 8)
+        let billedUsdMicros = costMicros
+        if (options.creditLedger) {
+          const billingAcct = rec.teamId ? teamCreditAccountId(rec.teamId) : rec.accountId
+          const deducted = yield* options.creditLedger.deduct({
+            accountId: billingAcct,
+            amountMicros: costMicros,
+            reason: `cloud_agent.cron_wake:${rec.id}:${routine.routineId}`,
+            idempotencyKey: `cron_wake:${dedupeKey}`,
+            upstreamCogsMicros: Math.floor(costMicros * 0.5),
+            revenueKind: "cloud_inference",
+            nowMs: nowFn()
+          })
+          if (
+            !deducted.ok ||
+            (options.creditLedger.enforceBalance &&
+              !deducted.alreadyDeducted &&
+              deducted.deductedMicros < costMicros)
+          ) {
+            return yield* new CloudAgentError({
+              status: deducted.status ?? 402,
+              code: deducted.code ?? "insufficient_credits",
+              message: deducted.message ?? "Insufficient USD credits to wake Cloud Agent cron turn."
+            })
+          }
+          billedUsdMicros = deducted.deductedMicros
+        }
+        if (options.workerBackend) {
+          yield* options.workerBackend.health().pipe(Effect.ignore)
+        }
         if (rec.state === "sleeping") {
           rec.wakeCount += 1
         }
@@ -815,10 +932,10 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
           gateExitCode: 0,
           gateStdout: gateRes.stdout,
           llmWoken: true,
-          llmTokensUsed: 128,
-          billedUsdMicros: 1_000
+          llmTokensUsed,
+          billedUsdMicros
         }
-        triggerDedupe.set(dedupeKey, executed)
+        boundedMapSet(triggerDedupe, dedupeKey, executed, 1_024)
         return executed
       }),
 
@@ -844,9 +961,20 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
         const targetAgentId = aud.slice("host:".length).trim()
         yield* requireOwnedAgent(principal, targetAgentId)
 
-        const actorSub = input.actorToken?.trim()
-          ? `actor:${input.actorToken.trim().slice(0, 32)}`
-          : undefined
+        let actorSub: string | undefined
+        if (input.actorAccountId?.trim()) {
+          actorSub = `actor:${input.actorAccountId.trim()}`
+        } else if (input.actorToken?.trim()) {
+          const cleanActor = input.actorToken.trim()
+          if (isHostScopedAudienceToken(cleanActor)) {
+            return yield* new CloudAgentError({
+              status: 401,
+              code: "invalid_actor_token",
+              message: "Host-scoped audience tokens cannot be embedded as actor_token."
+            })
+          }
+          actorSub = `sha256:${createHash("sha256").update(cleanActor, "utf8").digest("hex")}`
+        }
         const minted = mintHostScopedAudienceToken({
           accountId: principal.accountId,
           agentId: targetAgentId,
@@ -980,13 +1108,21 @@ export class CloudAgentService extends Context.Service<CloudAgentService, CloudA
       const teamStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
       const envStoreOpt = yield* Effect.serviceOption(EnvironmentStore)
       const cloudMirrorOpt = yield* Effect.serviceOption(CloudMirrorStore)
-      yield* Effect.serviceOption(WorkerBackend)
+      const workerBackendOpt = yield* Effect.serviceOption(WorkerBackend)
+      const runtimeEnv = buildChildProcessEnv()
+      const envSecret = runtimeEnv["OA_SESSION_SECRET"]?.trim()
+      if (runtimeEnv["NODE_ENV"] === "production" && !envSecret) {
+        return yield* Effect.die(
+          new Error("OA_SESSION_SECRET is required in production for CloudAgentService RFC 8693 signing.")
+        )
+      }
       return CloudAgentService.makeMemory({
         ...(creditLedgerOpt._tag === "Some" ? { creditLedger: creditLedgerOpt.value } : {}),
         ...(teamStoreOpt._tag === "Some" ? { teamProjectStore: teamStoreOpt.value } : {}),
         ...(envStoreOpt._tag === "Some" ? { envStore: envStoreOpt.value } : {}),
         ...(cloudMirrorOpt._tag === "Some" ? { cloudMirror: cloudMirrorOpt.value } : {}),
-        signingSecret: process.env["OA_SESSION_SECRET"] ?? DEFAULT_DEV_HOST_SIGNING_SECRET
+        ...(workerBackendOpt._tag === "Some" ? { workerBackend: workerBackendOpt.value } : {}),
+        ...(envSecret ? { signingSecret: envSecret } : {})
       })
     })
   )

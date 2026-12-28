@@ -150,7 +150,10 @@ export const TASSADAR_PARITY_VECTORS: ReadonlyArray<TassadarParityVector> = [
   { id: "wc3-03-two-hunks-mid", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3\n4\n5", afterText: "1\nX1\nX2\n3\n5", params: [3] },
   { id: "wc3-04-two-hunks-tail", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3\n4\n5", afterText: "1\nX1\nX2\n3\n5", params: [5] },
   { id: "wc3-05-deleted-line", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, beforeText: "1\n2\n3", afterText: "1\n3", params: [2] },
-  { id: "wc3-06-overlap-reject", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, hunkQuads: [2, 4, 2, 4, 5, 1, 5, 1], params: [0] }
+  { id: "wc3-06-overlap-reject", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, hunkQuads: [2, 4, 2, 4, 5, 1, 5, 1], params: [0] },
+  { id: "wc3-07-i32-wrap-int32-max", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, hunkQuads: [1, 1, 1, 11], params: [2147483647] },
+  { id: "wc3-08-i32-wrap-uint32-max", kind: "wasm_core", coreId: "oa.wasm.diff-hunk-offsets.v1", bindKind: "bind_diff_hunks", targetCore: 1, hunkQuads: [1, 1, 1, 11], params: [4294967295] },
+  { id: "wc0-05-callbuf-60-params", kind: "wasm_core", coreId: "oa.wasm.ast-delim-balance.v1", bindKind: "bind_ast_tokens", targetCore: 1, sourceText: "({[]})", params: Array.from({ length: 60 }, (_, idx) => (idx === 0 ? 0 : idx * 7)) }
 ]
 
 export function buildProjectionForVector(v: TassadarParityVector): FenixBindProjection | undefined {

@@ -127,6 +127,7 @@ import {
   formatClientSavedUsdPill,
   hostedRemoteGpuHandlers,
   INITIAL_APP_REMOTE_HOST_GPU_STATE,
+  makeAppRemoteGpuAutoRefreshSubscription,
   openBrowserByokSecret,
   sealBrowserByokSecret
 } from "./app/hostedRemoteGpu.ts"
@@ -375,10 +376,27 @@ export const OpenAgentsApp = Html.component({
         ? (model.jobs.find((j) => j.id === model.activeJobId && j.status === "running") ?? null)
         : null
     const chatInfoDiffKey = appChatInfoDiffKey(model)
+    const candidateGpuHost =
+      model.authState === "signed_in"
+        ? ((model.env.activeDesktopHostId
+            ? model.env.hosts.find((h) => h.id === model.env.activeDesktopHostId)
+            : undefined) ??
+          model.env.hosts.find((h) => h.online) ??
+          model.env.hosts[0] ??
+          null)
+        : null
     return [
       bareWorkerEventsSubscription,
       bareImageEventsSubscription,
       ...(chatInfoDiffKey !== null ? [makeAppChatInfoDiffSubscription(chatInfoDiffKey)] : []),
+      ...(candidateGpuHost !== null && model.remoteGpu?.hostId !== candidateGpuHost.id
+        ? [
+            makeAppRemoteGpuAutoRefreshSubscription(
+              candidateGpuHost.id,
+              candidateGpuHost.label || candidateGpuHost.hostname || candidateGpuHost.id
+            )
+          ]
+        : []),
       ...(model.subagents.some((s) => s.status === "running") ||
       model.jobs.some((j) => j.status === "running")
         ? [bareSubagentClockSubscription]

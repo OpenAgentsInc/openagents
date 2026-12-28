@@ -18,6 +18,7 @@ import type {
   SessionDriverTurnOutcome
 } from "../sessionTypes.ts"
 import {
+  NdjsonProcessError,
   awaitAbortSignalEffect,
   isDriverBinaryResolvable,
   spawnNdjsonProcessEffect,
@@ -563,7 +564,7 @@ export function makeCodexAppServerDriver(
                 return { text: completed.text, usage: completed.usage }
               }
               if (completed.error) {
-                return yield* Effect.fail(new Error(completed.error))
+                return yield* Effect.fail(new NdjsonProcessError({ message: completed.error }))
               }
               yield* turnCtx.emitTurnEvent({ _tag: "Done", text: completed.text })
               return { text: completed.text, usage: completed.usage }

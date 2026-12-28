@@ -7,17 +7,14 @@ import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import { afterEach, describe, expect, it } from "vitest"
 import {
-  FORBIDDEN_BUNDLE_STRINGS,
-  FORBIDDEN_MODULE_PATTERNS
-} from "../../../../../apps/psionic-code/scripts/verify-local-bundle.ts"
-import {
-  readStoredPreferences,
-  saveStoredPreferences
-} from "../../../../../apps/psionic-code/src/chat/preferences.ts"
-import {
   DEFAULT_GRANT_HORIZON_MS,
   GRANT_EXPIRING_SOON_WINDOW_MS,
+  atomicWriteSecretFileSync,
   createLiveSetupAuthControlAdapter,
+  decodeAndValidateAuthTokenPayload,
+  fetchOpenAgentsWhoami,
+  loadValidOpenAgentsAuth,
+  logoutOpenAgents,
   mirrorSecretToMacOsKeychain,
   readStoredOpenAgentsAuth,
   resolveAuthFilePath,
@@ -25,6 +22,48 @@ import {
   saveStoredOpenAgentsAuth,
   validateOpenAgentsInferenceOrigin
 } from "../../auth/openagentsAuth.ts"
+import {
+  readRawPreferencesRecord,
+  writePreferencesPatchSync
+} from "../../auth/setupAuthStorage.ts"
+import { createLoopbackWebServeController } from "../loopbackWebServe.ts"
+
+const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
+  "api.openagents.com",
+  "openagents.com/api",
+  "openagents.com/s/",
+  "staging.openagents.com",
+  "tunnel.openagents.com",
+  "releases.openagents.com",
+  "notify.openagents.com",
+  "api.workos.com",
+  "workos",
+  "openagentsAuth",
+  "runLoginCli",
+  "runLogoutCli",
+  "runWhoamiCli",
+  "api.anthropic.com",
+  "api.openai.com",
+  "openrouter.ai",
+  "api.fireworks.ai",
+  "opencode.ai/inference",
+  "127.0.0.1:11434",
+  "127.0.0.1:1234",
+  "inkling-kernels",
+  "decision-metal.metal",
+  "127.0.0.1:18794",
+  "127.0.0.1:8094",
+  "127.0.0.1:18197"
+]
+
+const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
+  "src/auth/openagentsAuth.ts",
+  "src/capabilities/cloud.live.ts",
+  "packages/wallet/",
+  "packages/trace-seller/",
+  "packages/shared/src/earn-concierge.ts",
+  "packages/shared/src/trace-broker.ts"
+]
 import {
   EMPTY_SETUP_LOCAL_STATUS,
   SetupLocalModelsPort,
@@ -372,15 +411,12 @@ describe("Issue #15120 — Daemon Two-Tier Readiness Gate & Unified Auth Plane",
     expect(afterAuth.cloud.grantExpiringSoon).toBe(true)
 
     // Out-of-band CLI edit to preferences.json reflects immediately
-    saveStoredPreferences(
-      {
-        mode: "local",
-        provider: "local-zeratul",
-        model: "psionic/zeratul",
-        firstRunSkipped: true
-      },
-      homeDir
-    )
+    writePreferencesPatchSync(homeDir, {
+      mode: "local",
+      provider: "local-zeratul",
+      model: "psionic/zeratul",
+      firstRunSkipped: true
+    })
 
     const afterPrefsRes = await handle.handler(new Request("http://127.0.0.1/api/setup/status"))
     const afterPrefs = (await afterPrefsRes.json()) as SetupStatusResponse
@@ -388,8 +424,8 @@ describe("Issue #15120 — Daemon Two-Tier Readiness Gate & Unified Auth Plane",
     expect(afterPrefs.pinnedProvider).toBe("local-zeratul")
     expect(afterPrefs.pinnedModel).toBe("psionic/zeratul")
     expect(afterPrefs.firstRunSkipped).toBe(true)
-    expect(readStoredPreferences(homeDir)?.firstRunSkipped).toBe(true)
-    expect(readStoredPreferences(homeDir)?.onboardingCompleted).toBeUndefined()
+    expect(readRawPreferencesRecord(homeDir).record["firstRunSkipped"]).toBe(true)
+    expect(readRawPreferencesRecord(homeDir).record["onboardingCompleted"]).toBeUndefined()
   })
 
   it("catches expired oa_rt_*, untrusted refresh redirects, invalid BYOK keys, and contested GPU holderPid while blaming the pinned provider", async () => {
@@ -1047,5 +1083,149 @@ describe("Issue #15120 — Daemon Two-Tier Readiness Gate & Unified Auth Plane",
         )
       ).status
     ).toBe(200)
+  })
+
+  it("blocks unopted-in loopback HTTP origins, rejects symlinked parent dirs, scrubs BIP-39 mnemonics, and allows paired_remote over LAN when webServe is enabled", async () => {
+    const homeDir = makeTempDir("oa-sec-p1-")
+    const seenUrls: Array<string> = []
+    const spyFetch: typeof fetch = async (input) => {
+      seenUrls.push(String(input))
+      return new Response("{}", { status: 200 })
+    }
+
+    // P1-F1: unopted-in http://127.0.0.1:9999 in auth.json must fail closed with env={}
+    const authFile = resolveAuthFilePath(homeDir)
+    fs.mkdirSync(path.dirname(authFile), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        origin: "http://127.0.0.1:9999",
+        accountId: "acct_1",
+        email: "test@openagents.com",
+        label: "Test",
+        accessToken: "oa_at_secret_access_123456",
+        refreshToken: "oa_rt_secret_refresh_123456",
+        expiresAtMs: 1000,
+        authKind: "workos"
+      }),
+      { mode: 0o600 }
+    )
+    expect(await loadValidOpenAgentsAuth({ homeDir, env: {}, fetchImpl: spyFetch, nowMs: 5000 })).toBeUndefined()
+    expect((await fetchOpenAgentsWhoami({ homeDir, env: {}, fetchImpl: spyFetch })).loggedIn).toBe(false)
+    expect(await logoutOpenAgents({ homeDir, env: {}, fetchImpl: spyFetch })).toBe(true)
+    expect(seenUrls).toEqual([])
+    const dec = decodeAndValidateAuthTokenPayload(
+      JSON.stringify({ access_token: "oa_at_secret_access_123456" }),
+      "http://127.0.0.1:9999",
+      "workos",
+      { env: {} }
+    )
+    expect(dec.ok).toBe(false)
+
+    // P1-F2: symlinked parent directory rejected by atomicWriteSecretFileSync
+    const symHome = makeTempDir("oa-sym-home-")
+    const extTarget = makeTempDir("oa-ext-target-")
+    fs.mkdirSync(path.join(symHome, ".openagents"), { recursive: true })
+    fs.symlinkSync(extTarget, path.join(symHome, ".openagents", "psionic-code"))
+    expect(() =>
+      atomicWriteSecretFileSync(resolveAuthFilePath(symHome), '{"secret":true}')
+    ).toThrow(/symlink/i)
+    expect(fs.readdirSync(extTarget)).toEqual([])
+
+    // P1-F4: 12-word BIP-39 mnemonic scrubbed on auth error wire
+    const mnemHome = makeTempDir("oa-mnem-home-")
+    const mnemHarness = await openTestSetupHarness({
+      homeDir: mnemHome,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error:
+              "Upstream error key=oa_live_112233445566 seed=abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+          }),
+          { status: 502, headers: { "content-type": "application/json" } }
+        )
+    })
+    const devRes = await mnemHarness.handle.handler(
+      new Request("http://127.0.0.1/api/auth/cloud/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ method: "device_code" })
+      })
+    )
+    expect(devRes.status).toBe(502)
+    const devText = await devRes.text()
+    expect(devText).not.toContain("oa_live_112233445566")
+    expect(devText).not.toContain("abandon abandon abandon")
+
+    // Rev1 #4: paired_remote bearer over LAN Host header succeeds even when webController is enabled
+    const masterSecret = "master_lan_15120_secret_token_32bytes"
+    const coordinator = new HostPairingCoordinator()
+    const nowLan = Date.now()
+    const offer = coordinator.mintOffer({
+      hostId: "srv_lan_1",
+      hostName: "DevMacLAN",
+      candidateUrls: [{ kind: "lan", url: "http://192.168.1.50:4319" }],
+      nowMs: nowLan
+    })
+    const redeemed = coordinator.redeemOffer({
+      code: offer.code,
+      masterSecret,
+      serverId: "srv_lan_1",
+      version: "0.7.0",
+      deviceName: "iPhone LAN",
+      nowMs: nowLan + 100
+    })
+    if (!redeemed.ok) throw new Error("expected paired token")
+    const webController = createLoopbackWebServeController(masterSecret, { enabled: true })
+    const emptyLocalLayer = Layer.succeed(
+      SetupLocalModelsPort,
+      SetupLocalModelsPort.of({
+        getSetupLocalSnapshot: () => Effect.succeed(EMPTY_SETUP_LOCAL_STATUS),
+        probeLocalRuntimeHealth: () =>
+          Effect.succeed({
+            ok: false,
+            code: "local_binary_missing",
+            model: null,
+            message: "missing",
+            detail: null,
+            binaryAvailable: false,
+            modelInstalled: false,
+            s1ZealotReady: false,
+            s15DragoonReady: false,
+            s2Loaded: false,
+            s2Contested: false,
+            holderPid: null,
+            holderCmd: null
+          }),
+        getReusableBlobPreview: () =>
+          Effect.succeed({ reusableBlobs: [], totalReusableBytes: 0 })
+      })
+    )
+    const lanHandle = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const built = yield* makeStandaloneSetupAndAuthHandler({
+            homeDir: mnemHome,
+            localModelsLayer: emptyLocalLayer,
+            expectedToken: masterSecret,
+            webController,
+            revokedDeviceIds: () => coordinator.getRevokedDeviceIds()
+          })
+          const res = yield* Effect.promise(() =>
+            built.handler(
+              new Request("http://192.168.1.50:4319/api/setup/status", {
+                headers: {
+                  host: "192.168.1.50:4319",
+                  origin: "psionic://localhost",
+                  authorization: `Bearer ${redeemed.sessionToken}`
+                }
+              })
+            )
+          )
+          return res.status
+        })
+      )
+    )
+    expect(lanHandle).toBe(200)
   })
 })

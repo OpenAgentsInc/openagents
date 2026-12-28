@@ -1,30 +1,86 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
-import http from "node:http"
 import os from "node:os"
 import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Scope from "effect/Scope"
 import { afterEach, describe, expect, it } from "vitest"
+import { ServerProcess } from "@openagentsinc/agent/server/index.ts"
+import { BYTES_PER_GIB } from "@openagentsinc/agent/sidecars/memoryEstimator.ts"
+import type { PsionicHardwareReport } from "@openagentsinc/agent/sidecars/hardware.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { BUILTIN_COMMANDS } from "../../contracts/command.ts"
+import { saveStoredPreferences } from "../../chat/preferences.ts"
 import { runModelsCli } from "../../modes/setup/onboardingAndModelsCli.ts"
 import { needsFirstRunOnboarding } from "../../modes/setup/typesAndProgress.ts"
-import { saveStoredPreferences } from "../../chat/preferences.ts"
+import { PsionicDaemonServer } from "../../server/server.ts"
 import {
   controlDaemonLocalJob,
+  fetchDaemonLocalJobs,
+  fetchDaemonSetupStatus,
   isHeadlessOrSshEnv,
+  pollDaemonCloudAuthAttempt,
+  postDaemonRuntimeCheck,
   resolveActiveDaemonEndpoint,
+  saveDaemonCloudApiKey,
   startDaemonCloudAuth,
+  startDaemonLocalQuickstart,
   streamDaemonLocalJobEvents
 } from "../daemonSetupClient.ts"
 
 const tempDirs: Array<string> = []
+const activeCleanups: Array<() => Promise<void>> = []
 
-afterEach(() => {
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  while (activeCleanups.length > 0) {
+    const fn = activeCleanups.pop()
+    if (fn) await fn()
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 
-describe("M1c (#15122) Surface 2 — CLI / TUI Daemon Setup, SSH Device Flow & Quickstart Attach", () => {
+function makeHwReport(): PsionicHardwareReport {
+  return {
+    schemaVersion: 2,
+    ok: true,
+    platform: "darwin",
+    arch: "arm64",
+    binaryPath: "/usr/local/bin/psionic-qwen4-serve",
+    backend: "metal",
+    deviceName: "Apple M4 Max",
+    unifiedMemory: true,
+    systemRamMB: 65_536,
+    systemRamGB: 64,
+    workingSetMB: 52_000,
+    appleFamily: 9,
+    gpuVramTotalMB: 65_536,
+    gpuVramTotalGB: 64,
+    gpuVramFreeMB: 49_152,
+    smMajor: 0,
+    smMinor: 0,
+    hasNvrtc: false,
+    hasPtx: false,
+    recommendedCtx: 32_768,
+    freeDiskBytes: 80 * BYTES_PER_GIB,
+    osFreeHeadroomMB: 49_152,
+    osFreeHeadroomGiB: 48,
+    driverVersion: null,
+    cudaDriverFloorOk: true,
+    devices: [],
+    probeError: null
+  }
+}
+
+describe("M1c (#15122) Surface 2 — Real ServerFetch / PsionicDaemonServer Wire Contract", () => {
   it("detects SSH and headless Linux sessions without hanging on browser launches", () => {
     expect(isHeadlessOrSshEnv({ SSH_CONNECTION: "10.0.0.1 54321 10.0.0.2 22" }, "darwin")).toBe(true)
     expect(isHeadlessOrSshEnv({ SSH_TTY: "/dev/pts/1" }, "darwin")).toBe(true)
@@ -34,9 +90,7 @@ describe("M1c (#15122) Surface 2 — CLI / TUI Daemon Setup, SSH Device Flow & Q
   })
 
   it("honors firstRunSkipped in needsFirstRunOnboarding and registers /local-models alias", () => {
-    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-m1c-prefs-"))
-    tempDirs.push(tmpHome)
-
+    const tmpHome = makeTempDir("psionic-m1c-prefs-")
     expect(needsFirstRunOnboarding({ homeDir: tmpHome, env: {}, isTty: true })).toBe(true)
     saveStoredPreferences({ firstRunSkipped: true }, tmpHome)
     expect(needsFirstRunOnboarding({ homeDir: tmpHome, env: {}, isTty: true })).toBe(false)
@@ -45,144 +99,316 @@ describe("M1c (#15122) Surface 2 — CLI / TUI Daemon Setup, SSH Device Flow & Q
     expect(modelsCmd?.aliases).toContain("local-models")
   })
 
-  it("attaches to active daemon local-models job via SSE and synchronizes Pause/Resume + RFC 8628 start", async () => {
-    const tmpDaemonDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-m1c-daemon-"))
-    tempDirs.push(tmpDaemonDir)
-    const token = "tok_test_m1c_daemon"
-    const actionsSeen: Array<string> = []
+  it("wires live SetupAuthControlAdapter into PsionicDaemonServer for /api/setup/status and /api/auth/providers", async () => {
+    const tmpHome = makeTempDir("psionic-daemon-auth-home-")
+    const tmpDaemon = makeTempDir("psionic-daemon-auth-state-")
 
-    const srv = http.createServer((req, res) => {
-      if (req.headers.authorization !== `Bearer ${token}`) {
-        res.writeHead(401).end()
-        return
+    if (cloudCapabilities.cloudEnabled) {
+      const authDir = path.join(tmpHome, ".openagents", "psionic-code")
+      fs.mkdirSync(authDir, { recursive: true, mode: 0o700 })
+      fs.writeFileSync(
+        path.join(authDir, "auth.json"),
+        JSON.stringify({
+          origin: "https://openagents.com",
+          accountId: "acct_live_1",
+          email: "daemon@openagents.com",
+          label: "Daemon User",
+          accessToken: "oa_at_valid_daemon_token",
+          refreshToken: "oa_rt_valid_daemon_token",
+          expiresAtMs: Date.now() + 3_600_000,
+          obtainedAtMs: Date.now(),
+          grantExpiresAtMs: Date.now() + 20 * 86_400_000,
+          authKind: "workos"
+        }),
+        { mode: 0o600 }
+      )
+    }
+
+    const daemon = new PsionicDaemonServer({
+      homeDir: tmpHome,
+      daemonDir: tmpDaemon,
+      port: 0,
+      persistSession: false,
+      enableMemoryGuard: false,
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url === "https://openagents.com/api/auth/me") {
+          return new Response(
+            JSON.stringify({
+              id: "acct_live_1",
+              email: "daemon@openagents.com",
+              usdCreditsMicros: 5_000_000
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
       }
-      if (req.url === "/api/health") {
-        res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(JSON.stringify({ ok: true }))
-        return
-      }
-      if (req.url === "/api/setup/status") {
-        res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(
+    })
+    await daemon.start()
+    activeCleanups.push(() => daemon.stop())
+
+    const ep = await resolveActiveDaemonEndpoint({ daemonDir: tmpDaemon, env: {} })
+    expect(ep).toBeDefined()
+
+    const status = await fetchDaemonSetupStatus(ep!)
+    expect(status).toBeDefined()
+
+    const provRes = await fetch(`${ep!.url}/api/auth/providers`, {
+      headers: ep!.headers
+    })
+    expect(provRes.status).toBe(200)
+    const provBody = (await provRes.json()) as {
+      readonly providers: ReadonlyArray<{ readonly id: string }>
+    }
+    const providerIds = provBody.providers.map((p) => p.id)
+    expect(providerIds).toContain("local-zeratul")
+
+    if (cloudCapabilities.cloudEnabled) {
+      expect(status?.cloud.signedIn).toBe(true)
+      expect(status?.cloud.email).toBe("daemon@openagents.com")
+      expect(providerIds).toContain("openagents-cloud")
+      expect(providerIds).toContain("openai")
+      expect(providerIds).toContain("anthropic")
+    }
+  })
+
+  it("drives real ServerFetch /api/local-models/* quickstart, pause/resume, SSE EventFeed, runtime-check, and RFC 8628 device flow", async () => {
+    const tmpHome = makeTempDir("psionic-m1c-real-home-")
+    const tmpDaemonDir = makeTempDir("psionic-m1c-real-daemon-")
+    const payload = Buffer.alloc(8_192, 0x42)
+    const sha = crypto.createHash("sha256").update(payload).digest("hex")
+    let gateDownloadResolve: (() => void) | null = null
+    const gateDownload = new Promise<void>((resolve) => {
+      gateDownloadResolve = resolve
+    })
+    let devicePollCalls = 0
+
+    const mockUpstreamFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith("/api/v1/auth/device/start") || url.endsWith("/api/auth/device/start")) {
+        return new Response(
           JSON.stringify({
-            configured: false,
-            firstRunSkipped: false,
-            cloudAuthenticated: false,
-            localReady: false,
-            activeProvider: "openagents",
-            activeModel: "psionic/zeratul",
-            recommendedPath: "local",
-            activeJob: {
-              jobId: "job_live_1",
-              status: "running",
-              stage: "models",
-              percent: 42,
-              transferredBytes: 420_000_000,
-              totalBytes: 1_000_000_000,
-              speedBytesPerSec: 125_829_120,
-              etaSeconds: 5
-            }
-          })
+            device_code: "oadc_device_secret_123456",
+            user_code: "ABCD-EFGH",
+            verification_uri: "https://openagents.com/device",
+            verification_uri_complete: "https://openagents.com/device?code=ABCD-EFGH",
+            expires_in: 300,
+            interval: 1
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
         )
-        return
       }
-      if (req.url === "/api/auth/cloud/start" && req.method === "POST") {
-        res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(
+      if (
+        url.endsWith("/api/v1/auth/device/poll") ||
+        url.endsWith("/api/auth/device/poll") ||
+        url.endsWith("/api/v1/auth/device/token") ||
+        url.endsWith("/api/auth/device/token")
+      ) {
+        devicePollCalls += 1
+        if (devicePollCalls < 2) {
+          return new Response(JSON.stringify({ error: "authorization_pending" }), {
+            status: 400,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        return new Response(
           JSON.stringify({
-            attempt: {
-              attemptId: "att_dev_1",
-              method: "device_code",
-              status: "pending",
-              verificationUri: "https://openagents.com/device",
-              userCode: "ABCD-EFGH",
-              pollIntervalSeconds: 2,
-              expiresInSeconds: 300
-            }
-          })
+            ok: true,
+            account: "wos_dev_1",
+            access_token: "oa_at_device_ok_token",
+            refresh_token: "oa_rt_device_ok_token",
+            expires_in: 3600,
+            user: { id: "u_ssh", email: "ssh@openagents.com", label: "SSH User" }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
         )
-        return
       }
-      if (req.url?.startsWith("/api/local-models/jobs/job_live_1/") && req.method === "POST") {
-        actionsSeen.push(req.url.split("/").pop()!)
-        res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(JSON.stringify({ ok: true }))
-        return
+      if (url.endsWith("/api/auth/me")) {
+        const authHdr = new Headers(init?.headers).get("authorization") ?? ""
+        if (authHdr.includes("oa_at_device_ok_token")) {
+          return new Response(
+            JSON.stringify({
+              loggedIn: true,
+              accountId: "wos_dev_1",
+              email: "ssh@openagents.com",
+              label: "SSH User",
+              usdCreditsMicros: 5_000_000
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response(JSON.stringify({ error: "invalid_api_key" }), {
+          status: 401,
+          headers: { "content-type": "application/json" }
+        })
       }
-      if (req.url?.startsWith("/api/local-models/jobs/stream")) {
-        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
-        res.write(
-          `data: ${JSON.stringify({
-            job: {
-              jobId: "job_live_1",
-              status: "running",
-              stage: "models",
-              percent: 75,
-              transferredBytes: 750_000_000,
-              totalBytes: 1_000_000_000,
-              speedBytesPerSec: 150_000_000,
-              etaSeconds: 2
-            }
-          })}\n\n`
-        )
-        res.write(
-          `data: ${JSON.stringify({
-            job: {
-              jobId: "job_live_1",
-              status: "completed",
-              stage: "ready",
-              percent: 100,
-              transferredBytes: 1_000_000_000,
-              totalBytes: 1_000_000_000,
-              speedBytesPerSec: 150_000_000,
-              etaSeconds: 0
-            }
-          })}\n\n`
-        )
-        res.end()
-        return
+      if (url === "https://models.example/pq4a.bin") {
+        await new Promise<void>((resolve, reject) => {
+          if (init?.signal?.aborted) {
+            reject(new DOMException("Aborted", "AbortError"))
+            return
+          }
+          const onAbort = () => reject(new DOMException("Aborted", "AbortError"))
+          init?.signal?.addEventListener("abort", onAbort, { once: true })
+          gateDownload.then(() => {
+            init?.signal?.removeEventListener("abort", onAbort)
+            resolve()
+          }, reject)
+        })
+        return new Response(payload, {
+          status: 200,
+          headers: { "content-length": String(payload.byteLength) }
+        })
       }
-      res.writeHead(404).end()
+      return new Response("not found", { status: 404 })
+    }
+
+    const scope = Effect.runSync(Scope.make())
+    activeCleanups.push(() => Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never)).catch(() => {}))
+
+    const adapter = cloudCapabilities.createSetupAuthControlAdapter({
+      homeDir: tmpHome,
+      fetchImpl: mockUpstreamFetch,
+      openBrowser: false,
+      keychainMirror: false,
+      devicePollIntervalMs: 40
     })
 
-    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
-    const addr = srv.address() as { readonly port: number }
-    fs.writeFileSync(
-      path.join(tmpDaemonDir, "service.json"),
-      JSON.stringify({ url: `http://127.0.0.1:${addr.port}`, token, pid: process.pid, version: "0.7.0" })
-    )
-
-    try {
-      const ep = await resolveActiveDaemonEndpoint({ daemonDir: tmpDaemonDir, env: {} })
-      expect(ep).toBeDefined()
-
-      const devAttempt = await startDaemonCloudAuth(ep!, { method: "device_code", openBrowser: false })
-      expect(devAttempt?.userCode).toBe("ABCD-EFGH")
-
-      expect(await controlDaemonLocalJob(ep!, "job_live_1", "pause")).toBe(true)
-      expect(await controlDaemonLocalJob(ep!, "job_live_1", "resume")).toBe(true)
-      expect(actionsSeen).toEqual(["pause", "resume"])
-
-      const seenPercents: Array<number> = []
-      const finalJob = await streamDaemonLocalJobEvents(ep!, "job_live_1", (j) => seenPercents.push(j.percent))
-      expect(seenPercents).toEqual([75, 100])
-      expect(finalJob?.status).toBe("completed")
-
-      let outBuf = ""
-      const code = await runModelsCli({
-        subcommand: "quickstart",
-        daemonDir: tmpDaemonDir,
-        env: {},
-        writeOut: (c) => {
-          outBuf += c
+    const proc = await Effect.runPromise(
+      ServerProcess.start({
+        hostname: "127.0.0.1",
+        port: 0,
+        serviceFile: path.join(tmpDaemonDir, "service.json"),
+        homeDir: tmpHome,
+        ...(adapter ? { setupAuthAdapter: adapter } : {}),
+        localModelsOptions: {
+          homeDir: tmpHome,
+          fetchImpl: mockUpstreamFetch,
+          probeHardwareFn: async () => makeHwReport(),
+          ensureBinariesFn: async () => {},
+          bootStackFn: async () => {},
+          planArtifactsFn: ({ modelsRootDir }) => [
+            {
+              artifactId: "pq4a-main",
+              packId: "pq4a",
+              fileName: "pq4a.bin",
+              destPath: path.join(modelsRootDir, "pq4a", "pq4a.bin"),
+              downloadUrl: "https://models.example/pq4a.bin",
+              expectedBytes: payload.byteLength,
+              sha256: sha
+            }
+          ]
         },
-        writeErr: () => {}
-      })
-      expect(code).toBe(0)
-      expect(outBuf).toContain("Attaching to active local-models job job_live_1")
-      expect(outBuf).toContain("Local runtime & weights ready")
-    } finally {
-      await new Promise<void>((resolve) => srv.close(() => resolve()))
+        driver: {
+          createSession: () =>
+            Effect.succeed({
+              getModel: () => "psionic/zeratul",
+              getProvider: () => "local-zeratul",
+              getBaseUrl: () => "http://127.0.0.1:8093/v1",
+              getPermissionMode: () => "bypassPermissions",
+              runTurn: () => Effect.succeed({})
+            })
+        }
+      }).pipe(Scope.provide(scope))
+    )
+    activeCleanups.push(async () => {
+      if (adapter) await Effect.runPromise(adapter.disposeAttemptsEffect()).catch(() => {})
+      await Effect.runPromise(proc.stop).catch(() => {})
+    })
+
+    const ep = await resolveActiveDaemonEndpoint({ daemonDir: tmpDaemonDir, env: {} })
+    expect(ep).toBeDefined()
+
+    // 1. Fresh runtime-check returns top-level code === "not_configured" and message
+    const rc = await postDaemonRuntimeCheck(ep!)
+    expect(rc?.ok).toBe(false)
+    expect(rc?.code).toBe("not_configured")
+    expect(rc?.message).toBeTruthy()
+
+    // 2. Cloud auth & invalid API key check against real authSetupRoutes
+    if (cloudCapabilities.cloudEnabled) {
+      const badKey = await saveDaemonCloudApiKey(ep!, "oa_live_bad_key_123456")
+      expect(badKey.ok).toBe(false)
+
+      const devStart = await startDaemonCloudAuth(ep!, { method: "device_code" })
+      expect(devStart?.attemptId).toBeTruthy()
+      expect(devStart?.userCode).toBe("ABCD-EFGH")
+      expect(devStart?.status).toBe("polling_device")
+
+      const deadline = Date.now() + 3_000
+      let polled = await pollDaemonCloudAuthAttempt(ep!, devStart!.attemptId)
+      while (polled && polled.status !== "success" && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 30))
+        polled = await pollDaemonCloudAuthAttempt(ep!, devStart!.attemptId)
+      }
+      expect(polled?.status).toBe("success")
+      expect(polled?.email).toBe("ssh@openagents.com")
     }
+
+    // 3. Start Quickstart -> top-level LocalModelJobSnapshot -> attach via runModelsCli -> SSE completion
+    const started = await startDaemonLocalQuickstart(ep!)
+    expect(started.ok).toBe(true)
+    expect(started.job?.jobId).toBeTruthy()
+
+    const jobsBefore = await fetchDaemonLocalJobs(ep!)
+    expect(jobsBefore?.activeJob?.jobId).toBe(started.job!.jobId)
+
+    expect(await controlDaemonLocalJob(ep!, started.job!.jobId, "pause")).toBe(true)
+    expect(await controlDaemonLocalJob(ep!, started.job!.jobId, "resume")).toBe(true)
+
+    let outBuf = ""
+    const cliAttachPromise = runModelsCli({
+      subcommand: "quickstart",
+      daemonDir: tmpDaemonDir,
+      env: {},
+      writeOut: (c) => {
+        outBuf += c
+      },
+      writeErr: () => {}
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    const releaseGate = gateDownloadResolve as (() => void) | null
+    releaseGate?.()
+
+    const exitCode = await cliAttachPromise
+    expect(exitCode).toBe(0)
+    expect(outBuf).toContain(`Attaching to active local-models job ${started.job!.jobId}`)
+    expect(outBuf).toContain("Local runtime & weights ready")
+
+    // Verify streamDaemonLocalJobEvents against real PsionicServerEvent SSE frame
+    const fakeSseFetch: typeof fetch = async () =>
+      new Response(
+        `data: ${JSON.stringify({
+          id: "ev_1",
+          type: "local_models.job",
+          createdAt: Date.now(),
+          data: {
+            jobId: "lmjob_sse_1",
+            kind: "quickstart",
+            stage: "completed",
+            percent: 100,
+            downloadedBytes: 1024,
+            totalBytes: 1024,
+            reusedBytes: 0,
+            bytesPerSec: null,
+            etaSec: null,
+            packId: "pq4a",
+            error: null,
+            updatedAtMs: Date.now()
+          }
+        })}\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      )
+    const seenStages: Array<string> = []
+    const lastEv = await streamDaemonLocalJobEvents(
+      ep!,
+      "lmjob_sse_1",
+      (j) => seenStages.push(j.stage),
+      undefined,
+      fakeSseFetch
+    )
+    expect(seenStages).toEqual(["completed"])
+    expect(lastEv?.stage).toBe("completed")
   })
 })

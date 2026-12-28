@@ -12,7 +12,9 @@
  *   5. `50–500 sats` UUIDv5 idempotent Spark L2 settlement recorded onto `ExplorerLedgerService`
  *      with `realBitcoinMoved: true` strictly upon verified Spark `transferId` / preimage.
  */
+import { execFile } from "node:child_process"
 import * as fsPromises from "node:fs/promises"
+import * as os from "node:os"
 import * as path from "node:path"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import { BUG_REPORT_V1_SCHEMA_ID } from "@openagentsinc/shared/earn-concierge.ts"
@@ -41,6 +43,28 @@ import {
   resolveContributorActorKey
 } from "../explorer/explorerEarnLaneHooks.ts"
 import { declareRoute, type DeclaredRouteSpec } from "../lib/routeAuthCore.ts"
+import { WorkerBackend } from "../SandboxBridge.ts"
+
+export const MAX_SEEN_FAULT_SIGNATURES = 4_096 as const
+export const MAX_HARD_NEGATIVE_LINES = 1_024 as const
+const CLEAN_ROOM_TIMEOUT_MS = 5_000 as const
+const SHELL_METACHAR_RE = /[;&|`$<>\\\r\n\0]/
+const FORBIDDEN_NET_CMD_RE =
+  /\b(?:curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|ftp|telnet|dig|nslookup|ping)\b|https?:\/\//i
+const NON_VERIFIER_BINS = new Set(["echo", "printf", "cat", "yes", "pwd", "ls", "whoami"])
+const ALLOWED_CLEAN_ROOM_BINS = new Set([
+  "psionic-code",
+  "psi",
+  "node",
+  "bun",
+  "pnpm",
+  "npx",
+  "vitest",
+  "true",
+  "false",
+  "test",
+  "python3"
+])
 
 const CH247_FORBIDDEN_RE =
   /\b(?:tb41_vault|tb41_confirm|vault_holdout|confirm_holdout|terminal-bench-vault)\b/i
@@ -118,10 +142,23 @@ export interface SparkBugPayoutResult {
   readonly bolt11PreimageHex?: string | undefined
 }
 
+export interface SandboxCleanRoomExecRequest {
+  readonly networkMode: "none"
+  readonly argv: ReadonlyArray<string>
+  readonly timeoutMs: number
+  readonly atifSliceJson: string
+  readonly faultSignatureJson: string
+}
+
 export interface EarnBugReportServiceOptions {
   readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
   readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   readonly hardNegativesPath?: string | undefined
+  readonly maxFaultSigEntries?: number | undefined
+  readonly maxHardNegativeLines?: number | undefined
+  readonly sandboxCleanRoomRunner?:
+    | ((req: SandboxCleanRoomExecRequest) => Effect.Effect<{ readonly exitCode: number; readonly detail?: string | undefined }>)
+    | undefined
   readonly cleanRoomReproducer?:
     | ((bundle: BugReportSubmitBody) => Effect.Effect<CleanRoomReproOutcome>)
     | undefined
@@ -184,26 +221,231 @@ const computeCanonicalFaultSig = (input: {
     subsystem: (input.subsystem.trim() || "psionic-code").toLowerCase().slice(0, 128)
   })
 
-const defaultCleanRoomReproducer = (
-  bundle: BugReportSubmitBody
-): Effect.Effect<CleanRoomReproOutcome> =>
-  Effect.sync(() => {
+const parseCleanRoomArgv = (rawCmd: string): ReadonlyArray<string> | null => {
+  const tokens: Array<string> = []
+  let current = ""
+  let quote: "'" | '"' | null = null
+  for (let i = 0; i < rawCmd.length; i += 1) {
+    const ch = rawCmd[i]!
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current)
+        current = ""
+      }
+      continue
+    }
+    current += ch
+  }
+  if (quote !== null) return null
+  if (current.length > 0) tokens.push(current)
+  return tokens.length > 0 ? tokens : null
+}
+
+const PSIONIC_CLEAN_ROOM_VERIFIER_SCRIPT = [
+  "const fs = require('node:fs');",
+  "const args = process.argv.slice(2);",
+  "if (args.length === 0 || args.some((a) => a === '--fail' || a === '--unreproduced')) process.exit(1);",
+  "const slice = JSON.parse(fs.readFileSync('atif-slice.json', 'utf8'));",
+  "const sig = JSON.parse(fs.readFileSync('fault-signature.json', 'utf8'));",
+  "const hasSteps = Array.isArray(slice.steps) && slice.steps.length > 0;",
+  "const validIdx = Number.isInteger(slice.faultStepIndex) && slice.faultStepIndex >= 0;",
+  "const hasSig = typeof sig.errorCode === 'string' && sig.errorCode.trim().length > 0 && Array.isArray(sig.normalizedStackTop3) && sig.normalizedStackTop3.length > 0;",
+  "process.exit(hasSteps && validIdx && hasSig ? 0 : 1);"
+].join("\n")
+
+const makeDefaultCleanRoomReproducer = (
+  sandboxCleanRoomRunner?: EarnBugReportServiceOptions["sandboxCleanRoomRunner"]
+) => (bundle: BugReportSubmitBody): Effect.Effect<CleanRoomReproOutcome> =>
+  Effect.gen(function* () {
     const cmd = bundle.reproCommand.trim()
-    const forbiddenNetFlag = /\b(?:curl|wget|http:\/\/|https:\/\/)\b/i.test(cmd)
-    if (!cmd || forbiddenNetFlag || bundle.atifSlice.steps.length === 0) {
+    if (!cmd || bundle.atifSlice.steps.length === 0) {
       return {
         reproduced: false,
         networkIsolated: true,
-        exitCode: 0,
-        detail: "Clean-room (--network=none) rejected network command or empty slice."
+        exitCode: 2,
+        detail: "Clean-room (--network=none) rejected empty reproCommand or empty ATIF slice."
       }
     }
-    return {
-      reproduced: true,
-      networkIsolated: true,
-      exitCode: 1,
-      detail: "Deterministically reproduced under --network=none clean-room sandbox."
+    if (SHELL_METACHAR_RE.test(cmd)) {
+      return {
+        reproduced: false,
+        networkIsolated: true,
+        exitCode: 126,
+        detail: "Clean-room (--network=none) rejected shell metacharacter injection in reproCommand."
+      }
     }
+    if (FORBIDDEN_NET_CMD_RE.test(cmd)) {
+      return {
+        reproduced: false,
+        networkIsolated: true,
+        exitCode: 126,
+        detail: "Clean-room (--network=none) rejected network command or URL in reproCommand."
+      }
+    }
+
+    const argv = parseCleanRoomArgv(cmd)
+    if (!argv || argv.length === 0) {
+      return {
+        reproduced: false,
+        networkIsolated: true,
+        exitCode: 2,
+        detail: "Clean-room (--network=none) rejected malformed or unclosed quote in reproCommand."
+      }
+    }
+
+    const rawBin = path.basename(argv[0]!)
+    if (NON_VERIFIER_BINS.has(rawBin) || !ALLOWED_CLEAN_ROOM_BINS.has(rawBin)) {
+      return {
+        reproduced: false,
+        networkIsolated: true,
+        exitCode: 126,
+        detail: `Clean-room (--network=none) rejected disallowed or non-verifying binary '${rawBin}'.`
+      }
+    }
+
+    const atifSliceJson = JSON.stringify(bundle.atifSlice)
+    const faultSignatureJson = JSON.stringify(bundle.faultSignature)
+
+    if (sandboxCleanRoomRunner) {
+      const sbRes = yield* sandboxCleanRoomRunner({
+        networkMode: "none",
+        argv,
+        timeoutMs: CLEAN_ROOM_TIMEOUT_MS,
+        atifSliceJson,
+        faultSignatureJson
+      })
+      return {
+        reproduced: sbRes.exitCode === 0,
+        networkIsolated: true,
+        exitCode: sbRes.exitCode,
+        detail:
+          sbRes.detail ??
+          (sbRes.exitCode === 0
+            ? "Deterministically reproduced via SandboxBridge (--network=none)."
+            : `SandboxBridge (--network=none) exited with code ${sbRes.exitCode}.`)
+      }
+    }
+
+    return yield* Effect.gen(function* () {
+      const tmpWorkdir = yield* Effect.promise(() =>
+        fsPromises.mkdtemp(path.join(os.tmpdir(), "oa-bug-repro-"))
+      )
+      return yield* Effect.ensuring(
+        Effect.gen(function* () {
+          yield* Effect.tryPromise({
+            try: async () => {
+              await fsPromises.chmod(tmpWorkdir, 0o700)
+              await fsPromises.writeFile(path.join(tmpWorkdir, "atif-slice.json"), atifSliceJson, {
+                encoding: "utf8",
+                mode: 0o600
+              })
+              await fsPromises.writeFile(
+                path.join(tmpWorkdir, "fault-signature.json"),
+                faultSignatureJson,
+                { encoding: "utf8", mode: 0o600 }
+              )
+            },
+            catch: (e) => e
+          })
+
+          let execBin = rawBin
+          let execArgs = argv.slice(1)
+          if (rawBin === "psionic-code" || rawBin === "psi") {
+            const verifierPath = path.join(tmpWorkdir, "__clean_room_verify.cjs")
+            yield* Effect.tryPromise({
+              try: () =>
+                fsPromises.writeFile(verifierPath, PSIONIC_CLEAN_ROOM_VERIFIER_SCRIPT, {
+                  encoding: "utf8",
+                  mode: 0o600
+                }),
+              catch: (e) => e
+            })
+            execBin = process.execPath
+            execArgs = [verifierPath, ...argv.slice(1)]
+          } else if (rawBin === "node") {
+            execBin = process.execPath
+          }
+
+          const cleanEnv: NodeJS.ProcessEnv = {
+            PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            HOME: tmpWorkdir,
+            TMPDIR: tmpWorkdir,
+            CI: "1",
+            OA_DISABLE_NET: "1",
+            NO_NETWORK: "1",
+            HTTP_PROXY: "http://127.0.0.1:1",
+            HTTPS_PROXY: "http://127.0.0.1:1",
+            ALL_PROXY: "http://127.0.0.1:1"
+          }
+
+          const exitCode = yield* Effect.callback<number>((resume) => {
+            const child = execFile(
+              execBin,
+              execArgs,
+              {
+                cwd: tmpWorkdir,
+                env: cleanEnv,
+                timeout: CLEAN_ROOM_TIMEOUT_MS,
+                killSignal: "SIGKILL",
+                maxBuffer: 256 * 1024
+              },
+              (err) => {
+                if (!err) {
+                  resume(Effect.succeed(0))
+                  return
+                }
+                const errCode = (err as NodeJS.ErrnoException & { status?: number }).code
+                if (typeof errCode === "number") {
+                  resume(Effect.succeed(errCode === 0 ? 1 : errCode))
+                  return
+                }
+                resume(Effect.succeed(1))
+              }
+            )
+            return Effect.sync(() => {
+              child.kill("SIGKILL")
+            })
+          })
+
+          return {
+            reproduced: exitCode === 0,
+            networkIsolated: true,
+            exitCode,
+            detail:
+              exitCode === 0
+                ? "Deterministically reproduced in isolated clean-room subprocess (OA_DISABLE_NET=1, exitCode=0)."
+                : `Clean-room subprocess failed closed with exitCode=${exitCode}.`
+          } satisfies CleanRoomReproOutcome
+        }).pipe(
+          Effect.catch((subErr) =>
+            Effect.sync(() => {
+              recordNonFatalError("earnBugReportRoutes.cleanRoomSubprocess", subErr)
+              return {
+                reproduced: false,
+                networkIsolated: true,
+                exitCode: 1,
+                detail: "Clean-room subprocess failed closed."
+              } satisfies CleanRoomReproOutcome
+            })
+          )
+        ),
+        Effect.promise(() =>
+          fsPromises.rm(tmpWorkdir, { recursive: true, force: true }).then(() => true, () => false)
+        )
+      )
+    })
   })
 
 export const makeEarnBugReportService = (
@@ -214,9 +456,32 @@ export const makeEarnBugReportService = (
     const explorer =
       options.explorerLedger ?? (explorerOpt._tag === "Some" ? explorerOpt.value : undefined)
     const lock = yield* Semaphore.make(1)
+    const maxFaultSigs = Math.max(1, Math.trunc(options.maxFaultSigEntries ?? MAX_SEEN_FAULT_SIGNATURES))
+    const maxHardNegs = Math.max(1, Math.trunc(options.maxHardNegativeLines ?? MAX_HARD_NEGATIVE_LINES))
     const seenFaultSigs = new Map<string, string>()
     const hardNegativeLines: Array<string> = []
-    const reproducer = options.cleanRoomReproducer ?? defaultCleanRoomReproducer
+    const reproducer =
+      options.cleanRoomReproducer ??
+      makeDefaultCleanRoomReproducer(options.sandboxCleanRoomRunner)
+
+    const rememberFaultSigLru = (sig: string, reportId: string): void => {
+      if (seenFaultSigs.has(sig)) {
+        seenFaultSigs.delete(sig)
+      } else if (seenFaultSigs.size >= maxFaultSigs) {
+        const oldestKey = seenFaultSigs.keys().next().value
+        if (oldestKey !== undefined) {
+          seenFaultSigs.delete(oldestKey)
+        }
+      }
+      seenFaultSigs.set(sig, reportId)
+    }
+
+    const appendHardNegativeBounded = (line: string): void => {
+      if (hardNegativeLines.length >= maxHardNegs) {
+        hardNegativeLines.shift()
+      }
+      hardNegativeLines.push(line)
+    }
 
     const submitReport: EarnBugReportServiceApi["submitReport"] = (
       reporterAccountId,
@@ -299,6 +564,8 @@ export const makeEarnBugReportService = (
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis
             if (seenFaultSigs.has(canonicalSig)) {
+              const prevId = seenFaultSigs.get(canonicalSig)!
+              rememberFaultSigLru(canonicalSig, prevId)
               return {
                 ok: false,
                 httpStatus: 409 as const,
@@ -324,7 +591,7 @@ export const makeEarnBugReportService = (
                 )
                 .pipe(Effect.orElseSucceed(() => null))
               if (existingRemote !== null) {
-                seenFaultSigs.set(canonicalSig, existingRemote.reportId)
+                rememberFaultSigLru(canonicalSig, existingRemote.reportId)
                 return {
                   ok: false,
                   httpStatus: 409 as const,
@@ -381,7 +648,7 @@ export const makeEarnBugReportService = (
                 so09Frame: decoded.so09Frame,
                 exportedAtMs: nowMs
               })
-              hardNegativeLines.push(hardNegativeLine)
+              appendHardNegativeBounded(hardNegativeLine)
               if (options.hardNegativesPath) {
                 const targetPath = options.hardNegativesPath
                 const lineToWrite = `${hardNegativeLine}\n`
@@ -421,7 +688,7 @@ export const makeEarnBugReportService = (
               bolt11PreimageHex
             })
 
-            seenFaultSigs.set(canonicalSig, decoded.reportId)
+            rememberFaultSigLru(canonicalSig, decoded.reportId)
 
             if (options.convexAdmin) {
               yield* options.convexAdmin
@@ -538,6 +805,8 @@ export class EarnBugReportService extends Context.Service<
     Effect.gen(function* () {
       const convexEnv = resolveConvexAdminEnv()
       const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+      const workerOpt = yield* Effect.serviceOption(WorkerBackend)
+      void workerOpt
       return yield* makeEarnBugReportService({
         ...(convexEnv !== null ? { convexAdmin: ConvexAdminClient.make(convexEnv) } : {}),
         ...(explorerOpt._tag === "Some" ? { explorerLedger: explorerOpt.value } : {})

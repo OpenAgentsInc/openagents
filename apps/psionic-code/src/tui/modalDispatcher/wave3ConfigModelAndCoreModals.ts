@@ -304,6 +304,12 @@ export function mountCoreWave3Modal(
                   const res = await daemonMod.startDaemonLocalQuickstart(daemonEp, { packId: cmd.modelId })
                   if (res.job) activeDaemonJobId = res.job.jobId
                 }
+                await refreshCatalogInto(
+                  ctrl,
+                  `Downloading ${cmd.modelId} in daemon (Esc closes while transfer continues).`,
+                  "info"
+                )
+                return
               }
               mgr.startBackgroundModelPackDownload(cmd.modelId, {
                 homeDir,
@@ -415,19 +421,25 @@ export function mountCoreWave3Modal(
       void import("../daemonSetupClient.ts").then(async (daemonMod) => {
         const daemonEp = await daemonMod.resolveActiveDaemonEndpoint({ homeDir })
         if (!daemonEp || daemonStreamAbort.signal.aborted) return
-        const st = await daemonMod.fetchDaemonSetupStatus(daemonEp)
-        if (st?.activeJob) {
-          activeDaemonJobId = st.activeJob.jobId
+        const jobs = await daemonMod.fetchDaemonLocalJobs(daemonEp)
+        if (jobs?.activeJob) {
+          activeDaemonJobId = jobs.activeJob.jobId
           await daemonMod.streamDaemonLocalJobEvents(
             daemonEp,
-            st.activeJob.jobId,
+            jobs.activeJob.jobId,
             (job) => {
               activeDaemonJobId = job.jobId
-              const mbps = (job.speedBytesPerSec / (1024 * 1024)).toFixed(1)
-              const eta = job.etaSeconds !== undefined ? ` · ${job.etaSeconds}s left` : ""
+              const mbps =
+                typeof job.bytesPerSec === "number" && job.bytesPerSec > 0
+                  ? `${(job.bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
+                  : "preparing"
+              const eta =
+                typeof job.etaSec === "number" && job.etaSec > 0
+                  ? ` (${Math.ceil(job.etaSec)}s left)`
+                  : ""
               controller.setStatus(
-                `[${job.stage.toUpperCase()}] ${job.percent.toFixed(0)}% · ${mbps} MB/s${eta} (${job.status})`,
-                job.status === "failed" ? "error" : job.status === "paused" ? "warning" : "info"
+                `[${job.stage.toUpperCase()}] ${job.percent.toFixed(0)}% · ${mbps}${eta}`,
+                job.stage === "failed" ? "error" : job.stage === "paused" ? "warning" : "info"
               )
               redraw()
             },

@@ -1,5 +1,14 @@
 import AuthenticationServices
+#if canImport(Contacts)
+import Contacts
+#endif
+#if canImport(CoreLocation)
+import CoreLocation
+#endif
 import CryptoKit
+#if canImport(EventKit)
+import EventKit
+#endif
 import Foundation
 import UIKit
 import WebKit
@@ -30,6 +39,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     private var activeWebAuthSession: ASWebAuthenticationSession?
     private var pendingOAuthCallId: String?
     private var activePasskeyPrfCoordinator: AnyObject?
+    private var personalTimers: [[String: Any]] = []
 
     override init() {
         super.init()
@@ -264,6 +274,24 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             }
 
         case "device.haptic":
+            if let personalCap = (params["personalCapability"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !personalCap.isEmpty
+            {
+                Task { @MainActor in
+                    do {
+                        let capResult = try await self.handlePersonalCapability(capability: personalCap, params: params)
+                        self.sendReply(
+                            id: callId,
+                            ok: true,
+                            result: ["ok": true, "personalCapabilityResult": capResult],
+                            error: nil
+                        )
+                    } catch {
+                        self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                    }
+                }
+                return
+            }
             let styleStr = (params["style"] as? String) ?? "light"
             let style: UIImpactFeedbackGenerator.FeedbackStyle =
                 styleStr == "heavy" ? .heavy : (styleStr == "medium" ? .medium : .light)
@@ -1564,6 +1592,238 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             "window.__psionicMobileRecv && window.__psionicMobileRecv(\(json));",
             completionHandler: nil
         )
+    }
+
+    private func handlePersonalCapability(
+        capability: String,
+        params: [String: Any]
+    ) async throws -> [String: Any] {
+        let args = (params["personalArgs"] as? [String: Any]) ?? params
+        let action = ((params["personalAction"] as? String) ?? (args["action"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch capability {
+        case "calendar":
+            let op = action.isEmpty ? "list" : action
+            #if canImport(EventKit)
+            let store = EKEventStore()
+            let granted: Bool
+            if #available(iOS 17.0, *) {
+                granted = (try? await store.requestFullAccessToEvents()) ?? false
+            } else {
+                granted = (try? await store.requestAccess(to: .event)) ?? false
+            }
+            guard granted else {
+                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
+                    NSLocalizedDescriptionKey: "Calendar permission denied on device"
+                ])
+            }
+            if op == "create" {
+                let title = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else {
+                    throw NSError(domain: "PsionicPersonalMcp", code: 400, userInfo: [
+                        NSLocalizedDescriptionKey: "Calendar create requires a non-empty title"
+                    ])
+                }
+                let ev = EKEvent(eventStore: store)
+                ev.title = title
+                ev.startDate = Date()
+                ev.endDate = Date().addingTimeInterval(3600)
+                ev.calendar = store.defaultCalendarForNewEvents
+                try store.save(ev, span: .thisEvent)
+                return [
+                    "capability": "calendar",
+                    "action": "create",
+                    "event": ["id": ev.eventIdentifier ?? UUID().uuidString, "title": title],
+                    "source": "ios_native"
+                ]
+            }
+            let now = Date()
+            let pred = store.predicateForEvents(
+                withStart: now.addingTimeInterval(-86400),
+                end: now.addingTimeInterval(7 * 86400),
+                calendars: nil
+            )
+            let events = store.events(matching: pred).prefix(25).map { ev -> [String: Any] in
+                [
+                    "id": ev.eventIdentifier ?? "",
+                    "title": ev.title ?? "",
+                    "startEpochMs": Int64(ev.startDate.timeIntervalSince1970 * 1000)
+                ]
+            }
+            return [
+                "capability": "calendar",
+                "action": "list",
+                "events": events,
+                "source": "ios_native"
+            ]
+            #else
+            return ["capability": "calendar", "action": op, "events": [], "source": "ios_native"]
+            #endif
+
+        case "reminders":
+            let op = action.isEmpty ? "list" : action
+            #if canImport(EventKit)
+            let store = EKEventStore()
+            let granted: Bool
+            if #available(iOS 17.0, *) {
+                granted = (try? await store.requestFullAccessToReminders()) ?? false
+            } else {
+                granted = (try? await store.requestAccess(to: .reminder)) ?? false
+            }
+            guard granted else {
+                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
+                    NSLocalizedDescriptionKey: "Reminders permission denied on device"
+                ])
+            }
+            if op == "create" {
+                let title = ((args["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rem = EKReminder(eventStore: store)
+                rem.title = title
+                rem.calendar = store.defaultCalendarForNewReminders()
+                try store.save(rem, commit: true)
+                return [
+                    "capability": "reminders",
+                    "action": "create",
+                    "reminder": ["id": rem.calendarItemIdentifier, "title": title, "completed": false],
+                    "source": "ios_native"
+                ]
+            }
+            let pred = store.predicateForReminders(in: nil)
+            let items: [[String: Any]] = await withCheckedContinuation { cont in
+                store.fetchReminders(matching: pred) { list in
+                    let mapped = (list ?? []).prefix(25).map { r -> [String: Any] in
+                        [
+                            "id": r.calendarItemIdentifier,
+                            "title": r.title ?? "",
+                            "completed": r.isCompleted
+                        ]
+                    }
+                    cont.resume(returning: Array(mapped))
+                }
+            }
+            return [
+                "capability": "reminders",
+                "action": op,
+                "reminders": items,
+                "source": "ios_native"
+            ]
+            #else
+            return ["capability": "reminders", "action": op, "reminders": [], "source": "ios_native"]
+            #endif
+
+        case "contacts":
+            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let limit = max(1, min(25, (args["limit"] as? Int) ?? 10))
+            #if canImport(Contacts)
+            let store = CNContactStore()
+            let granted = (try? await store.requestAccess(for: .contacts)) ?? false
+            guard granted else {
+                throw NSError(domain: "PsionicPersonalMcp", code: 403, userInfo: [
+                    NSLocalizedDescriptionKey: "Contacts permission denied on device"
+                ])
+            }
+            let keys: [CNKeyDescriptor] = [
+                CNContactGivenNameKey as CNKeyDescriptor,
+                CNContactFamilyNameKey as CNKeyDescriptor,
+                CNContactEmailAddressesKey as CNKeyDescriptor
+            ]
+            let pred = CNContact.predicateForContacts(matchingName: query)
+            let matches = (try? store.unifiedContacts(matching: pred, keysToFetch: keys)) ?? []
+            let serialized = matches.prefix(limit).map { c -> [String: Any] in
+                let fullName = "\(c.givenName) \(c.familyName)".trimmingCharacters(in: .whitespaces)
+                return [
+                    "name": fullName,
+                    "email": (c.emailAddresses.first?.value as String?) ?? ""
+                ]
+            }
+            return [
+                "capability": "contacts",
+                "action": "search",
+                "contacts": serialized,
+                "source": "ios_native"
+            ]
+            #else
+            return ["capability": "contacts", "action": "search", "contacts": [], "source": "ios_native"]
+            #endif
+
+        case "location":
+            let accuracy = ((args["accuracy"] as? String) ?? "coarse").trimmingCharacters(in: .whitespacesAndNewlines)
+            #if canImport(CoreLocation)
+            let mgr = CLLocationManager()
+            guard let loc = mgr.location else {
+                return [
+                    "capability": "location",
+                    "action": "read",
+                    "location": ["accuracy": accuracy, "available": false],
+                    "source": "ios_native"
+                ]
+            }
+            let lat = accuracy == "precise" ? loc.coordinate.latitude : (loc.coordinate.latitude * 100).rounded() / 100
+            let lon = accuracy == "precise" ? loc.coordinate.longitude : (loc.coordinate.longitude * 100).rounded() / 100
+            return [
+                "capability": "location",
+                "action": "read",
+                "location": [
+                    "accuracy": accuracy,
+                    "available": true,
+                    "latitude": lat,
+                    "longitude": lon
+                ],
+                "source": "ios_native"
+            ]
+            #else
+            return ["capability": "location", "action": "read", "location": ["accuracy": accuracy, "available": false], "source": "ios_native"]
+            #endif
+
+        case "timers":
+            let op = action.isEmpty ? "set" : action
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            personalTimers.removeAll { (($0["firesAtMs"] as? Int64) ?? 0) <= nowMs }
+            if op == "cancel" {
+                let targetId = ((args["timerId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let before = personalTimers.count
+                personalTimers.removeAll { (($0["timerId"] as? String) ?? "") == targetId }
+                return [
+                    "capability": "timers",
+                    "action": "cancel",
+                    "cancelled": personalTimers.count < before,
+                    "timers": personalTimers,
+                    "source": "ios_native"
+                ]
+            }
+            if op == "list" {
+                return [
+                    "capability": "timers",
+                    "action": "list",
+                    "timers": personalTimers,
+                    "source": "ios_native"
+                ]
+            }
+            let durationSec = max(1, min(86400, (args["durationSec"] as? Int) ?? 60))
+            let label = ((args["label"] as? String) ?? "Timer").trimmingCharacters(in: .whitespacesAndNewlines)
+            if personalTimers.count >= 32 {
+                personalTimers.removeFirst()
+            }
+            let entry: [String: Any] = [
+                "timerId": "tmr_\(UUID().uuidString.prefix(8).lowercased())",
+                "label": label.isEmpty ? "Timer" : label,
+                "durationSec": durationSec,
+                "firesAtMs": nowMs + Int64(durationSec) * 1000
+            ]
+            personalTimers.append(entry)
+            return [
+                "capability": "timers",
+                "action": "set",
+                "timer": entry,
+                "timers": personalTimers,
+                "source": "ios_native"
+            ]
+
+        default:
+            throw NSError(domain: "PsionicPersonalMcp", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Unsupported personal capability: \(capability)"
+            ])
+        }
     }
 
     private static func decodeBase64Url(_ raw: String) -> Data? {

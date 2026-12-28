@@ -140,6 +140,12 @@ export interface DesktopLocalModelsProxyResponse {
 
 export const DESKTOP_LOCAL_MODELS_PROXY_PREFIX = "__oa_desktop_local_models_v1__:"
 
+export interface DesktopPairedDaemonTunnelConfig {
+  readonly baseUrl: string
+  readonly bearerToken?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
 export const isAdmittedDesktopLocalModelsProxyRoute = (
   method: "GET" | "POST",
   rawPath: string
@@ -170,19 +176,37 @@ export const isAdmittedDesktopLocalModelsProxyRoute = (
 
 export const encodeDesktopLocalModelsProxyCommand = (
   req: DesktopLocalModelsProxyRequest
-): string =>
-  `${DESKTOP_LOCAL_MODELS_PROXY_PREFIX}${Buffer.from(JSON.stringify(req), "utf8").toString("base64url")}`
+): string => {
+  const b64 = Buffer.from(JSON.stringify(req), "utf8").toString("base64url")
+  const nodeScript = [
+    `const p=JSON.parse(Buffer.from("${b64}","base64url").toString("utf8"));`,
+    'const origin=(process.env.PSIONIC_DAEMON_ORIGIN||("http://127.0.0.1:"+(process.env.PSIONIC_DAEMON_PORT||"4096"))).replace(/\\/+$/,"");',
+    'const tok=(process.env.PSIONIC_DAEMON_TOKEN||"").trim();',
+    'const h={accept:"application/json"};',
+    'if(p.body)h["content-type"]="application/json";',
+    'if(tok)h.authorization="Bearer "+tok;',
+    'fetch(origin+p.path,{method:p.method,headers:h,body:p.body?JSON.stringify(p.body):undefined,signal:AbortSignal.timeout(12000)})',
+    '.then(async r=>{const t=await r.text();let b=t;try{b=JSON.parse(t)}catch{}process.stdout.write(JSON.stringify({status:r.status,body:b}))})',
+    '.catch(e=>{process.stdout.write(JSON.stringify({status:502,body:{error:String(e&&e.message||e)}}))})'
+  ].join("")
+  return `node -e '${nodeScript}' # ${DESKTOP_LOCAL_MODELS_PROXY_PREFIX}${b64}`
+}
 
 export const decodeDesktopLocalModelsProxyCommand = (
   command: string
 ): DesktopLocalModelsProxyRequest | null => {
   const trimmed = command.trim()
-  if (!trimmed.startsWith(DESKTOP_LOCAL_MODELS_PROXY_PREFIX)) return null
+  let b64 = ""
+  if (trimmed.startsWith(DESKTOP_LOCAL_MODELS_PROXY_PREFIX)) {
+    b64 = trimmed.slice(DESKTOP_LOCAL_MODELS_PROXY_PREFIX.length).trim()
+  } else {
+    const markerIdx = trimmed.lastIndexOf(DESKTOP_LOCAL_MODELS_PROXY_PREFIX)
+    if (markerIdx < 0) return null
+    b64 = trimmed.slice(markerIdx + DESKTOP_LOCAL_MODELS_PROXY_PREFIX.length).trim()
+  }
+  if (!b64 || !/^[A-Za-z0-9_-]+$/u.test(b64)) return null
   try {
-    const raw = Buffer.from(
-      trimmed.slice(DESKTOP_LOCAL_MODELS_PROXY_PREFIX.length),
-      "base64url"
-    ).toString("utf8")
+    const raw = Buffer.from(b64, "base64url").toString("utf8")
     const parsed = JSON.parse(raw) as Partial<DesktopLocalModelsProxyRequest>
     if (
       (parsed.method !== "GET" && parsed.method !== "POST") ||
@@ -199,6 +223,54 @@ export const decodeDesktopLocalModelsProxyCommand = (
     }
   } catch {
     return null
+  }
+}
+
+export const executeDesktopLocalModelsProxyLoopback = async (
+  command: string,
+  options: {
+    readonly daemonOrigin?: string | undefined
+    readonly bearerToken?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  } = {}
+): Promise<DesktopLocalModelsProxyResponse | null> => {
+  const decoded = decodeDesktopLocalModelsProxyCommand(command)
+  if (!decoded) return null
+  if (!isAdmittedDesktopLocalModelsProxyRoute(decoded.method, decoded.path)) {
+    return { status: 403, body: { error: "forbidden_local_models_route" } }
+  }
+  const origin = (
+    options.daemonOrigin ??
+    options.env?.["PSIONIC_DAEMON_ORIGIN"] ??
+    `http://127.0.0.1:${options.env?.["PSIONIC_DAEMON_PORT"] ?? "4096"}`
+  ).replace(/\/+$/u, "")
+  const doFetch = options.fetchImpl ?? globalThis.fetch
+  const headers: Record<string, string> = { accept: "application/json" }
+  if (decoded.body !== undefined) headers["content-type"] = "application/json"
+  const tok = options.bearerToken?.trim() || options.env?.["PSIONIC_DAEMON_TOKEN"]?.trim()
+  if (tok) headers["authorization"] = `Bearer ${tok}`
+  try {
+    const res = await doFetch(`${origin}${decoded.path}`, {
+      method: decoded.method,
+      headers,
+      ...(decoded.body !== undefined ? { body: JSON.stringify(decoded.body) } : {}),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 12_000)
+    })
+    const text = await res.text()
+    let parsedBody: unknown = text
+    try {
+      parsedBody = JSON.parse(text)
+    } catch {
+      parsedBody = text
+    }
+    return { status: res.status, body: parsedBody }
+  } catch (err) {
+    return {
+      status: 502,
+      body: { error: err instanceof Error ? err.message : String(err) }
+    }
   }
 }
 
@@ -458,6 +530,11 @@ export interface DesktopHostHubApi {
       readonly timeoutMs?: number | undefined
     }
   ) => Effect.Effect<{ readonly hostId: string; readonly response: DesktopLocalModelsProxyResponse }, DesktopHostError>
+  readonly registerPairedDaemonTunnel?: (
+    accountId: string,
+    hostId: string,
+    tunnel: DesktopPairedDaemonTunnelConfig | null
+  ) => void
 }
 
 const mapDesktopHostErrorToWorkspaceError = (err: DesktopHostError): WorkspaceError => {
@@ -938,8 +1015,11 @@ const makeHostErrorInstance = (
   status = 403
 ): DesktopHostError => new DesktopHostError(code, message, status)
 
-const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): DesktopHostHubApi =>
-  DesktopHostHub.of({
+const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): DesktopHostHubApi => {
+  const pairedTunnels = new Map<string, DesktopPairedDaemonTunnelConfig>()
+  const tunnelKey = (accountId: string, hostId: string): string => `${accountId}::${hostId}`
+
+  return DesktopHostHub.of({
     ...base,
     ...makeDesktopWorkspaceMethods(base.listHosts, base.execCommand),
     ...makeDesktopPreviewAndConsultMethods({
@@ -947,6 +1027,14 @@ const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): Desktop
       execCommand: base.execCommand,
       makeHostError: makeHostErrorInstance
     }),
+    registerPairedDaemonTunnel: (accountId, hostId, tunnel) => {
+      const k = tunnelKey(accountId, hostId)
+      if (tunnel === null) {
+        pairedTunnels.delete(k)
+      } else {
+        pairedTunnels.set(k, tunnel)
+      }
+    },
     proxyLocalModelsDaemon: (accountId, opts) =>
       Effect.gen(function* () {
         if (
@@ -983,6 +1071,51 @@ const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): Desktop
             )
           )
         }
+
+        const directTunnel = pairedTunnels.get(tunnelKey(accountId, host.id))
+        if (directTunnel) {
+          const nowMs = Date.now()
+          const hasValidGrant = host.activeGrants.some((g) => {
+            if (g.revokedAtMs !== undefined && g.revokedAtMs !== null) return false
+            if (g.expiresAtMs <= nowMs) return false
+            if (opts.request.method === "GET") {
+              return (
+                g.rights.includes("observe") ||
+                g.rights.includes("operate") ||
+                g.rights.includes("terminal")
+              )
+            }
+            return g.rights.includes("operate") || g.rights.includes("terminal")
+          })
+          if (!hasValidGrant) {
+            return yield* Effect.fail(
+              new DesktopHostError(
+                "missing_right",
+                "Active NIP-HOST capability grant required for paired local-models tunnel dispatch.",
+                403
+              )
+            )
+          }
+          const cmd = encodeDesktopLocalModelsProxyCommand(opts.request)
+          const tunneled = yield* Effect.promise(() =>
+            executeDesktopLocalModelsProxyLoopback(cmd, {
+              daemonOrigin: directTunnel.baseUrl,
+              bearerToken: directTunnel.bearerToken,
+              fetchImpl: directTunnel.fetchImpl,
+              timeoutMs: opts.timeoutMs ?? 15_000
+            })
+          )
+          if (!tunneled) {
+            return yield* Effect.fail(
+              new DesktopHostError("malformed", "Failed encoding local-models tunnel request.", 502)
+            )
+          }
+          return {
+            hostId: host.id,
+            response: tunneled
+          }
+        }
+
         const execResult = yield* base.execCommand(accountId, {
           hostId: host.id,
           command: encodeDesktopLocalModelsProxyCommand(opts.request),
@@ -1019,6 +1152,7 @@ const attachDesktopWorkspaceMethods = (base: CoreDesktopHostHubMethods): Desktop
         }
       })
   })
+}
 
 const readEnvCfg = (key: string): Effect.Effect<string> =>
   Effect.suspend(() =>

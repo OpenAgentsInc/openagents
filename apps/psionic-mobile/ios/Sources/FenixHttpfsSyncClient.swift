@@ -220,6 +220,9 @@ enum FenixHttpfsSyncClient {
             var pax = Data()
             if path.utf8.count > 99 { pax.append(encodePaxRecord(key: "path", value: path)) }
             if let renFrom = renames[path] {
+                guard RepoPackWorkspace.normalizeRelativePath(renFrom) == renFrom else {
+                    throw NSError(domain: "FenixHttpfs", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unsafe rename_from path: \(renFrom)"])
+                }
                 pax.append(encodePaxRecord(key: "FENIX.rename_from", value: renFrom))
             }
             if !pax.isEmpty {

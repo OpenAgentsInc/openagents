@@ -775,6 +775,11 @@ export const AppMsg = UiSchema.TaggedEnum({
     theme: Schema.Literals(["psionic", "darklit", "arcade"])
   },
   RemoteGpuPairCodeChanged: { value: Schema.String },
+  RemoteGpuSubmittedPairCode: {},
+  RemoteGpuPairApproved: {
+    hostId: Schema.NullOr(Schema.String),
+    hostName: Schema.NullOr(Schema.String)
+  },
   RemoteGpuToggledAdvanced: { open: Schema.Boolean },
   RemoteGpuToggledCloudMirror: { enabled: Schema.Boolean },
   RemoteGpuSkippedOnboarding: {},

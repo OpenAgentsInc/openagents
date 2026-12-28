@@ -22,6 +22,8 @@ import {
   type MobileOtaStageResult,
   type MobileOtaStatus,
   type MobilePendingShareItem,
+  type MobilePersonalCapability,
+  type MobilePersonalCapabilityResult,
   type MobilePickedAttachment,
   type MobileRecentPhotoThumb,
   type MobileAttachmentSourceKind,
@@ -52,6 +54,7 @@ import {
   type PairedHostSummary,
   type PendingPairPreview,
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_PERSONAL_CAPABILITIES,
   PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
@@ -125,6 +128,7 @@ export {
 
 export {
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_PERSONAL_CAPABILITIES,
   PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS,
   type CandidateRouteKind,
@@ -145,6 +149,8 @@ export {
   type MobileOtaStageResult,
   type MobileOtaStatus,
   type MobilePendingShareItem,
+  type MobilePersonalCapability,
+  type MobilePersonalCapabilityResult,
   type MobilePickedAttachment,
   type MobileRecentPhotoThumb,
   type MobileSessionDeepLink,
@@ -265,6 +271,13 @@ export function stageBrowserFallbackPendingShare(item: MobilePendingShareItem): 
   for (const fn of pendingShareListeners) fn()
 }
 
+import {
+  handleBrowserPersonalCapability,
+  loadBrowserFallbackCloudVault,
+  resolveOrCreateBrowserClientSecret32,
+  saveBrowserFallbackCloudVault
+} from "./bridgeBrowserFallbacks.ts"
+
 let nextCallCounter = 0
 
 // Browser/Vitest dev-mode fallback state (never used inside native WKWebView Keychain).
@@ -274,9 +287,6 @@ interface BrowserFallbackHostRecord extends PairedHostSummary {
 }
 
 const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
-const DEV_CLOUD_VAULT_KEY = "oa_mobile_dev_cloud_vault"
-const DEV_CLIENT_SYNC_SECRET_KEY = "oa_mobile_dev_client_sync_secret_v1"
-let inMemoryFallbackClientSecret32: Uint8Array | undefined
 const browserFallbackStreams = new Map<string, AbortController>()
 let browserLanDiscoveryProvider:
   | ((timeoutMs?: number) => Promise<ReadonlyArray<DiscoveredLanHost>>)
@@ -292,90 +302,6 @@ let lastBrowserPreviewUrl: string | undefined
 let browserPendingPsb1Continuation: MobileBridgeRpcResult["psb1Continuation"] | undefined
 
 export const getLastBrowserPreviewUrlForTests = (): string | undefined => lastBrowserPreviewUrl
-
-function loadBrowserFallbackCloudVault(): MobileCloudVaultRecord | null {
-  if (typeof localStorage === "undefined") return null
-  try {
-    const raw = localStorage.getItem(DEV_CLOUD_VAULT_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as unknown
-    return typeof parsed === "object" && parsed !== null
-      ? (parsed as MobileCloudVaultRecord)
-      : null
-  } catch {
-    return null
-  }
-}
-
-function resolveOrCreateBrowserClientSecret32(overrideB64Url?: string | undefined): Uint8Array {
-  if (overrideB64Url && overrideB64Url.trim().length > 0) {
-    const decoded = decodeMirrorBase64Url(overrideB64Url.trim())
-    if (decoded.byteLength === 32) {
-      inMemoryFallbackClientSecret32 = decoded
-      if (typeof localStorage !== "undefined") {
-        try {
-          localStorage.setItem(DEV_CLIENT_SYNC_SECRET_KEY, encodeMirrorBase64Url(decoded))
-        } catch {
-          // Ignore storage quota errors
-        }
-      }
-      return decoded
-    }
-  }
-  const vaultSecret = loadBrowserFallbackCloudVault()?.clientSyncSecretBase64Url
-  if (vaultSecret) {
-    try {
-      const decoded = decodeMirrorBase64Url(vaultSecret)
-      if (decoded.byteLength === 32) return decoded
-    } catch {
-      // Fall through
-    }
-  }
-  if (typeof localStorage !== "undefined") {
-    try {
-      const stored = localStorage.getItem(DEV_CLIENT_SYNC_SECRET_KEY)
-      if (stored) {
-        const decoded = decodeMirrorBase64Url(stored)
-        if (decoded.byteLength === 32) return decoded
-      }
-    } catch {
-      // Fall through
-    }
-  }
-  if (inMemoryFallbackClientSecret32 && inMemoryFallbackClientSecret32.byteLength === 32) {
-    return inMemoryFallbackClientSecret32
-  }
-  const generated = globalThis.crypto.getRandomValues(new Uint8Array(32))
-  inMemoryFallbackClientSecret32 = generated
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(DEV_CLIENT_SYNC_SECRET_KEY, encodeMirrorBase64Url(generated))
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
-  return generated
-}
-
-function saveBrowserFallbackCloudVault(record: MobileCloudVaultRecord | null): void {
-  if (record?.clientSyncSecretBase64Url) {
-    try {
-      resolveOrCreateBrowserClientSecret32(record.clientSyncSecretBase64Url)
-    } catch {
-      // Ignore invalid override
-    }
-  }
-  if (typeof localStorage === "undefined") return
-  try {
-    if (record === null) {
-      localStorage.removeItem(DEV_CLOUD_VAULT_KEY)
-    } else {
-      localStorage.setItem(DEV_CLOUD_VAULT_KEY, JSON.stringify(record))
-    }
-  } catch {
-    // ignore storage quota errors in ephemeral browser contexts
-  }
-}
 
 function loadBrowserFallbackHosts(): Array<BrowserFallbackHostRecord> {
   if (typeof localStorage === "undefined") return []
@@ -1181,8 +1107,15 @@ async function runBrowserBridgeFallback(
       browserPendingPsb1Continuation = undefined
       return { ok: true }
     }
-    case "device.haptic":
+    case "device.haptic": {
+      if (params.personalCapability) {
+        return {
+          ok: true,
+          personalCapabilityResult: handleBrowserPersonalCapability(params.personalCapability, params)
+        }
+      }
       return { ok: true }
+    }
     case "core.ping": {
       const seq = typeof params.seq === "number" ? params.seq : 0
       const nextSeq = seq >= 0 && seq < 1_000_000 ? seq + 1 : -1

@@ -188,6 +188,17 @@ export const deriveTreasuryAllocationUuidV5 = (seed: string): string => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
+export const hasVerifiedTreasuryBitcoinProof = (raw: string | null | undefined): boolean => {
+  const clean = (raw ?? "").trim()
+  if (clean.length < 8) return false
+  if (/^(?:unsettled|pending|none|mock_unverified|placeholder|0+)/i.test(clean)) return false
+  return (
+    /^spark_[a-zA-Z0-9_-]{8,}$/.test(clean) ||
+    /^ln[a-z0-9_:-]{8,}$/i.test(clean) ||
+    (/^[0-9a-f]{64}$/i.test(clean) && !/^0+$/.test(clean))
+  )
+}
+
 /**
  * Excludes direct `70/20/10` plugin calls (`capability_x402_split`) and Pylon N-leg
  * swarm calls (`pylon_swarm_nleg_settlement`), which clear directly per invocation.
@@ -202,6 +213,7 @@ export const isEligibleForGrossMarginTreasury = (input: {
     | "pylon_swarm_nleg"
     | string
     | undefined
+  readonly reason?: string | undefined
   readonly txKind?: ExplorerTxKind | string | undefined
   readonly directPluginSplit?: boolean | undefined
   readonly pylonSwarmSplit?: boolean | undefined
@@ -216,6 +228,17 @@ export const isEligibleForGrossMarginTreasury = (input: {
     revKind.includes("x402") ||
     revKind.includes("70/20/10") ||
     revKind.includes("pylon_swarm")
+  ) {
+    return false
+  }
+  const cleanReason = (input.reason ?? "").trim().toLowerCase()
+  if (
+    cleanReason.startsWith("plugin_cap_hold:") ||
+    cleanReason.startsWith("plugin_x402:") ||
+    cleanReason.startsWith("swarm_") ||
+    cleanReason.startsWith("pylon_swarm") ||
+    cleanReason.includes("x402") ||
+    cleanReason.includes("70/20/10")
   ) {
     return false
   }
@@ -307,6 +330,7 @@ export interface ComputeGrossMarginTreasuryInput {
   readonly realizedCloudRevenueMicros: number
   readonly upstreamCogsMicros: number
   readonly revenueKind?: string | undefined
+  readonly reason?: string | undefined
   readonly txKind?: ExplorerTxKind | string | undefined
   readonly directPluginSplit?: boolean | undefined
   readonly pylonSwarmSplit?: boolean | undefined
@@ -332,6 +356,7 @@ export const computeGrossMarginTreasuryAllocation = (
 
   const eligible = isEligibleForGrossMarginTreasury({
     revenueKind: input.revenueKind,
+    reason: input.reason,
     txKind: input.txKind,
     directPluginSplit: input.directPluginSplit,
     pylonSwarmSplit: input.pylonSwarmSplit
@@ -348,7 +373,7 @@ export const computeGrossMarginTreasuryAllocation = (
     typeof input.settledSats === "number" && Number.isFinite(input.settledSats) && input.settledSats > 0
       ? Math.trunc(input.settledSats)
       : 0
-  const hasSparkSettlement = eligible && cleanSparkId.length > 0 && rawSats > 0
+  const hasSparkSettlement = eligible && hasVerifiedTreasuryBitcoinProof(cleanSparkId) && rawSats > 0
   const earmarkSats = hasSparkSettlement ? rawSats : 0
   const earmarkMsat = earmarkSats * 1_000
 

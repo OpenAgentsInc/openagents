@@ -178,7 +178,24 @@ export const validateManagedPolicyDocument = (
   raw: unknown
 ): Effect.Effect<ManagedPolicyDocument, ManagedPolicyError> =>
   Effect.gen(function*() {
-    const decoded = yield* Schema.decodeUnknownEffect(ManagedPolicyDocument)(raw).pipe(
+    let candidate = raw
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && "failClosedValue" in raw) {
+      const fcv = (raw as Record<string, unknown>)["failClosedValue"]
+      if (fcv !== undefined && fcv !== null && fcv !== false) {
+        return yield* Effect.fail(
+          new ManagedPolicyError(
+            source,
+            `Policy poison pill triggered (failClosedValue=${JSON.stringify(fcv)}).`,
+            fcv
+          )
+        )
+      }
+      const { failClosedValue: _benignNull, ...rest } = raw as Record<string, unknown>
+      candidate = rest
+    }
+    const decoded = yield* Schema.decodeUnknownEffect(ManagedPolicyDocument, {
+      onExcessProperty: "error"
+    })(candidate).pipe(
       Effect.mapError(
         (err) => new ManagedPolicyError(source, `Invalid policy schema: ${String(err)}`)
       )
@@ -614,6 +631,47 @@ export const loadManagedPolicyFromEnv = (
     return yield* loadManagedPolicyFile(defaultManagedPolicyPath())
   })
 
+export const buildPoisonedManagedPolicyApi = (error: ManagedPolicyError): ManagedPolicyApi => {
+  const lockedSummary: ManagedPolicySummary = {
+    ...UNMANAGED_POLICY_SUMMARY,
+    managed: true,
+    source: error.source,
+    organization: "Poisoned Policy (Fail-Closed)",
+    maxRuntimeMode: "plan",
+    allowedProviders: [],
+    allowedRuntimes: [],
+    allowCustomLocalAcp: false,
+    allowExternalBrowserSessions: false,
+    allowedBrowserOrigins: [],
+    disableWebhooks: true,
+    disablePreviewTunnel: true
+  }
+  return {
+    source: error.source,
+    document: undefined,
+    summary: lockedSummary,
+    registerProfile: () => Effect.fail(error),
+    resolveSelfProfile: () => Effect.fail(error),
+    clampRuntimeMode: () => "plan",
+    isRuntimeModeAllowed: (mode) => mode === "plan",
+    isBypassAllowed: () => false,
+    isProviderAllowed: () => false,
+    isRuntimeAllowed: () => false,
+    isCustomLocalAcpAllowed: () => false,
+    isExternalBrowserSessionsAllowed: () => false,
+    isExternalBrowserOriginAllowed: () => false,
+    isWebhooksAllowed: () => false,
+    isPreviewTunnelAllowed: () => false,
+    isSettingLocked: () => true,
+    assertSettingUnlocked: () => Effect.fail(error),
+    assertProviderAllowed: () => Effect.fail(error),
+    assertRuntimeAllowed: () => Effect.fail(error),
+    assertExternalBrowserOriginAllowed: () => Effect.fail(error),
+    assertWebhooksAllowed: () => Effect.fail(error),
+    assertPreviewTunnelAllowed: () => Effect.fail(error)
+  }
+}
+
 export class ManagedPolicy extends Context.Service<ManagedPolicy, ManagedPolicyApi>()(
   "openagents/ManagedPolicy"
 ) {
@@ -637,6 +695,16 @@ export class ManagedPolicy extends Context.Service<ManagedPolicy, ManagedPolicyA
     ManagedPolicy,
     loadManagedPolicyFromEnv(process.env)
   )
+
+  static readonly layerHttpFailClosedFromEnv = (
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): Layer.Layer<ManagedPolicy> =>
+    Layer.effect(
+      ManagedPolicy,
+      loadManagedPolicyFromEnv(env).pipe(
+        Effect.catch((err) => Effect.succeed(buildPoisonedManagedPolicyApi(err)))
+      )
+    )
 }
 
 const INSTANCE_ID_RE = /^[a-zA-Z0-9._:-]{3,128}$/

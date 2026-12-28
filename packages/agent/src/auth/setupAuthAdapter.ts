@@ -37,11 +37,7 @@ import {
   type SetupPreferencesPatch,
   type SetupRuntimeCheckResponse
 } from "../protocol/setupAuthSchemas.ts"
-import {
-  normalizeProviderId,
-  removeCustomProvider,
-  upsertCustomProvider
-} from "../psionic-engine/providers/customProviderRegistry.ts"
+import { normalizeProviderId } from "../psionic-engine/providers/customProviderRegistry.ts"
 import {
   AuthMeJson,
   OAUTH_DONE_HTML,
@@ -80,12 +76,14 @@ import {
   probeOpenAiCustomEndpointEffect,
   readByokVaultMap,
   readRawPreferencesRecord,
+  removeCustomProviderSecureSync,
   resolveActiveCloudAuthRaw,
   resolveByokVaultPath,
   resolvePreferencesPath,
   resolveProvidersFilePath,
   scrubAuthSecrets,
   statFileToken,
+  upsertCustomProviderSecureSync,
   writeByokVaultMap,
   writePreferencesPatchSync,
   type CachedCloudAccountSummary,
@@ -1281,7 +1279,7 @@ export function createLiveSetupAuthControlAdapter(
 
         if (cleanBaseUrl) {
           const builtin = BUILTIN_BYOK_SPECS.find((s) => s.id === cleanId)
-          upsertCustomProvider(
+          upsertCustomProviderSecureSync(
             {
               id: cleanId,
               name: builtin?.label ?? cleanId,
@@ -1380,7 +1378,7 @@ export function createLiveSetupAuthControlAdapter(
             delete vault[cleanProvider]
             writeByokVaultMap(homeDir, vault)
           }
-          removeCustomProvider(cleanProvider, homeDir)
+          removeCustomProviderSecureSync(cleanProvider, homeDir)
         },
         catch: (err) =>
           new SetupAuthControlError({

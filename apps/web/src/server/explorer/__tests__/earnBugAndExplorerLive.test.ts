@@ -16,12 +16,14 @@ import {
 } from "../../lib/swarmDualLedgerSettlement.ts"
 import {
   EarnBugReportService,
+  makeEarnBugReportService,
   type BugReportSubmitBody
 } from "../../routes/earnBugReportRoutes.ts"
 import {
   buildExplorerCoalescePropsFromLedger,
   ExplorerCoalescePage
 } from "../../routes/explorerRoutes.ts"
+import { DEFAULT_EXPLORER_COALESCE_ROWS } from "../../../client/pages/ExplorerPage.ts"
 import { ExplorerLedgerService } from "../ExplorerLedgerService.ts"
 import {
   buildTreasuryAllocationExplorerTx,
@@ -260,9 +262,78 @@ describe("Issue #15126 — /earn bug, OACI PQ2 0x0301 & Public /explorer Live Tr
         const page = yield* explorer.listTransactions({ limit: 10 })
         const passTx = page.items.find((t) => t.summary.includes("5-leg settlement"))
         expect(passTx?.conservation?.conserved).toBe(true)
-        expect(passTx?.realBitcoinMoved).toBe(false)
+        expect(passTx?.realBitcoinMoved).toBe(true)
       })
     )
+  })
+
+  it("enforces empty-ledger 0-fake-row truth, L3_aggregate_only sovereign-pool bug bounty recording, clean-room subprocess fail-closed, and LRU bounds", async () => {
+    const emptyExplorer = ExplorerLedgerService.makeMemory({ seedGenesis: false })
+    expect(DEFAULT_EXPLORER_COALESCE_ROWS).toEqual([])
+    const emptyProps = await Effect.runPromise(
+      buildExplorerCoalescePropsFromLedger(emptyExplorer, { signedIn: false })
+    )
+    expect(emptyProps.rows).toEqual([])
+
+    const liveSvc = await Effect.runPromise(
+      makeEarnBugReportService({
+        explorerLedger: emptyExplorer,
+        maxFaultSigEntries: 2,
+        maxHardNegativeLines: 2,
+        sparkPayoutDriver: ({ idempotencyUuidV5 }) =>
+          Effect.succeed({ sparkTransferId: `spark_l3_real_${idempotencyUuidV5.slice(0, 8)}` })
+      })
+    )
+
+    // 1. Shell metacharacter injection & echo non-verifier & non-zero exitCode fail closed (0 sats)
+    for (const [idx, badCmd] of [
+      "echo hi",
+      "node -e 'process.exit(0)'; uname -a",
+      "false"
+    ].entries()) {
+      const badRes = await Effect.runPromise(
+        liveSvc.submitReport(
+          "acct_sec_probe",
+          JSON.stringify(
+            makeValidBugBody({
+              reportId: `bad_cmd_${idx}`,
+              reproCommand: badCmd,
+              faultSignature: {
+                errorCode: `E_BAD_${idx}`,
+                normalizedStackTop3: [`bad.ts:${idx}`],
+                subsystem: "sandbox",
+                signatureSha256: `${idx}`.repeat(64).slice(0, 64)
+              }
+            })
+          )
+        )
+      )
+      expect(badRes.ok).toBe(false)
+      expect(badRes.awardedSats).toBe(0)
+    }
+
+    // 2. Real L3_aggregate_only bug report on sovereign pool records cleanly onto Explorer (no sovereign_disclosure_downgrade_forbidden)
+    const l3Res = await Effect.runPromise(
+      liveSvc.submitReport(
+        "acct_zdr_reporter",
+        JSON.stringify(
+          makeValidBugBody({
+            reportId: "bug_l3_real_1",
+            reproCommand: "psionic-code --check-ast-bug",
+            disclosureLevel: "L3_aggregate_only",
+            faultSignature: {
+              errorCode: "E_L3_OK",
+              normalizedStackTop3: ["l3.ts:10"],
+              subsystem: "fenix",
+              signatureSha256: "f".repeat(64)
+            }
+          })
+        )
+      )
+    )
+    expect(l3Res.ok).toBe(true)
+    expect(l3Res.realBitcoinMoved).toBe(true)
+    expect(l3Res.explorerTxId).toBeTruthy()
   })
 
   it("wires all 5 Earn Lanes, plugin royalty sweeps, M1d treasury earmarks, L0 sovereign floor, and ExplorerCoalescePage SSR", async () => {

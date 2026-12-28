@@ -26,7 +26,10 @@ import {
   WordSwitcher,
   applyColorTheme
 } from "@openagentsinc/ui"
-import { Option, Schema } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { Effect, Option, Schema, Stream } from "effect"
+import { Command, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 
 export {
@@ -60,7 +63,9 @@ export const PluginConsolePropsSchema = Schema.Struct({
   filterQuery: Schema.String,
   submitting: Schema.Boolean,
   advancedOpen: Schema.Boolean,
-  plugins: Schema.Array(PluginConsoleEntrySchema)
+  plugins: Schema.Array(PluginConsoleEntrySchema),
+  hydrated: Schema.optional(Schema.Boolean),
+  lastRunStatus: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type PluginConsoleProps = typeof PluginConsolePropsSchema.Type
 
@@ -98,32 +103,128 @@ export const DEFAULT_PLUGIN_CONSOLE_PROPS: PluginConsoleProps = {
   activeTheme: "psionic",
   section: "catalog",
   signedIn: false,
-  formattedBalanceUsd: "$22.00",
+  formattedBalanceUsd: "$0.00",
   selectedPluginId: "openagents/code-audit",
   filterQuery: "",
   submitting: false,
   advancedOpen: false,
-  plugins: [...DEFAULT_PLUGIN_CONSOLE_ENTRIES]
+  plugins: [...DEFAULT_PLUGIN_CONSOLE_ENTRIES],
+  hydrated: false,
+  lastRunStatus: null
 }
 
 export type PluginConsoleMsg =
   | { readonly _tag: "ThemeChanged"; readonly theme: UiColorThemeId }
   | { readonly _tag: "SectionSelected"; readonly section: PluginConsoleSection }
   | { readonly _tag: "PluginSelected"; readonly pluginId: string }
+  | { readonly _tag: "PluginInstallToggled"; readonly pluginId: string }
   | { readonly _tag: "FilterChanged"; readonly query: string }
   | { readonly _tag: "ToggleAdvanced"; readonly open: boolean }
+  | { readonly _tag: "HydrateRequested" }
+  | { readonly _tag: "HydrateSettled"; readonly props: PluginConsoleProps | null }
   | { readonly _tag: "SubmittedTestCall" }
-  | { readonly _tag: "SettledTestCall" }
+  | { readonly _tag: "SettledTestCall"; readonly statusLabel?: string | undefined }
 
 const PluginConsoleMsgSchema = Schema.Union([
   Schema.TaggedStruct("ThemeChanged", { theme: UiColorThemeId }),
   Schema.TaggedStruct("SectionSelected", { section: PluginConsoleSectionSchema }),
   Schema.TaggedStruct("PluginSelected", { pluginId: Schema.String }),
+  Schema.TaggedStruct("PluginInstallToggled", { pluginId: Schema.String }),
   Schema.TaggedStruct("FilterChanged", { query: Schema.String }),
   Schema.TaggedStruct("ToggleAdvanced", { open: Schema.Boolean }),
+  Schema.TaggedStruct("HydrateRequested", {}),
+  Schema.TaggedStruct("HydrateSettled", { props: Schema.NullOr(PluginConsolePropsSchema) }),
   Schema.TaggedStruct("SubmittedTestCall", {}),
-  Schema.TaggedStruct("SettledTestCall", {})
+  Schema.TaggedStruct("SettledTestCall", { statusLabel: Schema.optional(Schema.String) })
 ])
+
+export const reducePluginConsoleState = (
+  state: PluginConsoleProps,
+  msg: PluginConsoleMsg
+): PluginConsoleProps => {
+  switch (msg._tag) {
+    case "ThemeChanged":
+      applyColorTheme(msg.theme, { persist: true })
+      return { ...state, activeTheme: msg.theme }
+    case "SectionSelected":
+      return { ...state, section: msg.section }
+    case "PluginSelected":
+      return { ...state, selectedPluginId: msg.pluginId }
+    case "PluginInstallToggled":
+      return {
+        ...state,
+        selectedPluginId: msg.pluginId,
+        plugins: state.plugins.map((entry) =>
+          entry.pluginId === msg.pluginId ? { ...entry, installed: !entry.installed } : entry
+        )
+      }
+    case "FilterChanged":
+      return { ...state, filterQuery: msg.query }
+    case "ToggleAdvanced":
+      return { ...state, advancedOpen: msg.open }
+    case "HydrateRequested":
+      return { ...state, hydrated: true }
+    case "HydrateSettled":
+      return msg.props
+        ? { ...msg.props, activeTheme: state.activeTheme, hydrated: true }
+        : { ...state, hydrated: true }
+    case "SubmittedTestCall":
+      return { ...state, submitting: true, lastRunStatus: null }
+    case "SettledTestCall":
+      return { ...state, submitting: false, lastRunStatus: msg.statusLabel ?? "Completed" }
+  }
+}
+
+const HydratePluginConsoleCmd = Command.make(
+  "openagents/PluginConsoleHydrate",
+  { args: {}, mode: "switch" },
+  () =>
+    fetchCoalescePageVisit("/api/v1/plugins/console").pipe(
+      Effect.map((res) => ({
+        _tag: "HydrateSettled" as const,
+        props:
+          res.kind === "page"
+            ? Option.getOrNull(Schema.decodeUnknownOption(PluginConsolePropsSchema)(res.page.props))
+            : null
+      })),
+      Effect.catch(() => Effect.succeed({ _tag: "HydrateSettled" as const, props: null }))
+    )
+)
+
+const InvokeSelectedPluginCmd = Command.make(
+  "openagents/PluginConsoleInvoke",
+  {
+    args: { endpointPath: Schema.String, query: Schema.String },
+    mode: "switch"
+  },
+  ({ endpointPath, query }) =>
+    Effect.promise(async () => {
+      try {
+        const body =
+          endpointPath === "/api/v1/tools/search/fast"
+            ? { query: query.trim() || "Psionic Code" }
+            : { payload: { query: query.trim() || "smoke check" } }
+        const res = await defaultApiHttpBoundary.fetch(endpointPath, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify(body),
+          timeoutMs: 15_000
+        })
+        const statusLabel = res.ok
+          ? "Completed"
+          : res.status === 401
+            ? "Log in required"
+            : res.status === 402
+              ? "Add credits"
+              : "Failed"
+        return { _tag: "SettledTestCall" as const, statusLabel }
+      } catch (err) {
+        recordNonFatalError("PluginConsolePage", err, "invokeSelectedPlugin")
+        return { _tag: "SettledTestCall" as const, statusLabel: "Failed" }
+      }
+    })
+)
 
 const resolveFilteredPlugins = (props: PluginConsoleProps): ReadonlyArray<PluginConsoleEntry> => {
   const q = props.filterQuery.trim().toLowerCase()
@@ -202,14 +303,14 @@ export const renderPluginConsoleCoalesceView = <Msg extends PluginConsoleMsg>(
           testId: "plugin-console-switcher",
           onSelect: (section) => ({ _tag: "SectionSelected", section }) as Msg
         }),
-        h.form
+        h.div
           .class("flex items-center gap-2")
           .attrs({
-            method: "post",
-            action: selected ? selected.endpointPath : "/api/v1/tools/search/fast",
+            role: "group",
+            "aria-label": "Run selected tool",
+            "data-endpoint": selected ? selected.endpointPath : "/api/v1/tools/search/fast",
             "data-testid": "plugin-console-invoke-form"
           })
-          .on("submit", () => ({ _tag: "SubmittedTestCall" }) as Msg)
           .children(
             Input(h, {
               type: "search",
@@ -222,8 +323,10 @@ export const renderPluginConsoleCoalesceView = <Msg extends PluginConsoleMsg>(
               onInput: (value) => ({ _tag: "FilterChanged", query: value }) as Msg
             }),
             Button(h, {
-              type: "submit",
+              type: "button",
               loading: props.submitting,
+              disabled: props.submitting,
+              onClick: ({ _tag: "SubmittedTestCall" }) as Msg,
               size: "sm",
               variant: "solid",
               color: "primary",
@@ -278,7 +381,7 @@ export const renderPluginConsoleCoalesceView = <Msg extends PluginConsoleMsg>(
             action: {
               label: selected.installed ? "Added" : "Add tool",
               done: selected.installed,
-              onPress: ({ _tag: "PluginSelected", pluginId: selected.pluginId }) as Msg,
+              onPress: ({ _tag: "PluginInstallToggled", pluginId: selected.pluginId }) as Msg,
               testId: "plugin-inspector-action"
             },
             testId: "plugin-inspector-card"
@@ -324,25 +427,44 @@ export const PluginConsolePage = Html.component({
     if (Option.isSome(embedded)) {
       const decoded = Schema.decodeUnknownOption(PluginConsolePropsSchema)(embedded.value.props)
       if (Option.isSome(decoded)) {
-        return decoded.value
+        return { ...decoded.value, hydrated: true }
       }
     }
     return {
       ...DEFAULT_PLUGIN_CONSOLE_PROPS,
-      activeTheme: props.initialTheme ?? "psionic"
+      activeTheme: props.initialTheme ?? "psionic",
+      hydrated: false
     }
   },
+  subscriptions: ({ model }) => {
+    if (typeof window === "undefined" || model.hydrated) return []
+    return [
+      Subscription.make(
+        "openagents/PluginConsoleAutoHydrate",
+        Stream.make({ _tag: "HydrateRequested" as const })
+      )
+    ]
+  },
   update: {
-    ThemeChanged: (state, msg) => {
-      applyColorTheme(msg.theme, { persist: true })
-      return { ...state, activeTheme: msg.theme }
+    ThemeChanged: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    SectionSelected: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    PluginSelected: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    PluginInstallToggled: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    FilterChanged: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    ToggleAdvanced: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    HydrateRequested: ($, msg) =>
+      $.evolve(reducePluginConsoleState($.model, msg)).run(HydratePluginConsoleCmd.make({})),
+    HydrateSettled: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg)),
+    SubmittedTestCall: ($, msg) => {
+      const visible = resolveFilteredPlugins($.model)
+      const selected =
+        visible.find((p) => p.pluginId === $.model.selectedPluginId) ?? visible[0] ?? null
+      const endpointPath = selected ? selected.endpointPath : "/api/v1/tools/search/fast"
+      return $.evolve(reducePluginConsoleState($.model, msg)).run(
+        InvokeSelectedPluginCmd.make({ endpointPath, query: $.model.filterQuery })
+      )
     },
-    SectionSelected: (state, msg) => ({ ...state, section: msg.section }),
-    PluginSelected: (state, msg) => ({ ...state, selectedPluginId: msg.pluginId }),
-    FilterChanged: (state, msg) => ({ ...state, filterQuery: msg.query }),
-    ToggleAdvanced: (state, msg) => ({ ...state, advancedOpen: msg.open }),
-    SubmittedTestCall: (state) => ({ ...state, submitting: false }),
-    SettledTestCall: (state) => ({ ...state, submitting: false })
+    SettledTestCall: ($, msg) => $.evolve(reducePluginConsoleState($.model, msg))
   },
   view: (h, model) => renderPluginConsoleCoalesceView(h, model)
 })

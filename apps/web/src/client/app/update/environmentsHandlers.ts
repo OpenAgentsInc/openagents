@@ -10,6 +10,7 @@ import {
   fetchAppEnvironmentsCmd,
   probeAppLocalHostCmd
 } from "../environmentCommands.ts"
+import { RefreshRemoteHostGpuCmd } from "../hostedRemoteGpu.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 
 const syncNativeEnvironmentTarget = (opts: {
@@ -84,7 +85,11 @@ export const environmentsHandlers = defineAppUpdateHandlers({
       })
     }
 
-    return $.evolve({
+    const pickedGpuHost =
+      (nextDesktopHostId ? hosts.find((h) => h.id === nextDesktopHostId) : undefined) ??
+      hosts.find((h) => h.online) ??
+      hosts[0]
+    const evolved = $.evolve({
       env: {
         ...$.model.env,
         loaded: true,
@@ -99,6 +104,11 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         activeDesktopHostId: nextDesktopHostId
       }
     })
+    if (pickedGpuHost && $.model.remoteGpu?.hostId !== pickedGpuHost.id) {
+      const hostName = pickedGpuHost.label || pickedGpuHost.hostname || pickedGpuHost.id
+      return evolved.run(RefreshRemoteHostGpuCmd.make({ hostId: pickedGpuHost.id, hostName }))
+    }
+    return evolved
   },
 
   DesktopHostsLiveSynced: ($, { accountId, hosts }) => {
@@ -113,7 +123,11 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         ? ("desktop" as const)
         : ("cloud" as const)
     const nextDesktopHostId = activeHostStillExists ? $.model.env.activeDesktopHostId : null
-    return $.evolve({
+    const pickedGpuHost =
+      (nextDesktopHostId ? hosts.find((h) => h.id === nextDesktopHostId) : undefined) ??
+      hosts.find((h) => h.online) ??
+      hosts[0]
+    const evolved = $.evolve({
       env: {
         ...$.model.env,
         hosts: [...hosts],
@@ -121,6 +135,11 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         activeDesktopHostId: nextDesktopHostId
       }
     })
+    if (pickedGpuHost && $.model.remoteGpu?.hostId !== pickedGpuHost.id) {
+      const hostName = pickedGpuHost.label || pickedGpuHost.hostname || pickedGpuHost.id
+      return evolved.run(RefreshRemoteHostGpuCmd.make({ hostId: pickedGpuHost.id, hostName }))
+    }
+    return evolved
   },
 
   EnvPresenceRefreshRequested: ($) => {

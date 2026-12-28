@@ -201,7 +201,15 @@ describe("PQ4A Swarm Locators, Model Packs, NostrFace Client & Shared Paths", ()
         homeDir: tmp,
       });
       expect(match?.sourceKind).toBe("ollama");
-      expect(fs.lstatSync(dest).isSymbolicLink()).toBe(true);
+      const srcPath = path.join(ollamaDir, `sha256-${sha}`);
+      const destLstat = fs.lstatSync(dest);
+      const srcStat = fs.statSync(srcPath);
+      if (destLstat.isSymbolicLink()) {
+        expect(fs.realpathSync(dest)).toBe(fs.realpathSync(srcPath));
+      } else {
+        expect(destLstat.ino).toBe(srcStat.ino);
+        expect(destLstat.nlink).toBeGreaterThanOrEqual(2);
+      }
       expect(fs.readFileSync(dest).equals(payload)).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

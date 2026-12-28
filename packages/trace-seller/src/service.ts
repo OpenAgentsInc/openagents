@@ -1,3 +1,5 @@
+import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
+import type { PluginDependencyRef } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
   isPsionicVersionAtLeast05,
   TRACE_PURCHASE_TERMS_V1_SHA256,
@@ -11,6 +13,13 @@ import {
 } from "@openagentsinc/shared/trace-broker.ts"
 import { Context, Effect, Layer } from "effect"
 import { autoSignTraceSaleAgreement } from "./agreementSigner.ts"
+import {
+  buildKind3198AtifLineageTags,
+  buildPlg06UpstreamTraceLineageDeps,
+  evaluateTracePayoutQuote,
+  type Kind3198TraceLineageRecord,
+  type TraceQuoteEvaluationResult
+} from "./atifLineage.ts"
 import { DataBrokerClient } from "./brokerClient.ts"
 import {
   appendTraceLedgerReceipt,
@@ -70,6 +79,9 @@ export interface EstimatePreparedResult {
   readonly quote: BrokerQuoteV1
   readonly alreadyOwnedDigests: ReadonlyArray<string>
   readonly quotedBundles: ReadonlyArray<PreparedTraceBundle>
+  readonly lineageQuotes?: ReadonlyArray<TraceQuoteEvaluationResult> | undefined
+  readonly kind3198LineageTags?: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> | undefined
+  readonly plg06UpstreamDeps?: ReadonlyArray<PluginDependencyRef> | undefined
 }
 
 export interface CompletedSaleSummary {
@@ -78,18 +90,25 @@ export interface CompletedSaleSummary {
   readonly sellerNpub: string
   readonly invoiceBolt11: string
   readonly walletAfterSync: SparkWalletStatus
+  readonly kind3198LineageTags?: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> | undefined
+  readonly plg06UpstreamDeps?: ReadonlyArray<PluginDependencyRef> | undefined
 }
 
 export interface DaveNegotiatePreparedResult {
   readonly offer: DaveNegotiationOffer
   readonly offerCard: string
   readonly quotedBundles: ReadonlyArray<PreparedTraceBundle>
+  readonly lineageQuotes?: ReadonlyArray<TraceQuoteEvaluationResult> | undefined
+  readonly kind3198LineageTags?: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> | undefined
+  readonly plg06UpstreamDeps?: ReadonlyArray<PluginDependencyRef> | undefined
 }
 
 export interface DaveCompletedSaleSummary {
   readonly sale: DaveCompletedSale
   readonly offerCard: string
   readonly walletAfterSync: SparkWalletStatus
+  readonly kind3198LineageTags?: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> | undefined
+  readonly plg06UpstreamDeps?: ReadonlyArray<PluginDependencyRef> | undefined
 }
 
 export interface TraceSellerOrchestratorShape {
@@ -182,6 +201,55 @@ export const makeTraceSellerOrchestratorLayer = (
           readonly relayUrls?: ReadonlyArray<string> | undefined
         }
       >()
+
+      const EXPOSURE_LEDGER_DNC_RE =
+        /_*do[_-]?not[_-]?capture_*|"_DO_NOT_SELL"\s*:\s*true|"com\.openagents\.earn\.concierge"\s*:\s*true/i
+
+      const evaluateBundlesAndLineage = (
+        bundles: ReadonlyArray<PreparedTraceBundle>,
+        sellerPubkeyHex: string,
+        visibility: TraceVisibility,
+        perTraceOffers?: ReadonlyArray<{ readonly stepsDigest: string; readonly payoutSats: number }>,
+        eventIdHex?: string
+      ) =>
+        Effect.gen(function* () {
+          const offerSatsByDigest = new Map(
+            (perTraceOffers ?? []).map((o) => [o.stepsDigest, o.payoutSats])
+          )
+          const lineageQuotes: Array<TraceQuoteEvaluationResult> = []
+          const records: Array<Kind3198TraceLineageRecord> = []
+          for (const b of bundles) {
+            const secretScrubClean = scanAtifForSecrets(b.canonicalAtifJsonl).ok
+            const exposureLedgerZlr1Clean = !EXPOSURE_LEDGER_DNC_RE.test(b.canonicalAtifJsonl)
+            const baseSats = offerSatsByDigest.get(b.valuation.stepsDigest) ?? 100
+            const q = evaluateTracePayoutQuote({
+              baseSats,
+              visibility,
+              secretScrubClean,
+              exposureLedgerZlr1Clean
+            })
+            if (!q.ok) {
+              return yield* new TraceSellerBrokerError({
+                status: q.httpStatus,
+                code: q.code,
+                message: `ATIF trace ${b.valuation.trajectoryId} rejected by fail-closed ${q.code} gate.`
+              })
+            }
+            lineageQuotes.push(q)
+            records.push({
+              ...(eventIdHex !== undefined ? { eventIdHex } : {}),
+              trajectoryId: b.valuation.trajectoryId,
+              stepsDigest: b.valuation.stepsDigest,
+              sellerPubkeyHex,
+              visibility,
+              sourceHarness: b.descriptor.sourceHarness,
+              qualityWeight: Math.max(1, b.valuation.features.toolCallCount)
+            })
+          }
+          const kind3198LineageTags = records.map((r) => buildKind3198AtifLineageTags(r))
+          const plg06UpstreamDeps = buildPlg06UpstreamTraceLineageDeps(records)
+          return { lineageQuotes, kind3198LineageTags, plg06UpstreamDeps }
+        })
 
       const readCfg = () =>
         Effect.tryPromise({
@@ -327,11 +395,20 @@ export const makeTraceSellerOrchestratorLayer = (
             attribution,
             traces: eligibleBundles.map((b) => b.descriptor)
           })
+          const evaluated = yield* evaluateBundlesAndLineage(
+            eligibleBundles,
+            identity.pubkeyHex,
+            visibility,
+            quote.perTraceOffers
+          )
           quotesById.set(quote.quoteId, quote)
           return {
             quote,
             alreadyOwnedDigests: checkRes.purchased,
-            quotedBundles: eligibleBundles
+            quotedBundles: eligibleBundles,
+            lineageQuotes: evaluated.lineageQuotes,
+            kind3198LineageTags: evaluated.kind3198LineageTags,
+            plg06UpstreamDeps: evaluated.plg06UpstreamDeps
           }
         }),
 
@@ -354,6 +431,8 @@ export const makeTraceSellerOrchestratorLayer = (
           const agreementTraces: Array<AgreementTraceEntry> = []
           const uploads: Array<SellTraceArtifactUpload> = []
 
+          const soldBundles: Array<PreparedTraceBundle> = []
+
           for (const offer of acceptedOffers) {
             const bundle =
               bundleByDigest.get(offer.stepsDigest) ?? preparedByDigest.get(offer.stepsDigest)
@@ -364,6 +443,7 @@ export const makeTraceSellerOrchestratorLayer = (
                 message: `Prepared trace bundle for digest ${offer.stepsDigest} was not found.`
               })
             }
+            soldBundles.push(bundle)
             agreementTraces.push({
               trajectoryId: bundle.valuation.trajectoryId,
               stepsDigest: bundle.valuation.stepsDigest,
@@ -376,6 +456,14 @@ export const makeTraceSellerOrchestratorLayer = (
               rawAtif: bundle.canonicalAtifJsonl
             })
           }
+
+          const identity = yield* custody.getAgentIdentity()
+          yield* evaluateBundlesAndLineage(
+            soldBundles,
+            identity.pubkeyHex,
+            opts.quote.visibility,
+            acceptedOffers
+          )
 
           const invoice = yield* wallet.createBolt11Invoice(
             opts.quote.totalPayoutSats,
@@ -421,13 +509,22 @@ export const makeTraceSellerOrchestratorLayer = (
             })
           }
 
+          const postSaleLineage = yield* evaluateBundlesAndLineage(
+            soldBundles,
+            identity.pubkeyHex,
+            opts.quote.visibility,
+            acceptedOffers,
+            signed.signedEvent.id
+          )
           const walletAfterSync = yield* wallet.getStatus()
           return {
             brokerResponse: brokerRes,
             agreementEventId: signed.signedEvent.id,
             sellerNpub: signed.sellerNpub,
             invoiceBolt11: invoice.bolt11,
-            walletAfterSync
+            walletAfterSync,
+            kind3198LineageTags: postSaleLineage.kind3198LineageTags,
+            plg06UpstreamDeps: postSaleLineage.plg06UpstreamDeps
           }
         }),
 
@@ -492,6 +589,12 @@ export const makeTraceSellerOrchestratorLayer = (
               })
           })
 
+          const evaluated = yield* evaluateBundlesAndLineage(
+            opts.bundles,
+            identity.pubkeyHex,
+            visibility,
+            offer.quote.perTraceOffers
+          )
           quotesById.set(offer.quote.quoteId, offer.quote)
           daveOffersByQuoteId.set(offer.quote.quoteId, {
             offer,
@@ -502,7 +605,10 @@ export const makeTraceSellerOrchestratorLayer = (
           return {
             offer,
             offerCard: formatDaveOfferCard(offer),
-            quotedBundles: opts.bundles
+            quotedBundles: opts.bundles,
+            lineageQuotes: evaluated.lineageQuotes,
+            kind3198LineageTags: evaluated.kind3198LineageTags,
+            plg06UpstreamDeps: evaluated.plg06UpstreamDeps
           }
         }),
 
@@ -552,6 +658,7 @@ export const makeTraceSellerOrchestratorLayer = (
           const agreementTraces: Array<AgreementTraceEntry> = []
           const artifacts: Array<{ readonly stepsDigest: string; readonly rawAtif: string }> = []
 
+          const daveSoldBundles: Array<PreparedTraceBundle> = []
           for (const ao of acceptedOffers) {
             const b =
               bundleByDigest.get(ao.stepsDigest) ?? preparedByDigest.get(ao.stepsDigest)
@@ -562,6 +669,7 @@ export const makeTraceSellerOrchestratorLayer = (
                 message: `Prepared ATIF bundle for ${ao.stepsDigest} was not found.`
               })
             }
+            daveSoldBundles.push(b)
             agreementTraces.push({
               trajectoryId: b.valuation.trajectoryId,
               stepsDigest: b.valuation.stepsDigest,
@@ -574,6 +682,12 @@ export const makeTraceSellerOrchestratorLayer = (
               rawAtif: b.canonicalAtifJsonl
             })
           }
+          const davePreLineage = yield* evaluateBundlesAndLineage(
+            daveSoldBundles,
+            identity.pubkeyHex,
+            offer.quote.visibility,
+            acceptedOffers
+          )
 
           const sale = yield* Effect.tryPromise({
             try: () =>
@@ -623,11 +737,21 @@ export const makeTraceSellerOrchestratorLayer = (
             })
           }
 
+          const davePostLineage = yield* evaluateBundlesAndLineage(
+            daveSoldBundles,
+            identity.pubkeyHex,
+            offer.quote.visibility,
+            acceptedOffers,
+            sale.agreementEventId
+          )
+          void davePreLineage
           const walletAfterSync = yield* wallet.getStatus()
           return {
             sale,
             offerCard: formatDaveOfferCard(offer),
-            walletAfterSync
+            walletAfterSync,
+            kind3198LineageTags: davePostLineage.kind3198LineageTags,
+            plg06UpstreamDeps: davePostLineage.plg06UpstreamDeps
           }
         }),
 

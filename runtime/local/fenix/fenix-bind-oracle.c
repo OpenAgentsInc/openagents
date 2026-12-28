@@ -11,7 +11,9 @@
 #include "fenix-tassadar-bridge.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -78,7 +80,7 @@ static bool json_get_bool(const char *json, const char *key, bool *out) {
     return false;
 }
 
-static int json_get_int_array(const char *json, const char *key, int32_t *out, int max_n) {
+static int json_get_i64_array(const char *json, const char *key, int64_t *out, int max_n) {
     const char *p = find_json_key(json, key);
     if (!p || *p != '[') return 0;
     p++;
@@ -87,10 +89,25 @@ static int json_get_int_array(const char *json, const char *key, int32_t *out, i
         while (*p && (isspace((unsigned char)*p) || *p == ',')) p++;
         if (*p == ']' || !*p) break;
         char *ep = NULL;
-        long v = strtol(p, &ep, 10);
+        errno = 0;
+        long long v = strtoll(p, &ep, 10);
         if (!ep || ep == p) break;
-        out[n++] = (int32_t)v;
+        if (errno == ERANGE) {
+            out[n++] = (*p == '-') ? INT64_MIN : INT64_MAX;
+        } else {
+            out[n++] = (int64_t)v;
+        }
         p = ep;
+    }
+    return n;
+}
+
+static int json_get_wasm_i32_params(const char *json, const char *key, int32_t *out, int max_n) {
+    int64_t raw[300];
+    int cap = max_n < 300 ? max_n : 300;
+    int n = json_get_i64_array(json, key, raw, cap);
+    for (int i = 0; i < n; i++) {
+        out[i] = (int32_t)(uint32_t)(uint64_t)raw[i];
     }
     return n;
 }
@@ -284,17 +301,25 @@ static void process_line(const char *line) {
         }
     } else if (strcmp(bind_kind_s, "bind_diff_hunks") == 0) {
         bind_code = 2;
+        int64_t raw_quads[256];
         int32_t quads[256];
-        int nq = json_get_int_array(line, "hunkQuads", quads, 256);
+        int nq = json_get_i64_array(line, "hunkQuads", raw_quads, 256);
         int nh = 0;
         if (nq > 0 && (nq % 4) == 0) {
             nh = nq / 4;
+            for (int i = 0; i < nq; i++) {
+                int32_t qv = fenix_tassadar_validate_bind_int((int32_t)target_core, raw_quads[i]);
+                if (qv != 0) { policy_st = qv; break; }
+                quads[i] = (int32_t)raw_quads[i];
+            }
         } else {
             (void)json_get_string(line, "beforeText", before_s, sizeof(before_s));
             (void)json_get_string(line, "afterText", after_s, sizeof(after_s));
             nh = extract_diff_hunks(before_s, after_s, quads, 64);
         }
-        policy_st = fenix_tassadar_validate_bind_slice((int32_t)target_core, bind_code, 0, nh, nh);
+        if (policy_st == 0) {
+            policy_st = fenix_tassadar_validate_bind_slice((int32_t)target_core, bind_code, 0, nh, nh);
+        }
         if (policy_st == 0) {
             cells[cell_count++] = nh;
             for (int i = 0; i < nh * 4; i++) cells[cell_count++] = quads[i];
@@ -302,16 +327,17 @@ static void process_line(const char *line) {
         }
     } else if (strcmp(bind_kind_s, "bind_ints") == 0) {
         bind_code = 3;
-        int32_t vals[256];
-        int nv = json_get_int_array(line, "ints", vals, 256);
+        int64_t vals[256];
+        int nv = json_get_i64_array(line, "ints", vals, 256);
         policy_st = fenix_tassadar_validate_bind_slice((int32_t)target_core, bind_code, 0, nv, nv);
         if (policy_st == 0) {
             cells[cell_count++] = nv;
             for (int i = 0; i < nv; i++) {
-                if (fenix_tassadar_validate_bind_int((int32_t)target_core, (int64_t)vals[i]) != 0) {
-                    policy_st = 7; break;
+                int32_t iv = fenix_tassadar_validate_bind_int((int32_t)target_core, vals[i]);
+                if (iv != 0) {
+                    policy_st = iv; break;
                 }
-                cells[cell_count++] = vals[i];
+                cells[cell_count++] = (int32_t)vals[i];
             }
             if (policy_st == 0) {
                 canonical_len = encode_bind_canonical((int32_t)target_core, bind_code, cells, cell_count, canonical, sizeof(canonical));
@@ -361,8 +387,8 @@ static void process_line(const char *line) {
 
     FenixTassadarResult r;
     if (strcmp(kind, "wasm_core") == 0) {
-        int32_t params[16];
-        int np = json_get_int_array(line, "params", params, 16);
+        int32_t params[300];
+        int np = json_get_wasm_i32_params(line, "params", params, 300);
         fenix_tassadar_eval_wasm_core(core_id, cells, cell_count, canonical, canonical_len, params, (size_t)np, &r);
     } else {
         fenix_tassadar_eval_exec_vm(program, strlen(program),

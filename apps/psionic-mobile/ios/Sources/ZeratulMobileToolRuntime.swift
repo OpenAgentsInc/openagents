@@ -808,35 +808,114 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
 
     // MARK: - Native Tier-0A `/dev/tassadar` (`exec-vm-v1` & Class-E Wasm + `/bind`, 0 WebKit / 0 JSC)
 
-    private func synthesizeDragoonTassadarProgram(task: String) async -> String {
+    private static let validExecVmOpcodes: Set<String> = [
+        "push", "get", "set", "add", "sub", "mul", "load", "store", "brif", "out", "ret"
+    ]
+
+    private static func extractExecCallBody(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let openRange = trimmed.range(of: "<exec_call", options: [.caseInsensitive]),
+           let gtRange = trimmed.range(of: ">", range: openRange.upperBound..<trimmed.endIndex),
+           let closeRange = trimmed.range(of: "</exec_call>", options: [.caseInsensitive], range: gtRange.upperBound..<trimmed.endIndex)
+        {
+            return String(trimmed[gtRange.upperBound..<closeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    private static func isValidCh226Program(_ asm: String) -> Bool {
+        let trimmed = asm.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return false }
+        if trimmed.lowercased().hasPrefix("hex:") { return true }
+        let instructions = trimmed.split(whereSeparator: { $0 == ";" || $0 == "\n" || $0 == "," })
+        var seenAny = false
+        for rawInst in instructions {
+            let parts = rawInst.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard let first = parts.first else { continue }
+            let op = first.lowercased()
+            if !validExecVmOpcodes.contains(op) { return false }
+            seenAny = true
+        }
+        return seenAny
+    }
+
+    private static func parseIntsFromText(_ text: String, digitsPerChar: Bool) -> [Int32] {
+        if digitsPerChar {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Support comma/space-separated int lists if non-digit separators exist alongside multi-digit tokens,
+            // otherwise extract individual Luhn/entropy digits 0..9.
+            if trimmed.contains(",") || trimmed.contains(" ") || trimmed.contains("\n") {
+                let tokens = trimmed.split(whereSeparator: { $0 == "," || $0.isWhitespace })
+                let parsed = tokens.compactMap { Int32($0) }
+                if !parsed.isEmpty && parsed.allSatisfy({ $0 >= 0 && $0 <= 9 }) {
+                    return parsed
+                }
+            }
+            return trimmed.compactMap { ch -> Int32? in
+                guard let v = ch.wholeNumberValue, v >= 0 && v <= 9 else { return nil }
+                return Int32(v)
+            }
+        }
+        var out: [Int32] = []
+        var buf = ""
+        for ch in text {
+            if ch.isNumber || (ch == "-" && buf.isEmpty) {
+                buf.append(ch)
+            } else if !buf.isEmpty {
+                if let v = Int32(buf) { out.append(v) }
+                buf.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buf.isEmpty, let v = Int32(buf) { out.append(v) }
+        return out
+    }
+
+    private static func sliceBoundArray<T>(_ arr: [T], off: Int?, len: Int?, maxCells: Int) -> [T] {
+        let safeOff = max(0, min(off ?? 0, arr.count))
+        let avail = max(0, arr.count - safeOff)
+        let safeLen = max(0, min(len ?? min(avail, maxCells), avail))
+        return Array(arr[safeOff..<(safeOff + safeLen)])
+    }
+
+    private func synthesizeDragoonTassadarProgram(task: String, bindSummary: String = "") async -> String {
         let loopbackHost = ["127", "0", "0", "1"].joined(separator: ".")
-        if let url = URL(string: "http://\(loopbackHost):8095/v1/completions") {
+        if let url = URL(string: "http://\(loopbackHost):8095/v1/tassadar") {
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 0.4)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let body: [String: Any] = [
-                "model": "oa.dragoon.tassadar-300m.v1.q8",
-                "magic": FenixTassadarBridge.dragoonTassadarSidecarMagic,
-                "prompt": "Compile task to deterministic Ch. 226 exec-vm-v1 assembly:\nTask: \(task)\nProgram:\n",
-                "max_tokens": 96,
-                "temperature": 0
+                "prompt": task,
+                "task": task,
+                "bindSummary": bindSummary,
+                "maxTokens": 768,
+                "ffnWidth": 1408,
+                "magic": FenixTassadarBridge.dragoonTassadarSidecarMagic
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let choices = json["choices"] as? [[String: Any]],
-               let text = (choices.first?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             {
-                return text
+                let candidateRaw =
+                    (json["asm"] as? String)
+                    ?? (json["program"] as? String)
+                    ?? (json["execCallXml"] as? String)
+                    ?? (json["raw"] as? String)
+                    ?? (json["output"] as? String)
+                    ?? ""
+                let extracted = Self.extractExecCallBody(candidateRaw)
+                if Self.isValidCh226Program(extracted) {
+                    return extracted
+                }
             }
         }
         let lower = task.lowercased()
         if lower.contains("count") || lower.contains("length") {
-            return "push 0 ; load_mem ; out ; halt"
+            // Strictly valid Ch. 226 `exec-vm-v1` opcodes (`push`, `load`, `out`, `ret`): outputs `cells[0]`
+            return "push 0; load; out; ret"
         }
-        return "push 0 ; load_mem ; store 0 ; push 0 ; store 1 ; push 1 ; store 2 ; loop: load 0 ; jz done ; load 2 ; load_mem ; load 1 ; add ; store 1 ; load 2 ; push 1 ; add ; store 2 ; load 0 ; push 1 ; sub ; store 0 ; jmp loop ; done: load 1 ; out ; halt"
+        // Strictly valid Ch. 226 `exec-vm-v1` loop summing `cells[1..cells[0]]` (`0` invalid opcodes)
+        return "push 0; load; set 0; push 0; set 1; push 1; set 2; get 0; brif 12; get 1; out; ret; get 1; get 2; load; add; set 1; get 2; push 1; add; set 2; get 0; push 1; sub; set 0; get 0; brif 12; get 1; out; ret"
     }
 
     private func executeTassadarExecVm(arguments: [String: Any]) async -> ToolResult {
@@ -844,39 +923,79 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         let fuelMax = Int32((arguments["fuel_max"] as? Int) ?? (arguments["fuel"] as? Int) ?? 4096)
         let dumpOnTrap = (arguments["dump_on_trap"] as? Bool) ?? false
         let commitArtifactId = (arguments["commit_artifact_id"] as? String) ?? (arguments["commit_call_id"] as? String)
+        let resolvedBindPath = ((arguments["bind_path"] as? String) ?? (arguments["path"] as? String))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bindOff = arguments["bind_off"] as? Int
+        let bindLen = arguments["bind_len"] as? Int
 
         // Optional Class-E Wasm core route (`ast-delim-balance.v1`, `secret-entropy-luhn.v1`, `conservation-check.v1`, `diff-hunk-offsets.v1`)
         if let coreId = (arguments["core_id"] as? String) ?? (arguments["wasm_core"] as? String), !coreId.isEmpty {
             do {
                 let proj: FenixTassadarBridge.BindProjection
-                var params: [Int32] = []
+                var params: [Int32] = (arguments["params"] as? [Int])?.map { Int32(truncatingIfNeeded: $0) } ?? []
+                let explicitKind = ((arguments["bind_kind"] as? String) ?? "").lowercased()
+
                 if coreId == FenixTassadarBridge.ClassECoreId.diffHunkOffsets {
                     if let quads = arguments["hunk_quads"] as? [Int] {
-                        proj = try FenixTassadarBridge.bindDiffHunkQuads(quads.map { Int32($0) }, targetCore: .wasmExecV1)
+                        proj = try FenixTassadarBridge.bindDiffHunkQuads(quads.map { Int32(truncatingIfNeeded: $0) }, targetCore: .wasmExecV1)
                     } else if let before = arguments["before_text"] as? String, let after = arguments["after_text"] as? String {
                         proj = try FenixTassadarBridge.bindDiffHunks(before: before, after: after, targetCore: .wasmExecV1)
-                    } else if let path = arguments["path"] as? String, !path.isEmpty {
+                    } else if let path = resolvedBindPath, !path.isEmpty {
                         let baseText = repoWorkspace.readFile(path, branchId: nil) ?? ""
-                        let curText = repoWorkspace.readFile(path, branchId: branchId) ?? ""
+                        guard let curText = repoWorkspace.readFile(path, branchId: branchId) else {
+                            return ToolResult(ok: false, preview: "File not found: \(path)", content: "File not found in Fenix workspace: \(path)", filePath: path)
+                        }
                         proj = try FenixTassadarBridge.bindDiffHunks(before: baseText, after: curText, targetCore: .wasmExecV1)
                     } else {
                         proj = try FenixTassadarBridge.bindDiffHunkQuads([], targetCore: .wasmExecV1)
                     }
-                    if let p = arguments["params"] as? [Int] { params = p.map { Int32($0) } }
-                } else if let path = arguments["path"] as? String, !path.isEmpty {
+                } else if coreId == FenixTassadarBridge.ClassECoreId.secretEntropyLuhn || coreId == FenixTassadarBridge.ClassECoreId.conservationCheck {
+                    let isLuhn = (coreId == FenixTassadarBridge.ClassECoreId.secretEntropyLuhn)
+                    if let rawInts = (arguments["ints"] as? [Int]) ?? (arguments["bind_ints"] as? [Int]) {
+                        let sliced = Self.sliceBoundArray(rawInts.map { Int32(truncatingIfNeeded: $0) }, off: bindOff, len: bindLen, maxCells: 250)
+                        proj = try FenixTassadarBridge.bindInts(sliced, targetCore: .wasmExecV1)
+                    } else if let path = resolvedBindPath, !path.isEmpty {
+                        guard let text = repoWorkspace.readFile(path, branchId: branchId) else {
+                            return ToolResult(ok: false, preview: "File not found: \(path)", content: "File not found in Fenix workspace: \(path)", filePath: path)
+                        }
+                        let parsed = Self.parseIntsFromText(text, digitsPerChar: isLuhn && explicitKind != "ints" && explicitKind != "bind_ints")
+                        let sliced = Self.sliceBoundArray(parsed, off: bindOff, len: bindLen, maxCells: 250)
+                        proj = try FenixTassadarBridge.bindInts(sliced, targetCore: .wasmExecV1)
+                    } else if let src = arguments["source"] as? String {
+                        let parsed = Self.parseIntsFromText(src, digitsPerChar: isLuhn && explicitKind != "ints" && explicitKind != "bind_ints")
+                        let sliced = Self.sliceBoundArray(parsed, off: bindOff, len: bindLen, maxCells: 250)
+                        proj = try FenixTassadarBridge.bindInts(sliced, targetCore: .wasmExecV1)
+                    } else {
+                        proj = try FenixTassadarBridge.bindInts([], targetCore: .wasmExecV1)
+                    }
+                    if params.isEmpty, isLuhn, let minTrans = arguments["min_transitions"] as? Int {
+                        params = [Int32(truncatingIfNeeded: minTrans)]
+                    }
+                } else if explicitKind == "bytes" || explicitKind == "bind_bytes" {
+                    guard let path = resolvedBindPath, !path.isEmpty,
+                          let data = repoWorkspace.readBytes(path, branchId: branchId)
+                    else {
+                        let missing = resolvedBindPath ?? "<none>"
+                        return ToolResult(ok: false, preview: "File not found: \(missing)", content: "File not found in Fenix workspace: \(missing)", filePath: resolvedBindPath)
+                    }
+                    let off = bindOff ?? 0
+                    let reqLen = bindLen ?? min(max(0, data.count - off), 240)
+                    proj = try FenixTassadarBridge.bindBytes(data, off: off, len: reqLen, packed3: false, targetCore: .wasmExecV1)
+                } else if let rawInts = (arguments["ints"] as? [Int]) ?? (arguments["bind_ints"] as? [Int]) {
+                    let sliced = Self.sliceBoundArray(rawInts.map { Int32(truncatingIfNeeded: $0) }, off: bindOff, len: bindLen, maxCells: 250)
+                    proj = try FenixTassadarBridge.bindInts(sliced, targetCore: .wasmExecV1)
+                } else if let path = resolvedBindPath, !path.isEmpty {
                     guard let text = repoWorkspace.readFile(path, branchId: branchId) else {
                         return ToolResult(ok: false, preview: "File not found: \(path)", content: "File not found in Fenix workspace: \(path)", filePath: path)
                     }
                     proj = try FenixTassadarBridge.bindAstTokens(text, targetCore: .wasmExecV1)
-                    params = [Int32((arguments["flags"] as? Int) ?? 0)]
-                } else if let ints = arguments["ints"] as? [Int] {
-                    proj = try FenixTassadarBridge.bindInts(ints.map { Int32($0) }, targetCore: .wasmExecV1)
-                    if let p = arguments["params"] as? [Int] { params = p.map { Int32($0) } }
+                    if params.isEmpty { params = [Int32((arguments["flags"] as? Int) ?? 0)] }
                 } else if let src = arguments["source"] as? String {
                     proj = try FenixTassadarBridge.bindAstTokens(src, targetCore: .wasmExecV1)
-                    params = [Int32((arguments["flags"] as? Int) ?? 0)]
+                    if params.isEmpty { params = [Int32((arguments["flags"] as? Int) ?? 0)] }
                 } else {
-                    proj = try FenixTassadarBridge.bindInts([], targetCore: .wasmExecV1)
+                    proj = try FenixTassadarBridge.bindAstTokens("", targetCore: .wasmExecV1)
+                    if params.isEmpty { params = [Int32((arguments["flags"] as? Int) ?? 0)] }
                 }
                 let out = FenixTassadarBridge.evalClassEWasmCore(
                     coreId: coreId,
@@ -891,42 +1010,17 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                     ok: out.ok,
                     preview: "Tassadar \(coreId) -> \(out.stdout) (\(String(format: "%.2f", out.receipt.exec_ms)) ms · \(shortCommit))",
                     content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
-                    filePath: arguments["path"] as? String
+                    filePath: resolvedBindPath
                 )
             } catch {
-                return ToolResult(ok: false, preview: "Tassadar bind error", content: error.localizedDescription, filePath: arguments["path"] as? String)
+                return ToolResult(ok: false, preview: "Tassadar bind error", content: error.localizedDescription, filePath: resolvedBindPath)
             }
         }
 
-        var rawProgram = (arguments["program"] as? String)
-            ?? (arguments["code"] as? String)
-            ?? (arguments["expression"] as? String)
-            ?? ""
-        if rawProgram.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let task = (arguments["task"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !task.isEmpty
-        {
-            rawProgram = await synthesizeDragoonTassadarProgram(task: task)
-        }
-        let trimmed = rawProgram.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return ToolResult(ok: false, preview: "Missing exec_vm program", content: "Provide `program` (Ch. 226 exec-vm-v1 assembly or `<exec_call>` XML) or `task`.", filePath: nil)
-        }
-        if trimmed.hasPrefix("<exec_call") {
-            let out = FenixTassadarBridge.evalExecCallXml(trimmed, fuelMax: fuelMax, workspace: repoWorkspace, branchId: branchId)
-            let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
-            return ToolResult(
-                ok: out.ok,
-                preview: "Tassadar XML -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(shortCommit))",
-                content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
-                filePath: nil
-            )
-        }
-
-        // Optional `/bind` projection from active Fenix workspace (all 5 `/bind` kinds)
+        // Optional `/bind` projection from active Fenix workspace (all 5 `/bind` kinds), resolved BEFORE S1.5 synthesis so `bindSummary` is populated
         var projection: FenixTassadarBridge.BindProjection? = nil
+        let kind = ((arguments["bind_kind"] as? String) ?? "bytes").lowercased()
         do {
-            let kind = ((arguments["bind_kind"] as? String) ?? "bytes").lowercased()
             if kind == "struct_layout" || kind == "bind_struct_layout",
                let rawFields = arguments["struct_fields"] as? [[String: Any]]
             {
@@ -937,35 +1031,87 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 projection = try FenixTassadarBridge.bindStructLayout(parsed, targetCore: .execVmV1)
             } else if kind == "diff_hunks" || kind == "bind_diff_hunks" {
                 if let quads = arguments["hunk_quads"] as? [Int] {
-                    projection = try FenixTassadarBridge.bindDiffHunkQuads(quads.map { Int32($0) }, targetCore: .execVmV1)
+                    projection = try FenixTassadarBridge.bindDiffHunkQuads(quads.map { Int32(truncatingIfNeeded: $0) }, targetCore: .execVmV1)
                 } else {
                     let before = (arguments["before_text"] as? String) ?? ""
                     let after = (arguments["after_text"] as? String) ?? (
-                        (arguments["bind_path"] as? String).flatMap { repoWorkspace.readFile($0, branchId: branchId) } ?? ""
+                        resolvedBindPath.flatMap { repoWorkspace.readFile($0, branchId: branchId) } ?? ""
                     )
                     projection = try FenixTassadarBridge.bindDiffHunks(before: before, after: after, targetCore: .execVmV1)
                 }
-            } else if let bindPath = arguments["bind_path"] as? String, !bindPath.isEmpty {
+            } else if let bindPath = resolvedBindPath, !bindPath.isEmpty {
                 if kind == "ast" || kind == "ast_tokens" || kind == "bind_ast_tokens" {
                     guard let text = repoWorkspace.readFile(bindPath, branchId: branchId) else {
                         return ToolResult(ok: false, preview: "File not found: \(bindPath)", content: "File not found: \(bindPath)", filePath: bindPath)
                     }
                     projection = try FenixTassadarBridge.bindAstTokens(text, targetCore: .execVmV1)
+                } else if kind == "ints" || kind == "bind_ints" {
+                    guard let text = repoWorkspace.readFile(bindPath, branchId: branchId) else {
+                        return ToolResult(ok: false, preview: "File not found: \(bindPath)", content: "File not found: \(bindPath)", filePath: bindPath)
+                    }
+                    let parsed = Self.sliceBoundArray(Self.parseIntsFromText(text, digitsPerChar: false), off: bindOff, len: bindLen, maxCells: 60)
+                    projection = try FenixTassadarBridge.bindInts(parsed, targetCore: .execVmV1)
                 } else {
                     guard let data = repoWorkspace.readBytes(bindPath, branchId: branchId) else {
                         return ToolResult(ok: false, preview: "File not found: \(bindPath)", content: "File not found: \(bindPath)", filePath: bindPath)
                     }
-                    let off = (arguments["bind_off"] as? Int) ?? 0
+                    let off = bindOff ?? 0
                     let packed3 = (kind == "packed3" || kind == "bytes_packed3" || kind == "bind_bytes_packed3")
                     let maxLen = packed3 ? 180 : 60
-                    let reqLen = (arguments["bind_len"] as? Int) ?? min(max(0, data.count - off), maxLen)
+                    let reqLen = bindLen ?? min(max(0, data.count - off), maxLen)
                     projection = try FenixTassadarBridge.bindBytes(data, off: off, len: reqLen, packed3: packed3, targetCore: .execVmV1)
                 }
-            } else if let ints = arguments["bind_ints"] as? [Int] {
-                projection = try FenixTassadarBridge.bindInts(ints.map { Int32($0) }, targetCore: .execVmV1)
+            } else if let ints = (arguments["bind_ints"] as? [Int]) ?? (arguments["ints"] as? [Int]) {
+                let sliced = Self.sliceBoundArray(ints.map { Int32(truncatingIfNeeded: $0) }, off: bindOff, len: bindLen, maxCells: 60)
+                projection = try FenixTassadarBridge.bindInts(sliced, targetCore: .execVmV1)
             }
         } catch {
-            return ToolResult(ok: false, preview: "Tassadar /bind rejected", content: error.localizedDescription, filePath: arguments["bind_path"] as? String)
+            return ToolResult(ok: false, preview: "Tassadar /bind rejected", content: error.localizedDescription, filePath: resolvedBindPath)
+        }
+
+        var rawProgram = (arguments["program"] as? String)
+            ?? (arguments["code"] as? String)
+            ?? (arguments["expression"] as? String)
+            ?? ""
+        if rawProgram.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let task = (arguments["task"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !task.isEmpty
+        {
+            let bindSummary = projection.map { "kind=\(kind) cells=\($0.cells.count) sha=\($0.bindSpecSha256.prefix(12))" } ?? ""
+            rawProgram = await synthesizeDragoonTassadarProgram(task: task, bindSummary: bindSummary)
+        }
+        let trimmed = rawProgram.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ToolResult(ok: false, preview: "Missing exec_vm program", content: "Provide `program` (Ch. 226 exec-vm-v1 assembly or `<exec_call>` XML) or `task`.", filePath: nil)
+        }
+        if trimmed.hasPrefix("<exec_call") {
+            if projection == nil {
+                let out = FenixTassadarBridge.evalExecCallXml(trimmed, fuelMax: fuelMax, workspace: repoWorkspace, branchId: branchId)
+                let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
+                return ToolResult(
+                    ok: out.ok,
+                    preview: "Tassadar XML -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(shortCommit))",
+                    content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
+                    filePath: resolvedBindPath
+                )
+            }
+            let inner = Self.extractExecCallBody(trimmed)
+            let out = FenixTassadarBridge.evalExecVm(
+                program: inner,
+                projection: projection,
+                fuelMax: fuelMax,
+                dumpOnTrap: dumpOnTrap,
+                workspace: repoWorkspace,
+                branchId: branchId,
+                commitArtifactCallId: commitArtifactId
+            )
+            let shortCommit = String(out.receipt.vm_commit_sha256.prefix(12))
+            return ToolResult(
+                ok: out.ok,
+                preview: "Tassadar exec_vm -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(String(format: "%.2f", out.receipt.exec_ms)) ms · \(shortCommit))",
+                content: "\(out.resultXml)\nreceipt: vm_commit_sha256=\(out.receipt.vm_commit_sha256) bind_spec_sha256=\(out.receipt.bind_spec_sha256) loss_mask=\(out.receipt.loss_mask) fuel=\(out.receipt.fuel_used)",
+                filePath: resolvedBindPath
+            )
         }
 
         let out = FenixTassadarBridge.evalExecVm(
@@ -986,7 +1132,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             ok: out.ok,
             preview: "Tassadar exec_vm -> \(out.ok ? out.stdout : out.receipt.trap_kind) (\(String(format: "%.2f", out.receipt.exec_ms)) ms · \(shortCommit))",
             content: details,
-            filePath: arguments["bind_path"] as? String
+            filePath: resolvedBindPath
         )
     }
 

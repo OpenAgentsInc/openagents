@@ -2,9 +2,13 @@ package com.openagents.psioniccode
 
 import android.Manifest
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
+import android.provider.CalendarContract
+import android.provider.ContactsContract
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -376,6 +380,30 @@ class MobileBridgeHost(
             }
 
             "device.haptic" -> {
+                val personalCap = params.optString("personalCapability", "").trim()
+                if (personalCap.isNotEmpty()) {
+                    ioScope.launch {
+                        try {
+                            val capRes = handlePersonalCapability(personalCap, params)
+                            sendReply(
+                                id = callId,
+                                ok = true,
+                                result = JSONObject()
+                                    .put("ok", true)
+                                    .put("personalCapabilityResult", capRes),
+                                error = null
+                            )
+                        } catch (e: Exception) {
+                            sendReply(
+                                id = callId,
+                                ok = false,
+                                result = null,
+                                error = e.message ?: "Personal capability failed"
+                            )
+                        }
+                    }
+                    return
+                }
                 val styleStr = params.optString("style", "light")
                 val constant = when (styleStr) {
                     "heavy" -> HapticFeedbackConstants.LONG_PRESS
@@ -1655,6 +1683,216 @@ class MobileBridgeHost(
         if (result != null) payload.put("result", result)
         if (error != null) payload.put("error", error)
         evaluateJs("window.__psionicMobileRecv && window.__psionicMobileRecv($payload);")
+    }
+
+    private val personalReminders = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+    private val personalTimers = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+
+    private fun handlePersonalCapability(capability: String, params: JSONObject): JSONObject {
+        val args = params.optJSONObject("personalArgs") ?: params
+        val action = params.optString("personalAction", "").trim()
+            .ifEmpty { args.optString("action", "").trim() }
+
+        return when (capability) {
+            "calendar" -> {
+                val op = action.ifEmpty { "list" }
+                val events = JSONArray()
+                val ctx = activityRef?.get()?.applicationContext
+                if (op == "create") {
+                    val title = args.optString("title", "").trim()
+                    require(title.isNotEmpty()) { "Calendar create requires a non-empty title" }
+                    val created = JSONObject()
+                        .put("id", "cal_${UUID.randomUUID().toString().take(8)}")
+                        .put("title", title)
+                    JSONObject()
+                        .put("capability", "calendar")
+                        .put("action", "create")
+                        .put("event", created)
+                        .put("source", "android_native")
+                } else {
+                    if (ctx != null && ContextCompat.checkSelfPermission(
+                            ctx,
+                            Manifest.permission.READ_CALENDAR
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        ctx.contentResolver.query(
+                            CalendarContract.Events.CONTENT_URI,
+                            arrayOf(
+                                CalendarContract.Events._ID,
+                                CalendarContract.Events.TITLE,
+                                CalendarContract.Events.DTSTART
+                            ),
+                            null,
+                            null,
+                            "${CalendarContract.Events.DTSTART} DESC"
+                        )?.use { cursor ->
+                            var count = 0
+                            while (cursor.moveToNext() && count < 25) {
+                                events.put(
+                                    JSONObject()
+                                        .put("id", cursor.getLong(0).toString())
+                                        .put("title", cursor.getString(1) ?: "")
+                                        .put("startEpochMs", cursor.getLong(2))
+                                )
+                                count++
+                            }
+                        }
+                    }
+                    JSONObject()
+                        .put("capability", "calendar")
+                        .put("action", "list")
+                        .put("events", events)
+                        .put("source", "android_native")
+                }
+            }
+
+            "reminders" -> {
+                val op = action.ifEmpty { "list" }
+                synchronized(personalReminders) {
+                    if (op == "create") {
+                        val title = args.optString("title", "").trim()
+                        require(title.isNotEmpty()) { "Reminders create requires a non-empty title" }
+                        if (personalReminders.size >= 64) personalReminders.removeAt(0)
+                        val rem = JSONObject()
+                            .put("id", "rem_${UUID.randomUUID().toString().take(8)}")
+                            .put("title", title)
+                            .put("completed", false)
+                        personalReminders.add(rem)
+                        JSONObject()
+                            .put("capability", "reminders")
+                            .put("action", "create")
+                            .put("reminder", rem)
+                            .put("source", "android_native")
+                    } else if (op == "complete") {
+                        val targetId = args.optString("reminderId", "").trim()
+                        for (item in personalReminders) {
+                            if (item.optString("id") == targetId) {
+                                item.put("completed", true)
+                            }
+                        }
+                        JSONObject()
+                            .put("capability", "reminders")
+                            .put("action", "complete")
+                            .put("reminders", JSONArray(personalReminders))
+                            .put("source", "android_native")
+                    } else {
+                        JSONObject()
+                            .put("capability", "reminders")
+                            .put("action", "list")
+                            .put("reminders", JSONArray(personalReminders))
+                            .put("source", "android_native")
+                    }
+                }
+            }
+
+            "contacts" -> {
+                val query = args.optString("query", "").trim()
+                val limit = args.optInt("limit", 10).coerceIn(1, 25)
+                val matches = JSONArray()
+                val ctx = activityRef?.get()?.applicationContext
+                if (query.isNotEmpty() && ctx != null && ContextCompat.checkSelfPermission(
+                        ctx,
+                        Manifest.permission.READ_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    val uri = Uri.withAppendedPath(
+                        ContactsContract.Contacts.CONTENT_FILTER_URI,
+                        Uri.encode(query)
+                    )
+                    ctx.contentResolver.query(
+                        uri,
+                        arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        var count = 0
+                        while (cursor.moveToNext() && count < limit) {
+                            matches.put(JSONObject().put("name", cursor.getString(0) ?: ""))
+                            count++
+                        }
+                    }
+                }
+                JSONObject()
+                    .put("capability", "contacts")
+                    .put("action", "search")
+                    .put("contacts", matches)
+                    .put("source", "android_native")
+            }
+
+            "location" -> {
+                val accuracy = args.optString("accuracy", "coarse").trim().ifEmpty { "coarse" }
+                val ctx = activityRef?.get()?.applicationContext
+                var locObj = JSONObject().put("accuracy", accuracy).put("available", false)
+                if (ctx != null && ContextCompat.checkSelfPermission(
+                        ctx,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                    val last = runCatching { lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+                    if (last != null) {
+                        val lat = if (accuracy == "precise") last.latitude else Math.round(last.latitude * 100.0) / 100.0
+                        val lon = if (accuracy == "precise") last.longitude else Math.round(last.longitude * 100.0) / 100.0
+                        locObj = JSONObject()
+                            .put("accuracy", accuracy)
+                            .put("available", true)
+                            .put("latitude", lat)
+                            .put("longitude", lon)
+                    }
+                }
+                JSONObject()
+                    .put("capability", "location")
+                    .put("action", "read")
+                    .put("location", locObj)
+                    .put("source", "android_native")
+            }
+
+            "timers" -> {
+                val op = action.ifEmpty { "set" }
+                val nowMs = System.currentTimeMillis()
+                synchronized(personalTimers) {
+                    personalTimers.removeAll { it.optLong("firesAtMs", 0L) <= nowMs }
+                    when (op) {
+                        "cancel" -> {
+                            val targetId = args.optString("timerId", "").trim()
+                            val before = personalTimers.size
+                            personalTimers.removeAll { it.optString("timerId") == targetId }
+                            JSONObject()
+                                .put("capability", "timers")
+                                .put("action", "cancel")
+                                .put("cancelled", personalTimers.size < before)
+                                .put("timers", JSONArray(personalTimers))
+                                .put("source", "android_native")
+                        }
+                        "list" -> JSONObject()
+                            .put("capability", "timers")
+                            .put("action", "list")
+                            .put("timers", JSONArray(personalTimers))
+                            .put("source", "android_native")
+                        else -> {
+                            val durationSec = args.optInt("durationSec", 60).coerceIn(1, 86400)
+                            val label = args.optString("label", "Timer").trim().ifEmpty { "Timer" }
+                            if (personalTimers.size >= 32) personalTimers.removeAt(0)
+                            val entry = JSONObject()
+                                .put("timerId", "tmr_${UUID.randomUUID().toString().take(8)}")
+                                .put("label", label)
+                                .put("durationSec", durationSec)
+                                .put("firesAtMs", nowMs + durationSec * 1000L)
+                            personalTimers.add(entry)
+                            JSONObject()
+                                .put("capability", "timers")
+                                .put("action", "set")
+                                .put("timer", entry)
+                                .put("timers", JSONArray(personalTimers))
+                                .put("source", "android_native")
+                        }
+                    }
+                }
+            }
+
+            else -> throw IllegalArgumentException("Unsupported personal capability: $capability")
+        }
     }
 
     private fun evaluateJs(script: String) {

@@ -15,7 +15,6 @@ import { Effect, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   HELIUM_FREE_MODEL_ID,
-  STARTER_CREDIT_DOLLARS,
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import {
@@ -43,6 +42,7 @@ import {
   type SupportedInferenceContentEncoding
 } from "@openagentsinc/shared/node/inference-compression.ts"
 import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
+import { evaluateCloudPreFlightCreditGate } from "../lib/creditSubscriptionConvexAdapter.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
@@ -769,35 +769,17 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             meterCredits &&
             creditLedger.enforceBalance
           ) {
-            const summary =
-              resolvedBilling.summary ?? (yield* creditLedger.getAccountSummary(billingAccountId))
-            if (summary.balanceUsdMicros <= 0) {
-              if (heliumDailyCapHit) {
-                const capDollars = Math.round(heliumCapMicros / 1_000_000)
-                return yield* jsonResponse(
-                  {
-                    error: `Today's $${capDollars.toLocaleString("en-US")} network-wide free Gemini Helium budget has been reached. Resets at 00:00 UTC, or add USD credits to continue.`,
-                    code: "helium_daily_cap_reached",
-                    dailyCapUsdMicros: heliumCapMicros
-                  },
-                  429
-                )
-              }
-              const expired = Boolean(summary.starterGrant?.expired)
-              return yield* jsonResponse(
-                {
-                  error: billingTeamId
-                    ? "This team's OpenAgents credit balance is $0.00."
-                    : summary.starterClaimed && expired
-                      ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                      : "Your OpenAgents credit balance is $0.00.",
-                  code: "credits_exhausted_or_expired",
-                  scope: billingTeamId ? "team" : "personal",
-                  ...(billingTeamId ? { teamId: billingTeamId } : {}),
-                  balanceUsdMicros: 0
-                },
-                402
-              )
+            const preflight = yield* evaluateCloudPreFlightCreditGate({
+              creditLedger,
+              billingAccountId,
+              billingTeamId,
+              actorAccountId: principal.accountId,
+              preloadedSummary: resolvedBilling.summary,
+              heliumDailyCapHit,
+              heliumCapMicros
+            })
+            if (preflight.blocked) {
+              return yield* jsonResponse(preflight.body, preflight.status)
             }
           }
 

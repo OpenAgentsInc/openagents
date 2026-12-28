@@ -374,6 +374,14 @@ export const CloudAgentRoutes = HttpRouter.addAll(
         Effect.gen(function* () {
           const body = yield* decodeJsonOrFormBody(req)
           const subjectToken = typeof body["subject_token"] === "string" ? body["subject_token"].trim() : ""
+          const headerBearer = extractBearerToken(req.headers)
+          if (isHostScopedAudienceToken(subjectToken) || isHostScopedAudienceToken(headerBearer)) {
+            return yield* new CloudAgentError({
+              status: 401,
+              code: "host_token_reexchange_forbidden",
+              message: "Host-scoped audience tokens cannot be re-exchanged for another audience."
+            })
+          }
           const principal = subjectToken
             ? yield* auth.resolveHeaders(
                 { ...req.headers, authorization: `Bearer ${subjectToken}`, cookie: undefined },
@@ -382,10 +390,39 @@ export const CloudAgentRoutes = HttpRouter.addAll(
               )
             : yield* authenticatePrimary(req)
 
+          let actorToken: string | undefined
+          let actorAccountId: string | undefined
+          if ("actor_token" in body && body["actor_token"] !== undefined) {
+            if (typeof body["actor_token"] !== "string" || body["actor_token"].trim().length === 0) {
+              return yield* new CloudAgentError({
+                status: 400,
+                code: "invalid_actor_token",
+                message: "actor_token must be a non-empty string when provided."
+              })
+            }
+            const cleanActor = body["actor_token"].trim()
+            if (isHostScopedAudienceToken(cleanActor)) {
+              return yield* new CloudAgentError({
+                status: 401,
+                code: "invalid_actor_token",
+                message: "Host-scoped audience tokens cannot be used as actor_token."
+              })
+            }
+            const resolvedActor = yield* auth
+              .resolveHeaders({ authorization: `Bearer ${cleanActor}` }, req.method, req.url)
+              .pipe(Effect.result)
+            if (resolvedActor._tag === "Success" && resolvedActor.success.accountId !== "dev_local") {
+              actorAccountId = resolvedActor.success.accountId
+            } else {
+              actorToken = cleanActor
+            }
+          }
+
           const exchanged = yield* cloudAgents.exchangeHostAudienceToken(principal, {
             grantType: typeof body["grant_type"] === "string" ? body["grant_type"] : "",
             audience: typeof body["audience"] === "string" ? body["audience"] : "",
-            ...(typeof body["actor_token"] === "string" ? { actorToken: body["actor_token"] } : {}),
+            ...(actorToken ? { actorToken } : {}),
+            ...(actorAccountId ? { actorAccountId } : {}),
             ...(typeof body["ttl_seconds"] === "number" ? { ttlSeconds: body["ttl_seconds"] } : {}),
             ...(typeof body["refresh_skew_seconds"] === "number"
               ? { refreshSkewSeconds: body["refresh_skew_seconds"] }

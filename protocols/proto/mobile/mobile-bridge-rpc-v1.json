@@ -75,6 +75,11 @@
         "ok": "boolean",
         "result": "object | optional",
         "error": "string | optional"
+      },
+      "personal_capability_fields": {
+        "personalCapability": "string (calendar | reminders | contacts | location | timers) | optional",
+        "personalAction": "string | optional",
+        "personalArgs": "object | optional"
       }
     }
   ]

@@ -20,10 +20,11 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
     static let shared = MobileWasmSandboxHost()
 
     static let schemeName = "psionic-sandbox"
+    static let engineAbi = "fenix-wasi-webkit-v1"
     static let cshmMagic = Data("CSHM".utf8)
     static let cshmHeaderBytes = 32
     static let strictCspHeader =
-        "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+        "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox: blob:; worker-src blob:; child-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 
     struct ExecutionResult {
         let ok: Bool
@@ -77,9 +78,16 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
         }
     }
 
-    /// Marks a single branch/invocation `cancellationId` as cancelled without killing sibling branches (`EXT-A4`).
+    /// Marks a single branch/invocation `cancellationId` as cancelled and terminates ONLY that branch's
+    /// isolated Blob `Worker` without killing sibling `K=8` branches (`EXT-A4`).
     func cancelBranch(cancellationId: String) {
         cancelledRunIds.insert(cancellationId)
+        if let wv = webView, isRunnerLoaded,
+           let idData = try? JSONEncoder().encode(cancellationId),
+           let idJson = String(data: idData, encoding: .utf8)
+        {
+            wv.evaluateJavaScript("window.__fenixCancelWorker && window.__fenixCancelWorker(\(idJson));")
+        }
     }
 
     private static func scrubSecrets(_ raw: String) -> String {
@@ -298,23 +306,36 @@ final class MobileWasmSandboxHost: NSObject, WKNavigationDelegate {
             throw CancellationError()
         }
 
-        // 5. Execute inside OMG-JIT WASI runtime via `psionic-sandbox://shm/` CSHM loaders
+        // 5. Execute inside isolated per-branch OMG-JIT Blob Worker via `psionic-sandbox://shm/` CSHM loaders
+        //    with `(releaseDigest, engineAbi)` WebAssembly.Module caching & dedicated `initSliceMs` / `callSliceMs` timers.
+        let runId = cancellationId ?? branchId
         let jsCall = """
-        return await window.__fenixRunWasiFromCshm(wasmSlot, wasmUrl, cowfsSlot, cowfsUrl);
+        return await window.__fenixRunWasiFromCshm(runId, releaseDigest, engineAbi, wasmSlot, wasmUrl, cowfsSlot, cowfsUrl, initSliceMs, callSliceMs);
         """
+        let effectiveInitMs = max(1, Int(initSliceMs > 0 ? initSliceMs : 500))
+        let effectiveCallMs = max(1, Int(callSliceMs))
         let rawResp = try await wv.callAsyncJavaScript(
             jsCall,
             arguments: [
+                "runId": runId,
+                "releaseDigest": verified.sha256,
+                "engineAbi": Self.engineAbi,
                 "wasmSlot": wasmSlotId,
                 "wasmUrl": "\(Self.schemeName)://shm/\(wasmSlotId)?gen=\(gen)&loader=js",
                 "cowfsSlot": cowfsSlotId,
-                "cowfsUrl": "\(Self.schemeName)://shm/\(cowfsSlotId)?gen=\(gen)&loader=js"
+                "cowfsUrl": "\(Self.schemeName)://shm/\(cowfsSlotId)?gen=\(gen)&loader=js",
+                "initSliceMs": effectiveInitMs,
+                "callSliceMs": effectiveCallMs
             ],
             in: nil,
             contentWorld: .page
         )
 
         if let cid = cancellationId, cancelledRunIds.remove(cid) != nil || Task.isCancelled {
+            if ownsBranch { _ = workspace.discardBranch(branchId) }
+            throw CancellationError()
+        }
+        if let dict = rawResp as? [String: Any], (dict["trapKind"] as? String) == "branch_cancelled" {
             if ownsBranch { _ = workspace.discardBranch(branchId) }
             throw CancellationError()
         }
@@ -592,20 +613,27 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    /// Minimal self-contained `wasi_snapshot_preview1` OMG-JIT runtime (zero `SharedArrayBuffer`, zero network).
+    /// Minimal self-contained `wasi_snapshot_preview1` OMG-JIT runtime with:
+    /// - `(releaseDigest, engineAbi)` LRU `WebAssembly.Module` cache (`max = 16`)
+    /// - Per-branch isolated Blob `Worker` execution (`worker.terminate()` kills ONLY the target branch)
+    /// - Enforced dual `initSliceMs` & `callSliceMs` watchdog timers (`0` `SharedArrayBuffer`, `connect-src 'none'`).
     private static let runnerHTML = """
     <!doctype html>
     <html>
     <head>
       <meta charset="utf-8">
-      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none';">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' psionic-sandbox: blob:; worker-src blob:; child-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none';">
     </head>
     <body>
     <script>
     (function () {
       const dec = new TextDecoder("utf-8");
-      const enc = new TextEncoder();
       const pendingSlots = new Map();
+      const moduleCache = new Map();
+      const MAX_MODULE_CACHE = 16;
+      const activeWorkers = new Map();
+      window.__fenixModuleCache = moduleCache;
+      window.__fenixActiveWorkers = activeWorkers;
 
       function fnv1a32Step(seed, u8) {
         let h = seed >>> 0;
@@ -619,7 +647,6 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         const bin = atob(b64);
         const frame = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) frame[i] = bin.charCodeAt(i);
-        // Verify canonical 32-byte CoalesceBinaryPort CSHM v1 header ("CSHM", version=1, u32 byteLength, FNV-1a CRC)
         if (frame.length < 32 || frame[0] !== 0x43 || frame[1] !== 0x53 || frame[2] !== 0x48 || frame[3] !== 0x4d) {
           throw new Error("invalid_cshm_magic");
         }
@@ -655,220 +682,246 @@ private final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         });
       }
 
-      window.__fenixRunWasiFromCshm = async function(wasmSlot, wasmUrl, cowfsSlot, cowfsUrl) {
+      const workerSource = [
+        "const dec = new TextDecoder('utf-8');",
+        "const enc = new TextEncoder();",
+        "self.onmessage = async function(ev) {",
+        "  const msg = ev.data || {};",
+        "  try {",
+        "    const snap = msg.snap || {};",
+        "    const initialFiles = snap.files || {};",
+        "    const files = new Map();",
+        "    for (const [k, v] of Object.entries(initialFiles)) { files.set(k, enc.encode(String(v))); }",
+        "    const writtenSet = new Set();",
+        "    const deletedSet = new Set();",
+        "    const args = Array.isArray(snap.args) ? snap.args.map(String) : ['cartridge.wasm'];",
+        "    let stdoutChunks = [];",
+        "    let stderrChunks = [];",
+        "    let nextFd = 4;",
+        "    const openFds = new Map();",
+        "    let memory = null;",
+        "    let exitCode = 0;",
+        "    function memView() { return new DataView(memory.buffer); }",
+        "    function memBytes() { return new Uint8Array(memory.buffer); }",
+        "    const wasi = {",
+        "      args_sizes_get(argcPtr, argvBufSizePtr) {",
+        "        const dv = memView();",
+        "        let total = 0;",
+        "        for (const a of args) total += enc.encode(a).length + 1;",
+        "        dv.setUint32(argcPtr, args.length, true);",
+        "        dv.setUint32(argvBufSizePtr, total, true);",
+        "        return 0;",
+        "      },",
+        "      args_get(argvPtr, argvBufPtr) {",
+        "        const dv = memView(); const u8 = memBytes(); let bufOff = argvBufPtr;",
+        "        for (let i = 0; i < args.length; i++) {",
+        "          dv.setUint32(argvPtr + i * 4, bufOff, true);",
+        "          const ab = enc.encode(args[i]); u8.set(ab, bufOff); u8[bufOff + ab.length] = 0; bufOff += ab.length + 1;",
+        "        }",
+        "        return 0;",
+        "      },",
+        "      environ_sizes_get(cntPtr, bufPtr) { const dv = memView(); dv.setUint32(cntPtr, 0, true); dv.setUint32(bufPtr, 0, true); return 0; },",
+        "      environ_get() { return 0; },",
+        "      fd_prestat_get(fd, bufPtr) { if (fd !== 3) return 8; const dv = memView(); dv.setUint8(bufPtr, 0); dv.setUint32(bufPtr + 4, 1, true); return 0; },",
+        "      fd_prestat_dir_name(fd, pathPtr, pathLen) { if (fd !== 3) return 8; if (pathLen >= 1) memBytes()[pathPtr] = 0x2e; return 0; },",
+        "      fd_fdstat_get(fd, statPtr) { const dv = memView(); dv.setUint8(statPtr, fd === 3 ? 3 : 4); dv.setUint16(statPtr + 2, 0, true); dv.setBigUint64(statPtr + 8, 0x1fffffffn, true); dv.setBigUint64(statPtr + 16, 0x1fffffffn, true); return 0; },",
+        "      path_open(dirfd, dirflags, pathPtr, pathLen, oflags, rightsBase, rightsInh, fdflags, openedFdPtr) {",
+        "        if (dirfd !== 3) return 8;",
+        "        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');",
+        "        if (!rel || rel.includes('..')) return 28;",
+        "        const creat = (oflags & 1) !== 0; const trunc = (oflags & 8) !== 0;",
+        "        if (!files.has(rel)) { if (!creat) return 44; files.set(rel, new Uint8Array(0)); writtenSet.add(rel); deletedSet.delete(rel); }",
+        "        else if (trunc) { files.set(rel, new Uint8Array(0)); writtenSet.add(rel); }",
+        "        const fd = nextFd++; openFds.set(fd, { path: rel, offset: 0 }); memView().setUint32(openedFdPtr, fd, true); return 0;",
+        "      },",
+        "      fd_read(fd, iovsPtr, iovsLen, nreadPtr) {",
+        "        const h = openFds.get(fd); if (!h) return 8; const src = files.get(h.path) || new Uint8Array(0);",
+        "        const dv = memView(); const u8 = memBytes(); let total = 0;",
+        "        for (let i = 0; i < iovsLen; i++) {",
+        "          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);",
+        "          const take = Math.min(len, Math.max(0, src.length - h.offset));",
+        "          if (take > 0) { u8.set(src.subarray(h.offset, h.offset + take), ptr); h.offset += take; total += take; }",
+        "        }",
+        "        dv.setUint32(nreadPtr, total, true); return 0;",
+        "      },",
+        "      fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {",
+        "        const dv = memView(); const u8 = memBytes(); let total = 0; const parts = [];",
+        "        for (let i = 0; i < iovsLen; i++) {",
+        "          const ptr = dv.getUint32(iovsPtr + i * 8, true); const len = dv.getUint32(iovsPtr + i * 8 + 4, true);",
+        "          parts.push(u8.slice(ptr, ptr + len)); total += len;",
+        "        }",
+        "        const merged = new Uint8Array(total); let pos = 0;",
+        "        for (const p of parts) { merged.set(p, pos); pos += p.length; }",
+        "        if (fd === 1) stdoutChunks.push(merged);",
+        "        else if (fd === 2) stderrChunks.push(merged);",
+        "        else {",
+        "          const h = openFds.get(fd); if (!h) return 8;",
+        "          const cur = files.get(h.path) || new Uint8Array(0); const end = h.offset + merged.length;",
+        "          const next = new Uint8Array(Math.max(cur.length, end)); next.set(cur, 0); next.set(merged, h.offset);",
+        "          h.offset = end; files.set(h.path, next); writtenSet.add(h.path); deletedSet.delete(h.path);",
+        "        }",
+        "        dv.setUint32(nwrittenPtr, total, true); return 0;",
+        "      },",
+        "      fd_close(fd) { openFds.delete(fd); return 0; },",
+        "      path_unlink_file(dirfd, pathPtr, pathLen) {",
+        "        if (dirfd !== 3) return 8;",
+        "        const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\\\.?\\\\/+/, '');",
+        "        if (!files.has(rel)) return 44; files.delete(rel); writtenSet.delete(rel); deletedSet.add(rel); return 0;",
+        "      },",
+        "      clock_time_get(id, prec, outPtr) { memView().setBigUint64(outPtr, BigInt(Date.now()) * 1000000n, true); return 0; },",
+        "      random_get(bufPtr, bufLen) { crypto.getRandomValues(memBytes().subarray(bufPtr, bufPtr + bufLen)); return 0; },",
+        "      proc_exit(code) { exitCode = code >>> 0; throw { __wasiExit: true, code: exitCode }; }",
+        "    };",
+        "    const mod = msg.mod ? msg.mod : await WebAssembly.compile(msg.wasmBytes);",
+        "    const inst = await WebAssembly.instantiate(mod, { wasi_snapshot_preview1: wasi });",
+        "    memory = inst.exports.memory;",
+        "    self.postMessage({ phase: 'init_done' });",
+        "    try { inst.exports._start(); } catch (e) { if (!e || !e.__wasiExit) throw e; }",
+        "    const joinChunks = (arr) => {",
+        "      const len = arr.reduce((a, b) => a + b.length, 0); const out = new Uint8Array(len); let p = 0;",
+        "      for (const c of arr) { out.set(c, p); p += c.length; } return dec.decode(out);",
+        "    };",
+        "    const writes = {};",
+        "    for (const p of writtenSet) { writes[p] = dec.decode(files.get(p) || new Uint8Array(0)); }",
+        "    self.postMessage({ phase: 'done', result: { ok: exitCode === 0, exitCode, stdout: joinChunks(stdoutChunks), stderr: joinChunks(stderrChunks), writes, deletes: Array.from(deletedSet) } });",
+        "  } catch (err) {",
+        "    self.postMessage({ phase: 'done', result: { ok: false, exitCode: 1, stdout: '', stderr: String(err && err.message ? err.message : err), trapKind: 'wasm_trap', writes: {}, deletes: [] } });",
+        "  }",
+        "};"
+      ].join("\\n");
+      const workerBlobUrl = URL.createObjectURL(new Blob([workerSource], { type: "application/javascript" }));
+
+      window.__fenixCancelWorker = function(runId) {
+        const entry = activeWorkers.get(runId);
+        if (!entry) return false;
+        entry.finish({
+          ok: false,
+          exitCode: 130,
+          stdout: "",
+          stderr: "branch_cancelled",
+          trapKind: "branch_cancelled",
+          writes: {},
+          deletes: []
+        });
+        return true;
+      };
+
+      async function getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initBudgetMs) {
+        const hit = moduleCache.get(cacheKey);
+        if (hit) {
+          moduleCache.delete(cacheKey);
+          moduleCache.set(cacheKey, hit);
+          return { mod: hit.mod, wasmBytes: hit.wasmBytes, cacheHit: true };
+        }
+        const wasmBytes = await loadCshmSlot(wasmSlot, wasmUrl);
+        let timer = null;
+        const mod = await Promise.race([
+          WebAssembly.compile(wasmBytes),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("init_budget_exceeded")), Math.max(1, initBudgetMs));
+          })
+        ]).finally(() => { if (timer) clearTimeout(timer); });
+        const copy = new Uint8Array(wasmBytes);
+        if (moduleCache.size >= MAX_MODULE_CACHE) {
+          const oldest = moduleCache.keys().next().value;
+          if (oldest !== undefined) moduleCache.delete(oldest);
+        }
+        moduleCache.set(cacheKey, { mod, wasmBytes: copy });
+        return { mod, wasmBytes: copy, cacheHit: false };
+      }
+
+      window.__fenixRunWasiFromCshm = async function(runId, releaseDigest, engineAbi, wasmSlot, wasmUrl, cowfsSlot, cowfsUrl, initSliceMs, callSliceMs) {
+        const initMs = Math.max(1, Number(initSliceMs) || 2000);
+        const callMs = Math.max(1, Number(callSliceMs) || 5000);
+        const initDeadline = performance.now() + initMs;
         try {
-          const [wasmBytes, cowfsBytes] = await Promise.all([
-            loadCshmSlot(wasmSlot, wasmUrl),
+          const cacheKey = String(releaseDigest || wasmSlot) + ":" + String(engineAbi || "fenix-wasi-webkit-v1");
+          const [{ mod, wasmBytes, cacheHit }, cowfsBytes] = await Promise.all([
+            getOrCompileCachedModule(cacheKey, wasmSlot, wasmUrl, initMs),
             loadCshmSlot(cowfsSlot, cowfsUrl)
           ]);
           const snap = JSON.parse(dec.decode(cowfsBytes));
-          const initialFiles = snap.files || {};
-          const files = new Map();
-          for (const [k, v] of Object.entries(initialFiles)) {
-            files.set(k, enc.encode(String(v)));
-          }
-          const writtenSet = new Set();
-          const deletedSet = new Set();
-          const args = Array.isArray(snap.args) ? snap.args.map(String) : ["cartridge.wasm"];
+          const remInitMs = Math.max(1, Math.ceil(initDeadline - performance.now()));
 
-          let stdoutChunks = [];
-          let stderrChunks = [];
-          let nextFd = 4;
-          const openFds = new Map();
-          let memory = null;
-          let exitCode = 0;
+          return await new Promise((resolve) => {
+            let settled = false;
+            let initTimer = null;
+            let callTimer = null;
+            const worker = new Worker(workerBlobUrl);
 
-          function memView() { return new DataView(memory.buffer); }
-          function memBytes() { return new Uint8Array(memory.buffer); }
-
-          const wasi = {
-            args_sizes_get(argcPtr, argvBufSizePtr) {
-              const dv = memView();
-              let total = 0;
-              for (const a of args) total += enc.encode(a).length + 1;
-              dv.setUint32(argcPtr, args.length, true);
-              dv.setUint32(argvBufSizePtr, total, true);
-              return 0;
-            },
-            args_get(argvPtr, argvBufPtr) {
-              const dv = memView();
-              const u8 = memBytes();
-              let bufOff = argvBufPtr;
-              for (let i = 0; i < args.length; i++) {
-                dv.setUint32(argvPtr + i * 4, bufOff, true);
-                const ab = enc.encode(args[i]);
-                u8.set(ab, bufOff);
-                u8[bufOff + ab.length] = 0;
-                bufOff += ab.length + 1;
-              }
-              return 0;
-            },
-            environ_sizes_get(cntPtr, bufPtr) {
-              const dv = memView();
-              dv.setUint32(cntPtr, 0, true);
-              dv.setUint32(bufPtr, 0, true);
-              return 0;
-            },
-            environ_get() { return 0; },
-            fd_prestat_get(fd, bufPtr) {
-              if (fd !== 3) return 8; // EBADF
-              const dv = memView();
-              dv.setUint8(bufPtr, 0); // PREOPENTYPE_DIR
-              dv.setUint32(bufPtr + 4, 1, true); // "."
-              return 0;
-            },
-            fd_prestat_dir_name(fd, pathPtr, pathLen) {
-              if (fd !== 3) return 8;
-              if (pathLen >= 1) memBytes()[pathPtr] = 0x2e;
-              return 0;
-            },
-            fd_fdstat_get(fd, statPtr) {
-              const dv = memView();
-              dv.setUint8(statPtr, fd === 3 ? 3 : 4);
-              dv.setUint16(statPtr + 2, 0, true);
-              dv.setBigUint64(statPtr + 8, 0x1fffffffn, true);
-              dv.setBigUint64(statPtr + 16, 0x1fffffffn, true);
-              return 0;
-            },
-            path_open(dirfd, dirflags, pathPtr, pathLen, oflags, rightsBase, rightsInh, fdflags, openedFdPtr) {
-              if (dirfd !== 3) return 8;
-              const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\.?\\/+/, "");
-              if (!rel || rel.includes("..")) return 28; // EINVAL
-              const creat = (oflags & 1) !== 0;
-              const trunc = (oflags & 8) !== 0;
-              if (!files.has(rel)) {
-                if (!creat) return 44; // ENOENT
-                files.set(rel, new Uint8Array(0));
-                writtenSet.add(rel);
-                deletedSet.delete(rel);
-              } else if (trunc) {
-                files.set(rel, new Uint8Array(0));
-                writtenSet.add(rel);
-              }
-              const fd = nextFd++;
-              openFds.set(fd, { path: rel, offset: 0 });
-              memView().setUint32(openedFdPtr, fd, true);
-              return 0;
-            },
-            fd_read(fd, iovsPtr, iovsLen, nreadPtr) {
-              const h = openFds.get(fd);
-              if (!h) return 8;
-              const src = files.get(h.path) || new Uint8Array(0);
-              const dv = memView();
-              const u8 = memBytes();
-              let total = 0;
-              for (let i = 0; i < iovsLen; i++) {
-                const ptr = dv.getUint32(iovsPtr + i * 8, true);
-                const len = dv.getUint32(iovsPtr + i * 8 + 4, true);
-                const avail = Math.max(0, src.length - h.offset);
-                const take = Math.min(len, avail);
-                if (take > 0) {
-                  u8.set(src.subarray(h.offset, h.offset + take), ptr);
-                  h.offset += take;
-                  total += take;
-                }
-              }
-              dv.setUint32(nreadPtr, total, true);
-              return 0;
-            },
-            fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {
-              const dv = memView();
-              const u8 = memBytes();
-              let total = 0;
-              const parts = [];
-              for (let i = 0; i < iovsLen; i++) {
-                const ptr = dv.getUint32(iovsPtr + i * 8, true);
-                const len = dv.getUint32(iovsPtr + i * 8 + 4, true);
-                const slice = u8.slice(ptr, ptr + len);
-                parts.push(slice);
-                total += len;
-              }
-              const merged = new Uint8Array(total);
-              let pos = 0;
-              for (const p of parts) { merged.set(p, pos); pos += p.length; }
-              if (fd === 1) {
-                stdoutChunks.push(merged);
-              } else if (fd === 2) {
-                stderrChunks.push(merged);
-              } else {
-                const h = openFds.get(fd);
-                if (!h) return 8;
-                const cur = files.get(h.path) || new Uint8Array(0);
-                const end = h.offset + merged.length;
-                const next = new Uint8Array(Math.max(cur.length, end));
-                next.set(cur, 0);
-                next.set(merged, h.offset);
-                h.offset = end;
-                files.set(h.path, next);
-                writtenSet.add(h.path);
-                deletedSet.delete(h.path);
-              }
-              dv.setUint32(nwrittenPtr, total, true);
-              return 0;
-            },
-            fd_close(fd) {
-              openFds.delete(fd);
-              return 0;
-            },
-            path_unlink_file(dirfd, pathPtr, pathLen) {
-              if (dirfd !== 3) return 8;
-              const rel = dec.decode(memBytes().subarray(pathPtr, pathPtr + pathLen)).replace(/^\\.?\\/+/, "");
-              if (!files.has(rel)) return 44;
-              files.delete(rel);
-              writtenSet.delete(rel);
-              deletedSet.add(rel);
-              return 0;
-            },
-            clock_time_get(id, prec, outPtr) {
-              memView().setBigUint64(outPtr, BigInt(Date.now()) * 1000000n, true);
-              return 0;
-            },
-            random_get(bufPtr, bufLen) {
-              crypto.getRandomValues(memBytes().subarray(bufPtr, bufPtr + bufLen));
-              return 0;
-            },
-            proc_exit(code) {
-              exitCode = code >>> 0;
-              throw { __wasiExit: true, code: exitCode };
+            function finish(res) {
+              if (settled) return;
+              settled = true;
+              if (initTimer) clearTimeout(initTimer);
+              if (callTimer) clearTimeout(callTimer);
+              activeWorkers.delete(runId);
+              try { worker.terminate(); } catch (_) {}
+              resolve(Object.assign({}, res, { cacheHit }));
             }
-          };
 
-          const mod = await WebAssembly.compile(wasmBytes);
-          const inst = await WebAssembly.instantiate(mod, { wasi_snapshot_preview1: wasi });
-          memory = inst.exports.memory;
-          try {
-            inst.exports._start();
-          } catch (e) {
-            if (!e || !e.__wasiExit) throw e;
-          }
+            activeWorkers.set(runId, { worker, finish });
 
-          const joinChunks = (arr) => {
-            const len = arr.reduce((a, b) => a + b.length, 0);
-            const out = new Uint8Array(len);
-            let p = 0;
-            for (const c of arr) { out.set(c, p); p += c.length; }
-            return dec.decode(out);
-          };
+            initTimer = setTimeout(() => {
+              finish({
+                ok: false,
+                exitCode: 124,
+                stdout: "",
+                stderr: "init_budget_exceeded",
+                trapKind: "init_budget_exceeded",
+                writes: {},
+                deletes: []
+              });
+            }, remInitMs);
 
-          const writes = {};
-          for (const p of writtenSet) {
-            writes[p] = dec.decode(files.get(p) || new Uint8Array(0));
-          }
-          return {
-            ok: exitCode === 0,
-            exitCode,
-            stdout: joinChunks(stdoutChunks),
-            stderr: joinChunks(stderrChunks),
-            writes,
-            deletes: Array.from(deletedSet)
-          };
+            worker.onmessage = function(ev) {
+              const data = ev.data || {};
+              if (data.phase === "init_done") {
+                if (initTimer) { clearTimeout(initTimer); initTimer = null; }
+                callTimer = setTimeout(() => {
+                  finish({
+                    ok: false,
+                    exitCode: 124,
+                    stdout: "",
+                    stderr: "call_budget_exceeded",
+                    trapKind: "call_budget_exceeded",
+                    writes: {},
+                    deletes: []
+                  });
+                }, callMs);
+                return;
+              }
+              if (data.phase === "done" && data.result) {
+                finish(data.result);
+              }
+            };
+
+            worker.onerror = function(err) {
+              finish({
+                ok: false,
+                exitCode: 1,
+                stdout: "",
+                stderr: String(err && err.message ? err.message : "worker_error"),
+                trapKind: "wasm_trap",
+                writes: {},
+                deletes: []
+              });
+            };
+
+            try {
+              worker.postMessage({ mod, snap });
+            } catch (_) {
+              worker.postMessage({ wasmBytes, snap });
+            }
+          });
         } catch (err) {
+          const msg = String(err && err.message ? err.message : err);
+          const isInitTimeout = msg.includes("init_budget_exceeded");
           return {
             ok: false,
-            exitCode: 1,
+            exitCode: isInitTimeout ? 124 : 1,
             stdout: "",
-            stderr: String(err && err.message ? err.message : err),
-            trapKind: "wasm_trap",
+            stderr: msg,
+            trapKind: isInitTimeout ? "init_budget_exceeded" : "wasm_trap",
             writes: {},
             deletes: []
           };

@@ -91,8 +91,6 @@ export function createZealotPrmBranchScorer(
       return deterministicBase
     }
 
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
     try {
       const fn = doFetch ?? globalThis.fetch
       const res = await fn(`${endpoint}/v1/prm/score`, {
@@ -106,7 +104,7 @@ export function createZealotPrmBranchScorer(
           patch: diff.patch.slice(0, 4096),
           execTrace: verification.note ?? verification.receipt?.trap_kind ?? "ok"
         }),
-        signal: ctrl.signal
+        signal: AbortSignal.timeout(Math.max(1, timeoutMs))
       })
       if (!res.ok) return deterministicBase
       const data = (await res.json()) as { readonly score?: unknown }
@@ -115,8 +113,6 @@ export function createZealotPrmBranchScorer(
         : deterministicBase
     } catch {
       return deterministicBase
-    } finally {
-      clearTimeout(timer)
     }
   }
 }
@@ -185,38 +181,34 @@ export async function runSpeculativeFenixBranches(
       candidates.map(async (c, i): Promise<SpeculativeBranchEvaluation> => {
         const branchId = forkedIds[i]!
         const ctrl = branchControllers[i]!
-        const timer =
+        const branchSignal =
           input.branchDeadlineMs && input.branchDeadlineMs > 0
-            ? setTimeout(() => ctrl.abort(), input.branchDeadlineMs)
-            : undefined
+            ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(input.branchDeadlineMs)])
+            : ctrl.signal
+        const diff = workspace.diffBranch(branchId)
+        const overlaySha256 = workspace.overlaySha256(branchId)
+        let verification: SpeculativeBranchVerification
         try {
-          const diff = workspace.diffBranch(branchId)
-          const overlaySha256 = workspace.overlaySha256(branchId)
-          let verification: SpeculativeBranchVerification
-          try {
-            verification = await verifier(workspace, branchId, c, ctrl.signal)
-          } catch (verErr) {
-            verification = {
-              passed: false,
-              note: ctrl.signal.aborted
-                ? "branch_cancelled"
-                : verErr instanceof Error
-                  ? verErr.message
-                  : String(verErr)
-            }
+          verification = await verifier(workspace, branchId, c, branchSignal)
+        } catch (verErr) {
+          verification = {
+            passed: false,
+            note: branchSignal.aborted
+              ? "branch_cancelled"
+              : verErr instanceof Error
+                ? verErr.message
+                : String(verErr)
           }
-          const rawScore = await prmScoreFn({ branchId, candidate: c, diff, verification })
-          const prmScore = Number.isFinite(rawScore) ? rawScore : -Infinity
-          return {
-            branchId,
-            candidateId: c.id,
-            overlaySha256,
-            diff,
-            verification,
-            prmScore
-          }
-        } finally {
-          if (timer !== undefined) clearTimeout(timer)
+        }
+        const rawScore = await prmScoreFn({ branchId, candidate: c, diff, verification })
+        const prmScore = Number.isFinite(rawScore) ? rawScore : -Infinity
+        return {
+          branchId,
+          candidateId: c.id,
+          overlaySha256,
+          diff,
+          verification,
+          prmScore
         }
       })
     )

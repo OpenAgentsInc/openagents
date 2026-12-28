@@ -3,13 +3,15 @@
  * Unified `"PSB1"` Continuation Snapshot, and Pure Effect v4 `PMU1` 2-Strike OTA Supervisor (`#15054`, `#15081`).
  */
 import {
+  PSIONIC_MOBILE_PERSONAL_CAPABILITIES,
   PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
   type MobileOtaApplyResult,
   type MobileOtaStageResult,
-  type MobileOtaStatus
+  type MobileOtaStatus,
+  type MobilePersonalCapability
 } from "@openagentsinc/shared/mobile-bridge.ts"
 import { sha256Hex, utf8Encode } from "@openagentsinc/shared/sha256.ts"
 import { Context, Effect, Schema, Semaphore } from "effect"
@@ -72,6 +74,17 @@ const CONTROL_RPC_SET: ReadonlySet<string> = new Set<string>(COALESCE_CONTROL_RP
 
 export function isAdmittedCoalesceRpcMethod(method: string): method is CoalesceControlRpcMethod {
   return CONTROL_RPC_SET.has(method)
+}
+
+export const COALESCE_PERSONAL_CAPABILITIES = PSIONIC_MOBILE_PERSONAL_CAPABILITIES
+export type CoalescePersonalCapability = MobilePersonalCapability
+
+const PERSONAL_CAPABILITY_SET: ReadonlySet<string> = new Set<string>(COALESCE_PERSONAL_CAPABILITIES)
+
+export function isAdmittedPersonalCapability(
+  capability: string
+): capability is CoalescePersonalCapability {
+  return PERSONAL_CAPABILITY_SET.has(capability)
 }
 
 export const CoalesceControlErrorCode = Schema.Literals([

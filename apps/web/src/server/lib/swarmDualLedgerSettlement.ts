@@ -614,18 +614,20 @@ export const makeSwarmDualLedgerSettler = (
           const nowMs = yield* Clock.currentTimeMillis
           const debitKey = swarmBuyerDebitKey(receiptId)
 
-          // Verify buyer has sufficient USD credit balance before debiting when enforced
+          // Verify buyer has sufficient spendable USD credit balance before debiting when enforced
           const buyerBefore = yield* creditLedger.getAccountSummary(buyerAccountId, nowMs)
+          const availableBeforeMicros =
+            buyerBefore.spendableUsdMicros ?? buyerBefore.balanceUsdMicros
           if (
             creditLedger.enforceBalance &&
             plan.effectiveBuyerDebitMicros > 0 &&
-            buyerBefore.balanceUsdMicros < plan.effectiveBuyerDebitMicros
+            availableBeforeMicros < plan.effectiveBuyerDebitMicros
           ) {
             return yield* Effect.fail(
               new SwarmDualLedgerSettlementError({
                 code: "insufficient_credits",
                 status: 402,
-                message: `Insufficient USD credit balance (${formatUsdCredits(buyerBefore.balanceUsdMicros)}) for swarm turn settlement (${formatUsdCredits(plan.effectiveBuyerDebitMicros)}).`
+                message: `Insufficient USD credit balance (${formatUsdCredits(availableBeforeMicros)}) for swarm turn settlement (${formatUsdCredits(plan.effectiveBuyerDebitMicros)}).`
               })
             )
           }
@@ -652,11 +654,19 @@ export const makeSwarmDualLedgerSettler = (
               cachedTokens: input.cachedTokens
             })
             if (!debitRes.ok) {
+              const isCreditGateFailure =
+                debitRes.status === 402 ||
+                (typeof debitRes.code === "string" &&
+                  /(?:insufficient|paused|payment_required|spend_cap|overflow)/i.test(debitRes.code))
               return yield* Effect.fail(
                 new SwarmDualLedgerSettlementError({
-                  code: "ledger_unavailable",
-                  status: 503,
-                  message: "Failed to debit buyer USD credits for swarm settlement."
+                  code: isCreditGateFailure ? "insufficient_credits" : "ledger_unavailable",
+                  status: isCreditGateFailure ? 402 : (debitRes.status ?? 503),
+                  message:
+                    debitRes.message ??
+                    (isCreditGateFailure
+                      ? "Insufficient spendable USD credits for swarm settlement."
+                      : "Failed to debit buyer USD credits for swarm settlement.")
                 })
               )
             }

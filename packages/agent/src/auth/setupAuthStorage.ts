@@ -21,9 +21,12 @@ import {
   type SetupRuntimeCheckResponse
 } from "../protocol/setupAuthSchemas.ts"
 import {
+  CustomProviderConfig,
+  CustomProvidersFile,
   normalizeProviderId,
   readCustomProviders
 } from "../psionic-engine/providers/customProviderRegistry.ts"
+import { scrubWireSecretsAndMnemonics } from "./bip39Scrub.ts"
 import {
   AuthMeJson,
   REFRESH_LEAD_MS,
@@ -115,23 +118,11 @@ const ByokVaultFile = Schema.Struct({
 })
 const ByokVaultFileJson = Schema.fromJsonString(ByokVaultFile)
 
-const SECRET_TOKEN_RE =
-  /\b(?:oa_at_[A-Za-z0-9._-]+|oa_rt_[A-Za-z0-9._-]+|oa_live_[A-Za-z0-9._-]+|oadc_[A-Za-z0-9._-]+|sk-ant-[A-Za-z0-9._-]+|sk-[A-Za-z0-9._-]{10,}|fw_[A-Za-z0-9._-]{8,})\b/g
-
 export function scrubAuthSecrets(
   input: string,
   explicitSecrets: ReadonlyArray<string | undefined> = []
 ): string {
-  let out = input
-  for (const secret of explicitSecrets) {
-    const trimmed = secret?.trim()
-    if (trimmed && trimmed.length >= 4) {
-      out = out.replaceAll(trimmed, "[REDACTED]")
-    }
-  }
-  out = out.replace(SECRET_TOKEN_RE, "[REDACTED]")
-  out = out.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
-  return out
+  return scrubWireSecretsAndMnemonics(input, explicitSecrets)
 }
 
 export function resolvePreferencesPath(homeDir: string): string {
@@ -210,6 +201,69 @@ export function writeByokVaultMap(
       )
     }
   }
+}
+
+export function upsertCustomProviderSecureSync(
+  input: CustomProviderConfig,
+  homeDir: string = os.homedir()
+): void {
+  const normalizedId = normalizeProviderId(input.id)
+  if (normalizedId.length === 0) {
+    throw new Error("Provider id must contain at least one alphanumeric character.")
+  }
+  const normalizedBaseUrl = input.baseUrl.trim().replace(/\/+$/, "")
+  if (!/^https?:\/\//i.test(normalizedBaseUrl)) {
+    throw new Error(
+      `Provider baseUrl must start with http:// or https:// (got '${input.baseUrl}').`
+    )
+  }
+  const normalized = Schema.decodeSync(CustomProviderConfig)({
+    ...input,
+    id: normalizedId,
+    baseUrl: normalizedBaseUrl,
+    ...(input.apiKey !== undefined ? { apiKey: input.apiKey.trim() } : {})
+  })
+  const existing = readCustomProviders(homeDir)
+  const next: Array<CustomProviderConfig> = []
+  let replaced = false
+  for (const item of existing) {
+    if (normalizeProviderId(item.id) === normalizedId) {
+      next.push(normalized)
+      replaced = true
+    } else {
+      next.push(item)
+    }
+  }
+  if (!replaced) {
+    next.push(normalized)
+  }
+  const payload = Schema.decodeSync(CustomProvidersFile)({
+    version: 1,
+    providers: next
+  })
+  atomicWriteSecretFileSync(
+    resolveProvidersFilePath(homeDir),
+    `${JSON.stringify(payload, null, 2)}\n`
+  )
+}
+
+export function removeCustomProviderSecureSync(
+  providerId: string,
+  homeDir: string = os.homedir()
+): boolean {
+  const normalizedId = normalizeProviderId(providerId)
+  const existing = readCustomProviders(homeDir)
+  const filtered = existing.filter((p) => normalizeProviderId(p.id) !== normalizedId)
+  if (filtered.length === existing.length) return false
+  const payload = Schema.decodeSync(CustomProvidersFile)({
+    version: 1,
+    providers: filtered
+  })
+  atomicWriteSecretFileSync(
+    resolveProvidersFilePath(homeDir),
+    `${JSON.stringify(payload, null, 2)}\n`
+  )
+  return true
 }
 
 export function isCloudProviderAlias(provider: string | null | undefined): boolean {

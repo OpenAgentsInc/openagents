@@ -1,8 +1,20 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — self-contained Effect v4 plugin & runtime contract replacing external @opencode/* packages, #14815 & PLG-03 #14930 Tier-2 modWorker bridge)
+import nodeCrypto from "node:crypto"
 import { Data, Effect, Schema, type Scope, type Stream } from "effect"
+import {
+  makeDefaultZeroSpendGrant,
+  type PluginGrantRecord
+} from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  buildTier2ModWorkerFenixSpec,
+  withScopedFenixPluginCallEffect,
+  type FenixPluginCallContext,
+  type FenixWasiDualBudgets
+} from "../fenix/pluginUnification.ts"
 import type { ModWorkerSupervisor } from "../plugin/modWorker.ts"
 import { scrubHostPathsForGuest, type OpaqueHandleTable } from "../plugin/opaqueHandles.ts"
 import type { RollbackToolRegistry } from "../plugin/rollbackRegistry.ts"
+import type { LastHopCredentialProxyHandle } from "../sandbox/lastHopCredentialProxy.ts"
 import {
   createPostApprovalImmutableToolEvent,
   unwrapPostApprovalProxy,
@@ -933,11 +945,17 @@ export interface BridgeSandboxedModPluginOptions {
   readonly modWorker: ModWorkerSupervisor
   readonly rollbackRegistry?: RollbackToolRegistry | undefined
   readonly getInvocationHandles?: ((callID: string) => OpaqueHandleTable | undefined) | undefined
+  readonly grant?: PluginGrantRecord | undefined
+  readonly releaseDigest?: string | undefined
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
+  readonly fenixBudgets?: FenixWasiDualBudgets | undefined
+  readonly httpFetchImpl?: typeof fetch | undefined
+  readonly onFenixCallContext?: ((ctx: FenixPluginCallContext) => void) | undefined
 }
 
 /**
  * Bridges an out-of-thread Tier-2 `sandboxed-mod` (`modWorker`) into a host `Plugin.Plugin`
- * without granting Tier-3 host service or memory authority (`SPEC.md` §2.4).
+ * without granting Tier-3 host service or memory authority (`SPEC.md` §2.4, `#15125` FenixNS).
  */
 export function bridgeSandboxedModToPlugin(
   options: BridgeSandboxedModPluginOptions
@@ -952,6 +970,46 @@ export function bridgeSandboxedModToPlugin(
             pluginId: options.pluginId,
             attemptedSurface: "activate",
             message: `Refused to activate Tier-2 mod '${options.pluginId}' because quarantineState is '${options.quarantineStatus}'.`
+          })
+        }
+
+        const defaultGrantPluginId = options.pluginId.includes("/")
+          ? options.pluginId
+          : `${options.namespace.trim().toLowerCase() || "mod"}/${options.pluginId}`
+        const defaultReleaseDigest =
+          options.releaseDigest && /^[0-9a-f]{64}$/.test(options.releaseDigest) && !/^0+$/.test(options.releaseDigest)
+            ? options.releaseDigest
+            : nodeCrypto.createHash("sha256").update(options.code, "utf8").digest("hex")
+
+        const effectiveGrant: PluginGrantRecord =
+          options.grant ??
+          makeDefaultZeroSpendGrant({
+            pluginId: defaultGrantPluginId,
+            releaseDigest: defaultReleaseDigest,
+            grantedAtMs: 0
+          })
+
+        const fenixSpec = yield* Effect.try({
+          try: () =>
+            buildTier2ModWorkerFenixSpec({
+              grant: effectiveGrant,
+              proxyHandle: options.proxyHandle,
+              budgets: options.fenixBudgets
+            }),
+          catch: (err) =>
+            new SandboxedModAuthorityError({
+              code: "namespace_boundary_violation",
+              pluginId: options.pluginId,
+              attemptedSurface: "fenix_spec",
+              message: err instanceof Error ? err.message : String(err)
+            })
+        })
+        if (fenixSpec.rejectedScopes.length > 0) {
+          return yield* new SandboxedModAuthorityError({
+            code: "namespace_boundary_violation",
+            pluginId: options.pluginId,
+            attemptedSurface: "fenix_scopes",
+            message: `Rejected unsafe FenixNS scopes on '${options.pluginId}': ${fenixSpec.rejectedScopes.join(", ")}`
           })
         }
 
@@ -981,37 +1039,55 @@ export function bridgeSandboxedModToPlugin(
                   })
           })
 
+          const invokeUnderScopedFenix = (
+            input: unknown,
+            callId?: string
+          ) => {
+            const explicitHandles = callId ? options.getInvocationHandles?.(callId) : undefined
+            return withScopedFenixPluginCallEffect(
+              {
+                workspaceRoot: hostCtx.cwd,
+                grant: effectiveGrant,
+                ...(callId !== undefined ? { sessionId: callId } : {}),
+                proxyHandle: options.proxyHandle,
+                ...(options.httpFetchImpl !== undefined
+                  ? { httpFetchImpl: options.httpFetchImpl }
+                  : {})
+              },
+              (fenixCtx) => {
+                options.onFenixCallContext?.(fenixCtx)
+                return options.modWorker.invokeModToolEffect({
+                  pluginId: options.pluginId,
+                  toolName: modTool.name,
+                  args: input,
+                  handles: explicitHandles ?? fenixCtx.handles
+                })
+              }
+            )
+          }
+
           const executeToolEffect = (
             input: unknown,
             callId?: string
-          ): Effect.Effect<Tool.Result, Tool.Error> => {
-            const handles = callId ? options.getInvocationHandles?.(callId) : undefined
-            return options.modWorker
-              .invokeModToolEffect({
-                pluginId: options.pluginId,
-                toolName: modTool.name,
-                args: input,
-                ...(handles ? { handles } : {})
-              })
-              .pipe(
-                Effect.map((out): Tool.Result => ({
-                  content: [
-                    {
-                      type: "text" as const,
-                      text: typeof out === "string" ? out : (JSON.stringify(out) ?? "null")
-                    }
-                  ],
-                  output: out
-                })),
-                Effect.mapError(
-                  (err) =>
-                    new Tool.Error({
-                      message: `[${err._tag}] ${err.message}`,
-                      error: err
-                    })
-                )
+          ): Effect.Effect<Tool.Result, Tool.Error> =>
+            invokeUnderScopedFenix(input, callId).pipe(
+              Effect.map((out): Tool.Result => ({
+                content: [
+                  {
+                    type: "text" as const,
+                    text: typeof out === "string" ? out : (JSON.stringify(out) ?? "null")
+                  }
+                ],
+                output: out
+              })),
+              Effect.mapError(
+                (err) =>
+                  new Tool.Error({
+                    message: `[${err._tag}] ${err.message}`,
+                    error: err
+                  })
               )
-          }
+            )
 
           yield* modCtx.tool.register({
             name: clamped.shortName,
@@ -1025,12 +1101,7 @@ export function bridgeSandboxedModToPlugin(
               namespace: options.namespace.trim().toLowerCase(),
               toolKey: clamped.qualifiedName,
               readOnly: false,
-              execute: (args) =>
-                options.modWorker.invokeModToolEffect({
-                  pluginId: options.pluginId,
-                  toolName: modTool.name,
-                  args
-                }),
+              execute: (args) => invokeUnderScopedFenix(args),
               ...(modTool.hasCompensate
                 ? {
                     compensate: (args, forwardResult, compCtx) =>

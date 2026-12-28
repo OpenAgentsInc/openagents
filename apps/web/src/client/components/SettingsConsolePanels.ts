@@ -5,6 +5,13 @@ import {
   type BillingAddress
 } from "@openagentsinc/shared/billing.ts"
 import {
+  SUBSCRIPTION_PLANS,
+  SubscriptionPlanIdSchema,
+  isRecurringSubscriptionTier,
+  type SubscriptionPlanId
+} from "@openagentsinc/shared/credits.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import {
   ConsoleApiKeysPanel,
   ConsoleBillingPanel,
   ConsoleMembersPanel,
@@ -15,8 +22,8 @@ import {
   ConsoleWorkspacesPanel,
   selectUsageSeriesForPeriod
 } from "@openagentsinc/ui"
-import { Stream } from "effect"
-import { Subscription } from "effect/ui"
+import { Effect, Schema, Stream } from "effect"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   AcceptInvitationCmd,
@@ -52,6 +59,9 @@ const readTopUpNoticeFromWindow = (): string | null => {
   if (typeof window === "undefined") return null
   try {
     const params = new URLSearchParams(window.location.search)
+    const subStatus = params.get("subscription")
+    if (subStatus === "success") return "Subscription active."
+    if (subStatus === "cancelled") return "Cancelled."
     const status = params.get("topup")
     if (status === "success") return "Credits added."
     if (status === "cancelled") return "Cancelled."
@@ -61,6 +71,351 @@ const readTopUpNoticeFromWindow = (): string | null => {
     return null
   }
 }
+
+const readRequestedPlanFromWindow = (): SubscriptionPlanId | null => {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = new URLSearchParams(window.location.search).get("plan")?.trim().toLowerCase()
+    if (raw === "plus" || raw === "super" || raw === "ultra") return raw
+    return null
+  } catch {
+    return null
+  }
+}
+
+const BillingSubscriptionModel = Schema.Struct({
+  planSelectorOpen: Schema.Boolean,
+  selectingPlanBusy: Schema.Boolean,
+  memberCapOpen: Schema.Boolean,
+  memberCapDraft: Schema.String,
+  savingMemberCap: Schema.Boolean,
+  localKeepGoingOverride: Schema.NullOr(Schema.Boolean),
+  localMemberCapMicrosOverride: Schema.NullOr(Schema.Number),
+  localNotice: Schema.NullOr(Schema.String),
+  localError: Schema.NullOr(Schema.String)
+})
+
+const BillingSubscriptionMsg = UiSchema.TaggedEnum({
+  ToggledPlanSelector: { open: Schema.Boolean },
+  SelectedPlan: { planId: SubscriptionPlanIdSchema },
+  ToggledKeepGoing: { enabled: Schema.Boolean },
+  ToggledMemberCap: { open: Schema.Boolean },
+  ChangedMemberCapDraft: { value: Schema.String },
+  SavedMemberCap: {},
+  SettledSubMutation: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  ForwardedParent: { tag: Schema.String, payload: Schema.Unknown }
+})
+type BillingSubscriptionMsg = typeof BillingSubscriptionMsg.Type
+
+const BillingSubscriptionEmit = UiSchema.TaggedEnum({
+  ParentMsg: { msg: SettingsConsoleMessage }
+})
+
+const StartSubscriptionCheckoutCmd = Command.make(
+  "settings/start-subscription-checkout",
+  {
+    args: { planId: SubscriptionPlanIdSchema, teamId: Schema.NullOr(Schema.String) },
+    mode: "switch"
+  },
+  ({ planId, teamId }) =>
+    Effect.promise<BillingSubscriptionMsg>(async () => {
+      try {
+        const res = await defaultApiHttpBoundary.fetch("/api/billing/subscription/checkout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            planId,
+            ...(teamId ? { teamId } : {})
+          }),
+          timeoutMs: 15_000
+        })
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (!res.ok) {
+          return BillingSubscriptionMsg.SettledSubMutation({
+            ok: false,
+            notice: null,
+            error: typeof data["error"] === "string" ? data["error"] : `Checkout failed (${res.status}).`
+          })
+        }
+        const url = typeof data["checkoutUrl"] === "string" ? data["checkoutUrl"] : null
+        if (url && typeof window !== "undefined") {
+          window.location.assign(url)
+        }
+        return BillingSubscriptionMsg.SettledSubMutation({
+          ok: true,
+          notice: "Redirecting to checkout.",
+          error: null
+        })
+      } catch (err) {
+        return BillingSubscriptionMsg.SettledSubMutation({
+          ok: false,
+          notice: null,
+          error: err instanceof Error ? err.message : "Checkout failed."
+        })
+      }
+    })
+)
+
+const PatchSubscriptionSettingsCmd = Command.make(
+  "settings/patch-subscription-settings",
+  {
+    args: {
+      teamId: Schema.NullOr(Schema.String),
+      planId: Schema.optional(SubscriptionPlanIdSchema),
+      keepGoingOnCredits: Schema.optional(Schema.Boolean),
+      memberSpendCapUsd: Schema.optional(Schema.NullOr(Schema.Number))
+    },
+    mode: "switch"
+  },
+  (payload) =>
+    Effect.promise<BillingSubscriptionMsg>(async () => {
+      try {
+        const res = await defaultApiHttpBoundary.fetch("/api/billing/subscription", {
+          method: "PATCH",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+          timeoutMs: 12_000
+        })
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (!res.ok) {
+          return BillingSubscriptionMsg.SettledSubMutation({
+            ok: false,
+            notice: null,
+            error: typeof data["error"] === "string" ? data["error"] : `Update failed (${res.status}).`
+          })
+        }
+        return BillingSubscriptionMsg.SettledSubMutation({
+          ok: true,
+          notice: "Saved.",
+          error: null
+        })
+      } catch (err) {
+        return BillingSubscriptionMsg.SettledSubMutation({
+          ok: false,
+          notice: null,
+          error: err instanceof Error ? err.message : "Update failed."
+        })
+      }
+    })
+)
+
+const BillingSubscriptionSection = Html.component({
+  name: "BillingSubscriptionSection",
+  props: Schema.Struct({
+    activeTeamId: Schema.NullOr(Schema.String),
+    email: Schema.String,
+    balanceUsdMicros: Schema.Number,
+    monthSpendUsdMicros: Schema.Number,
+    effectiveBalanceMicros: Schema.Number,
+    effectivePlanLabel: Schema.String,
+    effectiveBillingModel: Schema.String,
+    parentModel: SettingsConsoleModel
+  }),
+  model: BillingSubscriptionModel,
+  message: BillingSubscriptionMsg,
+  events: BillingSubscriptionEmit,
+  restore: false
+}).make({
+  init: ({ props }) => {
+    const capMicros = props.parentModel.profile?.memberSpendCapUsdMicros ?? null
+    return {
+      planSelectorOpen: readRequestedPlanFromWindow() !== null,
+      selectingPlanBusy: false,
+      memberCapOpen: false,
+      memberCapDraft: capMicros !== null && capMicros > 0 ? String(Math.round(capMicros / 1_000_000)) : "",
+      savingMemberCap: false,
+      localKeepGoingOverride: null,
+      localMemberCapMicrosOverride: null,
+      localNotice: null,
+      localError: null
+    }
+  },
+  update: {
+    ToggledPlanSelector: ($, { open }) => $.evolve({ planSelectorOpen: open }),
+    SelectedPlan: ($, { planId }) => {
+      if (planId === "enterprise") {
+        if (typeof window !== "undefined") window.location.assign("/contact?topic=enterprise")
+        return $.evolve({ planSelectorOpen: false })
+      }
+      if (planId === "payg") {
+        return $.evolve({ planSelectorOpen: false }).emit(
+          BillingSubscriptionEmit.ParentMsg({ msg: SettingsConsoleMessage.ToggledAddFunds({ open: true }) })
+        )
+      }
+      if (isRecurringSubscriptionTier(planId)) {
+        return $.evolve({ selectingPlanBusy: true, localError: null }).run(
+          StartSubscriptionCheckoutCmd.make({ planId, teamId: $.props.activeTeamId })
+        )
+      }
+      return $.evolve({ selectingPlanBusy: true, localError: null }).run(
+        PatchSubscriptionSettingsCmd.make({ teamId: $.props.activeTeamId, planId })
+      )
+    },
+    ToggledKeepGoing: ($, { enabled }) =>
+      $.evolve({ localKeepGoingOverride: enabled, localError: null }).run(
+        PatchSubscriptionSettingsCmd.make({
+          teamId: $.props.activeTeamId,
+          keepGoingOnCredits: enabled
+        })
+      ),
+    ToggledMemberCap: ($, { open }) => $.evolve({ memberCapOpen: open }),
+    ChangedMemberCapDraft: ($, { value }) => $.evolve({ memberCapDraft: value }),
+    SavedMemberCap: ($) => {
+      const trimmed = $.model.memberCapDraft.trim()
+      const parsed = trimmed.length === 0 ? null : Number(trimmed)
+      if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
+        return $.evolve({ localError: "Invalid USD cap." })
+      }
+      const nextCapMicros = parsed !== null && parsed > 0 ? Math.round(parsed * 1_000_000) : null
+      return $.evolve({
+        savingMemberCap: true,
+        localMemberCapMicrosOverride: nextCapMicros,
+        localError: null
+      }).run(
+        PatchSubscriptionSettingsCmd.make({
+          teamId: $.props.activeTeamId,
+          memberSpendCapUsd: parsed !== null && parsed > 0 ? parsed : null
+        })
+      )
+    },
+    SettledSubMutation: ($, { ok, notice, error }) => {
+      const next = $.evolve({
+        selectingPlanBusy: false,
+        savingMemberCap: false,
+        planSelectorOpen: ok ? false : $.model.planSelectorOpen,
+        memberCapOpen: ok ? false : $.model.memberCapOpen,
+        localNotice: notice,
+        localError: error
+      })
+      return ok
+        ? next.emit(
+            BillingSubscriptionEmit.ParentMsg({
+              msg: SettingsConsoleMessage.RequestedLoad({
+                key: `billing:${$.props.activeTeamId ?? "personal"}:refresh:${Date.now()}`
+              })
+            })
+          )
+        : next
+    },
+    ForwardedParent: ($, { payload }) =>
+      $.emit(BillingSubscriptionEmit.ParentMsg({ msg: payload as SettingsConsoleMessage }))
+  },
+  view: (h, model) => {
+    const props = h.props
+    const profile = props.parentModel.profile
+    const parent = props.parentModel
+    const sub = profile?.subscription ?? null
+    const subPlanId: SubscriptionPlanId =
+      profile?.subscriptionPlanId ?? sub?.planId ?? "payg"
+    const planSpec = SUBSCRIPTION_PLANS[subPlanId]
+    const keepGoing =
+      model.localKeepGoingOverride ?? profile?.keepGoingOnCredits ?? sub?.keepGoingOnCredits ?? false
+    const memberCapMicros =
+      model.localMemberCapMicrosOverride !== null
+        ? model.localMemberCapMicrosOverride
+        : (profile?.memberSpendCapUsdMicros ?? null)
+    const fwd = (msg: SettingsConsoleMessage): BillingSubscriptionMsg =>
+      BillingSubscriptionMsg.ForwardedParent({ tag: msg._tag, payload: msg })
+
+    return ConsoleBillingPanel(h, {
+      balanceUsdMicros: props.effectiveBalanceMicros,
+      planLabel: props.effectivePlanLabel,
+      billingModelLabel: props.effectiveBillingModel,
+      subscriptionPlanId: subPlanId,
+      subscription: sub,
+      keepGoingOnCredits: keepGoing,
+      pausedReason: sub?.pausedReason ?? null,
+      rolledOverUsdMicros: sub?.rolledOverMicros ?? 0,
+      rolloverCapUsdMicros: sub?.rolloverCapMicros ?? planSpec.rolloverCapMicros,
+      memberSpendCapUsdMicros: memberCapMicros,
+      memberMonthSpendUsdMicros: profile?.monthSpendUsdMicros ?? props.monthSpendUsdMicros,
+      nearestExpiryMs: profile?.nearestExpiryMs ?? null,
+      hasExpiringCredits: profile?.hasExpiringCredits ?? false,
+      monthSpendUsdMicros: profile?.monthSpendUsdMicros ?? props.monthSpendUsdMicros,
+      monthlyBudgetUsdMicros: profile?.monthlyBudgetUsdMicros ?? null,
+      topUpPresetsUsd: profile?.topUpPresetsUsd ?? [10, 25, 50, 100],
+      stripeTopUpConfigured: profile?.stripeTopUpConfigured ?? true,
+      stripePortalAvailable: profile?.stripePortalAvailable ?? false,
+      paymentMethod: profile?.paymentMethod ?? null,
+      billingEmail: profile?.billingEmail ?? profile?.email ?? props.email,
+      billingAddress: profile?.billingAddress ?? null,
+      autoRecharge: profile?.autoRecharge ?? {
+        enabled: false,
+        thresholdUsd: 10,
+        rechargeAmountUsd: 25,
+        updatedAtMs: null
+      },
+      history: parent.history,
+      selectedHistoryId: parent.selectedHistoryId,
+      addFundsOpen: parent.addFundsOpen,
+      selectedTopUpUsd: parent.selectedTopUpUsd,
+      customTopUpDraft: parent.customTopUpDraft,
+      checkoutBusy: parent.checkoutBusy,
+      redeemOpen: parent.redeemOpen,
+      redeemCodeDraft: parent.redeemCodeDraft,
+      redeemBusy: parent.redeemBusy,
+      autoRechargeOpen: parent.autoRechargeOpen,
+      autoRechargeThresholdDraft: parent.autoRechargeThresholdDraft,
+      autoRechargeAmountDraft: parent.autoRechargeAmountDraft,
+      autoRechargeBusy: parent.autoRechargeBusy,
+      editingEmail: parent.editingEmail,
+      emailDraft: parent.emailDraft,
+      savingEmail: parent.savingEmail,
+      editingAddress: parent.editingAddress,
+      addressLine1Draft: parent.addressLine1Draft,
+      addressLine2Draft: parent.addressLine2Draft,
+      addressCityDraft: parent.addressCityDraft,
+      addressStateDraft: parent.addressStateDraft,
+      addressPostalDraft: parent.addressPostalDraft,
+      addressCountryDraft: parent.addressCountryDraft,
+      savingAddress: parent.savingAddress,
+      portalBusy: parent.portalBusy,
+      planSelectorOpen: model.planSelectorOpen,
+      selectingPlanBusy: model.selectingPlanBusy,
+      memberCapOpen: model.memberCapOpen,
+      memberCapDraft: model.memberCapDraft,
+      savingMemberCap: model.savingMemberCap,
+      notice: model.localNotice ?? parent.notice,
+      error: model.localError ?? parent.error,
+      onToggleAddFunds: (open) => fwd(SettingsConsoleMessage.ToggledAddFunds({ open })),
+      onSelectTopUpUsd: (amountUsd) => fwd(SettingsConsoleMessage.SelectedTopUpUsd({ amountUsd })),
+      onChangeCustomTopUp: (value) => fwd(SettingsConsoleMessage.ChangedCustomTopUp({ value })),
+      onSubmitTopUp: fwd(SettingsConsoleMessage.SubmittedTopUp()),
+      onToggleRedeem: (open) => fwd(SettingsConsoleMessage.ToggledRedeem({ open })),
+      onChangeRedeemCode: (value) => fwd(SettingsConsoleMessage.ChangedRedeemCode({ value })),
+      onSubmitRedeem: fwd(SettingsConsoleMessage.SubmittedRedeem()),
+      onToggleAutoRecharge: (enabled) => fwd(SettingsConsoleMessage.ToggledAutoRecharge({ enabled })),
+      onToggleAutoRechargeConfig: (open) => fwd(SettingsConsoleMessage.ToggledAutoRechargeConfig({ open })),
+      onChangeAutoRechargeThreshold: (value) =>
+        fwd(SettingsConsoleMessage.ChangedAutoRechargeThreshold({ value })),
+      onChangeAutoRechargeAmount: (value) =>
+        fwd(SettingsConsoleMessage.ChangedAutoRechargeAmount({ value })),
+      onSaveAutoRecharge: fwd(SettingsConsoleMessage.SavedAutoRecharge()),
+      onManagePaymentMethod: fwd(SettingsConsoleMessage.ClickedManagePayment()),
+      onToggleEditEmail: (open) => fwd(SettingsConsoleMessage.ToggledEditEmail({ open })),
+      onChangeEmailDraft: (value) => fwd(SettingsConsoleMessage.ChangedEmailDraft({ value })),
+      onSaveEmail: fwd(SettingsConsoleMessage.SavedEmail()),
+      onToggleEditAddress: (open) => fwd(SettingsConsoleMessage.ToggledEditAddress({ open })),
+      onChangeAddressField: (field, value) =>
+        fwd(SettingsConsoleMessage.ChangedAddressField({ field, value })),
+      onSaveAddress: fwd(SettingsConsoleMessage.SavedAddress()),
+      onExportCsv: fwd(SettingsConsoleMessage.ExportedBillingCsv()),
+      onSelectHistoryRow: (id) => fwd(SettingsConsoleMessage.SelectedHistoryRow({ id })),
+      onTogglePlanSelector: (open) => BillingSubscriptionMsg.ToggledPlanSelector({ open }),
+      onSelectPlan: (planId) => BillingSubscriptionMsg.SelectedPlan({ planId }),
+      onToggleKeepGoingOnCredits: (enabled) => BillingSubscriptionMsg.ToggledKeepGoing({ enabled }),
+      onToggleMemberCap: (open) => BillingSubscriptionMsg.ToggledMemberCap({ open }),
+      onChangeMemberCapDraft: (value) => BillingSubscriptionMsg.ChangedMemberCapDraft({ value }),
+      onSaveMemberCap: BillingSubscriptionMsg.SavedMemberCap()
+    })
+  }
+})
 
 const resolveApiBaseUrl = (): string => {
   if (typeof window !== "undefined" && window.location?.origin) {
@@ -689,78 +1044,19 @@ export const SettingsConsolePanel = Html.component({
     const effectiveBillingModel = profile?.billingModelLabel ?? "Pay as you go"
 
     if (props.section === "billing") {
-      return ConsoleBillingPanel(h, {
-        balanceUsdMicros: effectiveBalanceMicros,
-        planLabel: effectivePlanLabel,
-        billingModelLabel: effectiveBillingModel,
-        nearestExpiryMs: profile?.nearestExpiryMs ?? null,
-        hasExpiringCredits: profile?.hasExpiringCredits ?? false,
-        monthSpendUsdMicros: profile?.monthSpendUsdMicros ?? props.monthSpendUsdMicros,
-        monthlyBudgetUsdMicros: profile?.monthlyBudgetUsdMicros ?? null,
-        topUpPresetsUsd: profile?.topUpPresetsUsd ?? [10, 25, 50, 100],
-        stripeTopUpConfigured: profile?.stripeTopUpConfigured ?? true,
-        stripePortalAvailable: profile?.stripePortalAvailable ?? false,
-        paymentMethod: profile?.paymentMethod ?? null,
-        billingEmail: profile?.billingEmail ?? profile?.email ?? props.email,
-        billingAddress: profile?.billingAddress ?? null,
-        autoRecharge: profile?.autoRecharge ?? {
-          enabled: false,
-          thresholdUsd: 10,
-          rechargeAmountUsd: 25,
-          updatedAtMs: null
+      return BillingSubscriptionSection(h, {
+        key: `billing-sub-${props.activeTeamId ?? "personal"}`,
+        props: {
+          activeTeamId: props.activeTeamId,
+          email: props.email,
+          balanceUsdMicros: props.balanceUsdMicros,
+          monthSpendUsdMicros: props.monthSpendUsdMicros,
+          effectiveBalanceMicros,
+          effectivePlanLabel,
+          effectiveBillingModel,
+          parentModel: model
         },
-        history: model.history,
-        selectedHistoryId: model.selectedHistoryId,
-        addFundsOpen: model.addFundsOpen,
-        selectedTopUpUsd: model.selectedTopUpUsd,
-        customTopUpDraft: model.customTopUpDraft,
-        checkoutBusy: model.checkoutBusy,
-        redeemOpen: model.redeemOpen,
-        redeemCodeDraft: model.redeemCodeDraft,
-        redeemBusy: model.redeemBusy,
-        autoRechargeOpen: model.autoRechargeOpen,
-        autoRechargeThresholdDraft: model.autoRechargeThresholdDraft,
-        autoRechargeAmountDraft: model.autoRechargeAmountDraft,
-        autoRechargeBusy: model.autoRechargeBusy,
-        editingEmail: model.editingEmail,
-        emailDraft: model.emailDraft,
-        savingEmail: model.savingEmail,
-        editingAddress: model.editingAddress,
-        addressLine1Draft: model.addressLine1Draft,
-        addressLine2Draft: model.addressLine2Draft,
-        addressCityDraft: model.addressCityDraft,
-        addressStateDraft: model.addressStateDraft,
-        addressPostalDraft: model.addressPostalDraft,
-        addressCountryDraft: model.addressCountryDraft,
-        savingAddress: model.savingAddress,
-        portalBusy: model.portalBusy,
-        notice: model.notice,
-        error: model.error,
-        onToggleAddFunds: (open) => SettingsConsoleMessage.ToggledAddFunds({ open }),
-        onSelectTopUpUsd: (amountUsd) => SettingsConsoleMessage.SelectedTopUpUsd({ amountUsd }),
-        onChangeCustomTopUp: (value) => SettingsConsoleMessage.ChangedCustomTopUp({ value }),
-        onSubmitTopUp: SettingsConsoleMessage.SubmittedTopUp(),
-        onToggleRedeem: (open) => SettingsConsoleMessage.ToggledRedeem({ open }),
-        onChangeRedeemCode: (value) => SettingsConsoleMessage.ChangedRedeemCode({ value }),
-        onSubmitRedeem: SettingsConsoleMessage.SubmittedRedeem(),
-        onToggleAutoRecharge: (enabled) => SettingsConsoleMessage.ToggledAutoRecharge({ enabled }),
-        onToggleAutoRechargeConfig: (open) =>
-          SettingsConsoleMessage.ToggledAutoRechargeConfig({ open }),
-        onChangeAutoRechargeThreshold: (value) =>
-          SettingsConsoleMessage.ChangedAutoRechargeThreshold({ value }),
-        onChangeAutoRechargeAmount: (value) =>
-          SettingsConsoleMessage.ChangedAutoRechargeAmount({ value }),
-        onSaveAutoRecharge: SettingsConsoleMessage.SavedAutoRecharge(),
-        onManagePaymentMethod: SettingsConsoleMessage.ClickedManagePayment(),
-        onToggleEditEmail: (open) => SettingsConsoleMessage.ToggledEditEmail({ open }),
-        onChangeEmailDraft: (value) => SettingsConsoleMessage.ChangedEmailDraft({ value }),
-        onSaveEmail: SettingsConsoleMessage.SavedEmail(),
-        onToggleEditAddress: (open) => SettingsConsoleMessage.ToggledEditAddress({ open }),
-        onChangeAddressField: (field, value) =>
-          SettingsConsoleMessage.ChangedAddressField({ field, value }),
-        onSaveAddress: SettingsConsoleMessage.SavedAddress(),
-        onExportCsv: SettingsConsoleMessage.ExportedBillingCsv(),
-        onSelectHistoryRow: (id) => SettingsConsoleMessage.SelectedHistoryRow({ id })
+        onEmit: (ev) => ev.msg
       })
     }
 

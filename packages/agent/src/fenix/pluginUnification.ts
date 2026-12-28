@@ -17,9 +17,12 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { PluginGrantRecord } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
+  OpaqueCapabilityError,
   createOpaqueHandleTable,
   scrubHostPathsForGuest,
-  type OpaqueHandleTable
+  type FsHandlePermission,
+  type OpaqueHandleTable,
+  type OpaqueHttpTransport
 } from "../plugin/opaqueHandles.ts"
 import type { LastHopCredentialProxyHandle } from "../sandbox/lastHopCredentialProxy.ts"
 import {
@@ -278,7 +281,7 @@ export interface Tier2ModWorkerFenixSpec {
  */
 export function buildTier2ModWorkerFenixSpec(input: {
   readonly grant: PluginGrantRecord
-  readonly proxyHandle?: LastHopCredentialProxyHandle | null
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
   readonly budgets?: FenixWasiDualBudgets | undefined
 }): Tier2ModWorkerFenixSpec {
   const budgets = input.budgets ?? DEFAULT_FENIX_WASI_BUDGETS
@@ -296,19 +299,191 @@ export function buildTier2ModWorkerFenixSpec(input: {
   }
 }
 
+function createLastHopOpaqueHttpTransport(input: {
+  readonly workspaceRoot: string
+  readonly egress: FenixPluginHttpEgressPolicy
+  readonly proxyHandle: LastHopCredentialProxyHandle
+  readonly fetchImpl?: typeof fetch | undefined
+}): OpaqueHttpTransport {
+  const allowedSet = new Set(input.egress.allowedHosts.map((h) => h.toLowerCase()))
+  const proxyRoot = input.proxyHandle.baseUrl.replace(/\/+$/, "")
+  const doFetch = input.fetchImpl ?? globalThis.fetch
+
+  return (reqInput) =>
+    Effect.tryPromise({
+      try: async () => {
+        if (!input.egress.enabled) {
+          throw new OpaqueCapabilityError({
+            code: "host_not_allowed",
+            message: "HTTP egress is disabled by FenixNS plugin grant."
+          })
+        }
+        let target: URL
+        try {
+          target = new URL(reqInput.url)
+        } catch {
+          throw new OpaqueCapabilityError({
+            code: "host_not_allowed",
+            message: `Invalid HTTP target URL '${reqInput.url}'.`
+          })
+        }
+        const hostLower = target.hostname.toLowerCase()
+        if (!allowedSet.has(hostLower)) {
+          throw new OpaqueCapabilityError({
+            code: "host_not_allowed",
+            message: `Host '${hostLower}' is not permitted by FenixNS plugin grant.`
+          })
+        }
+        const fwdHeaders: Record<string, string> = {}
+        for (const [k, v] of Object.entries(reqInput.headers)) {
+          const lower = k.toLowerCase()
+          if (lower === "host" || lower === "x-psionic-target-url") continue
+          fwdHeaders[k] = v
+        }
+        fwdHeaders["X-Psionic-Target-Url"] = target.toString()
+        if (reqInput.pluginId) {
+          fwdHeaders["X-Psionic-Plugin-Id"] = reqInput.pluginId
+        }
+        const res = await doFetch(`${proxyRoot}/`, {
+          method: reqInput.method,
+          redirect: "error",
+          headers: fwdHeaders,
+          ...(reqInput.body !== undefined ? { body: reqInput.body } : {})
+        })
+        const respHeaders: Record<string, string> = {}
+        res.headers.forEach((v, k) => {
+          respHeaders[k.toLowerCase()] = v
+        })
+        const body = await res.text()
+        return {
+          status: res.status,
+          headers: respHeaders,
+          body
+        }
+      },
+      catch: (err) =>
+        err instanceof OpaqueCapabilityError
+          ? err
+          : new OpaqueCapabilityError({
+              code: "execution_failed",
+              message: scrubHostPathsForGuest(
+                err instanceof Error ? err.message : String(err),
+                input.workspaceRoot
+              )
+            })
+    })
+}
+
+function wrapHandleTableWithFenixNamespace(
+  baseHandles: OpaqueHandleTable,
+  namespace: FenixNamespace
+): OpaqueHandleTable {
+  const guestPathByHandleId = new Map<string, string>()
+
+  const checkGuestAccess = (
+    rawGuestPath: string,
+    wantWrite: boolean
+  ): { readonly ok: true; readonly hostRelPath: string } | { readonly ok: false; readonly error: OpaqueCapabilityError } => {
+    const cleanGuest = rawGuestPath.trim()
+    const resolved = namespace.resolve(cleanGuest, wantWrite)
+    if (resolved.status !== "ok" || !resolved.mount) {
+      return {
+        ok: false,
+        error: new OpaqueCapabilityError({
+          code: "path_outside_scope",
+          capabilityKey: `fs:${cleanGuest}`,
+          message: `FenixNS mount policy rejected ${wantWrite ? "write" : "read"} on '${cleanGuest}' (${resolved.status}).`
+        })
+      }
+    }
+    const suffix = cleanGuest.slice(resolved.mount.dstPrefix.length)
+    const hostRelPath = `${resolved.mount.srcSpec}${suffix}`
+    return { ok: true, hostRelPath }
+  }
+
+  return {
+    ...baseHandles,
+    mintFsHandle: (mintInput) =>
+      Effect.gen(function* () {
+        const perms: ReadonlyArray<FsHandlePermission> =
+          mintInput.permissions && mintInput.permissions.length > 0
+            ? [...mintInput.permissions]
+            : ["read"]
+        const wantWrite = perms.includes("write")
+        const checked = checkGuestAccess(mintInput.relativePath, wantWrite)
+        if (!checked.ok) {
+          return yield* checked.error
+        }
+        const desc = yield* baseHandles.mintFsHandle({
+          ...mintInput,
+          relativePath: checked.hostRelPath,
+          permissions: perms
+        })
+        guestPathByHandleId.set(desc.handleId, mintInput.relativePath.trim())
+        return desc
+      }),
+    readFsText: (handleId, callerPluginId) =>
+      Effect.gen(function* () {
+        const guestPath = guestPathByHandleId.get(handleId)
+        if (guestPath !== undefined) {
+          const checked = checkGuestAccess(guestPath, false)
+          if (!checked.ok) return yield* checked.error
+        }
+        return yield* baseHandles.readFsText(handleId, callerPluginId)
+      }),
+    writeFsText: (handleId, content, callerPluginId) =>
+      Effect.gen(function* () {
+        const guestPath = guestPathByHandleId.get(handleId)
+        if (guestPath !== undefined) {
+          const checked = checkGuestAccess(guestPath, true)
+          if (!checked.ok) return yield* checked.error
+        }
+        return yield* baseHandles.writeFsText(handleId, content, callerPluginId)
+      }),
+    resolveHostFsPath: (handleId, requiredPermission, callerPluginId) =>
+      Effect.gen(function* () {
+        const guestPath = guestPathByHandleId.get(handleId)
+        if (guestPath !== undefined) {
+          const checked = checkGuestAccess(guestPath, requiredPermission === "write")
+          if (!checked.ok) return yield* checked.error
+        }
+        return yield* baseHandles.resolveHostFsPath(handleId, requiredPermission, callerPluginId)
+      }),
+    revokeHandle: (handleId) => {
+      guestPathByHandleId.delete(handleId)
+      return baseHandles.revokeHandle(handleId)
+    },
+    revokeAll: (reason) => {
+      guestPathByHandleId.clear()
+      return baseHandles.revokeAll(reason)
+    }
+  }
+}
+
 export function createFenixPluginCallContext(input: {
   readonly workspaceRoot: string
   readonly grant: PluginGrantRecord
   readonly sessionId?: string | undefined
-  readonly proxyHandle?: LastHopCredentialProxyHandle | null
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
+  readonly httpFetchImpl?: typeof fetch | undefined
 }): FenixPluginCallContext {
   const projection = buildFenixNamespaceFromPluginGrant(input.grant)
   const egress = buildFenixPluginHttpEgressPolicy(input.grant, input.proxyHandle)
-  const handles = createOpaqueHandleTable({
+  const baseHandles = createOpaqueHandleTable({
     workspaceRoot: input.workspaceRoot,
     allowedHosts: egress.allowedHosts,
-    ...(input.proxyHandle ? { proxy: input.proxyHandle } : {})
+    ...(input.proxyHandle
+      ? {
+          httpTransport: createLastHopOpaqueHttpTransport({
+            workspaceRoot: input.workspaceRoot,
+            egress,
+            proxyHandle: input.proxyHandle,
+            fetchImpl: input.httpFetchImpl
+          })
+        }
+      : {})
   })
+  const handles = wrapHandleTableWithFenixNamespace(baseHandles, projection.namespace)
   const callContextId = `fctx_${crypto.randomBytes(16).toString("hex")}`
   const hostRegistry = new Map<string, HostPrivateContextEntry>([
     [
@@ -360,7 +535,8 @@ export const acquireFenixPluginCallContextEffect = Effect.fn(
   readonly workspaceRoot: string
   readonly grant: PluginGrantRecord
   readonly sessionId?: string | undefined
-  readonly proxyHandle?: LastHopCredentialProxyHandle | null
+  readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
+  readonly httpFetchImpl?: typeof fetch | undefined
 }): Effect.fn.Return<FenixPluginCallContext, FenixPluginSandboxError, Scope.Scope> {
   return yield* Effect.acquireRelease(
     Effect.try({
@@ -381,7 +557,8 @@ export function withScopedFenixPluginCallEffect<A, E, R>(
     readonly workspaceRoot: string
     readonly grant: PluginGrantRecord
     readonly sessionId?: string | undefined
-    readonly proxyHandle?: LastHopCredentialProxyHandle | null
+    readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
+    readonly httpFetchImpl?: typeof fetch | undefined
   },
   fn: (ctx: FenixPluginCallContext) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | FenixPluginSandboxError, Exclude<R, Scope.Scope>> {
@@ -396,7 +573,8 @@ export async function withFenixPluginCallContext<T>(
   input: {
     readonly workspaceRoot: string
     readonly grant: PluginGrantRecord
-    readonly proxyHandle?: LastHopCredentialProxyHandle | null
+    readonly proxyHandle?: LastHopCredentialProxyHandle | null | undefined
+    readonly httpFetchImpl?: typeof fetch | undefined
   },
   fn: (ctx: FenixPluginCallContext) => Promise<T>
 ): Promise<T> {

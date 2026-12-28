@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream"
 import type http from "node:http"
 import type net from "node:net"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
+import { readAgentEnvString } from "../agentEnvConfig.ts"
 import {
   asSessionCatalogWithSearch,
   type SessionCatalogServiceShape
@@ -91,6 +92,7 @@ import {
 } from "./pushWatcher.ts"
 import {
   createMobileClientMcpBroker,
+  resolveSessionHostMobileCapabilityGrants,
   type MobileCapabilityGrant,
   type MobileClientMcpBroker
 } from "./mobileClientMcp.ts"
@@ -743,7 +745,9 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const clientMcp = createMobileClientMcpBroker({
     feed,
     defaultTimeoutMs: options.clientMcpDefaultTimeoutMs,
-    grants: options.clientMcpGrants,
+    grants:
+      options.clientMcpGrants ??
+      resolveSessionHostMobileCapabilityGrants(readAgentEnvString("OA_MOBILE_CLIENT_MCP_GRANTS")),
     defaultVia: options.clientMcpDefaultVia
   })
   clientMcpRef = clientMcp

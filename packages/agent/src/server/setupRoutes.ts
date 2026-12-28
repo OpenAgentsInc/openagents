@@ -38,6 +38,7 @@ import {
   type SetupPreferencesSnapshot,
   type SetupSuggestedAction
 } from "../protocol/setupAuthSchemas.ts"
+import { scrubWireSecretsAndMnemonics } from "../auth/bip39Scrub.ts"
 import { EventFeed } from "./eventFeed.ts"
 import type { ExternalHarnessCatalog } from "./externalHarnessCatalog.ts"
 import { isMutatingHttpMethod, type LoopbackWebServeController } from "./loopbackWebServe.ts"
@@ -45,23 +46,11 @@ import { verifyServerBearerToken } from "./pairingAuth.ts"
 
 export type SetupCallerKind = "local_owner" | "paired_remote"
 
-const REDACTED_SECRET_PATTERNS =
-  /\b(?:oa_at_[A-Za-z0-9._-]+|oa_rt_[A-Za-z0-9._-]+|oa_live_[A-Za-z0-9._-]+|oadc_[A-Za-z0-9._-]+|sk-ant-[A-Za-z0-9._-]+|sk-[A-Za-z0-9._-]{10,}|fw_[A-Za-z0-9._-]{8,})\b/g
-
 export function scrubSetupWireMessage(
   input: string,
   explicitSecrets: ReadonlyArray<string | undefined> = []
 ): string {
-  let text = input
-  for (const secret of explicitSecrets) {
-    const trimmed = secret?.trim()
-    if (trimmed && trimmed.length >= 4) {
-      text = text.replaceAll(trimmed, "[REDACTED]")
-    }
-  }
-  text = text.replace(REDACTED_SECRET_PATTERNS, "[REDACTED]")
-  text = text.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
-  return text
+  return scrubWireSecretsAndMnemonics(input, explicitSecrets)
 }
 
 const NOOP_CLOUD_STATUS: SetupCloudStatus = {
@@ -784,9 +773,11 @@ export const authorizeSetupOrAuthRequestEffect = (
     const authHeader = req.headers["authorization"]
     const cookieHeader = req.headers["cookie"]
 
-    const hostCheck = guard.webController?.enabled
-      ? guard.webController.validateRequestHost(req.headers["host"], req.url)
-      : undefined
+    const isMobileCorsOrigin = Boolean(cors && Object.keys(cors).length > 0)
+    const hostCheck =
+      guard.webController?.enabled && !isMobileCorsOrigin && authHeader === undefined
+        ? guard.webController.validateRequestHost(req.headers["host"], req.url)
+        : undefined
     if (hostCheck && !hostCheck.ok) {
       return {
         ok: false as const,

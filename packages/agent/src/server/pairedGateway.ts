@@ -26,6 +26,12 @@ import {
   resolveMaxRequestBodyBytes
 } from "./mobileAttachmentUpload.ts"
 import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
+import {
+  hasUnsafeRawUrlTraversal,
+  isRawFenixHttpfsTarget
+} from "./mobileWorkspaceFsRoutes.ts"
+
+export { hasUnsafeRawUrlTraversal, isRawFenixHttpfsTarget }
 
 export interface PairedGatewayMdnsOptions {
   readonly serverId: string
@@ -172,6 +178,22 @@ export async function startPairedNetworkGateway(options: {
       const cors = getMobileCorsHeaders(
         typeof req.headers.origin === "string" ? req.headers.origin : undefined
       )
+      if (isRawFenixHttpfsTarget(rawUrl) && hasUnsafeRawUrlTraversal(rawUrl)) {
+        res.writeHead(403, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          ...cors
+        })
+        res.end(
+          JSON.stringify({
+            ok: false,
+            _tag: "ForbiddenError",
+            url: rawUrl,
+            error: "Unsafe path traversal in request URL"
+          })
+        )
+        return
+      }
       const canon = canonicalizeGatewayRequestTarget(rawUrl)
       if (!canon.ok) {
         res.writeHead(400, {
@@ -189,6 +211,25 @@ export async function startPairedNetworkGateway(options: {
         return
       }
       const pathnameOnly = canon.pathname
+      if (
+        (pathnameOnly === "/api/fenix/fs" || pathnameOnly.startsWith("/api/fenix/fs/")) &&
+        hasUnsafeRawUrlTraversal(rawUrl)
+      ) {
+        res.writeHead(403, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          ...cors
+        })
+        res.end(
+          JSON.stringify({
+            ok: false,
+            _tag: "ForbiddenError",
+            url: rawUrl,
+            error: "Unsafe path traversal in request URL"
+          })
+        )
+        return
+      }
       const normalizedTarget = `${canon.pathname}${canon.search}`
       if (isGatewayMcpPath(canon.pathname, canon.decodedPathname)) {
         res.writeHead(403, {
