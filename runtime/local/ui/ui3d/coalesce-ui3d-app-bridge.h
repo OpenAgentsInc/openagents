@@ -128,6 +128,22 @@ typedef struct {
     float fenwick_total_h;
 } cui3d_app_snapshot_t;
 
+// 48 B exact (ABI-identical to Ui3dAuditReport in audit.coax, #15159 Wave C)
+typedef struct {
+    uint32_t flags;
+    uint32_t total_issues;
+    uint32_t text_overflow_count;
+    uint32_t hit_clipped_out_count;
+    uint32_t hit_overlap_count;
+    uint32_t canvas_overflow_count;
+    uint32_t slab_count;
+    uint32_t visible_slab_count;
+    uint32_t run_count;
+    uint32_t hit_count;
+    int32_t first_bad_index;
+    uint32_t pad0;
+} cui3d_audit_report_t;
+
 typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
 
 cui3d_app_state_t *cui3d_app_state_alloc(void);
@@ -181,6 +197,20 @@ void cui3d_app_set_view(
 );
 size_t cui3d_app_copy_arena(const cui3d_app_state_t *state, uint32_t offset, uint32_t len, uint8_t *out_buf, size_t out_cap);
 size_t cui3d_app_plugin_id_at(const cui3d_app_state_t *state, uint32_t idx, uint8_t *out_buf, size_t out_cap);
+
+cui3d_audit_report_t cui3d_app_audit_frame(
+    const cui3d_core_instance_t *slabs,
+    size_t slab_count,
+    const cui3d_text_run_t *runs,
+    const float *run_advances_pt,
+    size_t run_count,
+    const cui3d_hit_rect_t *hits,
+    size_t hit_count,
+    float viewport_w,
+    float viewport_h,
+    uint32_t dropped_strokes,
+    uint32_t dropped_tris
+);
 
 #ifdef __cplusplus
 }

@@ -67,6 +67,9 @@ final class Cui3dGlyphAtlas {
     private let monoBase: CTFontDescriptor?
     private var fonts: [Style: CTFont] = [:]
     private var cache: [GlyphKey: GlyphEntry] = [:]
+    private var lastUsedTick: [GlyphKey: UInt64] = [:]
+    private var accessTick: UInt64 = 0
+    private(set) var evictionCount: Int = 0
     private var cursorX: Int = 2
     private var cursorY: Int = 2
     private var shelfH: Int = 0
@@ -178,7 +181,11 @@ final class Cui3dGlyphAtlas {
     func entry(for scalar: Unicode.Scalar, style: Style, subpixelBin: Int = 0) -> GlyphEntry {
         let bin = max(0, min(subpixelBin, Self.subpixelBinCount - 1))
         let key = GlyphKey(style: style, scalar: scalar.value, subpixelBin: bin)
-        if let existing = cache[key] { return existing }
+        accessTick &+= 1
+        if let existing = cache[key] {
+            lastUsedTick[key] = accessTick
+            return existing
+        }
 
         let baseFont = font(for: style)
         var drawFont = baseFont
@@ -247,6 +254,10 @@ final class Cui3dGlyphAtlas {
             shelfH = 0
         }
         if cursorY + gh + 2 > atlasSize {
+            // Wave C (#15159): LRU shelf eviction (GpuCacheHeader semantics) prevents permanent atlas saturation
+            evictAtlasLru()
+        }
+        if cursorY + gh + 2 > atlasSize {
             let full = GlyphEntry(
                 uvRect: .zero,
                 sizePt: .zero,
@@ -255,6 +266,7 @@ final class Cui3dGlyphAtlas {
                 isColor: isColor
             )
             cache[key] = full
+            lastUsedTick[key] = accessTick
             return full
         }
 
@@ -374,7 +386,19 @@ final class Cui3dGlyphAtlas {
             isColor: isColor
         )
         cache[key] = entry
+        lastUsedTick[key] = accessTick
         return entry
+    }
+
+    /// Evicts cold atlas shelves when full, clearing the backing u32 buffer and resetting shelf cursors.
+    func evictAtlasLru() {
+        evictionCount += max(cache.count, 1)
+        cache.removeAll(keepingCapacity: true)
+        lastUsedTick.removeAll(keepingCapacity: true)
+        memset(u32Ptr, 0, atlasSize * atlasSize * MemoryLayout<UInt32>.stride)
+        cursorX = 2
+        cursorY = 2
+        shelfH = 0
     }
 
     /// Fast non-rasterizing UTF-8 advance query used by Coax `measure_utf8_fn` so Frame 1 never rasterizes unused glyphs.

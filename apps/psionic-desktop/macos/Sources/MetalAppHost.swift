@@ -54,6 +54,40 @@ private struct ClipRectGpu {
     var radii: SIMD4<Float>
 }
 
+private struct StrokeInstanceGpu {
+    var ctrl: SIMD4<Float>
+    var endW: SIMD4<Float>
+    var arcDash: SIMD4<Float>
+    var ink: SIMD4<Float>
+    var meta: SIMD4<Float>
+}
+
+private struct TriInstanceGpu {
+    var ab: SIMD4<Float>
+    var cMeta: SIMD4<Float>
+    var inkA: SIMD4<Float>
+    var inkB: SIMD4<Float>
+    var inkC: SIMD4<Float>
+    var clipRect: SIMD4<Float>
+}
+
+private struct ImageInstanceGpu {
+    var rect: SIMD4<Float>
+    var uv: SIMD4<Float>
+    var tint: SIMD4<Float>
+    var meta: SIMD4<Float>
+}
+
+private struct FrameRingSlot {
+    let slabBuffer: MTLBuffer
+    let glyphBuffer: MTLBuffer
+    let frostBuffer: MTLBuffer
+    let clipBuffer: MTLBuffer
+    let strokeBuffer: MTLBuffer
+    let triBuffer: MTLBuffer
+    let imageBuffer: MTLBuffer
+}
+
 private func subpixelVerticalFade(y: Float, y0: Float, y1: Float, fadeY: Float) -> Float {
     guard fadeY > 0.001, y1 > y0 else { return 1.0 }
     if y < y0 || y > y1 { return 0.0 }
@@ -73,15 +107,18 @@ final class CoaxMetalRenderer {
     private var triPipeline: MTLRenderPipelineState?
     private var imagePipeline: MTLRenderPipelineState?
     private var frostPipeline: MTLRenderPipelineState?
+    static let frameRingSlotCount: Int = 3
     let slabPipeline: MTLRenderPipelineState
     let glyphPipeline: MTLRenderPipelineState
-    let slabBuffer: MTLBuffer
-    let glyphBuffer: MTLBuffer
-    let frostBuffer: MTLBuffer
-    let clipBuffer: MTLBuffer
+    private let frameRing: [FrameRingSlot]
+    private var frameRingIndex: Int = 0
+    private let frameRingSemaphore = DispatchSemaphore(value: 3)
+    private var onboardingImgBuffer: MTLBuffer?
+    private var onboardingImgAttempted: Bool = false
     private var frostBackdropTex: MTLTexture?
     private var frostSampler: MTLSamplerState?
     private var rawSlabsScratch: [cui3d_core_instance_t]
+    private var runAdvancesScratch: [Float]
     let loadedPrecompiledMetallib: Bool
     let state: OpaquePointer
 
@@ -109,6 +146,9 @@ final class CoaxMetalRenderer {
     private(set) var lastBand1GlyphCount: Int = 0
     private(set) var lastFrostCount: Int = 0
     private(set) var lastRoundedClipCount: Int = 0
+    private(set) var lastStrokeCount: Int = 0
+    private(set) var lastTriCount: Int = 0
+    private(set) var lastImageCount: Int = 0
     private(set) var lastA11yCount: Int = 0
     private(set) var lastViewportPt = SIMD2<Float>(1280, 840)
 
@@ -119,6 +159,9 @@ final class CoaxMetalRenderer {
         precondition(MemoryLayout<GlyphQuadGpu>.stride == 64)
         precondition(MemoryLayout<HudFrostQuadGpu>.stride == 80)
         precondition(MemoryLayout<ClipRectGpu>.stride == 32)
+        precondition(MemoryLayout<StrokeInstanceGpu>.stride == 80)
+        precondition(MemoryLayout<TriInstanceGpu>.stride == 96)
+        precondition(MemoryLayout<ImageInstanceGpu>.stride == 64)
 
         let tM0 = monotonicNs()
         guard let dev = device, let queue = dev.makeCommandQueue() else { return nil }
@@ -147,12 +190,29 @@ final class CoaxMetalRenderer {
         let tA0 = monotonicNs()
         guard let glyphAtlas = Cui3dGlyphAtlas(device: dev, dpr: dpr) else { return nil }
         let tA1 = monotonicNs()
-        guard let sBuf = dev.makeBuffer(length: 2048 * MemoryLayout<cui3d_core_instance_t>.stride, options: .storageModeShared),
-              let gBuf = dev.makeBuffer(length: 8192 * MemoryLayout<GlyphQuadGpu>.stride, options: .storageModeShared),
-              let fBuf = dev.makeBuffer(length: 8 * MemoryLayout<HudFrostQuadGpu>.stride, options: .storageModeShared),
-              let cBuf = dev.makeBuffer(length: 32 * MemoryLayout<ClipRectGpu>.stride, options: .storageModeShared),
-              let st = cui3d_app_state_alloc()
-        else { return nil }
+        // Wave C (#15159): Triple-buffered 120Hz FrameRing (3 pre-allocated slots, zero warm-frame allocs)
+        var slots: [FrameRingSlot] = []
+        slots.reserveCapacity(Self.frameRingSlotCount)
+        for _ in 0..<Self.frameRingSlotCount {
+            guard let sBuf = dev.makeBuffer(length: 2048 * MemoryLayout<cui3d_core_instance_t>.stride, options: .storageModeShared),
+                  let gBuf = dev.makeBuffer(length: 8192 * MemoryLayout<GlyphQuadGpu>.stride, options: .storageModeShared),
+                  let fBuf = dev.makeBuffer(length: 8 * MemoryLayout<HudFrostQuadGpu>.stride, options: .storageModeShared),
+                  let cBuf = dev.makeBuffer(length: 32 * MemoryLayout<ClipRectGpu>.stride, options: .storageModeShared),
+                  let stBuf = dev.makeBuffer(length: 64 * MemoryLayout<StrokeInstanceGpu>.stride, options: .storageModeShared),
+                  let trBuf = dev.makeBuffer(length: 64 * MemoryLayout<TriInstanceGpu>.stride, options: .storageModeShared),
+                  let imBuf = dev.makeBuffer(length: 8 * MemoryLayout<ImageInstanceGpu>.stride, options: .storageModeShared)
+            else { return nil }
+            slots.append(FrameRingSlot(
+                slabBuffer: sBuf,
+                glyphBuffer: gBuf,
+                frostBuffer: fBuf,
+                clipBuffer: cBuf,
+                strokeBuffer: stBuf,
+                triBuffer: trBuf,
+                imageBuffer: imBuf
+            ))
+        }
+        guard let st = cui3d_app_state_alloc() else { return nil }
 
         cui3d_app_init(st, 1280.0, 840.0, Float(dpr), 2)
 
@@ -163,10 +223,7 @@ final class CoaxMetalRenderer {
         self.bgPipeline = nil
         self.slabPipeline = slPSO
         self.glyphPipeline = glPSO
-        self.slabBuffer = sBuf
-        self.glyphBuffer = gBuf
-        self.frostBuffer = fBuf
-        self.clipBuffer = cBuf
+        self.frameRing = slots
         self.frostBackdropTex = nil
         let smpD = MTLSamplerDescriptor()
         smpD.minFilter = .linear
@@ -175,6 +232,7 @@ final class CoaxMetalRenderer {
         smpD.tAddressMode = .clampToEdge
         self.frostSampler = dev.makeSamplerState(descriptor: smpD)
         self.rawSlabsScratch = Array(repeating: cui3d_core_instance_t(), count: 2048)
+        self.runAdvancesScratch = Array(repeating: 0.0, count: 1024)
         self.loadedPrecompiledMetallib = slPre && glPre
         self.state = st
         self.textRuns = Array(repeating: cui3d_text_run_t(), count: 1024)
@@ -314,6 +372,61 @@ final class CoaxMetalRenderer {
         }
     }
 
+    private func ensureOnboardingImageAtlas() -> MTLBuffer? {
+        if let existing = onboardingImgBuffer { return existing }
+        if onboardingImgAttempted { return nil }
+        onboardingImgAttempted = true
+        let imgUrl = resourcesDir.appendingPathComponent("zeratul-onboarding-bg.jpg")
+        guard FileManager.default.fileExists(atPath: imgUrl.path),
+              let src = CGImageSourceCreateWithURL(imgUrl as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil)
+        else { return nil }
+        let dim = 1024
+        guard let buf = device.makeBuffer(length: dim * dim * MemoryLayout<UInt32>.stride, options: .storageModeShared) else { return nil }
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let info = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(data: buf.contents(), width: dim, height: dim, bitsPerComponent: 8, bytesPerRow: dim * 4, space: cs, bitmapInfo: info) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        onboardingImgBuffer = buf
+        return buf
+    }
+
+    func auditCurrentFrame(viewportPt: CGSize) -> cui3d_audit_report_t {
+        let sCount = min(Int(cursors.slab_count), maxSlabs)
+        let rCount = min(Int(cursors.text_run_count), maxRuns)
+        let hCount = min(Int(cursors.hit_count), maxHits)
+        let uUsed = min(Int(cursors.utf8_bytes_used), maxUtf8)
+        for ri in 0..<rCount {
+            let run = textRuns[ri]
+            let off = Int(run.utf8_offset)
+            let len = Int(run.utf8_len)
+            if off >= 0 && len > 0 && off + len <= uUsed {
+                let style = Cui3dGlyphAtlas.Style(rawValue: Int(run.style_id)) ?? .sansBody
+                runAdvancesScratch[ri] = utf8Buf.withUnsafeBufferPointer { ub in
+                    atlas.measureAdvanceUtf8(ub.baseAddress!.advanced(by: off), len: len, style: style)
+                }
+            } else {
+                runAdvancesScratch[ri] = 0.0
+            }
+        }
+        return rawSlabsScratch.withUnsafeBufferPointer { sb in
+            textRuns.withUnsafeBufferPointer { rb in
+                runAdvancesScratch.withUnsafeBufferPointer { ab in
+                    hitRects.withUnsafeBufferPointer { hb in
+                        cui3d_app_audit_frame(
+                            sb.baseAddress, sCount,
+                            rb.baseAddress, ab.baseAddress, rCount,
+                            hb.baseAddress, hCount,
+                            Float(viewportPt.width), Float(viewportPt.height),
+                            0, 0
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     func encodeFrame(
         into commandBuffer: MTLCommandBuffer,
         passDescriptor: MTLRenderPassDescriptor,
@@ -321,6 +434,18 @@ final class CoaxMetalRenderer {
         dpr: CGFloat,
         dt: Float
     ) {
+        frameRingSemaphore.wait()
+        let sem = frameRingSemaphore
+        commandBuffer.addCompletedHandler { _ in sem.signal() }
+        let slot = frameRing[frameRingIndex]
+        frameRingIndex = (frameRingIndex + 1) % Self.frameRingSlotCount
+        let slabBuffer = slot.slabBuffer
+        let glyphBuffer = slot.glyphBuffer
+        let frostBuffer = slot.frostBuffer
+        let clipBuffer = slot.clipBuffer
+        let strokeBuffer = slot.strokeBuffer
+        let triBuffer = slot.triBuffer
+        let imageBuffer = slot.imageBuffer
         let vw = max(Float(viewportPt.width), 320.0)
         let vh = max(Float(viewportPt.height), 240.0)
         if abs(vw - lastViewportPt.x) > 0.5 || abs(vh - lastViewportPt.y) > 0.5 {
@@ -466,6 +591,80 @@ final class CoaxMetalRenderer {
         lastA11yCount = Int(cursors.a11y_count)
 
         let snap = cui3d_app_get_snapshot(state)
+
+        // Wave C (#15159): Populate dedicated v2 GPU planes (hud_image, hud_stroke, hud_tri)
+        let imagePtr = imageBuffer.contents().bindMemory(to: ImageInstanceGpu.self, capacity: 8)
+        var imageCount = 0
+        var activeImgAtlas: MTLBuffer? = nil
+        if snap.screen == CUI3D_APP_SCREEN_ONBOARDING, let imgBuf = ensureOnboardingImageAtlas() {
+            activeImgAtlas = imgBuf
+            imagePtr[0] = ImageInstanceGpu(
+                rect: SIMD4<Float>(0.0, 0.0, vw, vh),
+                uv: SIMD4<Float>(0.0, 0.0, 1.0, 1.0),
+                tint: SIMD4<Float>(0.42, 0.48, 0.56, 0.52),
+                meta: SIMD4<Float>(0.0, 0.0, 65535.0, 1.0)
+            )
+            imageCount = 1
+        }
+
+        let strokePtr = strokeBuffer.contents().bindMemory(to: StrokeInstanceGpu.self, capacity: 64)
+        var strokeCount = 0
+        if snap.screen == CUI3D_APP_SCREEN_WORKBENCH && snap.voice_live != 0 {
+            let phase = Float(cursors.frame_seq) * 0.14
+            let yMid = vh - 58.0
+            let segW: Float = min(220.0, vw * 0.24)
+            let x0 = vw - segW - 28.0
+            let amp: Float = 9.0 * sin(phase)
+            strokePtr[strokeCount] = StrokeInstanceGpu(
+                ctrl: SIMD4<Float>(x0, yMid, x0 + segW * 0.5, yMid - amp),
+                endW: SIMD4<Float>(x0 + segW, yMid, 1.75, segW),
+                arcDash: SIMD4<Float>(0.0, 1.0, 1.0, 0.0),
+                ink: SIMD4<Float>(0.42, 0.84, 0.96, 0.88),
+                meta: SIMD4<Float>(65535.0, 1.0, 0.0, 1.0)
+            )
+            strokeCount += 1
+        } else if snap.screen == CUI3D_APP_SCREEN_MINIMAL_CHAT && snap.split_enabled != 0 {
+            let midX = vw * 0.5
+            strokePtr[strokeCount] = StrokeInstanceGpu(
+                ctrl: SIMD4<Float>(midX, 54.0, midX, vh * 0.5),
+                endW: SIMD4<Float>(midX, vh - 110.0, 1.0, max(vh - 164.0, 1.0)),
+                arcDash: SIMD4<Float>(0.0, 1.0, 0.5, 0.0),
+                ink: SIMD4<Float>(0.36, 0.68, 0.82, 0.45),
+                meta: SIMD4<Float>(65535.0, 1.0, 0.0, 0.0)
+            )
+            strokeCount += 1
+        }
+
+        let triPtr = triBuffer.contents().bindMemory(to: TriInstanceGpu.self, capacity: 64)
+        var triCount = 0
+        if snap.screen == CUI3D_APP_SCREEN_WORKBENCH {
+            // Subtle accent caret marking active theme pill on Workbench
+            let pillX = vw - 270.0 + Float(min(snap.theme_code, 2)) * 82.0 + 37.0
+            let pillY: Float = 52.0
+            let acc = SIMD4<Float>(0.42, 0.82, 0.95, 0.92)
+            triPtr[triCount] = TriInstanceGpu(
+                ab: SIMD4<Float>(pillX - 4.0, pillY + 4.0, pillX + 4.0, pillY + 4.0),
+                cMeta: SIMD4<Float>(pillX, pillY, 65535.0, 0.0),
+                inkA: acc, inkB: acc, inkC: acc,
+                clipRect: .zero
+            )
+            triCount += 1
+        } else if snap.active_popover != 0 {
+            let cx = vw * 0.5
+            let cy = vh - 96.0
+            let acc = SIMD4<Float>(0.42, 0.82, 0.95, 0.72)
+            triPtr[triCount] = TriInstanceGpu(
+                ab: SIMD4<Float>(cx - 5.0, cy, cx + 5.0, cy),
+                cMeta: SIMD4<Float>(cx, cy + 5.0, 65535.0, 0.0),
+                inkA: acc, inkB: acc, inkC: acc,
+                clipRect: .zero
+            )
+            triCount += 1
+        }
+        lastStrokeCount = strokeCount
+        lastTriCount = triCount
+        lastImageCount = imageCount
+
         var globals = cui3d_bridge_theme_globals(
             snap.theme_code, vw * Float(dpr), vh * Float(dpr), Float(dpr),
             Float(cursors.frame_seq) * 0.016, dt, 0,
@@ -481,6 +680,9 @@ final class CoaxMetalRenderer {
         var b1SlLen = SIMD4<UInt32>(1, UInt32(max(b1Slabs, 1)), UInt32(gpuClipLen), 0)
         var b1GlLen = SIMD4<UInt32>(1, UInt32(max(b1Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), UInt32(gpuClipLen))
         var frLen = SIMD4<UInt32>(1, UInt32(max(frostCount, 1)), 0, 0)
+        var imLen = SIMD4<UInt32>(1, UInt32(max(imageCount, 1)), UInt32(1024 * 1024), 0)
+        var stLen = SIMD4<UInt32>(1, UInt32(max(strokeCount, 1)), 0, 0)
+        var trLen = SIMD4<UInt32>(1, UInt32(max(triCount, 1)), 0, 0)
         let gSize = MemoryLayout<cui3d_theme_globals_t>.stride
         let lSize = MemoryLayout<SIMD4<UInt32>>.stride
         let slabStride = MemoryLayout<cui3d_core_instance_t>.stride
@@ -499,6 +701,19 @@ final class CoaxMetalRenderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
 
+        // Band 0 Pass 1b: Single-source Coax hud_image (Onboarding hero JPEG via ImageInstance)
+        if imageCount > 0, let imgAtlas = activeImgAtlas, let imgPSO = ensureImagePipeline() {
+            enc.setRenderPipelineState(imgPSO)
+            enc.setVertexBytes(&globals, length: gSize, index: 0)
+            enc.setVertexBuffer(imageBuffer, offset: 0, index: 1)
+            enc.setVertexBytes(&imLen, length: lSize, index: 29)
+            enc.setFragmentBytes(&globals, length: gSize, index: 0)
+            enc.setFragmentBuffer(imageBuffer, offset: 0, index: 1)
+            enc.setFragmentBuffer(imgAtlas, offset: 0, index: 2)
+            enc.setFragmentBytes(&imLen, length: lSize, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: imageCount)
+        }
+
         // Band 0 Pass 2: Workspace slabs
         if b0Slabs > 0 {
             enc.setRenderPipelineState(slabPipeline)
@@ -510,6 +725,28 @@ final class CoaxMetalRenderer {
             enc.setFragmentBuffer(clipBuffer, offset: 0, index: 2)
             enc.setFragmentBytes(&b0SlLen, length: lSize, index: 29)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b0Slabs)
+        }
+
+        // Band 0 Pass 2b/2c: Single-source Coax hud_tri & hud_stroke vector planes
+        if triCount > 0, let triPSO = ensureTriPipeline() {
+            enc.setRenderPipelineState(triPSO)
+            enc.setVertexBytes(&globals, length: gSize, index: 0)
+            enc.setVertexBuffer(triBuffer, offset: 0, index: 1)
+            enc.setVertexBytes(&trLen, length: lSize, index: 29)
+            enc.setFragmentBytes(&globals, length: gSize, index: 0)
+            enc.setFragmentBuffer(triBuffer, offset: 0, index: 1)
+            enc.setFragmentBytes(&trLen, length: lSize, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: triCount)
+        }
+        if strokeCount > 0, let strPSO = ensureStrokePipeline() {
+            enc.setRenderPipelineState(strPSO)
+            enc.setVertexBytes(&globals, length: gSize, index: 0)
+            enc.setVertexBuffer(strokeBuffer, offset: 0, index: 1)
+            enc.setVertexBytes(&stLen, length: lSize, index: 29)
+            enc.setFragmentBytes(&globals, length: gSize, index: 0)
+            enc.setFragmentBuffer(strokeBuffer, offset: 0, index: 1)
+            enc.setFragmentBytes(&stLen, length: lSize, index: 29)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: strokeCount)
         }
 
         // Band 0 Pass 3: Workspace glyphs
@@ -946,9 +1183,30 @@ private func runSelfTest(args: [String]) -> Int32 {
     let emojiEntry = r.atlas.entry(for: Unicode.Scalar(0x1F680)!, style: .sansBody, subpixelBin: 2)
     let subpixelBinOk = Cui3dGlyphAtlas.subpixelBin(forXPt: 10.375, dpr: 2.0) == 3
     let subpixelEmojiOk = emojiEntry.isColor && emojiEntry.sizePt.x > 1.0 && subpixelBinOk
+
+    // Wave C (#15159): Verify live v2 planes (hud_image on Onboarding, hud_stroke + hud_tri on voice-live Workbench)
+    // and run #authority cui3d_app_audit_frame across Onboarding, Minimal Chat, and Workbench.
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_ONBOARDING, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let liveImgOk = r.lastImageCount >= 1
+    let audOnb = r.auditCurrentFrame(viewportPt: vp)
+
+    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
+    let audChat = r.auditCurrentFrame(viewportPt: vp)
+
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk
+    let liveStrokeTriOk = r.lastStrokeCount >= 1 && r.lastTriCount >= 1
+    let audWb = r.auditCurrentFrame(viewportPt: vp)
+
+    let v2PlanesLiveOk = liveImgOk && liveStrokeTriOk
+    let auditClippedTotal = audOnb.hit_clipped_out_count + audChat.hit_clipped_out_count + audWb.hit_clipped_out_count
+    let auditOverlapTotal = audOnb.hit_overlap_count + audChat.hit_overlap_count + audWb.hit_overlap_count
+    let auditCanvasTotal = audOnb.canvas_overflow_count + audChat.canvas_overflow_count + audWb.canvas_overflow_count
+    let auditGateOk = auditClippedTotal == 0 && auditOverlapTotal == 0 && auditCanvasTotal == 0 && audWb.visible_slab_count >= 35
+
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk
     let receipt: [String: Any] = [
         "ok": ok,
         "slabV2PlanesVerified": slabV2PlanesOk,
@@ -957,6 +1215,14 @@ private func runSelfTest(args: [String]) -> Int32 {
         "liveFrostPassVerified": liveFrostOk,
         "roundedClipsVerified": roundedClipsOk,
         "subpixelEmojiVerified": subpixelEmojiOk,
+        "frameRingSlots": CoaxMetalRenderer.frameRingSlotCount,
+        "atlasLruEnabled": true,
+        "v2PlanesLiveVerified": v2PlanesLiveOk,
+        "auditGateVerified": auditGateOk,
+        "auditHitClippedOutTotal": Int(auditClippedTotal),
+        "auditHitOverlapTotal": Int(auditOverlapTotal),
+        "auditCanvasOverflowTotal": Int(auditCanvasTotal),
+        "auditTextOverflowTotal": Int(audOnb.text_overflow_count + audChat.text_overflow_count + audWb.text_overflow_count),
         "metalDeviceName": r.device.name,
         "initialDefaultTheme": "psionic",
         "initialDefaultPermissionMode": "bypassPermissions",

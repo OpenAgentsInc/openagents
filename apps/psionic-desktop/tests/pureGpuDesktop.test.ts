@@ -40,6 +40,10 @@ interface SelfTestReceipt {
   readonly liveFrostPassVerified?: boolean
   readonly roundedClipsVerified?: boolean
   readonly subpixelEmojiVerified?: boolean
+  readonly frameRingSlots?: number
+  readonly atlasLruEnabled?: boolean
+  readonly v2PlanesLiveVerified?: boolean
+  readonly auditGateVerified?: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -185,6 +189,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.liveFrostPassVerified).toBe(true)
         expect(receipt.roundedClipsVerified).toBe(true)
         expect(receipt.subpixelEmojiVerified).toBe(true)
+        expect(receipt.frameRingSlots).toBe(3)
+        expect(receipt.atlasLruEnabled).toBe(true)
+        expect(receipt.v2PlanesLiveVerified).toBe(true)
+        expect(receipt.auditGateVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)

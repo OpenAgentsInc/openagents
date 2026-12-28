@@ -18,6 +18,10 @@ _Static_assert(sizeof(cui3d_app_snapshot_t) == 128, "cui3d_app_snapshot_t == 128
 _Static_assert(sizeof(coax_t_Ui3dAppSnapshot) == 128, "coax_t_Ui3dAppSnapshot == 128 B");
 _Static_assert(offsetof(cui3d_app_snapshot_t, reveal_anim) == offsetof(coax_t_Ui3dAppSnapshot, reveal_anim), "Ui3dAppSnapshot.reveal_anim offset");
 
+_Static_assert(sizeof(cui3d_audit_report_t) == 48, "cui3d_audit_report_t == 48 B");
+_Static_assert(sizeof(coax_t_Ui3dAuditReport) == 48, "coax_t_Ui3dAuditReport == 48 B");
+_Static_assert(offsetof(cui3d_audit_report_t, first_bad_index) == offsetof(coax_t_Ui3dAuditReport, first_bad_index), "Ui3dAuditReport.first_bad_index offset");
+
 struct cui3d_app_state_s {
     coax_t_Ui3dAppState inner;
 };
@@ -150,4 +154,39 @@ size_t cui3d_app_copy_arena(const cui3d_app_state_t *state, uint32_t offset, uin
 size_t cui3d_app_plugin_id_at(const cui3d_app_state_t *state, uint32_t idx, uint8_t *out_buf, size_t out_cap) {
     if (!state || idx >= state->inner.plugin_count) return 0;
     return cui3d_app_copy_arena(state, state->inner.plugins.e[idx].id_off, state->inner.plugins.e[idx].id_len, out_buf, out_cap);
+}
+
+cui3d_audit_report_t cui3d_app_audit_frame(
+    const cui3d_core_instance_t *slabs,
+    size_t slab_count,
+    const cui3d_text_run_t *runs,
+    const float *run_advances_pt,
+    size_t run_count,
+    const cui3d_hit_rect_t *hits,
+    size_t hit_count,
+    float viewport_w,
+    float viewport_h,
+    uint32_t dropped_strokes,
+    uint32_t dropped_tris
+) {
+    cui3d_audit_report_t out = {0};
+    // Convert Ui3dTextRun.clip_rect (x0, y0, x1, y1) -> (x0, y0, w, h) expected by #authority audit.coax
+    coax_t_Ui3dTextRun norm_runs[1024];
+    size_t rn = run_count > 1024u ? 1024u : run_count;
+    for (size_t i = 0; i < rn; ++i) {
+        memcpy(&norm_runs[i], &runs[i], sizeof(coax_t_Ui3dTextRun));
+        float w = norm_runs[i].clip_rect.z - norm_runs[i].clip_rect.x;
+        float h = norm_runs[i].clip_rect.w - norm_runs[i].clip_rect.y;
+        norm_runs[i].clip_rect.z = w > 0.0f ? w : 0.0f;
+        norm_runs[i].clip_rect.w = h > 0.0f ? h : 0.0f;
+    }
+    coax_rv_t_Ui3dInstance slv = {(const coax_t_Ui3dInstance *)slabs, slabs ? (int64_t)slab_count : 0};
+    coax_rv_t_Ui3dTextRun rv = {norm_runs, runs ? (int64_t)rn : 0};
+    coax_rv_f32 advv = {run_advances_pt, run_advances_pt ? (int64_t)rn : 0};
+    coax_rv_t_Ui3dHitRect htv = {(const coax_t_Ui3dHitRect *)hits, hits ? (int64_t)hit_count : 0};
+    coax_t_Ui3dAuditReport rep = cui3d_desktop_app_audit_frame(
+        slv, rv, advv, htv, viewport_w, viewport_h, dropped_strokes, dropped_tris
+    );
+    memcpy(&out, &rep, sizeof(out));
+    return out;
 }
