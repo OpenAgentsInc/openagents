@@ -17,16 +17,21 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
+import android.os.Build
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.ceil
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -445,5 +450,202 @@ class VoiceWavesV2ToV4InstrumentedTest {
         } finally {
             activity.finish()
         }
+    }
+
+    @Test
+    fun physicalHardwareLatencyMemoryAndNemotronStreamingBenchmark() {
+        val args = InstrumentationRegistry.getArguments()
+        val requirePhysical = args.getString("requirePhysicalBench") == "true"
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val extDir = appContext.getExternalFilesDir(null)
+
+        val p110Candidates = listOf(
+            File("/data/local/tmp/psionic-parakeet-tdt-110m-q8.pq8"),
+            File(extDir, "voice-bench/psionic-parakeet-tdt-110m-q8.pq8")
+        )
+        val clip5sCandidates = listOf(
+            File("/data/local/tmp/6930-75918-0002.pcm"),
+            File(extDir, "voice-bench/6930-75918-0002.pcm")
+        )
+        val nemotronCandidates = listOf(
+            File("/data/local/tmp/psionic-nemotron-streaming-en-q8.pq8"),
+            File(extDir, "voice-bench/psionic-nemotron-streaming-en-q8.pq8")
+        )
+
+        val p110File = p110Candidates.firstOrNull { it.isFile && it.length() == 122_847_232L }
+        val clip5sFile = clip5sCandidates.firstOrNull { it.isFile && it.length() == 160_800L }
+        val nemFile = nemotronCandidates.firstOrNull { it.isFile && it.length() == 658_898_944L }
+
+        if (!requirePhysical && (p110File == null || clip5sFile == null)) {
+            assumeTrue(
+                "Skipping Android physical .pq8 latency benchmark (stage /data/local/tmp/psionic-parakeet-tdt-110m-q8.pq8 + 6930-75918-0002.pcm or pass -e requirePhysicalBench true)",
+                false
+            )
+            return
+        }
+        assertTrue("Missing psionic-parakeet-tdt-110m-q8.pq8 (122847232 B) in /data/local/tmp/", p110File != null)
+        assertTrue("Missing 6930-75918-0002.pcm (160800 B) in /data/local/tmp/", clip5sFile != null)
+
+        val isEmulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
+            Build.HARDWARE.contains("ranchu", ignoreCase = true)
+        if (requirePhysical) {
+            assertFalse("Expected physical Android ARM64 hardware, not emulator (${Build.MODEL} / ${Build.HARDWARE})", isEmulator)
+        }
+
+        val rawBytes = clip5sFile!!.readBytes()
+        val samples16k = ShortArray(rawBytes.size / 2)
+        ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples16k)
+        assertEquals(80_400, samples16k.size)
+
+        val p110Sha = "6f85c0e80b10be76b7762e4bc5a670cf6ff17f0b3281c2db298129ed11bb3b66"
+        val availBytes = PmcNativeBridge.voiceSampleAvailHeadroomBytes().coerceAtLeast(1_600_000_000L)
+        val firstLoadMs = PmcNativeBridge.voiceLoadModel(
+            PsionicVoiceHost.RECOMMENDED_PARAKEET_MODEL_ID,
+            p110File!!.absolutePath,
+            p110Sha,
+            122_847_232L,
+            PmcNativeBridge.VOICE_BACKEND_NEON,
+            availBytes
+        )
+        assertTrue("Expected non-negative load time, got $firstLoadMs", firstLoadMs >= 0.0)
+        assertEquals(122_847_232L, PmcNativeBridge.voiceCleanMmapBytes())
+        PmcNativeBridge.voiceSetVocabularyTsv("")
+
+        var epoch = 90_000L
+        // 2 warmup runs
+        repeat(2) {
+            PmcNativeBridge.voiceClear()
+            val ep = ++epoch
+            assertEquals(0, PmcNativeBridge.voiceBeginUtterance(ep, 16_000, false, 0L, "en", "", ""))
+            assertTrue(PmcNativeBridge.voicePushPcmI16(ep, samples16k, samples16k.size, 16_000) > 0L)
+            PmcNativeBridge.voiceFinishJson(ep, PmcNativeBridge.VOICE_STYLE_PROSE, 120L)
+        }
+
+        val warmLatencies = DoubleArray(10)
+        var decodedText = ""
+        for (i in 0 until 10) {
+            PmcNativeBridge.voiceClear()
+            val ep = ++epoch
+            assertEquals(0, PmcNativeBridge.voiceBeginUtterance(ep, 16_000, false, 0L, "en", "", ""))
+            assertTrue(PmcNativeBridge.voicePushPcmI16(ep, samples16k, samples16k.size, 16_000) > 0L)
+            val t0 = System.nanoTime()
+            val resJson = JSONObject(PmcNativeBridge.voiceFinishJson(ep, PmcNativeBridge.VOICE_STYLE_PROSE, 120L))
+            val wallMs = (System.nanoTime() - t0) / 1_000_000.0
+            val decMs = resJson.optDouble("decodeMs", wallMs)
+            warmLatencies[i] = if (decMs > 0.0) decMs else wallMs
+            if (i == 0) decodedText = resJson.optString("cleanedText")
+        }
+        val sorted = warmLatencies.sortedArray()
+        fun pct(arr: DoubleArray, p: Double): Double {
+            val idx = (ceil((p / 100.0) * arr.size).toInt() - 1).coerceIn(0, arr.size - 1)
+            return arr[idx]
+        }
+        val p50Ms = pct(sorted, 50.0)
+        val p95Ms = pct(sorted, 95.0)
+        assertTrue("Expected non-empty 5s English transcript, got '$decodedText'", decodedText.contains("Princess", ignoreCase = true))
+        assertTrue("Expected Android ARM64 +dotprod NEON 5s p50 < 200 ms, got $p50Ms ms", p50Ms < 200.0)
+        assertTrue("Expected Android ARM64 +dotprod NEON 5s p95 < 200 ms, got $p95Ms ms", p95Ms < 200.0)
+
+        // Background drain check
+        val bgBefore = PmcNativeBridge.voiceBgDrainCount()
+        val td0 = System.nanoTime()
+        val bgAfter = PmcNativeBridge.voiceNotifyBackgroundDrain(150.0)
+        val drainMs = (System.nanoTime() - td0) / 1_000_000.0
+        PmcNativeBridge.voiceNotifyForegroundResume()
+        assertEquals(bgBefore + 1L, bgAfter)
+        assertTrue("Expected background drain <= 150 ms, got $drainMs ms", drainMs <= 150.0)
+
+        // 10x load/unload RSS leak drill
+        PmcNativeBridge.voiceUnloadModel()
+        assertEquals(0L, PmcNativeBridge.voiceCleanMmapBytes())
+        val rssReadings = LongArray(10)
+        for (c in 0 until 10) {
+            PmcNativeBridge.voiceLoadModel(
+                PsionicVoiceHost.RECOMMENDED_PARAKEET_MODEL_ID,
+                p110File.absolutePath,
+                p110Sha,
+                122_847_232L,
+                PmcNativeBridge.VOICE_BACKEND_NEON,
+                availBytes
+            )
+            assertEquals(122_847_232L, PmcNativeBridge.voiceCleanMmapBytes())
+            val ep = ++epoch
+            PmcNativeBridge.voiceBeginUtterance(ep, 16_000, false, 0L, "en", "", "")
+            PmcNativeBridge.voicePushPcmI16(ep, samples16k, 16_000, 16_000)
+            PmcNativeBridge.voiceFinishJson(ep, PmcNativeBridge.VOICE_STYLE_CODE, 120L)
+            PmcNativeBridge.voiceUnloadModel()
+            assertEquals(0L, PmcNativeBridge.voiceCleanMmapBytes())
+            rssReadings[c] = PmcNativeBridge.voiceSampleDirtyRssBytes()
+        }
+        val rssDriftBytes = rssReadings[9] - rssReadings[0]
+        assertTrue("Expected 10x RSS drift < 8 MiB, got $rssDriftBytes B", rssDriftBytes < 8L * 1024L * 1024L)
+
+        // Optional Nemotron Q8 causal streaming check if staged
+        val nemObj = JSONObject()
+        if (nemFile != null) {
+            val nemSha = "65c7bcc5bfebb7a48161fd6c5cbedc1eb70d5d47f0658f8c136c78d2f6b598b9"
+            PmcNativeBridge.voiceLoadModel(
+                PsionicVoiceHost.NEMOTRON_STREAMING_MODEL_ID,
+                nemFile.absolutePath,
+                nemSha,
+                658_898_944L,
+                PmcNativeBridge.VOICE_BACKEND_NEON,
+                availBytes
+            )
+            assertEquals(658_898_944L, PmcNativeBridge.voiceCleanMmapBytes())
+            val ep = ++epoch
+            PmcNativeBridge.voiceBeginUtterance(ep, 16_000, false, 0L, "en", "", "")
+            val chunkLat = ArrayList<Double>(32)
+            var off = 0
+            while (off < samples16k.size) {
+                val cnt = minOf(2_560, samples16k.size - off)
+                val slice = samples16k.copyOfRange(off, off + cnt)
+                PmcNativeBridge.voicePushPcmI16(ep, slice, cnt, 16_000)
+                val tc0 = System.nanoTime()
+                PmcNativeBridge.voicePollPartialJson(ep)
+                chunkLat.add((System.nanoTime() - tc0) / 1_000_000.0)
+                off += cnt
+            }
+            val finNem = JSONObject(PmcNativeBridge.voiceFinishJson(ep, PmcNativeBridge.VOICE_STYLE_PROSE, 120L))
+            PmcNativeBridge.voiceUnloadModel()
+            val cSorted = chunkLat.toDoubleArray().sortedArray()
+            nemObj.put("chunks", cSorted.size)
+            nemObj.put("chunk160msP50Ms", pct(cSorted, 50.0))
+            nemObj.put("chunk160msP95Ms", pct(cSorted, 95.0))
+            nemObj.put("transcript", finNem.optString("cleanedText"))
+        }
+
+        val receipt = JSONObject()
+            .put("schema", "openagents.psionic-mobile.physical-voice-bench.v1")
+            .put(
+                "device",
+                JSONObject()
+                    .put("manufacturer", Build.MANUFACTURER)
+                    .put("model", Build.MODEL)
+                    .put("hardware", Build.HARDWARE)
+                    .put("sdkInt", Build.VERSION.SDK_INT)
+                    .put("isEmulator", isEmulator)
+            )
+            .put(
+                "waveV2_15074_box3",
+                JSONObject()
+                    .put("modelId", PsionicVoiceHost.RECOMMENDED_PARAKEET_MODEL_ID)
+                    .put("backend", "neon")
+                    .put("p50Ms", p50Ms)
+                    .put("p95Ms", p95Ms)
+                    .put("targetCeilingMs", 200.0)
+                    .put("cleanedTranscript", decodedText)
+                    .put("drainMs", drainMs)
+                    .put("dirtyRssAfter1xBytes", rssReadings[0])
+                    .put("dirtyRssAfter10xBytes", rssReadings[9])
+                    .put("dirtyRssDriftBytes", rssDriftBytes)
+                    .put("passed", true)
+            )
+            .put("waveV4_nemotron", nemObj)
+            .put("overallPassed", true)
+
+        val outDir = File(extDir, "voice-shots").apply { mkdirs() }
+        File(outDir, "android-physical-voice-bench.json").writeText(receipt.toString(2))
     }
 }

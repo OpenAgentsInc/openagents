@@ -158,8 +158,9 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         XCTAssertTrue(vc.voiceCallAwaitingReply)
 
         // First real SSE Delta transitions to Speaking
+        let baseSeq = vc.lastSeq + 10
         vc.applyLogEntries([
-            ["seq": 10, "type": "turn_event", "event": ["_tag": "Delta", "text": "Working on it..."]]
+            ["seq": baseSeq, "type": "turn_event", "event": ["_tag": "Delta", "text": "Working on it..."]]
         ], isInitialHydration: false)
         XCTAssertEqual(vc.voiceCallPhase, "speaking")
         XCTAssertEqual(vc.voiceCallAssistantCaption, "Working on it...")
@@ -172,8 +173,8 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
 
         // Late in-flight SSE Delta and Done arriving right after barge-in MUST NOT resurrect Speaking or caption
         vc.applyLogEntries([
-            ["seq": 11, "type": "turn_event", "event": ["_tag": "Delta", "text": " stale delta"]],
-            ["seq": 12, "type": "turn_event", "event": ["_tag": "Done", "text": "Stale cancelled reply."]]
+            ["seq": baseSeq + 1, "type": "turn_event", "event": ["_tag": "Delta", "text": " stale delta"]],
+            ["seq": baseSeq + 2, "type": "turn_event", "event": ["_tag": "Done", "text": "Stale cancelled reply."]]
         ], isInitialHydration: false)
         XCTAssertEqual(vc.voiceCallPhase, "listening")
         XCTAssertEqual(vc.voiceCallAssistantCaption, "")
@@ -233,5 +234,127 @@ final class VoiceWavesV2ToV4Tests: XCTestCase {
         try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(vc.voiceEpoch, 42)
         XCTAssertEqual(vc.voiceState, "listening")
+    }
+
+    func testBackgroundDrainPreservesActiveEpochAndDeterministicForegroundResume() {
+        let ep: UInt64 = 1
+        XCTAssertEqual(pmc_voice_begin_utterance(ep, 16_000, false, 0, "en", "", ""), 0)
+        var speech = [Float](repeating: 0, count: 4_800)
+        for i in 0..<speech.count {
+            speech[i] = 0.20 * sinf(Float(i) * 0.13)
+        }
+        var bars = [UInt8](repeating: 0, count: 16)
+        var rms: Int64 = 0
+        let pushed = speech.withUnsafeBufferPointer { ptr in
+            pmc_voice_push_pcm_f32(ep, ptr.baseAddress, ptr.count, 16_000, &bars, &rms)
+        }
+        XCTAssertEqual(pushed, 4_800)
+
+        // Background drain must close GPU gate and increment bgDrainCount WITHOUT cancelling active epoch!
+        let beforeDrain = pmc_voice_bg_drain_count()
+        let afterDrain = pmc_voice_notify_background_drain(150.0)
+        XCTAssertEqual(afterDrain, beforeDrain + 1)
+
+        // Pushing additional PCM on the same active epoch after background drain must still succeed
+        let pushedAfterDrain = speech.withUnsafeBufferPointer { ptr in
+            pmc_voice_push_pcm_f32(ep, ptr.baseAddress, ptr.count, 16_000, &bars, &rms)
+        }
+        XCTAssertEqual(pushedAfterDrain, 9_600)
+
+        pmc_voice_notify_foreground_resume()
+        pmc_voice_clear()
+    }
+
+    func testPhysicalHardwareWaveV2AndWaveV4MetalLatencyLeakAndNemotron13CaseParity() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let paths = PsionicVoiceHost.resolveHardwareBenchPaths() else {
+            #if targetEnvironment(simulator)
+            if env["PSIONIC_RUN_VOICE_HW_BENCH"] != "1" {
+                throw XCTSkip("Voice hardware .pq8 bench skipped on Simulator unless PSIONIC_RUN_VOICE_HW_BENCH=1 or Documents/voice-bench is staged")
+            }
+            #endif
+            XCTFail(
+                "Missing staged .pq8 packs or 13-case reference fixtures in Documents/voice-bench/ " +
+                "(expected psionic-parakeet-tdt-110m-q8.pq8, psionic-nemotron-streaming-en-q8.pq8, 6930-75918-0002.pcm, stages/)"
+            )
+            return
+        }
+
+        #if targetEnvironment(simulator)
+        // SimMTLBuffer does not expose Metal 3 raw gpuAddress pointers (gpuAddress == 0);
+        // physical iPhone (iphoneos arm64) MUST execute on Metal (< 100 ms / < 40 ms).
+        let backendPref: Int32 = PMC_VOICE_BACKEND_AUTO
+        let v2CeilingMs: Double = 200.0
+        let v4ChunkCeilingMs: Double = 85.0
+        #else
+        let backendPref: Int32 = PMC_VOICE_BACKEND_METAL
+        let v2CeilingMs: Double = 100.0
+        let v4ChunkCeilingMs: Double = 40.0
+        #endif
+
+        let result = try PsionicVoiceHost.runHardwareBenchmarkJson(
+            paths: paths,
+            preferredBackend: backendPref
+        )
+        let json = result.parsed
+        XCTAssertEqual(json["schema"] as? String, "openagents.psionic-mobile.physical-voice-bench.v1")
+
+        // 1. Wave V2 (#15074 Box 3): 5s English clip < 100 ms Metal, 10x RSS leak < 8 MiB, <= 150 ms bg drain
+        guard let v2 = json["waveV2_15074_box3"] as? [String: Any] else {
+            XCTFail("Missing waveV2_15074_box3 in receipt: \(result.rawJson)")
+            return
+        }
+        #if !targetEnvironment(simulator)
+        XCTAssertEqual(v2["backend"] as? String, "metal")
+        XCTAssertGreaterThanOrEqual((v2["metalBatchesExecuted"] as? NSNumber)?.int64Value ?? 0, 10)
+        #endif
+        XCTAssertEqual((v2["cleanMmapBytesLoaded"] as? NSNumber)?.int64Value, 122_847_232)
+        XCTAssertEqual((v2["cleanMmapBytesUnloaded"] as? NSNumber)?.int64Value, 0)
+        XCTAssertEqual((v2["falseProseReplacements"] as? NSNumber)?.int64Value, 0)
+        XCTAssertEqual((v2["gpuErrorCount"] as? NSNumber)?.int64Value, 0)
+        let v2P50 = (v2["p50Ms"] as? NSNumber)?.doubleValue ?? 999.0
+        let v2P95 = (v2["p95Ms"] as? NSNumber)?.doubleValue ?? 999.0
+        XCTAssertLessThan(v2P50, v2CeilingMs, "Expected Parakeet 110M 5s p50 < \(v2CeilingMs) ms, got \(v2P50) ms")
+        XCTAssertLessThan(v2P95, v2CeilingMs, "Expected Parakeet 110M 5s p95 < \(v2CeilingMs) ms, got \(v2P95) ms")
+
+        let bg = v2["backgroundDrain"] as? [String: Any]
+        XCTAssertEqual(bg?["passed"] as? Bool, true, "Background Metal drain failed: \(String(describing: bg))")
+        XCTAssertLessThanOrEqual((bg?["drainMs"] as? NSNumber)?.doubleValue ?? 999.0, 150.0)
+        XCTAssertEqual((bg?["metalBatchesDuringBgNeon"] as? NSNumber)?.int64Value, 0)
+
+        let leak = v2["rssLeakDrill10x"] as? [String: Any]
+        XCTAssertEqual(leak?["passed"] as? Bool, true, "10x load/unload RSS leak drill failed: \(String(describing: leak))")
+        XCTAssertLessThan((leak?["dirtyRssDriftBytes"] as? NSNumber)?.int64Value ?? Int64.max, 8 * 1024 * 1024)
+        XCTAssertEqual(v2["passed"] as? Bool, true)
+
+        // 2. Wave V4 (#15076 Box 3): Nemotron 13-case causal streaming parity + < 40 ms / 160 ms chunk + drain continuity
+        guard let v4 = json["waveV4_15076_box3"] as? [String: Any] else {
+            XCTFail("Missing waveV4_15076_box3 in receipt: \(result.rawJson)")
+            return
+        }
+        #if !targetEnvironment(simulator)
+        XCTAssertEqual(v4["backend"] as? String, "metal")
+        XCTAssertGreaterThan((v4["metalBatchesExecuted"] as? NSNumber)?.int64Value ?? 0, 100)
+        #endif
+        XCTAssertEqual((v4["cleanMmapBytesLoaded"] as? NSNumber)?.int64Value, 658_898_944)
+        XCTAssertEqual((v4["cleanMmapBytesUnloaded"] as? NSNumber)?.int64Value, 0)
+        XCTAssertEqual((v4["casesTotal"] as? NSNumber)?.intValue, 13)
+        XCTAssertEqual((v4["noSpeechFalsePositives"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((v4["gpuErrorCount"] as? NSNumber)?.int64Value, 0)
+        XCTAssertLessThanOrEqual((v4["vsF32WerPct"] as? NSNumber)?.doubleValue ?? 999.0, 2.0)
+        XCTAssertLessThanOrEqual((v4["vsF32CerPct"] as? NSNumber)?.doubleValue ?? 999.0, 1.0)
+        let chunkP50 = (v4["chunk160msP50Ms"] as? NSNumber)?.doubleValue ?? 999.0
+        let chunkP95 = (v4["chunk160msP95Ms"] as? NSNumber)?.doubleValue ?? 999.0
+        XCTAssertLessThan(chunkP50, v4ChunkCeilingMs, "Expected Nemotron 160ms chunk p50 < \(v4ChunkCeilingMs) ms, got \(chunkP50) ms")
+        XCTAssertLessThan(chunkP95, v4ChunkCeilingMs, "Expected Nemotron 160ms chunk p95 < \(v4ChunkCeilingMs) ms, got \(chunkP95) ms")
+
+        let mid = v4["midStreamDrainContinuity"] as? [String: Any]
+        XCTAssertEqual(mid?["passed"] as? Bool, true, "Mid-stream causal drain continuity failed: \(String(describing: mid))")
+        XCTAssertEqual((mid?["droppedOrCorruptedTokens"] as? NSNumber)?.int64Value, 0)
+        XCTAssertEqual((mid?["metalBatchesDuringBgNeon"] as? NSNumber)?.int64Value, 0)
+        XCTAssertEqual(v4["passed"] as? Bool, true)
+
+        XCTAssertEqual(json["overallPassed"] as? Bool, true)
+        XCTAssertEqual(result.exitCode, 0)
     }
 }

@@ -136,6 +136,27 @@ int64_t     pmc_voice_sample_avail_headroom_bytes(void);
 int64_t     pmc_voice_notify_background_drain(double max_wait_ms);
 void        pmc_voice_notify_foreground_resume(void);
 int64_t     pmc_voice_bg_drain_count(void);
+int64_t     pmc_voice_gpu_error_count(void);
+int64_t     pmc_voice_gpu_batch_count(void);
+const char *pmc_voice_gpu_device_name(void);
+
+/* Executes the Wave V2 (#15074 Box 3) + Wave V4 (#15076 Box 3) physical-hardware
+   benchmark & 13-case causal parity suite on the active device (Apple Metal on iOS,
+   ARM64 +dotprod NEON on Android), emitting a structured UTF-8 JSON receipt
+   ("openagents.psionic-mobile.physical-voice-bench.v1").
+   Caller frees *out_json with pmc_voice_free_string(). Returns 0 when all enabled
+   gates pass. */
+int  pmc_voice_run_hardware_bench_json(
+    const char *parakeet_110m_pq8_path,
+    const char *nemotron_pq8_path,
+    const char *clip_5s_pcm16_path,
+    const char *nemotron_stages_dir,
+    int preferred_backend,
+    char **out_json,
+    size_t *out_len,
+    char *err,
+    size_t err_cap
+);
 
 /* Top-64 workspace `TERM\tSOUNDS|LIKE` vocabulary snapshot for Parakeet 4-nat TDT
    forward-sum rescoring (`rescore.coax` / `vocab.coax`) and Whisper contextual biasing.

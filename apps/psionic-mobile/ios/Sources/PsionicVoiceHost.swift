@@ -600,6 +600,15 @@ final class PsionicVoiceHost: @unchecked Sendable {
         )
         observers.append(
             nc.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                _ = pmc_voice_notify_background_drain(150.0)
+            }
+        )
+        observers.append(
+            nc.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification,
                 object: nil,
                 queue: nil
@@ -610,6 +619,15 @@ final class PsionicVoiceHost: @unchecked Sendable {
         observers.append(
             nc.addObserver(
                 forName: UIApplication.willEnterForegroundNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                pmc_voice_notify_foreground_resume()
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
                 object: nil,
                 queue: nil
             ) { _ in
@@ -2189,5 +2207,128 @@ final class PsionicVoiceHost: @unchecked Sendable {
 
     static func uptimeMs() -> Int64 {
         Int64(ProcessInfo.processInfo.systemUptime * 1000.0)
+    }
+
+    struct ResolvedHardwareBenchPaths {
+        let parakeet110mPath: String
+        let nemotronPath: String
+        let clip5sPath: String
+        let stagesDir: String
+        let receiptOutputURL: URL
+    }
+
+    static func resolveHardwareBenchPaths() -> ResolvedHardwareBenchPaths? {
+        let fm = FileManager.default
+        let env = ProcessInfo.processInfo.environment
+        let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let stagedRoot = docsDir.appendingPathComponent("voice-bench", isDirectory: true)
+        let appSupportVoice = (try? fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: false
+        ))?.appendingPathComponent("PsionicModels/voice", isDirectory: true)
+
+        func firstExisting(_ candidates: [String?]) -> String? {
+            for raw in candidates {
+                guard let path = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !path.isEmpty,
+                      fm.fileExists(atPath: path)
+                else {
+                    continue
+                }
+                return path
+            }
+            return nil
+        }
+
+        let p110m = firstExisting([
+            env["PSIONIC_BENCH_PARAKEET_110M_PATH"],
+            stagedRoot.appendingPathComponent("psionic-parakeet-tdt-110m-q8.pq8").path,
+            appSupportVoice?.appendingPathComponent("psionic-parakeet-tdt-110m-q8/psionic-parakeet-tdt-110m-q8.pq8").path
+        ])
+        let nemotron = firstExisting([
+            env["PSIONIC_BENCH_NEMOTRON_PATH"],
+            stagedRoot.appendingPathComponent("psionic-nemotron-streaming-en-q8.pq8").path,
+            appSupportVoice?.appendingPathComponent("psionic-nemotron-streaming-en-q8/psionic-nemotron-streaming-en-q8.pq8").path
+        ])
+        let clip5s = firstExisting([
+            env["PSIONIC_BENCH_CLIP5S_PATH"],
+            stagedRoot.appendingPathComponent("6930-75918-0002.pcm").path,
+            stagedRoot.appendingPathComponent("6930-75918-0002.wav").path
+        ])
+        let stages = firstExisting([
+            env["PSIONIC_BENCH_STAGES_DIR"],
+            stagedRoot.appendingPathComponent("stages", isDirectory: true).path
+        ])
+
+        guard let p110m, let nemotron, let clip5s, let stages else {
+            return nil
+        }
+        let receiptURL = env["PSIONIC_BENCH_RECEIPT_OUT"]
+            .map { URL(fileURLWithPath: $0) }
+            ?? docsDir.appendingPathComponent("voice-bench-receipt.json")
+        return ResolvedHardwareBenchPaths(
+            parakeet110mPath: p110m,
+            nemotronPath: nemotron,
+            clip5sPath: clip5s,
+            stagesDir: stages,
+            receiptOutputURL: receiptURL
+        )
+    }
+
+    static func runHardwareBenchmarkJson(
+        paths: ResolvedHardwareBenchPaths,
+        preferredBackend: Int32 = PMC_VOICE_BACKEND_METAL
+    ) throws -> (rawJson: String, parsed: [String: Any], exitCode: Int32) {
+        var outPtr: UnsafeMutablePointer<CChar>?
+        var outLen: Int = 0
+        var errBuf = [CChar](repeating: 0, count: 512)
+
+        let rc = paths.parakeet110mPath.withCString { p110C in
+            paths.nemotronPath.withCString { nemC in
+                paths.clip5sPath.withCString { clipC in
+                    paths.stagesDir.withCString { stgC in
+                        pmc_voice_run_hardware_bench_json(
+                            p110C,
+                            nemC,
+                            clipC,
+                            stgC,
+                            preferredBackend,
+                            &outPtr,
+                            &outLen,
+                            &errBuf,
+                            errBuf.count
+                        )
+                    }
+                }
+            }
+        }
+        defer {
+            if let outPtr {
+                pmc_voice_free_string(outPtr)
+            }
+        }
+        guard let outPtr else {
+            let reason = String(cString: errBuf)
+            throw PsionicVoiceError.runtimeFailure(
+                reason.isEmpty ? "pmc_voice_run_hardware_bench_json returned nil JSON (rc=\(rc))" : reason
+            )
+        }
+        let rawJson = String(cString: outPtr)
+        try? FileManager.default.createDirectory(
+            at: paths.receiptOutputURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try rawJson.data(using: .utf8)?.write(to: paths.receiptOutputURL, options: .atomic)
+        print("PSIONIC_PHYSICAL_VOICE_BENCH_JSON=\(rawJson)")
+
+        guard let data = rawJson.data(using: .utf8),
+              let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            throw PsionicVoiceError.runtimeFailure("Malformed JSON emitted by pmc_voice_run_hardware_bench_json")
+        }
+        return (rawJson, parsed, rc)
     }
 }

@@ -7,6 +7,7 @@
 #include <TargetConditionals.h>
 #include "metal-host.h"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +42,10 @@ static int g_pm_fence_armed = 0;
 static id<MTLBuffer> g_pm_errors = nil;
 static NSMutableArray<id<MTLBuffer>> *g_pm_live_rw = nil;
 static NSMutableArray<id<MTLBuffer>> *g_pm_live_ro = nil;
-static char g_pm_log_buf[4096];
+static __thread char g_pm_log_buf[4096];
+static char g_pm_device_name_buf[256] = "";
+static _Atomic int64_t g_pm_batch_count = 0;
+static _Atomic int64_t g_pm_gpu_error_count = 0;
 
 static void pm_mobile_note(const char *fmt, ...) {
     va_list ap;
@@ -78,8 +82,16 @@ PmStatus pm_open(PmDeviceInfo *info) {
                 pm_mobile_note("no Metal GPU device");
                 return PM_ABSENT;
             }
+#if TARGET_OS_SIMULATOR
+            id<MTLBuffer> probeBuf = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+            BOOL has_gpu_addr = ([dev supportsFamily:MTLGPUFamilyApple7]
+                || [dev supportsFamily:MTLGPUFamilyMetal3]
+                || [dev supportsFamily:MTLGPUFamilyCommon3])
+                && (probeBuf != nil && probeBuf.gpuAddress != 0);
+#else
             BOOL has_gpu_addr = [dev supportsFamily:MTLGPUFamilyApple7]
                 || [dev supportsFamily:MTLGPUFamilyMetal3];
+#endif
             if (!has_gpu_addr) {
                 pthread_mutex_unlock(&g_pm_mu);
                 pm_mobile_note("Metal GPU lacks Apple7/Metal3 buffer gpuAddress support");
@@ -101,6 +113,12 @@ PmStatus pm_open(PmDeviceInfo *info) {
             g_pm_errors = errs;
             g_pm_live_rw = [NSMutableArray array];
             g_pm_live_ro = [NSMutableArray array];
+            snprintf(
+                g_pm_device_name_buf,
+                sizeof(g_pm_device_name_buf),
+                "%s",
+                dev.name ? dev.name.UTF8String : "Apple Metal GPU"
+            );
         }
         pthread_mutex_unlock(&g_pm_mu);
 
@@ -547,6 +565,7 @@ PmStatus pm_wait(PmBatch batch, double *gpu_seconds) {
             *gpu_seconds = cmds.GPUEndTime - cmds.GPUStartTime;
         }
         if (cmds.status != MTLCommandBufferStatusCompleted) {
+            atomic_fetch_add_explicit(&g_pm_gpu_error_count, 1, memory_order_relaxed);
             pm_mobile_note(
                 "Metal command buffer failed: %s",
                 cmds.error ? cmds.error.localizedDescription.UTF8String : "unknown"
@@ -555,6 +574,7 @@ PmStatus pm_wait(PmBatch batch, double *gpu_seconds) {
         }
         const uint32_t *err_words = (const uint32_t *)g_pm_errors.contents;
         if (err_words[0] != 0) {
+            atomic_fetch_add_explicit(&g_pm_gpu_error_count, 1, memory_order_relaxed);
             pm_mobile_note(
                 "%u Coax kernel checks failed (line %u)",
                 err_words[0],
@@ -562,6 +582,33 @@ PmStatus pm_wait(PmBatch batch, double *gpu_seconds) {
             );
             return PM_CHECK;
         }
+        atomic_fetch_add_explicit(&g_pm_batch_count, 1, memory_order_relaxed);
         return PM_OK;
     }
+}
+
+int64_t pmc_voice_metal_batch_count(void) {
+    return atomic_load_explicit(&g_pm_batch_count, memory_order_relaxed);
+}
+
+int64_t pmc_voice_metal_gpu_error_count(void) {
+    return atomic_load_explicit(&g_pm_gpu_error_count, memory_order_relaxed);
+}
+
+int64_t pmc_voice_metal_allocated_bytes(void) {
+    @autoreleasepool {
+        pthread_mutex_lock(&g_pm_mu);
+        id<MTLDevice> dev = g_pm_device;
+        pthread_mutex_unlock(&g_pm_mu);
+        if (!dev) return 0;
+        return (int64_t)dev.currentAllocatedSize;
+    }
+}
+
+const char *pmc_voice_metal_device_name(void) {
+    static __thread char tl_dev_name[256];
+    pthread_mutex_lock(&g_pm_mu);
+    snprintf(tl_dev_name, sizeof(tl_dev_name), "%s", g_pm_device_name_buf);
+    pthread_mutex_unlock(&g_pm_mu);
+    return tl_dev_name;
 }
