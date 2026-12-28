@@ -71,6 +71,7 @@ extern "C" {
 #define CUI3D_KEY_UP        38u
 #define CUI3D_KEY_DOWN      40u
 #define CUI3D_KEY_CMD_F     102u
+#define CUI3D_KEY_CMD_J     106u
 #define CUI3D_KEY_CMD_K     107u
 #define CUI3D_KEY_CMD_N     110u
 #define CUI3D_KEY_CMD_D     100u
@@ -173,7 +174,7 @@ typedef struct {
     uint32_t pad0;
 } cui3d_find_match_t;
 
-// 32 B exact (ABI-identical to Ui3dAppPerfStats in app_state.coax, #15160 W2/W3)
+// 32 B exact (ABI-identical to Ui3dAppPerfStats in app_state.coax, #15160 W2/W3/W4)
 typedef struct {
     uint32_t paint_keep_hits;
     uint32_t paint_keep_misses;
@@ -182,8 +183,52 @@ typedef struct {
     uint32_t find_match_count;
     uint32_t find_active_idx;
     uint32_t find_query_len;
-    uint32_t pad0;
+    uint32_t terminal_open;
 } cui3d_app_perf_stats_t;
+
+// 80 B exact (ABI-identical to StrokeInstance in slab_v2.coax)
+typedef struct {
+    cui3d_core_v4_t ctrl;
+    cui3d_core_v4_t end_w;
+    cui3d_core_v4_t arc_dash;
+    cui3d_core_v4_t ink;
+    cui3d_core_v4_t meta;
+} cui3d_stroke_instance_t;
+
+// 96 B exact (ABI-identical to TriInstance in slab_v2.coax)
+typedef struct {
+    cui3d_core_v4_t p01;
+    cui3d_core_v4_t p2_pad;
+    cui3d_core_v4_t c0;
+    cui3d_core_v4_t c1;
+    cui3d_core_v4_t c2;
+    cui3d_core_v4_t meta;
+} cui3d_tri_instance_t;
+
+// 16 B exact (ABI-identical to TermRowHash in terminal_cell_art.coax, #15160 W4)
+typedef struct {
+    uint64_t row_hash;
+    uint32_t dirty;
+    uint32_t generation;
+} cui3d_term_row_hash_t;
+
+// 16 B exact (ABI-identical to NeedsGpuVerdict in needs-gpu.coax, #15160 W5)
+typedef struct {
+    uint32_t needs_gpu;
+    uint32_t degradable;
+    uint32_t degradable_mask;
+    uint32_t non_degradable_mask;
+} cui3d_needs_gpu_verdict_t;
+
+// 24 B exact (ABI-identical to GpuProbeState in needs-gpu.coax, #15160 W5)
+typedef struct {
+    uint32_t saved_mode;
+    uint32_t probe_armed;
+    uint32_t settled;
+    uint32_t crash_recovered;
+    uint32_t boot_marker_byte;
+    uint32_t durable_persisted;
+} cui3d_gpu_probe_state_t;
 
 typedef float (*cui3d_measure_utf8_fn)(void *ctx, uint32_t style_id, const uint8_t *ptr, size_t len);
 
@@ -285,6 +330,43 @@ uint32_t cui3d_app_find_ascii_ci(
     size_t match_cap
 );
 uint32_t cui3d_app_find_step_index(uint32_t cur, uint32_t total, int32_t delta);
+
+// W4 (#15160): #authority terminal_cell_art.coax C11 bridge
+uint32_t cui3d_app_term_emit_cell_art(
+    uint32_t codepoint,
+    cui3d_core_v4_t cell_rect,
+    cui3d_core_v4_t ink,
+    float dpr,
+    cui3d_stroke_instance_t *strokes,
+    size_t stroke_cap,
+    uint32_t *io_stroke_count,
+    cui3d_tri_instance_t *tris,
+    size_t tri_cap,
+    uint32_t *io_tri_count
+);
+uint32_t cui3d_app_term_emit_underline(
+    uint32_t style,
+    float x0,
+    float y_pt,
+    float width_pt,
+    cui3d_core_v4_t ink,
+    float dpr,
+    cui3d_stroke_instance_t *strokes,
+    size_t stroke_cap,
+    uint32_t *io_stroke_count
+);
+uint32_t cui3d_app_term_row_cache_update(
+    cui3d_term_row_hash_t *cache,
+    size_t cache_len,
+    uint32_t row,
+    uint64_t new_hash
+);
+
+// W5 (#15160): #authority needs-gpu.coax C11 bridge
+cui3d_needs_gpu_verdict_t cui3d_app_classify_needs_gpu(uint32_t feature_mask);
+cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_launch(uint32_t saved_mode, uint32_t prev_marker_byte);
+cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_frame_settled(cui3d_gpu_probe_state_t st, uint32_t used_gpu, uint32_t db_durable);
+uint32_t cui3d_app_resolve_boot_renderer(uint32_t role, uint32_t feature_mask, cui3d_gpu_probe_state_t probe, uint32_t has_shared_device);
 
 #ifdef __cplusplus
 }

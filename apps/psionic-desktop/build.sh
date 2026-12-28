@@ -251,6 +251,7 @@ swiftc -O -wmo -num-threads 8 \
   -I "$gen_dir" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
   "$macos_dir/Sources/HttpBytePipe.swift" \
+  "$macos_dir/Sources/PtyTerminalEngine.swift" \
   "$macos_dir/Sources/NativeAirlockAndEffects.swift" \
   "$macos_dir/Sources/MetalAppHost.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \

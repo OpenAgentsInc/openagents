@@ -30,6 +30,20 @@ _Static_assert(sizeof(cui3d_find_match_t) == 16, "cui3d_find_match_t == 16 B");
 _Static_assert(sizeof(coax_t_Ui3dFindMatch) == 16, "coax_t_Ui3dFindMatch == 16 B");
 _Static_assert(sizeof(cui3d_app_perf_stats_t) == 32, "cui3d_app_perf_stats_t == 32 B");
 _Static_assert(sizeof(coax_t_Ui3dAppPerfStats) == 32, "coax_t_Ui3dAppPerfStats == 32 B");
+_Static_assert(sizeof(cui3d_stroke_instance_t) == 80, "cui3d_stroke_instance_t == 80 B");
+_Static_assert(sizeof(coax_t_StrokeInstance) == 80, "coax_t_StrokeInstance == 80 B");
+_Static_assert(sizeof(cui3d_tri_instance_t) == 96, "cui3d_tri_instance_t == 96 B");
+_Static_assert(sizeof(coax_t_TriInstance) == 96, "coax_t_TriInstance == 96 B");
+_Static_assert(sizeof(cui3d_term_row_hash_t) == 16, "cui3d_term_row_hash_t == 16 B");
+_Static_assert(sizeof(coax_t_TermRowHash) == 16, "coax_t_TermRowHash == 16 B");
+_Static_assert(sizeof(cui3d_needs_gpu_verdict_t) == 16, "cui3d_needs_gpu_verdict_t == 16 B");
+_Static_assert(sizeof(coax_t_NeedsGpuVerdict) == 16, "coax_t_NeedsGpuVerdict == 16 B");
+_Static_assert(offsetof(cui3d_needs_gpu_verdict_t, degradable) == offsetof(coax_t_NeedsGpuVerdict, degradable), "NeedsGpuVerdict.degradable offset");
+_Static_assert(sizeof(cui3d_gpu_probe_state_t) == 24, "cui3d_gpu_probe_state_t == 24 B");
+_Static_assert(sizeof(coax_t_GpuProbeState) == 24, "coax_t_GpuProbeState == 24 B");
+_Static_assert(offsetof(cui3d_gpu_probe_state_t, settled) == offsetof(coax_t_GpuProbeState, settled), "GpuProbeState.settled offset");
+_Static_assert(offsetof(cui3d_gpu_probe_state_t, crash_recovered) == offsetof(coax_t_GpuProbeState, crash_recovered), "GpuProbeState.crash_recovered offset");
+_Static_assert(offsetof(cui3d_gpu_probe_state_t, boot_marker_byte) == offsetof(coax_t_GpuProbeState, boot_marker_byte), "GpuProbeState.boot_marker_byte offset");
 
 struct cui3d_app_state_s {
     coax_t_Ui3dAppState inner;
@@ -281,4 +295,83 @@ uint32_t cui3d_app_find_ascii_ci(
 
 uint32_t cui3d_app_find_step_index(uint32_t cur, uint32_t total, int32_t delta) {
     return cui3d_desktop_app_find_step_index(cur, total, delta);
+}
+
+uint32_t cui3d_app_term_emit_cell_art(
+    uint32_t codepoint,
+    cui3d_core_v4_t cell_rect,
+    cui3d_core_v4_t ink,
+    float dpr,
+    cui3d_stroke_instance_t *strokes,
+    size_t stroke_cap,
+    uint32_t *io_stroke_count,
+    cui3d_tri_instance_t *tris,
+    size_t tri_cap,
+    uint32_t *io_tri_count
+) {
+    if (!io_stroke_count || !io_tri_count) return 0u;
+    coax_t_V4 cr = {cell_rect.x, cell_rect.y, cell_rect.z, cell_rect.w};
+    coax_t_V4 ci = {ink.x, ink.y, ink.z, ink.w};
+    coax_v_t_StrokeInstance sv = {(coax_t_StrokeInstance *)strokes, (strokes && stroke_cap > 0) ? (int64_t)stroke_cap : 0};
+    coax_v_u32 scv = {io_stroke_count, 1};
+    coax_v_t_TriInstance tv = {(coax_t_TriInstance *)tris, (tris && tri_cap > 0) ? (int64_t)tri_cap : 0};
+    coax_v_u32 tcv = {io_tri_count, 1};
+    return cui3d_desktop_app_term_emit_cell_art(codepoint, cr, ci, dpr, sv, scv, tv, tcv);
+}
+
+uint32_t cui3d_app_term_emit_underline(
+    uint32_t style,
+    float x0,
+    float y_pt,
+    float width_pt,
+    cui3d_core_v4_t ink,
+    float dpr,
+    cui3d_stroke_instance_t *strokes,
+    size_t stroke_cap,
+    uint32_t *io_stroke_count
+) {
+    if (!io_stroke_count) return 0u;
+    coax_t_V4 ci = {ink.x, ink.y, ink.z, ink.w};
+    coax_v_t_StrokeInstance sv = {(coax_t_StrokeInstance *)strokes, (strokes && stroke_cap > 0) ? (int64_t)stroke_cap : 0};
+    coax_v_u32 scv = {io_stroke_count, 1};
+    return cui3d_desktop_app_term_emit_underline(style, x0, y_pt, width_pt, ci, dpr, sv, scv);
+}
+
+uint32_t cui3d_app_term_row_cache_update(
+    cui3d_term_row_hash_t *cache,
+    size_t cache_len,
+    uint32_t row,
+    uint64_t new_hash
+) {
+    coax_v_t_TermRowHash cv = {(coax_t_TermRowHash *)cache, (cache && cache_len > 0) ? (int64_t)cache_len : 0};
+    return cui3d_desktop_app_term_row_cache_update(cv, row, new_hash);
+}
+
+cui3d_needs_gpu_verdict_t cui3d_app_classify_needs_gpu(uint32_t feature_mask) {
+    coax_t_NeedsGpuVerdict v = coalesce_classify_needs_gpu(feature_mask);
+    cui3d_needs_gpu_verdict_t out;
+    memcpy(&out, &v, sizeof(out));
+    return out;
+}
+
+cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_launch(uint32_t saved_mode, uint32_t prev_marker_byte) {
+    coax_t_GpuProbeState s = gpu_probe_on_launch(saved_mode, prev_marker_byte);
+    cui3d_gpu_probe_state_t out;
+    memcpy(&out, &s, sizeof(out));
+    return out;
+}
+
+cui3d_gpu_probe_state_t cui3d_app_gpu_probe_on_frame_settled(cui3d_gpu_probe_state_t st, uint32_t used_gpu, uint32_t db_durable) {
+    coax_t_GpuProbeState cs;
+    memcpy(&cs, &st, sizeof(cs));
+    coax_t_GpuProbeState res = gpu_probe_on_frame_settled(cs, used_gpu, db_durable);
+    cui3d_gpu_probe_state_t out;
+    memcpy(&out, &res, sizeof(out));
+    return out;
+}
+
+uint32_t cui3d_app_resolve_boot_renderer(uint32_t role, uint32_t feature_mask, cui3d_gpu_probe_state_t probe, uint32_t has_shared_device) {
+    coax_t_GpuProbeState cp;
+    memcpy(&cp, &probe, sizeof(cp));
+    return coalesce_resolve_boot_renderer(role, feature_mask, cp, has_shared_device);
 }

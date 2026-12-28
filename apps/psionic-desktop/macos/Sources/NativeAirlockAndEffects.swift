@@ -20,7 +20,7 @@ final class NativeAirlockTextView: NSTextView {
         if (mods & CUI3D_MOD_CMD) == 0 { return false }
         let hasShift = (mods & CUI3D_MOD_SHIFT) != 0
         switch keyScalar {
-        case CUI3D_KEY_CMD_K, CUI3D_KEY_CMD_N, CUI3D_KEY_CMD_D, CUI3D_KEY_CMD_BSLSH:
+        case CUI3D_KEY_CMD_K, CUI3D_KEY_CMD_N, CUI3D_KEY_CMD_D, CUI3D_KEY_CMD_BSLSH, CUI3D_KEY_CMD_J:
             return !hasShift
         case CUI3D_KEY_CMD_P:
             return hasShift
