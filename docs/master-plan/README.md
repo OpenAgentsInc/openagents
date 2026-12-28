@@ -1,0 +1,90 @@
+# The OpenAgents Master Plan
+
+**Status:** Canonical Program Master Plan  
+**Date:** `2026-12-28`  
+**Canonical Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `5748599db3` · `OpenAgentsInc/psionic` `origin/main` @ `cc302faa` (`0` open issues)  
+**Source Programs Synthesized:**
+- **Intelligence & Sovereign Execution (`Zeratul`, `Zealot`, `Dragoon`, `Tassadar × Fenix`, Dual Ironwood TPU7x, `DayToDay-24`)** — [01-intelligence-and-zeratul.md](./01-intelligence-and-zeratul.md)
+- **100% Coalesce 4-Surface Continuum & Unified Onboarding (Epic `#15128`, `M1–M3`, `M6`)** — [02-surfaces-and-coalesce.md](./02-surfaces-and-coalesce.md)
+- **Open-Source Cloud Tiers, `70/20/10` Tool Gateway & 5-Lane Bitcoin Flywheel (`#15123`, `#15124`, `#15126`, `#14985`)** — [03-economy-and-bitcoin-flywheel.md](./03-economy-and-bitcoin-flywheel.md)
+- **Stack Sovereignty: Retiring Convex & Confect onto Effuse + Coalesce (Epic `#15140`, `EC-M0 → EC-M5`)** — [04-infrastructure-effuse-sovereignty.md](./04-infrastructure-effuse-sovereignty.md)
+- **Master Execution Roadmap, Parallelism DAG, Open-Issue Ledger & Owner Gates** — [05-execution-roadmap-and-gates.md](./05-execution-roadmap-and-gates.md)
+
+---
+
+## 1. The Thesis: One Sovereign, Open-Source Organism
+
+Today's AI coding tools are trapped in four structural compromises:
+
+1. **Monolithic KV-cache chatbots:** Every trivial file search, log filter, safety check, diff merge, and arithmetic calculation is forced through a slow, expensive cloud frontier model one token at a time.
+2. **Fragmented, bloated app surfaces:** Teams maintain forked Electron, SwiftUI, Jetpack Compose, and React codebases that burn gigabytes of RAM, flash loading spinners on cold boot, and diverge in behavior.
+3. **Closed vendor lock-in & fragile glue:** Proprietary SaaS databases, multi-repo deploy locksteps, and opaque tool gateways separate local developer power from hosted collaboration.
+4. **Zero-revshare ecosystems:** Closed plugin stores and proprietary model providers capture 100% of subscription revenue while paying `$0` to the tool authors, trace contributors, hardware operators, and trainers who actually make the agent smarter.
+
+**OpenAgents replaces all four compromises with a single, vertically co-designed, 100% open-source organism centered on Psionic Code:**
+
+- **Brain (`Psionic Agent Zeratul`):** Splits coding intelligence into **millisecond on-device System One reflexes** (`Zealot-96M`/`350M` + stackable orthogonal `ZCT1` cartridges + `Zealot-PRM`), **exact in-weights/C11 computation** (`Fenix × Tassadar` `FTE-v1.1` `/dev/tassadar` + `<1 ms` `cowfs`), **fast local mechanical specialists** (`Dragoon` `DFlash2`/`Compact`/`Apply`/`Think`/`Repair`/`Eval`/`UI-Jarvis`), **local `PQ4A`** execution, and **proactive hybrid System Two escalation** (`Gemini 4 Neon` / `Carbon` via `https://openagents.com/api/v1`, Pylon Swarm, and ACP harnesses) over manually crafted `1K–4K` micro-contexts.
+- **Body (`100% Coalesce` across 4 Surfaces):** One unified codebase (`Effect 4.2.0` + `@openagentsinc/ui` + `#authority` Coax C11 + pure-GPU shaders) driving **OpenTUI CLI** (`apps/psionic-code`), **Pure-GPU Zero-WebKit Desktop** (`apps/psionic-desktop`, `0.0%` idle CPU/GPU), **React-free Web & `--serve`** (`apps/web`), and **Offline/Paired Mobile** (`apps/psionic-mobile` with `120 Hz` native Metal voice).
+- **Nervous System (`100% Effuse + Coalesce`):** Retiring 100% of self-hosted Convex and Confect (`63` tables, `348` functions, `292` touchpoints, `oa-convex-1`, and `Convex-before-Vercel` lockstep) onto our own pure Effect v4 full-stack framework (`@openagentsinc/effuse`) backed directly by Cloud SQL PostgreSQL 17 (`khala-sync-pg`) + `node:sqlite` locally and a single stateful Cloud Run origin.
+- **Metabolism (Two-Ledger USD → Bitcoin Flywheel):** Mainstream buyers pay simple **USD subscriptions & PAYG credits** (`$0 / $20 / $100 / $200` + Enterprise, zero per-seat tax). Deterministic `#authority` clearing routes **`70/20/10` plugin royalties** and an automated **`25%` gross-margin `L0` Bitcoin treasury** through zero-fee **Breez Spark `0.32.0` L2** to six classes of verified contributors (plugin authors, trace sellers, cartridge authors, `W4`/`W5 DiLoCo` trainers, Tier-0 CPU validators/bug hunters, and `OACI PQ2` Pylon swarm/BEP-52 seeders), audited live on `openagents.com/explorer`.
+
+```mermaid
+flowchart TB
+    BUY["Mainstream USD Demand (Stripe USD -> CreditLedgerService)<br/>Free $0 (+$5 Starter) · Plus $20 · Super $100 · Ultra $200 · PAYG · Enterprise"]
+    SURF["4-Surface 100% Coalesce Continuum (Zero React · Zero WebKit Desktop)<br/>OpenTUI CLI · Pure-GPU Desktop · CoalescePage Web · 3-Path Mobile"]
+    BRAIN["Psionic Agent Zeratul (Hybrid S1 -> S1.5 -> S2)<br/>Zealot 96M/350M + ZCT1 · Fenix x Tassadar (FTE-v1.1) · Dragoons · PQ4A + Neon/Carbon"]
+    INFRA["100% Owned Effuse + Coalesce Backend (Zero Convex/Confect)<br/>Cloud Run Origin -> khala-sync-pg (PG17) + /_effuse/ws + SigV4 Storage"]
+    CLEAR["#authority Dual-Ledger Clearing (0 Dust Loss · Empirical Proof Only)<br/>70/20/10 Plugin DAG · 25% Gross-Margin L0 Treasury · 5-Role Swarm Settlement"]
+    BTC["6 Contributor Classes Paid Real Bitcoin (0-Fee Breez Spark 0.32.0 L2)<br/>Plugins · Traces · Cartridges · W4/W5 DiLoCo · Validators/Bugs · Pylon Swarm"]
+    EXP["openagents.com/explorer (All 23 txKinds · realBitcoinMoved: true)"]
+
+    BUY --> SURF
+    SURF --> BRAIN
+    SURF --> INFRA
+    INFRA --> CLEAR
+    BRAIN --> CLEAR
+    CLEAR --> BTC
+    BTC --> EXP
+    BTC -. "Better Zealots, Dragoons, Plugins & Lower Swarm COGS" .-> BRAIN
+    BRAIN -. "Faster, Cheaper, Higher-Accuracy Agent Beats Frontier Alone" .-> BUY
+```
+
+---
+
+## 2. Non-Negotiable Architectural & Economic Laws
+
+Every milestone, PR, benchmark, and deployment under this Master Plan obeys these hard laws (enforced by `AGENTS.md`, `INVARIANTS.md`, `pre-push` hooks, and `#authority` Coax mutation testing):
+
+1. **Core Product & Universal Permission Default:** The core product is **Psionic Code** (`apps/psionic-code`, `apps/psionic-desktop`, `apps/psionic-mobile`, `apps/web`). Default `permissionMode` is **always** `bypassPermissions` (`Allow all`) across every surface and fresh session.
+2. **100% Coalesce UI & 100% Effuse Backend (`#15083`, `#15140`):** Never write platform-forked SwiftUI, UIKit, AppKit, Jetpack Compose, C++ widget trees, or React for product views. Desktop (`apps/psionic-desktop`) has **zero** WebKit/JavaScriptCore/Electron linkage (`otool -L` gate) and `< 50 ms` zero-flash returning cold boot (`#15119`). Backend retires 100% of Convex/Confect onto `@openagentsinc/effuse` + `@openagentsinc/coalesce`.
+3. **100% OpenAgents Cloud Routing & Mode-1 Local Purity:** `--local` builds pass `verify:purity` with `0` hardcoded cloud hostnames. `100%` of cloud Google/Gemini calls (`google/gemini-4-{neon,carbon,hydrogen}`, etc.) route strictly through `https://openagents.com/api/v1` (never direct Google/Vertex endpoints or `GEMINI_API_KEY`).
+4. **Honest Benchmark Pricing (Published Vendor GA List Rates Only):** Every benchmark, eval, leaderboard, `experiment_ledger.jsonl` row, and report prices third-party models strictly at published vendor GA On-Demand list rates (`Neon`: `$3.00/$0.15/$15.00`, `Carbon`: `$4.00/$0.20/$20.00`, `Helium`: `$1.50/$0.075/$7.50` per `1M` tokens in `packages/agent/src/tbench/tbenchPareto.ts`) — never discounted wholesale/credit rates.
+5. **Two-Ledger Currency Boundary & Zero Fake Incentives:**
+   - Buyer/billing UI displays **USD credits only** (`$20.00`, `usd_micros`, `pnpm design:lint:check` — zero `sats`, `Bitcoin`, or `Wallet` strings in v1 buyer UI).
+   - Contributor settlement is **Bitcoin-only** (zero-fee Breez Spark `0.32.0` L2 / Lightning / Bitcoin L1 — zero stablecoins or altcoins).
+   - **Zero presence pay:** `NIP-XP` is strictly non-monetary (`monetaryValueAlwaysZero: 0`); every satoshi requires verified cryptographic or empirical proof.
+6. **Done = Real Installed Artifact Works E2E:** Unit tests, mocks, and static PNGs are necessary but insufficient. Owner-blocked prerequisites (`NEEDS_OWNER.md`) stay truthfully open — never stubbed or fake-closed.
+7. **Hardware & Production Serving Isolation (`#14680`, `#14688`):** Never stop, benchmark, or compile on live prod TEE/TPU serving VMs (`oa-conf-*`, `oa-serve-*`). Never bypass `/tmp/psionic-metal-heavy.lock` or saturate local macOS Metal during multi-agent work.
+
+---
+
+## 3. State of the Union Scorecard (`2026-12-28`)
+
+| Pillar | Shipped & Verified on `origin/main` | Executing Live Right Now | Owner-Gated (`NEEDS_OWNER.md`) |
+| :--- | :--- | :--- | :--- |
+| **1. Intelligence (`Zeratul` + Ironwood)** | `Dragoon-Tassadar v6.3` **`640/640` (`100.0%`)** bit-exact across 20 domains · `PRM v4.9` **`+19.68 pp`** (`47/80` `r3_80`) · `PQ4A v67` **`110/200`** (`28/40` `r6_40`) · `ui-nav v1` + `UI-Jarvis v1.12` (`#15092` CLOSED) · `dictation-clean v1` (`#15075` CLOSED) · `ZP-08` `sm_120a` NVFP4/MXFP8 (`psionic#1305` + `#15030` CLOSED) · `PPLX-Decider` Metal S2/CUDA/TPU (`psionic#1307..1309` CLOSED) · `DayToDay-24` mined from `359` chats (`1f76eef064`) · iPhone 17 Pro Max Metal voice (`63.5 ms` / `20.2 ms`, `c1f2cb4185`) | Dual 7d Ironwood TPU7x (`336h`, 100% util): Chip #1 Wave 73–76 (`PRM v4.10`, `route-agy v2/v3`, `Dragoon-Think v6.0-DayToDay`, `Apply v4.4`) · Chip #2 Wave 36–37 (`Round 19` `52,000+` execs → `PQ4A v68`) · Zeratul hybrid Neon/Carbon default escalation fix & live `DayToDay-24` Canary-6 verification (`850d758c`) | Android `adb` physical device run (`#15074`/`#15076`/`#15077`) · Optional Fireworks AI billing cap (`HTTP 412`) |
+| **2. Surfaces (`Coalesce` + `#15128`)** | `#15119` **CLOSED** (`psionic.perf-receipt.v1`: macOS `101 ms` / Linux `61 ms` TTFF, `1.87 ms` key P95, `0.0%` idle CPU/GPU `6854b16d93`) · Coalesce Tier-3 Pure-GPU Desktop Waves C8–C12 (`#15114`–`#15118` CLOSED) · Mobile Wave V1–V4 iOS hardware verified | Epic **`#15128`** (`#15120`–`#15127`, `97dd1754` Teamwork): All 8 issues implemented & committed across Waves 1–3 in `oa-epic-15128`; finishing Stage 3 Repair & Parallel Final Gates before push to `origin/main` | Apple APNs `.p8` + Android FCM credentials on `notify.openagents.com` (`#15036`) |
+| **3. Economy (USD → Bitcoin)** | `CreditLedgerService`, `capability-receipt-v1` (`70/20/10`), `swarmDualLedgerSettlement`, `packages/wallet` (Spark L2), `packages/trace-seller` (`Dave`), `/explorer` foundation | Epic **`#15128`** Waves 1–3 (`#15123` `$0/$20/$100/$200` + `25%` `L0` treasury, `#15124` `/api/v1/tools` `70/20/10` gateway, `#15126` Breez Spark `0.32.0` + `<5 ms` `ComputeGovernor` + 5 `[LIVE]` Earn lanes + Coalesce `/explorer`) | Funded live mainnet Spark L2 settlement sign-off (`#14985`) |
+| **4. Infrastructure (`Effuse` + `#15140`)** | Full Convex/Confect audit (`24baa82980`) · **`EC-M0` (`#15129`) CLOSED** (`3a8340cf8c`, runtime/driver/LiveClient/Storage hardening) · **`EC-M1` (`#15130`) CLOSED** (`5748599db3`, 63-table SQL schema, migrations, `storage_blobs`, Convex JSONL/blob importer) | Epic **`#15140`** (`/goal` in `d26dc645`): Wave 2 (`EC-M2a..d` `#15131`–`#15134`, 4 parallel domain ports) → Wave 3 (`EC-M3a..c` `#15135`–`#15137`) → `EC-M4` (`#15138`) → `EC-M5` (`#15139`) | Production `< 5 min` write-fenced cutover window & `oa-convex-1` teardown (`EC-M4`/`M5`) |
+
+---
+
+## 4. How to Read This Master Plan
+
+| Chapter | Focus | Canonical Companion Specs |
+| :--- | :--- | :--- |
+| [**01 — Intelligence & Zeratul**](./01-intelligence-and-zeratul.md) | `Zeratul` paradigm flip, 4-tier System One/Two fleet, `Fenix × Tassadar` (`FTE-v1.1`), Dual Ironwood TPU7x records, TB 4.1 "Babe Ruth" shot, and `DayToDay-24` Antigravity replacement | [Zeratul Spec](../psionic/2026-12-23-zeratul-system-one-agent-spec.md) · [Ironwood 336h Plan](../psionic/2026-12-23-ironwood-7d-168h-compute-plan.md) · [Fenix × Tassadar](../psionic/2026-12-26-fenix-wanix-tassadar-execution-env-spec.md) · [DayToDay-24](../psionic/2026-12-28-zeratul-day-to-day-antigravity-benchmark.md) |
+| [**02 — Surfaces & Coalesce**](./02-surfaces-and-coalesce.md) | 100% Coalesce architecture (`#15083`), all 4 surfaces, `#15119` instant-launch ratchet, unified `/api/setup/*`, `/api/auth/*`, `/api/local-models/*`, remote GPU `DesktopHostHub`, and 3-path Mobile continuum | [Coalesce Spec](../mobile/coalesce-spec.md) · [Mobile Spec](../mobile/psionic-code-mobile-spec.md) · [Compressed Repo Sandbox](../mobile/2026-12-26-mobile-compressed-repo-sandbox-spec.md) · [DESIGN-BIBLE](../design/DESIGN-BIBLE.md) |
+| [**03 — Economy & Bitcoin Flywheel**](./03-economy-and-bitcoin-flywheel.md) | Two-ledger currency boundary, USD subscription tiers + `25%` `L0` treasury, open-source `/api/v1/tools` `70/20/10` plugin clearing, 5 `[LIVE]` Bitcoin Earn lanes, `<5 ms` `ComputeGovernor`, and `/explorer` | [Earn Mode Spec](../earn/earn-mode-psionic-code-spec.md) · [Distributed Zealot Training](../psionic/2026-12-21-earn-distributed-zealot-training-plan.md) · [One Organism Roadmap](../psionic/2026-12-11-one-organism-unified-roadmap.md) |
+| [**04 — Infrastructure & Effuse Sovereignty**](./04-infrastructure-effuse-sovereignty.md) | Full retirement of self-hosted Convex + Confect (`63` tables, `348` fns, `oa-convex-1`) onto `@openagentsinc/effuse` + `@openagentsinc/coalesce` on `khala-sync-pg` and stateful Cloud Run (`EC-M0 → EC-M5`) | [Convex Retirement Audit](../audits/2026-12-28-convex-confect-to-effuse-coalesce-migration-audit.md) · [REPO-MAP](../REPO-MAP.md) |
+| [**05 — Execution Roadmap & Gates**](./05-execution-roadmap-and-gates.md) | Unified cross-program parallelism DAG, complete live ledger of all `27` open issues (`0` in `psionic`), `NEEDS_OWNER.md` gates, and Now → Jan 2027 → Q1 2027 milestones | [NEEDS_OWNER.md](../../NEEDS_OWNER.md) · [INVARIANTS.md](../../INVARIANTS.md) · [DEPLOY.md](../../DEPLOY.md) |
