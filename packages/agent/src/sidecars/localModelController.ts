@@ -1092,3 +1092,16 @@ export function createLocalModelController<
   }
 }
 
+export {
+  LocalModelQuickstartEngine,
+  TrailingSlopeSpeedWindow,
+  buildLoopbackSidecarUrl,
+  makeLocalModelQuickstartEngine,
+  makeLocalModelQuickstartEngineLayer,
+  type LocalModelQuickstartEngineShape,
+  type MakeLocalModelQuickstartEngineOptions,
+  type PlannedDownloadArtifact,
+  type S2RuntimeStateOverride
+} from "./localModelQuickstartEngine.ts"
+
+

@@ -124,6 +124,11 @@ export interface MemoryFitHardwareInput {
   readonly workingSetMB: number;
   readonly systemRamMB: number;
   readonly unifiedMemory: boolean;
+  readonly osFreeHeadroomMB?: number | undefined;
+  readonly osFreeHeadroomGiB?: number | undefined;
+  readonly cudaDriverFloorOk?: boolean | undefined;
+  readonly platform?: string | undefined;
+  readonly arch?: string | undefined;
   readonly deviceName?: string | undefined;
   readonly smMajor?: number | undefined;
   readonly smMinor?: number | undefined;
@@ -559,8 +564,18 @@ export function evaluateMemoryFit(
   const capacityCeilingGiB = hasExplicitSubPoolVram
     ? Math.max(0, workingSetGiB - displayMarginGiB)
     : Math.max(0, workingSetGiB);
+  const explicitOsFreeGiB =
+    typeof hw.osFreeHeadroomGiB === "number" && Number.isFinite(hw.osFreeHeadroomGiB) && hw.osFreeHeadroomGiB >= 0
+      ? hw.osFreeHeadroomGiB
+      : typeof hw.osFreeHeadroomMB === "number" && Number.isFinite(hw.osFreeHeadroomMB) && hw.osFreeHeadroomMB >= 0
+        ? hw.osFreeHeadroomMB / 1024
+        : undefined;
   const freeUnifiedGiB =
-    hw.backend === "cuda" && hw.vramFreeMB > 0 ? hw.vramFreeMB / 1024 : capacityCeilingGiB;
+    explicitOsFreeGiB !== undefined
+      ? explicitOsFreeGiB
+      : hw.backend === "cuda" && hw.vramFreeMB > 0
+        ? hw.vramFreeMB / 1024
+        : capacityCeilingGiB;
   const usableDeviceGiB = Math.max(0, Math.min(capacityCeilingGiB, freeUnifiedGiB));
   const headroomGiB = usableDeviceGiB - estimate.totalDeviceGiB;
 
@@ -609,5 +624,185 @@ export function evaluateMemoryFit(
     unifiedMemory: true,
     recommendCpuLayerOffload: false,
     reason: `Fits in unified GPU working set (${estimate.totalDeviceGiB.toFixed(2)} GiB / ${usableDeviceGiB.toFixed(2)} GiB usable, +${headroomGiB.toFixed(2)} GiB headroom).`,
+  };
+}
+
+export type LocalHardwareTierVerdict = "pq4a-ready" | "compact-only" | "cloud-only";
+
+export interface HardwareTierPricingResult {
+  readonly hardwareTier: LocalHardwareTierVerdict;
+  readonly systemRamGiB: number;
+  readonly osFreeHeadroomGiB: number;
+  readonly usableDeviceGiB: number;
+  readonly capacityCeilingGiB: number;
+  readonly recommendedCtx: number;
+  readonly deviceSummary: string;
+}
+
+function formatCtxShortLabel(ctxTokens: number): string {
+  if (ctxTokens >= 131_072) return "128K";
+  if (ctxTokens >= 65_536) return "64K";
+  if (ctxTokens >= 32_768) return "32K";
+  if (ctxTokens >= 16_384) return "16K";
+  return "8K";
+}
+
+/**
+ * Evaluates live hardware & UMA OS reclaimable free-memory headroom (`#15121`) into a
+ * deterministic `hardwareTier: "pq4a-ready" | "compact-only" | "cloud-only"` and plain-English
+ * `deviceSummary` (e.g. `"64 GB Apple Silicon (51.2 GB OS free) — fits PQ4A + DFlash2 at 128K context"`).
+ */
+export function evaluateHardwareTierAndSummary(
+  hw: MemoryFitHardwareInput,
+): HardwareTierPricingResult {
+  const effectiveUnified = isUnifiedMemoryHardware(hw);
+  const systemRamGiB =
+    hw.systemRamMB > 0
+      ? Number((hw.systemRamMB / 1024).toFixed(2))
+      : effectiveUnified && hw.vramTotalMB > 0
+        ? Number((hw.vramTotalMB / 1024).toFixed(2))
+        : 0;
+
+  const probeEst = estimateInferenceMemory(
+    { architecture: "qwen4exp", gpuResidentBytes: 12.1 * BYTES_PER_GIB },
+    { ctxTokens: 32_768 },
+  );
+  const baseEval = evaluateMemoryFit(probeEst, hw);
+
+  const rawOsFreeGiB =
+    typeof hw.osFreeHeadroomGiB === "number" && Number.isFinite(hw.osFreeHeadroomGiB) && hw.osFreeHeadroomGiB >= 0
+      ? hw.osFreeHeadroomGiB
+      : typeof hw.osFreeHeadroomMB === "number" && Number.isFinite(hw.osFreeHeadroomMB) && hw.osFreeHeadroomMB >= 0
+        ? hw.osFreeHeadroomMB / 1024
+        : hw.backend === "cuda" && hw.vramFreeMB > 0
+          ? hw.vramFreeMB / 1024
+          : baseEval.usableDeviceGiB;
+  const osFreeHeadroomGiB = Number(Math.max(0, rawOsFreeGiB).toFixed(2));
+  const usableDeviceGiB = Number(baseEval.usableDeviceGiB.toFixed(2));
+  const capacityCeilingGiB = Number(baseEval.capacityCeilingGiB.toFixed(2));
+  const cleanDevice = (hw.deviceName ?? "").trim();
+  const umaDeviceLabel =
+    cleanDevice.length > 0 ? cleanDevice : hw.backend === "metal" ? "Apple Silicon" : "Unified GPU";
+  const cudaDeviceLabel = cleanDevice.length > 0 ? cleanDevice : "NVIDIA GPU";
+
+  if (hw.backend === "none" || hw.cudaDriverFloorOk === false) {
+    const summary =
+      hw.platform === "darwin" && hw.arch && hw.arch !== "arm64"
+        ? "Intel Mac (no Apple Silicon Metal) — use Cloud mode"
+        : hw.cudaDriverFloorOk === false
+          ? `${cudaDeviceLabel} — NVIDIA driver update required; use Cloud mode`
+          : "No supported Metal or CUDA GPU detected — use Cloud mode";
+    return {
+      hardwareTier: "cloud-only",
+      systemRamGiB,
+      osFreeHeadroomGiB: 0,
+      usableDeviceGiB: 0,
+      capacityCeilingGiB: 0,
+      recommendedCtx: 8_192,
+      deviceSummary: summary,
+    };
+  }
+
+  // Probe PQ4A Q4_K_M + DFlash2, then PQ4A UD-IQ2_XS + DFlash2, then PQ4A UD-IQ2_XS across context tiers.
+  const pq4aCandidates: ReadonlyArray<{
+    readonly label: string;
+    readonly gpuBytes: number;
+    readonly companionBytes: number;
+    readonly pleBytes: number;
+  }> = [
+    {
+      label: "PQ4A + DFlash2",
+      gpuBytes: Math.round(22.9 * BYTES_PER_GIB),
+      companionBytes: Math.round(0.95 * BYTES_PER_GIB),
+      pleBytes: Math.round(4.2 * BYTES_PER_GIB),
+    },
+    {
+      label: "PQ4A + DFlash2",
+      gpuBytes: Math.round(12.1 * BYTES_PER_GIB),
+      companionBytes: Math.round(0.95 * BYTES_PER_GIB),
+      pleBytes: Math.round(2.4 * BYTES_PER_GIB),
+    },
+    {
+      label: "PQ4A",
+      gpuBytes: Math.round(12.1 * BYTES_PER_GIB),
+      companionBytes: Math.round(0.09 * BYTES_PER_GIB),
+      pleBytes: Math.round(2.4 * BYTES_PER_GIB),
+    },
+  ];
+  const ctxTiers = [131_072, 65_536, 32_768] as const;
+
+  const meetsPq4aFloor = effectiveUnified ? systemRamGiB >= 22 : capacityCeilingGiB >= 14.0;
+  if (meetsPq4aFloor) {
+    for (const cand of pq4aCandidates) {
+      for (const ctxTokens of ctxTiers) {
+        const est = estimateInferenceMemory(
+          {
+            architecture: "qwen4exp",
+            sizeBytes: cand.gpuBytes + cand.pleBytes,
+            gpuResidentBytes: cand.gpuBytes,
+            pleMmapBytes: cand.pleBytes,
+            mtpBytes: cand.companionBytes,
+          },
+          { ctxTokens },
+        );
+        const fit = evaluateMemoryFit(est, hw);
+        if (fit.fits) {
+          const ctxLabel = formatCtxShortLabel(ctxTokens);
+          const ramWhole = Math.max(1, Math.round(systemRamGiB));
+          const summary = effectiveUnified
+            ? `${ramWhole} GB ${umaDeviceLabel} (${osFreeHeadroomGiB.toFixed(1)} GB OS free) — fits ${cand.label} at ${ctxLabel} context`
+            : `${cudaDeviceLabel} (${usableDeviceGiB.toFixed(1)} GB VRAM free) — fits ${cand.label} at ${ctxLabel} context`;
+          return {
+            hardwareTier: "pq4a-ready",
+            systemRamGiB,
+            osFreeHeadroomGiB,
+            usableDeviceGiB,
+            capacityCeilingGiB,
+            recommendedCtx: ctxTokens,
+            deviceSummary: summary,
+          };
+        }
+      }
+    }
+  }
+
+  // Probe Compact tier (Inkling 2 Mini ~5.8 GiB)
+  const compactEst = estimateInferenceMemory(
+    {
+      architecture: "inkling2_loop",
+      sizeBytes: Math.round(5.8 * BYTES_PER_GIB),
+    },
+    { ctxTokens: 32_768 },
+  );
+  const compactFit = evaluateMemoryFit(compactEst, hw);
+  const meetsCompactFloor = effectiveUnified ? systemRamGiB >= 11.5 : capacityCeilingGiB >= 7.0;
+  if (meetsCompactFloor && compactFit.fits) {
+    const ramWhole = Math.max(1, Math.round(systemRamGiB));
+    const summary = effectiveUnified
+      ? `${ramWhole} GB ${umaDeviceLabel} (${osFreeHeadroomGiB.toFixed(1)} GB OS free) — fits compact local pack at 32K context`
+      : `${cudaDeviceLabel} (${usableDeviceGiB.toFixed(1)} GB VRAM free) — fits compact local pack at 32K context`;
+    return {
+      hardwareTier: "compact-only",
+      systemRamGiB,
+      osFreeHeadroomGiB,
+      usableDeviceGiB,
+      capacityCeilingGiB,
+      recommendedCtx: 32_768,
+      deviceSummary: summary,
+    };
+  }
+
+  const ramWhole = Math.max(1, Math.round(systemRamGiB));
+  const cloudSummary = effectiveUnified
+    ? `${ramWhole} GB ${umaDeviceLabel} (${osFreeHeadroomGiB.toFixed(1)} GB OS free) — insufficient free memory for local pack; use Cloud mode`
+    : `${cudaDeviceLabel} (${usableDeviceGiB.toFixed(1)} GB VRAM free) — insufficient free VRAM for local pack; use Cloud mode`;
+  return {
+    hardwareTier: "cloud-only",
+    systemRamGiB,
+    osFreeHeadroomGiB,
+    usableDeviceGiB,
+    capacityCeilingGiB,
+    recommendedCtx: 8_192,
+    deviceSummary: cloudSummary,
   };
 }

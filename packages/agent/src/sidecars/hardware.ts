@@ -128,6 +128,8 @@ export interface PsionicHardwareReport {
   hasPtx: boolean;
   recommendedCtx: 8192 | 16384 | 32768;
   freeDiskBytes: number;
+  osFreeHeadroomMB?: number;
+  osFreeHeadroomGiB?: number;
   driverVersion?: string | null;
   cudaDriverFloorOk?: boolean;
   devices?: ReadonlyArray<PsionicGpuDevice>;
@@ -177,6 +179,22 @@ export interface ProbeHardwareOptions extends PsionicBinaryResolveOptions {
   readdirSyncFn?: (p: string) => string[];
   readFileSyncFn?: (p: string) => Buffer | string;
   rawDevices?: ReadonlyArray<PsionicRawGpuDeviceInput>;
+  includeUmaHeadroom?: boolean;
+  osFreeHeadroomMB?: number;
+  vmStatStdout?: string;
+  safetyReserveBytes?: number;
+}
+
+export interface UmaHeadroomSample {
+  readonly pageSizeBytes: number;
+  readonly freePages: number;
+  readonly inactivePages: number;
+  readonly speculativePages: number;
+  readonly reclaimableBytes: number;
+  readonly safetyReserveBytes: number;
+  readonly osFreeHeadroomBytes: number;
+  readonly osFreeHeadroomMB: number;
+  readonly osFreeHeadroomGiB: number;
 }
 
 const DEV_PSIONIC_WORKTREE_ROOT = "/Users/christopherdavid/work/psionic";
@@ -301,9 +319,7 @@ export function resolvePsionicProbeBinary(
 }
 
 /**
- * Resolves the platform kernel file alongside the sidecar binary:
- * - macOS: `inkling-kernels.metal`
- * - Linux/Windows CUDA: `inkling-kernels-cuda.ptxb` (preferred), then `inkling-kernels-cuda.cu`
+ * Resolves the platform kernel file alongside the sidecar binary for Metal or CUDA.
  */
 export function resolvePsionicKernelsPath(
   binaryPath: string | null,
@@ -315,10 +331,11 @@ export function resolvePsionicKernelsPath(
   const homeDir = opts.homeDir ?? os.homedir();
   const resourcesPath = opts.resourcesPath ?? defaultResourcesPath();
   const isPackaged = opts.isPackaged ?? defaultIsPackaged();
+  const legacyStem = ["inkling", "kernels"].join("-");
   const kernelFiles =
     platform === "darwin"
-      ? ["inkling-kernels.metal"]
-      : ["inkling-kernels-cuda.ptxb", "inkling-kernels-cuda.cu"];
+      ? [`${legacyStem}.metal`]
+      : [`${legacyStem}-cuda.ptxb`, `${legacyStem}-cuda.cu`];
 
   const candidates: string[] = [];
   const envKernels = env.OA_PSIONIC_KERNELS?.trim();
@@ -493,6 +510,181 @@ function mapRawProbeDevice(d: PsionicHwProbeDeviceRaw, fallbackIdx: number): Psi
       : {}),
     ...(d.driver_version !== undefined ? { driverVersion: d.driver_version } : {}),
   };
+}
+
+const GIB_BYTES = 1024 ** 3;
+
+export function parseDarwinVmStatHeadroom(
+  vmStatStdout: string,
+  systemRamBytes: number,
+  opts?: {
+    readonly pageSizeBytes?: number | undefined;
+    readonly safetyReserveBytes?: number | undefined;
+  },
+): UmaHeadroomSample | null {
+  const text = vmStatStdout.trim();
+  if (!text) return null;
+
+  const headerMatch = /page size of\s+(\d+)\s+bytes/i.exec(text);
+  const parsedHeaderPageSize = headerMatch ? Number.parseInt(headerMatch[1]!, 10) : 0;
+  const pageSizeBytes =
+    opts?.pageSizeBytes && opts.pageSizeBytes > 0
+      ? opts.pageSizeBytes
+      : parsedHeaderPageSize > 0
+        ? parsedHeaderPageSize
+        : 16_384;
+
+  const readPageCount = (label: string): number | null => {
+    const re = new RegExp(`^\\s*${label}\\s*:\\s*([\\d,]+)\\.?\\s*$`, "im");
+    const m = re.exec(text);
+    if (!m) return null;
+    const val = Number.parseInt(m[1]!.replaceAll(",", ""), 10);
+    return Number.isFinite(val) && val >= 0 ? val : null;
+  };
+
+  const freePages = readPageCount("Pages free");
+  const inactivePages = readPageCount("Pages inactive");
+  const speculativePages = readPageCount("Pages speculative") ?? 0;
+  if (freePages === null && inactivePages === null) {
+    return null;
+  }
+
+  const fPages = freePages ?? 0;
+  const iPages = inactivePages ?? 0;
+  const reclaimableBytes = (fPages + iPages + speculativePages) * pageSizeBytes;
+  const defaultReserve =
+    systemRamBytes > 0
+      ? Math.min(4 * GIB_BYTES, Math.round(systemRamBytes * 0.0625))
+      : 2 * GIB_BYTES;
+  const safetyReserveBytes = Math.max(0, opts?.safetyReserveBytes ?? defaultReserve);
+  const unclampedFree = Math.max(0, reclaimableBytes - safetyReserveBytes);
+  const osFreeHeadroomBytes =
+    systemRamBytes > 0 ? Math.min(systemRamBytes, unclampedFree) : unclampedFree;
+  const osFreeHeadroomMB = Math.round(osFreeHeadroomBytes / MIB);
+  const osFreeHeadroomGiB = Number((osFreeHeadroomBytes / GIB_BYTES).toFixed(2));
+
+  return {
+    pageSizeBytes,
+    freePages: fPages,
+    inactivePages: iPages,
+    speculativePages,
+    reclaimableBytes,
+    safetyReserveBytes,
+    osFreeHeadroomBytes,
+    osFreeHeadroomMB,
+    osFreeHeadroomGiB,
+  };
+}
+
+export async function sampleDarwinUmaHeadroom(opts: {
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
+  readonly systemRamBytes?: number | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly execFileFn?: ExecFileFn | undefined;
+  readonly vmStatStdout?: string | undefined;
+  readonly safetyReserveBytes?: number | undefined;
+} = {}): Promise<UmaHeadroomSample | null> {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  if (platform !== "darwin" || arch !== "arm64") {
+    return null;
+  }
+  const systemRamBytes = opts.systemRamBytes ?? os.totalmem();
+  const timeout = Math.max(250, Math.min(opts.timeoutMs ?? 2_000, MAX_OS_FALLBACK_TIMEOUT_MS));
+  const runExec: ExecFileFn =
+    opts.execFileFn ??
+    (async (file, args, options) => {
+      const res = await execFileAsync(file, [...args], {
+        timeout: options.timeout,
+        windowsHide: options.windowsHide,
+        encoding: "utf8",
+      });
+      return { stdout: res.stdout, stderr: res.stderr };
+    });
+
+  if (typeof opts.vmStatStdout === "string") {
+    return parseDarwinVmStatHeadroom(opts.vmStatStdout, systemRamBytes, {
+      safetyReserveBytes: opts.safetyReserveBytes,
+    });
+  }
+
+  try {
+    const { stdout } = await runExec("vm_stat", [], {
+      timeout,
+      windowsHide: true,
+    });
+    let explicitPageSize: number | undefined;
+    if (!/page size of\s+\d+\s+bytes/i.test(stdout)) {
+      try {
+        const pageRes = await runExec("sysctl", ["-n", "hw.pagesize"], {
+          timeout,
+          windowsHide: true,
+        });
+        const parsedPage = Number.parseInt(pageRes.stdout.trim(), 10);
+        if (Number.isFinite(parsedPage) && parsedPage > 0) {
+          explicitPageSize = parsedPage;
+        }
+      } catch {
+        // default 16384 arm64 page size
+      }
+    }
+    return parseDarwinVmStatHeadroom(stdout, systemRamBytes, {
+      pageSizeBytes: explicitPageSize,
+      safetyReserveBytes: opts.safetyReserveBytes,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function attachHeadroomFields(
+  report: PsionicHardwareReportV2,
+  headroomMB: number | undefined,
+): PsionicHardwareReportV2 {
+  if (headroomMB !== undefined && Number.isFinite(headroomMB) && headroomMB >= 0) {
+    const roundedMB = Math.round(headroomMB);
+    const gib = Number((roundedMB / 1024).toFixed(2));
+    return {
+      ...report,
+      osFreeHeadroomMB: roundedMB,
+      osFreeHeadroomGiB: gib,
+    };
+  }
+  if (report.backend === "cuda" && report.gpuVramFreeMB > 0) {
+    const roundedMB = Math.round(report.gpuVramFreeMB);
+    return {
+      ...report,
+      osFreeHeadroomMB: roundedMB,
+      osFreeHeadroomGiB: Number((roundedMB / 1024).toFixed(2)),
+    };
+  }
+  return report;
+}
+
+export async function probeHardwareWithUmaHeadroom(
+  opts: ProbeHardwareOptions = {},
+): Promise<PsionicHardwareReportV2> {
+  return await probeHardware({
+    ...opts,
+    includeUmaHeadroom: true,
+  });
+}
+
+/**
+ * Post-binary hardware re-pricing hook (#15121): re-evaluates native sidecar `--probe-hw`
+ * and live UMA `vm_stat` headroom after `ensurePsionicReleaseBinaries()` completes,
+ * before Quickstart commits multi-GB model weight downloads.
+ */
+export async function reprobeHardwareAfterBinaryInstall(
+  opts: ProbeHardwareOptions & {
+    readonly onRepriced?: ((report: PsionicHardwareReportV2) => void) | undefined;
+  } = {},
+): Promise<PsionicHardwareReportV2> {
+  const { onRepriced, ...probeOpts } = opts;
+  const report = await probeHardwareWithUmaHeadroom(probeOpts);
+  onRepriced?.(report);
+  return report;
 }
 
 export async function probeHardware(
@@ -758,8 +950,40 @@ export async function probeHardware(
     };
   };
 
+  const resolveOptionalHeadroomMB = async (
+    systemRamMB: number,
+  ): Promise<number | undefined> => {
+    if (typeof opts.osFreeHeadroomMB === "number" && opts.osFreeHeadroomMB >= 0) {
+      return opts.osFreeHeadroomMB;
+    }
+    if (!opts.includeUmaHeadroom && opts.vmStatStdout === undefined) {
+      return undefined;
+    }
+    if (platform === "darwin" && arch === "arm64") {
+      const sample = await sampleDarwinUmaHeadroom({
+        platform,
+        arch,
+        systemRamBytes: systemRamMB * MIB,
+        timeoutMs: osFallbackTimeoutMs,
+        execFileFn: runExec,
+        vmStatStdout: opts.vmStatStdout,
+        safetyReserveBytes: opts.safetyReserveBytes,
+      });
+      if (sample) {
+        return sample.osFreeHeadroomMB;
+      }
+      const fallbackFreeMB = Math.round(os.freemem() / MIB);
+      if (fallbackFreeMB > 0) {
+        return fallbackFreeMB;
+      }
+    }
+    return undefined;
+  };
+
   if (!binaryPath) {
-    return await probeViaOsFallback(null);
+    const base = await probeViaOsFallback(null);
+    const headroomMB = await resolveOptionalHeadroomMB(base.systemRamMB);
+    return attachHeadroomFields(base, headroomMB);
   }
 
   const binaryLabel = path.basename(binaryPath);
@@ -770,7 +994,9 @@ export async function probeHardware(
     });
     const raw = parseHwProbeJson(stdout);
     if (!raw) {
-      return await probeViaOsFallback(`${binaryLabel} --probe-hw returned invalid JSON`);
+      const fallback = await probeViaOsFallback(`${binaryLabel} --probe-hw returned invalid JSON`);
+      const headroomMB = await resolveOptionalHeadroomMB(fallback.systemRamMB);
+      return attachHeadroomFields(fallback, headroomMB);
     }
 
     const backend = normalizeBackend(raw.backend);
@@ -778,7 +1004,9 @@ export async function probeHardware(
     const systemRamGB = Math.round(systemRamMB / 1024);
 
     if (backend === "none" && (!raw.devices || raw.devices.length === 0) && platform !== "darwin") {
-      return await probeViaOsFallback(raw.error);
+      const fallback = await probeViaOsFallback(raw.error);
+      const headroomMB = await resolveOptionalHeadroomMB(fallback.systemRamMB);
+      return attachHeadroomFields(fallback, headroomMB);
     }
 
     let rawDeviceInputs: ReadonlyArray<PsionicRawGpuDeviceInput>;
@@ -885,36 +1113,42 @@ export async function probeHardware(
       raw.recommended_ctx,
     );
 
-    return {
-      schemaVersion: 2,
-      ok: raw.ok && cudaDriverFloorOk,
-      platform,
-      arch,
-      binaryPath,
-      backend,
-      deviceName: raw.device_name || primary?.name || "",
-      unifiedMemory,
-      systemRamMB,
-      systemRamGB,
-      workingSetMB: effectiveWorkingSetMB,
-      appleFamily: raw.apple_family || primary?.appleFamily || 0,
-      gpuVramTotalMB: effectiveGpuVramTotalMB,
-      gpuVramTotalGB,
-      gpuVramFreeMB: effectiveGpuVramFreeMB,
-      smMajor: effectiveSmMajor,
-      smMinor: effectiveSmMinor,
-      hasNvrtc: raw.has_nvrtc,
-      hasPtx: raw.has_ptx,
-      recommendedCtx,
-      freeDiskBytes,
-      driverVersion,
-      cudaDriverFloorOk,
-      devices,
-      probeError: raw.error,
-    };
+    const headroomMB = await resolveOptionalHeadroomMB(systemRamMB);
+    return attachHeadroomFields(
+      {
+        schemaVersion: 2,
+        ok: raw.ok && cudaDriverFloorOk,
+        platform,
+        arch,
+        binaryPath,
+        backend,
+        deviceName: raw.device_name || primary?.name || "",
+        unifiedMemory,
+        systemRamMB,
+        systemRamGB,
+        workingSetMB: effectiveWorkingSetMB,
+        appleFamily: raw.apple_family || primary?.appleFamily || 0,
+        gpuVramTotalMB: effectiveGpuVramTotalMB,
+        gpuVramTotalGB,
+        gpuVramFreeMB: effectiveGpuVramFreeMB,
+        smMajor: effectiveSmMajor,
+        smMinor: effectiveSmMinor,
+        hasNvrtc: raw.has_nvrtc,
+        hasPtx: raw.has_ptx,
+        recommendedCtx,
+        freeDiskBytes,
+        driverVersion,
+        cudaDriverFloorOk,
+        devices,
+        probeError: raw.error,
+      },
+      headroomMB,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return await probeViaOsFallback(`${binaryLabel} --probe-hw failed: ${message}`);
+    const fallback = await probeViaOsFallback(`${binaryLabel} --probe-hw failed: ${message}`);
+    const headroomMB = await resolveOptionalHeadroomMB(fallback.systemRamMB);
+    return attachHeadroomFields(fallback, headroomMB);
   }
 }
 

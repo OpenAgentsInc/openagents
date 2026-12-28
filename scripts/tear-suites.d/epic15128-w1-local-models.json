@@ -1,0 +1,5 @@
+{
+  "model": [
+    "packages/agent/src/server/__tests__/localModelsQuickstart.tear.ts"
+  ]
+}
