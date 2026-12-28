@@ -764,6 +764,20 @@ export {
   type PirateFaceSwarmCategoryRow
 } from "./sidecars/piratefaceClient.ts"
 export {
+  DEFAULT_ZEALOT_CASCADE_POLICY_CONFIG,
+  computeShannonEntropy,
+  evaluateZealot96mCascadePolicy,
+  shouldEscalateZealot96mToLarge,
+  type ResolvedZealotCascadePolicyConfig,
+  type Zealot96mGateSnapshot,
+  type Zealot96mProbeSnapshot,
+  type Zealot96mWatchdogSnapshot,
+  type ZealotCascadeDecisionReason,
+  type ZealotCascadePolicyConfig,
+  type ZealotCascadePolicyDecision,
+  type ZealotCascadePolicyMetrics
+} from "./sidecars/zealotCascadePolicy.ts"
+export {
   readOpenCodeAuthProviderKey,
   readOpenCodeFireworksApiKey,
   readOpenCodeGoogleApiKey,

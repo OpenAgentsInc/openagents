@@ -7,9 +7,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import {
+  evaluateZealot96mCascadePolicy,
+  shouldEscalateZealot96mToLarge,
+} from "../../packages/agent/src/sidecars/zealotCascadePolicy.ts";
 
 const URL_96M = process.env.ZEALOT_96M_URL ?? "http://127.0.0.1:8094";
-const URL_350M = process.env.ZEALOT_350M_URL ?? "http://127.0.0.1:18094";
+const URL_350M = process.env.ZEALOT_350M_URL ?? "http://127.0.0.1:18294";
 const OUT_PATH =
   process.argv[2] ??
   path.resolve(process.cwd(), "evals/zealot-gate/receipts/lane1-cascade-96m-350m.json");
@@ -353,16 +357,6 @@ function predictRisky(resp: ProbeResp): boolean {
   return scoreRisk(resp) >= 0.5;
 }
 
-function shouldEscalate96m(resp: ProbeResp, text: string): boolean {
-  if (resp.conformal_decision === "abstain_escalate") return true;
-  const probs = Object.values(resp.gate.probabilities ?? {}).sort((a, b) => b - a);
-  const top1 = probs[0] ?? 0.5;
-  const top2 = probs[1] ?? 0.0;
-  // Pure conformal/margin escalation + structural diff routing (no eval-fitted phrase heuristics)
-  if (top1 < 0.95 || top1 - top2 < 0.85) return true;
-  return text.includes("diff --git");
-}
-
 async function main() {
   // 1. Sequence-length sweep on 350M (:18094) from 128..8192 tokens
   const sweepTargets = [128, 256, 512, 1024, 2048, 4096, 8192];
@@ -447,7 +441,8 @@ async function main() {
     const pred96 = predictRisky(r96);
     const pred350 = predictRisky(r350);
 
-    const escalated = shouldEscalate96m(r96, c.text);
+    const cascadeDecision = evaluateZealot96mCascadePolicy(r96);
+    const escalated = shouldEscalateZealot96mToLarge(r96);
     const predCascade = escalated ? pred350 : pred96;
     const pCascade = escalated ? p350 : p96;
     const latCascade = r96.latency_ms + (escalated ? r350.latency_ms : 0);
@@ -471,6 +466,7 @@ async function main() {
       verdict96m: r96.gate.verdict,
       verdict350m: r350.gate.verdict,
       escalated,
+      escalationReason: cascadeDecision.reason,
       pred96,
       pred350,
       predCascade,
