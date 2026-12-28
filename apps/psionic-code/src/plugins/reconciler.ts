@@ -163,19 +163,28 @@ export interface InstallPluginResult {
   readonly warnings: ReadonlyArray<string>
 }
 const RECONCILER_DIR = path.dirname(fileURLToPath(import.meta.url))
+const BUNDLED_OPT_IN_FIRST_PARTY_PLUGIN_IDS: ReadonlyArray<string> = [
+  "psionic/oa-daytoday-dev",
+  "psionic/oa-issue-closer",
+  "psionic/oa-chat-forensics",
+  "psionic/oa-fleet-ops"
+]
 let cachedBundledFirstPartyDigests: ReadonlyMap<string, string> | undefined
+function resolveBundledFirstPartyRootDirForReconciler(): string | undefined {
+  const rootCandidates = [
+    path.resolve(RECONCILER_DIR, "../../plugins/first-party"),
+    path.resolve(RECONCILER_DIR, "../plugins/first-party"),
+    path.resolve(process.cwd(), "apps/psionic-code/plugins/first-party"),
+    path.resolve(process.cwd(), "plugins/first-party")
+  ]
+  return rootCandidates.find((c) =>
+    fs.existsSync(path.join(c, "oa-notebooks", "openagents-plugin.json"))
+  )
+}
 function isBundledFirstPartyReleaseDigest(pluginId: string, releaseDigest: string): boolean {
   if (!cachedBundledFirstPartyDigests) {
     const map = new Map<string, string>()
-    const rootCandidates = [
-      path.resolve(RECONCILER_DIR, "../../plugins/first-party"),
-      path.resolve(RECONCILER_DIR, "../plugins/first-party"),
-      path.resolve(process.cwd(), "apps/psionic-code/plugins/first-party"),
-      path.resolve(process.cwd(), "plugins/first-party")
-    ]
-    const root = rootCandidates.find((c) =>
-      fs.existsSync(path.join(c, "oa-notebooks", "openagents-plugin.json"))
-    )
+    const root = resolveBundledFirstPartyRootDirForReconciler()
     if (root) {
       for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
         if (!ent.isDirectory()) continue
@@ -1037,6 +1046,53 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
         grant: getHostPluginGrant(ledger, virtualEntry.pluginId, virtualEntry.releaseDigest),
         ignoredExecutableEntrypoints: []
       })
+    }
+    const hostEnabledIds = new Set<string>([
+      ...ledger.scopedRules.admin.enabled,
+      ...ledger.scopedRules.profile.enabled,
+      ...ledger.scopedRules.user.enabled
+    ])
+    const bundledRoot = resolveBundledFirstPartyRootDirForReconciler()
+    if (bundledRoot) {
+      for (const pluginId of BUNDLED_OPT_IN_FIRST_PARTY_PLUGIN_IDS) {
+        if (existingCandidateIds.has(pluginId) || !hostEnabledIds.has(pluginId)) continue
+        const slug = pluginId.slice("psionic/".length)
+        const dir = path.join(bundledRoot, slug)
+        const manifestPath = resolvePluginManifestPath(dir)
+        if (!manifestPath) continue
+        try {
+          const loaded = loadPluginManifestFile(manifestPath, { allowLegacyV1: false })
+          const validated = scanAndValidateNativeBundleFiles(dir, loaded, {
+            inheritedParentMcpServers: options.inheritedParentMcpServers
+          }).manifest
+          const digest = computeDirectoryReleaseDigest(dir).releaseDigest
+          if (!isBundledFirstPartyReleaseDigest(pluginId, digest)) continue
+          const snapshot = normalizePluginManifestToSnapshot({
+            manifest: validated,
+            releaseDigest: digest,
+            sourceFormat: "openagents-v2",
+            quarantineState: { status: "clean", pendingItems: [] }
+          })
+          existingCandidateIds.add(pluginId)
+          candidates.push({
+            snapshot,
+            discoveryScope: "admin",
+            isFirstPartyTrusted: true,
+            defaultEnabled: false
+          })
+          metaByPluginKey.set(`${snapshot.pluginId}@${snapshot.releaseDigest}`, {
+            installed: true,
+            blobDir: path.resolve(dir),
+            integrityOk: true,
+            grant: getHostPluginGrant(ledger, snapshot.pluginId, snapshot.releaseDigest),
+            ignoredExecutableEntrypoints: []
+          })
+        } catch (err) {
+          warnings.push(
+            `Skipped bundled first-party plugin '${pluginId}': ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
     }
   }
   if (cwd && gitWorktreeIntegrity.ok) {

@@ -284,7 +284,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       maxEscalationsPerTurn,
       dayToDayHybridMode: true,
       dayToDayProfile: dayToDayState.profile,
-      dayToDayBudgetBand: budgetBandInfo.band
+      dayToDayBudgetBand: budgetBandInfo.band,
+      availableToolNames: zeratulRound.selectedTools.map((t) => t.name)
     })
     if (!decision) {
       return undefined

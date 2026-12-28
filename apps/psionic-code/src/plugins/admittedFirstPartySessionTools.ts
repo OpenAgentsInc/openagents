@@ -41,6 +41,17 @@ import {
   resolveDefaultFirstPartyPluginDir,
   SLEEP_TOOL_NAME
 } from "./defaultCatalog.ts"
+import {
+  DAYTODAY_SET_PROFILE_TOOL_NAME,
+  DAYTODAY_STATUS_TOOL_NAME,
+  FLEET_GCS_LS_TOOL_NAME,
+  FLEET_MIRA_EXEC_TOOL_NAME,
+  FLEET_TPU_PROBE_TOOL_NAME,
+  FORENSICS_DIFF_DOC_VS_CODE_TOOL_NAME,
+  FORENSICS_SCAN_TRANSCRIPT_TOOL_NAME,
+  ISSUE_PLAN_DAG_TOOL_NAME,
+  ISSUE_VERIFY_CLOSURE_GATE_TOOL_NAME
+} from "./promotedDefaultsCatalog.ts"
 import type { ExtractedPdfAttachmentBundle } from "./firstPartyModHostTools.ts"
 import type { SessionCredentialVaultManager } from "./sessionCredentialVault.ts"
 
@@ -146,6 +157,94 @@ function makeLazyPluginWorkspaceTool(
       Effect.promise(() => ensureLoaded()).pipe(
         Effect.flatMap((tool) => tool.executeRaw(rawArgs, ctx))
       )
+  }
+}
+
+function makeDirectModWorkspaceTool(
+  pluginId: string,
+  snap: ResolvedPluginSnapshot,
+  meta: Pick<
+    WorkspaceTool,
+    | "name"
+    | "description"
+    | "parameters"
+    | "readOnly"
+    | "concurrencySafe"
+    | "destructive"
+    | "summarizeArgs"
+  >,
+  deps: BuildAdmittedFirstPartySessionToolsDeps
+): WorkspaceTool {
+  return {
+    ...meta,
+    origin: "builtin",
+    isEnabled: () => true,
+    isReadOnly: () => meta.readOnly,
+    isConcurrencySafe: () => meta.concurrencySafe,
+    isDestructive: () => meta.destructive,
+    executeRaw: (rawArgs: string, _ctx: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
+      Effect.gen(function* () {
+        let parsed: Record<string, unknown> = {}
+        const trimmed = rawArgs.trim()
+        if (trimmed.length > 0) {
+          try {
+            const candidate: unknown = JSON.parse(trimmed)
+            if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+              return {
+                ok: false,
+                preview: `${meta.name} invalid args`,
+                content: `${meta.name} expects a JSON object argument.`
+              }
+            }
+            parsed = candidate as Record<string, unknown>
+          } catch (err) {
+            return {
+              ok: false,
+              preview: `${meta.name} invalid JSON`,
+              content: `Invalid JSON arguments for ${meta.name}: ${err instanceof Error ? err.message : String(err)}`
+            }
+          }
+        }
+        const supervisorExit = yield* Effect.result(
+          Effect.tryPromise({
+            try: () => deps.ensureModSupervisor(),
+            catch: (err) => (err instanceof Error ? err.message : String(err))
+          })
+        )
+        if (supervisorExit._tag === "Failure") {
+          return {
+            ok: false,
+            preview: `${meta.name} supervisor error`,
+            content: supervisorExit.failure
+          }
+        }
+        const invokeExit = yield* Effect.result(
+          supervisorExit.success.invokeModToolEffect({
+            pluginId,
+            toolName: meta.name,
+            args: parsed
+          })
+        )
+        if (invokeExit._tag === "Failure") {
+          const out: WorkspaceToolOutput = {
+            ok: false,
+            preview: `${meta.name} error`,
+            content: invokeExit.failure.message
+          }
+          return deps.credentialVault ? deps.credentialVault.scrubToolOutput(out) : out
+        }
+        deps.onRecordPluginToolProvenance(pluginId, meta.name, snap)
+        const serialized =
+          typeof invokeExit.success === "string"
+            ? invokeExit.success
+            : (JSON.stringify(invokeExit.success, null, 2) ?? "null")
+        const out: WorkspaceToolOutput = {
+          ok: true,
+          preview: `${meta.name} ok`,
+          content: serialized
+        }
+        return deps.credentialVault ? deps.credentialVault.scrubToolOutput(out) : out
+      })
   }
 }
 
@@ -548,6 +647,271 @@ export function buildAdmittedFirstPartySessionTools(
         )
       )
     }
+  }
+  const daytodaySnap = admittedById.get("psionic/oa-daytoday-dev")
+  if (daytodaySnap) {
+    tools.push(
+      makeDirectModWorkspaceTool(
+        "psionic/oa-daytoday-dev",
+        daytodaySnap,
+        {
+          name: DAYTODAY_STATUS_TOOL_NAME,
+          description:
+            "Return the active Day-to-Day Zeratul ReAnchor profile, RunBudgetLedger band, and published GA spend.",
+          parameters: {
+            type: "object",
+            properties: {
+              spentUsdMicros: {
+                type: "integer",
+                description: "Optional spent USD micros to compute the active budget band."
+              }
+            },
+            required: []
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["spentUsdMicros"]) || "status"
+        },
+        deps
+      ),
+      makeDirectModWorkspaceTool(
+        "psionic/oa-daytoday-dev",
+        daytodaySnap,
+        {
+          name: DAYTODAY_SET_PROFILE_TOOL_NAME,
+          description:
+            "Switch the active Day-to-Day Zeratul ReAnchor profile (frugal, balanced, max-speed) and optional USD budget cap.",
+          parameters: {
+            type: "object",
+            properties: {
+              profile: { type: "string", enum: ["frugal", "balanced", "max-speed"] },
+              budgetUsd: {
+                type: "number",
+                description: "Optional USD budget cap (<= 500)."
+              }
+            },
+            required: ["profile"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          summarizeArgs: (raw) =>
+            summarizeJsonField(raw, ["profile", "budgetUsd"]) || "set-profile"
+        },
+        deps
+      )
+    )
+  }
+  const issueCloserSnap = admittedById.get("psionic/oa-issue-closer")
+  if (issueCloserSnap) {
+    tools.push(
+      makeDirectModWorkspaceTool(
+        "psionic/oa-issue-closer",
+        issueCloserSnap,
+        {
+          name: ISSUE_PLAN_DAG_TOOL_NAME,
+          description:
+            "Build a collision-free parallel wave DAG of isolated ../oa-ic-<issue> worktrees, filtering NEEDS_OWNER.md, status:blocked, and coexistence locks.",
+          parameters: {
+            type: "object",
+            properties: {
+              issues: {
+                type: "array",
+                description: "Issues to schedule into disjoint ../oa-ic-<issue> worktree waves.",
+                items: {
+                  type: "object",
+                  properties: {
+                    number: { type: "number" },
+                    title: { type: "string" },
+                    files: { type: "array", items: { type: "string" } },
+                    labels: { type: "array", items: { type: "string" } },
+                    blockedBy: { type: "array", items: { type: "number" } }
+                  }
+                }
+              },
+              maxConcurrency: {
+                type: "integer",
+                description: "Max parallel issues per wave (1..16, default 4)."
+              },
+              budgetUsd: { type: "number", description: "Total run USD budget cap." },
+              perIssueCapUsd: { type: "number", description: "Per-issue USD lease cap." },
+              coexistenceLocks: { type: "array", items: { type: "string" } },
+              needsOwnerIssueNumbers: { type: "array", items: { type: "number" } }
+            },
+            required: ["issues"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["budgetUsd", "maxConcurrency"]) || "dag"
+        },
+        deps
+      ),
+      makeDirectModWorkspaceTool(
+        "psionic/oa-issue-closer",
+        issueCloserSnap,
+        {
+          name: ISSUE_VERIFY_CLOSURE_GATE_TOOL_NAME,
+          description:
+            "Fail-closed assurance gate that refuses gh issue close unless 100% of acceptance checkboxes carry real command + output receipts and prepush passed.",
+          parameters: {
+            type: "object",
+            properties: {
+              issueNumber: { type: "number", description: "GitHub issue number to verify." },
+              prepushPassed: {
+                type: "boolean",
+                description: "Whether prepush --replay HEAD passed."
+              },
+              acceptanceBoxes: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    criterion: { type: "string" },
+                    command: { type: "string" },
+                    output: { type: "string" },
+                    passed: { type: "boolean" }
+                  }
+                }
+              }
+            },
+            required: ["issueNumber", "acceptanceBoxes", "prepushPassed"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["issueNumber", "issue"]) || "verify-gate"
+        },
+        deps
+      )
+    )
+  }
+  const forensicsSnap = admittedById.get("psionic/oa-chat-forensics")
+  if (forensicsSnap) {
+    tools.push(
+      makeDirectModWorkspaceTool(
+        "psionic/oa-chat-forensics",
+        forensicsSnap,
+        {
+          name: FORENSICS_SCAN_TRANSCRIPT_TOOL_NAME,
+          description:
+            "Scan a Psionic Code session JSONL, ATIF-E trace, or chat transcript.jsonl to compute round latency, heredoc ratio, Jaccard duplicate-probe score, post-edit read-only streak, and published-GA S2 spend.",
+          parameters: {
+            type: "object",
+            properties: {
+              sessionId: { type: "string" },
+              path: { type: "string" },
+              inlineJsonl: { type: "string" },
+              events: { type: "array", items: { type: "object" } }
+            },
+            required: []
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["sessionId", "path"]) || "scan"
+        },
+        deps
+      ),
+      makeDirectModWorkspaceTool(
+        "psionic/oa-chat-forensics",
+        forensicsSnap,
+        {
+          name: FORENSICS_DIFF_DOC_VS_CODE_TOOL_NAME,
+          description:
+            "Compare documented file paths and symbol claims against observed live code inventory and emit a compact <6K S1 audit packet.",
+          parameters: {
+            type: "object",
+            properties: {
+              docClaims: { type: "array", items: { type: "string" } },
+              observedFacts: { type: "array", items: { type: "string" } }
+            },
+            required: ["docClaims"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: () => "diff-doc-vs-code"
+        },
+        deps
+      )
+    )
+  }
+  const fleetSnap = admittedById.get("psionic/oa-fleet-ops")
+  if (fleetSnap) {
+    tools.push(
+      makeDirectModWorkspaceTool(
+        "psionic/oa-fleet-ops",
+        fleetSnap,
+        {
+          name: FLEET_TPU_PROBE_TOOL_NAME,
+          description:
+            "Build or execute a read-only TPU VM status probe enforcing CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops, SSH_CONNECTION=1, hard OS timeout, and #14680 prod-VM deny list.",
+          parameters: {
+            type: "object",
+            properties: {
+              vmName: { type: "string" },
+              zone: { type: "string" },
+              command: { type: "string" },
+              timeoutSec: { type: "integer" }
+            },
+            required: ["vmName"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["vmName", "zone"]) || "tpu-probe"
+        },
+        deps
+      ),
+      makeDirectModWorkspaceTool(
+        "psionic/oa-fleet-ops",
+        fleetSnap,
+        {
+          name: FLEET_MIRA_EXEC_TOOL_NAME,
+          description:
+            "Build or run a bounded command on Tailnet Mira (100.118.76.123) wrapped in oa-gpu-lease with SSH_CONNECTION=1, hard OS timeout, and #14680 safety guards.",
+          parameters: {
+            type: "object",
+            properties: {
+              command: { type: "string" },
+              requireGpuLease: { type: "boolean" },
+              leaseName: { type: "string" },
+              timeoutSec: { type: "integer" }
+            },
+            required: ["command"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["leaseName", "command"]) || "mira-exec"
+        },
+        deps
+      ),
+      makeDirectModWorkspaceTool(
+        "psionic/oa-fleet-ops",
+        fleetSnap,
+        {
+          name: FLEET_GCS_LS_TOOL_NAME,
+          description:
+            "List GCS artifacts under gs://openagentsgemini-psionic-ergo-us/ using non-expiring CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops and a hard timeout.",
+          parameters: {
+            type: "object",
+            properties: {
+              uri: { type: "string" },
+              timeoutSec: { type: "integer" }
+            },
+            required: ["uri"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["uri"]) || "gcs-ls"
+        },
+        deps
+      )
+    )
   }
   if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__) {
     const tsSnap = admittedById.get("psionic/oa-trace-seller")

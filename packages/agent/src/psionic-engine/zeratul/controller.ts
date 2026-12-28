@@ -32,6 +32,7 @@ import type { ToolWireDefinition as WireToolDefinition } from "../../tools/works
 import type { ChatMessage } from "../providers/index.ts"
 import {
   compileZeratulRoundContext,
+  isDayToDayPluginToolName,
   isPureConversationalZeratulPrompt,
   selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
@@ -364,10 +365,19 @@ const DAYTODAY_CARBON_DEEP_RE =
 const DAYTODAY_NEON_STANDARD_RE =
   /\b(?:forensic(?:s)?|root\s+cause|delegation\s+(?:brief|instruction)|coexistence|exclusion\s+lock|deep\s+audit|audit\s+(?:all|every|across)|multi[- ]?file|cross[- ]?session|handoff|reverse[- ]?engineer|regression|investigate\s+why|diagnose\s+(?:why|the)|feq8|checkpoint\s+mismatch|compare\s+.*\bacross\b|fix\s+(?:both|all)\b|in\s+multiple\s+files|execution\s+dag|engineering\s+spec|architect(?:ure|ural)\s+spec)\b/i
 
+const DIRECT_DAYTODAY_PLUGIN_TOOL_RE =
+  /\b(?:daytoday_status|daytoday_set_profile|issue_plan_dag|issue_verify_closure_gate|forensics_scan_transcript|forensics_diff_doc_vs_code|fleet_tpu_probe|fleet_mira_exec|fleet_gcs_ls)\b/i
+
 export function classifyDayToDayEscalationTarget(objective: string): DayToDayEscalationClass {
   const trimmed = objective.trim()
   if (trimmed.length === 0) return "local_fast"
   const proseWithoutBackticks = trimmed.replace(/`[^`]*`/g, " ")
+  if (
+    DIRECT_DAYTODAY_PLUGIN_TOOL_RE.test(trimmed) &&
+    !DAYTODAY_CARBON_DEEP_RE.test(proseWithoutBackticks)
+  ) {
+    return "local_fast"
+  }
   const mentionsMultiplePaths =
     (trimmed.match(/(?:apps|packages|docs|evals|runtime|protocols|vendor)\/[A-Za-z0-9._/-]+/g) ?? [])
       .length >= 2
@@ -676,6 +686,10 @@ export class ZeratulTurnController {
         input.priorTurnTailSummary ??
         derivePriorTurnSummaryFromAppendMessages(input.appendEquivalentMessages)
 
+      const activePluginToolNames = selectedTools
+        .map((t) => t.name)
+        .filter((name) => isDayToDayPluginToolName(name))
+
       const compiled = compileZeratulRoundContext({
         memory: self.memory,
         promptGate: self.promptGate,
@@ -686,7 +700,8 @@ export class ZeratulTurnController {
         roundIndex: input.roundIndex,
         maxCraftedTokens: self.init.maxCraftedTokens,
         appendEquivalentMessages: input.appendEquivalentMessages,
-        priorTurnTailSummary: effectivePriorTurnSummary
+        priorTurnTailSummary: effectivePriorTurnSummary,
+        activePluginToolNames
       })
 
       self.lastCraftedTokens = compiled.craftedContextTokens
@@ -1254,6 +1269,7 @@ export class ZeratulTurnController {
     readonly dayToDayProfile?: DayToDayProfileName | undefined
     readonly dayToDayBudgetBand?: RunBudgetBand | undefined
     readonly dayToDayProfilesDir?: string | undefined
+    readonly availableToolNames?: ReadonlyArray<string> | undefined
   }): Effect.Effect<ZeratulProactiveEscalationDecision | undefined> {
     const self = this
     return Effect.gen(function* () {
@@ -1336,6 +1352,18 @@ export class ZeratulTurnController {
       }
 
       const goal = self.memory.getGoalSpec()
+      if (
+        input.roundIndex === 0 &&
+        self.memory.getRecentToolDigest().length === 0 &&
+        input.availableToolNames &&
+        input.availableToolNames.some(
+          (name) =>
+            isDayToDayPluginToolName(name) &&
+            goal.objective.toLowerCase().includes(name.toLowerCase())
+        )
+      ) {
+        return undefined
+      }
       const goalIsMutation = isWorkspaceMutationGoal({
         goalPrompt: goal.objective,
         targetFiles: goal.targetFiles

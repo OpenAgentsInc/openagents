@@ -114,6 +114,27 @@ const OPTIONAL_ORCHESTRATION_TOOLS = new Set([
   "todowrite"
 ])
 
+export const DAYTODAY_FIRST_PARTY_TOOL_NAMES = [
+  "daytoday_status",
+  "daytoday_set_profile",
+  "issue_plan_dag",
+  "issue_verify_closure_gate",
+  "forensics_scan_transcript",
+  "forensics_diff_doc_vs_code",
+  "fleet_tpu_probe",
+  "fleet_mira_exec",
+  "fleet_gcs_ls"
+] as const
+
+const DAYTODAY_PLUGIN_TOOL_SET = new Set<string>(DAYTODAY_FIRST_PARTY_TOOL_NAMES)
+
+export function isDayToDayPluginToolName(toolName: string): boolean {
+  return DAYTODAY_PLUGIN_TOOL_SET.has(toolName.trim().toLowerCase())
+}
+
+const DAYTODAY_TOOL_CUE_RE =
+  /\b(?:daytoday_status|daytoday_set_profile|issue_plan_dag|issue_verify_closure_gate|forensics_scan_transcript|forensics_diff_doc_vs_code|fleet_tpu_probe|fleet_mira_exec|fleet_gcs_ls|daytoday)\b/i
+
 export function estimateTextTokensFast(text: string): number {
   if (text.length === 0) return 0
   return Math.ceil(text.length / 3.5)
@@ -165,7 +186,7 @@ export function isPureConversationalZeratulPrompt(input: {
   if (FILE_EXT_OR_PATH_CUE_RE.test(trimmed)) {
     return false
   }
-  if (WORKSPACE_OR_CODE_CUE_RE.test(trimmed)) {
+  if (WORKSPACE_OR_CODE_CUE_RE.test(trimmed) || DAYTODAY_TOOL_CUE_RE.test(trimmed)) {
     return false
   }
   return true
@@ -205,6 +226,17 @@ export function selectToolsForZeratulPhase(
     }
   }
 
+  for (const tool of allTools) {
+    const lower = tool.name.toLowerCase()
+    if (DAYTODAY_PLUGIN_TOOL_SET.has(lower) && !seen.has(tool.name)) {
+      picked.push(compactWireToolForZeratul(tool))
+      seen.add(tool.name)
+    }
+  }
+
+  const effectiveMaxTools =
+    options.maxTools !== undefined ? options.maxTools : Math.max(maxTools, picked.length)
+
   if (options.allowEscalationTool) {
     for (const tool of allTools) {
       if (tool.name.toLowerCase() === "agent" && !seen.has(tool.name)) {
@@ -215,7 +247,7 @@ export function selectToolsForZeratulPhase(
   }
 
   for (const tool of allTools) {
-    if (picked.length >= maxTools) break
+    if (picked.length >= effectiveMaxTools) break
     if (seen.has(tool.name)) continue
     if (OPTIONAL_ORCHESTRATION_TOOLS.has(tool.name.toLowerCase())) {
       picked.push(compactWireToolForZeratul(tool))
@@ -224,9 +256,9 @@ export function selectToolsForZeratulPhase(
   }
 
   if (picked.length === 0) {
-    return allTools.slice(0, maxTools).map(compactWireToolForZeratul)
+    return allTools.slice(0, effectiveMaxTools).map(compactWireToolForZeratul)
   }
-  return picked.slice(0, maxTools)
+  return picked.slice(0, effectiveMaxTools)
 }
 
 function capCharsToTokens(text: string, maxTokens: number, headFraction = 0.65): string {
@@ -250,6 +282,7 @@ export interface CompileZeratulRoundContextInput {
   readonly maxCraftedTokens?: number | undefined
   readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly priorTurnTailSummary?: string | undefined
+  readonly activePluginToolNames?: ReadonlyArray<string> | undefined
 }
 
 const WORKSPACE_CONTRACT_LINE_RE =
@@ -322,7 +355,11 @@ export function compileZeratulRoundContext(
     ...(input.cwd ? [`Workspace: ${input.cwd}`] : [])
   ].join("\n")
   const customHint = extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
-  const systemPrompt = [baseDirective, envHeader, customHint]
+  const activePluginToolsHint =
+    input.activePluginToolNames && input.activePluginToolNames.length > 0
+      ? `Active plugin tools (invoke directly via native tool calls — do NOT grep or read repo source for them): ${input.activePluginToolNames.join(", ")}`
+      : ""
+  const systemPrompt = [baseDirective, activePluginToolsHint, envHeader, customHint]
     .filter((s) => s.length > 0)
     .join("\n\n")
 

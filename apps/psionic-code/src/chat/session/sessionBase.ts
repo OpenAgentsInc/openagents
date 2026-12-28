@@ -974,7 +974,7 @@ export class ChatSessionBase {
       getParentReasoningEffort: () => this.reasoningEffort,
       getDefaultSubagentEffort: () => this.subagentEffort,
       getBaseTools: () => this.baseTools,
-      getDynamicTools: () => this.dynamicTools,
+      getDynamicTools: () => this.getCombinedDynamicTools(),
       getSkills: () => this.skills,
       getCustomAgentProfiles: () => this.customAgentProfiles,
       getPermissionMode: () => this.permissionMode,
@@ -1214,10 +1214,14 @@ export class ChatSessionBase {
     pluginState = this.getActivePluginSnapshot()
   ): ReadonlyArray<WorkspaceTool> {
     const allowedDyn = filterWorkspaceToolsByPluginSnapshot(this.dynamicTools, pluginState)
+    const allowedFirstParty = filterWorkspaceToolsByPluginSnapshot(
+      this.getFirstPartyPluginTools(),
+      pluginState
+    )
     return combineSessionDynamicAndPluginTools(
       allowedDyn,
       this.projectedPluginModTools,
-      this.getFirstPartyPluginTools()
+      allowedFirstParty
     )
   }
   getTools(): ReadonlyArray<WorkspaceTool> {

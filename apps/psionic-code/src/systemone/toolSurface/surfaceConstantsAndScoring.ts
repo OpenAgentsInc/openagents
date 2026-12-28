@@ -65,6 +65,20 @@ const LOCAL_STABLE_EXTRA_TOOL_SET = new Set<string>(LOCAL_STABLE_EXTRA_TOOL_NAME
 export const FENIX_TASSADAR_TOOL_NAMES = ["exec_vm"] as const
 const FENIX_TASSADAR_TOOL_SET = new Set<string>(FENIX_TASSADAR_TOOL_NAMES)
 
+/** First-party opt-in Day-to-Day Zeratul Tier-2 mod tools (`#15155`). */
+export const DAYTODAY_FIRST_PARTY_TOOL_NAMES = [
+  "daytoday_status",
+  "daytoday_set_profile",
+  "issue_plan_dag",
+  "issue_verify_closure_gate",
+  "forensics_scan_transcript",
+  "forensics_diff_doc_vs_code",
+  "fleet_tpu_probe",
+  "fleet_mira_exec",
+  "fleet_gcs_ls"
+] as const
+const DAYTODAY_FIRST_PARTY_TOOL_SET = new Set<string>(DAYTODAY_FIRST_PARTY_TOOL_NAMES)
+
 /**
  * Core deferred built-in tools remaining in `apps/psionic-code/src/tools/` after `TC-05`
  * (`#14958`) extracted `oa-image-gen`, `oa-notebooks`, `oa-pdf`, `oa-scheduler`, and
@@ -179,6 +193,10 @@ export function partitionToolSurface(
       continue
     }
     if (options.zeratulActive === true && FENIX_TASSADAR_TOOL_SET.has(tool.name)) {
+      alwaysVisible.push(tool)
+      continue
+    }
+    if (DAYTODAY_FIRST_PARTY_TOOL_SET.has(tool.name)) {
       alwaysVisible.push(tool)
       continue
     }
