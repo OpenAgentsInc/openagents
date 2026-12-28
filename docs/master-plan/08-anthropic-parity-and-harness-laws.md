@@ -2,7 +2,7 @@
 
 **Core Objective:** Achieve **100% functional parity with — and structural superiority over — the entire Anthropic developer & enterprise stack** (API, CLI harness, Desktop, Cowork/sandboxes, Projects/Artifacts, signed plugins, memory/compaction, voice, mobile, and enterprise compliance) while keeping Psionic Code's core permanently **thin, fast, open source, and vendor-independent**.
 
-*(Companion strategy: [The Declaude Initiative](../anthropic/declaude-initiative.md) · [Pillar 1: Zeratul](./01-intelligence-and-zeratul.md) · [Pillar 2: Coalesce Surfaces](./02-surfaces-and-coalesce.md).)*
+*(Companion strategy: [The Declaude Initiative](../anthropic/declaude-initiative.md) · [Budgeted Specialized Agent Plugins (`openagents/issue-closer`)](../plugins/05-budgeted-specialized-agents-and-issue-closer-spec.md) · [Pillar 1: Zeratul](./01-intelligence-and-zeratul.md) · [Pillar 2: Coalesce Surfaces](./02-surfaces-and-coalesce.md).)*
 
 ---
 
