@@ -4,7 +4,20 @@
 
 ---
 
-## 1. The 100% Coalesce Architectural Law (`#15083`)
+## 1. What Is Coalesce?
+
+**Coalesce (`@openagentsinc/coalesce`, [coalesce.openagents.com](https://coalesce.openagents.com/))** is OpenAgents' open-source **cross-platform GPU UI, `#authority` Coax, 3-tier Psionic ML, and native mobile/desktop application framework**, layered cleanly as **Layer 2** atop [**Effuse**](./04-infrastructure-effuse-sovereignty.md) (**Layer 1** — our standalone Effect `4.2.0` web & SQL framework).
+
+Instead of building four separate apps (React for Web, Electron for Desktop, SwiftUI for iOS, Jetpack Compose for Android), Coalesce gives every surface **four unified pillars**:
+
+1. **Effuse Web & Data Core (Inherited from Layer 1):** Resource routing, `CoalescePage.define` React-free SSR/SPA on `effect/ui/html`, SQLite/PostgreSQL/MySQL `Model`, realtime WebSockets, durable workflows, and auth — zero duplicated web machinery.
+2. **Multi-Theme `@openagentsinc/ui` + 3-Tier GPU Surfaces:** Dark-polarity `Psionic` (default), `Darklit`, and `Arcade` themes (`Psionic Sans` + `Psionic Mono`), scaling across **Tier 1** browser WebGPU (`<GpuCanvas>`), **Tier 2** zero-copy native Metal/Vulkan underlays, and **Tier 3** `120 Hz` **Pure-GPU** native apps (`apps/psionic-desktop` — zero Electron, zero WebKit, `3` GPU draw calls per frame).
+3. **Dual-Plane Native Bridge + `#authority` Coax C11:** Thin OS shells (`<= 3,000` LOC/OS for Secure Enclave/StrongBox, Passkeys, Camera, Audio, Push, and swapchain) talk to shared Effect v4 logic over a **Control Plane** (schema-typed JSON RPC admitted by 0-mutant `#authority` Coax C11) and a **Binary Plane** (`psionic://shm/<slot>` zero-copy mmap ring — `0` base64/JSON serialization overhead for PCM voice, tensors, or git diffs), plus single-source `.coax` shaders compiled to `.wgsl`, `.metal`, and `.spv`.
+4. **3-Tier `PsionicService` ML:** Transparently routes inference across **`LocalOnDevice`** (`Zealot-96M`, Parakeet/Whisper voice, `PQ4A`), **`PairedHost`** (your workstation GPU over LAN/Tailscale/tunnel), and **`OpenAgentsCloud`** (`https://openagents.com/api/v1`).
+
+---
+
+## 2. The 100% Coalesce Architectural Law (`#15083`)
 
 Product views and onboarding flows are authored **once** in Effect `4.2.0` + `@openagentsinc/ui` (DOM/WebGPU) or single-source `#authority` Coax C11 + multi-target shaders (`coax wgsl` / `coax metal` / `coax spirv`). Platform-forked SwiftUI, UIKit, AppKit, Jetpack Compose, C++ widget trees, and React are **strictly forbidden** for product screens.
 
@@ -33,7 +46,7 @@ flowchart TB
 
 ---
 
-## 2. The Four Surfaces Side-by-Side
+## 3. The Four Surfaces Side-by-Side
 
 | Surface | Path | Rendering & Bridge Architecture | Verified Performance & Purity Gates |
 | :--- | :--- | :--- | :--- |
@@ -44,23 +57,23 @@ flowchart TB
 
 ---
 
-## 3. Unified Onboarding, Local Models & Continuum Planes (`#15120`, `#15121`, `#15122`, `#15127`)
+## 4. Unified Onboarding, Local Models & Continuum Planes (`#15120`, `#15121`, `#15122`, `#15127`)
 
 All four surfaces converge on one shared Effect `4.2.0` onboarding and hardware control plane (implemented across Epic `#15128` Waves 1–3):
 
-### 3.1 Two-Tier Readiness Gate & Unified Auth (`#15120` — `M1a`)
+### 4.1 Two-Tier Readiness Gate & Unified Auth (`#15120` — `M1a`)
 - **`GET /api/setup/status` & `POST /api/setup/runtime-check`:** Separates fast instant-boot readiness from deep runtime diagnostics with exact pin-blaming and GPU contention detection (never blocks `< 50 ms` returning boot).
 - **Unified `/api/auth/*`:** Supports WorkOS OAuth PKCE, Magic Code, SSH-friendly RFC 8628 Device Flow, and BYOK (`/v1/models` live probe, 7-day grant expiry warning, HTTPS host allowlist, atomic `O_EXCL 0600` credential persistence).
 
-### 3.2 16-Endpoint Local Models & 1-Click 3-Tier Zeratul Quickstart (`#15121` — `M1b`)
+### 4.2 16-Endpoint Local Models & 1-Click 3-Tier Zeratul Quickstart (`#15121` — `M1b`)
 - **Hardware-Aware Admission (`memoryEstimator.ts`):** Measures live Apple Silicon UMA `vm_stat` headroom and VRAM ceilings before admitting weights.
 - **Zero-Duplicate Cache (`modelCacheReuse.ts`):** Hardlink-first reuse across HuggingFace / GGUF / `.pq8` / `.dq8` / `.zct1` local caches and `/sideload`.
 - **1-Click Resumable Zeratul Quickstart:** Downloads and verifies the complete 3-tier local stack (`Zealot-96M + ZCT1` → `Dragoons` → `PQ4A + DFlash2`) with post-binary re-pricing, `8 s` slope ETA, Pause/Resume, and Residency v2 (`/eject` + `.stop`).
 
-### 3.3 Zero-Flash Unified Setup Sheet (`#15122` — `M1c`)
+### 4.3 Zero-Flash Unified Setup Sheet (`#15122` — `M1c`)
 - Single-source `#authority` Coax `ProviderSetupSheet` (`coalesce-ui3d-demo.coax`) for Desktop, mirrored in OpenTUI CLI (`apps/psionic-code/src/modes/setup/*`) and `CoalescePage` `--serve` Web (`loopbackWebServe.ts`), offering **Cloud (`$5` Starter)** and **1-Click Local Zeratul** side by side with zero modal flash for already-configured users.
 
-### 3.4 Hosted Web Remote GPU Control & 3-Path Mobile Continuum (`#15127` — `M6`)
+### 4.4 Hosted Web Remote GPU Control & 3-Path Mobile Continuum (`#15127` — `M6`)
 - **`DesktopHostHub` & `HybridOffloadRouter` (`apps/web`):** Lets users drive their own home/office Mac or Linux GPU from `openagents.com`, routing S1/local turns to the paired host while escalating S2 bursts to OpenAgents Cloud — showing transparent **`Saved $X.XX`** hybrid offload telemetry.
 - **3-Path Coalesce Mobile Setup (`apps/psionic-mobile`):**
   1. **OpenAgents Cloud (`CloudGateway`):** Instant coding from a phone with zero workstation needed.
@@ -69,7 +82,7 @@ All four surfaces converge on one shared Effect `4.2.0` onboarding and hardware 
 
 ---
 
-## 4. Voice & Spatial 3D Coalesce Direction (`#15092` CLOSED)
+## 5. Voice & Spatial 3D Coalesce Direction (`#15092` CLOSED)
 
 Already proven and closed on `origin/main`, Coalesce's Tier-3 Pure-GPU substrate extends naturally to **hands-free voice + 3D spatial workspace control**:
 - **`oa.zealot.ui-nav.v1.zct1` (`98.55%` acc, `0.00%` coding false-trigger, `1.843 ms` Metal 4 p95)** instantly distinguishes workspace UI commands (*"turn on hand tracking, grab every third pane and move it left"*) from coding prompts without polluting agent turns.

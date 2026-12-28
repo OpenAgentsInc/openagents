@@ -4,7 +4,21 @@
 
 ---
 
-## 1. Why This Retirement Is High-Leverage Now
+## 1. What Is Effuse (and How Does It Relate to Coalesce)?
+
+**Effuse (`@openagentsinc/effuse`, [effuse.openagents.com](https://effuse.openagents.com/))** is OpenAgents' greenfield, batteries-included **Effect `4.2.0` full-stack web framework** (*"Laravel for Effect v4"*). Its sole runtime dependency is `"effect"` — zero React, zero `AsyncLocalStorage`, zero Coax, zero Psionic, and zero native mobile/desktop code. *(It is completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in [docs/mobile/effect-native-audit.md](../mobile/effect-native-audit.md).)*
+
+Effuse gives any TypeScript application a complete, explicit `Context.Service` + `Layer` backend & web runtime out of the box:
+- **HTTP & React-free SSR/SPA:** `EffuseApp.define()`, resource routing, middleware, `Effect.Schema` validation + regex-free `precognitive(schema)`, and `EffusePage.define` SSR on `effect/ui/html`.
+- **Unified SQL & ORM:** One `Db` + `Model` + forward-only `Migrations` API running on **PostgreSQL 17** in staging/prod and **`node:sqlite`** locally/in tests (plus MySQL).
+- **Realtime & Background Execution:** RFC 6455 `/_effuse/ws` WebSockets, `afterCommit` `LiveQuery` + `BroadcastBackplane` (PG `LISTEN/NOTIFY` / Redis), `Queue`, `Schedule` crons, and 5-table durable `Workflow` replay.
+- **Security, Storage & AI:** Unified `Auth`/`Guard`/`Policy`, IPv6 `/64` `RateLimit`, S3/GCS SigV4 `Storage` (GET + presigned PUT), 34-field PII-scrubbed `Telemetry`, provider-agnostic `@openagentsinc/effuse/ai`, and deterministic `VirtualClock` test fakes (`@openagentsinc/effuse/testing`).
+
+**How Effuse and Coalesce fit together:** **Effuse is Layer 1** (pure web, SQL, realtime, workflows, AI — usable standalone for any backend/web app). **Coalesce is Layer 2** ([02-surfaces-and-coalesce.md](./02-surfaces-and-coalesce.md)), composing directly on top of Effuse when an app also needs Tier 1–3 GPU UI, `#authority` Coax C11/shaders, native mobile/desktop bridges, or 3-tier `PsionicService` ML.
+
+---
+
+## 2. Why Retiring Convex & Confect Is High-Leverage Now
 
 Our full codebase audit (`24baa82980`, [2026-12-28-convex-confect-to-effuse-coalesce-migration-audit.md](../audits/2026-12-28-convex-confect-to-effuse-coalesce-migration-audit.md)) proved that Convex/Confect is now pure overhead standing between `OpenAgentsWebBackend` and a PostgreSQL 17 database we **already own**:
 
@@ -18,7 +32,7 @@ Our full codebase audit (`24baa82980`, [2026-12-28-convex-confect-to-effuse-coal
 
 ---
 
-## 2. Clean 2-Layer Target Architecture (`Coalesce → Effuse`)
+## 3. Clean 2-Layer Target Architecture (`Coalesce → Effuse`)
 
 ```mermaid
 flowchart TB
@@ -48,7 +62,7 @@ flowchart TB
 
 ---
 
-## 3. Seven Audited Gaps (`G1–G7`) — Hardened First Before Any Cutover
+## 4. Seven Audited Gaps (`G1–G7`) — Hardened First Before Any Cutover
 
 1. **`G1` (PG17 Pool & `SERIALIZABLE` Conservation):** Added connection pool semaphore, Cloud SQL Unix domain socket support, automatic `40001` serialization retry (proving exact USD credit conservation under concurrent debits via `@anomaly/tear`), and streaming SQL cursors. *(Shipped in `EC-M0` `3a8340cf8c`.)*
 2. **`G2` (Resilient Single Client SDK):** Added exponential backoff + full-jitter auto-reconnect on `EffuseLiveClient`, `lastKnownDigest` live-query replay, client `Ping` keepalive, async token refresh, and shared zero-`node:*` `EffuseRpcClient`. *(Shipped in `EC-M0` `3a8340cf8c`.)*
@@ -60,7 +74,7 @@ flowchart TB
 
 ---
 
-## 4. Ordered Execution DAG (`EC-M0 → EC-M5`)
+## 5. Ordered Execution DAG (`EC-M0 → EC-M5`)
 
 | Wave | Milestone | Issue | Scope | Status (`2026-12-28`) |
 | :---: | :---: | :---: | :--- | :--- |

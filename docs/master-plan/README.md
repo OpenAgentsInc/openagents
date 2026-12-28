@@ -51,7 +51,46 @@ flowchart TB
 
 ---
 
-## 2. Non-Negotiable Architectural & Economic Laws
+## 2. Our Tech Stack (What Every Layer Is)
+
+OpenAgents deliberately owns every layer of its stack from GPU shaders up to the web/mobile framework so there are no Electron wrappers, no React virtual-DOM bottlenecks, no forked SwiftUI/Compose apps, no Python ML shipping dependencies, and no third-party SaaS database lock-in:
+
+```mermaid
+flowchart TB
+    PROD["Product Layer: Psionic Code + Psionic Agent Zeratul<br/>OpenTUI CLI · Pure-GPU Desktop (macOS/Linux) · Coalesce Web · Mobile (iOS/Android)"]
+    COAL["Layer 2 — Coalesce (@openagentsinc/coalesce)<br/>Cross-platform GPU UI (Tier 1-3) · Dual-Plane Native Bridge (psionic://shm/) · #authority Coax · 3-Tier PsionicService ML"]
+    EFF["Layer 1 — Effuse (@openagentsinc/effuse)<br/>Standalone React-free Effect 4.2.0 Full-Stack Web Framework (HTTP, SSR, SQL/ORM, LiveQuery WS, Workflows, Storage, AI)"]
+    TS["TypeScript + Effect 4.2.0 + @openagentsinc/ui (effect/ui/html, Psionic/Darklit/Arcade themes)"]
+    PSI["Psionic (OpenAgentsInc/psionic) + Fenix x Tassadar<br/>Pure-Coax ML Engine (Metal 4 / CUDA NVFP4 / Cloud TPU PJRT / CPU) · Zealot · Dragoon · PQ4A · OARP1/cowfs + /dev/tassadar"]
+    COAX["Coax (OpenAgentsInc/coax)<br/>Compiled Systems & GPU Language (#test, #forall, #authority 0-mutant proofs -> C11 / Wasm / Metal / CUDA / WGSL / SPIR-V)"]
+    INFRA["Infra & Settlement<br/>Cloud Run + Cloud SQL PostgreSQL 17 (khala-sync-pg) + GCS · Stripe USD Credits (Buyers) · Breez Spark 0.32.0 Bitcoin L2 + Nostr (Contributors)"]
+
+    PROD --> COAL
+    COAL --> EFF
+    EFF --> TS
+    COAL --> PSI
+    PSI --> COAX
+    EFF --> INFRA
+```
+
+- **What is Coax?** Our compiled systems and GPU programming language (`OpenAgentsInc/coax`). Compiles one source file to C11, Wasm, Apple Metal, NVIDIA CUDA, WebGPU (`WGSL`), and Vulkan (`SPIR-V`), with compile-time verification (`#test`, `#forall`) and `#authority` mutation testing (zero surviving mutants) for money, security, admission, and GPU UI physics.
+- **What is Psionic?** Our pure-Coax ML inference and training engine (`OpenAgentsInc/psionic`) — zero Python/PyTorch in production — executing and training models natively on Apple Metal 4, NVIDIA Hopper/Blackwell CUDA, Cloud TPU PJRT, and CPU.
+- **What is Effuse (`@openagentsinc/effuse`)?** **"Laravel for Effect v4."** A standalone, React-free TypeScript full-stack web framework built purely on **Effect `4.2.0`** (its only runtime dependency is `"effect"`, with **zero** Coax, Psionic, or native dependencies). Handles HTTP routing, `EffusePage` SSR/SPA, PostgreSQL/SQLite/MySQL ORM & migrations, realtime WebSockets (`LiveQuery` + broadcast backplanes), auth/policies, queues, crons, 5-table durable workflows, S3/GCS storage, and provider-agnostic AI. *(Retires Convex and Confect in Epic `#15140`.)*
+- **What is Coalesce (`@openagentsinc/coalesce`)?** Our **Layer-2 cross-platform GPU, native-host, and ML application framework** composed cleanly atop Effuse without duplicating any web/DB code. Coalesce adds:
+  1. **Multi-theme `@openagentsinc/ui` + 3-Tier GPU rendering** (Tier 1 browser WebGPU `<GpuCanvas>`, Tier 2 zero-copy native Metal/Vulkan underlays, and Tier 3 `120 Hz` Pure-GPU apps like `apps/psionic-desktop` with zero WebKit/Electron);
+  2. **Dual-plane native bridge** (`CoalesceControlPort` schema-typed JSON RPC + `CoalesceBinaryPort` zero-copy `psionic://shm/` shared memory for audio, tensors, and diffs) backed by thin OS shells (`<= 3,000` LOC/OS);
+  3. **`#authority` Coax C11 admission kernels & single-source shaders** (`.coax` → `.wgsl`/`.metal`/`.spv`, `OA3E` v3 PQ E2EE, `PMU1` signed OTA); and
+  4. **3-tier `PsionicService` ML routing** (`LocalOnDevice` → `PairedHost` → `OpenAgentsCloud` at `https://openagents.com/api/v1`).
+- **What are `Zeratul`, `Zealot`, `Dragoon`, `PQ4A`, `Fenix`, and `Tassadar`?**
+  - **`Zeratul`** is our flagship co-designed coding agent (`/agent zeratul`) in Psionic Code.
+  - **`Zealot`** (`96M`/`350M`) is our from-scratch bidirectional **System One** decision encoder (`~2 ms` probes, stackable orthogonal `ZCT1` cartridges, `Zealot-PRM` critic).
+  - **`Dragoon`** (`300M`) is our family of fast local mechanical specialists (`DFlash2` block drafter, `Compact`, `Apply`, `Think`, `Repair`, `Eval`, `UI-Jarvis`, `Tassadar`).
+  - **`PQ4A`** (`Qwen4-35B-A3B` + surgical LoRA) is our default local MoE coding executor.
+  - **`Fenix`** is our `~6 MiB` `OARP1` single-HTTP copy-on-write repo sandbox (`FenixNS` + `<1 ms` `cowfs`), and **`Tassadar`** (`/dev/tassadar`) is our deterministic C11/Wasm exact-computation VM and `220 MB` neural compiler mounted inside Fenix.
+
+---
+
+## 3. Non-Negotiable Architectural & Economic Laws
 
 Every milestone, PR, benchmark, and deployment under this Master Plan obeys these hard laws (enforced by `AGENTS.md`, `INVARIANTS.md`, `pre-push` hooks, and `#authority` Coax mutation testing):
 
@@ -68,7 +107,7 @@ Every milestone, PR, benchmark, and deployment under this Master Plan obeys thes
 
 ---
 
-## 3. State of the Union Scorecard (`2026-12-28`)
+## 4. State of the Union Scorecard (`2026-12-28`)
 
 | Pillar | Shipped & Verified on `origin/main` | Executing Live Right Now | Owner-Gated (`NEEDS_OWNER.md`) |
 | :--- | :--- | :--- | :--- |
@@ -79,7 +118,7 @@ Every milestone, PR, benchmark, and deployment under this Master Plan obeys thes
 
 ---
 
-## 4. How to Read This Master Plan
+## 5. How to Read This Master Plan
 
 | Chapter | Focus | Canonical Companion Specs |
 | :--- | :--- | :--- |
