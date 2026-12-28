@@ -1,0 +1,648 @@
+// Wave W2 (#15160): Single-source Pure-Coax `#authority` Text Selection &
+// In-Transcript Find Kernel (`selection.coax`).
+//
+// Zero-allocation `@repr(C)` state & range structs, chronological selection
+// normalization, UTF-8 boundary-safe X-coordinate snapping, ASCII word-boundary
+// expansion, multi-run UTF-8 extraction with baseline-aware newline insertion,
+// case-insensitive ASCII substring search, and wrap-around match stepping.
+//
+// Hard Rule (E0707): Zero `bool` fields inside `@repr(C)` structs;
+// `#budget(heap_allocs = 0)` on all hot paths.
+
+#load "@coax/gpu/shader.coax";
+#load "frame_emit.coax";
+#authority;
+
+UI3D_SEL_BASELINE_NEWLINE_PT :: 4.0;
+
+// 32 B exact (8 x u32, zero padding holes, zero bool fields)
+Ui3dSelectionState :: struct {
+  active: u32;
+  dragging: u32;
+  anchor_run: u32;
+  anchor_byte: u32;
+  focus_run: u32;
+  focus_byte: u32;
+  click_count: u32;
+  pad0: u32;
+}
+
+// 16 B exact (4 x u32, zero padding holes, zero bool fields)
+Ui3dSelRange :: struct {
+  start_run: u32;
+  start_byte: u32;
+  end_run: u32;
+  end_byte: u32;
+}
+
+// 16 B exact (4 x u32, zero padding holes, zero bool fields)
+Ui3dFindMatch :: struct {
+  run_index: u32;
+  byte_start: u32;
+  byte_len: u32;
+  pad0: u32;
+}
+
+sel_min_int :: (a: int, b: int) -> int #pure {
+  return ifx a < b then a else b; // mutant: equivalent // min(a, b) is identical when a == b
+}
+
+sel_ascii_lower :: (b: u8) -> u8 #pure {
+  if b >= 'A' && b <= 'Z' {
+    return b | 32;
+  }
+  return b;
+}
+
+// Classifies a byte for double-click expansion:
+//   2 = ASCII word `[a-zA-Z0-9_]`
+//   1 = ASCII whitespace (` `, `\t`, `\n`, `\r`)
+//   0 = punctuation / other
+sel_byte_class :: (b: u8) -> u32 #pure {
+  if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' {
+    return 2;
+  }
+  if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+    return 1;
+  }
+  return 0;
+}
+
+// Orders `(anchor, focus)` chronologically regardless of drag direction.
+cui3d_sel_normalize :: (s: Ui3dSelectionState) -> Ui3dSelRange #pure {
+  if s.anchor_run > s.focus_run || (s.anchor_run == s.focus_run && s.anchor_byte > s.focus_byte) { // mutant: equivalent // swapping identical anchor and focus when anchor_byte == focus_byte yields the same Ui3dSelRange
+    return Ui3dSelRange.{
+      start_run = s.focus_run,
+      start_byte = s.focus_byte,
+      end_run = s.anchor_run,
+      end_byte = s.anchor_byte
+    };
+  }
+  return Ui3dSelRange.{
+    start_run = s.anchor_run,
+    start_byte = s.anchor_byte,
+    end_run = s.focus_run,
+    end_byte = s.focus_byte
+  };
+}
+
+// Snaps click/drag local X coordinate (pt) to the nearest UTF-8 character boundary.
+// Never splits UTF-8 continuation bytes `(b & 0xC0) == 0x80`.
+cui3d_sel_byte_at_x :: (
+  text: [] const u8,
+  x_local_pt: f32,
+  char_w_pt: f32
+) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := text.count;
+  if n == 0 || !gpu_finite_f32(x_local_pt) || !gpu_finite_f32(char_w_pt) || char_w_pt <= 0.0 {
+    return 0;
+  }
+  if x_local_pt <= 0.0 { // mutant: equivalent // at x_local_pt == 0.0, target == cast(int)(0.5) == 0 and the loop returns 0
+    return 0;
+  }
+  max_x := cast(f32)n * char_w_pt;
+  if x_local_pt >= max_x { // mutant: equivalent // at x_local_pt == n * char_w_pt, target == n and the loop advances pos to n
+    return cast(u32)n;
+  }
+  target := cast(int)(x_local_pt / char_w_pt + 0.5);
+  pos := 0;
+  cp := 0;
+  while cp < target && pos < n {
+    pos = pos + 1;
+    while pos < n && (text[pos] & 0xC0) == 0x80 {
+      pos = pos + 1;
+    }
+    cp = cp + 1;
+  }
+  return cast(u32)pos;
+}
+
+// Expands a double-click byte offset to contiguous ASCII word `[a-zA-Z0-9_]`,
+// whitespace, or punctuation boundaries, returning `V2(start_byte, end_byte)`.
+// (Returns `V2` to avoid colliding with `daemon_wire.coax::Ui3dByteSpan`.)
+cui3d_sel_word_bounds :: (
+  text: [] const u8,
+  byte_idx: u32
+) -> V2 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := text.count;
+  if n == 0 {
+    return v2(0.0, 0.0);
+  }
+  idx := cast(int)byte_idx;
+  if idx >= n {
+    idx = n - 1;
+  }
+  cls := sel_byte_class(text[idx]);
+  start := idx;
+  while start > 0 && sel_byte_class(text[start - 1]) == cls {
+    start = start - 1;
+  }
+  end := idx;
+  while end < n && sel_byte_class(text[end]) == cls {
+    end = end + 1;
+  }
+  return v2(cast(f32)start, cast(f32)end);
+}
+
+// Extracts selected UTF-8 across `runs` into `out_buf` without heap allocation or overflow,
+// inserting `\n` between emitted runs whose baselines differ by `abs(y1 - y0) > 4.0`.
+cui3d_sel_extract_utf8 :: (
+  runs: [] const Ui3dTextRun,
+  utf8_buf: [] const u8,
+  sel: Ui3dSelectionState,
+  out_buf: [] u8
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if sel.active == 0 {
+    return 0;
+  }
+  r := cui3d_sel_normalize(sel);
+  first_run := cast(int)r.start_run;
+  end_run_raw := cast(int)r.end_run;
+  last_run := sel_min_int(end_run_raw, runs.count - 1);
+
+  written := 0;
+  has_prev := false;
+  prev_y: f32 = 0.0;
+
+  for ri: first_run..<(last_run + 1) {
+    run := runs[ri];
+    buf_off := sel_min_int(cast(int)run.utf8_offset, utf8_buf.count);
+    run_len := sel_min_int(cast(int)run.utf8_len, utf8_buf.count - buf_off);
+    seg_start := ifx ri == first_run then sel_min_int(cast(int)r.start_byte, run_len) else 0;
+    seg_end := ifx ri == end_run_raw then sel_min_int(cast(int)r.end_byte, run_len) else run_len;
+    if seg_end > seg_start {
+      cur_y := gpu_sanitize_f32(run.baseline_y_pt, 0.0);
+      if has_prev && abs(cur_y - prev_y) > UI3D_SEL_BASELINE_NEWLINE_PT {
+        if written >= out_buf.count {
+          return cast(u32)written;
+        }
+        out_buf[written] = '\n';
+        written = written + 1;
+      }
+      for k: seg_start..<seg_end {
+        if written >= out_buf.count {
+          return cast(u32)written;
+        }
+        out_buf[written] = utf8_buf[buf_off + k];
+        written = written + 1;
+      }
+      prev_y = cur_y;
+      has_prev = true;
+    }
+  }
+  return cast(u32)written;
+}
+
+// Zero-allocation case-insensitive ASCII non-overlapping substring search across all `Ui3dTextRun`s.
+// Writes up to `out_matches.count` matches and returns the number of written matches.
+cui3d_find_ascii_ci :: (
+  runs: [] const Ui3dTextRun,
+  utf8_buf: [] const u8,
+  query: [] const u8,
+  out_matches: [] Ui3dFindMatch
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  qlen := query.count;
+  if qlen == 0 {
+    return 0;
+  }
+  found := 0;
+  for ri: 0..<runs.count {
+    run := runs[ri];
+    buf_off := sel_min_int(cast(int)run.utf8_offset, utf8_buf.count);
+    run_len := sel_min_int(cast(int)run.utf8_len, utf8_buf.count - buf_off);
+    if run_len < qlen {
+      continue;
+    }
+    pos := 0;
+    limit := run_len - qlen;
+    while pos <= limit {
+      matched := true;
+      for j: 0..<qlen {
+        if sel_ascii_lower(utf8_buf[buf_off + pos + j]) != sel_ascii_lower(query[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if matched {
+        if found >= out_matches.count {
+          return cast(u32)found;
+        }
+        out_matches[found] = Ui3dFindMatch.{
+          run_index = cast(u32)ri,
+          byte_start = cast(u32)pos,
+          byte_len = cast(u32)qlen,
+          pad0 = 0
+        };
+        found = found + 1;
+        pos = pos + qlen;
+      } else {
+        pos = pos + 1;
+      }
+    }
+  }
+  return cast(u32)found;
+}
+
+// Wrap-around next/prev match stepper in `[0, total)`. Returns `0` when `total == 0`.
+cui3d_find_step_index :: (cur: u32, total: u32, delta: s32) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  if total == 0 {
+    return 0;
+  }
+  t := cast(s64)total;
+  start := cast(s64)(cur % total);
+  step := cast(s64)delta % t;
+  next := start + step;
+  if next < 0 {
+    next = next + t;
+  } else if next >= t {
+    next = next - t;
+  }
+  return cast(u32)next;
+}
+
+#test "W2 @repr(C) selection & find struct byte sizes match ABI contract" {
+  #assert size_of(Ui3dSelectionState) == 32;
+  #assert size_of(Ui3dSelRange) == 16;
+  #assert size_of(Ui3dFindMatch) == 16;
+}
+
+#test "cui3d_sel_normalize orders forward, reverse, same-run, and collapsed selections" #budget(heap_allocs = 0) {
+  // Forward across runs with anchor_byte > focus_byte (guards == vs != and && vs ||)
+  s_fwd := Ui3dSelectionState.{
+    active = 1, dragging = 1, anchor_run = 1, anchor_byte = 9,
+    focus_run = 3, focus_byte = 2, click_count = 1, pad0 = 0
+  };
+  r_fwd := cui3d_sel_normalize(s_fwd);
+  #assert r_fwd.start_run == 1 && r_fwd.start_byte == 9 && r_fwd.end_run == 3 && r_fwd.end_byte == 2;
+
+  // Reverse across runs with anchor_byte < focus_byte
+  s_rev := Ui3dSelectionState.{
+    active = 1, dragging = 1, anchor_run = 4, anchor_byte = 1,
+    focus_run = 2, focus_byte = 7, click_count = 1, pad0 = 0
+  };
+  r_rev := cui3d_sel_normalize(s_rev);
+  #assert r_rev.start_run == 2 && r_rev.start_byte == 7 && r_rev.end_run == 4 && r_rev.end_byte == 1;
+
+  // Same run forward
+  s_sf := Ui3dSelectionState.{
+    active = 1, dragging = 0, anchor_run = 2, anchor_byte = 3,
+    focus_run = 2, focus_byte = 8, click_count = 1, pad0 = 0
+  };
+  r_sf := cui3d_sel_normalize(s_sf);
+  #assert r_sf.start_run == 2 && r_sf.start_byte == 3 && r_sf.end_run == 2 && r_sf.end_byte == 8;
+
+  // Same run reverse
+  s_sr := Ui3dSelectionState.{
+    active = 1, dragging = 0, anchor_run = 2, anchor_byte = 8,
+    focus_run = 2, focus_byte = 3, click_count = 1, pad0 = 0
+  };
+  r_sr := cui3d_sel_normalize(s_sr);
+  #assert r_sr.start_run == 2 && r_sr.start_byte == 3 && r_sr.end_run == 2 && r_sr.end_byte == 8;
+
+  // Collapsed
+  s_eq := Ui3dSelectionState.{
+    active = 1, dragging = 0, anchor_run = 5, anchor_byte = 4,
+    focus_run = 5, focus_byte = 4, click_count = 1, pad0 = 0
+  };
+  r_eq := cui3d_sel_normalize(s_eq);
+  #assert r_eq.start_run == 5 && r_eq.start_byte == 4 && r_eq.end_run == 5 && r_eq.end_byte == 4;
+}
+
+#test "cui3d_sel_byte_at_x snaps ASCII and UTF-8 boundaries cleanly without splitting continuation bytes" #budget(heap_allocs = 0) {
+  empty_b: [1]u8;
+  hello := [5]u8.['H', 'e', 'l', 'l', 'o'];
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+
+  // Empty, non-finite, zero, and negative guards
+  #assert cui3d_sel_byte_at_x(empty_b[0..<0], 20.0, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], nan_f, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], inf_f, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 15.0, nan_f) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 15.0, inf_f) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 15.0, 0.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 15.0, -8.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 0.0, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], -5.0, 10.0) == 0;
+
+  // ASCII midpoint snapping, 1-byte text, and max_x clamping
+  #assert cui3d_sel_byte_at_x(hello[0..<1], 10.0, 10.0) == 1;
+  #assert cui3d_sel_byte_at_x(hello[..], 4.9, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(hello[..], 5.0, 10.0) == 1;
+  #assert cui3d_sel_byte_at_x(hello[..], 14.9, 10.0) == 1;
+  #assert cui3d_sel_byte_at_x(hello[..], 15.0, 10.0) == 2;
+  #assert cui3d_sel_byte_at_x(hello[..], 44.9, 10.0) == 4;
+  #assert cui3d_sel_byte_at_x(hello[..], 45.0, 10.0) == 5;
+  #assert cui3d_sel_byte_at_x(hello[..], 50.0, 10.0) == 5;
+  #assert cui3d_sel_byte_at_x(hello[..], 999.0, 10.0) == 5;
+  #assert cui3d_sel_byte_at_x(hello[..], 1.0e30, 10.0) == 5;
+
+  // Multi-byte UTF-8: "@" (1B: 0x40) + "¿" (2B: C2 BF) + "—" (3B: E2 80 94) + "😀" (4B: F0 9F 98 80) + "b" (1B) = 11 bytes, 5 codepoints
+  utf8_s := [11]u8.[0x40, 0xC2, 0xBF, 0xE2, 0x80, 0x94, 0xF0, 0x9F, 0x98, 0x80, 'b'];
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 4.9, 10.0) == 0;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 5.0, 10.0) == 1;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 14.9, 10.0) == 1;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 15.0, 10.0) == 3;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 24.9, 10.0) == 3;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 25.0, 10.0) == 6;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 34.9, 10.0) == 6;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 35.0, 10.0) == 10;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 45.0, 10.0) == 11;
+  #assert cui3d_sel_byte_at_x(utf8_s[..], 80.0, 10.0) == 11;
+}
+
+#test "cui3d_sel_word_bounds expands ASCII words, whitespace, and punctuation at all boundaries" #budget(heap_allocs = 0) {
+  empty_b: [1]u8;
+  b_empty := cui3d_sel_word_bounds(empty_b[0..<0], 0);
+  #assert b_empty.x == 0.0 && b_empty.y == 0.0;
+
+  // Exact ASCII boundary chars: [0-9], [A-Z], [a-z], '_' vs adjacent punct '/', ':', '@', '[', '`', '{' vs whitespace
+  sample := [22]u8.[
+    'a', 'Z', '0', '_', '9', 'z', 'A',
+    ' ', '\t', '\n', '\r',
+    '/', ':', '@', '[', '`', '{',
+    'f', 'o', 'o', '1', '2'
+  ];
+
+  // Word span [0, 7)
+  w0 := cui3d_sel_word_bounds(sample[..], 0);
+  #assert w0.x == 0.0 && w0.y == 7.0;
+  w3 := cui3d_sel_word_bounds(sample[..], 3);
+  #assert w3.x == 0.0 && w3.y == 7.0;
+  w6 := cui3d_sel_word_bounds(sample[..], 6);
+  #assert w6.x == 0.0 && w6.y == 7.0;
+
+  // Whitespace span [7, 11)
+  ws := cui3d_sel_word_bounds(sample[..], 8);
+  #assert ws.x == 7.0 && ws.y == 11.0;
+
+  // Punctuation span [11, 17) containing every ASCII neighbor outside word ranges
+  wp := cui3d_sel_word_bounds(sample[..], 13);
+  #assert wp.x == 11.0 && wp.y == 17.0;
+
+  // Trailing word span [17, 22), including byte_idx == n and byte_idx > n
+  wt := cui3d_sel_word_bounds(sample[..], 19);
+  #assert wt.x == 17.0 && wt.y == 22.0;
+  weq := cui3d_sel_word_bounds(sample[..], 22);
+  #assert weq.x == 17.0 && weq.y == 22.0;
+  wgt := cui3d_sel_word_bounds(sample[..], 99);
+  #assert wgt.x == 17.0 && wgt.y == 22.0;
+
+  // Direct class code checks (2 = word, 1 = whitespace, 0 = punct)
+  #assert sel_byte_class('a') == 2 && sel_byte_class('Z') == 2 && sel_byte_class('0') == 2 && sel_byte_class('_') == 2;
+  #assert sel_byte_class(' ') == 1 && sel_byte_class('\t') == 1 && sel_byte_class('\n') == 1 && sel_byte_class('\r') == 1;
+  #assert sel_byte_class('.') == 0 && sel_byte_class('@') == 0 && sel_byte_class('[') == 0;
+
+  // Verify each individual whitespace char is class 1 and separated from punct;
+  // also verify byte_idx == n clamps to n - 1 (single-char trailing token) rather than n - 2.
+  ws_each := [6]u8.['.', ' ', '\t', '\n', '\r', '.'];
+  #assert cui3d_sel_word_bounds(ws_each[..], 1).x == 1.0 && cui3d_sel_word_bounds(ws_each[..], 1).y == 5.0;
+  #assert cui3d_sel_word_bounds(ws_each[..], 0).x == 0.0 && cui3d_sel_word_bounds(ws_each[..], 0).y == 1.0;
+  #assert cui3d_sel_word_bounds(ws_each[..], 5).x == 5.0 && cui3d_sel_word_bounds(ws_each[..], 5).y == 6.0;
+  #assert cui3d_sel_word_bounds(ws_each[..], 6).x == 5.0 && cui3d_sel_word_bounds(ws_each[..], 6).y == 6.0;
+}
+
+#test "cui3d_sel_extract_utf8 handles multi-run, reverse drag, baseline newlines, malformed runs, and truncation" #budget(heap_allocs = 0) {
+  utf8 := [20]u8.[
+    'H', 'e', 'l', 'l', 'o', ' ',
+    'w', 'o', 'r', 'l', 'd',
+    'L', 'i', 'n', 'e', '2',
+    'T', 'o', 'p', '!'
+  ];
+  clip := v4(0.0, 0.0, 400.0, 400.0);
+  col := v4(1.0, 1.0, 1.0, 1.0);
+  runs := [5]Ui3dTextRun.[
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 20.0, utf8_offset = 0, utf8_len = 6, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 48.0, baseline_y_pt = 24.0, utf8_offset = 6, utf8_len = 5, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 28.0, utf8_offset = 11, utf8_len = 0, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 28.1, utf8_offset = 11, utf8_len = 5, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 10.0, utf8_offset = 16, utf8_len = 4, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 }
+  ];
+
+  out: [32]u8;
+  empty_runs_b: [1]Ui3dTextRun;
+
+  // Inactive, empty runs, empty out_buf, collapsed, and out-of-range start_run guards
+  s_inact := Ui3dSelectionState.{ active = 0, dragging = 0, anchor_run = 0, anchor_byte = 0, focus_run = 1, focus_byte = 5, click_count = 1, pad0 = 0 };
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_inact, out[..]) == 0;
+
+  s_full := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 0, anchor_byte = 0, focus_run = 4, focus_byte = 4, click_count = 1, pad0 = 0 };
+  #assert cui3d_sel_extract_utf8(empty_runs_b[0..<0], utf8[..], s_full, out[..]) == 0;
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_full, out[0..<0]) == 0;
+
+  s_empty := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 1, anchor_byte = 2, focus_run = 1, focus_byte = 2, click_count = 1, pad0 = 0 };
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_empty, out[..]) == 0;
+
+  s_oob := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 5, anchor_byte = 0, focus_run = 6, focus_byte = 2, click_count = 1, pad0 = 0 };
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_oob, out[..]) == 0;
+
+  // Multi-run full extract:
+  //   run 0 (y=20.0): "Hello "
+  //   run 1 (y=24.0): abs(24.0 - 20.0) == 4.0 <= 4.0 -> NO newline -> "world"
+  //   run 2 (len=0): skipped
+  //   run 3 (y=28.1): abs(28.1 - 24.0) == 4.1 > 4.0 -> newline -> "\nLine2"
+  //   run 4 (y=10.0): abs(10.0 - 28.1) == 18.1 > 4.0 (negative delta!) -> newline -> "\nTop!"
+  n_full := cui3d_sel_extract_utf8(runs[..], utf8[..], s_full, out[..]);
+  #assert n_full == 22;
+  #assert cast(string)out[0..<22] == "Hello world\nLine2\nTop!";
+
+  // Reverse drag across partial start & end runs
+  s_rev := Ui3dSelectionState.{ active = 1, dragging = 1, anchor_run = 3, anchor_byte = 4, focus_run = 0, focus_byte = 2, click_count = 1, pad0 = 0 };
+  n_rev := cui3d_sel_extract_utf8(runs[..], utf8[..], s_rev, out[..]);
+  #assert n_rev == 14;
+  #assert cast(string)out[0..<14] == "llo world\nLine";
+
+  // Single-run partial selection
+  s_one := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 1, anchor_byte = 4, focus_run = 1, focus_byte = 1, click_count = 1, pad0 = 0 };
+  n_one := cui3d_sel_extract_utf8(runs[..], utf8[..], s_one, out[..]);
+  #assert n_one == 3 && cast(string)out[0..<3] == "orl";
+
+  // Selection starting at end of run 0 (0 bytes from run 0) and ending in run 3 -> no leading '\n'
+  s_nolead := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 0, anchor_byte = 6, focus_run = 3, focus_byte = 4, click_count = 1, pad0 = 0 };
+  n_nolead := cui3d_sel_extract_utf8(runs[..], utf8[..], s_nolead, out[..]);
+  #assert n_nolead == 10 && cast(string)out[0..<10] == "world\nLine";
+
+  // end_run >= runs.count clamps to last run's full length
+  s_past := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 3, anchor_byte = 0, focus_run = 9, focus_byte = 1, click_count = 1, pad0 = 0 };
+  n_past := cui3d_sel_extract_utf8(runs[..], utf8[..], s_past, out[..]);
+  #assert n_past == 10 && cast(string)out[0..<10] == "Line2\nTop!";
+
+  // Single-run slice (runs.count == 1) and 1-byte out_buf (out_buf.count == 1)
+  #assert cui3d_sel_extract_utf8(runs[0..<1], utf8[..], s_full, out[0..<1]) == 1 && out[0] == 'H';
+  #assert cui3d_sel_extract_utf8(runs[0..<1], utf8[..], s_full, out[..]) == 6 && cast(string)out[0..<6] == "Hello ";
+
+  // Exact truncation right before '\n' (cap = 11), right after '\n' (cap = 12), and mid-run (cap = 14)
+  out[11] = 'X';
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_full, out[0..<11]) == 11;
+  #assert cast(string)out[0..<11] == "Hello world" && out[11] == 'X';
+  out[12] = 'Y';
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_full, out[0..<12]) == 12;
+  #assert cast(string)out[0..<12] == "Hello world\n" && out[12] == 'Y';
+  out[14] = 'Z';
+  #assert cui3d_sel_extract_utf8(runs[..], utf8[..], s_full, out[0..<14]) == 14;
+  #assert cast(string)out[0..<14] == "Hello world\nLi" && out[14] == 'Z';
+
+  // Malformed run offsets, lengths, and NaN baseline clamp safely without trapping
+  nan_f := f32_from_bits(0x7FC00000);
+  bad_runs := [3]Ui3dTextRun.[
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = nan_f, utf8_offset = 18, utf8_len = 50, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 10.0, utf8_offset = 999, utf8_len = 10, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 20.0, utf8_offset = 0, utf8_len = 2, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 }
+  ];
+  s_bad := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = 0, anchor_byte = 0, focus_run = 2, focus_byte = 2, click_count = 1, pad0 = 0 };
+  n_bad := cui3d_sel_extract_utf8(bad_runs[..], utf8[..], s_bad, out[..]);
+  #assert n_bad == 5 && cast(string)out[0..<5] == "p!\nHe";
+}
+
+#test "cui3d_find_ascii_ci finds case-insensitive matches across runs, respects capacity, and preserves ASCII boundaries" #budget(heap_allocs = 0) {
+  // Run 0: "Foo bar FOO" (11 B)
+  // Run 1: "hi" (2 B, shorter than 3-byte query)
+  // Run 2: "aaaa" (4 B, non-overlapping "aa" -> 2 matches at 0 and 2)
+  // Run 3: "@A[Z`a{z" (8 B, ASCII case-boundary guard: '@' != '`', '[' != '{', 'A' == 'a', 'Z' == 'z')
+  utf8 := [25]u8.[
+    'F', 'o', 'o', ' ', 'b', 'a', 'r', ' ', 'F', 'O', 'O',
+    'h', 'i',
+    'a', 'a', 'a', 'a',
+    '@', 'A', '[', 'Z', '`', 'a', '{', 'z'
+  ];
+  clip := v4(0.0, 0.0, 400.0, 400.0);
+  col := v4(1.0, 1.0, 1.0, 1.0);
+  runs := [5]Ui3dTextRun.[
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 20.0, utf8_offset = 0, utf8_len = 11, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 40.0, utf8_offset = 11, utf8_len = 2, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 60.0, utf8_offset = 13, utf8_len = 4, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 80.0, utf8_offset = 17, utf8_len = 8, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 },
+    Ui3dTextRun.{ x_pt = 0.0, baseline_y_pt = 100.0, utf8_offset = 99, utf8_len = 10, clip_rect = clip, color = col, style_id = 0, flags = 0, pad0 = 0, pad1 = 0 }
+  ];
+
+  matches: [8]Ui3dFindMatch;
+  q_foo := [3]u8.['f', 'O', 'o'];
+  q_aa := [2]u8.['A', 'a'];
+  q_at := [4]u8.['@', 'a', '[', 'z'];
+  q_bt := [4]u8.['`', 'A', '{', 'Z'];
+  empty_runs_b: [1]Ui3dTextRun;
+
+  // Empty query, empty runs, empty out_matches
+  #assert cui3d_find_ascii_ci(runs[..], utf8[..], q_foo[0..<0], matches[..]) == 0;
+  #assert cui3d_find_ascii_ci(empty_runs_b[0..<0], utf8[..], q_foo[..], matches[..]) == 0;
+  #assert cui3d_find_ascii_ci(runs[..], utf8[..], q_foo[..], matches[0..<0]) == 0;
+
+  // Case-insensitive search hitting start and exact end of run 0
+  c_foo := cui3d_find_ascii_ci(runs[..], utf8[..], q_foo[..], matches[..]);
+  #assert c_foo == 2;
+  #assert matches[0].run_index == 0 && matches[0].byte_start == 0 && matches[0].byte_len == 3 && matches[0].pad0 == 0;
+  #assert matches[1].run_index == 0 && matches[1].byte_start == 8 && matches[1].byte_len == 3 && matches[1].pad0 == 0;
+
+  // Capacity limit stops cleanly at out_matches.count
+  matches[1].run_index = 77;
+  c_cap := cui3d_find_ascii_ci(runs[..], utf8[..], q_foo[..], matches[0..<1]);
+  #assert c_cap == 1 && matches[0].byte_start == 0 && matches[1].run_index == 77;
+
+  // Non-overlapping matches in "aaaa"
+  c_aa := cui3d_find_ascii_ci(runs[..], utf8[..], q_aa[..], matches[..]);
+  #assert c_aa == 2;
+  #assert matches[0].run_index == 2 && matches[0].byte_start == 0 && matches[0].byte_len == 2;
+  #assert matches[1].run_index == 2 && matches[1].byte_start == 2 && matches[1].byte_len == 2;
+
+  // Exact-length run match (run_len == qlen on run 1 "hi")
+  q_hi := [2]u8.['H', 'I'];
+  c_hi := cui3d_find_ascii_ci(runs[..], utf8[..], q_hi[..], matches[..]);
+  #assert c_hi == 1 && matches[0].run_index == 1 && matches[0].byte_start == 0 && matches[0].byte_len == 2;
+
+  // ASCII case-folding boundary checks: '@' must NOT fold to '`' and '[' must NOT fold to '{'
+  q_lb := [1]u8.['['];
+  q_lc := [1]u8.['{'];
+  q_ar := [1]u8.['@'];
+  #assert cui3d_find_ascii_ci(runs[..], utf8[..], q_lb[..], matches[..]) == 1 && matches[0].run_index == 3 && matches[0].byte_start == 2;
+  #assert cui3d_find_ascii_ci(runs[..], utf8[..], q_lc[..], matches[..]) == 1 && matches[0].run_index == 3 && matches[0].byte_start == 6;
+  #assert cui3d_find_ascii_ci(runs[..], utf8[..], q_ar[..], matches[..]) == 1 && matches[0].run_index == 3 && matches[0].byte_start == 0;
+  c_at := cui3d_find_ascii_ci(runs[..], utf8[..], q_at[..], matches[..]);
+  #assert c_at == 1 && matches[0].run_index == 3 && matches[0].byte_start == 0 && matches[0].byte_len == 4;
+  c_bt := cui3d_find_ascii_ci(runs[..], utf8[..], q_bt[..], matches[..]);
+  #assert c_bt == 1 && matches[0].run_index == 3 && matches[0].byte_start == 4 && matches[0].byte_len == 4;
+}
+
+#test "cui3d_find_step_index wraps forward, backward, multi-cycle, and handles edge cases" #budget(heap_allocs = 0) {
+  #assert cui3d_find_step_index(0, 0, 1) == 0;
+  #assert cui3d_find_step_index(3, 0, -1) == 0;
+  #assert cui3d_find_step_index(0, 1, 1) == 0;
+  #assert cui3d_find_step_index(5, 1, -3) == 0;
+
+  // Single-step forward and backward wrap
+  #assert cui3d_find_step_index(0, 5, 1) == 1;
+  #assert cui3d_find_step_index(4, 5, 1) == 0;
+  #assert cui3d_find_step_index(0, 5, -1) == 4;
+  #assert cui3d_find_step_index(1, 5, -1) == 0;
+  #assert cui3d_find_step_index(1, 5, -3) == 3;
+
+  // Exact boundary next == 0 and next == total, plus multi-cycle and cur >= total
+  #assert cui3d_find_step_index(3, 5, -8) == 0;
+  #assert cui3d_find_step_index(2, 5, 13) == 0;
+  #assert cui3d_find_step_index(2, 5, 12) == 4;
+  #assert cui3d_find_step_index(2, 5, -7) == 0;
+  #assert cui3d_find_step_index(7, 5, 0) == 2;
+  #assert cui3d_find_step_index(7, 5, 1) == 3;
+
+  // Extreme s32 deltas do not overflow
+  #assert cui3d_find_step_index(0, 5, -2147483648) == 2;
+  #assert cui3d_find_step_index(0, 5, 2147483647) == 2;
+}
+
+#forall "cui3d_sel_normalize is chronologically ordered, symmetric in anchor/focus, and idempotent" r0_i: 0..<4, b0_i: 0..<4, r1_i: 0..<4, b1_i: 0..<4 {
+  r0 := cast(u32)r0_i;
+  b0 := cast(u32)b0_i;
+  r1 := cast(u32)r1_i;
+  b1 := cast(u32)b1_i;
+  s1 := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = r0, anchor_byte = b0, focus_run = r1, focus_byte = b1, click_count = 1, pad0 = 0 };
+  s2 := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = r1, anchor_byte = b1, focus_run = r0, focus_byte = b0, click_count = 1, pad0 = 0 };
+  n1 := cui3d_sel_normalize(s1);
+  n2 := cui3d_sel_normalize(s2);
+  #assert n1.start_run < n1.end_run || (n1.start_run == n1.end_run && n1.start_byte <= n1.end_byte);
+  #assert n1.start_run == n2.start_run && n1.start_byte == n2.start_byte && n1.end_run == n2.end_run && n1.end_byte == n2.end_byte;
+  s_idem := Ui3dSelectionState.{ active = 1, dragging = 0, anchor_run = n1.start_run, anchor_byte = n1.start_byte, focus_run = n1.end_run, focus_byte = n1.end_byte, click_count = 1, pad0 = 0 };
+  n3 := cui3d_sel_normalize(s_idem);
+  #assert n3.start_run == n1.start_run && n3.start_byte == n1.start_byte && n3.end_run == n1.end_run && n3.end_byte == n1.end_byte;
+}
+
+#forall "cui3d_sel_byte_at_x never splits UTF-8 continuation bytes and is monotonic in x" xi: -2..<24 {
+  buf := [11]u8.[0x40, 0xC2, 0xBF, 0xE2, 0x80, 0x94, 0xF0, 0x9F, 0x98, 0x80, 'b'];
+  x0 := cast(f32)xi * 3.0;
+  x1 := cast(f32)(xi + 1) * 3.0;
+  p0 := cui3d_sel_byte_at_x(buf[..], x0, 10.0);
+  p1 := cui3d_sel_byte_at_x(buf[..], x1, 10.0);
+  #assert p0 <= 11 && p1 <= 11 && p0 <= p1;
+  if p0 < 11 {
+    #assert (buf[cast(int)p0] & 0xC0) != 0x80;
+  }
+  if p1 < 11 {
+    #assert (buf[cast(int)p1] & 0xC0) != 0x80;
+  }
+}
+
+#forall "cui3d_sel_word_bounds returns a maximal homogeneous span in [0, n]" bi: 0..<18 {
+  buf := [15]u8.['f', 'o', 'o', '_', '9', ' ', '\t', ':', ':', 'B', 'a', 'r', '!', '!', 'x'];
+  sp := cui3d_sel_word_bounds(buf[..], cast(u32)bi);
+  s := cast(int)sp.x;
+  e := cast(int)sp.y;
+  #assert s >= 0 && s < e && e <= buf.count;
+  cls := sel_byte_class(buf[s]);
+  for k: s..<e {
+    #assert sel_byte_class(buf[k]) == cls;
+  }
+  if s > 0 {
+    #assert sel_byte_class(buf[s - 1]) != cls;
+  }
+  if e < buf.count {
+    #assert sel_byte_class(buf[e]) != cls;
+  }
+}
+
+#forall "cui3d_find_step_index stays in [0, total) and stepping +d then -d is invertible" total_i: 1..<8, cur_i: 0..<9, delta_i: -10..<11 {
+  total := cast(u32)total_i;
+  cur := cast(u32)cur_i;
+  d := cast(s32)delta_i;
+  nxt := cui3d_find_step_index(cur, total, d);
+  #assert nxt < total;
+  back := cui3d_find_step_index(nxt, total, -d);
+  #assert back == cur % total;
+}
