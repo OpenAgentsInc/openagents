@@ -35,11 +35,11 @@ During rapid Pure-GPU prototyping, platform host directories accumulated **legac
 
 | Host Shell | Measured LOC (`2026-12-28`) | Target Ceiling | Action Law |
 | :--- | ---: | ---: | :--- |
-| `apps/psionic-desktop/macos/Sources/*.swift` (`18` files) | **`22,143` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Extract plugin registry, slash commands, composer/popover/activity/sidebar/onboarding controllers, and daemon reducers into `runtime/local/ui/ui3d/*.coax` + Effect daemon APIs. |
-| `apps/psionic-desktop/linux/src/*.cpp` (`5` files) | **`7,257` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Collapse `DesktopEngine.cpp` (`4,380` LOC) & `ZeratulClient.cpp` onto the exact same Coax `ui3d` C11 kernel + daemon ABI as macOS. |
+| `apps/psionic-desktop/macos/Sources/*.swift` (`4` files) | **`1,635` LOC** *(down from `22,143` LOC, `-92.6%`)* | `<= 2,500` LOC | **COMPLIANT (`#15148` CLOSED).** Thin Metal/CoreText/Airlock/HTTP hardware shell locked by `pnpm check:thin-shells`. |
+| `apps/psionic-desktop/linux/src/*.cpp` (`4` files) | **`1,610` LOC** *(down from `8,441` LOC / `7,257` `.cpp`, `-80.9%`)* | `<= 2,000` LOC | **COMPLIANT (`#15148` CLOSED).** Thin SDL3/OpenGL/FreeType2/libcurl shell sharing the exact same 4-entrypoint Coax C11 kernel (`coalesce-ui3d-app.coax`) as macOS. |
 | `apps/psionic-mobile/ios/Sources/*.swift` | **`35,414` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Extract markdown/session/gym/tool/repo-pack logic into Coax + shared Effect TS. |
 | `apps/psionic-mobile/android/.../*.kt` | **`22,301` LOC** | `<= 3,000` LOC | **LEGACY DEBT — DO NOT COPY OR GROW.** Collapse duplicated Kotlin hosts onto the same Coax C11 JNI kernel + shared Effect TS. |
-| **Canonical Single-Source Coax UI (`runtime/local/ui/ui3d/*.coax`)** | **`8,468` LOC** | **Primary home** | **Author ALL new Pure-GPU UI geometry, widgets, popovers, tokens, and FSMs HERE first**, compiled once to C11 + shaders for every OS. |
+| **Canonical Single-Source Coax UI (`runtime/local/ui/ui3d/*.coax`)** | **`11,420` LOC** | **Primary home** | **Author ALL new Pure-GPU UI geometry, widgets, popovers, tokens, and FSMs HERE first**, compiled once to C11 + shaders for every OS. |
 
 > [!IMPORTANT]
 > **Hard Ratchet Rule for Every Agent & PR:** Never add net-new product/UI/layout/FSM/registry/slash-command logic to `.swift`, `.kt`, or `.cpp`. Whenever you touch a Desktop or Mobile screen, put the state machine, layout/clip geometry, hit-testing, and slab emission in **single-source Coax (`runtime/local/ui/ui3d/*.coax`)** (with `#test` + `#authority` mutation checks) and put daemon/plugin/budget/business state in **Effect `4.2.0` TS** (`packages/*` / `apps/psionic-code/`), keeping native shell diffs to minimal thin C-ABI call-throughs so native LOC trends strictly downward toward `<= 3,000` LOC/OS.

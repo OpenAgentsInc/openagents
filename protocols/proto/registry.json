@@ -3467,7 +3467,7 @@
       "step": "new",
       "files": [
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
-        "apps/psionic-desktop/linux/src/main.cpp",
+        "apps/psionic-desktop/linux/src/SdlGlHost.cpp",
         "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
         "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
@@ -3476,7 +3476,7 @@
       "tests": [
         "protocols/proto/coder/psionic-perf-receipt-v1.json",
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
-        "apps/psionic-desktop/linux/src/main.cpp",
+        "apps/psionic-desktop/linux/src/SdlGlHost.cpp",
         "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
         "apps/psionic-desktop/tests/pureGpuDesktop.test.ts",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
@@ -3541,7 +3541,7 @@
         "apps/psionic-code/src/server/pluginRoutes.ts",
         "runtime/local/ui/ui3d/daemon_wire.coax",
         "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift",
-        "apps/psionic-desktop/linux/src/DesktopEngine.cpp"
+        "apps/psionic-desktop/linux/src/CurlBytePipe.cpp"
       ],
       "tests": [
         "protocols/proto/coder/desktop-plugins-v1.json",

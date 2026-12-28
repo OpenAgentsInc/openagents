@@ -1,7 +1,7 @@
 {
   "schema": "native-shell-loc-baseline/1",
   "epic": "#15148",
-  "updatedAt": "2026-12-28T17:58:38.978Z",
+  "updatedAt": "2026-12-28T18:02:40.409Z",
   "shells": {
     "desktop_macos": {
       "label": "Psionic Desktop (macOS Swift)",
@@ -29,20 +29,15 @@
         ".h",
         ".hpp"
       ],
-      "baselineLoc": 8441,
-      "maxAllowedLoc": 8441,
+      "baselineLoc": 1610,
+      "maxAllowedLoc": 1610,
       "targetCeilingLoc": 2000,
-      "fileCount": 9,
+      "fileCount": 4,
       "files": {
-        "apps/psionic-desktop/linux/src/DesktopEngine.cpp": 4380,
-        "apps/psionic-desktop/linux/src/DesktopEngine.hpp": 818,
-        "apps/psionic-desktop/linux/src/GlRenderer.cpp": 456,
-        "apps/psionic-desktop/linux/src/GlRenderer.hpp": 143,
-        "apps/psionic-desktop/linux/src/GlyphAtlas.cpp": 308,
-        "apps/psionic-desktop/linux/src/GlyphAtlas.hpp": 93,
-        "apps/psionic-desktop/linux/src/main.cpp": 1293,
-        "apps/psionic-desktop/linux/src/ZeratulClient.cpp": 820,
-        "apps/psionic-desktop/linux/src/ZeratulClient.hpp": 130
+        "apps/psionic-desktop/linux/src/CurlBytePipe.cpp": 271,
+        "apps/psionic-desktop/linux/src/GlyphAtlas.cpp": 348,
+        "apps/psionic-desktop/linux/src/LinuxEffects.cpp": 190,
+        "apps/psionic-desktop/linux/src/SdlGlHost.cpp": 801
       }
     },
     "mobile_ios": {

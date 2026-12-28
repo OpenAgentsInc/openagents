@@ -253,18 +253,21 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   st[0].s1_rounds = dw_find_json_u32(bytes, 0, n, "s1Rounds", st[0].s1_rounds);
   st[0].s2_escalations = dw_find_json_u32(bytes, 0, n, "s2Escalations", st[0].s2_escalations);
 
-  ev := dw_find_json_str(bytes, 0, n, "type");
+  ev := dw_find_json_str(bytes, 0, n, "_tag");
+  if ev.found == 0 {
+    ev = dw_find_json_str(bytes, 0, n, "type");
+  }
   if ev.found == 0 {
     return;
   }
   e_off := cast(int)ev.off;
   e_len := cast(int)ev.len;
 
-  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnStarted") {
     st[0].turn_running = 1;
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") || dw_bytes_eq_str(bytes, e_off, e_len, "Done") {
     st[0].turn_running = 0;
     if st[0].msg_count > 0 {
       st[0].msgs[cast(int)st[0].msg_count - 1].flags = st[0].msgs[cast(int)st[0].msg_count - 1].flags & 0xFFFFFFFE;
@@ -280,13 +283,13 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     st[0].active_backend = 0;
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") || dw_bytes_eq_str(bytes, e_off, e_len, "ApprovalRequested") {
     st[0].approval_pending = 1;
     st[0].approval_settled = 0;
     st[0].approval_winner = 0;
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "assistant_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "text_delta") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "assistant_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "text_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "Delta") {
     st[0].turn_running = 1;
     sp := dw_find_json_str(bytes, 0, n, "delta");
     if sp.found == 0 {
@@ -297,24 +300,33 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     }
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "thinking_delta") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "thinking_delta") || dw_bytes_eq_str(bytes, e_off, e_len, "ReasoningDelta") {
     sp := dw_find_json_str(bytes, 0, n, "delta");
+    if sp.found == 0 {
+      sp = dw_find_json_str(bytes, 0, n, "text");
+    }
     if sp.found != 0 && sp.len > 0 {
       dw_append_streaming_delta(st, UI3D_MSG_THINKING, bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)]);
     }
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "tool_start") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "tool_start") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallStart") {
     sp := dw_find_json_str(bytes, 0, n, "toolName");
+    if sp.found == 0 {
+      sp = dw_find_json_str(bytes, 0, n, "name");
+    }
     if sp.found != 0 && sp.len > 0 {
       lbl := [4]u8.['T', 'o', 'o', 'l'];
       _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, lbl[..], bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)], 0, 0, 1);
     }
     return;
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_error") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "turn_error") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnError") || dw_bytes_eq_str(bytes, e_off, e_len, "Error") {
     st[0].turn_running = 0;
     sp := dw_find_json_str(bytes, 0, n, "error");
+    if sp.found == 0 {
+      sp = dw_find_json_str(bytes, 0, n, "message");
+    }
     if sp.found != 0 && sp.len > 0 {
       lbl := [5]u8.['E', 'r', 'r', 'o', 'r'];
       _ := cui3d_app_append_msg(st, UI3D_MSG_ERROR, lbl[..], bytes[cast(int)sp.off..<cast(int)(sp.off + sp.len)], 0, 0, 0);
