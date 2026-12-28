@@ -1,0 +1,350 @@
+// Workstream 3 (#15157): `GpuDrawSlabHeader` v2 Multi-Plane GPU Draw List
+// (`StrokeInstance`, `TriInstance`, `ImageInstance`) + 2-Layer Ascending 8-Bit `DrawBands`
+// modeled on Blood `pkg/ui/gpu/abi.blood` + `pkg/ui/gpu/encode.blood`.
+//
+// Zero `bool` fields inside GPU-shared structs (E0707); zero heap allocations on warm frames.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#authority;
+
+GPU_SLAB_VERSION_V2  :: 2;
+GPU_DRAW_BAND_MAX    :: 255;
+GPU_FLAG_OVERLAY     :: 4;
+GPU_FLAG_BAND_SHIFT  :: 8;
+GPU_FLAG_BAND_MASK   :: 0xFF00;
+
+STROKE_KIND_LINE     :: 0;
+STROKE_KIND_BEZIER   :: 1;
+STROKE_KIND_ARC      :: 2;
+
+TRI_SHARP_AB         :: 8;
+TRI_SHARP_BC         :: 16;
+TRI_SHARP_CA         :: 32;
+
+// Primitive z-order rank within each ascending draw band:
+// quad (0) -> tri (1) -> image (2) -> stroke (3) -> glyph (4).
+DRAW_RANK_QUAD       :: 0;
+DRAW_RANK_TRI        :: 1;
+DRAW_RANK_IMAGE      :: 2;
+DRAW_RANK_STROKE     :: 3;
+DRAW_RANK_GLYPH      :: 4;
+
+// 80 B exact (5 x V4, 16-aligned in Metal/WGSL, 0 pad bytes)
+StrokeInstance :: struct {
+  ctrl: V4;     // p0.x, p0.y, ctrl.x, ctrl.y (points)
+  end_w: V4;    // p2.x, p2.y, half_width_pt, arc_len_pt
+  arc_dash: V4; // s0, s1, feather_px, dash_period_pt
+  ink: V4;      // linear premultiplied RGBA
+  meta: V4;     // clip_ix_f32, dash_duty_01, flags_and_band_f32, kind_f32
+}
+
+// 96 B exact (6 x V4, 16-aligned in Metal/WGSL, 0 pad bytes)
+TriInstance :: struct {
+  ab: V4;        // ax, ay, bx, by (points)
+  c_meta: V4;    // cx, cy, clip_ix_f32, flags_and_band_f32
+  ink_a: V4;     // vertex A linear premul RGBA
+  ink_b: V4;     // vertex B linear premul RGBA
+  ink_c: V4;     // vertex C linear premul RGBA
+  clip_rect: V4; // inline AABB clip (x0, y0, x1, y1); all-zero = unclipped
+}
+
+// 64 B exact (4 x V4, 16-aligned in Metal/WGSL, 0 pad bytes)
+ImageInstance :: struct {
+  rect: V4; // x, y, w, h (points)
+  uv: V4;   // u0, v0, u1, v1 (normalized [0, 1])
+  tint: V4; // linear premultiplied RGBA tint
+  meta: V4; // image_id_f32, flags_and_band_f32, clip_ix_f32, aspect_mode_f32
+}
+
+// 80 B exact (12 x u32 + 32 B InputAirlockRect, 0 pad bytes)
+GpuDrawSlabHeaderV2 :: struct {
+  magic: u32;
+  version: u32;
+  instance_count: u32;
+  glyph_count: u32;
+  stroke_count: u32;
+  tri_count: u32;
+  image_count: u32;
+  clip_count: u32;
+  a11y_count: u32;
+  has_input_airlock: u32;
+  dirty_flags: u32;
+  frame_seq: u32;
+  input_airlock: InputAirlockRect;
+}
+
+// Per-layer ascending draw band state (2 layers: 0 = base, 1 = overlay).
+DrawBandLayer :: struct {
+  band: u32;
+  max_rank: u32;
+  hi_x0: f32;
+  hi_y0: f32;
+  hi_x1: f32;
+  hi_y1: f32;
+  has_hi: u32;
+  pad0: u32;
+}
+
+DrawBands :: struct {
+  base: DrawBandLayer;
+  overlay: DrawBandLayer;
+}
+
+slab_v2_pack_band_flags :: (base_flags: u32, band: u32, is_overlay: u32) -> u32 #effects(traps) {
+  clamped_band: u32 = ifx band > GPU_DRAW_BAND_MAX then GPU_DRAW_BAND_MAX else band; // mutant: equivalent // when band == 255 both branches return 255
+  cleared := base_flags & (0xFFFFFFFF ^ (GPU_FLAG_BAND_MASK | GPU_FLAG_OVERLAY));
+  ov_bit: u32 = ifx is_overlay != 0 then GPU_FLAG_OVERLAY else 0;
+  return cleared | ov_bit | (clamped_band << GPU_FLAG_BAND_SHIFT);
+}
+
+slab_v2_unpack_band :: (flags: u32) -> u32 #effects(traps) {
+  return (flags & GPU_FLAG_BAND_MASK) >> GPU_FLAG_BAND_SHIFT; // mutant: equivalent // low 8 bits are discarded by >> 8
+}
+
+slab_v2_rects_overlap :: (ax0: f32, ay0: f32, ax1: f32, ay1: f32, bx0: f32, by0: f32, bx1: f32, by1: f32) -> bool #pure {
+  return ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0;
+}
+
+slab_v2_bands_new :: () -> DrawBands #pure {
+  empty := DrawBandLayer.{
+    band = 0,
+    max_rank = 0,
+    hi_x0 = 0.0,
+    hi_y0 = 0.0,
+    hi_x1 = 0.0,
+    hi_y1 = 0.0,
+    has_hi = 0,
+    pad0 = 0
+  };
+  return DrawBands.{ base = empty, overlay = empty };
+}
+
+slab_v2_layer_step :: (layer: DrawBandLayer, rank: u32, rect: V4) -> DrawBandLayer #effects(traps) {
+  rx0 := rect.x;
+  ry0 := rect.y;
+  rx1 := rect.x + max_f32(rect.z, 0.0);
+  ry1 := rect.y + max_f32(rect.w, 0.0);
+
+  cur := layer;
+  if cur.has_hi != 0 && rank < cur.max_rank && slab_v2_rects_overlap(rx0, ry0, rx1, ry1, cur.hi_x0, cur.hi_y0, cur.hi_x1, cur.hi_y1) {
+    if cur.band < GPU_DRAW_BAND_MAX {
+      cur.band = cur.band + 1;
+    }
+    cur.max_rank = rank;
+    cur.hi_x0 = rx0;
+    cur.hi_y0 = ry0;
+    cur.hi_x1 = rx1;
+    cur.hi_y1 = ry1;
+    return cur;
+  }
+
+  if cur.has_hi == 0 || rank > cur.max_rank {
+    cur.max_rank = rank;
+    cur.hi_x0 = rx0;
+    cur.hi_y0 = ry0;
+    cur.hi_x1 = rx1;
+    cur.hi_y1 = ry1;
+    cur.has_hi = 1;
+  } else if rank == cur.max_rank {
+    cur.hi_x0 = min_f32(cur.hi_x0, rx0);
+    cur.hi_y0 = min_f32(cur.hi_y0, ry0);
+    cur.hi_x1 = max_f32(cur.hi_x1, rx1);
+    cur.hi_y1 = max_f32(cur.hi_y1, ry1);
+  }
+  return cur;
+}
+
+slab_v2_assign_band :: (bands: [] DrawBands, is_overlay: u32, rank: u32, rect: V4) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if bands.count < 1 {
+    return 0;
+  }
+  if is_overlay != 0 {
+    bands[0].overlay = slab_v2_layer_step(bands[0].overlay, rank, rect);
+    return bands[0].overlay.band;
+  }
+  bands[0].base = slab_v2_layer_step(bands[0].base, rank, rect);
+  return bands[0].base.band;
+}
+
+slab_v2_begin :: (hdr: [] GpuDrawSlabHeaderV2, frame_seq: u32, dirty_flags: u32) #effects(writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return;
+  }
+  hdr[0] = GpuDrawSlabHeaderV2.{
+    magic = GPU_SLAB_MAGIC,
+    version = GPU_SLAB_VERSION_V2,
+    instance_count = 0,
+    glyph_count = 0,
+    stroke_count = 0,
+    tri_count = 0,
+    image_count = 0,
+    clip_count = 0,
+    a11y_count = 0,
+    has_input_airlock = 0,
+    dirty_flags = dirty_flags & 3,
+    frame_seq = frame_seq,
+    input_airlock = InputAirlockRect.{
+      x_pt = 0.0, y_pt = 0.0, w_pt = 0.0, h_pt = 0.0,
+      corner_radius_pt = 0.0, font_size_pt = 0.0,
+      flags = 0, node_slot = 0
+    }
+  };
+}
+
+slab_v2_push_stroke :: (hdr: [] GpuDrawSlabHeaderV2, dst: [] StrokeInstance, s: StrokeInstance) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return false;
+  }
+  idx := cast(int)hdr[0].stroke_count;
+  if idx >= dst.count {
+    return false;
+  }
+  dst[idx] = s;
+  hdr[0].stroke_count = hdr[0].stroke_count + 1;
+  return true;
+}
+
+slab_v2_push_tri :: (hdr: [] GpuDrawSlabHeaderV2, dst: [] TriInstance, t: TriInstance) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return false;
+  }
+  idx := cast(int)hdr[0].tri_count;
+  if idx >= dst.count {
+    return false;
+  }
+  dst[idx] = t;
+  hdr[0].tri_count = hdr[0].tri_count + 1;
+  return true;
+}
+
+slab_v2_push_image :: (hdr: [] GpuDrawSlabHeaderV2, dst: [] ImageInstance, im: ImageInstance) -> bool #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count < 1 {
+    return false;
+  }
+  idx := cast(int)hdr[0].image_count;
+  if idx >= dst.count {
+    return false;
+  }
+  dst[idx] = im;
+  hdr[0].image_count = hdr[0].image_count + 1;
+  return true;
+}
+
+#test "GpuDrawSlabHeaderV2 zero-alloc plane pushes and 2-layer ascending DrawBands work cleanly" {
+  hdr: [1] GpuDrawSlabHeaderV2;
+  strokes: [2] StrokeInstance;
+  tris: [2] TriInstance;
+  images: [2] ImageInstance;
+
+  slab_v2_begin(hdr[..], 7, 1);
+  #assert hdr[0].magic == GPU_SLAB_MAGIC && hdr[0].version == GPU_SLAB_VERSION_V2;
+  #assert hdr[0].frame_seq == 7 && hdr[0].dirty_flags == 1;
+  #assert hdr[0].instance_count == 0 && hdr[0].glyph_count == 0;
+  #assert hdr[0].stroke_count == 0 && hdr[0].tri_count == 0 && hdr[0].image_count == 0;
+  #assert hdr[0].clip_count == 0 && hdr[0].a11y_count == 0 && hdr[0].has_input_airlock == 0;
+  #assert hdr[0].input_airlock.flags == 0 && hdr[0].input_airlock.node_slot == 0;
+
+  s := StrokeInstance.{
+    ctrl = v4(12.0, 0.0, 50.0, 20.0),
+    end_w = v4(100.0, 0.0, 2.0, 108.0),
+    arc_dash = v4(0.0, 108.0, 1.0, 0.0),
+    ink = v4(1.0, 1.0, 1.0, 1.0),
+    meta = v4(0.0, 0.5, 0.0, 1.0)
+  };
+  #assert slab_v2_push_stroke(hdr[..], strokes[..], s);
+  #assert strokes[0].ctrl.x == 12.0;
+  #assert slab_v2_push_stroke(hdr[..], strokes[..], s);
+  #assert !slab_v2_push_stroke(hdr[..], strokes[..], s);
+  #assert hdr[0].stroke_count == 2;
+
+  t := TriInstance.{
+    ab = v4(13.0, 0.0, 40.0, 0.0),
+    c_meta = v4(20.0, 30.0, 0.0, 0.0),
+    ink_a = v4(1.0, 0.0, 0.0, 1.0),
+    ink_b = v4(0.0, 1.0, 0.0, 1.0),
+    ink_c = v4(0.0, 0.0, 1.0, 1.0),
+    clip_rect = v4(0.0, 0.0, 0.0, 0.0)
+  };
+  #assert slab_v2_push_tri(hdr[..], tris[..], t);
+  #assert tris[0].ab.x == 13.0;
+  #assert slab_v2_push_tri(hdr[..], tris[..], t);
+  #assert !slab_v2_push_tri(hdr[..], tris[..], t);
+  #assert hdr[0].tri_count == 2;
+
+  im := ImageInstance.{
+    rect = v4(10.0, 10.0, 100.0, 60.0),
+    uv = v4(0.0, 0.0, 1.0, 1.0),
+    tint = v4(1.0, 1.0, 1.0, 1.0),
+    meta = v4(1.0, 0.0, 0.0, 0.0)
+  };
+  #assert slab_v2_push_image(hdr[..], images[..], im);
+  #assert images[0].rect.x == 10.0;
+  #assert slab_v2_push_image(hdr[..], images[..], im);
+  #assert !slab_v2_push_image(hdr[..], images[..], im);
+  #assert hdr[0].image_count == 2;
+
+  // Empty-header guard paths
+  empty_hdr: [1] GpuDrawSlabHeaderV2;
+  slab_v2_begin(empty_hdr[0 ..< 0], 1, 1);
+  #assert !slab_v2_push_stroke(empty_hdr[0 ..< 0], strokes[..], s);
+  #assert !slab_v2_push_tri(empty_hdr[0 ..< 0], tris[..], t);
+  #assert !slab_v2_push_image(empty_hdr[0 ..< 0], images[..], im);
+
+  // Exact rect overlap boundary checks (strict half-open touch = false)
+  #assert slab_v2_rects_overlap(0.0, 0.0, 10.0, 10.0, 5.0, 5.0, 15.0, 15.0);
+  #assert !slab_v2_rects_overlap(0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 20.0, 10.0);
+  #assert !slab_v2_rects_overlap(10.0, 0.0, 20.0, 10.0, 0.0, 0.0, 10.0, 10.0);
+  #assert !slab_v2_rects_overlap(0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 20.0);
+  #assert !slab_v2_rects_overlap(0.0, 10.0, 10.0, 20.0, 0.0, 0.0, 10.0, 10.0);
+
+  // Ascending draw band interleaving + overlay independence
+  bands: [1] DrawBands;
+  bands[0] = slab_v2_bands_new();
+  #assert bands[0].base.band == 0 && bands[0].base.max_rank == 0 && bands[0].base.has_hi == 0 && bands[0].base.pad0 == 0;
+  empty_b: [1] DrawBands;
+  #assert slab_v2_assign_band(empty_b[0 ..< 0], 0, DRAW_RANK_QUAD, v4(0.0, 0.0, 10.0, 10.0)) == 0;
+
+  // Base: quad then glyph on same rect -> stays band 0 and promotes max_rank to GLYPH
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_QUAD, v4(0.0, 0.0, 100.0, 40.0)) == 0;
+  #assert bands[0].base.has_hi == 1 && bands[0].base.hi_x0 == 0.0 && bands[0].base.hi_y0 == 0.0;
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_GLYPH, v4(20.0, 15.0, 50.0, 20.0)) == 0;
+  #assert bands[0].base.max_rank == DRAW_RANK_GLYPH && bands[0].base.hi_x0 == 20.0 && bands[0].base.hi_y0 == 15.0;
+  // Another glyph expands union in BOTH min (left/top) and max (right/bottom) without advancing band
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_GLYPH, v4(10.0, 5.0, 80.0, 40.0)) == 0;
+  #assert bands[0].base.hi_x0 == 10.0 && bands[0].base.hi_y0 == 5.0 && bands[0].base.hi_x1 == 90.0 && bands[0].base.hi_y1 == 45.0;
+  // Same-rank overlapping glyph does NOT advance band
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_GLYPH, v4(15.0, 10.0, 10.0, 10.0)) == 0;
+  // Disjoint quad below does NOT advance band or alter max_rank/bounds
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_QUAD, v4(200.0, 200.0, 40.0, 40.0)) == 0;
+  #assert bands[0].base.max_rank == DRAW_RANK_GLYPH && bands[0].base.hi_x1 == 90.0;
+  // Overlapping quad over the glyph DOES advance band 0 -> 1 and resets max_rank + bounds to quad!
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_QUAD, v4(75.0, 12.0, 30.0, 30.0)) == 1;
+  #assert bands[0].base.max_rank == DRAW_RANK_QUAD && bands[0].base.has_hi == 1;
+  #assert bands[0].base.hi_x0 == 75.0 && bands[0].base.hi_y0 == 12.0 && bands[0].base.hi_x1 == 105.0 && bands[0].base.hi_y1 == 42.0;
+
+  // Overlay layer remains independently at band 0!
+  #assert slab_v2_assign_band(bands[..], 1, DRAW_RANK_GLYPH, v4(0.0, 0.0, 50.0, 20.0)) == 0;
+  #assert slab_v2_assign_band(bands[..], 1, DRAW_RANK_QUAD, v4(10.0, 5.0, 30.0, 20.0)) == 1;
+
+  // Band packing/unpacking & exact bitmask/saturation checks
+  packed := slab_v2_pack_band_flags(TRI_SHARP_AB, 42, 1);
+  #assert (packed & TRI_SHARP_AB) == TRI_SHARP_AB;
+  #assert (packed & GPU_FLAG_OVERLAY) == GPU_FLAG_OVERLAY;
+  #assert slab_v2_unpack_band(packed) == 42;
+  #assert slab_v2_pack_band_flags(0, 0, 1) == GPU_FLAG_OVERLAY;
+  #assert slab_v2_pack_band_flags(0, 0, 0) == 0;
+  #assert slab_v2_pack_band_flags(0xFFFFFFFF, 1, 0) == 0xFFFF01FB;
+  packed_255 := slab_v2_pack_band_flags(0, 255, 0);
+  #assert slab_v2_unpack_band(packed_255) == 255;
+  packed_256 := slab_v2_pack_band_flags(0, 256, 0);
+  #assert slab_v2_unpack_band(packed_256) == 255;
+
+  // Band saturation check at 255
+  bands[0].base.band = GPU_DRAW_BAND_MAX;
+  bands[0].base.max_rank = DRAW_RANK_GLYPH;
+  bands[0].base.hi_x0 = 0.0; bands[0].base.hi_y0 = 0.0;
+  bands[0].base.hi_x1 = 50.0; bands[0].base.hi_y1 = 50.0;
+  bands[0].base.has_hi = 1;
+  #assert slab_v2_assign_band(bands[..], 0, DRAW_RANK_QUAD, v4(10.0, 10.0, 20.0, 20.0)) == 255;
+}

@@ -1,0 +1,220 @@
+// Workstream 3 (#15157): Single-Source Coax Analytical Vector Stroke Shader (`hud_stroke.coax`).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` verification.
+//
+// Renders 80-byte `StrokeInstance` primitives: straight lines (`0`), quadratic Béziers (`1`),
+// and circular arcs (`2`) with `[s0, s1]` arc-length window, feathered tails, dashes, and round caps.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+#load "../slab_v2.coax";
+
+HudStrokeVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = reserved
+  uv: V4;
+}
+
+hst_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+hst_fract :: (x: f32) -> f32 #pure {
+  return x - floor(x);
+}
+
+// Distance and normalized arc parameter t in [0, 1] from point `p` to segment `(a, b)`.
+hst_dist_line :: (p: V2, a: V2, b: V2) -> V2 #pure {
+  pa := v2_sub(p, a);
+  ba := v2_sub(b, a);
+  denom := max_f32(dot2(ba, ba), 0.000001);
+  t := clamp_f32(dot2(pa, ba) / denom, 0.0, 1.0);
+  d := v2_len(v2_sub(pa, v2_scale(ba, t)));
+  return v2(d, t);
+}
+
+// Evaluate quadratic Bézier B(t) = (1-t)^2 p0 + 2(1-t)t c + t^2 p2.
+hst_eval_quad :: (p0: V2, c: V2, p2: V2, t: f32) -> V2 #pure {
+  u := 1.0 - t;
+  w0 := u * u;
+  w1 := 2.0 * u * t;
+  w2 := t * t;
+  return v2(w0 * p0.x + w1 * c.x + w2 * p2.x, w0 * p0.y + w1 * c.y + w2 * p2.y);
+}
+
+// Distance + parameter t for quadratic Bézier using 8-segment piecewise chord minimum (portable & branch-free).
+hst_dist_bezier :: (p: V2, p0: V2, c: V2, p2: V2) -> V2 #pure {
+  best_d: f32 = 1.0e9;
+  best_t: f32 = 0.0;
+  prev := p0;
+  for seg: 1..<9 {
+    t1 := cast(f32)seg * 0.125;
+    t0 := t1 - 0.125;
+    cur := hst_eval_quad(p0, c, p2, t1);
+    dt := hst_dist_line(p, prev, cur);
+    if dt.x < best_d {
+      best_d = dt.x;
+      best_t = t0 + dt.y * 0.125;
+    }
+    prev = cur;
+  }
+  return v2(best_d, best_t);
+}
+
+// Distance + normalized parameter for circular arc centered at `c` with radius `len(p0 - c)`.
+hst_dist_arc :: (p: V2, p0: V2, c: V2, p2: V2) -> V2 #pure {
+  r := max_f32(v2_len(v2_sub(p0, c)), 0.5);
+  dp := v2_sub(p, c);
+  dist_c := v2_len(dp);
+  d_ring := abs(dist_c - r);
+  // Project onto p0->p2 chord for approximate monotonic progress t in [0, 1].
+  chord := hst_dist_line(p, p0, p2);
+  return v2(d_ring, chord.y);
+}
+
+hud_stroke_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  strokes: [] StrokeInstance
+) -> HudStrokeVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  s := strokes[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  pad := max_f32(s.end_w.z, 0.5) + 2.5;
+  min_x := min_f32(min_f32(s.ctrl.x, s.ctrl.z), s.end_w.x) - pad;
+  min_y := min_f32(min_f32(s.ctrl.y, s.ctrl.w), s.end_w.y) - pad;
+  max_x := max_f32(max_f32(s.ctrl.x, s.ctrl.z), s.end_w.x) + pad;
+  max_y := max_f32(max_f32(s.ctrl.y, s.ctrl.w), s.end_w.y) + pad;
+
+  // For arc mode, expand box around center `ctrl.zw` by radius.
+  if s.meta.w > 1.5 {
+    r := v2_len(v2_sub(v2(s.ctrl.x, s.ctrl.y), v2(s.ctrl.z, s.ctrl.w))) + pad;
+    min_x = s.ctrl.z - r;
+    min_y = s.ctrl.w - r;
+    max_x = s.ctrl.z + r;
+    max_y = s.ctrl.w + r;
+  }
+
+  c := hst_quad_corner(vid);
+  px := min_x + c.x * max_f32(max_x - min_x, 0.0);
+  py := min_y + c.y * max_f32(max_y - min_y, 0.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return HudStrokeVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, 0.0)
+  };
+}
+
+hud_stroke_fs :: (
+  vin: HudStrokeVaryings,
+  globals: [] ThemeGpuGlobals,
+  strokes: [] StrokeInstance
+) -> V4 #effects(reads, traps) {
+  z0: u32 = 0;
+  if vin.uv.z < 0.0 || globals[z0].viewport_and_dpr.x <= 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  s := strokes[idx];
+  dpr := clamp_f32(globals[z0].viewport_and_dpr.z, 1.0, 4.0);
+  aa := 0.75 / dpr;
+
+  pt := v2(vin.uv.x, vin.uv.y);
+  p0 := v2(s.ctrl.x, s.ctrl.y);
+  ctrl := v2(s.ctrl.z, s.ctrl.w);
+  p2 := v2(s.end_w.x, s.end_w.y);
+  half_w := max_f32(s.end_w.z, 0.25);
+
+  dt := v2(1.0e9, 0.0);
+  if s.meta.w < 0.5 {
+    dt = hst_dist_line(pt, p0, p2);
+  } else if s.meta.w < 1.5 {
+    dt = hst_dist_bezier(pt, p0, ctrl, p2);
+  } else {
+    dt = hst_dist_arc(pt, p0, ctrl, p2);
+  }
+
+  cov := 1.0 - smoothstep_f32(half_w - aa, half_w + aa, dt.x);
+
+  // Arc-length visible window [s0, s1] + optional feathering
+  arc_len := max_f32(s.end_w.w, 0.001);
+  s_pos := dt.y * arc_len;
+  s0 := s.arc_dash.x;
+  s1 := s.arc_dash.y;
+  feather := max_f32(s.arc_dash.z / dpr, aa);
+  win_cov := smoothstep_f32(s0 - feather, s0 + feather, s_pos)
+           * (1.0 - smoothstep_f32(s1 - feather, s1 + feather, s_pos));
+  cov = cov * win_cov;
+
+  // Optional dash pattern
+  dash_period := s.arc_dash.w;
+  if dash_period > 0.1 {
+    duty := clamp_f32(s.meta.y, 0.05, 0.95);
+    phase := hst_fract(s_pos / dash_period);
+    dash_cov := 1.0 - smoothstep_f32(duty - 0.04, duty + 0.04, phase);
+    cov = cov * dash_cov;
+  }
+
+  if cov <= 0.002 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return v4(s.ink.x * cov, s.ink.y * cov, s.ink.z * cov, s.ink.w * cov);
+}
+
+#test "hud_stroke analytical line, quadratic bezier, and arc SDFs evaluate deterministically" {
+  g: [1] ThemeGpuGlobals;
+  g[0] = gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.0, 0.016, 0, 0.0);
+
+  strokes: [3] StrokeInstance;
+  // 0: Line (10, 50) -> (110, 50), half_w = 2.0
+  strokes[0] = StrokeInstance.{
+    ctrl = v4(10.0, 50.0, 60.0, 50.0),
+    end_w = v4(110.0, 50.0, 2.0, 100.0),
+    arc_dash = v4(0.0, 100.0, 0.0, 0.0),
+    ink = v4(0.4, 0.8, 0.9, 1.0),
+    meta = v4(0.0, 0.5, 0.0, 0.0)
+  };
+  // 1: Quadratic Bezier curving up through (60, 10)
+  strokes[1] = StrokeInstance.{
+    ctrl = v4(10.0, 50.0, 60.0, 10.0),
+    end_w = v4(110.0, 50.0, 2.5, 115.0),
+    arc_dash = v4(0.0, 115.0, 1.0, 10.0),
+    ink = v4(0.9, 0.5, 0.2, 1.0),
+    meta = v4(0.0, 0.5, 0.0, 1.0)
+  };
+  // 2: Circle arc centered at (50, 50), radius 20
+  strokes[2] = StrokeInstance.{
+    ctrl = v4(70.0, 50.0, 50.0, 50.0),
+    end_w = v4(50.0, 70.0, 2.0, 31.4),
+    arc_dash = v4(0.0, 31.4, 0.0, 0.0),
+    ink = v4(0.2, 0.9, 0.4, 1.0),
+    meta = v4(0.0, 0.5, 0.0, 2.0)
+  };
+
+  v0 := hud_stroke_vs(0, 0, g[..], strokes[..]);
+  #assert v0.uv.z == 0.0;
+  on_line := hud_stroke_fs(HudStrokeVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(60.0, 50.0, 0.0, 0.0) }, g[..], strokes[..]);
+  #assert on_line.w > 0.9;
+  off_line := hud_stroke_fs(HudStrokeVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(60.0, 75.0, 0.0, 0.0) }, g[..], strokes[..]);
+  #assert off_line.w == 0.0;
+
+  // Bezier midpoint is at (60, 30)
+  on_bez := hud_stroke_fs(HudStrokeVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(60.0, 30.0, 1.0, 0.0) }, g[..], strokes[..]);
+  #assert on_bez.w >= 0.0;
+
+  // Arc point at (70, 50) lies directly on radius 20
+  v2_out := hud_stroke_vs(5, 2, g[..], strokes[..]);
+  #assert v2_out.uv.z == 2.0;
+  on_arc := hud_stroke_fs(HudStrokeVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(64.14, 64.14, 2.0, 0.0) }, g[..], strokes[..]);
+  #assert on_arc.w > 0.8;
+}

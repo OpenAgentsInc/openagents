@@ -118,7 +118,7 @@ if command -v node >/dev/null 2>&1 && [[ -f "$repo_dir/scripts/gen-ui3d-abi.mjs"
   node "$repo_dir/scripts/gen-ui3d-abi.mjs" --check
 fi
 COAX="$coax_bin" bash "$repo_dir/runtime/local/ui/ui3d/shaders/compile-shaders.sh" "$gen_dir/shaders"
-for shader_name in hud_backdrop hud_slab hud_glyph; do
+for shader_name in hud_backdrop hud_slab hud_glyph hud_stroke hud_tri hud_image; do
   if [[ -f "$gen_dir/shaders/${shader_name}.metallib" ]]; then
     cp "$gen_dir/shaders/${shader_name}.metallib" "$resources_dir/${shader_name}.metallib"
   fi

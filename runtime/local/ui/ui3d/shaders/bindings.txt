@@ -1,4 +1,8 @@
 globals 0 0
 instances 0 1
 quads 0 1
+strokes 0 1
+tris 0 1
+images 0 1
 atlas 0 2
+img_atlas 0 2

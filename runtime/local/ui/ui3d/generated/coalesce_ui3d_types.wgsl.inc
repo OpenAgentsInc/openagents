@@ -36,3 +36,33 @@ struct GlyphQuadInstance {
     color: vec4<f32>, // offset 32 (16 B)
     clip_rect: vec4<f32>, // offset 48 (16 B)
 };
+
+// StrokeInstance (runtime/local/ui/ui3d/slab_v2.coax): 80 B, align 16 B, 0 pad bytes
+const STROKE_INSTANCE_STRIDE_BYTES: u32 = 80u;
+struct StrokeInstance {
+    ctrl: vec4<f32>, // offset 0 (16 B)
+    end_w: vec4<f32>, // offset 16 (16 B)
+    arc_dash: vec4<f32>, // offset 32 (16 B)
+    ink: vec4<f32>, // offset 48 (16 B)
+    meta: vec4<f32>, // offset 64 (16 B)
+};
+
+// TriInstance (runtime/local/ui/ui3d/slab_v2.coax): 96 B, align 16 B, 0 pad bytes
+const TRI_INSTANCE_STRIDE_BYTES: u32 = 96u;
+struct TriInstance {
+    ab: vec4<f32>, // offset 0 (16 B)
+    c_meta: vec4<f32>, // offset 16 (16 B)
+    ink_a: vec4<f32>, // offset 32 (16 B)
+    ink_b: vec4<f32>, // offset 48 (16 B)
+    ink_c: vec4<f32>, // offset 64 (16 B)
+    clip_rect: vec4<f32>, // offset 80 (16 B)
+};
+
+// ImageInstance (runtime/local/ui/ui3d/slab_v2.coax): 64 B, align 16 B, 0 pad bytes
+const IMAGE_INSTANCE_STRIDE_BYTES: u32 = 64u;
+struct ImageInstance {
+    rect: vec4<f32>, // offset 0 (16 B)
+    uv: vec4<f32>, // offset 16 (16 B)
+    tint: vec4<f32>, // offset 32 (16 B)
+    meta: vec4<f32>, // offset 48 (16 B)
+};

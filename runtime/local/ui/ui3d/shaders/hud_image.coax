@@ -1,0 +1,146 @@
+// Workstream 3 (#15157): Single-Source Coax Instanced Image Blit Shader (`hud_image.coax`).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` verification.
+//
+// Renders 64-byte `ImageInstance` primitives from a packed RGBA8 image atlas buffer (`[] u32`)
+// with bilinear filtering, UV sub-rect cropping, and premultiplied tinting — retiring
+// ad-hoc hand-written platform blit passes.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+#load "../slab_v2.coax";
+
+HudImageVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = reserved
+  uv: V4;
+}
+
+HUD_IMAGE_ATLAS_DIM :: 1024;
+
+him_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+him_unpack_rgba8 :: (packed: u32) -> V4 #effects(traps) {
+  r := cast(f32)(packed & 255) / 255.0;
+  g := cast(f32)((packed >> 8) & 255) / 255.0;
+  b := cast(f32)((packed >> 16) & 255) / 255.0;
+  a := cast(f32)((packed >> 24) & 255) / 255.0;
+  return v4(r, g, b, a);
+}
+
+him_sample_bilinear :: (img_atlas: [] u32, dim_u: u32, u: f32, v: f32) -> V4 #effects(reads, traps) {
+  safe_dim: u32 = ifx dim_u > 1 then dim_u else 1;
+  dim_f := cast(f32)safe_dim;
+  max_c: u32 = safe_dim - 1;
+
+  fx := clamp_f32(saturate_f32(u) * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  fy := clamp_f32(saturate_f32(v) * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  ix0 := cast(u32)fx;
+  iy0 := cast(u32)fy;
+  ix1: u32 = ifx ix0 < max_c then ix0 + 1 else max_c;
+  iy1: u32 = ifx iy0 < max_c then iy0 + 1 else max_c;
+  sx := saturate_f32(fx - cast(f32)ix0);
+  sy := saturate_f32(fy - cast(f32)iy0);
+
+  c00 := him_unpack_rgba8(img_atlas[iy0 * safe_dim + ix0]);
+  c10 := him_unpack_rgba8(img_atlas[iy0 * safe_dim + ix1]);
+  c01 := him_unpack_rgba8(img_atlas[iy1 * safe_dim + ix0]);
+  c11 := him_unpack_rgba8(img_atlas[iy1 * safe_dim + ix1]);
+
+  top := v4(
+    lerp_f32(c00.x, c10.x, sx),
+    lerp_f32(c00.y, c10.y, sx),
+    lerp_f32(c00.z, c10.z, sx),
+    lerp_f32(c00.w, c10.w, sx)
+  );
+  bot := v4(
+    lerp_f32(c01.x, c11.x, sx),
+    lerp_f32(c01.y, c11.y, sx),
+    lerp_f32(c01.z, c11.z, sx),
+    lerp_f32(c01.w, c11.w, sx)
+  );
+  return v4(
+    lerp_f32(top.x, bot.x, sy),
+    lerp_f32(top.y, bot.y, sy),
+    lerp_f32(top.z, bot.z, sy),
+    lerp_f32(top.w, bot.w, sy)
+  );
+}
+
+hud_image_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  images: [] ImageInstance
+) -> HudImageVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  im := images[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  c := him_quad_corner(vid);
+  px := im.rect.x + c.x * max_f32(im.rect.z, 0.0);
+  py := im.rect.y + c.y * max_f32(im.rect.w, 0.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return HudImageVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, 0.0)
+  };
+}
+
+hud_image_fs :: (
+  vin: HudImageVaryings,
+  globals: [] ThemeGpuGlobals,
+  images: [] ImageInstance,
+  img_atlas: [] u32
+) -> V4 #effects(reads, traps) {
+  z0: u32 = 0;
+  if vin.uv.z < 0.0 || globals[z0].viewport_and_dpr.x <= 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  im := images[idx];
+  if im.rect.z <= 0.0 || im.rect.w <= 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  tx := saturate_f32((vin.uv.x - im.rect.x) / max_f32(im.rect.z, 0.001));
+  ty := saturate_f32((vin.uv.y - im.rect.y) / max_f32(im.rect.w, 0.001));
+  u := lerp_f32(im.uv.x, im.uv.z, tx);
+  v := lerp_f32(im.uv.y, im.uv.w, ty);
+
+  texel := him_sample_bilinear(img_atlas, HUD_IMAGE_ATLAS_DIM, u, v);
+  out_r := texel.x * im.tint.x;
+  out_g := texel.y * im.tint.y;
+  out_b := texel.z * im.tint.z;
+  out_a := texel.w * im.tint.w;
+  if out_a <= 0.002 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return v4(out_r, out_g, out_b, out_a);
+}
+
+#test "hud_image bilinear sample and tinting evaluate cleanly on CPU" {
+  atlas: [4] u32;
+  atlas[0] = 0xFF0000FF; // RGBA(255, 0, 0, 255)
+  atlas[1] = 0xFF00FF00; // RGBA(0, 255, 0, 255)
+  atlas[2] = 0xFFFF0000; // RGBA(0, 0, 255, 255)
+  atlas[3] = 0xFFFFFFFF; // RGBA(255, 255, 255, 255)
+
+  tl := him_sample_bilinear(atlas[..], 2, 0.0, 0.0);
+  #assert tl.x > 0.99 && tl.y < 0.01 && tl.w > 0.99;
+  br := him_sample_bilinear(atlas[..], 2, 1.0, 1.0);
+  #assert br.x > 0.99 && br.y > 0.99 && br.z > 0.99 && br.w > 0.99;
+  mid := him_sample_bilinear(atlas[..], 2, 0.5, 0.5);
+  #assert mid.x > 0.4 && mid.y > 0.4 && mid.z > 0.4 && mid.w > 0.99;
+}

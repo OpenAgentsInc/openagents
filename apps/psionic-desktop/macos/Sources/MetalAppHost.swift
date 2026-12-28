@@ -48,6 +48,9 @@ final class CoaxMetalRenderer {
     let atlas: Cui3dGlyphAtlas
     private let resourcesDir: URL
     private var bgPipeline: MTLRenderPipelineState?
+    private var strokePipeline: MTLRenderPipelineState?
+    private var triPipeline: MTLRenderPipelineState?
+    private var imagePipeline: MTLRenderPipelineState?
     let slabPipeline: MTLRenderPipelineState
     let glyphPipeline: MTLRenderPipelineState
     let slabBuffer: MTLBuffer
@@ -168,6 +171,54 @@ final class CoaxMetalRenderer {
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
         let p = try? device.makeRenderPipelineState(descriptor: d)
         bgPipeline = p
+        return p
+    }
+
+    func ensureStrokePipeline() -> MTLRenderPipelineState? {
+        if let p = strokePipeline { return p }
+        let (lib, _) = Self.loadShaderLib(device: device, resDir: resourcesDir, name: "hud_stroke")
+        guard let lib,
+              let vs = lib.makeFunction(name: "hud_stroke_vs"),
+              let fs = lib.makeFunction(name: "hud_stroke_fs")
+        else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vs
+        d.fragmentFunction = fs
+        Self.enableAlphaBlend(d.colorAttachments[0]!, .bgra8Unorm)
+        let p = try? device.makeRenderPipelineState(descriptor: d)
+        strokePipeline = p
+        return p
+    }
+
+    func ensureTriPipeline() -> MTLRenderPipelineState? {
+        if let p = triPipeline { return p }
+        let (lib, _) = Self.loadShaderLib(device: device, resDir: resourcesDir, name: "hud_tri")
+        guard let lib,
+              let vs = lib.makeFunction(name: "hud_tri_vs"),
+              let fs = lib.makeFunction(name: "hud_tri_fs")
+        else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vs
+        d.fragmentFunction = fs
+        Self.enableAlphaBlend(d.colorAttachments[0]!, .bgra8Unorm)
+        let p = try? device.makeRenderPipelineState(descriptor: d)
+        triPipeline = p
+        return p
+    }
+
+    func ensureImagePipeline() -> MTLRenderPipelineState? {
+        if let p = imagePipeline { return p }
+        let (lib, _) = Self.loadShaderLib(device: device, resDir: resourcesDir, name: "hud_image")
+        guard let lib,
+              let vs = lib.makeFunction(name: "hud_image_vs"),
+              let fs = lib.makeFunction(name: "hud_image_fs")
+        else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vs
+        d.fragmentFunction = fs
+        Self.enableAlphaBlend(d.colorAttachments[0]!, .bgra8Unorm)
+        let p = try? device.makeRenderPipelineState(descriptor: d)
+        imagePipeline = p
         return p
     }
 
@@ -634,9 +685,11 @@ private func runSelfTest(args: [String]) -> Int32 {
     let voiceOk = cui3d_app_get_snapshot(r.state).voice_live == 1
     let wbSnap = cui3d_app_get_snapshot(r.state)
 
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3
+    let slabV2PlanesOk = r.ensureStrokePipeline() != nil && r.ensureTriPipeline() != nil && r.ensureImagePipeline() != nil
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk
     let receipt: [String: Any] = [
         "ok": ok,
+        "slabV2PlanesVerified": slabV2PlanesOk,
         "metalDeviceName": r.device.name,
         "initialDefaultTheme": "psionic",
         "initialDefaultPermissionMode": "bypassPermissions",

@@ -56,11 +56,14 @@ cd "$REPO_DIR"
 compile_one "hud_backdrop" "hud_backdrop_vs" "hud_backdrop_fs"
 compile_one "hud_slab"     "hud_slab_vs"     "hud_slab_fs"
 compile_one "hud_glyph"    "hud_glyph_vs"    "hud_glyph_fs"
+compile_one "hud_stroke"   "hud_stroke_vs"   "hud_stroke_fs"
+compile_one "hud_tri"      "hud_tri_vs"      "hud_tri_fs"
+compile_one "hud_image"    "hud_image_vs"    "hud_image_fs"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find metallib >/dev/null 2>&1; then
     echo "==> Compiling Metal MSL -> .air -> .metallib (macOS)"
-    for name in hud_backdrop hud_slab hud_glyph; do
+    for name in hud_backdrop hud_slab hud_glyph hud_stroke hud_tri hud_image; do
       xcrun -sdk macosx metal -O2 -fno-fast-math -c "$OUT_DIR/${name}.metal" -o "$OUT_DIR/${name}.air"
       echo "    [air] compiled ${name}.air ($(wc -c < "$OUT_DIR/${name}.air" | tr -d ' ') B)"
       xcrun -sdk macosx metallib "$OUT_DIR/${name}.air" -o "$OUT_DIR/${name}.metallib"
@@ -71,4 +74,4 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   fi
 fi
 
-echo "==> All 3 Coax Desktop HUD shaders compiled across Metal, SPIR-V, and WGSL in $OUT_DIR"
+echo "==> All 6 Coax Desktop HUD shaders compiled across Metal, SPIR-V, and WGSL in $OUT_DIR"

@@ -66,4 +66,52 @@ static_assert(__builtin_offsetof(GlyphQuadInstance, uv_rect) == 16, "GlyphQuadIn
 static_assert(__builtin_offsetof(GlyphQuadInstance, color) == 32, "GlyphQuadInstance.color: offset");
 static_assert(__builtin_offsetof(GlyphQuadInstance, clip_rect) == 48, "GlyphQuadInstance.clip_rect: offset");
 
+// StrokeInstance (runtime/local/ui/ui3d/slab_v2.coax): 80 B, align 16 B, 0 pad bytes
+struct StrokeInstance {
+    float4 ctrl;
+    float4 end_w;
+    float4 arc_dash;
+    float4 ink;
+    float4 meta;
+};
+static_assert(sizeof(StrokeInstance) == 80, "StrokeInstance: size");
+static_assert(alignof(StrokeInstance) == 16, "StrokeInstance: align");
+static_assert(__builtin_offsetof(StrokeInstance, ctrl) == 0, "StrokeInstance.ctrl: offset");
+static_assert(__builtin_offsetof(StrokeInstance, end_w) == 16, "StrokeInstance.end_w: offset");
+static_assert(__builtin_offsetof(StrokeInstance, arc_dash) == 32, "StrokeInstance.arc_dash: offset");
+static_assert(__builtin_offsetof(StrokeInstance, ink) == 48, "StrokeInstance.ink: offset");
+static_assert(__builtin_offsetof(StrokeInstance, meta) == 64, "StrokeInstance.meta: offset");
+
+// TriInstance (runtime/local/ui/ui3d/slab_v2.coax): 96 B, align 16 B, 0 pad bytes
+struct TriInstance {
+    float4 ab;
+    float4 c_meta;
+    float4 ink_a;
+    float4 ink_b;
+    float4 ink_c;
+    float4 clip_rect;
+};
+static_assert(sizeof(TriInstance) == 96, "TriInstance: size");
+static_assert(alignof(TriInstance) == 16, "TriInstance: align");
+static_assert(__builtin_offsetof(TriInstance, ab) == 0, "TriInstance.ab: offset");
+static_assert(__builtin_offsetof(TriInstance, c_meta) == 16, "TriInstance.c_meta: offset");
+static_assert(__builtin_offsetof(TriInstance, ink_a) == 32, "TriInstance.ink_a: offset");
+static_assert(__builtin_offsetof(TriInstance, ink_b) == 48, "TriInstance.ink_b: offset");
+static_assert(__builtin_offsetof(TriInstance, ink_c) == 64, "TriInstance.ink_c: offset");
+static_assert(__builtin_offsetof(TriInstance, clip_rect) == 80, "TriInstance.clip_rect: offset");
+
+// ImageInstance (runtime/local/ui/ui3d/slab_v2.coax): 64 B, align 16 B, 0 pad bytes
+struct ImageInstance {
+    float4 rect;
+    float4 uv;
+    float4 tint;
+    float4 meta;
+};
+static_assert(sizeof(ImageInstance) == 64, "ImageInstance: size");
+static_assert(alignof(ImageInstance) == 16, "ImageInstance: align");
+static_assert(__builtin_offsetof(ImageInstance, rect) == 0, "ImageInstance.rect: offset");
+static_assert(__builtin_offsetof(ImageInstance, uv) == 16, "ImageInstance.uv: offset");
+static_assert(__builtin_offsetof(ImageInstance, tint) == 32, "ImageInstance.tint: offset");
+static_assert(__builtin_offsetof(ImageInstance, meta) == 48, "ImageInstance.meta: offset");
+
 #endif // COALESCE_UI3D_TYPES_METAL_INC

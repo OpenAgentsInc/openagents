@@ -1,0 +1,157 @@
+// Workstream 3 (#15157): Single-Source Coax Gouraud-Shaded Triangle Shader (`hud_tri.coax`).
+// Compiles cleanly to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`),
+// and WebGPU WGSL (`coax wgsl`), with pure CPU `#test` verification.
+//
+// Renders 96-byte `TriInstance` primitives with barycentric per-vertex ink interpolation,
+// `TRI_SHARP_AB`/`BC`/`CA` exact shared-edge flags, and smooth AA on exposed edges.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+#load "../slab_v2.coax";
+
+HudTriVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = reserved
+  uv: V4;
+}
+
+htr_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+htr_edge_signed :: (a: V2, b: V2, p: V2) -> f32 #pure {
+  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+htr_edge_cov :: (signed_area: f32, edge_len: f32, aa: f32, is_sharp: u32) -> f32 #pure {
+  dist := signed_area / max_f32(edge_len, 0.0001);
+  if is_sharp != 0 {
+    return ifx dist >= 0.0 then 1.0 else 0.0;
+  }
+  return smoothstep_f32(-aa, aa, dist);
+}
+
+hud_tri_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  tris: [] TriInstance
+) -> HudTriVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  t := tris[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  pad: f32 = 1.5;
+  min_x := min_f32(min_f32(t.ab.x, t.ab.z), t.c_meta.x) - pad;
+  min_y := min_f32(min_f32(t.ab.y, t.ab.w), t.c_meta.y) - pad;
+  max_x := max_f32(max_f32(t.ab.x, t.ab.z), t.c_meta.x) + pad;
+  max_y := max_f32(max_f32(t.ab.y, t.ab.w), t.c_meta.y) + pad;
+
+  c := htr_quad_corner(vid);
+  px := min_x + c.x * max_f32(max_x - min_x, 0.0);
+  py := min_y + c.y * max_f32(max_y - min_y, 0.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return HudTriVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, 0.0)
+  };
+}
+
+hud_tri_fs :: (
+  vin: HudTriVaryings,
+  globals: [] ThemeGpuGlobals,
+  tris: [] TriInstance
+) -> V4 #effects(reads, traps) {
+  z0: u32 = 0;
+  if vin.uv.z < 0.0 || globals[z0].viewport_and_dpr.x <= 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  t := tris[idx];
+  pt := v2(vin.uv.x, vin.uv.y);
+
+  // Inline AABB clip (all-zero = unclipped)
+  has_clip := (t.clip_rect.z > t.clip_rect.x) && (t.clip_rect.w > t.clip_rect.y);
+  if has_clip && (pt.x < t.clip_rect.x || pt.x >= t.clip_rect.z || pt.y < t.clip_rect.y || pt.y >= t.clip_rect.w) {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  a := v2(t.ab.x, t.ab.y);
+  b := v2(t.ab.z, t.ab.w);
+  c := v2(t.c_meta.x, t.c_meta.y);
+
+  area := htr_edge_signed(a, b, c);
+  if abs(area) < 0.0001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  sign_w: f32 = ifx area > 0.0 then 1.0 else -1.0;
+  e_ab := htr_edge_signed(a, b, pt) * sign_w;
+  e_bc := htr_edge_signed(b, c, pt) * sign_w;
+  e_ca := htr_edge_signed(c, a, pt) * sign_w;
+
+  flags: u32 = cast(u32)max_f32(t.c_meta.w, 0.0);
+  sharp_ab: u32 = ifx (flags & TRI_SHARP_AB) != 0 then 1 else 0;
+  sharp_bc: u32 = ifx (flags & TRI_SHARP_BC) != 0 then 1 else 0;
+  sharp_ca: u32 = ifx (flags & TRI_SHARP_CA) != 0 then 1 else 0;
+
+  dpr := clamp_f32(globals[z0].viewport_and_dpr.z, 1.0, 4.0);
+  aa := 0.65 / dpr;
+
+  cov := htr_edge_cov(e_ab, v2_len(v2_sub(b, a)), aa, sharp_ab)
+       * htr_edge_cov(e_bc, v2_len(v2_sub(c, b)), aa, sharp_bc)
+       * htr_edge_cov(e_ca, v2_len(v2_sub(a, c)), aa, sharp_ca);
+  if cov <= 0.002 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  inv_area := 1.0 / abs(area);
+  wa := clamp_f32(e_bc * inv_area, 0.0, 1.0);
+  wb := clamp_f32(e_ca * inv_area, 0.0, 1.0);
+  wc := clamp_f32(1.0 - wa - wb, 0.0, 1.0);
+
+  r := (wa * t.ink_a.x + wb * t.ink_b.x + wc * t.ink_c.x) * cov;
+  gr := (wa * t.ink_a.y + wb * t.ink_b.y + wc * t.ink_c.y) * cov;
+  bl := (wa * t.ink_a.z + wb * t.ink_b.z + wc * t.ink_c.z) * cov;
+  al := (wa * t.ink_a.w + wb * t.ink_b.w + wc * t.ink_c.w) * cov;
+  return v4(r, gr, bl, al);
+}
+
+#test "hud_tri Gouraud interpolation, sharp edges, and clip evaluate cleanly" {
+  g: [1] ThemeGpuGlobals;
+  g[0] = gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.0, 0.016, 0, 0.0);
+
+  tris: [1] TriInstance;
+  tris[0] = TriInstance.{
+    ab = v4(0.0, 0.0, 100.0, 0.0),
+    c_meta = v4(0.0, 100.0, 0.0, cast(f32)TRI_SHARP_AB),
+    ink_a = v4(1.0, 0.0, 0.0, 1.0),
+    ink_b = v4(0.0, 1.0, 0.0, 1.0),
+    ink_c = v4(0.0, 0.0, 1.0, 1.0),
+    clip_rect = v4(0.0, 0.0, 80.0, 80.0)
+  };
+
+  vout := hud_tri_vs(0, 0, g[..], tris[..]);
+  #assert vout.uv.z == 0.0;
+
+  // Inside centroid (25, 25): all 3 inks contribute and alpha ~= 1.0
+  inside := hud_tri_fs(HudTriVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(25.0, 25.0, 0.0, 0.0) }, g[..], tris[..]);
+  #assert inside.w > 0.95 && inside.x > 0.4 && inside.y > 0.2 && inside.z > 0.2;
+
+  // Outside hypotenuse (80, 80) -> discarded
+  outside := hud_tri_fs(HudTriVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(80.0, 80.0, 0.0, 0.0) }, g[..], tris[..]);
+  #assert outside.w == 0.0;
+
+  // Inside triangle (90, 5) but outside clip_rect x1=80 -> discarded
+  clipped := hud_tri_fs(HudTriVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(90.0, 5.0, 0.0, 0.0) }, g[..], tris[..]);
+  #assert clipped.w == 0.0;
+}
