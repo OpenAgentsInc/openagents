@@ -8,6 +8,10 @@
 
 #load "daemon_wire.coax";
 
+// Composer Send / Stop Retina SDF Vector Icons (`hud_slab.coax` Kind 15)
+UI3D_ICON_ARROW_UP :: 1.0;
+UI3D_ICON_STOP     :: 2.0;
+
 // ---- Local Zero-Alloc String Helpers ----
 
 fo_emit_str :: (
@@ -149,6 +153,238 @@ fo_emit_wrapped_text :: (
   return y;
 }
 
+// Zero-alloc inline Markdown line renderer (supports **bold**, *italic*, `inline code`) with exact word wrapping.
+fo_md_inline_line :: (
+  st: [] const Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  x_pt: f32,
+  start_y_pt: f32,
+  max_w_pt: f32,
+  line_h_pt: f32,
+  clip_rect: V4,
+  base_style: u32,
+  base_color: V4,
+  base_off: int,
+  line_len: int,
+  emit: bool
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := start_y_pt;
+  pen_x := x_pt;
+  pos := 0;
+  in_bold := false;
+  in_italic := false;
+  in_code := false;
+
+  for guard: 0..<256 {
+    if pos >= line_len {
+      break;
+    }
+    // Toggle `inline code`
+    if st[0].arena[base_off + pos] == '`' {
+      in_code = !in_code;
+      pos = pos + 1;
+      continue;
+    }
+    // Toggle **bold** (outside inline code)
+    if !in_code && pos + 1 < line_len && st[0].arena[base_off + pos] == '*' && st[0].arena[base_off + pos + 1] == '*' {
+      in_bold = !in_bold;
+      pos = pos + 2;
+      continue;
+    }
+    // Toggle *italic* (single asterisk outside inline code, when not a trailing space)
+    if !in_code && st[0].arena[base_off + pos] == '*' {
+      in_italic = !in_italic;
+      pos = pos + 1;
+      continue;
+    }
+
+    style: u32 = ifx in_code then UI3D_STYLE_MONO_CODE else (ifx in_bold then UI3D_STYLE_SANS_BOLD else base_style);
+    sid := ifx style < 9 then cast(int)style else UI3D_STYLE_SANS_BODY;
+    col := ifx in_code then pal.accent_bright else (ifx in_bold then pal.text_primary else (ifx in_italic then pal.text_secondary else base_color));
+
+    // Scan one token (either whitespace run or non-whitespace word stopping before markdown delimiters)
+    tok_start := pos;
+    tok_w: f32 = 0.0;
+    is_space := st[0].arena[base_off + pos] == 32;
+    for sc: 0..<128 {
+      if pos >= line_len { break; }
+      ch := st[0].arena[base_off + pos];
+      if ch == '`' { break; }
+      if !in_code && ch == '*' { break; }
+      if (ch == 32) != is_space { break; }
+      adv: f32 = 0.0;
+      if cast(int)ch < 128 {
+        adv = st[0].ascii_adv[sid * 128 + cast(int)ch];
+      } else if (ch & 0xC0) != 0x80 {
+        adv = st[0].ascii_adv[sid * 128 + 77];
+      }
+      if !is_space && tok_w + adv > max_w_pt && pos > tok_start { break; }
+      tok_w = tok_w + adv;
+      pos = pos + 1;
+    }
+    tok_len := pos - tok_start;
+    if tok_len <= 0 {
+      pos = pos + 1;
+      continue;
+    }
+    if is_space && pen_x == x_pt {
+      continue;
+    }
+    if !is_space && pen_x > x_pt && (pen_x - x_pt) + tok_w > max_w_pt {
+      y = y + line_h_pt;
+      pen_x = x_pt;
+    }
+    if emit && y + line_h_pt >= clip_rect.y && y <= clip_rect.w + line_h_pt {
+      if in_code && !is_space {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(pen_x - 3.0, y + 2.0, tok_w + 6.0, line_h_pt - 3.0), clip_rect = clip_rect,
+          fill_color = pal.well_sunken, accent_color = pal.border_subtle,
+          params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.55, 0.0)
+        });
+      }
+      _ := cui3d_emit_text_run(
+        cur, runs, utf8_buf, pen_x, y + line_h_pt * 0.78, clip_rect, col, style, 0,
+        st[0].arena[base_off + tok_start..<base_off + tok_start + tok_len]
+      );
+    }
+    pen_x = pen_x + tok_w;
+  }
+  return y + line_h_pt;
+}
+
+// Zero-alloc Coax Markdown Block Renderer (`# headings`, `- bullets`, ```` ```fenced code``` ````, paragraphs & inline spans).
+// Call with `emit = false` to compute exact pixel height, then `emit = true` to draw slabs + text runs.
+fo_render_markdown :: (
+  st: [] const Ui3dAppState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  pal: Ui3dPalette,
+  x_pt: f32,
+  start_y_pt: f32,
+  max_w_pt: f32,
+  clip_rect: V4,
+  text_off: u32,
+  text_len: u32,
+  is_mono_only: bool,
+  emit: bool
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || text_len == 0 {
+    return start_y_pt + 20.0;
+  }
+  base := cast(int)text_off;
+  total := cast(int)text_len;
+  if base < 0 || base + total > UI3D_APP_ARENA_CAP {
+    return start_y_pt + 20.0;
+  }
+  if is_mono_only {
+    if emit {
+      return fo_emit_wrapped_text(st, cur, runs, utf8_buf, x_pt, start_y_pt, max_w_pt, 18.0, clip_rect, pal.text_primary, UI3D_STYLE_MONO_CODE, text_off, text_len, 48);
+    }
+    // Count mono lines for exact height
+    y := start_y_pt;
+    pos := 0;
+    for g: 0..<48 {
+      if pos >= total { break; }
+      lw: f32 = 0.0;
+      ls := pos;
+      for s: 0..<256 {
+        if pos >= total { break; }
+        ch := cast(int)st[0].arena[base + pos];
+        if ch == 10 { break; }
+        adv := ifx ch < 128 then st[0].ascii_adv[UI3D_STYLE_MONO_CODE * 128 + ch] else st[0].ascii_adv[UI3D_STYLE_MONO_CODE * 128 + 77];
+        if lw + adv > max_w_pt && pos > ls { break; }
+        lw = lw + adv; pos = pos + 1;
+      }
+      if pos < total && st[0].arena[base + pos] == 10 { pos = pos + 1; }
+      y = y + 18.0;
+    }
+    return y;
+  }
+
+  y := start_y_pt;
+  pos := 0;
+  in_fence := false;
+  for line_guard: 0..<96 {
+    if pos >= total {
+      break;
+    }
+    line_start := pos;
+    for scan_nl: 0..<512 {
+      if pos >= total || st[0].arena[base + pos] == 10 { break; }
+      pos = pos + 1;
+    }
+    line_len := pos - line_start;
+    if pos < total && st[0].arena[base + pos] == 10 {
+      pos = pos + 1;
+    }
+    // Fenced code block delimiter (```)
+    if line_len >= 3 && st[0].arena[base + line_start] == '`' && st[0].arena[base + line_start + 1] == '`' && st[0].arena[base + line_start + 2] == '`' {
+      in_fence = !in_fence;
+      y = y + 4.0;
+      continue;
+    }
+    if in_fence {
+      if emit && y + 18.0 >= clip_rect.y && y <= clip_rect.w + 18.0 {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(x_pt - 4.0, y, max_w_pt + 8.0, 18.0), clip_rect = clip_rect,
+          fill_color = pal.well_sunken, accent_color = pal.well_sunken,
+          params = v4(2.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+        });
+        if line_len > 0 {
+          cl := ifx line_len > 120 then 120 else line_len;
+          _ := cui3d_emit_text_run(cur, runs, utf8_buf, x_pt + 6.0, y + 13.5, clip_rect, pal.accent_bright, UI3D_STYLE_MONO_CODE, 0, st[0].arena[base + line_start..<base + line_start + cl]);
+        }
+      }
+      y = y + 18.0;
+      continue;
+    }
+    // Blank paragraph separator
+    if line_len == 0 {
+      y = y + 8.0;
+      continue;
+    }
+    // Markdown headings (#, ##, ###)
+    if st[0].arena[base + line_start] == '#' {
+      h_skip := 0;
+      for hs: 0..<4 {
+        if line_start + h_skip < line_start + line_len && st[0].arena[base + line_start + h_skip] == '#' {
+          h_skip = h_skip + 1;
+        } else { break; }
+      }
+      if h_skip > 0 && h_skip < line_len && st[0].arena[base + line_start + h_skip] == ' ' {
+        if y > start_y_pt { y = y + 4.0; }
+        h_style: u32 = ifx h_skip == 1 then UI3D_STYLE_SANS_TITLE else UI3D_STYLE_SANS_BOLD;
+        h_lh: f32 = ifx h_skip == 1 then 24.0 else 21.0;
+        y = fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, x_pt, y, max_w_pt, h_lh, clip_rect, h_style, pal.text_primary, base + line_start + h_skip + 1, line_len - h_skip - 1, emit);
+        continue;
+      }
+    }
+    // Markdown bullet list (- item or * item)
+    if line_len >= 2 && (st[0].arena[base + line_start] == '-' || st[0].arena[base + line_start] == '*') && st[0].arena[base + line_start + 1] == ' ' {
+      if emit && y + 20.0 >= clip_rect.y && y <= clip_rect.w + 20.0 {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(x_pt + 4.0, y + 8.0, 5.0, 5.0), clip_rect = clip_rect,
+          fill_color = pal.accent_bright, accent_color = pal.accent_bright,
+          params = v4(2.5, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+        });
+      }
+      y = fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, x_pt + 16.0, y, max_f32(80.0, max_w_pt - 16.0), 20.0, clip_rect, UI3D_STYLE_SANS_BODY, pal.text_primary, base + line_start + 2, line_len - 2, emit);
+      continue;
+    }
+    // Standard paragraph line with inline **bold** / *italic* / `code`
+    y = fo_md_inline_line(st, cur, hdr, slabs, runs, utf8_buf, pal, x_pt, y, max_w_pt, 20.0, clip_rect, UI3D_STYLE_SANS_BODY, pal.text_primary, base + line_start, line_len, emit);
+  }
+  return y;
+}
+
 // ---- Left Sidebar Orchestration ----
 
 fo_emit_sidebar :: (
@@ -183,15 +419,17 @@ fo_emit_sidebar :: (
   }
 
   lbl_new := [11]u8.['N','e','w',' ','s','e','s','s','i','o','n'];
-  cy = cui3d_sidebar_emit_nav_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 0, UI3D_ICON_PLUS, 0, 0, 0, 0.0, lbl_new[..], lbl_new[0..<0]);
+  hk_new := [4]u8.[0xE2, 0x8C, 0x98, 'N']; // ⌘N
+  cy = cui3d_sidebar_emit_nav_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 0, UI3D_ICON_PLUS, 0, 0, 0, 26.0, lbl_new[..], hk_new[..]);
 
   lbl_plg := [7]u8.['P','l','u','g','i','n','s'];
   bdg_plg := [4]u8.['B','a','r','e'];
+  hk_plg := [7]u8.[0xE2, 0x87, 0xA7, 0xE2, 0x8C, 0x98, 'P']; // ⇧⌘P
   has_bare := st[0].bare_model_mode != 0;
   cy = cui3d_sidebar_emit_nav_row(
     cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 4, UI3D_ICON_TERMINAL,
     ifx st[0].active_modal == UI3D_MODAL_PLUGINS then 1 else 0, 0, ifx has_bare then 1 else 0,
-    ifx has_bare then 28.0 else 0.0, lbl_plg[..], ifx has_bare then bdg_plg[..] else bdg_plg[0..<0]
+    ifx has_bare then 28.0 else 36.0, lbl_plg[..], ifx has_bare then bdg_plg[..] else hk_plg[..]
   );
 
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
@@ -407,10 +645,13 @@ fo_emit_minimal_chat :: (
       card_x := ifx is_user then (col.col_x + col.col_w * 0.18) else col.col_x;
       card_w := ifx is_user then (col.col_w * 0.82) else col.col_w;
       inner_w := max_f32(120.0, card_w - 28.0);
-      line_h: f32 = ifx (msg.kind == UI3D_MSG_CODE || msg.kind == UI3D_MSG_DIFF) then 18.0 else 20.0;
-      text_style: u32 = ifx (msg.kind == UI3D_MSG_CODE || msg.kind == UI3D_MSG_DIFF) then UI3D_STYLE_MONO_CODE else UI3D_STYLE_SANS_BODY;
-      est_lines := max_f32(1.0, min_f32(14.0, floor(cast(f32)msg.text_len / 56.0) + 1.0));
-      card_h := 32.0 + est_lines * line_h + 12.0;
+      is_mono := msg.kind == UI3D_MSG_CODE || msg.kind == UI3D_MSG_DIFF;
+      measured_end_y := fo_render_markdown(
+        st, cur, hdr, slabs, runs, utf8_buf, pal,
+        card_x + 14.0, 28.0, inner_w, stream_clip,
+        msg.text_off, msg.text_len, is_mono, false
+      );
+      card_h := max_f32(52.0, measured_end_y + 12.0);
 
       if cur_y + card_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
         c_fill := ifx is_user then pal.bubble_bg else (ifx msg.kind == UI3D_MSG_CODE then pal.well_sunken else pal.card_bg);
@@ -427,9 +668,10 @@ fo_emit_minimal_chat :: (
             st[0].arena[cast(int)msg.title_off..<cast(int)(msg.title_off + msg.title_len)]
           );
         }
-        _ := fo_emit_wrapped_text(
-          st, cur, runs, utf8_buf, card_x + 14.0, cur_y + 28.0, inner_w, line_h,
-          stream_clip, pal.text_primary, text_style, msg.text_off, msg.text_len, 14
+        _ := fo_render_markdown(
+          st, cur, hdr, slabs, runs, utf8_buf, pal,
+          card_x + 14.0, cur_y + 28.0, inner_w, stream_clip,
+          msg.text_off, msg.text_len, is_mono, true
         );
       }
       cur_y = cur_y + card_h + 12.0;
@@ -437,6 +679,9 @@ fo_emit_minimal_chat :: (
     }
     st[0].fenwick_total_h = max_f32(320.0, total_h);
     st[0].max_scroll_y = max_f32(0.0, total_h - max_f32(120.0, stream_bot - stream_top));
+    if st[0].is_following_tail != 0 {
+      st[0].scroll_y = st[0].max_scroll_y;
+    }
   }
 
   // ---- Unified Floating Composer (`composer_chrome.coax`) ----
@@ -481,7 +726,7 @@ fo_emit_minimal_chat :: (
   }
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(air.x_pt, air.y_pt, air.w_pt, air.h_pt), UI3D_HIT_COMPOSER_INPUT, 0, 202, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Message composer");
 
-  // Send / Stop button
+  // Send / Stop button with Retina GPU SDF Vector Icons (Kind 15: Arrow-Up / Filled Stop Square)
   send_x := col.col_x + col.col_w - 42.0;
   send_y := pill_y + pill_h - 40.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
@@ -490,7 +735,13 @@ fo_emit_minimal_chat :: (
     accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.accent_bright,
     params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
   });
-  fo_emit_str(cur, runs, utf8_buf, send_x + 7.0, send_y + 20.5, full_clip, pal.primary_ink, UI3D_STYLE_SANS_SMALL, ifx st[0].turn_running != 0 then "[]" else "->");
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(send_x + 7.0, send_y + 7.0, 18.0, 18.0), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0),
+    accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.primary_ink,
+    params = v4(0.0, 0.0, 0.0, 15.0),
+    extra = v4(ifx st[0].turn_running != 0 then UI3D_ICON_STOP else UI3D_ICON_ARROW_UP, 0.0, 0.0, 0.0)
+  });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(send_x, send_y, 32.0, 32.0), UI3D_HIT_SEND_BUTTON, 0, 203, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Send message");
 
   // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost (`$0.000`) ----
@@ -678,7 +929,11 @@ fo_emit_minimal_chat :: (
       fill_color = pal.surface_base, accent_color = pal.border,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, mx + mw - 27.5, my + 28.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "x");
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(mx + mw - 31.0, my + 17.0, 14.0, 14.0), clip_rect = full_clip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.text_secondary,
+      params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CLOSE_X, 0.0, 0.0, 0.0)
+    });
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 36.0, my + 12.0, 24.0, 24.0), UI3D_HIT_APP_PLUGINS_CLOSE, 0, 700, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close plugins");
 
     list_top := my + 52.0;

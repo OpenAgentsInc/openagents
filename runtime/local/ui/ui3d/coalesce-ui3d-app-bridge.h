@@ -77,6 +77,7 @@ extern "C" {
 #define CUI3D_KEY_CMD_BSLSH 92u
 #define CUI3D_MOD_CMD       1u
 #define CUI3D_MOD_SHIFT     2u
+#define CUI3D_EVT_RESIZE    5u
 
 typedef struct cui3d_app_state_s cui3d_app_state_t;
 

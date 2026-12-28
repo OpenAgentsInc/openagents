@@ -261,6 +261,9 @@ final class CoaxMetalRenderer {
     ) {
         let vw = max(Float(viewportPt.width), 320.0)
         let vh = max(Float(viewportPt.height), 240.0)
+        if abs(vw - lastViewportPt.x) > 0.5 || abs(vh - lastViewportPt.y) > 0.5 {
+            _ = pushInput(cui3d_input_event_t(event_kind: CUI3D_EVT_RESIZE, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: vw, viewport_h_pt: vh, key_code: 0, modifiers: 0))
+        }
         lastViewportPt = SIMD2<Float>(vw, vh)
 
         let slabPtr = slabBuffer.contents().bindMemory(to: cui3d_core_instance_t.self, capacity: maxSlabs)
@@ -483,7 +486,15 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
     override func mouseUp(with event: NSEvent) { sendPointer(2, event) }
     override func scrollWheel(with event: NSEvent) { sendPointer(3, event, deltaY: Float(event.scrollingDeltaY)) }
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { wake() }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        _ = renderer.pushInput(cui3d_input_event_t(event_kind: CUI3D_EVT_RESIZE, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: Float(newSize.width), viewport_h_pt: Float(newSize.height), key_code: 0, modifiers: 0))
+        wake(); draw()
+    }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        _ = renderer.pushInput(cui3d_input_event_t(event_kind: CUI3D_EVT_RESIZE, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: Float(bounds.width), viewport_h_pt: Float(bounds.height), key_code: 0, modifiers: 0))
+        wake(); draw()
+    }
 
     func draw(in view: MTKView) {
         guard let rpd = currentRenderPassDescriptor,
@@ -501,10 +512,7 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
             utf8: renderer.utf8Buf, utf8Len: Int(renderer.cursors.utf8_bytes_used), parent: self
         )
         // 0.0% idle CPU/GPU static pause when Coax reports no active animations/turns
-        let snap = cui3d_app_get_snapshot(renderer.state)
-        if snap.static_pause_eligible != 0 {
-            isPaused = true
-        }
+        if cui3d_app_get_snapshot(renderer.state).static_pause_eligible != 0 { isPaused = true }
     }
 }
 
@@ -777,17 +785,13 @@ private func runPerfBench() -> Int32 {
     tex.getBytes(&f1Raw, bytesPerRow: wPx * 4, from: MTLRegionMake2D(0, 0, wPx, hPx), mipmapLevel: 0)
     let px = analyzePixels(f1Raw)
 
-    var keySamples: [Double] = []
-    var draft = ""
-    var tFirstKeyDone: UInt64 = tF1End
+    var keySamples: [Double] = []; var draft = ""
     for ch in "Hello Psionic Coax 120Hz" {
         draft.append(ch)
         let tk0 = monotonicNs()
         r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_DRAFT_UTF8, data: Data(draft.utf8))
         _ = renderReuse()
-        let tk1 = monotonicNs()
-        if keySamples.isEmpty { tFirstKeyDone = tk1 }
-        keySamples.append(elapsedMs(from: tk0, to: tk1))
+        keySamples.append(elapsedMs(from: tk0, to: monotonicNs()))
     }
     let ttftMs = roundMs3(ttffMs + (keySamples.first ?? 0.3))
 

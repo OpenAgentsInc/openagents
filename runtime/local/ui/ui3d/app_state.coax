@@ -143,6 +143,7 @@ UI3D_KEY_CMD_P     :: 112;
 UI3D_KEY_CMD_BSLSH :: 92;
 UI3D_MOD_CMD       :: 1;
 UI3D_MOD_SHIFT     :: 2;
+UI3D_EVT_RESIZE    :: 5;
 
 // ---- Fixed Arena Capacities ----
 UI3D_APP_MAX_MSGS     :: 64;
@@ -790,6 +791,10 @@ cui3d_app_push_input :: (
   if evt.viewport_w_pt >= 320.0 && evt.viewport_h_pt >= 240.0 {
     st[0].viewport_w = evt.viewport_w_pt;
     st[0].viewport_h = evt.viewport_h_pt;
+  }
+  if evt.event_kind == UI3D_EVT_RESIZE {
+    st[0].needs_redraw = 1;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
 
   // ---- Keyboard Shortcuts & Navigation ----

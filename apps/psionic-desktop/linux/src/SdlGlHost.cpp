@@ -763,6 +763,7 @@ static int runInteractive(const std::string &resDir) {
                     needsRedraw = true;
                 }
             } else if (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_EXPOSED) {
+                fxN = cui3d_app_push_input(host.state, {CUI3D_EVT_RESIZE, 0, 0, 0, vw, vh, 0, 0}, host.effects, 16);
                 needsRedraw = true;
             }
             bool quitReq = false;
