@@ -92,72 +92,12 @@ enum ZeronIconId: Float {
     case folder = 20
 }
 
-// MARK: - Built-In Curated Fallback Catalog (instant render before first daemon HTTP reply)
-
-extension TBenchWorkbenchCatalogSnapshot {
-    static let curatedOfflineFallback: TBenchWorkbenchCatalogSnapshot = {
-        let groups: [TBenchWorkbenchGroup] = [
-            TBenchWorkbenchGroup(id: "near-solo", title: "System-1 Near-Solo (1–2 Assertions Shy)", shortLabel: "Near-Solo", description: "Where local PQ4A almost closes solo vs. exact Zealot escalation turn."),
-            TBenchWorkbenchGroup(id: "context-and-loops", title: "Context, Dragoon-Compact & Loop Hygiene", shortLabel: "Context", description: "Long-horizon tool loops exposing duplicate probes, cache, and compaction."),
-            TBenchWorkbenchGroup(id: "tassadar-and-math", title: "Tassadar (exec_vm) & Exact Reasoning", shortLabel: "Tassadar", description: "Exact arithmetic and MILP scheduling tasks."),
-            TBenchWorkbenchGroup(id: "frontier-escalation", title: "Frontier Difficulty & Early S2 Policy", shortLabel: "Frontier", description: "Native compilation and 3D CAD early escalation benchmarks."),
-            TBenchWorkbenchGroup(id: "fast-smoke", title: "Fast 1–3 Min Smoke Anchors (TB 2.0)", shortLabel: "Smoke (4)", description: "Rapid local TB 2.0 anchors.")
-        ]
-        func mk(_ slug: String, _ suite: String, _ split: String, _ domain: String, _ group: String, _ order: Int?, _ head: String, _ teaches: String, _ est: String) -> TBenchWorkbenchTask {
-            TBenchWorkbenchTask(
-                slug: slug, suite: suite, split: split, domain: domain, group: group,
-                starterPresetOrder: order, headline: head, whatItTeaches: teaches,
-                baselineSignal: head, estimatedMinutes: est, warmStatus: .cold,
-                envImageWarm: false, verifierImageWarm: false, imageSizeLabel: nil,
-                taskDirPresent: true, lastWarmError: nil
-            )
-        }
-        let tasks: [TBenchWorkbenchTask] = [
-            mk("interleaved-vigenere", "tb4", "tb41_dev", "Security", "near-solo", 1, "5/6 criteria at $0.00 pure-local", "Fast crypto scripting edge case.", "3–5m"),
-            mk("uefi-bootkit", "tb4", "tb41_dev", "Security", "near-solo", 2, "6/8 criteria at $0.00 pure-local", "Low-level binary/boot forensics.", "4–6m"),
-            mk("session-window-debug", "tb4", "tb41_dev", "Software", "near-solo", nil, "4/9 criteria pure-local", "Multi-file state bug-hunt.", "4–6m"),
-            mk("vllm-deepseek-streaming", "tb4", "tb41_dev", "ML", "context-and-loops", 3, "49 tool calls · 3/7 pure-local", "Streaming SSE debug + probe dedup.", "5–7m"),
-            mk("payments-pipeline-fix", "tb4", "tb41_dev", "Software", "context-and-loops", 5, "Multi-service Kafka + Compose stack", "Multi-container logs & offsets.", "5–7m"),
-            mk("layout-config-recreation", "tb4", "tb41_dev", "Media", "context-and-loops", 4, "1/12 pure-local → 10/12 Compact + S2", "Sharpest Compact + Neon A/B signal.", "4–6m"),
-            mk("glycan-ms2-elucidation", "tb4", "tb41_dev", "Science", "tassadar-and-math", nil, "2/12 pure-local · exact MS2 arithmetic", "Combinatorial mass-spec search.", "5–7m"),
-            mk("ks-solver-cpp", "tb4", "tb41_dev", "Science", "tassadar-and-math", nil, "23,367 decode tokens pure-local", "C++ numerical solver token burn.", "5–7m"),
-            mk("production-planning", "tb4", "tb41_dev", "Operations", "tassadar-and-math", 6, "1/20 criteria · tight MILP constraints", "Exact-constraint MILP scheduling.", "5–7m"),
-            mk("vf2-speedup-networkx", "tb4", "tb41_dev", "Software", "frontier-escalation", nil, "C/Cython graph isomorphism speedup", "Native Cython build + perf gate.", "5–7m"),
-            mk("freecad-impeller", "tb4", "tb41_dev", "Hardware", "frontier-escalation", nil, "3D CAD boolean geometry · 0/2 local", "Early Zealot escalation litmus test.", "5–7m"),
-            mk("db-wal-recovery", "tb2", "tb2_anchor12_dev", "Database", "fast-smoke", nil, "Reliable $0.00 pure-local WAL solve", "SQLite WAL binary recovery anchor.", "1–2m"),
-            mk("nginx-request-logging", "tb2", "tb2_anchor12_dev", "Systems", "fast-smoke", nil, "Multi-step service config (8/8)", "Service config + log verification.", "1–3m"),
-            mk("sqlite-with-gcov", "tb2", "tb2_anchor12_dev", "Build", "fast-smoke", nil, "C compilation + gcov coverage (3/3)", "Native build + gcov instrumentation.", "1–3m"),
-            mk("llm-inference-batching-scheduler", "tb2", "tb2_anchor12_dev", "ML", "fast-smoke", nil, "Python batching scheduler (6/6)", "Clean Python scheduling anchor.", "2–3m")
-        ]
-        return TBenchWorkbenchCatalogSnapshot(
-            schema: "openagents.tbench.workbench-catalog.v1",
-            generatedAt: "",
-            runtimeReady: false,
-            runtimeEndpoint: nil,
-            runtimeError: "Syncing with daemon…",
-            warmCount: 0,
-            totalCount: tasks.count,
-            starterPresetSlugs: [
-                "interleaved-vigenere", "uefi-bootkit", "vllm-deepseek-streaming",
-                "layout-config-recreation", "payments-pipeline-fix", "production-planning"
-            ],
-            groups: groups,
-            tasks: tasks
-        )
-    }()
-}
-
-// MARK: - TBench Workbench Sync & Zeron Popover Handlers on PureGpuDesktopEngine
+// MARK: - TBench Workbench Sync & Zeron Popover Handlers on PureGpuDesktopEngine (100% Daemon-Driven)
 
 extension PureGpuDesktopEngine {
-    func ensureTBenchCatalogPopulated() {
-        if tbenchWorkbench.catalog.tasks.isEmpty {
-            tbenchWorkbench.catalog = .curatedOfflineFallback
-        }
-    }
+    func ensureTBenchCatalogPopulated() {}
 
     func openTBenchWorkbenchPicker(query: String = "") {
-        ensureTBenchCatalogPopulated()
         tbenchWorkbench.open(query: query)
         refreshTBenchWorkbenchCatalogAsync(refresh: false)
     }
@@ -165,10 +105,9 @@ extension PureGpuDesktopEngine {
     func handleComposerTextChangedForTBench() {
         guard activeScreen == .minimalChat else { return }
         if isPluginEnabled(DesktopPluginId.tbench),
-           let trigger = TBenchWorkbenchPickerState.detectComposerTrigger(composerText)
+           let trigger = DaemonTBenchOverlayState.detectTrigger(composerText)
         {
             let wasOpen = tbenchWorkbench.isOpen
-            ensureTBenchCatalogPopulated()
             tbenchWorkbench.isOpen = true
             tbenchWorkbench.searchQuery = trigger.query
             if !trigger.query.isEmpty && tbenchWorkbench.activeTab == .starter6 {
@@ -193,11 +132,10 @@ extension PureGpuDesktopEngine {
             guard let self else { return }
             defer { self.tbenchWorkbench.isLoading = false }
             do {
-                let snap = try await self.daemonClient.fetchTBenchWorkbenchCatalog(refresh: refresh)
+                let snap = try await self.daemonClient.fetchTBenchCatalog(refresh: refresh)
                 self.tbenchWorkbench.catalog = snap
                 self.tbenchWorkbench.lastError = nil
             } catch {
-                self.ensureTBenchCatalogPopulated()
                 self.tbenchWorkbench.lastError = error.localizedDescription
             }
         }
@@ -207,7 +145,7 @@ extension PureGpuDesktopEngine {
         guard let sid = activeSessionId, !sid.isEmpty else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let tel = try? await self.daemonClient.fetchTBenchSessionTelemetry(sessionId: sid) {
+            if let tel = try? await self.daemonClient.fetchTBenchTelemetry(sessionId: sid) {
                 if tel.containerState != "idle" || tel.activeTaskSlug != nil {
                     self.tbenchWorkbench.sessionTelemetry = tel
                 }
@@ -224,7 +162,7 @@ extension PureGpuDesktopEngine {
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let job = try? await self.daemonClient.prewarmTBenchWorkbench(preset: preset, includeVerifier: true, wait: false) {
+            if let job = try? await self.daemonClient.prewarmTBench(preset: preset, includeVerifier: true, wait: false) {
                 self.tbenchWorkbench.prewarmJob = job
                 self.refreshTBenchWorkbenchCatalogAsync(refresh: true)
             }
@@ -886,7 +824,7 @@ extension PureGpuDesktopEngine {
         // Group Filter Tabs
         let tabY = popY + headerH
         var tabX = popX + 12
-        for (ti, tab) in TBenchWorkbenchFilterTab.allCases.enumerated() {
+        for (ti, tab) in DaemonTBenchFilterTab.allCases.enumerated() {
             let lbl = tab.label
             let tw = atlas.measureWidth(lbl, style: .sansSmall) + 16
             if tabX + tw > popX + popW - 12 { break }

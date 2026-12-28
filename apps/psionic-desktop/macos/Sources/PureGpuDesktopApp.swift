@@ -1886,11 +1886,37 @@ private func runSelfTest(args: [String]) -> Int32 {
                 liveTableParsedOk &&
                 liveCopyOk
 
-            // Verify Zero-Core default clean boot + live plugin toggling + Bare Model Mode
+            // Verify Zero-Core default clean boot + live plugin toggling + Bare Model Mode (daemon DTO path)
             let tmpZcLedger = FileManager.default.temporaryDirectory
                 .appendingPathComponent("psionic-zc-ledger-\(UUID().uuidString).json").path
             defer { try? FileManager.default.removeItem(atPath: tmpZcLedger) }
             liveMc.pluginRegistry.ledgerPathOverride = tmpZcLedger
+            liveMc.pluginRegistry.applySnapshot(DaemonPluginsSnapshot(
+                schema: "openagents.desktop.plugins.v1",
+                ledgerPath: tmpZcLedger,
+                bareModelMode: false,
+                enabledPluginIds: [DesktopPluginId.coreSessionCommands, DesktopPluginId.coreCodingHarness, DesktopPluginId.coreFilesystem],
+                plugins: [
+                    DaemonPluginRow(pluginId: DesktopPluginId.tbench, title: "Terminal-Bench", category: "desktop-ui", description: "Workbench", defaultEnabled: false, enabled: false),
+                    DaemonPluginRow(pluginId: DesktopPluginId.fenixSandbox, title: "Fenix CoW Sandbox", category: "desktop-ui", description: "CoW overlay", defaultEnabled: false, enabled: false),
+                    DaemonPluginRow(pluginId: DesktopPluginId.coreSessionCommands, title: "Session Commands", category: "core", description: "Session tools", defaultEnabled: true, enabled: true),
+                    DaemonPluginRow(pluginId: DesktopPluginId.coreCodingHarness, title: "Coding Harness", category: "core", description: "Harness", defaultEnabled: true, enabled: true)
+                ]
+            ))
+            liveMc.slashMenu.applySnapshot(DaemonCommandsSnapshot(
+                schema: "openagents.desktop.commands.v1",
+                bareModelMode: false,
+                enabledPluginCount: 3,
+                commands: [
+                    DaemonCommandRow(id: "plugins", label: "/plugins", usage: "", description: "Open Plugins", icon: "sparkle", insertsWithSpace: false, ownerPluginId: nil, action: "open_plugins"),
+                    DaemonCommandRow(id: "exit", label: "/exit", usage: "", description: "Quit", icon: "closeX", insertsWithSpace: false, ownerPluginId: nil, action: "quit_app"),
+                    DaemonCommandRow(id: "tbench", label: "/tbench", usage: "[task]", description: "Terminal-Bench", icon: "terminal", insertsWithSpace: false, ownerPluginId: DesktopPluginId.tbench, action: "open_tbench"),
+                    DaemonCommandRow(id: "model", label: "/model", usage: "[name]", description: "Switch model", icon: "sparkle", insertsWithSpace: false, ownerPluginId: DesktopPluginId.coreSessionCommands, action: "open_model_picker"),
+                    DaemonCommandRow(id: "plan", label: "/plan", usage: "[task]", description: "Plan mode", icon: "checklist", insertsWithSpace: true, ownerPluginId: DesktopPluginId.coreCodingHarness, action: "submit_prompt"),
+                    DaemonCommandRow(id: "clear", label: "/clear", usage: "", description: "Clear chat", icon: "closeX", insertsWithSpace: false, ownerPluginId: DesktopPluginId.coreSessionCommands, action: "new_session"),
+                    DaemonCommandRow(id: "help", label: "/help", usage: "", description: "Help", icon: "search", insertsWithSpace: false, ownerPluginId: DesktopPluginId.coreSessionCommands, action: "open_command_palette")
+                ]
+            ))
             liveMc.pluginRegistry.resetDefaults(persist: false)
             liveMc.reconcileUiAfterPluginChange()
 
@@ -1930,33 +1956,40 @@ private func runSelfTest(args: [String]) -> Int32 {
             let tbenchEnabledOk = liveMc.isPluginEnabled(DesktopPluginId.tbench)
             let zeroCoreOk = defaultTBenchHidden && defaultFenixHidden && defaultTriageHidden && defaultFilesHidden && defaultSplitHidden && defaultPluginsNavPresent && defaultSlashNoTBench && pluginsModalOk && bareModelSlashOk && tbenchEnabledOk
 
-            // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip (now that oa-tbench is enabled!)
-            liveMc.syncComposerState(text: "/tbench", selection: NSRange(location: 7, length: 0), focused: true)
-            liveMc.handleComposerTextChangedForTBench()
-            let fallbackTasks = liveMc.tbenchWorkbench.catalog.tasks.map { t -> TBenchWorkbenchTask in
-                let isWarm = (t.slug == "interleaved-vigenere" || t.slug == "uefi-bootkit" || t.slug == "layout-config-recreation" || t.slug == "production-planning")
-                return TBenchWorkbenchTask(
-                    slug: t.slug, suite: t.suite, split: t.split, domain: t.domain, group: t.group,
-                    starterPresetOrder: t.starterPresetOrder, headline: t.headline, whatItTeaches: t.whatItTeaches,
-                    baselineSignal: t.baselineSignal, estimatedMinutes: t.estimatedMinutes,
-                    warmStatus: isWarm ? .warm : .cold, envImageWarm: isWarm, verifierImageWarm: isWarm,
-                    imageSizeLabel: isWarm ? (t.slug == "interleaved-vigenere" ? "215MB" : t.slug == "uefi-bootkit" ? "440MB" : t.slug == "production-planning" ? "282MB" : "7.01GB") : nil,
+            // Also verify chat-centric `/tbench` / bare `tbench` picker + warm badges + telemetry strip (daemon DTO path)
+            let sampleSlugs = [
+                ("interleaved-vigenere", "tb4", "Security", "near-solo", 1, true, "215MB"),
+                ("uefi-bootkit", "tb4", "Security", "near-solo", 2, true, "440MB"),
+                ("vllm-deepseek-streaming", "tb4", "ML", "context-and-loops", 3, false, ""),
+                ("layout-config-recreation", "tb4", "Media", "context-and-loops", 4, true, "7.01GB"),
+                ("payments-pipeline-fix", "tb4", "Software", "context-and-loops", 5, false, ""),
+                ("production-planning", "tb4", "Operations", "tassadar-and-math", 6, true, "282MB")
+            ]
+            let fallbackTasks = sampleSlugs.map { row in
+                DaemonTBenchTask(
+                    slug: row.0, suite: row.1, split: "tb41_dev", domain: row.2, group: row.3,
+                    starterPresetOrder: row.4, headline: "Daemon-served task \(row.0)", whatItTeaches: "TBench eval",
+                    baselineSignal: "eval", estimatedMinutes: "4m",
+                    warmStatus: row.5 ? .warm : .cold, envImageWarm: row.5, verifierImageWarm: row.5,
+                    imageSizeLabel: row.6.isEmpty ? nil : row.6,
                     taskDirPresent: true, lastWarmError: nil
                 )
             }
-            liveMc.tbenchWorkbench.catalog = TBenchWorkbenchCatalogSnapshot(
-                schema: liveMc.tbenchWorkbench.catalog.schema,
-                generatedAt: "2026-12-27T21:00:00Z",
+            liveMc.tbenchWorkbench.catalog = DaemonTBenchCatalog(
+                schema: "openagents.tbench.workbench-catalog.v1",
+                generatedAt: "2026-12-28T11:00:00Z",
                 runtimeReady: true,
                 runtimeEndpoint: "Colima (oa-agent0)",
                 runtimeError: nil,
-                warmCount: 10,
-                totalCount: 15,
-                starterPresetSlugs: liveMc.tbenchWorkbench.catalog.starterPresetSlugs,
-                groups: liveMc.tbenchWorkbench.catalog.groups,
+                warmCount: 4,
+                totalCount: fallbackTasks.count,
+                starterPresetSlugs: sampleSlugs.map(\.0),
+                groups: [DaemonTBenchGroup(id: "near-solo", title: "Near-Solo", shortLabel: "Near-Solo", description: "Near-Solo")],
                 tasks: fallbackTasks
             )
-            liveMc.tbenchWorkbench.sessionTelemetry = TBenchWorkbenchSessionTelemetry(
+            liveMc.syncComposerState(text: "/tbench", selection: NSRange(location: 7, length: 0), focused: true)
+            liveMc.handleComposerTextChangedForTBench()
+            liveMc.tbenchWorkbench.sessionTelemetry = DaemonTBenchTelemetry(
                 schema: "openagents.tbench.workbench-telemetry.v1",
                 sessionId: "selftest",
                 updatedAt: "2026-12-27T21:00:00Z",
@@ -2090,29 +2123,40 @@ Verify your output passes all checks before finishing.
         minimalChatOk = autoTransitioned && sawSimTyping && hasThreeTurns && hasCodeBlock && (mcRender != nil) && mcEng.lastGlyphCount >= 500 && liveMinimalOk
     }
 
-    // 3e. Verify Fenix OARP1 compressed repo pack, CoW overlay, unified diff, patch export, Code-Mode JS & reset
+    // 3e. Verify Daemon-Backed Fenix CoW Sandbox Mirror (dirty diff card, wire prompt, reset)
     var fenixOk = false
     if let wxEng = PureGpuDesktopEngine(dpr: dpr) {
-        let tmpWxRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("psionic-desktop-fenix-selftest-\(UUID().uuidString)", isDirectory: true)
-        let tmpWxLedger = tmpWxRoot.appendingPathComponent("trust-ledger.json").path
-        defer { try? FileManager.default.removeItem(at: tmpWxRoot) }
+        let tmpWxLedger = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-desktop-fenix-ledger-\(UUID().uuidString).json").path
+        defer { try? FileManager.default.removeItem(atPath: tmpWxLedger) }
         wxEng.pluginRegistry.ledgerPathOverride = tmpWxLedger
         wxEng.pluginRegistry.setEnabled(DesktopPluginId.fenixSandbox, enabled: true)
-        wxEng.fenixSandbox = DesktopFenixSandbox(
-            workspacesRoot: tmpWxRoot.appendingPathComponent("workspaces", isDirectory: true),
-            cachesRoot: tmpWxRoot.appendingPathComponent("repo-packs", isDirectory: true),
-            patchesRoot: tmpWxRoot.appendingPathComponent("patches", isDirectory: true),
-            autoMountBundledDemo: true
-        )
         wxEng.windowTrafficLightsInsetPt = 68
         wxEng.enterMinimalChat(mode: .live, startDemoScript: false)
-        let baseSummary = wxEng.fenixSandbox.summary
-        let packMountedOk = baseSummary.fileCount >= 1000 && !baseSummary.shortSha.isEmpty && baseSummary.shortSha != "none"
 
-        let commitsHandled = wxEng.tryHandleFenixSandboxCommand("commits 6")
-        let cowDemoHandled = wxEng.tryHandleFenixSandboxCommand("cow demo")
-        let suggestionPopulated = !wxEng.composerSuggestion.isEmpty
+        let baseStatus = DaemonFenixStatus(
+            repo: "OpenAgentsInc/openagents", branch: "main", shortSha: "2d54794ee8",
+            fileCount: 1420, addedCount: 0, modifiedCount: 0, deletedCount: 0,
+            hasDirtyOverlay: false, compactBadgeLabel: "openagents @ 2d54794ee8", materializedDir: ""
+        )
+        wxEng.fenixSandbox.summary = baseStatus
+        wxEng.applyFenixCommandReply(DaemonFenixCommandReply(
+            ok: true, command: "commits 6",
+            reply: "| Commit | Summary |\n| --- | --- |\n| `2d54794ee8` | Retire Electron |\n| `f14f24521d` | Coax-First Stack Law |",
+            diffAdded: 0, diffRemoved: 0, patch: "", suggestion: "summarize what those are.", status: baseStatus
+        ))
+        let dirtyStatus = DaemonFenixStatus(
+            repo: "OpenAgentsInc/openagents", branch: "main", shortSha: "2d54794ee8",
+            fileCount: 1421, addedCount: 1, modifiedCount: 0, deletedCount: 0,
+            hasDirtyOverlay: true, compactBadgeLabel: "openagents · +1/~0/-0", materializedDir: ""
+        )
+        wxEng.applyFenixCommandReply(DaemonFenixCommandReply(
+            ok: true, command: "cow demo",
+            reply: "A notes/fenix-cow-demo.md",
+            diffAdded: 5, diffRemoved: 0,
+            patch: "--- a/notes/fenix-cow-demo.md\n+++ b/notes/fenix-cow-demo.md\n+line1\n+line2\n+line3\n+line4\n+line5",
+            suggestion: "diff", status: dirtyStatus
+        ))
         let wirePrompt = wxEng.buildDaemonWirePrompt(forUserPrompt: "summarize what those are.")
         let wireContextOk =
             wirePrompt.contains("Active Fenix Repo Sandbox:") &&
@@ -2121,37 +2165,16 @@ Verify your output passes all checks before finishing.
         let dirtyAfterCow = wxEng.fenixSandbox.hasDirtyOverlay && wxEng.fenixSandbox.summary.addedCount == 1
         let hasDiffCard = wxEng.zeratulItems.contains(where: { $0.kind == .diff && $0.diffAdded >= 4 })
 
-        let wxRender = renderOffscreenTexture(engine: wxEng, viewportPt: viewport, dpr: dpr, frames: 12)
+        let wxRender = renderOffscreenTexture(engine: wxEng, viewportPt: viewport, dpr: dpr, frames: 8)
         if !outFenixPng.isEmpty, let wxRender {
             try? writeBGRA8ToPNG(rawBGRA: wxRender.rawBGRA, widthPx: wxRender.widthPx, heightPx: wxRender.heightPx, outPath: outFenixPng)
         }
-        let tableRenderedOk = !wxEng.minimalChat.tableLayoutCache.isEmpty
-
-        let patchRes = try? wxEng.fenixSandbox.exportUnifiedPatch()
-        let patchExportOk = (patchRes?.changedFiles ?? 0) >= 1 && (patchRes?.patchPath != nil)
-        if let pp = patchRes?.patchPath {
-            try? FileManager.default.removeItem(at: pp)
-        }
-
-        let jsRes = wxEng.fenixSandbox.evalCodeModeJs("JSON.stringify({ files: repo.info().fileCount, desktopSwift: repo.glob('apps/psionic-desktop/**/*.swift').length })")
-        let codeModeJsOk = jsRes.ok && jsRes.output.contains("desktopSwift")
-
-        let resetHandled = wxEng.tryHandleFenixSandboxCommand("reset repo")
+        wxEng.applyFenixCommandReply(DaemonFenixCommandReply(
+            ok: true, command: "reset repo", reply: "Fenix CoW overlay reset.",
+            diffAdded: 0, diffRemoved: 0, patch: "", suggestion: "", status: baseStatus
+        ))
         let cleanAfterReset = !wxEng.fenixSandbox.hasDirtyOverlay && wxEng.fenixSandbox.summary.addedCount == 0
-
-        fenixOk = packMountedOk &&
-            commitsHandled &&
-            cowDemoHandled &&
-            suggestionPopulated &&
-            wireContextOk &&
-            dirtyAfterCow &&
-            hasDiffCard &&
-            (wxRender != nil) &&
-            tableRenderedOk &&
-            patchExportOk &&
-            codeModeJsOk &&
-            resetHandled &&
-            cleanAfterReset
+        fenixOk = wireContextOk && dirtyAfterCow && hasDiffCard && (wxRender != nil) && cleanAfterReset
     }
 
     // 3f. Verify Wave C11 (#15117) Coax Zeron ZGX Component Suite (Command Palette, File Tree, Diff Viewer, Split Panes, Tail Streaming)
@@ -2853,96 +2876,6 @@ struct PsionicDesktopMain {
     static func main() {
         let mainEntryNs = psionicMonotonicRawNs()
         let args = Array(CommandLine.arguments.dropFirst())
-        if let idx = args.firstIndex(of: "--httpfs-sync-test"), idx + 2 < args.count {
-            let urlStr = args[idx + 1]
-            let token = args[idx + 2]
-            Task {
-                do {
-                    guard let baseURL = URL(string: urlStr) else { exit(2) }
-                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fenix-httpfs-e2e-\(UUID().uuidString)", isDirectory: true)
-                    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-                    defer { try? FileManager.default.removeItem(at: tmp) }
-
-                    // 1. Fetch entire tree in 1 HTTP GET /api/fenix/fs/dir
-                    let fetched = try await FenixHttpfsSyncClient.fetchTree(baseURL: baseURL, token: token)
-                    let packFiles = fetched.files.map { (path: $0.path, data: $0.data) }
-                    let packData = try RepoPackWorkspace.encodeOarp1(
-                        repo: "OpenAgentsInc/httpfs-e2e",
-                        branch: "main",
-                        commitSha: "0123456789abcdef0123456789abcdef01234567",
-                        commitDate: "2026-12-26T21:15:00Z",
-                        recentCommits: [],
-                        files: packFiles
-                    )
-                    let packUrl = tmp.appendingPathComponent("sync.oarp1")
-                    try packData.write(to: packUrl)
-
-                    let ws = RepoPackWorkspace(
-                        workspacesRoot: tmp.appendingPathComponent("ws", isDirectory: true),
-                        cachesRoot: tmp.appendingPathComponent("caches", isDirectory: true),
-                        autoMountBundledDemo: false
-                    )
-                    _ = try ws.mountUncompressedPack(at: packUrl, isDemoPack: false)
-
-                    // 2. Make local CoW add + edit + delete in Fenix Swift workspace
-                    _ = try ws.writeFile("docs/swift-sync.md", content: "# Synced from Swift Desktop\n")
-                    _ = try ws.writeFile("src/mod_00/file_0.ts", content: "export const v0 = 4242;\n")
-                    _ = try ws.deleteFile("src/mod_01/file_1.ts")
-                    let localOverlaySha = ws.overlaySha256()
-
-                    // 3. Push CoW overlay in 1 atomic HTTP PATCH /api/fenix/fs/tar
-                    let patchRes = try await FenixHttpfsSyncClient.pushCoWOverlayPatch(workspace: ws, baseURL: baseURL, token: token)
-                    let ok = patchRes.ok &&
-                        patchRes.appliedWrites == 2 &&
-                        patchRes.appliedDeletes == 1 &&
-                        patchRes.overlaySha256 == localOverlaySha &&
-                        fetched.files.count >= 2000
-                    let out: [String: Any] = [
-                        "ok": ok,
-                        "fetchedFileCount": fetched.files.count,
-                        "appliedWrites": patchRes.appliedWrites,
-                        "appliedDeletes": patchRes.appliedDeletes,
-                        "localOverlaySha256": localOverlaySha,
-                        "remoteOverlaySha256": patchRes.overlaySha256
-                    ]
-                    if let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]),
-                       let s = String(data: d, encoding: .utf8)
-                    {
-                        print(s)
-                    }
-                    exit(ok ? 0 : 2)
-                } catch {
-                    fputs("ERROR: --httpfs-sync-test failed: \(error.localizedDescription)\n", stderr)
-                    exit(2)
-                }
-            }
-            dispatchMain()
-        }
-        if let idx = args.firstIndex(of: "--tassadar-parity"), idx + 1 < args.count {
-            let path = args[idx + 1]
-            do {
-                let data = try Data(contentsOf: URL(fileURLWithPath: path))
-                let res = try FenixTassadarBridge.verifyParityFixture(jsonData: data)
-                let ok = res.passed == res.total && res.total >= 50 && res.p95Ms < 2.0
-                let json: [String: Any] = [
-                    "ok": ok,
-                    "platform": "macos-desktop-swift-c11",
-                    "passed": res.passed,
-                    "total": res.total,
-                    "p95Ms": res.p95Ms,
-                    "failures": res.failures
-                ]
-                if let outData = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]),
-                   let str = String(data: outData, encoding: .utf8)
-                {
-                    print(str)
-                }
-                exit(ok ? 0 : 2)
-            } catch {
-                fputs("ERROR: --tassadar-parity failed: \(error.localizedDescription)\n", stderr)
-                exit(2)
-            }
-        }
         if args.contains("--perf-bench") {
             let code = MainActor.assumeIsolated {
                 runPerfBench(args: args, mainEntryNs: mainEntryNs)

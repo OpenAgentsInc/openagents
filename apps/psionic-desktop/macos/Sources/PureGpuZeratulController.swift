@@ -173,10 +173,8 @@ extension PureGpuDesktopEngine {
             workspaceCwd = (currentDir as NSString).expandingTildeInPath
         } else if defaultRepoHasGit {
             workspaceCwd = defaultRepoPath
-        } else if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
-                  let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo()
-        {
-            workspaceCwd = matDir.path
+        } else if !fenixSandbox.summary.materializedDir.isEmpty {
+            workspaceCwd = fenixSandbox.summary.materializedDir
         } else if currentDir != "/" && !currentDir.isEmpty {
             workspaceCwd = (currentDir as NSString).expandingTildeInPath
         } else {
@@ -379,7 +377,7 @@ extension PureGpuDesktopEngine {
         zeratulActivity = "Starting local Zeratul session..."
 
         let folderName: String
-        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0 {
+        if !fenixSandbox.summary.repo.isEmpty && fenixSandbox.summary.fileCount > 0 {
             folderName = fenixSandbox.summary.repo
         } else {
             folderName = (workspaceCwd as NSString).lastPathComponent
@@ -631,12 +629,8 @@ extension PureGpuDesktopEngine {
                 return
             }
         }
-        // If a non-demo Fenix repo is mounted, ensure the live session cwd points at its materialized tree
-        if !fenixSandbox.summary.isDemoPack && fenixSandbox.summary.fileCount > 0,
-           let matDir = fenixSandbox.ensureMaterializedDirForCurrentRepo(),
-           workspaceCwd != matDir.path
-        {
-            workspaceCwd = matDir.path
+        if !fenixSandbox.summary.materializedDir.isEmpty && workspaceCwd != fenixSandbox.summary.materializedDir {
+            workspaceCwd = fenixSandbox.summary.materializedDir
             await createFreshZeratulSession(andSendPrompt: nil, preserveLocalTranscript: true)
         }
         guard let sid = activeSessionId else { return }

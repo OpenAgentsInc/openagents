@@ -63,6 +63,8 @@ import {
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
 import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoutes.ts"
+import { handleDaemonCommandRequest } from "./commandRoutes.ts"
+import { FenixDaemonService } from "./fenixRoutes.ts"
 import { handleDaemonPluginRequest } from "./pluginRoutes.ts"
 import { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
@@ -402,6 +404,9 @@ export class PsionicDaemonServer {
         const tbenchWorkbench = new TBenchWorkbenchService({
           homeDir: self.options.homeDir
         })
+        const fenixDaemon = new FenixDaemonService({
+          cwd: defaultCwd
+        })
         const driver = makeChatSessionDriver({
           homeDir: self.options.homeDir,
           sessionsDir: effectiveSessionsDir,
@@ -560,6 +565,12 @@ export class PsionicDaemonServer {
               homeDir: self.options.homeDir
             })
             if (pluginRes !== null) return pluginRes
+            const commandRes = await handleDaemonCommandRequest(req, {
+              homeDir: self.options.homeDir
+            })
+            if (commandRes !== null) return commandRes
+            const fenixRes = await fenixDaemon.handleRequest(req)
+            if (fenixRes !== null) return fenixRes
             const tbenchRes = await tbenchWorkbench.handleRequest(req)
             if (tbenchRes !== null) return tbenchRes
             const zealotRes = await runBoundary(

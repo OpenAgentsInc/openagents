@@ -417,7 +417,7 @@ extension PureGpuDesktopEngine {
                     tbenchWorkbench.taskBriefExpanded = true
                     minimalChat.zeronInnerScrolls.removeValue(forKey: "tbench_task_brief")
                     minimalChat.zeronInnerScrolls.removeValue(forKey: "tbench_brief:\(curated?.slug ?? candidateSlug)")
-                    tbenchWorkbench.sessionTelemetry = TBenchWorkbenchSessionTelemetry(
+                    tbenchWorkbench.sessionTelemetry = DaemonTBenchTelemetry(
                         schema: "openagents.tbench.workbench-telemetry.v1",
                         sessionId: activeSessionId ?? "starting",
                         updatedAt: "",

@@ -542,11 +542,10 @@ extension PureGpuDesktopEngine {
             ("INVARIANTS.md", CUI3D_FILE_GIT_CLEAN),
         ]
 
-        // Incorporate real Fenix CoW overlay dirty files if mounted
-        let fenixDiff = fenixSandbox.workspace.computeWorkspaceDiff()
-        if fenixDiff.changedFiles > 0 {
+        // Incorporate daemon-reported Fenix CoW overlay dirty files if present
+        if !fenixSandbox.lastDiffSummary.isEmpty && fenixSandbox.hasDirtyOverlay {
             var existing = Set(pathStatus.map(\.path))
-            for rawLine in fenixDiff.summary.split(separator: "\n").prefix(12) {
+            for rawLine in fenixSandbox.lastDiffSummary.split(separator: "\n").prefix(12) {
                 let parts = rawLine.split(separator: " ", maxSplits: 1)
                 guard parts.count == 2 else { continue }
                 let tag = String(parts[0])

@@ -83,6 +83,7 @@ export const DESKTOP_METRIC_SPECS = Object.freeze([
     label: "Fenix Init (Main Thread)",
     extract: (r) => r.phasesMs.fenixSandboxInitMs,
     absoluteCeilingMs: 2.0,
+    allowZero: true,
     tolerancePct: 0.5,
     jitterBufferMs: 0.6,
     description: "Must stay deferred off main thread (0 synchronous Zstd/JSON pack mount)"
@@ -293,7 +294,7 @@ function evaluateMetricRows(surfacePrefix, specs, extractSource, baselineMetrics
     const baseEntry = baselineMetrics?.[spec.key]
     const baselineMs = typeof baseEntry === "number" ? baseEntry : baseEntry?.baselineMs
     const ceilingMs = computeAllowedCeiling(baselineMs, spec)
-    const minValid = spec.absoluteCeilingMs <= 0.2 ? 0 : 0.0001
+    const minValid = spec.allowZero || spec.absoluteCeilingMs <= 0.2 ? 0 : 0.0001
     const passed = isFiniteRaw && Number.isFinite(med) && med >= minValid && med <= ceilingMs && med <= spec.absoluteCeilingMs
 
     if (!passed) {

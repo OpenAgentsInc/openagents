@@ -378,12 +378,12 @@ final class PureGpuDesktopEngine {
     var lastDirtyFlags: UInt32 = CUI3D_DIRTY_NEEDS_REDRAW
     /// Invoked whenever async background hydration, daemon SSE, or stack updates dirty the GPU scene.
     var onNeedsRedraw: (() -> Void)? = nil
-    let tbenchWorkbench = TBenchWorkbenchPickerState()
-    let pluginRegistry = PureGpuPluginRegistryState()
-    let slashMenu = PureGpuSlashMenuState()
+    let tbenchWorkbench = DaemonTBenchOverlayState()
+    let pluginRegistry = DaemonPluginMirror()
+    let slashMenu = DaemonCommandOverlayState()
     var bootPhaseTimings = DesktopBootPhaseTimings()
     let loadedPrecompiledMetallib: Bool
-    var fenixSandbox: DesktopFenixSandbox
+    var fenixSandbox = DaemonFenixMirror()
     var fenixPendingContextForDaemon: [(user: String, assistant: String)] = []
     var pendingDaemonWirePrompt: String? = nil
 
@@ -581,9 +581,7 @@ final class PureGpuDesktopEngine {
         precondition(MemoryLayout<GlyphInstance>.stride == 64, "GlyphInstance stride must match Coax Metal (64 B)")
 
         let tFenix0 = psionicMonotonicRawNs()
-        // Instant-boot (#15119): construct Fenix sandbox with zero synchronous disk/Zstd/JSON I/O;
-        // background hydration mounts the last active / bundled OARP1 pack after Frame 1.
-        let fenix = DesktopFenixSandbox(autoMountBundledDemo: false, deferDirectoryCreation: true)
+        let fenix = DaemonFenixMirror()
         let tFenix1 = psionicMonotonicRawNs()
 
         let tMetal0 = psionicMonotonicRawNs()
@@ -706,7 +704,6 @@ final class PureGpuDesktopEngine {
     /// so Frame 1 and first keystroke execute with zero main-thread I/O or network wait.
     func scheduleDeferredLiveHydration() {
         deferredLiveHydrationTask?.cancel()
-        let sandbox = self.fenixSandbox
         deferredLiveHydrationTask = Task { @MainActor [weak self] in
             // Yield so the first GPU frame + composer focus land before background hydration starts.
             await Task.yield()
@@ -714,21 +711,8 @@ final class PureGpuDesktopEngine {
             if !self.liveZeratulEnabled {
                 self.enableLiveZeratul()
             }
+            self.syncDaemonOverlaysAsync()
             self.refreshTBenchWorkbenchCatalogAsync(refresh: false)
-            Task.detached(priority: .utility) { [weak self] in
-                sandbox.hydrateInBackgroundIfNeeded()
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if self.composerText.isEmpty && self.composerSuggestion.hasPrefix("Explain the architecture of ") {
-                        let repoName = self.fenixSandbox.summary.repo
-                        if !repoName.isEmpty && repoName != "unmounted" && repoName != "default" {
-                            let shortRepo = repoName.split(separator: "/").last.map(String.init) ?? "openagents"
-                            self.composerSuggestion = "Explain the architecture of \(shortRepo) using a markdown table"
-                        }
-                    }
-                    self.onNeedsRedraw?()
-                }
-            }
         }
     }
 
@@ -956,9 +940,6 @@ final class PureGpuDesktopEngine {
     func submitPrompt(_ rawPrompt: String) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if handleDesktopJarvisUtteranceIfApplicable(trimmed) {
-            return
-        }
         if liveZeratulEnabled {
             Task { @MainActor [weak self] in
                 await self?.sendPromptToZeratul(trimmed)
@@ -1218,14 +1199,8 @@ final class PureGpuDesktopEngine {
             resolveLockConflictWaitLocal()
         case .lockTakeOver:
             resolveLockConflictTakeOver()
-        case .jarvisFloorSlot(let idx):
-            handleJarvisFloorSlotClick(idx)
-        case .jarvisConfirmAccept:
-            handleJarvisConfirmAccept()
-        case .jarvisConfirmCancel:
-            handleJarvisConfirmCancel()
-        case .jarvisUndo:
-            handleJarvisUndoClick()
+        case .jarvisFloorSlot, .jarvisConfirmAccept, .jarvisConfirmCancel, .jarvisUndo:
+            break
         case .onboardingStep:
             stepOnboardingPhase()
         case .onboardingAutoToggle:
@@ -1325,7 +1300,7 @@ final class PureGpuDesktopEngine {
                 openTBenchWorkbenchPicker(query: "")
             }
         case .tbenchTab(let idx):
-            let tabs = TBenchWorkbenchFilterTab.allCases
+            let tabs = DaemonTBenchFilterTab.allCases
             if idx >= 0 && idx < tabs.count {
                 tbenchWorkbench.selectTab(tabs[idx])
             }
@@ -2026,9 +2001,8 @@ final class PureGpuDesktopEngine {
         let headerH: Float = 56
         let composerBarH: Float = 62
         let composerTop = vh - composerBarH
-        let jarvisDockH = currentDesktopJarvisDockHeightPt
         let bodyTop = headerH + 12
-        let bodyBottom = composerTop - 10 - jarvisDockH
+        let bodyBottom = composerTop - 10
         let bodyH = max(bodyBottom - bodyTop, 160)
 
         let twoCol = vw >= 940 && (!liveZeratulEnabled || showRightSidebar)
@@ -3136,32 +3110,6 @@ final class PureGpuDesktopEngine {
                 pushText(th.label, x: cursorRight + 10, baselineY: 32, style: .sansSmall, color: isSel ? cIce : cMuted, clip: fullClip)
                 registerHit(target, x: cursorRight, y: 15, w: tw, h: 26, role: .button, label: "Theme: \(th.label)")
             }
-        }
-
-        // Optional Pure-GPU 3D JARVIS Floor Grid Dock right above the composer
-        if jarvisDockH > 0 {
-            renderDesktopJarvisFloorDock(
-                dockX: leftColX,
-                dockTop: bodyBottom + 8,
-                dockW: leftColW,
-                fullClip: fullClip,
-                cCard: cCard,
-                cWell: cWell,
-                cBtn: cBtn,
-                cBtnPrim: cBtnPrim,
-                cInk: cInk,
-                cMuted: cMuted,
-                cWarn: cWarn,
-                pushSlab: { x, y, w, h, clip, fill, accent, radius, bevel, press, kind, morph, border, ringProg in
-                    pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: accent, radius: radius, bevel: bevel, press: press, kind: kind, morph: morph, border: border, ringProg: ringProg)
-                },
-                pushText: { text, x, baselineY, style, color, clip in
-                    pushText(text, x: x, baselineY: baselineY, style: style, color: color, clip: clip)
-                },
-                registerHit: { target, x, y, w, h, role, label in
-                    registerHit(target, x: x, y: y, w: w, h: h, role: role, label: label)
-                }
-            )
         }
 
         // Optional "↓ Latest" floating pill when scrolled up

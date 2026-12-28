@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "openagents.fenix.status.v1",
+  "title": "OpenAgents Fenix CoW Sandbox Status v1",
+  "type": "object",
+  "required": ["schema", "repo", "branch", "shortSha", "fileCount", "addedCount", "modifiedCount", "deletedCount", "hasDirtyOverlay", "compactBadgeLabel", "materializedDir"],
+  "properties": {
+    "schema": { "const": "openagents.fenix.status.v1" },
+    "repo": { "type": "string" },
+    "branch": { "type": "string" },
+    "shortSha": { "type": "string" },
+    "fileCount": { "type": "number" },
+    "addedCount": { "type": "number" },
+    "modifiedCount": { "type": "number" },
+    "deletedCount": { "type": "number" },
+    "hasDirtyOverlay": { "type": "boolean" },
+    "compactBadgeLabel": { "type": "string" },
+    "materializedDir": { "type": "string" }
+  }
+}

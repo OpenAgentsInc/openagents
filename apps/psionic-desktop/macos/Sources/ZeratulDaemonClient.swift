@@ -528,7 +528,7 @@ actor ZeratulDaemonClient {
         return st
     }
 
-    private func requestJson(
+    func requestJson(
         method: String,
         path: String,
         query: [URLQueryItem]? = nil,

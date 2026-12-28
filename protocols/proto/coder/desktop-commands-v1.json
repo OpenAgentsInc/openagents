@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "openagents.desktop.commands.v1",
+  "title": "OpenAgents Desktop Slash-Command Snapshot v1",
+  "type": "object",
+  "required": ["schema", "bareModelMode", "enabledPluginCount", "commands"],
+  "properties": {
+    "schema": { "const": "openagents.desktop.commands.v1" },
+    "bareModelMode": { "type": "boolean" },
+    "enabledPluginCount": { "type": "number" },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "usage", "description", "icon", "insertsWithSpace", "ownerPluginId", "action"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "usage": { "type": "string" },
+          "description": { "type": "string" },
+          "icon": { "type": "string" },
+          "insertsWithSpace": { "type": "boolean" },
+          "ownerPluginId": { "type": ["string", "null"] },
+          "action": { "type": "string" }
+        }
+      }
+    }
+  }
+}
