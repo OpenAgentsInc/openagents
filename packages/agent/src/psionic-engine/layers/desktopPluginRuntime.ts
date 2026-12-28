@@ -8,7 +8,7 @@
  * - `CompactionService` + `TurnSnapshotsService` + `TaskRuntimeService` + `SessionRunner`
  * - `#sqlite` `SessionCatalogService` + `0o600` `.jsonl` dual projection (lazy-initialized for `<5ms` boot)
  * - Full Desktop `Plugin.Context` compatibility (`NeonProvider`, `PsionicLocal`, `Fireworks`,
- *   `OaWorkerHarness`, `Swarm`, `CoworkVm`, `Rsi`, `ConvexSync`, `WebSearch`, MCP)
+ *   `OaWorkerHarness`, `Swarm`, `CoworkVm`, `Rsi`, `CloudSync`, `WebSearch`, MCP)
  *
  * Zero interior `Effect.runPromise`, zero `new Promise`.
  */
@@ -41,6 +41,10 @@ import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { extractLastAssistantTextFromContext } from "../../plugin/contextAndSpillHelpers.ts"
+import {
+  isCloudSyncPluginId,
+  normalizeCloudSyncPluginId
+} from "../../cloudSyncPlugin.ts"
 import {
   createModWorkerSupervisor,
   type ModWorkerSupervisor,
@@ -825,14 +829,38 @@ export function makeDesktopPluginRuntimeLayer(
           })
         )
 
+      const normalizedEnabledPlugins:
+        | ReadonlyArray<string>
+        | Readonly<Record<string, boolean>>
+        | undefined = Array.isArray(options.enabledPlugins)
+        ? options.enabledPlugins.map(normalizeCloudSyncPluginId)
+        : options.enabledPlugins && typeof options.enabledPlugins === "object"
+          ? Object.fromEntries(
+              Object.entries(options.enabledPlugins).map(
+                ([k, v]) => [normalizeCloudSyncPluginId(k), Boolean(v)] as const
+              )
+            )
+          : options.enabledPlugins
+      const normalizedDisabledPlugins = options.disabledPlugins?.map(normalizeCloudSyncPluginId)
+      const isCloudSyncExplicitlyDisabled = [
+        ...(normalizedDisabledPlugins ?? []),
+        ...(normalizedEnabledPlugins &&
+        !Array.isArray(normalizedEnabledPlugins) &&
+        typeof normalizedEnabledPlugins === "object"
+          ? Object.entries(normalizedEnabledPlugins)
+              .filter(([, v]) => v === false)
+              .map(([k]) => k)
+          : [])
+      ].some(isCloudSyncPluginId)
+
       let backendRef!: PsionicRuntimeBackend
       let builtInsRef: ReadonlyArray<Tool.Info> = []
       const resolveDesktopActivePlugins = (): ReadonlySet<string> =>
         options.getActiveCorePluginIds
           ? options.getActiveCorePluginIds()
           : resolveActiveCorePluginIds({
-              enabledPlugins: options.enabledPlugins,
-              disabledPlugins: options.disabledPlugins,
+              enabledPlugins: normalizedEnabledPlugins,
+              disabledPlugins: normalizedDisabledPlugins,
               disableAllDefaults: options.disableAllDefaults,
               bareModel: options.bareModel,
               includeDomainDefaults: true
@@ -1420,7 +1448,25 @@ export function makeDesktopPluginRuntimeLayer(
           Effect.sync(() => [...registries.tools.entries()].map(([id, t]) => ({ ...t, id })))
       }
 
-      yield* initializePluginsInScope(pluginBridge, options.plugins, hostScope)
+      const normalizedPlugins = options.plugins.flatMap((plugin) => {
+        const pRec = plugin as unknown as {
+          readonly id?: string
+          readonly effect?: Plugin.Plugin["effect"]
+        }
+        const rawId = typeof pRec.id === "string" ? pRec.id : ""
+        if (rawId.length > 0 && isCloudSyncPluginId(rawId) && isCloudSyncExplicitlyDisabled) {
+          return []
+        }
+        if (rawId.length > 0) {
+          const nextId = normalizeCloudSyncPluginId(rawId)
+          if (nextId !== rawId) {
+            return [{ ...plugin, id: nextId } as Plugin.Plugin]
+          }
+        }
+        return [plugin]
+      })
+
+      yield* initializePluginsInScope(pluginBridge, normalizedPlugins, hostScope)
 
       if (options.sandboxedMods && options.sandboxedMods.length > 0) {
         const activeModWorker =
@@ -1435,6 +1481,10 @@ export function makeDesktopPluginRuntimeLayer(
         const activeRollbackRegistry = options.rollbackRegistry ?? createRollbackToolRegistry()
         const pluginCtx = buildPluginContext(pluginBridge)
         for (const modSpec of options.sandboxedMods) {
+          const normalizedModPluginId = normalizeCloudSyncPluginId(modSpec.pluginId)
+          if (isCloudSyncPluginId(normalizedModPluginId) && isCloudSyncExplicitlyDisabled) {
+            continue
+          }
           const cleanNs = modSpec.namespace.trim().toLowerCase()
           const modShortDigest = normalizeProvenanceShortDigest(
             modSpec.shortDigest ?? modSpec.releaseDigest
@@ -1446,7 +1496,7 @@ export function makeDesktopPluginRuntimeLayer(
               ? Math.trunc(modSpec.priceUsdMicros)
               : undefined
           const modMeta: DesktopPluginProvenanceMeta = {
-            pluginId: modSpec.pluginId,
+            pluginId: normalizedModPluginId,
             ...(modShortDigest !== undefined ? { shortDigest: modShortDigest } : {}),
             ...(modUsdMicros !== undefined ? { usdMicros: modUsdMicros } : {})
           }
@@ -1454,7 +1504,7 @@ export function makeDesktopPluginRuntimeLayer(
             registries.storage.set(`${DESKTOP_PLUGIN_PROVENANCE_META_PREFIX}${cleanNs}`, modMeta)
           }
           const bridged: Plugin.Plugin = bridgeSandboxedModToPlugin({
-            pluginId: modSpec.pluginId,
+            pluginId: normalizedModPluginId,
             namespace: modSpec.namespace,
             code: modSpec.code,
             ...(modSpec.initialState !== undefined ? { initialState: modSpec.initialState } : {}),
@@ -1471,7 +1521,7 @@ export function makeDesktopPluginRuntimeLayer(
             .effect(pluginCtx)
             .pipe(Scope.provide(hostScope), Effect.exit)
           registries.activePlugins.push({
-            id: modSpec.pluginId,
+            id: normalizedModPluginId,
             state: { status: Exit.isSuccess(bridgedExit) ? "active" : "failed" }
           })
         }

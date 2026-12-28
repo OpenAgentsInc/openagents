@@ -5,7 +5,7 @@
  * Wires Desktop's cloud & local inference providers (`NeonProvider`, `AgentQSplitRouter`,
  * `PsionicLocal`, `Fireworks`, `SubQ`), plugins/tools (`Swarm`, `CoworkVm`, `ClaudeDelegate`,
  * `AntigravityDelegate`, `WebSearch`, `Rsi`, `RemoteHostToolRouter`, `ContainerToolRouter`,
- * `DynamicToolRegistry`), and hooks (`ConvexSync`, `OaWorkerHarness`) directly onto
+ * `DynamicToolRegistry`), and hooks (`CloudSync`, `OaWorkerHarness`) directly onto
  * `PsionicEngine` (`SessionRunner` + `ToolPipeline` + `TurnStepExecutor` + `SessionEventBus`)
  * and `ServerFetch.make` / `ServerConnection.resolve`.
  *
@@ -30,7 +30,11 @@ import {
   type ResolvedServerConnection,
   type ResolveServerConnectionOptions
 } from "../../client/serverConnection.ts"
-import { createConvexSyncPlugin } from "../../convexSyncPlugin.ts"
+import {
+  createCloudSyncPlugin,
+  isCloudSyncPluginId,
+  normalizeCloudSyncPluginId
+} from "../../cloudSyncPlugin.ts"
 import { DynamicToolRegistry } from "../../dynamicTools.ts"
 import type { OpenAgentsEngineOptions } from "../../engine/engineTypes.ts"
 import { makeDesktopPluginRuntimeLayer } from "./desktopPluginRuntime.ts"
@@ -273,13 +277,16 @@ export function buildDesktopCloudAndDelegatesPlugins(
           .map(([k]) => k)
       : []
 
-  const mergedEnabledPlugins = [...ledgerEnabled, ...explicitEnabledArr]
+  const mergedEnabledPlugins = [...ledgerEnabled, ...explicitEnabledArr].map(
+    normalizeCloudSyncPluginId
+  )
   const mergedDisabledPlugins = [
     ...ledgerDisabled,
     ...envDisabled,
     ...explicitDisabledFromRecord,
     ...(options.disabledPlugins ?? [])
-  ]
+  ].map(normalizeCloudSyncPluginId)
+  const isCloudSyncDisabled = mergedDisabledPlugins.some(isCloudSyncPluginId)
   const effectiveDisableAllDefaults = options.disableAllDefaults === true || ledgerDisableAll
   const effectiveBareModel = options.bareModel === true || envBareModel
 
@@ -454,11 +461,17 @@ export function buildDesktopCloudAndDelegatesPlugins(
       ? [options.coworkVmPlugin]
       : []),
     harnessPlugin,
-    createConvexSyncPlugin({
-      resolveConversationId: options.resolveConversationId,
-      ...(options.onStreamDelta !== undefined ? { onStreamDelta: options.onStreamDelta } : {}),
-      ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
-    }),
+    ...(isCloudSyncDisabled
+      ? []
+      : [
+          createCloudSyncPlugin({
+            resolveConversationId: options.resolveConversationId,
+            ...(options.onStreamDelta !== undefined ? { onStreamDelta: options.onStreamDelta } : {}),
+            ...(options.onTurnComplete !== undefined
+              ? { onTurnComplete: options.onTurnComplete }
+              : {})
+          })
+        ]),
     ...(activeCorePluginIds.has(CORE_PLUGIN_IDS.web) ? [createWebSearchPlugin()] : []),
     ...(isBareModelActive ? [] : (options.extraPlugins ?? []))
   ]

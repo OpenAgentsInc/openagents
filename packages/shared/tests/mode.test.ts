@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
 import {
   admitModeCapability,
@@ -12,6 +13,10 @@ import {
   type ModeCapability,
   type SyncScopeKind
 } from "../src/mode.ts"
+import {
+  evaluateModeEgress,
+  OpenAgentsModeEgressActionSchema
+} from "../src/openagents-mode.ts"
 
 describe("Two-Track Local vs. Pro mode parity (@openagentsinc/shared/mode.ts)", () => {
   it("enforces fail-closed Local, BYO, and Pro capability admission matching mode-authority.coax", () => {
@@ -179,7 +184,15 @@ describe("Two-Track Local vs. Pro mode parity (@openagentsinc/shared/mode.ts)", 
     expect(computeAudioCostUsdMicros(-1, 6_000)).toBe(-1)
   })
 
-  it("enforces fail-closed Convex sync egress and explicit consent-gated Local -> Pro promotion", () => {
+  it("enforces fail-closed cloud sync egress, canonical cloud_sync + legacy convex_sync alias parity, and consent-gated Local -> Pro promotion", () => {
+    const decodeEgressAction = Schema.decodeUnknownSync(OpenAgentsModeEgressActionSchema)
+    expect(decodeEgressAction("cloud_sync")).toBe("cloud_sync")
+    expect(decodeEgressAction("convex_sync")).toBe("convex_sync")
+    expect(evaluateModeEgress("local", "cloud_sync").allowed).toBe(false)
+    expect(evaluateModeEgress("cloud", "cloud_sync").allowed).toBe(true)
+    expect(evaluateModeEgress("local", "convex_sync").allowed).toBe(false)
+    expect(evaluateModeEgress("cloud", "convex_sync").allowed).toBe(true)
+
     const scopes: ReadonlyArray<SyncScopeKind> = [
       "conversation",
       "project",

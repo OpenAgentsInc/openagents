@@ -277,7 +277,7 @@ export class OpenAgentsEngine {
   }
 
   /**
-   * Reconciles Convex-synced cloud conversations into the local SQLite FTS5 search index
+   * Reconciles cloud-synced conversations into the local SQLite FTS5 search index
    * (`source: 'cloud'`), skipping unchanged `content_fingerprint` rows (#14256).
    */
   syncCloudConversationsToSearchIndex(

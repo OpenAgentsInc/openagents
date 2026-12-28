@@ -15,7 +15,10 @@ export const OPENAGENTS_MODE_STATE_SCHEMA_ID = "openagents.mode.state.v1" as con
 export const OpenAgentsModeSchema = Schema.Literals(["local", "cloud"])
 export type OpenAgentsMode = typeof OpenAgentsModeSchema.Type
 
+export const CANONICAL_CLOUD_SYNC_EGRESS_ACTION = "cloud_sync" as const
+
 export const OpenAgentsModeEgressActionSchema = Schema.Literals([
+  "cloud_sync",
   "convex_sync",
   "cloud_inference",
   "cloud_tools",
@@ -83,7 +86,7 @@ export interface ModeEgressDecision {
 
 /**
  * Pure TypeScript parity evaluator mirroring `#authority runtime/agent/mode-authority.coax`:
- *   - `oa_mode_allow_convex_sync(mode)`
+ *   - `oa_mode_allow_cloud_sync(mode)` (`"cloud_sync"`, plus backward-compatible persisted wire alias `"convex_sync"`)
  *   - `oa_mode_allow_cloud_inference(mode)`
  *   - `oa_mode_allow_cloud_tools(mode)`
  *   - `oa_mode_allow_workos_refresh(mode)`
@@ -116,6 +119,7 @@ export function evaluateModeEgress(
   }
 
   switch (action) {
+    case "cloud_sync":
     case "convex_sync":
     case "cloud_inference":
     case "cloud_tools":

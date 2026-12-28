@@ -159,10 +159,17 @@ export {
   type WrapProviderResponseTelemetryOptions
 } from "./providers/openAiCompatiblePlugin.ts"
 export {
-  createConvexSyncPlugin,
-  type ConvexSyncPluginOptions,
-  type ConvexTurnProjection
-} from "./convexSyncPlugin.ts"
+  CLOUD_SYNC_PLUGIN_ID,
+  CLOUD_SYNC_PLUGIN_LEGACY_IDS,
+  createCloudSyncPlugin,
+  createCloudSyncPlugin as createConvexSyncPlugin,
+  isCloudSyncPluginId,
+  normalizeCloudSyncPluginId,
+  type CloudSyncPluginOptions,
+  type CloudSyncPluginOptions as ConvexSyncPluginOptions,
+  type CloudTurnProjection,
+  type CloudTurnProjection as ConvexTurnProjection
+} from "./cloudSyncPlugin.ts"
 export {
   ACK_NOTIFICATION_ACCEPTED_TEXT,
   ACK_NOTIFICATION_REFUSAL_TEXT,

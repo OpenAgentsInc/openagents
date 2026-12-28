@@ -532,7 +532,7 @@ export class PersistentAgentFileStore {
   }
 
   /**
-   * Prepares files eligible for off-device Convex/cloud sync, fail-closed blocking any file
+   * Prepares files eligible for off-device cloud sync, fail-closed blocking any file
    * flagged by `detectSecretInMemoryText` (re-scanning live disk contents as defense-in-depth).
    */
   prepareCloudSyncBatch(): CloudSyncPreparationResult {

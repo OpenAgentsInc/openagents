@@ -1,8 +1,10 @@
 import * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
 import {
+  CANONICAL_CLOUD_SYNC_EGRESS_ACTION,
   DEFAULT_LOCAL_OPENAGENTS_MODE_STATE,
   OPENAGENTS_MODE_STATE_SCHEMA_ID,
+  OpenAgentsModeEgressActionSchema,
   OpenAgentsModeSchema,
   OpenAgentsModeStateSchema,
   evaluateModeEgress,
@@ -19,6 +21,12 @@ describe("openagents-mode (#14601 U1)", () => {
     expect(decodeMode("cloud")).toBe("cloud")
     expect(() => decodeMode("pro")).toThrow()
     expect(() => decodeMode("")).toThrow()
+
+    const decodeAction = Schema.decodeUnknownSync(OpenAgentsModeEgressActionSchema)
+    expect(CANONICAL_CLOUD_SYNC_EGRESS_ACTION).toBe("cloud_sync")
+    expect(decodeAction("cloud_sync")).toBe("cloud_sync")
+    expect(decodeAction("convex_sync")).toBe("convex_sync")
+    expect(() => decodeAction("invalid_sync")).toThrow()
 
     const decodeState = Schema.decodeUnknownSync(OpenAgentsModeStateSchema)
     const parsed = decodeState(DEFAULT_LOCAL_OPENAGENTS_MODE_STATE)
@@ -46,7 +54,9 @@ describe("openagents-mode (#14601 U1)", () => {
 
   it("mirrors #authority mode-authority.coax egress predicates exhaustively", () => {
     // Cloud-only actions unconditionally denied in Local and allowed in Cloud
+    // ("cloud_sync" canonical + "convex_sync" backward-compatible persisted wire alias)
     for (const action of [
+      "cloud_sync",
       "convex_sync",
       "cloud_inference",
       "cloud_tools",
@@ -57,6 +67,12 @@ describe("openagents-mode (#14601 U1)", () => {
       expect(evaluateModeEgress("cloud", action, { offlineForced: true }).allowed).toBe(false)
       expect(evaluateModeEgress("unknown", action).allowed).toBe(false)
     }
+    expect(evaluateModeEgress("cloud", "cloud_sync").reason).toBe(
+      evaluateModeEgress("cloud", "convex_sync").reason
+    )
+    expect(evaluateModeEgress("local", "cloud_sync").reason).toBe(
+      evaluateModeEgress("local", "convex_sync").reason
+    )
 
     // Relay dial: Cloud OR Local with explicitUserP2p
     expect(evaluateModeEgress("local", "relay_dial").allowed).toBe(false)
