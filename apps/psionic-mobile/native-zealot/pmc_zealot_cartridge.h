@@ -816,10 +816,10 @@ static void pmc_zg_eval_cartridge_json(
         toks[T] = 32737; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* [SEP] */
         state_len = T;
     } else {
-        /* cls_3class (`route`, `verify`) */
+        /* cls_3class (`route`, `exec-route`, `verify`): [CLS] (pos 0) + <|q:route|> (32752) / <|q:watchdog|> (32754) (pos 1) */
         toks[T] = 32736; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* [CLS] */
         int32_t q_tok = strstr(cart->id, "route") ? 32752 : 32754;
-        toks[T] = q_tok; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++;
+        toks[T] = q_tok; docs[T] = 1; cnds[T] = 0; pos[T] = T; T++; /* <|q:route|> / <|q:watchdog|> */
         slot_pos[n_slots++] = 0;
         if (query_buf && query_len > 0) {
             int n = zg_bpe_encode_spans(m, query_buf, query_len, toks + T, NULL, NULL, 512);
