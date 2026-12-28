@@ -1,0 +1,932 @@
+// Workstreams 7/8/9 (#15160): Pure-Coax `#authority` Desktop Extensions Kernel
+// Modeled on OpenCode Desktop (`anomalyco/opencode` × `anomalyco/rune`) `OPC-44`,
+// `OPC-46`, `OPC-47`, `OPC-48`, and `OPC-49`:
+//
+//   1. Capability-Gated Plugin Shader Quotas (`OPC-46`):
+//      64 KiB WGSL cap, 128 B entry name cap, 16 shaders / 64 uniform blocks /
+//      16 window effects per plugin, strict relative `.wgsl` path confinement,
+//      and NaN/±Inf `V4` uniform sanitization.
+//   2. Zero-Copy Out-of-Process Sidecar Surface Pool (`OPC-47`, `OPC-48`):
+//      `IOSurface` / DX12 / pooled Linux Vulkan DMA-BUF slot FSM enforcing
+//      `HostMsg::FrameRead` recycling fences before slot reuse, device-epoch
+//      invalidation, CPU fallback mode selection, and `libvulkan.so.1` hardware
+//      ICD verification (rejecting lavapipe / llvmpipe / SwiftShader).
+//   3. Pixel-Free 60s `Rewind` Motion Ring (`OPC-49`):
+//      Circular, zero-alloc, pixel-free element rect + opacity motion ring with
+//      deterministic 64-bit FNV-1a rolling digest.
+//   4. Stack-Only `<= 8`-Leaf Disjoint Layer Folding (`OPC-44`):
+//      Inline stack folding predicate for `1..=8` pairwise-disjoint leaf rects
+//      inflated by a `1.0 px` AA apron (zero transient offscreen target).
+//
+// Hard Rules:
+//   - `#authority;` single-source verification.
+//   - E0707: Zero `bool` fields in `@repr(C)` structs; zero implicit padding holes.
+//   - `#budget(heap_allocs = 0)` on all hot paths.
+
+#load "@coax/gpu/shader.coax";
+#authority;
+
+// ============================================================================
+// 1. Capability-Gated Plugin Shader Quotas (`OPC-46`)
+// ============================================================================
+
+PLUGIN_MAX_WGSL_BYTES     :: 65536;
+PLUGIN_MAX_ENTRY_LEN      :: 128;
+PLUGIN_MAX_SHADERS        :: 16;
+PLUGIN_MAX_UNIFORMS       :: 64;
+PLUGIN_MAX_WINDOW_EFFECTS :: 16;
+
+PLUGIN_ADMIT_OK            :: 0;
+PLUGIN_ADMIT_NO_CAPABILITY :: 1;
+PLUGIN_ADMIT_BAD_PATH      :: 2;
+PLUGIN_ADMIT_TOO_LARGE     :: 3;
+PLUGIN_ADMIT_BAD_ENTRY     :: 4;
+PLUGIN_ADMIT_QUOTA_FULL    :: 5;
+
+// 24 B exact (6 x u32, zero padding holes, zero bool fields)
+PluginShaderQuotaState :: struct {
+  has_capability: u32;
+  shader_count: u32;
+  uniform_count: u32;
+  window_effect_count: u32;
+  rejected_count: u32;
+  pad0: u32;
+}
+
+desktop_ext_is_finite_f32 :: (x: f32) -> bool #pure #budget(heap_allocs = 0) {
+  return (x - x) == 0.0;
+}
+
+desktop_ext_sanitize_f32 :: (x: f32) -> f32 #pure #budget(heap_allocs = 0) {
+  return ifx desktop_ext_is_finite_f32(x) then x else 0.0;
+}
+
+// Enforces relative `.wgsl` shader path confinement:
+//   - Requires at least 1 stem byte before `.wgsl` (length >= 6)
+//   - Rejects leading `/` or `\`
+//   - Rejects any `..` traversal sequence
+//   - Rejects embedded NUL (`0`) bytes
+//   - Requires strict lowercase `.wgsl` suffix
+plugin_shader_path_allowed :: (path: [] const u8) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  n := path.count;
+  if n <= 5 {
+    return 0;
+  }
+  if path[0] == '/' || path[0] == '\\' {
+    return 0;
+  }
+  if path[n - 5] != '.' || path[n - 4] != 'w' || path[n - 3] != 'g' || path[n - 2] != 's' || path[n - 1] != 'l' {
+    return 0;
+  }
+  for i: 0..<n - 5 {
+    b := path[i];
+    if b == 0 {
+      return 0;
+    }
+    if b == '.' && path[i + 1] == '.' {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Admits a plugin WGSL shader registration under strict capability and quota gates.
+// Returns: 0=OK, 1=NO_CAPABILITY, 2=BAD_PATH, 3=TOO_LARGE, 4=BAD_ENTRY, 5=QUOTA_FULL.
+plugin_shader_admit :: (
+  st: [] PluginShaderQuotaState,
+  wgsl_bytes: u32,
+  entry_len: u32,
+  path: [] const u8
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count == 0 {
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if st[0].has_capability == 0 {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if plugin_shader_path_allowed(path) == 0 {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_BAD_PATH;
+  }
+  if wgsl_bytes > PLUGIN_MAX_WGSL_BYTES {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_TOO_LARGE;
+  }
+  if entry_len == 0 || entry_len > PLUGIN_MAX_ENTRY_LEN {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_BAD_ENTRY;
+  }
+  if st[0].shader_count >= PLUGIN_MAX_SHADERS {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_QUOTA_FULL;
+  }
+  st[0].shader_count = st[0].shader_count + 1;
+  return PLUGIN_ADMIT_OK;
+}
+
+// Admits a live `V4` uniform block against `PLUGIN_MAX_UNIFORMS`.
+plugin_uniform_admit :: (st: [] PluginShaderQuotaState) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count == 0 {
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if st[0].has_capability == 0 {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if st[0].uniform_count >= PLUGIN_MAX_UNIFORMS {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_QUOTA_FULL;
+  }
+  st[0].uniform_count = st[0].uniform_count + 1;
+  return PLUGIN_ADMIT_OK;
+}
+
+// Admits a window-level shader effect against `PLUGIN_MAX_WINDOW_EFFECTS`.
+plugin_window_effect_admit :: (st: [] PluginShaderQuotaState) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count == 0 {
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if st[0].has_capability == 0 {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_NO_CAPABILITY;
+  }
+  if st[0].window_effect_count >= PLUGIN_MAX_WINDOW_EFFECTS {
+    st[0].rejected_count = st[0].rejected_count + 1;
+    return PLUGIN_ADMIT_QUOTA_FULL;
+  }
+  st[0].window_effect_count = st[0].window_effect_count + 1;
+  return PLUGIN_ADMIT_OK;
+}
+
+// Replaces any NaN / +Inf / -Inf lane of a live plugin uniform `V4` with `0.0`.
+plugin_uniform_sanitize :: (u: V4) -> V4 #pure #budget(heap_allocs = 0) {
+  return v4(
+    desktop_ext_sanitize_f32(u.x),
+    desktop_ext_sanitize_f32(u.y),
+    desktop_ext_sanitize_f32(u.z),
+    desktop_ext_sanitize_f32(u.w)
+  );
+}
+
+// ============================================================================
+// 2. Zero-Copy Out-of-Process Sidecar Surface Pool (`OPC-47`, `OPC-48`)
+// ============================================================================
+
+SIDECAR_MODE_NATIVE        :: 0;
+SIDECAR_MODE_UNSETTLED_CPU :: 1;
+SIDECAR_MODE_SETTLED_CPU   :: 2;
+
+SIDECAR_SLOT_FREE                :: 0;
+SIDECAR_SLOT_PENDING_IMPORT      :: 1;
+SIDECAR_SLOT_IN_USE_GPU          :: 2;
+SIDECAR_SLOT_AWAITING_FRAME_READ :: 3;
+
+// 16 B exact (4 x u32, zero padding holes, zero bool fields)
+SidecarSlot :: struct {
+  state: u32;
+  device_epoch: u32;
+  generation: u32;
+  pad0: u32;
+}
+
+// Selects active sidecar presentation mode (`NATIVE`, `UNSETTLED_CPU`, `SETTLED_CPU`).
+sidecar_select_mode :: (has_native_surface: u32, cpu_settled: u32) -> u32 #pure #budget(heap_allocs = 0) {
+  if has_native_surface != 0 {
+    return SIDECAR_MODE_NATIVE;
+  }
+  if cpu_settled != 0 {
+    return SIDECAR_MODE_SETTLED_CPU;
+  }
+  return SIDECAR_MODE_UNSETTLED_CPU;
+}
+
+// Publishes a sidecar frame into a `FREE` slot (`FREE -> PENDING_IMPORT`).
+// Enforces that slots awaiting `HostMsg::FrameRead` or in GPU use cannot be reused.
+sidecar_slot_publish :: (
+  slots: [] SidecarSlot,
+  idx: u32,
+  device_epoch: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if device_epoch == 0 || cast(int)idx >= slots.count {
+    return 0;
+  }
+  i := cast(int)idx;
+  if slots[i].state != SIDECAR_SLOT_FREE {
+    return 0;
+  }
+  slots[i].state = SIDECAR_SLOT_PENDING_IMPORT;
+  slots[i].device_epoch = device_epoch;
+  slots[i].generation = slots[i].generation + 1;
+  slots[i].pad0 = 0;
+  return 1;
+}
+
+// Imports a `PENDING_IMPORT` slot onto the GPU iff its epoch matches `current_epoch`.
+// Any previously `IN_USE_GPU` slot transitions to `AWAITING_FRAME_READ` so the
+// sidecar cannot recycle its backing buffer before `HostMsg::FrameRead` fires.
+sidecar_slot_import :: (
+  slots: [] SidecarSlot,
+  idx: u32,
+  current_epoch: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if current_epoch == 0 || cast(int)idx >= slots.count {
+    return 0;
+  }
+  target := cast(int)idx;
+  if slots[target].state != SIDECAR_SLOT_PENDING_IMPORT || slots[target].device_epoch != current_epoch {
+    return 0;
+  }
+  for i: 0..<slots.count {
+    if slots[i].state == SIDECAR_SLOT_IN_USE_GPU {
+      slots[i].state = SIDECAR_SLOT_AWAITING_FRAME_READ;
+    }
+  }
+  slots[target].state = SIDECAR_SLOT_IN_USE_GPU;
+  return 1;
+}
+
+// Explicitly retires an `IN_USE_GPU` slot to `AWAITING_FRAME_READ` (e.g. mode drop or close).
+sidecar_slot_retire :: (
+  slots: [] SidecarSlot,
+  idx: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cast(int)idx >= slots.count {
+    return 0;
+  }
+  i := cast(int)idx;
+  if slots[i].state != SIDECAR_SLOT_IN_USE_GPU {
+    return 0;
+  }
+  slots[i].state = SIDECAR_SLOT_AWAITING_FRAME_READ;
+  return 1;
+}
+
+// Completes the `HostMsg::FrameRead` GPU recycling fence (`AWAITING_FRAME_READ -> FREE`).
+sidecar_slot_mark_frame_read :: (
+  slots: [] SidecarSlot,
+  idx: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cast(int)idx >= slots.count {
+    return 0;
+  }
+  i := cast(int)idx;
+  if slots[i].state != SIDECAR_SLOT_AWAITING_FRAME_READ {
+    return 0;
+  }
+  slots[i].state = SIDECAR_SLOT_FREE;
+  return 1;
+}
+
+// Invalidates all stale-epoch active slots after GPU device loss/replacement,
+// returning them to `FREE` at `new_epoch`. Returns the count of invalidated active slots.
+sidecar_invalidate_device :: (
+  slots: [] SidecarSlot,
+  new_epoch: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  invalidated: u32 = 0;
+  for i: 0..<slots.count {
+    if slots[i].state != SIDECAR_SLOT_FREE && slots[i].device_epoch != new_epoch {
+      slots[i].state = SIDECAR_SLOT_FREE;
+      slots[i].device_epoch = new_epoch;
+      slots[i].generation = slots[i].generation + 1;
+      invalidated = invalidated + 1;
+    } else if slots[i].state == SIDECAR_SLOT_FREE {
+      slots[i].device_epoch = new_epoch;
+    }
+  }
+  return invalidated;
+}
+
+// Verifies a probed Linux `libvulkan.so.1` ICD is a real hardware GPU, rejecting
+// software Vulkan ICDs (lavapipe, llvmpipe, SwiftShader) and missing devices.
+sidecar_vulkan_icd_is_hardware :: (
+  is_lavapipe: u32,
+  is_llvmpipe: u32,
+  is_swiftshader: u32,
+  has_device: u32
+) -> u32 #pure #budget(heap_allocs = 0) {
+  if has_device == 0 || is_lavapipe != 0 || is_llvmpipe != 0 || is_swiftshader != 0 {
+    return 0;
+  }
+  return 1;
+}
+
+// ============================================================================
+// 3. Pixel-Free 60s `Rewind` Motion Ring (`OPC-49`)
+// ============================================================================
+
+REWIND_FNV_OFFSET_LO :: cast(u32)0x811C9DC5;
+REWIND_FNV_OFFSET_HI :: cast(u32)0x9E3779B9;
+REWIND_FNV_PRIME     :: cast(u32)0x01000193;
+
+// 32 B exact (4 x u32 + V4 = 16 + 16 = 32 B, zero padding holes, zero bool fields)
+RewindSample :: struct {
+  frame_seq: u32;
+  element_id: u32;
+  opacity_u16_and_flags: u32;
+  pad0: u32;
+  rect: V4;
+}
+
+// 24 B exact (6 x u32, zero padding holes, zero bool fields)
+RewindRingHeader :: struct {
+  head: u32;
+  count: u32;
+  cap: u32;
+  dropped: u32;
+  digest_lo: u32;
+  digest_hi: u32;
+}
+
+// Initializes a pixel-free `RewindRingHeader` with capacity `cap`.
+rewind_ring_init :: (
+  hdr: [] RewindRingHeader,
+  cap: u32
+) -> u32 #effects(writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count == 0 || cap == 0 {
+    return 0;
+  }
+  hdr[0] = RewindRingHeader.{
+    head = 0,
+    count = 0,
+    cap = cap,
+    dropped = 0,
+    digest_lo = REWIND_FNV_OFFSET_LO,
+    digest_hi = REWIND_FNV_OFFSET_HI
+  };
+  return 1;
+}
+
+// Pushes a pixel-free `RewindSample` into the circular ring, overwriting the
+// oldest entry when full and updating the deterministic 64-bit motion digest.
+rewind_ring_push :: (
+  hdr: [] RewindRingHeader,
+  ring: [] RewindSample,
+  sample: RewindSample
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if hdr.count == 0 {
+    return 0;
+  }
+  cap := hdr[0].cap;
+  if cap == 0 || cast(int)cap > ring.count {
+    return 0;
+  }
+  write_idx := hdr[0].head % cap;
+  ring[cast(int)write_idx] = sample;
+  next_head := write_idx + 1;
+  hdr[0].head = ifx next_head == cap then 0 else next_head;
+
+  if hdr[0].count < cap {
+    hdr[0].count = hdr[0].count + 1;
+  } else {
+    hdr[0].dropped = hdr[0].dropped + 1;
+  }
+
+  lo := hdr[0].digest_lo;
+  hi := hdr[0].digest_hi;
+  lo = mul_wrap(lo ^ sample.frame_seq, REWIND_FNV_PRIME);
+  lo = mul_wrap(lo ^ sample.element_id, REWIND_FNV_PRIME);
+  lo = mul_wrap(lo ^ sample.opacity_u16_and_flags, REWIND_FNV_PRIME);
+  hi = mul_wrap(hi ^ f32_bits(sample.rect.x), REWIND_FNV_PRIME);
+  hi = mul_wrap(hi ^ f32_bits(sample.rect.y), REWIND_FNV_PRIME);
+  hi = mul_wrap(hi ^ f32_bits(sample.rect.z), REWIND_FNV_PRIME);
+  hi = mul_wrap(hi ^ f32_bits(sample.rect.w), REWIND_FNV_PRIME);
+  lo = lo ^ (hi >> 16);
+  hi = hi ^ (lo >> 16);
+  hdr[0].digest_lo = lo;
+  hdr[0].digest_hi = hi;
+  return 1;
+}
+
+// Reads the sample at `age_from_latest` (`0` = newest, `count - 1` = oldest).
+// Returns zeroed `RewindSample.{}` when empty, corrupted, or out of range.
+rewind_ring_get_age :: (
+  hdr: RewindRingHeader,
+  ring: [] const RewindSample,
+  age_from_latest: u32
+) -> RewindSample #effects(reads, traps) #budget(heap_allocs = 0) {
+  cap := hdr.cap;
+  if cast(int)cap > ring.count || hdr.count > cap || age_from_latest >= hdr.count {
+    return RewindSample.{};
+  }
+  h := hdr.head % cap;
+  slot := (h + (cap - 1 - age_from_latest)) % cap;
+  return ring[cast(int)slot];
+}
+
+// ============================================================================
+// 4. Stack-Only `<= 8`-Leaf Disjoint Layer Folding (`OPC-44`)
+// ============================================================================
+
+MAX_DISJOINT_FOLD_PRIMITIVES :: 8;
+DISJOINT_AA_APRON_PX         :: 1.0;
+
+disjoint_rect_valid :: (r: V4) -> bool #pure #budget(heap_allocs = 0) {
+  return desktop_ext_is_finite_f32(r.x)
+    && desktop_ext_is_finite_f32(r.y)
+    && desktop_ext_is_finite_f32(r.z)
+    && desktop_ext_is_finite_f32(r.w)
+    && r.z >= 0.0
+    && r.w >= 0.0;
+}
+
+disjoint_rects_overlap_with_apron :: (a: V4, b: V4, apron: f32) -> bool #pure #budget(heap_allocs = 0) {
+  ax0 := a.x - apron;
+  ay0 := a.y - apron;
+  ax1 := a.x + a.z + apron;
+  ay1 := a.y + a.w + apron;
+
+  bx0 := b.x - apron;
+  by0 := b.y - apron;
+  bx1 := b.x + b.z + apron;
+  by1 := b.y + b.w + apron;
+
+  return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+}
+
+// Returns `1` iff `1 <= rects.count <= 8`, all rects are finite with non-negative
+// extents, and no two rects overlap when inflated by `DISJOINT_AA_APRON_PX` (1.0 px).
+disjoint_layer_can_fold :: (rects: [] const V4) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if rects.count < 1 || rects.count > MAX_DISJOINT_FOLD_PRIMITIVES {
+    return 0;
+  }
+  for i: 0..<rects.count {
+    if !disjoint_rect_valid(rects[i]) {
+      return 0;
+    }
+    for j: 0..<i {
+      if disjoint_rects_overlap_with_apron(rects[j], rects[i], DISJOINT_AA_APRON_PX) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+// ============================================================================
+// Verification Suite (`#test` & `#forall` — 0 Surviving Mutants Target)
+// ============================================================================
+
+#test "ABI struct byte sizes and subsystem constants match contract exactly" #budget(heap_allocs = 0) {
+  #assert size_of(PluginShaderQuotaState) == 24;
+  #assert size_of(SidecarSlot) == 16;
+  #assert size_of(RewindSample) == 32;
+  #assert size_of(RewindRingHeader) == 24;
+
+  #assert PLUGIN_MAX_WGSL_BYTES == 65536;
+  #assert PLUGIN_MAX_ENTRY_LEN == 128;
+  #assert PLUGIN_MAX_SHADERS == 16;
+  #assert PLUGIN_MAX_UNIFORMS == 64;
+  #assert PLUGIN_MAX_WINDOW_EFFECTS == 16;
+
+  #assert PLUGIN_ADMIT_OK == 0;
+  #assert PLUGIN_ADMIT_NO_CAPABILITY == 1;
+  #assert PLUGIN_ADMIT_BAD_PATH == 2;
+  #assert PLUGIN_ADMIT_TOO_LARGE == 3;
+  #assert PLUGIN_ADMIT_BAD_ENTRY == 4;
+  #assert PLUGIN_ADMIT_QUOTA_FULL == 5;
+
+  #assert SIDECAR_MODE_NATIVE == 0;
+  #assert SIDECAR_MODE_UNSETTLED_CPU == 1;
+  #assert SIDECAR_MODE_SETTLED_CPU == 2;
+
+  #assert SIDECAR_SLOT_FREE == 0;
+  #assert SIDECAR_SLOT_PENDING_IMPORT == 1;
+  #assert SIDECAR_SLOT_IN_USE_GPU == 2;
+  #assert SIDECAR_SLOT_AWAITING_FRAME_READ == 3;
+
+  #assert MAX_DISJOINT_FOLD_PRIMITIVES == 8;
+  #assert DISJOINT_AA_APRON_PX == 1.0;
+}
+
+#test "plugin_shader_path_allowed enforces relative .wgsl confinement and rejects traversal, NUL, and bad suffixes" #budget(heap_allocs = 0) {
+  // Valid minimal and nested relative paths
+  p_min := [6]u8.['a', '.', 'w', 'g', 's', 'l'];
+  p_sub := [18]u8.['s', 'h', 'a', 'd', 'e', 'r', 's', '/', 'g', 'l', 'o', 'w', '1', '.', 'w', 'g', 's', 'l'];
+  p_dot := [9]u8.['.', 'a', '/', 'b', '.', 'w', 'g', 's', 'l'];
+  #assert plugin_shader_path_allowed(p_min[..]) == 1;
+  #assert plugin_shader_path_allowed(p_sub[..]) == 1;
+  #assert plugin_shader_path_allowed(p_dot[..]) == 1;
+
+  // Empty and too-short paths (including bare ".wgsl" of length 5)
+  p_bare := [5]u8.['.', 'w', 'g', 's', 'l'];
+  p_short := [4]u8.['w', 'g', 's', 'l'];
+  #assert plugin_shader_path_allowed(p_bare[0..<0]) == 0;
+  #assert plugin_shader_path_allowed(p_short[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bare[..]) == 0;
+
+  // Leading '/' or '\'
+  p_slash := [7]u8.['/', 'a', '.', 'w', 'g', 's', 'l'];
+  p_bslash := [7]u8.['\\', 'a', '.', 'w', 'g', 's', 'l'];
+  #assert plugin_shader_path_allowed(p_slash[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bslash[..]) == 0;
+
+  // Strict lowercase `.wgsl` suffix (every single byte tested)
+  p_bad0 := [6]u8.['a', '_', 'w', 'g', 's', 'l'];
+  p_bad1 := [6]u8.['a', '.', 'x', 'g', 's', 'l'];
+  p_bad2 := [6]u8.['a', '.', 'w', 'x', 's', 'l'];
+  p_bad3 := [6]u8.['a', '.', 'w', 'g', 'x', 'l'];
+  p_bad4 := [6]u8.['a', '.', 'w', 'g', 's', 'x'];
+  p_upper := [6]u8.['a', '.', 'W', 'G', 'S', 'L'];
+  #assert plugin_shader_path_allowed(p_bad0[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bad1[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bad2[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bad3[..]) == 0;
+  #assert plugin_shader_path_allowed(p_bad4[..]) == 0;
+  #assert plugin_shader_path_allowed(p_upper[..]) == 0;
+
+  // Traversal `..` at start, middle, and right before `.wgsl`
+  p_tr0 := [9]u8.['.', '.', '/', 'a', '.', 'w', 'g', 's', 'l'];
+  p_tr1 := [11]u8.['a', '/', '.', '.', '/', 'b', '.', 'w', 'g', 's', 'l'];
+  p_tr2 := [7]u8.['a', '.', '.', 'w', 'g', 's', 'l'];
+  #assert plugin_shader_path_allowed(p_tr0[..]) == 0;
+  #assert plugin_shader_path_allowed(p_tr1[..]) == 0;
+  #assert plugin_shader_path_allowed(p_tr2[..]) == 0;
+
+  // Embedded NUL byte at index 0 and at last stem byte
+  p_nul0 := [7]u8.[0, 'a', '.', 'w', 'g', 's', 'l'];
+  p_nul1 := [7]u8.['a', 0, '.', 'w', 'g', 's', 'l'];
+  #assert plugin_shader_path_allowed(p_nul0[..]) == 0;
+  #assert plugin_shader_path_allowed(p_nul1[..]) == 0;
+}
+
+#test "plugin_shader_admit, uniform/effect quotas, and plugin_uniform_sanitize enforce OPC-46 limits" #budget(heap_allocs = 0) {
+  p_ok := [6]u8.['a', '.', 'w', 'g', 's', 'l'];
+  p_bad := [7]u8.['/', 'a', '.', 'w', 'g', 's', 'l'];
+
+  st: [1]PluginShaderQuotaState;
+
+  // Empty slice guards
+  #assert plugin_shader_admit(st[0..<0], 64, 4, p_ok[..]) == PLUGIN_ADMIT_NO_CAPABILITY;
+  #assert plugin_uniform_admit(st[0..<0]) == PLUGIN_ADMIT_NO_CAPABILITY;
+  #assert plugin_window_effect_admit(st[0..<0]) == PLUGIN_ADMIT_NO_CAPABILITY;
+
+  // No capability rejects all three admission gates and increments rejected_count
+  #assert plugin_shader_admit(st[..], 64, 4, p_ok[..]) == PLUGIN_ADMIT_NO_CAPABILITY;
+  #assert plugin_uniform_admit(st[..]) == PLUGIN_ADMIT_NO_CAPABILITY;
+  #assert plugin_window_effect_admit(st[..]) == PLUGIN_ADMIT_NO_CAPABILITY;
+  #assert st[0].rejected_count == 3;
+  #assert st[0].shader_count == 0;
+
+  // Grant capability and test each validation gate + boundary
+  st[0].has_capability = 1;
+  #assert plugin_shader_admit(st[..], 64, 4, p_bad[..]) == PLUGIN_ADMIT_BAD_PATH;
+  #assert st[0].rejected_count == 4;
+
+  #assert plugin_shader_admit(st[..], PLUGIN_MAX_WGSL_BYTES + 1, 4, p_ok[..]) == PLUGIN_ADMIT_TOO_LARGE;
+  #assert st[0].rejected_count == 5;
+
+  #assert plugin_shader_admit(st[..], 64, 0, p_ok[..]) == PLUGIN_ADMIT_BAD_ENTRY;
+  #assert st[0].rejected_count == 6;
+
+  #assert plugin_shader_admit(st[..], 64, PLUGIN_MAX_ENTRY_LEN + 1, p_ok[..]) == PLUGIN_ADMIT_BAD_ENTRY;
+  #assert st[0].rejected_count == 7;
+
+  // Exact upper bounds succeed (65536 bytes, 128 entry len)
+  #assert plugin_shader_admit(st[..], PLUGIN_MAX_WGSL_BYTES, PLUGIN_MAX_ENTRY_LEN, p_ok[..]) == PLUGIN_ADMIT_OK;
+  #assert st[0].shader_count == 1;
+
+  // Fill remaining 15 shader slots up to 16, then 17th fails with QUOTA_FULL
+  for i: 1..<PLUGIN_MAX_SHADERS {
+    #assert plugin_shader_admit(st[..], 128, 8, p_ok[..]) == PLUGIN_ADMIT_OK;
+    #assert st[0].shader_count == cast(u32)(i + 1);
+  }
+  #assert plugin_shader_admit(st[..], 128, 8, p_ok[..]) == PLUGIN_ADMIT_QUOTA_FULL;
+  #assert st[0].shader_count == PLUGIN_MAX_SHADERS;
+  #assert st[0].rejected_count == 8;
+
+  // Fill all 64 uniform blocks, then 65th fails
+  for i: 0..<PLUGIN_MAX_UNIFORMS {
+    #assert plugin_uniform_admit(st[..]) == PLUGIN_ADMIT_OK;
+    #assert st[0].uniform_count == cast(u32)(i + 1);
+  }
+  #assert plugin_uniform_admit(st[..]) == PLUGIN_ADMIT_QUOTA_FULL;
+  #assert st[0].uniform_count == PLUGIN_MAX_UNIFORMS;
+  #assert st[0].rejected_count == 9;
+
+  // Fill all 16 window effects, then 17th fails
+  for i: 0..<PLUGIN_MAX_WINDOW_EFFECTS {
+    #assert plugin_window_effect_admit(st[..]) == PLUGIN_ADMIT_OK;
+    #assert st[0].window_effect_count == cast(u32)(i + 1);
+  }
+  #assert plugin_window_effect_admit(st[..]) == PLUGIN_ADMIT_QUOTA_FULL;
+  #assert st[0].window_effect_count == PLUGIN_MAX_WINDOW_EFFECTS;
+  #assert st[0].rejected_count == 10;
+
+  // Uniform sanitization replaces NaN / +Inf / -Inf with 0.0 and preserves finite lanes
+  nan_f: f32 = 0.0 / 0.0;
+  inf_f: f32 = 1.0 / 0.0;
+  ninf_f: f32 = -1.0 / 0.0;
+
+  s_fin := plugin_uniform_sanitize(v4(1.5, -2.25, 0.0, 42.0));
+  #assert s_fin.x == 1.5 && s_fin.y == -2.25 && s_fin.z == 0.0 && s_fin.w == 42.0;
+
+  s_bad := plugin_uniform_sanitize(v4(nan_f, inf_f, ninf_f, -7.5));
+  #assert s_bad.x == 0.0 && s_bad.y == 0.0 && s_bad.z == 0.0 && s_bad.w == -7.5;
+
+  s_bad2 := plugin_uniform_sanitize(v4(3.0, nan_f, 4.0, inf_f));
+  #assert s_bad2.x == 3.0 && s_bad2.y == 0.0 && s_bad2.z == 4.0 && s_bad2.w == 0.0;
+}
+
+#test "sidecar surface pool enforces FrameRead recycling fence, epoch invalidation, mode selection, and Vulkan ICD probe" #budget(heap_allocs = 0) {
+  slots: [3]SidecarSlot;
+
+  // Bounds & epoch==0 guards
+  #assert sidecar_slot_publish(slots[..], 3, 1) == 0;
+  #assert sidecar_slot_publish(slots[..], 0, 0) == 0;
+  #assert sidecar_slot_import(slots[..], 3, 1) == 0;
+  #assert sidecar_slot_import(slots[..], 0, 0) == 0;
+  #assert sidecar_slot_import(slots[..], 0, 1) == 0; // still FREE
+  #assert sidecar_slot_retire(slots[..], 3) == 0;
+  #assert sidecar_slot_retire(slots[..], 0) == 0; // still FREE
+  #assert sidecar_slot_mark_frame_read(slots[..], 3) == 0;
+  #assert sidecar_slot_mark_frame_read(slots[..], 0) == 0; // still FREE
+
+  // Publish slot 0 on epoch 1 -> PENDING_IMPORT
+  slots[0].pad0 = 99;
+  #assert sidecar_slot_publish(slots[..], 0, 1) == 1;
+  #assert slots[0].state == SIDECAR_SLOT_PENDING_IMPORT;
+  #assert slots[0].device_epoch == 1;
+  #assert slots[0].generation == 1;
+  #assert slots[0].pad0 == 0;
+
+  // Cannot re-publish PENDING_IMPORT or mark FrameRead before import/retire
+  #assert sidecar_slot_publish(slots[..], 0, 1) == 0;
+  #assert sidecar_slot_mark_frame_read(slots[..], 0) == 0;
+
+  // Stale/wrong epoch import is rejected
+  #assert sidecar_slot_import(slots[..], 0, 2) == 0;
+  #assert slots[0].state == SIDECAR_SLOT_PENDING_IMPORT;
+
+  // Matching epoch import succeeds -> IN_USE_GPU
+  #assert sidecar_slot_import(slots[..], 0, 1) == 1;
+  #assert slots[0].state == SIDECAR_SLOT_IN_USE_GPU;
+  #assert sidecar_slot_publish(slots[..], 0, 1) == 0;
+  #assert sidecar_slot_mark_frame_read(slots[..], 0) == 0;
+
+  // Publish & import slot 1 on epoch 1 -> slot 0 transitions to AWAITING_FRAME_READ
+  #assert sidecar_slot_publish(slots[..], 1, 1) == 1;
+  #assert sidecar_slot_import(slots[..], 1, 1) == 1;
+  #assert slots[0].state == SIDECAR_SLOT_AWAITING_FRAME_READ;
+  #assert slots[1].state == SIDECAR_SLOT_IN_USE_GPU;
+
+  // Slot 0 CANNOT be reused until HostMsg::FrameRead releases the fence!
+  #assert sidecar_slot_publish(slots[..], 0, 1) == 0;
+  #assert sidecar_slot_mark_frame_read(slots[..], 0) == 1;
+  #assert slots[0].state == SIDECAR_SLOT_FREE;
+
+  // Now slot 0 can be reused cleanly with incremented generation
+  #assert sidecar_slot_publish(slots[..], 0, 1) == 1;
+  #assert slots[0].generation == 2;
+  #assert slots[0].state == SIDECAR_SLOT_PENDING_IMPORT;
+
+  // Explicit retire of IN_USE_GPU slot 1 -> AWAITING_FRAME_READ -> mark_frame_read -> FREE
+  #assert sidecar_slot_retire(slots[..], 1) == 1;
+  #assert slots[1].state == SIDECAR_SLOT_AWAITING_FRAME_READ;
+  #assert sidecar_slot_publish(slots[..], 1, 1) == 0;
+
+  // Device loss invalidation (epoch 1 -> epoch 2) resets all stale active slots (0: PENDING, 1: AWAITING)
+  // and updates FREE slot 2's epoch without bumping FREE slot's generation.
+  inv := sidecar_invalidate_device(slots[..], 2);
+  #assert inv == 2;
+  #assert slots[0].state == SIDECAR_SLOT_FREE && slots[0].device_epoch == 2 && slots[0].generation == 3;
+  #assert slots[1].state == SIDECAR_SLOT_FREE && slots[1].device_epoch == 2 && slots[1].generation == 2;
+  #assert slots[2].state == SIDECAR_SLOT_FREE && slots[2].device_epoch == 2 && slots[2].generation == 0;
+
+  // Re-running invalidation at the same epoch with active epoch-2 slot invalidates 0 slots
+  #assert sidecar_slot_publish(slots[..], 2, 2) == 1;
+  #assert sidecar_invalidate_device(slots[..], 2) == 0;
+  #assert slots[2].state == SIDECAR_SLOT_PENDING_IMPORT;
+
+  // Mode selection
+  #assert sidecar_select_mode(1, 0) == SIDECAR_MODE_NATIVE;
+  #assert sidecar_select_mode(2, 1) == SIDECAR_MODE_NATIVE;
+  #assert sidecar_select_mode(0, 0) == SIDECAR_MODE_UNSETTLED_CPU;
+  #assert sidecar_select_mode(0, 1) == SIDECAR_MODE_SETTLED_CPU;
+  #assert sidecar_select_mode(0, 5) == SIDECAR_MODE_SETTLED_CPU;
+
+  // Vulkan hardware ICD probe (rejects software ICDs and missing device)
+  #assert sidecar_vulkan_icd_is_hardware(0, 0, 0, 1) == 1;
+  #assert sidecar_vulkan_icd_is_hardware(0, 0, 0, 2) == 1;
+  #assert sidecar_vulkan_icd_is_hardware(0, 0, 0, 0) == 0;
+  #assert sidecar_vulkan_icd_is_hardware(1, 0, 0, 1) == 0;
+  #assert sidecar_vulkan_icd_is_hardware(0, 1, 0, 1) == 0;
+  #assert sidecar_vulkan_icd_is_hardware(0, 0, 1, 1) == 0;
+}
+
+#test "rewind motion ring is circular, zero-alloc, pixel-free, and tracks deterministic digest" #budget(heap_allocs = 0) {
+  hdr: [1]RewindRingHeader;
+  ring: [4]RewindSample;
+
+  // Invalid init / push / get_age guards
+  #assert rewind_ring_init(hdr[0..<0], 4) == 0;
+  #assert rewind_ring_init(hdr[..], 0) == 0;
+  #assert rewind_ring_push(hdr[0..<0], ring[..], RewindSample.{}) == 0;
+  #assert rewind_ring_push(hdr[..], ring[..], RewindSample.{}) == 0; // cap == 0
+
+  // cap > ring.count is rejected
+  hdr[0].cap = 5;
+  #assert rewind_ring_push(hdr[..], ring[..], RewindSample.{}) == 0;
+  #assert rewind_ring_get_age(hdr[0], ring[..], 0).frame_seq == 0;
+
+  // Valid init with cap = 4
+  #assert rewind_ring_init(hdr[..], 4) == 1;
+  #assert hdr[0].head == 0 && hdr[0].count == 0 && hdr[0].cap == 4 && hdr[0].dropped == 0;
+  #assert hdr[0].digest_lo == REWIND_FNV_OFFSET_LO;
+  #assert hdr[0].digest_hi == REWIND_FNV_OFFSET_HI;
+
+  // Empty ring returns zeroed sample
+  #assert rewind_ring_get_age(hdr[0], ring[..], 0).frame_seq == 0;
+
+  // Corrupted header guards in rewind_ring_get_age (each branch isolated with non-zero ring[0])
+  ring[0].frame_seq = 99;
+  bad_over_ring := RewindRingHeader.{ head = 1, count = 1, cap = 5 };
+  bad_over_cap  := RewindRingHeader.{ head = 1, count = 5, cap = 4 };
+  bad_cap_zero  := RewindRingHeader.{ head = 0, count = 1, cap = 0 };
+  #assert rewind_ring_get_age(bad_over_ring, ring[..], 0).frame_seq == 0;
+  #assert rewind_ring_get_age(bad_over_cap, ring[..], 0).frame_seq == 0;
+  #assert rewind_ring_get_age(bad_cap_zero, ring[..], 0).frame_seq == 0;
+  ring[0].frame_seq = 0;
+
+  // Push 6 samples into capacity-4 ring -> 2 drops, newest 4 retained in exact reverse-age order
+  for i: 1..<7 {
+    seq := cast(u32)i;
+    s := RewindSample.{
+      frame_seq = seq,
+      element_id = seq * 10,
+      opacity_u16_and_flags = 0xFFFF0001 + seq,
+      pad0 = 0,
+      rect = v4(cast(f32)i, cast(f32)(i * 2), 100.0, 50.0)
+    };
+    #assert rewind_ring_push(hdr[..], ring[..], s) == 1;
+  }
+
+  #assert hdr[0].count == 4;
+  #assert hdr[0].dropped == 2;
+  #assert hdr[0].head == 2;
+
+  a0 := rewind_ring_get_age(hdr[0], ring[..], 0);
+  a1 := rewind_ring_get_age(hdr[0], ring[..], 1);
+  a2 := rewind_ring_get_age(hdr[0], ring[..], 2);
+  a3 := rewind_ring_get_age(hdr[0], ring[..], 3);
+  a4 := rewind_ring_get_age(hdr[0], ring[..], 4);
+  #assert a0.frame_seq == 6 && a0.element_id == 60 && a0.rect.x == 6.0 && a0.rect.y == 12.0;
+  #assert a1.frame_seq == 5 && a1.element_id == 50;
+  #assert a2.frame_seq == 4 && a2.element_id == 40;
+  #assert a3.frame_seq == 3 && a3.element_id == 30;
+  #assert a4.frame_seq == 0 && a4.element_id == 0;
+
+  // Verify every single field of RewindSample affects the rolling digest
+  base_s := RewindSample.{
+    frame_seq = 10,
+    element_id = 20,
+    opacity_u16_and_flags = 30,
+    pad0 = 0,
+    rect = v4(1.0, 2.0, 3.0, 4.0)
+  };
+  h_base: [1]RewindRingHeader;
+  r_tmp: [2]RewindSample;
+  #assert rewind_ring_init(h_base[..], 2) == 1;
+  #assert rewind_ring_push(h_base[..], r_tmp[..], base_s) == 1;
+
+  // Exact golden FNV-1a digest pin + determinism check
+  #assert h_base[0].digest_lo == cast(u32)0xD1824880;
+  #assert h_base[0].digest_hi == cast(u32)0x30AF4DCB;
+  h_dup: [1]RewindRingHeader;
+  #assert rewind_ring_init(h_dup[..], 2) == 1;
+  #assert rewind_ring_push(h_dup[..], r_tmp[..], base_s) == 1;
+  #assert h_dup[0].digest_lo == h_base[0].digest_lo && h_dup[0].digest_hi == h_base[0].digest_hi;
+
+  // Mutating each individual field changes digest_lo or digest_hi
+  for f: 0..<7 {
+    ms := base_s;
+    if f == 0 { ms.frame_seq = 11; }
+    if f == 1 { ms.element_id = 21; }
+    if f == 2 { ms.opacity_u16_and_flags = 31; }
+    if f == 3 { ms.rect.x = 5.0; }
+    if f == 4 { ms.rect.y = 6.0; }
+    if f == 5 { ms.rect.z = 7.0; }
+    if f == 6 { ms.rect.w = 8.0; }
+    hm: [1]RewindRingHeader;
+    #assert rewind_ring_init(hm[..], 2) == 1;
+    #assert rewind_ring_push(hm[..], r_tmp[..], ms) == 1;
+    #assert hm[0].digest_lo != h_base[0].digest_lo || hm[0].digest_hi != h_base[0].digest_hi;
+  }
+}
+
+#test "disjoint_layer_can_fold enforces 1..=8 leaf cap, finite extents, and 1.0 px AA apron separation" #budget(heap_allocs = 0) {
+  // 0 rects -> cannot fold
+  empty := [1]V4.[v4(0.0, 0.0, 10.0, 10.0)];
+  #assert disjoint_layer_can_fold(empty[0..<0]) == 0;
+
+  // 1 valid rect -> folds
+  #assert disjoint_layer_can_fold(empty[..]) == 1;
+
+  // Zero-extent finite rect still valid
+  zero_ext := [1]V4.[v4(5.0, 5.0, 0.0, 0.0)];
+  #assert disjoint_layer_can_fold(zero_ext[..]) == 1;
+
+  // Negative extents or non-finite lanes rejected
+  nan_f: f32 = 0.0 / 0.0;
+  inf_f: f32 = 1.0 / 0.0;
+  bad_rects := [6]V4.[
+    v4(nan_f, 0.0, 10.0, 10.0),
+    v4(0.0, inf_f, 10.0, 10.0),
+    v4(0.0, 0.0, nan_f, 10.0),
+    v4(0.0, 0.0, 10.0, inf_f),
+    v4(0.0, 0.0, -0.1, 10.0),
+    v4(0.0, 0.0, 10.0, -0.1)
+  ];
+  for k: 0..<6 {
+    one := [1]V4.[bad_rects[k]];
+    #assert disjoint_layer_can_fold(one[..]) == 0;
+  }
+
+  // Exact 1.0 px AA apron boundary tests along all 4 directions (+X, -X, +Y, -Y):
+  // gap == 2.0 px -> inflated boxes touch at edge (disjoint, folds == 1)
+  // gap == 1.9 px -> inflated boxes overlap by 0.1 px (cannot fold == 0)
+  p_rx_ok := [2]V4.[v4(0.0, 0.0, 10.0, 10.0), v4(12.0, 0.0, 10.0, 10.0)];
+  p_rx_bad := [2]V4.[v4(0.0, 0.0, 10.0, 10.0), v4(11.9, 0.0, 10.0, 10.0)];
+  p_lx_ok := [2]V4.[v4(12.0, 0.0, 10.0, 10.0), v4(0.0, 0.0, 10.0, 10.0)];
+  p_lx_bad := [2]V4.[v4(11.9, 0.0, 10.0, 10.0), v4(0.0, 0.0, 10.0, 10.0)];
+  p_by_ok := [2]V4.[v4(0.0, 0.0, 10.0, 10.0), v4(0.0, 12.0, 10.0, 10.0)];
+  p_by_bad := [2]V4.[v4(0.0, 0.0, 10.0, 10.0), v4(0.0, 11.9, 10.0, 10.0)];
+  p_ty_ok := [2]V4.[v4(0.0, 12.0, 10.0, 10.0), v4(0.0, 0.0, 10.0, 10.0)];
+  p_ty_bad := [2]V4.[v4(0.0, 11.9, 10.0, 10.0), v4(0.0, 0.0, 10.0, 10.0)];
+
+  #assert disjoint_layer_can_fold(p_rx_ok[..]) == 1;
+  #assert disjoint_layer_can_fold(p_rx_bad[..]) == 0;
+  #assert disjoint_layer_can_fold(p_lx_ok[..]) == 1;
+  #assert disjoint_layer_can_fold(p_lx_bad[..]) == 0;
+  #assert disjoint_layer_can_fold(p_by_ok[..]) == 1;
+  #assert disjoint_layer_can_fold(p_by_bad[..]) == 0;
+  #assert disjoint_layer_can_fold(p_ty_ok[..]) == 1;
+  #assert disjoint_layer_can_fold(p_ty_bad[..]) == 0;
+
+  // 8 pairwise-disjoint rects fold; 9 disjoint rects exceed MAX_DISJOINT_FOLD_PRIMITIVES (8) -> 0
+  nine := [9]V4.[
+    v4(0.0, 0.0, 8.0, 8.0),
+    v4(20.0, 0.0, 8.0, 8.0),
+    v4(40.0, 0.0, 8.0, 8.0),
+    v4(60.0, 0.0, 8.0, 8.0),
+    v4(0.0, 20.0, 8.0, 8.0),
+    v4(20.0, 20.0, 8.0, 8.0),
+    v4(40.0, 20.0, 8.0, 8.0),
+    v4(60.0, 20.0, 8.0, 8.0),
+    v4(80.0, 20.0, 8.0, 8.0)
+  ];
+  #assert disjoint_layer_can_fold(nine[0..<8]) == 1;
+  #assert disjoint_layer_can_fold(nine[..]) == 0;
+
+  // Overlap solely between the last two rects (6 and 7) rejects folding
+  eight_tail_hit := nine;
+  eight_tail_hit[7] = v4(49.0, 20.0, 8.0, 8.0); // gap 1.0 px from nine[6] (40..48) -> overlaps apron
+  #assert disjoint_layer_can_fold(eight_tail_hit[0..<8]) == 0;
+}
+
+#forall "sidecar_vulkan_icd_is_hardware returns 1 iff has_device != 0 and all software ICD flags are 0" lava: 0..<2, llvm: 0..<2, swift: 0..<2, dev: 0..<2 {
+  got := sidecar_vulkan_icd_is_hardware(cast(u32)lava, cast(u32)llvm, cast(u32)swift, cast(u32)dev);
+  want: u32 = ifx dev != 0 && lava == 0 && llvm == 0 && swift == 0 then 1 else 0;
+  #assert got == want;
+}
+
+#forall "rewind_ring circular push/get_age preserves exact LIFO age order across capacities and wraparounds" cap_i: 1..<6, pushes_i: 1..<14 {
+  cap := cast(u32)cap_i;
+  hdr: [1]RewindRingHeader;
+  ring: [6]RewindSample;
+  #assert rewind_ring_init(hdr[..], cap) == 1;
+  for p: 1..<pushes_i + 1 {
+    s := RewindSample.{
+      frame_seq = cast(u32)p,
+      element_id = cast(u32)(p * 3),
+      opacity_u16_and_flags = cast(u32)p,
+      pad0 = 0,
+      rect = v4(cast(f32)p, 0.0, 10.0, 10.0)
+    };
+    #assert rewind_ring_push(hdr[..], ring[..], s) == 1;
+  }
+  expected_count: u32 = ifx cast(u32)pushes_i < cap then cast(u32)pushes_i else cap;
+  expected_drops: u32 = ifx cast(u32)pushes_i > cap then cast(u32)pushes_i - cap else 0;
+  #assert hdr[0].count == expected_count;
+  #assert hdr[0].dropped == expected_drops;
+
+  for age: 0..<cast(int)expected_count {
+    got := rewind_ring_get_age(hdr[0], ring[..], cast(u32)age);
+    #assert got.frame_seq == cast(u32)(pushes_i - age);
+  }
+  #assert rewind_ring_get_age(hdr[0], ring[..], expected_count).frame_seq == 0;
+}
+
+#forall "disjoint_layer_can_fold is symmetric for any pair of rects and matches 2.0 px separation threshold" gx: 0..<6, gy: 0..<6 {
+  a := v4(0.0, 0.0, 10.0, 10.0);
+  b := v4(10.0 + cast(f32)gx * 0.5, 10.0 + cast(f32)gy * 0.5, 10.0, 10.0);
+  ab := [2]V4.[a, b];
+  ba := [2]V4.[b, a];
+  fab := disjoint_layer_can_fold(ab[..]);
+  fba := disjoint_layer_can_fold(ba[..]);
+  #assert fab == fba;
+  // Disjoint iff at least one axis has gap >= 2.0 px (gx >= 4 or gy >= 4)
+  want: u32 = ifx gx >= 4 || gy >= 4 then 1 else 0;
+  #assert fab == want;
+}
