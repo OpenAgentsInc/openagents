@@ -1,0 +1,493 @@
+#authority;
+#run_steps 150000000;
+#load "surface-memory-policy.coax";
+
+// #authority Pure-Coax `NeedsGpu` Escalation Classifier & Crash-Safe `gpu_probe` Rollback
+// State Machine (OpenAgentsInc/openagents#15160 W5, modeled on `OPC-45`: OpenCode Desktop
+// `apps/desktop/src/shell/appearance/renderer.rs:1-120` + `anomalyco/rune`
+// `crates/rune-paint/src/needs_gpu.rs`).
+//
+// Enforces:
+//   - 15 typed `NEEDS_GPU_*` bitmask triggers partitioned into 11 degradable triggers
+//     (paint a clean CPU fallback Frame 1 while GPU initializes off the UI thread) and
+//     4 non-degradable triggers (must hold previous frame until GPU handover); unknown
+//     high bits (`0xFFFF8000`) fail closed as `NEEDS_GPU_UNKNOWN_KIND`.
+//   - Crash-safe 1-byte `renderer-boot` probe (`GpuProbeState`, 24 B `@repr(C)`) that
+//     arms before saved-GPU init, automatically rolls back to `Auto` on a crash-marked
+//     relaunch (`prev_marker_byte == 1`), and updates the durable marker byte ONLY after
+//     storage durability (`db_durable != 0`, matching `renderer.rs:104-114`).
+//   - Boot renderer resolution combining `NeedsGpu`, `GpuProbeState`, and the Apple Silicon
+//     `293.5 MiB` (`AGX_METAL_PER_PROCESS_MIB :: 294`) AGX Metal per-process baseline from
+//     `surface-memory-policy.coax`.
+//
+// Hard Rules: Zero `bool` fields in `@repr(C)` structs (E0707); `#budget(heap_allocs = 0)`
+// on all hot paths.
+
+// ---- 15 Typed `NEEDS_GPU_*` Bitmask Constants ----
+
+NEEDS_GPU_NONE              :: cast(u32)0;
+
+// 11 Degradable triggers (bits 0..10): clean CPU fallback Frame 1 while GPU initializes off UI thread.
+NEEDS_GPU_LAYER_BLUR        :: cast(u32)(1 << 0);  // 0x0001
+NEEDS_GPU_ELEMENT_SHADER    :: cast(u32)(1 << 1);  // 0x0002
+NEEDS_GPU_TURNED_LAYER      :: cast(u32)(1 << 2);  // 0x0004
+NEEDS_GPU_BACKDROP_BLUR     :: cast(u32)(1 << 3);  // 0x0008
+NEEDS_GPU_EFFECT            :: cast(u32)(1 << 4);  // 0x0010
+NEEDS_GPU_NATIVE_SURFACE    :: cast(u32)(1 << 5);  // 0x0020
+NEEDS_GPU_LINEAR_BLEND      :: cast(u32)(1 << 6);  // 0x0040
+NEEDS_GPU_LAYER_MASK        :: cast(u32)(1 << 7);  // 0x0080
+NEEDS_GPU_LAYER_MOTION_BLUR :: cast(u32)(1 << 8);  // 0x0100
+NEEDS_GPU_SCROLL_FADE_BLUR  :: cast(u32)(1 << 9);  // 0x0200
+NEEDS_GPU_LAYER_DROP_SHADOW :: cast(u32)(1 << 10); // 0x0400
+
+// 4 Non-Degradable triggers (bits 11..14): must hold previous frame until GPU handover.
+NEEDS_GPU_SLUG_TEXT         :: cast(u32)(1 << 11); // 0x0800
+NEEDS_GPU_OUTLINE_GLYPH     :: cast(u32)(1 << 12); // 0x1000
+NEEDS_GPU_UNKNOWN_KIND      :: cast(u32)(1 << 13); // 0x2000
+NEEDS_GPU_TARGET            :: cast(u32)(1 << 14); // 0x4000
+
+NEEDS_GPU_DEGRADABLE_MASK :: NEEDS_GPU_LAYER_BLUR
+  | NEEDS_GPU_ELEMENT_SHADER
+  | NEEDS_GPU_TURNED_LAYER
+  | NEEDS_GPU_BACKDROP_BLUR
+  | NEEDS_GPU_EFFECT
+  | NEEDS_GPU_NATIVE_SURFACE
+  | NEEDS_GPU_LINEAR_BLEND
+  | NEEDS_GPU_LAYER_MASK
+  | NEEDS_GPU_LAYER_MOTION_BLUR
+  | NEEDS_GPU_SCROLL_FADE_BLUR
+  | NEEDS_GPU_LAYER_DROP_SHADOW; // 0x07FF
+
+NEEDS_GPU_NON_DEGRADABLE_MASK :: NEEDS_GPU_SLUG_TEXT
+  | NEEDS_GPU_OUTLINE_GLYPH
+  | NEEDS_GPU_UNKNOWN_KIND
+  | NEEDS_GPU_TARGET; // 0x7800
+
+NEEDS_GPU_ALL_MASK         :: NEEDS_GPU_DEGRADABLE_MASK | NEEDS_GPU_NON_DEGRADABLE_MASK; // 0x7FFF
+NEEDS_GPU_RESERVED_HI_MASK :: cast(u32)0xFFFF8000;
+
+// ---- Saved Renderer Mode Constants (`GpuProbeState.saved_mode`) ----
+RENDERER_MODE_AUTO :: cast(u32)0;
+RENDERER_MODE_GPU  :: cast(u32)1;
+RENDERER_MODE_CPU  :: cast(u32)2;
+
+// ---- 1-Byte `renderer-boot` Marker Constants (`GpuProbeState.boot_marker_byte`) ----
+BOOT_MARKER_CLEAR       :: cast(u32)0;
+BOOT_MARKER_ARMED       :: cast(u32)1;
+BOOT_MARKER_SETTLED_GPU :: cast(u32)2;
+BOOT_MARKER_SETTLED_CPU :: cast(u32)3;
+
+// ---- Resolved Boot Renderer Constants ----
+BOOT_RENDERER_CPU_FIRST     :: cast(u32)0;
+BOOT_RENDERER_SHARED_GPU    :: cast(u32)1;
+BOOT_RENDERER_DEDICATED_GPU :: cast(u32)2;
+
+// ---- `@repr(C)` Structs (zero `bool` fields E0707, zero implicit padding holes) ----
+
+// 16 B exact (4 x u32)
+NeedsGpuVerdict :: struct {
+  needs_gpu: u32;
+  degradable: u32;
+  degradable_mask: u32;
+  non_degradable_mask: u32;
+}
+
+// 24 B exact (6 x u32)
+GpuProbeState :: struct {
+  saved_mode: u32;        // 0=Auto, 1=Gpu, 2=Cpu
+  probe_armed: u32;       // 0 or 1
+  settled: u32;           // 0 or 1
+  crash_recovered: u32;   // 0 or 1
+  boot_marker_byte: u32;  // 0=clear, 1=armed, 2=settled_gpu, 3=settled_cpu
+  durable_persisted: u32; // 0 or 1
+}
+
+needs_gpu_schema_id :: () -> string #export_c #pure #budget(heap_allocs = 0) {
+  return "oa.coalesce.needs-gpu.v1";
+}
+
+// Classifies a `feature_mask` across the 11 degradable and 4 non-degradable `NeedsGpu`
+// triggers. Unrecognized reserved high bits fail closed as `NEEDS_GPU_UNKNOWN_KIND`.
+coalesce_classify_needs_gpu :: (
+  feature_mask: u32
+) -> NeedsGpuVerdict #export_c #pure #budget(heap_allocs = 0) {
+  deg_mask := feature_mask & NEEDS_GPU_DEGRADABLE_MASK;
+  unknown_hi := feature_mask & NEEDS_GPU_RESERVED_HI_MASK;
+  non_deg_mask := (feature_mask & NEEDS_GPU_NON_DEGRADABLE_MASK)
+    | (ifx unknown_hi != 0 then NEEDS_GPU_UNKNOWN_KIND else cast(u32)0);
+  needs: u32 = ifx (deg_mask | non_deg_mask) != 0 then cast(u32)1 else cast(u32)0;
+  is_deg: u32 = ifx deg_mask != 0 && non_deg_mask == 0 then cast(u32)1 else cast(u32)0;
+  return NeedsGpuVerdict.{
+    needs_gpu = needs,
+    degradable = is_deg,
+    degradable_mask = deg_mask,
+    non_degradable_mask = non_deg_mask
+  };
+}
+
+// Evaluates the persisted 1-byte `renderer-boot` marker at launch:
+//   - If `prev_marker_byte == BOOT_MARKER_ARMED (1)`, the previous GPU launch crashed
+//     before settling -> recover immediately to `RENDERER_MODE_AUTO`, `crash_recovered = 1`,
+//     `probe_armed = 0`, `boot_marker_byte = BOOT_MARKER_CLEAR`.
+//   - Otherwise, if `saved_mode == RENDERER_MODE_GPU`, arm `probe_armed = 1` and
+//     `boot_marker_byte = BOOT_MARKER_ARMED`.
+//   - Out-of-range `saved_mode` values normalize safely to `RENDERER_MODE_AUTO`.
+gpu_probe_on_launch :: (
+  saved_mode: u32,
+  prev_marker_byte: u32
+) -> GpuProbeState #export_c #pure #budget(heap_allocs = 0) {
+  if prev_marker_byte == BOOT_MARKER_ARMED {
+    return GpuProbeState.{
+      saved_mode = RENDERER_MODE_AUTO,
+      probe_armed = 0,
+      settled = 0,
+      crash_recovered = 1,
+      boot_marker_byte = BOOT_MARKER_CLEAR,
+      durable_persisted = 0
+    };
+  }
+
+  mode: u32 = ifx saved_mode <= RENDERER_MODE_CPU then saved_mode else RENDERER_MODE_AUTO;
+  if mode == RENDERER_MODE_GPU {
+    return GpuProbeState.{
+      saved_mode = RENDERER_MODE_GPU,
+      probe_armed = 1,
+      settled = 0,
+      crash_recovered = 0,
+      boot_marker_byte = BOOT_MARKER_ARMED,
+      durable_persisted = 0
+    };
+  }
+
+  return GpuProbeState.{
+    saved_mode = mode,
+    probe_armed = 0,
+    settled = 0,
+    crash_recovered = 0,
+    boot_marker_byte = BOOT_MARKER_CLEAR,
+    durable_persisted = 0
+  };
+}
+
+// Transitions `GpuProbeState` once a frame settles. Always clears `probe_armed = 0` and
+// sets `settled = 1`. Enforces OpenCode Desktop `renderer.rs:104-114` durability ordering:
+// `boot_marker_byte` (`2` GPU / `3` CPU) and `durable_persisted = 1` are updated ONLY when
+// `db_durable != 0`; otherwise the prior marker and persistence flag remain untouched so an
+// un-flushed crash still triggers recovery on the next launch.
+gpu_probe_on_frame_settled :: (
+  s: GpuProbeState,
+  used_gpu: u32,
+  db_durable: u32
+) -> GpuProbeState #export_c #pure #budget(heap_allocs = 0) {
+  next_marker: u32 = s.boot_marker_byte;
+  next_durable: u32 = s.durable_persisted;
+  if db_durable != 0 {
+    next_marker = ifx used_gpu != 0 then BOOT_MARKER_SETTLED_GPU else BOOT_MARKER_SETTLED_CPU;
+    next_durable = 1;
+  }
+  return GpuProbeState.{
+    saved_mode = s.saved_mode,
+    probe_armed = 0,
+    settled = 1,
+    crash_recovered = s.crash_recovered,
+    boot_marker_byte = next_marker,
+    durable_persisted = next_durable
+  };
+}
+
+// Resolves the initial boot renderer by combining `NeedsGpu`, `GpuProbeState`, and the
+// `293.5 MiB` (`AGX_METAL_PER_PROCESS_MIB :: 294`) Apple Silicon AGX Metal baseline from
+// `surface-memory-policy.coax`:
+//   - Invalid roles, explicit `RENDERER_MODE_CPU`, or crash-recovered launches always
+//     boot `BOOT_RENDERER_CPU_FIRST`.
+//   - `SURFACE_ROLE_COMPUTE_DAEMON` receives `BOOT_RENDERER_DEDICATED_GPU`.
+//   - Standalone companion surfaces (`has_shared_device == 0`) NEVER instantiate a dedicated
+//     `MTLDevice` (`BOOT_RENDERER_CPU_FIRST`), avoiding the 293.5 MiB AGX baseline.
+//   - In-process surfaces with `has_shared_device != 0` reuse `BOOT_RENDERER_SHARED_GPU`
+//     (0 extra AGX baseline) whenever GPU mode is saved or any `NeedsGpu` trigger is active.
+//   - Primary windows cold-booting in `Auto` mode paint CPU-first for pure-CPU and
+//     degradable scenes, escalating immediately to `BOOT_RENDERER_DEDICATED_GPU` only on
+//     non-degradable triggers or non-recovered saved `RENDERER_MODE_GPU`.
+coalesce_resolve_boot_renderer :: (
+  role: u32,
+  feature_mask: u32,
+  probe: GpuProbeState,
+  has_shared_device: u32
+) -> u32 #export_c #pure #budget(heap_allocs = 0) {
+  if role > SURFACE_ROLE_COMPUTE_DAEMON {
+    return BOOT_RENDERER_CPU_FIRST;
+  }
+
+  if probe.saved_mode == RENDERER_MODE_CPU || probe.crash_recovered != 0 {
+    return BOOT_RENDERER_CPU_FIRST;
+  }
+
+  if role == SURFACE_ROLE_COMPUTE_DAEMON {
+    return BOOT_RENDERER_DEDICATED_GPU;
+  }
+
+  verdict := coalesce_classify_needs_gpu(feature_mask);
+
+  if probe.saved_mode != RENDERER_MODE_GPU && verdict.needs_gpu == 0 {
+    return BOOT_RENDERER_CPU_FIRST;
+  }
+
+  if has_shared_device != 0 {
+    return BOOT_RENDERER_SHARED_GPU;
+  }
+
+  if surface_is_companion_role(role) {
+    return BOOT_RENDERER_CPU_FIRST;
+  }
+
+  if probe.saved_mode != RENDERER_MODE_GPU && verdict.degradable != 0 {
+    return BOOT_RENDERER_CPU_FIRST;
+  }
+
+  return BOOT_RENDERER_DEDICATED_GPU;
+}
+
+#test "ABI layout, bitmask partition, and schema id contracts hold" #budget(heap_allocs = 0) {
+  #assert needs_gpu_schema_id() == "oa.coalesce.needs-gpu.v1";
+  #assert size_of(NeedsGpuVerdict) == 16;
+  #assert size_of(GpuProbeState) == 24;
+
+  // Exact 11 + 4 = 15 bitmask partition with zero overlap and full u32 coverage with reserved hi mask.
+  #assert NEEDS_GPU_DEGRADABLE_MASK == cast(u32)0x07FF;
+  #assert NEEDS_GPU_NON_DEGRADABLE_MASK == cast(u32)0x7800;
+  #assert NEEDS_GPU_ALL_MASK == cast(u32)0x7FFF;
+  #assert (NEEDS_GPU_DEGRADABLE_MASK & NEEDS_GPU_NON_DEGRADABLE_MASK) == 0;
+  #assert (NEEDS_GPU_ALL_MASK & NEEDS_GPU_RESERVED_HI_MASK) == 0;
+  #assert (NEEDS_GPU_ALL_MASK | NEEDS_GPU_RESERVED_HI_MASK) == cast(u32)0xFFFFFFFF;
+
+  // Every named constant sits at its exact distinct bit.
+  #assert NEEDS_GPU_LAYER_BLUR        == cast(u32)0x0001;
+  #assert NEEDS_GPU_ELEMENT_SHADER    == cast(u32)0x0002;
+  #assert NEEDS_GPU_TURNED_LAYER      == cast(u32)0x0004;
+  #assert NEEDS_GPU_BACKDROP_BLUR     == cast(u32)0x0008;
+  #assert NEEDS_GPU_EFFECT            == cast(u32)0x0010;
+  #assert NEEDS_GPU_NATIVE_SURFACE    == cast(u32)0x0020;
+  #assert NEEDS_GPU_LINEAR_BLEND      == cast(u32)0x0040;
+  #assert NEEDS_GPU_LAYER_MASK        == cast(u32)0x0080;
+  #assert NEEDS_GPU_LAYER_MOTION_BLUR == cast(u32)0x0100;
+  #assert NEEDS_GPU_SCROLL_FADE_BLUR  == cast(u32)0x0200;
+  #assert NEEDS_GPU_LAYER_DROP_SHADOW == cast(u32)0x0400;
+  #assert NEEDS_GPU_SLUG_TEXT         == cast(u32)0x0800;
+  #assert NEEDS_GPU_OUTLINE_GLYPH     == cast(u32)0x1000;
+  #assert NEEDS_GPU_UNKNOWN_KIND      == cast(u32)0x2000;
+  #assert NEEDS_GPU_TARGET            == cast(u32)0x4000;
+
+  // Pure CPU scene (feature_mask == 0) needs no GPU escalation.
+  v0 := coalesce_classify_needs_gpu(NEEDS_GPU_NONE);
+  #assert v0.needs_gpu == 0;
+  #assert v0.degradable == 0;
+  #assert v0.degradable_mask == 0;
+  #assert v0.non_degradable_mask == 0;
+
+  // All 11 degradable triggers together remain degradable.
+  v_all_deg := coalesce_classify_needs_gpu(NEEDS_GPU_DEGRADABLE_MASK);
+  #assert v_all_deg.needs_gpu == 1;
+  #assert v_all_deg.degradable == 1;
+  #assert v_all_deg.degradable_mask == NEEDS_GPU_DEGRADABLE_MASK;
+  #assert v_all_deg.non_degradable_mask == 0;
+
+  // All 4 non-degradable triggers together are non-degradable.
+  v_all_nondeg := coalesce_classify_needs_gpu(NEEDS_GPU_NON_DEGRADABLE_MASK);
+  #assert v_all_nondeg.needs_gpu == 1;
+  #assert v_all_nondeg.degradable == 0;
+  #assert v_all_nondeg.degradable_mask == 0;
+  #assert v_all_nondeg.non_degradable_mask == NEEDS_GPU_NON_DEGRADABLE_MASK;
+
+  // Unknown high bit combined with degradable bit fails closed as non-degradable.
+  v_hi := coalesce_classify_needs_gpu(NEEDS_GPU_LAYER_BLUR | cast(u32)0x80000000);
+  #assert v_hi.needs_gpu == 1;
+  #assert v_hi.degradable == 0;
+  #assert v_hi.degradable_mask == NEEDS_GPU_LAYER_BLUR;
+  #assert v_hi.non_degradable_mask == NEEDS_GPU_UNKNOWN_KIND;
+}
+
+#test "gpu_probe crash-rollback lifecycle and renderer.rs durability ordering" #budget(heap_allocs = 0) {
+  // 1. Saved GPU clean launch arms probe and sets boot_marker_byte = 1.
+  armed := gpu_probe_on_launch(RENDERER_MODE_GPU, BOOT_MARKER_CLEAR);
+  #assert armed.saved_mode == RENDERER_MODE_GPU;
+  #assert armed.probe_armed == 1;
+  #assert armed.settled == 0;
+  #assert armed.crash_recovered == 0;
+  #assert armed.boot_marker_byte == BOOT_MARKER_ARMED;
+  #assert armed.durable_persisted == 0;
+
+  // 2. Frame settles before DB durability (`db_durable == 0`): probe_armed clears,
+  //    settled = 1, but boot_marker_byte stays ARMED (1) and durable_persisted stays 0!
+  unflushed := gpu_probe_on_frame_settled(armed, 1, 0);
+  #assert unflushed.saved_mode == RENDERER_MODE_GPU;
+  #assert unflushed.probe_armed == 0;
+  #assert unflushed.settled == 1;
+  #assert unflushed.crash_recovered == 0;
+  #assert unflushed.boot_marker_byte == BOOT_MARKER_ARMED;
+  #assert unflushed.durable_persisted == 0;
+
+  // 3. If the process crashes before DB flush, next launch sees prev_marker_byte == 1
+  //    and immediately rolls back to Auto with crash_recovered = 1!
+  recovered := gpu_probe_on_launch(RENDERER_MODE_GPU, unflushed.boot_marker_byte);
+  #assert recovered.saved_mode == RENDERER_MODE_AUTO;
+  #assert recovered.probe_armed == 0;
+  #assert recovered.settled == 0;
+  #assert recovered.crash_recovered == 1;
+  #assert recovered.boot_marker_byte == BOOT_MARKER_CLEAR;
+  #assert recovered.durable_persisted == 0;
+
+  // 4. Once DB durability confirms (`db_durable == 1`), boot_marker_byte flips to
+  //    SETTLED_GPU (2) or SETTLED_CPU (3) and durable_persisted = 1.
+  durable_gpu := gpu_probe_on_frame_settled(unflushed, 1, 1);
+  #assert durable_gpu.saved_mode == RENDERER_MODE_GPU;
+  #assert durable_gpu.probe_armed == 0;
+  #assert durable_gpu.settled == 1;
+  #assert durable_gpu.crash_recovered == 0;
+  #assert durable_gpu.boot_marker_byte == BOOT_MARKER_SETTLED_GPU;
+  #assert durable_gpu.durable_persisted == 1;
+
+  // Re-calling settle with db_durable == 0 after already durable preserves marker & durable flag.
+  still_durable := gpu_probe_on_frame_settled(durable_gpu, 0, 0);
+  #assert still_durable.boot_marker_byte == BOOT_MARKER_SETTLED_GPU;
+  #assert still_durable.durable_persisted == 1;
+
+  // Settled CPU durable flush writes BOOT_MARKER_SETTLED_CPU (3) and preserves crash_recovered.
+  durable_cpu := gpu_probe_on_frame_settled(recovered, 0, 1);
+  #assert durable_cpu.saved_mode == RENDERER_MODE_AUTO;
+  #assert durable_cpu.probe_armed == 0;
+  #assert durable_cpu.settled == 1;
+  #assert durable_cpu.crash_recovered == 1;
+  #assert durable_cpu.boot_marker_byte == BOOT_MARKER_SETTLED_CPU;
+  #assert durable_cpu.durable_persisted == 1;
+
+  // Out-of-range saved_mode normalizes cleanly to RENDERER_MODE_AUTO.
+  bad_mode := gpu_probe_on_launch(99, BOOT_MARKER_SETTLED_CPU);
+  #assert bad_mode.saved_mode == RENDERER_MODE_AUTO;
+  #assert bad_mode.probe_armed == 0;
+  #assert bad_mode.crash_recovered == 0;
+  #assert bad_mode.boot_marker_byte == BOOT_MARKER_CLEAR;
+}
+
+#forall "coalesce_classify_needs_gpu classifies every single u32 bit across degradable, non-degradable, and reserved high bits" bit: 0..<32 {
+  mask := cast(u32)1 << cast(u32)bit;
+  v := coalesce_classify_needs_gpu(mask);
+  #assert v.needs_gpu == 1;
+  if bit < 11 {
+    #assert v.degradable == 1;
+    #assert v.degradable_mask == mask;
+    #assert v.non_degradable_mask == 0;
+  } else if bit < 15 {
+    #assert v.degradable == 0;
+    #assert v.degradable_mask == 0;
+    #assert v.non_degradable_mask == mask;
+  } else {
+    #assert v.degradable == 0;
+    #assert v.degradable_mask == 0;
+    #assert v.non_degradable_mask == NEEDS_GPU_UNKNOWN_KIND;
+  }
+}
+
+#forall "any non-degradable trigger dominates any degradable trigger in coalesce_classify_needs_gpu" d: 0..<11, n: 0..<4 {
+  dm := cast(u32)1 << cast(u32)d;
+  nm := cast(u32)1 << cast(u32)(11 + n);
+  v := coalesce_classify_needs_gpu(dm | nm);
+  #assert v.needs_gpu == 1;
+  #assert v.degradable == 0;
+  #assert v.degradable_mask == dm;
+  #assert v.non_degradable_mask == nm;
+}
+
+#forall "exhaustive gpu_probe launch and settle state-space invariants" mode: 0..<5, prev_marker: 0..<5, used_gpu: 0..<2, db_durable: 0..<2 {
+  s0 := gpu_probe_on_launch(cast(u32)mode, cast(u32)prev_marker);
+  #assert s0.settled == 0 && s0.durable_persisted == 0;
+  if prev_marker == 1 {
+    #assert s0.saved_mode == RENDERER_MODE_AUTO;
+    #assert s0.probe_armed == 0;
+    #assert s0.crash_recovered == 1;
+    #assert s0.boot_marker_byte == BOOT_MARKER_CLEAR;
+  } else if mode == 1 {
+    #assert s0.saved_mode == RENDERER_MODE_GPU;
+    #assert s0.probe_armed == 1;
+    #assert s0.crash_recovered == 0;
+    #assert s0.boot_marker_byte == BOOT_MARKER_ARMED;
+  } else {
+    want_mode: u32 = ifx mode <= 2 then cast(u32)mode else RENDERER_MODE_AUTO;
+    #assert s0.saved_mode == want_mode;
+    #assert s0.probe_armed == 0;
+    #assert s0.crash_recovered == 0;
+    #assert s0.boot_marker_byte == BOOT_MARKER_CLEAR;
+  }
+
+  s1 := gpu_probe_on_frame_settled(s0, cast(u32)used_gpu, cast(u32)db_durable);
+  #assert s1.saved_mode == s0.saved_mode;
+  #assert s1.probe_armed == 0;
+  #assert s1.settled == 1;
+  #assert s1.crash_recovered == s0.crash_recovered;
+  if db_durable == 0 {
+    #assert s1.boot_marker_byte == s0.boot_marker_byte;
+    #assert s1.durable_persisted == s0.durable_persisted;
+  } else {
+    want_marker: u32 = ifx used_gpu != 0 then BOOT_MARKER_SETTLED_GPU else BOOT_MARKER_SETTLED_CPU;
+    #assert s1.boot_marker_byte == want_marker;
+    #assert s1.durable_persisted == 1;
+  }
+}
+
+#forall "exhaustive coalesce_resolve_boot_renderer state-space satisfies NeedsGpu, gpu_probe, and 293.5 MiB AGX policy" role: 0..<6, mask_case: 0..<4, mode: 0..<4, crash_rec: 0..<2, shared: 0..<2 {
+  feature_mask: u32 = NEEDS_GPU_NONE;
+  if mask_case == 1 {
+    feature_mask = NEEDS_GPU_BACKDROP_BLUR;
+  } else if mask_case == 2 {
+    feature_mask = NEEDS_GPU_SLUG_TEXT;
+  } else if mask_case == 3 {
+    feature_mask = NEEDS_GPU_BACKDROP_BLUR | NEEDS_GPU_SLUG_TEXT;
+  }
+
+  probe := GpuProbeState.{
+    saved_mode = cast(u32)mode,
+    probe_armed = ifx mode == 1 && crash_rec == 0 then cast(u32)1 else cast(u32)0,
+    settled = 0,
+    crash_recovered = cast(u32)crash_rec,
+    boot_marker_byte = ifx mode == 1 && crash_rec == 0 then BOOT_MARKER_ARMED else BOOT_MARKER_CLEAR,
+    durable_persisted = 0
+  };
+
+  got := coalesce_resolve_boot_renderer(cast(u32)role, feature_mask, probe, cast(u32)shared);
+
+  // Core invariants:
+  // 1. Companion roles NEVER instantiate a dedicated MTLDevice (293.5 MiB AGX Metal cap).
+  if surface_is_companion_role(cast(u32)role) {
+    #assert got != BOOT_RENDERER_DEDICATED_GPU;
+    if shared == 0 {
+      #assert got == BOOT_RENDERER_CPU_FIRST;
+    }
+  }
+
+  // 2. Exact independent reference oracle across all 384 states.
+  want: u32 = BOOT_RENDERER_CPU_FIRST;
+  if role <= 4 && mode != 2 && crash_rec == 0 {
+    if role == 4 {
+      want = BOOT_RENDERER_DEDICATED_GPU;
+    } else if mode == 1 {
+      if shared != 0 {
+        want = BOOT_RENDERER_SHARED_GPU;
+      } else if role == 0 {
+        want = BOOT_RENDERER_DEDICATED_GPU;
+      } else {
+        want = BOOT_RENDERER_CPU_FIRST;
+      }
+    } else {
+      // Auto mode (or out-of-range mode treated as Auto)
+      if mask_case == 0 {
+        want = BOOT_RENDERER_CPU_FIRST;
+      } else if shared != 0 {
+        want = BOOT_RENDERER_SHARED_GPU;
+      } else if role == 0 && (mask_case == 2 || mask_case == 3) {
+        want = BOOT_RENDERER_DEDICATED_GPU;
+      } else {
+        want = BOOT_RENDERER_CPU_FIRST;
+      }
+    }
+  }
+  #assert got == want;
+}
