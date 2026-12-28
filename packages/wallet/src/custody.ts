@@ -26,6 +26,7 @@ const LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE = "openagents.trace-seller.wallet"
 const LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT = "spark-mnemonic"
 
 export const ENCRYPTED_SEED_ENVELOPE_VERSION = "openagents.wallet-seed-enc.v1" as const
+export const DPAPI_SEED_ENVELOPE_VERSION = "openagents.wallet-seed-dpapi.v1" as const
 
 export interface EncryptedSeedEnvelopeV1 {
   readonly version: typeof ENCRYPTED_SEED_ENVELOPE_VERSION
@@ -34,6 +35,18 @@ export interface EncryptedSeedEnvelopeV1 {
   readonly ivHex: string
   readonly tagHex: string
   readonly ciphertextHex: string
+}
+
+export interface DpapiSeedEnvelopeV1 {
+  readonly version: typeof DPAPI_SEED_ENVELOPE_VERSION
+  readonly scope: "CurrentUser"
+  readonly entropyHex: string
+  readonly protectedBase64: string
+}
+
+export interface WindowsDpapiProvider {
+  readonly protect: (plainBytes: Uint8Array, entropyBytes: Uint8Array) => Uint8Array
+  readonly unprotect: (protectedBytes: Uint8Array, entropyBytes: Uint8Array) => Uint8Array
 }
 
 export interface WalletPaths {
@@ -54,7 +67,7 @@ export interface WalletSeedMaterial {
   readonly mnemonic: string
   readonly pubkeyHex: string
   readonly npub: string
-  readonly storageBackend: "keychain" | "file" | "env"
+  readonly storageBackend: "keychain" | "dpapi" | "file" | "env"
   readonly seedPath: string
   readonly newlyCreated: boolean
 }
@@ -65,6 +78,8 @@ export interface WalletCustodyOptions {
   readonly network?: "mainnet" | "regtest" | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly allowKeychain?: boolean | undefined
+  readonly allowDpapi?: boolean | undefined
+  readonly dpapiProvider?: WindowsDpapiProvider | undefined
   readonly passphrase?: string | undefined
 }
 
@@ -277,6 +292,99 @@ export function deleteMacKeychainSecret(service: string, account: string): boole
   }
 }
 
+const WINDOWS_DPAPI_PROTECT_PS = [
+  "Add-Type -AssemblyName System.Security",
+  "$line = [Console]::In.ReadToEnd().Trim()",
+  "$parts = $line.Split(':', 2)",
+  "$entropy = [Convert]::FromBase64String($parts[0])",
+  "$plain = [Convert]::FromBase64String($parts[1])",
+  "$enc = [System.Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+  "[Console]::Out.Write([Convert]::ToBase64String($enc))"
+].join("; ")
+
+const WINDOWS_DPAPI_UNPROTECT_PS = [
+  "Add-Type -AssemblyName System.Security",
+  "$line = [Console]::In.ReadToEnd().Trim()",
+  "$parts = $line.Split(':', 2)",
+  "$entropy = [Convert]::FromBase64String($parts[0])",
+  "$enc = [Convert]::FromBase64String($parts[1])",
+  "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+  "[Console]::Out.Write([Convert]::ToBase64String($plain))"
+].join("; ")
+
+const nativeWindowsDpapiProvider: WindowsDpapiProvider = {
+  protect(plainBytes, entropyBytes) {
+    const stdinPayload = `${Buffer.from(entropyBytes).toString("base64")}:${Buffer.from(plainBytes).toString("base64")}\n`
+    const out = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_DPAPI_PROTECT_PS],
+      { input: stdinPayload, stdio: ["pipe", "pipe", "ignore"], timeout: 5_000 }
+    )
+    return Buffer.from(out.toString("utf8").trim(), "base64")
+  },
+  unprotect(protectedBytes, entropyBytes) {
+    const stdinPayload = `${Buffer.from(entropyBytes).toString("base64")}:${Buffer.from(protectedBytes).toString("base64")}\n`
+    const out = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_DPAPI_UNPROTECT_PS],
+      { input: stdinPayload, stdio: ["pipe", "pipe", "ignore"], timeout: 5_000 }
+    )
+    return Buffer.from(out.toString("utf8").trim(), "base64")
+  }
+}
+
+export function sealMnemonicDpapiEnvelope(
+  mnemonic: string,
+  provider: WindowsDpapiProvider = nativeWindowsDpapiProvider
+): DpapiSeedEnvelopeV1 {
+  const normalized = normalizeMnemonicPhrase(mnemonic)
+  if (!validateBip39Mnemonic(normalized)) {
+    throw new Error("Cannot DPAPI-protect invalid BIP-39 mnemonic phrase.")
+  }
+  const entropy = crypto.randomBytes(16)
+  const plainBuf = Buffer.from(normalized, "utf8")
+  try {
+    const protectedBytes = provider.protect(plainBuf, entropy)
+    return {
+      version: DPAPI_SEED_ENVELOPE_VERSION,
+      scope: "CurrentUser",
+      entropyHex: entropy.toString("hex"),
+      protectedBase64: Buffer.from(protectedBytes).toString("base64")
+    }
+  } finally {
+    plainBuf.fill(0)
+  }
+}
+
+export function openMnemonicDpapiEnvelope(
+  envelope: DpapiSeedEnvelopeV1,
+  provider: WindowsDpapiProvider = nativeWindowsDpapiProvider
+): string {
+  if (envelope.version !== DPAPI_SEED_ENVELOPE_VERSION) {
+    throw new Error(`Unsupported DPAPI seed envelope version: ${String(envelope.version)}`)
+  }
+  const entropy = Buffer.from(envelope.entropyHex, "hex")
+  const protectedBytes = Buffer.from(envelope.protectedBase64, "base64")
+  const plainBytes = Buffer.from(provider.unprotect(protectedBytes, entropy))
+  try {
+    const normalized = normalizeMnemonicPhrase(plainBytes.toString("utf8"))
+    if (!validateBip39Mnemonic(normalized)) {
+      throw new Error("DPAPI-unprotected wallet seed failed BIP-39 validation.")
+    }
+    return normalized
+  } finally {
+    plainBytes.fill(0)
+  }
+}
+
+function resolveDpapiProvider(options: WalletCustodyOptions): WindowsDpapiProvider | null {
+  const env = options.env ?? process.env
+  if (options.allowDpapi === false || env.OA_WALLET_DISABLE_DPAPI === "1") return null
+  if (options.dpapiProvider) return options.dpapiProvider
+  if (process.platform === "win32") return nativeWindowsDpapiProvider
+  return null
+}
+
 function readPlaintextSeedFile(seedPath: string): string | null {
   try {
     const content = fs.readFileSync(seedPath, "utf8").trim()
@@ -288,8 +396,11 @@ function readPlaintextSeedFile(seedPath: string): string | null {
 
 function readEncryptedSeedFile(
   encPath: string,
-  passphrase?: string
-): { readonly found: false } | { readonly found: true; readonly mnemonic: string } {
+  passphrase?: string,
+  dpapiProvider?: WindowsDpapiProvider | null
+):
+  | { readonly found: false }
+  | { readonly found: true; readonly mnemonic: string; readonly backend: "file" | "dpapi" } {
   let raw: string
   try {
     raw = fs.readFileSync(encPath, "utf8")
@@ -298,12 +409,32 @@ function readEncryptedSeedFile(
     if (code === "ENOENT") return { found: false }
     throw error
   }
-  const parsed = JSON.parse(raw) as EncryptedSeedEnvelopeV1
-  const mnemonic = openMnemonicEnvelope(parsed, passphrase)
-  return { found: true, mnemonic }
+  const parsed = JSON.parse(raw) as EncryptedSeedEnvelopeV1 | DpapiSeedEnvelopeV1
+  if (parsed.version === DPAPI_SEED_ENVELOPE_VERSION) {
+    const mnemonic = openMnemonicDpapiEnvelope(
+      parsed,
+      dpapiProvider ?? nativeWindowsDpapiProvider
+    )
+    return { found: true, mnemonic, backend: "dpapi" }
+  }
+  const mnemonic = openMnemonicEnvelope(parsed as EncryptedSeedEnvelopeV1, passphrase)
+  return { found: true, mnemonic, backend: "file" }
 }
 
 let seedWriteSeq = 0
+
+function writeDpapiSeedFile(
+  encPath: string,
+  mnemonic: string,
+  provider: WindowsDpapiProvider
+): void {
+  const dir = path.dirname(encPath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const envelope = sealMnemonicDpapiEnvelope(mnemonic, provider)
+  const tmpPath = `${encPath}.${process.pid}.${Date.now()}.${++seedWriteSeq}.tmp`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(envelope, null, 2)}\n`, { mode: 0o600 })
+  fs.renameSync(tmpPath, encPath)
+}
 
 function writeEncryptedSeedFile(encPath: string, mnemonic: string, passphrase?: string): void {
   const dir = path.dirname(encPath)
@@ -341,7 +472,7 @@ function resolvePassphrase(options: WalletCustodyOptions): string | undefined {
 
 function buildSeedMaterialSync(
   mnemonic: string,
-  storageBackend: "keychain" | "file" | "env",
+  storageBackend: "keychain" | "dpapi" | "file" | "env",
   seedPath: string,
   newlyCreated: boolean
 ): WalletSeedMaterial {
@@ -365,7 +496,7 @@ function buildSeedMaterialSync(
 
 function buildSeedMaterial(
   mnemonic: string,
-  storageBackend: "keychain" | "file" | "env",
+  storageBackend: "keychain" | "dpapi" | "file" | "env",
   seedPath: string,
   newlyCreated: boolean
 ): Effect.Effect<WalletSeedMaterial, WalletCustodyError> {
@@ -412,8 +543,9 @@ export function readExistingWalletSeed(
   }
 
   return Effect.gen(function* () {
+    const dpapi = resolveDpapiProvider(options)
     const encResult = yield* Effect.try({
-      try: () => readEncryptedSeedFile(paths.encryptedSeedPath, passphrase),
+      try: () => readEncryptedSeedFile(paths.encryptedSeedPath, passphrase, dpapi),
       catch: (error) =>
         new WalletCustodyError({
           code: "seed_decrypt_failed",
@@ -421,7 +553,12 @@ export function readExistingWalletSeed(
         })
     })
     if (encResult.found) {
-      return yield* buildSeedMaterial(encResult.mnemonic, "file", paths.encryptedSeedPath, false)
+      return yield* buildSeedMaterial(
+        encResult.mnemonic,
+        encResult.backend,
+        paths.encryptedSeedPath,
+        false
+      )
     }
 
     const legacyPlaintext = readPlaintextSeedFile(paths.legacyPlaintextSeedPath)
@@ -507,9 +644,12 @@ export function readExistingWalletSeedSync(
     }
   }
 
-  let encResult: { readonly found: false } | { readonly found: true; readonly mnemonic: string }
+  const dpapi = resolveDpapiProvider(options)
+  let encResult:
+    | { readonly found: false }
+    | { readonly found: true; readonly mnemonic: string; readonly backend: "file" | "dpapi" }
   try {
-    encResult = readEncryptedSeedFile(paths.encryptedSeedPath, passphrase)
+    encResult = readEncryptedSeedFile(paths.encryptedSeedPath, passphrase, dpapi)
   } catch (error) {
     throw new WalletCustodyError({
       code: "seed_decrypt_failed",
@@ -517,7 +657,12 @@ export function readExistingWalletSeedSync(
     })
   }
   if (encResult.found) {
-    return buildSeedMaterialSync(encResult.mnemonic, "file", paths.encryptedSeedPath, false)
+    return buildSeedMaterialSync(
+      encResult.mnemonic,
+      encResult.backend,
+      paths.encryptedSeedPath,
+      false
+    )
   }
 
   const legacyPlaintext = readPlaintextSeedFile(paths.legacyPlaintextSeedPath)
@@ -633,8 +778,9 @@ export function loadOrCreateWalletSeed(
     const passphrase = resolvePassphrase(options)
     const mnemonic = generateBip39Mnemonic12()
     const useKeychain = shouldUseMacKeychain(options)
+    const dpapi = resolveDpapiProvider(options)
 
-    let storageBackend: "keychain" | "file" = "file"
+    let storageBackend: "keychain" | "dpapi" | "file" = "file"
     if (
       useKeychain &&
       writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, mnemonic)
@@ -642,6 +788,17 @@ export function loadOrCreateWalletSeed(
       storageBackend = "keychain"
       fs.mkdirSync(paths.walletDir, { recursive: true, mode: 0o700 })
       removeFileIfPresent(paths.legacyPlaintextSeedPath)
+    } else if (dpapi) {
+      yield* Effect.try({
+        try: () => writeDpapiSeedFile(paths.encryptedSeedPath, mnemonic, dpapi),
+        catch: (error) =>
+          new WalletCustodyError({
+            code: "seed_write_failed",
+            message: `Failed to persist DPAPI-protected wallet seed: ${formatCustodyErrorDetail(error)}`
+          })
+      })
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
+      storageBackend = "dpapi"
     } else {
       yield* Effect.try({
         try: () => writeEncryptedSeedFile(paths.encryptedSeedPath, mnemonic, passphrase),
@@ -693,7 +850,8 @@ export function importWalletSeed(
     const paths = resolveWalletPaths(options)
     const passphrase = resolvePassphrase(options)
     const useKeychain = shouldUseMacKeychain(options)
-    let storageBackend: "keychain" | "file" = "file"
+    const dpapi = resolveDpapiProvider(options)
+    let storageBackend: "keychain" | "dpapi" | "file" = "file"
 
     if (
       useKeychain &&
@@ -704,6 +862,17 @@ export function importWalletSeed(
       // Keep storage consistent: remove stale plaintext and encrypted fallback files once Keychain holds the new seed.
       removeFileIfPresent(paths.legacyPlaintextSeedPath)
       removeFileIfPresent(paths.encryptedSeedPath)
+    } else if (dpapi) {
+      yield* Effect.try({
+        try: () => writeDpapiSeedFile(paths.encryptedSeedPath, normalized, dpapi),
+        catch: (error) =>
+          new WalletCustodyError({
+            code: "seed_write_failed",
+            message: `Failed to persist imported DPAPI wallet seed: ${formatCustodyErrorDetail(error)}`
+          })
+      })
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
+      storageBackend = "dpapi"
     } else {
       yield* Effect.try({
         try: () => writeEncryptedSeedFile(paths.encryptedSeedPath, normalized, passphrase),

@@ -29,6 +29,14 @@ export interface WalletSpendPolicy {
    */
   readonly allowOnchainWithdraw: boolean
   /**
+   * Optional maximum fee satoshis permitted for an agentic/CLI send (`#authority` fee cap).
+   */
+  readonly maxFeeSats?: number | undefined
+  /**
+   * Optional maximum fee basis points (`100 bps = 1%`, `#authority` relative fee cap).
+   */
+  readonly maxFeeBps?: number | undefined
+  /**
    * Default Transaction Explorer (`/explorer`) disclosure tier (`L0_public_full` .. `L3_aggregate_only`).
    * Defaults to `"L0_public_full"`. Zero transactions are ever dropped (`100%` logged).
    */
@@ -45,6 +53,10 @@ export interface WalletSpendRecord {
   readonly destinationPreview: string
   readonly timestampMs: number
   readonly source: "user_tui" | "agent_tool" | "cli"
+  /**
+   * Optional lowercase 64-hex BOLT11/HTLC paymentHash for invoice-hash idempotency deduplication.
+   */
+  readonly paymentHashHex?: string | undefined
   /**
    * `"settled"` for confirmed spends, `"pending_unknown"` for ambiguous transport-timeout
    * reservations that still count against the rolling 24h cap until reconciled by a retry
@@ -67,7 +79,7 @@ export interface WalletCachedState {
   readonly sparkAddress: string | null
   readonly npub: string | null
   readonly pubkeyHex: string | null
-  readonly storageBackend: "keychain" | "file" | "env" | null
+  readonly storageBackend: "keychain" | "dpapi" | "file" | "env" | null
   readonly lastSyncedAtMs: number | null
 }
 
@@ -180,6 +192,12 @@ export function normalizeWalletSpendPolicy(
       typeof raw?.allowOnchainWithdraw === "boolean"
         ? raw.allowOnchainWithdraw
         : DEFAULT_WALLET_SPEND_POLICY.allowOnchainWithdraw,
+    ...(typeof raw?.maxFeeSats === "number" && Number.isFinite(raw.maxFeeSats) && raw.maxFeeSats >= 0
+      ? { maxFeeSats: Math.floor(raw.maxFeeSats) }
+      : {}),
+    ...(typeof raw?.maxFeeBps === "number" && Number.isFinite(raw.maxFeeBps) && raw.maxFeeBps >= 0
+      ? { maxFeeBps: Math.min(10_000, Math.floor(raw.maxFeeBps)) }
+      : {}),
     explorerDisclosure
   }
 }
@@ -218,6 +236,10 @@ export function readWalletPolicyFileSync(policyPath: string): WalletPolicyFile {
               entry.source === "user_tui" || entry.source === "agent_tool" || entry.source === "cli"
                 ? entry.source
                 : "agent_tool",
+            ...(typeof entry.paymentHashHex === "string" &&
+            /^[0-9a-f]{64}$/i.test(entry.paymentHashHex.trim())
+              ? { paymentHashHex: entry.paymentHashHex.trim().toLowerCase() }
+              : {}),
             ...(entry.status === "settled" || entry.status === "pending_unknown"
               ? { status: entry.status }
               : {})
@@ -318,6 +340,9 @@ export function recordWalletSpendSync(
     ...record,
     amountSats: sanitizePositiveInt(record.amountSats, 0),
     feeSats: sanitizePositiveInt(record.feeSats, 0),
+    ...(record.paymentHashHex && /^[0-9a-f]{64}$/i.test(record.paymentHashHex.trim())
+      ? { paymentHashHex: record.paymentHashHex.trim().toLowerCase() }
+      : {}),
     status: record.status ?? "settled"
   }
   const filtered = current.ledger.filter(
@@ -363,6 +388,9 @@ export function evaluateSpendPolicy(input: {
   readonly source: "user_tui" | "agent_tool" | "cli"
   readonly nowMs?: number | undefined
   readonly idempotencyUuid?: string | undefined
+  readonly paymentHashHex?: string | undefined
+  readonly enforceInteractiveApproval?: boolean | undefined
+  readonly interactiveApprovalGranted?: boolean | undefined
 }): Effect.Effect<SpendPolicyEvaluation, WalletPolicyError> {
   const nowMs = input.nowMs ?? Date.now()
   const { policy, ledger } = input.policyFile
@@ -400,7 +428,57 @@ export function evaluateSpendPolicy(input: {
   )
   const remainingDailySats = Math.max(0, policy.dailySpendLimitSats - spentLast24hSats)
 
+  // Invoice-hash idempotency: block duplicate payment of an already settled (or different-key pending) BOLT11/HTLC hash
+  const normalizedInvoiceHash =
+    input.paymentHashHex && /^[0-9a-f]{64}$/i.test(input.paymentHashHex.trim())
+      ? input.paymentHashHex.trim().toLowerCase()
+      : undefined
+  if (normalizedInvoiceHash) {
+    const cutoff = nowMs - DAY_MS
+    const existingByHash = ledger.find(
+      (entry) =>
+        entry.timestampMs >= cutoff &&
+        entry.paymentHashHex === normalizedInvoiceHash &&
+        (entry.status !== "pending_unknown" || entry.idempotencyUuid !== input.idempotencyUuid)
+    )
+    if (existingByHash) {
+      return Effect.fail(
+        new WalletPolicyError({
+          code: "duplicate_invoice_hash",
+          message: `Invoice paymentHash ${normalizedInvoiceHash.slice(0, 16)}… was already paid or reserved (idempotencyUuid=${existingByHash.idempotencyUuid}).`,
+          requestedSats: totalSats
+        })
+      )
+    }
+  }
+
   if (input.source === "agent_tool" || input.source === "cli") {
+    if (policy.maxFeeSats !== undefined && feeSats > policy.maxFeeSats) {
+      return Effect.fail(
+        new WalletPolicyError({
+          code: "exceeds_max_fee_sats",
+          message: `Fee ${feeSats.toLocaleString("en-US")} sats exceeds maxFeeSats policy cap of ${policy.maxFeeSats.toLocaleString("en-US")} sats.`,
+          requestedSats: feeSats,
+          limitSats: policy.maxFeeSats
+        })
+      )
+    }
+
+    if (
+      policy.maxFeeBps !== undefined &&
+      amountSats > 0 &&
+      BigInt(feeSats) * 10_000n > BigInt(amountSats) * BigInt(policy.maxFeeBps)
+    ) {
+      const maxAllowedFee = Number((BigInt(amountSats) * BigInt(policy.maxFeeBps)) / 10_000n)
+      return Effect.fail(
+        new WalletPolicyError({
+          code: "exceeds_max_fee_bps",
+          message: `Fee ${feeSats.toLocaleString("en-US")} sats exceeds maxFeeBps policy cap (${policy.maxFeeBps} bps = ${maxAllowedFee.toLocaleString("en-US")} sats).`,
+          requestedSats: feeSats,
+          limitSats: maxAllowedFee
+        })
+      )
+    }
     if (input.isOnchain && !policy.allowOnchainWithdraw) {
       return Effect.fail(
         new WalletPolicyError({
@@ -438,6 +516,21 @@ export function evaluateSpendPolicy(input: {
   const requiresInteractiveApproval =
     input.source === "agent_tool" && totalSats > policy.autoApproveMaxSats
 
+  if (
+    requiresInteractiveApproval &&
+    input.enforceInteractiveApproval === true &&
+    input.interactiveApprovalGranted !== true
+  ) {
+    return Effect.fail(
+      new WalletPolicyError({
+        code: "interactive_approval_required",
+        message: `Agent spend of ${totalSats.toLocaleString("en-US")} sats exceeds autoApproveMaxSats (${policy.autoApproveMaxSats.toLocaleString("en-US")} sats) and requires interactive TTY/TUI approval.`,
+        requestedSats: totalSats,
+        limitSats: policy.autoApproveMaxSats
+      })
+    )
+  }
+
   return Effect.succeed({
     allowed: true,
     requiresInteractiveApproval,
@@ -467,6 +560,7 @@ export function readCachedWalletStateSync(statePath: string): WalletCachedState 
       pubkeyHex: typeof parsed.pubkeyHex === "string" ? parsed.pubkeyHex : null,
       storageBackend:
         parsed.storageBackend === "keychain" ||
+        parsed.storageBackend === "dpapi" ||
         parsed.storageBackend === "file" ||
         parsed.storageBackend === "env"
           ? parsed.storageBackend

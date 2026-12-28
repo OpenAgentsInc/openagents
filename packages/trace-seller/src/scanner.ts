@@ -134,6 +134,25 @@ export const defaultForeignSessionSources = (
       dir: path.join(homeDir, ".gemini", "tmp"),
       sourceHarness: "gemini-cli",
       includeJson: true
+    },
+    {
+      dir: path.join(homeDir, ".codeium", "windsurf", "cascade"),
+      sourceHarness: "windsurf",
+      includeJson: true
+    },
+    {
+      dir: path.join(homeDir, ".aider", "sessions"),
+      sourceHarness: "aider"
+    },
+    {
+      dir: path.join(homeDir, ".local", "share", "opencode", "storage", "session"),
+      sourceHarness: "opencode",
+      includeJson: true
+    },
+    {
+      dir: path.join(homeDir, ".cline", "tasks"),
+      sourceHarness: "cline",
+      includeJson: true
     }
   ]
 }

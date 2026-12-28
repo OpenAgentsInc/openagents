@@ -1,4 +1,5 @@
 export * from "./agreementSigner.ts"
+export * from "./atifLineage.ts"
 export * from "./brokerClient.ts"
 export * from "./cli.ts"
 export * from "./config.ts"

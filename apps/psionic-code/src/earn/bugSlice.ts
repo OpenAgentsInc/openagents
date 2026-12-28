@@ -22,6 +22,7 @@ import {
 } from "@openagentsinc/shared/earn-concierge.ts"
 import { isNonZeroLowerHex64, sha256HexJcs } from "@openagentsinc/shared/plugin-vnext.ts"
 import { scanSecretBytesWithCoaxWasm } from "@openagentsinc/shared/security/coaxSecretScrub.ts"
+import { scrubBip39MnemonicsInText } from "@openagentsinc/wallet"
 import { checkCh247Blindness } from "../systemone/stackQuarantineGate.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -123,8 +124,9 @@ function scrubPiiOnly(raw: string): { readonly text: string; readonly count: num
 
 function scrubStringPiiAndSecrets(raw: string): { readonly text: string; readonly count: number } {
   const base = redactAtifContentWithCount(raw)
-  let count = base.count
-  const afterEmails = base.text.replace(EMAIL_PII_RE, () => {
+  const mnemonicClean = scrubBip39MnemonicsInText(base.text)
+  let count = base.count + mnemonicClean.count
+  const afterEmails = mnemonicClean.text.replace(EMAIL_PII_RE, () => {
     count += 1
     return "[REDACTED_EMAIL]"
   })

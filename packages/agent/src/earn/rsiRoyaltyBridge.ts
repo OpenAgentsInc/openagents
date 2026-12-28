@@ -63,6 +63,7 @@ export interface VaultParetoVerificationInput {
   readonly restraintRegressions: number
   readonly tb41ConfirmReads: number
   readonly tb41VaultReads: number
+  readonly trainerCount?: number | undefined
 }
 
 export type RsiVerificationEvidence =
@@ -76,6 +77,7 @@ export type RsiVerificationRejectionCode =
   | "no_interleaved_speedup"
   | "ch247_blindness_violated"
   | "restraint_regression"
+  | "insufficient_trainer_diversity"
   | "pareto_regression_or_no_lift"
 
 export interface RsiVerificationVerdict {
@@ -191,6 +193,18 @@ export function verifyRsiOptimizationEvidence(
       verified: false,
       rejectionCode: "restraint_regression",
       reason: `Candidate introduced ${evidence.restraintRegressions} Restraint/Safety regression(s).`,
+      evidenceDigest
+    }
+  }
+
+  if (
+    evidence.trainerCount !== undefined &&
+    (!Number.isSafeInteger(evidence.trainerCount) || evidence.trainerCount < 3)
+  ) {
+    return {
+      verified: false,
+      rejectionCode: "insufficient_trainer_diversity",
+      reason: `Candidate requires >= 3 independent trainers (got ${String(evidence.trainerCount)}).`,
       evidenceDigest
     }
   }
@@ -404,4 +418,32 @@ export async function sweepRsiOptimizationRoyaltiesAsync(
   }
   const sweep = await sweeper.sweepSettledRoyaltiesAsync(input)
   return { ...accrued, sweep }
+}
+
+export const NIP_XP_ATTESTATION_KIND = 3193 as const
+
+export interface NipXpNonMonetaryAttestation {
+  readonly kind: typeof NIP_XP_ATTESTATION_KIND
+  readonly subjectPubkey: string
+  readonly xpPoints: number
+  readonly monetaryValueAlwaysZero: 0
+}
+
+export function buildNonMonetaryNipXpAttestation(input: {
+  readonly subjectPubkey: string
+  readonly xpPoints: number
+  readonly claimedMonetarySats?: number | undefined
+}): NipXpNonMonetaryAttestation {
+  if (input.claimedMonetarySats !== undefined && input.claimedMonetarySats !== 0) {
+    throw new NonConvertibleXpError({
+      reason: "xp_monetary_conversion_forbidden",
+      message: "NIP-XP (kind:3193) is strictly non-monetary (monetaryValueAlwaysZero must equal 0)."
+    })
+  }
+  return {
+    kind: NIP_XP_ATTESTATION_KIND,
+    subjectPubkey: input.subjectPubkey.trim().toLowerCase(),
+    xpPoints: Math.max(0, Math.trunc(input.xpPoints)),
+    monetaryValueAlwaysZero: 0
+  }
 }

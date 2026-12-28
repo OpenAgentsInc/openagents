@@ -46,7 +46,11 @@ import {
   listNipMktGitHubBounties,
   type NipMktBountyEventLike
 } from "../earn/githubBounties.ts"
-import { probeSpareComputeReadiness } from "../earn/spareCompute.ts"
+import {
+  controlEarnComputeRuntime,
+  isValidEarnComputeRole,
+  type EarnComputeRole
+} from "../earn/earnLanesLive.ts"
 
 export interface EarnCliDependencies extends EarnConciergeSessionOptions {
   readonly stdout?: ((chunk: string) => void) | undefined
@@ -67,14 +71,14 @@ const HELP_TEXT = [
   "  import  <file-or-dir> [--out <dir>]  Convert ChatGPT/Claude/Hermes/any conversation export to canonical ATIF-v2.0 locally",
   "  sell    [--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json]",
   "                                       Scrub eligible traces via Coax Wasm, negotiate with Dave, and settle 0-fee Spark L2 sats",
-  "  compute [status | --opt-in | --opt-out] | --role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json]",
-  "                                       Inspect OACI PQ2 / BEP-52 governors or run Owner-First W5 ZCT1 Cartridge DiLoCo",
+  "  compute [status | start | stop] [--role validator|rollout|seed|train|auto] | --role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json]",
+  "                                       Control Owner-First Compute Governor workers (<5ms abort) or run W5 Cartridge DiLoCo [LIVE]",
   "  bug     --atif <file> --repro <cmd> [--error-code <ID>] [--subsystem <name>] [--fault-step N] [--json]",
-  "                                       Extract a Wasm-scrubbed [-3..+1] ATIF-v2.0 failure slice (openagents.bug-report.v1)",
+  "                                       Extract a Wasm-scrubbed [-3..+1] ATIF-v2.0 failure slice (openagents.bug-report.v1) [LIVE]",
   "  bounties [--events <file.json>] [--stack <tag>] [--repo <owner/repo>] [--opt-in|--opt-out] [--json]",
-  "                                       List NIP-MKT (kind:30192) Spark-escrowed GitHub issue bounties [SOON]",
+  "                                       List NIP-MKT (kind:30192) Spark-escrowed GitHub issue bounties [LIVE]",
   "  optimize [--opt-in|--opt-out] [--json]",
-  "                                       Inspect /rsi Vault Pareto & PLG-06 70/20/10 royalty lane readiness [SOON]",
+  "                                       Inspect /rsi Vault Pareto & PLG-06 70/20/10 royalty lane readiness [LIVE]",
   "  refund  [--amount N] [--dry-run] [--yes] [--json]",
   "                                       Return sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 (auto-discovers Dave)",
   "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts & refunds",
@@ -820,10 +824,41 @@ export async function runEarnCli(
 
     if (parsed.sub === "compute") {
       const restTokens = argv.slice(1).map((x) => x.trim())
+      const hasCartridgeTarget = restTokens.some(
+        (t) => t === "--target" || t.startsWith("--target=")
+      )
+      const explicitAction = restTokens.find(
+        (t) => t === "status" || t === "start" || t === "stop"
+      ) as "status" | "start" | "stop" | undefined
+
+      let requestedRole: EarnComputeRole | undefined
+      let invalidRoleRaw: string | undefined
+      for (let i = 0; i < restTokens.length; i += 1) {
+        const tok = restTokens[i]!
+        if (tok === "--role" && restTokens[i + 1]) {
+          const val = restTokens[++i]!.trim().toLowerCase()
+          if (isValidEarnComputeRole(val)) requestedRole = val
+          else invalidRoleRaw = val
+        } else if (tok.startsWith("--role=")) {
+          const val = tok.slice("--role=".length).trim().toLowerCase()
+          if (isValidEarnComputeRole(val)) requestedRole = val
+          else invalidRoleRaw = val
+        }
+      }
+
+      if (invalidRoleRaw !== undefined) {
+        const msg = `Invalid --role '${invalidRoleRaw}': expected validator, rollout, seed, train, or auto.`
+        if (parsed.json) err(`${JSON.stringify({ ok: false, code: "invalid_compute_args", error: msg })}\n`)
+        else err(`${msg}\n`)
+        return 2
+      }
+
       if (
-        restTokens.includes("status") ||
-        restTokens.includes("--opt-in") ||
-        restTokens.includes("--opt-out")
+        !hasCartridgeTarget &&
+        (explicitAction !== undefined ||
+          restTokens.includes("--opt-in") ||
+          restTokens.includes("--opt-out") ||
+          (requestedRole !== undefined && requestedRole !== "train"))
       ) {
         if (restTokens.includes("--opt-in") || restTokens.includes("--opt-out")) {
           updateEarnModeStateSync(
@@ -832,19 +867,26 @@ export async function runEarnCli(
           )
           notifyEarnStateChanged()
         }
-        const readiness = probeSpareComputeReadiness({ homeDir: deps.homeDir })
+        const action =
+          explicitAction ??
+          (requestedRole !== undefined && requestedRole !== "train" ? "start" : "status")
+        const controlled = controlEarnComputeRuntime({
+          action,
+          role: requestedRole,
+          homeDir: deps.homeDir
+        })
         if (parsed.json) {
-          out(`${JSON.stringify({ ok: true, readiness }, null, 2)}\n`)
+          out(`${JSON.stringify(controlled, null, 2)}\n`)
         } else {
           out(
             [
-              `Spare Compute [SOON] · opt-in=${String(readiness.optInWhenLive)} · tier=${readiness.hardwareTier}`,
-              `  OACI PQ2:   suite ${readiness.oaciPq2SuiteHex} · BEP-52 swarm=${String(readiness.bep52SwarmSupported)}`,
-              `  Governor:   admitted=${String(readiness.governorDecision.admitted)} (${readiness.governorDecision.detail})`
+              controlled.detail,
+              `  OACI PQ2:   suite ${controlled.readiness.oaciPq2SuiteHex} · BEP-52 swarm=${String(controlled.readiness.bep52SwarmSupported)}`,
+              `  Governor:   admitted=${String(controlled.readiness.governorDecision.admitted)} (${controlled.readiness.governorDecision.detail})`
             ].join("\n") + "\n"
           )
         }
-        return 0
+        return controlled.ok ? 0 : 1
       }
 
       const comp = parseEarnComputeArgs(argv)
@@ -918,9 +960,9 @@ export async function runEarnCli(
         const next = updateEarnModeStateSync({ bugReportsOptInWhenLive: optInFlag }, deps.homeDir)
         notifyEarnStateChanged()
         if (parsed.json) {
-          out(`${JSON.stringify({ ok: true, availability: "coming_soon", optInWhenLive: next.lanes.bugReports.optInWhenLive }, null, 2)}\n`)
+          out(`${JSON.stringify({ ok: true, availability: "live", optInWhenLive: next.lanes.bugReports.optInWhenLive }, null, 2)}\n`)
         } else {
-          out(`Reproducible Bug Reports [SOON] opt-in set to ${String(next.lanes.bugReports.optInWhenLive)}.\n`)
+          out(`Reproducible Bug Reports [LIVE] opt-in set to ${String(next.lanes.bugReports.optInWhenLive)}.\n`)
         }
         return 0
       }
@@ -950,11 +992,11 @@ export async function runEarnCli(
         return 1
       }
       if (parsed.json) {
-        out(`${JSON.stringify({ ok: true, availability: "coming_soon", bundle: extracted.bundle }, null, 2)}\n`)
+        out(`${JSON.stringify({ ok: true, availability: "live", bundle: extracted.bundle }, null, 2)}\n`)
       } else {
         out(
           [
-            `Extracted Wasm-scrubbed ATIF-v2.0 bug slice (${extracted.bundle.schemaVersion}) [SOON]:`,
+            `Extracted Wasm-scrubbed ATIF-v2.0 bug slice (${extracted.bundle.schemaVersion}) [LIVE]:`,
             `  Report ID:  ${extracted.bundle.reportId}`,
             `  Signature:  ${extracted.bundle.faultSignature.signatureSha256}`,
             `  Steps:      [${extracted.bundle.atifSlice.windowStartIndex}..${extracted.bundle.atifSlice.windowEndIndex}] (${extracted.bundle.atifSlice.steps.length} step(s), ${extracted.bundle.redactionsApplied} redaction(s))`,
@@ -1000,7 +1042,7 @@ export async function runEarnCli(
           `${JSON.stringify(
             {
               ok: true,
-              availability: "coming_soon",
+              availability: "live",
               optInWhenLive: state.lanes.githubIssues.optInWhenLive,
               count: bounties.length,
               bounties
@@ -1012,7 +1054,7 @@ export async function runEarnCli(
       } else {
         out(
           [
-            `GitHub Issue Bounties [SOON] · opt-in=${String(state.lanes.githubIssues.optInWhenLive)} · ${bounties.length} active NIP-MKT (kind:30192) bounty listing(s):`,
+            `GitHub Issue Bounties [LIVE] · opt-in=${String(state.lanes.githubIssues.optInWhenLive)} · ${bounties.length} active NIP-MKT (kind:30192) bounty listing(s):`,
             ...bounties.map(
               (b) =>
                 `  • ${b.repo}#${b.issueNumber} (${b.bountyId}) · ₿ ${formatSatsNumber(b.escrowSats)} sats escrowed · [${b.stackTags.join(", ")}]`
@@ -1037,7 +1079,7 @@ export async function runEarnCli(
       const state = readEarnModeStateSync(deps.homeDir)
       const payload = {
         ok: true,
-        availability: "coming_soon" as const,
+        availability: "live" as const,
         optInWhenLive: state.lanes.psionicOptimization.optInWhenLive,
         royaltySplitBps: { author: 7000, dependencies: 2000, platform: 1000 },
         verificationGates: ["interleaved_ctl_cand_ctl", "blind_vault_pareto_ch247"]
@@ -1046,7 +1088,7 @@ export async function runEarnCli(
         out(`${JSON.stringify(payload, null, 2)}\n`)
       } else {
         out(
-          `Psionic Optimization (/rsi & Kernels) [SOON] · opt-in=${String(payload.optInWhenLive)} · PLG-06 70/20/10 royalty conservation active.\n`
+          `Psionic Optimization (/rsi & Kernels) [LIVE] · opt-in=${String(payload.optInWhenLive)} · PLG-06 70/20/10 royalty conservation active.\n`
         )
       }
       return 0

@@ -18,27 +18,62 @@ export { BIP39_ENGLISH_WORDS, BIP39_WORD_TO_INDEX } from "./bip39Words.ts"
 export {
   buildSecurityAddGenericPasswordStdin,
   deleteMacKeychainSecret,
+  DPAPI_SEED_ENVELOPE_VERSION,
   ENCRYPTED_SEED_ENVELOPE_VERSION,
   hasInitializedWalletSeedSync,
   importWalletSeed,
   loadOrCreateWalletSeed,
+  openMnemonicDpapiEnvelope,
   openMnemonicEnvelope,
   readExistingWalletSeed,
   readExistingWalletSeedSync,
   readMacKeychainSecret,
   resolveWalletNetwork,
   resolveWalletPaths,
+  sealMnemonicDpapiEnvelope,
   sealMnemonicEnvelope,
   SPARK_KEYCHAIN_ACCOUNT,
   SPARK_KEYCHAIN_SERVICE,
   WALLET_KEYCHAIN_ACCOUNT,
   WALLET_KEYCHAIN_SERVICE,
   writeMacKeychainSecret,
+  type DpapiSeedEnvelopeV1,
   type EncryptedSeedEnvelopeV1,
   type WalletCustodyOptions,
   type WalletPaths,
-  type WalletSeedMaterial
+  type WalletSeedMaterial,
+  type WindowsDpapiProvider
 } from "./custody.ts"
+
+export {
+  BetterSqlite3OnBunSqlite,
+  getActiveBreezSqliteBackend,
+  installBreezSqliteStorageAdapter,
+  isBunRuntime,
+  openBreezSqliteStores,
+  type ActiveSqliteBackend,
+  type BunSqliteDatabaseConstructor,
+  type BunSqliteDatabaseLike,
+  type BunSqliteStatementLike,
+  type BunSqliteStorageOptions
+} from "./bunSqliteStorage.ts"
+
+export {
+  assertBitcoinOnlyDestinationInput,
+  buildBolt11InvoiceDescription,
+  checkLightningAddressAvailableWithSdk,
+  claimHtlcPaymentWithSdk,
+  classifySparkNetworkError,
+  createLnurlOwnershipProofWithSdk,
+  fetchHtlcPaymentsWithSdk,
+  FORBIDDEN_NON_BITCOIN_CONFIG_KEYS,
+  SparkNetworkError,
+  verifyLnurlOwnershipProofWithSdk,
+  type BreezSdk032Extensions,
+  type LnurlOwnershipProof,
+  type SparkNetworkErrorSubkind,
+  type WalletHtlcPaymentItem
+} from "./sparkWalletV032.ts"
 
 export {
   WalletCustodyError,

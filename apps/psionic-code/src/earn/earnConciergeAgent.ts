@@ -34,6 +34,7 @@ import {
   prepareDaveRefund,
   type PendingEarnRefund
 } from "./earnRefund.ts"
+import { tryHandleLocalEarnSlashSubcommand } from "./earnLanesLive.ts"
 import {
   buildConciergeWireTools,
   computeEarnLocalOverview,
@@ -631,6 +632,16 @@ export class EarnConciergeSession {
     prefetchedOverview?: EarnLocalOverview
   ): Promise<string> {
     if (initialUserPrompt && initialUserPrompt.trim().length > 0) {
+      const slashReply = tryHandleLocalEarnSlashSubcommand(
+        initialUserPrompt,
+        this.opts.homeDir ?? os.homedir()
+      )
+      if (slashReply !== null) {
+        callbacks?.onTextDelta?.(slashReply)
+        this.displayHistory.push({ role: "user", text: initialUserPrompt.trim() })
+        this.displayHistory.push({ role: "assistant", text: slashReply })
+        return slashReply
+      }
       const localRefundReply = await this.maybeHandleLocalRefundRequest(
         initialUserPrompt,
         callbacks
@@ -686,6 +697,16 @@ export class EarnConciergeSession {
     userText: string,
     callbacks?: EarnConciergeStreamCallbacks
   ): Promise<string> {
+    const slashReply = tryHandleLocalEarnSlashSubcommand(
+      userText,
+      this.opts.homeDir ?? os.homedir()
+    )
+    if (slashReply !== null) {
+      callbacks?.onTextDelta?.(slashReply)
+      this.displayHistory.push({ role: "user", text: userText.trim() })
+      this.displayHistory.push({ role: "assistant", text: slashReply })
+      return slashReply
+    }
     const localRefundReply = await this.maybeHandleLocalRefundRequest(userText, callbacks)
     if (localRefundReply !== null) {
       return localRefundReply

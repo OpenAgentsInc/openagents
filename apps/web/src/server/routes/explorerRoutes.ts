@@ -8,6 +8,7 @@
  *   - Real-time SSE (`GET /api/v1/explorer/stream`) emits ONLY `L0`–`L2` `explorer.tx.settled`
  *     and closed-epoch `k >= 5` `explorer.rollup.closed` frames (`0` real-time `L3` frames).
  */
+import { CoalescePage } from "@openagentsinc/coalesce/server"
 import {
   EXPLORER_DISCLOSURE_LEVELS,
   EXPLORER_RAILS,
@@ -44,8 +45,118 @@ import {
   EXPLORER_ROUTE_AUTH_SPECS,
   EXPLORER_ROUTE_SPECS
 } from "./routeAuth.ts"
+import {
+  DEFAULT_EXPLORER_COALESCE_PROPS,
+  ExplorerCoalescePropsSchema,
+  renderExplorerCoalesceView,
+  type ExplorerCoalesceLane,
+  type ExplorerCoalesceProps,
+  type ExplorerCoalesceRow
+} from "../../client/pages/ExplorerPage.ts"
 
 export { EXPLORER_ROUTE_SPECS }
+
+export const ExplorerCoalescePage = CoalescePage.define({
+  component: "ExplorerPage",
+  theme: "psionic",
+  title: "OpenAgents Explorer",
+  propsSchema: ExplorerCoalescePropsSchema,
+  render: renderExplorerCoalesceView
+})
+
+const shortTxKindTitle = (txKind: ExplorerTxKind): string => {
+  switch (txKind) {
+    case "earn_trace_sale":
+      return "Trace sale"
+    case "earn_bug_report_bounty":
+      return "Bug bounty"
+    case "earn_validator_replay":
+      return "Validator replay"
+    case "earn_zealot_rollout":
+      return "Rollout batch"
+    case "earn_swarm_seeding":
+      return "Swarm seeding"
+    case "earn_diloco_gradient":
+      return "Gradient round"
+    case "earn_github_bounty":
+      return "Issue bounty"
+    case "earn_psionic_optimization":
+      return "Optimization pass"
+    case "author_royalty_sweep":
+      return "Royalty sweep"
+    case "pylon_swarm_nleg_settlement":
+      return "Swarm turn"
+    case "capability_x402_split":
+      return "Tool call"
+    case "p2p_spark_transfer":
+      return "Spark transfer"
+    case "cloud_credit_grant_or_topup":
+      return "Pool earmark"
+    default:
+      return "Settlement"
+  }
+}
+
+export const buildExplorerCoalescePropsFromLedger = (
+  ledger: ExplorerLedgerService["Service"],
+  options?: {
+    readonly signedIn?: boolean | undefined
+    readonly query?: string | undefined
+    readonly lane?: ExplorerCoalesceLane | undefined
+  }
+): Effect.Effect<ExplorerCoalesceProps, ExplorerLedgerError> =>
+  Effect.gen(function* () {
+    const page = yield* ledger.listTransactions({ limit: 25, includeRollups: false })
+    const rows: Array<ExplorerCoalesceRow> = page.items.map((tx) => {
+      const lane: ExplorerCoalesceLane =
+        tx.family === "earn_lanes" ||
+        tx.family === "modular_royalties" ||
+        tx.family === "sovereign_commerce"
+          ? tx.family
+          : "all"
+      const grossMsat = tx.conservation?.grossInMsat ?? 0
+      const grossUsdMicros = tx.conservation?.grossInUsdMicros ?? 0
+      const primarySats = Math.floor(grossMsat / 1_000)
+      const amountLabel =
+        tx.primaryUnit === "usd_micros"
+          ? `$${(grossUsdMicros / 1_000_000).toFixed(2)}`
+          : `${primarySats.toLocaleString("en-US")} sats`
+      const railLabel =
+        tx.rail === "spark_l2"
+          ? "Spark"
+          : tx.rail === "lightning_bolt11"
+            ? "Lightning"
+            : tx.rail === "bitcoin_l1_taproot"
+              ? "Taproot"
+              : "Credits"
+      const creditLeg = tx.legs.find((l) => l.direction === "credit")
+      const shortActor =
+        creditLeg?.actorKey.startsWith("npub:")
+          ? creditLeg.actorKey.slice(5, 15)
+          : creditLeg?.actorKey.startsWith("pool:")
+            ? "Treasury"
+            : (creditLeg?.actorKey ?? "Pool")
+      return {
+        txId: tx.txId,
+        title: shortTxKindTitle(tx.txKind),
+        lane,
+        railLabel,
+        amountLabel,
+        actorLabel: shortActor,
+        realBitcoinMoved: tx.realBitcoinMoved,
+        conserved: tx.conservation?.conserved ?? false,
+        disclosureLevel: tx.disclosureLevel
+      }
+    })
+    return {
+      ...DEFAULT_EXPLORER_COALESCE_PROPS,
+      signedIn: options?.signedIn ?? false,
+      searchQuery: options?.query ?? "",
+      lane: options?.lane ?? "all",
+      selectedTxId: rows[0]?.txId ?? null,
+      rows: rows.length > 0 ? rows : [...DEFAULT_EXPLORER_COALESCE_PROPS.rows]
+    }
+  })
 
 const PUBLIC_JSON_HEADERS = {
   "cache-control": "public, max-age=5, stale-while-revalidate=30",

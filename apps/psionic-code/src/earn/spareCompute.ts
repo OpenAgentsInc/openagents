@@ -32,7 +32,7 @@ import {
 export type SpareComputeHardwareTier = "tier0_cpu_seed_validator" | "tier1_gpu_oaci_diloco"
 
 export interface SpareComputeReadinessReport {
-  readonly availability: "coming_soon"
+  readonly availability: "live"
   readonly earnModeEnabled: boolean
   readonly optInWhenLive: boolean
   readonly hardwareTier: SpareComputeHardwareTier
@@ -67,7 +67,7 @@ export function probeSpareComputeReadiness(options?: {
   })
 
   return {
-    availability: "coming_soon",
+    availability: "live",
     earnModeEnabled: state.enabled,
     optInWhenLive: state.lanes.compute.optInWhenLive,
     hardwareTier,

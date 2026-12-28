@@ -381,25 +381,25 @@ function buildEarnLocalOverviewFromParts(input: {
       {
         id: "compute",
         label: "Spare Compute (OACI PQ2, W5 DiLoCo & BEP-52)",
-        availability: "coming_soon",
+        availability: "live",
         summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · opt-in=${String(state.lanes.compute.optInWhenLive)}`
       },
       {
         id: "github_issues",
         label: "GitHub Issues (Triage & Escrowed Bounties)",
-        availability: "coming_soon",
+        availability: "live",
         summary: "Clean-worktree reproducible issue bundles & NIP-MKT Spark bounties"
       },
       {
         id: "bug_reports",
         label: "Reproducible Bug Reports",
-        availability: "coming_soon",
+        availability: "live",
         summary: "Scrubbed ATIF-v2.0 failure slices paid upon deterministic sandbox reproduction"
       },
       {
         id: "psionic_opt",
         label: "Psionic Optimization (/rsi & Kernels)",
-        availability: "coming_soon",
+        availability: "live",
         summary: "Verified Metal/CUDA/TPU kernel & Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
       }
     ]
@@ -1460,7 +1460,7 @@ export class EarnToolController {
             },
             upcomingLanes: {
               compute: {
-                status: "coming_soon",
+                status: "live",
                 eligible: (isAppleSilicon && ramGib >= 16) || process.platform === "linux",
                 optInWhenLive: state.lanes.compute.optInWhenLive,
                 governors: state.lanes.compute,
@@ -1470,17 +1470,17 @@ export class EarnToolController {
                 })
               },
               githubIssues: {
-                status: "coming_soon",
+                status: "live",
                 optInWhenLive: state.lanes.githubIssues.optInWhenLive,
                 detail: "Reproducible issue triage bundles & NIP-MKT Spark-escrowed issue bounties"
               },
               bugReports: {
-                status: "coming_soon",
+                status: "live",
                 optInWhenLive: state.lanes.bugReports.optInWhenLive,
                 detail: "Scrubbed minimal ATIF-v2.0 fault windows paid on deterministic reproduction"
               },
               psionicOptimization: {
-                status: "coming_soon",
+                status: "live",
                 optInWhenLive: state.lanes.psionicOptimization.optInWhenLive,
                 detail: "Metal/CUDA/TPU kernel, PQ4A/Glimmer, and Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
               }

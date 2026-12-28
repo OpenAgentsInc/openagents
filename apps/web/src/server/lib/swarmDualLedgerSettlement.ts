@@ -29,6 +29,8 @@ import {
 } from "../explorer/ExplorerLedgerService.ts"
 
 export const SWARM_USD_SPLIT_SCHEMA = "openagents.pay.usd-credit.v1" as const
+export const PLANE_3_PYLON_SWARM = "PLANE_3_PYLON_SWARM" as const
+export const OACI_PQ2_SWARM_SUITE_ID = 0x0301 as const
 export const SWARM_USD_MAX_STAGES = 8 as const
 export const SWARM_USD_MAX_MICROS = 2_100_000_000_000_000 as const
 export const SWARM_USD_MAX_AUTHOR_ROYALTY_BPS = 2500 as const
@@ -86,7 +88,13 @@ export const SwarmTurnSettlementInputSchema = Schema.Struct({
   totalBuyerDebitMicros: Schema.optional(Schema.Number),
   verdict: SwarmSettlementVerdictSchema,
   conversationId: Schema.optional(Schema.String),
-  turnId: Schema.optional(Schema.String)
+  turnId: Schema.optional(Schema.String),
+  executionPlane: Schema.optional(Schema.String),
+  oaciPq2SuiteId: Schema.optional(Schema.Number),
+  canaryVerified: Schema.optional(Schema.Boolean),
+  sessionTranscriptDigest: Schema.optional(Schema.String),
+  sparkTransferId: Schema.optional(Schema.String),
+  bolt11PreimageHex: Schema.optional(Schema.String)
 })
 export interface SwarmTurnSettlementInput {
   readonly receiptId: string
@@ -108,6 +116,12 @@ export interface SwarmTurnSettlementInput {
   readonly verdict: SwarmSettlementVerdict
   readonly conversationId?: string | undefined
   readonly turnId?: string | undefined
+  readonly executionPlane?: string | undefined
+  readonly oaciPq2SuiteId?: number | undefined
+  readonly canaryVerified?: boolean | undefined
+  readonly sessionTranscriptDigest?: string | undefined
+  readonly sparkTransferId?: string | undefined
+  readonly bolt11PreimageHex?: string | undefined
 }
 
 export interface SwarmUsdSplitPlan {
@@ -175,6 +189,8 @@ export interface SwarmAccountEarningsSummary {
 
 export type SwarmSettlementErrorCode =
   | "invalid_input"
+  | "invalid_oaci_pq2_suite"
+  | "presence_pay_forbidden"
   | "royalty_cap_exceeded"
   | "conservation_error"
   | "insufficient_credits"
@@ -522,6 +538,13 @@ export interface SwarmDualLedgerSettler {
   readonly settleTurn: (
     input: SwarmTurnSettlementInput
   ) => Effect.Effect<SwarmTurnSettlementResult, SwarmDualLedgerSettlementError>
+  readonly settlePlane3OaciPq2Turn: (
+    input: SwarmTurnSettlementInput & {
+      readonly oaciPq2SuiteId: number
+      readonly canaryVerified: boolean
+      readonly sessionTranscriptDigest: string
+    }
+  ) => Effect.Effect<SwarmTurnSettlementResult, SwarmDualLedgerSettlementError>
   readonly getAccountEarningsSummary: (
     accountId: string
   ) => Effect.Effect<SwarmAccountEarningsSummary>
@@ -851,8 +874,54 @@ export const makeSwarmDualLedgerSettler = (
       } satisfies SwarmAccountEarningsSummary
     })
 
+    const settlePlane3OaciPq2Turn = Effect.fn(
+      "SwarmDualLedgerSettlement.settlePlane3OaciPq2Turn"
+    )(function*(
+      input: SwarmTurnSettlementInput & {
+        readonly oaciPq2SuiteId: number
+        readonly canaryVerified: boolean
+        readonly sessionTranscriptDigest: string
+      }
+    ) {
+      if (input.oaciPq2SuiteId !== OACI_PQ2_SWARM_SUITE_ID) {
+        return yield* Effect.fail(
+          new SwarmDualLedgerSettlementError({
+            code: "invalid_oaci_pq2_suite",
+            status: 422,
+            message: `PLANE_3_PYLON_SWARM requires suite 0x0301 (got 0x${input.oaciPq2SuiteId.toString(16)}).`
+          })
+        )
+      }
+      if (!Number.isSafeInteger(input.completionTokens) || input.completionTokens <= 0) {
+        return yield* Effect.fail(
+          new SwarmDualLedgerSettlementError({
+            code: "presence_pay_forbidden",
+            status: 422,
+            message: "Zero presence pay: OACI PQ2 swarm settlement requires verified completionTokens > 0."
+          })
+        )
+      }
+      if (!/^[0-9a-f]{64}$/i.test(input.sessionTranscriptDigest.trim())) {
+        return yield* Effect.fail(
+          new SwarmDualLedgerSettlementError({
+            code: "invalid_input",
+            status: 400,
+            message: "sessionTranscriptDigest must be a 64-hex SHA-256 transcript digest."
+          })
+        )
+      }
+      const effectiveVerdict: SwarmSettlementVerdict =
+        input.canaryVerified === false ? "strike" : input.verdict
+      return yield* settleTurn({
+        ...input,
+        executionPlane: PLANE_3_PYLON_SWARM,
+        verdict: effectiveVerdict
+      })
+    })
+
     return {
       settleTurn,
+      settlePlane3OaciPq2Turn,
       getAccountEarningsSummary
     } satisfies SwarmDualLedgerSettler
   })

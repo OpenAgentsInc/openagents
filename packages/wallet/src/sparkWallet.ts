@@ -1,14 +1,13 @@
 import * as crypto from "node:crypto"
 import * as fs from "node:fs"
 import type * as BreezSdkTypes from "@breeztech/breez-sdk-spark"
-import { resolveKnownSovereignAgent } from "@openagentsinc/shared/explorer.ts"
 import { npubToPubkeyHex, pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Context, Effect, Layer, Semaphore } from "effect"
 import {
   normalizeMnemonicPhrase,
-  scrubBip39MnemonicsInText,
   validateBip39Mnemonic
 } from "./bip39Nip06.ts"
+import { installBreezSqliteStorageAdapter } from "./bunSqliteStorage.ts"
 import {
   hasInitializedWalletSeedSync,
   importWalletSeed,
@@ -30,10 +29,43 @@ import {
 } from "./errors.ts"
 import { classifyWalletDestination, truncateMiddle, type WalletDestinationKind } from "./format.ts"
 import {
-  installBetterSqliteNodeCompat,
   registerBreezSdkConnection,
   unregisterBreezSdkConnection
 } from "./nodeSqliteCompat.ts"
+import {
+  assertBitcoinOnlyDestinationInput,
+  buildBitcoinOnlySparkConfig,
+  buildBolt11InvoiceDescription,
+  checkLightningAddressAvailableWithSdk,
+  claimHtlcPaymentWithSdk,
+  createLnurlOwnershipProofWithSdk,
+  extractSdkErrorKind,
+  fetchHtlcPaymentsWithSdk,
+  isProxyBlockedTransportError,
+  isRetryableSdkError,
+  mapSdkErrorCode,
+  NON_RETRYABLE_SDK_ERROR_KINDS,
+  normalizeErrorMessage,
+  registerWalletPeerSparkAddress,
+  resolveWalletPeerDestinationSync,
+  verifyLnurlOwnershipProofWithSdk,
+  type BreezSdk032Extensions,
+  type LnurlOwnershipProof,
+  type SparkConfigOptions,
+  type WalletHtlcPaymentItem
+} from "./sparkWalletV032.ts"
+export {
+  buildBitcoinOnlySparkConfig,
+  extractSdkErrorKind,
+  isProxyBlockedTransportError,
+  isRetryableSdkError,
+  normalizeErrorMessage,
+  registerWalletPeerSparkAddress,
+  resolveWalletPeerDestinationSync,
+  type LnurlOwnershipProof,
+  type SparkConfigOptions,
+  type WalletHtlcPaymentItem
+}
 import {
   computeSpentLast24hSats,
   evaluateSpendPolicy,
@@ -60,7 +92,7 @@ export interface WalletStatus {
   readonly sparkAddress: string | null
   readonly npub: string | null
   readonly pubkeyHex: string | null
-  readonly storageBackend: "keychain" | "file" | "env" | null
+  readonly storageBackend: "keychain" | "dpapi" | "file" | "env" | null
   readonly lastSyncedAtMs: number | null
   readonly policy: WalletSpendPolicy
   readonly spentLast24hSats: number
@@ -71,6 +103,7 @@ export interface WalletReceiveRequest {
   readonly method: WalletReceiveMethod
   readonly amountSats?: number | undefined
   readonly description?: string | undefined
+  readonly descriptionHashHex?: string | undefined
 }
 
 export interface WalletReceiveResult {
@@ -122,6 +155,12 @@ export interface WalletSendRequest extends WalletSendPrepareRequest {
    * before broadcast if the live prepared `feeSats` exceeds this bound.
    */
   readonly maxApprovedFeeSats?: number | undefined
+  /**
+   * When true, agentic spends exceeding `autoApproveMaxSats` fail closed unless
+   * `interactiveApprovalGranted === true` (`#authority` interactive TTY/TUI approval).
+   */
+  readonly enforceInteractiveApproval?: boolean | undefined
+  readonly interactiveApprovalGranted?: boolean | undefined
 }
 
 export interface WalletSendResult {
@@ -189,7 +228,8 @@ export type BreezSdkInstance = Pick<
   | "listUnclaimedDeposits"
   | "claimDeposit"
   | "disconnect"
->
+> &
+  BreezSdk032Extensions
 
 export interface BreezSdkModule {
   readonly defaultConfig: (network: BreezSdkTypes.Network) => BreezSdkTypes.Config
@@ -199,78 +239,8 @@ export interface BreezSdkModule {
   readonly connect: (request: BreezSdkTypes.ConnectRequest) => Promise<BreezSdkInstance>
 }
 
-export interface SparkConfigOptions {
-  readonly network: "mainnet" | "regtest" | "bitcoin"
-  readonly apiKey?: string | undefined
-  readonly preferSparkOverLightning?: boolean | undefined
-  readonly lnurlDomain?: string | undefined
-}
-
-/**
- * Strips non-Bitcoin cross-chain/stablecoin fields unconditionally per `AGENTS.md`
- * (Bitcoin-only wallet — no stablecoins, tokens, EVM, Solana, or cross-chain rails).
- */
-export function buildBitcoinOnlySparkConfig<T extends object = BreezSdkTypes.Config>(
-  baseFactory: (network: "mainnet" | "regtest") => T,
-  options: SparkConfigOptions
-): T {
-  const sdkNet: "mainnet" | "regtest" = options.network === "regtest" ? "regtest" : "mainnet"
-  const raw: Record<string, unknown> = { ...(baseFactory(sdkNet) as Record<string, unknown>) }
-  delete raw["crossChainConfig"]
-  delete raw["stableBalanceConfig"]
-  delete raw["realTimeSyncServerUrl"]
-
-  const tokenOpt = raw["tokenOptimizationConfig"]
-  if (typeof tokenOpt === "object" && tokenOpt !== null) {
-    raw["tokenOptimizationConfig"] = {
-      ...(tokenOpt as Record<string, unknown>),
-      autoEnabled: false
-    }
-  }
-
-  // Disable background SSP leaf-swap auto-optimization (#15014): short-lived CLI
-  // processes (earn sell, wallet status --sync) disconnect & exit seconds after
-  // receiving a Spark transfer, which orphans `purpose = 'Swap'` rows in
-  // `brz_tree_reservations` and locks freshly received leaves for 5 minutes
-  // (`Failed to select leaves after all retries`). On-demand leaf splitting inside
-  // `sendPayment` still runs synchronously whenever a payment needs smaller leaves.
-  const leafOpt = raw["leafOptimizationConfig"]
-  if (typeof leafOpt === "object" && leafOpt !== null) {
-    raw["leafOptimizationConfig"] = {
-      ...(leafOpt as Record<string, unknown>),
-      autoEnabled: false
-    }
-  } else {
-    raw["leafOptimizationConfig"] = {
-      autoEnabled: false,
-      multiplicity: 1
-    }
-  }
-
-  const apiKey = options.apiKey?.trim() || undefined
-  if (apiKey) {
-    raw["apiKey"] = apiKey
-  }
-  if (options.preferSparkOverLightning !== undefined) {
-    raw["preferSparkOverLightning"] = options.preferSparkOverLightning
-  }
-  if (options.lnurlDomain) {
-    raw["lnurlDomain"] = options.lnurlDomain
-  }
-  return raw as T
-}
-
 function isRetryableSparkLeafSelectionError(message: string): boolean {
   return /failed to select leaves|no leaves available|leaf.*(?:locked|pending|swap)/i.test(message)
-}
-
-export function isProxyBlockedTransportError(message: string): boolean {
-  return (
-    /blocked by https_proxy/i.test(message) ||
-    /http proxy (?:blocked|authentication failed)/i.test(message) ||
-    /http proxy (?:connect )?tunnel to .* (?:failed|closed) before (?:tunnel|tls)/i.test(message) ||
-    /http proxy connect to .* failed with status (?:401|403|407|451)\b/i.test(message)
-  )
 }
 
 function isTransientSparkSyncError(message: string): boolean {
@@ -413,58 +383,6 @@ function extractPaymentPreimageHex(
   return undefined
 }
 
-const RETRYABLE_SDK_ERROR_KINDS: ReadonlySet<BreezSdkTypes.SdkErrorKind> = new Set([
-  "networkError",
-  "chainServiceError",
-  "sparkError",
-  "depositClaimInProgress",
-  "optimizationAlreadyRunning",
-  "optimizationCancelled"
-])
-
-const NON_RETRYABLE_SDK_ERROR_KINDS: ReadonlySet<BreezSdkTypes.SdkErrorKind> = new Set([
-  "insufficientFunds",
-  "invalidUuid",
-  "invalidInput",
-  "conversionAmountOutOfRange",
-  "crossChainAmountOutOfRange",
-  "crossChainRouteUnavailable",
-  "crossChainDisabled",
-  "maxDepositClaimFeeExceeded",
-  "missingUtxo",
-  "depositTooSmall",
-  "refundReplacementFeeTooLow",
-  "lnurlError",
-  "signer",
-  "insufficientCpfpFunds",
-  "tokenAllowance",
-  "storageError"
-])
-
-export function extractSdkErrorKind(error: unknown): BreezSdkTypes.SdkErrorKind | undefined {
-  if (typeof error === "object" && error !== null && "kind" in error) {
-    const kind = (error as { readonly kind?: unknown }).kind
-    if (typeof kind === "string" && kind.length > 0) {
-      return kind as BreezSdkTypes.SdkErrorKind
-    }
-  }
-  return undefined
-}
-
-export function isRetryableSdkError(error: unknown, fallbackRetryable: boolean): boolean {
-  const kind = extractSdkErrorKind(error)
-  if (kind !== undefined) {
-    if (RETRYABLE_SDK_ERROR_KINDS.has(kind)) return true
-    if (NON_RETRYABLE_SDK_ERROR_KINDS.has(kind)) return false
-  }
-  return fallbackRetryable
-}
-
-export function normalizeErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return scrubBip39MnemonicsInText(raw).text
-}
-
 function isAmbiguousTransportError(error: unknown, message: string): boolean {
   const kind = extractSdkErrorKind(error)
   if (kind === "networkError") {
@@ -481,17 +399,6 @@ function isAmbiguousTransportError(error: unknown, message: string): boolean {
     lower.includes("socket hang up") ||
     lower.includes("network")
   )
-}
-
-function mapSdkErrorCode(baseCode: string, error: unknown): string {
-  const rawMsg = error instanceof Error ? error.message : String(error)
-  if (isProxyBlockedTransportError(rawMsg)) return "proxy_blocked"
-  const kind = extractSdkErrorKind(error)
-  if (kind === "networkError") return "breez_network_error"
-  if (kind === "insufficientFunds") return "insufficient_funds"
-  if (kind === "invalidInput") return "invalid_input"
-  if (kind === "invalidUuid") return "invalid_idempotency_key"
-  return baseCode
 }
 
 /**
@@ -549,6 +456,23 @@ export interface SparkWalletApi {
     readonly vout: number
     readonly maxFeeSats?: number | undefined
   }) => Effect.Effect<WalletClaimDepositResult, WalletError>
+  readonly checkLightningAddressAvailable: (req: {
+    readonly username: string
+  }) => Effect.Effect<boolean, WalletError>
+  readonly lookupHtlcPayments: (req: {
+    readonly paymentHash: string
+  }) => Effect.Effect<ReadonlyArray<WalletHtlcPaymentItem>, WalletError>
+  readonly claimHtlcPayment: (req: {
+    readonly preimageHex: string
+    readonly transferId?: string | undefined
+  }) => Effect.Effect<{ readonly paymentId: string; readonly amountSats: number }, WalletError>
+  readonly proveLnurlOwnership: (req: {
+    readonly domain: string
+    readonly challenge: string
+  }) => Effect.Effect<LnurlOwnershipProof, WalletError>
+  readonly verifyLnurlOwnershipProof: (
+    proof: Pick<LnurlOwnershipProof, "canonicalMessage" | "pubkey" | "signature">
+  ) => Effect.Effect<boolean, WalletError>
   readonly getPolicy: () => WalletSpendPolicy
   readonly updatePolicy: (patch: Partial<WalletSpendPolicy>) => WalletSpendPolicy
   readonly disconnect: () => Effect.Effect<void>
@@ -584,95 +508,8 @@ export interface SparkWalletRuntimeOptions extends WalletConfig {
     | undefined
 }
 
-const MAX_IN_PROCESS_PEER_ENTRIES = 256
-const inProcessPeerSparkDirectory = new Map<string, { readonly sparkAddress: string; readonly npub: string }>()
-
-export function registerWalletPeerSparkAddress(
-  npubOrPubkey: string,
-  sparkAddress: string
-): void {
-  const cleanAddr = sparkAddress.trim()
-  if (!cleanAddr) return
-  const cleanKey = npubOrPubkey.trim().toLowerCase()
-  let pubkeyHex: string | null = null
-  let npub: string | null = null
-  if (cleanKey.startsWith("npub1")) {
-    pubkeyHex = npubToPubkeyHex(cleanKey)
-    npub = pubkeyHex ? cleanKey : null
-  } else if (/^[0-9a-f]{64}$/.test(cleanKey)) {
-    pubkeyHex = cleanKey
-    npub = pubkeyHexToNpub(cleanKey)
-  }
-  if (!pubkeyHex || !npub) return
-  if (inProcessPeerSparkDirectory.size >= MAX_IN_PROCESS_PEER_ENTRIES) {
-    const oldest = inProcessPeerSparkDirectory.keys().next().value
-    if (oldest !== undefined) inProcessPeerSparkDirectory.delete(oldest)
-  }
-  const entry = { sparkAddress: cleanAddr, npub }
-  inProcessPeerSparkDirectory.set(npub, entry)
-  inProcessPeerSparkDirectory.set(pubkeyHex, entry)
-}
-
-export function resolveWalletPeerDestinationSync(
-  rawQuery: string,
-  env: NodeJS.ProcessEnv = process.env
-): { readonly paymentDestination: string; readonly recipientNpub: string } | null {
-  const trimmed = rawQuery.trim()
-  if (!trimmed) return null
-
-  const knownSov = resolveKnownSovereignAgent(trimmed)
-  if (knownSov) {
-    if (/^(bc1|tb1|bcrt1)/i.test(trimmed)) {
-      return { paymentDestination: trimmed, recipientNpub: knownSov.npub }
-    }
-    return { paymentDestination: knownSov.sparkAddress, recipientNpub: knownSov.npub }
-  }
-
-  const stripped = trimmed.toLowerCase().startsWith("nostr:")
-    ? trimmed.slice("nostr:".length).trim()
-    : trimmed.toLowerCase().startsWith("npub:")
-      ? trimmed.slice("npub:".length).trim()
-      : trimmed
-
-  const pubkeyHex = stripped.toLowerCase().startsWith("npub1")
-    ? npubToPubkeyHex(stripped)
-    : /^[0-9a-f]{64}$/i.test(stripped)
-      ? stripped.toLowerCase()
-      : null
-
-  if (!pubkeyHex) {
-    for (const [, peer] of inProcessPeerSparkDirectory) {
-      if (peer.sparkAddress.toLowerCase() === trimmed.toLowerCase()) {
-        return { paymentDestination: trimmed, recipientNpub: peer.npub }
-      }
-    }
-    return null
-  }
-
-  const npub = pubkeyHexToNpub(pubkeyHex)
-  const dirJson = env.OA_WALLET_NPUB_DIRECTORY_JSON?.trim()
-  if (dirJson) {
-    try {
-      const parsed = JSON.parse(dirJson) as Record<string, unknown>
-      const hit = parsed[npub] ?? parsed[pubkeyHex]
-      if (typeof hit === "string" && hit.trim().length > 0) {
-        return { paymentDestination: hit.trim(), recipientNpub: npub }
-      }
-    } catch {
-      // Ignore malformed directory env JSON
-    }
-  }
-
-  const inMem = inProcessPeerSparkDirectory.get(npub) ?? inProcessPeerSparkDirectory.get(pubkeyHex)
-  if (inMem) {
-    return { paymentDestination: inMem.sparkAddress, recipientNpub: inMem.npub }
-  }
-
-  return null
-}
-
 export async function loadBreezSparkSdkModule(): Promise<BreezSdkModule> {
-  installBetterSqliteNodeCompat()
+  await installBreezSqliteStorageAdapter()
   return await import("@breeztech/breez-sdk-spark")
 }
 
@@ -690,6 +527,7 @@ const defaultLoadBreezModule = loadBreezSparkSdkModule
         readonly onchainFeeQuote?: undefined
         readonly confirmationSpeed?: undefined
         readonly description?: string | undefined
+        readonly paymentHashHex?: undefined
         readonly prepareResponse: BreezSdkTypes.PrepareLnurlPayResponse
         readonly sendOptions?: undefined
       }
@@ -704,6 +542,7 @@ const defaultLoadBreezModule = loadBreezSparkSdkModule
         readonly onchainFeeQuote?: WalletOnchainFeeQuote | undefined
         readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
         readonly description?: string | undefined
+        readonly paymentHashHex?: string | undefined
         readonly prepareResponse: BreezSdkTypes.PrepareSendPaymentResponse
         readonly sendOptions?: BreezSdkTypes.SendPaymentOptions | undefined
       }
@@ -1097,6 +936,11 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
       case "bolt11Invoice": {
         const feeSats = toNumberSats(pm.lightningFeeSats ?? pm.sparkTransferFeeSats ?? 0)
+        const rawPayHash = pm.invoiceDetails.paymentHash?.trim().toLowerCase() ?? ""
+        const paymentHashHex =
+          /^[0-9a-f]{64}$/.test(rawPayHash) && !/^([0-9a-f])\1{63}$/.test(rawPayHash)
+            ? rawPayHash
+            : crypto.createHash("sha256").update(effectiveDestination, "utf8").digest("hex")
         return {
           mode: "direct",
           resolvedDestination: effectiveDestination,
@@ -1106,6 +950,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           amountSats,
           feeSats,
           description: pm.invoiceDetails.description,
+          paymentHashHex,
           prepareResponse: prep,
           sendOptions: {
             type: "bolt11Invoice",
@@ -1297,15 +1142,16 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
               })
             )
           }
+          const bolt11Description = yield* buildBolt11InvoiceDescription({
+            description: req.description,
+            descriptionHashHex: req.descriptionHashHex
+          })
           const resp = yield* Effect.tryPromise({
             try: () =>
               sdk.receivePayment({
                 paymentMethod: {
                   type: "bolt11Invoice",
-                  description: {
-                    type: "memo",
-                    memo: req.description?.trim() || "Psionic Code Lightning Invoice"
-                  },
+                  description: bolt11Description,
                   ...(req.amountSats !== undefined
                     ? { amountSats: Math.floor(req.amountSats) }
                     : {})
@@ -1392,6 +1238,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             })
           )
         }
+        yield* assertBitcoinOnlyDestinationInput(req.destination)
         const seed = yield* requireExistingSeed()
         const sdk = yield* ensureConnected(seed)
 
@@ -1469,6 +1316,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
               })
             )
           }
+          yield* assertBitcoinOnlyDestinationInput(req.destination)
           const seed = yield* requireExistingSeed()
 
           // Enforce spend policy BEFORE connecting to or calling the Spark SDK when
@@ -1546,7 +1394,10 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             isOnchain: prepared.isOnchain,
             source: req.source,
             nowMs: now(),
-            idempotencyUuid: idempotencyKey
+            idempotencyUuid: idempotencyKey,
+            paymentHashHex: prepared.paymentHashHex,
+            enforceInteractiveApproval: req.enforceInteractiveApproval,
+            interactiveApprovalGranted: req.interactiveApprovalGranted
           })
 
           const recordKind = resolveSpendRecordKind(prepared)
@@ -1615,6 +1466,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
                     destinationPreview,
                     timestampMs: now(),
                     source: req.source,
+                    ...(prepared.paymentHashHex ? { paymentHashHex: prepared.paymentHashHex } : {}),
                     status: "pending_unknown"
                   })
                 } catch {
@@ -1644,6 +1496,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             destinationPreview,
             timestampMs: now(),
             source: req.source,
+            ...(prepared.paymentHashHex ? { paymentHashHex: prepared.paymentHashHex } : {}),
             status: "settled"
           })
 
@@ -1811,6 +1664,41 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           feeSats: toNumberSats(outcome.payment.fees),
           outcome: "settled" as const
         }
+      }),
+
+    checkLightningAddressAvailable: (req) =>
+      Effect.gen(function* () {
+        const seed = yield* requireExistingSeed()
+        const sdk = yield* ensureConnected(seed)
+        return yield* checkLightningAddressAvailableWithSdk(sdk, req)
+      }),
+
+    lookupHtlcPayments: (req) =>
+      Effect.gen(function* () {
+        const seed = yield* requireExistingSeed()
+        const sdk = yield* ensureConnected(seed)
+        return yield* fetchHtlcPaymentsWithSdk(sdk, req)
+      }),
+
+    claimHtlcPayment: (req) =>
+      Effect.gen(function* () {
+        const seed = yield* requireExistingSeed()
+        const sdk = yield* ensureConnected(seed)
+        return yield* claimHtlcPaymentWithSdk(sdk, req)
+      }),
+
+    proveLnurlOwnership: (req) =>
+      Effect.gen(function* () {
+        const seed = yield* requireExistingSeed()
+        const sdk = yield* ensureConnected(seed)
+        return yield* createLnurlOwnershipProofWithSdk(sdk, req)
+      }),
+
+    verifyLnurlOwnershipProof: (proof) =>
+      Effect.gen(function* () {
+        const seed = yield* requireExistingSeed()
+        const sdk = yield* ensureConnected(seed)
+        return yield* verifyLnurlOwnershipProofWithSdk(sdk, proof)
       }),
 
     getPolicy: () => readWalletPolicyFileSync(paths.policyPath).policy,

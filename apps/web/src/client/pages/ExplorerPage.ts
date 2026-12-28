@@ -1,14 +1,18 @@
 /**
- * Public `/explorer*` Transaction Explorer Live Surface (`#15024` `EX-07`).
+ * Public `/explorer*` Transaction Explorer Live Surface (`#15024` `EX-07`, `#15126` `M5`).
  *
- * Combines Darklit v2 (`#000000` `--oa-void`, `Psionic Sans` `tabular-nums`,
+ * Combines Darklit v2 (`--oa-void`, `Psionic Sans` `tabular-nums`,
  * `Psionic Mono` copyable IDs, `RingGlyph`, `BentoGrid`, `RowList`, `RedactedText`)
- * with Unit-ported 2D MIMO `DataflowGraph` (`openagents.dataflow-graph.v1`) and
- * radial `SplineGraph` (`Dataflow | Topology | List`), backed by live
- * `/api/v1/explorer/*` REST + `/api/v1/explorer/stream` SSE updates.
+ * with Coalesce SSR/SPA `ExplorerPage`, Tier-1 WebGPU `<GpuCanvas>` topology,
+ * Unit-ported 2D MIMO `DataflowGraph` (`openagents.dataflow-graph.v1`), and
+ * radial `SplineGraph`, backed by `/api/v1/explorer/*` REST + SSE updates.
  */
 import {
+  readEmbeddedCoalescePage
+} from "@openagentsinc/coalesce"
+import {
   CANONICAL_SOVEREIGN_AGENTS,
+  EXPLORER_DISCLOSURE_LEVELS,
   EXPLORER_RAILS,
   EXPLORER_TX_FAMILIES,
   ExplorerActorSummarySchema,
@@ -28,21 +32,34 @@ import {
 } from "@openagentsinc/shared/explorer.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
+  Advanced,
+  Button,
   EmptyMessage,
   ExplorerActorSurface,
   ExplorerArtifactSurface,
   ExplorerOverviewSurface,
   ExplorerTxDetailSurface,
+  GpuCanvas,
+  InlinePair,
+  Input,
+  InspectorCard,
   RingGlyph,
+  Row,
+  RowList,
   SPLINE_GRAPH_INITIAL_STATE,
   SplineGraphState,
   TextLink,
+  ThemeSwitcher,
+  UiColorThemeId,
+  WordSwitcher,
+  applyColorTheme,
+  type CoaxWgslArtifact,
   type DataflowGraphState,
   type ExplorerDetailViewMode,
   type ExplorerFamilyTab,
   type ExplorerViewMode
 } from "@openagentsinc/ui"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -522,6 +539,18 @@ export const ExplorerOverviewPage = Html.component({
           .class("oa-explorer-main")
           .attrs({ "data-testid": "explorer-page" })
           .children(
+            model.viewMode === "topology"
+              ? GpuCanvas(h, {
+                  key: "explorer-overview-topology-gpu",
+                  decorative: true,
+                  mode: "webgpu",
+                  redraw: "on-change",
+                  maxFps: 60,
+                  shader: EXPLORER_TOPOLOGY_WGSL_ARTIFACT,
+                  testId: "explorer-overview-topology-gpu",
+                  fallback: h.span.children("Topology active")
+                })
+              : h.span(),
             model.loading && model.transactions.length === 0
               ? h.div
                   .class("oa-explorer-loading")
@@ -998,4 +1027,355 @@ export const ExplorerArtifactPage = Html.component({
         SiteFooter(h, path)
       )
   }
+})
+
+// ---------------------------------------------------------------------------
+// 5. Coalesce `ExplorerPage` + Tier-1 WebGPU `<GpuCanvas>` Topology (`#15126`)
+// ---------------------------------------------------------------------------
+
+export const EXPLORER_TOPOLOGY_WGSL_ARTIFACT: CoaxWgslArtifact = {
+  kind: "coax-wgsl-v1",
+  moduleId: "openagents/explorer-topology-v1",
+  vertexEntry: "vs_main",
+  fragmentEntry: "fs_main",
+  uniformBytes: 64,
+  wgsl: [
+    "@vertex fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {",
+    "  var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));",
+    "  return vec4<f32>(pos[idx], 0.0, 1.0);",
+    "}",
+    "@fragment fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {",
+    "  let pulse = clamp(sin(frag.x * 0.025) * cos(frag.y * 0.025) * 0.12 + 0.08, 0.02, 0.22);",
+    "  return vec4<f32>(pulse * 0.4, pulse * 0.75, pulse, 1.0);",
+    "}"
+  ].join("\n")
+}
+
+export const ExplorerCoalesceLaneSchema = Schema.Literals([
+  "all",
+  "earn_lanes",
+  "modular_royalties",
+  "sovereign_commerce"
+])
+export type ExplorerCoalesceLane = typeof ExplorerCoalesceLaneSchema.Type
+
+export const ExplorerCoalesceRowSchema = Schema.Struct({
+  txId: Schema.String,
+  title: Schema.String,
+  lane: ExplorerCoalesceLaneSchema,
+  railLabel: Schema.String,
+  amountLabel: Schema.String,
+  actorLabel: Schema.String,
+  realBitcoinMoved: Schema.Boolean,
+  conserved: Schema.Boolean,
+  disclosureLevel: Schema.Literals(EXPLORER_DISCLOSURE_LEVELS)
+})
+export type ExplorerCoalesceRow = typeof ExplorerCoalesceRowSchema.Type
+
+export const ExplorerCoalescePropsSchema = Schema.Struct({
+  activeTheme: UiColorThemeId,
+  signedIn: Schema.Boolean,
+  lane: ExplorerCoalesceLaneSchema,
+  searchQuery: Schema.String,
+  selectedTxId: Schema.NullOr(Schema.String),
+  submitting: Schema.Boolean,
+  advancedOpen: Schema.Boolean,
+  rows: Schema.Array(ExplorerCoalesceRowSchema)
+})
+export type ExplorerCoalesceProps = typeof ExplorerCoalescePropsSchema.Type
+
+export const DEFAULT_EXPLORER_COALESCE_ROWS: ReadonlyArray<ExplorerCoalesceRow> = [
+  {
+    txId: "tx_earn_diloco_seed_01",
+    title: "Gradient round",
+    lane: "earn_lanes",
+    railLabel: "Spark",
+    amountLabel: "2,400 sats",
+    actorLabel: "Alice",
+    realBitcoinMoved: true,
+    conserved: true,
+    disclosureLevel: "L0_public_full"
+  },
+  {
+    txId: "tx_earn_bug_seed_02",
+    title: "Bug bounty",
+    lane: "earn_lanes",
+    railLabel: "Spark",
+    amountLabel: "250 sats",
+    actorLabel: "Bob",
+    realBitcoinMoved: true,
+    conserved: true,
+    disclosureLevel: "L0_public_full"
+  },
+  {
+    txId: "tx_royalty_sweep_seed_03",
+    title: "Royalty sweep",
+    lane: "modular_royalties",
+    railLabel: "Spark",
+    amountLabel: "1,250 sats",
+    actorLabel: "Carol",
+    realBitcoinMoved: true,
+    conserved: true,
+    disclosureLevel: "L0_public_full"
+  }
+]
+
+export const DEFAULT_EXPLORER_COALESCE_PROPS: ExplorerCoalesceProps = {
+  activeTheme: "psionic",
+  signedIn: false,
+  lane: "all",
+  searchQuery: "",
+  selectedTxId: "tx_earn_diloco_seed_01",
+  submitting: false,
+  advancedOpen: false,
+  rows: [...DEFAULT_EXPLORER_COALESCE_ROWS]
+}
+
+export type ExplorerCoalesceMsg =
+  | { readonly _tag: "ThemeChanged"; readonly theme: UiColorThemeId }
+  | { readonly _tag: "LaneSelected"; readonly lane: ExplorerCoalesceLane }
+  | { readonly _tag: "QueryChanged"; readonly query: string }
+  | { readonly _tag: "RowSelected"; readonly txId: string }
+  | { readonly _tag: "ToggleAdvanced"; readonly open: boolean }
+  | { readonly _tag: "SubmittedSearch" }
+
+const ExplorerCoalesceMsgSchema = Schema.Union([
+  Schema.TaggedStruct("ThemeChanged", { theme: UiColorThemeId }),
+  Schema.TaggedStruct("LaneSelected", { lane: ExplorerCoalesceLaneSchema }),
+  Schema.TaggedStruct("QueryChanged", { query: Schema.String }),
+  Schema.TaggedStruct("RowSelected", { txId: Schema.String }),
+  Schema.TaggedStruct("ToggleAdvanced", { open: Schema.Boolean }),
+  Schema.TaggedStruct("SubmittedSearch", {})
+])
+
+const filterExplorerRows = (
+  props: ExplorerCoalesceProps
+): ReadonlyArray<ExplorerCoalesceRow> => {
+  const q = props.searchQuery.trim().toLowerCase()
+  return props.rows.filter((row) => {
+    if (props.lane !== "all" && row.lane !== props.lane) return false
+    if (!q) return true
+    return (
+      row.title.toLowerCase().includes(q) ||
+      row.actorLabel.toLowerCase().includes(q) ||
+      row.txId.toLowerCase().includes(q)
+    )
+  })
+}
+
+export const renderExplorerCoalesceView = <Msg extends ExplorerCoalesceMsg>(
+  h: Html.H<Msg>,
+  props: ExplorerCoalesceProps
+) => {
+  const visible = filterExplorerRows(props)
+  const selected =
+    visible.find((r) => r.txId === props.selectedTxId) ?? visible[0] ?? null
+
+  return h.main
+    .class("oa-page mx-auto flex max-w-[760px] flex-col gap-6 px-6 py-10")
+    .attrs({
+      "data-color-theme": props.activeTheme,
+      "data-testid": "coalesce-explorer-page"
+    })
+    .children(
+      h.header.class("flex items-center justify-between gap-4").children(
+        h.div.class("flex items-center gap-3").children(
+          RingGlyph(h, { state: "active", size: 12, decorative: true }),
+          h.h1.class("text-[20px] leading-[26px] font-medium text-[var(--oa-ink-primary)]").children(
+            "Explorer"
+          )
+        ),
+        h.div.class("flex items-center gap-3").children(
+          ThemeSwitcher(h, {
+            key: "explorer-theme-switcher",
+            value: props.activeTheme,
+            size: "sm",
+            syncDocument: true,
+            persist: true,
+            label: "Color theme",
+            testId: "explorer-theme-switcher",
+            onChange: (theme) => ({ _tag: "ThemeChanged", theme }) as Msg
+          }),
+          props.signedIn
+            ? h.a
+                .class("text-[13px] text-[var(--oa-ink-primary)] underline")
+                .attrs({ href: "/chat", "data-testid": "explorer-open-chat" })
+                .children("Open chat")
+            : h.a
+                .class("text-[13px] text-[var(--oa-ink-primary)] underline")
+                .attrs({ href: "/login", "data-testid": "explorer-login" })
+                .children("Log in")
+        )
+      ),
+      GpuCanvas(h, {
+        key: "explorer-coalesce-topology-gpu",
+        decorative: true,
+        mode: "webgpu",
+        redraw: "on-change",
+        maxFps: 60,
+        shader: EXPLORER_TOPOLOGY_WGSL_ARTIFACT,
+        className: "h-28 w-full rounded-[var(--oa-radius-md)] border border-[var(--oa-border-subtle)]",
+        testId: "explorer-coalesce-gpu-canvas",
+        fallback: InlinePair(h, {
+          primary: "Topology",
+          muted: "Conserved ledger"
+        })
+      }),
+      h.div.class("flex items-center justify-between gap-4").children(
+        WordSwitcher(h, {
+          key: "explorer-lane-switcher",
+          label: "Ledger lane",
+          value: props.lane === "sovereign_commerce" ? "all" : props.lane,
+          words: [
+            { value: "all", word: "All" },
+            { value: "earn_lanes", word: "Earn" },
+            { value: "modular_royalties", word: "Royalties" }
+          ],
+          testId: "explorer-lane-switcher",
+          onSelect: (lane) => ({ _tag: "LaneSelected", lane }) as Msg
+        }),
+        h.form
+          .class("flex items-center gap-2")
+          .attrs({
+            method: "get",
+            action: "/explorer",
+            "data-testid": "explorer-filter-form"
+          })
+          .on("submit", () => ({ _tag: "SubmittedSearch" }) as Msg)
+          .children(
+            Input(h, {
+              type: "search",
+              name: "q",
+              value: props.searchQuery,
+              placeholder: "Search ledger",
+              ariaLabel: "Search ledger",
+              testId: "explorer-coalesce-search",
+              size: "sm",
+              onInput: (query) => ({ _tag: "QueryChanged", query }) as Msg
+            }),
+            Button(h, {
+              type: "submit",
+              loading: props.submitting,
+              size: "sm",
+              variant: "solid",
+              color: "primary",
+              attrs: { "data-testid": "explorer-filter-submit" },
+              children: "Filter"
+            })
+          )
+      ),
+      RowList(h, {
+        label: "Settled transactions",
+        dividers: true,
+        testId: "explorer-coalesce-list",
+        children: visible.map((row) =>
+          Row(h, {
+            key: row.txId,
+            size: "settings",
+            selected: selected?.txId === row.txId,
+            ring: row.conserved
+              ? { state: "semantic", tone: "ok" }
+              : { state: "idle" },
+            pair: {
+              primary: row.title,
+              separator: "·",
+              muted: row.railLabel
+            },
+            onSelect: ({ _tag: "RowSelected", txId: row.txId }) as Msg,
+            control: InlinePair(h, {
+              primary: row.amountLabel,
+              muted: row.actorLabel
+            }),
+            testId: `explorer-coalesce-row-${row.txId}`
+          })
+        )
+      }),
+      selected
+        ? InspectorCard(h, {
+            name: selected.title,
+            ring: selected.conserved
+              ? { state: "semantic", tone: "ok" }
+              : { state: "idle" },
+            bullets: [
+              selected.railLabel,
+              selected.amountLabel,
+              selected.realBitcoinMoved ? "Verified rail" : "Pending rail",
+              selected.conserved ? "Conserved" : "Unbalanced"
+            ],
+            summary: "Conserved settlement leg.",
+            action: {
+              label: "Inspect",
+              done: selected.conserved,
+              onPress: ({ _tag: "RowSelected", txId: selected.txId }) as Msg,
+              testId: "explorer-coalesce-inspect"
+            },
+            testId: "explorer-coalesce-inspector"
+          })
+        : null,
+      Advanced(h, {
+        open: props.advancedOpen,
+        testId: "explorer-coalesce-advanced",
+        onOpenChange: (open) => ({ _tag: "ToggleAdvanced", open }) as Msg,
+        children: RowList(h, {
+          label: "Verification details",
+          dividers: true,
+          children: [
+            Row(h, {
+              key: "adv-proof",
+              size: "settings",
+              label: "Rail proof",
+              control: InlinePair(h, {
+                primary: selected?.realBitcoinMoved ? "Verified" : "Pending",
+                muted: selected?.railLabel ?? "Spark"
+              })
+            }),
+            Row(h, {
+              key: "adv-privacy",
+              size: "settings",
+              label: "Disclosure",
+              control: InlinePair(h, {
+                primary: selected?.disclosureLevel === "L0_public_full" ? "Public" : "Scoped",
+                muted: "Conserved"
+              })
+            })
+          ]
+        })
+      })
+    )
+}
+
+export const ExplorerPage = Html.component({
+  name: "ExplorerPage",
+  props: Schema.Struct({
+    initialTheme: Schema.optional(UiColorThemeId)
+  }),
+  model: ExplorerCoalescePropsSchema,
+  message: ExplorerCoalesceMsgSchema
+}).make({
+  init: ({ props }) => {
+    const embedded =
+      typeof document !== "undefined" ? readEmbeddedCoalescePage(document) : Option.none()
+    if (Option.isSome(embedded)) {
+      const decoded = Schema.decodeUnknownOption(ExplorerCoalescePropsSchema)(embedded.value.props)
+      if (Option.isSome(decoded)) {
+        return decoded.value
+      }
+    }
+    return {
+      ...DEFAULT_EXPLORER_COALESCE_PROPS,
+      activeTheme: props.initialTheme ?? "psionic"
+    }
+  },
+  update: {
+    ThemeChanged: (state, msg) => {
+      applyColorTheme(msg.theme, { persist: true })
+      return { ...state, activeTheme: msg.theme }
+    },
+    LaneSelected: (state, msg) => ({ ...state, lane: msg.lane }),
+    QueryChanged: (state, msg) => ({ ...state, searchQuery: msg.query }),
+    RowSelected: (state, msg) => ({ ...state, selectedTxId: msg.txId }),
+    ToggleAdvanced: (state, msg) => ({ ...state, advancedOpen: msg.open }),
+    SubmittedSearch: (state) => ({ ...state, submitting: false })
+  },
+  view: (h, model) => renderExplorerCoalesceView(h, model)
 })

@@ -16,16 +16,23 @@
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { isNonZeroLowerHex64 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { bytesToHex, hexToBytes, sha256Bytes, sha256Hex } from "@openagentsinc/shared/sha256.ts"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 
 export const OACI_PQ2_SUITE_ID = 0x0301 as const
 export const DEFAULT_EARN_METAL_LOCK_PATH = "/tmp/psionic-metal-heavy.lock" as const
 export const DEFAULT_EARN_MAX_GPU_TEMP_C = 80 as const
 export const DEFAULT_EARN_GPU_IDLE_AFTER_SEC = 120 as const
 export const DEFAULT_EARN_MIN_APFS_FREE_GIB = 35 as const
+export const DEFAULT_MAX_WIRED_COMPRESSOR_PERCENT = 78 as const
+export const DEFAULT_LOCAL_KV_RESERVE_PERCENT = 25 as const
+export const SNAPSHOT_A_MAGIC_ID = "QW4PMMAP" as const
 export const MAX_FOREGROUND_ABORT_LATENCY_MS = 5 as const
 
 const SECRET_COMMITMENT_PREFIX_RE = /^(lnbc|lntb|lnsb|nsec1|xprv|tprv)/i
@@ -47,6 +54,7 @@ export type SpareComputeRejectionReason =
   | "thermal_throttled"
   | "metal_lock_active"
   | "apfs_disk_floor_breached"
+  | "wired_compressor_ceiling_breached"
 
 export interface SpareComputeGovernorInput {
   readonly earnModeEnabled?: boolean | undefined
@@ -62,6 +70,10 @@ export interface SpareComputeGovernorInput {
   readonly metalLockHeld?: boolean | undefined
   readonly apfsFreeGib?: number | undefined
   readonly minApfsFreeGib?: number | undefined
+  readonly wiredCompressorPercent?: number | undefined
+  readonly maxWiredCompressorPercent?: number | undefined
+  readonly localKvReservePercent?: number | undefined
+  readonly snapshotAQw4pmmapHot?: boolean | undefined
   readonly workloadPriority?: EarnWorkloadPriority | undefined
   readonly activeHighestPriority?: EarnWorkloadPriority | undefined
   readonly foregroundOwnerActive?: boolean | undefined
@@ -80,6 +92,11 @@ export interface SpareComputeAdmissionDecision {
   readonly metalLockHeld: boolean
   readonly apfsFreeGib: number
   readonly minApfsFreeGib: number
+  readonly wiredCompressorPercent: number
+  readonly maxWiredCompressorPercent: number
+  readonly localKvReservePercent: number
+  readonly snapshotAQw4pmmapHot: boolean
+  readonly meshPrefillChunkBudget: number
   readonly detail: string
 }
 
@@ -126,10 +143,12 @@ export function probeLocalPowerThermalAndDisk(): {
   readonly onBattery: boolean
   readonly gpuTempC: number
   readonly apfsFreeGib: number
+  readonly wiredCompressorPercent: number
 } {
   let onBattery = false
   let gpuTempC = 46
   let apfsFreeGib = 120
+  let wiredCompressorPercent = 42
 
   if (process.platform === "darwin") {
     try {
@@ -165,6 +184,30 @@ export function probeLocalPowerThermalAndDisk(): {
     } catch {
       apfsFreeGib = 120
     }
+    try {
+      const vmOut = execFileSync("/usr/bin/vm_stat", [], {
+        encoding: "utf8",
+        timeout: 1_000,
+        stdio: ["ignore", "pipe", "ignore"]
+      })
+      const readPages = (label: RegExp): number => {
+        const m = label.exec(vmOut)
+        return m?.[1] ? Number.parseInt(m[1], 10) || 0 : 0
+      }
+      const pageMatch = /page size of (\d+) bytes/i.exec(vmOut)
+      const pageSize = pageMatch?.[1] ? Number.parseInt(pageMatch[1], 10) : 16_384
+      const wired = readPages(/Pages wired down:\s+(\d+)/i)
+      const compressor = readPages(/Pages occupied by compressor:\s+(\d+)/i)
+      const totalMem = os.totalmem()
+      if (totalMem > 0 && pageSize > 0) {
+        wiredCompressorPercent = Math.min(
+          100,
+          Math.round((((wired + compressor) * pageSize) / totalMem) * 100)
+        )
+      }
+    } catch {
+      wiredCompressorPercent = 42
+    }
   } else if (process.platform === "linux") {
     try {
       const stat = fs.statfsSync("/")
@@ -174,7 +217,7 @@ export function probeLocalPowerThermalAndDisk(): {
     }
   }
 
-  return { onBattery, gpuTempC, apfsFreeGib }
+  return { onBattery, gpuTempC, apfsFreeGib, wiredCompressorPercent }
 }
 
 export function evaluateSpareComputeAdmission(
@@ -186,6 +229,13 @@ export function evaluateSpareComputeAdmission(
   const gpuIdleAfterSec = input.gpuIdleAfterSec ?? DEFAULT_EARN_GPU_IDLE_AFTER_SEC
   const idleForSec = input.idleForSec ?? gpuIdleAfterSec
   const minApfsFreeGib = input.minApfsFreeGib ?? DEFAULT_EARN_MIN_APFS_FREE_GIB
+  const maxWiredCompressorPercent =
+    input.maxWiredCompressorPercent ?? DEFAULT_MAX_WIRED_COMPRESSOR_PERCENT
+  const localKvReservePercent = Math.max(
+    0,
+    Math.min(90, Math.trunc(input.localKvReservePercent ?? DEFAULT_LOCAL_KV_RESERVE_PERCENT))
+  )
+  const snapshotAQw4pmmapHot = input.snapshotAQw4pmmapHot ?? true
   const lockPath = input.metalLockPath ?? DEFAULT_EARN_METAL_LOCK_PATH
 
   const needsHostProbe =
@@ -194,7 +244,7 @@ export function evaluateSpareComputeAdmission(
     input.apfsFreeGib === undefined
   const hostProbe = needsHostProbe
     ? probeLocalPowerThermalAndDisk()
-    : { onBattery: false, gpuTempC: 46, apfsFreeGib: 120 }
+    : { onBattery: false, gpuTempC: 46, apfsFreeGib: 120, wiredCompressorPercent: 42 }
 
   const onBattery =
     input.onBattery !== undefined
@@ -204,6 +254,8 @@ export function evaluateSpareComputeAdmission(
         : hostProbe.onBattery
   const gpuTempC = input.gpuTempC ?? hostProbe.gpuTempC
   const apfsFreeGib = input.apfsFreeGib ?? hostProbe.apfsFreeGib
+  const wiredCompressorPercent =
+    input.wiredCompressorPercent ?? (needsHostProbe ? hostProbe.wiredCompressorPercent : 42)
   const metalLockHeld = probeMetalLockHeld(lockPath, input.metalLockHeld)
 
   const finish = (
@@ -223,6 +275,14 @@ export function evaluateSpareComputeAdmission(
     metalLockHeld,
     apfsFreeGib,
     minApfsFreeGib,
+    wiredCompressorPercent,
+    maxWiredCompressorPercent,
+    localKvReservePercent,
+    snapshotAQw4pmmapHot,
+    meshPrefillChunkBudget:
+      admitted && !input.foregroundOwnerActive
+        ? Math.max(1, Math.floor((100 - localKvReservePercent) / 10))
+        : 0,
     detail
   })
 
@@ -280,6 +340,17 @@ export function evaluateSpareComputeAdmission(
       `Refused background compute (#14688): free disk ${apfsFreeGib} GiB < ${minApfsFreeGib} GiB swap floor.`
     )
   }
+  if (
+    !Number.isFinite(wiredCompressorPercent) ||
+    !Number.isFinite(maxWiredCompressorPercent) ||
+    wiredCompressorPercent > maxWiredCompressorPercent
+  ) {
+    return finish(
+      false,
+      "wired_compressor_ceiling_breached",
+      `Refused background compute (#14688): wired+compressor ${wiredCompressorPercent}% exceeds ${maxWiredCompressorPercent}% ceiling.`
+    )
+  }
   if (!Number.isFinite(idleForSec) || idleForSec < gpuIdleAfterSec) {
     return finish(
       false,
@@ -320,15 +391,32 @@ export class SharedOwnerFirstGovernor {
     MESH: 0
   }
   private nextId = 1
-  private readonly jobs = new Map<number, RunningBackgroundJob>()
+  private readonly jobs = new Map<number, RunningBackgroundJob & { onPreempt?: (() => void) | undefined }>()
   private lastPreemption: ForegroundPreemptionReceipt | null = null
+  private meshPrefillChunks = 8
 
   constructor(baseConfig: SpareComputeGovernorInput = {}) {
     this.baseConfig = baseConfig
+    const reserve = Math.max(
+      0,
+      Math.min(90, Math.trunc(baseConfig.localKvReservePercent ?? DEFAULT_LOCAL_KV_RESERVE_PERCENT))
+    )
+    this.meshPrefillChunks = baseConfig.foregroundOwnerActive
+      ? 0
+      : Math.max(1, Math.floor((100 - reserve) / 10))
   }
 
   getActiveJobCount(): number {
     return this.jobs.size
+  }
+
+  getMeshPrefillChunksRemaining(): number {
+    if (this.activeCounts.LOCAL > 0 || this.baseConfig.foregroundOwnerActive) return 0
+    return this.meshPrefillChunks
+  }
+
+  isSnapshotAHot(): boolean {
+    return this.baseConfig.snapshotAQw4pmmapHot ?? true
   }
 
   getLastPreemptionReceipt(): ForegroundPreemptionReceipt | null {
@@ -356,7 +444,10 @@ export class SharedOwnerFirstGovernor {
   ): ForegroundPreemptionReceipt {
     const t0 = performance.now()
     const targetRank = EARN_PRIORITY_RANK[incomingPriority]
-    const victims: Array<RunningBackgroundJob> = []
+    if (incomingPriority === "LOCAL") {
+      this.meshPrefillChunks = 0
+    }
+    const victims: Array<RunningBackgroundJob & { onPreempt?: (() => void) | undefined }> = []
     for (const job of this.jobs.values()) {
       if (EARN_PRIORITY_RANK[job.priority] < targetRank) {
         victims.push(job)
@@ -365,6 +456,7 @@ export class SharedOwnerFirstGovernor {
     for (const v of victims) {
       this.jobs.delete(v.id)
       v.controller.abort(`preempted_by_${incomingPriority.toLowerCase()}_${trigger}`)
+      v.onPreempt?.()
     }
     const abortLatencyMs = Number(Math.max(0, performance.now() - t0).toFixed(4))
     const receipt: ForegroundPreemptionReceipt = {
@@ -388,6 +480,16 @@ export class SharedOwnerFirstGovernor {
       if (released) return
       released = true
       this.activeCounts[priority] = Math.max(0, this.activeCounts[priority] - 1)
+      if (this.activeCounts.LOCAL === 0 && !this.baseConfig.foregroundOwnerActive) {
+        const reserve = Math.max(
+          0,
+          Math.min(
+            90,
+            Math.trunc(this.baseConfig.localKvReservePercent ?? DEFAULT_LOCAL_KV_RESERVE_PERCENT)
+          )
+        )
+        this.meshPrefillChunks = Math.max(1, Math.floor((100 - reserve) / 10))
+      }
     }
   }
 
@@ -417,10 +519,17 @@ export class SharedOwnerFirstGovernor {
 
     const id = this.nextId++
     const controller = new AbortController()
-    this.jobs.set(id, { id, priority, controller })
+    let resolvePreempt!: () => void
+    const preemptPromise = new Promise<"__preempted__">((resolve) => {
+      resolvePreempt = () => resolve("__preempted__")
+    })
+    this.jobs.set(id, { id, priority, controller, onPreempt: resolvePreempt })
     try {
-      const value = await task(controller.signal)
-      if (controller.signal.aborted) {
+      const raced = await Promise.race([
+        task(controller.signal).then((v) => ({ tag: "done" as const, value: v })),
+        preemptPromise.then(() => ({ tag: "preempted" as const }))
+      ])
+      if (raced.tag === "preempted" || controller.signal.aborted) {
         return {
           ok: false,
           status: "preempted",
@@ -429,7 +538,7 @@ export class SharedOwnerFirstGovernor {
           preemptionReceipt: this.lastPreemption ?? undefined
         }
       }
-      return { ok: true, status: "completed", value, admission }
+      return { ok: true, status: "completed", value: raced.value, admission }
     } catch (err) {
       if (controller.signal.aborted) {
         return {
@@ -705,4 +814,451 @@ export function verifyBep52ChunkSeedingProof(
     settled_at: settlement.settledAt,
     settlement_commitment: settlement.commitment
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bidirectional Sync: `~/.openagents/earn/earn.toml` <-> `~/.openagents/psionic-code/earn.json`
+// ---------------------------------------------------------------------------
+
+export interface SyncedEarnGovernorSettings {
+  readonly enabled: boolean
+  readonly optInWhenLive: boolean
+  readonly onlyOnAc: boolean
+  readonly maxGpuTempC: number
+  readonly gpuIdleAfterSec: number
+  readonly localKvReservePercent: number
+  readonly maxWiredCompressorPercent: number
+  readonly minApfsFreeGib: number
+  readonly snapshotAQw4pmmapHot: boolean
+}
+
+export function resolveEarnTomlPath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "earn", "earn.toml")
+}
+
+export function resolvePsionicEarnJsonPath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "earn.json")
+}
+
+export function parseEarnGovernorToml(rawToml: string): Partial<SyncedEarnGovernorSettings> {
+  const out: Record<string, unknown> = {}
+  for (const rawLine of rawToml.split("\n")) {
+    const line = rawLine.replace(/#.*$/, "").trim()
+    if (!line || line.startsWith("[")) continue
+    const eq = line.indexOf("=")
+    if (eq <= 0) continue
+    const key = line.slice(0, eq).trim()
+    const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, "")
+    const parseBool = (): boolean | undefined =>
+      val === "true" ? true : val === "false" ? false : undefined
+    const parseNum = (): number | undefined => {
+      const n = Number(val)
+      return Number.isFinite(n) ? n : undefined
+    }
+    if (key === "enabled") out["enabled"] = parseBool()
+    else if (key === "opt_in_when_live") out["optInWhenLive"] = parseBool()
+    else if (key === "only_on_ac") out["onlyOnAc"] = parseBool()
+    else if (key === "max_gpu_temp_c") out["maxGpuTempC"] = parseNum()
+    else if (key === "gpu_idle_after_sec") out["gpuIdleAfterSec"] = parseNum()
+    else if (key === "local_kv_reserve_percent") out["localKvReservePercent"] = parseNum()
+    else if (key === "max_wired_compressor_percent") out["maxWiredCompressorPercent"] = parseNum()
+    else if (key === "min_apfs_free_gib") out["minApfsFreeGib"] = parseNum()
+    else if (key === "snapshot_a_qw4pmmap_hot") out["snapshotAQw4pmmapHot"] = parseBool()
+  }
+  return out as Partial<SyncedEarnGovernorSettings>
+}
+
+export function serializeEarnGovernorToml(settings: SyncedEarnGovernorSettings): string {
+  return [
+    "# OpenAgents Owner-First Compute Governor (~/.openagents/earn/earn.toml)",
+    "[governor]",
+    `enabled = ${String(settings.enabled)}`,
+    `opt_in_when_live = ${String(settings.optInWhenLive)}`,
+    `only_on_ac = ${String(settings.onlyOnAc)}`,
+    `max_gpu_temp_c = ${Math.trunc(settings.maxGpuTempC)}`,
+    `gpu_idle_after_sec = ${Math.trunc(settings.gpuIdleAfterSec)}`,
+    `local_kv_reserve_percent = ${Math.trunc(settings.localKvReservePercent)}`,
+    `max_wired_compressor_percent = ${Math.trunc(settings.maxWiredCompressorPercent)}`,
+    `min_apfs_free_gib = ${Math.trunc(settings.minApfsFreeGib)}`,
+    `snapshot_a_qw4pmmap_hot = ${String(settings.snapshotAQw4pmmapHot)}`,
+    `snapshot_a_magic = "${SNAPSHOT_A_MAGIC_ID}"`,
+    ""
+  ].join("\n")
+}
+
+function writeAtomic0600(filePath: string, content: string): void {
+  const dir = path.dirname(filePath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 })
+  fs.renameSync(tmp, filePath)
+}
+
+export function syncEarnGovernorConfigFiles(
+  homeDir: string = os.homedir(),
+  patch?: Partial<SyncedEarnGovernorSettings>
+): SyncedEarnGovernorSettings {
+  const tomlPath = resolveEarnTomlPath(homeDir)
+  const jsonPath = resolvePsionicEarnJsonPath(homeDir)
+
+  let tomlMtime = 0
+  let jsonMtime = 0
+  let tomlParsed: Partial<SyncedEarnGovernorSettings> = {}
+  let jsonDoc: Record<string, unknown> | null = null
+
+  try {
+    const st = fs.statSync(tomlPath)
+    tomlMtime = st.mtimeMs
+    tomlParsed = parseEarnGovernorToml(fs.readFileSync(tomlPath, "utf8"))
+  } catch {
+    // absent
+  }
+
+  try {
+    const st = fs.statSync(jsonPath)
+    jsonMtime = st.mtimeMs
+    const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as unknown
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      jsonDoc = parsed as Record<string, unknown>
+    }
+  } catch {
+    // absent
+  }
+
+  const lanesObj =
+    jsonDoc && typeof jsonDoc["lanes"] === "object" && jsonDoc["lanes"] !== null
+      ? (jsonDoc["lanes"] as Record<string, unknown>)
+      : {}
+  const computeObj =
+    typeof lanesObj["compute"] === "object" && lanesObj["compute"] !== null
+      ? (lanesObj["compute"] as Record<string, unknown>)
+      : {}
+
+  const jsonSettings: Partial<SyncedEarnGovernorSettings> = {
+    ...(typeof jsonDoc?.["enabled"] === "boolean" ? { enabled: jsonDoc["enabled"] } : {}),
+    ...(typeof computeObj["optInWhenLive"] === "boolean"
+      ? { optInWhenLive: computeObj["optInWhenLive"] }
+      : {}),
+    ...(typeof computeObj["onlyOnAc"] === "boolean" ? { onlyOnAc: computeObj["onlyOnAc"] } : {}),
+    ...(typeof computeObj["maxGpuTempC"] === "number"
+      ? { maxGpuTempC: computeObj["maxGpuTempC"] }
+      : {}),
+    ...(typeof computeObj["gpuIdleAfterSec"] === "number"
+      ? { gpuIdleAfterSec: computeObj["gpuIdleAfterSec"] }
+      : {})
+  }
+
+  const newerFirst =
+    tomlMtime > jsonMtime
+      ? { ...jsonSettings, ...tomlParsed }
+      : { ...tomlParsed, ...jsonSettings }
+
+  const merged: SyncedEarnGovernorSettings = {
+    enabled: patch?.enabled ?? newerFirst.enabled ?? true,
+    optInWhenLive: patch?.optInWhenLive ?? newerFirst.optInWhenLive ?? false,
+    onlyOnAc: patch?.onlyOnAc ?? newerFirst.onlyOnAc ?? true,
+    maxGpuTempC: Math.max(
+      40,
+      Math.min(100, Math.trunc(patch?.maxGpuTempC ?? newerFirst.maxGpuTempC ?? DEFAULT_EARN_MAX_GPU_TEMP_C))
+    ),
+    gpuIdleAfterSec: Math.max(
+      0,
+      Math.min(
+        86_400,
+        Math.trunc(patch?.gpuIdleAfterSec ?? newerFirst.gpuIdleAfterSec ?? DEFAULT_EARN_GPU_IDLE_AFTER_SEC)
+      )
+    ),
+    localKvReservePercent: Math.max(
+      0,
+      Math.min(
+        90,
+        Math.trunc(
+          patch?.localKvReservePercent ??
+            newerFirst.localKvReservePercent ??
+            DEFAULT_LOCAL_KV_RESERVE_PERCENT
+        )
+      )
+    ),
+    maxWiredCompressorPercent: Math.max(
+      50,
+      Math.min(
+        95,
+        Math.trunc(
+          patch?.maxWiredCompressorPercent ??
+            newerFirst.maxWiredCompressorPercent ??
+            DEFAULT_MAX_WIRED_COMPRESSOR_PERCENT
+        )
+      )
+    ),
+    minApfsFreeGib: Math.max(
+      5,
+      Math.trunc(patch?.minApfsFreeGib ?? newerFirst.minApfsFreeGib ?? DEFAULT_EARN_MIN_APFS_FREE_GIB)
+    ),
+    snapshotAQw4pmmapHot: patch?.snapshotAQw4pmmapHot ?? newerFirst.snapshotAQw4pmmapHot ?? true
+  }
+
+  writeAtomic0600(tomlPath, serializeEarnGovernorToml(merged))
+  if (jsonDoc !== null || patch !== undefined) {
+    const baseDoc = jsonDoc ?? {
+      schema: "openagents.psionic-code.earn-state.v1",
+      enabled: merged.enabled,
+      showRailHints: true,
+      defaultTraceVisibility: "private",
+      defaultTraceAttribution: "npub",
+      acceptedTermsVersion: null,
+      acceptedTermsSha256: null,
+      lanes: {
+        traces: { enabled: true },
+        compute: {
+          optInWhenLive: merged.optInWhenLive,
+          onlyOnAc: merged.onlyOnAc,
+          gpuIdleAfterSec: merged.gpuIdleAfterSec,
+          maxGpuTempC: merged.maxGpuTempC
+        },
+        githubIssues: { optInWhenLive: false },
+        bugReports: { optInWhenLive: true },
+        psionicOptimization: { optInWhenLive: false }
+      },
+      stats: { settledTraceCount: 0, totalEarnedSats: 0, lastSoldAtMs: null },
+      receipts: []
+    }
+    const nextLanes =
+      typeof baseDoc["lanes"] === "object" && baseDoc["lanes"] !== null
+        ? (baseDoc["lanes"] as Record<string, unknown>)
+        : {}
+    const updatedDoc = {
+      ...baseDoc,
+      enabled: merged.enabled,
+      lanes: {
+        ...nextLanes,
+        compute: {
+          ...computeObj,
+          optInWhenLive: merged.optInWhenLive,
+          onlyOnAc: merged.onlyOnAc,
+          gpuIdleAfterSec: merged.gpuIdleAfterSec,
+          maxGpuTempC: merged.maxGpuTempC
+        }
+      }
+    }
+    writeAtomic0600(jsonPath, `${JSON.stringify(updatedDoc, null, 2)}\n`)
+  }
+
+  return merged
+}
+
+// ---------------------------------------------------------------------------
+// Lane 2a: Tier-0 CPU Validator (`5–50 sats`/batch) & Tier-1 `W4` Rollout (`85/15` W+V Split)
+// ---------------------------------------------------------------------------
+
+export interface Tier0ValidatorBatchProofInput {
+  readonly batchId: string
+  readonly validatorPubkey: string
+  readonly so09FramesVerified: number
+  readonly fenixExecReceiptsVerified: number
+  readonly ir7WitnessesVerified: number
+  readonly exposureAuditsClean: boolean
+  readonly maxFrameLatencyMs: number
+  readonly presenceOnly?: boolean | undefined
+}
+
+export interface Tier0ValidatorBatchSettlement {
+  readonly ok: boolean
+  readonly rejectionCode:
+    | null
+    | "presence_pay_forbidden"
+    | "invalid_validator_pubkey"
+    | "so09_latency_exceeded"
+    | "exposure_audit_failed"
+  readonly payoutSats: number
+}
+
+export function verifyTier0ValidatorBatchProof(
+  input: Tier0ValidatorBatchProofInput
+): Tier0ValidatorBatchSettlement {
+  const totalVerified =
+    Math.max(0, Math.trunc(input.so09FramesVerified)) +
+    Math.max(0, Math.trunc(input.fenixExecReceiptsVerified)) +
+    Math.max(0, Math.trunc(input.ir7WitnessesVerified))
+  if (input.presenceOnly === true || totalVerified <= 0) {
+    return { ok: false, rejectionCode: "presence_pay_forbidden", payoutSats: 0 }
+  }
+  if (!isNonZeroLowerHex64(input.validatorPubkey)) {
+    return { ok: false, rejectionCode: "invalid_validator_pubkey", payoutSats: 0 }
+  }
+  if (!Number.isFinite(input.maxFrameLatencyMs) || input.maxFrameLatencyMs > 20) {
+    return { ok: false, rejectionCode: "so09_latency_exceeded", payoutSats: 0 }
+  }
+  if (!input.exposureAuditsClean) {
+    return { ok: false, rejectionCode: "exposure_audit_failed", payoutSats: 0 }
+  }
+  const payoutSats = Math.max(5, Math.min(50, 5 + Math.floor(totalVerified / 4)))
+  return { ok: true, rejectionCode: null, payoutSats }
+}
+
+export interface Tier1W4RolloutSettlementInput {
+  readonly shardId: string
+  readonly workerPubkey: string
+  readonly validatorPubkey: string
+  readonly totalRewardSats: number
+  readonly groupSizeG: number
+  readonly nPass: number
+  readonly sandboxNetworkNone: boolean
+  readonly testExitCode: number
+  readonly verdict: "PA_VERDICT_PASS" | "PA_VERDICT_STRIKE"
+}
+
+export interface Tier1W4RolloutSettlementResult {
+  readonly ok: boolean
+  readonly rejectionCode:
+    | null
+    | "self_validation_forbidden"
+    | "invalid_pubkey"
+    | "network_isolation_required"
+    | "tw_admit_shard_rejected"
+  readonly verdict: "PA_VERDICT_PASS" | "PA_VERDICT_STRIKE"
+  readonly workerSats: number
+  readonly validatorSats: number
+  readonly withheldCheaterSats: number
+  readonly conservedTotalSats: number
+}
+
+/**
+ * Settles Tier-1 GPU `W4` Fenix × Tassadar rollouts (`85%` worker / `15%` validator):
+ *   - Enforces `workerPubkey !== validatorPubkey` (`self_validation_forbidden`).
+ *   - On `PA_VERDICT_STRIKE`, withholds the cheater's `85%` leg (`workerSats = 0`) while
+ *     **still paying the honest validator's `15%` leg** (`validatorSats`)!
+ */
+export function verifyTier1W4RolloutSettlement(
+  input: Tier1W4RolloutSettlementInput
+): Tier1W4RolloutSettlementResult {
+  const workerPk = input.workerPubkey.trim().toLowerCase()
+  const validatorPk = input.validatorPubkey.trim().toLowerCase()
+  if (!isNonZeroLowerHex64(workerPk) || !isNonZeroLowerHex64(validatorPk)) {
+    return {
+      ok: false,
+      rejectionCode: "invalid_pubkey",
+      verdict: input.verdict,
+      workerSats: 0,
+      validatorSats: 0,
+      withheldCheaterSats: 0,
+      conservedTotalSats: 0
+    }
+  }
+  if (workerPk === validatorPk) {
+    return {
+      ok: false,
+      rejectionCode: "self_validation_forbidden",
+      verdict: input.verdict,
+      workerSats: 0,
+      validatorSats: 0,
+      withheldCheaterSats: 0,
+      conservedTotalSats: 0
+    }
+  }
+  if (!input.sandboxNetworkNone) {
+    return {
+      ok: false,
+      rejectionCode: "network_isolation_required",
+      verdict: input.verdict,
+      workerSats: 0,
+      validatorSats: 0,
+      withheldCheaterSats: 0,
+      conservedTotalSats: 0
+    }
+  }
+
+  const totalSats = Math.max(0, Math.trunc(input.totalRewardSats))
+  const validatorLeg = Math.floor((totalSats * 15) / 100)
+  const workerLeg = totalSats - validatorLeg
+
+  if (input.verdict === "PA_VERDICT_STRIKE") {
+    return {
+      ok: true,
+      rejectionCode: null,
+      verdict: "PA_VERDICT_STRIKE",
+      workerSats: 0,
+      validatorSats: validatorLeg,
+      withheldCheaterSats: workerLeg,
+      conservedTotalSats: validatorLeg + workerLeg
+    }
+  }
+
+  if (input.testExitCode !== 0 || input.nPass < 1 || input.nPass >= input.groupSizeG) {
+    return {
+      ok: false,
+      rejectionCode: "tw_admit_shard_rejected",
+      verdict: "PA_VERDICT_PASS",
+      workerSats: 0,
+      validatorSats: 0,
+      withheldCheaterSats: 0,
+      conservedTotalSats: 0
+    }
+  }
+
+  return {
+    ok: true,
+    rejectionCode: null,
+    verdict: "PA_VERDICT_PASS",
+    workerSats: workerLeg,
+    validatorSats: validatorLeg,
+    withheldCheaterSats: 0,
+    conservedTotalSats: workerLeg + validatorLeg
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Effect v4 Service & Layer (`ComputeGovernorService`)
+// ---------------------------------------------------------------------------
+
+export interface ComputeGovernorServiceApi {
+  readonly governor: SharedOwnerFirstGovernor
+  readonly syncConfig: (
+    patch?: Partial<SyncedEarnGovernorSettings>
+  ) => Effect.Effect<SyncedEarnGovernorSettings>
+  readonly evaluateAdmission: (
+    overrides?: SpareComputeGovernorInput
+  ) => Effect.Effect<SpareComputeAdmissionDecision>
+  readonly preemptForeground: (
+    trigger?: ForegroundPreemptionReceipt["trigger"],
+    priority?: EarnWorkloadPriority
+  ) => Effect.Effect<ForegroundPreemptionReceipt>
+}
+
+export class ComputeGovernorService extends Context.Service<
+  ComputeGovernorService,
+  ComputeGovernorServiceApi
+>()("@openagentsinc/agent/earn/ComputeGovernorService") {}
+
+export function makeComputeGovernorLayer(options?: {
+  readonly homeDir?: string | undefined
+  readonly defaults?: SpareComputeGovernorInput | undefined
+}): Layer.Layer<ComputeGovernorService> {
+  return Layer.effect(
+    ComputeGovernorService,
+    Effect.sync(() => {
+      const governor = new SharedOwnerFirstGovernor(options?.defaults)
+      return ComputeGovernorService.of({
+        governor,
+        syncConfig: Effect.fn("ComputeGovernor.syncConfig")((patch) =>
+          Effect.sync(() => syncEarnGovernorConfigFiles(options?.homeDir, patch))
+        ),
+        evaluateAdmission: Effect.fn("ComputeGovernor.evaluateAdmission")((overrides) =>
+          Effect.sync(() =>
+            evaluateSpareComputeAdmission({
+              ...options?.defaults,
+              ...overrides,
+              foregroundOwnerActive:
+                overrides?.foregroundOwnerActive ?? governor.getHighestActivePriority() === "LOCAL",
+              activeHighestPriority:
+                overrides?.activeHighestPriority ?? governor.getHighestActivePriority()
+            })
+          )
+        ),
+        preemptForeground: Effect.fn("ComputeGovernor.preemptForeground")(
+          (trigger = "prompt", priority = "LOCAL") =>
+            Effect.sync(() => governor.notifyForegroundActivity(trigger, priority))
+        )
+      })
+    })
+  )
 }

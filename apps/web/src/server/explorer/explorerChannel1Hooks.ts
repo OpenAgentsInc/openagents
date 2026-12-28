@@ -64,6 +64,17 @@ export {
   type TreasuryAllocationPolicyConfig
 }
 
+export {
+  buildEarnSatsExplorerTx,
+  deriveEarnSettlementUuidV5,
+  EARN_LANE_TREASURY_POOLS,
+  enforceSovereignTransparencyFloor,
+  hasVerifiedBitcoinRailProof,
+  recordEarnSatsSettlementInExplorer,
+  resolveContributorActorKey,
+  type RecordEarnSatsSettlementInput
+} from "./explorerEarnLaneHooks.ts"
+
 const ACCOUNT_HMAC_SALT = "openagents.explorer.account-hmac.v1"
 
 /**
@@ -718,6 +729,15 @@ export const recordSwarmSettlementInExplorer = (
     })
   }
 
+  const sparkRef = input.sparkTransferId?.trim() || ""
+  const preimageRef =
+    input.bolt11PreimageHex &&
+    /^[0-9a-f]{64}$/i.test(input.bolt11PreimageHex.trim()) &&
+    !/^0+$/.test(input.bolt11PreimageHex.trim())
+      ? input.bolt11PreimageHex.trim().toLowerCase()
+      : ""
+  const hasRealBtcProof = sparkRef.length >= 8 || preimageRef.length === 64
+
   const raw: RawExplorerTransactionInput = {
     settlementAnchorKey: computeSettlementAnchorKey({
       kind: "swarm_usd",
@@ -726,10 +746,12 @@ export const recordSwarmSettlementInExplorer = (
     parentTxId: null,
     txKind: "pylon_swarm_nleg_settlement",
     status: isStrike ? "slashed_strike" : "settled",
-    rail: "oa_usd_credits",
+    rail: hasRealBtcProof ? "x402_dual_rail" : "oa_usd_credits",
     primaryUnit: "usd_micros",
     realBitcoinMoved: false,
-    verificationTier: "tier_2_bilateral_or_gateway_verified",
+    verificationTier: hasRealBtcProof
+      ? "tier_3_rail_or_share2_verified"
+      : "tier_2_bilateral_or_gateway_verified",
     disclosureLevel: "L0_public_full",
     createdAtMs: result.settledAtMs,
     settledAtMs: result.settledAtMs,
@@ -755,7 +777,8 @@ export const recordSwarmSettlementInExplorer = (
       metrics: {
         promptTokens: input.promptTokens,
         completionTokens: input.completionTokens,
-        verdict: result.verdict
+        verdict: result.verdict,
+        ...(input.executionPlane ? { executionPlane: input.executionPlane } : {})
       }
     },
     legs,
@@ -764,7 +787,13 @@ export const recordSwarmSettlementInExplorer = (
         kind: "oa_gateway_usage_receipt",
         ref: result.receiptId,
         verifiedAtMs: result.settledAtMs
-      }
+      },
+      ...(sparkRef.length >= 8
+        ? [{ kind: "spark_transfer" as const, ref: sparkRef, verifiedAtMs: result.settledAtMs }]
+        : []),
+      ...(preimageRef.length === 64
+        ? [{ kind: "bolt11_preimage" as const, ref: preimageRef, verifiedAtMs: result.settledAtMs }]
+        : [])
     ]
   }
 
@@ -772,6 +801,7 @@ export const recordSwarmSettlementInExplorer = (
     .recordTransaction(raw, {
       ingestionSource: "channel1_swarm_dual_ledger",
       ownerAccountId: result.buyerAccountId,
+      hasRailOrShare2Proof: hasRealBtcProof,
       isGatewayAcid: true,
       nowMs: result.settledAtMs
     })

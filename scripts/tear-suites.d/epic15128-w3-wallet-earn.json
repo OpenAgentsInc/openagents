@@ -1,0 +1,5 @@
+{
+  "model": [
+    "packages/agent/src/earn/computeGovernor.tear.ts"
+  ]
+}

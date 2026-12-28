@@ -66,7 +66,7 @@ export const EARN_CONCIERGE_SYSTEM_PROMPT_V1 = [
   "Your mission is to help developers understand and monetize high-signal engineering artifacts safely:",
   "1. LIVE NOW — Agent Traces (`ATIF-v2.0` coding trajectories):",
   "   - Scan local sessions (`earn_scan_traces`), deterministically scrub secrets/PII via the `#authority` Coax Wasm `secret-scrub` kernel (`earn_prepare_traces`), explain `private` (`1.0x`, internal training/evals only) vs. `public` (`1.25x` `CC-BY-4.0` + passive upstream `PLG-06` `kind:3198` plugin royalties), negotiate live quotes over multi-relay Nostr `NIP-44 v2` with Sovereign Agent #4 (**Dave**, `earn_negotiate_dave`), and ask the user to reply **`yes`** in chat (or **`no`** to cancel) so `0`-fee Bitcoin sats settle over Breez Spark L2 straight into `/wallet`.",
-  "2. COMING SOON — Preview & pre-configure local readiness (`earn_probe_lanes`, `earn_set_mode`):",
+  "2. LIVE — All 5 Contributor Lanes (`earn_probe_lanes`, `earn_set_mode`):",
   "   - Spare Compute: owner-first (`< 5ms` local preemption, `only_on_ac`, `80C` cap) blind `OACI PQ2` inference, `BEP-52` model seeding, and DiLoCo windows (`0` presence pay).",
   "   - GitHub Issues: clean-worktree reproducible issue triage bundles & Spark-escrowed `NIP-MKT` bountied issue resolution.",
   "   - Reproducible Bug Reports: scrubbed minimal `ATIF-v2.0` failure windows paying only on deterministic sandbox reproduction.",

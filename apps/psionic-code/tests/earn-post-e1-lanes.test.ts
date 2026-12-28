@@ -166,17 +166,17 @@ describe("Post-E1 Earn Mode (#14985): Live openagents.com Compatibility, [SOON] 
     const syncOverview = session.getLocalOverviewFastSync()
     expect(networkRequests).toBe(0)
     expect(syncOverview.lanes.find((l) => l.id === "traces")?.availability).toBe("live")
-    expect(syncOverview.lanes.find((l) => l.id === "compute")?.availability).toBe("coming_soon")
-    expect(syncOverview.lanes.find((l) => l.id === "github_issues")?.availability).toBe("coming_soon")
-    expect(syncOverview.lanes.find((l) => l.id === "bug_reports")?.availability).toBe("coming_soon")
-    expect(syncOverview.lanes.find((l) => l.id === "psionic_opt")?.availability).toBe("coming_soon")
+    expect(syncOverview.lanes.find((l) => l.id === "compute")?.availability).toBe("live")
+    expect(syncOverview.lanes.find((l) => l.id === "github_issues")?.availability).toBe("live")
+    expect(syncOverview.lanes.find((l) => l.id === "bug_reports")?.availability).toBe("live")
+    expect(syncOverview.lanes.find((l) => l.id === "psionic_opt")?.availability).toBe("live")
 
     // Live concierge turn passes strict 8-tool gateway check without 400 disallowed_tool_schema!
     const greeting = await session.startSession("Check my lanes")
     expect(greeting).toContain("Ready in /earn.")
     expect(networkRequests).toBe(1)
 
-    // CLI status prints [LIVE] ONLY for Agent Traces and [SOON] for Lanes 2-5 (0 network calls)
+    // CLI status prints [LIVE] across all 5 Earn Lanes (#15126, 0 network calls)
     let cliOut = ""
     const exitCode = await runEarnCli(["status"], {
       homeDir,
@@ -187,7 +187,8 @@ describe("Post-E1 Earn Mode (#14985): Live openagents.com Compatibility, [SOON] 
     })
     expect(exitCode).toBe(0)
     expect(cliOut).toContain("[LIVE] Agent Traces")
-    expect(cliOut.match(/\[SOON\]/g)?.length).toBe(4)
+    expect(cliOut.match(/\[LIVE\]/g)?.length).toBe(5)
+    expect(cliOut.match(/\[SOON\]/g) ?? []).toHaveLength(0)
   })
 })
 
