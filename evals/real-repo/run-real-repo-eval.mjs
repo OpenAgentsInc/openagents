@@ -306,6 +306,7 @@ async function main() {
           env: {
             ...process.env,
             SSH_CONNECTION: "1",
+            PSIONIC_CODE_DISABLE_MEMORY: "1",
             OA_DRAGOON_BASE_URL: process.env.OA_DRAGOON_BASE_URL || "http://127.0.0.1:8095"
           }
         }

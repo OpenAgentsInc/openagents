@@ -1368,7 +1368,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     })
     expect(localCompiled.systemPrompt).not.toContain("DEBIAN_FRONTEND=noninteractive")
     expect(localCompiled.systemPrompt).not.toContain("git -c user.name=... -c user.email=...")
-    expect(localCompiled.systemPrompt).toContain("configured git identity")
+    expect(localCompiled.systemPrompt).toContain("You are Zeratul, Psionic's local coding agent.")
 
     const tbWm = new ZeratulWorkingMemory("[Terminal-Bench Practice Environment]\nSolve task in /app/solve.py")
     const tbCompiled = compileZeratulRoundContext({
@@ -1377,7 +1377,8 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       route: "FAST_LOCAL",
       roundIndex: 0
     })
-    expect(tbCompiled.systemPrompt).toContain("DEBIAN_FRONTEND=noninteractive")
+    expect(tbCompiled.systemPrompt).not.toContain("DEBIAN_FRONTEND=noninteractive")
+    expect(tbCompiled.systemPrompt).toContain("You are Zeratul, Psionic's local coding agent.")
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-agent-id-env-"))
     const prevAntigravity = process.env["ANTIGRAVITY_AGENT"]
@@ -1805,7 +1806,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(neonDecision?.trigger).toBe("proactive_daytoday_neon")
     expect(neonDecision?.recommendedTier).toBe("neon")
     expect(neonDecision?.recommendedEffort).toBe("high")
-    expect(neonDecision?.scrubbedBrief).toContain("Return the COMPLETE, thorough, ready-to-deliver final answer")
+    expect(neonDecision?.scrubbedBrief).toContain("return the complete, ready-to-deliver final answer directly")
     expect(neonDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
     expect(neonDecision?.scrubbedBrief).toContain("&&")
     expect(neonDecision?.scrubbedBrief).not.toContain("< 220 words")
@@ -1870,7 +1871,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         dayToDayHybridMode: true
       })
     )
-    expect(mutDecision?.scrubbedBrief).toContain("Complete and verify the entire Objective")
+    expect(mutDecision?.scrubbedBrief).toContain("Complete and verify the Objective")
     expect(mutDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
     expect(mutDecision?.scrubbedBrief).toContain("chain dependent shell steps with `&&`")
 
@@ -1904,7 +1905,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     )
     expect(planDecision?.trigger).toBe("proactive_daytoday_neon")
     expect(planDecision?.recommendedTier).toBe("neon")
-    expect(planDecision?.scrubbedBrief).toContain("Read-only analysis / audit / forensics / delegation-brief task")
+    expect(planDecision?.scrubbedBrief).toContain("Read-only analysis / audit / planning task")
     await Effect.runPromise(
       ctrlPlan.recordSystem2EscalationOutcomeEffect({
         ok: true,
@@ -1918,15 +1919,15 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(directReport).toContain("Current routing falls short on multi-file audits")
   })
 
-  it("never sends a tool-mandating system prompt when selectedTools is empty (conversationalOnly), and rejects leaked **Tool Call:** prose", async () => {
+  it("keeps core tools permanently attached for KV-prefix caching on plain chat prompts, uses a clean positive prompt without pink-elephant NEVER bandaids, and rejects leaked **Tool Call:** prose", async () => {
     const wmConv = new ZeratulWorkingMemory("make an example table of markdown something")
     const ctrlConv = new ZeratulTurnController({
-      sessionId: "s-conv-no-tools",
+      sessionId: "s-conv-tools-attached",
       turnId: "t-conv-1",
       turnNumber: 2,
       prompt: wmConv.getGoalSpec().objective,
       memory: wmConv,
-      cwd: "/Users/christopherdavid"
+      cwd: "/tmp/oa-zeratul-conv-test"
     })
     const prep = await Effect.runPromise(
       ctrlConv.prepareRoundEffect({
@@ -1938,10 +1939,12 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         ]
       })
     )
-    expect(prep.selectedTools).toHaveLength(0)
-    expect(prep.compiled.systemPrompt).toContain("No workspace tools are attached on this conversational turn")
-    expect(prep.compiled.systemPrompt).not.toContain("Invoke tools (`read`")
-    expect(prep.compiled.systemPrompt).not.toContain("AFTER all requested output files")
+    // Tools stay attached (never stripped via brittle keyword regexes) so KV prefix stays 100% cached
+    expect(prep.selectedTools.map((t) => t.name)).toEqual(["read", "write", "bash"])
+    expect(prep.compiled.systemPrompt).toContain("reply directly in markdown without calling tools")
+    expect(prep.compiled.systemPrompt).not.toContain("**Tool Call:")
+    expect(prep.compiled.systemPrompt).not.toContain("1-WL")
+    expect(prep.compiled.systemPrompt).not.toContain("FreeCAD")
 
     const spillVerdict = await Effect.runPromise(
       verifyTurnCompletionEffect({

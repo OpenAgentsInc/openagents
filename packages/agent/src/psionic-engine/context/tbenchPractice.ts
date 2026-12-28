@@ -66,7 +66,7 @@ const STEP_ZERO_BRIEFING_SCRIPT = [
   "done",
   'avail=""',
   'missing=""',
-  "for cmd in git sqlite3 nginx curl uv pip3 perl jq strings xxd od file unzip tar cmake gcov FreeCADCmd freecadcmd supervisord; do",
+  "for cmd in git sqlite3 curl uv pip3 jq file unzip tar cmake; do",
   '  if command -v "$cmd" >/dev/null 2>&1; then',
   '    avail="${avail:+$avail }$cmd"',
   "  else",

@@ -14,7 +14,6 @@ import {
   ZeratulTurnController,
   ZeratulWorkingMemory,
   classifyDayToDayEscalationTarget,
-  isPureConversationalZeratulPrompt,
   selectToolsForZeratulPhase
 } from "@openagentsinc/agent/psionic-engine/zeratul/index.ts"
 import * as Effect from "effect/Effect"
@@ -385,20 +384,7 @@ describe("#15155 — First-party Day-to-Day Tier-2 plugin mod tools in S1/S2 Cha
     expect(dagOccurrences).toHaveLength(1)
     expect(session.getTools().some((t) => t.name === "mcp__psionic__issue_plan_dag")).toBe(false)
 
-    // Zeratul S1 prompt cue + phase selector + proactive escalation guard
-    expect(
-      isPureConversationalZeratulPrompt({
-        prompt: "Call issue_plan_dag",
-        roundIndex: 0,
-        editEpoch: 0,
-        verifyEpoch: 0,
-        targetFilesCount: 0,
-        hasPromptGateContract: false,
-        cachedFilesCount: 0,
-        recentToolsCount: 0
-      })
-    ).toBe(false)
-
+    // Zeratul S1 phase selector + proactive escalation guard (tools always stay attached)
     expect(
       classifyDayToDayEscalationTarget(
         "Use issue_plan_dag to build an execution DAG of disjoint worktrees with coexistence locks."

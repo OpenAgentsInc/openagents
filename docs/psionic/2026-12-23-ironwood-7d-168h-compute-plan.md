@@ -1,6 +1,10 @@
 # Dual Ironwood TPU7x 336-Hour (2× 7-Day) Zeratul Master Compute Plan: Path to 100% TB 4.1 & #1 on All Metrics
 
-**Date:** 2026-12-23 *(Expanded to 2× 7-Day Dual-Chip Fleet on 2026-12-24)*  
+**Date:** 2026-12-23 *(Expanded to 2× 7-Day Dual-Chip Fleet on 2026-12-24; Clean-Room Integrity Audit appended 2026-12-28)*  
+
+> [!WARNING]
+> **Clean-Room Integrity Audit (2026-12-28, `DEAD-TB-022`):** All Dual-Ironwood ML model training receipts in this plan (`PQ4A v37..v68`, `Zealot-PRM v4.9..v4.11`, `Dragoon-Tassadar v5..v6.4`, `ZCT1` cartridges, `Dragoon-*`) and `DayToDay-24` (`22/24`) are **100% clean**. However, Dec 25 harness commits (`1b0ac8bd65` / `d8582d1a89`) introduced 4 `tb41_dev_canary8` solution hints into `packages/agent/src/psionic-engine/zeratul/{controller,promptGate}.ts`; all hints have been purged and permanently gated by `scripts/ci/check-zeratul-cleanroom.mjs`, and post-`1b0ac8bd65` TB 4.1 harness runs in `experiment_ledger.jsonl` are quarantined pending clean-room Mira re-baseline.
+
 **North-Star Mission:** Maximize **Psionic Agent (`Zeratul`)** end-to-end — aiming at **`100%` perfect score on Terminal-Bench 4.1** while holding **industry-leading `#1` across ALL four metrics simultaneously** (**Accuracy**, **Wall-Clock Speed**, **API Cost**, and **Context/Token Efficiency**) strictly under the Ch. 247 blind firewall.  
 **Live Dual-Chip Ironwood TPU7x Fleet (`2 × 168h = 336 chip-hours`, `384 GiB HBM3E` combined, same-region `us-central1-c` for `$0` GCS egress):**
 1. **Chip #1 — `oa-rsi-tpu7x-1t-s-168h-my0wv0ak`** (`tpu7x-standard-1t`, 2 PJRT cores / `192 GiB HBM3E`, non-preemptible DWS `FLEX_START`, `604,800s` = **7d**, `2026-12-23 7:56 PM → 2026-12-30 7:56 PM CST`) — **System-One Foundation, Critics, Retrieval & Quantization Lane** (`Zealot-Large-350M`, `Zealot-PRM` v2, `Zealot-Embed-Code` v2, `ZCT1 v3.4+` Conformal Fleet).

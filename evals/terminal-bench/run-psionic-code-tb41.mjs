@@ -109,6 +109,9 @@ if (
   process.exit(res.status ?? 1)
 }
 
+// Hermetic eval isolation: never read or write ~/.openagents/psionic-code/memory/ during TB runs.
+process.env["PSIONIC_CODE_DISABLE_MEMORY"] = "1"
+
 if (hasDevTbenchCondition) {
   globalThis.__PSIONIC_FEATURE_DEV_TBENCH__ = true
 }
@@ -439,6 +442,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
     const envPrefix = [
       arPrefix ? `OA_TBENCH_AR_PREFIX=${sq(arPrefix)}` : "",
       "TBENCH_DIR=/opt/openagents-tbench/terminal-bench",
+      "PSIONIC_CODE_DISABLE_MEMORY=1",
       "SSH_CONNECTION=1"
     ]
       .filter(Boolean)

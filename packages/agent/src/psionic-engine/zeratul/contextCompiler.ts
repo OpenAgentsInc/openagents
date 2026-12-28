@@ -23,37 +23,16 @@ export type WireToolDefinition = ToolWireDefinition
 export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
 
-export const ZERATUL_CONVERSATIONAL_SYSTEM_DIRECTIVE = [
-  "You are Zeratul, Psionic's local coding assistant.",
-  "Respond concisely and directly in markdown inside this chat reply.",
-  "Rules:",
-  "1. No workspace tools are attached on this conversational turn — answer directly in plain markdown (tables, code examples, explanations) without creating files or running shell commands.",
-  "2. NEVER emit fake `**Tool Call: ...**`, `**Tool Result: ...**`, `<tool_call>`, or raw JSON tool-invocation blocks in prose."
-].join("\n")
-
 export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
-  "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
-  "You respond concisely and tersely like the Protoss commander Zeratul.",
-  "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
-  "Rules:",
-  "1. Trust [EnvironmentSnapshot], [VerifiedFacts], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`grep`/`cat` commands or re-read unchanged line ranges already shown.",
-  "2. Invoke tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. Prefer native `read`, `grep`, `glob`, `write`, `edit`, and `exec_vm` (deterministic /dev/tassadar verifier for exact byte offsets, C struct ABI layout, checksums, and credit math) over `bash` (`cat`/`head`/`grep -r`/`find`/heredoc `cat >`) so file slices stay cached in Working Memory, `.gitignore` is respected, and `Flag-Sec` / TTSR guards run cleanly. Batch independent `read`/`grep`/`glob` probes in parallel, use `glob` to locate bare filenames, and pass `offset` to `read` when inspecting lines past the first window. Use the repository's configured git identity (never invent fake `git -c user.name=...` authors).",
-  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing). For audits and counts, report exact numbers explicitly (including `0` when a search finds zero matches) and stop probing once every question item is verified.",,
-  "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
+  "You are Zeratul, Psionic's local coding agent.",
+  "Be concise, direct, and factual.",
+  "Each round supplies a compiled Working Memory snapshot alongside your native tools.",
+  "Use native tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`) when workspace inspection, edits, or commands are needed, batching independent read-only calls in parallel.",
+  "For plain questions or chat requests that do not require workspace changes, reply directly in markdown without calling tools.",
+  "When modifying code or files, verify the result cleanly with real checks before finishing and report exact observed outcomes."
 ].join("\n")
 
-export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
-  "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
-  "You respond concisely and tersely like the Protoss commander Zeratul.",
-  "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
-  "Rules:",
-  "1. Trust [EnvironmentSnapshot], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
-  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, read individual binary/image files one-by-one, or probe one DB table at a time — write `/tmp/inspect_batch.py` via `write` and execute ONE batch discovery Python script first (dumping all DB schemas/row samples, image metadata, object dir() attributes, or CLI flags in 1 call), then write `/tmp/solve.py` via `write` and execute `python3 /tmp/solve.py` via `bash` (prefer `write` + `python3 /tmp/solve.py` over inline single-line `<<'EOF'` heredocs; always pass `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` and `git -c user.name=... -c user.email=...` inline instead of `git config`).",
-  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
-  "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
-].join("\n")
+export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
 
 export function isAuditOrDocumentationGoal(input: {
   readonly objective: string
@@ -140,9 +119,6 @@ export function isDayToDayPluginToolName(toolName: string): boolean {
   return DAYTODAY_PLUGIN_TOOL_SET.has(toolName.trim().toLowerCase())
 }
 
-const DAYTODAY_TOOL_CUE_RE =
-  /\b(?:daytoday_status|daytoday_set_profile|issue_plan_dag|issue_verify_closure_gate|forensics_scan_transcript|forensics_diff_doc_vs_code|fleet_tpu_probe|fleet_mira_exec|fleet_gcs_ls|daytoday)\b/i
-
 export function estimateTextTokensFast(text: string): number {
   if (text.length === 0) return 0
   return Math.ceil(text.length / 3.5)
@@ -158,46 +134,6 @@ function estimateMessageTokens(msg: ChatMessage): number {
         )
       : 0
   return base + toolCallsExtra + 6
-}
-
-const WORKSPACE_OR_CODE_CUE_RE =
-  /\b(?:read|open|check|inspect|search|find|grep|glob|list|ls|cat|run|exec|execute|bash|shell|cmd|command|terminal|build|compile|test|verify|lint|typecheck|fix|edit|write|create|add|remove|delete|update|patch|refactor|implement|commit|push|pull|diff|status|log|branch|git|pnpm|npm|bun|node|cargo|python|swift|xcode|coax|file|files|folder|dir|directory|repo|repository|workspace|project|package|version|line|lines|function|class|method|type|interface|bug|error|stack|trace|crash|port|process|pid|server|daemon|endpoint|code|codebase|src|apps|packages|tests|docs|scripts|vendor|zeratul|psionic|zealot|pq4a)\b/i
-
-const FILE_EXT_OR_PATH_CUE_RE =
-  /(?:[\\/`]|--[a-z0-9]|\b[a-z0-9_-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|md|swift|rs|go|coax|sh|yml|yaml|toml|lock|css|html|sql|env|c|h|cpp|m|mm)\b)/i
-
-export function isPureConversationalZeratulPrompt(input: {
-  readonly prompt: string
-  readonly roundIndex: number
-  readonly editEpoch: number
-  readonly verifyEpoch: number
-  readonly targetFilesCount: number
-  readonly hasPromptGateContract: boolean
-  readonly cachedFilesCount: number
-  readonly recentToolsCount: number
-}): boolean {
-  if (
-    input.roundIndex !== 0 ||
-    input.editEpoch > 0 ||
-    input.verifyEpoch > 0 ||
-    input.targetFilesCount > 0 ||
-    input.hasPromptGateContract ||
-    input.cachedFilesCount > 0 ||
-    input.recentToolsCount > 0
-  ) {
-    return false
-  }
-  const trimmed = input.prompt.trim()
-  if (trimmed.length === 0 || trimmed.length > 160 || trimmed.includes("\n")) {
-    return false
-  }
-  if (FILE_EXT_OR_PATH_CUE_RE.test(trimmed)) {
-    return false
-  }
-  if (WORKSPACE_OR_CODE_CUE_RE.test(trimmed) || DAYTODAY_TOOL_CUE_RE.test(trimmed)) {
-    return false
-  }
-  return true
 }
 
 function compactZeratulToolDescription(description: string): string {
@@ -217,10 +153,8 @@ export function selectToolsForZeratulPhase(
     readonly route: ZeratulRouteTier
     readonly allowEscalationTool?: boolean | undefined
     readonly maxTools?: number | undefined
-    readonly conversationalOnly?: boolean | undefined
   }
 ): ReadonlyArray<WireToolDefinition> {
-  if (options.conversationalOnly) return []
   if (allTools.length <= 8) return allTools.map(compactWireToolForZeratul)
   const maxTools = options.maxTools ?? 9
   const picked: Array<WireToolDefinition> = []
@@ -291,7 +225,6 @@ export interface CompileZeratulRoundContextInput {
   readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly priorTurnTailSummary?: string | undefined
   readonly activePluginToolNames?: ReadonlyArray<string> | undefined
-  readonly conversationalOnly?: boolean | undefined
 }
 
 const WORKSPACE_CONTRACT_LINE_RE =
@@ -355,24 +288,16 @@ export function compileZeratulRoundContext(
     objective: goalForDirective.objective,
     envSnapshot: input.memory.getEnvironmentSnapshot()
   })
-  const baseDirective = input.conversationalOnly
-    ? ZERATUL_CONVERSATIONAL_SYSTEM_DIRECTIVE
-    : isContainerSession
-      ? ZERATUL_COMPACT_SYSTEM_DIRECTIVE
-      : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
+  const baseDirective = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
   const dateIso = (input.nowDateIso?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10)
   const envHeader = [
     `Date: ${dateIso}`,
     ...(input.cwd ? [`Workspace: ${input.cwd}`] : [])
   ].join("\n")
-  const customHint = input.conversationalOnly
-    ? ""
-    : extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
+  const customHint = extractCompactWorkspaceContractHint(input.baseSystemInstruction, 280)
   const activePluginToolsHint =
-    !input.conversationalOnly &&
-    input.activePluginToolNames &&
-    input.activePluginToolNames.length > 0
-      ? `Active plugin tools (invoke directly via native tool calls — do NOT grep or read repo source for them): ${input.activePluginToolNames.join(", ")}`
+    input.activePluginToolNames && input.activePluginToolNames.length > 0
+      ? `Active plugin tools: ${input.activePluginToolNames.join(", ")}`
       : ""
   const systemPrompt = [baseDirective, activePluginToolsHint, envHeader, customHint]
     .filter((s) => s.length > 0)

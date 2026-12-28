@@ -68,7 +68,7 @@
     }
   },
   "scripts": {
-    "check": "tsc --noEmit -p tsconfig.json && node ../../scripts/ci/check-thin-core.mjs",
+    "check": "tsc --noEmit -p tsconfig.json && node ../../scripts/ci/check-thin-core.mjs && node ../../scripts/ci/check-zeratul-cleanroom.mjs",
     "test": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",
     "test:local": "vitest run --config vitest.local.config.ts --maxWorkers=1",
     "test:cloud": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",

@@ -884,12 +884,14 @@ export function initSessionCoreStores(deps: {
     })
   const workflowsDir = resolveWorkflowsRoot({ workflowsDir: sessionOptions?.workflowsDir, homeDir })
   const todoStore = new TodoStore()
+  const envDisableMemory = process.env["PSIONIC_CODE_DISABLE_MEMORY"] === "1"
+  const envMemoryDir = process.env["PSIONIC_CODE_MEMORY_DIR"]?.trim() || undefined
   const memoryStore = new PsionicMemoryStore({
     cwd,
     sessionId: workspaceSessionId,
-    memoryDir: sessionOptions?.memoryDir,
+    memoryDir: sessionOptions?.memoryDir ?? envMemoryDir,
     homeDir,
-    enabled: depth === 0 && sessionOptions?.enableMemory !== false
+    enabled: depth === 0 && sessionOptions?.enableMemory !== false && !envDisableMemory
   })
   const derivedConsolidationLocalLlm =
     sessionOptions?.memoryConsolidationOptions?.localLlm ??

@@ -23,7 +23,7 @@
   },
   "scripts": {
     "build:sovereign": "bash ../../scripts/build-sovereign-core.sh",
-    "check": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json && node ../../scripts/ci/check-zeratul-cleanroom.mjs",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {

@@ -91,7 +91,6 @@ export {
   isAuditOrDocumentationGoal,
   isZeratulContainerOrTBenchContext,
   estimateTextTokensFast,
-  isPureConversationalZeratulPrompt,
   selectToolsForZeratulPhase,
   compileZeratulRoundContext,
   type CompileZeratulRoundContextInput,
