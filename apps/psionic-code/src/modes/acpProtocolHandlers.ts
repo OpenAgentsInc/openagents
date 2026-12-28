@@ -411,6 +411,7 @@ function projectReplayUpdatesForEntry(
       ]
     }
     if (tag === "ToolCallProgress") {
+      const subagentMeta = ev?.["subagent"]
       return [
         {
           sessionUpdate: "tool_call_update",
@@ -418,7 +419,7 @@ function projectReplayUpdatesForEntry(
           name: String(ev?.["name"] ?? ""),
           status: "in_progress",
           content: [{ type: "content", content: { type: "text", text: String(ev?.["detail"] ?? "") } }],
-          _meta: replayMeta
+          _meta: subagentMeta !== undefined ? { ...replayMeta, subagent: subagentMeta } : replayMeta
         }
       ]
     }
@@ -1249,6 +1250,7 @@ export const registerAcpProtocolHandlers = (
                     return startEffect
                   }
                   if (tag === "ToolCallProgress") {
+                    const subagentMeta = ev?.["subagent"]
                     return notifyUpdate({
                       sessionUpdate: "tool_call_update",
                       toolCallId: String(ev?.["id"] ?? ""),
@@ -1256,7 +1258,8 @@ export const registerAcpProtocolHandlers = (
                       status: "in_progress",
                       content: [
                         { type: "content", content: { type: "text", text: String(ev?.["detail"] ?? "") } }
-                      ]
+                      ],
+                      ...(subagentMeta !== undefined ? { _meta: { subagent: subagentMeta } } : {})
                     })
                   }
                   if (tag === "ToolCallResult") {

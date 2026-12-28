@@ -376,6 +376,32 @@ export const EngineCapabilityProvenanceItem = Schema.Struct({
   usdMicros: Schema.optional(Schema.Number)
 })
 
+export const SubagentProgressPhase = Schema.Literals([
+  "status",
+  "tool_start",
+  "tool_progress",
+  "tool_result"
+])
+export type SubagentProgressPhase = typeof SubagentProgressPhase.Type
+
+export const SubagentProgressPayload = Schema.Struct({
+  subagentId: Schema.String,
+  subagentType: Schema.String,
+  model: Schema.String,
+  round: Schema.Int,
+  phase: SubagentProgressPhase,
+  detail: Schema.String,
+  toolCount: Schema.Int,
+  toolName: Schema.optionalKey(Schema.String),
+  toolCallId: Schema.optionalKey(Schema.String),
+  toolSummary: Schema.optionalKey(Schema.String),
+  ok: Schema.optionalKey(Schema.Boolean),
+  durationMs: Schema.optionalKey(Schema.Number),
+  preview: Schema.optionalKey(Schema.String),
+  elapsedMs: Schema.optionalKey(Schema.Number)
+})
+export type SubagentProgressPayload = typeof SubagentProgressPayload.Type
+
 export const EngineTurnEvent = Schema.TaggedUnion({
   Delta: {
     turnId: Schema.optional(TurnId),
@@ -413,7 +439,8 @@ export const EngineTurnEvent = Schema.TaggedUnion({
     timeoutMs: Schema.optional(Schema.Number),
     totalBytes: Schema.optional(Schema.Int),
     totalLines: Schema.optional(Schema.Int),
-    progressPercent: Schema.optional(Schema.Number)
+    progressPercent: Schema.optional(Schema.Number),
+    subagent: Schema.optional(SubagentProgressPayload)
   },
   ToolCallResult: {
     id: ToolCallId,

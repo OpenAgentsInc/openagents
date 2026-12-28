@@ -22,6 +22,7 @@ import {
   EngineTurnEvent,
   makeToolCallId,
   type EngineToolCall,
+  type SubagentProgressPayload,
   type ToolCallId,
   type TurnId
 } from "./contracts.ts"
@@ -48,6 +49,7 @@ export interface StreamingToolProgressPayload {
   readonly totalBytes?: number | undefined
   readonly totalLines?: number | undefined
   readonly progressPercent?: number | undefined
+  readonly subagent?: SubagentProgressPayload | undefined
 }
 
 export interface StreamingToolExecutionInput<
@@ -639,7 +641,8 @@ export class StreamingToolExecutor<
             ...(normalized.totalLines !== undefined ? { totalLines: normalized.totalLines } : {}),
             ...(normalized.progressPercent !== undefined
               ? { progressPercent: normalized.progressPercent }
-              : {})
+              : {}),
+            ...(normalized.subagent !== undefined ? { subagent: normalized.subagent } : {})
           }) as unknown as TEvent)
       this.pushLiveEvent(progressEvent)
     }

@@ -810,8 +810,12 @@ export function executeSingleToolCall(
                 fetchImpl: deps.fetchImpl,
                 onApprovalRequest: structuredApprovalHandler,
                 parentForkSnapshot: roundForkSnapshot,
-                onProgress: (detail) => {
-                  emitProgress(detail)
+                onSubagentProgress: (subagent) => {
+                  emitProgress({
+                    detail: subagent.detail,
+                    ...(subagent.elapsedMs !== undefined ? { elapsedMs: subagent.elapsedMs } : {}),
+                    subagent
+                  })
                 }
               }
             )

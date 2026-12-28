@@ -7,7 +7,13 @@ import {
   FORK_PLACEHOLDER_TOOL_RESULT
 } from "../../harness/subagentArchetypes.ts"
 import type { WorkspaceTool } from "../../tools/workspaceTools.ts"
-import { type AgentId, type TaskId, type ToolCallId } from "../contracts.ts"
+import {
+  SubagentProgressPayload,
+  SubagentProgressPhase,
+  type AgentId,
+  type TaskId,
+  type ToolCallId
+} from "../contracts.ts"
 import {
   ChatTurnEvent,
   LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER,
@@ -25,7 +31,7 @@ import {
 } from "../providers/index.ts"
 import { type SessionTranscriptWriter } from "../transcript/index.ts"
 
-export { FORK_CHILD_LINEAGE_TAG, FORK_PLACEHOLDER_TOOL_RESULT }
+export { FORK_CHILD_LINEAGE_TAG, FORK_PLACEHOLDER_TOOL_RESULT, SubagentProgressPayload, SubagentProgressPhase }
 
 export type SubagentCloudAuthLike =
   | {
@@ -126,11 +132,26 @@ export function condensePurposeSummary(description: string, prompt?: string, max
 
 export const MAX_PURPOSE_WORDS = 5
 export const MAX_ACTIVITY_CHARS = 72
+export const MAX_SUBAGENT_PROGRESS_DETAIL_CHARS = 200
+export const MAX_SUBAGENT_PROGRESS_FIELD_CHARS = 120
 export const DEFAULT_CLOUD_SUMMARY_INTERVAL_MS = 5_000
 export const DEFAULT_LOCAL_SUMMARY_INTERVAL_MS = 7_500
 export const DEFAULT_CLOUD_MIN_SUMMARY_GAP_MS = 3_000
 export const DEFAULT_LOCAL_MIN_SUMMARY_GAP_MS = 4_500
 export const DEFAULT_INITIAL_SUMMARY_DELAY_MS = 1_500
+
+export function sanitizeSubagentProgressLine(
+  raw: string,
+  maxChars: number = MAX_SUBAGENT_PROGRESS_DETAIL_CHARS
+): string {
+  const collapsed = raw
+    .replace(/\r?\n+/g, " ")
+    .replace(/[\t\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (collapsed.length <= maxChars) return collapsed
+  return `${collapsed.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`
+}
 
 const OpenAiSummaryResponseJson = Schema.fromJsonString(
   Schema.Struct({
@@ -576,6 +597,7 @@ export interface SubagentRuntimeHooks {
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly onProgress?: ((detail: string) => void) | undefined
+  readonly onSubagentProgress?: ((progress: SubagentProgressPayload) => void) | undefined
   readonly onApprovalRequest?: StructuredToolApprovalHandlerLike | undefined
   readonly parentForkSnapshot?: PsionicParentForkSnapshot | undefined
   readonly allowedToolsOverride?: ReadonlyArray<string> | undefined

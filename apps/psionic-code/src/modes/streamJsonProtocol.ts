@@ -6,7 +6,11 @@
 import util from "node:util"
 import * as Schema from "effect/Schema"
 import type { ToolApprovalDecision } from "../chat/permissions.ts"
-import { ChatTurnEvent } from "../chat/provider.ts"
+import {
+  ChatTurnEvent,
+  SubagentProgressPayload,
+  SubagentProgressPhase
+} from "../chat/provider.ts"
 import type { RewindMode } from "../chat/turnSnapshots.ts"
 import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
 import { parseWorkflowPhaseProgressDetail } from "../workflows/runner.ts"
@@ -182,7 +186,29 @@ export const HeadlessNdjsonEvent = Schema.Union([
     id: Schema.String,
     turnId: Schema.optionalKey(Schema.String),
     name: Schema.String,
-    detail: Schema.String
+    detail: Schema.String,
+    elapsedMs: Schema.optionalKey(Schema.Number),
+    subagent: Schema.optionalKey(SubagentProgressPayload)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("subagent_progress"),
+    id: Schema.String,
+    turnId: Schema.optionalKey(Schema.String),
+    subagentId: Schema.String,
+    subagentType: Schema.String,
+    model: Schema.String,
+    round: Schema.Int,
+    phase: SubagentProgressPhase,
+    detail: Schema.String,
+    toolCount: Schema.Int,
+    toolName: Schema.optionalKey(Schema.String),
+    toolCallId: Schema.optionalKey(Schema.String),
+    toolSummary: Schema.optionalKey(Schema.String),
+    ok: Schema.optionalKey(Schema.Boolean),
+    durationMs: Schema.optionalKey(Schema.Number),
+    preview: Schema.optionalKey(Schema.String),
+    elapsedMs: Schema.optionalKey(Schema.Number)
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
@@ -653,7 +679,9 @@ function chatTurnEventToNdjson(event: ChatTurnEvent): HeadlessNdjsonEvent {
         id: String(event.id),
         ...(event.turnId !== undefined ? { turnId: String(event.turnId) } : {}),
         name: event.name,
-        detail: event.detail
+        detail: event.detail,
+        ...(event.elapsedMs !== undefined ? { elapsedMs: event.elapsedMs } : {}),
+        ...(event.subagent !== undefined ? { subagent: event.subagent } : {})
       }
     case "ToolCallResult":
       return {
@@ -709,6 +737,29 @@ function emitChatTurnEventNdjson(
     return
   }
   emit(chatTurnEventToNdjson(event))
+  if (ChatTurnEvent.guards.ToolCallProgress(event) && event.subagent !== undefined) {
+    const sub = event.subagent
+    emit({
+      schemaVersion: HEADLESS_SCHEMA_VERSION,
+      type: "subagent_progress",
+      id: String(event.id),
+      ...(event.turnId !== undefined ? { turnId: String(event.turnId) } : {}),
+      subagentId: sub.subagentId,
+      subagentType: sub.subagentType,
+      model: sub.model,
+      round: sub.round,
+      phase: sub.phase,
+      detail: sub.detail,
+      toolCount: sub.toolCount,
+      ...(sub.toolName !== undefined ? { toolName: sub.toolName } : {}),
+      ...(sub.toolCallId !== undefined ? { toolCallId: sub.toolCallId } : {}),
+      ...(sub.toolSummary !== undefined ? { toolSummary: sub.toolSummary } : {}),
+      ...(sub.ok !== undefined ? { ok: sub.ok } : {}),
+      ...(sub.durationMs !== undefined ? { durationMs: sub.durationMs } : {}),
+      ...(sub.preview !== undefined ? { preview: sub.preview } : {}),
+      ...(sub.elapsedMs !== undefined ? { elapsedMs: sub.elapsedMs } : {})
+    })
+  }
   if (ChatTurnEvent.guards.ToolCallProgress(event) && event.name === WORKFLOW_TOOL_NAME) {
     const parsedPhase = parseWorkflowPhaseProgressDetail(event.detail)
     if (parsedPhase) {

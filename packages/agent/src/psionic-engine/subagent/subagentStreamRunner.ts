@@ -2,10 +2,15 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { ChatTurnEvent, resolveLocalEndpointSlotLimit } from "../providers/index.ts"
 import {
+  MAX_SUBAGENT_PROGRESS_DETAIL_CHARS,
+  MAX_SUBAGENT_PROGRESS_FIELD_CHARS,
   SubagentLiveSummarizer,
   appendBoundedSubagentEntry,
   condensePurposeSummary,
   formatInstantToolActivity,
+  sanitizeSubagentProgressLine,
+  type SubagentProgressPayload,
+  type SubagentProgressPhase,
   type SubagentRecord,
   type SubagentRuntimeHooks,
   type SubagentStatus,
@@ -86,15 +91,71 @@ export function streamIntoSubagentRecord(
       activeReply.streaming = false
     }
     let hasAiSummary = false
-    const toolPrefix = (): string => (turnTools > 0 ? `${formatToolCount(turnTools)} · ` : "")
-    const emitProgress = (detail: string, instantActivity?: string): void => {
-      record.lastActivityAt = Date.now()
-      record.progressSummary = detail
-      if (instantActivity !== undefined && !hasAiSummary) {
-        record.activitySummary = instantActivity
+    let currentRound = 1
+    let completedToolsInRound = false
+    const activeToolIds = new Set<string>()
+    const draftedToolIndices = new Set<number>()
+    const lastProgressHeartbeatAt = new Map<string, number>()
+    const advanceRoundIfNeeded = (): void => {
+      if (completedToolsInRound && activeToolIds.size === 0) {
+        currentRound += 1
+        completedToolsInRound = false
+        draftedToolIndices.clear()
       }
+    }
+    const toolPrefix = (): string => (turnTools > 0 ? `${formatToolCount(turnTools)} · ` : "")
+    const emitStructuredProgress = (
+      phase: SubagentProgressPhase,
+      rawDetail: string,
+      opts: {
+        readonly instantActivity?: string | undefined
+        readonly toolName?: string | undefined
+        readonly toolCallId?: string | undefined
+        readonly toolSummary?: string | undefined
+        readonly ok?: boolean | undefined
+        readonly durationMs?: number | undefined
+        readonly preview?: string | undefined
+      } = {}
+    ): void => {
+      const now = Date.now()
+      const detail = sanitizeSubagentProgressLine(rawDetail, MAX_SUBAGENT_PROGRESS_DETAIL_CHARS)
+      const toolSummary =
+        opts.toolSummary !== undefined
+          ? sanitizeSubagentProgressLine(opts.toolSummary, MAX_SUBAGENT_PROGRESS_FIELD_CHARS)
+          : undefined
+      const preview =
+        opts.preview !== undefined
+          ? sanitizeSubagentProgressLine(opts.preview, MAX_SUBAGENT_PROGRESS_FIELD_CHARS)
+          : undefined
+      record.lastActivityAt = now
+      record.progressSummary = detail
+      if (opts.instantActivity !== undefined && !hasAiSummary) {
+        record.activitySummary = opts.instantActivity
+      }
+      const payload: SubagentProgressPayload = {
+        subagentId: String(record.id),
+        subagentType: record.subagentType,
+        model: record.model,
+        round: currentRound,
+        phase,
+        detail,
+        toolCount: turnTools,
+        ...(opts.toolName !== undefined && opts.toolName.length > 0 ? { toolName: opts.toolName } : {}),
+        ...(opts.toolCallId !== undefined && opts.toolCallId.length > 0
+          ? { toolCallId: opts.toolCallId }
+          : {}),
+        ...(toolSummary !== undefined && toolSummary.length > 0 ? { toolSummary } : {}),
+        ...(opts.ok !== undefined ? { ok: opts.ok } : {}),
+        ...(opts.durationMs !== undefined ? { durationMs: Math.max(0, Math.round(opts.durationMs)) } : {}),
+        ...(preview !== undefined && preview.length > 0 ? { preview } : {}),
+        elapsedMs: Math.max(0, now - record.startTime)
+      }
+      hooks.onSubagentProgress?.(payload)
       hooks.onProgress?.(detail)
       notify(true)
+    }
+    const emitProgress = (detail: string, instantActivity?: string): void => {
+      emitStructuredProgress("status", detail, { instantActivity })
     }
     record.purposeSummary =
       record.purposeSummary ?? condensePurposeSummary(record.description, record.prompt)
@@ -143,8 +204,8 @@ export function streamIntoSubagentRecord(
             if (update.activity) {
               hasAiSummary = true
               record.activitySummary = update.activity
-              record.progressSummary = `${toolPrefix()}${update.activity}`
-              hooks.onProgress?.(record.progressSummary)
+              emitStructuredProgress("status", `${toolPrefix()}${update.activity}`)
+              return
             }
             notify(true)
           }
@@ -163,6 +224,7 @@ export function streamIntoSubagentRecord(
             record.lastActivityAt = Date.now()
             ChatTurnEvent.match(event, {
               ReasoningDelta: ({ text }) => {
+                advanceRoundIfNeeded()
                 if (!activeThinking) {
                   activeThinking = {
                     kind: "thinking",
@@ -178,6 +240,7 @@ export function streamIntoSubagentRecord(
                 notify(false)
               },
               Delta: ({ text }) => {
+                advanceRoundIfNeeded()
                 if (!activeReply) {
                   finalizeThinking()
                   activeReply = { kind: "reply", text: "", streaming: true }
@@ -188,45 +251,92 @@ export function streamIntoSubagentRecord(
                 summarizer?.noteActivity()
                 notify(false)
               },
-              ToolCallDraft: ({ name }) => {
+              ToolCallDraft: ({ index, name }) => {
+                advanceRoundIfNeeded()
                 finalizeThinking()
                 if (activeReply) {
                   activeReply.streaming = false
                 }
-                emitProgress(`${toolPrefix()}preparing ${name}…`)
-                notify(false)
+                if (!draftedToolIndices.has(index)) {
+                  draftedToolIndices.add(index)
+                  emitStructuredProgress("status", `${toolPrefix()}preparing ${name}…`, {
+                    toolName: name
+                  })
+                } else {
+                  notify(false)
+                }
               },
-              ToolCallReady: () => {},
+              ToolCallReady: () => {
+                advanceRoundIfNeeded()
+              },
               ToolCallStart: ({ id, name, summary }) => {
                 finalizeThinking()
                 finalizeReply()
                 activeThinking = undefined
                 activeReply = undefined
+                const callIdStr = String(id)
+                activeToolIds.add(callIdStr)
+                const boundedSummary = sanitizeSubagentProgressLine(
+                  summary,
+                  MAX_SUBAGENT_PROGRESS_FIELD_CHARS
+                )
                 const entry: Extract<SubagentTranscriptEntry, { readonly kind: "tool" }> = {
                   kind: "tool",
                   id,
                   name,
-                  summary,
+                  summary: boundedSummary,
                   status: "running",
                   preview: "Running…"
                 }
-                toolEntries.set(id, entry)
+                toolEntries.set(callIdStr, entry)
                 pushEntry(entry)
-                const label = summary.length > 0 ? `${name}(${summary})` : `${name}()`
-                const instant = formatInstantToolActivity(name, summary)
+                const label = boundedSummary.length > 0 ? `${name}(${boundedSummary})` : `${name}()`
+                const instant = formatInstantToolActivity(name, boundedSummary)
                 if (!hasAiSummary) {
                   record.activitySummary = instant
                 }
                 summarizer?.noteActivity()
-                emitProgress(`${toolPrefix()}running ${label}…`)
+                emitStructuredProgress("tool_start", `${toolPrefix()}running ${label}…`, {
+                  toolName: name,
+                  toolCallId: callIdStr,
+                  toolSummary: boundedSummary
+                })
               },
-              ToolCallProgress: ({ id, detail }) => {
-                const entry = toolEntries.get(id)
-                if (entry) {
-                  entry.preview = detail
+              ToolCallProgress: ({ id, name, detail, chunk, elapsedMs }) => {
+                const callIdStr = String(id)
+                const entry = toolEntries.get(callIdStr)
+                const boundedSnippet = sanitizeSubagentProgressLine(
+                  detail,
+                  MAX_SUBAGENT_PROGRESS_FIELD_CHARS
+                )
+                if (entry && boundedSnippet.length > 0) {
+                  entry.preview = boundedSnippet
                 }
                 summarizer?.noteActivity()
-                emitProgress(detail)
+                // Never dump raw multi-KB stdout/stderr chunks to the parent stream.
+                if (chunk !== undefined) {
+                  notify(false)
+                  return
+                }
+                const now = Date.now()
+                if (elapsedMs !== undefined) {
+                  const prevAt = lastProgressHeartbeatAt.get(callIdStr) ?? 0
+                  if (now - prevAt < 1_000) {
+                    notify(false)
+                    return
+                  }
+                  lastProgressHeartbeatAt.set(callIdStr, now)
+                }
+                const effectiveToolName = name || entry?.name || "tool"
+                const progressDetail =
+                  boundedSnippet.length > 0
+                    ? `${toolPrefix()}${effectiveToolName}: ${boundedSnippet}`
+                    : `${toolPrefix()}${effectiveToolName} running…`
+                emitStructuredProgress("tool_progress", progressDetail, {
+                  toolName: effectiveToolName,
+                  toolCallId: callIdStr,
+                  toolSummary: entry?.summary
+                })
               },
               SystemOneNotice: ({ component, summary }) => {
                 if (component === "round_discard") {
@@ -248,6 +358,9 @@ export function streamIntoSubagentRecord(
                   finalizeReply()
                   activeThinking = undefined
                   activeReply = undefined
+                  currentRound += 1
+                  completedToolsInRound = false
+                  draftedToolIndices.clear()
                   notify(true)
                   return
                 }
@@ -256,27 +369,54 @@ export function streamIntoSubagentRecord(
               ToolCallResult: ({ id, name, summary, preview, ok, durationMs, mutated: m }) => {
                 turnTools += 1
                 record.toolCount += 1
+                const callIdStr = String(id)
+                activeToolIds.delete(callIdStr)
+                lastProgressHeartbeatAt.delete(callIdStr)
+                completedToolsInRound = true
                 if (m === true) {
                   mutated = true
                 }
-                const existing = toolEntries.get(id)
+                const boundedSummary = sanitizeSubagentProgressLine(
+                  summary,
+                  MAX_SUBAGENT_PROGRESS_FIELD_CHARS
+                )
+                const boundedPreview = sanitizeSubagentProgressLine(
+                  preview,
+                  MAX_SUBAGENT_PROGRESS_FIELD_CHARS
+                )
+                const existing = toolEntries.get(callIdStr)
                 if (existing) {
                   existing.status = ok ? "ok" : "error"
-                  existing.preview = preview
+                  existing.preview = boundedPreview
                   existing.durationMs = durationMs
                 } else {
                   pushEntry({
                     kind: "tool",
                     id,
                     name,
-                    summary,
+                    summary: boundedSummary,
                     status: ok ? "ok" : "error",
-                    preview,
+                    preview: boundedPreview,
                     durationMs
                   })
                 }
                 summarizer?.onToolCompleted()
-                emitProgress(`${formatToolCount(turnTools)} · Working…`)
+                const label = boundedSummary.length > 0 ? `${name}(${boundedSummary})` : `${name}()`
+                const statusWord = ok ? "ok" : "error"
+                const durText = `${Math.max(0, Math.round(durationMs))}ms`
+                const previewSuffix = boundedPreview.length > 0 ? ` · ${boundedPreview}` : ""
+                emitStructuredProgress(
+                  "tool_result",
+                  `${formatToolCount(turnTools)} · ${label} ${statusWord} (${durText})${previewSuffix}`,
+                  {
+                    toolName: name,
+                    toolCallId: callIdStr,
+                    toolSummary: boundedSummary,
+                    ok,
+                    durationMs,
+                    preview: boundedPreview
+                  }
+                )
               },
               Done: ({ text, reasoning, usage }) => {
                 if (reasoning.length > 0 && !activeThinking && turnTools === 0) {

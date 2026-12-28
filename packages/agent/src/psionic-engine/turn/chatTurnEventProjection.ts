@@ -224,7 +224,8 @@ export function emitChatEventThroughEngine(
           ...(event.timeoutMs !== undefined ? { timeoutMs: event.timeoutMs } : {}),
           ...(event.totalBytes !== undefined ? { totalBytes: event.totalBytes } : {}),
           ...(event.totalLines !== undefined ? { totalLines: event.totalLines } : {}),
-          ...(event.progressPercent !== undefined ? { progressPercent: event.progressPercent } : {})
+          ...(event.progressPercent !== undefined ? { progressPercent: event.progressPercent } : {}),
+          ...(event.subagent !== undefined ? { subagent: event.subagent } : {})
         })
       )
       return
@@ -510,7 +511,8 @@ export function projectEngineEventToChatEvent(
         ...(ev.timeoutMs !== undefined ? { timeoutMs: ev.timeoutMs } : {}),
         ...(ev.totalBytes !== undefined ? { totalBytes: ev.totalBytes } : {}),
         ...(ev.totalLines !== undefined ? { totalLines: ev.totalLines } : {}),
-        ...(ev.progressPercent !== undefined ? { progressPercent: ev.progressPercent } : {})
+        ...(ev.progressPercent !== undefined ? { progressPercent: ev.progressPercent } : {}),
+        ...(ev.subagent !== undefined ? { subagent: ev.subagent } : {})
       })
     case "ToolCallResult": {
       const resMeta = sideStore.consumeResult(ev.id)

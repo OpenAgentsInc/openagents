@@ -32,6 +32,8 @@ import {
   EngineProvenance,
   PsionicWireHarnessAction,
   PsionicWireHarnessTier,
+  SubagentProgressPayload,
+  SubagentProgressPhase,
   ToolCallId,
   TurnExecutionStrategy,
   TurnId,
@@ -85,6 +87,8 @@ export {
   ResponsesToolKind,
   StructuralTagSpecSchema,
   StructuralTagStructureSchema,
+  SubagentProgressPayload,
+  SubagentProgressPhase,
   buildResponsesRequestBody,
   clearResponsesServerInfoCache,
   coerceQwen4XmlParameterValue,
@@ -414,7 +418,8 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     timeoutMs: Schema.optional(Schema.Number),
     totalBytes: Schema.optional(Schema.Int),
     totalLines: Schema.optional(Schema.Int),
-    progressPercent: Schema.optional(Schema.Number)
+    progressPercent: Schema.optional(Schema.Number),
+    subagent: Schema.optional(SubagentProgressPayload)
   },
   ToolCallResult: {
     id: ToolCallId,

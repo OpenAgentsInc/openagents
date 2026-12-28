@@ -895,7 +895,8 @@ export function createChatSessionTurnDriver(
                     ...(prog.totalLines !== undefined ? { totalLines: prog.totalLines } : {}),
                     ...(prog.progressPercent !== undefined
                       ? { progressPercent: prog.progressPercent }
-                      : {})
+                      : {}),
+                    ...(prog.subagent !== undefined ? { subagent: prog.subagent } : {})
                   }),
                 makeCancelledOutcome: ({ call, index, metadata, reason }) => {
                   const callId =

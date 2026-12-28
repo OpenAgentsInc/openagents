@@ -360,7 +360,19 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     const outcome = yield* agentTool
       .executeWithHooks(rawArgs, input.toolContext, {
         signal: subagentSignal,
-        fetchImpl: input.fetchImpl
+        fetchImpl: input.fetchImpl,
+        onSubagentProgress: (subagent) => {
+          input.emitChat(
+            ChatTurnEvent.cases.ToolCallProgress.make({
+              id: callId,
+              turnId: input.turnId,
+              name: "agent",
+              detail: subagent.detail,
+              ...(subagent.elapsedMs !== undefined ? { elapsedMs: subagent.elapsedMs } : {}),
+              subagent
+            })
+          )
+        }
       })
       .pipe(
         Effect.ensuring(Effect.sync(() => unpinLocalPsionicSidecar(8093))),

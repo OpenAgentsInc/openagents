@@ -29,6 +29,7 @@ import {
   formatToolCount,
   isBuiltInSubagentType,
   resolveSubagentReasoningEffort,
+  sanitizeSubagentProgressLine,
   streamIntoSubagentRecord,
   type ForkContextMode,
   type PsionicParentForkSnapshot,
@@ -638,7 +639,18 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         getEstimatedUsd = dispatched.getEstimatedUsd
         releaseHarness = dispatched.release
         if (fallbackNotice) {
-          hooks.onProgress?.(fallbackNotice)
+          const cleanNotice = sanitizeSubagentProgressLine(fallbackNotice)
+          hooks.onSubagentProgress?.({
+            subagentId: String(subagentId),
+            subagentType,
+            model: activeModelName,
+            round: 1,
+            phase: "status",
+            detail: cleanNotice,
+            toolCount: 0,
+            elapsedMs: Math.max(0, Date.now() - startedAt)
+          })
+          hooks.onProgress?.(cleanNotice)
         }
         if (!sidechain) {
           const parentTranscript = deps.getParentTranscript?.()
@@ -1102,6 +1114,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                 signal,
                 fetchImpl: hooks.fetchImpl,
                 onApprovalRequest: wrappedApprovalForChild(signal),
+                onSubagentProgress: hooks.onSubagentProgress,
                 onProgress: (detail) => {
                   appendOutput(`[progress] ${detail}\n`)
                   hooks.onProgress?.(detail)
@@ -1169,6 +1182,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ...hooks,
           signal: bridgedAbort.signal,
           onApprovalRequest: wrappedApprovalForChild(bridgedAbort.signal),
+          onSubagentProgress: (ev) => {
+            if (!promoted) {
+              hooks.onSubagentProgress?.(ev)
+            }
+          },
           onProgress: (detail) => {
             const line = `[progress] ${detail}\n`
             if (liveAppendOutput) {
@@ -1176,7 +1194,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             } else if (progressLogBuffer.length < 128) {
               progressLogBuffer.push(line)
             }
-            hooks.onProgress?.(detail)
+            if (!promoted) {
+              hooks.onProgress?.(detail)
+            }
           }
         }
         const runFiber = yield* Effect.forkDetach(executeViaSubagentService(fgHooks))
